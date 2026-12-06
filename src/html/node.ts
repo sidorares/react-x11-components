@@ -4698,6 +4698,19 @@ export class HtmlViewNode extends Node {
         (kinds ??= new Set()).add(el);
       }
     }
+    // and an `<img>` built waiting for an image that could not be had, whose
+    // box is another now: its alt text, or a broken image's icon where it
+    // has no size of its own (`brokenAlt` in the builder). One of `alt=""`
+    // is the empty box it was, and one its attributes size is that size
+    for (const box of tree.awaiting) {
+      const el = box.el;
+      if (!el || tagOf(el) !== 'img') continue;
+      const alt = attr(el, 'alt');
+      const another = alt
+        ? true
+        : alt === undefined && !box.intrinsic?.width && !box.intrinsic?.height;
+      if (another && this._imageBroken(el)) (kinds ??= new Set()).add(el);
+    }
     return kinds;
   }
 
@@ -6537,6 +6550,7 @@ export class HtmlViewNode extends Node {
           scale: this._scale,
           imageSize: (el, style) =>
             this._videoSizes.get(el) ?? this._imageSize(el, style),
+          imageBroken: (el) => this._imageBroken(el),
           holdsDocument: (el) =>
             this._resources.holdsDocument(imageUrlOf(el) ?? ''),
           framed: (el) => this._props().framed?.(el) ?? false,
@@ -8196,6 +8210,14 @@ export class HtmlViewNode extends Node {
    *  source shows of it (`_choose`), or what the element names. */
   private _imageUrl(el: Element): string | undefined {
     return choosesSource(el) ? this._images.shown(el)?.url : imageUrlOf(el);
+  }
+
+  /** Whether an `<img>`'s image could not be had: what it shows was asked
+   *  for and came to nothing, which the box it is built as says
+   *  (`imageBroken`). */
+  private _imageBroken(el: Element): boolean {
+    const url = this._imageUrl(el);
+    return !!url && this._resources.state(url) === 'failed';
   }
 
   /**
@@ -27932,6 +27954,19 @@ function lengthsThatDiffer(was: ComputedStyle, now: ComputedStyle): number {
  * gallery draws a slide's `::after` `width` in `vw`, turned by a `translate`
  * in `vw`, and each step of a drag built the boxes for the two together.
  */
+/** Whether a style's corners shape what goes round its box: a float whose
+ *  `shape-outside` is a box alone, which is rounded and shaped as the box's
+ *  corners are. */
+function shapedByCorners(style: ComputedStyle): boolean {
+  const shape = style.shapeOutside;
+  return (
+    style.float !== 'none' &&
+    shape !== null &&
+    typeof shape === 'object' &&
+    shape.shape === null
+  );
+}
+
 function hoverChange(
   was: ComputedStyle,
   now: ComputedStyle,
@@ -27982,6 +28017,9 @@ function hoverChange(
       continue;
     }
     change.ink = true;
+    // but a float's area, which a box its `shape-outside` names takes its
+    // corners' shape into (CSS Shapes 1, 3.2), lays out what goes round it
+    if (key === 'cornerShape' && shapedByCorners(now)) return false;
     if (PAINT_ONLY.has(key)) continue;
     if (key === 'opacity') {
       // a group to fade before and after, or none either time: the order

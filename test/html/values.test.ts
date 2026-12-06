@@ -5044,6 +5044,24 @@ const LONGHAND_ROWS: readonly (readonly [string, string, string])[] = [
   ['background-clip', '', 'border-box'],
   ['background-clip', 'background-clip: content-box', 'content-box'],
   ['background-clip', 'background-clip: text', 'text'],
+  // as WPT's `background-computed` has them
+  ['background-clip', 'background-clip: border-area text', 'border-area text'],
+  [
+    'background-clip',
+    'background-clip: text border-area, content-box',
+    'border-area text, content-box',
+  ],
+  [
+    'background-clip',
+    'background-clip: text, padding-box',
+    'text, padding-box',
+  ],
+  // and through the shorthand, where `text` is a clip and the one box beside
+  // it the origin alone
+  ['background-clip', 'background: border-area text', 'border-area text'],
+  ['background-clip', 'background: text border-area', 'border-area text'],
+  ['background-clip', 'background: content-box text', 'text'],
+  ['background-origin', 'background: content-box text', 'content-box'],
   ['background-origin', '', 'padding-box'],
   ['background-origin', 'background-origin: border-box', 'border-box'],
   ['background-repeat', '', 'repeat'],
@@ -5066,6 +5084,28 @@ const LONGHAND_ROWS: readonly (readonly [string, string, string])[] = [
   ['background-position', 'background-position: 20px 50%', '20px 50%'],
   ['background-position-x', 'background-position: 20px 50%', '20px'],
   ['background-position-y', 'background-position: 20px 50%', '50%'],
+  // each axis as long as it was written, whatever the other was given, as
+  // WPT's `background-computed` has them
+  [
+    'background-position-x',
+    'background-position: 1px 2px, 3px 4px, 5px 6px; background-position-x: 7px',
+    '7px',
+  ],
+  [
+    'background-position-y',
+    'background-position: 1px 2px, 3px 4px, 5px 6px; background-position-x: 7px',
+    '2px, 4px, 6px',
+  ],
+  [
+    'background-position-x',
+    'background-position-y: 1px, 2px, 3px; background-position-x: 4px, 5px',
+    '4px, 5px',
+  ],
+  [
+    'background-position-y',
+    'background-position-y: 1px, 2px, 3px; background-position-x: 4px, 5px',
+    '1px, 2px, 3px',
+  ],
   ['border-image-source', '', 'none'],
   [
     'border-image-source',
@@ -5077,8 +5117,23 @@ const LONGHAND_ROWS: readonly (readonly [string, string, string])[] = [
   ['border-image-slice', 'border-image-slice: 1 2 3 4', '1 2 3 4'],
   ['border-image-width', '', '1'],
   ['border-image-width', 'border-image-width: 2 10px', '2 10px'],
+  // a math function, what it comes to below nought nought, and a length
+  // beside a percentage, as WPT's `border-image-width-computed` has them
+  [
+    'border-image-width',
+    'border-image-width: calc(20% + 10px) calc(-0.5em + 1px)',
+    'calc(20% + 10px) 0px',
+  ],
+  ['border-image-width', 'border-image-width: calc(2 * 3)', '6'],
   ['border-image-outset', '', '0'],
   ['border-image-outset', 'border-image-outset: 1 2px', '1 2px'],
+  ['border-image-outset', 'border-image-outset: 0px', '0px'],
+  [
+    'border-image-outset',
+    'border-image-outset: 0 calc(0.5em + 10px) 3 calc(-0.5em - 10px)',
+    '0 18px 3 0px',
+  ],
+  ['border-image-outset', 'border-image-outset: calc(10 - 5)', '5'],
   ['border-image-repeat', '', 'stretch'],
   ['border-image-repeat', 'border-image-repeat: round space', 'round space'],
   ['border-image-repeat', 'border-image-repeat: repeat', 'repeat'],

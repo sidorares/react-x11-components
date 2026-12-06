@@ -3098,7 +3098,7 @@ function trimEndThrough(box: Box): void {
   }
 }
 
-function collapsesThrough(box: Box): boolean {
+export function collapsesThrough(box: Box): boolean {
   if (box.kind !== 'block' || box.height !== 0) return false;
   if (box.lines?.length || establishesBFC(box)) return false;
   const min = resolveOrNull(box.style.minHeight, box.percentHeightBase);
@@ -3570,6 +3570,9 @@ function layoutChildren(
       pendingMargin = trimStart
         ? NO_MARGIN
         : joinStruts(collapsed, bottomOf(child));
+      if (!probing && isScroller(box)) {
+        COLLAPSED_END.set(child, y + marginOf(pendingMargin) - child.y);
+      }
       if (cleared) {
         afterClear = joinStruts(joinStruts(afterClear, top), bottomOf(child));
       }
@@ -3586,6 +3589,8 @@ function layoutChildren(
     // cleared, and empty: its margins collapse together, and what follows
     // collapses with them, a top margin that has clearance (CSS 2.1 8.3.1)
     cleared = moved && collapsesThrough(child);
+    // clearance parts its margins from those before it
+    if (cleared) COLLAPSED_END.delete(child);
     afterClear = cleared ? joinStruts(top, bottomOf(child)) : NO_MARGIN;
     clearTop = cleared ? marginOf(top) : 0;
     if (!probing) {
@@ -6985,6 +6990,15 @@ export function stretchHeight(box: Box): number | null {
  * item's own layout alone, and by `layoutPositioned` for an absolute box's
  * between two offsets.
  */
+/** How far below its top border edge the margins end that collapse
+ *  through an empty child of a scroll container (CSS 2.1, 8.3.1), those
+ *  before it with them: what its margin box reaches in the container's
+ *  in-flow bounds, as Blink counts it (`reachOf`, its block-end margin the
+ *  margin strut after it; css-overflow/scrollable-overflow-self-collapsing).
+ *  The box sits past the margins before it, and its own margins would have
+ *  reached past where those collapsed with them end. */
+export const COLLAPSED_END = new WeakMap<Box, number>();
+
 export const FLEXED_HEIGHT = new WeakMap<Box, number>();
 
 /**

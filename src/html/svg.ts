@@ -14,6 +14,7 @@
 // as `preserveAspectRatio` says, and clipped to it.
 import { parseDocument } from 'htmlparser2';
 import { Element, Text, cloneNode } from 'domhandler';
+import { pathLines, totalLength } from './scripts/svg-geometry.js';
 import type { AnyNode, ChildNode, ParentNode } from 'domhandler';
 import * as ntk from 'react-x11/ntk';
 import {
@@ -2682,6 +2683,108 @@ function placesByPercent(shapes: ShapeStyles | null): boolean {
   return false;
 }
 
+/** A shape's outline's length in user units, from its attributes as the
+ *  copy has worked them out, or null where one is no number. */
+function outlineLength(
+  attribs: Record<string, string>,
+  local: string,
+): number | null {
+  const n = (name: string): number => Number(attribs[name] ?? 0);
+  let length: number;
+  switch (local) {
+    case 'path':
+      length = totalLength(pathLines(attribs.d ?? ''));
+      break;
+    case 'line':
+      length = Math.hypot(n('x2') - n('x1'), n('y2') - n('y1'));
+      break;
+    case 'circle':
+      length = 2 * Math.PI * n('r');
+      break;
+    case 'ellipse':
+      length = ellipseLength(n('rx'), n('ry'));
+      break;
+    case 'rect': {
+      const w = n('width');
+      const h = n('height');
+      const rx = Math.min(Number(attribs.rx ?? attribs.ry ?? 0), w / 2);
+      const ry = Math.min(Number(attribs.ry ?? attribs.rx ?? 0), h / 2);
+      length = 2 * (w - 2 * rx) + 2 * (h - 2 * ry) + ellipseLength(rx, ry);
+      break;
+    }
+    case 'polyline':
+    case 'polygon': {
+      const p = (attribs.points ?? '')
+        .trim()
+        .split(/[\s,]+/)
+        .map(Number);
+      if (local === 'polygon' && p.length >= 2) p.push(p[0], p[1]);
+      length = totalLength([p.length % 2 ? p.slice(0, -1) : p]);
+      break;
+    }
+    default:
+      return null;
+  }
+  return Number.isFinite(length) && length >= 0 ? length : null;
+}
+
+/** The perimeter of an ellipse, by Ramanujan's second approximation. */
+function ellipseLength(rx: number, ry: number): number {
+  if (!(rx > 0) || !(ry > 0)) return 0;
+  const h = ((rx - ry) / (rx + ry)) ** 2;
+  return Math.PI * (rx + ry) * (1 + (3 * h) / (10 + Math.sqrt(4 - 3 * h)));
+}
+
+/**
+ * A shape's dash pattern and its offset, in an attribute or a `style`,
+ * scaled by its outline's length over its `pathLength` (SVG 2, 9.4.3), which
+ * `SvgView` reads nothing of. A `pathLength` of 0 is a factor of infinity,
+ * whose first dash is the whole outline; a negative one is an error.
+ */
+function scaleDashes(attribs: Record<string, string>, local: string): void {
+  const given = Number(attribs.pathLength ?? attribs.pathlength);
+  if (!Number.isFinite(given) || given < 0) return;
+  const length = outlineLength(attribs, local);
+  if (length === null) return;
+  const scaled = (value: string, list: boolean): string | null => {
+    const v = value.trim();
+    if (list && v.toLowerCase() === 'none') return null;
+    const parts = v
+      .split(/[\s,]+/)
+      .filter(Boolean)
+      .map(Number);
+    if (!parts.length || !parts.every(Number.isFinite)) return null;
+    if (given === 0) return list ? 'none' : '0';
+    return parts.map((p) => (p * length) / given).join(' ');
+  };
+  for (const [name, list] of [
+    ['stroke-dasharray', true],
+    ['stroke-dashoffset', false],
+  ] as const) {
+    const value = attribs[name];
+    if (value === undefined) continue;
+    const worked = scaled(value, list);
+    if (worked !== null) attribs[name] = worked;
+  }
+  if (attribs.style && /stroke-dash/i.test(attribs.style)) {
+    attribs.style = attribs.style
+      .split(';')
+      .map((declaration) => {
+        const colon = declaration.indexOf(':');
+        const name = declaration.slice(0, colon).trim().toLowerCase();
+        if (name !== 'stroke-dasharray' && name !== 'stroke-dashoffset') {
+          return declaration;
+        }
+        const worked = scaled(
+          declaration.slice(colon + 1).replace(/!\s*important\s*$/i, ''),
+          name === 'stroke-dasharray',
+        );
+        return worked === null ? declaration : `${name}:${worked}`;
+      })
+      .join(';');
+  }
+}
+
 /** A `style` that may declare a geometry property (`GEOMETRY_OF`). */
 const GEOMETRY_IN_STYLE = /(?:^|;)\s*(?:x|y|width|height|cx|cy|r|rx|ry|d)\s*:/i;
 
@@ -2755,6 +2858,13 @@ function lengthsToWorkOut(root: Element): boolean {
       const tag = child as Element;
       const local = localName(tag.name);
       if (OWN_UNITS.has(local)) continue;
+      // a dash pattern a `pathLength` scales (`scaleDashes`)
+      if (
+        tag.attribs.pathLength !== undefined ||
+        tag.attribs.pathlength !== undefined
+      ) {
+        return true;
+      }
       if (radiiToWorkOut(tag, local)) return true;
       const style = tag.attribs.style;
       if (style && GEOMETRY_IN_STYLE.test(style)) return true;
@@ -2956,6 +3066,103 @@ function needsExpanding(root: Element): boolean {
  * (`urlIds`): `SvgView` looks a reference up among the root's own
  * elements, so the drawing is drawn from a copy that has it (`copyTree`).
  */
+/** A `url()` the copy reads again (`readReferences`): one with a
+ *  percent-encoded id, or one a fallback follows. */
+const URL_TO_READ = /url\([^)]*(?:%[0-9a-f]{2}[^)]*\)|\)\s*\S)/i;
+
+/** The attributes besides a paint's that name an element by a `url()`. */
+const REFERRING_ATTRS = [
+  'clip-path',
+  'mask',
+  'filter',
+  'marker-start',
+  'marker-mid',
+  'marker-end',
+];
+
+/** A `url(#…)` and what follows it in a property's value. */
+const URL_REF = /^\s*url\(\s*(['"]?)#([^'")]*)\1\s*\)\s*(.*)$/is;
+
+/** A fragment's id as an element has it: percent-decoded (URL's
+ *  "percent-decode"), as a browser looks one up. */
+function decodedId(id: string): string {
+  if (!id.includes('%')) return id;
+  try {
+    return decodeURIComponent(id);
+  } catch {
+    return id;
+  }
+}
+
+/**
+ * A paint `SvgView` draws (SVG 2, 13.2): a `url()` to a paint server stays,
+ * by the id it decodes to, and one that names none is its fallback, or
+ * `none` where it has none. `SvgView` reads neither the fallback nor a
+ * percent-encoded id, and drew nothing for either. Null where it is no
+ * `url()`.
+ */
+function readPaint(
+  value: string,
+  find: (id: string) => Element | null,
+): string | null {
+  const m = URL_REF.exec(value);
+  if (!m) return null;
+  const id = decodedId(m[2]);
+  const fallback = m[3].trim();
+  const found = find(id);
+  const name = found ? localName(found.name) : '';
+  if (
+    name === 'lineargradient' ||
+    name === 'radialgradient' ||
+    name === 'pattern'
+  ) {
+    return fallback ? `url(#${id}) ${fallback}` : `url(#${id})`;
+  }
+  return fallback || 'none';
+}
+
+/** An element's `url()`s, in its attributes and its `style`, read as a
+ *  browser reads them: by the id they decode to, a paint by `readPaint`. */
+function readReferences(
+  attribs: Record<string, string>,
+  find: (id: string) => Element | null,
+): void {
+  const read = (name: string, value: string): string => {
+    if (name === 'fill' || name === 'stroke') {
+      return readPaint(value, find) ?? value;
+    }
+    const m = URL_REF.exec(value);
+    return m ? `url(#${decodedId(m[2])})${m[3] ? ` ${m[3]}` : ''}` : value;
+  };
+  for (const name of ['fill', 'stroke', ...REFERRING_ATTRS]) {
+    const value = attribs[name];
+    if (value !== undefined && value.includes('url(')) {
+      attribs[name] = read(name, value);
+    }
+  }
+  if (attribs.style?.includes('url(')) {
+    attribs.style = attribs.style
+      .split(';')
+      .map((declaration) => {
+        const colon = declaration.indexOf(':');
+        if (colon < 0) return declaration;
+        const name = declaration.slice(0, colon).trim().toLowerCase();
+        if (
+          name !== 'fill' &&
+          name !== 'stroke' &&
+          !REFERRING_ATTRS.includes(name)
+        ) {
+          return declaration;
+        }
+        const value = declaration.slice(colon + 1);
+        return value.includes('url(')
+          ? `${name}:${read(name, value)}`
+          : declaration;
+      })
+      .join(';');
+  }
+}
+
 function refersOutside(root: Element): boolean {
   let ids: Map<string, Element> | null = null;
   let outside = false;
@@ -3722,6 +3929,19 @@ function copyTree(
         if (group) return group;
       }
     }
+    // what its `url()`s name, by the id they decode to, and a paint's
+    // fallback where it names no paint server
+    if (
+      URL_TO_READ.test(attribs.fill ?? '') ||
+      URL_TO_READ.test(attribs.stroke ?? '') ||
+      (attribs.style && URL_TO_READ.test(attribs.style)) ||
+      REFERRING_ATTRS.some((name) => attribs[name]?.includes('%'))
+    ) {
+      readReferences(attribs, (id) => {
+        ids ??= idsUnder(root);
+        return ids.get(id) ?? elementById(documentOf(root), id);
+      });
+    }
     // what it names outside the root, which comes with it
     urlIds(el.name, attribs, (id) =>
       bring(id, resolve, depth, size, shapes?.of ?? null),
@@ -3781,6 +4001,10 @@ function copyTree(
         break;
       }
       filters.set(f.url, found);
+    }
+    // a dash pattern of a shape with a `pathLength` is of that length
+    if (attribs.pathLength !== undefined || attribs.pathlength !== undefined) {
+      scaleDashes(attribs, localName(el.name));
     }
     ancestry.push(handedOn(attribs));
     // a nested `<svg>` is a viewport of its own, which what it holds is a
