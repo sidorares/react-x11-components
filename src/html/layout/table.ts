@@ -30,6 +30,8 @@ import {
   measureIntrinsicWidth,
   moveContent,
   moveTo,
+  percentBaseInside,
+  percentHeightsIn,
   resolveEdges,
   setAsideOf,
   translate,
@@ -118,6 +120,7 @@ export function layoutTable(
     cut,
     !ctx.probing,
     ctx.engine,
+    ctx.probing ? null : cellsAgain(table, grid, columns, ctx),
   );
   if (cut < grid.rows.length) setRowsAside(table, grid, cut, height, ctx);
   return height;
@@ -452,20 +455,107 @@ function layoutCells(
     // went on a border-box height a second time, and a cell set 80px tall
     // was 100px. (Quirks mode takes every cell's height as a border box;
     // `<Html>` has no quirks mode.)
-    cell.box.height = natural[i];
-    const specified = resolveOrNull(cell.box.style.height, NaN);
-    if (specified !== null) {
-      const extra = cell.box.verticalExtra;
-      const set = Math.max(0, specified);
-      cell.box.height = Math.max(
-        cell.box.height,
-        cell.box.style.boxSizing === 'border-box'
-          ? Math.max(set, extra)
-          : set + extra,
-      );
-    }
+    cell.box.height = withOwnHeight(cell.box, natural[i]);
   }
   return natural;
+}
+
+/** A cell's height for its rows: its content's, `natural`, or a height it
+ *  sets, the greater (`layoutCells`). */
+function withOwnHeight(box: Box, natural: number): number {
+  const specified = resolveOrNull(box.style.height, NaN);
+  if (specified === null) return natural;
+  const extra = box.verticalExtra;
+  const set = Math.max(0, specified);
+  return Math.max(
+    natural,
+    box.style.boxSizing === 'border-box' ? Math.max(set, extra) : set + extra,
+  );
+}
+
+/**
+ * What lays a cell out again once its rows are placed, where what it holds
+ * takes a percentage of its height and that height is definite now, or
+ * null for a table where none can be: a cell with a height of its own, or
+ * one its rows made taller than its content in a table with a height of
+ * its own, has its content laid out in the height it comes to (Blink's
+ * `ComputeCellBlockSize`). Laid out once, in the height its content came
+ * to, a child `height: 100%` of a cell its table's height stretched was as
+ * tall as its own content, or nothing (WPT's
+ * percentage-sizing-of-table-cell-children). Returns the content height
+ * the second layout came to, or null where none ran.
+ */
+function cellsAgain(
+  table: Box,
+  grid: TableGrid,
+  columns: Columns,
+  ctx: LayoutContext,
+): ((i: number, height: number, natural: number) => number | null) | null {
+  const specified =
+    table.style.height !== AUTO || table.style.heightKeyword !== null;
+  if (!specified && !grid.cells.some((cell) => ownHeight(cell.box))) {
+    return null;
+  }
+  const { widths, spacing } = columns;
+  let rowWidth = spacing * Math.max(0, widths.length - 1);
+  for (const columnWidth of widths) rowWidth += columnWidth;
+  return (i, height, natural) => {
+    const cell = grid.cells[i];
+    const box = cell.box;
+    const grown = height > natural + 0.01;
+    const own = ownHeight(box);
+    if (!(own || (specified && grown))) return null;
+    if (!percentHeightsIn(box)) return null;
+    // a replaced box takes its percentages of a height the cell sets in
+    // both layouts, as Blink has it (`CalculateReplacedChildPercentageSize`),
+    // and laid out again here, a canvas `height: 200%` in a cell 50px tall
+    // its row made 100 was 200 tall (WPT's
+    // percent-height-replaced-in-percent-cell-003)
+    if (own && percentReplacedIn(box)) return null;
+    const inner = Math.max(0, height - box.verticalExtra);
+    // what it holds took its percentages of this height already
+    if (Math.abs(percentBaseInside(box) - inner) < 0.01) return null;
+    FLEXED_HEIGHT.set(box, inner);
+    try {
+      layoutSubtree(box, ctx, spannedWidth(widths, cell, spacing), rowWidth);
+    } finally {
+      FLEXED_HEIGHT.delete(box);
+    }
+    const content = CELL_CONTENT.get(box) ?? box.height;
+    box.height = withOwnHeight(box, content);
+    return content;
+  };
+}
+
+/** Whether a replaced box takes a percentage of a cell's height: one of
+ *  its own, or in an inline box or an anonymous block in it, which pass the
+ *  cell's height on. */
+function percentReplacedIn(box: Box): boolean {
+  for (const child of box.children) {
+    if (child.kind === 'replaced') {
+      const st = child.style;
+      if (
+        isPct(st.height) ||
+        isPct(st.minHeight) ||
+        (st.maxHeight !== 'none' && isPct(st.maxHeight))
+      ) {
+        return true;
+      }
+    } else if (
+      (child.kind === 'inline' ||
+        (child.el === null && child.kind === 'block')) &&
+      percentReplacedIn(child)
+    ) {
+      return true;
+    }
+  }
+  return false;
+}
+
+/** Whether a cell sets a height of its own, a length (Blink's
+ *  `is_constrained`). */
+function ownHeight(box: Box): boolean {
+  return resolveOrNull(box.style.height, NaN) !== null;
 }
 
 /** The rows' heights, and the rows and the cells placed, once every cell
@@ -483,6 +573,11 @@ function placeRows(
   keep: boolean,
   /** The text engine, which a vertical table's cells are lined up with. */
   engine: FontsLike | null = null,
+  /** What lays a cell out again in the height its rows give it
+   *  (`cellsAgain`). */
+  again:
+    | ((i: number, height: number, natural: number) => number | null)
+    | null = null,
 ): number {
   const { rows, cells } = grid;
   const { widths, columnX, gone, anyGone, spacing, rowSpacing } = columns;
@@ -701,6 +796,10 @@ function placeRows(
         width = columnX[end] + widths[end] - boxX;
       }
     }
+    // laid out again in that height, where what it holds takes a
+    // percentage of it, before its content is moved in it
+    const relaid = again?.(i, height, natural[i]) ?? null;
+    if (relaid !== null) natural[i] = relaid;
     const inner = cell.box.height;
     // `vertical-align` inside a cell moves the *content*, not the box: the
     // box fills the row, background and all, and the content sits top,
