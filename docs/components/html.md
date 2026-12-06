@@ -3738,6 +3738,10 @@ are read from `transform`, `viewBox` and each shape's own attributes
 element's font. Each element has its interface, `createSVGMatrix` and
 `createSVGPoint` among what an `<svg>` makes. A CSS transform on a shape does
 not count, since its matrices are read from the attribute.
+An `<svg>`'s `getIntersectionList`, `getEnclosureList`, `checkIntersection` and
+`checkEnclosure` go by the boxes of what a pointer could hit, cut by the clip
+paths around each, a `<use>`'s the box of what it draws; a shape's stroke and
+outline are not read, so a path whose box a rectangle meets is listed.
 Each outermost `<svg>`, an SVG document's root and one in a `<foreignObject>`
 among them, hears its own `load` after the window's, as Chromium dispatches
 it; an inner one hears none.
