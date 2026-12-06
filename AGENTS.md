@@ -9924,6 +9924,18 @@ shaded from** — the gradient, the current colour and the tile's device
 size — and a gradient that came to read anything else would have to join
 it.
 
+**But one that is lines is filled as lines** (`gradientLines`): a
+gradient straight across or down that is runs of one colour, opaque or
+none, repeated edge to edge, has each opaque run filled once a period, as
+long as the paint reaches the other way. microsoft.github.io/FreeHand lays a
+grid of 1px lines every 26px under its page, and each strip a scroll
+exposed was a megapixel of copies from blocks of its tiles, nearly all
+transparent: 571 ms of a scroll on a Mac, where the lines are 35. The runs
+are `gradientRuns`' own (`runsAlong`), so each pixel is the one a tile it
+fills has, which is what a block is copied from; a run it would shade sends
+the gradient to the blocks. A test turns the lines off
+(`gradientLinesOn`) to hold them, and the blocks, to the tiles.
+
 **The canvas is in the root element group** (CSS Compositing 1, 9.1.1;
 `paintDocument`, `paintFadedCanvas`). The root element's opacity fades
 the canvas's background with the rest of it, on a surface of the canvas's
@@ -10067,11 +10079,25 @@ list (`runsGraph`, asked before the group is painted), an `feImage`, or a
 `false` from the verb, which is remembered by the graph, goes to the read.
 Only an element whose list is one `url()` goes this way, and only a
 drawing's yet: a box's `url()` is compiled into a surface the box's size,
-which is no region's. Three things are load-bearing. **What `run` scales or
+which is no region's. **What is kept is kept by what the element draws, not
+by where it is or what else changed**: the graph, which is in the region's
+own pixels and says the same wherever a scroll moved the region by whole
+pixels, and the element's tree alone, as text (`soloSaid`) — the element
+and what in the drawing it names, not the rest of the drawing, which its
+tree's `<defs>` hold too — so a page that changes anything else, the
+drawing included, runs nothing, nor does a build or a scroll that makes
+every kept surface stale. FreeHand's script changes its page at every step
+of a scroll, and each step ran two graphs of 5 megapixels again. An element
+that draws what can arrive late (`DRAWS_LATE`: an image, text) goes by
+`treeGeneration()`, as before, and so does its bounding box, which is
+otherwise worked out once a copy (`drawingBox`). Four things are
+load-bearing. **What `run` scales or
 rounds, `filterGraphOf` scales or rounds the same**, or the two paths draw
 apart, and a test reads its numbers. **A slot the read path uses is never
 the graph's** (`'drawing filter graph'`): `group` marks a slot fresh, which
-the read path takes for a read under way. And **anything new `runFilter`
+the read path takes for a read under way. **Anything new the element's
+drawing reads that its tree does not say joins `DRAWS_LATE`**, or a change
+to it is drawn from the graph's last run. And **anything new `runFilter`
 learns about taint, `filterGraphOf` learns too.**
 
 **A backdrop is painted again, not read** (`paintBackdrop`,
