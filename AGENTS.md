@@ -6455,6 +6455,16 @@ closes a way out a DOM binding opens by accident:
   at half-float precision, until anything else draws. `markCanvas` drops
   them, so **anything new that writes a canvas's bytes goes through
   `markCanvas`**, or a page reads back what it put before the draw.
+- **A canvas draws an SVG `<img>` from a raster made before its `load`**
+  (`_svgRasterFor`): a canvas reads an `<img>`'s pixels at once
+  (`imagePixels`), and a drawing has none until it is drawn on a surface
+  and read back, a round trip on X11. So where a page's script has made a
+  canvas (`canvasSeen`, from the facade's `noteCanvas`), the document holds
+  one, or the `<img>` is in no document, the drawing is rasterized at its
+  natural size, and its `load` and the document's wait for it
+  (`_svgRastersWaiting`). A page that makes its canvas only once the image is
+  in finds the raster there only in those cases. **Anything new that hands
+  a page an `<img>`'s pixels at once reads `imagePixels`.**
 - **A WebGL context answers whatever is asked, and draws what the host
   draws for it** (`webgl.ts`, source text handed to `installDom`). Chrome
   has WebGL wherever it has a canvas, in software where there is no GPU, so a
