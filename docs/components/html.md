@@ -9393,7 +9393,8 @@ has its header row at the left with the rows under it.
   families a document brings with `@font-face` ([Fonts](#fonts)), the
   `font-variant` longhands
 - `font-kerning` and `font-feature-settings` (the font's own OpenType
-  features: small capitals where the font has them, none synthesized)
+  features: small capitals where the font has them, none synthesized; a
+  setting may be a math function, rounded to an integer and held at nought)
 - `text-shadow` (any number, blurred or hard)
 - `line-height`
 - `text-align` (with `justify`: a line but a paragraph's last, or one a forced
