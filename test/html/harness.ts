@@ -62,6 +62,8 @@ export async function scriptedPage(
   scale = 1,
   /** What the document starts with: '' for one in quirks mode. */
   doctype = '<!doctype html>',
+  /** What its stylesheets answer with, by the URL it asks for. */
+  sheets: Record<string, string> = {},
 ): Promise<{
   logs: string[];
   until(prefix: string): Promise<string>;
@@ -73,8 +75,12 @@ export async function scriptedPage(
       source: `${doctype}<html><head><style>body{margin:0}</style></head><body>${body}</body></html>`,
       partial: false,
       baseUrl: PAGE,
-      onResource: ({ url }: { url: string }) =>
-        images[url] ? { kind: 'image' as const, bytes: images[url] } : null,
+      onResource: ({ url, kind }: { url: string; kind: string }) =>
+        images[url]
+          ? { kind: 'image' as const, bytes: images[url] }
+          : kind === 'stylesheet' && sheets[url] !== undefined
+            ? { kind: 'stylesheet' as const, text: sheets[url] }
+            : null,
       scripts: {
         log: (level: string, text: string) =>
           void logs.push(`${level}: ${text}`),

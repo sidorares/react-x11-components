@@ -1702,6 +1702,31 @@ test('an animation frame callback another callback of the same frame cancelled d
   assert.equal(await settled(doc, 'out', (t) => t !== ''), 'false');
 });
 
+test("what an animation's finished promise asks of the frame runs in the frame that finished it, before a timeout it set", async () => {
+  // Web Animations 1, 4.4.19: "update animations and send events" updates
+  // a script's animation's finished state and checkpoints before the
+  // animation frame callbacks run, so a callback a finished promise's
+  // reaction asks for is in the same rendering update (WPT's
+  // raf-from-animation-event-serviced-in-same-rendering-update)
+  const doc = await hosted(
+    '<p id="out"></p><div id="t">t</div><script>' +
+      'var events = [];' +
+      'var anim = document.getElementById("t").animate([{ opacity: 0 }, { opacity: 1 }], { duration: 30 });' +
+      'anim.finished.then(function () {' +
+      '  events.push("finish");' +
+      '  setTimeout(function () { events.push("timeout"); done(); }, 0);' +
+      '  requestAnimationFrame(function () { events.push("raf"); done(); });' +
+      '});' +
+      'var left = 2;' +
+      'function done() { if (--left === 0) document.getElementById("out").textContent = events.join("|"); }' +
+      '</script>',
+  );
+  assert.equal(
+    await settled(doc, 'out', (t) => t !== ''),
+    'finish|raf|timeout',
+  );
+});
+
 test("a frame's window's timers run as it, and never once its frame is taken out", async () => {
   // WPT html/webappapis/timers/settimeout-detached-iframe; HTML 8.6: a
   // timer's task is its window's document's, which an event loop runs only
@@ -3040,6 +3065,28 @@ test('a SharedWorker that names a shared worker with other options connects to n
   assert.equal(
     await settled(doc, 'out', (t) => t !== '', 15000),
     'TypeError|first connected|other error',
+    doc.logs.join('\n'),
+  );
+});
+
+test('an Atomics.waitAsync promise settles with nothing else entering the page, at its timeout or at a notify', async () => {
+  // its promise is settled by a task of the runtime's own, whose reactions
+  // run only as the host enters the realm: the facade enters it while one
+  // waits (WPT's atomics-wait-async.https.any)
+  const doc = await hosted(
+    '<p id="out"></p><script>' +
+      'var ta = new Int32Array(new WebAssembly.Memory({ shared: true, initial: 1, maximum: 1 }).buffer);' +
+      'var timed = Atomics.waitAsync(ta, 0, 0, 10), told = Atomics.waitAsync(ta, 1, 0);' +
+      'var r = [timed.async, told.async];' +
+      'Promise.all([timed.value, told.value]).then(function (v) {' +
+      '  document.getElementById("out").textContent = r.concat(v).join("|");' +
+      '});' +
+      'setTimeout(function () { Atomics.notify(ta, 1); }, 30);' +
+      '</script>',
+  );
+  assert.equal(
+    await settled(doc, 'out', (t) => t !== '', 5000),
+    'true|true|timed-out|ok',
     doc.logs.join('\n'),
   );
 });

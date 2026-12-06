@@ -440,9 +440,18 @@ export function parseNumber(value: string, largest?: number): number | null {
   return Number.isFinite(n) ? n : null;
 }
 
-/** `opacity: 50%` is as legal as `opacity: .5`. */
-export function parseAlpha(value: string): number | null {
+/** `opacity: 50%` is as legal as `opacity: .5`, and `calc(90%)` as
+ *  `calc(0.9)`. A length in a calculation is read by `lengths`, the
+ *  element's units. */
+export function parseAlpha(
+  value: string,
+  lengths?: (token: string) => number | null,
+): number | null {
   const v = value.trim();
+  if (MATH.test(v)) {
+    const n = parseMathFactor(v, lengths);
+    return n === null ? null : Math.max(0, Math.min(1, n));
+  }
   const pct = v.endsWith('%');
   const n = parseNumber(pct ? v.slice(0, -1) : v);
   if (n === null) return null;

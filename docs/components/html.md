@@ -5661,8 +5661,10 @@ with no script in it, its initial `about:blank`, one a script writes into.
 Its `<style>` sheets are each under their `media`, and one of another type,
 disabled or under `print` styles nothing, as a page that sets a sheet's
 `media` reads at once.
-Not yet: there, as in the page, `device-width` is the frame's width, where
-`screen.width` is the page's.
+A `<link>`ed sheet styles it as the view that draws the frame loaded it, and
+one no view has loaded yet styles nothing.
+Its `device-width` and `device-height` are the screen's, the page's, as its
+`screen.width` is.
 A page that lays the frame's box out again is the frame's `resize`, and a
 `change` at each of its media query lists whose answer moved; a frame with
 no realm of its own has animation frame callbacks of its own, which run
@@ -8520,6 +8522,9 @@ under `transition-behavior: allow-discrete`, which runs it and has it go over
 half way (CSS Transitions 2) — `content-visibility` and `display` being the
 end that is not `hidden` or `none` all the while it runs, so what an accordion
 shuts is drawn as it shuts.
+A custom property that runs from or to no value, its guaranteed-invalid value,
+has none through that half of a discrete run, as one that is an `attr()` of a
+type its attribute is no value of.
 An element whose `display` goes to `none` starts no transition, but where
 `display` itself runs with `allow-discrete`, which keeps its box, and what
 runs beside it, to the end of the run: a popover or a menu faded out as it is
@@ -10009,6 +10014,11 @@ browser refuses it.
 What this cannot judge — a function it does not know, an `anchor()`, a value
 of more than the one function, a property whose type it does not know — is
 kept as it was written.
+But a property that takes one value takes nothing after the function, so
+`calc(10px) bla` in a `letter-spacing` is refused, whatever the function reads,
+where it had taken the place of the value before it.
+A `tab-size` is a number of spaces or a length, and one a math function comes
+to is held at nought; an `opacity`'s may be a percentage, `calc(90%)` 0.9.
 A `clamp()`'s bound may be `none` (CSS Values 5): `clamp(none, A, B)` is
 `min(A, B)` and `clamp(A, B, none)` is `max(A, B)`, in a colour's channel as
 much as in a length.
