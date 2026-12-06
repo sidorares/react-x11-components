@@ -995,7 +995,7 @@ test('an image is laid out at the size its header says before its decode lands, 
   }
 });
 
-test('a decode that comes to another size than its header said lays out at that one, and one that fails at none', async (t) => {
+test('a decode that comes to another size than its header said lays out at that one, and one that fails as a broken image', async (t) => {
   // the header is believed only until the pixels are in: a file whose
   // header lies, or that does not decode, is laid out as it decodes
   const decodes = holdDecodes(t, (bytes) =>
@@ -1015,8 +1015,9 @@ test('a decode that comes to another size than its header said lays out at that 
   assert.deepStrictEqual(doc.size('b'), [20, 10], 'still its header');
   assert.strictEqual(boxOf(doc.el(), 'p').y, 20, 'what follows moved up');
   await decodes.release();
-  await waitFor(() => assert.deepStrictEqual(doc.size('b'), [0, 0]));
-  assert.strictEqual(boxOf(doc.el(), 'p').y, 10, 'and up again');
+  // a broken image's icon, since it says nothing of what it is (HTML 15.4.2)
+  await waitFor(() => assert.deepStrictEqual(doc.size('b'), [16, 16]));
+  assert.strictEqual(boxOf(doc.el(), 'p').y, 26, 'and the icon');
   assert.strictEqual(await imagesDrawn(doc.el()), 1, 'only what decoded');
 });
 
@@ -1469,6 +1470,69 @@ test("a <picture>'s sources: a media that does not hold, a source after the <img
     {},
   );
   assert.deepStrictEqual(asked, ['a.png', 'b.png', 'any.png', 'd.png']);
+});
+
+test('a broken image is an icon’s box with no alt, its alt text where it has one, and nothing where its alt is empty', async () => {
+  // WPT's img-empty-alt-replaced, and HTML 15.4.2: one that says what it
+  // is draws it, one that says nothing is a broken image's icon, as
+  // Chromium's 16 pixels, and `alt=""` represents nothing
+  const { result, node } = await render(
+    '<style>.w { width: 50px; height: auto }</style>' +
+      '<p><img id="none" src="a.png"><img id="said" src="b.png" alt="a fox">' +
+      '<img id="empty" src="c.png" alt="">' +
+      '<img id="wide" class="w" src="d.png"><img id="sized" src="e.png" width="30" height="12">' +
+      '<img id="late" src="late.png"><img id="lateSaid" src="late2.png" alt="late fox"></p>',
+    400,
+    {
+      // the first five refused at once, as they are asked for; the last two
+      // a moment later, after the boxes were built waiting for them
+      onResource: (r: { url: string }) =>
+        r.url.includes('late')
+          ? new Promise((done) => setTimeout(() => done(null), 5))
+          : null,
+    },
+  );
+  void result;
+  for (let i = 0; i < 40; i += 1) {
+    await act(() => new Promise((done) => setTimeout(done, 10)));
+    const late = boxOf(view(node), 'lateSaid') as unknown as { kind: string };
+    if (late.kind !== 'replaced') break;
+  }
+  const doc = view(node);
+  const size = (id: string): [number, number] => {
+    const box = boxOf(doc, id) as unknown as {
+      kind: string;
+      width: number;
+      height: number;
+    };
+    assert.equal(box.kind, 'replaced', `#${id} is replaced`);
+    return [box.width, box.height];
+  };
+  // the UA sheet's `img { display: inline-block }` makes it a block of
+  // its text, as tall as a line of it
+  const text = (id: string): string => {
+    const box = boxOf(doc, id) as unknown as {
+      kind: string;
+      height: number;
+    };
+    assert.equal(box.kind, 'block', `#${id} is its alt text`);
+    assert.ok(box.height > 0, `#${id} takes room`);
+    const all = (b: { text?: string; children: unknown[] }): string =>
+      (b.text ?? '') +
+      b.children
+        .map((c) => all(c as { text?: string; children: unknown[] }))
+        .join('');
+    return all(box as unknown as { text?: string; children: unknown[] });
+  };
+  assert.deepStrictEqual(size('none'), [16, 16]);
+  assert.equal(text('said'), 'a fox');
+  assert.deepStrictEqual(size('empty'), [0, 0]);
+  // a width of its own keeps the icon's proportions, and attributes their own
+  assert.deepStrictEqual(size('wide'), [50, 50]);
+  assert.deepStrictEqual(size('sized'), [30, 12]);
+  // and one that fails once its box was built is built again so
+  assert.deepStrictEqual(size('late'), [16, 16]);
+  assert.equal(text('lateSaid'), 'late fox');
 });
 
 test('a choice that is declined is a declined image, and its src is not asked for in its place', async () => {
@@ -2422,6 +2486,50 @@ metric(
 );
 
 metric(
+  "an SVG image's fragment shows the view it names: an svgView() or a <view>",
+  async () => {
+    // SVG 2, 16.1.3: `image.svg#svgView(viewBox(…);preserveAspectRatio(…);
+    // transform(…))`, or the id of a `<view>`, puts its view in place of
+    // the root's, and the image's natural ratio is of it. A sprite of four
+    // quadrants was drawn whole whatever the fragment said
+    const squares = svgBytes(
+      `<svg ${SVG_NS} width="20" height="20" viewBox="0 0 20 20">` +
+        '<rect width="10" height="10" fill="#ff0000"/>' +
+        '<rect x="10" width="10" height="10" fill="#00aa00"/>' +
+        '<rect y="10" width="10" height="10" fill="#0000ff"/>' +
+        '<rect x="10" y="10" width="10" height="10" fill="#ffff00"/>' +
+        '<view id="low" viewBox="0 10 10 10"/>' +
+        '<view id="bad" viewBox="0 0 -1 10"/></svg>',
+    );
+    const views = {
+      top: 'squares.svg#svgView(viewBox(10,0,10,10))',
+      stretched:
+        'squares.svg#svgView(preserveAspectRatio(none)%3BviewBox(10,10,10,10))',
+      scaled: 'squares.svg#svgView(transform(scale(2)))',
+      low: 'squares.svg#low',
+      bad: 'squares.svg#bad',
+    };
+    const { result } = await renderWithBytes(
+      '<style>body{margin:0} img{display:block;width:20px;height:20px}' +
+        ' .wide{width:40px}</style>' +
+        `<img src="${views.top}"><img class="wide" src="${views.stretched}">` +
+        `<img src="${views.scaled}"><img src="${views.low}">` +
+        `<img src="${views.bad}">`,
+      Object.fromEntries(Object.values(views).map((v) => [v, squares])),
+    );
+    const ctx = result.ctx;
+    await expectPixel(ctx, 3, 3, '#00aa00', { message: 'a viewBox()' });
+    await expectPixel(ctx, 16, 16, '#00aa00', { message: 'all of it' });
+    await expectPixel(ctx, 3, 23, '#ffff00', { message: 'stretched' });
+    await expectPixel(ctx, 36, 36, '#ffff00', { message: 'across' });
+    await expectPixel(ctx, 16, 56, '#ff0000', { message: 'a transform()' });
+    await expectPixel(ctx, 10, 70, '#0000ff', { message: 'a <view>' });
+    await expectPixel(ctx, 3, 83, '#ff0000', { message: 'an invalid one' });
+    await expectPixel(ctx, 16, 96, '#ffff00', { message: "is the root's" });
+  },
+);
+
+metric(
   "a percentage in a stroke's dashes, its offset and its width is of the viewport's diagonal, in an attribute and a rule",
   async () => {
     // SVG 2, 13.5.6: each is a <length-percentage>, a percentage of the
@@ -2505,6 +2613,37 @@ metric(
     await expectPixel(ctx, 35, 45, '#ffffff', {
       message: "and the svg's width",
     });
+  },
+);
+
+metric(
+  "a shape's pathLength scales its dash pattern and its offset, in an attribute and a rule",
+  async () => {
+    // SVG 2, 9.4.3: `pathLength` says how long the author takes the outline
+    // to be, and a dash pattern is laid along it in those units; 0 is a
+    // factor of infinity, whose first dash is all of it. `SvgView` reads
+    // nothing of it, so every dash was its length in user units
+    const { result } = await renderWithBytes(
+      '<style>body{margin:0} svg{display:block}' +
+        ' .l{stroke-dasharray:1 1}</style>' +
+        '<svg width="100" height="60">' +
+        '<path d="M0 10 H100" pathLength="10" stroke-dasharray="2 8"' +
+        ' stroke="#00aa00" stroke-width="10"/>' +
+        '<line class="l" x1="0" y1="30" x2="100" y2="30" pathLength="4"' +
+        ' stroke="#0000ff" stroke-width="10"/>' +
+        '<path d="M0 50 H100" pathLength="0" stroke-dasharray="1 9"' +
+        ' stroke="#00aa00" stroke-width="10"/></svg>',
+      {},
+    );
+    const ctx = result.ctx;
+    await expectPixel(ctx, 10, 10, '#00aa00', { message: 'a dash of 2 in 10' });
+    await expectPixel(ctx, 50, 10, '#ffffff', { message: 'and its gap' });
+    await expectPixel(ctx, 10, 30, '#0000ff', {
+      message: "a rule's, of 1 in 4",
+    });
+    await expectPixel(ctx, 35, 30, '#ffffff', { message: 'its gap' });
+    await expectPixel(ctx, 60, 30, '#0000ff', { message: 'its next dash' });
+    await expectPixel(ctx, 90, 50, '#00aa00', { message: 'a pathLength of 0' });
   },
 );
 

@@ -149,6 +149,7 @@ import {
   containsOutOfFlow,
   viewBoxOf,
   isInlineLevel,
+  relativeOffset,
 } from './layout/block.js';
 import { containingParent, REPEATED } from './layout/multicol.js';
 import { LEGEND_PLACE, legendsPlaced } from './layout/fieldset.js';
@@ -9279,6 +9280,9 @@ function paintFlow(
   ) {
     paintCollapsedBorders(ctx, box, options);
   }
+  if (box.kind === 'table-row' || box.kind === 'table-cell') {
+    paintPartBorders(ctx, box, options);
+  }
   paintLater(ctx, floats, options, true);
   // a hidden box's text is drawn in no ink, so that a visible element's in
   // it is drawn (`runFor`)
@@ -12256,6 +12260,112 @@ function roundedRect(
     curveTo(right, y + q * k, right - b * k, y, right - b, y);
   }
   ctx.closePath!();
+}
+
+/**
+ * A rounded rectangle as `roundedRect` lays it down, as a polygon of points
+ * from its top left: what reads a box's corners as a shape rather than
+ * drawing them, a float's area (`float-shape.ts`), takes a shaped corner
+ * from here, so the two cannot come apart. Each curve is cut into lines a
+ * pixel or so long, and no fewer than eight.
+ */
+export function roundedPolygon(
+  x: number,
+  y: number,
+  w: number,
+  h: number,
+  c: Corners,
+): number[] {
+  const subpaths: number[][] = [];
+  let out: number[] = [];
+  let px = x;
+  let py = y;
+  const to = (ax: number, ay: number): void => {
+    out.push(ax, ay);
+    px = ax;
+    py = ay;
+  };
+  const path = {
+    moveTo(ax: number, ay: number): void {
+      out = [];
+      subpaths.push(out);
+      to(ax, ay);
+    },
+    lineTo: to,
+    bezierCurveTo(
+      c1x: number,
+      c1y: number,
+      c2x: number,
+      c2y: number,
+      ex: number,
+      ey: number,
+    ): void {
+      const reach =
+        Math.hypot(c1x - px, c1y - py) + Math.hypot(ex - c2x, ey - c2y);
+      const n = Math.min(256, Math.max(8, Math.ceil(reach)));
+      const sx = px;
+      const sy = py;
+      for (let k = 1; k <= n; k += 1) {
+        const t = k / n;
+        const u = 1 - t;
+        const a = u * u * u;
+        const b = 3 * u * u * t;
+        const d = 3 * u * t * t;
+        const e = t * t * t;
+        out.push(
+          a * sx + b * c1x + d * c2x + e * ex,
+          a * sy + b * c1y + d * c2y + e * ey,
+        );
+      }
+      px = ex;
+      py = ey;
+    },
+    closePath(): void {},
+  };
+  roundedRect(path as unknown as PaintContext, x, y, w, h, c, true);
+  if (subpaths.length < 2) return subpaths[0] ?? [];
+  // a moved edge is the rectangle and each corner's region cut out of it
+  // (`offsetEdge`): the region holds the rectangle's corner, and its other
+  // points, from the side before the corner to the side after, are that
+  // corner in one outline
+  const corners: Pt[] = [
+    [x, y],
+    [x + w, y],
+    [x + w, y + h],
+    [x, y + h],
+  ];
+  // how far a point is from the side before each corner, clockwise
+  const before = [
+    (p: Pt) => Math.abs(p[0] - x),
+    (p: Pt) => Math.abs(p[1] - y),
+    (p: Pt) => Math.abs(p[0] - x - w),
+    (p: Pt) => Math.abs(p[1] - y - h),
+  ];
+  const spliced: (Pt[] | null)[] = [null, null, null, null];
+  for (const sub of subpaths.slice(1)) {
+    const pts: Pt[] = [];
+    for (let k = 0; k + 1 < sub.length; k += 2) pts.push([sub[k], sub[k + 1]]);
+    for (let i = 0; i < 4; i += 1) {
+      const isCorner = (q: Pt): boolean =>
+        Math.abs(q[0] - corners[i][0]) < 1e-6 &&
+        Math.abs(q[1] - corners[i][1]) < 1e-6;
+      const at = pts.findIndex(isCorner);
+      if (at < 0) continue;
+      // the corner, which a closed region can hold twice, is no part of it
+      const rest = [...pts.slice(at + 1), ...pts.slice(0, at)].filter(
+        (q) => !isCorner(q),
+      );
+      if (rest.length && before[i](rest[0]) > before[i](rest[rest.length - 1]))
+        rest.reverse();
+      spliced[i] = rest;
+      break;
+    }
+  }
+  const outline: number[] = [];
+  for (let i = 0; i < 4; i += 1) {
+    for (const [qx, qy] of spliced[i] ?? [corners[i]]) outline.push(qx, qy);
+  }
+  return outline;
 }
 
 /**
@@ -17012,7 +17122,9 @@ function paintBorderImage(
     if (w === 'auto') return slices[i] * scale;
     if (typeof w === 'number') return w;
     if ('times' in w) return w.times * borders[i];
-    return resolve(w, i % 2 ? aw : ah);
+    // a math function's sum of a length and a percentage, below nought
+    // where the area is small, is nought
+    return Math.max(0, resolve(w, i % 2 ? aw : ah));
   });
   // widths that overlap across the area are scaled down together
   const f = Math.min(
@@ -18218,6 +18330,77 @@ function paintSculpted(
   return true;
 }
 
+/** Rows `r0` to `r1` and columns `c0` to `c1` of a table's grid, ends
+ *  out, and how far a relative offset moved what is in them. */
+interface GridPart {
+  r0: number;
+  r1: number;
+  c0: number;
+  c1: number;
+  dx: number;
+  dy: number;
+}
+
+/** Whether a segment of a collapsed grid is on the edge of a part of it or
+ *  inside it: a row line from `r0` to `r1` across one of its columns, or a
+ *  column line from `c0` to `c1` down one of its rows. */
+function aroundPart(
+  at: GridPart,
+  row: number,
+  column: number,
+  horizontal: boolean,
+): boolean {
+  return horizontal
+    ? column >= at.c0 && column < at.c1 && row >= at.r0 && row <= at.r1
+    : row >= at.r0 && row < at.r1 && column >= at.c0 && column <= at.c1;
+}
+
+/**
+ * The collapsed borders around a table row or a cell painted as a layer of
+ * its own — a positioned one — over the backgrounds it paints then, which
+ * would cover the borders the table painted with its flow: Blink paints a
+ * self-painting row's or cell's collapsed borders with it (crbug.com/
+ * 1180773; css-tables/collapsed-border-positioned-tr-td). Moved as far as
+ * its relative offset and its row's moved it, where the table's grid is
+ * not.
+ */
+function paintPartBorders(
+  ctx: PaintContext,
+  part: Box,
+  options: PaintOptions,
+): void {
+  const row = part.kind === 'table-row' ? part : part.parent;
+  if (!row || row.kind !== 'table-row') return;
+  const table =
+    row.parent?.kind === 'table-row-group' ? row.parent.parent : row.parent;
+  if (!table || table.kind !== 'table' || !table.collapsed) return;
+  if (table.style.visibility !== 'visible') return;
+  let r0 = Infinity;
+  let r1 = -Infinity;
+  let c0 = Infinity;
+  let c1 = -Infinity;
+  for (const cell of tableGrid(table).cells) {
+    if (
+      part.kind === 'table-cell' ? cell.box !== part : cell.box.parent !== row
+    )
+      continue;
+    r0 = Math.min(r0, cell.row);
+    r1 = Math.max(r1, cell.row + cell.rowSpan);
+    c0 = Math.min(c0, cell.column);
+    c1 = Math.max(c1, cell.column + cell.colSpan);
+  }
+  if (!(r1 > r0 && c1 > c0)) return;
+  let dx = 0;
+  let dy = 0;
+  for (let at: Box | null = part; at && at !== table; at = at.parent) {
+    if (at.style.position !== 'relative') continue;
+    const [x, y] = relativeOffset(at);
+    dx += x;
+    dy += y;
+  }
+  paintCollapsedBorders(ctx, table, options, { r0, r1, c0, c1, dx, dy });
+}
+
 /**
  * A table's collapsed borders: one per segment of its grid, centred on the
  * line, reaching across the borders it meets at either end. The winners
@@ -18230,12 +18413,15 @@ function paintCollapsedBorders(
   ctx: PaintContext,
   table: Box,
   options: PaintOptions,
+  /** Only the segments around these rows and columns, moved by this much:
+   *  a part painted as a layer of its own (`paintPartBorders`). */
+  within: GridPart | null = null,
 ): void {
   const grid = table.collapsed!;
   const { rows: R, columns: C, lineX, lineY, horizontal, vertical } = grid;
   if (lineX.length !== C + 1 || lineY.length !== R + 1) return;
-  const ox = table.x + options.originX;
-  const oy = table.y + options.originY;
+  const ox = table.x + options.originX + (within?.dx ?? 0);
+  const oy = table.y + options.originY + (within?.dy ?? 0);
   const widthOf = (b: CollapsedBorder | null): number => (b ? b.width : 0);
   const h = (line: number, c: number): number =>
     c < 0 || c >= C ? 0 : widthOf(horizontal[line * C + c]);
@@ -18316,6 +18502,7 @@ function paintCollapsedBorders(
   );
   for (const s of segments) {
     if (isTransparent(s.border.color)) continue;
+    if (within && !aroundPart(within, s.row, s.column, s.horizontal)) continue;
     if (!clampRect(options, s.x, s.y, s.w, s.h)) continue;
     ctx.fillStyle = s.border.color;
     fillEdge(ctx, options, s.x, s.y, s.w, s.h, s.border.style, s.horizontal);

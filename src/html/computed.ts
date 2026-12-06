@@ -85,6 +85,7 @@ import { colorFormText, rgbaOf } from './css/color.js';
 import { parseUrl, writtenFamilyText, resolutionOf } from './css/parse.js';
 import { closingParen } from './css/vars.js';
 import { gradientText } from './css/image-text.js';
+import { webkitRadiusText } from './css/borders-specified.js';
 
 /** What a layout made of an element's principal box, in device pixels:
  *  its border box's size, and its margins, borders and padding. */
@@ -2662,6 +2663,15 @@ function textDecorationText(
  * `grid` and `grid-template`, whose tracks resolve to what a layout came to,
  * and what a style holds nothing of.
  */
+/** `border-radius` as it computes: its corners across, and down after a
+ *  slash where they differ. */
+function radiusText(style: ComputedStyle, scale: number): string {
+  const across = style.borderRadius.map((r) => len(r, scale));
+  if (!style.borderRadiusY) return shortest(across);
+  const down = style.borderRadiusY.map((r) => len(r, scale));
+  return `${shortest(across)} / ${shortest(down)}`;
+}
+
 const SHORTHANDS: Record<string, Composer> = {
   // CSS Overflow 4's line clamp and flow-relative overflow, which no box
   // reads from here and few pages ask for, composed as they are read
@@ -2737,12 +2747,10 @@ const SHORTHANDS: Record<string, Composer> = {
     );
   },
   border: everyEdge(SIDES),
-  'border-radius': (_, style, scale) => {
-    const across = style.borderRadius.map((r) => len(r, scale));
-    if (!style.borderRadiusY) return shortest(across);
-    const down = style.borderRadiusY.map((r) => len(r, scale));
-    return `${shortest(across)} / ${shortest(down)}`;
-  },
+  'border-radius': (_, style, scale) => radiusText(style, scale),
+  // which says two circular corners in three, its two being one ellipse
+  '-webkit-border-radius': (_, style, scale) =>
+    webkitRadiusText(radiusText(style, scale)),
   'border-spacing': (_, style, scale) =>
     pair(px(style.borderSpacing, scale), px(style.borderSpacingY, scale)),
   'corner-shape': (_, style) =>
@@ -2873,9 +2881,8 @@ const SHORTHANDS: Record<string, Composer> = {
     ),
   'border-image-outset': (_, style, scale) =>
     shortest(
-      // nothing, which the initial value is, as a number, as Chrome has it
       style.borderImage.outset.map((o) =>
-        typeof o !== 'number' ? num(o.times) : o === 0 ? '0' : px(o, scale),
+        typeof o !== 'number' ? num(o.times) : px(o, scale),
       ),
     ),
   'border-image-repeat': (_, style) => pair(...style.borderImage.repeat),

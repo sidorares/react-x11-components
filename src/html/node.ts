@@ -1373,12 +1373,27 @@ interface ScrollAnchor {
   el: Element | null;
   text: number;
   /** Its bounding rect's corner against the scrollport's, in device
-   *  pixels. */
+   *  pixels: its block-start edge's, across for a scroller of a vertical
+   *  writing mode (`_blockAxis`). */
   x: number;
   y: number;
+  /** Whether it is anchored across the page, the block axis of a vertical
+   *  writing mode, and the block-start edge is its right (`-rl`). */
+  across: boolean;
+  rl: boolean;
   /** What a change to which on the path from the anchor up to the
    *  scroller suppresses the adjustment (2.4): each box's own. */
   keys: string[];
+}
+
+/** A rectangle of a box, as the box lays it out, on the page: through the
+ *  turn of each frame around it, and of its own where it is a frame, whose
+ *  own rect is in the axes it turns (`pageRectOf`). */
+function anchorOnPage(box: Box, rect: Rect): Rect {
+  const own = FRAME_ROOTS.has(box)
+    ? pageRectOf(box, rect, frameTurn(box))
+    : rect;
+  return onPage(box, own);
 }
 
 interface WarmingFonts {
@@ -4683,6 +4698,19 @@ export class HtmlViewNode extends Node {
         (kinds ??= new Set()).add(el);
       }
     }
+    // and an `<img>` built waiting for an image that could not be had, whose
+    // box is another now: its alt text, or a broken image's icon where it
+    // has no size of its own (`brokenAlt` in the builder). One of `alt=""`
+    // is the empty box it was, and one its attributes size is that size
+    for (const box of tree.awaiting) {
+      const el = box.el;
+      if (!el || tagOf(el) !== 'img') continue;
+      const alt = attr(el, 'alt');
+      const another = alt
+        ? true
+        : alt === undefined && !box.intrinsic?.width && !box.intrinsic?.height;
+      if (another && this._imageBroken(el)) (kinds ??= new Set()).add(el);
+    }
     return kinds;
   }
 
@@ -4980,6 +5008,7 @@ export class HtmlViewNode extends Node {
         kept.scale === this._scale &&
         kept.fonts === fonts &&
         kept.cascade.xml === isXmlDocument(this._source.document) &&
+        kept.cascade.quirks === isQuirksDocument(this._source.document) &&
         (kept.cascade === this._styledWith ||
           kept.cascade === this._acrossSheets);
       this._cascade = new Cascade(
@@ -4999,6 +5028,7 @@ export class HtmlViewNode extends Node {
         shadows,
         kept?.cascade ?? null,
         isXmlDocument(this._source.document),
+        isQuirksDocument(this._source.document),
       );
       this._acrossSheets = across ? this._cascade : null;
       this._cascade.laidOutSize = this._laidOutSize;
@@ -6520,6 +6550,7 @@ export class HtmlViewNode extends Node {
           scale: this._scale,
           imageSize: (el, style) =>
             this._videoSizes.get(el) ?? this._imageSize(el, style),
+          imageBroken: (el) => this._imageBroken(el),
           holdsDocument: (el) =>
             this._resources.holdsDocument(imageUrlOf(el) ?? ''),
           framed: (el) => this._props().framed?.(el) ?? false,
@@ -7176,7 +7207,6 @@ export class HtmlViewNode extends Node {
     const tree = this._tree;
     if (!tree || this._laidOutWidth < 0 || this._questioned) return;
     if (this._partial || target * 2 < this.abs.width) return;
-    if (tree.vertical) return;
     let anchors: ScrollAnchor[] | null = null;
     if (!this._frameAnchor && this._pane()) {
       const anchor = this._selectAnchor(tree, null);
@@ -7202,7 +7232,11 @@ export class HtmlViewNode extends Node {
    *  string. */
   private _scrolledTo(): string {
     const pane = this._pane();
-    let at = pane ? String(this._heldDown() ?? pane.scrollY) : '';
+    // across as well as down: a page of a vertical writing mode scrolls
+    // its blocks across
+    let at = pane
+      ? `${this.heldScrollX() ?? pane.scrollX},${this._heldDown() ?? pane.scrollY}`
+      : '';
     for (const offset of this._scrollOffsets.values()) {
       at += `|${offset.x},${offset.y}`;
     }
@@ -7230,17 +7264,21 @@ export class HtmlViewNode extends Node {
     const box = scroller ? this._scrollerOf(scroller) : null;
     if (scroller && !box) return null;
     if (box && this._excludedAnchor(box, null)) return null;
+    // a scroller inside a vertical writing mode's frame is laid out in the
+    // frame's axes, which its scrollport is not measured in yet
+    if (box && tree.vertical && frameOfBox(box)) return null;
     // a snap container snaps again to what it was snapped to after a
     // layout (`_resnap`), which is its own way of keeping what it shows
     if (box ? box.style.scrollSnapType : this._viewportSnap()) return null;
     const port = this._anchorPort(box);
-    // anchored along the block axis alone, and not at the start of it
-    if (!port || port.offsetY === 0) return null;
     const root = box ?? tree.root;
+    const { across, rl } = this._blockAxis(tree, box);
+    // anchored along the block axis alone, and not at the start of it
+    if (!port || (across ? port.offsetX : port.offsetY) === 0) return null;
     if (!box && this._excludedAnchor(root, null)) return null;
     const anchor = this._anchorIn(tree, root, box, port, 0);
     if (!anchor) return null;
-    const rect = this._anchorCorner(tree, anchor);
+    const rect = this._anchorCorner(tree, anchor, rl);
     if (!rect) return null;
     let text = -1;
     const el = anchor.el;
@@ -7255,7 +7293,30 @@ export class HtmlViewNode extends Node {
       text,
       x: rect.x - port.startX,
       y: rect.y - port.startY,
+      across,
+      rl,
       keys: suppressionKeys(anchor, box ?? tree.root),
+    };
+  }
+
+  /**
+   * Which way a scroller's content runs its blocks, which is the axis its
+   * anchor is kept along (CSS Scroll Anchoring 1, 2.3): across the page
+   * for a vertical writing mode — the principal one for the viewport
+   * (`_principalWritingMode`) — with its block start at
+   * the right for `vertical-rl` and `sideways-rl`, and down it otherwise.
+   */
+  private _blockAxis(
+    tree: BoxTree,
+    scroller: Box | null,
+  ): { across: boolean; rl: boolean } {
+    if (!tree.vertical) return { across: false, rl: false };
+    const mode = scroller
+      ? scroller.style.writingMode
+      : this._principalWritingMode();
+    return {
+      across: mode !== 'horizontal-tb',
+      rl: mode === 'vertical-rl' || mode === 'sideways-rl',
     };
   }
 
@@ -7279,9 +7340,12 @@ export class HtmlViewNode extends Node {
     const across = this._scrollportOf(scroller, false);
     let top = down.start;
     let offsetY = down.offset;
+    const left = across.start;
+    const offsetX = across.offset;
     if (!scroller) {
       // where a page's scroll down is held for the pane's next pass, as the
-      // page reads it (`pageScrollY`)
+      // page reads it (`pageScrollY`); one across is the scrolled origin's
+      // (`_scrolledOrigin`)
       const pane = this._pane();
       if (!pane) return null;
       const held = this._heldDown();
@@ -7293,13 +7357,13 @@ export class HtmlViewNode extends Node {
     const [pt, pb] = this._scrollPadding(scroller, true, down.size);
     const [pl, pr] = this._scrollPadding(scroller, false, across.size);
     return {
-      left: across.start + pl,
+      left: left + pl,
       top: top + pt,
-      right: across.start + across.size - pr,
+      right: left + across.size - pr,
       bottom: top + down.size - pb,
-      startX: across.start,
+      startX: left,
       startY: top,
-      offsetX: across.offset,
+      offsetX,
       offsetY,
     };
   }
@@ -7371,6 +7435,12 @@ export class HtmlViewNode extends Node {
    *  what overflows it where it does not clip that, an inline box's or a
    *  text's fragments. */
   private _anchorRect(tree: BoxTree, box: Box): Rect | null {
+    const rect = this._anchorRectInFrame(tree, box);
+    // on the page, where a vertical writing mode's frame turns the box
+    return rect && tree.vertical ? anchorOnPage(box, rect) : rect;
+  }
+
+  private _anchorRectInFrame(tree: BoxTree, box: Box): Rect | null {
     if (box.kind === 'inline' || box.kind === 'text') {
       return this._fragmentsOf(tree, box)?.all ?? null;
     }
@@ -7395,11 +7465,19 @@ export class HtmlViewNode extends Node {
   private _anchorCorner(
     tree: BoxTree,
     box: Box,
+    rl = false,
   ): { x: number; y: number } | null {
-    if (box.kind === 'inline' || box.kind === 'text') {
-      return this._fragmentsOf(tree, box)?.all ?? null;
-    }
-    return { x: box.x, y: box.y };
+    let rect: Rect | null =
+      box.kind === 'inline' || box.kind === 'text'
+        ? (this._fragmentsOf(tree, box)?.all ?? null)
+        : { x: box.x, y: box.y, width: box.width, height: box.height };
+    if (!rect) return null;
+    if (!tree.vertical) return { x: rect.x, y: rect.y };
+    // on the page, and at the block-start edge, which is the right one for
+    // a flow that runs its blocks right to left: an anchor that grows
+    // towards the left moves nothing it is kept by
+    rect = anchorOnPage(box, rect);
+    return { x: rl ? rect.x + rect.width : rect.x, y: rect.y };
   }
 
   /** An element's own text boxes in tree order: what finds a text anchor
@@ -7486,11 +7564,15 @@ export class HtmlViewNode extends Node {
       ) {
         continue;
       }
-      const rect = this._anchorCorner(tree, box);
+      // a scroller whose writing mode turned since keeps nothing
+      const axis = this._blockAxis(tree, scroller);
+      if (axis.across !== anchor.across || axis.rl !== anchor.rl) continue;
+      const rect = this._anchorCorner(tree, box, anchor.rl);
       const port = this._anchorPort(scroller);
       if (!rect || !port) continue;
-      const dy = rect.y - port.startY - anchor.y;
-      if (Math.abs(dy) < 0.01) continue;
+      const dx = anchor.across ? rect.x - port.startX - anchor.x : 0;
+      const dy = anchor.across ? 0 : rect.y - port.startY - anchor.y;
+      if (Math.abs(dx) < 0.01 && Math.abs(dy) < 0.01) continue;
       if (scroller) {
         const state = scrollStateOf(scroller);
         const s = this._scale;
@@ -7498,12 +7580,12 @@ export class HtmlViewNode extends Node {
         const was = this._layoutScrolling;
         this._layoutScrolling = true;
         try {
-          this._scrollBox(scroller, state.x / s, (state.y + dy) / s);
+          this._scrollBox(scroller, (state.x + dx) / s, (state.y + dy) / s);
         } finally {
           this._layoutScrolling = was;
         }
       } else {
-        this._anchorViewportBy(dy);
+        this._anchorViewportBy(dx, dy);
       }
     }
   }
@@ -7524,25 +7606,30 @@ export class HtmlViewNode extends Node {
    *  moved: in core's pass the pane's own anchoring takes it
    *  (`anchorScrollBy`), and outside one it is a scroll the pane is handed
    *  as a page's is, held for its next pass where it cannot take it yet. */
-  private _anchorViewportBy(dy: number): void {
+  private _anchorViewportBy(dx: number, dy: number): void {
     const pane = this._pane();
     if (!pane) return;
     const root = this.root as { _inFlush?: boolean } | null;
     if (root?._inFlush && this._anchors()) {
       (
         this as unknown as { anchorScrollBy(dx: number, dy: number): boolean }
-      ).anchorScrollBy(0, dy);
+      ).anchorScrollBy(dx, dy);
       return;
     }
     const scale = pane.scale || 1;
-    const x = this.heldScrollX() ?? pane.scrollX;
+    const mostX = Math.max(0, this._documentWidth - pane.abs.width);
+    const x = Math.min(
+      Math.max(0, (this.heldScrollX() ?? pane.scrollX) + dx),
+      mostX,
+    );
     const most = Math.max(0, this._documentHeight - pane.abs.height);
     const y = Math.min(
       Math.max(0, (this._heldDown() ?? pane.scrollY) + dy),
       most,
     );
     pane.scrollTo({ x: x / scale, y: y / scale });
-    this.oweScrollDown(y / scale);
+    if (dx) this.oweScrollReach(x / scale);
+    if (dy) this.oweScrollDown(y / scale);
   }
 
   /** How far down the document what can be seen of it reaches: the bottom
@@ -8123,6 +8210,14 @@ export class HtmlViewNode extends Node {
    *  source shows of it (`_choose`), or what the element names. */
   private _imageUrl(el: Element): string | undefined {
     return choosesSource(el) ? this._images.shown(el)?.url : imageUrlOf(el);
+  }
+
+  /** Whether an `<img>`'s image could not be had: what it shows was asked
+   *  for and came to nothing, which the box it is built as says
+   *  (`imageBroken`). */
+  private _imageBroken(el: Element): boolean {
+    const url = this._imageUrl(el);
+    return !!url && this._resources.state(url) === 'failed';
   }
 
   /**
@@ -27859,6 +27954,19 @@ function lengthsThatDiffer(was: ComputedStyle, now: ComputedStyle): number {
  * gallery draws a slide's `::after` `width` in `vw`, turned by a `translate`
  * in `vw`, and each step of a drag built the boxes for the two together.
  */
+/** Whether a style's corners shape what goes round its box: a float whose
+ *  `shape-outside` is a box alone, which is rounded and shaped as the box's
+ *  corners are. */
+function shapedByCorners(style: ComputedStyle): boolean {
+  const shape = style.shapeOutside;
+  return (
+    style.float !== 'none' &&
+    shape !== null &&
+    typeof shape === 'object' &&
+    shape.shape === null
+  );
+}
+
 function hoverChange(
   was: ComputedStyle,
   now: ComputedStyle,
@@ -27909,6 +28017,9 @@ function hoverChange(
       continue;
     }
     change.ink = true;
+    // but a float's area, which a box its `shape-outside` names takes its
+    // corners' shape into (CSS Shapes 1, 3.2), lays out what goes round it
+    if (key === 'cornerShape' && shapedByCorners(now)) return false;
     if (PAINT_ONLY.has(key)) continue;
     if (key === 'opacity') {
       // a group to fade before and after, or none either time: the order

@@ -491,6 +491,20 @@ test("a @font-face's descriptors read back by their own grammar, as all three br
     ['font-style', 'oblique -100deg 20deg', ''],
     ['font-style', 'oblique 20', ''],
     ['font-style', 'italic 20deg', ''],
+    // CSS Syntax 3, 7.1, over the tokens: WPT's css-syntax/urange-parsing
+    ['unicode-range', 'u+a?', 'U+A0-AF'],
+    ['unicode-range', 'U+0-10ffff, u+1e-20', 'U+0-10FFFF, U+1E-20'],
+    ['unicode-range', 'u+0aaaaa', 'U+AAAAA'],
+    ['unicode-range', 'u+0-0a', 'U+0-A'],
+    ['unicode-range', 'u+?????', 'U+0-FFFFF'],
+    ['unicode-range', 'u + abc', ''],
+    ['unicode-range', 'u+efg', ''],
+    ['unicode-range', 'u+aaaaaaa', ''],
+    ['unicode-range', 'u+0-110000', ''],
+    ['unicode-range', 'u+??????', ''],
+    ['unicode-range', 'u+0?-0a', ''],
+    ['unicode-range', 'u+0+1', ''],
+    ['unicode-range', 'u+1, u+2-1', ''],
   ];
   const page = await scriptedPage(
     `<style id="s"></style><script>

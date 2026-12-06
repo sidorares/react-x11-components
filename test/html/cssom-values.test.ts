@@ -1172,3 +1172,21 @@ test('an at-rule that may not stand in a block splits no declarations, in a styl
     '4px',
   ]);
 });
+
+test('a vertical tab after a selector makes it none, for selectorText and a query, where it was trimmed off as white space', async () => {
+  // CSS Syntax 3, 4.2: WPT's inclusive-ranges. U+000B is no CSS white
+  // space, and JavaScript's trim, and a query's list of type names, read
+  // `foo\v` as `foo`
+  const out = await inPage(
+    '<style id="s">p { color: rgb(1, 1, 1); }</style>',
+    `var rule = document.getElementById('s').sheet.cssRules[0];
+     rule.selectorText = 'foo' + String.fromCharCode(11);
+     var kept = rule.selectorText;
+     var thrown = '';
+     try { document.querySelector('p' + String.fromCharCode(11)); }
+     catch (e) { thrown = e.name; }
+     rule.selectorText = ' q' + String.fromCharCode(12);
+     return [kept, thrown, rule.selectorText];`,
+  );
+  assert.deepEqual(out, ['p', 'SyntaxError', 'q']);
+});
