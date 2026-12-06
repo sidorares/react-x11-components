@@ -940,6 +940,9 @@ export interface HandleInternals {
    *  directive and all: what `:target` and `::target-text` go by from now
    *  on (`HtmlViewNode.fragmentShown`). */
   fragmentShown?(url: string): void;
+  /** The page's script made a canvas, which may draw an `<img>` of an SVG
+   *  image (`HtmlViewNode.canvasSeen`). */
+  canvasSeen?(): void;
   /** `:hover` is on what has the pointer's capture, whatever it is over. */
   hoverOn(element: Element | null): void;
   /** A point of the page in an element's own coordinates
@@ -11027,6 +11030,10 @@ export class DomHost {
       // `:target` and seeks the text directives there (`fragmentShown`)
       case 'fragmentShown':
         this._seams.handle.fragmentShown?.(text(a));
+        return null;
+      // the page made a canvas: an SVG `<img>` is a raster before its load
+      case 'canvasSeen':
+        this._seams.handle.canvasSeen?.();
         return null;
       // and a frame's document of this realm's with no realm of its own,
       // told the view that draws it (`_op`), and none where none does:

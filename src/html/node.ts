@@ -79,7 +79,7 @@ import {
   splitFragment,
 } from './text-fragments.js';
 import type { TextDirective } from './text-fragments.js';
-import { compareDocumentPosition } from 'domutils';
+import { compareDocumentPosition, findOne } from 'domutils';
 
 import { codePointAtOffset, codeUnitOffsets } from '../internal/text.js';
 import type { InvalidateReason } from '../internal/invalidate.js';
@@ -1513,6 +1513,17 @@ const PLACED_FIELDS: ReadonlySet<string> = new Set([
 
 /** How many pictures of a canvas stay held after the newest. */
 const PICTURES_KEPT = 4;
+
+/** The most pixels an SVG image is rasterized at for a page's canvas
+ *  (`_svgRasterFor`): a raster is kept for the document's life. */
+const SVG_RASTER_MOST = 2048 * 2048;
+
+/** Straight RGBA, as a 2D context's `getImageData` hands it over. */
+interface RasterPixels {
+  width: number;
+  height: number;
+  data: Uint8Array | Uint8ClampedArray;
+}
 
 /** How many boxes `_drawsNothing` looks through under one that draws
  *  nothing before it takes it for one that draws something. */
@@ -4078,6 +4089,17 @@ export class HtmlViewNode extends Node {
    *  script that asked, and before the document's `load`, which `_lifecycle`
    *  tells a microtask after the one that settled it. */
   private _tellImage(el: Element, outcome: 'load' | 'error'): void {
+    // a drawing a page's canvas may draw is a raster first, which its
+    // `load` waits for (`_svgRaster`)
+    if (outcome === 'load') {
+      const waiting = this._svgRasterFor(el);
+      if (waiting) {
+        void waiting.then(() => {
+          if (!this.destroyed) this._tellImage(el, 'load');
+        });
+        return;
+      }
+    }
     const owed = this._imageTells.size > 0;
     this._imageTells.set(el, outcome);
     if (owed) return;
@@ -4160,6 +4182,10 @@ export class HtmlViewNode extends Node {
           data?: Uint8Array;
         } | null)
       : null;
+    if (url && image instanceof SvgDrawing) {
+      const raster = this._svgRasters.get(url);
+      return raster && !(raster instanceof Promise) ? raster : null;
+    }
     const data = image?.data;
     const width = image?.width ?? 0;
     const height = image?.height ?? 0;
@@ -4167,6 +4193,139 @@ export class HtmlViewNode extends Node {
       return null;
     }
     return { width, height, data };
+  }
+
+  /** Whether a page's script has made a canvas, which may draw an `<img>`
+   *  whose image is a drawing (`canvasSeen`). */
+  private _canvasSeen = false;
+
+  /** A page's script made a canvas: an `<img>` of a drawing that comes in
+   *  from now on is a raster too, for it to draw (`_svgRasterFor`). */
+  canvasSeen(): void {
+    this._canvasSeen = true;
+  }
+
+  /** The SVG images rasterized for a page's canvas to draw, by the URL an
+   *  `<img>` shows: straight RGBA at the image's natural size, a promise
+   *  while it is read back, or null where none can be made. */
+  /** How many of `_svgRasters` are on their way: the document's `load`
+   *  waits for them, as for the `<img>`s whose `load` they hold. */
+  private _svgRastersWaiting = 0;
+  private readonly _svgRasters = new Map<
+    string,
+    { width: number; height: number; data: Uint8Array } | Promise<void> | null
+  >();
+
+  /**
+   * The raster on its way for what `el` shows, where that is a drawing a
+   * page's canvas may draw (HTML 4.12.5.1.14 draws an image at its natural
+   * size), or null where there is none to wait for. A canvas reads an
+   * `<img>`'s pixels at once (`imagePixels`), and a drawing has none until
+   * it is drawn on a surface and read back, which takes a round trip; so
+   * one is made before its `load` is told, only in a document whose script
+   * has made a canvas or that holds one, or for an `<img>` in no document,
+   * and on a backend with surfaces.
+   */
+  private _svgRasterFor(el: Element): Promise<void> | null {
+    // an `<img>` in no document is one a script made to draw or to keep
+    if (!this._canvasSeen && !this._holdsCanvas() && this._drawnHere(el)) {
+      return null;
+    }
+    const url = choosesSource(el)
+      ? this._images.chosen(el)?.url
+      : imageUrlOf(el);
+    if (!url) return null;
+    const have = this._svgRasters.get(url);
+    if (have !== undefined) return have instanceof Promise ? have : null;
+    const drawing = this._resources.image(url);
+    if (!(drawing instanceof SvgDrawing)) return null;
+    const size = this._resources.imageSize(url);
+    const width = Math.round(size?.width ?? 300);
+    const height = Math.round(size?.height ?? 150);
+    const surface =
+      width > 0 && height > 0 && width * height <= SVG_RASTER_MOST
+        ? this._surface(width, height)
+        : null;
+    if (!surface) {
+      this._svgRasters.set(url, null);
+      return null;
+    }
+    const ctx = surface.getContext('2d') as {
+      getImageData?(
+        x: number,
+        y: number,
+        w: number,
+        h: number,
+      ): Promise<RasterPixels> | RasterPixels;
+      destroy?(): void;
+    } | null;
+    let answer: Promise<RasterPixels> | RasterPixels | undefined;
+    try {
+      drawing.drawImage(ctx as ClipContext, 0, 0, width, height, 1);
+      answer = ctx?.getImageData?.(0, 0, width, height);
+    } catch {
+      answer = undefined;
+    } finally {
+      ctx?.destroy?.();
+    }
+    const land = (pixels: RasterPixels | undefined): void => {
+      surface.destroy?.();
+      const data = pixels?.data;
+      this._svgRasters.set(
+        url,
+        data &&
+          pixels.width === width &&
+          pixels.height === height &&
+          data.length === width * height * 4
+          ? {
+              width,
+              height,
+              data: new Uint8Array(data.buffer, data.byteOffset, data.length),
+            }
+          : null,
+      );
+    };
+    if (
+      answer &&
+      typeof (answer as Promise<RasterPixels>).then === 'function'
+    ) {
+      this._svgRastersWaiting += 1;
+      const landed = (pixels: RasterPixels | undefined): void => {
+        this._svgRastersWaiting -= 1;
+        land(pixels);
+        if (!this.destroyed) this._lifecycle();
+      };
+      const waiting = (answer as Promise<RasterPixels>).then(landed, () =>
+        landed(undefined),
+      );
+      this._svgRasters.set(url, waiting);
+      return waiting;
+    }
+    land(answer as RasterPixels | undefined);
+    return null;
+  }
+
+  /** Whether `el` is in the document this view draws. */
+  private _drawnHere(el: Element): boolean {
+    let at: { parent: unknown } = el;
+    while (at.parent) at = at.parent as { parent: unknown };
+    return at === this._source.document;
+  }
+
+  /** Whether the document holds a `<canvas>`, by the tree's generation. */
+  private _canvasAt = -1;
+  private _canvasHeld = false;
+  private _holdsCanvas(): boolean {
+    const at = treeGeneration();
+    if (this._canvasAt !== at) {
+      this._canvasAt = at;
+      this._canvasHeld = !!findOne(
+        (el) => el.name === 'canvas' && !isForeign(el),
+        this._source.document.children,
+        true,
+      );
+    }
+    return this._canvasHeld;
   }
 
   /** The floats whose shape's image was in when they were last laid out
@@ -5665,6 +5824,7 @@ export class HtmlViewNode extends Node {
       this._stale !== Stale.Nothing ||
       this._partial ||
       this._resources.pending > 0 ||
+      this._svgRastersWaiting > 0 ||
       this._webFonts.loading
     ) {
       return;

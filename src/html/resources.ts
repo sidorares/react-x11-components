@@ -611,7 +611,13 @@ export class ResourceStore {
       if (!synchronous) this._arrived(url, entry);
       return;
     }
-    const svg = svgFromBytes(result.bytes, fragmentOf(corsOfKey(url).url));
+    // its `:target` is the fragment the request carried to where it landed,
+    // a redirect's own where its `Location` had one (Fetch 4.4)
+    const landed = result.url?.includes('#') ? result.url : '';
+    const svg = svgFromBytes(
+      result.bytes,
+      fragmentOf(landed || corsOfKey(url).url),
+    );
     if (svg) {
       entry.image = svg;
       entry.size = svg.intrinsics;
