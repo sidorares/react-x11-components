@@ -21,7 +21,12 @@
 
 import type { ComputedStyle } from './style.js';
 import { functionalColor, isModernColor, mixInOklab } from './color.js';
-import { LARGEST, parseMath, parseMathNumber } from './calc.js';
+import {
+  LARGEST,
+  parseMath,
+  parseMathFactor,
+  parseMathNumber,
+} from './calc.js';
 
 /** A length that layout may still have to resolve. */
 export type Len = number | Pct | 'auto';
@@ -257,10 +262,10 @@ export function viewportUnit(
 const NUMBER_RE = new RegExp(`^${NUMBER_SRC}$`, 'i');
 
 /** A math function (CSS Values 4, 10): `calc()`, the comparisons, the
- *  stepped values, the trigonometric and exponential functions, and the
- *  signs. */
+ *  stepped values, the trigonometric and exponential functions, the
+ *  signs, and `progress()` (CSS Values 5, 10.1). */
 const MATH =
-  /^(?:-webkit-)?calc\(|^(?:min|max|clamp|round|mod|rem|sin|cos|tan|asin|acos|atan2?|pow|sqrt|hypot|log|exp|abs|sign)\(/i;
+  /^(?:-webkit-)?calc\(|^(?:min|max|clamp|round|mod|rem|sin|cos|tan|asin|acos|atan2?|pow|sqrt|hypot|log|exp|abs|sign|progress)\(/i;
 
 /**
  * Parse a length. Returns `null` for anything that is not one, which is how
@@ -440,14 +445,24 @@ export function parseAlpha(value: string): number | null {
 }
 
 /** `zoom` (CSS Viewport 1, 5): a number or a percentage, neither below
- *  nought, or `normal`; and 0 is 1, as a zoom that drew nothing would. */
-export function parseZoom(value: string): number | null {
+ *  nought, or `normal`; and 0 is 1, as a zoom that drew nothing would. A
+ *  length in a calculation is read by `lengths`, the element's units. */
+export function parseZoom(
+  value: string,
+  lengths?: (token: string) => number | null,
+): number | null {
   const v = value.trim().toLowerCase();
   if (v === 'normal') return 1;
-  const pct = v.endsWith('%');
-  const n = parseNumber(pct ? v.slice(0, -1) : v);
-  if (n === null || n < 0) return null;
-  const z = pct ? n / 100 : n;
+  let z: number | null;
+  if (MATH.test(v)) {
+    const n = parseMathFactor(v, lengths);
+    z = n === null || n < 0 ? null : n;
+  } else {
+    const pct = v.endsWith('%');
+    const n = parseNumber(pct ? v.slice(0, -1) : v);
+    z = n === null || n < 0 ? null : pct ? n / 100 : n;
+  }
+  if (z === null) return null;
   return z === 0 ? 1 : z;
 }
 

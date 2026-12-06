@@ -251,6 +251,7 @@ import type { CanvasText } from '../canvas-text.js';
 import type { DocumentFontFace, FontMatch, WebFonts } from '../fonts.js';
 import type { FontFaceInit, Stylesheet } from '../css/parse.js';
 import { mediaListItems } from '../css/media-text.js';
+import { parseContainerPrelude } from '../css/containers.js';
 import {
   counterStyleDescriptorText,
   counterStyleDescriptorsWork,
@@ -2442,7 +2443,9 @@ function declarationsIn(block: string | null | undefined) {
   if (!block) return [];
   const out = parseDeclarations(block).flatMap((d) => {
     d = legacyNamed(d);
-    const value = tidyValue(d.value);
+    // a custom property's value is serialized exactly as it was written
+    // (CSS Variables 1, 2.4): its `url()` tokens, numbers and strings too
+    const value = d.custom ? d.value : tidyValue(d.value);
     // `font` and `font-variant` are their longhands, as `cssText` and the
     // attribute write them back (`collapseFonts`)
     if (d.prop === 'font' || d.prop === 'font-variant') {
@@ -7629,9 +7632,10 @@ export class DomHost {
       // around it need say, for what a selector reads of it
       // the scripts `createContextualFragment` parsed, which run as they
       // are put in a document as a parser's would not (DOM's Range,
-      // "unmark all scripts in fragment as already started"); made by a
-      // parser, their `async` is not forced on, so an external one runs in
-      // the order it went in, as soon as it can (HTML 4.12.1.1)
+      // "unmark all scripts in fragment as already started"); a parser in
+      // its fragment scripting mode leaves their `async` forced on
+      // (whatwg/html#13079), so an external one runs as soon as it can, in
+      // no order with the rest (HTML 4.12.1.1)
       case 'scriptsUnstarted': {
         const at = this._node(a);
         const kids = 'children' in at ? at.children : [];
@@ -7641,7 +7645,7 @@ export class DomHost {
         )) {
           this.inert.delete(el);
           forgetUnended(el);
-          if (!this._forceAsync.has(el)) this._forceAsync.set(el, false);
+          if (!this._forceAsync.has(el)) this._forceAsync.set(el, true);
         }
         return null;
       }
@@ -9180,6 +9184,10 @@ export class DomHost {
       // (`mediaListItems`)
       case 'mediaItems':
         return mediaListItems(text(a)).join('\u0001');
+      // whether an `@container`'s prelude is one, as the cascade reads it
+      // (`parseContainerPrelude`): a rule it drops is in no `cssRules`
+      case 'containerPrelude':
+        return parseContainerPrelude(text(a)) !== null;
       // whether a selector's `An+B`s are what CSS reads as one
       case 'anPlusB':
         return anPlusBValid(text(a));
@@ -14621,7 +14629,13 @@ export class DomHost {
         const sandbox = this._frameSandbox(frame);
         this._frameLoaded(
           frame,
-          this._documentOf(written.html, true, !!this._seams.drawsFrames),
+          this._documentOf(
+            written.html,
+            true,
+            !!this._seams.drawsFrames,
+            false,
+            !(sandbox & SB_SCRIPTS),
+          ),
           written.url,
           'text/html',
           !(sandbox & (SB_SCRIPTS | SB_ORIGIN)),
@@ -14679,7 +14693,13 @@ export class DomHost {
         const sandbox = this._frameSandbox(frame);
         this._frameLoaded(
           frame,
-          this._documentOf(srcdoc, true, !!this._seams.drawsFrames, true),
+          this._documentOf(
+            srcdoc,
+            true,
+            !!this._seams.drawsFrames,
+            true,
+            !(sandbox & SB_SCRIPTS),
+          ),
           'about:srcdoc',
           'text/html',
           !(sandbox & (SB_SCRIPTS | SB_ORIGIN)),
@@ -14939,7 +14959,13 @@ export class DomHost {
           shownAs = type;
           scripts = false;
         } else if (type === 'text/html') {
-          doc = this._documentOf(text, true, !!this._seams.drawsFrames);
+          doc = this._documentOf(
+            text,
+            true,
+            !!this._seams.drawsFrames,
+            false,
+            !(this._frameSandbox(frame) & SB_SCRIPTS),
+          );
         } else if (isXmlType(type)) {
           const xml = xmlTree(text);
           // one that is not well-formed is the error and nothing of it, as
@@ -15678,11 +15704,14 @@ export class DomHost {
     markup: string,
     live = false,
     declarative = true,
+    scripting = declarative,
   ): ChildNode[] {
     const source = new HtmlSource();
     // a document scripts run in reads a `<noscript>`'s content as text, and
-    // `DOMParser`'s, the one that attaches no shadow root, runs none
-    source.setScripting(declarative);
+    // `DOMParser`'s, the one that attaches no shadow root, runs none, nor
+    // does a frame's whose sandbox takes its scripts away (HTML's
+    // "scripting is disabled")
+    source.setScripting(scripting);
     source.setDocument(true, declarative);
     source.setSource(markup, true);
     // the document it was read into, which the source made again as it
@@ -16709,10 +16738,16 @@ export class DomHost {
     document = false,
     live = false,
     srcdoc = false,
+    scripting = true,
   ): Document {
     // what a frame loads is a document's markup, and so is `DOMParser`'s,
     // which attaches no shadow root a template declares
-    const tree = this._htmlTree(markup, document && live, document);
+    const tree = this._htmlTree(
+      markup,
+      document && live,
+      document,
+      document && scripting,
+    );
     const doc = new Document([]);
     for (const kid of tree) DomUtils.appendChild(doc, kid);
     // its mode is its parser's, but for an `iframe srcdoc` document, which

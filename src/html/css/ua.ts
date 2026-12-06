@@ -105,6 +105,11 @@ article, aside, footer, header, hgroup, main, nav, section, details,
 summary, dir, menu, center, marquee, dialog, search {
   display: block;
 }
+/* HTML's rendering of a marquee: what it holds goes by inside it, and is
+   cut to it whatever the page says */
+marquee {
+  overflow: hidden !important;
+}
 /* HTML 15.3.1's hidden elements. <map> is inline, so an <area> in it the
    author gives a display of its own is drawn. <source> and <track> are not
    in the standard's list, nor here: each is an inline box with nothing in

@@ -459,3 +459,34 @@ test("a control's autocomplete reads as its autofill tokens normalized, and as n
     '',
   ]);
 });
+
+test("a marquee's loop is its count, -1 where loop says no number above 0, and what HTML keeps of the old DOM's capturing does nothing", async () => {
+  // WPT the-marquee-element-0/marquee-loop, marquee-overflow and
+  // other-elements-attributes-and-apis/nothing
+  const out = await inPage(
+    `<marquee id=a loop=a style="overflow: visible">a</marquee>
+     <marquee id=b loop=-2 style="overflow: scroll">b</marquee>
+     <marquee id=c loop=2>c</marquee>`,
+    `var a = document.getElementById('a'), b = document.getElementById('b');
+     var c = document.getElementById('c');
+     var loops = [a.loop, b.loop, c.loop];
+     c.loop = 0; var kept = c.getAttribute('loop');
+     c.loop = -1; var minus = c.getAttribute('loop');
+     a.loop = 3; var set = [a.loop, a.getAttribute('loop')];
+     return {
+       loops: loops, kept: kept, minus: minus, set: set,
+       overflow: [getComputedStyle(a).overflow, getComputedStyle(b).overflow],
+       nothing: [document.clear(), document.captureEvents(),
+         document.releaseEvents(), window.captureEvents(),
+         window.releaseEvents()],
+     };`,
+  );
+  assert.deepEqual(out, {
+    loops: [-1, -1, 2],
+    kept: '2',
+    minus: '-1',
+    set: [3, '3'],
+    overflow: ['hidden', 'hidden'],
+    nothing: [null, null, null, null, null],
+  });
+});
