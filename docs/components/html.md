@@ -8805,6 +8805,10 @@ from its `viewBox`, which is fitted to its box as `preserveAspectRatio` says.
 An SVG image with no `viewBox` is laid out at its own size and stretched to
 its box, along each axis it has a size on, as a raster image is and as Chrome
 draws one.
+An ellipse's `rx` or `ry` that is `auto`, missing or negative is its other
+radius, and so is a rectangle's (SVG 2, 10.3 and 10.4), and a geometry property
+in an element's `style`, `style="rx: 40px"`, is drawn over its attribute and a
+rule's.
 A percentage in its geometry is of its viewport, and so is one in a math
 function there — `width="calc(100% - 1px)"`, `min()`, `max()` and `clamp()` of
 a percentage and absolute lengths, as a geometry property's

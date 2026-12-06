@@ -2509,6 +2509,46 @@ metric(
 );
 
 metric(
+  "an ellipse's or a rectangle's radius that is auto, none or negative is its other one, and a style's geometry is drawn",
+  async () => {
+    // SVG 2, 10.3 and 10.4: `rx` and `ry` are `auto` initially, and a
+    // negative one is an error, so `auto`, which is the other radius; with
+    // both so an ellipse draws nothing and a rectangle's corners are square.
+    // `SvgView` drew no ellipse missing a radius, read `auto` as no number,
+    // and read no geometry property from a `style`
+    const { result } = await renderWithBytes(
+      '<style>body{margin:0} svg{display:block}</style>' +
+        '<svg width="120" height="80">' +
+        '<ellipse cx="20" cy="20" ry="15" fill="#00aa00"/>' +
+        '<ellipse cx="60" cy="20" rx="auto" ry="15" fill="#00aa00"/>' +
+        '<ellipse cx="100" cy="20" rx="-5" ry="15" fill="#00aa00"/>' +
+        '<rect x="0" y="40" width="40" height="40" rx="-1" ry="20" fill="#0000ff"/>' +
+        '<rect x="40" y="40" width="40" height="40" rx="-1" ry="-1" fill="#0000ff"/>' +
+        '<rect x="80" y="40" width="40" height="40" style="rx: 20px" fill="#0000ff"/>' +
+        '</svg>',
+      {},
+    );
+    const ctx = result.ctx;
+    for (const [x, what] of [
+      [20, 'none'],
+      [60, 'auto'],
+      [100, 'negative'],
+    ] as const) {
+      await expectPixel(ctx, x - 12, 20, '#00aa00', {
+        message: `${what}: as wide as tall`,
+      });
+      await expectPixel(ctx, x - 12, 9, '#ffffff', {
+        message: `${what}: a circle`,
+      });
+    }
+    await expectPixel(ctx, 2, 42, '#ffffff', { message: 'a corner of 20' });
+    await expectPixel(ctx, 42, 42, '#0000ff', { message: 'a square corner' });
+    await expectPixel(ctx, 82, 42, '#ffffff', { message: "a style's rx" });
+    await expectPixel(ctx, 100, 60, '#0000ff', { message: 'and all of it' });
+  },
+);
+
+metric(
   'a drawing is cut to the clipPath its clip-path names, through a use in it as Illustrator writes one, in an image and inline',
   async () => {
     // CSS Zen Garden 215's arm in a circle: an Illustrator drawing whose
