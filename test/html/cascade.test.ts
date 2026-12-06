@@ -35,6 +35,7 @@ import { isTransparent, parseColor } from '../../src/html/css/values.js';
 import type { Len } from '../../src/html/css/values.js';
 import {
   boxOf,
+  documentText,
   edgesOf,
   findById,
   h,
@@ -919,6 +920,40 @@ test('a property @property registers has its initial value where nothing sets it
       '#0000ff',
     ].map((c) => parseColor(c)),
   );
+});
+
+test('an @property and an @counter-style of a later layer win over an earlier layer, and one in no layer over every layer', async () => {
+  // CSS Cascade 5, 6.4.3: WPT's layer-property-override and
+  // layer-counter-style-override. The last rule of a name stood, whatever
+  // its layer
+  const prop = (name: string, colour: string) =>
+    `@property ${name} { syntax: "<color>"; inherits: false; initial-value: ${colour} }`;
+  const { node } = await render(
+    '<style>@layer a, b;' +
+      `${prop('--x', '#00ff00')}` +
+      `@layer b { ${prop('--x', '#ff0000')} ${prop('--y', '#00ff00')} }` +
+      `@layer a { ${prop('--x', '#0000ff')} ${prop('--y', '#ff0000')} }` +
+      '#x { color: var(--x) } #y { color: var(--y) }' +
+      '</style><p id="x">x</p><p id="y">y</p>',
+  );
+  const el = view(node);
+  const color = (id: string) =>
+    (boxOf(el, id) as unknown as { style: { color: string } }).style.color;
+  assert.deepStrictEqual(
+    [color('x'), color('y')],
+    [parseColor('#00ff00'), parseColor('#00ff00')],
+  );
+  const style = (name: string, symbol: string) =>
+    `@counter-style ${name} { system: cyclic; symbols: '${symbol}'; suffix: '' }`;
+  const text = await documentText(
+    '<style>@layer a, b;' +
+      `${style('s', 'U')}` +
+      `@layer b { ${style('s', 'B')} ${style('t', 'B')} }` +
+      `@layer a { ${style('s', 'A')} ${style('t', 'A')} }` +
+      '#s::before { content: counter(n, s) } #t::before { content: counter(n, t) }' +
+      '</style><p id="s">s</p><p id="t">t</p>',
+  );
+  assert.deepStrictEqual(text.replace(/\s/g, ''), 'UsBt');
 });
 
 // Tailwind 4's rings are `calc(1px + var(--tw-ring-offset-width))`, of one

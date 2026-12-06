@@ -5443,6 +5443,7 @@ export class Cascade {
     name: string;
     rule: CounterStyleRule;
     media: MediaCondition[][] | null;
+    layer: readonly number[] | null;
   }[] = [];
   private _counterStyles: { key: string; styles: CounterStyles } | null = null;
   /** What the sheets' `@font-feature-values` rules give each family's
@@ -5932,6 +5933,8 @@ export class Cascade {
     if (takes) this._takeOver(before);
     else this._makeMatchers(documentElement);
     const breakpoints = new Set<number>();
+    // the layer each registration came from (`compareLayers`)
+    const registeredLayers = new Map<string, readonly number[] | null>();
     for (const sheet of sheets) {
       // a family's feature values, a name's last over any before it
       for (const { families, values } of sheet.featureValues ?? []) {
@@ -5946,17 +5949,32 @@ export class Cascade {
           }
         }
       }
-      // a counter style's rule whole over any before it of its name
-      for (const { prelude, declarations, media } of sheet.counterStyles ??
-        []) {
+      // a counter style's rule whole over any before it of its name in
+      // its layer or an earlier one (`counterStyles`)
+      for (const {
+        prelude,
+        declarations,
+        media,
+        layer,
+      } of sheet.counterStyles ?? []) {
         const style = counterStyleRule(prelude, declarations);
         if (!style) continue;
-        this._counterRules.push({ ...style, media });
+        this._counterRules.push({ ...style, media, layer });
         if (media) this._keyframeMedia.push(media);
       }
-      // and a registration, so: the last valid one for a name
-      for (const { name, inherits, initial, syntax } of sheet.properties ??
-        []) {
+      // and a registration, so: the last valid one for a name, in the
+      // latest layer, one in no layer over every layer's (CSS Cascade 5,
+      // 6.4.3: `@property` is ordered by layer as a declaration is)
+      for (const {
+        name,
+        inherits,
+        initial,
+        syntax,
+        layer = null,
+      } of sheet.properties ?? []) {
+        const was = registeredLayers.get(name);
+        if (was !== undefined && compareLayers(layer, was) < 0) continue;
+        registeredLayers.set(name, layer);
         (this._registered ??= new Map()).set(name, {
           inherits,
           initial: initial && syntax ? lengthZero(initial, syntax) : initial,
@@ -6016,8 +6034,15 @@ export class Cascade {
     const kept = this._counterStyles;
     if (kept?.key === key) return kept.styles;
     const rules = new Map<string, CounterStyleRule>();
-    for (const { name, rule, media } of this._counterRules) {
-      if (!media || this._mediaHold(media)) rules.set(name, rule);
+    const layers = new Map<string, readonly number[] | null>();
+    for (const { name, rule, media, layer } of this._counterRules) {
+      if (media && !this._mediaHold(media)) continue;
+      // the latest layer's, a rule in no layer over every layer's (CSS
+      // Cascade 5, 6.4.3), and of those the last
+      const was = layers.get(name);
+      if (was !== undefined && compareLayers(layer, was) < 0) continue;
+      layers.set(name, layer);
+      rules.set(name, rule);
     }
     const styles = new CounterStyles(rules);
     this._counterStyles = { key, styles };
