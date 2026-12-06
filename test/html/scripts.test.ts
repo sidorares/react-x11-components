@@ -10313,6 +10313,28 @@ test('details of one name close each other, and each tells toggle once a task wi
   );
 });
 
+test('of open details of one name put in by one change, the first stays open and the rest close, as a node at a time would leave them', async () => {
+  // WPT's details-name-exclusivity-fragment-insertion: DOM's insert runs
+  // each node's insertion steps before the next is in, where every details
+  // put in saw the ones after it and all of them closed
+  const doc = await hosted(
+    '<div id="c"><details name="old" open></details></div><p id="out"></p><script>' +
+      'var r = [], make = function (name) { var d = document.createElement("details"); d.setAttribute("name", name); d.setAttribute("open", ""); return d; };' +
+      'var f = document.createDocumentFragment(), d1 = f.appendChild(make("g")), d2 = f.appendChild(make("g")), d3 = f.appendChild(make("g"));' +
+      'var c = document.getElementById("c"); c.appendChild(f); r.push(d1.open, d2.open, d3.open);' +
+      'var e = make("old"); c.append(e); r.push(e.open, c.firstChild.open);' +
+      'var w = document.createElement("div"); w.innerHTML = "<details name=h open></details><details name=h open></details>"; c.append(w);' +
+      'r.push(w.children[0].open, w.children[1].open);' +
+      'document.getElementById("out").textContent = r.join("|");' +
+      '</script>',
+  );
+  assert.equal(
+    doc.text('out'),
+    ['true', 'false', 'false', 'false', 'true', 'true', 'false'].join('|'),
+    doc.logs.join('\n'),
+  );
+});
+
 test('getSelection() is a Selection, which no page makes, and setting it to what it is tells nothing', async () => {
   const doc = await hosted(
     '<p id="t">text</p><p id="out"></p><script>' +
