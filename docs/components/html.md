@@ -9948,7 +9948,7 @@ text field's hint its colour and its opacity, which its widget draws: see
 - `vh`
 - `vi`
 - `vb` (the element's own inline and block axes, so the height and the width
-  in a vertical writing mode)
+  in a vertical writing mode, the one it comes to whatever rule sets it)
 - `vmin`
 - `vmax` — and the small, large and dynamic viewports' `svh`
 - `lvw`

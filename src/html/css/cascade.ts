@@ -11657,6 +11657,12 @@ export class Cascade {
           styles: rolling?.styles ?? null,
         }
       : null;
+    // the writing mode the element comes to, where it is read ahead: a `vi`
+    // or a `vb` is of the element's own (CSS Values 4, 6.1.2), and the
+    // declarations are applied again in their places, so one in a rule
+    // with `writing-mode: initial` ahead of the rule that makes the element
+    // vertical read the width
+    let writingAhead: string | null = null;
     const ctxParent: UnitContext = {
       em: parentStyle.fontSize,
       rem: rootStyle.fontSize * rootZoom,
@@ -11671,7 +11677,7 @@ export class Cascade {
       codeFamily: () => (authored ? null : this._codeFamily),
       vw: this.viewportWidth * zoom,
       vh: this.viewportHeight * zoom,
-      vertical: () => style.writingMode !== 'horizontal-tb',
+      vertical: () => (writingAhead ?? style.writingMode) !== 'horizontal-tb',
       viewport: this._viewportRead,
       cq: (axis) => this._containerUnit(el, !own, axis),
       scale: this.scale * zoom,
@@ -11724,6 +11730,7 @@ export class Cascade {
           }
         }
       }
+      writingAhead = style.writingMode;
     }
     // The family, the weight, the slant and the width go with the size:
     // together they pick the face an `ex`, a `ch` or an `lh` in any
