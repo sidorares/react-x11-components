@@ -897,6 +897,11 @@ export interface GridTracks {
 }
 export const GRID_TRACKS = new WeakMap<Box, GridTracks>();
 
+/** The width of the area a grid item, or an item of grid lanes, was last
+ *  laid out in: its containing block's (CSS Grid 1, 6.2), which its
+ *  relative offsets' percentages across are of (`relativeWidthBase`). */
+export const GRID_AREA_WIDTH = new WeakMap<Box, number>();
+
 /** A multicol container's rows of column boxes as its layout left them
  *  (CSS Multi-column 1, 3): one row, or one between each two boxes that
  *  span the columns, each its top and height from the content box's top

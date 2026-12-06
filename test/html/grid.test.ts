@@ -291,6 +291,24 @@ test('an auto repetition counts a greatest size under its least one as the least
   assert.deepStrictEqual(at('c4'), [100, 40]);
 });
 
+test("a relatively positioned grid item's percentage offsets are of its grid area", async () => {
+  // CSS Grid 1, 6.2: an item's containing block is its grid area, across as
+  // much as down. `left: 5%` on an item of a 200px column of a 600px grid
+  // moved it 30px, of the grid's width (WPT's
+  // grid-items-relative-offsets-002)
+  const { node } = await render(
+    '<style>body{margin:0}.g{display:grid;width:600px;height:300px;' +
+      'grid:90px 60px/200px 150px}.g>div{position:relative}</style>' +
+      '<div class="g"><div id="a" style="left:5%;top:10%"></div>' +
+      '<div id="b" style="grid-area:2/2;right:30%;bottom:50%"></div></div>',
+    700,
+  );
+  const el = view(node);
+  const at = (id: string) => [boxOf(el, id).x, boxOf(el, id).y];
+  assert.deepStrictEqual(at('a'), [10, 9], 'a fraction of its 200px column');
+  assert.deepStrictEqual(at('b'), [155, 60], 'and of 150px from its right');
+});
+
 test('implicit tracks take the sizes of grid-auto-columns and -rows in turn, back from the explicit grid', async () => {
   // CSS Grid 1, 7.6: the first past the explicit grid takes the first size,
   // the last before it the last. Only the first was taken (WPT's
