@@ -1675,8 +1675,15 @@ export class SvgDrawing {
             )
           : root;
       noteNamed(root, named);
+      const handed =
+        paint || inherited ? withPaint(tree, paint, inherited) : tree;
+      // an inline root's `transform` is its box's (`presentationHints`),
+      // which the document draws it through: drawn again here, it was
+      // twice over
       view.setSvgDom(
-        paint || inherited ? withPaint(tree, paint, inherited) : tree,
+        this._standalone || handed.attribs.transform === undefined
+          ? handed
+          : withoutTransform(handed),
       );
       for (const job of TREE_JOBS.get(tree) ?? []) {
         if (job.solo && (paint || inherited)) {
@@ -1800,6 +1807,14 @@ function drawnFrom(root: Element): DrawnFrom {
     units: pending.length > 1 || lengthsToWorkOut(root),
     ends,
   };
+}
+
+/** A drawing's root with no `transform` of its own: a copy of the root,
+ *  its children the same ones. */
+function withoutTransform(root: Element): Element {
+  const attribs: Record<string, string> = { ...root.attribs };
+  delete attribs.transform;
+  return new Element(root.name, attribs, root.children);
 }
 
 /**

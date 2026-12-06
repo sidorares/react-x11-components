@@ -8657,6 +8657,9 @@ was. **Anything new that places a drawing's element by its transform joins
 draws it at its origin. Its `translate`, `rotate` and `scale` are written
 before its `transform` as one list (`staticTransform`), so anything new that
 moves a drawing's element without an animation goes through it.
+An outermost `<svg>`'s `transform` is no drawing's: it is a presentation
+hint for its CSS box's `transform` (`presentationHints`), and the drawing is
+handed a root without it (`withoutTransform`), or it is drawn twice over.
 
 **A basic-shape `clip-path` on a drawing's element is a `<clipPath>` of
 the copy's** (`drawingClipPath` in the cascade, `clipCopies` in `svg.ts`).

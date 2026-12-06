@@ -8620,6 +8620,9 @@ a circle, and CSS Zen Garden 215's arm reached out of its circle.
 An inline `<svg>`'s `fill` and `stroke` are the document's: properties a style
 sheet's rule sets on the element over its attributes, which inherit into it,
 and from it to the shapes it draws.
+So is an outermost `<svg>`'s `transform` attribute: the `transform` of its CSS
+box, under every rule, read in SVG's grammar, and not applied again inside the
+drawing.
 That is how an icon set paints its icons, `.icon { fill: currentColor }`.
 The rest of a stroke and a fill inherit into it from the document around it as
 well — `stroke-width`, `stroke-dasharray` and `stroke-dashoffset`, worked out
