@@ -9967,6 +9967,9 @@ are its zoom times the size they are unzoomed.
 A frame's document is laid out at its CSS size and drawn zoomed, at the
 product of the zooms where frames nest, and laid out again when a zoom around
 it moves — a frame's script zooming the `<iframe>` it holds.
+Its window's `innerWidth`, its root's `clientWidth` and its media queries
+answer that CSS size too, the frame's content box as layout used it, whatever
+a zoom or a transform draws the frame at.
 `getComputedStyle` answers as an unzoomed element's, as Chrome does, while
 `getBoundingClientRect` answers what is drawn; and a container query reads its
 container in the container's CSS pixels.
