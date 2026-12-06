@@ -3944,11 +3944,17 @@ function layoutInlineContent(
   }
   box.floatRow = result.floatRow ?? 0;
   if (clamp !== null) countLines(clamp, box, result, contentTop, options.clamp);
+  // a colour, a gradient or an image: with only the colour asked for, a
+  // `::first-line`'s background image or gradient drew nothing (WPT's
+  // background-image-first-line, linear-gradient-currentcolor-first-line)
   if (
     firstLine &&
     ctx.fonts &&
     result.lines.length &&
-    !isTransparent(firstLine.backgroundColor)
+    (!isTransparent(firstLine.backgroundColor) ||
+      firstLine.backgroundGradient ||
+      firstLine.backgroundImage ||
+      firstLine.backgroundImages)
   ) {
     result.lines[0].background = {
       style: firstLine,

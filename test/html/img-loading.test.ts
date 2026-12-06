@@ -341,6 +341,85 @@ test('an SVG <image> asks for what its href names and hears load or error, in a 
   );
 });
 
+/** An SVG image of two boxes, the one its URL's fragment names shown, as
+ *  WPT's `/images/colors.svg` is. */
+const COLORS_SVG = new TextEncoder().encode(
+  '<svg xmlns="http://www.w3.org/2000/svg" width="100" height="50">' +
+    '<style>use:not(:target) { display: none; }</style><defs>' +
+    '<rect id="g" fill="#00ff00" width="100" height="50"/>' +
+    '<rect id="r" fill="#ff0000" width="100" height="50"/></defs>' +
+    '<use id="green" href="#g"/><use id="red" href="#r"/></svg>',
+);
+
+/** What a page's canvas reads at 40,40 after drawing an image, as
+ *  `r,g,b,a`. */
+const DRAWN_AT =
+  '<script>function drawn(img, x) {' +
+  '  x.clearRect(0, 0, 100, 50); x.drawImage(img, 0, 0);' +
+  '  return Array.prototype.join.call(x.getImageData(40, 40, 1, 1).data, ",");' +
+  '}</script>';
+
+/** The host for `COLORS_SVG`: `moved.svg` redirects to it at `#green`. */
+function colorsHost(request: ResourceRequest): ResourceResult | null {
+  if (request.kind !== 'image') return null;
+  if (request.url.endsWith('/moved.svg')) {
+    return {
+      kind: 'image',
+      bytes: COLORS_SVG,
+      url: new URL('colors.svg#green', PAGE).href,
+      redirects: [request.url],
+    };
+  }
+  return { kind: 'image', bytes: COLORS_SVG };
+}
+
+test("an <img> of an SVG image is drawn on a page's canvas, at the fragment a redirect landed it at", async (t) => {
+  // HTML 4.12.5.1.14 draws an image at its natural size, and a canvas
+  // reads an <img>'s pixels at once, which a drawing had none of: every
+  // SVG image drew nothing. And its `:target` is the fragment the request
+  // carried to where it landed (Fetch 4.4), which WPT's
+  // subresource-fragments reads
+  if (!FONTS)
+    return t.skip(
+      'a drawing is read off a surface, which the mock has none of',
+    );
+  const page = await show(
+    DRAWN_AT +
+      '<img id="a" src="colors.svg#green"><img id="b" src="moved.svg">' +
+      '<canvas width="100" height="50"></canvas>' +
+      '<script>window.addEventListener("load", function () {' +
+      '  var x = document.querySelector("canvas").getContext("2d");' +
+      '  log("fragment", drawn(document.getElementById("a"), x));' +
+      '  log("redirected", drawn(document.getElementById("b"), x));' +
+      '});</script>',
+    {},
+    { onResource: colorsHost },
+  );
+  assert.deepEqual(await logged(page, 2), [
+    'fragment 0,255,0,255',
+    'redirected 0,255,0,255',
+  ]);
+});
+
+test('an SVG image a script loads out of the document is drawn on a canvas it makes after', async (t) => {
+  // a document with no canvas, whose script makes one only once the image
+  // is in: an image in no document is one a script means to draw or keep
+  if (!FONTS)
+    return t.skip(
+      'a drawing is read off a surface, which the mock has none of',
+    );
+  const page = await show(
+    DRAWN_AT +
+      '<script>var img = new Image(); img.onload = function () {' +
+      '  var c = document.createElement("canvas"); c.width = 100; c.height = 50;' +
+      '  log("drawn", drawn(img, c.getContext("2d")));' +
+      '}; img.src = "colors.svg#green";</script>',
+    {},
+    { onResource: colorsHost },
+  );
+  assert.deepEqual(await logged(page, 1), ['drawn 0,255,0,255']);
+});
+
 test("an image's crossorigin or referrerpolicy set to another value of the state it is in loads nothing again", async () => {
   // HTML 4.8.4.3.8's relevant mutations are of those two's states: once
   // `referrerPolicy` reflected its attribute, every set of it loaded the

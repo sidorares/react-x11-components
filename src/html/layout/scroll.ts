@@ -181,6 +181,13 @@ export function endOrigins(box: Box): [boolean, boolean] {
       if (row !== vertical) x = !x;
       else y = !y;
     }
+    // and `wrap-reverse` its cross axis, one line or many: its cross-start
+    // is where its block or inline axis ends (CSS Flexbox 1, 5.2; css-
+    // overflow/scrollable-overflow-transform-unreachable-region)
+    if (style.flexWrap === 'wrap-reverse') {
+      if (row !== vertical) y = !y;
+      else x = !x;
+    }
   }
   return [x, y];
 }
@@ -601,6 +608,13 @@ function frameBounds(
    *  (CSS Overflow 3, 2.2; css-overflow/orthogonal-flow-with-inline-end-
    *  margin, scrollable-overflow-height-with-flex-item-margin-inline-end). */
   scroller = false,
+  /** A scroll container's `Reachable`, on the page, and how far a sticky
+   *  box around the frame moved it there: each child of the frame counts
+   *  only where it reaches past the origin's side, as a child of a scroll
+   *  container in no frame does (`reachable`). */
+  origin: Reachable | null = null,
+  dx = 0,
+  dy = 0,
 ): {
   x: number;
   y: number;
@@ -618,16 +632,14 @@ function frameBounds(
     x2 = Math.max(x2, tracks.x2);
     y2 = Math.max(y2, tracks.y2);
   }
-  const stack: Box[] = [...frame.children];
-  const lines = (box: Box) => {
-    for (const line of box.lines ?? []) {
-      x1 = Math.min(x1, line.x);
-      y1 = Math.min(y1, line.y);
-      x2 = Math.max(x2, line.x + line.width);
-      y2 = Math.max(y2, line.y + line.height);
-    }
-  };
-  lines(frame);
+  for (const line of frame.lines ?? []) {
+    x1 = Math.min(x1, line.x);
+    y1 = Math.min(y1, line.y);
+    x2 = Math.max(x2, line.x + line.width);
+    y2 = Math.max(y2, line.y + line.height);
+  }
+  // its children's margin boxes are a scroll container's in-flow bounds,
+  // which nothing cuts
   if (scroller) {
     const mode = frameTurn(frame);
     for (const child of frame.children) {
@@ -640,6 +652,59 @@ function frameBounds(
       y2 = Math.max(y2, child.y + child.height + mb);
     }
   }
+  if (origin) {
+    const turn = frameTurn(frame);
+    for (const child of frame.children) {
+      const own = subtreeBounds([child]);
+      if (!own) continue;
+      const at = pageRectOf(frame, own, turn);
+      const took: Took = [
+        at.x + dx,
+        at.y + dy,
+        at.x + at.width + dx,
+        at.y + at.height + dy,
+        false,
+        true,
+      ];
+      if (!reachable([took], origin)) continue;
+      x1 = Math.min(x1, own.x);
+      y1 = Math.min(y1, own.y);
+      x2 = Math.max(x2, own.x + own.width);
+      y2 = Math.max(y2, own.y + own.height);
+    }
+  } else {
+    const all = subtreeBounds(frame.children);
+    if (all) {
+      x1 = Math.min(x1, all.x);
+      y1 = Math.min(y1, all.y);
+      x2 = Math.max(x2, all.x + all.width);
+      y2 = Math.max(y2, all.y + all.height);
+    }
+  }
+  return { x: x1, y: y1, width: x2 - x1, height: y2 - y1 };
+}
+
+/** The rectangle around `boxes` and all they hold, in the axes they are
+ *  laid out in, but for what a box among them clips; null for nothing. */
+function subtreeBounds(boxes: readonly Box[]): {
+  x: number;
+  y: number;
+  width: number;
+  height: number;
+} | null {
+  let x1 = Infinity;
+  let y1 = Infinity;
+  let x2 = -Infinity;
+  let y2 = -Infinity;
+  const stack: Box[] = [...boxes];
+  const lines = (box: Box) => {
+    for (const line of box.lines ?? []) {
+      x1 = Math.min(x1, line.x);
+      y1 = Math.min(y1, line.y);
+      x2 = Math.max(x2, line.x + line.width);
+      y2 = Math.max(y2, line.y + line.height);
+    }
+  };
   while (stack.length) {
     const box = stack.pop()!;
     if (box.kind === 'text' || box.kind === 'break') continue;
@@ -663,7 +728,9 @@ function frameBounds(
     lines(box);
     for (const child of box.children) stack.push(child);
   }
-  return { x: x1, y: y1, width: x2 - x1, height: y2 - y1 };
+  return x2 >= x1 && y2 >= y1
+    ? { x: x1, y: y1, width: x2 - x1, height: y2 - y1 }
+    : null;
 }
 
 /**
@@ -757,6 +824,69 @@ function unclippedIn(clipper: Box): Box[] {
 
 const NO_ESCAPERS: Box[] = [];
 
+/** A rectangle `reachOf` took, and how: out of the flow, and plain. */
+type Took = [number, number, number, number, boolean, boolean];
+
+/** A scroll container's padding box, where its content is measured, and
+ *  whether its scroll origin is at its right and at its bottom. */
+interface Reachable {
+  left: number;
+  top: number;
+  right: number;
+  bottom: number;
+  endX: boolean;
+  endY: boolean;
+}
+
+/** A scroll container's `Reachable`, in the coordinates its content is
+ *  measured in where it is scrolled to: its padding box moved back by the
+ *  scroll. */
+function originOf(
+  box: Box,
+  left: number,
+  top: number,
+  at: ScrollOffset | undefined,
+): Reachable {
+  const [endX, endY] = endOrigins(box);
+  const x = left - (at?.x ?? 0);
+  const y = top - (at?.y ?? 0);
+  return {
+    left: x,
+    top: y,
+    right: x + Math.max(0, box.width - box.borderLeft - box.borderRight),
+    bottom: y + Math.max(0, box.height - box.borderTop - box.borderBottom),
+    endX,
+    endY,
+  };
+}
+
+/**
+ * Whether what a child of a scroll container overflows with reaches past
+ * its scroll origin's side, as Blink's `AdjustOverflowForScrollOrigin`
+ * keeps it (CSS Overflow 3, 2.2, the unreachable scrollable overflow
+ * region): the rectangle around all of it, cut to that side of the
+ * container's padding box on each axis, has an area. So a box wholly above
+ * the top of a container whose origin is at its top widens it no more than
+ * it deepens it (css-overflow/overflow-outside-padding, scrollable-
+ * overflow-transform-009).
+ */
+function reachable(took: readonly Took[], origin: Reachable): boolean {
+  let x1 = Infinity;
+  let y1 = Infinity;
+  let x2 = -Infinity;
+  let y2 = -Infinity;
+  for (const t of took) {
+    x1 = Math.min(x1, t[0]);
+    y1 = Math.min(y1, t[1]);
+    x2 = Math.max(x2, t[2]);
+    y2 = Math.max(y2, t[3]);
+  }
+  if (!(x2 > x1 && y2 > y1)) return false;
+  const across = origin.endX ? x1 < origin.right : x2 > origin.left;
+  const down = origin.endY ? y1 < origin.bottom : y2 > origin.top;
+  return across && down;
+}
+
 /**
  * How far `children` and `lines` reach, as CSS Overflow 3, 2.2's scrollable
  * overflow takes them, as Blink measures it: the in-flow children's margin
@@ -791,6 +921,11 @@ function reachOf(
    *  for a scroll container; css-overflow/scrollable-overflow-with-flex-
    *  item-margin-inline-end). */
   inflow = true,
+  /** A scroll container's padding box and which of its ends its scroll
+   *  origin is at, in the coordinates `children` are measured in: each
+   *  child's overflow reaches only where it reaches past the origin's
+   *  side (`reachable`). */
+  origin: Reachable | null = null,
 ): Reach {
   let right = -Infinity;
   let bottom = -Infinity;
@@ -806,6 +941,10 @@ function reachOf(
   let plainTopmost = Infinity;
   let outLeftmost = Infinity;
   let outTopmost = Infinity;
+  // what a child of a scroll container overflows with, while it is walked:
+  // its border box and all it holds, but for its margin box, which is the
+  // container's in-flow bounds (`reachable`)
+  let group: Took[] | null = null;
   const take = (
     x1: number,
     y1: number,
@@ -814,6 +953,20 @@ function reachOf(
     outOfFlow: boolean,
     /** In the flow, and nothing the end padding goes past. */
     plain = false,
+  ) => {
+    if (group && (outOfFlow || plain)) {
+      group.push([x1, y1, x2, y2, outOfFlow, plain]);
+      return;
+    }
+    put(x1, y1, x2, y2, outOfFlow, plain);
+  };
+  const put = (
+    x1: number,
+    y1: number,
+    x2: number,
+    y2: number,
+    outOfFlow: boolean,
+    plain: boolean,
   ) => {
     if (outOfFlow) {
       outRight = Math.max(outRight, x2);
@@ -870,6 +1023,41 @@ function reachOf(
     dx: number,
     dy: number,
   ) => {
+    // an out-of-flow box positioned against the scroll container is a child
+    // of its own, whatever it is in
+    if (
+      group !== null &&
+      child.outOfFlow &&
+      child.parent !== holder &&
+      !escaping(child) &&
+      containingBlockOf(child) === holder
+    ) {
+      grouped(() => walkBox(child, outOfFlow, margins, dx, dy));
+      return;
+    }
+    walkBox(child, outOfFlow, margins, dx, dy);
+  };
+  // each child's overflow, kept only where it reaches past the scroll
+  // origin's side, as Blink's `AddOverflow` adjusts it for the origin
+  const grouped = (run: () => void) => {
+    if (!origin) {
+      run();
+      return;
+    }
+    const outer = group;
+    group = [];
+    run();
+    const took = group;
+    group = outer;
+    if (reachable(took, origin)) for (const t of took) put(...t);
+  };
+  const walkBox = (
+    child: Box,
+    outOfFlow: boolean,
+    margins: boolean,
+    dx: number,
+    dy: number,
+  ) => {
     extentWalkedCount += 1;
     if (child.kind === 'text' || child.kind === 'break') return;
     // a cell its table took out with its row or column is not there, and
@@ -893,6 +1081,9 @@ function reachOf(
         frameBounds(
           child,
           margins && holder !== null && child.parent === holder,
+          margins && holder !== null && child.parent === holder ? origin : null,
+          dx,
+          dy,
         ),
         frameTurn(child),
       );
@@ -951,17 +1142,43 @@ function reachOf(
       const y2 = child.y + dy + child.height;
       if (margins) {
         // its margin box, an end margin as it is: what the padding is past
-        // — but where a relative offset moved it, in a scroll container's
-        // own walk, the padding is past where the flow has it (below), and
-        // where the offset has it, it is overflow as any box is, its border
-        // box with no padding past it (css-flexbox/overflow-area-003)
-        const moved =
-          holder !== null &&
-          child.style.position === 'relative' &&
-          child.kind !== 'inline' &&
-          relativeOffset(child).some((d) => d !== 0);
-        if (moved) take(child.x + dx, child.y + dy, x2, y2, false, true);
-        else {
+        // — but where layout moved it, by a relative offset or by its
+        // transform's translation, in a scroll container's own walk, the
+        // padding is past its margin box where the flow has it (CSS
+        // Overflow 3, 2.2: the alignment rectangle is laid out with no
+        // relative offsets, and Blink's in-flow bounds with no transform;
+        // css-overflow/scrollable-overflow-padding, scrollable-overflow-
+        // transform-009), and where it is drawn it is overflow as any box
+        // is, its border box with no padding past it (css-flexbox/overflow-
+        // area-003). Only in a scroll container's own walk (`holder`): what
+        // a clip lets past a box inside it is where that is drawn, and a
+        // scrollable containing block is measured before any offset is
+        // applied. A float drawn back into its scroller by a `translateY`
+        // as far as its `top` took it out has the translation's 575px of
+        // padding past it no more (css-overflow/float-with-relpos-and-
+        // transform)
+        let ox = 0;
+        let oy = 0;
+        if (holder !== null && child.kind !== 'inline') {
+          if (child.style.position === 'relative') {
+            [ox, oy] = relativeOffset(child);
+          }
+          if (transformed(child.style)) {
+            const [tx, ty] = translationOf(child);
+            ox += tx;
+            oy += ty;
+          }
+        }
+        if (ox || oy) {
+          take(child.x + dx, child.y + dy, x2, y2, false, true);
+          take(
+            child.x + dx - ox - Math.max(0, child.marginLeft),
+            child.y + dy - oy - Math.max(0, child.marginTop),
+            x2 - ox + child.marginRight,
+            y2 - oy + child.marginBottom,
+            false,
+          );
+        } else {
           take(
             child.x + dx - Math.max(0, child.marginLeft),
             child.y + dy - Math.max(0, child.marginTop),
@@ -973,39 +1190,6 @@ function reachOf(
         // and its border box, where a negative one ends that inside it
         if (child.marginRight < 0 || child.marginBottom < 0) {
           take(child.x + dx, child.y + dy, x2, y2, false, true);
-        }
-        // and where a relative offset moved it, its margin box where the
-        // flow has it as well, which is what the padding is past (CSS
-        // Overflow 3, 2.2: the alignment rectangle is laid out with no
-        // relative offsets; css-overflow/scrollable-overflow-padding). Only
-        // in a scroll container's own walk (`holder`): what a clip lets
-        // past a box inside it is where that is drawn, and a scrollable
-        // containing block is measured before any offset is applied
-        if (
-          holder !== null &&
-          child.style.position === 'relative' &&
-          child.kind !== 'inline'
-        ) {
-          // and less what layout moved it by for its transform's
-          // translation, which the flow has no more of than of the offset:
-          // a float drawn back into its scroller by a `translateY` as far
-          // as its `top` took it out had the translation's 575px of padding
-          // past it (css-overflow/float-with-relpos-and-transform)
-          const [rx, ry] = relativeOffset(child);
-          const [tx, ty] = transformed(child.style)
-            ? translationOf(child)
-            : [0, 0];
-          const ox = rx + tx;
-          const oy = ry + ty;
-          if (ox || oy) {
-            take(
-              child.x + dx - ox - Math.max(0, child.marginLeft),
-              child.y + dy - oy - Math.max(0, child.marginTop),
-              x2 - ox + child.marginRight,
-              y2 - oy + child.marginBottom,
-              false,
-            );
-          }
         }
       } else take(child.x + dx, child.y + dy, x2, y2, outOfFlow, true);
     }
@@ -1097,7 +1281,7 @@ function reachOf(
   };
   linesOf(lines, false, 0, 0, !inflow);
   for (const child of children) {
-    walk(child, false, inflow && child !== unturned, 0, 0);
+    grouped(() => walk(child, false, inflow && child !== unturned, 0, 0));
   }
   if (holder) aside(holder, false, holderDy, !inflow);
   return {
@@ -1238,6 +1422,7 @@ function extentOf(box: Box, at: ScrollOffset | undefined): Extent {
     -(at?.y ?? 0),
     null,
     scroller,
+    scroller ? originOf(box, left, top, at) : null,
   );
   const shift = { x: at?.x ?? 0, y: at?.y ?? 0 };
   let { right, bottom, leftmost, topmost } = inFlow;

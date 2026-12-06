@@ -4905,7 +4905,12 @@ class Builder {
         this._firstLine = true;
       }
     }
-    if (namesImages(style)) this._backgrounds.push(box);
+    // a block whose `::first-line` names an image, which is asked for by
+    // the block's element (`_requestBackgrounds`)
+    const firstLine = this._firstLine ? FIRST_LINE.get(box) : undefined;
+    if (namesImages(style) || (firstLine && namesImages(firstLine))) {
+      this._backgrounds.push(box);
+    }
     placeInFlow(box, style, into);
     if (style.overlay === 'auto') box.topLayer = true;
     if (into.kind === 'inline' && (box.outOfFlow || box.isFloat))
@@ -7582,21 +7587,42 @@ function fixUpOwn(box: Box, anonymous: AnonymousStyle): void {
     if (child.outOfFlow || child.isFloat) out = true;
     else inline = true;
     // Whitespace between two blocks is not content and must not generate a
-    // line box — `<div><p>a</p> <p>b</p></div>` has no blank line in it.
-    if (!run && child.kind === 'text' && isBlank(child.text)) continue;
+    // line box — `<div><p>a</p> <p>b</p></div>` has no blank line in it —
+    // where it collapses: kept, it is a line of its own, in a flex box or
+    // not (`collapsesAway`)
+    if (!run && collapsesAway(child, wrapAllInline)) continue;
     (run ??= []).push(child);
   }
   if (!wrapAllInline) {
     RAN_FROM.set(box, { inline: inlineFrom, out: outFrom });
   }
   if (run) {
-    if (run.every((c) => c.kind === 'text' && isBlank(c.text))) {
+    if (run.every((c) => collapsesAway(c, wrapAllInline))) {
       // trailing whitespace after the last block: same rule
     } else {
       next.push(anonymousOf(box, 'block', run, anonymous));
     }
   }
   box.children = next;
+}
+
+/**
+ * Whether a text beside a block is white space no line holds (CSS Text 3,
+ * 4.1.1): white space alone, and of a `white-space` that collapses it — but
+ * for a line break under `pre-line`, which is kept. Kept, under `pre`,
+ * `pre-wrap` and `break-spaces`, it is a line of its own between two blocks
+ * or after the last, as Chromium, Firefox and WebKit all have it: spaces a
+ * script appended after a table's cell as text nodes of their own were
+ * dropped, where the same spaces in one node with a letter were not
+ * (css/CSS2/tables/table-anonymous-objects-214). In a flex box it is no
+ * item whatever its `white-space` (CSS Flexbox 1, 4).
+ */
+function collapsesAway(box: Box, flex: boolean): boolean {
+  if (box.kind !== 'text' || !isBlank(box.text)) return false;
+  if (flex) return true;
+  const ws = box.style.whiteSpace;
+  if (ws === 'pre' || ws === 'pre-wrap') return false;
+  return !(ws === 'pre-line' && /[\n\r\f]/.test(box.text));
 }
 
 /**

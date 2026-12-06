@@ -9694,6 +9694,9 @@ export function installDom(
     if (canvasSeen) return;
     canvasSeen = true;
     for (const ask of streamVideos) keepStreamFrames(ask);
+    // and an `<img>` of an SVG image is a raster before its `load`, for a
+    // canvas to draw (`HtmlViewNode.canvasSeen`)
+    call('canvasSeen');
   }
 
   /**
@@ -26501,9 +26504,30 @@ export function installDom(
       own: string;
       items: { declarations: boolean; text: string }[];
     };
+    // in a style rule, a nested style rule whose selectors do not parse is
+    // dropped as it is read, and splits no declarations: `color: var(--x)
+    // { }` is a bad declaration and then no rule, and the declarations
+    // after it are the rule's own still (CSS Syntax 3, "consume a block's
+    // contents"; csswg-drafts#9317, WPT's var-with-blocks)
+    let own = parts.own;
+    const items: { declarations: boolean; text: string }[] = [];
+    for (const item of parts.items) {
+      if (
+        inStyle &&
+        !item.declarations &&
+        item.text[0] !== '@' &&
+        !nestedSelectorValid(preludeOf(item.text))
+      ) {
+        continue;
+      }
+      const last = items[items.length - 1];
+      if (item.declarations && !last) own += item.text;
+      else if (item.declarations && last.declarations) last.text += item.text;
+      else items.push({ ...item });
+    }
     return {
-      own: parts.own,
-      items: parts.items
+      own,
+      items: items
         .filter(
           (item) =>
             !inStyle ||
@@ -28906,6 +28930,8 @@ export function installDom(
   class CSSStyleSheet extends StyleSheet {
     /** The `<style>` or `<link>` it is the sheet of, or none. */
     _owner: Any = null;
+    /** Where a `<link>`'s came from (`loadedFrom`), or none. */
+    _location: string | null = null;
     /** The `@import` it is the sheet of, or none: no sheet a page
      *  constructed either. */
     _ownerRule: Any = null;
@@ -28993,7 +29019,7 @@ export function installDom(
         }
       }
       return this._owner instanceof HTMLLinkElement
-        ? (this._owner as Any).href
+        ? (this._location ?? (this._owner as Any).href)
         : null;
     }
     // an empty title is none (CSSOM 6.1.1, "create a CSS style sheet":
@@ -29421,18 +29447,35 @@ export function installDom(
   }
 
   /** The sheet of a `<style>` or a `<link>`: one object for as long as the
-   *  element is. */
+   *  element is, but for a `<link>` that loads from another address, whose
+   *  next sheet is another (HTML 4.6.7.12, `linkLoaded`). */
   const ownedSheets = new WeakMap<object, Any>();
+  /** The address each `<link>`'s last `load` was told for: its sheet's
+   *  location (CSSOM 6.1), which a new `href` leaves as it was until the
+   *  sheet it names loads (WPT's
+   *  stylesheet-not-removed-until-next-stylesheet-loads). */
+  const loadedFrom = new WeakMap<object, string>();
   const sheetOf = (el: Any): Any => {
     let sheet = ownedSheets.get(el);
     if (!sheet) {
       sheet = new CSSStyleSheet();
       sheet._owner = el;
+      if (el instanceof HTMLLinkElement) {
+        sheet._location = loadedFrom.get(el) ?? str((el as Any).href);
+      }
       // the host's, a `<link>`'s from the sheet it brought in
       sheet._rules = null;
       ownedSheets.set(el, sheet);
     }
     return sheet;
+  };
+  /** A `<link>`'s sheet loaded from where its `href` is now: one made for
+   *  another address is let go of, and the next is this one's. */
+  const linkLoaded = (el: Any): void => {
+    const href = str(el.href);
+    loadedFrom.set(el, href);
+    const sheet = ownedSheets.get(el);
+    if (sheet && sheet._location !== href) ownedSheets.delete(el);
   };
 
   /** `CSS.registerProperty()`'s registrations (CSS Properties and Values
@@ -55978,6 +56021,16 @@ export function installDom(
   for (const name of ['rel', 'download', 'ping', 'hreflang', 'type']) {
     Object.defineProperty(SVGAElement.prototype, name, TEXT(name));
   }
+  // and its `relList` and `referrerPolicy`, an HTML `<a>`'s (SVG 2, 16.3.1):
+  // the link types a hyperlink supports, and an enumerated attribute that
+  // reflects what is none of its keywords as ''
+  for (const name of ['relList', 'referrerPolicy']) {
+    const d = Object.getOwnPropertyDescriptor(
+      HTMLAnchorElement.prototype,
+      name,
+    );
+    if (d) Object.defineProperty(SVGAElement.prototype, name, d);
+  }
 
   // MathML's `<a>` has an HTML `<a>`'s hyperlink members, each its own
   for (const name of [
@@ -59040,6 +59093,9 @@ export function installDom(
         if (target && typeof target === 'object') {
           unblockRendering(target);
           if (frameCallbacks.size || renderingOwed) wantFrame();
+        }
+        if (e.type === 'load' && target instanceof HTMLLinkElement) {
+          linkLoaded(target);
         }
         return dispatch(target, trusted(new Event(e.type)));
       default:

@@ -2131,6 +2131,30 @@ test('outline and its longhands are read', async () => {
   );
 });
 
+test('outline-offset is snapped as a line width, its sign kept', async () => {
+  // as `outline-width` is (CSS Values 4, "snap as a line width";
+  // csswg-drafts#12906; WPT's outline-offset-rounding): under a device
+  // pixel is one, and anything more is the whole pixels in it
+  const offsets = ['0.25px', '-0.25px', '0.5px', '1.5px', '-2.75px', '-0px'];
+  const { node } = await render(
+    offsets
+      .map(
+        (o, i) =>
+          `<div id="o${i}" style="outline:1px solid;outline-offset:${o}"></div>`,
+      )
+      .join(''),
+  );
+  const el = view(node);
+  const offset = (i: number) =>
+    (boxOf(el, `o${i}`) as unknown as { style: { outlineOffset: number } })
+      .style.outlineOffset;
+  assert.deepStrictEqual(
+    offsets.map((_, i) => offset(i)),
+    [1, -1, 1, 1, -2, 0],
+  );
+  assert.ok(Object.is(offset(5), 0), '-0px is nought, not minus nought');
+});
+
 test('an outline is drawn round the border box grown by its offset, over the content', async () => {
   // dropped: a focus ring, an avatar's ring and Tailwind UI's hairline
   // over an image's edge were not drawn at all

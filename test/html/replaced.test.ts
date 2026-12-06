@@ -2466,6 +2466,36 @@ metric(
 );
 
 metric(
+  "a percentage in a stroke's dashes, its offset and its width is of the viewport's diagonal, in an attribute and a rule",
+  async () => {
+    // SVG 2, 13.5.6: each is a <length-percentage>, a percentage of the
+    // viewport's normalized diagonal. `SvgView` reads none of them, and the
+    // rules' cascade dropped a percentage it had no viewport to work out,
+    // so a dash pattern of percentages drew a solid line
+    const { result } = await renderWithBytes(
+      '<style>body{margin:0} svg{display:block}' +
+        ' .r{stroke-width:10%;stroke-dashoffset:-10%}</style>' +
+        '<svg width="100" height="100" viewBox="0 0 100 100">' +
+        // the diagonal of 100 by 100 is 100: dashes of 50 and gaps of 200
+        '<line x1="0" y1="10" x2="100" y2="10" stroke="#00aa00"' +
+        ' stroke-width="20" stroke-dasharray="50% 200"/>' +
+        // a dash of 30 starting 10 in, 10 wide
+        '<line class="r" x1="0" y1="60" x2="100" y2="60" stroke="#0000ff"' +
+        ' stroke-dasharray="30 200"/></svg>',
+      {},
+    );
+    const ctx = result.ctx;
+    await expectPixel(ctx, 25, 10, '#00aa00', { message: 'a dash of 50%' });
+    await expectPixel(ctx, 75, 10, '#ffffff', { message: 'and then a gap' });
+    await expectPixel(ctx, 5, 60, '#ffffff', { message: 'offset -10%' });
+    await expectPixel(ctx, 25, 60, '#0000ff', { message: 'a dash of 30' });
+    await expectPixel(ctx, 50, 60, '#ffffff', { message: 'that ends there' });
+    await expectPixel(ctx, 25, 63, '#0000ff', { message: 'a width of 10%' });
+    await expectPixel(ctx, 25, 68, '#ffffff', { message: 'and no more' });
+  },
+);
+
+metric(
   "a <use>'s width and height size the viewport of the symbol or the <svg> it draws, and a percentage in it is of that",
   async () => {
     // SVG 2, 5.6.3: a symbol is drawn in a viewport its own `width` and
