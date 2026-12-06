@@ -46565,6 +46565,12 @@ export function installDom(
       '-webkit-text-emphasis-style': 'text-emphasis-style',
       '-webkit-text-emphasis-color': 'text-emphasis-color',
       '-webkit-text-emphasis-position': 'text-emphasis-position',
+      '-webkit-transform': 'transform',
+      '-webkit-transform-origin': 'transform-origin',
+      '-webkit-transform-style': 'transform-style',
+      '-webkit-perspective': 'perspective',
+      '-webkit-perspective-origin': 'perspective-origin',
+      '-webkit-backface-visibility': 'backface-visibility',
     },
   );
   /** The name a computed style holds what `key` reads under, kept as

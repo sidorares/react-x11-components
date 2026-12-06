@@ -78,6 +78,7 @@ import {
   parseRotate,
   parseScale,
   parseTransform,
+  webkitLengths,
 } from './transform.js';
 import { pathSubpaths } from './motion.js';
 import type { CoordBox, Motion, MotionPath, RaySize } from './motion.js';
@@ -4647,7 +4648,7 @@ export function applyDeclaration(
     }
     case 'transform':
     case '-webkit-transform': {
-      const list = parseTransform(value, ctx);
+      const list = parseTransform(webkitLengths(name, value), ctx);
       if (list !== undefined) style.transform = list;
       return;
     }
@@ -4669,6 +4670,7 @@ export function applyDeclaration(
     }
     case 'perspective':
     case '-webkit-perspective': {
+      value = webkitLengths(name, value);
       if (value.trim().toLowerCase() === 'none') {
         style.perspective = null;
         return;

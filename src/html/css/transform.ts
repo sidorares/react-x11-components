@@ -769,3 +769,23 @@ export function about(linear: Linear, x: number, y: number): Matrix {
   const [a, b, c, d] = linear;
   return [a, b, c, d, x - (a * x + c * y), y - (b * x + d * y)];
 }
+
+const BARE_NUMBER = /^\s*[+-]?(?:\d+\.?\d*|\.\d+)(?:e[+-]?\d+)?\s*$/i;
+
+/**
+ * What WebKit took under its prefixed names, and Chromium takes under them
+ * still, as their aliases' own parsing: a `perspective()` in
+ * `-webkit-transform`, and `-webkit-perspective`, as a number of pixels with
+ * no unit. The value as `transform` and `perspective` read it; any other
+ * name's as it was.
+ */
+export function webkitLengths(name: string, value: string): string {
+  if (name === '-webkit-perspective') {
+    return BARE_NUMBER.test(value) ? `${value.trim()}px` : value;
+  }
+  if (name !== '-webkit-transform') return value;
+  return value.replace(
+    /(\bperspective\(\s*)([+-]?(?:\d+\.?\d*|\.\d+)(?:e[+-]?\d+)?)(\s*\))/gi,
+    (_, open: string, n: string, close: string) => `${open}${n}px${close}`,
+  );
+}
