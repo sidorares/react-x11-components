@@ -15,7 +15,7 @@ import {
   waitForPixel,
 } from 'react-x11/test';
 import type { DrawnNode } from 'react-x11';
-import { Html } from '../../src/index.js';
+import { Html, useHtmlHandle } from '../../src/index.js';
 import { animationClock } from '../../src/html/node.js';
 import { FilterStore, runsGraph } from '../../src/html/filters.js';
 import { parseFilter } from '../../src/html/css/filter.js';
@@ -2498,4 +2498,76 @@ test("a drawing's element is run through its <filter> by a context that runs the
   });
   assert.ok(handed.length >= 1);
   assert.ok(reads >= 1, 'read back');
+});
+
+test("what a context ran a drawing's <filter> for is kept while the element draws the same: moved by whole pixels, or the document changed elsewhere, and run again once it draws otherwise", async (t) => {
+  if (!FONTS) return t.skip('no font files for the in-process server');
+  // microsoft.github.io/FreeHand filters a group a region larger than the
+  // window, and its script changes the page at every step of a scroll:
+  // run again at each, the graph was most of every frame
+  let runs = 0;
+  const probe = await drawn('<p>x');
+  const proto = Object.getPrototypeOf(probe.ctx) as Record<string, unknown>;
+  cleanup();
+  Object.defineProperty(proto, 'filterGraph', {
+    configurable: true,
+    get: () => ({ primitives: new Set(['feflood']) }),
+  });
+  proto.drawFilterGraph = function (
+    this: { fillStyle: string; fillRect(...a: number[]): void },
+    _source: unknown,
+    graph: { width: number; height: number },
+    dx: number,
+    dy: number,
+  ) {
+    runs += 1;
+    this.fillStyle = '#0000ff';
+    this.fillRect(dx, dy, graph.width, graph.height);
+    return true;
+  };
+  t.after(() => {
+    delete proto.filterGraph;
+    delete proto.drawFilterGraph;
+  });
+  let handle: ReturnType<typeof useHtmlHandle> | null = null;
+  function Page() {
+    handle = useHtmlHandle();
+    return h(Html, {
+      source:
+        '<body style="margin:0;background:#ffffff">' +
+        '<div id="above" style="height:10px"></div>' +
+        '<svg width="200" height="40" style="display:block">' +
+        '<filter id="flood" x="0" y="0" width="1" height="1">' +
+        '<feFlood flood-color="#00ff00"/></filter>' +
+        '<rect id="r" width="20" height="20" fill="#ff0000" ' +
+        'filter="url(#flood)"/><rect id="other" x="100" width="5" ' +
+        'height="5" fill="#ff0000"/></svg>',
+      partial: false,
+      ref: handle.ref,
+      'data-testname': 'doc',
+    });
+  }
+  const page = await renderX11(
+    h('box', { style: { width: 200, flexDirection: 'column' } }, h(Page)),
+    { width: 240, height: 160, fonts: FONTS },
+  );
+  await act();
+  await waitForPixel(page.ctx, 10, 20, '#0000ff', { message: 'run' });
+  assert.strictEqual(runs, 1, 'run once');
+  const doc = handle!.document;
+  // the drawing moved down by whole pixels
+  findById(doc, 'above')!.attribs.style = 'height:30px';
+  await act(() => handle!.refresh());
+  await waitForPixel(page.ctx, 10, 40, '#0000ff', { message: 'moved' });
+  // and something else in it changed
+  findById(doc, 'other')!.attribs.fill = '#00ffff';
+  await act(() => handle!.refresh());
+  await waitForPixel(page.ctx, 102, 32, '#00ffff', { message: 'changed' });
+  await waitForPixel(page.ctx, 10, 40, '#0000ff', { message: 'kept' });
+  assert.strictEqual(runs, 1, 'kept');
+  // the element itself changed
+  findById(doc, 'r')!.attribs.width = '30';
+  await act(() => handle!.refresh());
+  await waitForPixel(page.ctx, 25, 40, '#0000ff', { message: 'wider' });
+  assert.strictEqual(runs, 2, 'run again');
 });

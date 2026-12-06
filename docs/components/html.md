@@ -7465,6 +7465,7 @@ on macOS), an element of an inline drawing whose list is one `url()` is run on
 the GPU instead, from the element painted on a surface and with nothing read
 back, so nothing lags a frame; a graph with an `feImage`, or one the context
 says it cannot run, is read back as before.
+What the GPU made is kept while the element draws the same, wherever a scroll moves it and whatever else in the page changes; an element with an image or text in it is run again at any change to the page, since what it draws can arrive later.
 A filtered element is never lifted onto a layer of its own on macOS, nor is
 anything in it, and a `<video>` in one shows its poster, filtered, rather than
 a player — `backdrop-filter` (and `-webkit-backdrop-filter`) — a list makes a

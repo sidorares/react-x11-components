@@ -114,8 +114,11 @@ export function interpolateField(
       (q === 0 || same(a, b) ? a : q === 1 ? b : undefined)
     );
   }
-  if (q === 0 || same(a, b)) return a;
-  if (q === 1) return b;
+  if (same(a, b)) return a;
+  if (!MIXED_AT_ENDS.has(key)) {
+    if (q === 0) return a;
+    if (q === 1) return b;
+  }
   if (DISCRETE_RECORDS.has(key)) return undefined;
   switch (key) {
     // the offset properties a passive record keeps, an entry at a time
@@ -825,6 +828,24 @@ const OBLIQUE = 14;
  *  interpolation of them, across, down and in depth. */
 const NO_MOVE = Object.freeze([0, 0, 0]);
 const NO_SCALE = Object.freeze([1, 1, 1]);
+
+/**
+ * The fields an interpolation is worked out for at either end too, where
+ * every other field is the end itself: what the two ends run as is not
+ * always what either end is (Web Animations 1, 5.3.4, which interpolates
+ * at an interval distance of 0 and 1 as at any other). `none` beside a
+ * list of functions is that list's functions at nothing, so `none` run to
+ * `rotate(90deg)` is `rotate(0deg)` at its start, a matrix and no `none`;
+ * a length beside a percentage is a sum of both, `calc(0% + 10px)`; a
+ * turn about an axis of its own has an axis of length one.
+ */
+const MIXED_AT_ENDS: ReadonlySet<string> = new Set([
+  'transform',
+  'translate',
+  'rotate',
+  'scale',
+  'passive',
+]);
 
 /** The fields that hold numbers and still do not interpolate: a grid line,
  *  a counter's change and the template's areas go over at the half-way

@@ -4310,6 +4310,69 @@ test('perspective is no shorter than nothing, as an easing that overshoots takes
   assert.strictEqual(interpolateField('perspective', 0, 10, 0.5), 5);
 });
 
+test('a transform, a move, a turn, a scale and the offsets are interpolated at either end too', () => {
+  // WPT's transform-interpolation-001 and its kin: `none` run to a list is
+  // the list's functions at nothing, at its start as well, which reads
+  // matrix(1, 0, 0, 1, 0, 0) and no `none`
+  const ctx = { em: 16, rem: 16, vw: 0, vh: 0, scale: 1 } as never;
+  const list = (v: string) => parseTransform(v, ctx)!;
+  assert.deepStrictEqual(
+    interpolateField('transform', null, list('rotate(90deg)'), 0),
+    list('rotate(0deg)'),
+  );
+  assert.deepStrictEqual(
+    interpolateField('transform', list('scale(2)'), null, 1),
+    list('scale(1)'),
+  );
+  // a length beside a percentage is the sum of both at either end
+  // (translate-interpolation)
+  assert.deepStrictEqual(
+    interpolateField('translate', [480, 400, 320], [{ pct: 240 }, 160, 0], 0),
+    [{ pct: 0, px: 480 }, 400, 320],
+  );
+  assert.deepStrictEqual(
+    interpolateField('translate', null, [8, { pct: 80 }, 800], 0),
+    [0, { pct: 0 }, 0],
+  );
+  assert.deepStrictEqual(
+    interpolateField('scale', null, [4, 3, 2], 0),
+    [1, 1, 1],
+  );
+  // a turn about an axis of its own has an axis of length one
+  // (rotate-interpolation)
+  assert.deepStrictEqual(
+    interpolateField('rotate', null, parseRotate('0 1 0 10deg'), 0),
+    { kind: 'rotate3d', x: 0, y: 1, z: 0, angle: 0 },
+  );
+  const tilted = interpolateField(
+    'rotate',
+    parseRotate('1 1 0 90deg'),
+    parseRotate('0 1 1 135deg'),
+    0,
+  ) as Turn;
+  assert.ok(
+    tilted.kind === 'rotate3d' &&
+      Math.abs(tilted.x - Math.SQRT1_2) < 1e-6 &&
+      Math.abs(tilted.y - Math.SQRT1_2) < 1e-6 &&
+      Math.abs(tilted.z) < 1e-6 &&
+      Math.abs(tilted.angle - 90) < 1e-6,
+    JSON.stringify(tilted),
+  );
+  // and so is a distance beside a percentage (offset-distance-interpolation)
+  assert.deepStrictEqual(
+    interpolateField(
+      'passive',
+      { 'offset-distance': '10px' },
+      { 'offset-distance': '100%' },
+      0,
+    ),
+    { 'offset-distance': 'calc(0% + 10px)' },
+  );
+  // where the two are alike, the end is the end
+  const same = list('rotate(10deg)');
+  assert.strictEqual(interpolateField('transform', same, same, 0), same);
+});
+
 test('font-style runs between normal and an oblique as an angle, and italic goes over at the half', () => {
   // CSS Fonts 4, 2.4: `normal` is an oblique of nought, an oblique that
   // says no angle is 14deg, and an angle stops at ninety degrees

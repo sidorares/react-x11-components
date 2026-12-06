@@ -27,6 +27,7 @@ import { backgroundImageText } from '../../src/html/computed.js';
 import { blend, mixIn } from '../../src/html/css/color.js';
 import type { ComputedStyle } from '../../src/html/css/style.js';
 import { SvgDrawing } from '../../src/html/svg.js';
+import { gradientLinesOn } from '../../src/html/paint.js';
 import {
   FONTS,
   RED_PNG,
@@ -1805,7 +1806,10 @@ metric(
   },
 );
 
-test('a small gradient tiled many times is copied from a block of its tiles, pixel for pixel as a tile at a time', async () => {
+test('a small gradient tiled many times is copied from a block of its tiles, pixel for pixel as a tile at a time', async (t) => {
+  // the hard stop is lines as well (`gradientLines`): kept to the blocks
+  gradientLinesOn(false);
+  t.after(() => gradientLinesOn(true));
   // Tailwind's docs hatch their gutters with a repeating-linear-gradient
   // ten pixels a side, and each tile a paint reached was shaded again:
   // most of a frame of a scroll on a Mac. One tile is shaded on a raster
@@ -1858,7 +1862,11 @@ test('a small gradient tiled many times is copied from a block of its tiles, pix
   assert.ok(most <= 1, `${most} levels apart`);
 });
 
-test('a repeating gradient straight down or across is drawn from a cell of its periods, pixel for pixel as the whole', async () => {
+test('a repeating gradient straight down or across is drawn from a cell of its periods, pixel for pixel as the whole', async (t) => {
+  // its periods are flat runs, which are lines as well (`gradientLines`):
+  // kept to the cell, and the lines held to the whole after it
+  gradientLinesOn(false);
+  t.after(() => gradientLinesOn(true));
   // buttons.joshwcomeau.com hatches its whole window with one-pixel lines,
   // a repeating gradient of some sixteen hundred stops, which CoreGraphics
   // searched for every pixel and `gradientRuns` filled a line at a time:
@@ -1897,7 +1905,54 @@ test('a repeating gradient straight down or across is drawn from a cell of its p
     assert.ok(cell.cells.length > 0, `${to}: drawn from a cell`);
     assert.strictEqual(whole.cells.length, 0, `${to}: the whole is shaded`);
     assert.strictEqual(bytesApart(cell.bytes, whole.bytes), 0, to);
+    gradientLinesOn(true);
+    const lines = await drawn('repeat');
+    gradientLinesOn(false);
+    assert.strictEqual(lines.cells.length, 0, `${to}: drawn as lines`);
+    assert.strictEqual(bytesApart(lines.bytes, whole.bytes), 0, `${to}: lines`);
   }
+});
+
+test('a repeating gradient of flat runs straight down or across is filled as its lines, pixel for pixel as a tile at a time', async (t) => {
+  // microsoft.github.io/FreeHand lays a grid of 1px lines every 26px under
+  // its whole page, two gradients of a colour and transparent, and each
+  // strip a scroll exposed was copied from blocks of their tiles: a
+  // megapixel of copies a step on a Mac, nearly all of it transparent.
+  // They are a few dozen rectangles. Held to the tiles drawn one at a
+  // time: a grid, hard stops in no tile's middle from a position that is
+  // no multiple of the tile, each direction, and a box cut round
+  t.after(() => gradientLinesOn(true));
+  const page =
+    '<style>body{margin:0}div{width:200px;height:60px}</style>' +
+    '<div style="background:#fff linear-gradient(#e3ebf6 1px,transparent ' +
+    '1px),linear-gradient(90deg,#e3ebf6 1px,transparent 1px);' +
+    'background-size:13px 13px"></div>' +
+    '<div style="background:linear-gradient(to left,#06c 30%,#fc0 30%,' +
+    '#fc0 70%,transparent 70%) 3px 7px/12px 12px"></div>' +
+    '<div style="background:linear-gradient(to top,#0a0 2px,transparent ' +
+    '2px) 0 5px/9px 9px repeat-y"></div>' +
+    '<div style="background:linear-gradient(90deg,#f00 3px,#00f 3px) ' +
+    '1px 1px/9px 9px;border:3px solid;border-radius:9px"></div>';
+  const drawn = async (lines: boolean) => {
+    gradientLinesOn(lines);
+    const { result, el } = await renderWithBytes(page, {}, 240, 2);
+    if (!lines) withoutTileBlocks(el);
+    const bytes = lines
+      ? await snapshot(result, el)
+      : await rebuilt(result, el);
+    const kept = (
+      el as unknown as { _tileBlocks: { kept: Map<string, unknown> } | null }
+    )._tileBlocks;
+    const blocks = [...(kept?.kept.keys() ?? [])].filter((k) =>
+      k.startsWith('gradient '),
+    );
+    await cleanup();
+    return { bytes, blocks };
+  };
+  const lines = await drawn(true);
+  const tiles = await drawn(false);
+  assert.strictEqual(lines.blocks.length, 0, 'no tile shaded');
+  assert.strictEqual(bytesApart(lines.bytes, tiles.bytes), 0);
 });
 
 test('a gradient tiled in a box drawn small is copied from a block of its tiles, and comes out as the tiles do', async () => {
