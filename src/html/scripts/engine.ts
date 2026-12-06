@@ -2367,11 +2367,19 @@ export class ScriptEngine {
     // A handler made on it is a promise made from it, which the runtime's
     // promise hooks see; with none, every promise told is outstanding
     const watched = typeof promise === 'object' && promise ? promise : null;
+    // one the page handled while it heard of another of the same batch is
+    // not told (HTML 8.1.6.3, "notify about rejected promises": each is
+    // skipped whose [[PromiseIsHandled]] is true by its turn), which the
+    // runtime tells all the same
+    if (watched && this._handledWhileTold.has(watched)) return;
     let handled = false;
     const stop =
       watched && promiseHooks
         ? promiseHooks.onInit((_made, parent) => {
             if (parent === watched) handled = true;
+            else if (typeof parent === 'object' && parent) {
+              this._handledWhileTold.add(parent);
+            }
           })
         : null;
     try {
@@ -2381,6 +2389,10 @@ export class ScriptEngine {
     }
     if (watched && !handled) this._outstanding.set(watched, reason);
   }
+
+  /** The promises a handler was made on while the page heard of a rejected
+   *  one (`rejected`). */
+  private readonly _handledWhileTold = new WeakSet<object>();
 
   /** The page's promises it was told were rejected unhandled, with their
    *  reasons: HTML's outstanding rejected promises weak set. */
