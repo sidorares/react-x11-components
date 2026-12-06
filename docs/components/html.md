@@ -5669,6 +5669,11 @@ Not yet: a frame in a realm of its own runs its frames on its own clock,
 apart from the page's. A frame whose
 `scrolling` is `no`, `off` or `noscroll` shows no scroll bars, whatever its
 document's `overflow` (HTML 15.4.4).
+A frame's document no view draws, as one with no box or none laid out yet,
+runs its CSS animations on a timeline of its own as `getComputedStyle`
+reads it, each from where it is first styled, since no paint shows it.
+Not yet: one a view draws is read with its animations at rest, a forwards
+fill at its end, where the view's timeline has them.
 
 ## A page's canvas on the native context
 

@@ -95,6 +95,7 @@ import type {
   ElementIntersections,
   ScriptRequest,
 } from '../node.js';
+import { animationClock } from '../node.js';
 import type { MarginLength } from '../paint.js';
 import type { ImageResponse } from '../resources.js';
 import type { MediaEventKind } from '../media.js';
@@ -223,6 +224,7 @@ import {
 import { languageOf } from '../css/cascade.js';
 import type { HighlightPseudoStyle } from '../css/cascade.js';
 import { uaStylesheet } from '../css/ua.js';
+import { AnimationTimeline } from '../css/timeline.js';
 import {
   colorFormText,
   LIGHT_DARK,
@@ -3428,7 +3430,7 @@ export class DomShared {
   readonly frameOf = new WeakMap<Document, Element>();
   readonly frameStyles = new WeakMap<
     Document,
-    { key: string; cascade: Cascade }
+    { key: string; cascade: Cascade; timeline: AnimationTimeline }
   >();
   readonly checkedDefaults = new WeakMap<Element, string | null>();
   readonly frameLoads = new WeakMap<Element, number>();
@@ -3692,7 +3694,7 @@ export class DomHost {
   private readonly _frameOf: WeakMap<Document, Element>;
   private readonly _frameStyles: WeakMap<
     Document,
-    { key: string; cascade: Cascade }
+    { key: string; cascade: Cascade; timeline: AnimationTimeline }
   >;
   /** The script the parser met that is running, whose `document.write`
    *  goes in after it (`write`), and the last node each wrote. */
@@ -16719,10 +16721,22 @@ export class DomHost {
         isQuirksDocument(doc),
       );
       cascade.frameElement = this._frameOf.get(doc) ?? null;
-      kept = { key, cascade };
+      // and the timeline its animations run on, which outlives a cascade
+      // made again for other sheets or another size, as a document's does
+      kept = {
+        key,
+        cascade,
+        timeline: kept?.timeline ?? new AnimationTimeline(),
+      };
       this._frameStyles.set(doc, kept);
     }
-    const { cascade } = kept;
+    const { cascade, timeline } = kept;
+    // its animations, at the time it is read, where no view draws it: one
+    // starts as it is first styled, since nothing paints it. Where a view
+    // does, they run on the view's timeline, which a page's seek reaches,
+    // and are read here at rest, a forwards fill at its end
+    timeline.now = animationClock.now();
+    cascade.timeline = this._s.drawn.has(doc) ? null : timeline;
     // what css-select kept of a tree is good while no tree changed
     if (this._foreignSeen !== this._s.foreignChanges) {
       this._foreignSeen = this._s.foreignChanges;
