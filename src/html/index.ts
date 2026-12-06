@@ -52,7 +52,7 @@ import { useLinkClicks, useSelectionMenu } from '../richtext/index.js';
 import { useFontPrewarm } from '../internal/prewarm.js';
 import { hx } from './hx.js';
 import { attr, flatParentOf, isElement, isXmlType, tagOf } from './dom.js';
-import { focusableElement } from './focus.js';
+import { focusableElement, isEditable } from './focus.js';
 import { TopLayer } from './top-layer.js';
 import { documentReferrerPolicy, referrerPolicyOf } from './referrer.js';
 import type { Document, Element, HtmlChange } from './dom.js';
@@ -1366,9 +1366,16 @@ function HtmlDocument(props: InternalHtmlProps): ReactElement {
     const refuses = props._linksAlone
       ? sandbox & (SB_POPUPS | SB_PROPAGATES | SB_DOWNLOADS)
       : 0;
-    if (!onLink || props.scripts || (!onDownload && !refuses)) return onLink;
+    // where scripts run, the page's realm follows a link or does not
+    if (!onLink || props.scripts) return onLink;
     return (href: string, ev: X11MouseEvent<DrawnNode>) => {
       const anchor = linkAround(viewNode.current?.elementAtPoint(ev.x, ev.y));
+      // a link being edited goes nowhere, as in every engine
+      if (anchor && isEditable(anchor)) return;
+      if (!onDownload && !refuses) {
+        onLink(href, ev);
+        return;
+      }
       const document = viewNode.current?.document ?? null;
       // with no script to open a window for it, a sandbox's link to a new
       // one goes nowhere: no tab carries its flags

@@ -202,6 +202,38 @@ metric(
   },
 );
 
+metric('a click on a link being edited follows nothing', async () => {
+  // as in every engine, where a document's own `contenteditable` link was
+  // followed (WPT's anchor-contenteditable-navigate, with scripts on)
+  const clicks: string[] = [];
+  const { node } = await render(
+    '<p><a href="https://example.test/x">a link</a> ' +
+      '<span contenteditable><a href="https://example.test/y">an edited link</a></span></p>',
+    400,
+    { onLink: (href: string) => clicks.push(href) },
+  );
+  const el = view(node);
+  const target = el as unknown as DrawnNode;
+  const press = async (index: number) => {
+    const caret = el.textCaretRect(index);
+    assert.ok(caret, 'the link text is laid out');
+    const x = caret.x + 1;
+    const y = caret.y + caret.height / 2;
+    const at = {
+      dx: x - (target.abs.x + target.abs.width / 2),
+      dy: y - (target.abs.y + target.abs.height / 2),
+    };
+    await act(async () => {
+      fireEvent.mouseDown(target, at);
+      fireEvent.mouseUp(target, at);
+    });
+  };
+  await press(2);
+  assert.deepStrictEqual(clicks, ['https://example.test/x']);
+  await press('a link an '.length + 2);
+  assert.deepStrictEqual(clicks, ['https://example.test/x'], 'nothing more');
+});
+
 metric(
   'at a display scale of 2 a click on a link reports its href',
   async () => {
