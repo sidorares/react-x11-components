@@ -1291,7 +1291,7 @@ function autoColumns(
       max: Math.max(low, Math.min(cell.box.intrinsicMaxContent, cap)),
     };
     asks.set(cell, ask);
-    if (cell.colSpan > 1) {
+    if (cell.colSpan > 1 || cell.spans) {
       spanning.push(cell);
       continue;
     }
