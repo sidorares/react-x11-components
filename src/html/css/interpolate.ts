@@ -57,6 +57,7 @@ import {
   betweenMatrices4,
   isPlanar,
   multiply4,
+  slerpQuaternions,
 } from './transform3d.js';
 import type { Mat4 } from './transform3d.js';
 import type { Len, Pct } from './values.js';
@@ -1489,22 +1490,22 @@ function flatten3(list: readonly TransformFunction[]): Mat4 | null {
 }
 
 /**
- * A matrix of the plane taken apart (CSS Transforms 1, 9.2, "Decomposing a
- * 2D matrix"): what it moves by, scales by and turns by, in degrees, and
- * the skew left when those are out of it, as the columns `m11, m12` and
- * `m21, m22`. One that flips the plane has a negative scale on the axis it
- * flips least.
+ * A matrix of the plane taken apart as Chromium takes it (its `Decompose2d`,
+ * after CSS Transforms 1, 9.2): what it moves by, turns by, in degrees,
+ * skews across by and scales by, put together in that order. One that flips
+ * the plane has a negative scale on the axis it flips least. The browsers'
+ * interpolations are of these parts: CSS Transforms 1's matrix left over
+ * once the turn and the scale are out of it is no skew Chromium runs, and
+ * `scaleY(7)` to `skewX(45deg) scaleX(7)` came out a level off at every
+ * point between.
  */
 export interface Decomposed {
   tx: number;
   ty: number;
   sx: number;
   sy: number;
+  skew: number;
   angle: number;
-  m11: number;
-  m12: number;
-  m21: number;
-  m22: number;
 }
 
 /** Whether a matrix of the plane can be taken apart (CSS Transforms 1,
@@ -1516,90 +1517,76 @@ export function invertible(m: Matrix): boolean {
 }
 
 export function decompose(m: Matrix): Decomposed {
-  let [r0x, r0y, r1x, r1y] = m;
-  let sx = Math.hypot(r0x, r0y);
-  let sy = Math.hypot(r1x, r1y);
-  if (r0x * r1y - r0y * r1x < 0) {
-    if (r0x < r1y) sx = -sx;
-    else sy = -sy;
+  let [m11, m12, m21, m22] = m;
+  let sx = 1;
+  let sy = 1;
+  if (m11 * m22 - m12 * m21 < 0) {
+    if (m11 < m22) sx = -1;
+    else sy = -1;
   }
+  sx *= Math.hypot(m11, m12);
   if (sx) {
-    r0x /= sx;
-    r0y /= sx;
+    m11 /= sx;
+    m12 /= sx;
   }
-  if (sy) {
-    r1x /= sy;
-    r1y /= sy;
-  }
-  const angle = Math.atan2(r0y, r0x);
-  if (angle) {
-    // the turn taken out: each column less what the other gives it
-    const sn = -r0y;
-    const cs = r0x;
-    const [a, b, c, d] = [r0x, r0y, r1x, r1y];
-    r0x = cs * a + sn * c;
-    r0y = cs * b + sn * d;
-    r1x = -sn * a + cs * c;
-    r1y = -sn * b + cs * d;
-  }
+  // the skew across, scaled by the scale down: the second column less
+  // what of the first it holds
+  const shear = m11 * m21 + m12 * m22;
+  m21 -= m11 * shear;
+  m22 -= m12 * shear;
+  sy *= Math.hypot(m21, m22);
   return {
     tx: m[4],
     ty: m[5],
     sx,
     sy,
-    angle: (angle * 180) / Math.PI,
-    m11: r0x,
-    m12: r0y,
-    m21: r1x,
-    m22: r1y,
+    skew: sy ? shear / sy : 0,
+    angle: (Math.atan2(m12, m11) * 180) / Math.PI,
   };
 }
 
-/** A matrix put together from its parts: the skew, then the turn, then the
- *  scale, and the translation — what `decompose` took apart. */
+/** A matrix put together from its parts: the translation, the turn, the
+ *  skew across and the scale — what `decompose` took apart. */
 export function recompose(d: Decomposed): Matrix {
-  const skew: Matrix = [d.m11, d.m12, d.m21, d.m22, 0, 0];
-  const m = multiply(multiply(skew, rotation(d.angle)), [
-    d.sx,
-    0,
-    0,
-    d.sy,
-    0,
-    0,
-  ]);
-  return [m[0], m[1], m[2], m[3], d.tx, d.ty];
+  // a quarter turn is whole numbers, as `rotate()` is
+  const [c, s] = rotation(d.angle);
+  return [
+    d.sx * c,
+    d.sx * s,
+    d.sy * (d.skew * c - s),
+    d.sy * (d.skew * s + c),
+    d.tx,
+    d.ty,
+  ];
 }
 
+/** A turn of the plane as the quaternion about z it is. */
+const turnQuaternion = (deg: number): [number, number, number, number] => {
+  const h = (deg * Math.PI) / 360;
+  return [0, 0, Math.sin(h), Math.cos(h)];
+};
+
 /**
- * Two matrices `q` of the way between (CSS Transforms 1, 9.3): their parts
- * interpolated, the turn the short way round, and a flip on one axis at one
- * end and the other at the other made a half turn.
+ * Two matrices `q` of the way between, as Chromium runs them: their moves,
+ * scales and skews interpolated, and their turns as quaternions about z,
+ * slerped as a matrix in space turns (`slerpQuaternions`).
  */
 export function interpolateMatrix(a: Matrix, b: Matrix, q: number): Matrix {
   const x = decompose(a);
   const y = decompose(b);
-  if ((x.sx < 0 && y.sy < 0) || (x.sy < 0 && y.sx < 0)) {
-    x.sx = -x.sx;
-    x.sy = -x.sy;
-    x.angle += x.angle < 0 ? 180 : -180;
-  }
-  if (!x.angle) x.angle = 360;
-  if (!y.angle) y.angle = 360;
-  if (Math.abs(x.angle - y.angle) > 180) {
-    if (x.angle > y.angle) x.angle -= 360;
-    else y.angle -= 360;
-  }
   const at = (u: number, v: number) => u + (v - u) * q;
+  const turn = slerpQuaternions(
+    turnQuaternion(x.angle),
+    turnQuaternion(y.angle),
+    q,
+  );
   return recompose({
     tx: at(x.tx, y.tx),
     ty: at(x.ty, y.ty),
     sx: at(x.sx, y.sx),
     sy: at(x.sy, y.sy),
-    angle: at(x.angle, y.angle),
-    m11: at(x.m11, y.m11),
-    m12: at(x.m12, y.m12),
-    m21: at(x.m21, y.m21),
-    m22: at(x.m22, y.m22),
+    skew: at(x.skew, y.skew),
+    angle: (Math.atan2(turn[2], turn[3]) * 360) / Math.PI,
   });
 }
 
@@ -1993,8 +1980,8 @@ function accumulateFunction(
 }
 
 /** Two matrices accumulated through their parts (CSS Transforms 2, 16,
- *  "Accumulating decomposed 2D matrix values"): the moves and the turns
- *  added, and a scale, and the skew's diagonal, by what each is past one. */
+ *  "Accumulating decomposed 2D matrix values"): the moves, the skews and
+ *  the turns added, and a scale by what each is past one. */
 export function accumulateMatrix(a: Matrix, b: Matrix): Matrix {
   if (!invertible(a) || !invertible(b)) return b;
   const x = decompose(a);
@@ -2004,11 +1991,8 @@ export function accumulateMatrix(a: Matrix, b: Matrix): Matrix {
     ty: x.ty + y.ty,
     sx: x.sx + y.sx - 1,
     sy: x.sy + y.sy - 1,
+    skew: x.skew + y.skew,
     angle: x.angle + y.angle,
-    m11: x.m11 + y.m11 - 1,
-    m12: x.m12 + y.m12,
-    m21: x.m21 + y.m21,
-    m22: x.m22 + y.m22 - 1,
   });
 }
 
