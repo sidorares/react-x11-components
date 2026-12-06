@@ -3758,6 +3758,8 @@ a rectangle, a circle or an ellipse of no size has no path, so its
 `getPointAtLength` throws `InvalidStateError` as a path's does with no
 segment. `getTotalLength` is summed in single precision, as the engines
 measure a path and as its IDL's `float` has it.
+Its `getCTM` and `getScreenCTM` are its own `transform`, with no viewport
+above it to place it in.
 An `<svg>`'s `getIntersectionList`, `getEnclosureList`, `checkIntersection` and
 `checkEnclosure` go by the boxes of what a pointer could hit, cut by the clip
 paths around each, a `<use>`'s the box of what it draws; a shape's stroke and
@@ -7116,6 +7118,8 @@ is its own, or else its group's (CSS Tables 3, 3.8.3), as in Chrome, where CSS
 2.1 17.5.2.2 spread the group's width over its columns.
 A group with no `<col>` stands for each column it spans, and a fixed table
 takes the group's width for those and for no `<col>`, as Blink does.
+A column a `<col>` or a `<colgroup>` defines is one of the table's whether or not a cell starts in it (CSS Tables 3, dimensioning the grid), with the spacing beside it: two `<col style="width:50px">` over rows with no cells make a table 100px wide.
+In an auto table a column no cell starts in is merged into the one before it, as the engines merge it: one a `<td colspan>` spans with nothing else in it, and one a `<col>` defines past every cell with no width; a `<col>` keeps one a cell reaches, or one past every cell it sets a width for. A fixed table merges none, and a table with no rows has no columns.
 A percentage `width`, a cell's or a column's, is of the table's width less its
 `border-spacing` in either layout — CSS Tables 3's assignable table width, the
 spacing either side of every column out — as Blink takes it, so a `width: 50%`
@@ -8920,6 +8924,12 @@ that view's `viewBox`, `preserveAspectRatio` and `transform()` in place of the
 root's, and the image's natural ratio is the view's (SVG 2, 16.1.3); a
 `viewBox` that is no view keeps the root's, and one of no width or height
 draws nothing.
+A spatial media fragment, `#xywh=x,y,w,h` in whole pixels or
+`#xywh=percent:…`, cuts the image to that region of its natural size, or of
+its `viewBox` or 300 by 150 where it has none, and the region is its natural
+size; the last of several `&`-separated wins, one past the image's edge is
+cut to it, and a fragment with an `svgView()` in it is neither (Media
+Fragments URI 1.0, 4.2.2).
 XHTML's `<svg:svg>`, under a prefix declared for the SVG namespace, is the
 same element.
 A drawing `SvgView` cannot read — a colour it does not know, such as a root's
