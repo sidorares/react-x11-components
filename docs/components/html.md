@@ -6932,6 +6932,11 @@ those its own areas give.
 It has no tracks past the ones it spans: an item placed past its last line is
 pulled back into the last track.
 Subgrids nest.
+A subgrid of the rows is aligned by no baseline of its own, and its items, and
+those of the subgrids in it, share the baselines of the parent's rows they are
+in with the parent's items there, the subgrids' margins, borders and paddings
+at their edges as more margin.
+In a vertical grid they are still lined up within their subgrid alone.
 An item of a subgrid of the columns whose width turns on its height, a
 vertical item or one with a ratio, is measured again for the parent's columns
 at the height the subgrid's rows gave it, those the subgrid sizes itself as
