@@ -4282,6 +4282,97 @@ test('translate, rotate and scale between, out of the plane', () => {
   );
 });
 
+test('a turn past either end of an interpolation keeps the quaternion it slerped to', () => {
+  // WPT's rotate-interpolation at 2: Chrome, Firefox and WebKit all read
+  // the turn about (-0.52, 0.29, 0.81) by 208.96deg, the quaternion the
+  // slerp comes to, where its matrix taken apart again is the same turn
+  // about the axis the other way by 151.04deg
+  const past = interpolateField(
+    'rotate',
+    parseRotate('1 1 0 90deg'),
+    parseRotate('0 1 1 135deg'),
+    2,
+  ) as Turn;
+  assert.ok(
+    past.kind === 'rotate3d' &&
+      Math.abs(past.x + 0.52) < 0.01 &&
+      Math.abs(past.y - 0.29) < 0.01 &&
+      Math.abs(past.z - 0.81) < 0.01 &&
+      Math.abs(past.angle - 208.96) < 0.01,
+    JSON.stringify(past),
+  );
+});
+
+test('perspective is no shorter than nothing, as an easing that overshoots takes one', () => {
+  // WPT's perspective-interpolation, at -20 and -0.3
+  assert.strictEqual(interpolateField('perspective', 50, 100, -20), 0);
+  assert.strictEqual(interpolateField('perspective', 0, 10, -0.3), 0);
+  assert.strictEqual(interpolateField('perspective', 0, 10, 0.5), 5);
+});
+
+test('a transform, a move, a turn, a scale and the offsets are interpolated at either end too', () => {
+  // WPT's transform-interpolation-001 and its kin: `none` run to a list is
+  // the list's functions at nothing, at its start as well, which reads
+  // matrix(1, 0, 0, 1, 0, 0) and no `none`
+  const ctx = { em: 16, rem: 16, vw: 0, vh: 0, scale: 1 } as never;
+  const list = (v: string) => parseTransform(v, ctx)!;
+  assert.deepStrictEqual(
+    interpolateField('transform', null, list('rotate(90deg)'), 0),
+    list('rotate(0deg)'),
+  );
+  assert.deepStrictEqual(
+    interpolateField('transform', list('scale(2)'), null, 1),
+    list('scale(1)'),
+  );
+  // a length beside a percentage is the sum of both at either end
+  // (translate-interpolation)
+  assert.deepStrictEqual(
+    interpolateField('translate', [480, 400, 320], [{ pct: 240 }, 160, 0], 0),
+    [{ pct: 0, px: 480 }, 400, 320],
+  );
+  assert.deepStrictEqual(
+    interpolateField('translate', null, [8, { pct: 80 }, 800], 0),
+    [0, { pct: 0 }, 0],
+  );
+  assert.deepStrictEqual(
+    interpolateField('scale', null, [4, 3, 2], 0),
+    [1, 1, 1],
+  );
+  // a turn about an axis of its own has an axis of length one
+  // (rotate-interpolation)
+  assert.deepStrictEqual(
+    interpolateField('rotate', null, parseRotate('0 1 0 10deg'), 0),
+    { kind: 'rotate3d', x: 0, y: 1, z: 0, angle: 0 },
+  );
+  const tilted = interpolateField(
+    'rotate',
+    parseRotate('1 1 0 90deg'),
+    parseRotate('0 1 1 135deg'),
+    0,
+  ) as Turn;
+  assert.ok(
+    tilted.kind === 'rotate3d' &&
+      Math.abs(tilted.x - Math.SQRT1_2) < 1e-6 &&
+      Math.abs(tilted.y - Math.SQRT1_2) < 1e-6 &&
+      Math.abs(tilted.z) < 1e-6 &&
+      Math.abs(tilted.angle - 90) < 1e-6,
+    JSON.stringify(tilted),
+  );
+  // and so is a distance beside a percentage (offset-distance-interpolation)
+  assert.deepStrictEqual(
+    interpolateField(
+      'passive',
+      { 'offset-distance': '10px' },
+      { 'offset-distance': '100%' },
+      0,
+    ),
+    { 'offset-distance': 'calc(0% + 10px)' },
+  );
+  // where the two are alike, the end is the end
+  const same = list('rotate(10deg)');
+  assert.strictEqual(interpolateField('transform', same, same, 0), same);
+});
+
 test('font-style runs between normal and an oblique as an angle, and italic goes over at the half', () => {
   // CSS Fonts 4, 2.4: `normal` is an oblique of nought, an oblique that
   // says no angle is 14deg, and an angle stops at ninety degrees
@@ -5271,6 +5362,60 @@ metric(
   },
 );
 
+metric(
+  'a group placed about its stroke box reads the strokes the rules give what it holds',
+  async (t) => {
+    // WPT's stroke-box-mutation-003 and -004: a `<g>`'s stroke box is its
+    // children's, and their `stroke-width` was read from their attributes
+    // alone, so a rule's 4 left the group's origin 2 too far in
+    const doc = await running(
+      t,
+      '<style>body { margin: 0; background: #fff }' +
+        'g { transform-box: stroke-box; transform-origin: 0 0;' +
+        ' transform: scale(2) }' +
+        'rect { stroke: #000; stroke-width: 4 }</style>' +
+        '<svg width="100" height="80" viewBox="0 0 100 80"><g>' +
+        '<rect x="20" y="20" width="10" height="10" fill="#ff0000"/>' +
+        '</g></svg>',
+      100,
+    );
+    // the stroke box is (18, 18)–(32, 32), and doubled about its corner:
+    // the stroke from (18, 18) out, the fill it leaves (26, 26)–(38, 38)
+    assert.deepStrictEqual(await pixelAt(doc, 32, 32), [255, 0, 0]);
+    assert.deepStrictEqual(await pixelAt(doc, 20, 20), [0, 0, 0]);
+    assert.deepStrictEqual(await pixelAt(doc, 16, 16), [255, 255, 255]);
+  },
+);
+
+metric(
+  'an element of a drawing runs its rotate, scale and translate, before its transform',
+  async (t) => {
+    // WPT's rotate-animation-on-svg and scale-animation-on-svg: only a
+    // `transform` in a drawing's keyframes was run, and these stood still
+    const doc = await running(
+      t,
+      '<style>body { margin: 0; background: #fff }' +
+        '#r { transform-origin: 20px 20px; animation: r 1s linear paused }' +
+        '#s { transform-origin: 60px 0; animation: s 1s linear paused;' +
+        ' transform: translateY(10px) }' +
+        '@keyframes r { from { rotate: 180deg } }' +
+        '@keyframes s { from { scale: 2 } }</style>' +
+        '<svg width="100" height="50" viewBox="0 0 100 50">' +
+        '<rect id="r" width="20" height="20" fill="#ff0000"/>' +
+        '<rect id="s" x="60" width="10" height="10" fill="#0000ff"/></svg>',
+      100,
+    );
+    // half a turn about (20, 20): from (0, 0)–(20, 20) to (20, 20)–(40, 40)
+    assert.deepStrictEqual(await pixelAt(doc, 5, 5), [255, 255, 255]);
+    assert.deepStrictEqual(await pixelAt(doc, 30, 30), [255, 0, 0]);
+    // twice its size from its corner, its transform's move of 10 down
+    // doubled with it, since the scale comes first in the list: (60, 20)
+    // to (80, 40)
+    assert.deepStrictEqual(await pixelAt(doc, 75, 35), [0, 0, 255]);
+    assert.deepStrictEqual(await pixelAt(doc, 75, 15), [255, 255, 255]);
+  },
+);
+
 test('a clip-path adds onto one of its kind, length by length, and replaces any other', () => {
   // CSS Shapes 1, 4.1: an inset's edges and its corners, a square corner
   // as one of nothing, where `add` replaced what was under it
@@ -5346,4 +5491,92 @@ test('orphans, widows and a column count run as whole numbers no less than one',
     assert.strictEqual(interpolateField(key, 10, 20, 0.26), 13, key);
   }
   assert.strictEqual(interpolateField('zIndex', 10, 20, -3), -20);
+});
+
+test('a matrix that cannot be taken apart is a step, and accumulated onto is replaced, and a matrix in space accumulates in space', () => {
+  // WPT's transform-matrix-composition: adding is putting the lists one
+  // after the other, and accumulating is adding their parts (CSS
+  // Transforms 2, 16)
+  const ctx = { em: 16, rem: 16, vw: 0, vh: 0, scale: 1 } as never;
+  const list = (v: string) => parseTransform(v, ctx)!;
+  const singular = list('matrix(1, 1, 0, 0, 0, 100)');
+  const add = (u: string, v: string, accumulate = false) =>
+    addField('transform', list(u), list(v), accumulate);
+  // underlying × from and underlying × to are no interpolation, where one
+  // of them takes the plane to a line: the whole is a step, at either end
+  // as much as in between
+  const from = addField(
+    'transform',
+    singular,
+    list('matrix(1, 0, 0, 1, 100, 0)'),
+    false,
+  );
+  const to = addField(
+    'transform',
+    singular,
+    list('matrix(1, 0, 0, 1, 200, 0)'),
+    false,
+  );
+  for (const q of [-0.5, 0, 0.25, 0.75, 1.5]) {
+    assert.strictEqual(interpolateField('transform', from, to, q), undefined);
+  }
+  assert.strictEqual(
+    interpolateField(
+      'transform',
+      list('matrix(1, 1, 0, 0, 0, 100)'),
+      list('translateX(10px)'),
+      0.5,
+    ),
+    undefined,
+  );
+  // and in space: `none` to a matrix that flattens depth to nothing is no
+  // transition (WPT's transform-non-invertible-no-transition)
+  assert.strictEqual(
+    interpolateField(
+      'transform',
+      null,
+      list('matrix3d(2,0,0,0, 0,2,0,0, 0,0,0,0, 0,0,0,1)'),
+      0.5,
+    ),
+    undefined,
+  );
+  // accumulated onto one, the value replaces it; accumulating one is the
+  // underlying value replaced by it
+  assert.deepStrictEqual(
+    addField('transform', singular, list('matrix(1, 0, 0, 1, 100, 0)'), true),
+    list('matrix(1, 0, 0, 1, 100, 0)'),
+  );
+  assert.deepStrictEqual(
+    add('matrix(1, 0, 0, 1, 100, 0)', 'matrix(1, 1, 0, 0, 0, 100)', true),
+    singular,
+  );
+  // a turn and a move accumulate as their parts: the moves added, the
+  // turn kept
+  const close = (a: readonly number[], b: readonly number[]) =>
+    a.length === b.length && a.every((v, i) => Math.abs(v - b[i]) < 1e-6);
+  const plane = add(
+    'matrix(0, 1, -1, 0, 100, 0)',
+    'matrix(1, 0, 0, 1, 100, 0)',
+    true,
+  ) as { matrix: number[] }[];
+  assert.ok(
+    close(plane[0].matrix, [0, 1, -1, 0, 200, 0]),
+    `${plane[0].matrix}`,
+  );
+  // and in space, where a `matrix3d()` was taken for one of the plane
+  const turned = multiply4(translate4(100, 0, 0), rotate4(1, 1, 0, 45));
+  const space = addField(
+    'transform',
+    [{ solid: turned }],
+    list('matrix3d(1, 0, 0, 0, 0, 1, 0, 0, 0, 0, 1, 0, 100, 0, 0, 1)'),
+    true,
+  ) as { solid: number[] }[];
+  assert.ok('solid' in space[0], JSON.stringify(space));
+  assert.ok(
+    close(
+      space[0].solid,
+      multiply4(translate4(200, 0, 0), rotate4(1, 1, 0, 45)),
+    ),
+    `${space[0].solid}`,
+  );
 });

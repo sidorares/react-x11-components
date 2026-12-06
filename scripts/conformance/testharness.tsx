@@ -862,11 +862,21 @@ function Tab(props: {
         const path = request.url
           .replace(/^[a-z]+:\/\/[^/]+/i, '')
           .split('?')[0];
+        // in UTF-8, as wptserve names it for a `.js`, or a page in UTF-16
+        // decodes them in its own
         if (path === '/resources/testharnessreport.js') {
-          return { kind: 'script' as const, bytes: Buffer.from(REPORTER) };
+          return {
+            kind: 'script' as const,
+            bytes: Buffer.from(REPORTER),
+            charset: 'utf-8',
+          };
         }
         if (path === '/resources/testdriver-vendor.js') {
-          return { kind: 'script' as const, bytes: Buffer.from(DRIVER) };
+          return {
+            kind: 'script' as const,
+            bytes: Buffer.from(DRIVER),
+            charset: 'utf-8',
+          };
         }
       }
       return resources(request);

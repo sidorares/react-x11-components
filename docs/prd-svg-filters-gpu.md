@@ -287,6 +287,16 @@ planes), as Skia does in Chrome, so it differs by a level or two:
    - `<Html>` asks for it (`filterGraphOf`, `drawGraphed`): a drawing's element
      filtered by one `url()`, the group and its result kept on two surfaces.
      Next: a box's `url()`, whose surface is the box's rather than the region's.
+   - What the graph made is kept by what the element draws (`soloSaid`) and by
+     the graph in its region's own pixels, so a scroll that moves the region
+     by whole pixels, and a page's change anywhere else, run nothing: on
+     FreeHand's scroll, 1151 runs of 565 megapixels went to some 300 of 200,
+     and every frame left over 33 ms is one where the page's script changed
+     the filtered group itself, two regions of 5 megapixels at once.
+   - Next: a turbulence whose numbers did not change is the same noise, run
+     again at every run of a graph that holds it. The bridge can keep it by
+     its numbers and the region's size, in its own precision, which an
+     `feimage` of a surface would round to eight bits.
 2. **macOS, Metal.** The kernels FreeHand and nnnoise need first:
    `feturbulence`, `fedisplacementmap`, `fespecularlighting`,
    `fediffuselighting`, `fecolormatrix`, `fecomposite`, `feflood`, `feoffset`,

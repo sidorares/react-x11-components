@@ -1906,6 +1906,18 @@ inherit leaks from the parent, and one that inherits loses its initial
 value at the root. A page drew a gradient's stops from `--blob-core`,
 registered at `0%` and set on few elements, and the rest drew none.
 
+**And it holds its computed value, which only the element's font can say**
+(`_computedCustom`, `computeRegistered`). The set `_customFor` makes is the
+one the element's font is read against, with the values as written; once the
+font and the line height are settled, an element that sets a registered
+property of a syntax that computes has its set made again from the same
+declarations (`DECLARED`) with each such value computed against its units,
+kept by the set and by what its values read of those units. So **anything
+new that reads an element's custom properties after its font reads
+`style.custom` as the cascade leaves it then**, and anything new an initial
+value or a set reads of the element joins the key in `_computedCustom`, or
+two elements alike in their declarations share a value one of them computed.
+
 **What an `attr()` reads never reaches a URL** (CSS Values 5, 8.7.2). The
 value an `attr()` substitutes is tainted, and so is the whole of anything
 a substitution made with one: a custom property (`CustomProps.taint`), a
@@ -4764,6 +4776,16 @@ holds every entry the element has, and adding all of them adds what the
 animation never set. So **anything new in `MIXED_PASSIVE` parses and writes
 its computed form in `passive-mix.ts`**, and anything that sets the record
 from an animation re-reads the motion path (`motionAgain`).
+`offset-path` runs there too, by the kind of path both ends are: rays by
+their angles and where they start, `path()`s command by command made
+absolute, and basic shapes as `shape-outside` runs them, which
+`interpolate.ts` hands `mixPassive` (`ShapeMix`), since reading a shape takes
+the cascade's parser and `passive-mix.ts` imports nothing above it. The
+record is drawn from what the element wrote where it can be
+(`offsetPathText`, which a browser's rounding would move a hair), so **an
+animation that changes the record's path lets that text go**, in the
+cascade's `_apply`, or the box is drawn on the path its own declaration
+named.
 
 **A computed colour is sRGB, and keeps what it was written as beside
 it.** Every drawing context reads a colour field as `#rrggbb` or `rgba()`,
@@ -4861,6 +4883,20 @@ a best score of nothing or less is no detection, or that █ is windows-1251.
 (`localUtf8`), as Chrome and Firefox read a `file:` page: so **anything new
 that sniffs a document's bytes hands on its URL**, or a page written by hand
 with no `<meta charset>` has its every arrow read as `â†'`.
+
+**A `<meta>` names a document's encoding as the browsers find it, by
+tokens** (`metaEncoding`, `html/syntax/charset/`, which Blink, Gecko and
+WebKit pass and HTML's byte prescan does not, whatwg/html#6962). Nothing a
+tokenizer reads as text holds one — a `<script>`, a `<style>`, a `<title>` —
+a character reference in its value is read, a tag that starts in the first
+kilobyte is read whole, and the scan goes on past the kilobyte for as long
+as nothing but head content has come. An XML declaration at the very start
+names one under it, and `<?x` in UTF-16 names UTF-16 over it
+(`xmlDeclarationInHtml`, `utf16Declared`, `html/syntax/xmldecl/`), and no
+frame takes a parent's UTF-16 (`inherited`). **Anything new that reads a
+document's `<meta>` for its encoding goes through `metaEncoding`**, an
+`XMLHttpRequest`'s document included, which is in the encoding it was
+decoded in (`decodeResponse` answers it).
 
 **A form is a link it writes itself, and it sends nothing either.**
 `onSubmit` is `onLink` for a form: `src/html/form.ts` works out HTML's
@@ -6814,6 +6850,13 @@ closes a way out a DOM binding opens by accident:
   or it reads another request's answer. And **a key with a mode in it never
   reaches a host or a page**: the store asks for the URL with `cors`, and
   `imageState` answers `currentSrc` without it.
+  **A `url()`'s request URL modifiers ride in the same key**
+  (`requestKeyed`): its CORS mode, its referrer policy and its integrity
+  metadata, each after a mark of its own, which the store asks the host by
+  and checks the bytes against (`policyOfUrl`, `sriMatches`), and a paint
+  finds the image by. So **anything new that reads a style image's url as an
+  address reads it through `corsOfKey`**, or it reads the modifiers as part
+  of the URL.
   The address is every address a redirect took it through, too
   (`ImageResponse.through`, from the result's `redirects`): a no-cors
   response is opaque once its way leaves the origin, wherever it lands, so
@@ -8595,8 +8638,12 @@ things are load-bearing.
 **`<?xml-stylesheet?>` is a `<link>`** (`instructionSheets`): one element a
 processing instruction, in no children and with the document for its parent, so
 `compareDocumentPosition` has it before everything, and all that holds a script
-for a parser's sheet holds it for this one. `document.styleSheets` lists it, and
-its `ownerNode` is that `<link>` and not the instruction.
+for a parser's sheet holds it for this one. `document.styleSheets` lists it.
+A page reads it as the instruction's: the instruction's `sheet` is the
+`<link>`'s, and that sheet's `ownerNode` the instruction (`instructionSheet`,
+`sheetInstruction`). Its `href` is parsed in UTF-8 whatever the document is in
+(CSSOM 6.4.2), so it is percent-encoded as UTF-8 as the `<link>` is made
+(`utf8Escaped`), which the document's encoding leaves as it is.
 
 **A script asks a drawing where things are, and the attributes answer.**
 Nothing here lays out what an `<svg>` holds, so `getBBox`, `getCTM`,
@@ -9147,6 +9194,17 @@ often on the slow one. **Anything new that a frame claims damage through
 goes through `invalidate`**, which it does unless it reaches past the
 node. `animate={false}` draws each animation at rest, which is how the Zen
 Garden bench runs `<Html>`.
+
+**An end of an interpolation is not always the end as written**
+(`MIXED_AT_ENDS`). Web Animations interpolates at an interval distance of 0
+and 1 as at any other, and for most fields that comes to the end itself, so
+`interpolateField` hands an end back unworked. For a transform it does not:
+`none` run to `rotate(90deg)` is `rotate(0deg)` at its start, which reads
+`matrix(1, 0, 0, 1, 0, 0)`; a length run to a percentage is
+`calc(0% + 10px)` at its start; a turn about an axis of its own reads its
+axis at length one. **A field whose interpolation can read otherwise than
+its end joins `MIXED_AT_ENDS`**, or a page reads the end as written for the
+first and last frames of every animation and transition of it.
 
 **A frame waits for a change anyone sees.** An animation under way asks for
 its next frame when what it draws next changes by the least anyone sees —
@@ -9924,6 +9982,18 @@ shaded from** — the gradient, the current colour and the tile's device
 size — and a gradient that came to read anything else would have to join
 it.
 
+**But one that is lines is filled as lines** (`gradientLines`): a
+gradient straight across or down that is runs of one colour, opaque or
+none, repeated edge to edge, has each opaque run filled once a period, as
+long as the paint reaches the other way. microsoft.github.io/FreeHand lays a
+grid of 1px lines every 26px under its page, and each strip a scroll
+exposed was a megapixel of copies from blocks of its tiles, nearly all
+transparent: 571 ms of a scroll on a Mac, where the lines are 35. The runs
+are `gradientRuns`' own (`runsAlong`), so each pixel is the one a tile it
+fills has, which is what a block is copied from; a run it would shade sends
+the gradient to the blocks. A test turns the lines off
+(`gradientLinesOn`) to hold them, and the blocks, to the tiles.
+
 **The canvas is in the root element group** (CSS Compositing 1, 9.1.1;
 `paintDocument`, `paintFadedCanvas`). The root element's opacity fades
 the canvas's background with the rest of it, on a surface of the canvas's
@@ -10067,11 +10137,25 @@ list (`runsGraph`, asked before the group is painted), an `feImage`, or a
 `false` from the verb, which is remembered by the graph, goes to the read.
 Only an element whose list is one `url()` goes this way, and only a
 drawing's yet: a box's `url()` is compiled into a surface the box's size,
-which is no region's. Three things are load-bearing. **What `run` scales or
+which is no region's. **What is kept is kept by what the element draws, not
+by where it is or what else changed**: the graph, which is in the region's
+own pixels and says the same wherever a scroll moved the region by whole
+pixels, and the element's tree alone, as text (`soloSaid`) — the element
+and what in the drawing it names, not the rest of the drawing, which its
+tree's `<defs>` hold too — so a page that changes anything else, the
+drawing included, runs nothing, nor does a build or a scroll that makes
+every kept surface stale. FreeHand's script changes its page at every step
+of a scroll, and each step ran two graphs of 5 megapixels again. An element
+that draws what can arrive late (`DRAWS_LATE`: an image, text) goes by
+`treeGeneration()`, as before, and so does its bounding box, which is
+otherwise worked out once a copy (`drawingBox`). Four things are
+load-bearing. **What `run` scales or
 rounds, `filterGraphOf` scales or rounds the same**, or the two paths draw
 apart, and a test reads its numbers. **A slot the read path uses is never
 the graph's** (`'drawing filter graph'`): `group` marks a slot fresh, which
-the read path takes for a read under way. And **anything new `runFilter`
+the read path takes for a read under way. **Anything new the element's
+drawing reads that its tree does not say joins `DRAWS_LATE`**, or a change
+to it is drawn from the graph's last run. And **anything new `runFilter`
 learns about taint, `filterGraphOf` learns too.**
 
 **A backdrop is painted again, not read** (`paintBackdrop`,
@@ -10551,6 +10635,18 @@ clone — reads what a page left in its content. Made as a copy, it was what the
 template held the first time, and from the second time on Vue moved nothing out
 of the one `<template>` it keeps for its static trees. **Anything new that puts
 a template's children somewhere else takes `content` with it.**
+
+**A node is written as HTML by HTML's own algorithm** (`serializeHtml`,
+`scripts/serialize.ts`, HTML 13.3), for `innerHTML`, `outerHTML` and
+`getHTML()`. dom-serializer, which this was, wrote an empty SVG or MathML
+element `<svg/>`, left `<` and `>` in an attribute's value, wrote a
+`<noscript>`'s text as it is wherever it was and a processing instruction
+as `<data>`. A `<noscript>`'s text is raw only where scripting is on for its
+document (`_htmlWriter`: the realm's own or one a frame shows, and never in
+a template's content), and an SVG or MathML attribute the parser lower-cased
+is written in its case (`ADJUSTED_FOREIGN_ATTRIBUTES`). **Anything new that
+writes a node as HTML for a page goes through `serializeHtml`** with the
+writer `_htmlWriter` makes of the node, never through `DomUtils`' HTML.
 
 **A shadow tree is built where a browser's parser builds it, and drawn
 through the flat tree.** The handler attaches a declarative shadow root as

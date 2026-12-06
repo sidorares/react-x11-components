@@ -10,6 +10,7 @@ import { cleanup } from 'react-x11/test';
 
 import { preloadHtmlScripts } from '../../src/html/index.js';
 import { SCRIPTS_CONTAINED } from '../../src/html/scripts/engine.js';
+import { mediaListText } from '../../src/html/css/media-text.js';
 import { scriptedPage } from './harness.js';
 
 afterEach(cleanup);
@@ -66,6 +67,37 @@ test('a value kept as written serializes its numbers, strings and urls as CSSOM 
     '#0f0',
     'col-1 / 2',
     'var(--x, .5px)',
+  ]);
+});
+
+test("a custom property's value is serialized exactly as it was written, its url() tokens, numbers and strings too", async () => {
+  // CSS Variables 1, 2.4: what a property's value has canonical, a custom
+  // property's keeps as written, so `url(image.png)` is no string and `.5`
+  // no `0.5` (WPT's url-token-serialization and escaped-eof)
+  const out = await inPage(
+    '<div id="t"></div><style id="s">p { --u: url(foo\\</style>',
+    `var t = document.getElementById('t');
+    var values = ['url(image.png)', 'url(https://example.com/a.png?q=1&v=2#f)',
+      '.5', "'a'", 'url( b.png )'];
+    var read = values.map(function (v) {
+      t.style.setProperty('--x', v);
+      return t.style.getPropertyValue('--x');
+    });
+    t.style.setProperty('background-image', 'url(c.png)');
+    read.push(t.style.getPropertyValue('background-image'));
+    read.push(document.getElementById('s').sheet.cssRules[0].style
+      .getPropertyValue('--u'));
+    return read;`,
+  );
+  assert.deepEqual(out, [
+    'url(image.png)',
+    'url(https://example.com/a.png?q=1&v=2#f)',
+    '.5',
+    "'a'",
+    'url( b.png )',
+    // a property's is written as CSSOM has it
+    'url("c.png")',
+    'url(foo\ufffd)',
   ]);
 });
 
@@ -903,6 +935,59 @@ test('the style attribute is the declaration block serialized, and a change that
     ['z-index: 40; invalid'],
     [''],
     'z-index: 33;',
+  ]);
+});
+
+nodeTest(
+  'a media query list is serialized as CSSOM serializes one, a query that is none as not all',
+  () => {
+    // what Chrome answers: WPT css/mediaqueries/match-media-parsing,
+    // aspect-ratio-serialization, mq-invalid-media-type-005 and -layer-002
+    const rows: [string, string][] = [
+      ['', ''],
+      ['  ', ''],
+      [' all , ALL ', 'all, all'],
+      [' ( color  ', '(color)'],
+      ['  color ), ( color', 'not all, (color)'],
+      [' , ', 'not all, not all'],
+      ['(min-width:0px)', '(min-width: 0px)'],
+      ['(aspect-ratio: 1/3)', '(aspect-ratio: 1 / 3)'],
+      ['(WIDTH>=600px)', '(width >= 600px)'],
+      ['(100px<width<=200px)', '(100px < width <= 200px)'],
+      ['(resolution: calc(1x + 2x))', '(resolution: calc(3dppx))'],
+      ['all and (orientation)', '(orientation)'],
+      ['NOT Screen and (color)', 'not screen and (color)'],
+      ['only screen', 'only screen'],
+      ['only (orientation)', 'not all'],
+      ['not not (orientation)', 'not all'],
+      ['(a) and (b) or (c)', 'not all'],
+      ['(a) and not (b)', 'not all'],
+      ['(a) or ((b) and (not (c)))', '(a) or ((b) and (not (c)))'],
+      ['not and', 'not all'],
+      ['layer', 'not all'],
+      ['screen and (foo: layer(bar))', 'screen and (foo: layer(bar))'],
+      ['(0px : width : 0px)', '(0px : width : 0px)'],
+      ['foo(bar)', 'foo(bar)'],
+    ];
+    assert.deepEqual(
+      rows.map(([query]) => [query, mediaListText(query)]),
+      rows,
+    );
+  },
+);
+
+test("matchMedia's media and a @media rule's conditionText are the list as CSSOM serializes it", async () => {
+  const out = await inPage(
+    '<style id="s">@media (min-width:0px) { @media not and { p { color: red } } }</style>',
+    `var outer = document.getElementById('s').sheet.cssRules[0];
+     return [matchMedia(' ( color  ').media, outer.conditionText,
+       outer.cssRules[0].conditionText, outer.media.mediaText];`,
+  );
+  assert.deepEqual(out, [
+    '(color)',
+    '(min-width: 0px)',
+    'not all',
+    '(min-width: 0px)',
   ]);
 });
 

@@ -613,29 +613,19 @@ function slerp(
   return out;
 }
 
-/**
- * The turn a 4×4 that does nothing else is: its axis, of length one, and
- * its angle in degrees, as "Decomposing a 3D matrix" finds its quaternion
- * — so no more than a half turn, about the axis the other way for one the
- * other way round. Null where it cannot be taken apart.
- */
-export function axisAngleOf(m: Mat4): [number, number, number, number] | null {
-  const d = decompose3(m);
-  if (!d) return null;
-  const [x, y, z, w] = d.quaternion;
-  const length = Math.hypot(x, y, z);
-  if (!(length > 0)) return [0, 0, 1, 0];
-  const angle = (2 * Math.atan2(length, w) * 180) / Math.PI;
-  return [x / length, y / length, z / length, angle];
-}
-
 /** Two 4×4 matrices `q` of the way between (CSS Transforms 2, 11.2): their
  *  parts interpolated, the turn as quaternions; one that cannot be taken
  *  apart is the nearer end. */
 export function interpolateMatrix4(a: Mat4, b: Mat4, q: number): number[] {
+  return betweenMatrices4(a, b, q) ?? [...(q < 0.5 ? a : b)];
+}
+
+/** `interpolateMatrix4`, or null where either cannot be taken apart, which
+ *  a transform list interpolates as a step, all of it. */
+export function betweenMatrices4(a: Mat4, b: Mat4, q: number): number[] | null {
   const x = decompose3(a);
   const y = decompose3(b);
-  if (!x || !y) return [...(q < 0.5 ? a : b)];
+  if (!x || !y) return null;
   const at = (u: number, v: number) => u + (v - u) * q;
   return recompose3({
     translate: [0, 1, 2].map((i) => at(x.translate[i], y.translate[i])) as [
@@ -657,5 +647,49 @@ export function interpolateMatrix4(a: Mat4, b: Mat4, q: number): number[] {
       at(x.perspective[i], y.perspective[i]),
     ) as [number, number, number, number],
     quaternion: slerp(x.quaternion, y.quaternion, q),
+  });
+}
+
+/**
+ * Two 4×4 matrices accumulated through their parts (CSS Transforms 2, 16,
+ * "Accumulating decomposed 3D matrix values"): the moves, the skews and the
+ * perspective added, a scale by what each is past one, and the turns one
+ * after the other, as their quaternions multiplied. One that cannot be
+ * taken apart is replaced by the value accumulated onto it.
+ */
+export function accumulateMatrix4(a: Mat4, b: Mat4): number[] {
+  const x = decompose3(a);
+  const y = decompose3(b);
+  if (!x || !y) return [...b];
+  const [ax, ay, az, aw] = x.quaternion;
+  const [bx, by, bz, bw] = y.quaternion;
+  return recompose3({
+    translate: [0, 1, 2].map((i) => x.translate[i] + y.translate[i]) as [
+      number,
+      number,
+      number,
+    ],
+    scale: [0, 1, 2].map((i) => x.scale[i] + y.scale[i] - 1) as [
+      number,
+      number,
+      number,
+    ],
+    skew: [0, 1, 2].map((i) => x.skew[i] + y.skew[i]) as [
+      number,
+      number,
+      number,
+    ],
+    perspective: [
+      x.perspective[0] + y.perspective[0],
+      x.perspective[1] + y.perspective[1],
+      x.perspective[2] + y.perspective[2],
+      x.perspective[3] + y.perspective[3] - 1,
+    ],
+    quaternion: [
+      aw * bx + ax * bw + ay * bz - az * by,
+      aw * by - ax * bz + ay * bw + az * bx,
+      aw * bz + ax * by - ay * bx + az * bw,
+      aw * bw - ax * bx - ay * by - az * bz,
+    ],
   });
 }

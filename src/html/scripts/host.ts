@@ -164,7 +164,9 @@ import {
   MADE_AS_HTML,
   XML_DOCUMENTS,
   anyXmlDocuments,
+  instructionSheet,
   instructionSheets,
+  sheetInstruction,
   isXmlType,
   localNameOf,
   markXmlDocument,
@@ -247,6 +249,8 @@ import type { ComputedStyle, FontQuery, RootLook } from '../css/style.js';
 import type { CanvasText } from '../canvas-text.js';
 import type { DocumentFontFace, FontMatch, WebFonts } from '../fonts.js';
 import type { FontFaceInit, Stylesheet } from '../css/parse.js';
+import { mediaListItems } from '../css/media-text.js';
+import { parseContainerPrelude } from '../css/containers.js';
 import {
   counterStyleDescriptorText,
   counterStyleDescriptorsWork,
@@ -289,6 +293,8 @@ import { matchesSyntax, validSyntax } from '../css/syntax.js';
 import { focusableElement, isInert, isTabbable } from '../focus.js';
 import { CONTROL_PSEUDOS } from '../control-state.js';
 import { serializeXml } from './xml.js';
+import { serializeHtml } from './serialize.js';
+import type { HtmlSerializer } from './serialize.js';
 import {
   anySelectedContent,
   holdsSelectedContent,
@@ -2441,7 +2447,9 @@ function declarationsIn(block: string | null | undefined) {
   if (!block) return [];
   const out = parseDeclarations(block).flatMap((d) => {
     d = legacyNamed(d);
-    const value = tidyValue(d.value);
+    // a custom property's value is serialized exactly as it was written
+    // (CSS Variables 1, 2.4): its `url()` tokens, numbers and strings too
+    const value = d.custom ? d.value : tidyValue(d.value);
     // `font` and `font-variant` are their longhands, as `cssText` and the
     // attribute write them back (`collapseFonts`)
     if (d.prop === 'font' || d.prop === 'font-variant') {
@@ -3106,14 +3114,6 @@ function numericHash(selector: string): boolean {
   }
   return false;
 }
-
-/** How a fragment is serialized (HTML 8.5.2): an empty attribute's value
- *  written, `disabled=""`, as a browser writes it. */
-/** HTML's fragment serialization (8.5.2): every attribute with its `=""`,
- *  and of the characters only `&`, U+00A0, and `<` and `>` in text or `"`
- *  in an attribute escaped, the rest written as they are, where the default
- *  wrote every letter past ASCII as a numeric reference. */
-const SERIALIZE = { emptyAttrs: true, encodeEntities: 'utf8' } as const;
 
 /**
  * What `serialize` writes of `node`, each element in it with an `is` value
@@ -6647,6 +6647,32 @@ export class DomHost {
     return compiled;
   }
 
+  /** What HTML's serializer needs of where `node` is: whether scripting is
+   *  on for its document (HTML 8.1.3.4), which is the realm's own or one a
+   *  frame shows, outside a template's content, and the doctypes' names. */
+  private _htmlWriter(node: AnyNode): HtmlSerializer {
+    let scripting = true;
+    for (let at = node.parent; at; at = at.parent) {
+      if (
+        CONTENT_FRAGMENTS.has(at) ||
+        (at instanceof Element &&
+          tagOf(at) === 'template' &&
+          namespaceOf(at) === HTML_NAMESPACE)
+      ) {
+        scripting = false;
+        break;
+      }
+    }
+    if (scripting) {
+      const doc = this._ownerOf(node);
+      scripting = doc === this.document || this._frameOf.has(doc);
+    }
+    return {
+      scripting,
+      doctypeName: (doctype) => this._doctypeOf(doctype)[0],
+    };
+  }
+
   /** A doctype's name, public id and system id: those it was made with,
    *  or what the markup it was parsed from says. */
   private _doctypeOf(node: AnyNode): [string, string, string] {
@@ -7643,9 +7669,10 @@ export class DomHost {
       // around it need say, for what a selector reads of it
       // the scripts `createContextualFragment` parsed, which run as they
       // are put in a document as a parser's would not (DOM's Range,
-      // "unmark all scripts in fragment as already started"); made by a
-      // parser, their `async` is not forced on, so an external one runs in
-      // the order it went in, as soon as it can (HTML 4.12.1.1)
+      // "unmark all scripts in fragment as already started"); a parser in
+      // its fragment scripting mode leaves their `async` forced on
+      // (whatwg/html#13079), so an external one runs as soon as it can, in
+      // no order with the rest (HTML 4.12.1.1)
       case 'scriptsUnstarted': {
         const at = this._node(a);
         const kids = 'children' in at ? at.children : [];
@@ -7654,7 +7681,7 @@ export class DomHost {
           kids as AnyNode[],
         )) {
           this.inert.delete(el);
-          if (!this._forceAsync.has(el)) this._forceAsync.set(el, false);
+          if (!this._forceAsync.has(el)) this._forceAsync.set(el, true);
         }
         return null;
       }
@@ -8186,12 +8213,9 @@ export class DomHost {
                 .map((kid) => serializeXml(kid, writer))
                 .join('');
         }
-        // an attribute with no value written `=""`, as HTML's fragment
-        // serialization writes every one (HTML 8.5.2)
+        // HTML's fragment serialization (HTML 13.3)
         return withIsWritten(node, () =>
-          b
-            ? DomUtils.getOuterHTML(node, SERIALIZE)
-            : DomUtils.getInnerHTML(node, SERIALIZE),
+          serializeHtml(node, b === true, this._htmlWriter(node)),
         );
       }
       // `getHTML()` (HTML 8.5.2): what a node holds, with the shadow trees
@@ -8206,9 +8230,10 @@ export class DomHost {
               .filter(Boolean)
               .map((id) => this._node(Number(id))),
           );
-        return DomUtils.getInnerHTML(
+        return serializeHtml(
           withShadowTemplates(node, b === true, nodes(text(c)), nodes(text(d))),
-          SERIALIZE,
+          false,
+          this._htmlWriter(node),
         );
       }
       case 'setHtml': {
@@ -8233,7 +8258,18 @@ export class DomHost {
         const node = this._node(a) as ChildNode;
         const where = text(b);
         const inside = where === 'afterbegin' || where === 'beforeend';
-        const kids = this._parseIn(inside ? node : node.parent, text(c));
+        // an HTML document's `<html>` is no context of `insertAdjacentHTML`'s,
+        // `d`: a `<body>` is (HTML 8.5, step 3), as no element is.
+        // `outerHTML`'s keeps it
+        const around = inside ? node : node.parent;
+        const context =
+          d === true &&
+          around instanceof Element &&
+          tagOf(around) === 'html' &&
+          !this._xml.has(this._ownerOf(around))
+            ? null
+            : around;
+        const kids = this._parseIn(context, text(c));
         if (where === 'beforebegin' || where === 'afterend') {
           if (!node.parent) throw hierarchy('The element has no parent.');
           const before = where === 'beforebegin' ? node : node.next;
@@ -9180,6 +9216,14 @@ export class DomHost {
       // parses a sheet (`selectorList`): a rule it drops is in no `cssRules`
       case 'selectorValid':
         return selectorList(text(a)) !== null;
+      // a media query list's queries as CSSOM serializes them, apart
+      // (`mediaListItems`)
+      case 'mediaItems':
+        return mediaListItems(text(a)).join('\u0001');
+      // whether an `@container`'s prelude is one, as the cascade reads it
+      // (`parseContainerPrelude`): a rule it drops is in no `cssRules`
+      case 'containerPrelude':
+        return parseContainerPrelude(text(a)) !== null;
       // whether a selector's `An+B`s are what CSS reads as one
       case 'anPlusB':
         return anPlusBValid(text(a));
@@ -9199,6 +9243,23 @@ export class DomHost {
         return JSON.stringify(scopeRuleParts(text(a), b === true));
       // the document's sheets, in tree order: its `<style>`s and the
       // `<link>`s that are a stylesheet
+      // the `<link>` an `<?xml-stylesheet?>` before an XML document's root
+      // stands for, where it links a sheet: its `sheet` is that one's
+      // (CSSOM's LinkStyle), or ''
+      case 'instructionSheet': {
+        const node = this._node(a);
+        const doc = node.parent;
+        if (!doc || doc.type !== 'root' || !this._xml.has(doc as Document)) {
+          return '';
+        }
+        const link = instructionSheet(doc as Document, node);
+        return link ? this.idOf(link) : '';
+      }
+      // the instruction such a `<link>` stands for, its sheet's owner, or ''
+      case 'sheetInstruction': {
+        const instruction = sheetInstruction(this._node(a) as Element);
+        return instruction ? this.idOf(instruction) : '';
+      }
       case 'sheets': {
         const root = a ? (this._node(a) as ParentNode) : this.document;
         return [
@@ -9590,6 +9651,8 @@ export class DomHost {
       }
       case 'parseDocument': {
         const doc = this._documentOf(text(a));
+        // a document response's bytes were in this (XHR 3.6.9)
+        if (typeof c === 'string') this._s.encodings.set(doc, c);
         if (typeof b === 'string') {
           const kept = this._sanitized(doc.children, b);
           doc.children.splice(0, doc.children.length, ...kept);
@@ -11275,7 +11338,11 @@ export class DomHost {
             : text(c) === 'html'
               ? metaEncoding(bytes)
               : null;
-        return `=${decodeInEncoding(bytes, text(b) || sniffed)}`;
+        const label = text(b) || sniffed;
+        // the encoding it is in on a line of its own, for a document
+        // response to be in it
+        const name = (label && encodingOf(label)) || 'UTF-8';
+        return `=${name}\n${decodeInEncoding(bytes, label)}`;
       }
       case 'formEncoding':
         return formEncoding(this._element(a), this._encodingOf(this.document));
@@ -14611,7 +14678,13 @@ export class DomHost {
         const sandbox = this._frameSandbox(frame);
         this._frameLoaded(
           frame,
-          this._documentOf(written.html, true, !!this._seams.drawsFrames),
+          this._documentOf(
+            written.html,
+            true,
+            !!this._seams.drawsFrames,
+            false,
+            !(sandbox & SB_SCRIPTS),
+          ),
           written.url,
           'text/html',
           !(sandbox & (SB_SCRIPTS | SB_ORIGIN)),
@@ -14669,7 +14742,13 @@ export class DomHost {
         const sandbox = this._frameSandbox(frame);
         this._frameLoaded(
           frame,
-          this._documentOf(srcdoc, true, !!this._seams.drawsFrames, true),
+          this._documentOf(
+            srcdoc,
+            true,
+            !!this._seams.drawsFrames,
+            true,
+            !(sandbox & SB_SCRIPTS),
+          ),
           'about:srcdoc',
           'text/html',
           !(sandbox & (SB_SCRIPTS | SB_ORIGIN)),
@@ -14929,7 +15008,13 @@ export class DomHost {
           shownAs = type;
           scripts = false;
         } else if (type === 'text/html') {
-          doc = this._documentOf(text, true, !!this._seams.drawsFrames);
+          doc = this._documentOf(
+            text,
+            true,
+            !!this._seams.drawsFrames,
+            false,
+            !(this._frameSandbox(frame) & SB_SCRIPTS),
+          );
         } else if (isXmlType(type)) {
           const xml = xmlTree(text);
           // one that is not well-formed is the error and nothing of it, as
@@ -15668,11 +15753,14 @@ export class DomHost {
     markup: string,
     live = false,
     declarative = true,
+    scripting = declarative,
   ): ChildNode[] {
     const source = new HtmlSource();
     // a document scripts run in reads a `<noscript>`'s content as text, and
-    // `DOMParser`'s, the one that attaches no shadow root, runs none
-    source.setScripting(declarative);
+    // `DOMParser`'s, the one that attaches no shadow root, runs none, nor
+    // does a frame's whose sandbox takes its scripts away (HTML's
+    // "scripting is disabled")
+    source.setScripting(scripting);
     source.setDocument(true, declarative);
     source.setSource(markup, true);
     // the document it was read into, which the source made again as it
@@ -16699,10 +16787,16 @@ export class DomHost {
     document = false,
     live = false,
     srcdoc = false,
+    scripting = true,
   ): Document {
     // what a frame loads is a document's markup, and so is `DOMParser`'s,
     // which attaches no shadow root a template declares
-    const tree = this._htmlTree(markup, document && live, document);
+    const tree = this._htmlTree(
+      markup,
+      document && live,
+      document,
+      document && scripting,
+    );
     const doc = new Document([]);
     for (const kid of tree) DomUtils.appendChild(doc, kid);
     // its mode is its parser's, but for an `iframe srcdoc` document, which

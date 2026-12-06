@@ -83,7 +83,13 @@ import {
   stretchKeyword,
 } from './css/values.js';
 import { colorFormText, rgbaOf } from './css/color.js';
-import { parseUrl, writtenFamilyText, resolutionOf } from './css/parse.js';
+import {
+  modifiedUrlText,
+  parseModifiedUrl,
+  parseUrl,
+  writtenFamilyText,
+  resolutionOf,
+} from './css/parse.js';
 import { closingParen } from './css/vars.js';
 import { gradientText } from './css/image-text.js';
 import { webkitRadiusText } from './css/borders-specified.js';
@@ -668,12 +674,48 @@ export function backgroundImageText(text: string | null): string {
     .join(', ');
 }
 
+/**
+ * `cursor` as it computes: each image as `background-image` writes one, a
+ * `url()` with nothing in it a string of nothing, with its hot spot after
+ * it, and then the keyword (CSS UI 4, 5.1).
+ */
+/** A `url()` with nothing in it, which `parseUrl` reads as none. */
+const EMPTY_URL = /^url\(\s*(?:""|'')?\s*\)$/i;
+
+function cursorText(cursor: string | null): string {
+  if (cursor === null) return 'auto';
+  return splitCommas(cursor)
+    .map((item) => {
+      const text = item.trim();
+      const open = text.indexOf('(');
+      const close = open > 0 ? closingParen(text, open + 1) : -1;
+      if (close < 0) return text;
+      const image = text.slice(0, close + 1);
+      const spot = text.slice(close + 1).trim();
+      const url = !/^url\(/i.test(image)
+        ? null
+        : EMPTY_URL.test(image)
+          ? ''
+          : parseUrl(image);
+      const written =
+        url !== null && url !== undefined ? urlText(url) : imageText(image);
+      return spot ? `${written} ${spot}` : written;
+    })
+    .join(', ');
+}
+
 function imageText(text: string): string {
   const lower = text.toLowerCase();
   if (lower === 'none') return 'none';
   if (lower.startsWith('url(')) {
+    // and its request URL modifiers, in the grammar's order
+    const modified = parseModifiedUrl(text);
+    if (modified)
+      return modifiedUrlText(modified.url ?? '', modified.modifiers);
     const url = parseUrl(text);
-    return url ? urlText(url) : text;
+    if (url) return urlText(url);
+    // a `url()` with nothing in it is a string of nothing
+    return EMPTY_URL.test(text) ? urlText('') : text;
   }
   const open = text.indexOf('(');
   if (open <= 0 || closingParen(text, open + 1) !== text.length - 1) {
@@ -800,6 +842,10 @@ function imageWords(text: string): string {
 
 /** A colour as a computed value serializes it, `currentcolor` as itself;
  *  null for a word that is no colour. */
+export function computedColorText(word: string): string | null {
+  return colorText(word);
+}
+
 function colorText(word: string): string | null {
   const parsed = parseColor(word);
   if (parsed === null) return null;
@@ -1017,7 +1063,7 @@ function clipPathText(path: ClipPath | null, scale: number): string {
  * where the value said it, and `rect()` and `xywh()` are the `inset()` they
  * come to, as Chromium writes them.
  */
-function shapeOutsideText(
+export function shapeOutsideText(
   shape: ClipPath | string | null,
   scale: number,
 ): string {
@@ -1311,6 +1357,7 @@ const FROM_A_BOX: ReadonlySet<string> = new Set(
     'height',
     'grid-template-columns',
     'grid-template-rows',
+    'grid-template',
     'grid-lanes',
     'inline-size',
     'block-size',
@@ -1420,7 +1467,7 @@ function cssomAt(
       overflowXY[0] === overflowXY[1]
         ? overflowXY[0]
         : `${overflowXY[0]} ${overflowXY[1]}`,
-    cursor: style.cursor ?? 'auto',
+    cursor: cursorText(style.cursor),
     'pointer-events': style.pointerEvents,
     'user-select': style.userSelect,
     isolation: style.isolation,
@@ -2419,6 +2466,61 @@ function templateText(template: GridTemplate | null, scale: number): string {
     .join(' ');
 }
 
+/**
+ * `grid-template` as Chromium reads it off a computed style: `none` where
+ * the templates and the areas all are; where neither template says a track,
+ * the two lists as they read on their own, a grid's tracks as laid out, with
+ * a slash between; and otherwise the templates as they compute, the areas'
+ * strings each with its row's size after it, but for `auto`, and its line's
+ * names before it. '' where the rows cannot be written beside the strings:
+ * a `repeat()` or a `subgrid` among them, or other than a row a string.
+ */
+function gridTemplateText(
+  all: Record<string, string>,
+  style: ComputedStyle,
+  scale: number,
+): string {
+  const { gridRows: rows, gridColumns: columns, gridAreas: areas } = style;
+  if (!rows && !columns && !areas) {
+    const down = all['grid-template-rows'];
+    const across = all['grid-template-columns'];
+    return down === 'none' && across === 'none'
+      ? 'none'
+      : `${down} / ${across}`;
+  }
+  const after = templateText(columns, scale);
+  if (!areas) return `${templateText(rows, scale)} / ${after}`;
+  if (
+    !rows ||
+    rows.repeat ||
+    rows.subgrid ||
+    rows.tracks.length !== areas.rows
+  ) {
+    return '';
+  }
+  // each track as written, where the rows were written as a list
+  const written = rows.written?.filter(
+    (part): part is WrittenTrack => 'track' in part,
+  );
+  const strings = areasText(areas).match(/"[^"]*"/g) ?? [];
+  const names = (line: string[] | undefined) =>
+    line?.length ? `[${line.join(' ')}]` : '';
+  const parts: string[] = [];
+  rows.tracks.forEach((track, r) => {
+    const before = names(rows.names[r]);
+    if (before) parts.push(before);
+    parts.push(strings[r]);
+    const size = writtenTrackText(
+      written?.[r] ?? { track, form: 'size' },
+      scale,
+    );
+    if (size !== 'auto') parts.push(size);
+  });
+  const last = names(rows.names[rows.tracks.length]);
+  if (last) parts.push(last);
+  return `${parts.join(' ')} / ${after}`;
+}
+
 /** `grid-lanes` (CSS Grid 3): the area string along the lanes, the lanes'
  *  template and the direction; the other axis's template is none of it.
  *  `''` where the areas are no one string along the lanes. */
@@ -2672,8 +2774,8 @@ function textDecorationText(
  *
  * Not here, and so read as a browser with no such property reads them:
  * `border-image`, whose image a style keeps in no form a page can read,
- * `grid` and `grid-template`, whose tracks resolve to what a layout came to,
- * and what a style holds nothing of.
+ * `grid`, whose tracks resolve to what a layout came to, and what a style
+ * holds nothing of.
  */
 /** `border-radius` as it computes: its corners across, and down after a
  *  slash where they differ. */
@@ -2944,6 +3046,7 @@ const SHORTHANDS: Record<string, Composer> = {
   'grid-auto-columns': (_, style, scale) =>
     autoTracksText(style.gridAutoColumnsWritten, scale),
   'grid-template-areas': (_, style) => areasText(style.gridAreas),
+  'grid-template': (all, style, scale) => gridTemplateText(all, style, scale),
   'grid-row-gap': (all) => all['row-gap'],
   'grid-column-gap': (all) => all['column-gap'],
   filter: (_, style, scale) => filterText(style.filter, style, scale),

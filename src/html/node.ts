@@ -2086,7 +2086,8 @@ export class HtmlViewNode extends Node {
     const clock = new ShapeAnimations(() => animationClock.now());
     clock.running = () => this._animating();
     clock.bbox = (el) => bboxOf(el, this._svgMeasureNow());
-    clock.strokeBox = (el) => strokeBoxOf(el, this._svgMeasureNow());
+    clock.strokeBox = (el, styles) =>
+      strokeBoxOf(el, this._svgMeasureNow(), styles);
     clock.onDue = () => this._armShapes();
     return clock;
   })();
@@ -2231,9 +2232,11 @@ export class HtmlViewNode extends Node {
                 ...request,
                 referrer: named.sheet,
                 // a sheet that says no policy is the default's, whatever
-                // its document's says
+                // its document's says, and a `url()` that says one is its
                 referrerPolicy:
-                  named.policy || 'strict-origin-when-cross-origin',
+                  (request.policyOfUrl && request.referrerPolicy) ||
+                  named.policy ||
+                  'strict-origin-when-cross-origin',
                 ...(named.opaque && { opaqueSheet: true }),
               }
             : request,

@@ -46,6 +46,7 @@ import { AUTO } from '../css/values.js';
 import { Box, GRID_TRACKS, inOrder, isBlank } from './boxes.js';
 import {
   FLEXED_HEIGHT,
+  MIN_CONTENT_PROBE,
   USED_HEIGHT,
   centreButton,
   clampHeight,
@@ -92,6 +93,7 @@ import {
   trackList,
   tracksOf,
   leastAlong,
+  mostAlong,
 } from './css-grid.js';
 import type { Item } from './css-grid.js';
 import { gridLines, placement, withLead } from './grid-lines.js';
@@ -282,10 +284,15 @@ export function layoutGridLanes(
       ? inherited(sub)
       : trackList(
           source,
-          gridSize,
+          // a probe of its narrowest is of no width of its own, which a
+          // `repeat()` is counted against its greatest width for
+          !rows && ctx.probing && contentWidth === MIN_CONTENT_PROBE
+            ? NaN
+            : gridSize,
           gridGap,
           repetitions,
           leastAlong(box, rows),
+          mostAlong(box, rows),
         );
     const explicit = sub
       ? sub.lines.tracks
@@ -630,6 +637,26 @@ export function layoutGridLanes(
         // what it measured of its own widths was at no height
         child.intrinsicMinContent = -1;
         child.intrinsicMaxContent = -1;
+        layoutItem(item, contentWidth, ctx, NaN, true);
+      } else if (subgridded[i] && Number.isFinite(contentWidth)) {
+        // A subgrid of the lanes is laid out across them before it is
+        // placed, in the lanes it was measured against, the first where it
+        // has no line of its own; it is laid out again in the lanes it was
+        // placed in, sized, which its rows are (CSS Grid 3, 3.2). An item of
+        // it `height: 100%` with a ratio was as wide as the first lane made
+        // it, in a lane twice as tall (WPT's
+        // row-auto-placed-subgrid-inherited-tracks-001)
+        laneSubgridPlaced(
+          child,
+          'rows',
+          sizes,
+          lefts,
+          kept,
+          from,
+          span,
+          gridGap,
+        );
+        child.percentHeightBase = area;
         layoutItem(item, contentWidth, ctx, NaN, true);
       }
     } else {

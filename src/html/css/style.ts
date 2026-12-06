@@ -14,7 +14,12 @@
 //    correct at every width, which is the whole of the resize story.
 import { parseWhiteSpace } from './white-space.js';
 import { INTRINSIC_AUTO } from '../layout/remembered.js';
-import { NO_PASSIVE, PASSIVE } from './passive-properties.js';
+import {
+  NO_PASSIVE,
+  OFFSET_LONGHANDS,
+  PASSIVE,
+  offsetLonghands,
+} from './passive-properties.js';
 import { MIXED_PASSIVE } from './passive-mix.js';
 import {
   AUTO,
@@ -51,7 +56,14 @@ import { textIndentParts } from './text-indent.js';
 import { CALC_SIZE, calcSizeOf } from './calc-size.js';
 import { parseMath, parseMathAngleWith, parseMathNumberWith } from './calc.js';
 import { crossFadeSyntax, gradientSyntax } from './gradient-syntax.js';
-import { joinFamilies, parseUrl, readFamilies, resolutionOf } from './parse.js';
+import {
+  joinFamilies,
+  parseModifiedUrl,
+  parseUrl,
+  readFamilies,
+  resolutionOf,
+} from './parse.js';
+import { requestKeyed } from '../url.js';
 import { readString } from './grammars.js';
 import type { FamilyName } from './parse.js';
 import { decodesImageType } from '../image-types.js';
@@ -67,6 +79,7 @@ import {
 } from './content.js';
 import type { ContentItem, CounterChange } from './content.js';
 import {
+  lengthIn,
   parseAngle,
   parseRotate,
   parseScale,
@@ -638,6 +651,19 @@ const NO_SHAPE = {
   points: null,
   fillRule: 'nonzero',
 } as const;
+
+/** Lengths as a computed value holds them: CSS pixels and percentages,
+ *  which nothing here scales. */
+const CSS_PIXELS: UnitContext = { em: 16, rem: 16, vw: 0, vh: 0, scale: 1 };
+
+/** A basic shape of `offset-path`'s computed value, without its box, read
+ *  as `shape-outside` reads one, which writes it back the same way
+ *  (`shapeOutsideText`); null where it is none. */
+export function computedShapeOf(text: string): ClipPath | null {
+  const shape = parseClipPath(text, CSS_PIXELS);
+  if (!shape || shape.shape === 'url' || shape.shape === null) return null;
+  return { ...shape, box: 'margin-box', atGiven: saysWhere(text) };
+}
 
 /**
  * `none`; a rectangle's function, a box, or the two in either order; or a
@@ -3438,6 +3464,20 @@ export function applyDeclaration(
     applyDeclaration(style, parent, 'text-emphasis-color', color, ctx);
     return;
   }
+  // `offset` (CSS Motion Path 1, 4): its five longhands, each set back
+  // where it is not said
+  if (name === 'offset') {
+    const bare = value.replace(/\s*!\s*important$/i, '').trim();
+    const longhands =
+      /^(?:inherit|initial|unset|revert|revert-layer|revert-rule)$/i.test(bare)
+        ? OFFSET_LONGHANDS.map((part): [string, string] => [part, bare])
+        : offsetLonghands(bare);
+    if (!longhands) return;
+    for (const [part, v] of longhands) {
+      applyDeclaration(style, parent, part, v, ctx);
+    }
+    return;
+  }
   // `font-synthesis` (CSS Fonts 4, 7.6): `none`, or the kinds that may be
   // made up, each longhand `auto` where it is named and `none` where not
   if (name === 'font-synthesis') {
@@ -4377,7 +4417,7 @@ export function applyDeclaration(
       return;
     }
     case 'zoom': {
-      const z = parseZoom(value);
+      const z = parseZoom(value, lengthIn(ctx));
       if (z !== null) style.zoom = z;
       return;
     }
@@ -4616,12 +4656,12 @@ export function applyDeclaration(
       return;
     }
     case 'rotate': {
-      const turn = parseRotate(value);
+      const turn = parseRotate(value, ctx);
       if (turn !== undefined) style.rotate = turn;
       return;
     }
     case 'scale': {
-      const factors = parseScale(value);
+      const factors = parseScale(value, ctx);
       if (factors !== undefined) style.scale = factors;
       return;
     }
@@ -4689,7 +4729,8 @@ export function applyDeclaration(
       if (v === 'auto') style.zIndex = AUTO;
       else if (/^[+-]?\d+$/.test(v)) style.zIndex = Number(v);
       else if (/^[a-z-]+\(/.test(v)) {
-        const n = parseNumber(v);
+        // a length in it the element's: `calc(10em / 1rem)`
+        const n = mathNumberIn(v, ctx);
         if (n !== null) style.zIndex = Math.floor(n + 0.5);
       }
       return;
@@ -8432,7 +8473,28 @@ function backgroundImageOf(
   if (lower.startsWith('image(')) return imageFunctionOf(v);
   if (lower.startsWith('filter(')) return filteredImageOf(v, ctx);
   if (lower !== 'none' && !lower.startsWith('url(')) return undefined;
-  return parseUrl(v);
+  return imageUrlOf(v);
+}
+
+/**
+ * A `url()` as an image's: its url, or the store's key for it where request
+ * URL modifiers follow its string (CSS Values 5, 4.5.1.3) — the url with the
+ * CORS mode, the referrer policy and the integrity metadata the store asks
+ * the host for it under (`requestKeyed`), which a paint finds it by as it
+ * finds an `<img crossorigin>`'s. Null for none, a url of nothing with
+ * modifiers among it; undefined for a bad url, or modifiers that are not.
+ */
+function imageUrlOf(text: string): string | null | undefined {
+  const modified = parseModifiedUrl(text);
+  if (modified === null) return parseUrl(text);
+  if (!modified) return undefined;
+  const { url, modifiers } = modified;
+  if (url === null) return null;
+  return requestKeyed(url, {
+    mode: modifiers.crossOrigin ?? null,
+    integrity: modifiers.integrity,
+    referrerPolicy: modifiers.referrerPolicy,
+  });
 }
 
 /** Whether a background's part is an image's start: a `url()`, or a
@@ -8627,7 +8689,7 @@ function imageSetOption(text: string, ctx: UnitContext): ImageSetOption | null {
   let image: string | Gradient | null;
   const lower = first.toLowerCase();
   if (quoted || lower.startsWith('url(')) {
-    const url = parseUrl(first);
+    const url = quoted ? parseUrl(first) : imageUrlOf(first);
     if (url === undefined) return null;
     image = url;
   } else if (IMAGE_SET.test(first) || !IMAGE_FUNCTION.test(lower)) {

@@ -678,6 +678,27 @@ One part is not done: a gradient an `image-set()` chooses for a list
 marker draws the `list-style-type`'s marker, as a gradient
 `list-style-image` does, where a browser draws a small square of it.
 
+### Request URL modifiers
+
+A `url()` of a string takes request URL modifiers after it (CSS Values 5,
+4.5.1.3) wherever an image goes — a background layer, an `image-set()`
+option, a border image, a mask, a list marker:
+
+- **`cross-origin(anonymous | use-credentials)`:** the image is asked for by
+  CORS, as an `<img crossorigin>`'s is, and another origin's answer that
+  does not let the document have it is no image;
+- **`integrity(<string>)`:** the image's bytes are held to the metadata as
+  a `<script integrity>`'s are (SRI), and one that is not what it says, or
+  of another origin with no CORS, is no image;
+- **`referrer-policy(<policy>)`:** the policy its `Referer` is made under,
+  over its stylesheet's, its element's and its document's.
+
+Each is said at most once, in any order, and they read back in that order.
+An unquoted `url(` takes none, and a modifier that is none of these drops
+the declaration.
+
+Not yet: an `@import` and a `@font-face` `src` read no modifiers.
+
 ### Image orientation
 
 A JPEG is drawn turned as its EXIF Orientation says, and is as large as it
@@ -6784,6 +6805,11 @@ count or by what fits, an `auto-fit` repetition that no item is in collapsing
 with the gaps beside it — and those past the template from `grid-auto-columns`
 and `grid-auto-rows`, with gaps of lengths or percentages of the grid's size
 along them.
+A `repeat()` by what fits, where the grid has no size of its own along it, is
+counted to fit its `max-width` or `max-height`, or its least size where that is
+more, and with neither to fill its least size (CSS Grid 1, 7.2.3.2); a
+percentage `max-width` counts for nothing at the grid's narrowest or widest,
+which is measured with no width to take it of.
 A grid with no height of its own is as tall as its rows come to with their
 percentages `auto`, and its percentage rows are then of that height, running
 past the grid or leaving room in it, which stays that tall (CSS Grid 1,
@@ -6798,6 +6824,10 @@ counted back past it, makes implicit tracks there, sized by
 `grid-auto-columns` and `grid-auto-rows` as those after it are, and the cells
 free are looked for from the first of them (7.5); grid lanes make them along
 their lanes the same way.
+An item's grid area is its containing block, so a relatively positioned item's
+percentage offsets are of its area, across as well as down (CSS Grid 1, 6.2).
+A grid with no item in its flow and no explicit track on an axis has no track
+on it, whatever its `grid-auto-columns` or `grid-auto-rows` say.
 It sizes its columns and its rows by the track sizing algorithm: an item
 spanning several tracks grows the ones its content sizes, and the `fr` rows of
 a grid with a height or a `min-height` fill it, which puts a page's footer at
@@ -6866,7 +6896,9 @@ a grid lays its own items out in, so a grid of cards, each a column ending in
 a `margin-top: auto` button, has every button at the bottom of its row.
 A grid is as wide as its tracks, whatever runs past them.
 An absolutely positioned box takes the grid area its lines name for its
-containing block, and a grid's or a flex box's child is where it would be as
+containing block, one track along where it names one line twice, as a grid
+item's placement drops an end line that is its start (CSS Grid 1, 8.3.1).
+A grid's or a flex box's child is where it would be as
 the box's one item: in a grid, the sole item of an area whose edges are the
 grid's content edges (CSS Grid 2, 10.1), aligned by its `justify-self` and
 `align-self`, a baseline falling back to the start and a last baseline to the
@@ -6918,6 +6950,11 @@ those its own areas give.
 It has no tracks past the ones it spans: an item placed past its last line is
 pulled back into the last track.
 Subgrids nest.
+An item of a subgrid of the columns whose width turns on its height, a
+vertical item or one with a ratio, is measured again for the parent's columns
+at the height the subgrid's rows gave it, those the subgrid sizes itself as
+much as those it takes from its parent, once the subgrid has sized them (CSS
+Grid 1, 12.1, steps 3 and 4); grid lanes do not yet.
 A box with layout or paint containment, and an item of a box that is no grid,
 is no subgrid, and its template on that axis is `none`.
 `getComputedStyle` reads a grid container's `grid-template-columns` and
@@ -6933,6 +6970,11 @@ grid container's `subgrid` on an axis it subgrids nothing on — no grid around
 it, layout containment, or a size container — reads `none`.
 Across writing modes, where no subgrid is laid out here, it reads as its
 groups with a count's repetitions said out.
+The `grid-template` shorthand reads, as Chromium has it, the two lists as they
+read on their own with a slash between where neither template says a track, a
+grid's tracks laid out, and otherwise the templates as they compute, the areas'
+strings each with its row's size after it but for `auto`; `none` where all
+three are, and `''` where the rows cannot be written beside the strings.
 A grid with no template, no areas and nothing in it reads `none` for its track
 lists, where its layout made one track.
 `grid-template-areas` reads as a string a row, `grid-auto-rows` and
@@ -7013,16 +7055,22 @@ their shared baseline (10.6).
 An item with no baseline has its border box's bottom for one, and one with an
 `auto` margin down the rows, or whose height is a percentage of a row its
 content sizes, takes no part and aligns to the start.
-Items a column aligns by their first baselines — `justify-self` or
-`justify-items` `baseline` — are moved along it the same way, and the column
-is sized with what that moves them.
+Items a column aligns by their baselines — `justify-self` or
+`justify-items` `baseline`, `first baseline` or `last baseline` — are moved
+along it the same way, and the column is sized with what that moves them.
 An item whose lines run down the column, in a writing mode orthogonal to the
-grid's, has its first line's baseline across it; one whose lines run along it
-has none there, and has its edge on the page's line-under side, its left
-across the page or its bottom down it.
+grid's, has its first line's baseline across it, or its last line's for
+`last baseline`; one whose lines run along it has none there, and has its
+edge on the page's line-under side, its left across the page or its bottom
+down it.
+In a vertical grid, whose dominant baseline is the central one, it has its
+middle instead.
 Those whose lines stack the way the column runs share a group with those that
 have an edge, and those whose lines stack the other way, `vertical-rl` items
 in a left-to-right grid, have a group of their own, as Chromium groups them.
+`last baseline` puts an item in the other of the two groups.
+An item that spans columns is in the group of the column it starts in where
+its group is at the start, and of the one it ends in where it is at the end.
 A `baseline` an item takes no part in lays it out at the start, not stretched.
 Grid lanes of columns align their items so across each lane, those placed in
 it, and do not grow a lane for what that moves them.
@@ -7082,6 +7130,8 @@ for its tracks (3.2), and its items size them in its place: where it has a
 line of its own, in the lanes it spans, with its margin, border and padding at
 its edges, and where the lanes place it, each wherever it could go in any of
 them (3.4.1), its lines then taking none of the lanes' names.
+Once placed, it is laid out in the lanes it was placed in, sized, so an item
+of it sized by its row is sized by the lane it went to and not the first.
 The other way round, a grid lanes container that is an item of a grid, or of
 grid lanes, with `subgrid` on its lanes' axis subgrids its parent there: its
 lanes are the parent's tracks over its span, with their lines' names and the
@@ -7483,6 +7533,7 @@ on macOS), an element of an inline drawing whose list is one `url()` is run on
 the GPU instead, from the element painted on a surface and with nothing read
 back, so nothing lags a frame; a graph with an `feImage`, or one the context
 says it cannot run, is read back as before.
+What the GPU made is kept while the element draws the same, wherever a scroll moves it and whatever else in the page changes; an element with an image or text in it is run again at any change to the page, since what it draws can arrive later.
 A filtered element is never lifted onto a layer of its own on macOS, nor is
 anything in it, and a `<video>` in one shows its poster, filtered, rather than
 a player — `backdrop-filter` (and `-webkit-backdrop-filter`) — a list makes a
@@ -8039,6 +8090,10 @@ height nothing.
 - `translate`
 - `rotate` and `scale` (CSS Transforms 1 and 2), about `transform-origin`, and
   the functions out of the plane of the page with them (see below).
+- a motion path (CSS Motion Path 1): `offset-path`, `offset-distance`,
+  `offset-rotate`, `offset-position` and `offset-anchor`, and the `offset`
+  shorthand, which sets all five and reads back from them as Chromium writes
+  it.
 
 A transform is no part of layout: the box is laid out as though it had none,
 moved by the translation its transform comes to — `translate(-50%, -50%)`,
@@ -9875,6 +9930,8 @@ gives it, so a rule on `html` still sizes every `rem`, and no element at the
 top of a fragment does, nor a `<body>` written alone; a root's size or line
 height that moves — a script's, or fluid type in `vw` at a new width — moves
 every `rem` and `rlh` with it, wherever they are.
+A root's face that moves — another family, weight, slant or width — moves
+every `rex`, `rcap`, `rch` and `ric` with it the same way.
 A math function comes down to pixels and a percentage, which layout resolves
 as it does any percentage; `min(100%, 600px)`, a comparison with a percentage
 in it, is resolved against each width it meets.
@@ -9887,6 +9944,13 @@ counts for nothing there and the length stands:
 The constants `pi`, `e`, `infinity` and `NaN` are read, and a calculation that
 comes to no finite number is what a browser makes of it: NaN is nought, and an
 infinity the largest length there is.
+A calculation has the type CSS Values 4 gives it: `2px * 3px / 1px` is a
+length, a length over a length a number, and a division by nought an infinity.
+A length in the calculation of a number, an angle or a factor is in the
+element's units, so `calc(sign(1em - 1px) * 2)` is a `scale`, a `zoom` or a
+`z-index`, and `calc(90deg * sign(1em - 1px))` a `rotate`.
+A percentage times anything but a number is no value yet, since it is a
+different value at every width, and so is a length in a time.
 A value that is one math function is read, as a page's `el.style` keeps it,
 with every function of CSS Values 4 — the stepped value, trigonometric,
 exponential and sign-related ones with `calc()` and the comparisons — type
@@ -9899,6 +9963,13 @@ browser refuses it.
 What this cannot judge — a function it does not know, an `anchor()`, a value
 of more than the one function, a property whose type it does not know — is
 kept as it was written.
+A `clamp()`'s bound may be `none` (CSS Values 5): `clamp(none, A, B)` is
+`min(A, B)` and `clamp(A, B, none)` is `max(A, B)`, in a colour's channel as
+much as in a length.
+`progress(A, B, C)` (CSS Values 5, 10.1) is a number, as specified and as
+computed: how far A is from B to C, three values of one type with no more than
+one dimension, held from 0 to 1 but where `no-clamp` before A says, and 0
+where B is C, or with `no-clamp` an infinity the way A lies.
 
 **`zoom`** (CSS Viewport 1, 5) scales every length under the element, a number
 or a percentage, and nested ones multiply.
@@ -10116,6 +10187,10 @@ too, as in Firefox and WebKit, where Chrome tries the value on each longhand:
 with `--x: 4px`, `all: var(--x)` has margins of 4px there.
 `:root` is the `<html>` element, the one a browser implies around a fragment
 too, so a fragment's `:root { --brand: … }` reaches all of it.
+A custom property's value reads back from `el.style` and a rule's `style`
+exactly as it was written, where a property's has its numbers, strings and
+`url()`s written as CSSOM writes them: `--u: url(a.png)` is `url(a.png)`, and
+`--n: .5` is `.5`.
 `@property` registers one (CSS Properties and Values 1): where nothing sets
 it, it is its `initial-value`, which `initial` gives it too; one with
 `inherits: false` starts again at its initial value on every element that sets
@@ -10123,9 +10198,24 @@ it to nothing of its own; and one a `var()` makes invalid where it is computed
 is as though `unset`.
 A rule with no `syntax` or no `inherits`, or with no `initial-value` and a
 syntax other than `*`, registers nothing.
-The `syntax` is read and not checked: a value is the one written, not computed
-to its type, but for the `0` of one registered as a length, which is `0px`, as
-`calc(1px + var(--x))` needs.
+A value is what it computes to by its `syntax` (2.4), against the element's own
+font, line height, root and viewport, and that is what its children inherit and
+what a `var()` of it substitutes:
+
+- **a `<length>`** in pixels, `14em` on an element of 10px `140px` to every
+  child whatever its own font, and a `0` `0px`, as `calc(1px + var(--x))` needs;
+- **a `<length-percentage>`** a length, a percentage, or `calc(-2% + 190px)`;
+- **a `<number>` or an `<integer>`** a calculation done, an integer rounded;
+- **an `<angle>`, a `<time>` and a `<resolution>`** in `deg`, `s` and `dppx`;
+- **a `<color>`** `rgb()`, or the form a modern colour keeps;
+- **a transform** each function's arguments so: `scale(calc(2 + 2))` is
+  `scale(4)`;
+- **a list** item by item; and the universal `*` keeps its tokens.
+
+An initial value is computed against the root's font and the viewport.
+Not yet: a `currentcolor` in a `<color>` stays `currentcolor`, a `<url>`'s
+initial value is not made absolute, and a font-relative length a `font-size`
+reads through a `var()` is not the cycle it is in a browser.
 One registered as a `<number>`, an `<integer>`, a `<length>`, a
 `<percentage>`, a `<length-percentage>`, an `<angle>`, a `<time>`, a
 `<resolution>` or a `<color>`, or a list of one of them, is interpolated as
@@ -10538,6 +10628,12 @@ of the screen a page is shown on, which a browser may answer with its
 viewport's, and a document drawn into an element has no screen of its own, so
 a phone sheet under `(max-device-width: 700px)` applies where the element is
 that narrow and not otherwise.
+A media query list a page reads — `matchMedia(q).media`, a `MediaList`, a
+`@media` rule's `conditionText` — is as CSSOM serializes it (`media-text.ts`):
+a feature `(name: value)`, a ratio `1 / 3`, a range with a space either side
+of each operator, `all and` before a condition left out, and a query Media
+Queries 4's grammar does not take, `only (orientation)` or `not and`, as
+`not all`.
 The scheme is the react-x11 palette's in force, so a
 `<ThemeProvider colorScheme>` above the element answers it and a desktop that
 switches schemes re-cascades the document.
@@ -10594,6 +10690,16 @@ root's font size or line height reaches wherever the element is.
 `style()` asks a container's custom properties as `if()` does (see `if()`), of
 any element, since every element is a style container.
 Where none is the container a query asks for, the query holds nowhere.
+A feature in parentheses that no query knows, `(foo: bar)`, and a function
+that is none, `foo(bar)`, are a `<general-enclosed>`: the prelude is valid,
+and a query with one in it selects no container, as Chrome has it, so it holds
+nowhere even under an `or`, and a query after it in the list may hold.
+A prelude the cascade refuses — `name screen`, a stray comma — is no rule in
+`cssRules` either.
+A `CSSContainerRule` has its `conditions`, each a name and a query, and
+`containerName` and `containerQuery` where it has one condition; it writes a
+size feature as a media feature is written, `(width = 100px)`, its name in
+lower case.
 In a container query a range's sides are any values of one type, their math,
 `var()`, `attr()` and `env()` worked out: numbers, lengths in the container's
 units — a zero with no unit is one — angles, times and resolutions, so
@@ -12057,6 +12163,8 @@ is not loaded, and falls back on the keyword its list ends with, which CSS
 UI 4 requires: a `cursor` with no keyword after its images, or one no list
 names (`cursor: bogus`), is dropped, as a browser drops it, and the cursor
 before it stands.
+`getComputedStyle` writes each of its images as `background-image` writes
+one, a `url()` as a string, `url()` itself as `url("")`.
 
 **What is under the pointer is what was painted there last**, for the
 cursor and the hover. `elementAt` and `hrefAt` lay out first a document

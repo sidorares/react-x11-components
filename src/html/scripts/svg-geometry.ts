@@ -645,6 +645,36 @@ export function pointAt(lines: number[][], distance: number): [number, number] {
 
 /** A property a drawing's element holds or inherits, from its own
  *  attribute or `style` up to the `<svg>`: what a hit test reads. */
+/** What the rules give each element of a drawing (`ShapeStyles.of`). */
+export type ShapeStylesOf = (
+  el: Element,
+) => Readonly<Record<string, string>> | null | undefined;
+
+/** `inheritedProperty`, with what the rules give each element between its
+ *  `style` and its attribute, as the cascade has them (SVG 2, 6.2). */
+function styledProperty(
+  el: Element,
+  name: string,
+  styles: ShapeStylesOf | undefined,
+): string | undefined {
+  if (!styles) return inheritedProperty(el, name);
+  for (let at: AnyNode | null = el; at instanceof Element; at = at.parent) {
+    const style = attr(at, 'style');
+    if (style) {
+      const m = new RegExp(`(?:^|;)\\s*${name}\\s*:\\s*([^;!]+)`, 'i').exec(
+        style,
+      );
+      if (m) return m[1].trim();
+    }
+    const ruled = styles(at)?.[name];
+    if (ruled !== undefined && ruled !== 'inherit') return ruled;
+    const own = attr(at, name);
+    if (own !== undefined) return own.trim();
+    if (isSvg(at)) break;
+  }
+  return undefined;
+}
+
 function inheritedProperty(el: Element, name: string): string | undefined {
   for (let at: AnyNode | null = el; at instanceof Element; at = at.parent) {
     const style = attr(at, 'style');
@@ -1511,7 +1541,14 @@ export function bboxOf(el: Element, measure: SvgMeasure): Box | null {
  * is in it, and a circle cut to it was the fill box's (WPT's
  * clip-path-strokeBox-1c).
  */
-export function strokeBoxOf(el: Element, measure: SvgMeasure): Box | null {
+export function strokeBoxOf(
+  el: Element,
+  measure: SvgMeasure,
+  /** What the rules give an element of the drawing, where its cascade is
+   *  at hand: a `stroke-width` a rule gives a `<g>`'s child is its stroke
+   *  as much as one its attribute or its `style` says. */
+  styles?: ShapeStylesOf,
+): Box | null {
   const name = tag(el);
   switch (name) {
     case 'path':
@@ -1523,10 +1560,14 @@ export function strokeBoxOf(el: Element, measure: SvgMeasure): Box | null {
     case 'polygon': {
       const box = bboxOf(el, measure);
       if (!box) return null;
-      const stroke = inheritedProperty(el, 'stroke');
+      const stroke = styledProperty(el, 'stroke', styles);
       if (!stroke || stroke.toLowerCase() === 'none') return box;
       const em = measure.fontSize(el);
-      const width = length(inheritedProperty(el, 'stroke-width') ?? '1', em, 0);
+      const width = length(
+        styledProperty(el, 'stroke-width', styles) ?? '1',
+        em,
+        0,
+      );
       const half = width > 0 ? width / 2 : 0;
       return {
         x: box.x - half,
@@ -1543,7 +1584,7 @@ export function strokeBoxOf(el: Element, measure: SvgMeasure): Box | null {
       for (const kid of kids(el)) {
         if (/^(title|desc|metadata|style|script)$/i.test(kid.name)) continue;
         if (unrendered(kid, measure)) continue;
-        const inner = strokeBoxOf(kid, measure);
+        const inner = strokeBoxOf(kid, measure, styles);
         if (inner) box = union(box, through(ownTransform(kid), inner));
       }
       return box;

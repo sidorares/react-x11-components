@@ -40,7 +40,6 @@ import {
   IDENTITY,
   multiply,
   primitive,
-  primitiveSolid,
   rotation,
   solidOf,
   turnAbout,
@@ -53,15 +52,18 @@ import type {
 } from './transform.js';
 import {
   IDENTITY4,
-  axisAngleOf,
   flatten4,
-  interpolateMatrix4,
+  accumulateMatrix4,
+  betweenMatrices4,
   isPlanar,
   multiply4,
 } from './transform3d.js';
 import type { Mat4 } from './transform3d.js';
 import type { Len, Pct } from './values.js';
 import { addPassive, mixPassive } from './passive-mix.js';
+import type { ShapeMix } from './passive-mix.js';
+import { computedShapeOf } from './style.js';
+import { shapeOutsideText } from '../computed.js';
 
 /**
  * The value of the computed style field `key` that is `q` of the way from
@@ -116,8 +118,11 @@ export function interpolateField(
       (q === 0 || same(a, b) ? a : q === 1 ? b : undefined)
     );
   }
-  if (q === 0 || same(a, b)) return a;
-  if (q === 1) return b;
+  if (same(a, b)) return a;
+  if (!MIXED_AT_ENDS.has(key)) {
+    if (q === 0) return a;
+    if (q === 1) return b;
+  }
   if (DISCRETE_RECORDS.has(key)) return undefined;
   switch (key) {
     // the offset properties a passive record keeps, an entry at a time
@@ -127,6 +132,7 @@ export function interpolateField(
         a as Record<string, string> | undefined,
         b as Record<string, string> | undefined,
         q,
+        mixOffsetShapes,
       );
     // `normal` is an oblique of nought, and runs to an oblique as one, the
     // angle beside it doing the running; `italic` goes over at the half
@@ -197,6 +203,12 @@ export function interpolateField(
       return interpolateRotate(a as Turn | null, b as Turn | null, q);
     case 'scale':
       return mix(a ?? NO_SCALE, b ?? NO_SCALE, q);
+    // a distance is no shorter than nothing, as an easing that overshoots
+    // takes one (CSS Transforms 2, 7.1: negative values are invalid)
+    case 'perspective':
+      return typeof a === 'number' && typeof b === 'number'
+        ? Math.max(0, a + (b - a) * q)
+        : undefined;
     case 'boxShadow':
       return interpolateShadows(
         a as readonly BoxShadow[] | null,
@@ -217,14 +229,11 @@ export function interpolateField(
       if (!a || !b || typeof a !== 'object' || typeof b !== 'object') {
         return undefined;
       }
-      const x = a as ClipPath;
-      const y = b as ClipPath;
-      const out = interpolateClipPaths(
-        { ...x, atGiven: undefined },
-        { ...y, atGiven: undefined },
-        q,
-      ) as ClipPath | undefined;
-      return out && { ...out, atGiven: !!(x.atGiven || y.atGiven) };
+      // without it, since a field of nothing runs to nothing (`mix`)
+      const { atGiven: givenX, ...x } = a as ClipPath;
+      const { atGiven: givenY, ...y } = b as ClipPath;
+      const out = interpolateClipPaths(x, y, q) as ClipPath | undefined;
+      return out && { ...out, atGiven: !!(givenX || givenY) };
     }
     case 'shapeImageThreshold':
       return typeof a === 'number' && typeof b === 'number'
@@ -583,6 +592,18 @@ function interpolateClipPaths(
   return mix(a, b, q);
 }
 
+/** Two basic shapes of `offset-path` between, as `shape-outside` runs
+ *  them, written as its computed value writes them (`passive-mix.ts`). */
+const mixOffsetShapes: ShapeMix = (a, b, q) => {
+  const x = computedShapeOf(a);
+  const y = computedShapeOf(b);
+  if (!x || !y) return undefined;
+  const out = interpolateField('shapeOutside', x, y, q);
+  return out && typeof out === 'object'
+    ? shapeOutsideText(out as ClipPath, 1)
+    : undefined;
+};
+
 /**
  * A `clip-path` added onto another (CSS Shapes 1, 4.1, "basic shape
  * addition"): two shapes of one kind, in one box, each length added onto
@@ -821,6 +842,24 @@ const OBLIQUE = 14;
  *  interpolation of them, across, down and in depth. */
 const NO_MOVE = Object.freeze([0, 0, 0]);
 const NO_SCALE = Object.freeze([1, 1, 1]);
+
+/**
+ * The fields an interpolation is worked out for at either end too, where
+ * every other field is the end itself: what the two ends run as is not
+ * always what either end is (Web Animations 1, 5.3.4, which interpolates
+ * at an interval distance of 0 and 1 as at any other). `none` beside a
+ * list of functions is that list's functions at nothing, so `none` run to
+ * `rotate(90deg)` is `rotate(0deg)` at its start, a matrix and no `none`;
+ * a length beside a percentage is a sum of both, `calc(0% + 10px)`; a
+ * turn about an axis of its own has an axis of length one.
+ */
+const MIXED_AT_ENDS: ReadonlySet<string> = new Set([
+  'transform',
+  'translate',
+  'rotate',
+  'scale',
+  'passive',
+]);
 
 /** The fields that hold numbers and still do not interpolate: a grid line,
  *  a counter's change and the template's areas go over at the half-way
@@ -1194,6 +1233,8 @@ export function interpolateTransforms(
     const f = x[i] ?? identityOf(y[i]);
     const g = y[i] ?? identityOf(x[i]);
     const one = interpolateFunction(f, g, q);
+    // a matrix that cannot be taken apart makes all of it a step
+    if (one === undefined) return undefined;
     if (!one) break;
     out.push(one);
   }
@@ -1203,12 +1244,13 @@ export function interpolateTransforms(
     if (from.some(isSolid) || to.some(isSolid)) {
       const m = flatten3(from);
       const n3 = flatten3(to);
-      if (!m || !n3) return undefined;
-      out.push(solidFunction(interpolateMatrix4(m, n3, q)));
+      const between = m && n3 && betweenMatrices4(m, n3, q);
+      if (!between) return undefined;
+      out.push(solidFunction(between));
     } else {
       const m = flatten(from);
       const n2 = flatten(to);
-      if (!m || !n2) return undefined;
+      if (!m || !n2 || !invertible(m) || !invertible(n2)) return undefined;
       out.push({ matrix: interpolateMatrix(m, n2, q) });
     }
   }
@@ -1248,12 +1290,14 @@ function identityOf(fn: TransformFunction): TransformFunction {
   }
 }
 
-/** Two functions of a kind between, or null where they are not alike. */
+/** Two functions of a kind between, or null where they are not alike;
+ *  undefined for two matrices one of which cannot be taken apart, which
+ *  no list interpolates but as a step. */
 function interpolateFunction(
   f: TransformFunction,
   g: TransformFunction,
   q: number,
-): TransformFunction | null {
+): TransformFunction | null | undefined {
   if ('by' in f || 'by' in g) {
     if (!('by' in f) || !('by' in g)) return null;
     const by = mix(f.by, g.by, q);
@@ -1264,12 +1308,12 @@ function interpolateFunction(
   if (!f.fn || !g.fn) {
     if (f.fn || g.fn) return null;
     if ('matrix' in f && 'matrix' in g) {
+      if (!invertible(f.matrix) || !invertible(g.matrix)) return undefined;
       return { matrix: interpolateMatrix(f.matrix, g.matrix, q) };
     }
     // `matrix3d()` at either end: taken apart in space
-    return solidFunction(
-      interpolateMatrix4(solidOf(f, 0, 0), solidOf(g, 0, 0), q),
-    );
+    const between = betweenMatrices4(solidOf(f, 0, 0), solidOf(g, 0, 0), q);
+    return between ? solidFunction(between) : undefined;
   }
   const s = f.fn;
   const t = g.fn;
@@ -1281,9 +1325,8 @@ function interpolateFunction(
     // two turns about axes of their own are matrices, taken apart
     const turn = turnBetween(s, t, q);
     if (!turn) {
-      return solidFunction(
-        interpolateMatrix4(solidOf(f, 0, 0), solidOf(g, 0, 0), q),
-      );
+      const between = betweenMatrices4(solidOf(f, 0, 0), solidOf(g, 0, 0), q);
+      return between ? solidFunction(between) : undefined;
     }
     fn = turn;
   } else if (s.kind === 'scale' && t.kind === 'scale') {
@@ -1348,9 +1391,55 @@ function interpolateRotate(
   const t = b ?? NO_TURN;
   const turn = turnBetween(s, t, q);
   if (turn) return turn;
-  const m = interpolateMatrix4(primitiveSolid(s), primitiveSolid(t), q);
-  const axis = axisAngleOf(m);
-  return axis ? turnAbout(axis[0], axis[1], axis[2], axis[3]) : undefined;
+  return turnOfQuaternion(
+    slerpTurns(quaternionOfTurn(s), quaternionOfTurn(t), q),
+  );
+}
+
+type Quaternion = [number, number, number, number];
+
+/** A turn as a quaternion: its axis of length one by the sine of half its
+ *  angle, and the cosine of half its angle. */
+function quaternionOfTurn(fn: Turn): Quaternion {
+  const [x, y, z, angle] = axisOf(fn);
+  const half = (angle * Math.PI) / 360;
+  const sin = Math.sin(half);
+  return [x * sin, y * sin, z * sin, Math.cos(half)];
+}
+
+/**
+ * Two turns' quaternions `q` of the way between, the first taken the other
+ * way round where the two are more than a half turn apart, so the way
+ * between is the shorter — as Blink slerps `rotate` (`Quaternion::Slerp`),
+ * and with it Firefox and WebKit. Past either end that decides which of a
+ * quaternion and its opposite comes out, which is the same turn about the
+ * axis the other way, and which a page reads: from `1 1 0 90deg` to
+ * `0 1 1 135deg` at 2 is `-0.52 0.29 0.81 208.96deg`, where the matrix of
+ * it, taken apart again, is `0.52 -0.29 -0.81 151.04deg`.
+ */
+function slerpTurns(a: Quaternion, b: Quaternion, q: number): Quaternion {
+  let from = a;
+  let cos = a[0] * b[0] + a[1] * b[1] + a[2] * b[2] + a[3] * b[3];
+  if (cos < 0) {
+    from = [-a[0], -a[1], -a[2], -a[3]];
+    cos = -cos;
+  }
+  cos = Math.min(1, cos);
+  const sin = Math.sqrt(1 - cos * cos);
+  if (sin < 1e-5) return a;
+  const half = Math.acos(cos);
+  const p = Math.sin((1 - q) * half) / sin;
+  const r = Math.sin(q * half) / sin;
+  return [0, 1, 2, 3].map((i) => p * from[i] + r * b[i]) as Quaternion;
+}
+
+/** The turn a quaternion is: about its axis, of length one, by twice the
+ *  angle its cosine is — more than a half turn where that is negative. */
+function turnOfQuaternion([x, y, z, w]: Quaternion): Turn {
+  const angle = (2 * Math.acos(Math.max(-1, Math.min(1, w))) * 180) / Math.PI;
+  const length = Math.hypot(x, y, z);
+  if (!(length > 1e-9)) return turnAbout(0, 0, 1, angle);
+  return turnAbout(x / length, y / length, z / length, angle);
 }
 
 /** A turn's axis, of length one, and its angle: no angle where the axis
@@ -1416,6 +1505,14 @@ export interface Decomposed {
   m12: number;
   m21: number;
   m22: number;
+}
+
+/** Whether a matrix of the plane can be taken apart (CSS Transforms 1,
+ *  9.2): one that takes the plane to a line or a point cannot, and is
+ *  interpolated as a step and accumulated as the value it is added to's
+ *  replacement (CSS Transforms 2, 16). */
+export function invertible(m: Matrix): boolean {
+  return m[0] * m[3] - m[1] * m[2] !== 0;
 }
 
 export function decompose(m: Matrix): Decomposed {
@@ -1825,10 +1922,19 @@ function accumulateTransforms(
         { length: n - i },
         (_, k) => list[i + k] ?? identityOf(other[i + k]),
       );
-    const m = flatten(pad(u, v));
-    const n2 = flatten(pad(v, u));
-    if (!m || !n2) return undefined;
-    out.push({ matrix: accumulateMatrix(m, n2) });
+    const from = pad(u, v);
+    const to = pad(v, u);
+    if (from.some(isSolid) || to.some(isSolid)) {
+      const m = flatten3(from);
+      const n3 = flatten3(to);
+      if (!m || !n3) return undefined;
+      out.push(solidFunction(accumulateMatrix4(m, n3)));
+    } else {
+      const m = flatten(from);
+      const n2 = flatten(to);
+      if (!m || !n2) return undefined;
+      out.push({ matrix: accumulateMatrix(m, n2) });
+    }
   }
   return out;
 }
@@ -1852,7 +1958,8 @@ function accumulateFunction(
     if ('matrix' in f && 'matrix' in g) {
       return { matrix: accumulateMatrix(f.matrix, g.matrix) };
     }
-    return null;
+    // `matrix3d()` at either end: accumulated in space
+    return solidFunction(accumulateMatrix4(solidOf(f, 0, 0), solidOf(g, 0, 0)));
   }
   const s = f.fn;
   const t = g.fn;
@@ -1889,6 +1996,7 @@ function accumulateFunction(
  *  "Accumulating decomposed 2D matrix values"): the moves and the turns
  *  added, and a scale, and the skew's diagonal, by what each is past one. */
 export function accumulateMatrix(a: Matrix, b: Matrix): Matrix {
+  if (!invertible(a) || !invertible(b)) return b;
   const x = decompose(a);
   const y = decompose(b);
   return recompose({

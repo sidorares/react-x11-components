@@ -78,103 +78,227 @@ export function charsetInContent(content: string): string | null {
 const SPACE = '\t\n\f\r ';
 const STOPS = '\t\n\f\r ;';
 
+/** The tags that leave a prescan in a document's head, as start tags; as
+ *  end tags, all but the last two. */
+const HEAD_TAGS = [
+  'script',
+  'noscript',
+  'style',
+  'link',
+  'meta',
+  'object',
+  'title',
+  'base',
+  'html',
+  'head',
+];
+
+/** What the tokenizer reads as text until its end tag, by the start tag. */
+const TEXT_ELEMENTS = new Set([
+  'script',
+  'style',
+  'title',
+  'textarea',
+  'xmp',
+  'iframe',
+  'noembed',
+  'noframes',
+]);
+
+/** The named character references an attribute's value is read with here. */
+const NAMED_REFERENCES: Record<string, string> = {
+  amp: '&',
+  lt: '<',
+  gt: '>',
+  quot: '"',
+  apos: "'",
+};
+
+/** An attribute's value with its character references read, as the
+ *  tokenizer reads them. */
+function referencesRead(value: string): string {
+  if (!value.includes('&')) return value;
+  return value.replace(
+    /&(?:#[xX]([0-9a-fA-F]+);?|#([0-9]+);?|([a-zA-Z]+);)/g,
+    (whole, hex?: string, decimal?: string, name?: string) => {
+      if (name !== undefined) return NAMED_REFERENCES[name] ?? whole;
+      const code = hex !== undefined ? parseInt(hex, 16) : Number(decimal);
+      return code > 0 && code <= 0x10ffff && !(code >= 0xd800 && code < 0xe000)
+        ? String.fromCodePoint(code)
+        : '�';
+    },
+  );
+}
+
+const isSpace = (c: number): boolean =>
+  c === 0x09 || c === 0x0a || c === 0x0c || c === 0x0d || c === 0x20;
+const isLetter = (c: number): boolean =>
+  (c >= 0x41 && c <= 0x5a) || (c >= 0x61 && c <= 0x7a);
+
 /**
- * HTML's "prescan a byte stream to determine its encoding" over its first
- * kilobyte: the encoding a `<meta>` names, past comments and any other tag,
- * or null. A `<meta>` naming UTF-16 is read as UTF-8, since it was read at
- * all, and `x-user-defined` as windows-1252.
+ * The encoding a document's `<meta>` names, as Blink, WebKit and Gecko find
+ * it (`html/syntax/charset/`, whose README says which: HTML's "prescan a
+ * byte stream" is whatwg/html#6962's to change). Where the spec reads the
+ * first kilobyte's bytes, this reads tokens, as the tokenizer would: no
+ * `<meta>` in a `<script>`, a `<style>`, a `<title>` or anything else read
+ * as text, a character reference in an attribute's value read, and every
+ * token that starts in the first kilobyte read whole. And it goes on past
+ * the kilobyte for as long as nothing but head content has come, so a
+ * `<meta>` a kilobyte down a head still counts. A `<meta>` naming UTF-16
+ * is read as UTF-8, since it was read at all, and `x-user-defined` as
+ * windows-1252. Bytes are read one to a character, so the label is ASCII
+ * where it names anything.
  */
 export function metaEncoding(bytes: Uint8Array): string | null {
-  const head = bytes.subarray(0, 1024);
-  let text = '';
-  for (let i = 0; i < head.length; i += 4096) {
-    text += String.fromCharCode.apply(null, [...head.subarray(i, i + 4096)]);
-  }
-  const lower = text.toLowerCase();
+  const length = bytes.length;
   let i = 0;
-  /** HTML's "get an attribute", from `i`. */
-  const attribute = (): [string, string] | null => {
-    while (i < lower.length && (SPACE + '/').includes(lower[i])) i += 1;
-    if (i >= lower.length || lower[i] === '>') return null;
+  let inHead = true;
+  const nameAt = (from: number): string => {
     let name = '';
-    for (; ; i += 1) {
-      const c = lower[i];
-      if (c === undefined) return null;
-      if (c === '=' && name) break;
-      if (SPACE.includes(c)) {
-        while (i < lower.length && SPACE.includes(lower[i])) i += 1;
-        if (lower[i] !== '=') return [name, ''];
-        break;
-      }
-      if (c === '/' || c === '>') return [name, ''];
-      name += c;
+    for (let at = from; at < length; at += 1) {
+      const c = bytes[at];
+      if (isSpace(c) || c === 0x2f || c === 0x3e) break;
+      name += String.fromCharCode(c >= 0x41 && c <= 0x5a ? c + 0x20 : c);
     }
-    i += 1;
-    while (i < lower.length && SPACE.includes(lower[i])) i += 1;
-    const quote = lower[i];
-    let value = '';
-    if (quote === '"' || quote === "'") {
-      const end = lower.indexOf(quote, i + 1);
-      if (end < 0) {
-        i = lower.length;
-        return null;
-      }
-      value = text.slice(i + 1, end);
-      i = end + 1;
-      return [name, value];
-    }
-    if (quote === '>' || quote === undefined) return [name, ''];
-    while (i < lower.length && !(SPACE + '>').includes(lower[i])) {
-      value += text[i];
-      i += 1;
-    }
-    return [name, value];
+    return name;
   };
-  while (i < lower.length) {
-    if (lower.startsWith('<!--', i)) {
-      const end = lower.indexOf('-->', i + 2);
-      if (end < 0) return null;
-      i = end + 3;
-    } else if (
-      lower.startsWith('<meta', i) &&
-      (SPACE + '/').includes(lower[i + 5] ?? 'x')
-    ) {
-      i += 5;
-      const seen = new Set<string>();
-      let pragma = false;
-      let need: boolean | null = null;
-      let charset: string | null = null;
-      for (let at = attribute(); at; at = attribute()) {
-        const [name, value] = at;
-        if (seen.has(name)) continue;
-        seen.add(name);
-        if (name === 'http-equiv') {
-          if (value.toLowerCase() === 'content-type') pragma = true;
-        } else if (name === 'content') {
-          const found = charsetInContent(value);
-          if (found !== null && charset === null) {
-            charset = encodingOf(found);
-            need = true;
-          }
-        } else if (name === 'charset') {
-          charset = encodingOf(value);
-          need = false;
-        }
-      }
-      if (need === null || (need && !pragma) || charset === null) continue;
-      if (charset === 'UTF-16BE' || charset === 'UTF-16LE') return 'UTF-8';
-      return charset === 'x-user-defined' ? 'windows-1252' : charset;
-    } else if (/^<\/?[a-z]/.test(lower.slice(i, i + 3))) {
-      while (i < lower.length && !(SPACE + '>').includes(lower[i])) i += 1;
-      while (attribute());
+  /** The tag's next attribute from `i`, or null at its `>`, its end. */
+  const attribute = (): [string, string] | null => {
+    while (i < length && (isSpace(bytes[i]) || bytes[i] === 0x2f)) i += 1;
+    if (i >= length || bytes[i] === 0x3e) return null;
+    let name = '';
+    // a name takes its first character whatever it is, an `=` among them
+    do {
+      const c = bytes[i];
+      name += String.fromCharCode(c >= 0x41 && c <= 0x5a ? c + 0x20 : c);
       i += 1;
-    } else if (/^<[!/?]/.test(lower.slice(i, i + 2))) {
-      const end = lower.indexOf('>', i + 2);
-      if (end < 0) return null;
+    } while (
+      i < length &&
+      !isSpace(bytes[i]) &&
+      bytes[i] !== 0x2f &&
+      bytes[i] !== 0x3e &&
+      bytes[i] !== 0x3d
+    );
+    while (i < length && isSpace(bytes[i])) i += 1;
+    if (bytes[i] !== 0x3d) return [name, ''];
+    i += 1;
+    while (i < length && isSpace(bytes[i])) i += 1;
+    const quote = bytes[i];
+    let value = '';
+    if (quote === 0x22 || quote === 0x27) {
+      i += 1;
+      while (i < length && bytes[i] !== quote) {
+        value += String.fromCharCode(bytes[i]);
+        i += 1;
+      }
+      i += 1;
+    } else {
+      while (i < length && !isSpace(bytes[i]) && bytes[i] !== 0x3e) {
+        value += String.fromCharCode(bytes[i]);
+        i += 1;
+      }
+    }
+    return [name, referencesRead(value)];
+  };
+  /** Past the rest of a tag, to after its `>`. */
+  const tagEnd = (): [string, string][] => {
+    const attributes: [string, string][] = [];
+    for (let at = attribute(); at; at = attribute()) attributes.push(at);
+    i += 1;
+    return attributes;
+  };
+  /** Where `</name` ends text read as text, from `from`, or the end. */
+  const textEnd = (from: number, name: string): number => {
+    for (let at = from; at < length; at += 1) {
+      if (bytes[at] !== 0x3c || bytes[at + 1] !== 0x2f) continue;
+      if (nameAt(at + 2) === name) return at;
+    }
+    return length;
+  };
+  while (i < length) {
+    if (bytes[i] !== 0x3c) {
+      // text, as far as the next `<`
+      while (i < length && bytes[i] !== 0x3c) i += 1;
+    } else if (
+      bytes[i + 1] === 0x21 &&
+      bytes[i + 2] === 0x2d &&
+      bytes[i + 3] === 0x2d
+    ) {
+      // a comment, which `<!-->` ends at once
+      let end = i + 2;
+      while (
+        end < length &&
+        !(
+          bytes[end] === 0x2d &&
+          bytes[end + 1] === 0x2d &&
+          bytes[end + 2] === 0x3e
+        )
+      ) {
+        end += 1;
+      }
+      i = end + 3;
+    } else if (bytes[i + 1] === 0x2f && isLetter(bytes[i + 2] ?? 0)) {
+      const name = nameAt(i + 2);
+      i += 2 + name.length;
+      tagEnd();
+      if (!HEAD_TAGS.slice(0, -2).includes(name)) inHead = false;
+    } else if (isLetter(bytes[i + 1] ?? 0)) {
+      const name = nameAt(i + 1);
+      i += 1 + name.length;
+      const attributes = tagEnd();
+      if (name === 'meta') {
+        const found = metaOf(attributes);
+        if (found) return found;
+      }
+      if (!HEAD_TAGS.includes(name)) inHead = false;
+      // what the tokenizer reads as text holds no tag, and after a
+      // `<plaintext>` nothing does
+      if (name === 'plaintext') return null;
+      if (TEXT_ELEMENTS.has(name)) i = textEnd(i, name);
+    } else if (
+      bytes[i + 1] === 0x21 ||
+      bytes[i + 1] === 0x3f ||
+      bytes[i + 1] === 0x2f
+    ) {
+      // a doctype, or a bogus comment: as far as the next `>`
+      let end = i + 2;
+      while (end < length && bytes[end] !== 0x3e) end += 1;
       i = end + 1;
-    } else i += 1;
+    } else {
+      i += 1;
+    }
+    if (!inHead && i >= 1024) return null;
   }
   return null;
+}
+
+/** The encoding a `<meta>`'s attributes name, or null: its first `charset`,
+ *  or a `content`'s with `http-equiv="content-type"`, of what the
+ *  attributes say first of each name (HTML's "prescan", the `<meta>` part). */
+function metaOf(attributes: [string, string][]): string | null {
+  const seen = new Set<string>();
+  let pragma = false;
+  let need: boolean | null = null;
+  let charset: string | null = null;
+  for (const [name, value] of attributes) {
+    if (seen.has(name)) continue;
+    seen.add(name);
+    if (name === 'http-equiv') {
+      if (value.toLowerCase() === 'content-type') pragma = true;
+    } else if (name === 'content') {
+      const found = charsetInContent(value);
+      if (found !== null && charset === null) {
+        charset = encodingOf(found);
+        need = true;
+      }
+    } else if (name === 'charset' && charset === null) {
+      charset = encodingOf(value);
+      need = false;
+    }
+  }
+  if (need === null || (need && !pragma) || charset === null) return null;
+  if (charset === 'UTF-16BE' || charset === 'UTF-16LE') return 'UTF-8';
+  return charset === 'x-user-defined' ? 'windows-1252' : charset;
 }
 
 /** The encoding an XML document's declaration names, in its first bytes. */
@@ -184,8 +308,56 @@ export function xmlEncoding(bytes: Uint8Array): string | null {
   return named ? encodingOf(named[1]) : null;
 }
 
+/**
+ * UTF-16 where an HTML document starts `<?x` in it, as Blink and WebKit
+ * read one with no byte order mark (`html/syntax/xmldecl/`), or null.
+ */
+function utf16Declared(bytes: Uint8Array): string | null {
+  const at = (...codes: number[]) => codes.every((c, n) => bytes[n] === c);
+  if (at(0x3c, 0, 0x3f, 0, 0x78, 0)) return 'UTF-16LE';
+  if (at(0, 0x3c, 0, 0x3f, 0, 0x78)) return 'UTF-16BE';
+  return null;
+}
+
+/**
+ * The encoding an XML declaration at the very start of an HTML document
+ * names, as Blink and WebKit read one, which a `<meta>` names another over
+ * (`html/syntax/xmldecl/`): the first `encoding` before the first `>`, then
+ * an `=` and a quoted label, with nothing but bytes up to a space around
+ * the `=`. The label is taken as written, white space and all, and UTF-16
+ * is read as UTF-8, as a `<meta>`'s is.
+ */
+export function xmlDeclarationInHtml(bytes: Uint8Array): string | null {
+  if (!'<?xml'.split('').every((c, n) => bytes[n] === c.charCodeAt(0))) {
+    return null;
+  }
+  const end = bytes.indexOf(0x3e);
+  if (end < 0) return null;
+  let head = '';
+  for (let at = 0; at < end; at += 4096) {
+    const part = bytes.subarray(at, Math.min(end, at + 4096));
+    head += String.fromCharCode.apply(null, [...part]);
+  }
+  let i = head.indexOf('encoding');
+  if (i < 0) return null;
+  i += 8;
+  while (i < head.length && head.charCodeAt(i) <= 0x20) i += 1;
+  if (head[i] !== '=') return null;
+  i += 1;
+  while (i < head.length && head.charCodeAt(i) <= 0x20) i += 1;
+  const quote = head[i];
+  if (quote !== '"' && quote !== "'") return null;
+  const close = head.indexOf(quote, i + 1);
+  if (close < 0) return null;
+  const label = head.slice(i + 1, close);
+  if (/^[\t\n\f\r ]|[\t\n\f\r ]$/.test(label)) return null;
+  const named = encodingOf(label);
+  return named === 'UTF-16BE' || named === 'UTF-16LE' ? 'UTF-8' : named;
+}
+
 /** What a document names of its own encoding, or null: a byte order mark,
- *  what the transport said, a `<meta>`. */
+ *  what the transport said, UTF-16 by how it starts, a `<meta>`, an XML
+ *  declaration. */
 function declaredEncoding(
   bytes: Uint8Array,
   transport?: string | null,
@@ -193,14 +365,17 @@ function declaredEncoding(
   return (
     bomEncoding(bytes) ??
     (transport ? encodingOf(transport) : null) ??
-    metaEncoding(bytes)
+    utf16Declared(bytes) ??
+    metaEncoding(bytes) ??
+    xmlDeclarationInHtml(bytes)
   );
 }
 
 /**
  * HTML's "encoding sniffing algorithm", as a document's bytes are first
- * looked at: a byte order mark, then what the transport named, then a
- * `<meta>`, then the encoding of the document that framed it where there is
+ * looked at: a byte order mark, then what the transport named, then UTF-16
+ * by its first bytes, a `<meta>` and an XML declaration, as the browsers
+ * read them (`declaredEncoding`), then the encoding of the document that framed it where there is
  * one, then what the bytes read best in (`detectEncoding`, step 8, which
  * answers UTF-8 only for a page ASCII through its first kilobyte, or a local
  * file's, `localUtf8`), and windows-1252, as a browser falls back. The
@@ -218,11 +393,23 @@ export function sniffEncoding(
 ): string {
   return (
     declaredEncoding(bytes, transport) ??
-    (parent && parent !== 'replacement' ? parent : null) ??
+    inherited(parent) ??
     localUtf8(bytes, url) ??
     codecs?.detectEncoding(bytes) ??
     'windows-1252'
   );
+}
+
+/** The encoding a frame's document takes of its parent's, where it names
+ *  none: not UTF-16, which a document that does not say so is not in
+ *  (HTML's "encoding sniffing algorithm", step 6), nor `replacement`. */
+function inherited(parent: string | null | undefined): string | null {
+  return parent &&
+    parent !== 'replacement' &&
+    parent !== 'UTF-16BE' &&
+    parent !== 'UTF-16LE'
+    ? parent
+    : null;
 }
 
 /**
@@ -261,7 +448,7 @@ export async function sniffDocumentEncoding(
 ): Promise<string> {
   if (
     !codecs &&
-    !(parent && parent !== 'replacement') &&
+    !inherited(parent) &&
     declaredEncoding(bytes, transport) === null &&
     localUtf8(bytes, url) === null &&
     bytes.some((byte) => byte >= 0x80)

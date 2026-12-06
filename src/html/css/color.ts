@@ -448,7 +448,8 @@ function relativeChannel(
     const v = known.get(word.toLowerCase());
     // a function's name, `pi`, `e`, `infinity`: the calculation's own
     if (v === undefined) {
-      if (!/^(?:pi|e|-?infinity|nan)$/i.test(word)) unknown = true;
+      // and a `clamp()`'s bound of `none` (CSS Values 5, 9.2)
+      if (!/^(?:pi|e|-?infinity|nan|none)$/i.test(word)) unknown = true;
       return word;
     }
     return `(${v})`;

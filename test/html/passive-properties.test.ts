@@ -7,9 +7,14 @@ import assert from 'node:assert/strict';
 import { afterEach, test as nodeTest } from 'node:test';
 import { cleanup } from 'react-x11/test';
 
-import { specifiedValue } from '../../src/html/css/specified.js';
+import {
+  composeShorthand,
+  expandShorthand,
+  specifiedValue,
+} from '../../src/html/css/specified.js';
 import { preloadHtmlScripts } from '../../src/html/index.js';
 import { SCRIPTS_CONTAINED } from '../../src/html/scripts/engine.js';
+import { mulberry32 } from '../mulberry32.js';
 import { scriptedPage } from './harness.js';
 
 afterEach(cleanup);
@@ -43,7 +48,11 @@ nodeTest(
       ['offset-position', 'right 10% bottom 20em', 'right 10% bottom 20em'],
       // three values are no `<position>` (CSS Values 4, 9.4)
       ['offset-position', 'left 10% top', null],
-      ['offset-anchor', 'top left', 'top left'],
+      // a position as the pair it is: across first, `center` for an axis
+      // one value leaves out
+      ['offset-anchor', 'top left', 'left top'],
+      ['offset-position', '100px', '100px center'],
+      ['offset-position', 'top', 'center top'],
       ['offset-anchor', 'left left', null],
       // a ray's arguments in order, its default size left out
       [
@@ -56,6 +65,23 @@ nodeTest(
       ['offset-path', 'fill-box ellipse(50% 60%)', 'ellipse(50% 60%) fill-box'],
       ['offset-path', 'inset(10% 20%) border-box', 'inset(10% 20%)'],
       ['offset-path', 'path("M 20 30 A 60 70 80")', null],
+      // a path's first command in the case it was written in, square
+      // corners of a `rect()` or an `xywh()` left out, and a ray's angle
+      // simplified
+      ['offset-path', "path('m 20 0  h -100')", 'path("m 20 0 h -100")'],
+      ['offset-path', 'xywh(0px 1% 2px 3em round 0)', 'xywh(0px 1% 2px 3em)'],
+      [
+        'offset-path',
+        'rect(0px 100% auto 4em round 0 1px)',
+        'rect(0px 100% auto 4em round 0px 1px)',
+      ],
+      ['offset-path', 'inset(0px round 0)', 'inset(0px round 0px)'],
+      [
+        'offset-path',
+        'ray(calc(180deg - 45deg) farthest-side)',
+        'ray(calc(135deg) farthest-side)',
+      ],
+      ['offset-path', 'ray(calc(20% + 1px))', null],
       ['page', 'default', null],
       ['hyphenate-limit-chars', 'auto auto auto', 'auto'],
       ['hyphenate-limit-chars', '5 2 2', '5 2'],
@@ -189,5 +215,150 @@ test('the offset properties compute to their lengths and percentages, and their 
     '-360deg',
     'auto',
     'ray(90deg at 50% 0%)',
+  ]);
+});
+
+nodeTest(
+  'offset sets its five longhands, and reads back from them as short as it goes',
+  () => {
+    // CSS Motion Path 1, 4: a position, then a path, then a distance and a
+    // rotation in either order, each in one piece and only after a path,
+    // then an anchor after a slash
+    const cases: [string, string | null][] = [
+      ['100px none auto 90deg', '100px center none auto 90deg'],
+      ['top right / top left', 'right top / left top'],
+      ['normal none reverse', 'none reverse'],
+      ['auto', 'auto'],
+      ['none 30deg reverse', 'none reverse 30deg'],
+      ['none calc(20% + 10px) auto', 'none calc(20% + 10px)'],
+      ['path("M 0 0 H 1") auto 0rad', 'path("M 0 0 H 1")'],
+      ['path("M 0 0 H 1") 100px 0deg', 'path("M 0 0 H 1") 100px 0deg'],
+      ['ray(sides 0deg) 50% 90deg auto', 'ray(0deg sides) 50% auto 90deg'],
+      ['30deg', null],
+      ['auto 30deg 90px', null],
+      ['none /', null],
+      ['/ left top', null],
+      ['none / 10px 20px 30deg', null],
+      ["path('m 0 0 h 100') 100px 0", null],
+      ["path('m 0 0 h 100') reverse 100px 30deg", null],
+      ["path('m 0 0 h 100') auto reverse", null],
+    ];
+    for (const [value, expected] of cases) {
+      assert.equal(specifiedValue('offset', value), expected, value);
+    }
+    assert.deepEqual(
+      expandShorthand(
+        'offset',
+        'left bottom ray(0rad closest-corner) 10px auto 30deg / right bottom',
+      ),
+      [
+        ['offset-position', 'left bottom'],
+        ['offset-path', 'ray(0rad closest-corner)'],
+        ['offset-distance', '10px'],
+        ['offset-rotate', 'auto 30deg'],
+        ['offset-anchor', 'right bottom'],
+      ],
+    );
+  },
+);
+
+nodeTest(
+  'whatever offset takes, its longhands take, and they read back as it does',
+  () => {
+    // generated values: each part said or not, in the shorthand's order, a
+    // rotation's two parts in either order and a distance on either side
+    const random = mulberry32(0x0ff5e7);
+    const pick = <T>(xs: readonly T[]): T =>
+      xs[Math.floor(random() * xs.length)];
+    const positions = [
+      '',
+      'normal',
+      'auto',
+      'left',
+      'top right',
+      '10px 20%',
+      'center center',
+      'right 10% bottom 2em',
+      'calc(10% + 2px) top',
+    ];
+    const paths = [
+      '',
+      'none',
+      'path("M 0 0 H 10")',
+      'ray(45deg)',
+      'ray(farthest-side 1turn contain)',
+      'circle(10px)',
+      'inset(5%) fill-box',
+      'border-box',
+    ];
+    const distances = ['', '0px', '0', '25%', '-3px', 'calc(10% - 1em)'];
+    const rotates = [
+      '',
+      'auto',
+      'reverse',
+      '30deg',
+      'auto 0deg',
+      '1rad reverse',
+      'auto -0.5turn',
+    ];
+    const anchors = ['', 'auto', 'left top', 'bottom', '1px 2px'];
+    let taken = 0;
+    for (let n = 0; n < 3000; n += 1) {
+      const rest =
+        random() < 0.5
+          ? [pick(distances), pick(rotates)]
+          : [pick(rotates), pick(distances)];
+      const anchor = pick(anchors);
+      const value = [
+        pick(positions),
+        pick(paths),
+        ...rest,
+        anchor && `/ ${anchor}`,
+      ]
+        .filter(Boolean)
+        .join(' ');
+      const said = specifiedValue('offset', value);
+      if (!said) continue;
+      taken += 1;
+      const longhands = expandShorthand('offset', said)!;
+      const of = new Map(longhands);
+      for (const [part, v] of longhands) {
+        assert.equal(specifiedValue(part, v), v, `${value}: ${part}`);
+      }
+      assert.equal(
+        composeShorthand('offset', (part) => of.get(part) ?? null),
+        said,
+        value,
+      );
+      assert.equal(specifiedValue('offset', said), said, value);
+      assert.deepEqual(expandShorthand('offset', said), longhands, value);
+    }
+    assert.ok(taken > 500, `${taken} values taken`);
+  },
+);
+
+test('offset in a sheet sets the longhands a box is placed by, and inherit sets each', async () => {
+  const page = await scriptedPage(
+    `<style>
+      #a { offset: path('M 0 0 H 100') 25% reverse / right bottom }
+      #b { offset: 10px 20px }
+      #p { offset: ray(90deg) 30px 45deg }
+      #c { offset: inherit }
+    </style>
+    <div id="a"></div><div id="b"></div><div id="p"><div id="c"></div></div>
+    <script>
+    var read = function (id) {
+      var s = getComputedStyle(document.getElementById(id));
+      return [s.offsetPosition, s.offsetPath, s.offsetDistance, s.offsetRotate, s.offsetAnchor];
+    };
+    console.log('out ' + JSON.stringify([read('a'), read('b'), read('c')]));
+    </script>`,
+  );
+  const out = JSON.parse(await page.until('out'));
+  page.result.unmount();
+  assert.deepEqual(out, [
+    ['normal', 'path("M 0 0 H 100")', '25%', 'auto 180deg', '100% 100%'],
+    ['10px 20px', 'none', '0px', 'auto', 'auto'],
+    ['normal', 'ray(90deg)', '30px', '45deg', 'auto'],
   ]);
 });

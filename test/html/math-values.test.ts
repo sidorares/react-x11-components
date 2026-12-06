@@ -7,7 +7,16 @@ import assert from 'node:assert/strict';
 import { afterEach, test } from 'node:test';
 import { cleanup } from 'react-x11/test';
 
-import { specifiedMath } from '../../src/html/css/math.js';
+import {
+  progressOf,
+  specifiedMath,
+  unboundedClamps,
+} from '../../src/html/css/math.js';
+import { parseMathChannel } from '../../src/html/css/calc.js';
+import { parseLength, parseNumber } from '../../src/html/css/values.js';
+import type { UnitContext } from '../../src/html/css/values.js';
+
+const UNITS: UnitContext = { em: 16, rem: 16, vw: 800, vh: 600, scale: 1 };
 import { preloadHtmlScripts } from '../../src/html/index.js';
 import { SCRIPTS_CONTAINED } from '../../src/html/scripts/engine.js';
 import { scriptedPage } from './harness.js';
@@ -86,6 +95,47 @@ test('what is wrong with one, its syntax or its types, is refused, and what it c
   },
 );
 
+test("a clamp()'s bound of none bounds nothing: it is the min() or the max() of the other two, as specified and as computed", () => {
+  // CSS Values 5, 9.2; WPT css/css-values/clamp-length-serialize,
+  // clamp-partial-serialize.tentative, clamp-length-invalid
+  const cases: [string, string, string | null][] = [
+    ['width', 'clamp(none, 33px, 30px)', 'calc(30px)'],
+    ['width', 'clamp(33px, 30px, none)', 'calc(33px)'],
+    ['width', 'clamp( none , 30px , none )', 'calc(30px)'],
+    ['margin-top', 'clamp(none, 2px, 3em)', 'min(2px, 3em)'],
+    ['margin-top', 'clamp(1em, 2px, none)', 'max(1em, 2px)'],
+    [
+      'margin-top',
+      'clamp(1px, 2px, clamp(none, 4px, 5em))',
+      'clamp(1px, 2px, min(4px, 5em))',
+    ],
+    ['letter-spacing', 'clamp(none, none, none)', null],
+    ['z-index', 'clamp(10, -none, 20)', null],
+    ['width', 'min(none, 1px)', null],
+  ];
+  assert.deepEqual(
+    cases.map(([property, value]) => [
+      property,
+      value,
+      specifiedMath(property, value),
+    ]),
+    cases,
+  );
+  // and a computed one, a length's, a number's and a channel's
+  assert.equal(parseLength('clamp(none, 30px, 33px)', UNITS), 30);
+  assert.equal(parseLength('clamp(35px, 30px, none)', UNITS), 35);
+  assert.equal(parseNumber('clamp(none, 33, 30)'), 30);
+  assert.equal(parseNumber('round(none, 3)'), null);
+  assert.deepEqual(parseMathChannel('clamp(none, 30, none)'), {
+    value: 30,
+    unit: '',
+  });
+  assert.equal(
+    unboundedClamps('rgb(clamp(none, r, clamp(3, g, none)) 0 0)'),
+    'rgb(min(r, max(3, g)) 0 0)',
+  );
+});
+
 test("a transform's function takes a math function in an argument, typed as the function takes it", () => {
   assert.equal(
     specifiedMath('transform', 'rotate(asin(1))'),
@@ -102,6 +152,55 @@ test("a transform's function takes a math function in an argument, typed as the 
   assert.equal(specifiedMath('transform', 'rotate(min(1deg, 2))'), null);
   assert.equal(specifiedMath('transform', 'rotate(45deg)'), undefined);
   assert.equal(specifiedMath('transform', 'foo(calc(1px))'), undefined);
+});
+
+test('progress() is a math function as specified: three arguments of one type and no more than one dimension, held to its span but where no-clamp says', () => {
+  // CSS Values 5, 10.1. `progress()` was no function the specified value
+  // knew, so every one was kept as written, `progress()` and
+  // `progress(from 1, 0)` among them (WPT's progress-invalid and
+  // progress-serialize)
+  const refused = [
+    'progress()',
+    'progress(1, 0)',
+    'progress(from 1, 0)',
+    'progress(to,,,,)',
+    'progress(no-clamp)',
+    'progress(no-clamp, 1, 0, 1)',
+    'progress(1 no-clamp, 0, 1)',
+    'progress(5%, 0px, 10px)',
+    'progress(10px * 10px, 10px * 10px, 10px * 10px)',
+  ];
+  for (const v of refused) assert.equal(specifiedMath('opacity', v), null, v);
+  assert.equal(
+    specifiedMath('letter-spacing', 'calc(1px * progress(10deg, 0, 10))'),
+    null,
+  );
+  const cases: [string, string, string][] = [
+    ['opacity', 'progress(100px, 0px, 100px)', 'calc(1)'],
+    ['opacity', 'progress(10em, 0px, 10em)', 'progress(10em, 0px, 10em)'],
+    [
+      'opacity',
+      'progress(no-clamp 10em, 0px, 10rem)',
+      'progress(no-clamp 10em, 0px, 10rem)',
+    ],
+    ['opacity', 'progress(1%, (10% - 10%), 100%)', 'calc(0.01)'],
+    ['opacity', 'calc(0.5 * progress(200px, 0px, 100px))', 'calc(0.5)'],
+    ['opacity', 'calc(0.5 * progress(no-clamp 200px, 0px, 100px))', 'calc(1)'],
+    ['opacity', 'progress(2rad, 1rad, 1rad)', 'calc(0)'],
+    ['opacity', 'progress(no-clamp 2rad, 1rad, 1rad)', 'calc(infinity)'],
+    ['opacity', 'progress(no-clamp 0rad, 1rad, 1rad)', 'calc(-infinity)'],
+    ['width', 'calc(50px * progress(100px, 0px, 100px))', 'calc(50px)'],
+  ];
+  for (const [prop, value, want] of cases) {
+    assert.equal(specifiedMath(prop, value), want, value);
+  }
+  // and the same value computed
+  assert.equal(progressOf(5, 0, 10), 0.5);
+  assert.equal(progressOf(15, 0, 10), 1);
+  assert.equal(progressOf(15, 0, 10, 'no-clamp'), 1.5);
+  assert.equal(progressOf(1, 1, 1, 'no-clamp'), 0);
+  assert.equal(parseNumber('progress(no-clamp -10px, 0px, 10px)'), -1);
+  assert.equal(parseNumber('progress(-10px, 0px, 10px)'), 0);
 });
 
 test('progress() is where a value is between two, held to them, and a border-image-slice takes a math function in its units', async (t) => {

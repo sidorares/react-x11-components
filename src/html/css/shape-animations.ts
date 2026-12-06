@@ -43,6 +43,7 @@ import type { ShapeContext } from './shapes.js';
 import { IDENTITY, multiply, parseTransform } from './transform.js';
 import type { Matrix, TransformFunction } from './transform.js';
 import { transformOriginSpecified } from './specified.js';
+import type { ShapeStylesOf } from '../scripts/svg-geometry.js';
 import { parseLength, splitValue } from './values.js';
 import type { Len } from './values.js';
 
@@ -141,8 +142,10 @@ export class ShapeAnimations {
    *  `transform-box: fill-box`; null where it cannot be measured. */
   bbox: ((el: Element) => ShapeBox | null) | null = null;
   /** And its stroke bounding box, where it is a container: what is in it
-   *  grown by the strokes it has (`strokeBoxOf`). */
-  strokeBox: ((el: Element) => ShapeBox | null) | null = null;
+   *  grown by the strokes it has (`strokeBoxOf`), which the rules may give
+   *  it (`styles`). */
+  strokeBox: ((el: Element, styles?: ShapeStylesOf) => ShapeBox | null) | null =
+    null;
   /** Told when a drawing is noted with a time it next changes at. */
   onDue: (() => void) | null = null;
   private _starts = new WeakMap<Element, Map<string, number>>();
@@ -197,6 +200,9 @@ export class ShapeAnimations {
     own: Record<string, string> | null,
     keyframesOf: (name: string) => KeyframesRule | null,
     ctx: ShapeContext,
+    /** What the rules give the drawing's other elements, which a
+     *  container's stroke box reads its children's strokes from. */
+    styles?: ShapeStylesOf,
   ): MotionResult {
     const { animations } = motion;
     const running = this.running();
@@ -206,6 +212,10 @@ export class ShapeAnimations {
     let out: Record<string, string> | null = null;
     // the transform at its keyframes, which are interpolated as lists
     let transform: TransformFunction[] | null | undefined = undefined;
+    // and `translate`, `rotate` and `scale` where an animation sets them,
+    // each as the list of functions it comes to, interpolated as one
+    const individual: Partial<Record<Individual, TransformFunction[] | null>> =
+      {};
     let next = Infinity;
     const underlying = (prop: string): string => {
       const mine = own?.[prop];
@@ -241,6 +251,18 @@ export class ShapeAnimations {
       const easing = animations.easings[i % animations.easings.length];
       for (const [prop, frames] of tracksOf(rule)) {
         const span = spanAt(frames, at.progress, easing);
+        if (prop === 'translate' || prop === 'rotate' || prop === 'scale') {
+          const listOf = (text: string | null | undefined) =>
+            this._transformOf(individualTransform(prop, text ?? null), ctx);
+          const own = listOf(motion[prop]);
+          const from = span.from ? listOf(span.from.declaration.value) : own;
+          const to = span.to ? listOf(span.to.declaration.value) : own;
+          if (from === undefined || to === undefined) continue;
+          const mixed = interpolateTransforms(from, to, span.q);
+          individual[prop] =
+            mixed === undefined ? (span.q < 0.5 ? from : to) : mixed;
+          continue;
+        }
         if (prop === 'transform') {
           const own = this._transformOf(motion.transform, ctx);
           const from = span.from
@@ -268,6 +290,28 @@ export class ShapeAnimations {
     if (kept.size) this._starts.set(el, kept);
     else if (starts) this._starts.delete(el);
     if (next < Infinity) this._note(root, next);
+    // an individual transform an animation sets goes before the others and
+    // the transform list, as the ones the rules give do (CSS Transforms 2,
+    // 6)
+    if (Object.keys(individual).length) {
+      const list: TransformFunction[] = [];
+      for (const prop of INDIVIDUAL) {
+        const own =
+          prop in individual
+            ? individual[prop]
+            : this._transformOf(
+                individualTransform(prop, motion[prop] ?? null),
+                ctx,
+              );
+        if (own) list.push(...own);
+      }
+      const rest =
+        transform !== undefined
+          ? transform
+          : this._transformOf(motion.transform, ctx);
+      if (rest) list.push(...rest);
+      transform = list.length ? list : null;
+    }
     // a transform the rules give it, where no animation set one
     const fixed = staticTransform(motion);
     if (transform === undefined && fixed !== null) {
@@ -278,7 +322,9 @@ export class ShapeAnimations {
       (out ??= {}).transform =
         transform === null
           ? 'none'
-          : matrixText(this._placed(el, root, transform, motion, ctx, own));
+          : matrixText(
+              this._placed(el, root, transform, motion, ctx, own, styles),
+            );
     }
     return out;
   }
@@ -300,8 +346,9 @@ export class ShapeAnimations {
     motion: ShapeMotion,
     ctx: ShapeContext,
     own: Record<string, string> | null,
+    styles?: ShapeStylesOf,
   ): Matrix {
-    const box = this.referenceBox(el, root, motion.box, own);
+    const box = this.referenceBox(el, root, motion.box, own, styles);
     // lengths were read in device pixels, which a drawing's user units are
     // not: what scales them is the scale it is drawn at
     const scale = ctx.units.scale || 1;
@@ -336,13 +383,14 @@ export class ShapeAnimations {
     root: Element,
     which: string | null,
     own: Record<string, string> | null,
+    styles?: ShapeStylesOf,
   ): ShapeBox {
     // an element with no CSS layout box has its content box in its fill
     // box and its border box in its stroke box (CSS Transforms 1, 4)
     if (which === 'content-box') which = 'fill-box';
     else if (which === 'border-box') which = 'stroke-box';
     if (which === 'stroke-box' && CONTAINERS.has(el.name.toLowerCase())) {
-      const box = this.strokeBox?.(el) ?? null;
+      const box = this.strokeBox?.(el, styles) ?? null;
       if (box) return box;
     }
     if (which === 'fill-box' || which === 'stroke-box') {
@@ -390,6 +438,16 @@ export class ShapeAnimations {
 
 /** The elements whose stroke box is what they hold's (`strokeBoxOf`). */
 const CONTAINERS = new Set(['g', 'a', 'switch', 'svg']);
+
+/** Whether an element's transform is about its stroke box as what it holds
+ *  is stroked (`strokeBoxOf`): a container's, with `stroke-box` or
+ *  `border-box`, which its children's strokes have to be known for. */
+export function placedByWhatItHolds(el: Element, motion: ShapeMotion): boolean {
+  return (
+    (motion.box === 'stroke-box' || motion.box === 'border-box') &&
+    CONTAINERS.has(el.name.toLowerCase())
+  );
+}
 
 /** A length, or a percentage of `of`. */
 function lengthOf(len: Len, of: number): number {
@@ -757,6 +815,26 @@ function strokeWidthOf(
     own?.['stroke-width'] ?? el.attribs['stroke-width'] ?? '1',
   );
   return Number.isFinite(width) && width > 0 ? width : 0;
+}
+
+/** The individual transforms, in the order they are applied. */
+type Individual = 'translate' | 'rotate' | 'scale';
+const INDIVIDUAL: readonly Individual[] = ['translate', 'rotate', 'scale'];
+
+/** One individual transform's value as the list of functions it is, `none`
+ *  where it is none, and null where it is not set. */
+function individualTransform(
+  prop: Individual,
+  value: string | null,
+): string | null {
+  if (value === null) return null;
+  return staticTransform({
+    animations: NO_ANIMATIONS,
+    transform: null,
+    origin: null,
+    box: null,
+    [prop]: value,
+  });
 }
 
 /** Whether a rule set any of `translate`, `rotate` and `scale`. */

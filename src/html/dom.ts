@@ -405,6 +405,13 @@ export function typeNameOf(el: Element): string {
   return name.length < 6 || !/[A-Z]/.test(name) ? name : name.toLowerCase();
 }
 
+/** The attribute names HTML's parser adjusts on SVG and MathML elements,
+ *  by the lower-case name the tree keeps. */
+export const ADJUSTED_FOREIGN_ATTRIBUTES = new Map(
+  'attributeName attributeType baseFrequency baseProfile calcMode clipPathUnits diffuseConstant edgeMode filterUnits glyphRef gradientTransform gradientUnits kernelMatrix kernelUnitLength keyPoints keySplines keyTimes lengthAdjust limitingConeAngle markerHeight markerUnits markerWidth maskContentUnits maskUnits numOctaves pathLength patternContentUnits patternTransform patternUnits pointsAtX pointsAtY pointsAtZ preserveAlpha preserveAspectRatio primitiveUnits refX refY repeatCount repeatDur requiredExtensions requiredFeatures specularConstant specularExponent spreadMethod startOffset stdDeviation stitchTiles surfaceScale systemLanguage tableValues targetX targetY textLength viewBox viewTarget xChannelSelector yChannelSelector zoomAndPan definitionURL'
+    .split(' ')
+    .map((name) => [name.toLowerCase(), name]),
+);
 export const SVG_NS = 'http://www.w3.org/2000/svg';
 export const MATHML_NS = 'http://www.w3.org/1998/Math/MathML';
 const XLINK_NS = 'http://www.w3.org/1999/xlink';
@@ -3759,6 +3766,9 @@ export function isRootElement(el: Element): boolean {
 /** The `<link>` a style sheet's processing instruction stands for, by the
  *  instruction: what everything that reads sheets reads has an element. */
 const INSTRUCTION_SHEETS = new WeakMap<AnyNode, Element>();
+/** The instruction each such `<link>` stands for, which a page reads as its
+ *  sheet's owner (CSSOM's `ownerNode`). */
+const SHEET_INSTRUCTIONS = new WeakMap<Element, AnyNode>();
 
 /**
  * The style sheets an XML document's prolog links (CSSOM's "xml-stylesheet"
@@ -3782,15 +3792,53 @@ export function instructionSheets(document: Document): Element[] {
         (!type || type === 'text/css') &&
         said.alternate?.trim() !== 'yes';
       if (!css) continue;
-      link = new Element('link', { ...said, rel: 'stylesheet' });
+      // its `href` is parsed as a URL, in UTF-8 whatever the document is in
+      // (CSSOM 6.4.2), which a query past ASCII percent-encoded first says
+      link = new Element('link', {
+        ...said,
+        href: utf8Escaped(said.href),
+        rel: 'stylesheet',
+      });
       link.namespace = HTML_NAMESPACE;
       link.parent = document;
       PARSER_SHEETS.add(link);
       INSTRUCTION_SHEETS.set(kid, link);
+      SHEET_INSTRUCTIONS.set(link, kid);
     }
     out.push(link);
   }
   return out;
+}
+
+/** The `<link>` an `<?xml-stylesheet?>` of `document`'s prolog stands for,
+ *  where it links a sheet (`instructionSheets`), or null. */
+export function instructionSheet(
+  document: Document,
+  instruction: AnyNode,
+): Element | null {
+  const link = instructionSheets(document).find(
+    (each) => SHEET_INSTRUCTIONS.get(each) === instruction,
+  );
+  return link ?? null;
+}
+
+/** The instruction a `<link>` `instructionSheets` made stands for, or null. */
+export function sheetInstruction(link: Element): AnyNode | null {
+  return SHEET_INSTRUCTIONS.get(link) ?? null;
+}
+
+/** A URL with what is past ASCII in it percent-encoded as UTF-8, as URL's
+ *  parser writes it in UTF-8, which a document's encoding then leaves as it
+ *  is. A lone surrogate is U+FFFD, as the parser has it. */
+function utf8Escaped(url: string): string {
+  return url.replace(/[^\0-\x7f]+/g, (run) =>
+    encodeURIComponent(
+      run.replace(
+        /[\ud800-\udbff](?![\udc00-\udfff])|(?<![\ud800-\udbff])[\udc00-\udfff]/g,
+        '\ufffd',
+      ),
+    ),
+  );
 }
 
 /** What an instruction says in the form of attributes (XML Stylesheet 1.0),
