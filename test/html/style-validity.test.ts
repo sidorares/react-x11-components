@@ -180,6 +180,35 @@ test('a value its property does not take is refused alike by the setter, setProp
   );
 });
 
+test('a var() or an env() that is no substitution is refused, and the value before it stands', async () => {
+  // an `env()` with no name, as a sheet refuses it (CSS Custom Properties
+  // 1, 3): set over `env(test)`, it took the value away, which read back as
+  // nothing
+  const page = await scriptedPage(
+    `<div id="e"></div><script>
+    var e = document.getElementById('e');
+    var out = ['env()', 'var()', 'env(, 1px)', 'var(--a'].map(function (v) {
+      e.style.top = 'env(test)';
+      e.style.setProperty('top', v);
+      var set = e.style.top;
+      e.style.top = v;
+      var setter = e.style.top;
+      e.style.cssText = 'top: env(test); top: ' + v;
+      return [v, set, setter, e.style.top, CSS.supports('top', v)];
+    });
+    console.log('out ' + JSON.stringify(out));</script>`,
+  );
+  const out = JSON.parse(await page.until('out'));
+  page.result.unmount();
+  assert.deepEqual(out, [
+    ['env()', 'env(test)', 'env(test)', 'env(test)', false],
+    ['var()', 'env(test)', 'env(test)', 'env(test)', false],
+    ['env(, 1px)', 'env(test)', 'env(test)', 'env(test)', false],
+    // a value its end closes is one
+    ['var(--a', 'var(--a)', 'var(--a)', 'var(--a)', true],
+  ]);
+});
+
 test('a value it does take is kept alike by all four, and one read only as it is substituted is kept as written', async () => {
   const out = await answers(VALID);
   assert.deepEqual(
