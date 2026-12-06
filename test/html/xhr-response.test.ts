@@ -290,3 +290,32 @@ test("a <template> is HTML's alone: in an XML document one in no namespace, or S
   );
   assert.equal(got, '0:test 1:- 1:-');
 });
+
+test("a DOMParser's document is at its global's document's URL, not its base, and done loading", async () => {
+  const got = await run(
+    'var base = document.createElement("base"); base.href = "/elsewhere/";' +
+      'document.head.appendChild(base);' +
+      'history.pushState(null, "", "/pushed");' +
+      'var p = new DOMParser(), h = p.parseFromString("<p>", "text/html"),' +
+      '  x = p.parseFromString("<x/>", "text/xml");' +
+      'console.log([h.URL, h.documentURI, h.baseURI, h.readyState,' +
+      '  x.URL, x.baseURI, x.readyState,' +
+      '  document.implementation.createHTMLDocument().readyState,' +
+      '  new Document().readyState, document.baseURI].join("|"));',
+  );
+  assert.equal(
+    got,
+    [
+      'https://example.test/pushed',
+      'https://example.test/pushed',
+      'https://example.test/pushed',
+      'complete',
+      'https://example.test/pushed',
+      'https://example.test/pushed',
+      'complete',
+      'complete',
+      'complete',
+      'https://example.test/elsewhere/',
+    ].join('|'),
+  );
+});
