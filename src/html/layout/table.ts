@@ -102,11 +102,33 @@ export function layoutTable(
   // its share and its padding narrower.
   for (const cell of grid.cells) resolveEdges(cell.box, 0);
 
-  // a fixed layout needs a width to be fixed to; with `auto` a table is laid
-  // out by its contents after all (CSS 2.1 17.5.2.1), stretched or not
-  const fixed = table.style.tableLayout === 'fixed' && !own;
+  // a fixed layout needs a width to be fixed to; with `auto` or
+  // `max-content` a table is laid out by its contents after all (CSS 2.1
+  // 17.5.2.1), stretched or not, and with any other width it is fixed:
+  // `min-content`, `fit-content` and a `calc-size()` of any of them, `auto`
+  // included (CSS Tables 3, 3.9.3; csswg-drafts#10937)
+  const keyword = own && fixesByKeyword(table.style);
+  const fixed = table.style.tableLayout === 'fixed' && (!own || keyword);
   if (!fixed) for (const cell of grid.cells) measureCell(cell.box, ctx);
-  const columns = sizeColumns(table, grid, contentWidth, fixed, auto, ctx);
+  // and a fixed table's min-content and max-content are one width, its
+  // columns' set widths and the spacing between them, which no content
+  // adds to: every keyword comes to it, so its columns are sized to no
+  // room at all, and the table is as wide as they come to
+  let columns = sizeColumns(
+    table,
+    grid,
+    fixed && auto ? 0 : contentWidth,
+    fixed,
+    auto,
+    ctx,
+  );
+  const size = fixed && auto ? table.style.widthSize : null;
+  if (size && (size.size !== 1 || size.plus !== 0)) {
+    // as much of that as a `calc-size()` says, and what it adds
+    const plus = resolveOrNull(size.plus, contentWidth) ?? 0;
+    const to = (table.width - table.horizontalExtra) * size.size + plus;
+    columns = sizeColumns(table, grid, Math.max(0, to), true, false, ctx);
+  }
   layoutCaptions(grid.captions, ctx, table);
   // the rows from `cut` on, where a layout that stops leaves them as they
   // were (`rowCut`)
@@ -124,6 +146,15 @@ export function layoutTable(
   );
   if (cut < grid.rows.length) setRowsAside(table, grid, cut, height, ctx);
   return height;
+}
+
+/** Whether a table whose width reads as `auto` is still one fixed layout
+ *  applies to: a keyword other than `max-content`, or a `calc-size()`. */
+function fixesByKeyword(style: ComputedStyle): boolean {
+  if (style.width !== AUTO) return false;
+  if (style.widthSize) return true;
+  const keyword = style.widthKeyword;
+  return keyword !== null && keyword !== 'max-content';
 }
 
 /** Whether a row is taken out of its table (CSS 2.1 17.5.5): by its own
