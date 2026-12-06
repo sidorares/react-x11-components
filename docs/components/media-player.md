@@ -20,23 +20,25 @@ A video surface with real transport control, on one of three backends:
   as [`<Terminal>`](terminal.md) with different argv: both are built on
   [`embed`](embed.md) and core's `<foreign>`. **X11 only.**
 - **ffmpeg, decoded** — an `ffmpeg` child process decoding the file into a
-  core `<video frames>` sink. **Every react-x11 backend** that has
-  `<video>` — X11, Wayland, macOS — and a drawn node in the paint order.
-  **Silent: there is no audio.**
+  core `<video frames>` sink, which every react-x11 backend has — X11,
+  Wayland, macOS and Windows — and a drawn node in the paint order.
+  **Silent: there is no audio.** Pause is a SIGSTOP to the decoder, which
+  Windows has no equivalent of, so on Windows this backend has not been
+  run.
 
 `backend` defaults to `'auto'`:
 
-| The app…                                   | `'auto'` tries, in order |
-| ------------------------------------------ | ------------------------ |
-| can embed a window (X11)                   | mpv, VLC, ffmpeg         |
-| cannot (Wayland, the native macOS backend) | ffmpeg                   |
+| The app…                         | `'auto'` tries, in order |
+| -------------------------------- | ------------------------ |
+| can embed a window (X11)         | mpv, VLC, ffmpeg         |
+| cannot (macOS, Windows, Wayland) | ffmpeg                   |
 
 With none installed, `fallback` renders and `onError` gets a
 `BackendUnavailableError` naming everything that was looked for. That is an
 ordinary state of a healthy machine, not an exception.
 
 Ask for one by name and you get that one or nothing. `backend="mpv"` or
-`"vlc"` on a backend that cannot embed — Wayland, macOS — is
+`"vlc"` on a backend that cannot embed — macOS, Windows, Wayland — is
 `'unavailable'` from the first render, with `fallback` and an
 `EmbedUnsupportedError` saying this backend cannot embed another program's
 window; nothing is looked for on `PATH` and nothing is spawned, because
@@ -148,15 +150,12 @@ The format is the first of the display's `preferredFormats` (core's
 `VideoFrames`), which is what makes this cheap or not — nothing here picks
 it, so a react-x11 that grows a faster path is faster here with no change:
 
-| react-x11 backend     | ffmpeg emits | and then                                                          |
-| --------------------- | ------------ | ----------------------------------------------------------------- |
-| macOS                 | NV12         | a layer of its own, no window frame per video frame               |
-| Wayland ¹             | NV12         | uploaded as textures, converted in a shader                       |
-| X11 with an Xv port ¹ | NV12         | converted by the server's GPU                                     |
-| everywhere else       | BGRA         | drawn into the element's surface — the cost a profile shows first |
-
-¹ With react-x11's Linux video paths, which are newer than 2.52.0; on 2.52.0
-both are the last row.
+| react-x11 backend                   | ffmpeg emits | and then                                                          |
+| ----------------------------------- | ------------ | ----------------------------------------------------------------- |
+| macOS                               | NV12         | a layer of its own, no window frame per video frame               |
+| Wayland                             | NV12         | uploaded as textures, converted in a shader                       |
+| X11 with an Xv port                 | NV12         | converted by the server's GPU                                     |
+| everywhere else, Windows among them | BGRA         | drawn into the element's surface — the cost a profile shows first |
 
 Colour: the clip's own matrix and range as `ffprobe` reports them, named to
 ffmpeg's scaler on both sides so the bytes are what the sink was told; an

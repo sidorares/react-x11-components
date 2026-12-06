@@ -21,8 +21,16 @@ sensible rect, and never paints, with no error anywhere.
 npm install react react-x11
 ```
 
-Core needs to be **2.0.0 or newer** — that is the release the subpaths this
-package imports (`react-x11/host`, `/node`, `/style`) arrived in.
+Core needs to be a **3.x** release. The exact floor is the `react-x11` range
+in this package's `peerDependencies`; it moves whenever a component here
+adopts something core just landed, so take what npm resolves and let it warn
+you if your core is older.
+
+Which backend draws is core's choice, not this package's: Cocoa on a Mac and
+win32 on Windows where their bridges are installed, X11 everywhere else, and
+native Wayland when `REACT_X11_BACKEND=wayland` asks for it. Everything here
+but three XEmbed-based pieces renders on all four — see
+[Four backends](/docs/intro#four-backends).
 
 TypeScript users also want `@types/react`, since React ships no types of its
 own. If you set `skipLibCheck: false`, core's own declarations need
@@ -67,14 +75,13 @@ The barrel and the subpath are the same module either way.
 Nothing below is required to install the package, and nothing below throws
 when it is missing — each has a `status` and a `fallback` instead.
 
-| You want                                 | Install                                                          | Without it                                                     |
-| ---------------------------------------- | ---------------------------------------------------------------- | -------------------------------------------------------------- |
-| `<Terminal backend="vt">`                | `npm i node-pty` or `@lydell/node-pty` (nothing under Bun ≥ 1.4) | `status` is `'unavailable'`, `fallback` renders                |
-| `<Terminal>` on an embedded emulator     | xterm, urxvt or alacritty on `PATH`                              | `backend="auto"` falls through to `vt`                         |
-| `<MediaPlayer>`                          | mpv or VLC on `PATH` (X11), or ffmpeg and ffprobe                | `fallback` renders, `onError` names what it looked for         |
-| `<Mermaid>` diagrams                     | `npm i ondine`                                                   | the source renders as muted code                               |
-| `<Pdf>`                                  | `npm i @embedpdf/pdfium`                                         | `status` is `'unavailable'`, `fallback` renders                |
-| Recurring events in the desktop calendar | `npm i ical.js`                                                  | `status` is `'unavailable'`; the calendar renders without dots |
+| You want                             | Install                                                          | Without it                                             |
+| ------------------------------------ | ---------------------------------------------------------------- | ------------------------------------------------------ |
+| `<Terminal backend="vt">`            | `npm i node-pty` or `@lydell/node-pty` (nothing under Bun ≥ 1.4) | `status` is `'unavailable'`, `fallback` renders        |
+| `<Terminal>` on an embedded emulator | xterm, urxvt or alacritty on `PATH`                              | `backend="auto"` falls through to `vt`                 |
+| `<MediaPlayer>`                      | mpv or VLC on `PATH` (X11), or ffmpeg and ffprobe                | `fallback` renders, `onError` names what it looked for |
+| `<Mermaid>` diagrams                 | `npm i ondine`                                                   | the source renders as muted code                       |
+| `<Pdf>`                              | `npm i @embedpdf/pdfium`                                         | `status` is `'unavailable'`, `fallback` renders        |
 
 `@xterm/headless` is an optional **dependency**, not a peer: it is 2 MB and
 installs by default, because nothing else would bring it. The pty is an

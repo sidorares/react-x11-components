@@ -33,18 +33,18 @@ mutable objects, `useFrame`/`useThree`, pointer events on meshes, and
 `extend()` all follow r3f, so a component written for it ports with its
 structure intact. What differs is underneath: there is no three.js and no
 WebGL — the scene renders through react-x11's `<glarea>`, over one of two
-pipelines.
+pipelines, on any of react-x11's four backends.
 
-## The two backends
+## The two pipelines
 
-|                 | **indirect** (GLX)                                                 | **direct** (DRI3 / Apple-DRI)                            |
-| --------------- | ------------------------------------------------------------------ | -------------------------------------------------------- |
-| how it draws    | GL 1.x commands encoded into the X connection                      | OpenGL ES 2 on the GPU, frames as dma-bufs               |
-| reaches         | any server that allows indirect contexts, including over a network | a local session with the `x11-dri` addon — either flavor |
-| geometry        | compiled into server-side display lists, once                      | vertex buffers on the GPU, once                          |
-| lighting        | per vertex, 8 fixed-function light units                           | per fragment (same 8-light cap, so scenes match)         |
-| shaders         | none — the protocol encodes no shader objects                      | **yes** — `<shaderMaterial>`, GLSL ES 1.00               |
-| post-processing | none — no framebuffer objects to encode                            | **yes** — `<effectComposer>` and passes                  |
+|                 | **indirect** (GLX)                                                 | **direct** (DRI3, Apple-DRI, CGL, WGL, Wayland's GLES)             |
+| --------------- | ------------------------------------------------------------------ | ------------------------------------------------------------------ |
+| how it draws    | GL 1.x commands encoded into the X connection                      | OpenGL ES 2 on the GPU                                             |
+| reaches         | any server that allows indirect contexts, including over a network | a local session, with the `x11-dri` addon or core's Windows bridge |
+| geometry        | compiled into server-side display lists, once                      | vertex buffers on the GPU, once                                    |
+| lighting        | per vertex, 8 fixed-function light units                           | per fragment (same 8-light cap, so scenes match)                   |
+| shaders         | none — the protocol encodes no shader objects                      | **yes** — `<shaderMaterial>`, GLSL ES 1.00                         |
+| post-processing | none — no framebuffer objects to encode                            | **yes** — `<effectComposer>` and passes                            |
 
 The direct backend comes in three flavors, and nothing above the `<glarea>`
 tells them apart: **DRI3** on Linux (GBM/EGL), **Apple-DRI** on macOS/XQuartz
@@ -58,6 +58,23 @@ there is no X connection to encode into. `glPolicy: 'indirect'` throws there
 saying so, and `'auto'` — the default on that backend — resolves to direct.
 So a scene that runs at all on macOS-native runs with shaders and
 post-processing available.
+
+Core's **Windows** and native **Wayland** backends are direct-only in the
+same way, and the same renderer runs on both with nothing above the
+`<glarea>` telling them apart. On Windows the area is WGL on the GPU
+vendor's driver, its frames composited by DirectComposition with the rest of
+the window; it needs the driver's `WGL_NV_DX_interop2`, and where Windows
+offers only its OpenGL 1.1 software rasterizer — a virtual machine, a CI
+runner, some Remote Desktop sessions — the `<glarea>` reports `onError` and
+`useSupports('shaders')` is false. On Wayland the area is a rectangle of the
+window's own GLES target, the shared context re-based on its rect, through
+the same `x11-dri` addon that carries the Wayland socket. Neither has an
+indirect rung, so `'auto'` resolves to direct, and a `<glarea>`'s children
+are drawn above the scene on both (`useSupports('glOverlay')`). Core's
+[`docs/windows.md`](https://github.com/sidorares/react-x11/blob/master/docs/windows.md#3d-glarea)
+and
+[`docs/wayland-backend.md`](https://github.com/sidorares/react-x11/blob/master/docs/wayland-backend.md)
+have the details.
 
 **The scene graph is identical**; the indirect feature set is a subset of
 the direct one. Ask for the best available at the root and the same JSX
@@ -171,7 +188,7 @@ Materials: `<meshBasicMaterial>` (unlit), `<meshLambertMaterial>`,
 (`material.uniforms.uTime.value = t` animates without a recompile).
 
 Lights: `<ambientLight>`, `<directionalLight>`, `<pointLight>`,
-`<spotLight>` — eight-unit cap on both backends, `<ambientLight>` costs no
+`<spotLight>` — eight-unit cap on both pipelines, `<ambientLight>` costs no
 unit.
 
 Cameras: the default one, adjusted through the `camera` prop, or
@@ -205,7 +222,7 @@ listens. `cursor="pointer"` on a hovered object sets the cursor over the
 surface. `onPointerMissed` on the canvas catches presses that hit nothing.
 
 **The pointer reaches the scene through the tree.** Core dispatches the
-pointer over a `<glarea>` at the `<glarea>` itself, on both backends
+pointer over a `<glarea>` at the `<glarea>` itself, on every backend
 (react-x11#545), and `<Canvas>` feeds the scene from its surface's own
 `onMouseDown`/`onMouseMove`/`onMouseUp`/`onMouseLeave`. So a press on a
 canvas reaches the scene and then bubbles on to the canvas's ancestors like
@@ -221,8 +238,8 @@ events of its own, so on such a core a scene there hears nothing.
 
 **The cursor goes where the surface can wear it.** On X11 the surface is an
 X window, and a hovered object's `cursor` goes onto it: X shows it over the
-surface at once, and the tree's cursor again once it comes off. The Cocoa
-backend's surface is a layer with no cursor of its own, so there the
+surface at once, and the tree's cursor again once it comes off. The Cocoa,
+Windows and Wayland backends' surfaces have no cursor of their own, so there the
 object's cursor becomes the `<glarea>`'s `cursor` style, over the canvas's
 own as a child's is over its parent's, and core puts it on the window as it
 does any node's. That is a commit each time the cursor changes, and it
@@ -251,20 +268,20 @@ typings up and the pragma stops being necessary.
 ## Honest edges
 
 - **`<meshStandardMaterial>` is an approximation.** `roughness`/`metalness`
-  are mapped onto Blinn-Phong terms — identically on both backends — so
+  are mapped onto Blinn-Phong terms — identically on both pipelines — so
   tutorial scenes render sensibly, not physically.
 - **The camera is position/target/up.** `camera.lookAt(…)` works;
   writing to a camera's `rotation` does not (no quaternions anywhere in the
   fixed subset).
 - **`<instancedMesh>` is declarative** — an `instances` array instead of
   `setMatrixAt`. What it saves is the geometry; each instance still costs a
-  transform and a draw, since neither backend does GPU instancing.
+  transform and a draw, since neither pipeline does GPU instancing.
 - **No loaders.** `useLoader`, GLTF, textures-from-URL are three.js
   machinery; `map` takes an ntk `Image` or any `{ width, height, data }`
   RGBA bytes.
 - **Removed props keep their value** rather than resetting to a default
   (write the value you want, or key the element).
-- **On the Cocoa backend the cursor follows the scene one motion late.**
+- **Off X11 the cursor follows the scene one motion late.**
   Core picks the window's cursor as the pointer moves, before the scene
   hears where it went, so an object's cursor goes on with the motion after
   the one that reached the object, and comes off with the motion after the

@@ -11,10 +11,9 @@ needs a change to core to exist, and core does not grow to carry it.
 reference page per component, rendered from [`docs/`](docs/README.md). This
 README is the tour; that is the detail.
 
-> **Installable now.** The published release is `0.8.0`, and the react-x11
-> range it declares resolves off the registry, so `npm install` just works.
-> `master` carries what has landed since, so use a checkout if you want
-> something not in that release yet.
+> **On npm.** `npm install` takes the latest release, which
+> release-please cuts from `master` as changes land; a checkout of `master`
+> is for something that has landed since the last one.
 
 ## What is here, and what is in core
 
@@ -42,45 +41,62 @@ internals whichever backend is under it. A Three.js-shaped scene graph drawn
 into it is not: that is composition over a public element, and it belongs
 here.
 
-## Two backends, and the three components that only run on one
+## Four backends, and the three components that only run on one
 
-react-x11 has two backend families now — X11, and a native macOS one that
-speaks to Cocoa with no X server anywhere (`createRoot({ backend })`, or
-`REACT_X11_BACKEND`). **Almost everything in this package is neutral about
+react-x11 has four backends now: **X11**; a native **macOS** one that speaks
+to Cocoa with no X server anywhere; a **Windows** one over Win32, Direct2D
+and DirectWrite; and native **Wayland**. `createRoot()` picks Cocoa on a Mac
+and win32 on Windows where their bridges are installed, and X11 everywhere
+else; Wayland is opt-in (`REACT_X11_BACKEND=wayland`), and
+`createRoot({ backend })` or `REACT_X11_BACKEND` pins any of them. Core's
+[README](https://github.com/sidorares/react-x11#four-backends-one-tree) says
+how far along each is. **Almost everything in this package is neutral about
 which**, because almost everything here is either composition over core's
-host elements or a registered element that draws through core's 2D context,
-and both are backend contracts rather than X ones. `<Map>`, the vt terminal,
-`<Flow>`, `<Html>`, `<Markdown>`, the charts and the rest render on either.
+host elements or a registered element that draws through core's 2D context
+and text engine, and those are backend contracts rather than X ones. `<Map>`,
+the vt terminal, `<Flow>`, `<Html>`, `<Markdown>`, the charts and the rest
+render on all four.
 
 The exceptions are the components built on **XEmbed**, and they are
-exceptions because cross-process window embedding does not exist on macOS at
-all — there is no `<foreign>` to build on, which react-x11's own
-[`docs/macos.md`](https://github.com/sidorares/react-x11/blob/master/docs/macos.md)
-names this package in as much:
+exceptions because no other backend has cross-process window embedding to
+build them on. macOS has none at all; Windows' cross-process child windows
+tie the two programs' input queues together, so core's `<foreign>` refuses
+there; and on Wayland embedding another client's window is the compositor's
+business by design. Core's own
+[`docs/macos.md`](https://github.com/sidorares/react-x11/blob/master/docs/macos.md),
+[`docs/windows.md`](https://github.com/sidorares/react-x11/blob/master/docs/windows.md#embedding-frame-foreign-window-embeddable)
+and
+[`docs/wayland-backend.md`](https://github.com/sidorares/react-x11/blob/master/docs/wayland-backend.md#things-that-are-gone-not-missing)
+each say so:
 
-| Component                                                 | On the Cocoa backend                                                                                                                                                                                          |
+| Component                                                 | On every backend but X11                                                                                                                                                                                      |
 | --------------------------------------------------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
 | `<Terminal>`, embedded backends (xterm, urxvt, alacritty) | No equivalent. `backend="auto"` skips them and lands on `backend="vt"`, which is native and needs no emulator installed anyway; one named outright reports `status: 'unavailable'` and renders `fallback`.    |
 | `<MediaPlayer>`, embedded backends (mpv, VLC)             | No equivalent — `--wid` and `--drawable-xid` are X mechanisms. `backend="auto"` lands on `backend="ffmpeg"`, which decodes into a core `<video frames>` (silent); one named outright reports `'unavailable'`. |
-| `<TrayHost>`                                              | Reports `status: 'unavailable'` and renders `fallback`; there is no manager selection to take. Putting an icon _in_ a Mac's status bar is the other direction, and is core's `useTray()`.                     |
+| `<TrayHost>`                                              | Reports `status: 'unavailable'` and renders `fallback`; there is no manager selection to take. Putting an icon _in_ a status bar or notification area is the other direction, and is core's `useTray()`.      |
 
-`<Three>` is the one that looks like it should be on that list and is not: it
-draws through `<glarea>`, which the Cocoa backend implements as GL into a
-CALayer, so the scene graph runs there too — on a third GL path rather than
-none. [Its reference](docs/components/three.md) has the table.
+`<Canvas>` from `/three` is the one that looks like it should be on that list
+and is not: it draws through `<glarea>`, which every backend implements — GL
+into a CALayer on Cocoa, WGL composited by DirectComposition on Windows, the
+window's own GLES target on Wayland — so the scene graph runs there too.
+Those three are always direct GL, so shaders and post-processing are there
+wherever the scene runs at all. [Its reference](docs/components/three.md) has
+the table.
 
 All three find out from the app, not the machine. `<Terminal backend="auto">`
 asks whether the app can host an embedded window before it probes `PATH`, so
 a Mac with XQuartz's xterm installed still gets the vt terminal on the Cocoa
-backend, and an app that runs on both can leave `backend` alone. An emulator
-named outright is refused out loud: `status: 'unavailable'`, `fallback`, and
-an `EmbedUnsupportedError` for `onError`.
+backend, and an app that runs on several backends can leave `backend` alone.
+An emulator named outright is refused out loud: `status: 'unavailable'`,
+`fallback`, and an `EmbedUnsupportedError` for `onError`.
 
 The other X-shaped behaviour to know about is **PRIMARY**: selecting text
 publishing to the X PRIMARY selection, and middle-click pasting it, are what
-X11 desktops do and what this package's document surfaces take part in. On
-macOS there is one pasteboard and no such convention, so what is described
-as PRIMARY below is the X11 backend's half of the story.
+X11 desktops do and what this package's document surfaces take part in.
+Core's Wayland backend carries it too, over the compositor's primary
+selection where it offers one. macOS and Windows have one clipboard and no
+such convention, so what is described as PRIMARY below is the Linux
+backends' half of the story.
 
 ## Install
 
@@ -92,14 +108,13 @@ npm install @react-x11/components react react-x11
 host element mutates state inside react-x11, so a second copy of the renderer
 would leave you with an element that lays out correctly and never paints.
 
-Core must be **2.11.0 or newer**. The floor is a running one rather than a
-one-time gate — it moves whenever a component here adopts something core
-just landed, and the last few moves were the Cocoa glyph-run seams
-(`^2.5.0`), the chunked Cocoa stroke `<Map>` wanted (`^2.6.1`), the desktop
-calendar's move into core (`^2.9.1`) and the eyedropper's macOS rung
-(`^2.11.0`). The subpaths this package imports are `react-x11` itself plus
-`/host`, `/node`, `/style`, `/keysyms`, `/ntk`, `/yoga` and
-`/jsx-runtime`.
+Core must be a **3.x** release. The exact floor is the `react-x11` range in
+`package.json`'s `peerDependencies`, and it is a running one rather than a
+one-time gate: it moves whenever a component here adopts something core just
+landed — a seam on one backend, a sprite feature `<Html>` hands over, a fix a
+component waited for — so take what npm resolves and let it warn you if your
+core is older. The subpaths this package imports are `react-x11` itself plus
+`/host`, `/node`, `/style`, `/keysyms`, `/ntk`, `/yoga` and `/jsx-runtime`.
 
 ## Usage
 
@@ -1078,10 +1093,11 @@ is composition, and it is here.
 Which pipeline draws is the connection's business, not the scene's. **Indirect
 GLX** encodes GL 1.x into the X connection and survives a network hop, at the
 cost of shaders and post-processing — the protocol encodes neither. **Direct**
-rendering (the `x11-dri` addon: DRI3 on Linux, Apple-DRI under XQuartz, CGL
-into a CALayer on the native macOS backend) is OpenGL ES 2 on the GPU, and it
-is where `<shaderMaterial>` and `<effectComposer>` work. The same JSX renders
-on all of them; the two direct-only families throw at creation naming the
+rendering (DRI3 on Linux and Apple-DRI under XQuartz through the `x11-dri`
+addon, CGL into a CALayer on the native macOS backend, WGL on Windows, and
+the window's own GLES target on native Wayland — the last three always
+direct) is OpenGL ES 2 on the GPU, and it is where `<shaderMaterial>` and
+`<effectComposer>` work. The same JSX renders on all of them; the two direct-only families throw at creation naming the
 reason rather than showing a blank surface, so a scene that would rather
 degrade can branch. [The reference](docs/components/three.md) is the table,
 including the JSX pragma the intrinsic element names want.
@@ -1183,12 +1199,12 @@ element was added for: a react-x11 app can now **host** another X client
 rather than only drawing its own pixels.
 
 **Both are X11-only**, and the heading says why: an X client is what they
-host. macOS and Wayland have no cross-process window embedding to build the
-same thing on, so there `<Terminal backend="vt">` is the terminal and
+host. macOS, Windows and Wayland have no cross-process window embedding to
+build the same thing on, so there `<Terminal backend="vt">` is the terminal and
 `<MediaPlayer backend="ffmpeg">` the player — an ffmpeg child process
 decoding into a core `<video frames>`, silent, and drawn in the paint order
 rather than stacked above it — see
-[Two backends](#two-backends-and-the-three-components-that-only-run-on-one).
+[Four backends](#four-backends-and-the-three-components-that-only-run-on-one).
 
 ```jsx
 import { Terminal } from '@react-x11/components';
@@ -1261,8 +1277,9 @@ One prop changes the terminal from a hosted X client into a native element: a
 pty (through a pluggable `PtyHost`), [`@xterm/headless`][xterm-headless] as
 the escape-sequence state machine, and a cell-grid renderer that draws glyph
 runs into a retained offscreen surface, scrolls it in place, and coalesces
-onto react-x11's frame clock. One renderer, both backends: XRender runs and a
-server-side copy on X11, CoreText runs into a CG bitmap on macOS.
+onto react-x11's frame clock. One renderer, every backend: XRender runs and a
+server-side copy on X11, CoreText runs into a CG bitmap on macOS, DirectWrite
+glyph runs on Windows, and ntk's glyph runs on Wayland's GLES rasterizer.
 
 ```jsx
 <Terminal
@@ -1393,10 +1410,11 @@ The same protocol as the two above, pointed the other way. `<Terminal>` and
 windows by applications that were already running, and the
 [system tray spec](http://specifications.freedesktop.org/systemtray/latest/)
 is XEmbed's biggest surviving consumer. **X11-only**, for the same reason the
-two above are: on the Cocoa backend there is no manager selection to take, so
-it reports `status: 'unavailable'` and renders `fallback` — the same posture
-it has against the headless test server. Putting an icon _in_ a Mac's status
-bar is the other direction and is core's `useTray()`.
+two above are: on the Cocoa, Windows and Wayland backends there is no manager
+selection to take, so it reports `status: 'unavailable'` and renders
+`fallback` — the same posture it has against the headless test server.
+Putting an icon _in_ a Mac's status bar or the Windows notification area is
+the other direction and is core's `useTray()`.
 
 ```jsx
 import { TrayHost } from '@react-x11/components';

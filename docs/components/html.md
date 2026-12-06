@@ -8342,7 +8342,7 @@ Transitions 2, 4.1).
 On macOS a transition of the opacity or the transform runs in the render
 server, as an animation of them does (below).
 
-Every frame runs in JavaScript, on either backend.
+Every frame runs in JavaScript, on every backend.
 Where a box is drawn on a surface of its own — on X11 one that turns and holds
 text, an image, a gradient or a shadow, and on X11 and Wayland an element
 faded as a group — and an animation turns, scales, skews or fades it, the
@@ -10090,7 +10090,7 @@ Neither is worked out for an SVG shape's properties, nor for `zoom`.
 - `color()` in its predefined spaces.
 
 They are read here and handed to the drawing context as `#rrggbb` or `rgba()`,
-which both backends read alike, and one outside sRGB is clipped into it.
+which every backend reads alike, and one outside sRGB is clipped into it.
 A `lab()`, `lch()`, `oklab()` or `oklch()` at either end of its lightness is
 white or black whatever its chroma, and so is one within a millionth of the
 range of an end, where the clipping would make it a strong colour beside the
@@ -12701,7 +12701,7 @@ already has several things called `Element`.
 npm run examples:html
 ```
 
-Needs a real `$DISPLAY`. It renders a document with headings, floats, tables,
+Needs a display: an X server, or a desktop core draws natively on. It renders a document with headings, floats, tables,
 a flex row and a working form, and drives both seams for real: a resource
 loader that reads from a whitelist directory, and a script hook that reports
 what it was handed without running it. Its stylesheet is light on its own and
