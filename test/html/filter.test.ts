@@ -17,7 +17,7 @@ import {
 import type { DrawnNode } from 'react-x11';
 import { Html } from '../../src/index.js';
 import { animationClock } from '../../src/html/node.js';
-import { FilterStore } from '../../src/html/filters.js';
+import { FilterStore, runsGraph } from '../../src/html/filters.js';
 import { parseFilter } from '../../src/html/css/filter.js';
 import {
   applyMatrices,
@@ -52,6 +52,7 @@ import { parseDocument } from 'htmlparser2';
 import type { Element as DomElement } from 'domhandler';
 import {
   compileFilter,
+  filterGraphOf,
   runFilter,
   turbulence,
 } from '../../src/html/css/svg-filter.js';
@@ -2267,4 +2268,234 @@ test('a plane read twice by one primitive is not converted under the other read,
   // the red half moved by its own red, so the green half shows across the
   // line between them
   assert.deepStrictEqual(twice.at(10, 50), [255, 0, 0, 255]);
+});
+
+// --- a filter graph run by the context (docs/prd-svg-filters-gpu.md) ---------
+
+test('a <filter> handed to a context is its primitives as numbers: lengths in region pixels, colours premultiplied, a tainted map moving nothing, and no feImage', () => {
+  const graphOf = (markup: string, space: FilterSpace = SPACE) => {
+    const { el, lookup } = filterIn(markup);
+    const compiled = compileFilter(el, space, lookup);
+    assert.ok(compiled && compiled !== 'none');
+    return { compiled, graph: filterGraphOf(compiled) };
+  };
+  // FreeHand's, at 2x and drawn 30 across and 40 down
+  const at2x: FilterSpace = { ...SPACE, matrix: [2, 0, 0, 2, 30, 40] };
+  const { compiled, graph } = graphOf(
+    '<filter id="f" x="-5%" y="-5%" width="110%" height="110%">' +
+      '<feTurbulence type="fractalNoise" baseFrequency=".035" numOctaves="2" seed="7" result="n"/>' +
+      '<feDisplacementMap in="SourceGraphic" in2="n" scale="3.2"/></filter>',
+    at2x,
+  );
+  assert.ok(graph);
+  const r = compiled.region;
+  assert.deepStrictEqual([graph.width, graph.height], [r.width, r.height]);
+  // user units to region pixels: the region's corner is the surface's
+  assert.deepStrictEqual(graph.matrix, [2, 0, 0, 2, 30 - r.x, 40 - r.y]);
+  assert.deepStrictEqual(
+    graph.primitives.map((p) => [p.kind, p.inputs, p.space]),
+    [
+      ['feturbulence', [], 'linear'],
+      ['fedisplacementmap', ['SourceGraphic', 0], 'linear'],
+    ],
+  );
+  assert.deepStrictEqual(graph.primitives[0].params, {
+    bx: 0.035,
+    by: 0.035,
+    octaves: 2,
+    fractal: true,
+    seed: 7,
+  });
+  assert.deepStrictEqual(graph.primitives[1].params, {
+    scaleX: 6.4,
+    scaleY: 6.4,
+    xc: 3,
+    yc: 3,
+  });
+  assert.deepStrictEqual(graph.primitives[0].sub, [0, 0, r.width, r.height]);
+  assert.strictEqual(graph.precision, undefined, 'half floats do');
+  // a map made from the source moves nothing (9.13)
+  const tainted = graphOf(
+    '<filter id="f"><feOffset dx="3" result="o"/><feDisplacementMap in="SourceGraphic" in2="o" scale="9"/></filter>',
+    at2x,
+  ).graph!;
+  assert.deepStrictEqual(tainted.primitives[0].params, { dx: 6, dy: 0 });
+  assert.deepStrictEqual(
+    [tainted.primitives[1].params.scaleX, tainted.primitives[1].params.scaleY],
+    [0, 0],
+  );
+  // a flood's colour premultiplied; a transfer function as numbers
+  const flood = graphOf(
+    '<filter id="f"><feFlood flood-color="#ff0000" flood-opacity="0.5"/>' +
+      '<feComponentTransfer><feFuncR type="table" tableValues="0 1 0"/><feFuncA type="linear" slope="2"/></feComponentTransfer></filter>',
+  ).graph!;
+  assert.deepStrictEqual(flood.primitives[0].params, {
+    rgba: [0.5, 0, 0, 0.5],
+  });
+  assert.deepStrictEqual(flood.primitives[1].params, {
+    funcs: [
+      { type: 'table', tableValues: [0, 1, 0] },
+      null,
+      null,
+      { type: 'linear', slope: 2, intercept: 0 },
+    ],
+  });
+  // a light placed in region pixels, and 32-bit planes asked for
+  const lit = graphOf(
+    '<filter id="f"><feSpecularLighting><fePointLight x="10" y="20" z="5"/></feSpecularLighting></filter>',
+    at2x,
+  );
+  const light = lit.graph!.primitives[0].params.light as Record<string, number>;
+  assert.deepStrictEqual(
+    [light.x, light.y, light.z],
+    [30 + 20 - lit.compiled.region.x, 40 + 40 - lit.compiled.region.y, 10],
+  );
+  assert.strictEqual(lit.graph!.precision, 'float');
+  // an feImage's picture is no graph's: the caller runs it
+  const imaged = graphOf(
+    '<filter id="f"><feImage href="#x"/></filter><rect id="x" width="5" height="5"/>',
+  );
+  assert.strictEqual(imaged.graph, null);
+});
+
+test('a graph a context runs is drawn from the group onto a surface kept until the group or the graph changes, and one it cannot run is remembered', () => {
+  const calls: string[] = [];
+  let made = 0;
+  let answer = true;
+  const surface = () => {
+    const name = `surface ${++made}`;
+    const ctx = {
+      save() {},
+      restore() {},
+      clearRect: () => calls.push(`clear ${name}`),
+      drawImage() {},
+      drawFilterGraph: (source: { name: string }, graph: { width: number }) => {
+        calls.push(`graph ${source.name} on ${name} ${graph.width}`);
+        return answer;
+      },
+    };
+    return { name, getContext: () => ctx, destroy() {} };
+  };
+  const store = new FilterStore(null, () => {}, undefined, surface);
+  const graph = {
+    width: 30,
+    height: 20,
+    matrix: [1, 0, 0, 1, 0, 0],
+    primitives: [],
+  } as never;
+  const el = {};
+  const kept = store.at(el, 'drawing filter graph', {}, 30, 20, 'k');
+  assert.ok(store.group(kept));
+  const out = store.throughGraph(kept, graph, 'g');
+  assert.ok(out);
+  assert.strictEqual(
+    store.throughGraph(kept, graph, 'g'),
+    out,
+    'nothing changed',
+  );
+  assert.deepStrictEqual(calls, [
+    'clear surface 2',
+    'graph surface 1 on surface 2 30',
+  ]);
+  store.stale(el, 'drawing filter graph');
+  assert.ok(store.group(kept));
+  assert.ok(store.throughGraph(kept, graph, 'g'), 'the group painted again');
+  assert.strictEqual(calls.length, 5);
+  answer = false;
+  assert.strictEqual(store.throughGraph(kept, graph, 'other'), null);
+  assert.strictEqual(store.throughGraph(kept, graph, 'other'), null);
+  assert.strictEqual(
+    calls.filter((c) => c.startsWith('graph')).length,
+    3,
+    'a graph refused is not asked again',
+  );
+  assert.strictEqual(
+    runsGraph(surface().getContext(), graph),
+    false,
+    'no primitives listed',
+  );
+  const listing = {
+    ...surface().getContext(),
+    filterGraph: { primitives: new Set(['feflood']) },
+  };
+  assert.strictEqual(
+    runsGraph(listing, { primitives: [{ kind: 'feflood' }] } as never),
+    true,
+  );
+  assert.strictEqual(
+    runsGraph(listing, {
+      primitives: [{ kind: 'feflood' }, { kind: 'feblend' }],
+    } as never),
+    false,
+    'all of a graph or none',
+  );
+});
+
+test("a drawing's element is run through its <filter> by a context that runs the graph, with nothing read back, and by a read where it answers it cannot", async (t) => {
+  if (!FONTS) return t.skip('no font files for the in-process server');
+  const source =
+    '<svg width="200" height="40" style="display:block">' +
+    '<filter id="flood" x="0" y="0" width="1" height="1">' +
+    '<feFlood flood-color="#00ff00"/></filter>' +
+    '<rect width="20" height="20" fill="#ff0000" filter="url(#flood)"/>' +
+    '</svg>';
+  // ntk's context runs no graph: one is stood in for it, which fills what it
+  // is asked to with blue so what drew it shows, and says what it was handed
+  const handed: { kinds: string[]; width: number; height: number }[] = [];
+  let reads = 0;
+  let answer = true;
+  const probe = await drawn('<p>x');
+  const proto = Object.getPrototypeOf(probe.ctx) as Record<string, unknown>;
+  cleanup();
+  const getImageData = proto.getImageData as (...a: unknown[]) => unknown;
+  Object.defineProperty(proto, 'filterGraph', {
+    configurable: true,
+    get: () => ({ primitives: new Set(['feflood']) }),
+  });
+  proto.drawFilterGraph = function (
+    this: { fillStyle: string; fillRect(...a: number[]): void },
+    _source: unknown,
+    graph: { width: number; height: number; primitives: { kind: string }[] },
+    dx: number,
+    dy: number,
+  ) {
+    handed.push({
+      kinds: graph.primitives.map((p) => p.kind),
+      width: graph.width,
+      height: graph.height,
+    });
+    if (!answer) return false;
+    this.fillStyle = '#0000ff';
+    this.fillRect(dx, dy, graph.width, graph.height);
+    return true;
+  };
+  // a read the filter store asks for, not the test's own of the window
+  proto.getImageData = function (this: unknown, ...a: unknown[]) {
+    if (/filters\.[tj]s/.test(new Error().stack ?? '')) reads += 1;
+    return getImageData.apply(this, a);
+  };
+  t.after(() => {
+    delete proto.filterGraph;
+    delete proto.drawFilterGraph;
+    proto.getImageData = getImageData;
+  });
+  const run = await drawn(source);
+  await waitForPixel(run.ctx, 10, 10, '#0000ff', {
+    message: 'drawn by the graph the context ran',
+  });
+  assert.deepStrictEqual(handed[0], {
+    kinds: ['feflood'],
+    width: 20,
+    height: 20,
+  });
+  assert.strictEqual(reads, 0, 'nothing read back');
+  cleanup();
+  answer = false;
+  handed.length = 0;
+  const refused = await drawn(source.replace('#00ff00', '#00fe00'));
+  await waitForPixel(refused.ctx, 10, 10, '#00fe00', {
+    message: 'the read and runFilter, where it cannot',
+  });
+  assert.ok(handed.length >= 1);
+  assert.ok(reads >= 1, 'read back');
 });

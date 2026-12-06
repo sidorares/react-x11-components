@@ -1199,9 +1199,10 @@ export function withoutHighlights(selector: string): string[] {
 /** A pseudo-element at the end of a complex selector, after which only a
  *  user action's pseudo-class may come (Selectors 4, 3.6.3): the ones
  *  css-select refuses, which a query is valid with and matches nothing by,
- *  since what it names is no element. */
+ *  since what it names is no element. A function's argument may hold two
+ *  levels of brackets, as `::slotted(:not(:nth-last-of-type(2)))` does. */
 const TRAILING_PSEUDO_ELEMENT =
-  /(?:::(?:-webkit-(?:[\w-]|\\.)+|before|after|first-line|first-letter|marker|placeholder|selection|backdrop|file-selector-button|target-text|spelling-error|grammar-error|cue|details-content|checkmark|picker-icon|scroll-marker|scroll-marker-group|scroll-button\([^()]*\)|picker\([^()]*\)|part\([^()]*\)|slotted\([^()]*\)|cue\([^()]*\))|:(?:before|after|first-line|first-letter))(?::(?:hover|focus|focus-visible|focus-within|active))*\s*$/i;
+  /(?:::(?:-webkit-(?:[\w-]|\\.)+|before|after|first-line|first-letter|marker|placeholder|selection|backdrop|file-selector-button|target-text|spelling-error|grammar-error|cue|details-content|checkmark|picker-icon|scroll-marker|scroll-marker-group|scroll-button\((?:[^()]|\((?:[^()]|\([^()]*\))*\))*\)|picker\((?:[^()]|\((?:[^()]|\([^()]*\))*\))*\)|part\((?:[^()]|\((?:[^()]|\([^()]*\))*\))*\)|slotted\((?:[^()]|\((?:[^()]|\([^()]*\))*\))*\)|cue\((?:[^()]|\((?:[^()]|\([^()]*\))*\))*\))|:(?:before|after|first-line|first-letter))(?::(?:hover|focus|focus-visible|focus-within|active))*\s*$/i;
 
 /** A selector list's complex selectors that end in no pseudo-element, or
  *  null where none is left, which matches nothing. */

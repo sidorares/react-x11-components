@@ -1995,9 +1995,16 @@ them, and to another peer the host can reach.
   is on, and its nearest pixel where it is off; a canvas drawn onto itself
   is read as it was before the draw. An `<img>`'s pixels are the host's
   decoded raster, for an image of the document's origin or one CORS let
-  through (see "A canvas keeps `origin-clean`"); an SVG image is no raster
-  and draws nothing yet, and one still on its way draws nothing, as HTML
-  has it.
+  through (see "A canvas keeps `origin-clean`"), and one still on its way
+  draws nothing, as HTML has it.
+  An SVG image is drawn from a raster of it at its natural size, made before
+  its `load` in a document whose script has made a canvas or that holds one,
+  and for an `<img>` in no document; elsewhere it draws nothing.
+  Its `:target` is the fragment its request carried to where it landed, a
+  redirect's own where its `Location` had one (Fetch 4.4).
+  Drawn larger than its natural size it is that raster scaled, so a
+  `createImageBitmap` with a `resizeWidth` past it comes out soft, where a
+  browser draws the drawing again at that size.
 - **A context's colours are CSS's** (`css/color.ts`, through the host's
   `color` and `canvasColor` ops): what the cascade refuses a context
   ignores, `currentColor` is the canvas's `color` as it is set and black
@@ -7041,6 +7048,7 @@ first, then the widest, then the style, then the box.
 A caption is outside the table's border, above it or below it by
 `caption-side`, and an auto table is at least as wide as its caption's longest
 word.
+A table with a width of its own is as wide as that or as its widest caption can be, whichever is wider, its columns sharing what the caption adds, and a caption's `min-width` counts, a percentage in it of nothing, as Chromium has it.
 A header group's rows are drawn first and a footer group's last, wherever they
 stand in the markup, and a cell's background fills its row whatever
 `vertical-align` does with its content.
@@ -7411,6 +7419,11 @@ read back, run through the list and drawn where it was, its transform, clip,
 mask and opacity after the filter.
 `feImage` of an image file draws nothing yet, and a turned or skewed user
 space is taken by its scale.
+Where react-x11's context runs a filter graph itself (`drawFilterGraph`, Metal
+on macOS), an element of an inline drawing whose list is one `url()` is run on
+the GPU instead, from the element painted on a surface and with nothing read
+back, so nothing lags a frame; a graph with an `feImage`, or one the context
+says it cannot run, is read back as before.
 A filtered element is never lifted onto a layer of its own on macOS, nor is
 anything in it, and a `<video>` in one shows its poster, filtered, rather than
 a player — `backdrop-filter` (and `-webkit-backdrop-filter`) — a list makes a
@@ -8797,6 +8810,10 @@ from its `viewBox`, which is fitted to its box as `preserveAspectRatio` says.
 An SVG image with no `viewBox` is laid out at its own size and stretched to
 its box, along each axis it has a size on, as a raster image is and as Chrome
 draws one.
+An ellipse's `rx` or `ry` that is `auto`, missing or negative is its other
+radius, and so is a rectangle's (SVG 2, 10.3 and 10.4), and a geometry property
+in an element's `style`, `style="rx: 40px"`, is drawn over its attribute and a
+rule's.
 A `fill` or a `stroke` whose `url()` names no paint server is its fallback,
 `url(#x) green`, or `none` where it has none (SVG 2, 13.2), and a `url()`'s
 fragment is percent-decoded before the element it names is looked up.
@@ -8805,6 +8822,9 @@ function there — `width="calc(100% - 1px)"`, `min()`, `max()` and `clamp()` of
 a percentage and absolute lengths, as a geometry property's
 `<length-percentage>` is read — and `currentColor` is the `color` the element
 inherits.
+A percentage in `stroke-width`, `stroke-dasharray` and `stroke-dashoffset`, in
+an attribute or a rule, is of the viewport's normalized diagonal (SVG 2,
+13.5.6), and is worked out again as a `viewBox` changes.
 An inline drawing's `<use>` refers to an element anywhere in the document, so
 an icon drawn from a sprite — a `<symbol>` in a hidden `<svg>` at the top of
 the page — is drawn, in the colour of where it is used; a symbol's `viewBox`
@@ -8894,6 +8914,9 @@ where most changes are taken in place.
 An image with no size of its own, an SVG's, is sized in that area as CSS
 Images says, and `background-size` sizes any image: `cover`, `contain`, or a
 width and a height, either `auto` and taken from the image's ratio.
+A tile's edges are snapped to the pixels they fall nearest from where it is
+placed, as its box's are, so a tile placed at a fraction of a pixel, under
+`zoom` say, ends where the box does.
 A raster tile under a device pixel along an axis it repeats on is a pixel,
 as browsers draw it, so `background-size: 0.2px` fills its box.
 Not yet: an SVG's tile, which is drawn once where it would be too many tiles.
@@ -9205,8 +9228,12 @@ has its header row at the left with the rows under it.
   paragraph of text alone, which is laid out a line at a time for it, and as
   `pre-wrap`'s anywhere else, beside an image, an inline box with edges, a
   float, an indent, a clamp or justified text; and tabs go to their stops,
-  every `tab-size` spaces; a line break straight after `<pre>`'s start tag is
-  dropped, as HTML's parser drops it) and CSS Text 4's halves of it
+  every `tab-size` spaces; white space alone beside a block, between two or
+  after the last, is a line of its own under `pre` and `pre-wrap`, and under
+  `pre-line` where it holds a line break, as Chromium, Firefox and WebKit
+  make it, and no item of a flex box whatever its `white-space`; a line
+  break straight after `<pre>`'s start tag is dropped, as HTML's parser
+  drops it) and CSS Text 4's halves of it
 - `white-space-collapse` and `text-wrap-mode`
 - `text-wrap` (Tailwind 4's `text-nowrap`, and `text-balance`: a heading of up
   to six lines broken at the narrowest width that keeps as many of them, and
@@ -11091,6 +11118,8 @@ nowhere across, and a last child a negative margin draws up scrolls
 nothing below it.
 In a vertical writing mode its children's margin boxes are its own block and inline sides', so a block-end or an inline-end margin past its end scrolls.
 A box that does not scroll, `overflow: visible` or `clip`, has no in-flow bounds: its `scrollWidth` and `scrollHeight` are of its children's border boxes and what they hold, with no margin, no end padding and no grid track past them, as Chromium and WebKit have it, where Firefox adds its end padding.
+What each child overflows with, its border box and all it holds, counts only where it reaches past the side of the scroll origin, on both axes, as Chromium and WebKit have it, where Firefox counts all of it: an absolute box wholly above the top of a container whose origin is at its top widens it no more than it deepens it.
+A child moved by a relative offset or by its `translate` has its margin box where the flow has it, and its border box where it is drawn, cut so.
 Its scrollport is its padding box: no
 room is taken for a scroll bar, and none is drawn, as an overlay scroll bar
 is not at rest. An RTL container scrolls as an LTR one does, from its left.

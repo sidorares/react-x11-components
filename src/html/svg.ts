@@ -2422,6 +2422,88 @@ const PERCENT_OF: Record<string, 'x' | 'y' | 'd'> = {
   'stroke-width': 'd',
 };
 
+/** A stroke's lengths a percentage of the viewport's normalized diagonal
+ *  can give (SVG 2, 13.5.6), in a list for `stroke-dasharray`. */
+const STROKE_LENGTHS = new Set([
+  'stroke-width',
+  'stroke-dasharray',
+  'stroke-dashoffset',
+]);
+
+/** Those of `STROKE_LENGTHS` `PERCENT_OF` does not work out. */
+const DASHES = ['stroke-dasharray', 'stroke-dashoffset'] as const;
+
+/** Whether a stroke length, or a list of them, holds what `SvgView` reads
+ *  otherwise than CSS: a percentage, a math function or a unit. */
+function strokeLengthToWorkOut(value: string): boolean {
+  return /%|\(|\d[a-z]/i.test(value);
+}
+
+/** Whether a `style` declares a stroke length to work out. */
+function strokeStyleToWorkOut(style: string): boolean {
+  return /stroke-(?:width|dash(?:array|offset))\s*:[^;]*(?:%|\(|\d[a-z])/i.test(
+    style,
+  );
+}
+
+/** A stroke length, or a dash pattern of them, in user units: each a
+ *  percentage of `of`, a length in a unit or a math function of those
+ *  (`geometryLength`), split at commas and white space outside a function.
+ *  Null where nothing in it changes. */
+function strokeLengths(
+  value: string,
+  of: number,
+  em: number,
+  lengths: Lengths,
+): string | null {
+  const parts: string[] = [];
+  let depth = 0;
+  let start = 0;
+  const v = value.trim();
+  for (let i = 0; i <= v.length; i += 1) {
+    const c = v[i];
+    if (c === '(') depth += 1;
+    else if (c === ')') depth -= 1;
+    else if (i === v.length || (depth === 0 && /[\s,]/.test(c))) {
+      const part = v.slice(start, i);
+      if (part) parts.push(part);
+      start = i + 1;
+    }
+  }
+  let changed = false;
+  const out = parts.map((part) => {
+    const length = geometryLength(part, of, em, lengths);
+    if (length === null) return part;
+    changed = true;
+    return String(length);
+  });
+  return changed ? out.join(' ') : null;
+}
+
+/** A `style`'s stroke lengths worked out as `strokeLengths` works them. */
+function strokeStyle(
+  style: string,
+  of: number,
+  em: number,
+  lengths: Lengths,
+): string {
+  return style
+    .split(';')
+    .map((declaration) => {
+      const colon = declaration.indexOf(':');
+      if (colon < 0) return declaration;
+      const name = declaration.slice(0, colon).trim().toLowerCase();
+      if (!STROKE_LENGTHS.has(name)) return declaration;
+      const raw = declaration.slice(colon + 1);
+      const important = /!\s*important\s*$/i.test(raw);
+      const value = raw.replace(/!\s*important\s*$/i, '');
+      const worked = strokeLengths(value, of, em, lengths);
+      if (worked === null) return declaration;
+      return `${name}:${worked}${important ? ' !important' : ''}`;
+    })
+    .join(';');
+}
+
 /** A math function, which a geometry property takes as its value (SVG 2,
  *  "Geometry Properties": a `<length-percentage>`) and `SvgView` reads as
  *  no number at all: `width="calc(100% - 1px)"` drew nothing. */
@@ -2588,12 +2670,82 @@ function placesByPercent(shapes: ShapeStyles | null): boolean {
   if (!shapes) return false;
   for (const own of shapes.of.values()) {
     for (const prop in own) {
-      if (!GEOMETRY_OF[prop] || prop === 'd') continue;
       const value = own[prop];
+      if (STROKE_LENGTHS.has(prop)) {
+        if (strokeLengthToWorkOut(value)) return true;
+        continue;
+      }
+      if (!GEOMETRY_OF[prop] || prop === 'd') continue;
       if (value.endsWith('%') || MATH_FUNCTION.test(value)) return true;
     }
   }
   return false;
+}
+
+/** A `style` that may declare a geometry property (`GEOMETRY_OF`). */
+const GEOMETRY_IN_STYLE = /(?:^|;)\s*(?:x|y|width|height|cx|cy|r|rx|ry|d)\s*:/i;
+
+/** The geometry properties a `style` declares, as the attributes `SvgView`
+ *  reads, over a rule's (`placeBy`): `auto` takes the attribute away, and a
+ *  `path()` is its path data. Only those of the element's own geometry. */
+function styleGeometry(attribs: Record<string, string>, tag: string): void {
+  for (const declaration of attribs.style.split(';')) {
+    const colon = declaration.indexOf(':');
+    if (colon < 0) continue;
+    const prop = declaration.slice(0, colon).trim().toLowerCase();
+    if (!GEOMETRY_OF[prop]?.has(tag)) continue;
+    const value = declaration
+      .slice(colon + 1)
+      .replace(/!\s*important\s*$/i, '')
+      .trim();
+    if (!value || value === 'inherit') continue;
+    if (value === 'auto' || value === 'none') delete attribs[prop];
+    else if (prop === 'd') {
+      const m = /^path\(\s*(['"])(.*)\1\s*\)$/s.exec(value);
+      if (m) attribs.d = m[2];
+    } else attribs[prop] = value;
+  }
+}
+
+/** A radius `SvgView` draws as written: a length that is no less than 0. A
+ *  percentage, a math function or a unit the copy works out is one too. */
+function drawnRadius(value: string | undefined): boolean {
+  if (value === undefined) return false;
+  const v = value.trim();
+  return v !== '' && v.toLowerCase() !== 'auto' && !v.startsWith('-');
+}
+
+/** Whether an ellipse or a rectangle has a radius that is its other one,
+ *  which `SvgView` does not work out: an ellipse's that is `auto`, none or
+ *  negative, a rectangle's that is `auto` or negative. */
+function radiiToWorkOut(el: Element, local: string): boolean {
+  if (local === 'ellipse') {
+    return !drawnRadius(el.attribs.rx) || !drawnRadius(el.attribs.ry);
+  }
+  if (local !== 'rect') return false;
+  const { rx, ry } = el.attribs;
+  return (
+    (rx !== undefined && !drawnRadius(rx)) ||
+    (ry !== undefined && !drawnRadius(ry))
+  );
+}
+
+/**
+ * An ellipse's or a rectangle's radii as `SvgView` draws them (SVG 2, 10.3
+ * and 10.4): one that is `auto`, none or negative — an error, so its
+ * initial `auto` — is the other one, and where both are, an ellipse draws
+ * nothing and a rectangle has square corners.
+ */
+function autoRadii(attribs: Record<string, string>): void {
+  const rx = drawnRadius(attribs.rx) ? attribs.rx : null;
+  const ry = drawnRadius(attribs.ry) ? attribs.ry : null;
+  if (rx === null && ry === null) {
+    delete attribs.rx;
+    delete attribs.ry;
+    return;
+  }
+  if (rx === null) attribs.rx = ry!;
+  if (ry === null) attribs.ry = rx!;
 }
 
 function lengthsToWorkOut(root: Element): boolean {
@@ -2603,11 +2755,19 @@ function lengthsToWorkOut(root: Element): boolean {
       const tag = child as Element;
       const local = localName(tag.name);
       if (OWN_UNITS.has(local)) continue;
+      if (radiiToWorkOut(tag, local)) return true;
+      const style = tag.attribs.style;
+      if (style && GEOMETRY_IN_STYLE.test(style)) return true;
       for (const name in tag.attribs) {
         const value = tag.attribs[name].trim();
+        if (name === 'style' && strokeStyleToWorkOut(value)) return true;
         if (name === 'font-size' || name === 'style') {
           const sized = name === 'font-size' || value.includes('font-size');
           if (sized && FOREIGN_SIZE.test(value)) return true;
+          continue;
+        }
+        if (STROKE_LENGTHS.has(name)) {
+          if (strokeLengthToWorkOut(value)) return true;
           continue;
         }
         if (!PERCENT_OF[name]) continue;
@@ -3630,6 +3790,11 @@ function copyTree(
       );
       placeBy(attribs, own, localName(el.name), el === root);
     }
+    // a geometry property in its `style`, which beats a rule's and which
+    // `SvgView` reads only as an attribute
+    if (el !== root && attribs.style && GEOMETRY_IN_STYLE.test(attribs.style)) {
+      styleGeometry(attribs, localName(el.name));
+    }
     if (resizing?.el === el) {
       if (resizing.width !== null) attribs.width = resizing.width;
       if (resizing.height !== null) attribs.height = resizing.height;
@@ -3683,7 +3848,22 @@ function copyTree(
         const length = geometryLength(attribs[name].trim(), of, size, lengths);
         if (length !== null) attribs[name] = String(length);
       }
+      // a stroke's dashes and its width in a rule's are of the diagonal
+      // too, and `SvgView` reads a percentage in neither
+      for (const name of DASHES) {
+        const value = attribs[name];
+        if (value === undefined) continue;
+        const worked = strokeLengths(value, diagonal(), size, lengths);
+        if (worked !== null) attribs[name] = worked;
+      }
+      if (attribs.style && strokeStyleToWorkOut(attribs.style)) {
+        attribs.style = strokeStyle(attribs.style, diagonal(), size, lengths);
+      }
     }
+    // an ellipse's radius that is `auto`, none or negative is its other one,
+    // and so is a rectangle's corner's (SVG 2, 10.3 and 10.4)
+    const local = localName(el.name);
+    if (local === 'ellipse' || local === 'rect') autoRadii(attribs);
     const children: ChildNode[] = [];
     // what a `<foreignObject>` holds is HTML, which the document draws
     // into it (`ForeignPainter`) from the element: the copy holds none of

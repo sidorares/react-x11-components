@@ -6455,6 +6455,16 @@ closes a way out a DOM binding opens by accident:
   at half-float precision, until anything else draws. `markCanvas` drops
   them, so **anything new that writes a canvas's bytes goes through
   `markCanvas`**, or a page reads back what it put before the draw.
+- **A canvas draws an SVG `<img>` from a raster made before its `load`**
+  (`_svgRasterFor`): a canvas reads an `<img>`'s pixels at once
+  (`imagePixels`), and a drawing has none until it is drawn on a surface
+  and read back, a round trip on X11. So where a page's script has made a
+  canvas (`canvasSeen`, from the facade's `noteCanvas`), the document holds
+  one, or the `<img>` is in no document, the drawing is rasterized at its
+  natural size, and its `load` and the document's wait for it
+  (`_svgRastersWaiting`). A page that makes its canvas only once the image is
+  in finds the raster there only in those cases. **Anything new that hands
+  a page an `<img>`'s pixels at once reads `imagePixels`.**
 - **A WebGL context answers whatever is asked, and draws what the host
   draws for it** (`webgl.ts`, source text handed to `installDom`). Chrome
   has WebGL wherever it has a canvas, in software where there is no GPU, so a
@@ -9986,6 +9996,26 @@ and its filtered elements drew nothing; asked of the attributes alone, so was
 one whose filter a rule gives. **Anything new that decides how a drawing is
 drawn asks `filteredWith(shapes)`**, never `hasFilters`.
 
+**Where the context runs the graph itself, nothing is read**
+(`drawGraphed`, `docs/prd-svg-filters-gpu.md`): react-x11's
+`drawFilterGraph`, over @windowkit/appkit's Metal kernels. `filterGraphOf`
+makes the compiled filter data with no DOM in it — lengths in region pixels
+as `run` scales them, colours premultiplied, and a displacement whose map
+is tainted at `scale: 0`, which no context can tell — and the element's
+group and what the graph made of it are kept on two surfaces
+(`FilterStore.group`, `throughGraph`), the graph run again only where
+either changed. All of a graph or none: a primitive the context does not
+list (`runsGraph`, asked before the group is painted), an `feImage`, or a
+`false` from the verb, which is remembered by the graph, goes to the read.
+Only an element whose list is one `url()` goes this way, and only a
+drawing's yet: a box's `url()` is compiled into a surface the box's size,
+which is no region's. Three things are load-bearing. **What `run` scales or
+rounds, `filterGraphOf` scales or rounds the same**, or the two paths draw
+apart, and a test reads its numbers. **A slot the read path uses is never
+the graph's** (`'drawing filter graph'`): `group` marks a slot fresh, which
+the read path takes for a read under way. And **anything new `runFilter`
+learns about taint, `filterGraphOf` learns too.**
+
 **A backdrop is painted again, not read** (`paintBackdrop`,
 `makeBackdrop`): `backdrop-filter` draws the document behind a box — from
 its canvas up to the box, over the box's border box, at a scale that keeps
@@ -11307,6 +11337,16 @@ hold. A vertical scroll container's children are in its frame, so
 since a `vertical-lr` frame put its blocks back across after laying them
 out with the margins the other way round. Anything new that counts a
 margin in a frame reads it so.
+And **each child of a scroll container overflows as one rectangle, cut to
+its scroll origin's side** (`reachable`, Blink's
+`AdjustOverflowForScrollOrigin`): `reachOf` holds what it takes for a child
+(`grouped`), and keeps it only where the rectangle around all of it reaches
+past that side with an area, an absolute box positioned against the
+container being a child of its own wherever it is, and a frame's children
+each one (`frameBounds`' `origin`). A child's margin box, the container's
+in-flow bounds, is taken where the flow has it and never cut, so **anything
+new `reachOf` takes of what a child draws is plain or out of the flow**,
+which the group holds, and only its margin box is not.
 
 Three things sit on that. **A sticky box is placed again at every scroll
 of its container and after every layout** (`restickWithin`,
