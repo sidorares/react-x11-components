@@ -13338,6 +13338,7 @@ function gridArea(
     pad.width,
     mirror !== undefined,
     tracks.subgridded?.cols,
+    mirror ?? 0,
   );
   // and rows put back across a `vertical-lr` frame from its bottom
   const down = framed.any ? ROWS_MIRRORED.get(containing) : undefined;
@@ -13353,6 +13354,7 @@ function gridArea(
     pad.height,
     down !== undefined,
     tracks.subgridded?.rows,
+    down ?? 0,
   );
   return { x, y, width, height };
 }
@@ -13375,12 +13377,15 @@ function areaSpan(
   /** Whether the axis is a subgrid's, which has no lines past its ends: a
    *  line past one is that end, where a grid's is `auto` (CSS Grid 2, 9). */
   clamp = false,
+  /** Where the one line of an axis with no tracks is, from `origin`: the
+   *  start of the content box, its right where the tracks are mirrored. */
+  bare = 0,
 ): [number, number] {
   const count = tracks.length;
   // the line a placement names, null for auto and a span: one the grid has
   // not is past its ends, where a name it has not is too (CSS Grid 1, 8.3)
   const at = (line: GridLine, side: 'start' | 'end'): number | null =>
-    count > 0 ? lineOf(lines, line, side) : null;
+    lineOf(lines, line, side);
   const spanOf = (line: GridLine) => (line && 'span' in line ? line : null);
   let from = at(start, 'start');
   let to = at(end, 'end');
@@ -13419,18 +13424,25 @@ function areaSpan(
   if (!has(to)) to = null;
   const startOf = (t: number) => (rtl ? tracks[t][1] : tracks[t][0]);
   const endOf = (t: number) => (rtl ? tracks[t][0] : tracks[t][1]);
+  // an axis with no tracks has its one line all the same, at the start of
+  // its content box (9.1): `grid-area: 1 / 1 / auto / auto` in a grid with
+  // no items runs from its padding to its far padding edge, and `auto /
+  // auto / 1 / 1` across its padding, where both filled its padding box
+  // (WPT's abspos/positioned-grid-items-022)
+  const lineAt = (line: number, start: boolean) =>
+    count === 0
+      ? bare
+      : start
+        ? line < count
+          ? startOf(line)
+          : endOf(line - 1)
+        : line >= 1
+          ? endOf(line - 1)
+          : startOf(0);
   const a =
-    from === null
-      ? rtl
-        ? edge + size
-        : edge
-      : origin + (from < count ? startOf(from) : endOf(from - 1));
+    from === null ? (rtl ? edge + size : edge) : origin + lineAt(from, true);
   const b =
-    to === null
-      ? rtl
-        ? edge
-        : edge + size
-      : origin + (to >= 1 ? endOf(to - 1) : startOf(0));
+    to === null ? (rtl ? edge : edge + size) : origin + lineAt(to, false);
   return rtl ? [b, Math.max(0, a - b)] : [a, Math.max(0, b - a)];
 }
 
