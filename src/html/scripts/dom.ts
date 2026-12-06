@@ -10947,6 +10947,12 @@ export function installDom(
     get target(): string {
       return this._name;
     }
+    // an `<?xml-stylesheet?>` in an XML document's prolog has the sheet it
+    // links (CSSOM's LinkStyle), the host's `<link>` for it's
+    get sheet(): Any {
+      const link = String(call('instructionSheet', this._id));
+      return link ? sheetOf(wrap(Number(link))) : null;
+    }
   }
   Object.defineProperty(Comment.prototype, 'nodeType', nodeTypeOf(8));
   Object.defineProperty(CDATASection.prototype, 'nodeType', nodeTypeOf(4));
@@ -28989,6 +28995,9 @@ export function installDom(
     _owner: Any = null;
     /** Where a `<link>`'s came from (`loadedFrom`), or none. */
     _location: string | null = null;
+    /** The `<?xml-stylesheet?>` its `<link>` stands for, null for none,
+     *  and undefined until `ownerNode` asks. */
+    _instruction: Any = undefined;
     /** A `<style>`'s that its element let go of (`sheetOf`), which has no
      *  owner node from then on. */
     _gone = false;
@@ -29069,7 +29078,17 @@ export function installDom(
     // an element taken out of its document takes its sheet with it (HTML
     // 4.2.6, "remove a CSS style sheet"): the sheet is no one's
     get ownerNode(): Any {
-      return !this._gone && this._owner?.isConnected ? this._owner : null;
+      if (this._gone || !this._owner?.isConnected) return null;
+      // an `<?xml-stylesheet?>`'s sheet is the instruction's, which the
+      // host stands a `<link>` for
+      if (this._instruction === undefined) {
+        const id =
+          this._owner instanceof HTMLLinkElement
+            ? String(call('sheetInstruction', this._owner._id))
+            : '';
+        this._instruction = id ? wrap(Number(id)) : null;
+      }
+      return this._instruction ?? this._owner;
     }
     get href(): Any {
       if (this._ownerRule) {

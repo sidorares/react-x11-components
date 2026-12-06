@@ -164,7 +164,9 @@ import {
   MADE_AS_HTML,
   XML_DOCUMENTS,
   anyXmlDocuments,
+  instructionSheet,
   instructionSheets,
+  sheetInstruction,
   isXmlType,
   localNameOf,
   markXmlDocument,
@@ -9161,6 +9163,23 @@ export class DomHost {
         return JSON.stringify(scopeRuleParts(text(a), b === true));
       // the document's sheets, in tree order: its `<style>`s and the
       // `<link>`s that are a stylesheet
+      // the `<link>` an `<?xml-stylesheet?>` before an XML document's root
+      // stands for, where it links a sheet: its `sheet` is that one's
+      // (CSSOM's LinkStyle), or ''
+      case 'instructionSheet': {
+        const node = this._node(a);
+        const doc = node.parent;
+        if (!doc || doc.type !== 'root' || !this._xml.has(doc as Document)) {
+          return '';
+        }
+        const link = instructionSheet(doc as Document, node);
+        return link ? this.idOf(link) : '';
+      }
+      // the instruction such a `<link>` stands for, its sheet's owner, or ''
+      case 'sheetInstruction': {
+        const instruction = sheetInstruction(this._node(a) as Element);
+        return instruction ? this.idOf(instruction) : '';
+      }
       case 'sheets': {
         const root = a ? (this._node(a) as ParentNode) : this.document;
         return [

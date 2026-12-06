@@ -8595,8 +8595,12 @@ things are load-bearing.
 **`<?xml-stylesheet?>` is a `<link>`** (`instructionSheets`): one element a
 processing instruction, in no children and with the document for its parent, so
 `compareDocumentPosition` has it before everything, and all that holds a script
-for a parser's sheet holds it for this one. `document.styleSheets` lists it, and
-its `ownerNode` is that `<link>` and not the instruction.
+for a parser's sheet holds it for this one. `document.styleSheets` lists it.
+A page reads it as the instruction's: the instruction's `sheet` is the
+`<link>`'s, and that sheet's `ownerNode` the instruction (`instructionSheet`,
+`sheetInstruction`). Its `href` is parsed in UTF-8 whatever the document is in
+(CSSOM 6.4.2), so it is percent-encoded as UTF-8 as the `<link>` is made
+(`utf8Escaped`), which the document's encoding leaves as it is.
 
 **A script asks a drawing where things are, and the attributes answer.**
 Nothing here lays out what an `<svg>` holds, so `getBBox`, `getCTM`,
