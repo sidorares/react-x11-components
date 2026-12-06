@@ -5738,8 +5738,15 @@ function frameInlineSize(box: Box, frame: Box, ctx: LayoutContext): number {
   }
   // a percentage of a containing block with no height of its own is of
   // the room the flow falls back to, as all three engines take it (7.3.1:
-  // WPT's css-writing-modes/sizing-orthog-prct-vlr-in-htb-001)
-  if (!box.style.heightKeyword && Number.isFinite(base)) {
+  // WPT's css-writing-modes/sizing-orthog-prct-vlr-in-htb-001) — but for a
+  // grid item, whose containing block is its area, which is no height yet
+  // while the grid sizes its tracks: there it is `auto`, as a percentage
+  // of what is not definite is (CSS Grid 1, 6.6; WPT's
+  // grid-item-percentage-sizes-001, where a vertical item `height: 100%`
+  // took the viewport's height for its rows)
+  const ofArea =
+    !Number.isFinite(box.percentHeightBase) && !!box.parent?.style.grid;
+  if (!box.style.heightKeyword && Number.isFinite(base) && !ofArea) {
     const set = resolveOrNull(box.style.height, base);
     if (set !== null && Number.isFinite(set)) {
       const borderBox =

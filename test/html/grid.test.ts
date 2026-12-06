@@ -191,6 +191,25 @@ metric('grid-template and grid set the tracks they name', async () => {
   );
 });
 
+test("a vertical grid item's percentage height is `auto` while its row is sized, and of its area after", async () => {
+  // CSS Grid 1, 6.6: an item's containing block is its grid area, which
+  // has no height while the rows its content sizes are sized, so a
+  // percentage of it is `auto` there. A vertical item's height is its
+  // inline size, which an orthogonal flow takes a percentage of the room it
+  // falls back to for — the viewport's height — and its row came out that
+  // tall (WPT's grid-item-percentage-sizes-001 to -003)
+  const { node } = await render(
+    '<style>body{margin:0}</style>' +
+      '<div style="display:inline-grid;width:10px;height:10px;' +
+      'grid:1px auto 2px/3px auto 4px;place-items:start">' +
+      '<div id="i" style="grid-area:2/2;writing-mode:vertical-rl;' +
+      'width:100%;height:100%">' +
+      '<div style="width:30px;height:30px"></div></div></div>',
+  );
+  const i = boxOf(view(node), 'i');
+  assert.deepStrictEqual([i.width, i.height], [30, 30]);
+});
+
 test("a subgrid's item whose span runs back past its first line is cut there", async () => {
   // CSS Grid 2, 9: a subgrid has no tracks before its first line, and an
   // area that starts before it is cut at it, as one past its last line is
