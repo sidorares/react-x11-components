@@ -55,7 +55,6 @@ import {
   flatten4,
   accumulateMatrix4,
   betweenMatrices4,
-  interpolateMatrix4,
   isPlanar,
   multiply4,
 } from './transform3d.js';
