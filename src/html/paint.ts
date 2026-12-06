@@ -2631,6 +2631,38 @@ function clipArea(
   style: ComputedStyle,
   rounded: boolean,
 ): Area | null {
+  // a border drawn as a shape may reach past the border box, and a layer
+  // painted in its area reaches as far, cut to it as it is painted
+  // (`pushShapedBorderArea`)
+  if (
+    style.backgroundClip === 'border-area' &&
+    'el' in box &&
+    box.style.borderShape &&
+    !(box as Box).bordersCollapsed
+  ) {
+    // as far as a stroke's miters, which half its width does not say
+    const { outer, inner, stroke } = shapedBorder(box as Box, options);
+    const polys =
+      inner || !(stroke > 0) ? outer.polys : strokeBands(outer.polys, stroke);
+    let x1 = Infinity;
+    let y1 = Infinity;
+    let x2 = -Infinity;
+    let y2 = -Infinity;
+    for (const p of polys) {
+      for (let i = 0; i < p.length; i += 2) {
+        x1 = Math.min(x1, p[i]);
+        x2 = Math.max(x2, p[i]);
+        y1 = Math.min(y1, p[i + 1]);
+        y2 = Math.max(y2, p[i + 1]);
+      }
+    }
+    const x = Math.floor(x1);
+    const y = Math.floor(y1);
+    const w = Math.ceil(x2) - x;
+    const h = Math.ceil(y2) - y;
+    if (!(w > 0 && h > 0)) return null;
+    return clampArea(options, x, y, w, h, null);
+  }
   const left = box.x + options.originX;
   const top = frameY(box) + options.originY;
   const right = left + box.width;
@@ -7638,16 +7670,23 @@ function paintShapedBorder(
   }
   if (box !== options.canvasSource) {
     const clip = style.backgroundClip;
+    // a layer of `border-area` is cut to the border's own area as it is
+    // painted (`pushShapedBorderArea`), which a single shape's stroke
+    // reaches half a width past
     const to =
-      inner && clip !== 'border-box' && clip !== 'border-area' ? inner : outer;
-    if (canClip) {
+      clip === 'border-area'
+        ? null
+        : inner && clip !== 'border-box'
+          ? inner
+          : outer;
+    if (canClip && to) {
       ctx.save();
       ctx.beginPath!();
       traceOutline(ctx, to.polys);
       ctx.clip!(to.rule);
     }
     paintLayers(ctx, box, options, frameImages(ctx, box, options));
-    if (canClip) ctx.restore();
+    if (canClip && to) ctx.restore();
   }
   if (shadows && canClip) {
     // an inset shadow falls inside the border: a single shape's from its
@@ -17770,11 +17809,41 @@ function sameRounded(a: Rounded, b: Rounded): boolean {
  * repainted in part. False where the border paints nothing in the painted
  * area or the context cannot clip, and nothing is pushed.
  */
+/** Clip to what a border drawn as a shape paints (`pushBorderArea`): the
+ *  band its stroke covers along one shape, or the area between two. False
+ *  where it paints nothing or the context cannot trace a shape, and
+ *  nothing is pushed. */
+function pushShapedBorderArea(
+  ctx: PaintContext,
+  box: Box,
+  options: PaintOptions,
+): boolean {
+  if (!ctx.beginPath || !ctx.clip || !ctx.moveTo || !ctx.lineTo) return false;
+  const { outer, inner, stroke } = shapedBorder(box, options);
+  if (!inner && !(stroke > 0)) return false;
+  ctx.save();
+  ctx.beginPath();
+  if (inner) {
+    traceOutline(ctx, outer.polys);
+    traceOutline(ctx, inner.polys);
+    ctx.clip('evenodd');
+  } else {
+    traceOutline(ctx, strokeBands(outer.polys, stroke));
+    ctx.clip();
+  }
+  return true;
+}
+
 function pushBorderArea(
   ctx: PaintContext,
   box: Frame,
   options: PaintOptions,
 ): boolean {
+  // a border drawn as a shape paints its stroke along the one shape, or the
+  // area between the two (CSS Borders 4, 7), and that is its area
+  if ('el' in box && box.style.borderShape && !(box as Box).bordersCollapsed) {
+    return pushShapedBorderArea(ctx, box as Box, options);
+  }
   const t = box.borderTop;
   const r = box.borderRight;
   const b = box.borderBottom;
