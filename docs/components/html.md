@@ -7094,6 +7094,8 @@ for its tracks (3.2), and its items size them in its place: where it has a
 line of its own, in the lanes it spans, with its margin, border and padding at
 its edges, and where the lanes place it, each wherever it could go in any of
 them (3.4.1), its lines then taking none of the lanes' names.
+Once placed, it is laid out in the lanes it was placed in, sized, so an item
+of it sized by its row is sized by the lane it went to and not the first.
 The other way round, a grid lanes container that is an item of a grid, or of
 grid lanes, with `subgrid` on its lanes' axis subgrids its parent there: its
 lanes are the parent's tracks over its span, with their lines' names and the
