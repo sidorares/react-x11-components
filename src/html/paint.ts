@@ -16102,8 +16102,14 @@ function paintBackgroundImage(
     tile = stepped;
     drag.drawn();
   }
-  const [iw, ih] = roundedTile(style.backgroundSize, repeat, tile, at);
+  let [iw, ih] = roundedTile(style.backgroundSize, repeat, tile, at);
   if (!(iw > 0 && ih > 0)) return;
+  // a tile under a device pixel along an axis it repeats on is a pixel, as
+  // browsers draw it: tiles a fifth of a pixel apart are too many to draw
+  // one by one, and drawn as one tile it covered no pixel (WPT's
+  // background-size-near-zero-png)
+  if (iw < 1 && repeat[0] !== 'no-repeat') iw = 1;
+  if (ih < 1 && repeat[1] !== 'no-repeat') ih = 1;
   // a `filter()`'s image filtered at the size it is drawn, whose lengths
   // are the page's and not the image's pixels (WPT's
   // css/filter-effects/filter-function/filter-function-007)

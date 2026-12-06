@@ -8850,6 +8850,9 @@ where most changes are taken in place.
 An image with no size of its own, an SVG's, is sized in that area as CSS
 Images says, and `background-size` sizes any image: `cover`, `contain`, or a
 width and a height, either `auto` and taken from the image's ratio.
+A raster tile under a device pixel along an axis it repeats on is a pixel,
+as browsers draw it, so `background-size: 0.2px` fills its box.
+Not yet: an SVG's tile, which is drawn once where it would be too many tiles.
 A background has any number of layers, each with its own image, repeat, size,
 position, attachment, origin and clip, painted bottom first over the colour,
 which is clipped with the bottom layer.
