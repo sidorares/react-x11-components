@@ -1791,6 +1791,20 @@ selector; never anything inside `:not()`. Anything new that reads the
 buckets reads `byAttr` and `rootRules` too — `names`, `_matchInto`,
 `_shareable` — or a rule filed there is never asked.
 
+**A document in quirks mode matches an id and a class with no regard to
+ASCII case** (HTML's "case-sensitivity of selectors"; `Cascade.quirks`,
+`NameCase`). css-select is told so (`quirksMode`), and every table that keys
+a rule by an id or a class files it folded and is asked folded: the index's
+buckets and what shares no style (`RuleIndex.fold`, through `key`), the names
+a rule asks of an ancestor (`_needsOf`, `_ownAsked`, and a drawing's
+`note`), a `:has()`'s anchors (`ChangeAnchors`) and what a change of a class
+or an id reaches (`MutationRules.folded`). **Anything new that keys a rule by
+an id or a class folds both sides or neither**: folded on one side alone,
+`.Foo` is no rule of `class="Foo"`. A page's own query folds as well, where
+the realm's document is in quirks mode (`_quirksQueries`): finding the
+document a scope is in is a walk up, and a query is asked thousands of times
+a load.
+
 **CSS's white space is five characters, and JavaScript's many more.** A
 selector, `selectorText` and a page's query trim and collapse `[ \t\n\r\f]`
 alone (`trimSelector`, `QUERY_TYPES`): `trim()` and `\s` take a vertical

@@ -7601,6 +7601,11 @@ across then down, a side before its offset and an axis it leaves out `center`,
 so `top 17px right 18px` is `right 18px top 17px`; and `background-position-x`
 and `-y` on their own axes, logical sides among them.
 `background-image` and the `background` shorthand are kept as written.
+`box-shadow` is kept a shadow at a time in the order Chromium writes one, its
+colour, its offsets, its blur and spread where said, then `inset`, `0` as
+`0px`, so `inset 1px 2px red` is `red 1px 2px inset`; a percentage, inside a
+math function as much as out of one, is no shadow's, and a shadow with a
+`var()` is kept as written.
 
 **`corner-shape`** (CSS Borders 4) draws a corner's radii in another curve:
 `round`, `squircle`, `bevel`, `scoop`, `notch`, `square`, or `superellipse()`
@@ -8855,6 +8860,11 @@ What the element itself refers to from outside its symbol, a gradient by
 document's.
 An SVG image's root `background-color`, in its `style`, covers the whole
 image, as a browser paints it over the canvas.
+An SVG image's fragment that is an `svgView()`, or the id of a `<view>`, puts
+that view's `viewBox`, `preserveAspectRatio` and `transform()` in place of the
+root's, and the image's natural ratio is the view's (SVG 2, 16.1.3); a
+`viewBox` that is no view keeps the root's, and one of no width or height
+draws nothing.
 XHTML's `<svg:svg>`, under a prefix declared for the SVG namespace, is the
 same element.
 A drawing `SvgView` cannot read — a colour it does not know, such as a root's
