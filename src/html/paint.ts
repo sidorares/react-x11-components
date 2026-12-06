@@ -18790,7 +18790,16 @@ function paintColorWell(
   const edge = Math.max(1, Math.round(unit));
   ctx.fillStyle = '#777777';
   ctx.fillRect(x, y, w, h);
-  ctx.fillStyle = controlValue(box.el!);
+  // a value with an alpha or in Display P3 is a `color()`, which a context
+  // is handed as the sRGB it comes to
+  const value = controlValue(box.el!);
+  const rgba = value.startsWith('#') ? null : rgbaOf(value);
+  ctx.fillStyle = rgba
+    ? `rgba(${rgba
+        .slice(0, 3)
+        .map((v) => Math.round(v * 255))
+        .join(', ')}, ${rgba[3]})`
+    : value;
   ctx.fillRect(x + edge, y + edge, w - 2 * edge, h - 2 * edge);
 }
 

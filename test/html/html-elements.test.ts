@@ -542,6 +542,50 @@ test('a hidden input and a form straight in a table part are no box, whatever th
   assert.strictEqual(display('outside'), 'block');
 });
 
+test('a dir of three values isolates and plaintext is only where the text is plain, a bdi isolates, a bdo overrides, and a search is a block', async () => {
+  // WPT's unicode-bidi-ua-rules and search-styles (HTML 15.3.5, 15.3.3)
+  const { node } = await render(
+    '<search id="search"></search><p><span id="span">a</span>' +
+      '<span id="rtl" dir="RtL">a</span><span id="bad" dir="up">a</span><a id="auto" dir="auto">a</a>' +
+      '<bdi id="bdi">a</bdi><bdo id="bdo" dir="up">a</bdo>' +
+      '<textarea id="ta" dir="auto"></textarea><input id="email" type="EMAIL" dir="auto">' +
+      '<input id="number" type="number" dir="auto"><input id="plain"></p><pre id="pre" dir="auto">a</pre>',
+  );
+  const el = view(node);
+  const bidi = (id: string) =>
+    el.computedStyle(findById(el.document, id)!)?.['unicode-bidi'];
+  const ids = [
+    'span',
+    'rtl',
+    'bad',
+    'auto',
+    'bdi',
+    'bdo',
+    'ta',
+    'email',
+    'number',
+    'plain',
+    'pre',
+  ];
+  assert.deepStrictEqual(Object.fromEntries(ids.map((id) => [id, bidi(id)])), {
+    span: 'normal',
+    rtl: 'isolate',
+    bad: 'normal',
+    auto: 'isolate',
+    bdi: 'isolate',
+    bdo: 'isolate-override',
+    ta: 'plaintext',
+    email: 'plaintext',
+    number: 'isolate',
+    plain: 'normal',
+    pre: 'plaintext',
+  });
+  assert.strictEqual(
+    el.computedStyle(findById(el.document, 'search')!)?.display,
+    'block',
+  );
+});
+
 test('the hidden elements are HTML 15.3.1’s list, with a source and a track inline boxes of nothing', async () => {
   // WPT's hidden-elements: basefont, noembed and noframes are hidden, which
   // they were not, and source and track are not, which they were

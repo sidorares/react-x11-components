@@ -7172,6 +7172,7 @@ mode turns.
 `border-spacing` takes a length for the rows as well as the columns, and a
 table's `width` includes its borders, as HTML's rendering rules give every
 table `box-sizing: border-box`.
+A calculation in `border-spacing` that comes to less than nothing is clamped to nothing, where a negative length drops the declaration.
 Table cells in an inline box are an inline table, with the spaces either side
 of them kept.
 A table right to left — by `direction`, or HTML's `dir`, which is read as it —
