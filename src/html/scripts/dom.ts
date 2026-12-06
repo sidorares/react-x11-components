@@ -7925,6 +7925,9 @@ export function installDom(
     if (frameTimer) return;
     if (
       frameCallbacks.size ||
+      // an animation whose end came while a frame's callbacks were still
+      // to run, whose `wantFrame` found a timer set and asked for nothing
+      dueAnimations.size ||
       renderingOwed ||
       scrollOwed ||
       scrollsOwed ||

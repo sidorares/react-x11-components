@@ -752,6 +752,29 @@ metric(
   },
 );
 
+test(
+  "a container in a vertical flow is queried by the page's height, its inline size",
+  { skip: !SCRIPTS_CONTAINED },
+  async () => {
+    // WPT's inline-size-containment-vertical-rl: in `vertical-rl` a
+    // container's inline size is its height on the page, which the frame lays
+    // out as its width, and a query's `height` read the frame's height
+    const page = await scriptedPage(
+      '<style>body { margin: 0 } #v { writing-mode: vertical-rl }' +
+        '#keg { container-type: inline-size }' +
+        '@container (max-height: 200px) { #t { width: 40px } }' +
+        '@container (min-height: 400px) { #t { width: 2px } }</style>' +
+        '<div id="v"><div id="keg"><div id="t"><div style="width: 5px"></div>' +
+        '</div></div></div><script>' +
+        'var v = document.getElementById("v"), keg = document.getElementById("keg");' +
+        'var out = [100, 300, 500].map(function (h) {' +
+        ' v.style.height = h + "px"; return keg.offsetWidth; });' +
+        'console.log("out " + out.join(" "));</script>',
+    );
+    assert.strictEqual(await page.until('out'), '40 5 2');
+  },
+);
+
 metric(
   'two elements alike in every way take what their own containers answer, and their own units',
   async () => {

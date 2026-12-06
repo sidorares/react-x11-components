@@ -5815,6 +5815,7 @@ a live range keeps a place when what was at it goes.
 A press inside what has the focus moves the point too: Tab goes on past
 what of it comes before the press, and Shift+Tab back to the last of that,
 never to the focused element itself.
+So does a fragment navigation, to the element it scrolls to (HTML 7.4.6.4).
 The element focused is scrolled into
 view, by the box around the document that scrolls. An element a page's
 script focuses is `:focus-visible` only where the user's last input in the
@@ -10847,6 +10848,8 @@ the plain, `min-` and `max-` forms and Media Queries 4's ranges — under `not`,
 `and` and `or`.
 A `::before` or an `::after` asks its own element first, and the element never
 asks itself.
+A container in a vertical flow is measured on the page, its height its inline
+size in `vertical-rl`, though its frame lays it out across.
 A query's lengths are measured against the container's content box, and its
 `em` is the container's own; its `cqi` and the other container units are those
 of the container's own nearest size container, since no container is its own,
