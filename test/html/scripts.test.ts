@@ -10533,6 +10533,26 @@ test('querySelector and matches answer the pseudo-classes a browser does, where 
   assert.equal(doc.text('out'), 't|1|true|d|true|true|req|0|true');
 });
 
+test('a query of a hash that starts as no identifier does throws, as the hash is no ID selector', async () => {
+  // CSS Syntax 3, 4.3.1: `#123` is a hash token of the unrestricted type,
+  // which css-select took for an ID (WPT's escaped-eof)
+  const doc = await hosted(
+    '<a id="a" href="#1">a</a><b id="123">b</b><p id="out"></p><script>' +
+      'var r = [];' +
+      'function q(s) { try { return document.querySelectorAll(s).length; }' +
+      ' catch (e) { return e.name; } }' +
+      'r.push(q("#123"), q("#-1a"), q("b#2"), q(":is(#3)"));' +
+      'r.push(q("#\\\\31 23"), q("[href=\\"#1\\"]"), q("#-a"), q("#foo\\\\"));' +
+      'document.getElementById("out").textContent = r.join("|");' +
+      '</script>',
+  );
+  assert.equal(
+    doc.text('out'),
+    'SyntaxError|SyntaxError|SyntaxError|SyntaxError|1|1|0|0',
+    doc.logs.join('\n'),
+  );
+});
+
 test('an element’s querySelectorAll matches its selector against the whole document, and :scope is the element', async () => {
   // DOM 4.2.6: the selector is matched as it is in the document, and the
   // elements it finds that are under the element are the answer; only
