@@ -830,6 +830,9 @@ function numberText(n: number): string {
 /** A numeric value as it serializes in a calculation: an infinity or a NaN
  *  as the product that is the only way to write one (10.12). */
 function numText(node: NumNode): string {
+  // a zero below nought in a unit the cascade resolves keeps its sign,
+  // which `sign(-0em)` and `1 / -0em` read
+  if (Object.is(node.value, -0) && node.unit) return `-0${node.unit}`;
   if (Number.isFinite(node.value))
     return `${numberText(node.value)}${node.unit}`;
   const word = Number.isNaN(node.value)

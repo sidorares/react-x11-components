@@ -441,3 +441,24 @@ test('the -webkit- names of a transform take a bare number as pixels where WebKi
     '',
   ]);
 });
+
+test('font-variation-settings reads as an animation runs it, as declared where none does', async () => {
+  // WPT's font-variation-settings-interpolation and
+  // sibling-index-keyframe-font-variation-settings-dynamic: read from the
+  // text the declaration kept, an animated value read as the declared one
+  const page = await scriptedPage(
+    '<style>@keyframes run { from { font-variation-settings: "wght" 100, "wdth" 50 }' +
+      ' to { font-variation-settings: "wght" 300, "wdth" 150 } }' +
+      ' #a { font-variation-settings: "wdth" 80, "wght" 2; animation: run 1000s linear -500s paused }' +
+      ' #b { font-variation-settings: "wdth" 80, "wght" 2 }' +
+      ' #c { animation: run 1000s step-end }</style>' +
+      '<div id="a"></div><div id="b"></div><div id="c"></div>' +
+      '<script>console.log("fvs " + JSON.stringify(["a", "b", "c"].map(function (id) {' +
+      ' return getComputedStyle(document.getElementById(id)).fontVariationSettings; })));</script>',
+  );
+  assert.deepEqual(JSON.parse(await page.until('fvs')), [
+    '"wdth" 100, "wght" 200',
+    '"wdth" 80, "wght" 2',
+    '"wdth" 50, "wght" 100',
+  ]);
+});

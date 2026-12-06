@@ -28,6 +28,22 @@ import type { AnyNode, ChildNode, Element, ParentNode } from './dom.js';
 import { formOwner, isDisabled, rootOf } from './form.js';
 import { readingFlowContainer } from './reading.js';
 
+/**
+ * A place in the flat tree no element stands at: before `next` among what
+ * `parent` holds, or after all of it where `next` is null. The sequential
+ * focus navigation starting point is one once the element it was is taken
+ * out (`HtmlViewNode.startingPoint`), as a live range's boundary is.
+ */
+export interface FocusPlace {
+  parent: Element;
+  next: ChildNode | null;
+}
+
+/** Whether a starting point is a place rather than an element. */
+export function isPlace(at: Element | FocusPlace): at is FocusPlace {
+  return !isElement(at as unknown as AnyNode);
+}
+
 /** One of a document's focusable areas, in the order Tab reaches them. */
 export interface FocusStop {
   element: Element;
@@ -209,7 +225,7 @@ export function inertTest(): (el: Element) => boolean {
  */
 export function stepFrom(
   stops: readonly FocusStop[],
-  from: Element | null,
+  from: Element | FocusPlace | null,
   backwards: boolean,
 ): FocusStop | null {
   const { order, skipped } = tabOrder(stops);
@@ -224,13 +240,38 @@ export function stepFrom(
   // the nearest stop around the place, itself included
   const index = new Map<Element, number>();
   order.forEach((s, i) => index.set(s.element, i));
-  for (let at: Element | null = from; at; at = flatParentOf(at)) {
+  const place = isPlace(from) ? from : null;
+  const around = place ? place.parent : (from as Element);
+  for (let at: Element | null = around; at; at = flatParentOf(at)) {
     const i = index.get(at);
-    if (i !== undefined) return walk(order, i, backwards, passed);
+    if (i === undefined) continue;
+    if (at === from || place) return walk(order, i, backwards, passed);
+    // a point inside a stop goes on from where it is in it: past what of
+    // the stop's own comes before it, and back to the last of that, never
+    // to the stop itself, which would hold Shift+Tab where it is
+    let p = i;
+    while (
+      p + 1 < order.length &&
+      holds(at, order[p + 1].element) &&
+      precedes(order[p + 1].element, from as Element)
+    ) {
+      p += 1;
+    }
+    if (!backwards) return walk(order, p, false, passed);
+    const past = new Set(passed ?? []);
+    past.add(order[i]);
+    return walk(order, p + 1, true, past);
   }
   // and else the first stop after it, by a binary search over the stops,
-  // which are in the document's order, and from there in Tab's
-  const lo = firstAfter(stops, (el) => precedes(el, from));
+  // which are in the document's order, and from there in Tab's: after a
+  // place, what is at it or after it, and before it, all it follows
+  const lo = firstAfter(stops, (el) =>
+    !place
+      ? precedes(el, from as Element)
+      : place.next
+        ? precedes(el, place.next)
+        : precedes(el, place.parent) || holds(place.parent, el),
+  );
   if (lo === stops.length) {
     const end = backwards ? order.length : order.length - 1;
     return walk(order, end, backwards, passed);
@@ -438,7 +479,7 @@ function inReadingFlow(el: Element): boolean {
 }
 
 /** Whether `outer` is `inner` or holds it in the flat tree. */
-function holds(outer: Element, inner: Element): boolean {
+export function holds(outer: Element, inner: Element): boolean {
   for (let at: Element | null = inner; at; at = flatParentOf(at)) {
     if (at === outer) return true;
   }
@@ -499,11 +540,11 @@ function radiosPassed(stops: readonly FocusStop[]): Set<FocusStop> | null {
 
 /** Whether `a` comes before `b` in the flat tree's order, which is the
  *  stops' — around it, or ahead of it. */
-function precedes(a: Element, b: Element): boolean {
+function precedes(a: Element, b: ChildNode): boolean {
   if (a === b) return false;
-  const chain = (el: Element): ParentNode[] => {
+  const chain = (el: ChildNode): ParentNode[] => {
     const out: ParentNode[] = [];
-    let at: ParentNode | null = el;
+    let at: ParentNode | null = el as ParentNode;
     for (let up = flatParentOf(el); up; up = flatParentOf(up)) {
       out.push(at!);
       at = up;

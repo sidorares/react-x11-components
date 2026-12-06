@@ -39,6 +39,7 @@ import type {} from 'react-x11/jsx-runtime';
 
 import { cancelLater, later } from '../internal/timers.js';
 import { controlAnswers } from './control-state.js';
+import { connected } from './layout/boxes.js';
 import { hx } from './hx.js';
 import {
   attr,
@@ -208,9 +209,11 @@ export interface Forms {
    * press's on something that takes the focus, as Chrome, Firefox and
    * WebKit decide it: a menu a click opens and a script focuses the first
    * link of draws no ring round it, where Tab and Enter, a click on the
-   * page's background, or no input at all, draw one.
+   * page's background, or no input at all, draw one. Where the page said
+   * (`visible`, FocusOptions' `focusVisible`), it shows as the page said,
+   * a field's too.
    */
-  scriptFocus(el: Element | null): void;
+  scriptFocus(el: Element | null, visible?: boolean): void;
   /** What a control holds, as a script reads `value` or `checked`: typed
    *  text, the option a `<select>` shows, whether a box is ticked. Null for
    *  what is no control. */
@@ -411,7 +414,11 @@ export function useForms(options: FormsOptions): Forms {
   // after a press on nothing that takes the focus shows one, as Chrome,
   // Firefox and WebKit decide it (WPT's focus-visible-script-focus tests)
   const pressFocused = React.useRef(false);
-  const asked = React.useRef<{ el: Element; visible: boolean } | null>(null);
+  const asked = React.useRef<{
+    el: Element;
+    visible: boolean;
+    said: boolean;
+  } | null>(null);
   const leave = (el: Element, to: Element | null) => {
     // what the user typed in it shows from here: while they type, a field
     // is not told off for what they have not finished (HTML 4.10.18.5)
@@ -440,13 +447,15 @@ export function useForms(options: FormsOptions): Forms {
       // listener reads `:focus` and `:focus-visible` in a computed style
       if (!kept) {
         const visible =
-          isTextField(el) ||
-          isDateField(el) ||
-          isEditingHost(el) ||
-          (ask?.el === el
+          ask?.el === el && ask.said
             ? ask.visible
-            : !(isRange(el) || isCheckable(el)) ||
-              lastInput.current !== 'pointer');
+            : isTextField(el) ||
+              isDateField(el) ||
+              isEditingHost(el) ||
+              (ask?.el === el
+                ? ask.visible
+                : !(isRange(el) || isCheckable(el)) ||
+                  lastInput.current !== 'pointer');
         view.current?.setFocus(el, visible);
       }
       if (was !== el) {
@@ -1183,8 +1192,10 @@ export function useForms(options: FormsOptions): Forms {
     owe: (el) => {
       owedTo.current = el;
     },
-    // not one taken out since, which nothing will come for
-    owed: () => (owedTo.current?.parent ? owedTo.current : null),
+    // not one taken out since, or in what was taken out, which nothing
+    // will come for
+    owed: () =>
+      owedTo.current && connected(owedTo.current) ? owedTo.current : null,
     userInput: (kind) => {
       lastInput.current = kind;
       // a press is taken to land on what takes the focus until
@@ -1201,8 +1212,14 @@ export function useForms(options: FormsOptions): Forms {
     pressedNothing: () => {
       pressFocused.current = false;
     },
-    scriptFocus: (el) => {
-      asked.current = el ? { el, visible: !pressFocused.current } : null;
+    scriptFocus: (el, visible) => {
+      asked.current = el
+        ? {
+            el,
+            visible: visible ?? !pressFocused.current,
+            said: visible !== undefined,
+          }
+        : null;
     },
   };
 }

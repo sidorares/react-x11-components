@@ -122,13 +122,14 @@ test('Tab goes on from a stop, from no stop, and from a place in the document', 
   assert.strictEqual(from('p2', true), 'a');
   assert.strictEqual(from('p3'), null);
   assert.strictEqual(from('p3', true), 'c');
-  // from inside a stop, as from the stop: the text of a link, and of a
-  // stop in a stop, the nearest
+  // from inside a stop, the nearest: on past what of it comes before the
+  // place, and back to the last of that, never to the stop itself (WPT's
+  // sequential-focus-navigation-starting-point)
   assert.strictEqual(from('in-a'), 'b');
   assert.strictEqual(from('in-a', true), null);
   assert.strictEqual(from('in-c', true), 'b');
-  assert.strictEqual(from('after-c'), 'c');
-  assert.strictEqual(from('after-c', true), 'a');
+  assert.strictEqual(from('after-c'), null);
+  assert.strictEqual(from('after-c', true), 'c');
 });
 
 test("Tab reaches a showing popover's contents straight after what showed it, and what one in it showed after that", () => {

@@ -13882,7 +13882,18 @@ export function installDom(
       // its own
       const doc = this.ownerDocument ?? document;
       const had = focusedIn(doc) === this;
-      call('focus', this._id);
+      // FocusOptions' `focusVisible` (HTML 6.6.3, the focus() method steps):
+      // true has the focus indicated, false has it not, whatever the user
+      // agent would decide, and absent leaves it to that
+      const visible =
+        options === undefined || options === null
+          ? undefined
+          : options.focusVisible;
+      call(
+        'focus',
+        this._id,
+        visible === undefined ? undefined : visible ? 1 : 0,
+      );
       // a focus that moved during an intercepted navigation keeps the
       // page's choice at the end (HTML, "focus changed during ongoing
       // navigation")

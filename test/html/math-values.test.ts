@@ -12,7 +12,10 @@ import {
   specifiedMath,
   unboundedClamps,
 } from '../../src/html/css/math.js';
-import { parseMathChannel } from '../../src/html/css/calc.js';
+import {
+  parseMathChannel,
+  parseMathNumberWith,
+} from '../../src/html/css/calc.js';
 import { specifiedValue } from '../../src/html/css/specified.js';
 import { parseLength, parseNumber } from '../../src/html/css/values.js';
 import type { UnitContext } from '../../src/html/css/values.js';
@@ -327,4 +330,30 @@ test('progress() is where a value is between two, held to them, and a border-ima
   const out = JSON.parse(await page.until('out'));
   page.result.unmount();
   assert.deepEqual(out, ['180', '180%', '50', '0 fill']);
+});
+
+test('a zero below nought in a relative unit keeps its sign, as specified and as computed', async (t) => {
+  // CSS Values 4, 10.9: `sign(-0em)` is -0, and `1 / sign(-0em)` an
+  // infinity below nought, which a clamp holds at its least; written into
+  // a dimension's text as `0em`, every such zero was above nought
+  const em = (token: string): number | null => {
+    const len = parseLength(token, UNITS);
+    return typeof len === 'number' ? len : null;
+  };
+  assert.ok(Object.is(parseMathNumberWith('sign(-0em)', em), -0));
+  assert.ok(Object.is(parseMathNumberWith('sign(-0px)', em), -0));
+  assert.equal(parseMathNumberWith('clamp(-1, 1 / sign(-0em), 1)', em), -1);
+  assert.equal(
+    specifiedMath('scale', 'clamp(-1, calc(1 / sign(sign(-0em))), 1)'),
+    'clamp(-1, (1 / sign(sign(-0em))), 1)',
+  );
+  if (!SCRIPTS_CONTAINED)
+    return t.skip('scripts need --experimental-vm-modules');
+  const page = await scriptedPage(
+    '<div id="e" style="scale: clamp(-1, calc(1 / sign(-0em)), 1)"></div>' +
+      '<script>console.log("out " + getComputedStyle(document.getElementById("e")).scale);</script>',
+  );
+  const out = await page.until('out');
+  page.result.unmount();
+  assert.equal(out, '-1');
 });

@@ -11504,6 +11504,53 @@ test('a key on a button a focus is owed to does what it does on the button', asy
   );
 });
 
+test('Tab goes on from where a press landed inside what has the focus, and Shift+Tab back from there, not to it (HTML 6.6.4)', async () => {
+  // the starting point the user moved since the focus did: WPT's
+  // sequential-focus-navigation-starting-point
+  const doc = await hosted(
+    `<div id="d" tabindex="0"><button id="b1">one</button>
+       <span id="mid">in between</span><button id="b2">two</button></div>
+     <p id="out"></p><script>var log = [];</script>`,
+  );
+  await settle();
+  const tab = async (shift: boolean) => {
+    await act(() => doc.run('d.focus()'));
+    await settle();
+    await pressOn(doc, 'mid');
+    await userEvent.tab({ shift });
+    await settle();
+    return activeIn(doc);
+  };
+  assert.equal(await tab(false), 'b2');
+  assert.equal(await tab(true), 'b1');
+});
+
+test('Tab goes on from where the focus was, once what had it is taken out, disabled or blurred (HTML 6.6.4)', async () => {
+  // the sequential focus navigation starting point stays where the focused
+  // element was: WPT's sequential-focus-navigation-starting-point
+  const doc = await hosted(
+    `<button id="top">top</button><div id="box"></div><p id="out"></p>
+     <script>
+       window.make = () => {
+         box.innerHTML = '<button id="a">a</button><div id="w"><button id="b">b</button></div><button id="c">c</button>';
+       };
+     </script>`,
+  );
+  await settle();
+  const after = async (step: string, shift = false) => {
+    await act(() => doc.run(`make(); b.focus(); ${step}`));
+    await settle();
+    await userEvent.tab({ shift });
+    await settle();
+    return doc.handle.activeElement?.attribs.id;
+  };
+  assert.equal(await after('b.remove()'), 'c', 'removed');
+  assert.equal(await after('b.remove()', true), 'a', 'removed, backwards');
+  assert.equal(await after('w.remove()'), 'c', 'its parent removed');
+  assert.equal(await after('b.disabled = true'), 'c', 'disabled');
+  assert.equal(await after('b.blur()'), 'c', 'blurred');
+});
+
 test('Tab straight after a script put a focusable element in goes to it, before the layout that would report it', async () => {
   const doc = await hosted(
     '<p id="out"></p><script>function add() { var b = document.createElement("button"); b.id = "b"; b.textContent = "b"; document.body.appendChild(b); }</script>',
@@ -11620,6 +11667,33 @@ test('a focus listener reads :focus and :focus-visible in the computed style of 
     'rgb(255, 0, 0)',
     true,
   ]);
+});
+
+test("focus()'s focusVisible shows the focus or not, as the page says, whatever the document would decide", async () => {
+  // HTML 6.6.3, the focus() method steps: a field shows its focus however
+  // it took it, and a button a script focuses after a press does not, but
+  // `focusVisible` decides for both (WPT's focusVisible)
+  const doc = await hosted(
+    `<button id="b">b</button><input id="i"><div id="d" tabindex="0">d</div>
+     <p id="out"></p>
+     <script>
+       const r = [];
+       const look = (el, options) => {
+         el.focus(options);
+         r.push(el.id + (document.activeElement === el ? '' : '!') + ':' +
+           el.matches(':focus-visible'));
+       };
+       look(i, { focusVisible: false });
+       look(d, { focusVisible: false });
+       look(b, { focusVisible: true });
+       look(i, {});
+       look(d, { focusVisible: false });
+       look(d, { focusVisible: true });
+       out.textContent = r.join(' ');
+     </script>`,
+  );
+  await settle();
+  assert.equal(doc.text('out'), 'i:false d:false b:true i:true d:false d:true');
 });
 
 test("an option is a select's however deep it stands, in a wrapper as much as in an optgroup", async () => {
