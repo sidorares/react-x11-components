@@ -50416,6 +50416,23 @@ export function installDom(
     return pageSession.session;
   };
 
+  /** A link's target (HTML 4.6.5, "get an element's target"): its own
+   *  `target`, else its document's first HTML `<base target>`. An empty
+   *  `target` is none, as all three engines read it, where the text has
+   *  it the link's own (WPT's base_multiple). */
+  const linkTargetOf = (anchor: Any): string => {
+    const own = str(anchor.getAttribute('target') ?? '');
+    if (own) return own;
+    const doc = anchor.ownerDocument;
+    if (!doc) return '';
+    for (const base of Array.from(doc.querySelectorAll('base[target]'))) {
+      if ((base as Any).namespaceURI === HTML_NS) {
+        return str((base as Any).getAttribute('target') ?? '');
+      }
+    }
+    return '';
+  };
+
   const followLink = (anchor: Any, userInitiated: boolean): boolean => {
     if (!anchor.hasAttribute('href')) return true;
     // a link in a document no longer fully active, one its frame has
@@ -50447,7 +50464,7 @@ export function installDom(
       return false;
     }
     auditLink(anchor);
-    const target = anchor.getAttribute('target') ?? '';
+    const target = linkTargetOf(anchor);
     if (!/^(|_self)$/i.test(target)) {
       // a frame of this document's that the target names hears it as its
       // own navigation; a window of its group goes where it is sent, and
