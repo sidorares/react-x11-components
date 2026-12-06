@@ -7740,6 +7740,11 @@ shorthand where the block declares all its longhands, as CSSOM serializes a
 declaration block, those of more longhands first: `border: 1px solid` with
 `border-top-width` changed after it is
 `border-width: 2px 1px 1px; border-style: solid; border-color: currentcolor; border-image: none`.
+A property a block declares twice is the block's once, by its last
+declaration, but that a normal one after an important one is dropped, as
+Blink and Gecko parse a block: `color: green; color: var(--x)` is
+`color: var(--x)`, and `color: red !important; color: blue` is
+`color: red !important`.
 `-webkit-border-radius` reads as `border-radius` does, in `el.style` and a
 computed style alike, but for two circular corners, which it writes as
 three: two values there are one ellipse, so `border-radius: 1px 2px` reads
