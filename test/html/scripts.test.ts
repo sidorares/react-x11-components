@@ -6372,6 +6372,29 @@ test('document.evaluate reads a path, predicates and functions, over XML and HTM
   });
 });
 
+test('a style element whose children change has another sheet, its old one owned by nothing, and a rule a page inserts keeps the sheet it has', async () => {
+  // WPT's the-style-element/mutations: HTML 4.2.6's children changed steps
+  // update its style block, whatever the change, a comment's or a text's
+  const doc = await hosted(
+    '<p id="out"></p><script>' +
+      'var r = [], make = function () { return document.body.appendChild(document.createElement("style")); };' +
+      'var s = make(), a = s.sheet; s.appendChild(new Comment()); r.push(a !== s.sheet, a.ownerNode === null, s.sheet.ownerNode === s);' +
+      'var c = s.lastChild, b = s.sheet; c.appendData("x"); r.push(b !== s.sheet);' +
+      's.textContent = ""; s.append("p {}", "q {}"); var n = s.sheet; s.normalize(); r.push(s.childNodes.length, n !== s.sheet);' +
+      'var k = s.sheet; s.appendChild(new DocumentFragment()); r.push(k === s.sheet);' +
+      'k.insertRule("div { color: red }", 0); r.push(k === s.sheet, s.sheet.cssRules.length);' +
+      'document.getElementById("out").textContent = r.join("|");' +
+      '</script>',
+  );
+  assert.equal(
+    doc.text('out'),
+    ['true', 'true', 'true', 'true', '1', 'true', 'true', 'true', '3'].join(
+      '|',
+    ),
+    doc.logs.join('\n'),
+  );
+});
+
 test('a rule inserted with anything after it is a syntax error, in a sheet of a style element and in one a script made', async () => {
   const doc = await hosted(
     '<style>p { color: rgb(0, 128, 0) }</style><p id="p">x</p><p id="out"></p><script>' +
