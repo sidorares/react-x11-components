@@ -9292,6 +9292,13 @@ export class DomHost {
         const doc = this._frameDocument(this._element(a));
         return doc ? this.idOf(doc) : 0;
       }
+      // whether an `<object>` or an `<embed>` holds a document it loaded,
+      // as a child navigable, asked without loading one: an image it shows
+      // is no navigable's (HTML 4.8.6, 4.8.7)
+      case 'holdsDocument': {
+        const doc = this._frames.get(this._element(a));
+        return !!doc && !this._s.mediaTypes.get(doc)?.startsWith('image/');
+      }
       // the referrer policy of a document of this tree's, which a frame's
       // session reads of the one it leaves (HTML 7.2.6.5): one the realm
       // holds already, whose `<meta>` it could read itself

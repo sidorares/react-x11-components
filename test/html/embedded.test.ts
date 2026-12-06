@@ -2081,6 +2081,49 @@ scripted(
 );
 
 scripted(
+  "a named object or embed that holds a document is that document's window to the window's named access, and one that holds none is the element",
+  async () => {
+    // WPT html/infrastructure/urls/resolving-urls/query-encoding, the
+    // nested browsing contexts: HTML 7.3.3, a child navigable's target name
+    const { until } = await framing(
+      `<object name="none"></object><script>
+        addEventListener('DOMContentLoaded', () => {
+          const o = document.createElement('object');
+          const e = document.createElement('embed');
+          o.name = 'o';
+          e.setAttribute('name', 'e');
+          document.body.append(o, e);
+          let left = 2;
+          const done = () => {
+            if (--left) return;
+            console.log('named ' + [
+              window.o === o.contentWindow,
+              window.e.document.documentElement.localName,
+              window.none === document.querySelector('object[name=none]'),
+            ].join(','));
+          };
+          o.onload = done;
+          e.onload = done;
+          o.data = 'feed.atom';
+          e.src = 'page.xhtml';
+        });
+      </script>`,
+      {
+        'feed.atom': {
+          type: 'application/atom+xml',
+          body: `<feed xmlns="http://www.w3.org/2005/Atom"><title>x</title></feed>`,
+        },
+        'page.xhtml': {
+          type: XHTML_TYPE,
+          body: `<html ${XHTML}><body/></html>`,
+        },
+      },
+    );
+    await until('named true,html,true');
+  },
+);
+
+scripted(
   'an embed loads only while it is rendered, and nothing shows something else in its place',
   async () => {
     const still = `<svg ${SVG} width="20" height="20"><rect width="20" height="20" fill="#00ff00"/></svg>`;
