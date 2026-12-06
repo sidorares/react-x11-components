@@ -1971,7 +1971,10 @@ function isSelector(s: string, supports = false): boolean {
         !(
           d === ':' &&
           (s[i + 1] !== ':'
-            ? USER_ACTIONS.test(readIdent(s, i + 1).value) ||
+            ? // no pseudo-class follows a `::slotted()` (CSS Scoping 1,
+              // 3.2.2), not a user action's either: WPT's parse-slotted
+              (shadowed !== 'slotted' &&
+                USER_ACTIONS.test(readIdent(s, i + 1).value)) ||
               (shadowed === 'part' &&
                 !STRUCTURAL.test(readIdent(s, i + 1).value)) ||
               (transition &&
@@ -2075,6 +2078,14 @@ function isSelector(s: string, supports = false): boolean {
           ) {
             return false;
           }
+          // a `::slotted()` takes one compound selector, and nothing else
+          if (
+            element &&
+            lower === 'slotted' &&
+            !listedSelectorsFit(lower, s.slice(i + 1, end - 1))
+          ) {
+            return false;
+          }
           // `::picker()` and `::scroll-button()` name what they are of
           if (
             supports &&
@@ -2086,6 +2097,7 @@ function isSelector(s: string, supports = false): boolean {
           }
           i = end;
         } else if (!element && NEEDS_ARGUMENT.has(lower)) return false;
+        else if (element && lower === 'slotted') return false;
         else if (supports && element && ELEMENT_ARGUMENT.has(lower)) {
           return false;
         }
