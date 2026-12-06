@@ -38575,6 +38575,7 @@ export function installDom(
             : bytes[0] === 0xff && bytes[1] === 0xfe
               ? 'utf-16le'
               : null;
+      this._encoding = bom ? bom.toUpperCase() : 'UTF-8';
       if (bom) return new TextDecoder(bom).decode(bytes);
       const named = (type: Any): string | undefined =>
         /;\s*charset\s*=\s*"?([^";\s]+)/i.exec(type ?? '')?.[1];
@@ -38609,10 +38610,17 @@ export function installDom(
         }
       }
       if (!charset && !sniff) return new TextDecoder().decode(bytes);
-      return String(
+      // the host answers the encoding it decoded in, a line before the text
+      const answer = String(
         call('decodeResponse', base64OfBytes(bytes), charset ?? '', sniff),
-      ).slice(1);
+      );
+      const line = answer.indexOf('\n');
+      this._encoding = answer.slice(1, line);
+      return answer.slice(line + 1);
     }
+    /** What `_decode` decoded the body in last, which a document response
+     *  is in (XHR 3.6.9, "document response"). */
+    _encoding = 'UTF-8';
     get responseXML(): Any {
       const type = this.responseType;
       if (type !== '' && type !== 'document') {
@@ -38647,8 +38655,11 @@ export function installDom(
       if (!html && !xml) return null;
       if (html && this.responseType === '') return null;
       let made: Any;
-      if (html) made = wrap(Number(call('parseDocument', this._text)));
-      else {
+      if (html) {
+        made = wrap(
+          Number(call('parseDocument', this._text, undefined, this._encoding)),
+        );
+      } else {
         const id = call('parseXml', this._text, essence, 'strict');
         if (id === null || id === undefined || id === '') return null;
         made = wrap(Number(id));

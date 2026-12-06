@@ -9552,6 +9552,8 @@ export class DomHost {
       }
       case 'parseDocument': {
         const doc = this._documentOf(text(a));
+        // a document response's bytes were in this (XHR 3.6.9)
+        if (typeof c === 'string') this._s.encodings.set(doc, c);
         if (typeof b === 'string') {
           const kept = this._sanitized(doc.children, b);
           doc.children.splice(0, doc.children.length, ...kept);
@@ -11237,7 +11239,11 @@ export class DomHost {
             : text(c) === 'html'
               ? metaEncoding(bytes)
               : null;
-        return `=${decodeInEncoding(bytes, text(b) || sniffed)}`;
+        const label = text(b) || sniffed;
+        // the encoding it is in on a line of its own, for a document
+        // response to be in it
+        const name = (label && encodingOf(label)) || 'UTF-8';
+        return `=${name}\n${decodeInEncoding(bytes, label)}`;
       }
       case 'formEncoding':
         return formEncoding(this._element(a), this._encodingOf(this.document));
