@@ -23,7 +23,7 @@ import {
   offsetComposed,
   offsetLonghands,
 } from './passive-properties.js';
-import { lengthIn, parseTransform } from './transform.js';
+import { lengthIn, parseTransform, webkitLengths } from './transform.js';
 import { parseMathFactor } from './calc.js';
 import { parseFilter } from './filter.js';
 import { borderImageTakes, cascadeTakes, maskShorthandTakes } from './style.js';
@@ -57,7 +57,7 @@ import {
   imageSetResolutionsOk,
 } from './image-text.js';
 import { crossFadeSyntax, gradientSyntax } from './gradient-syntax.js';
-import { specifiedMath } from './math.js';
+import { mathNumber, specifiedMath } from './math.js';
 import { CALC_SIZE, calcSizeSpecified } from './calc-size.js';
 import {
   ANIMATION_LONGHANDS,
@@ -392,6 +392,9 @@ export function specifiedValue(
   ) {
     return undefined;
   }
+  // a number of pixels with no unit, where WebKit took one
+  // (`webkitLengths`)
+  value = webkitLengths(name, value);
   // the trigger properties (`triggers-specified.ts`)
   const trigger = triggerSpecified(name, value);
   if (trigger !== undefined) return trigger;
@@ -555,16 +558,20 @@ export function specifiedValue(
   }
   // a 3D transform's viewer (CSS Transforms 2, 7.1, 7.2): `none` or a
   // length no less than nought, and where it stands, a `<position>`
-  if (name === 'perspective') {
+  if (name === 'perspective' || name === '-webkit-perspective') {
     const word = value.trim();
     const lower = word.toLowerCase();
     if (CSS_WIDE.test(lower)) return undefined;
     if (lower === 'none') return 'none';
-    if (/\(/.test(word)) return undefined;
+    // a bare number is WebKit's alone, and never one a math function comes
+    // to (`webkitLengths`)
+    if (/\(/.test(word)) return mathNumber(word) ? null : undefined;
     const m = /^([+-]?(?:\d+\.?\d*|\.\d+)(?:e[+-]?\d+)?)([a-z]*)$/i.exec(word);
     if (!m || Number(m[1]) < 0) return null;
     if (!m[2]) return Number(m[1]) === 0 ? '0px' : null;
-    return parseLength(`1${m[2]}`, CHECK) === null ? null : undefined;
+    if (parseLength(`1${m[2]}`, CHECK) === null) return null;
+    // WebKit's bare number is kept as the length it is
+    return name === '-webkit-perspective' ? word : undefined;
   }
   if (name === 'perspective-origin') {
     const word = value.trim();
