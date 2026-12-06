@@ -12077,6 +12077,16 @@ function roundedRect(
     ctx.closePath!();
     return;
   }
+  // by more than a box's radii fitted to it can come to by rounding
+  if (
+    a + b > w + 0.5 ||
+    e + d > w + 0.5 ||
+    p + t > h + 0.5 ||
+    q + r > h + 0.5
+  ) {
+    pastItsBox(ctx, x, y, w, h, c, reverse);
+    return;
+  }
   if (!reverse) {
     moveTo(x + a, y);
     lineTo(right - b, y);
@@ -12096,6 +12106,55 @@ function roundedRect(
     curveTo(right - d * k, bottom, right, bottom - r * k, right, bottom - r);
     lineTo(right, y + q);
     curveTo(right, y + q * k, right - b * k, y, right - b, y);
+  }
+  ctx.closePath!();
+}
+
+/**
+ * A rounded rectangle whose curves reach past it, as `roundedRect` adds one:
+ * a padding edge's radius is the border's less the border's width (CSS
+ * Backgrounds 3, 5.2), which leaves a corner as wide as the border box where
+ * the corner beside it has none, and the padding box is narrower by the
+ * border across. What is inside is the rectangle and inside each curve,
+ * so each curve is laid down in short lines with every point kept in the
+ * rectangle: a point past a side is on it. As curves, the path ran past the
+ * rectangle, and a background clipped to the padding box was drawn in the
+ * border beside it (WPT's background-clip-padding-box-with-border-radius-003).
+ */
+function pastItsBox(
+  ctx: PaintContext,
+  x: number,
+  y: number,
+  w: number,
+  h: number,
+  c: Corners,
+  reverse: boolean,
+): void {
+  const [a, b, d, e] = c.x;
+  const [p, q, r, t] = c.y;
+  const right = x + w;
+  const bottom = y + h;
+  // each corner's centre, its radii, and the turn its curve starts at,
+  // clockwise from the top-left corner's left end
+  const corners: [number, number, number, number, number][] = [
+    [x + a, y + p, a, p, Math.PI],
+    [right - b, y + q, b, q, Math.PI * 1.5],
+    [right - d, bottom - r, d, r, 0],
+    [x + e, bottom - t, e, t, Math.PI / 2],
+  ];
+  const order = reverse ? [0, 3, 2, 1] : [0, 1, 2, 3];
+  let first = true;
+  for (const i of order) {
+    const [cx, cy, rx, ry, from] = corners[i];
+    const steps = Math.min(64, Math.max(4, Math.ceil(Math.max(rx, ry) / 4)));
+    for (let s = 0; s <= steps; s += 1) {
+      const turn = from + (((reverse ? steps - s : s) / steps) * Math.PI) / 2;
+      const px = Math.min(right, Math.max(x, cx + rx * Math.cos(turn)));
+      const py = Math.min(bottom, Math.max(y, cy + ry * Math.sin(turn)));
+      if (first) ctx.moveTo!(px, py);
+      else ctx.lineTo!(px, py);
+      first = false;
+    }
   }
   ctx.closePath!();
 }
