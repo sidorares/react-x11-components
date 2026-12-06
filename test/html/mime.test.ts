@@ -5,8 +5,10 @@ import assert from 'node:assert/strict';
 import { test } from 'node:test';
 
 import {
+  computedMimeType,
   determineNosniff,
   extractMimeType,
+  identifyUnknownType,
   parseMimeType,
   splitHeaderValue,
 } from '../../src/html/mime.js';
@@ -142,4 +144,92 @@ test('nosniff is the first of the X-Content-Type-Options values, split as Fetch 
       `a script, ${JSON.stringify(values)}`,
     );
   }
+});
+
+test('a navigation’s response is the type it says, or where it says nothing what its first bytes are, as MIME Sniffing’s rules identify an unknown type', () => {
+  const bytes = (s: string | number[]): Uint8Array =>
+    typeof s === 'string' ? new TextEncoder().encode(s) : new Uint8Array(s);
+  // [the head, what a document may be scripted from finds it to be, what
+  // anything else does]
+  const rows: [string | number[], string, string][] = [
+    ['<!DOCTYPE html><p>x', 'text/html', 'text/plain'],
+    ['  \n<html>', 'text/html', 'text/plain'],
+    ['<p>x', 'text/html', 'text/plain'],
+    ['<b>bold', 'text/html', 'text/plain'],
+    // a tag needs what ends one after it: `<br` is no `<b`
+    ['<bra', 'text/plain', 'text/plain'],
+    ['<!-- c -->', 'text/html', 'text/plain'],
+    ['<?xml version="1.0"?><a/>', 'text/xml', 'text/plain'],
+    ['%PDF-1.4', 'application/pdf', 'text/plain'],
+    ['%!PS-Adobe-3.0', 'application/postscript', 'application/postscript'],
+    // a byte order mark is text whatever follows it
+    [[0xef, 0xbb, 0xbf, ...bytes('<html>')], 'text/plain', 'text/plain'],
+    [[0xfe, 0xff, 0, 0x41], 'text/plain', 'text/plain'],
+    [[0xff, 0xfe, 0x41, 0], 'text/plain', 'text/plain'],
+    ['GIF89a', 'image/gif', 'image/gif'],
+    [
+      [0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a],
+      'image/png',
+      'image/png',
+    ],
+    [[0xff, 0xd8, 0xff, 0xe0], 'image/jpeg', 'image/jpeg'],
+    [
+      [...bytes('RIFF'), 1, 2, 3, 4, ...bytes('WEBPVP8 ')],
+      'image/webp',
+      'image/webp',
+    ],
+    [[...bytes('OggS'), 0], 'application/ogg', 'application/ogg'],
+    [[0x1f, 0x8b, 0x08, 0], 'application/x-gzip', 'application/x-gzip'],
+    [
+      [0, 0, 0, 0x18, ...bytes('ftypmp42'), 0, 0, 0, 0, ...bytes('isommp41')],
+      'video/mp4',
+      'video/mp4',
+    ],
+    ['plain words', 'text/plain', 'text/plain'],
+    ['', 'text/plain', 'text/plain'],
+    [
+      [0x41, 0x00, 0x42],
+      'application/octet-stream',
+      'application/octet-stream',
+    ],
+  ];
+  for (const [head, scriptable, not] of rows) {
+    const label = JSON.stringify(head);
+    assert.equal(identifyUnknownType(bytes(head), true), scriptable, label);
+    assert.equal(identifyUnknownType(bytes(head), false), not, label);
+  }
+  const page = bytes('<html><p>x');
+  const plain = bytes([0xef, 0xbb, 0xbf, ...bytes('Hello World!')]);
+  // what it says, whatever its bytes are
+  assert.equal(
+    computedMimeType([['Content-Type', 'text/plain']], page),
+    'text/plain',
+  );
+  assert.equal(
+    computedMimeType([['content-type', 'text/html; charset=utf-8']], plain),
+    'text/html',
+  );
+  // nothing, and the types that say nothing, are sniffed
+  assert.equal(computedMimeType([], page), 'text/html');
+  assert.equal(
+    computedMimeType([['Content-Type', '*/*']], plain),
+    'text/plain',
+  );
+  assert.equal(
+    computedMimeType([['Content-Type', 'unknown/unknown']], page),
+    'text/html',
+  );
+  assert.equal(
+    computedMimeType([['Content-Type', 'application/unknown']], page),
+    'text/html',
+  );
+  assert.equal(
+    computedMimeType([['Content-Type', 'nonsense']], page),
+    'text/html',
+  );
+  // and under `nosniff`, never as HTML
+  assert.equal(
+    computedMimeType([['X-Content-Type-Options', 'nosniff']], page),
+    'text/plain',
+  );
 });

@@ -10533,6 +10533,26 @@ test('querySelector and matches answer the pseudo-classes a browser does, where 
   assert.equal(doc.text('out'), 't|1|true|d|true|true|req|0|true');
 });
 
+test('a query of a hash that starts as no identifier does throws, as the hash is no ID selector', async () => {
+  // CSS Syntax 3, 4.3.1: `#123` is a hash token of the unrestricted type,
+  // which css-select took for an ID (WPT's escaped-eof)
+  const doc = await hosted(
+    '<a id="a" href="#1">a</a><b id="123">b</b><p id="out"></p><script>' +
+      'var r = [];' +
+      'function q(s) { try { return document.querySelectorAll(s).length; }' +
+      ' catch (e) { return e.name; } }' +
+      'r.push(q("#123"), q("#-1a"), q("b#2"), q(":is(#3)"));' +
+      'r.push(q("#\\\\31 23"), q("[href=\\"#1\\"]"), q("#-a"), q("#foo\\\\"));' +
+      'document.getElementById("out").textContent = r.join("|");' +
+      '</script>',
+  );
+  assert.equal(
+    doc.text('out'),
+    'SyntaxError|SyntaxError|SyntaxError|SyntaxError|1|1|0|0',
+    doc.logs.join('\n'),
+  );
+});
+
 test('an element’s querySelectorAll matches its selector against the whole document, and :scope is the element', async () => {
   // DOM 4.2.6: the selector is matched as it is in the document, and the
   // elements it finds that are under the element are the answer; only
@@ -18913,10 +18933,50 @@ test('a link and window.open aimed at a frame are the frame’s navigations, whi
   assert.deepEqual(doc.links, []);
 });
 
+test('a link whose target is empty goes where its document’s first <base target> says, as one with none does', async () => {
+  // WPT's base_multiple: the frame's link, `target=""`, was followed in its
+  // own frame, where all three engines take the first `<base target>`
+  const doc = await hosted(
+    '<iframe id="one" src="one.html"></iframe><iframe id="two" name="side" src="blank.html"></iframe>' +
+      '<p id="out"></p><script>' +
+      'var r = [], one = document.getElementById("one"), two = document.getElementById("two");' +
+      'var go = function () {' +
+      '  var a = one.contentDocument && one.contentDocument.getElementById("a1");' +
+      '  var t = two.contentDocument && two.contentDocument.title;' +
+      '  if (!a || t !== "t") return setTimeout(go, 10);' +
+      '  one.onload = function () { r.push("one"); };' +
+      '  two.onload = function () {' +
+      '    r.push("two " + two.contentWindow.location.pathname, one.contentWindow.location.pathname);' +
+      '    document.getElementById("out").textContent = r.join("|"); };' +
+      '  a.click();' +
+      '};' +
+      'go();' +
+      '</script>',
+    {
+      answer: (request) => ({
+        url: request.url,
+        status: 200,
+        statusText: 'OK',
+        redirected: false,
+        headers: [['content-type', 'text/html']],
+        body: request.url.endsWith('/one.html')
+          ? '<base target="side" href=""><base target="_self"><a id="a1" href="two.html" target="">a</a>'
+          : '<title>t</title>',
+      }),
+    },
+  );
+  assert.equal(
+    await settled(doc, 'out', (t) => t !== ''),
+    'two /dir/two.html|/dir/one.html',
+    doc.logs.join('\n'),
+  );
+});
+
 test('a target is a keyword, a frame’s name, or a new tab; window.open goes where its name says', async () => {
   const doc = await hosted(
     '<base target="_top"><iframe name="side"></iframe><iframe name="Side"></iframe>' +
       '<a id="own" target="side" href="a.html">a</a><a id="based" href="b.html">b</a>' +
+      '<a id="empty" target="" href="e.html">e</a>' +
       '<p id="out"></p><script>' +
       'var side = document.getElementsByName("side")[0];' +
       'side.onload = function () { side.onload = null;' +
@@ -18961,6 +19021,8 @@ test('a target is a keyword, a frame’s name, or a new tab; window.open goes wh
   // a link's own target, else the document's `<base target>`
   assert.equal(linkTarget(by('own'), document), 'side');
   assert.equal(linkTarget(by('based'), document), '_top');
+  // and an empty one is none
+  assert.equal(linkTarget(by('empty'), document), '_top');
   // which one in a drawing is not, in any of the three engines
   const drawn = new HtmlSource();
   drawn.setSource(

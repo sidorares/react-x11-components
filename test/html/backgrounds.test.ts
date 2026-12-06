@@ -1696,6 +1696,31 @@ test('a background is drawn at the size background-size gives it', async () => {
   assert.ok(tiles.every((op) => op.w === 20 && op.h === 20));
 });
 
+metric(
+  'a background tile under a pixel along an axis it repeats on is a pixel',
+  async () => {
+    // tiles a fifth of a pixel apart, 250,000 of them, are past what is
+    // drawn one by one, and the one tile drawn instead covered no pixel:
+    // the box was empty where browsers fill it with the image (WPT's
+    // background-size-near-zero-png)
+    const { result } = await renderWithBytes(
+      '<style>body{margin:0;background:#fff}div{width:100px;height:40px;' +
+        'background:url(g.png);background-size:0.2px 0.2px}</style>' +
+        '<div></div><div style="background-repeat:no-repeat"></div>',
+      { 'g.png': pixelsPng(50, 50, () => [0, 128, 0]) },
+    );
+    const at = async (x: number, y: number) => [
+      ...(await pixelsIn(result.ctx, { x, y, width: 1, height: 1 })).slice(
+        0,
+        3,
+      ),
+    ];
+    assert.deepStrictEqual(await at(50, 20), [0, 128, 0], 'repeated: filled');
+    // where it does not repeat it is the fifth of a pixel it is
+    assert.deepStrictEqual(await at(50, 60), [255, 255, 255], 'one: nothing');
+  },
+);
+
 /** `<Html>`'s paint options with no surface to keep a block of tiles on:
  *  the document drawn a tile at a time. */
 function withoutTileBlocks(el: HtmlViewNode): void {

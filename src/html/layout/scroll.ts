@@ -181,6 +181,13 @@ export function endOrigins(box: Box): [boolean, boolean] {
       if (row !== vertical) x = !x;
       else y = !y;
     }
+    // and `wrap-reverse` its cross axis, one line or many: its cross-start
+    // is where its block or inline axis ends (CSS Flexbox 1, 5.2; css-
+    // overflow/scrollable-overflow-transform-unreachable-region)
+    if (style.flexWrap === 'wrap-reverse') {
+      if (row !== vertical) y = !y;
+      else x = !x;
+    }
   }
   return [x, y];
 }

@@ -2840,8 +2840,9 @@ function idsUnder(root: Element): Map<string, Element> {
  * stands: it looks a reference up among the root's own elements, and draws
  * a `<symbol>` as its children where they are, with the `<use>`'s paint.
  * So one to an element outside the root — an icon sprite's, a hidden
- * `<svg>` of symbols at the top of the page — and one to a symbol with a
- * `viewBox` or a paint of its own are drawn from a copy (`copyTree`).
+ * `<svg>` of symbols at the top of the page — one to a symbol with a
+ * `viewBox`, a size or a paint of its own, and one that sizes the viewport
+ * of a symbol or an `<svg>` are drawn from a copy (`copyTree`).
  */
 function needsExpanding(root: Element): boolean {
   let ids: Map<string, Element> | null = null;
@@ -2855,9 +2856,20 @@ function needsExpanding(root: Element): boolean {
           ids ??= idsUnder(root);
           const target = ids.get(id);
           if (!target) return true;
+          const kind = localName(target.name);
           if (
-            localName(target.name) === 'symbol' &&
-            (viewBoxOf(target) || symbolOwn(target))
+            kind === 'symbol' &&
+            (viewBoxOf(target) ||
+              symbolOwn(target) ||
+              sizeGiven(target.attribs.width) ||
+              sizeGiven(target.attribs.height))
+          ) {
+            return true;
+          }
+          // a viewport the `<use>` sizes
+          if (
+            (kind === 'symbol' || kind === 'svg') &&
+            (sizeGiven(tag.attribs.width) || sizeGiven(tag.attribs.height))
           ) {
             return true;
           }
@@ -2949,13 +2961,40 @@ function elementById(top: ParentNode, id: string): Element | null {
 /** How deep a `<use>` may be of a `<use>`: one that reaches itself stops. */
 const USE_DEPTH = 8;
 
-/** A `<use>`'s `width` or `height`, in user units: a number, or a
- *  percentage of the viewport's; null for none, and for `auto`. */
-function useLength(value: string | undefined, of: number): number | null {
+/** Whether a `<use>`'s or a symbol's `width` or `height` sizes its
+ *  viewport: anything but none, `auto` or what is no length (SVG 2, 5.6.3). */
+function sizeGiven(value: string | undefined): boolean {
+  return sizeOf(value) !== null;
+}
+
+/** The viewport a nested `<svg>` makes in one of `[width, height]` user
+ *  units, which what it holds is of: its `viewBox`'s size where it has one,
+ *  else its `width` and `height`, a percentage of the viewport around it
+ *  and all of it where unset, as `SvgView`'s `_renderViewport` has it. */
+function nestedViewport(
+  el: Element,
+  attribs: Record<string, string>,
+  [pw, ph]: [number, number],
+): [number, number] {
+  const box = viewBoxOf(el);
+  if (box) return [box[2], box[3]];
+  const along = (value: string | undefined, of: number): number => {
+    const v = (value ?? '').trim();
+    const n = parseFloat(v);
+    if (!Number.isFinite(n)) return of;
+    return v.endsWith('%') ? (n / 100) * of : n;
+  };
+  return [along(attribs.width, pw), along(attribs.height, ph)];
+}
+
+/** A `width` or a `height` that sizes a viewport, as written, or null. */
+function sizeOf(value: string | undefined): string | null {
   if (value === undefined) return null;
-  const n = parseFloat(value);
-  if (!Number.isFinite(n) || n < 0) return null;
-  return value.trim().endsWith('%') ? (n / 100) * of : n;
+  const v = value.trim();
+  if (!v || v.toLowerCase() === 'auto' || !/^[+]?(?:\d|\.\d)/.test(v)) {
+    return null;
+  }
+  return v;
 }
 
 /** The transform that fits a `viewBox` into a viewport at `x`, `y`, as
@@ -3110,10 +3149,45 @@ function copyTree(
   const prefix = colon < 0 ? null : `${root.name.slice(0, colon)}:`;
   const strip = (name: string): string =>
     prefix && name.startsWith(prefix) ? name.slice(prefix.length) : name;
-  const diagonal = viewport
-    ? Math.sqrt((viewport[0] ** 2 + viewport[1] ** 2) / 2)
-    : 0;
+  /** The diagonal of the viewport a percentage of a radius is of. */
+  const diagonal = (): number =>
+    viewport ? Math.sqrt((viewport[0] ** 2 + viewport[1] ** 2) / 2) : 0;
   let ids: Map<string, Element> | null = null;
+  /** Whether the element being copied is in a `<symbol>`, whose viewport
+   *  is the one each `<use>` of it is in, which the copy does not know. */
+  let inSymbol = false;
+  /** The `<svg>` a `<use>` copies at its own size, and that size. */
+  let resizing: {
+    el: Element;
+    width: string | null;
+    height: string | null;
+  } | null = null;
+  /** Whether an element holds a percentage `SvgView` would read as the
+   *  number before it, by the element. */
+  const percents = new Map<Element, boolean>();
+  const holdsPercent = (el: Element): boolean => {
+    let found = percents.get(el);
+    if (found === undefined) {
+      found = false;
+      for (const child of el.children) {
+        if (child.type !== 'tag') continue;
+        const tag = child as Element;
+        if (OWN_UNITS.has(localName(tag.name))) continue;
+        for (const name in tag.attribs) {
+          if (PERCENT_OF[name] && tag.attribs[name].includes('%')) {
+            found = true;
+            break;
+          }
+        }
+        if (found || holdsPercent(tag)) {
+          found = true;
+          break;
+        }
+      }
+      percents.set(el, found);
+    }
+    return found;
+  };
   /** What each element copied so far hands on, root first: what a
    *  filtered element is drawn alone in. */
   const ancestry: Record<string, string>[] = [];
@@ -3144,9 +3218,30 @@ function copyTree(
     const symbol = localName(target.name) === 'symbol';
     const box = symbol ? viewBoxOf(target) : null;
     const kept = symbol ? symbolOwn(target) : null;
+    // a viewport the `<use>` sizes, or the symbol does (SVG 2, 5.6.3): a
+    // symbol's of its `width` and `height`, or the `<use>`'s where it has
+    // them, and an `<svg>`'s of the `<use>`'s over its own
+    const sized = sizeGiven(use.attribs.width) || sizeGiven(use.attribs.height);
+    const viewported =
+      symbol &&
+      (box !== null ||
+        sized ||
+        sizeGiven(target.attribs.width) ||
+        sizeGiven(target.attribs.height));
+    const resized = sized && localName(target.name) === 'svg';
+    // a percentage in a symbol or an `<svg>` is of the viewport the `<use>`
+    // is in, and `SvgView` reads one in a shape as the number before it
+    const placesHere =
+      resolve &&
+      viewport !== null &&
+      (symbol || localName(target.name) === 'svg') &&
+      holdsPercent(target);
     // one of the root's own that `SvgView` draws as it is: with no
-    // viewport to fit, no paint of a symbol's own, and no rule's styles
-    if (inside && !box && !kept && !shapes) return null;
+    // viewport to make, no paint of a symbol's own, no rule's styles and no
+    // percentage to work out where it is used
+    if (inside && !viewported && !resized && !kept && !shapes && !placesHere) {
+      return null;
+    }
     // what the rules give the copy, element by element
     const styles = shapes?.used?.get(use) ?? null;
     const attribs: Record<string, string> = {};
@@ -3156,30 +3251,13 @@ function copyTree(
     if (own) restyle(attribs, own);
     const x = parseFloat(use.attribs.x ?? '') || 0;
     const y = parseFloat(use.attribs.y ?? '') || 0;
-    let placed = '';
-    if (box && viewport) {
-      const width =
-        useLength(use.attribs.width, viewport[0]) ??
-        useLength(target.attribs.width, viewport[0]) ??
-        viewport[0];
-      const height =
-        useLength(use.attribs.height, viewport[1]) ??
-        useLength(target.attribs.height, viewport[1]) ??
-        viewport[1];
-      placed = fitTransform(
-        box,
-        x,
-        y,
-        width,
-        height,
-        svgAttr(target, 'preserveAspectRatio'),
-      );
-    } else if (x || y) placed = `translate(${x},${y})`;
+    const placed = x || y ? `translate(${x},${y})` : '';
     const transform = `${attribs.transform ?? ''} ${placed}`.trim();
     if (transform) attribs.transform = transform;
-    // a length in a symbol with a `viewBox` is of that, and left as it is
-    const within = resolve && !box;
+    // a length in a viewport the copy makes is of that
+    const within = resolve;
     const children: ChildNode[] = [];
+    const outer = viewport;
     if (symbol) {
       // The symbol is the top of the copy, and paints what is in it: its
       // attributes, and what the rules give it there. `SvgView` draws a
@@ -3189,17 +3267,52 @@ function copyTree(
       // the copy, as Chrome has it.
       const mine = styles?.get(target);
       const inner = hiddenIn(mine, hidden);
+      // a nested `<svg>`, which `SvgView` fits a `viewBox` into and cuts
+      // to (SVG 2, 5.6.3, as a symbol's UA `overflow: hidden` has it); a
+      // CSS `width` on either is none of this (w3c/svgwg#1059)
+      const port: Record<string, string> | null = viewported
+        ? {
+            width:
+              sizeOf(use.attribs.width) ??
+              sizeOf(target.attribs.width) ??
+              '100%',
+            height:
+              sizeOf(use.attribs.height) ??
+              sizeOf(target.attribs.height) ??
+              '100%',
+            overflow: svgAttr(target, 'overflow') ?? 'hidden',
+          }
+        : null;
+      // what is in it is of that viewport
+      if (port && viewport) viewport = nestedViewport(target, port, viewport);
       if (mine?.display !== 'none') {
         copyInto(children, target, within, depth + 1, inner, styles, size);
       }
+      viewport = outer;
       if (kept || mine) {
         const paints = { ...kept };
         if (mine) restyle(paints, mine);
         const group = new Element('g', paints, children.splice(0));
         children.push(group);
       }
+      if (port) {
+        const vb = svgAttr(target, 'viewBox');
+        if (vb !== undefined) port.viewBox = vb;
+        const fit = svgAttr(target, 'preserveAspectRatio');
+        if (fit !== undefined) port.preserveAspectRatio = fit;
+        children.push(new Element('svg', port, children.splice(0)));
+      }
     } else if (shown(target, hidden, styles)) {
+      // an `<svg>`'s viewport is the `<use>`'s size where it has one
+      if (resized) {
+        resizing = {
+          el: target,
+          width: sizeOf(use.attribs.width),
+          height: sizeOf(use.attribs.height),
+        };
+      }
       children.push(copy(target, within, depth + 1, hidden, styles, size));
+      resizing = null;
     }
     if (paintsWithContext(children)) {
       // the `<use>` is what a `context-fill` in it paints: it stays one, of
@@ -3511,6 +3624,14 @@ function copyTree(
       );
       placeBy(attribs, own, localName(el.name), el === root);
     }
+    if (resizing?.el === el) {
+      if (resizing.width !== null) attribs.width = resizing.width;
+      if (resizing.height !== null) attribs.height = resizing.height;
+      // and it is no longer the element its id names, which `SvgView`
+      // would find in place of the original for another `<use>`
+      delete attribs.id;
+      resizing = null;
+    }
     // its own font size, which an `em` in its lengths is of, written out
     // where `SvgView` would read it otherwise
     const size = fontSizeOf(attribs, inherited, lengths, (px) => {
@@ -3536,8 +3657,10 @@ function copyTree(
       for (const name in attribs) {
         const axis = PERCENT_OF[name];
         if (!axis) continue;
+        // `SvgView` works a percentage in a symbol out where it is used
+        if (inSymbol && attribs[name].includes('%')) continue;
         const of =
-          axis === 'x' ? viewport[0] : axis === 'y' ? viewport[1] : diagonal;
+          axis === 'x' ? viewport[0] : axis === 'y' ? viewport[1] : diagonal();
         const length = geometryLength(attribs[name].trim(), of, size, lengths);
         if (length !== null) attribs[name] = String(length);
       }
@@ -3582,7 +3705,17 @@ function copyTree(
       filters.set(f.url, found);
     }
     ancestry.push(handedOn(attribs));
+    // a nested `<svg>` is a viewport of its own, which what it holds is a
+    // percentage of, as `SvgView` has it: its `viewBox`'s size, or its own
+    const outer = viewport;
+    const wasInSymbol = inSymbol;
+    if (here && viewport && el !== root && localName(el.name) === 'svg') {
+      viewport = nestedViewport(el, attribs, viewport);
+    }
+    if (el !== root && localName(el.name) === 'symbol') inSymbol = true;
     if (!object) copyInto(children, el, here, depth, hidden, styles, size);
+    viewport = outer;
+    inSymbol = wasInSymbol;
     ancestry.pop();
     // an `<image>` is an object the document draws the image into
     const picture =
