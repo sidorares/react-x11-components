@@ -13681,6 +13681,14 @@ export function installDom(
       return r ? wrap(r[0]) : null;
     }
     focus(options?: Any): void {
+      // a label that is no focusable area itself hands the focus to its
+      // labeled control, as every engine's does, an inert label's too
+      // (crbug.com/242848, WPT's inert-label-focus)
+      if (this instanceof HTMLLabelElement && !focusAreaKind(this)) {
+        const control = this.control;
+        if (control && control !== this) control.focus(options);
+        return;
+      }
       // a host that delegates its focus hands it to what is in its tree,
       // and keeps it where it is in it already (HTML 6.6.3, the focusing
       // steps)
