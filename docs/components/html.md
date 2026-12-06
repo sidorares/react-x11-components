@@ -10851,6 +10851,12 @@ root's font size or line height reaches wherever the element is.
 `style()` asks a container's custom properties as `if()` does (see `if()`), of
 any element, since every element is a style container.
 Where none is the container a query asks for, the query holds nowhere.
+A query is answered for the size the last layout gave its container, and the
+document laid out again where an answer moved: four times, and on past that
+while each layout's answers move only inside the containers the one before
+moved, so fifty containers each sized by the query on the one around it come
+out each a pixel narrower; past the four, a layout whose answers move for an
+element moved before, or one around it, is the last.
 A feature in parentheses that no query knows, `(foo: bar)`, and a function
 that is none, `foo(bar)`, are a `<general-enclosed>`: the prelude is valid,
 and a query with one in it selects no container, as Chrome has it, so it holds
