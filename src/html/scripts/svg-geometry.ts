@@ -34,6 +34,9 @@ export interface SvgMeasure {
    *  none is laid out or a perspective draws it, which no matrix of the
    *  plane says, and `box` answers. */
   place?(svg: Element): SvgPlace | null;
+  /** `place` for an outermost `<svg>` a `<foreignObject>` holds, in the
+   *  object's user units from its corner; null for one in no object. */
+  foreignPlace?(svg: Element): SvgPlace | null;
   /** Whether a style hides an element, and all it holds, from the drawing. */
   hidden(el: Element): boolean;
   /** What one of a relative unit comes to in an element's style, or the
@@ -190,9 +193,40 @@ const isSvg = (el: Element): boolean => tag(el) === 'svg';
 /** The nearest `<svg>` above an element, or null. */
 function viewportOf(el: Element): Element | null {
   for (let at = el.parent; at; at = at.parent) {
-    if (at instanceof Element && isSvg(at)) return at;
+    if (!(at instanceof Element)) continue;
+    if (isSvg(at)) return at;
+    // what a `<foreignObject>` holds is HTML, and an `<svg>` in it is an
+    // outermost one (SVG 2, 5.1.2), whose viewport is its own box
+    if (tag(at) === 'foreignobject') return null;
   }
   return null;
+}
+
+/** The `<foreignObject>` an outermost `<svg>` is in, or null. */
+function objectAround(svg: Element): Element | null {
+  for (let at = svg.parent; at; at = at.parent) {
+    if (!(at instanceof Element)) continue;
+    if (tag(at) === 'foreignobject') return at;
+    if (isSvg(at)) return null;
+  }
+  return null;
+}
+
+/** Where an outermost `<svg>`'s drawing is (`SvgMeasure.place`): one a
+ *  `<foreignObject>` holds through the object's own screen CTM, from the
+ *  object's corner. */
+function placeOf(svg: Element, measure: SvgMeasure): SvgPlace | null {
+  const object = objectAround(svg);
+  if (!object) return measure.place?.(svg) ?? null;
+  const inner = measure.foreignPlace?.(svg);
+  const outer = inner && screenCtmOf(object, measure);
+  const at = inner && bboxOf(object, measure);
+  if (!inner || !outer || !at) return null;
+  return {
+    matrix: multiply(multiply(outer, [1, 0, 0, 1, at.x, at.y]), inner.matrix),
+    width: inner.width,
+    height: inner.height,
+  };
 }
 /** Where a viewBox goes in a viewport (SVG 2, 8.9), and how it is fitted. */
 function viewBoxFit(svg: Element, width: number, height: number): Matrix {
@@ -220,7 +254,7 @@ function viewportMatrix(svg: Element, measure: SvgMeasure): Matrix {
   const outer = viewportOf(svg);
   const em = measure.fontSize(svg);
   if (!outer) {
-    const box = measure.place?.(svg) ?? measure.box(svg);
+    const box = placeOf(svg, measure) ?? measure.box(svg);
     return viewBoxFit(svg, box?.width ?? 0, box?.height ?? 0);
   }
   const [pw, ph] = viewportSize(outer, measure);
@@ -237,7 +271,7 @@ function viewportSize(svg: Element, measure: SvgMeasure): [number, number] {
   if (box.length >= 4) return [box[2], box[3]];
   const outer = viewportOf(svg);
   if (!outer) {
-    const laid = measure.place?.(svg) ?? measure.box(svg);
+    const laid = placeOf(svg, measure) ?? measure.box(svg);
     return [laid?.width ?? 0, laid?.height ?? 0];
   }
   const [pw, ph] = viewportSize(outer, measure);
@@ -276,7 +310,7 @@ export function screenCtmOf(el: Element, measure: SvgMeasure): Matrix | null {
     svg = outer;
   }
   if (!svg) return null;
-  const place = measure.place?.(svg);
+  const place = placeOf(svg, measure);
   if (place) return multiply(place.matrix, out);
   const box = measure.box(svg);
   return box ? multiply([1, 0, 0, 1, box.x, box.y], out) : null;
