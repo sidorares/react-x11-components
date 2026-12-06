@@ -1657,18 +1657,20 @@ const QUERY_SCOPED = /:scope(?![\w-])/i;
  * its end is closed there, as CSS's tokenizer closes a string and a block at
  * the end of its input (CSS Syntax 3, 4.3; `[foo` and `:nth-child(1` are
  * selectors, WPT's missing-right-token and unclosed-constructs), and a `&`
- * with no rule around it is `:scope` (CSS Nesting 1, 2). What a string or an
- * attribute selector holds is left as it is.
+ * with no rule around it is `:scope` (CSS Nesting 1, 2). An escape at the
+ * end is U+FFFD, and nothing in a string (4.3.7): `#foo\` is an ID. What a
+ * string or an attribute selector holds is left as it is.
  */
 function closedSelector(text: string): string {
-  if (!/["'[(&]/.test(text)) return text;
+  if (!/["'[(&]|\\$/.test(text)) return text;
   let out = '';
   const open: string[] = [];
   let quote = '';
   for (let i = 0; i < text.length; i += 1) {
     const c = text[i];
     if (c === '\\') {
-      out += text.slice(i, i + 2);
+      if (i === text.length - 1) out += quote ? '' : '\uFFFD';
+      else out += text.slice(i, i + 2);
       i += 1;
     } else if (quote) {
       out += c;
@@ -3025,6 +3027,42 @@ export function cssRulesOf(
     out.push(atRule && !rule.endsWith('}') ? `${rule};` : rule);
   }
   return out;
+}
+
+/** Whether a selector has a hash that starts as no identifier does, outside
+ *  its strings and attribute selectors: `#123` and `#-1a` are hash tokens
+ *  of the unrestricted type, which no ID selector is (CSS Syntax 3, 4.3.1;
+ *  Selectors 4, 18), so a query of one throws, as css-select did not. The
+ *  cascade's parser refuses one already. WPT's escaped-eof. */
+function numericHash(selector: string): boolean {
+  if (!selector.includes('#')) return false;
+  for (let i = 0; i < selector.length; i += 1) {
+    const c = selector[i];
+    if (c === '\\') i += 1;
+    else if (c === '"' || c === "'") {
+      i += 1;
+      while (i < selector.length && selector[i] !== c) {
+        i += selector[i] === '\\' ? 2 : 1;
+      }
+    } else if (c === '[') {
+      // to the bracket's end, past its strings
+      i += 1;
+      while (i < selector.length && selector[i] !== ']') {
+        const q = selector[i];
+        if (q === '\\') i += 2;
+        else if (q === '"' || q === "'") {
+          i += 1;
+          while (i < selector.length && selector[i] !== q) {
+            i += selector[i] === '\\' ? 2 : 1;
+          }
+          i += 1;
+        } else i += 1;
+      }
+    } else if (c === '#' && /^-?\d/.test(selector.slice(i + 1, i + 3))) {
+      return true;
+    }
+  }
+  return false;
 }
 
 /** How a fragment is serialized (HTML 8.5.2): an empty attribute's value
@@ -12944,6 +12982,7 @@ export class DomHost {
       throw new Error('a pseudo-class given what it does not take');
     }
     if (!anPlusBValid(selector)) throw new Error('no An+B');
+    if (numericHash(selector)) throw new Error('a hash that is no identifier');
     // no namespace is declared for a query, so a prefix makes it none
     const qualified = qualifiedSelector(selector);
     if (qualified === null) throw new Error('an undeclared namespace prefix');
