@@ -42,7 +42,13 @@ import type {
   WrittenTrack,
 } from '../css/style.js';
 import { CONTAIN_LAYOUT, CONTAIN_PAINT } from '../css/style.js';
-import { Box, GRID_TRACKS, inOrder, isBlank } from './boxes.js';
+import {
+  Box,
+  GRID_AREA_WIDTH,
+  GRID_TRACKS,
+  inOrder,
+  isBlank,
+} from './boxes.js';
 import {
   FLEXED_HEIGHT,
   MIN_CONTENT_PROBE,
@@ -515,7 +521,16 @@ export function layoutGrid(
     boxes.some(wrapsNarrower)
       ? narrowestOfGrid(box, ctx)
       : 0;
-  const plan = planGrid(box, boxes, contentWidth, definite, sub);
+  // a probe of its narrowest is of no width of its own, which a `repeat()`
+  // is counted against its greatest width for
+  const plan = planGrid(
+    box,
+    boxes,
+    contentWidth,
+    definite,
+    sub,
+    ctx.probing && contentWidth === MIN_CONTENT_PROBE ? NaN : contentWidth,
+  );
   const { items, keepCols, keepRows } = plan;
   const cols = plan.cols;
   const rowDefs = plan.rows;
@@ -1341,6 +1356,9 @@ function planGrid(
   contentWidth: number,
   definite: number,
   sub: Subgrid | null,
+  /** The width its columns' `repeat()` is counted against: `contentWidth`,
+   *  but none for a probe of its narrowest. */
+  counted = contentWidth,
 ): Plan {
   const style = box.style;
   for (const child of boxes) {
@@ -1371,10 +1389,11 @@ function planGrid(
     ? inherited(sub.cols)
     : trackList(
         style.gridColumns,
-        contentWidth,
+        counted,
         colGap,
         undefined,
         leastAlong(box, false),
+        mostAlong(box, false),
       );
   const rowList = sub?.rows
     ? inherited(sub.rows)
@@ -1384,6 +1403,7 @@ function planGrid(
         rowGap,
         undefined,
         leastAlong(box, true),
+        mostAlong(box, true),
       );
   const explicitCols = sub?.cols
     ? sub.cols.lines.tracks
@@ -2043,6 +2063,10 @@ export function trackList(
   /** Where `width` is no size, the least the axis may come to: a
    *  `repeat()` is counted to fill that (`leastAlong`). */
   least = 0,
+  /** Where `width` is no size, the most the axis may come to, NaN for no
+   *  limit: a `repeat()` is counted to fit in that, or in `least` where
+   *  that is more (`mostAlong`). */
+  most = NaN,
 ): {
   tracks: GridTrack[];
   names: string[][];
@@ -2067,8 +2091,17 @@ export function trackList(
   const others = outer.reduce((sum, t) => sum + fixed(t), 0);
   const each = unit.reduce((sum, t) => sum + fixed(t), 0);
   let count = repetitions ?? 1;
-  if (repetitions === undefined && Number.isFinite(width) && each > 0) {
-    const room = width - others - gap * outer.length;
+  // with no size of its own, a greatest size is what it may not overflow,
+  // a least size more than that being what it comes to: `max-width:
+  // 300px` of 100px columns has three, where one repetition was counted
+  // (7.2.3.2, as every engine has a least size over a greatest)
+  const fits = Number.isFinite(width)
+    ? width
+    : Number.isFinite(most)
+      ? Math.max(most, least)
+      : NaN;
+  if (repetitions === undefined && Number.isFinite(fits) && each > 0) {
+    const room = fits - others - gap * outer.length;
     count = Math.max(1, Math.floor((room + gap) / (each + gap * unit.length)));
   } else if (repetitions === undefined && least > 0 && each > 0) {
     // with no size and a least one, as few as fill that (7.2.3.2)
@@ -2355,6 +2388,7 @@ export function layoutItem(
       ? (parent?.justifyItems ?? 'normal')
       : style.justifySelf;
   resolveEdges(child, area);
+  GRID_AREA_WIDTH.set(child, area);
   const margins = child.marginLeft + child.marginRight;
   const room = Math.max(0, area - margins);
   const subgrid = SUBGRIDS.get(child);
@@ -3036,6 +3070,22 @@ export function leastAlong(box: Box, rows: boolean): number {
     ? leastWidthInside(box) / ratio
     : leastHeight(box) * ratio;
   return Math.max(own, Number.isFinite(across) ? across : 0);
+}
+
+/**
+ * The most a grid's content box may come to along an axis, which a
+ * `repeat()` with no size to count against is counted to fit in (CSS Grid
+ * 1, 7.2.3.2): its `max-height`, a length or a percentage of a height, or
+ * its `max-width` where that is a length; NaN where it has none. A
+ * percentage `max-width` is of a width a probe of the grid's own is not
+ * told, and counts for nothing there.
+ */
+export function mostAlong(box: Box, rows: boolean): number {
+  if (rows) return greatestHeight(box) ?? NaN;
+  const { maxWidth, boxSizing } = box.style;
+  if (typeof maxWidth !== 'number') return NaN;
+  const edges = boxSizing === 'border-box' ? box.horizontalExtra : 0;
+  return Math.max(0, maxWidth - edges);
 }
 
 /** A grid's greatest content height where it has one, a length or a

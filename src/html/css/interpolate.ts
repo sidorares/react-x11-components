@@ -40,7 +40,6 @@ import {
   IDENTITY,
   multiply,
   primitive,
-  primitiveSolid,
   rotation,
   solidOf,
   turnAbout,
@@ -53,7 +52,6 @@ import type {
 } from './transform.js';
 import {
   IDENTITY4,
-  axisAngleOf,
   flatten4,
   interpolateMatrix4,
   isPlanar,
@@ -62,6 +60,9 @@ import {
 import type { Mat4 } from './transform3d.js';
 import type { Len, Pct } from './values.js';
 import { addPassive, mixPassive } from './passive-mix.js';
+import type { ShapeMix } from './passive-mix.js';
+import { computedShapeOf } from './style.js';
+import { shapeOutsideText } from '../computed.js';
 
 /**
  * The value of the computed style field `key` that is `q` of the way from
@@ -130,6 +131,7 @@ export function interpolateField(
         a as Record<string, string> | undefined,
         b as Record<string, string> | undefined,
         q,
+        mixOffsetShapes,
       );
     // `normal` is an oblique of nought, and runs to an oblique as one, the
     // angle beside it doing the running; `italic` goes over at the half
@@ -200,6 +202,12 @@ export function interpolateField(
       return interpolateRotate(a as Turn | null, b as Turn | null, q);
     case 'scale':
       return mix(a ?? NO_SCALE, b ?? NO_SCALE, q);
+    // a distance is no shorter than nothing, as an easing that overshoots
+    // takes one (CSS Transforms 2, 7.1: negative values are invalid)
+    case 'perspective':
+      return typeof a === 'number' && typeof b === 'number'
+        ? Math.max(0, a + (b - a) * q)
+        : undefined;
     case 'boxShadow':
       return interpolateShadows(
         a as readonly BoxShadow[] | null,
@@ -220,14 +228,11 @@ export function interpolateField(
       if (!a || !b || typeof a !== 'object' || typeof b !== 'object') {
         return undefined;
       }
-      const x = a as ClipPath;
-      const y = b as ClipPath;
-      const out = interpolateClipPaths(
-        { ...x, atGiven: undefined },
-        { ...y, atGiven: undefined },
-        q,
-      ) as ClipPath | undefined;
-      return out && { ...out, atGiven: !!(x.atGiven || y.atGiven) };
+      // without it, since a field of nothing runs to nothing (`mix`)
+      const { atGiven: givenX, ...x } = a as ClipPath;
+      const { atGiven: givenY, ...y } = b as ClipPath;
+      const out = interpolateClipPaths(x, y, q) as ClipPath | undefined;
+      return out && { ...out, atGiven: !!(givenX || givenY) };
     }
     case 'shapeImageThreshold':
       return typeof a === 'number' && typeof b === 'number'
@@ -585,6 +590,18 @@ function interpolateClipPaths(
   }
   return mix(a, b, q);
 }
+
+/** Two basic shapes of `offset-path` between, as `shape-outside` runs
+ *  them, written as its computed value writes them (`passive-mix.ts`). */
+const mixOffsetShapes: ShapeMix = (a, b, q) => {
+  const x = computedShapeOf(a);
+  const y = computedShapeOf(b);
+  if (!x || !y) return undefined;
+  const out = interpolateField('shapeOutside', x, y, q);
+  return out && typeof out === 'object'
+    ? shapeOutsideText(out as ClipPath, 1)
+    : undefined;
+};
 
 /**
  * A `clip-path` added onto another (CSS Shapes 1, 4.1, "basic shape
@@ -1369,9 +1386,55 @@ function interpolateRotate(
   const t = b ?? NO_TURN;
   const turn = turnBetween(s, t, q);
   if (turn) return turn;
-  const m = interpolateMatrix4(primitiveSolid(s), primitiveSolid(t), q);
-  const axis = axisAngleOf(m);
-  return axis ? turnAbout(axis[0], axis[1], axis[2], axis[3]) : undefined;
+  return turnOfQuaternion(
+    slerpTurns(quaternionOfTurn(s), quaternionOfTurn(t), q),
+  );
+}
+
+type Quaternion = [number, number, number, number];
+
+/** A turn as a quaternion: its axis of length one by the sine of half its
+ *  angle, and the cosine of half its angle. */
+function quaternionOfTurn(fn: Turn): Quaternion {
+  const [x, y, z, angle] = axisOf(fn);
+  const half = (angle * Math.PI) / 360;
+  const sin = Math.sin(half);
+  return [x * sin, y * sin, z * sin, Math.cos(half)];
+}
+
+/**
+ * Two turns' quaternions `q` of the way between, the first taken the other
+ * way round where the two are more than a half turn apart, so the way
+ * between is the shorter — as Blink slerps `rotate` (`Quaternion::Slerp`),
+ * and with it Firefox and WebKit. Past either end that decides which of a
+ * quaternion and its opposite comes out, which is the same turn about the
+ * axis the other way, and which a page reads: from `1 1 0 90deg` to
+ * `0 1 1 135deg` at 2 is `-0.52 0.29 0.81 208.96deg`, where the matrix of
+ * it, taken apart again, is `0.52 -0.29 -0.81 151.04deg`.
+ */
+function slerpTurns(a: Quaternion, b: Quaternion, q: number): Quaternion {
+  let from = a;
+  let cos = a[0] * b[0] + a[1] * b[1] + a[2] * b[2] + a[3] * b[3];
+  if (cos < 0) {
+    from = [-a[0], -a[1], -a[2], -a[3]];
+    cos = -cos;
+  }
+  cos = Math.min(1, cos);
+  const sin = Math.sqrt(1 - cos * cos);
+  if (sin < 1e-5) return a;
+  const half = Math.acos(cos);
+  const p = Math.sin((1 - q) * half) / sin;
+  const r = Math.sin(q * half) / sin;
+  return [0, 1, 2, 3].map((i) => p * from[i] + r * b[i]) as Quaternion;
+}
+
+/** The turn a quaternion is: about its axis, of length one, by twice the
+ *  angle its cosine is — more than a half turn where that is negative. */
+function turnOfQuaternion([x, y, z, w]: Quaternion): Turn {
+  const angle = (2 * Math.acos(Math.max(-1, Math.min(1, w))) * 180) / Math.PI;
+  const length = Math.hypot(x, y, z);
+  if (!(length > 1e-9)) return turnAbout(0, 0, 1, angle);
+  return turnAbout(x / length, y / length, z / length, angle);
 }
 
 /** A turn's axis, of length one, and its angle: no angle where the axis

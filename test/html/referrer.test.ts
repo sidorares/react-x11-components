@@ -438,6 +438,67 @@ test("what a fetched stylesheet names is asked for with the sheet as its referre
   });
 });
 
+test("a url()'s referrer-policy() is its image's own policy, over its sheet's, its element's and its document's, and its cross-origin() asks by CORS", async () => {
+  const asked = new Map<
+    string,
+    { referrer?: string; policy?: string; cors?: string }
+  >();
+  await render(
+    '<html><head><meta name="referrer" content="never">' +
+      '<link rel="stylesheet" href="https://b.example/a.css">' +
+      '<style>.w { background-image: url("https://a.example/w.png" ' +
+      'cross-origin(use-credentials) referrer-policy(unsafe-url)) }</style>' +
+      '</head><body><div class="x"></div><div class="w"></div>' +
+      '<img src="https://a.example/i.png" referrerpolicy="no-referrer" ' +
+      'style="background-image: url(\'https://a.example/b.png\' referrer-policy(origin))">' +
+      "<div style=\"background-image: image-set(url('https://c.example/s.png' " +
+      'cross-origin(anonymous) referrer-policy(same-origin)) 1x)"></div>' +
+      '</body></html>',
+    400,
+    {
+      baseUrl: 'https://a.example/',
+      onResource: (r: {
+        url: string;
+        kind: string;
+        referrer?: string;
+        referrerPolicy?: string;
+        cors?: { mode: string };
+      }) => {
+        asked.set(r.url, {
+          referrer: r.referrer,
+          policy: r.referrerPolicy,
+          cors: r.cors?.mode,
+        });
+        return r.url === 'https://b.example/a.css'
+          ? {
+              kind: 'stylesheet',
+              text: '.x { background-image: url("x.png" referrer-policy(origin)) }',
+              headers: [['Referrer-Policy', 'unsafe-url']],
+            }
+          : null;
+      },
+    },
+  );
+  // its sheet is still what referred it
+  assert.deepEqual(asked.get('https://b.example/x.png'), {
+    referrer: 'https://b.example/a.css',
+    policy: 'origin',
+    cors: undefined,
+  });
+  assert.deepEqual(asked.get('https://a.example/w.png'), {
+    referrer: undefined,
+    policy: 'unsafe-url',
+    cors: 'use-credentials',
+  });
+  assert.equal(asked.get('https://a.example/b.png')?.policy, 'origin');
+  assert.equal(asked.get('https://a.example/i.png')?.policy, 'no-referrer');
+  assert.deepEqual(asked.get('https://c.example/s.png'), {
+    referrer: undefined,
+    policy: 'same-origin',
+    cors: 'anonymous',
+  });
+});
+
 (SCRIPTS_CONTAINED ? test : test.skip)(
   "a frame a redirect took to another origin says it was referred as that last request was, under the frame's policy",
   async () => {

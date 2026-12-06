@@ -181,6 +181,7 @@ import {
   CUT_HEAD,
   BROKEN_BY,
   CUT_PIECES,
+  GRID_AREA_WIDTH,
   GRID_TRACKS,
   FIRST_LINE,
   layerMarks,
@@ -13383,6 +13384,11 @@ function areaSpan(
   // has not is then `auto`, its padding edge (9.1): `foo / 1` with no line
   // called `foo` runs from line 1 to the grid's end
   if (from !== null && to !== null && to < from) [from, to] = [to, from];
+  // and an end line that is its start is dropped, as in a grid item's
+  // placement (8.3.1), the area one track along: `grid-area: 1 / 1 / 1 / 1`
+  // is the first cell, as Chromium has it, where it was the grid's padding
+  // box (WPT's grid-items-percentage-paddings-015)
+  else if (from !== null && to === from) to = from + 1;
   if (!has(from)) from = null;
   if (!has(to)) to = null;
   const startOf = (t: number) => (rtl ? tracks[t][1] : tracks[t][0]);
@@ -13394,7 +13400,7 @@ function areaSpan(
         : edge
       : origin + (from < count ? startOf(from) : endOf(from - 1));
   const b =
-    to === null || to === from
+    to === null
       ? rtl
         ? edge
         : edge + size
@@ -15648,7 +15654,7 @@ function layoutContentWidth(box: Box): number {
 export function relativeOffset(box: Box): [number, number] {
   // an inset it inherited from a box an anchor placed is what that came to
   const style = PLACED_STYLE.get(box) ?? box.style;
-  const parentWidth = box.parent ? layoutContentWidth(box.parent) : 0;
+  const parentWidth = relativeWidthBase(box);
   const left = resolveOrNull(style.left, parentWidth);
   const right = resolveOrNull(style.right, parentWidth);
   // a percentage down is of a height the containing block sets, as a
@@ -15668,6 +15674,23 @@ export function relativeOffset(box: Box): [number, number] {
     bottom !== null && (top === null || (framed.any && putBackAcross(box)));
   const dy = fromBottom ? -bottom : (top ?? 0);
   return [dx, dy];
+}
+
+/**
+ * What a relative box's percentages across are of: its containing block's
+ * width, which a grid item's is its grid area's (CSS Grid 1, 6.2), and for
+ * any other box the content box of the box it is in. Taken of the grid's,
+ * `left: 5%` on an item of a 200px column of a 600px grid moved it 30px,
+ * where it moves 10.
+ */
+function relativeWidthBase(box: Box): number {
+  const parent = box.parent;
+  if (!parent) return 0;
+  if (parent.style.grid || parent.style.gridLanes) {
+    const area = GRID_AREA_WIDTH.get(box);
+    if (area !== undefined) return area;
+  }
+  return layoutContentWidth(parent);
 }
 
 /**
@@ -15719,7 +15742,7 @@ export function resolvedInsets(
       sides[2] = lent.bottom;
       sides[3] = lent.left;
     }
-    const across = box.parent ? layoutContentWidth(box.parent) : 0;
+    const across = relativeWidthBase(box);
     // a percentage on an inline box stays as it was written, as Chrome
     // answers it, and leaves the side opposite nothing to negate
     const written = (len: Len) => box.kind === 'inline' && isPct(len);

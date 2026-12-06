@@ -83,7 +83,13 @@ import {
   stretchKeyword,
 } from './css/values.js';
 import { colorFormText, rgbaOf } from './css/color.js';
-import { parseUrl, writtenFamilyText, resolutionOf } from './css/parse.js';
+import {
+  modifiedUrlText,
+  parseModifiedUrl,
+  parseUrl,
+  writtenFamilyText,
+  resolutionOf,
+} from './css/parse.js';
 import { closingParen } from './css/vars.js';
 import { gradientText } from './css/image-text.js';
 import { webkitRadiusText } from './css/borders-specified.js';
@@ -672,6 +678,10 @@ function imageText(text: string): string {
   const lower = text.toLowerCase();
   if (lower === 'none') return 'none';
   if (lower.startsWith('url(')) {
+    // and its request URL modifiers, in the grammar's order
+    const modified = parseModifiedUrl(text);
+    if (modified)
+      return modifiedUrlText(modified.url ?? '', modified.modifiers);
     const url = parseUrl(text);
     return url ? urlText(url) : text;
   }
@@ -800,6 +810,10 @@ function imageWords(text: string): string {
 
 /** A colour as a computed value serializes it, `currentcolor` as itself;
  *  null for a word that is no colour. */
+export function computedColorText(word: string): string | null {
+  return colorText(word);
+}
+
 function colorText(word: string): string | null {
   const parsed = parseColor(word);
   if (parsed === null) return null;
@@ -1017,7 +1031,7 @@ function clipPathText(path: ClipPath | null, scale: number): string {
  * where the value said it, and `rect()` and `xywh()` are the `inset()` they
  * come to, as Chromium writes them.
  */
-function shapeOutsideText(
+export function shapeOutsideText(
   shape: ClipPath | string | null,
   scale: number,
 ): string {

@@ -10,6 +10,7 @@ import { cleanup } from 'react-x11/test';
 
 import { preloadHtmlScripts } from '../../src/html/index.js';
 import { SCRIPTS_CONTAINED } from '../../src/html/scripts/engine.js';
+import { mediaListText } from '../../src/html/css/media-text.js';
 import { scriptedPage } from './harness.js';
 
 afterEach(cleanup);
@@ -903,6 +904,59 @@ test('the style attribute is the declaration block serialized, and a change that
     ['z-index: 40; invalid'],
     [''],
     'z-index: 33;',
+  ]);
+});
+
+nodeTest(
+  'a media query list is serialized as CSSOM serializes one, a query that is none as not all',
+  () => {
+    // what Chrome answers: WPT css/mediaqueries/match-media-parsing,
+    // aspect-ratio-serialization, mq-invalid-media-type-005 and -layer-002
+    const rows: [string, string][] = [
+      ['', ''],
+      ['  ', ''],
+      [' all , ALL ', 'all, all'],
+      [' ( color  ', '(color)'],
+      ['  color ), ( color', 'not all, (color)'],
+      [' , ', 'not all, not all'],
+      ['(min-width:0px)', '(min-width: 0px)'],
+      ['(aspect-ratio: 1/3)', '(aspect-ratio: 1 / 3)'],
+      ['(WIDTH>=600px)', '(width >= 600px)'],
+      ['(100px<width<=200px)', '(100px < width <= 200px)'],
+      ['(resolution: calc(1x + 2x))', '(resolution: calc(3dppx))'],
+      ['all and (orientation)', '(orientation)'],
+      ['NOT Screen and (color)', 'not screen and (color)'],
+      ['only screen', 'only screen'],
+      ['only (orientation)', 'not all'],
+      ['not not (orientation)', 'not all'],
+      ['(a) and (b) or (c)', 'not all'],
+      ['(a) and not (b)', 'not all'],
+      ['(a) or ((b) and (not (c)))', '(a) or ((b) and (not (c)))'],
+      ['not and', 'not all'],
+      ['layer', 'not all'],
+      ['screen and (foo: layer(bar))', 'screen and (foo: layer(bar))'],
+      ['(0px : width : 0px)', '(0px : width : 0px)'],
+      ['foo(bar)', 'foo(bar)'],
+    ];
+    assert.deepEqual(
+      rows.map(([query]) => [query, mediaListText(query)]),
+      rows,
+    );
+  },
+);
+
+test("matchMedia's media and a @media rule's conditionText are the list as CSSOM serializes it", async () => {
+  const out = await inPage(
+    '<style id="s">@media (min-width:0px) { @media not and { p { color: red } } }</style>',
+    `var outer = document.getElementById('s').sheet.cssRules[0];
+     return [matchMedia(' ( color  ').media, outer.conditionText,
+       outer.cssRules[0].conditionText, outer.media.mediaText];`,
+  );
+  assert.deepEqual(out, [
+    '(color)',
+    '(min-width: 0px)',
+    'not all',
+    '(min-width: 0px)',
   ]);
 });
 

@@ -2231,9 +2231,11 @@ export class HtmlViewNode extends Node {
                 ...request,
                 referrer: named.sheet,
                 // a sheet that says no policy is the default's, whatever
-                // its document's says
+                // its document's says, and a `url()` that says one is its
                 referrerPolicy:
-                  named.policy || 'strict-origin-when-cross-origin',
+                  (request.policyOfUrl && request.referrerPolicy) ||
+                  named.policy ||
+                  'strict-origin-when-cross-origin',
                 ...(named.opaque && { opaqueSheet: true }),
               }
             : request,

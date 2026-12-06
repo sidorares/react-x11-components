@@ -623,3 +623,42 @@ console.log('end');
   }
   assert.deepEqual(logs, ['3 1', 'end']);
 });
+
+test("an <?xml-stylesheet?> has its sheet, whose owner node is the instruction (CSSOM's LinkStyle), at a URL parsed in UTF-8", async () => {
+  const sheet = 'html { z-index: 3 }';
+  const logs: string[] = [];
+  const asked: string[] = [];
+  await renderX11(
+    h(Html, {
+      source: `<?xml-stylesheet href="a.css?q=&#xE5;"?><?other x?><html xmlns="${XHTML}"><head><script><![CDATA[
+var pi = document.firstChild, other = pi.nextSibling;
+console.log(pi.sheet === document.styleSheets[0], pi.sheet.ownerNode === pi,
+  pi.sheet.cssRules[0].style.zIndex, other.sheet, pi.sheet === pi.sheet);
+console.log('end');
+]]></script></head></html>`,
+      contentType: 'application/xhtml+xml',
+      charset: 'windows-1252',
+      baseUrl: PAGE,
+      onResource: ({ url }: { url: string }) => {
+        asked.push(url);
+        return url.includes('a.css')
+          ? { kind: 'stylesheet' as const, text: sheet }
+          : null;
+      },
+      scripts: {
+        log: (_level: string, text: string) => void logs.push(text),
+      },
+    }),
+    { backend: 'mock' as const },
+  );
+  const end = Date.now() + 1500;
+  while (Date.now() < end && !logs.includes('end')) {
+    await act(() => new Promise((r) => setTimeout(r, 10)));
+  }
+  assert.deepEqual(logs, ['true true 3 null true', 'end']);
+  // not in the document's windows-1252, which would write `%E5`
+  assert.ok(
+    asked.some((url) => url.endsWith('a.css?q=%C3%A5')),
+    asked.join(' '),
+  );
+});

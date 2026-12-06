@@ -195,7 +195,7 @@ metric(
   async () => {
     // CSS Grid 1, 9.1: the area between the lines it names, the grid's
     // padding edge where a line is auto — which `grid-column: 2` leaves its
-    // end line. Its offsets, its percentages and
+    // end line — and a track along where it names one line twice. Its offsets, its percentages and
     // its alignment were the grid's padding box's; a box deeper in the grid
     // is where its own flow put it
     const { node } = await render(
@@ -211,7 +211,9 @@ metric(
         'width:100%;height:100%"></div>' +
         '<div id="q" class="a" style="grid-column:2 / 3;inset:5px"></div>' +
         '<div id="s" class="a" style="width:20px;height:20px;' +
-        'justify-self:center;align-self:end"></div></div>',
+        'justify-self:center;align-self:end"></div>' +
+        '<div id="t" class="a" style="grid-area:2 / 2 / 2 / 2;' +
+        'width:100%;height:100%"></div></div>',
       700,
     );
     const el = view(node);
@@ -225,6 +227,10 @@ metric(
     assert.deepStrictEqual(rect('q'), [65, 5, 90, 80], 'a column, all rows');
     assert.deepStrictEqual(rect('s'), [340, 70, 20, 20], 'aligned in it');
     assert.deepStrictEqual(rect('d'), [60, 40, 350, 5], 'in the flow, deeper');
+    // an end line that is its start is dropped, and the area is a track
+    // along (8.3.1): it was the grid's padding box (WPT's
+    // grid-items-percentage-paddings-015)
+    assert.deepStrictEqual(rect('t'), [60, 40, 100, 40], 'one line twice');
   },
 );
 
@@ -283,6 +289,24 @@ test('an auto repetition counts a greatest size under its least one as the least
   assert.deepStrictEqual(at('b2'), [120, 20]);
   assert.deepStrictEqual(at('b3'), [0, 30]);
   assert.deepStrictEqual(at('c4'), [100, 40]);
+});
+
+test("a relatively positioned grid item's percentage offsets are of its grid area", async () => {
+  // CSS Grid 1, 6.2: an item's containing block is its grid area, across as
+  // much as down. `left: 5%` on an item of a 200px column of a 600px grid
+  // moved it 30px, of the grid's width (WPT's
+  // grid-items-relative-offsets-002)
+  const { node } = await render(
+    '<style>body{margin:0}.g{display:grid;width:600px;height:300px;' +
+      'grid:90px 60px/200px 150px}.g>div{position:relative}</style>' +
+      '<div class="g"><div id="a" style="left:5%;top:10%"></div>' +
+      '<div id="b" style="grid-area:2/2;right:30%;bottom:50%"></div></div>',
+    700,
+  );
+  const el = view(node);
+  const at = (id: string) => [boxOf(el, id).x, boxOf(el, id).y];
+  assert.deepStrictEqual(at('a'), [10, 9], 'a fraction of its 200px column');
+  assert.deepStrictEqual(at('b'), [155, 60], 'and of 150px from its right');
 });
 
 test('implicit tracks take the sizes of grid-auto-columns and -rows in turn, back from the explicit grid', async () => {
@@ -389,6 +413,54 @@ test('an auto repetition with no size to count against fills the least size, its
     'and through its ratio',
   );
   assert.strictEqual(boxOf(el, 'c').width, 110, 'a gap between them');
+});
+
+test('an auto repetition with no size to count against fits its greatest size, or its least where that is more', async () => {
+  // CSS Grid 1, 7.2.3.2: a `max-width` or a `max-height` the grid's own
+  // size is indefinite under is what the repetitions may not overflow, its
+  // narrowest and its widest as much as a block's stretch; where a least
+  // size is more, that. A `max-height: 200px` of 50px rows had one row,
+  // and a `width: min-content` grid one column (WPT's
+  // grid-auto-repeat-max-size-001 and grid-auto-repeat-min-max-size-001)
+  const { node } = await render(
+    '<style>body{margin:0}.g{display:grid;' +
+      'grid:repeat(auto-fill,50px)/repeat(auto-fill,100px)}' +
+      '.i{grid-area:-2/-2}</style>' +
+      '<div id="a" class="g" style="max-width:300px;max-height:200px">' +
+      '<div id="ai" class="i"></div></div>' +
+      '<div id="b" class="g" style="max-width:300px;max-height:200px;' +
+      'width:min-content;height:min-content"><div id="bi" class="i"></div></div>' +
+      '<div id="c" class="g" style="max-width:300px;width:max-content">' +
+      '<div id="ci" class="i"></div></div>' +
+      '<div id="d" class="g" style="float:left;max-width:100px;' +
+      'min-width:250px;max-height:50px;min-height:125px">' +
+      '<div id="di" class="i"></div></div>' +
+      '<div style="height:300px"><div id="e" class="g" ' +
+      'style="max-height:50%"><div id="ei" class="i"></div></div></div>',
+  );
+  const el = view(node);
+  const at = (id: string) => {
+    const b = boxOf(el, id);
+    return [b.width, b.height];
+  };
+  assert.deepStrictEqual(at('a'), [300, 200], 'three columns, four rows');
+  assert.deepStrictEqual(
+    [boxOf(el, 'ai').x, boxOf(el, 'ai').y],
+    [200, 150],
+    'the last cell',
+  );
+  assert.deepStrictEqual(at('b'), [300, 200], 'at its narrowest');
+  assert.strictEqual(boxOf(el, 'c').width, 300, 'and at its widest');
+  assert.deepStrictEqual(at('d'), [250, 125], 'its least sizes over them');
+  assert.deepStrictEqual(
+    [
+      boxOf(el, 'di').x - boxOf(el, 'd').x,
+      boxOf(el, 'di').y - boxOf(el, 'd').y,
+    ],
+    [100, 50],
+    'two columns and two rows',
+  );
+  assert.strictEqual(boxOf(el, 'e').height, 150, 'a percentage of a height');
 });
 
 test("a grid's gaps carry its rules, down its column gaps and across its row gaps", async () => {
