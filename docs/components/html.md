@@ -3745,6 +3745,10 @@ are read from `transform`, `viewBox` and each shape's own attributes
 element's font. Each element has its interface, `createSVGMatrix` and
 `createSVGPoint` among what an `<svg>` makes. A CSS transform on a shape does
 not count, since its matrices are read from the attribute.
+`getScreenCTM`, and a shape's `getBoundingClientRect`, go from the outermost
+`<svg>`'s content box through the CSS transforms of the boxes around it and
+its own, as Chromium composes them; one a perspective draws goes from the
+corner of the box around it, as before.
 An `<svg>`'s `getIntersectionList`, `getEnclosureList`, `checkIntersection` and
 `checkEnclosure` go by the boxes of what a pointer could hit, cut by the clip
 paths around each, a `<use>`'s the box of what it draws; a shape's stroke and
