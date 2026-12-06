@@ -391,6 +391,7 @@ import {
 } from './layout/block.js';
 import { containingParent } from './layout/multicol.js';
 import { subgridAxisOf } from './layout/css-grid.js';
+import { columnPartArea } from './layout/grid.js';
 import type { PlacedTransition } from './layout/block.js';
 import { setShapeImages } from './layout/float-shape.js';
 import {
@@ -11893,7 +11894,15 @@ export class HtmlViewNode extends Node {
   ): { first: Rect; all: Rect; each: Rect[] } | null {
     // a `<br>` is a break on a line, and no block: where the line has it
     if (box.kind !== 'inline' && box.kind !== 'text' && box.kind !== 'break') {
-      const rect = { x: box.x, y: box.y, width: box.width, height: box.height };
+      // a `<col>` or a `<colgroup>` is laid out as nothing, and measures as
+      // its columns across the rows (CSS Tables 3's bounding box)
+      const column = hasRect(box) ? null : columnPartArea(box);
+      const rect = column ?? {
+        x: box.x,
+        y: box.y,
+        width: box.width,
+        height: box.height,
+      };
       // a block broken across columns: its first piece is its first
       // fragment, which Blink measures its offsets from
       const pieces = columned.any ? COLUMN_PIECES.get(box) : undefined;

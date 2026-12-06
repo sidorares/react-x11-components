@@ -20,6 +20,30 @@ import type { LaidBox, PaintOp } from './harness.js';
 
 afterEach(cleanup);
 
+test('a column and a column group measure as their columns across the rows, as CSS Tables 3 assigns their boxes', async () => {
+  // WPT's css-tables/bounding-box-computation-1 and -2: a `<col>` is laid
+  // out as nothing, and measured as the cells that start and end in it
+  // and the rows' extent
+  const { node } = await render(
+    '<style>body{margin:0}td{padding:0;width:100px;height:40px}</style>' +
+      '<table style="border-spacing:10px"><colgroup id="g"><col id="a">' +
+      '<col id="b"></colgroup><col id="c"><tr><td></td><td></td><td></td>' +
+      '</tr><tr><td></td><td></td><td></td></tr></table>',
+  );
+  const el = view(node);
+  const rect = (id: string) => {
+    const r = el.elementRect(findById(el.document, id)!)!;
+    return [r.x, r.y, r.width, r.height];
+  };
+  assert.deepStrictEqual(rect('a'), [10, 10, 100, 90]);
+  assert.deepStrictEqual(rect('b'), [120, 10, 100, 90]);
+  assert.deepStrictEqual(rect('c'), [230, 10, 100, 90]);
+  assert.deepStrictEqual(rect('g'), [10, 10, 210, 90], 'its columns');
+  assert.strictEqual(el.elementRects(findById(el.document, 'c')!)?.length, 1);
+  const offset = el.offsetRect(findById(el.document, 'b')!)!;
+  assert.deepStrictEqual([offset.width, offset.height], [100, 90]);
+});
+
 test('an image told to be a column is drawn, as one told to be a cell is', async () => {
   // a column is not drawn, and an image that is one is an inline image
   const { node } = await render(
