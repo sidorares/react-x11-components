@@ -418,8 +418,10 @@ import { Feeds, feedTakes } from './feeds.js';
 import type { AppendParams } from './feeds.js';
 import { serve, unserve } from './loopback.js';
 import { PageContexts } from './gl.js';
+import { PageGPU } from './gpu.js';
 import { PageSources } from './media-sources.js';
 import type { HtmlGLOptions, HtmlWebGL } from '../webgl.js';
+import type { HtmlWebGPU } from '../webgpu.js';
 import { PagePeers } from './peers.js';
 import type { ChannelRelay } from './peers.js';
 import { PageTransports } from './transports.js';
@@ -1523,6 +1525,9 @@ export interface HostSeams {
   /** What a page's WebGL contexts draw through (`HtmlScripts`' `webgl`).
    *  Absent, they keep their state and draw nothing. */
   webgl?: HtmlWebGL;
+  /** What a page's `navigator.gpu` runs on (`HtmlScripts`' `webgpu`).
+   *  Absent, a page has no `navigator.gpu`. */
+  webgpu?: HtmlWebGPU;
   /** A thread's own GPU made a frame for the page process to show: its
    *  pixels go there, moved, under the number it knows them by. */
   shipFrame?(id: number): void;
@@ -3608,6 +3613,38 @@ export class DomHost {
       for (const listener of [...this._s.canvasListeners]) listener(element);
     },
   });
+  /** A page's WebGPU, where the host has an engine (`gpu.ts`). */
+  private readonly _gpu = new PageGPU({
+    webgpu: () => this._seams.webgpu,
+    pixels: (element, width, height) => {
+      let pixels = this._s.canvases.get(element);
+      if (!pixels || pixels.width !== width || pixels.height !== height) {
+        pixels = {
+          width,
+          height,
+          data: new Uint8ClampedArray(width * height * 4),
+          version: 0,
+        };
+        this._s.canvases.set(element, pixels);
+      }
+      return pixels.data;
+    },
+    drawn: (element) => {
+      const pixels = this._s.canvases.get(element);
+      if (pixels) pixels.version += 1;
+      for (const listener of [...this._s.canvasListeners]) listener(element);
+    },
+    element: (id) => {
+      try {
+        return id < 0 ? null : this._element(id);
+      } catch {
+        return null;
+      }
+    },
+    tell: (entry, value) => {
+      if (!this._disposed) this.entries?.call(entry, value);
+    },
+  });
   /** What each media element's source is being read for (`_mediaFetch`). */
   private _mediaFetches = new Map<
     Element,
@@ -5136,7 +5173,7 @@ export class DomHost {
 
   /** Whether a canvas's picture has nothing behind it show through. */
   canvasOpaque(element: Element): boolean {
-    return this._contexts.opaque(element);
+    return this._gpu.opaque(element) ?? this._contexts.opaque(element);
   }
 
   /** The alpha number of a canvas's pixels as they are, read as nothing
@@ -6225,6 +6262,7 @@ export class DomHost {
     this._feeds.dispose();
     this._mse.clear();
     this._contexts.dispose();
+    this._gpu.dispose();
     for (const body of this._bodies.values()) void body.return?.();
     this._bodies.clear();
     this._observers.clear();
@@ -11969,6 +12007,19 @@ export class DomHost {
             : '';
       case 'fetchSync':
         return this._syncRequest(text(a), Number(b));
+      // a page's WebGPU, where the host has an engine (`gpu.ts`)
+      case 'gpu':
+        switch (text(a)) {
+          case 'has':
+            return this._gpu.has();
+          case 'run':
+            this._gpu.run(text(b));
+            return null;
+          case 'ask':
+            this._gpu.ask(Number(b), text(c));
+            return null;
+        }
+        return null;
       // a page's WebGL contexts, where the host has a GL (`gl.ts`)
       case 'glOpen':
         return this._contexts.open(JSON.parse(text(a)) as HtmlGLOptions);

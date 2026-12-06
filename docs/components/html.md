@@ -1483,6 +1483,7 @@ since this component navigates nowhere by itself:
 | `permissions`    | none: nothing is granted  | What a page has been allowed (`HtmlPermissions`): what `navigator.permissions` and `Notification.permission` answer, and what guards a read of the clipboard. See below.         |
 | `visibility`     | none: always shown        | Whether the page's window is hidden (`HtmlVisibility`): what `document.visibilityState` answers, and a view transition under way is skipped as it is hidden.                     |
 | `webgl`          | none: draws nothing       | What a page's WebGL contexts draw through (`HtmlWebGL`). `await gpuWebGL()` is one, on the GPU through x11-dri. See below.                                                       |
+| `webgpu`         | none: no `navigator.gpu`  | What a page's `navigator.gpu` runs on: an object shaped like WebGPU's `GPU` (`HtmlWebGPU`). `await dawnWebGPU()` is one, Dawn's own `webgpu` package. See below.                 |
 | `cookies`        | none: no cookies          | What `document.cookie`, `navigator.cookieEnabled` and `cookieStore` read and write (`HtmlDocumentCookies`): a `CookieJar`, the one the network sends with. See below.            |
 | `storage`        | memory, per process       | Where `localStorage`, `sessionStorage`, IndexedDB and `caches` are kept (`HtmlStorage`). `HtmlProfile`'s keeps them on disk, shared by every process that opens it. See below.   |
 | `viewport`       | the pane around `<Html>`  | Where the page is shown, in CSS pixels.                                                                                                                                          |
@@ -2097,6 +2098,23 @@ them, and to another peer the host can reach.
   fonts, so an `OffscreenCanvas` there draws no text and measures it as a
   guess. The tentative parts of `TextMetrics`, `getSelectionRects` and its
   kin, are not there.
+- **WebGPU runs where the host hands it an engine**, `scripts.webgpu`, an
+  object shaped like WebGPU's `GPU` in the host's realm. With none a page has
+  no `navigator.gpu` and `getContext('webgpu')` is null, as in Firefox on
+  Linux, which a page that uses WebGPU tests for and survives. `await
+dawnWebGPU()` is one, Dawn's own `webgpu` package (an optional peer, 137 MB
+  with every platform's build), and null where it is not installed.
+  The page has classes of its own that record what it does; the host replays
+  that on the engine once a task, and what is asynchronous (`requestAdapter`,
+  `mapAsync`, `popErrorScope`, `onSubmittedWorkDone`) is answered later.
+  Validation is the engine's, so an error is reported through an error scope
+  or `uncapturederror`, never thrown where the page called.
+  A canvas's frame is read back a frame late: at the end of a task the
+  current texture is copied out and mapped, and the canvas shows the last
+  frame that landed.
+  Not yet: workers and `OffscreenCanvas`, `importExternalTexture`, and a
+  WebGPU canvas drawn into a 2d one or read with `toDataURL`.
+  `docs/prd-webgpu.md` is the design.
 - **WebGL draws where the host hands it a GL**, `scripts.webgl`, an
   `HtmlWebGL`. With none a context keeps the state a page sets and reads
   back and draws nothing, so a page written for a context still runs.

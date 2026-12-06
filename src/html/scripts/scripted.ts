@@ -51,6 +51,7 @@ import type { HtmlServiceWorkers } from '../service-workers.js';
 import { NO_MEDIA_DEVICES } from '../media-devices.js';
 import type { HtmlMediaDevices } from '../media-devices.js';
 import type { HtmlWebGL } from '../webgl.js';
+import type { HtmlWebGPU } from '../webgpu.js';
 import { NO_WEBRTC } from '../rtc.js';
 import type { HtmlWebRTC } from '../rtc.js';
 import { NO_WEBTRANSPORT } from '../transport.js';
@@ -511,6 +512,14 @@ export interface HtmlScripts {
    */
   webgl?: HtmlWebGL;
   /**
+   * What a page's `navigator.gpu` runs on: an object shaped like WebGPU's
+   * `GPU`, in the host's realm. Default none, and then a page has no
+   * `navigator.gpu`, as Firefox on Linux has none. `dawnWebGPU()` is one,
+   * Dawn's own `webgpu` package (an optional peer). A canvas's frames are
+   * read back a frame late: see `src/html/webgpu.ts`.
+   */
+  webgpu?: HtmlWebGPU;
+  /**
    * What keeps a page's service workers (`navigator.serviceWorker`, Service
    * Workers 1), where the page is a secure context: an `HtmlServiceWorkers`,
    * the one the host's `HtmlNetwork` was made with, so that a worker hears the
@@ -883,6 +892,7 @@ export function useScriptedHtml(
     webRTC: config.webRTC ?? NO_WEBRTC,
     mediaDevices: config.mediaDevices ?? NO_MEDIA_DEVICES,
     webgl: config.webgl,
+    webgpu: config.webgpu,
     cookies: config.cookies,
     storage: config.storage,
     drawsFrames: frames,

@@ -1,6 +1,12 @@
 # WebGPU in `<Html scripts>`
 
-> **Status: investigation, 2026-11-09.** No code. This is the feasibility
+> **Status: phases 0 to 2 as a proof of concept, 2026-12-06.** The seam
+> (`HtmlScripts.webgpu`, `dawnWebGPU()`), compute, and a canvas that presents
+> are in; psychoscript.com runs its WebGPU trip in the example browser. See
+> "Phase 0, measured" and "What the proof of concept left". Below that is the
+> investigation of 2026-11-09, unchanged.
+>
+> **Status then: investigation, 2026-11-09.** No code. This is the feasibility
 > half of a PRD: what each of core's backends has to stand a WebGPU on, what
 > npm has for an engine and for a WGSL compiler, what each would cost, and
 > the design and phases that follow from it. The first phase is a spike that
@@ -12,6 +18,47 @@
 none of it: `'gpu' in navigator` is false, which is what Firefox on Linux and
 every browser in an insecure context answer, and what pages are written to
 survive.
+
+## Phase 0, measured
+
+On a Mac (Apple Silicon, Metal 3), `webgpu` 0.6.2:
+
+| What                                    | Node 26                        | Bun 1.4          |
+| --------------------------------------- | ------------------------------ | ---------------- |
+| first `import('webgpu')`                | 598 ms cold, 5 ms warm         | 6 ms             |
+| `requestAdapter()`                      | 16 ms                          | 11 ms            |
+| a 256-element compute dispatch and read | 1.2 ms                         | 0.6 ms           |
+| a 512 by 512 render, copied and mapped  | 1.5 ms first, 0.3–0.5 ms after | 1.1, then 0.3 ms |
+| idle processor time, a device let go    | 0.2 ms over a second           | 11 ms over 1 s   |
+
+The process exits when the device is destroyed, with the `GPU` still
+referenced. **It loads under Bun**, against `wgpu-bun`'s README: no segfault
+on Bun 1.4, so one engine serves both runtimes. **`backend=null` is in the
+published build**: an adapter with an empty description whose device
+validates — a WGSL parse error is reported by an error scope — and maps
+zeros, which is what a test of the facade with no GPU wants. Linux and
+Windows are not measured yet.
+
+## What the proof of concept left
+
+- **The facade** (`src/html/scripts/webgpu.ts`) is every interface of WebGPU
+  as the page's own classes over a generic recorder: a method either tells the
+  engine something (`['c', …]`), makes an object the realm numbers at once
+  (`['n', …]`), or is asked and answered through `__gpu`. Web IDL's
+  conversions are not done: a descriptor is read with a `for…in` and Dawn
+  converts it on the host, so a type error is an `uncapturederror` and not a
+  throw where the page called.
+- **Bytes cross as base64.** psychoscript.com's art upload was 73 MB of text
+  through `copyExternalImageToTexture` in its first seconds.
+- **A frame is swizzled in JavaScript** from BGRA, as `straighten` does for
+  WebGL, on the host's thread.
+- In the in-process test server psychoscript.com runs at some 2 frames a
+  second, and 97% of that is the server compositing the window
+  (`render.js`): the replay and the facade are under 3%. A real window is
+  not measured yet.
+- **Not done**: workers and `OffscreenCanvas` (phase 3), `importExternalTexture`,
+  a WebGPU canvas read by `drawImage`, `toDataURL` or `createImageBitmap`
+  (the open question below), and the CTS (phase 4).
 
 ## The answer in short
 
