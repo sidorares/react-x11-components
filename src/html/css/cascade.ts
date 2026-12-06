@@ -14157,7 +14157,7 @@ const RESPONSE_LANGUAGE = new WeakMap<object, string>();
  * nothing else gives one: after a `lang`, an `xml:lang` and the
  * pragma-set default language (HTML 3.2.6.2). A header that names more
  * than one language, or two headers, which a network joins into one list,
- * names the first, as Blink reads it (WPT's the-lang-attribute-011),
+ * names the first, as every engine reads it (WPT's the-lang-attribute-011),
  * where a `<meta>` that names more than one names none (`pragmaLanguage`).
  * Kept by the document node, the parent of its root element. Whether that
  * moved the document's language.
