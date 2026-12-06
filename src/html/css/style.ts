@@ -659,8 +659,11 @@ const CSS_PIXELS: UnitContext = { em: 16, rem: 16, vw: 0, vh: 0, scale: 1 };
 /** A basic shape of `offset-path`'s computed value, without its box, read
  *  as `shape-outside` reads one, which writes it back the same way
  *  (`shapeOutsideText`); null where it is none. */
-export function computedShapeOf(text: string): ClipPath | null {
-  const shape = parseClipPath(text, CSS_PIXELS);
+export function computedShapeOf(
+  text: string,
+  ctx: UnitContext = CSS_PIXELS,
+): ClipPath | null {
+  const shape = parseClipPath(text, ctx);
   if (!shape || shape.shape === 'url' || shape.shape === null) return null;
   return { ...shape, box: 'margin-box', atGiven: saysWhere(text) };
 }
