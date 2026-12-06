@@ -669,6 +669,27 @@ test("getComputedStyle answers SVG's properties for every element, from rules, s
   );
 });
 
+test("a path's d in a rule or its style is the outline its length and points are of, over its attribute", async () => {
+  // SVG 2, 9.3.2: `d` is a property, and its attribute a presentation
+  // attribute under every rule. The drawing went by it, and the outline a
+  // page measured by the attribute alone, so a path whose `d` is in its
+  // `style` was 0 long, and one with both was its attribute's length
+  // (WPT's SVGPathElement.getTotalLength-01, getPointAtLength-04)
+  assert.deepEqual(
+    await run(
+      'const len = (id) => document.getElementById(id).getTotalLength();' +
+        'const at = document.getElementById("s1").getPointAtLength(150);' +
+        'return [len("s1"), len("s2"), len("s3"), len("s4"), at.x, at.y, tried(() => document.getElementById("s4").getPointAtLength(1))];',
+      '<style>#s2 { d: path("M 0 0 t 0 100") } #s4 { d: none }</style>' +
+        '<path id="s1" style="display: none; d: path(\'M0,0L100,0L100,100\')"/>' +
+        '<path id="s2" d="M 110,10 l 80,80 v -80 h -40" style="display: none"/>' +
+        '<path id="s3" d="M 0 0 h 30" style="d: var(--nothing, path(\'M 0 0 h 70\'))"/>' +
+        '<path id="s4" d="M 0 0 h 30"/>',
+    ),
+    [200, 100, 70, 0, 100, 50, 'throws InvalidStateError'],
+  );
+});
+
 test("a shape's length and its points are its outline's in no document as much as in one, and an empty one has no point", async () => {
   // SVG 2, 4.6.4: a shape a page made and put nowhere has an outline of its
   // attributes, which every engine measures, where this answered 0 and the

@@ -3762,6 +3762,8 @@ segment. `getTotalLength` is summed in single precision, as the engines
 measure a path and as its IDL's `float` has it.
 Its `getCTM` and `getScreenCTM` are its own `transform`, with no viewport
 above it to place it in.
+A path's `d` in a rule or its `style` is the outline it is measured by, over
+its attribute, `none` an empty one, as the drawing draws it.
 An `<svg>`'s `getIntersectionList`, `getEnclosureList`, `checkIntersection` and
 `checkEnclosure` go by the boxes of what a pointer could hit, cut by the clip
 paths around each, a `<use>`'s the box of what it draws; a shape's stroke and
@@ -7120,6 +7122,8 @@ is its own, or else its group's (CSS Tables 3, 3.8.3), as in Chrome, where CSS
 2.1 17.5.2.2 spread the group's width over its columns.
 A group with no `<col>` stands for each column it spans, and a fixed table
 takes the group's width for those and for no `<col>`, as Blink does.
+A column a `<col>` or a `<colgroup>` defines is one of the table's whether or not a cell starts in it (CSS Tables 3, dimensioning the grid), with the spacing beside it: two `<col style="width:50px">` over rows with no cells make a table 100px wide.
+In an auto table a column no cell starts in is merged into the one before it, as the engines merge it: one a `<td colspan>` spans with nothing else in it, and one a `<col>` defines past every cell with no width; a `<col>` keeps one a cell reaches, or one past every cell it sets a width for. A fixed table merges none, and a table with no rows has no columns.
 A percentage `width`, a cell's or a column's, is of the table's width less its
 `border-spacing` in either layout — CSS Tables 3's assignable table width, the
 spacing either side of every column out — as Blink takes it, so a `width: 50%`

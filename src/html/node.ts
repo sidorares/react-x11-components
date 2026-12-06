@@ -990,6 +990,9 @@ export interface DocumentInteraction {
   pressLanded(at: Element | null): void;
   controlValue(el: Element): string | boolean | null;
   setControlValue(el: Element, value: string | boolean): boolean;
+  /** A select's widget rendered again, for what no option's change says
+   *  (`HandleInternals.showSelection`). */
+  showSelection(el: Element): void;
   controlSelection(el: Element): FieldSelection | null;
   setControlSelection(el: Element, selection: FieldSelection): boolean;
   showPicker(el: Element): boolean;
@@ -10853,6 +10856,24 @@ export class HtmlViewNode extends Node {
       box: (svg) => this.elementRect(svg),
       place: (svg) => this._svgPlace(svg),
       foreignPlace: (svg) => this._foreignSvgPlace(svg),
+      // a path's `d` a rule or its `style` declares, over its attribute:
+      // asked of the cascade only where a rule gives a drawing anything
+      // (`stylesShapes`) or the path's own `style` may, since a hit test
+      // measures every path under the pointer and few declare theirs
+      pathData: (el) => {
+        const cascade = this._cascade;
+        if (!cascade) return null;
+        if (!cascade.stylesShapes && !/\bd\s*:/i.test(el.attribs.style ?? '')) {
+          return null;
+        }
+        const { normal, important } = cascade.declarationsOf(el);
+        if (![...normal, ...important].some((d) => d.prop === 'd')) return null;
+        const d = this.svgComputed(el)?.d;
+        if (d === undefined) return null;
+        if (d === 'none') return '';
+        const m = /^path\(\s*"((?:[^"\\]|\\.)*)"\s*\)$/.exec(d);
+        return m ? m[1].replace(/\\(.)/g, '$1') : null;
+      },
       unit: (el, unit) => {
         const style = el ? this._styleOf(el) : (this._cascade?.initial ?? null);
         let root: AnyNode | null = el;

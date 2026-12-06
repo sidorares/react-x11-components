@@ -25,6 +25,10 @@ export interface SvgMeasure {
     text: string,
   ): { width: number; ascent: number; descent: number };
   fontSize(el: Element): number;
+  /** A path's `d` where a rule or its `style` declares one, which is over
+   *  its attribute (SVG 2, 9.3.2): its path data, `''` for `none`; null
+   *  where none does, and the attribute is the path. */
+  pathData?(el: Element): string | null;
   /** Where an outermost `<svg>` was laid out, in CSS pixels. */
   box(svg: Element): Box | null;
   /** Where an outermost `<svg>`'s content box, which its drawing is in, is
@@ -563,7 +567,7 @@ export function shapeLines(el: Element, measure: SvgMeasure): number[][] {
   };
   switch (tag(el)) {
     case 'path':
-      return pathLines(attr(el, 'd') ?? '');
+      return pathLines(measure.pathData?.(el) ?? attr(el, 'd') ?? '');
     case 'rect': {
       // a negative size is an error, so `auto`, which for a rectangle is 0
       // (SVG 2, 10.2): a rectangle not drawn
