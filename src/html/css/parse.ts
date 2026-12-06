@@ -907,7 +907,7 @@ export function parseStylesheet(
           // understands or ignores per-declaration, so entering it is closer
           // to right than skipping it — but for a condition it can answer
           // false (`supportsCondition`)
-          if (supportsCondition(at.prelude) !== false) {
+          if (supportsCondition(at.prelude, undefined, names) !== false) {
             walk(at.block, media, layer, path, containers, origin + at.blockAt);
           }
         } else if (name === 'starting-style' && at.block !== null) {
@@ -1156,7 +1156,7 @@ export function parseStylesheet(
           );
         }
       } else if (name === 'supports') {
-        if (supportsCondition(item.prelude) !== false) {
+        if (supportsCondition(item.prelude, undefined, names) !== false) {
           deeper(selectors, item.block, media, layer, path, containers);
         }
       } else if (
@@ -5354,11 +5354,15 @@ export function supportsCondition(
    *  say: a page's `CSS.supports()`, which knows the properties a style
    *  has (`supportsDeclaration`). */
   declare?: (property: string, value: string) => boolean | null,
+  /** The namespaces the sheet's `@namespace` rules above the condition
+   *  declare, where it is a sheet's: a `selector()` naming a prefix none
+   *  of them declares is no selector (CSS Conditional 4, 3.1). */
+  names?: SelectorNamespaces,
 ): boolean | null {
   const answer = evaluateCondition(prelude, (name, inner) =>
     name === ''
       ? supportsDeclaration(inner, declare)
-      : supportsFunction(name, inner),
+      : supportsFunction(name, inner, names),
   );
   // no condition at all, and a test this cannot answer
   return answer === null ? false : (answer ?? null);
@@ -5366,13 +5370,21 @@ export function supportsCondition(
 
 /** A function a `@supports` condition tests: `selector()`, what a font or
  *  an at-rule is asked by, and any other false. */
-function supportsFunction(name: string, inner: string): Kleene {
+function supportsFunction(
+  name: string,
+  inner: string,
+  names?: SelectorNamespaces,
+): Kleene {
   switch (name) {
     // whether its argument is a selector, a `&` in it the scope (CSS
-    // Conditional 4, 3.1, CSS Nesting 1, 2); a relative one is none
+    // Conditional 4, 3.1, CSS Nesting 1, 2); a relative one is none, and
+    // so is one with a prefix the sheet declares no namespace for
     case 'selector': {
       const written = trimSelector(inner);
-      return !!written && isSelector(replaceNesting(written, ':scope'), true);
+      if (!written) return false;
+      const scoped = replaceNesting(written, ':scope');
+      if (!isSelector(scoped, true)) return false;
+      return !names || qualifiedSelector(scoped, names) !== null;
     }
     // an at-rule this reads (CSS Conditional 5, 2.2)
     case 'at-rule': {

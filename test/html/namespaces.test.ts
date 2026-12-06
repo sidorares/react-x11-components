@@ -281,6 +281,24 @@ test('@namespace takes its name and its URL with escapes, its last word on a pre
   }
 });
 
+test('@supports selector() takes a prefix only where an @namespace above it declares one', () => {
+  // WPT's at-supports-namespace-002: an @namespace after another rule
+  // declares nothing, so `y|x` is no selector, and was taken for one
+  const sheet = parseStylesheet(
+    `@namespace x "${XHTML}";@supports (color: red) {}@namespace y "${XHTML}";` +
+      '@supports selector(x|y) { .a { order: 1 } }' +
+      '@supports selector(y|x) { .b { order: 1 } }' +
+      '@supports not selector(y|x) { .c { order: 1 } }' +
+      '@supports selector(*|x) and selector(|x) { .d { order: 1 } }' +
+      '.e { @supports selector(y|x) { order: 1 } }' +
+      '.f { @supports selector(x|y) { order: 1 } }',
+  );
+  assert.deepEqual(
+    sheet.rules.map((r) => r.selector),
+    ['.a', '.c', '.d', '.f'],
+  );
+});
+
 test('a shadow tree’s host says no namespace of its own, and what a function holds does', async () => {
   const hits = async (sheet: string): Promise<string[]> => {
     const { result, node } = await render(
