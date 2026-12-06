@@ -3753,6 +3753,11 @@ ratio.
 `<svg>`'s content box through the CSS transforms of the boxes around it and
 its own, as Chromium composes them; one a perspective draws goes from the
 corner of the box around it, as before.
+A shape in no document has a length and points too, of its attributes, and
+a rectangle, a circle or an ellipse of no size has no path, so its
+`getPointAtLength` throws `InvalidStateError` as a path's does with no
+segment. `getTotalLength` is summed in single precision, as the engines
+measure a path and as its IDL's `float` has it.
 A path's `d` in a rule or its `style` is the outline it is measured by, over
 its attribute, `none` an empty one, as the drawing draws it.
 An `<svg>`'s `getIntersectionList`, `getEnclosureList`, `checkIntersection` and

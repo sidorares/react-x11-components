@@ -105,12 +105,14 @@ article, aside, footer, header, hgroup, main, nav, section, details,
 summary, dir, menu, center, marquee, dialog {
   display: block;
 }
-/* <map> is inline (HTML 15.3.1), so an <area> in it the author gives a
-   display of its own is drawn. <noscript> is not here: with scripting off
-   a noscript represents its children (HTML 4.12.2), an inline element like
-   any the sheet has no rule for */
-head, link, meta, style, script, title, base, template, param,
-source, track, col, colgroup, datalist, area, rp { display: none; }
+/* HTML 15.3.1's hidden elements. <map> is inline, so an <area> in it the
+   author gives a display of its own is drawn. <source> and <track> are not
+   in the standard's list, nor here: each is an inline box with nothing in
+   it, as WPT's hidden-elements has it. <noscript> is not here either:
+   with scripting off a noscript represents its children (HTML 4.12.2), an
+   inline element like any the sheet has no rule for */
+area, base, basefont, datalist, head, link, meta, noembed, noframes, param,
+rp, script, style, template, title, col, colgroup { display: none; }
 
 /* ruby (HTML 15.3.4, CSS Ruby 1, Appendix A): an annotation is half the
    size of its base, on a line of its own font's height, in the font's

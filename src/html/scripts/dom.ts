@@ -14036,8 +14036,9 @@ export function installDom(
       const p = point ?? {};
       return !!svgNumbers(this, 'inStroke', +(p.x ?? 0), +(p.y ?? 0))?.[0];
     }
+    /** A `float`, as its IDL has it (`floatLength`). */
     getTotalLength(): number {
-      return svgNumbers(this, 'length')?.[0] ?? 0;
+      return Math.fround(svgNumbers(this, 'length')?.[0] ?? 0);
     }
     getPointAtLength(distance: Any): Any {
       const n = svgNumbers(this, 'point', Number(distance));

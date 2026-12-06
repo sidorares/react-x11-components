@@ -542,6 +542,25 @@ test('a hidden input and a form straight in a table part are no box, whatever th
   assert.strictEqual(display('outside'), 'block');
 });
 
+test('the hidden elements are HTML 15.3.1’s list, with a source and a track inline boxes of nothing', async () => {
+  // WPT's hidden-elements: basefont, noembed and noframes are hidden, which
+  // they were not, and source and track are not, which they were
+  const { node } = await render(
+    '<p><source id="source"><track id="track"><basefont id="basefont">' +
+      '<span id="span"></span></p><div><noembed id="noembed">x</noembed>' +
+      '<noframes id="noframes">x</noframes><datalist id="datalist"></datalist></div>',
+  );
+  const el = view(node);
+  const display = (id: string) =>
+    el.computedStyle(findById(el.document, id)!)?.display;
+  assert.deepStrictEqual(
+    ['source', 'track', 'basefont', 'noembed', 'noframes', 'datalist'].map(
+      display,
+    ),
+    ['inline', 'inline', 'none', 'none', 'none', 'none'],
+  );
+});
+
 test('a details holds all but its summary in its ::details-content, and :open tells open from shut', async () => {
   const { node } = await render(
     '<style>body{margin:0}details::details-content{padding:5px;background:#00ff00}' +
