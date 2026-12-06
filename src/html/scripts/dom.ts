@@ -12499,22 +12499,49 @@ export function installDom(
     get outerHTML(): string {
       return String(call('html', this._id, true));
     }
+    // HTML 8.5's: an element with no parent is left as it is, and one whose
+    // parent is a document cannot be replaced
     set outerHTML(v: Any) {
-      call(
-        'adjacent',
-        this._id,
-        'beforebegin',
-        trustedString(v === null ? '' : v, 'TrustedHTML', 'Element outerHTML'),
+      const markup = trustedString(
+        v === null ? '' : v,
+        'TrustedHTML',
+        'Element outerHTML',
       );
+      const parent = this.parentNode;
+      if (!parent) return;
+      if (parent.nodeType === 9) {
+        throw new DOMException(
+          "Failed to set the 'outerHTML' property on 'Element': This element's parent is of type '#document'.",
+          'NoModificationAllowedError',
+        );
+      }
+      call('adjacent', this._id, 'beforebegin', markup);
       call('remove', this._id);
     }
+    // HTML 8.5: the position first, and nothing beside an element with no
+    // parent or a document's
     insertAdjacentHTML(where: Any, html: Any): void {
-      call(
-        'adjacent',
-        this._id,
-        str(where).toLowerCase(),
-        trustedString(html, 'TrustedHTML', 'Element insertAdjacentHTML'),
+      const markup = trustedString(
+        html,
+        'TrustedHTML',
+        'Element insertAdjacentHTML',
       );
+      const position = str(where).replace(/[A-Z]/g, (c) => c.toLowerCase());
+      if (position === 'beforebegin' || position === 'afterend') {
+        const parent = this.parentNode;
+        if (!parent || parent.nodeType === 9) {
+          throw new DOMException(
+            `Failed to execute 'insertAdjacentHTML' on 'Element': ${parent ? "The element's parent is of type '#document'." : 'The element has no parent.'}`,
+            'NoModificationAllowedError',
+          );
+        }
+      } else if (position !== 'afterbegin' && position !== 'beforeend') {
+        throw new DOMException(
+          `Failed to execute 'insertAdjacentHTML' on 'Element': The value provided ('${str(where)}') is not one of 'beforeBegin', 'afterBegin', 'beforeEnd', or 'afterEnd'.`,
+          'SyntaxError',
+        );
+      }
+      call('adjacent', this._id, position, markup, true);
     }
     insertAdjacentText(where: Any, text: Any): void {
       this.insertAdjacentElement(where, document.createTextNode(text));
