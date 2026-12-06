@@ -1469,6 +1469,33 @@ pressing(
 );
 
 pressing(
+  "a frame with no box takes no autofocus, and a candidate of the page's after it does",
+  async () => {
+    type Mounted = { focused?: boolean; props: { placeholder?: string } };
+    const { screen } = await import('react-x11/test');
+    // nothing in a frame that is not rendered is a focusable area, so its
+    // candidate is passed over (HTML 6.6.5): one taken for the focus went
+    // to no view, and ended the page's autofocus with nothing focused
+    await scene(
+      `<iframe style="display:none" srcdoc='<input placeholder="framed" autofocus>'></iframe><script>
+      setTimeout(() => document.body.insertAdjacentHTML("beforeend", '<input placeholder="page" autofocus>'), 300);
+    <\/script>`,
+    );
+    const end = Date.now() + 5000;
+    let found: Mounted | undefined;
+    for (;;) {
+      await settle(50);
+      found = screen.all(
+        (n) => (n as unknown as Mounted).props?.placeholder === 'page',
+      )[0] as unknown as Mounted | undefined;
+      if (found?.focused || Date.now() >= end) break;
+    }
+    assert.ok(found, 'the page drew no field');
+    assert.ok(found.focused);
+  },
+);
+
+pressing(
   'a sandbox with no allow-forms asks a form nothing, and a press on its button tells no submit',
   async () => {
     const s = await scene(

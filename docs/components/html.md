@@ -5681,6 +5681,9 @@ runs its CSS animations on a timeline of its own as `getComputedStyle`
 reads it, each from where it is first styled, since no paint shows it.
 Not yet: one a view draws is read with its animations at rest, a forwards
 fill at its end, where the view's timeline has them.
+Its container queries and container units read its containers as the view
+that draws it laid them out, and one on an axis no container has is the
+frame's viewport's.
 
 ## A page's canvas on the native context
 
@@ -8532,6 +8535,9 @@ change to the value after it (CSS Transitions 1, 3): it holds the value before
 through its delay, is eased by its timing function, and is interpolated field
 by field of the computed style, as an animation's frames are; `all` names
 every property that interpolates.
+A `font-size` and a `line-height` in transition are what the element's other
+lengths measure while they run: an `em` the size drawn, an `lh` the line
+height drawn.
 A property whose values do not interpolate, a keyword, goes over at once, but
 under `transition-behavior: allow-discrete`, which runs it and has it go over
 half way (CSS Transitions 2) — `content-visibility` and `display` being the
@@ -10278,6 +10284,8 @@ One under an `@media` block registers only where the block holds, and a
 resize that turns the block over registers again.
 A rule with no `syntax` or no `inherits`, or with no `initial-value` and a
 syntax other than `*`, registers nothing.
+An `initial-value` written with nothing, `initial-value: ;`, is the empty
+value, which `*` takes (csswg-drafts#9078) and no other syntax does.
 A page reads one as a `CSSPropertyRule` (4.2): its `name`, its `syntax` as
 written or `*` where it has none or one that is no syntax, its `inherits` or
 `true`, and its `initialValue` or null, which `cssText` writes in that order.

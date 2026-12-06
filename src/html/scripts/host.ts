@@ -1228,6 +1228,13 @@ export interface HandleInternals {
     scrollWidth?: number;
     scrollHeight?: number;
   } | null;
+  /** A size container's content box as the last layout left it, in CSS
+   *  pixels (`HtmlViewNode.containerSizeOf`): what a frame's document is
+   *  styled by on the page's side reads its containers by. Undefined where
+   *  no layout has said. */
+  containerSize?(
+    element: Element,
+  ): { width: number; height: number; vertical?: boolean } | null | undefined;
   /** Whether an element is drawn, as `checkVisibility` asks, faded to
    *  nothing or invisible where `asks` says to look
    *  (`HtmlViewNode.checkVisibility`). */
@@ -16251,12 +16258,49 @@ export class DomHost {
       const el = list.shift()!;
       const holder = documentHolding(el);
       if (!holder) continue;
-      if (holder !== this.document && !this._autofocusIn(holder)) continue;
+      if (holder !== this.document) {
+        if (!this._autofocusIn(holder)) continue;
+        // a frame's document no view draws has nothing to take the focus,
+        // which would be lost. One whose frame has a box waits for its view,
+        // as the flush waits on what blocks a document's scripts
+        // (`frameDrawn`); one whose frame has none, or that no frames are
+        // drawn for, is no focusable area, and is passed over (HTML 6.6.5)
+        if (!this._s.drawn.get(holder)) {
+          if (this._frameShown(holder) === false) continue;
+          list.unshift(el);
+          return 0;
+        }
+      }
       if (!focusableElement(el) || isInert(el)) continue;
       done();
       return this.idOf(el);
     }
     return 0;
+  }
+
+  /** Whether the frame `doc` is shown in has a box, which a view comes to
+   *  draw `doc` in: false where it has none, or no frames are drawn; null
+   *  while the document around it is yet to be drawn or laid out. */
+  private _frameShown(doc: Document): boolean | null {
+    const frame = this._frameOf.get(doc);
+    if (!frame || !this._seams.drawsFrames) return false;
+    const view = this._drawing(frame);
+    if (!view) return null;
+    this.flush();
+    if (view.elementRect(frame)) return true;
+    const around = treeRootOf(frame) as Document;
+    const root = around.children.find((n): n is Element => n.type === 'tag');
+    return root && view.elementRect(root) ? false : null;
+  }
+
+  /** A view came to draw `doc`, a frame's document with no realm of its
+   *  own: a candidate of the top-level document's that waited for one may
+   *  take the focus now (`_autofocusFlush`). */
+  frameDrawn(doc: Document): void {
+    const top = this._realmOf(this._topOf(doc));
+    if (top && !top._autofocused && top._autofocus?.length) {
+      top._wakeForAutofocus();
+    }
   }
 
   /**
@@ -16932,17 +16976,35 @@ export class DomHost {
     // and are read here at rest, a forwards fill at its end
     timeline.now = animationClock.now();
     cascade.timeline = this._s.drawn.has(doc) ? null : timeline;
+    // its containers are as big as the view that draws it laid them out,
+    // where one does (CSS Conditional 5, 3.1): with none, a `cqw` was the
+    // viewport's and a size query never matched
+    const drawn = this._s.drawn.get(doc) as
+      (HtmlHandle & Partial<HandleInternals>) | undefined;
+    cascade.laidOutSize = drawn?.containerSize
+      ? (e) => drawn.containerSize!(e)
+      : null;
     // what css-select kept of a tree is good while no tree changed
     if (this._foreignSeen !== this._s.foreignChanges) {
       this._foreignSeen = this._s.foreignChanges;
       treesChanged();
     }
-    const styleOf = (e: Element): ComputedStyle =>
-      cascade.styleFor(
-        e,
-        e.parent instanceof Element ? styleOf(e.parent) : cascade.initial,
-        false,
-      );
+    // each styled before what it holds, and kept for this read, which is
+    // where a container query or unit finds the container above it
+    const styled = new Map<Element, ComputedStyle>();
+    const styleOf = (e: Element): ComputedStyle => {
+      let style = styled.get(e);
+      if (!style) {
+        style = cascade.styleFor(
+          e,
+          e.parent instanceof Element ? styleOf(e.parent) : cascade.initial,
+          false,
+        );
+        styled.set(e, style);
+      }
+      return style;
+    };
+    cascade.stylesOf = (e) => styled.get(e);
     const style = styleOf(el);
     if (pseudo === 'before' || pseudo === 'after') {
       return cascade.pseudoComputedStyle(el, pseudo, style);
