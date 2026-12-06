@@ -250,6 +250,7 @@ import type { CanvasText } from '../canvas-text.js';
 import type { DocumentFontFace, FontMatch, WebFonts } from '../fonts.js';
 import type { FontFaceInit, Stylesheet } from '../css/parse.js';
 import { mediaListItems } from '../css/media-text.js';
+import { parseContainerPrelude } from '../css/containers.js';
 import {
   counterStyleDescriptorText,
   counterStyleDescriptorsWork,
@@ -9149,6 +9150,10 @@ export class DomHost {
       // (`mediaListItems`)
       case 'mediaItems':
         return mediaListItems(text(a)).join('\u0001');
+      // whether an `@container`'s prelude is one, as the cascade reads it
+      // (`parseContainerPrelude`): a rule it drops is in no `cssRules`
+      case 'containerPrelude':
+        return parseContainerPrelude(text(a)) !== null;
       // whether a selector's `An+B`s are what CSS reads as one
       case 'anPlusB':
         return anPlusBValid(text(a));

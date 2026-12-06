@@ -8790,6 +8790,8 @@ export class Cascade {
     el: Element,
     self: boolean,
   ): boolean {
+    // a `<general-enclosed>` in it selects no container (`unknown`)
+    if (query.unknown) return false;
     const found = this._containerFor(query, el, self);
     // no container is an unknown, and holds nowhere
     if (!found) return false;
