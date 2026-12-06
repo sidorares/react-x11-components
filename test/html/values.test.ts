@@ -1,6 +1,7 @@
 // <Html> — lengths, units, colours, calc() and its kin, custom properties.
 import { afterEach, test } from 'node:test';
 import assert from 'node:assert';
+import type { Box } from '../../src/html/layout/boxes.js';
 import { setFlagsFromString } from 'node:v8';
 import {
   act,
@@ -4294,7 +4295,9 @@ test('what a computed style reads from a box says so, by name and in camel case'
       'transform: translateX(10%); writing-mode: vertical-rl; direction: rtl"></div>' +
       // a grid, whose track lists are its tracks as laid out: of a template,
       // since a grid with neither one nor items reads `none`
-      '<div id="c" style="display: grid; grid-template: 1px / 1px"></div>',
+      '<div id="c" style="display: grid; grid-template: 1px / 1px"></div>' +
+      // and one with neither template, whose `grid-template` reads them
+      '<div id="d" style="display: grid"><i></i></div>',
   );
   const el = view(node);
   const lines = { tracks: 1, named: new Map(), names: [[], []], areas: [] };
@@ -4313,13 +4316,19 @@ test('what a computed style reads from a box says so, by name and in camel case'
       rowLines: lines,
       first: null,
       atNarrowest: 0,
-      lanes: { cols: [], rows: [], areas: [], items: [] },
+      // an item in it, so that a grid with no template reads its tracks
+      lanes: {
+        cols: [],
+        rows: [],
+        areas: [],
+        items: [boxOf(el, 'd') as unknown as Box],
+      },
     },
   });
   // what any of them reads from its box
   const names = new Set<string>(SHORTHAND_NAMES);
   const moved = new Set<string>();
-  for (const id of ['a', 'b', 'c']) {
+  for (const id of ['a', 'b', 'c', 'd']) {
     const { style } = boxOf(el, id) as unknown as { style: ComputedStyle };
     const one = cssomStyle(style, 1, box(0));
     const other = cssomStyle(style, 1, box(30));
@@ -5033,6 +5042,31 @@ const SHORTHAND_ROWS: readonly (readonly [string, string, string])[] = [
   ['font-variant', 'font-variant: unicase', 'unicase'],
   ['font-variant', 'font-feature-settings: "tnum"', 'normal'],
   ['font-variant', 'font-kerning: none', 'normal'],
+  // the templates as they compute where they say a track, the areas' strings
+  // each with its row's size (WPT's grid-template-important and
+  // grid-layout-properties)
+  ['grid-template', 'grid-template: none', 'none'],
+  [
+    'grid-template',
+    'grid-template: "test" max-content / max-content',
+    '"test" max-content / max-content',
+  ],
+  ['grid-template', 'grid-template: "a b" 100px / 50px', '"a b" 100px / 50px'],
+  [
+    'grid-template',
+    'grid-template: "a b" "a b" / 50px 50px',
+    '"a b" "a b" / 50px 50px',
+  ],
+  [
+    'grid-template',
+    'grid-template: [a] auto [b] auto [c] / [d] auto [e] auto [f]',
+    '[a] auto [b] auto [c] / [d] auto [e] auto [f]',
+  ],
+  [
+    'grid-template',
+    'display: grid; grid-template: 100px 100px / 200px 200px',
+    '100px 100px / 200px 200px',
+  ],
 ];
 
 test('a computed style reads each shorthand as Chrome does, from its longhands as they resolve', async () => {
