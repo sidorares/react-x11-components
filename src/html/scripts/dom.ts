@@ -28655,6 +28655,39 @@ export function installDom(
     }
   }
   idlAttributes(CSSContainerRule);
+  /** An `@property` rule (CSS Properties and Values 1, 4.2): its name and
+   *  descriptors as the host reads them, each its default where it is
+   *  missing or invalid (`property-rule.ts`). */
+  class CSSPropertyRule extends CSSRule {
+    _read?: { text: string; parts: Any[] };
+    _parts(): Any[] {
+      if (this._read?.text !== this._text) {
+        const answer = String(call('propertyRule', this._text));
+        this._read = {
+          text: this._text,
+          parts: answer ? JSON.parse(answer) : ['', '*', true, null, ''],
+        };
+      }
+      return this._read.parts;
+    }
+    get name(): string {
+      return this._parts()[0];
+    }
+    get syntax(): string {
+      return this._parts()[1];
+    }
+    get inherits(): boolean {
+      return this._parts()[2];
+    }
+    get initialValue(): string | null {
+      return this._parts()[3];
+    }
+    override get cssText(): string {
+      return this._parts()[4];
+    }
+    override set cssText(_v: Any) {}
+  }
+  idlAttributes(CSSPropertyRule);
   /** An `@view-transition` rule's descriptors as they parse (CSS View
    *  Transitions 2, 2.1): `navigation`, `auto` or `none`, and `types`,
    *  `none` or a list of idents, each `null` where the block has none
@@ -28844,6 +28877,9 @@ export function installDom(
     // a `@counter-style` names a counter style (CSS Counter Styles 3, 3)
     (/^@counter-style(?![\w-])/i.test(text) &&
       call('counterStyleName', conditionOf(text)) !== true) ||
+    // an `@property` names a custom property, and an initial value it has
+    // stands for itself under its syntax (CSS Properties and Values 1, 3)
+    (/^@property(?![\w-])/i.test(text) && call('propertyRule', text) === '') ||
     // an `@container`'s prelude is a list of conditions the cascade reads
     // (CSS Conditional 5, 3.1): one it refuses is no rule
     (/^@container(?![\w-])/i.test(text) &&
@@ -28986,6 +29022,7 @@ export function installDom(
     keyframes: CSSKeyframesRule,
     'position-try': CSSPositionTryRule,
     'counter-style': CSSCounterStyleRule,
+    property: CSSPropertyRule,
     page: CSSPageRule,
     namespace: CSSNamespaceRule,
   };
@@ -29403,7 +29440,7 @@ export function installDom(
       }
       // a rule the host would keep and CSS drops (`droppedRule`)
       if (
-        /^\s*@(?:view-transition|position-try|charset|import|namespace|layer|container|(?:-[a-z]+-)?keyframes)/i.test(
+        /^\s*@(?:view-transition|position-try|charset|import|namespace|layer|container|property|(?:-[a-z]+-)?keyframes)/i.test(
           text,
         ) ||
         (!/^\s*@/.test(text) && strayClose(preludeOf(text.trim())))
@@ -57058,6 +57095,7 @@ export function installDom(
     CSSMediaRule,
     CSSSupportsRule,
     CSSContainerRule,
+    CSSPropertyRule,
     CSSLayerBlockRule,
     CSSLayerStatementRule,
     CSSStartingStyleRule,
