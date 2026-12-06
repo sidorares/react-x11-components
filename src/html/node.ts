@@ -1003,7 +1003,9 @@ export interface DocumentInteraction {
   dragOver(drop: HtmlDrop): boolean;
   dragLeave(): void;
   dropHere(drop: HtmlDrop): Promise<boolean>;
-  focus(el: Element): boolean;
+  /** Focus `el` for a script, showing the focus as `visible` says where the
+   *  page said (FocusOptions' `focusVisible`). */
+  focus(el: Element, visible?: boolean): boolean;
   /** Tell the document an element has the focus before its widget or its
    *  stop is there to take it — a control just put in, an element a modal
    *  dialog gave back to as it closed — as a script's `focus()` tells it

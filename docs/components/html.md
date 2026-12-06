@@ -5806,6 +5806,8 @@ document was not a press, as Chrome, Firefox and WebKit decide it: a menu a
 click opens, whose script focuses its first link, draws no ring round it,
 where Tab and Enter, or no input yet, draw one. A modifier alone, and a
 chord with Ctrl, Alt or Meta, is no input that changes the answer.
+`focus({ focusVisible })` decides it where the page says, a field's as much
+as a button's (HTML 6.6.3), and the handle's `focus(el, visible)` the same.
 
 **A focus a script asks for is the keyboard's at once.** `focus()` is told
 before it returns, and what takes it for a control or a link may be a render

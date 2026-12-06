@@ -11108,7 +11108,10 @@ export class DomHost {
         // all, which a page focuses to find out whether it can.
         this._focusing = null;
         this._focusFixedUp = null;
-        if (this._handle.focus(el)) {
+        // whether the page asked for the focus to show, or not (FocusOptions'
+        // `focusVisible`), or left it to the document
+        const visible = b === undefined ? undefined : b === 1;
+        if (this._handle.focus(el, visible)) {
           // a stop the render to come mounts the box of, which core's focus
           // follows only then: the element has the focus now, as `focus()`
           // gives it before it returns, and brings it into view — a slide
@@ -11135,7 +11138,7 @@ export class DomHost {
             if (pending) this._focusing = null;
             // or taken back, as a press elsewhere takes a focus still owed
             if (pending && this._handle.activeElement !== el) return;
-            this._handle.focus(el);
+            this._handle.focus(el, visible);
           }, 16);
         }
         return null;
