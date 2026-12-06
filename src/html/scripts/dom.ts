@@ -272,6 +272,7 @@ export function installDom(
       op !== 'parsedForm' &&
       op !== 'selection' &&
       op !== 'fieldText' &&
+      op !== 'styleBlock' &&
       op !== 'fontFaces' &&
       op !== 'fontMatch' &&
       op !== 'encodeImage' &&
@@ -474,6 +475,7 @@ export function installDom(
     'willValidate',
     'selection',
     'fieldText',
+    'styleBlock',
     'active',
     'hasFocus',
     'log',
@@ -28940,6 +28942,13 @@ export function installDom(
     _owner: Any = null;
     /** Where a `<link>`'s came from (`loadedFrom`), or none. */
     _location: string | null = null;
+    /** A `<style>`'s that its element let go of (`sheetOf`), which has no
+     *  owner node from then on. */
+    _gone = false;
+    /** The `<style>`'s children changes it was made at, and the tree it was
+     *  last asked of (`sheetOf`). */
+    _block: number | undefined = undefined;
+    _blockAt = -1;
     /** The `@import` it is the sheet of, or none: no sheet a page
      *  constructed either. */
     _ownerRule: Any = null;
@@ -29013,7 +29022,7 @@ export function installDom(
     // an element taken out of its document takes its sheet with it (HTML
     // 4.2.6, "remove a CSS style sheet"): the sheet is no one's
     get ownerNode(): Any {
-      return this._owner?.isConnected ? this._owner : null;
+      return !this._gone && this._owner?.isConnected ? this._owner : null;
     }
     get href(): Any {
       if (this._ownerRule) {
@@ -29465,11 +29474,25 @@ export function installDom(
   const loadedFrom = new WeakMap<object, string>();
   const sheetOf = (el: Any): Any => {
     let sheet = ownedSheets.get(el);
+    // a `<style>` whose children changed has another sheet (HTML 4.2.6,
+    // "update a style block"), its old one owned by nothing; asked of the
+    // host only where an op moved the tree since it was last asked
+    if (sheet && sheet._block !== undefined && sheet._blockAt !== treeEpoch) {
+      sheet._blockAt = treeEpoch;
+      if (Number(call('styleBlock', el._id)) !== sheet._block) {
+        ownedSheets.delete(el);
+        sheet._gone = true;
+        sheet = undefined;
+      }
+    }
     if (!sheet) {
       sheet = new CSSStyleSheet();
       sheet._owner = el;
       if (el instanceof HTMLLinkElement) {
         sheet._location = loadedFrom.get(el) ?? str((el as Any).href);
+      } else if (el.localName === 'style') {
+        sheet._block = Number(call('styleBlock', el._id));
+        sheet._blockAt = treeEpoch;
       }
       // the host's, a `<link>`'s from the sheet it brought in
       sheet._rules = null;
