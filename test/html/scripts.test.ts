@@ -13556,6 +13556,41 @@ test('the first element put in with autofocus takes the focus at a rendering ste
   );
 });
 
+test("the page's autofocus takes nothing from a frame in it that has the focus", async () => {
+  // HTML 6.6.5, "flush autofocus candidates": where the top-level
+  // document's focused area is not the document itself, its candidates are
+  // done with, and the focus in a frame's document makes its frame that
+  // area (WPT's focusable-area-in-top-document)
+  const { text, logs } = await hostedFrames(
+    '<iframe id="f" srcdoc="<input><script>document.querySelector(&quot;input&quot;).focus();</script>"></iframe>' +
+      '<p id="out"></p><script>' +
+      'var f = document.getElementById("f"), tries = 0;' +
+      // once the frame's script has focused what is in it
+      'function go() {' +
+      '  if (document.activeElement !== f && ++tries < 100) return setTimeout(go, 20);' +
+      '  var r = [document.activeElement === f];' +
+      '  var input = document.createElement("input");' +
+      '  input.autofocus = true; document.body.append(input);' +
+      '  requestAnimationFrame(function () { requestAnimationFrame(function () {' +
+      '    r.push(document.activeElement === f, document.activeElement === input);' +
+      "    document.getElementById('out').textContent = r.join('|');" +
+      '  }); });' +
+      '}' +
+      'onload = go;' +
+      '</script>',
+    {},
+  );
+  assert.equal(
+    await until(
+      () => text('page', 'out'),
+      (t) => t !== '',
+      6000,
+    ),
+    'true|true|false',
+    logs.join('\n'),
+  );
+});
+
 test("an intercepted navigation's focus reset goes to the document's autofocus delegate as it stands at the end", async () => {
   // HTML, "potentially reset the focus": the first element with `autofocus`
   // that can take the focus then, else the body — not one disabled since,
