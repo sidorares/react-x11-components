@@ -8808,6 +8808,12 @@ the page — is drawn, in the colour of where it is used; a symbol's `viewBox`
 is fitted to the viewport the `<use>` gives it, its `width` and `height`, or
 all of the drawing, and what is in it inherits the symbol's own paint,
 `<symbol fill="…">`.
+A symbol's own `width` and `height` size its viewport where the `<use>` gives
+none, which is 100% of the viewport the `<use>` is in where neither does, and
+an `<svg>` a `<use>` draws takes the `<use>`'s `width` and `height` over its
+own (SVG 2, 5.6.3).
+A percentage in a symbol, an `<svg>` or a nested `<svg>` is of the viewport it
+is drawn in, never of the outermost one.
 The sprite may come after the icons, at the end of the body, and in a document
 that is still arriving (`partial`) an icon is drawn again as more of its
 symbol arrives, as a drawing is as more of itself does.
