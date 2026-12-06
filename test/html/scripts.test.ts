@@ -20657,6 +20657,25 @@ test('an animation runs for its timing, then its promise resolves and its finish
   );
 });
 
+test('an animation whose end comes before the callbacks of a frame another finished in finishes', async () => {
+  // A frame that finishes an animation runs its callbacks in a task after
+  // it, and an end timer that fires before that task asked for no frame,
+  // since one looked to be on its way: the animation never finished. A
+  // long task between A's end and its frame holds that frame past B's
+  // end, so B's end comes in between, as it does on a loaded machine.
+  const doc = await hosted(
+    '<div id="a">a</div><div id="b">b</div><p id="out"></p><script>' +
+      'var a = document.getElementById("a").animate({ opacity: [1, 0] }, 20);' +
+      'var b = document.getElementById("b").animate({ opacity: [1, 0] }, 60);' +
+      'b.onfinish = function () { document.getElementById("out").textContent = "b " + b.playState; };' +
+      'setTimeout(function () {' +
+      '  var t = performance.now(); while (performance.now() - t < 150) {}' +
+      '}, 28);' +
+      '</script>',
+  );
+  assert.equal(await settled(doc, 'out', (t) => t !== ''), 'b finished');
+});
+
 test('a menu that hides the panel it leaves once its fade ends shows one panel', async () => {
   // A mega menu's panels are `hidden="until-found"` under a `display:
   // block` of its own, each faded out with `animate()` and hidden again in
