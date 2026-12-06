@@ -10366,6 +10366,8 @@ untyped one is the empty string.
 One that reads itself, through others or not, has no value.
 A change to an attribute an `attr()` reads restyles the element, whether a
 rule or its own `style` reads it.
+A rule for a shape in a drawing reads the shape's own attribute, by its name
+in the case an SVG element keeps it; what a `<use>` copies reads none yet.
 Its name and its type may come from a `var()` — `attr(var(--field))`,
 `attr(data-w var(--unit))` — and are read once they are substituted; one that
 is no name and type then is its fallback.
