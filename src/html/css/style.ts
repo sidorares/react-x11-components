@@ -5808,7 +5808,7 @@ export function applyDeclaration(
       return;
     }
     case 'font-feature-settings': {
-      const settings = parseFeatureSettings(value);
+      const settings = parseFeatureSettings(value, ctx);
       if (settings !== null) style.fontFeatureSettings = settings;
       return;
     }
@@ -9817,17 +9817,32 @@ function parseFontVariant(
 
 /** `font-feature-settings`: `"tnum", "liga" 0, "ss01" on` as `tnum=1,…`,
  *  '' for `normal`, and null for a value that is neither. */
-function parseFeatureSettings(value: string): string | null {
+function parseFeatureSettings(
+  value: string,
+  ctx: UnitContext | null = null,
+): string | null {
   const v = value.trim();
   if (v.toLowerCase() === 'normal') return '';
   const pairs: string[] = [];
   for (const part of splitCommas(v)) {
-    const m = /^(["'])([\x20-\x7e]{4})\1(?:\s+(on|off|\d+))?$/i.exec(
-      part.trim(),
-    );
+    const m =
+      /^(["'])([\x20-\x7e]{4})\1(?:\s+(on|off|\d+|[a-z-]+\(.*\)))?$/is.exec(
+        part.trim(),
+      );
     if (!m) return null;
     const setting = (m[3] ?? 'on').toLowerCase();
-    const n = setting === 'on' ? 1 : setting === 'off' ? 0 : Number(setting);
+    // an integer a math function comes to is rounded to the nearest, and
+    // held at nought (CSS Values 4, 10.12): `"vert" calc(2)` is 2
+    const math = /\(/.test(setting) ? numberIn(setting, ctx) : null;
+    if (/\(/.test(setting) && math === null) return null;
+    const n =
+      math !== null
+        ? Math.max(0, Math.round(math))
+        : setting === 'on'
+          ? 1
+          : setting === 'off'
+            ? 0
+            : Number(setting);
     pairs.push(`${m[2]}=${n}`);
   }
   return pairs.join(',');
