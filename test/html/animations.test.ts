@@ -5493,6 +5493,35 @@ test('orphans, widows and a column count run as whole numbers no less than one',
   assert.strictEqual(interpolateField('zIndex', 10, 20, -3), -20);
 });
 
+test('a matrix of the plane runs through its skew across, as Chromium takes one apart', () => {
+  // WPT's transform-interpolation-005: CSS Transforms 1 leaves a matrix over
+  // once the turn and the scale are out of it, and runs that, where
+  // Chromium takes out a skew across and runs it with the scale
+  const ctx = { em: 16, rem: 16, vw: 0, vh: 0, scale: 1 } as never;
+  const list = (v: string) => parseTransform(v, ctx)!;
+  const at = (u: string, v: string, q: number) => {
+    const out = interpolateField('transform', list(u), list(v), q) as {
+      matrix: number[];
+    }[];
+    return out[0].matrix.map((n) => Math.round(n * 100) / 100 + 0);
+  };
+  // scaleY(7) to skewX(45deg) scaleX(7)
+  const from = 'matrix(1, 0, 0, 7, 0, 0)';
+  const to = 'matrix(7, 0, 1, 1, 0, 0)';
+  assert.deepStrictEqual(at(from, to, -1), [-5, 0, -13, 13, 0, 0]);
+  assert.deepStrictEqual(at(from, to, 1 / 3), [3, 0, 1.67, 5, 0, 0]);
+  assert.deepStrictEqual(at(from, to, 0.5), [4, 0, 2, 4, 0, 0]);
+  assert.deepStrictEqual(at(from, to, 2), [13, 0, -10, -5, 0, 0]);
+  // a skew down is a turn and a skew across, each run to none
+  const down = 'matrix(1, 0.36, 0, 1, 200, 200)';
+  const moved = 'matrix(1, 0, 0, 1, 200, 200)';
+  assert.deepStrictEqual(
+    at(down, moved, 0.5),
+    [1.02, 0.18, 0.01, 0.99, 200, 200],
+  );
+  assert.deepStrictEqual(at(down, moved, 2), [0.88, -0.32, 0, 1.13, 200, 200]);
+});
+
 test('a matrix that cannot be taken apart is a step, and accumulated onto is replaced, and a matrix in space accumulates in space', () => {
   // WPT's transform-matrix-composition: adding is putting the lists one
   // after the other, and accumulating is adding their parts (CSS
