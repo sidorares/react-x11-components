@@ -262,10 +262,10 @@ export function viewportUnit(
 const NUMBER_RE = new RegExp(`^${NUMBER_SRC}$`, 'i');
 
 /** A math function (CSS Values 4, 10): `calc()`, the comparisons, the
- *  stepped values, the trigonometric and exponential functions, and the
- *  signs. */
+ *  stepped values, the trigonometric and exponential functions, the
+ *  signs, and `progress()` (CSS Values 5, 10.1). */
 const MATH =
-  /^(?:-webkit-)?calc\(|^(?:min|max|clamp|round|mod|rem|sin|cos|tan|asin|acos|atan2?|pow|sqrt|hypot|log|exp|abs|sign)\(/i;
+  /^(?:-webkit-)?calc\(|^(?:min|max|clamp|round|mod|rem|sin|cos|tan|asin|acos|atan2?|pow|sqrt|hypot|log|exp|abs|sign|progress)\(/i;
 
 /**
  * Parse a length. Returns `null` for anything that is not one, which is how

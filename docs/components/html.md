@@ -9948,6 +9948,10 @@ kept as it was written.
 A `clamp()`'s bound may be `none` (CSS Values 5): `clamp(none, A, B)` is
 `min(A, B)` and `clamp(A, B, none)` is `max(A, B)`, in a colour's channel as
 much as in a length.
+`progress(A, B, C)` (CSS Values 5, 10.1) is a number, as specified and as
+computed: how far A is from B to C, three values of one type with no more than
+one dimension, held from 0 to 1 but where `no-clamp` before A says, and 0
+where B is C, or with `no-clamp` an infinity the way A lies.
 
 **`zoom`** (CSS Viewport 1, 5) scales every length under the element, a number
 or a percentage, and nested ones multiply.
