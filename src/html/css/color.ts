@@ -160,6 +160,28 @@ export function rgbaUnclipped(
   return read ? [read.rgb[0], read.rgb[1], read.rgb[2], read.a] : null;
 }
 
+/**
+ * A colour well's colour (HTML 4.10.5.1.16, "update a color well control
+ * color"): CSS's `<color>` parsed with no element, so `currentColor` and a
+ * system colour are their initial values, the light scheme's, as a
+ * canvas's are; then its channels, unclipped, in sRGB or in Display P3,
+ * and its alpha. Null where the text is no colour.
+ */
+export function colorWellRgba(
+  value: string,
+  space: 'srgb' | 'display-p3',
+): [number, number, number, number] | null {
+  let v = value.replace(/^[\t\n\f\r ]+|[\t\n\f\r ]+$/g, '');
+  v = v.replace(/(?<![\w-])currentcolor(?![\w-])/gi, 'black');
+  if (SYSTEM_COLOR.test(v)) v = systemColors(v, undefined);
+  if (LIGHT_DARK.test(v)) v = lightDark(v, 'light') ?? v;
+  const read = readRgba(v);
+  if (!read) return null;
+  const rgb =
+    space === 'srgb' ? read.rgb : (toPredefined(space, read.rgb) ?? read.rgb);
+  return [rgb[0], rgb[1], rgb[2], clamp01(read.a)];
+}
+
 function scaled(c: Triple, k: number): Triple {
   return [c[0] * k, c[1] * k, c[2] * k];
 }

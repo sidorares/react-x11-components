@@ -38,6 +38,7 @@ import {
 } from './dom.js';
 import type { HtmlChange } from './dom.js';
 import { resolveUrl } from './url.js';
+import { colorWellRgba } from './css/color.js';
 
 export type FormMethod = 'get' | 'post';
 
@@ -717,13 +718,53 @@ export function controlValue(
       return fieldNumber('datetime-local', raw) === null
         ? ''
         : normalizedDateTime(raw);
-    // a simple colour, in lower case, and black where it is none
-    case 'color':
-      return /^#[0-9a-f]{6}$/i.test(raw) ? raw.toLowerCase() : '#000000';
+    case 'color': {
+      const value = colorWellValue(el, raw);
+      // what a script set is sanitized again as `colorspace` and `alpha`
+      // change, from what it came to (HTML 4.10.5.1.16), as a range's is
+      // as its `max` does
+      if (typed !== undefined && TYPED.has(el)) TYPED.set(el, value);
+      return value;
+    }
     default:
       return raw;
   }
 }
+
+/**
+ * A colour well's value (HTML 4.10.5.1.16, "update a color well control
+ * color" and "serialize a color well control color"): any CSS colour, or
+ * opaque black where the text is none, made opaque but where `alpha` is
+ * given; and then, in limited sRGB, its channels held to sRGB's gamut and
+ * to bytes, written `#rrggbb` where it is opaque by `alpha`'s absence and
+ * as a `color(srgb …)` where it is not, or in Display P3 as a
+ * `color(display-p3 …)`, unclipped. An alpha is held to a byte in either.
+ */
+function colorWellValue(el: Element, raw: string): string {
+  const alpha = 'alpha' in el.attribs;
+  const p3 = (attr(el, 'colorspace') ?? '').toLowerCase() === 'display-p3';
+  const rgba = colorWellRgba(raw, p3 ? 'display-p3' : 'srgb') ?? [0, 0, 0, 1];
+  const a = alpha ? Math.round(rgba[3] * 255) / 255 : 1;
+  const tail = a < 1 ? ` / ${cssNumber(a)}` : '';
+  if (p3) {
+    const [r, g, b] = rgba.map(cssNumber);
+    return `color(display-p3 ${r} ${g} ${b}${tail})`;
+  }
+  const bytes = rgba
+    .slice(0, 3)
+    .map((v) => Math.round(Math.min(1, Math.max(0, v)) * 255));
+  if (!alpha) {
+    return `#${bytes.map((v) => v.toString(16).padStart(2, '0')).join('')}`;
+  }
+  const [r, g, b] = bytes.map((v) => cssNumber(v / 255));
+  return `color(srgb ${r} ${g} ${b}${tail})`;
+}
+
+/** A number as a `color()` writes it: to six places, no more. */
+const cssNumber = (n: number): string => {
+  const v = Number(n.toFixed(6));
+  return String(Object.is(v, -0) ? 0 : v);
+};
 
 /** A text with no ASCII white space at either end. */
 const stripped = (text: string): string =>

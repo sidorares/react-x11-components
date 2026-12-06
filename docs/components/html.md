@@ -3766,7 +3766,11 @@ Each outermost `<svg>`, an SVG document's root and one in a `<foreignObject>`
 among them, hears its own `load` after the window's, as Chromium dispatches
 it; an inner one hears none.
 `isPointInFill` and `isPointInStroke` go by the same outlines, the fill rule,
-the stroke's width, caps and dashes, and take every join as round. So does what
+the stroke's width, caps and dashes.
+A stroke's join is a miter while `stroke-miterlimit` allows it and a bevel
+past it, or round or a bevel as `stroke-linejoin` says; a dash ends as
+`stroke-linecap` says; and a `vector-effect: non-scaling-stroke` width is
+the screen's, as much narrower in user units as they are drawn larger. So does what
 a point over an inline drawing is over (`svgElementAt`): `elementFromPoint`,
 and every press, move and hover, find the shape drawn topmost there through
 the transforms around it, its fill where `pointer-events` asks for a
@@ -7170,6 +7174,7 @@ mode turns.
 `border-spacing` takes a length for the rows as well as the columns, and a
 table's `width` includes its borders, as HTML's rendering rules give every
 table `box-sizing: border-box`.
+A calculation in `border-spacing` that comes to less than nothing is clamped to nothing, where a negative length drops the declaration.
 Table cells in an inline box are an inline table, with the spaces either side
 of them kept.
 A table right to left — by `direction`, or HTML's `dir`, which is read as it —
