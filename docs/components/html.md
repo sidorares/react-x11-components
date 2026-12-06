@@ -7449,13 +7449,6 @@ clip or a rounded edge comes out off in those two.
 Where the context has no such mode — ntk's on a server below RENDER 0.11 — the
 box is drawn as `normal`, and so is an inline box, whose text is drawn on its
 block's lines, and a box larger than a surface can be.
-`background-blend-mode` blends each of a box's background layers with the
-layers under it and the background colour, by the same modes, in an isolated
-group of its own (CSS Compositing 1, 6): the layers are painted on a surface
-the size of the border box with nothing under them, which is drawn over the
-page as it is, so no layer blends with what is behind the box.
-Not yet: a background with a border shape, whose area reaches past the border
-box, and one painted through its text, are drawn as `normal`.
 A box that blends is never lifted onto a layer of its own — `will-change` — a
 property named in it makes the box what a value of the property other than its
 initial one would (CSS Will Change 1, 2): a stacking context for `opacity`, a

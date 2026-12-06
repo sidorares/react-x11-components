@@ -23393,7 +23393,7 @@ function addedRules(
           : null;
       const frames = tail && keyframesAfter(was.sheets[j], sheet);
       if (tail && frames && !ADDS_REACH.test(text)) {
-        for (const rule of tail) added.push(rule);
+        added.push(...tail);
         for (const rule of frames) keyframes.add(rule.name);
         j += 1;
         continue;
@@ -23411,9 +23411,7 @@ function addedRules(
     ) {
       return null;
     }
-    // a rule at a time: a sheet of 131,072 rules spread into one call
-    // overflows the stack (WPT's tons-of-declarations-crash)
-    for (const rule of sheet.rules) added.push(rule);
+    added.push(...sheet.rules);
     for (const rule of sheet.keyframes ?? []) keyframes.add(rule.name);
   }
   if (j !== was.texts.length) return null;

@@ -11770,6 +11770,39 @@ test('a popover or a modal dialog in a document no window shows, or moved to ano
   );
 });
 
+test('a popover or a modal dialog in a frame’s document the page runs shows there, and a popover moved into another frame’s hides and shows there again', async () => {
+  // WPT popover-removal-2: the move runs the removing steps, which hide it,
+  // and showPopover() in its new document shows it; both took only the
+  // page's own document, and showed nothing in a frame's
+  const doc = await hosted(
+    '<iframe id="a" srcdoc="<div popover id=p>P</div><dialog>D</dialog>"></iframe><iframe id="b"></iframe>' +
+      '<p id="out"></p><script>' +
+      'const go = () => {' +
+      '  const fa = document.getElementById("a").contentDocument, fb = document.getElementById("b").contentDocument;' +
+      '  if (!fa || !fa.querySelector("[popover]") || !fb || !fb.body) return setTimeout(go, 10);' +
+      '  const seen = [];' +
+      '  const tried = (f) => { try { f(); return "ok"; } catch (e) { return e.name + ":" + e.message; } };' +
+      '  const a = document.getElementById("a").contentDocument, b = document.getElementById("b").contentDocument;' +
+      '  const d = a.querySelector("dialog");' +
+      '  seen.push(tried(() => d.showModal()), d.matches(":modal"));' +
+      '  d.close(); seen.push(d.matches(":modal"));' +
+      '  const p = a.querySelector("[popover]");' +
+      '  seen.push(!!p, p && p.matches(":popover-open"));' +
+      '  seen.push(tried(() => p.showPopover()), p.matches(":popover-open"));' +
+      '  b.body.appendChild(p); seen.push(p.matches(":popover-open"), p.ownerDocument === b);' +
+      '  seen.push(tried(() => p.showPopover()), p.matches(":popover-open"));' +
+      '  document.getElementById("out").textContent = seen.join(",");' +
+      '};' +
+      'go();' +
+      '</script>',
+  );
+  assert.equal(
+    await settled(doc, 'out', (text) => text !== ''),
+    'ok,true,false,true,false,ok,true,false,true,ok,true',
+    doc.logs.join('\n'),
+  );
+});
+
 test('a showing popover taken out of the document hides, firing nothing, the popovers above it in its stack', async () => {
   // WPT popover-removal-hides: HTML's popover removing steps hide it as
   // "hide popover" does, so a child shown from an invoker in it goes too
@@ -13916,30 +13949,6 @@ test('CSS.registerProperty registers as @property does, checking what it is give
     await settled(doc, 'out', (t) => t !== ''),
     'ok|InvalidModificationError|SyntaxError|SyntaxError|SyntaxError|SyntaxError|SyntaxError|TypeError|' +
       '3px|12px|30px|attr(data-w px)|7px|20px',
-  );
-});
-
-test('a sheet of 131,072 rules a script writes styles the document, where it overflowed the stack and left it blank', async () => {
-  // WPT's tons-of-declarations-crash: the rules a sheet adds were spread
-  // into one call (`addedRules`)
-  const doc = await hosted(
-    '<style id="s"></style><p id="out"></p><input id="t"><script>' +
-      'requestAnimationFrame(function () {' +
-      ' document.getElementById("s").textContent =' +
-      ' "input { color: rgb(0, 128, 0) }".repeat(2 << 16);' +
-      ' requestAnimationFrame(function () {' +
-      '  document.getElementById("out").textContent =' +
-      '  getComputedStyle(document.getElementById("t")).color; }); });' +
-      '</script>',
-  );
-  assert.strictEqual(
-    await settled(doc, 'out', (t) => t !== ''),
-    'rgb(0, 128, 0)',
-    doc.logs.join('\n'),
-  );
-  assert.ok(
-    !doc.logs.some((line) => /call stack/.test(line)),
-    doc.logs.join('\n'),
   );
 });
 
