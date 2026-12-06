@@ -7024,6 +7024,25 @@ export const LINE_WIDTH = new WeakMap<Box, number>();
  * pass cost more than laying out a table.
  */
 function givePercentBase(box: Box, base: number): void {
+  // a cell of a table with a height of its own hands the scroll containers
+  // it holds that take a percentage of its height, while that height is not
+  // known, a base of nothing: they are as tall as their least height, as
+  // Blink sizes them (`IsRestrictedBlockSizeTableCellChild`, CSS Tables 3,
+  // row layout), where taken as `auto` such a list was as tall as all it
+  // scrolls and its row with it (WPT's percentage-sizing-of-table-cell-007)
+  if (
+    box.kind === 'table-cell' &&
+    Number.isNaN(base) &&
+    restrictedCell(box) &&
+    box.children.some(sizedToLeast)
+  ) {
+    box.gavePercentBase = true;
+    for (const child of box.children) {
+      child.percentHeightBase = sizedToLeast(child) ? 0 : NaN;
+      if (child.kind === 'inline') handPercentBase(child, NaN);
+    }
+    return;
+  }
   if (quirkHeights.any) {
     const quirk = Number.isNaN(base) ? quirkBase(box) : base;
     if (!Number.isNaN(quirk) || box.gavePercentBase) {
@@ -7048,6 +7067,34 @@ function handQuirkBase(box: Box, base: number, quirk: number): void {
       Number.isNaN(base) && isPct(child.style.height) ? quirk : base;
     if (child.kind === 'inline') handQuirkBase(child, base, quirk);
   }
+}
+
+/** Whether a cell is in a table with a height of its own, of any kind but
+ *  `auto`, which Blink calls a restricted block size
+ *  (`is_table_block_size_specified`). */
+function restrictedCell(cell: Box): boolean {
+  for (let at = cell.parent; at; at = at.parent) {
+    if (at.kind === 'table') {
+      return at.style.height !== AUTO || at.style.heightKeyword !== null;
+    }
+    if (at.kind !== 'table-row' && at.kind !== 'table-row-group') return false;
+  }
+  return false;
+}
+
+/** Whether a child of such a cell is sized to its least height while the
+ *  cell's is not known: an element's block container that scrolls down and
+ *  takes a percentage of the cell's height (`givePercentBase`). */
+function sizedToLeast(child: Box): boolean {
+  if (child.el === null || (child.kind !== 'block' && child.kind !== 'flex')) {
+    return false;
+  }
+  const style = child.style;
+  return (
+    isPct(style.height) &&
+    style.writingMode === 'horizontal-tb' &&
+    (style.overflowY === 'auto' || style.overflowY === 'scroll')
+  );
 }
 
 function handPercentBase(box: Box, base: number): void {

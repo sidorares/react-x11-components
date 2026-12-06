@@ -254,6 +254,71 @@ test("a quirks document's percentage height finds no height through an auto bloc
   assert.deepStrictEqual(await heights('<!doctype html>'), [0, 0], 'standards');
 });
 
+test("a cell's content takes its percentages of the height its rows give it, where that height is definite, as Blink lays a cell out twice", async () => {
+  // Blink's `ComputeCellBlockSize`: a cell with a height of its own, or one
+  // its rows made taller than its content in a table with a height of its
+  // own, lays its content out in the height it comes to (WPT's
+  // percentage-sizing-of-table-cell-children)
+  const { node } = await render(
+    '<style>body{margin:0}table{border-spacing:0}td{padding:0}</style>' +
+      // stretched by its table
+      '<table style="width:100px;height:100px"><tr><td>' +
+      '<div id="a" style="width:10px;height:100%"></div></td></tr></table>' +
+      // a cell of its own height, its row made taller by another
+      '<table style="height:0"><tr>' +
+      '<td style="height:0"><div id="b" style="width:10px;height:100%">' +
+      '</div></td><td><div style="height:60px"></div></td></tr></table>' +
+      // no height anywhere: the percentage is `auto`, as it was
+      '<table><tr><td><div id="c" style="height:100%">' +
+      '<div style="height:30px"></div></div></td>' +
+      '<td><div style="height:80px"></div></td></tr></table>',
+  );
+  const el = view(node);
+  assert.strictEqual(boxOf(el, 'a').height, 100, 'its table stretched it');
+  assert.strictEqual(boxOf(el, 'b').height, 60, 'its row');
+  assert.strictEqual(boxOf(el, 'c').height, 30, 'no height to take');
+});
+
+test('a cell of a table with a height of its own sizes a scroll container that takes a percentage of its height to its least height, while that height is not known', async () => {
+  // Blink's `IsRestrictedBlockSizeTableCellChild` (WPT's
+  // percentage-sizing-of-table-cell-007 and the last case of
+  // percentage-sizing-of-table-cell-children): it adds nothing to its row,
+  // and takes its percentage of the row where the row grows
+  const { node } = await render(
+    '<style>body{margin:0}table{border-spacing:0}td{padding:0}</style>' +
+      '<table style="width:100px;height:100px"><tr><td>' +
+      '<div id="s" style="height:100%;overflow:auto">' +
+      '<div style="height:100px"></div></div></td></tr><tr><td>' +
+      '<div id="h" style="height:100%;overflow:hidden">' +
+      '<div style="height:100px"></div></div></td></tr></table>' +
+      // one with a least height, in a table whose percentage height has
+      // nothing to be of
+      '<table id="t" style="height:100%"><tr><td>' +
+      '<div id="m" style="width:100px;min-height:40px;height:100%;' +
+      'overflow-y:scroll"><div style="height:200px"></div></div>' +
+      '</td></tr></table>',
+  );
+  const el = view(node);
+  assert.strictEqual(boxOf(el, 's').height, 0, 'the scroll container');
+  assert.strictEqual(boxOf(el, 'h').height, 100, 'what only clips is auto');
+  assert.strictEqual(boxOf(el, 'm').height, 40, 'its least height');
+  assert.strictEqual(boxOf(el, 't').height, 40, 'and its row');
+});
+
+test('a replaced box takes its percentages of the height its cell sets, whatever its row makes of the cell', async () => {
+  // Blink's `CalculateReplacedChildPercentageSize` (WPT's
+  // percent-height-replaced-in-percent-cell-003 and -004)
+  const { node } = await render(
+    '<style>body{margin:0}</style><div style="display:table">' +
+      '<div style="display:table-cell;height:50px"><div></div>' +
+      '<canvas id="c" width="1" height="1" style="height:200%"></canvas>' +
+      '<div id="d" style="height:100%"></div></div>' +
+      '<div style="display:table-cell"><div style="height:100px"></div>' +
+      '</div></div>',
+  );
+  assert.strictEqual(boxOf(view(node), 'c').height, 100);
+});
+
 test("a quirks document's table takes its body's colour and the initial font, where its own rules give it none", async () => {
   // The tables inherit color from body quirk (Quirks Mode 3.5) and HTML
   // 15.3.8's rule for tables in quirks mode (WPT's quirks/tables-inherit-
