@@ -7419,6 +7419,11 @@ read back, run through the list and drawn where it was, its transform, clip,
 mask and opacity after the filter.
 `feImage` of an image file draws nothing yet, and a turned or skewed user
 space is taken by its scale.
+Where react-x11's context runs a filter graph itself (`drawFilterGraph`, Metal
+on macOS), an element of an inline drawing whose list is one `url()` is run on
+the GPU instead, from the element painted on a surface and with nothing read
+back, so nothing lags a frame; a graph with an `feImage`, or one the context
+says it cannot run, is read back as before.
 A filtered element is never lifted onto a layer of its own on macOS, nor is
 anything in it, and a `<video>` in one shows its poster, filtered, rather than
 a player — `backdrop-filter` (and `-webkit-backdrop-filter`) — a list makes a
