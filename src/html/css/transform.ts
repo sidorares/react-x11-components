@@ -26,7 +26,12 @@
 // animation from `rotate(0)` to `rotate(360deg)` turns once, where the
 // matrices at its ends are the same one (`css/interpolate.ts`).
 
-import { parseMath, parseMathAngleWith, parseMathNumberWith } from './calc.js';
+import {
+  parseMath,
+  parseMathAngleWith,
+  parseMathFactor,
+  parseMathNumberWith,
+} from './calc.js';
 import {
   AUTO,
   parseLength,
@@ -299,7 +304,7 @@ export function parseAngle(
 /** A length token read in an element's units, in CSS pixels, for a math
  *  function that only asks its sign or its ratio to another (`sign()`,
  *  `progress()`); null for what is no length. */
-function lengthIn(ctx: UnitContext): (token: string) => number | null {
+export function lengthIn(ctx: UnitContext): (token: string) => number | null {
   return (token) => {
     const len = parseLength(token, ctx);
     return typeof len === 'number' ? len / ctx.scale : null;
@@ -319,16 +324,17 @@ function numberIn(value: string, ctx?: UnitContext): number | null {
  *  where they are given. */
 export function parseFactor(value: string, ctx?: UnitContext): number | null {
   const v = value.trim();
-  if (v.endsWith('%')) {
-    const n = parseNumber(v.slice(0, -1));
-    return n === null ? null : n / 100;
+  if (!v.includes('(')) {
+    if (v.endsWith('%')) {
+      const n = parseNumber(v.slice(0, -1));
+      return n === null ? null : n / 100;
+    }
+    return parseNumber(v);
   }
-  const n = numberIn(v, ctx);
-  if (n !== null) return n;
-  if (!v.includes('(')) return null;
-  const sum = parseMath(v.toLowerCase(), ctx ? lengthIn(ctx) : () => null);
-  if (sum === null || sum === AUTO || typeof sum === 'number') return null;
-  return sum.of || sum.px ? null : sum.pct / 100;
+  // a number and a percentage of one in a calculation, the largest
+  // factor where it comes to an infinity, and a comparison of percentages
+  // a number, since a percentage is no share of anything here
+  return parseMathFactor(v.toLowerCase(), ctx ? lengthIn(ctx) : undefined);
 }
 
 function parseOffset(value: string | undefined, ctx: UnitContext): Len | null {

@@ -53,7 +53,8 @@ import type {
 import {
   IDENTITY4,
   flatten4,
-  interpolateMatrix4,
+  accumulateMatrix4,
+  betweenMatrices4,
   isPlanar,
   multiply4,
 } from './transform3d.js';
@@ -1232,6 +1233,8 @@ export function interpolateTransforms(
     const f = x[i] ?? identityOf(y[i]);
     const g = y[i] ?? identityOf(x[i]);
     const one = interpolateFunction(f, g, q);
+    // a matrix that cannot be taken apart makes all of it a step
+    if (one === undefined) return undefined;
     if (!one) break;
     out.push(one);
   }
@@ -1241,12 +1244,13 @@ export function interpolateTransforms(
     if (from.some(isSolid) || to.some(isSolid)) {
       const m = flatten3(from);
       const n3 = flatten3(to);
-      if (!m || !n3) return undefined;
-      out.push(solidFunction(interpolateMatrix4(m, n3, q)));
+      const between = m && n3 && betweenMatrices4(m, n3, q);
+      if (!between) return undefined;
+      out.push(solidFunction(between));
     } else {
       const m = flatten(from);
       const n2 = flatten(to);
-      if (!m || !n2) return undefined;
+      if (!m || !n2 || !invertible(m) || !invertible(n2)) return undefined;
       out.push({ matrix: interpolateMatrix(m, n2, q) });
     }
   }
@@ -1286,12 +1290,14 @@ function identityOf(fn: TransformFunction): TransformFunction {
   }
 }
 
-/** Two functions of a kind between, or null where they are not alike. */
+/** Two functions of a kind between, or null where they are not alike;
+ *  undefined for two matrices one of which cannot be taken apart, which
+ *  no list interpolates but as a step. */
 function interpolateFunction(
   f: TransformFunction,
   g: TransformFunction,
   q: number,
-): TransformFunction | null {
+): TransformFunction | null | undefined {
   if ('by' in f || 'by' in g) {
     if (!('by' in f) || !('by' in g)) return null;
     const by = mix(f.by, g.by, q);
@@ -1302,12 +1308,12 @@ function interpolateFunction(
   if (!f.fn || !g.fn) {
     if (f.fn || g.fn) return null;
     if ('matrix' in f && 'matrix' in g) {
+      if (!invertible(f.matrix) || !invertible(g.matrix)) return undefined;
       return { matrix: interpolateMatrix(f.matrix, g.matrix, q) };
     }
     // `matrix3d()` at either end: taken apart in space
-    return solidFunction(
-      interpolateMatrix4(solidOf(f, 0, 0), solidOf(g, 0, 0), q),
-    );
+    const between = betweenMatrices4(solidOf(f, 0, 0), solidOf(g, 0, 0), q);
+    return between ? solidFunction(between) : undefined;
   }
   const s = f.fn;
   const t = g.fn;
@@ -1319,9 +1325,8 @@ function interpolateFunction(
     // two turns about axes of their own are matrices, taken apart
     const turn = turnBetween(s, t, q);
     if (!turn) {
-      return solidFunction(
-        interpolateMatrix4(solidOf(f, 0, 0), solidOf(g, 0, 0), q),
-      );
+      const between = betweenMatrices4(solidOf(f, 0, 0), solidOf(g, 0, 0), q);
+      return between ? solidFunction(between) : undefined;
     }
     fn = turn;
   } else if (s.kind === 'scale' && t.kind === 'scale') {
@@ -1500,6 +1505,14 @@ export interface Decomposed {
   m12: number;
   m21: number;
   m22: number;
+}
+
+/** Whether a matrix of the plane can be taken apart (CSS Transforms 1,
+ *  9.2): one that takes the plane to a line or a point cannot, and is
+ *  interpolated as a step and accumulated as the value it is added to's
+ *  replacement (CSS Transforms 2, 16). */
+export function invertible(m: Matrix): boolean {
+  return m[0] * m[3] - m[1] * m[2] !== 0;
 }
 
 export function decompose(m: Matrix): Decomposed {
@@ -1909,10 +1922,19 @@ function accumulateTransforms(
         { length: n - i },
         (_, k) => list[i + k] ?? identityOf(other[i + k]),
       );
-    const m = flatten(pad(u, v));
-    const n2 = flatten(pad(v, u));
-    if (!m || !n2) return undefined;
-    out.push({ matrix: accumulateMatrix(m, n2) });
+    const from = pad(u, v);
+    const to = pad(v, u);
+    if (from.some(isSolid) || to.some(isSolid)) {
+      const m = flatten3(from);
+      const n3 = flatten3(to);
+      if (!m || !n3) return undefined;
+      out.push(solidFunction(accumulateMatrix4(m, n3)));
+    } else {
+      const m = flatten(from);
+      const n2 = flatten(to);
+      if (!m || !n2) return undefined;
+      out.push({ matrix: accumulateMatrix(m, n2) });
+    }
   }
   return out;
 }
@@ -1936,7 +1958,8 @@ function accumulateFunction(
     if ('matrix' in f && 'matrix' in g) {
       return { matrix: accumulateMatrix(f.matrix, g.matrix) };
     }
-    return null;
+    // `matrix3d()` at either end: accumulated in space
+    return solidFunction(accumulateMatrix4(solidOf(f, 0, 0), solidOf(g, 0, 0)));
   }
   const s = f.fn;
   const t = g.fn;
@@ -1973,6 +1996,7 @@ function accumulateFunction(
  *  "Accumulating decomposed 2D matrix values"): the moves and the turns
  *  added, and a scale, and the skew's diagonal, by what each is past one. */
 export function accumulateMatrix(a: Matrix, b: Matrix): Matrix {
+  if (!invertible(a) || !invertible(b)) return b;
   const x = decompose(a);
   const y = decompose(b);
   return recompose({

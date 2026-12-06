@@ -5363,6 +5363,31 @@ metric(
 );
 
 metric(
+  'a group placed about its stroke box reads the strokes the rules give what it holds',
+  async (t) => {
+    // WPT's stroke-box-mutation-003 and -004: a `<g>`'s stroke box is its
+    // children's, and their `stroke-width` was read from their attributes
+    // alone, so a rule's 4 left the group's origin 2 too far in
+    const doc = await running(
+      t,
+      '<style>body { margin: 0; background: #fff }' +
+        'g { transform-box: stroke-box; transform-origin: 0 0;' +
+        ' transform: scale(2) }' +
+        'rect { stroke: #000; stroke-width: 4 }</style>' +
+        '<svg width="100" height="80" viewBox="0 0 100 80"><g>' +
+        '<rect x="20" y="20" width="10" height="10" fill="#ff0000"/>' +
+        '</g></svg>',
+      100,
+    );
+    // the stroke box is (18, 18)–(32, 32), and doubled about its corner:
+    // the stroke from (18, 18) out, the fill it leaves (26, 26)–(38, 38)
+    assert.deepStrictEqual(await pixelAt(doc, 32, 32), [255, 0, 0]);
+    assert.deepStrictEqual(await pixelAt(doc, 20, 20), [0, 0, 0]);
+    assert.deepStrictEqual(await pixelAt(doc, 16, 16), [255, 255, 255]);
+  },
+);
+
+metric(
   'an element of a drawing runs its rotate, scale and translate, before its transform',
   async (t) => {
     // WPT's rotate-animation-on-svg and scale-animation-on-svg: only a
@@ -5466,4 +5491,92 @@ test('orphans, widows and a column count run as whole numbers no less than one',
     assert.strictEqual(interpolateField(key, 10, 20, 0.26), 13, key);
   }
   assert.strictEqual(interpolateField('zIndex', 10, 20, -3), -20);
+});
+
+test('a matrix that cannot be taken apart is a step, and accumulated onto is replaced, and a matrix in space accumulates in space', () => {
+  // WPT's transform-matrix-composition: adding is putting the lists one
+  // after the other, and accumulating is adding their parts (CSS
+  // Transforms 2, 16)
+  const ctx = { em: 16, rem: 16, vw: 0, vh: 0, scale: 1 } as never;
+  const list = (v: string) => parseTransform(v, ctx)!;
+  const singular = list('matrix(1, 1, 0, 0, 0, 100)');
+  const add = (u: string, v: string, accumulate = false) =>
+    addField('transform', list(u), list(v), accumulate);
+  // underlying × from and underlying × to are no interpolation, where one
+  // of them takes the plane to a line: the whole is a step, at either end
+  // as much as in between
+  const from = addField(
+    'transform',
+    singular,
+    list('matrix(1, 0, 0, 1, 100, 0)'),
+    false,
+  );
+  const to = addField(
+    'transform',
+    singular,
+    list('matrix(1, 0, 0, 1, 200, 0)'),
+    false,
+  );
+  for (const q of [-0.5, 0, 0.25, 0.75, 1.5]) {
+    assert.strictEqual(interpolateField('transform', from, to, q), undefined);
+  }
+  assert.strictEqual(
+    interpolateField(
+      'transform',
+      list('matrix(1, 1, 0, 0, 0, 100)'),
+      list('translateX(10px)'),
+      0.5,
+    ),
+    undefined,
+  );
+  // and in space: `none` to a matrix that flattens depth to nothing is no
+  // transition (WPT's transform-non-invertible-no-transition)
+  assert.strictEqual(
+    interpolateField(
+      'transform',
+      null,
+      list('matrix3d(2,0,0,0, 0,2,0,0, 0,0,0,0, 0,0,0,1)'),
+      0.5,
+    ),
+    undefined,
+  );
+  // accumulated onto one, the value replaces it; accumulating one is the
+  // underlying value replaced by it
+  assert.deepStrictEqual(
+    addField('transform', singular, list('matrix(1, 0, 0, 1, 100, 0)'), true),
+    list('matrix(1, 0, 0, 1, 100, 0)'),
+  );
+  assert.deepStrictEqual(
+    add('matrix(1, 0, 0, 1, 100, 0)', 'matrix(1, 1, 0, 0, 0, 100)', true),
+    singular,
+  );
+  // a turn and a move accumulate as their parts: the moves added, the
+  // turn kept
+  const close = (a: readonly number[], b: readonly number[]) =>
+    a.length === b.length && a.every((v, i) => Math.abs(v - b[i]) < 1e-6);
+  const plane = add(
+    'matrix(0, 1, -1, 0, 100, 0)',
+    'matrix(1, 0, 0, 1, 100, 0)',
+    true,
+  ) as { matrix: number[] }[];
+  assert.ok(
+    close(plane[0].matrix, [0, 1, -1, 0, 200, 0]),
+    `${plane[0].matrix}`,
+  );
+  // and in space, where a `matrix3d()` was taken for one of the plane
+  const turned = multiply4(translate4(100, 0, 0), rotate4(1, 1, 0, 45));
+  const space = addField(
+    'transform',
+    [{ solid: turned }],
+    list('matrix3d(1, 0, 0, 0, 0, 1, 0, 0, 0, 0, 1, 0, 100, 0, 0, 1)'),
+    true,
+  ) as { solid: number[] }[];
+  assert.ok('solid' in space[0], JSON.stringify(space));
+  assert.ok(
+    close(
+      space[0].solid,
+      multiply4(translate4(200, 0, 0), rotate4(1, 1, 0, 45)),
+    ),
+    `${space[0].solid}`,
+  );
 });
