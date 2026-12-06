@@ -1594,6 +1594,18 @@ export interface BuildOptions {
   };
 }
 
+/** A style with `content-visibility: hidden`'s skipping and the size
+ *  containment it brings taken off, for what a page measures in what it
+ *  skips (`Builder.runSkipped`). */
+function unskipped(style: ComputedStyle): ComputedStyle {
+  const used = copyStyle(style);
+  used.contentVisibility = 'visible';
+  used.skipsContents = false;
+  used.contain &= ~(CONTAIN_SIZE & used.containFromVisibility);
+  used.containFromVisibility &= ~CONTAIN_SIZE;
+  return used;
+}
+
 /** Build the tree of what a `content-visibility: hidden` box holds
  *  (`Builder.runSkipped`). */
 export function buildSkipped(
@@ -3833,6 +3845,9 @@ class Builder {
    *  document's: a drawing in a `<foreignObject>` finds its `<use>`'s
    *  icon among the document's ids. */
   private _copies: ShapeCopies | null = null;
+  /** The element `runSkipped` lays out what is skipped in: a shut details'
+   *  `::details-content` is laid out unskipped as well (`_detailsContent`). */
+  private _unskipped: Element | null = null;
 
   constructor(options: BuildOptions, copies: ShapeCopies | null = null) {
     this._options = options;
@@ -3963,11 +3978,8 @@ class Builder {
     rootStyle.display = 'block';
     rootStyle.direction = parentStyle.direction;
     const rootBox = new Box('block', null, rootStyle);
-    const used = copyStyle(style);
-    used.contentVisibility = 'visible';
-    used.skipsContents = false;
-    used.contain &= ~(CONTAIN_SIZE & used.containFromVisibility);
-    used.containFromVisibility &= ~CONTAIN_SIZE;
+    const used = unskipped(style);
+    this._unskipped = el;
     if (used.display.startsWith('inline-')) {
       used.display = used.display.slice(7) as ComputedStyle['display'];
     }
@@ -4545,7 +4557,12 @@ class Builder {
     itemsOf: boolean,
   ): void {
     const cascade = this._options.cascade;
-    const style = cascade.detailsContentStyleFor(details, detailsStyle);
+    let style = cascade.detailsContentStyleFor(details, detailsStyle);
+    // what a page measures in a shut details is laid out for the read, the
+    // skipping taken off its content (`runSkipped`)
+    if (details === this._unskipped && style.skipsContents) {
+      style = unskipped(style);
+    }
     if (style.display === 'none') return;
     // `display: contents` makes no box of it, and what it holds is in the
     // flow around it, inheriting from it (CSS Display 3, 2.5): shut as well,
