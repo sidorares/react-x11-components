@@ -6876,6 +6876,9 @@ An item's percentage height is of its area, and a stretched item's height is
 one what is in it takes percentages of — and one an item that is a flex box or
 a grid lays its own items out in, so a grid of cards, each a column ending in
 a `margin-top: auto` button, has every button at the bottom of its row.
+While rows its content sizes are being sized, a percentage height is `auto`,
+a vertical item's among them, which is its inline size: it is no percentage of
+the viewport's height, the room an orthogonal flow in a block falls back to.
 A grid is as wide as its tracks, whatever runs past them.
 An absolutely positioned box takes the grid area its lines name for its
 containing block, one track along where it names one line twice, as a grid
