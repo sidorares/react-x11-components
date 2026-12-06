@@ -11504,6 +11504,32 @@ test('a key on a button a focus is owed to does what it does on the button', asy
   );
 });
 
+test('Tab goes on from where the focus was, once what had it is taken out, disabled or blurred (HTML 6.6.4)', async () => {
+  // the sequential focus navigation starting point stays where the focused
+  // element was: WPT's sequential-focus-navigation-starting-point
+  const doc = await hosted(
+    `<button id="top">top</button><div id="box"></div><p id="out"></p>
+     <script>
+       window.make = () => {
+         box.innerHTML = '<button id="a">a</button><div id="w"><button id="b">b</button></div><button id="c">c</button>';
+       };
+     </script>`,
+  );
+  await settle();
+  const after = async (step: string, shift = false) => {
+    await act(() => doc.run(`make(); b.focus(); ${step}`));
+    await settle();
+    await userEvent.tab({ shift });
+    await settle();
+    return doc.handle.activeElement?.attribs.id;
+  };
+  assert.equal(await after('b.remove()'), 'c', 'removed');
+  assert.equal(await after('b.remove()', true), 'a', 'removed, backwards');
+  assert.equal(await after('w.remove()'), 'c', 'its parent removed');
+  assert.equal(await after('b.disabled = true'), 'c', 'disabled');
+  assert.equal(await after('b.blur()'), 'c', 'blurred');
+});
+
 test('Tab straight after a script put a focusable element in goes to it, before the layout that would report it', async () => {
   const doc = await hosted(
     '<p id="out"></p><script>function add() { var b = document.createElement("button"); b.id = "b"; b.textContent = "b"; document.body.appendChild(b); }</script>',

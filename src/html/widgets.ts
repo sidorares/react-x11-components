@@ -39,6 +39,7 @@ import type {} from 'react-x11/jsx-runtime';
 
 import { cancelLater, later } from '../internal/timers.js';
 import { controlAnswers } from './control-state.js';
+import { connected } from './layout/boxes.js';
 import { hx } from './hx.js';
 import {
   attr,
@@ -1191,8 +1192,10 @@ export function useForms(options: FormsOptions): Forms {
     owe: (el) => {
       owedTo.current = el;
     },
-    // not one taken out since, which nothing will come for
-    owed: () => (owedTo.current?.parent ? owedTo.current : null),
+    // not one taken out since, or in what was taken out, which nothing
+    // will come for
+    owed: () =>
+      owedTo.current && connected(owedTo.current) ? owedTo.current : null,
     userInput: (kind) => {
       lastInput.current = kind;
       // a press is taken to land on what takes the focus until
