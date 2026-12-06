@@ -1805,6 +1805,15 @@ the realm's document is in quirks mode (`_quirksQueries`): finding the
 document a scope is in is a walk up, and a query is asked thousands of times
 a load.
 
+**CSS's white space is five characters, and JavaScript's many more.** A
+selector, `selectorText` and a page's query trim and collapse `[ \t\n\r\f]`
+alone (`trimSelector`, `QUERY_TYPES`): `trim()` and `\s` take a vertical
+tab, after which `foo` is no selector (WPT's inclusive-ranges), and a
+no-break space, which is part of a name. **Anything new that trims or splits
+CSS text for what it means says which white space it means.** A byte order
+mark a host left at a sheet's start is a space to the parser
+(`parseStylesheet`), as CSS's decode would have taken it off.
+
 **A rule says where it was written, and the parser is what keeps that
 true.** `StyleRule.at` is the offset of its selector in the text the sheet
 was parsed from, comments and all, for a developer's tools
@@ -11369,7 +11378,14 @@ hold. A vertical scroll container's children are in its frame, so
 `frameBounds` counts their margin boxes there, through `marginsPutBack`,
 since a `vertical-lr` frame put its blocks back across after laying them
 out with the margins the other way round. Anything new that counts a
-margin in a frame reads it so.
+margin in a frame reads it so. A child's block-end margin there is the
+margin strut after it, as Blink's is (`BoxFragmentBuilder::AddChild`),
+which is its own margin but for an empty child whose margins collapse
+through it: that sits past the margins before it, and its margin box ends
+where they, collapsed with its own, end (`COLLAPSED_END`, which the flow
+loop notes as it collapses them). **Anything new that places such a child
+in a scroll container's flow notes it there**, or its own margin is
+counted again past the margin it collapsed with.
 And **each child of a scroll container overflows as one rectangle, cut to
 its scroll origin's side** (`reachable`, Blink's
 `AdjustOverflowForScrollOrigin`): `reachOf` holds what it takes for a child

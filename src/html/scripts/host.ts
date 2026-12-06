@@ -331,12 +331,14 @@ import {
   validated,
   constraintErrors,
   copySelectedness,
+  isMultiple,
   optionElements,
   radioGroup,
   selectOf,
   selectedDefault,
   setSelectedAttribute,
   setSelectedness,
+  shownText,
 } from '../form.js';
 import type { Bridge, Primitive } from './dom.js';
 import { PageCrypto, keySecrets } from './subtle.js';
@@ -1654,8 +1656,10 @@ function computedPseudo(b: Primitive): ComputedPseudo {
 }
 
 /** A selector that is nothing but type names, a list of them: answered by
- *  a lookup of each element's name (`_query`). */
-const QUERY_TYPES = /^\s*[a-z][a-z0-9]*(?:\s*,\s*[a-z][a-z0-9]*)*\s*$/i;
+ *  a lookup of each element's name (`_query`). CSS's white space alone
+ *  between them, which a vertical tab is none of: `foo\v` is no selector. */
+const QUERY_TYPES =
+  /^[ \t\n\r\f]*[a-z][a-z0-9]*(?:[ \t\n\r\f]*,[ \t\n\r\f]*[a-z][a-z0-9]*)*[ \t\n\r\f]*$/i;
 
 /** A selector that names the node a query is asked from (`_query`). */
 const QUERY_SCOPED = /:scope(?![\w-])/i;
@@ -2357,6 +2361,7 @@ const NODE_READS = new Set([
   'scrollMoves',
   'scrollState',
   'selection',
+  'fieldText',
   'setSelection',
   'setValue',
   'showPicker',
@@ -10832,6 +10837,10 @@ export class DomHost {
         const s = this._handle.controlSelection(this._element(a));
         return s ? `${s.start} ${s.end} ${s.direction}` : '';
       }
+      // what a text field's widget shows, which its selection is offsets
+      // into: an email's white space at its ends, which `value` takes off
+      case 'fieldText':
+        return shownText(this._element(a));
       case 'setSelection':
         return this._handle.setControlSelection(
           this._element(a),
@@ -12431,6 +12440,33 @@ export class DomHost {
     }
   }
 
+  /**
+   * An option put into a select's list of options with its selectedness
+   * true is what a select that takes one option selects (HTML 4.10.10, the
+   * option's insertion steps; Blink's `OptionInserted`): every other
+   * option's selectedness goes, its `selected` attribute kept as its
+   * default. Of what one change put in, it is the last such option in tree
+   * order, as each one's steps undo the ones before it; through a wrapper or
+   * an optgroup, and by a move, as much as straight into the select. A
+   * selectedcontent updates after (`_selectedTouched`).
+   */
+  private _optionsInserted(added: readonly AnyNode[]): void {
+    let last: Map<Element, Element> | null = null;
+    for (const option of DomUtils.findAll(
+      (el) => el.name === 'option' && el.attribs.selected !== undefined,
+      added as AnyNode[],
+    )) {
+      if (namespaceOf(option) !== XHTML_NS) continue;
+      const select = selectOf(option);
+      if (select && !isMultiple(select))
+        (last ??= new Map()).set(select, option);
+    }
+    if (!last) return;
+    for (const option of last.values()) {
+      this._toldSelectedness(setSelectedness(option, true, false));
+    }
+  }
+
   /** Nodes put into `parent` before `before`, or at its end, each taken
    *  from wherever it was first: a record of each taking, and one of the
    *  putting. */
@@ -12633,6 +12669,7 @@ export class DomHost {
       for (const node of removed) forgetParsedForms(node);
     }
     if (added.length && !this._moving) this._hideNonces(added);
+    if (added.length) this._optionsInserted(added);
     if (anySelectedContent()) this._selectedTouched(parent, added, removed);
     // a policy a `<meta>` brings is the document's once the element is in
     // its head, and stays when it goes (HTML, the `http-equiv` "Content

@@ -5305,6 +5305,12 @@ export function applyDeclaration(
         const offset = offsets[i % offsets.length];
         pairs.push(down ? [x, offset] : [offset, y]);
       }
+      const [cx, cy] = positionCountsOf(was);
+      notePositionCounts(
+        pairs,
+        down ? cx : offsets.length,
+        down ? offsets.length : cy,
+      );
       [style.backgroundPositionX, style.backgroundPositionY] = pairs[0];
       style.backgroundPositions = pairs;
       return;
@@ -8360,7 +8366,9 @@ function applyBackgroundShorthand(
   }
   if (!layers.length) return;
   const [top] = layers;
-  style.backgroundClipText = false;
+  // `text` the first layer's alone, which paints through the text, as the
+  // longhand has it
+  style.backgroundClipText = top.clipText;
   style.backgroundColor = layers[layers.length - 1].color;
   style.backgroundColorSource = layers[layers.length - 1].colorSource;
   style.backgroundImage = top.image;
@@ -8677,6 +8685,9 @@ interface BackgroundLayer {
   attachment: ComputedStyle['backgroundAttachment'];
   origin: VisualBox;
   clip: BackgroundClip;
+  /** Whether the clip is `text`, with `clip` its `border-area` or the
+   *  border box (CSS Backgrounds 4, 2.1). */
+  clipText: boolean;
   position: [Len, Len] | null;
 }
 
@@ -8706,6 +8717,7 @@ function readBackgroundLayer(
     attachment: 'scroll',
     origin: 'padding-box',
     clip: 'border-box',
+    clipText: false,
     position: null,
   };
   let seen = 0;
@@ -8741,14 +8753,21 @@ function readBackgroundLayer(
       i += 1;
     } else if (isVisualBox(v)) {
       // one box is both the origin and the clip, and a second the clip —
-      // which `border-area` is instead of, and the one box the origin
-      if ((boxes += 1) > (seen & 32 ? 1 : 2)) return null;
+      // which `border-area` or `text` is instead of, and the one box the
+      // origin
+      if ((boxes += 1) > (seen & 96 ? 1 : 2)) return null;
       if (boxes === 1) layer.origin = v;
-      if (!(seen & 32)) layer.clip = v;
+      if (!(seen & 96)) layer.clip = v;
       i += 1;
-    } else if (v === 'border-area') {
-      if (boxes > 1 || !once(32)) return null;
-      layer.clip = v;
+    } else if (v === 'border-area' || v === 'text') {
+      if (boxes > 1 || !once(v === 'text' ? 64 : 32)) return null;
+      // and either clip makes the one box there is the origin alone
+      if (v === 'text') {
+        layer.clipText = true;
+        if (!(seen & 32)) layer.clip = 'border-box';
+      } else {
+        layer.clip = v;
+      }
       i += 1;
     } else if (isPositionPart(v, ctx)) {
       if (!once(8)) return null;
@@ -12803,9 +12822,39 @@ function positionAxisPart(down: boolean): FieldPart {
       const [fx, fy] = theirs[i % theirs.length];
       pairs.push(down ? [x, fy] : [fx, y]);
     }
+    const [ox, oy] = positionCountsOf(own);
+    const [tx, ty] = positionCountsOf(theirs);
+    notePositionCounts(pairs, down ? ox : tx, down ? ty : oy);
     [style.backgroundPositionX, style.backgroundPositionY] = pairs[0];
     style.backgroundPositions = pairs;
   };
+}
+
+/**
+ * How many values each axis was given (`background-position-x` and `-y`),
+ * by the list of pairs a style keeps them in, which is as long as the longer
+ * of the two, the shorter repeated: `getComputedStyle` reads each axis as
+ * long as it was written (CSS Backgrounds 3, 2.2), and the list says only
+ * the longer. Kept by the list, which a keyword's copy takes whole, and so
+ * nothing where both are its length, as a list an animation made is.
+ */
+const POSITION_COUNTS = new WeakMap<object, readonly [number, number]>();
+
+function notePositionCounts(
+  pairs: readonly (readonly [Len, Len])[],
+  x: number,
+  y: number,
+): void {
+  if (x !== pairs.length || y !== pairs.length) {
+    POSITION_COUNTS.set(pairs, [x, y]);
+  }
+}
+
+/** How many values each axis of a list of positions was given. */
+export function positionCountsOf(
+  pairs: readonly (readonly [Len, Len])[],
+): readonly [number, number] {
+  return POSITION_COUNTS.get(pairs) ?? [pairs.length, pairs.length];
 }
 
 const FIELD_PARTS = new Map<string, FieldPart>([

@@ -11480,7 +11480,10 @@ test("a checkbox's and a radio's focus and blur are the page's, by a script's fo
 test("a select's selectedcontent holds a copy of what its selected option holds", async () => {
   // HTML 4.10.17: as the parser closes the option, as a script sets the
   // value, as an option comes in, and a removal's update once the task is
-  // on; nothing of an option's own later changes, nor a script it holds
+  // on; nothing of an option's own later changes, nor a script it holds. An
+  // option that comes in selected takes the selection from the one before
+  // it (HTML 4.10.10's insertion steps), so its removal leaves none, and
+  // the first option is selected (the selectedness setting algorithm)
   const doc = await hosted(
     `<p id="out"></p>
      <select id="s"><button><selectedcontent id="c"></selectedcontent></button>
@@ -11508,7 +11511,7 @@ test("a select's selectedcontent holds a copy of what its selected option holds"
   await settle();
   assert.equal(
     doc.text('out'),
-    '<b>one</b>|true|two|1|true|two|three|changed',
+    '<b>one</b>|true|two|1|true|two|three|one',
     doc.logs.join('\n'),
   );
 });
@@ -14856,6 +14859,38 @@ test('text the user selects in a field is the page’s select event', async (t) 
   );
 });
 
+test('a focused field’s selected text is the document’s selection’s text, what its widget shows of an email typed with white space and all', async (t) => {
+  // HTML 4.10.5.1.5 takes an email's white space off its ends in `value`,
+  // and leaves what the user typed on screen, which `select()` selects all
+  // of and `getSelection().toString()` reads (WPT's email-set-value); a
+  // value a script sets is what is shown once it is sanitized, and a
+  // password's selection is no text a page reads
+  const doc = await hosted(
+    '<p id="out"></p><input id="i" type="email"><input id="p" type="password" value="hidden">' +
+      '<script>' +
+      'var i = document.getElementById("i"), r = [];' +
+      'i.addEventListener("keydown", function (e) {' +
+      '  if (e.key !== "Enter") return;' +
+      '  i.select(); r.push(JSON.stringify(i.value), JSON.stringify(getSelection().toString()));' +
+      '  i.value = " a@b "; i.select(); r.push(JSON.stringify(getSelection().toString()));' +
+      '  var p = document.getElementById("p"); p.focus(); p.select(); r.push(JSON.stringify(getSelection().toString()));' +
+      "  document.getElementById('out').textContent = r.join('|'); });" +
+      'i.focus();' +
+      '</script>',
+  );
+  await act();
+  const field = screen.getAllByRole('textbox')[0] as DrawnNode;
+  await waitFor(() =>
+    assert.ok(field.focused, 'the email field has the focus'),
+  );
+  await userEvent.type(field, ' foo@bar   ', { skipClick: true });
+  await userEvent.key(XK_RETURN);
+  assert.strictEqual(
+    await settled(doc, 'out', (t) => t !== ''),
+    ['"foo@bar"', '" foo@bar   "', '"a@b"', '""'].join('|'),
+  );
+});
+
 test("showPicker() wants the user's press behind it and spends it, refuses what is immutable and a select not rendered, and drops a select's menu, :open while it is down", async () => {
   // HTML 4.10.5.4's steps, and WPT's show-picker-*: `InvalidStateError`
   // for a disabled control or a read-only one its `readonly` applies to,
@@ -18088,6 +18123,35 @@ test("an option's selectedness is its own, its selected attribute its default on
       'false',
       'true',
     ].join('|'),
+    doc.logs.join('\n'),
+  );
+});
+
+test('an option put into a select selected is what it selects, through a wrapper or an optgroup, the last of what one change put in, and its attribute stays the others\u2019 default', async () => {
+  // WPT option-selectedness-wrapper: HTML 4.10.10's insertion steps, which
+  // Blink's OptionInserted and Gecko have, where the last option marked in
+  // tree order was selected whenever it came
+  const doc = await hosted(
+    '<p id="out"></p><script>' +
+      'var r = [], texts = function (s) { return Array.from(s.selectedOptions, function (o) { return o.textContent; }).join(","); };' +
+      'var make = function (attrs, html) { var d = document.createElement("div"); d.innerHTML = "<select" + attrs + ">" + html + "</select>"; return d.firstChild; };' +
+      'var wrap = function (html) { var d = document.createElement("div"); d.innerHTML = html; return d; };' +
+      'var s = document.body.appendChild(make("", "<option>One</option><option selected>Three</option>"));' +
+      's.prepend(wrap("<span><option selected>Two</option></span>")); r.push(texts(s), s.options[2].hasAttribute("selected"));' +
+      'var b = document.body.appendChild(make(" size=4", "<optgroup></optgroup><option selected>Three</option>"));' +
+      'var two = document.createElement("option"); two.textContent = "Two"; two.selected = true; b.firstChild.append(two); r.push(texts(b));' +
+      'var d = make("", "<option selected>Three</option>"); d.prepend(wrap("<option selected>One</option>"), wrap("<option selected>Two</option>")); r.push(texts(d));' +
+      'var m = document.body.appendChild(make(" multiple", "<option>One</option><option selected>Three</option>"));' +
+      'm.prepend(wrap("<option selected>Two</option>")); r.push(texts(m));' +
+      'var w = document.body.appendChild(wrap("<option selected>Two</option>")); var v = document.body.appendChild(make("", "<option>One</option><option selected>Three</option>"));' +
+      'v.moveBefore(w, v.firstChild); r.push(texts(v));' +
+      'var c = document.body.appendChild(make("", "<option selected>One</option><option>Two</option>")); c.options[1].selected = true; c.append(document.createElement("div")); r.push(texts(c));' +
+      'document.getElementById("out").textContent = r.join("|");' +
+      '</script>',
+  );
+  assert.equal(
+    doc.text('out'),
+    ['Two', 'true', 'Two', 'Two', 'Two,Three', 'Two', 'Two'].join('|'),
     doc.logs.join('\n'),
   );
 });
