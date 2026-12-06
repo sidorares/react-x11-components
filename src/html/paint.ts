@@ -231,6 +231,7 @@ import type { Element } from './dom.js';
 import {
   imageUrlOf,
   isRootElement,
+  localNameOf,
   tagOf,
   topLayerOrder,
   treeGeneration,
@@ -14787,6 +14788,22 @@ function paintGradient(
   if (
     stepX === w &&
     stepY === h &&
+    gradientLines(
+      ctx,
+      gradient,
+      w,
+      h,
+      style.color,
+      { fromX, toX, fromY, toY },
+      area,
+      options,
+    )
+  ) {
+    return;
+  }
+  if (
+    stepX === w &&
+    stepY === h &&
     Math.ceil((toX - fromX) / w) * Math.ceil((toY - fromY) / h) > BLOCK_FROM &&
     gradientBlocks(
       ctx,
@@ -15004,6 +15021,89 @@ function gradientBlocks(
   return true;
 }
 
+/** Whether a repeating gradient of flat runs is drawn as its lines
+ *  (`gradientLines`), which a test turns off to hold them to its tiles. */
+let gradientLinesDrawn = true;
+export function gradientLinesOn(on: boolean): void {
+  gradientLinesDrawn = on;
+}
+
+/**
+ * A gradient straight across or down that is runs of one colour, opaque or
+ * none, repeated edge to edge, as the lines it is: each opaque run filled
+ * once a period, as long as the paint reaches along the other axis, where
+ * it is the same colour all the way. A grid of 1px lines every 26px under
+ * a page is two such, `linear-gradient(#e3ebf6 1px, transparent 1px)` and
+ * its turn, and copied in blocks of tiles (`gradientBlocks`) each strip a
+ * scroll exposed was a megapixel of copies, nearly all of it transparent,
+ * where it is a few dozen rectangles. Each pixel is the one a tile filled
+ * by `gradientRuns` has, which is what a block is copied from. Only where
+ * the context draws in whole pixels of its own; false where it is not done.
+ */
+function gradientLines(
+  ctx: PaintContext,
+  gradient: Gradient,
+  w: number,
+  h: number,
+  currentColor: string,
+  run: { fromX: number; toX: number; fromY: number; toY: number },
+  area: { x: number; y: number; w: number; h: number },
+  options: PaintOptions,
+): boolean {
+  if (!gradientLinesDrawn) return false;
+  if (options.matrix || !ctx.getTransform || !ctx.fillRect) return false;
+  const { fromX, toX, fromY, toY } = run;
+  if (
+    ![w, h, fromX, fromY, toX, toY, area.x, area.y, area.w, area.h].every(
+      Number.isInteger,
+    )
+  ) {
+    return false;
+  }
+  const m = ctx.getTransform();
+  if (m.a !== 1 || m.b !== 0 || m.c !== 0 || m.d !== 1) return false;
+  if (!Number.isInteger(m.e) || !Number.isInteger(m.f)) return false;
+  const tile = unrolled(gradient, w, h, currentColor);
+  const across = straightAcross(tile);
+  if (across === null) return false;
+  const length = across ? w : h;
+  const runs = runsAlong(tile, 0, 0, w, h, currentColor, 0, length);
+  if (!runs || runs.merged.some((piece) => piece.flat === null)) return false;
+  const lines = runs.merged.filter((piece) => runs.rgba[piece.flat!]![3] > 0);
+  // only what the paint reaches, as `gradientBlocks` has it
+  const damage = options.damage;
+  const reach = damage
+    ? {
+        x: Math.max(area.x, Math.floor(damage.x - m.e)),
+        y: Math.max(area.y, Math.floor(damage.y - m.f)),
+        r: Math.min(area.x + area.w, Math.ceil(damage.x + damage.width - m.e)),
+        b: Math.min(area.y + area.h, Math.ceil(damage.y + damage.height - m.f)),
+      }
+    : { x: area.x, y: area.y, r: area.x + area.w, b: area.y + area.h };
+  // along the gradient, and across it, where the tiles are
+  const lo = Math.max(across ? reach.x : reach.y, across ? fromX : fromY);
+  const hi = Math.min(across ? reach.r : reach.b, across ? toX : toY);
+  const top = Math.max(across ? reach.y : reach.x, across ? fromY : fromX);
+  const end = Math.min(across ? reach.b : reach.r, across ? toY : toX);
+  if (hi <= lo || end <= top) return true;
+  const first = across ? fromX : fromY;
+  for (
+    let at = first + Math.max(0, Math.floor((lo - first) / length)) * length;
+    at < hi;
+    at += length
+  ) {
+    for (const line of lines) {
+      const a = Math.max(lo, at + line.a);
+      const b = Math.min(hi, at + line.b);
+      if (b <= a) continue;
+      ctx.fillStyle = runs.colors[line.flat!];
+      if (across) ctx.fillRect(a, top, b - a, end - top);
+      else ctx.fillRect(top, a, end - top, b - a);
+    }
+  }
+  return true;
+}
+
 /** A gradient `w` by `h` at (`x`, `y`), filled in `part` of it. */
 function gradientTile(
   ctx: PaintContext,
@@ -15096,6 +15196,115 @@ function shadedPart(
   if (paint) fillGradient(ctx, paint, part);
 }
 
+/** Whether a linear gradient runs straight across (true) or down
+ *  (false); null where it runs any other way, or from a corner. */
+function straightAcross(gradient: Gradient): boolean | null {
+  if (gradient.kind !== 'linear' || gradient.corner) return null;
+  if (Math.abs(Math.cos(gradient.angle)) < 1e-9) return true;
+  if (Math.abs(Math.sin(gradient.angle)) < 1e-9) return false;
+  return null;
+}
+
+/**
+ * The runs of a gradient `w` by `h` at (`x`, `y`) straight across or down,
+ * from `lo` to `hi` along it, as the pixels whose centres they hold: each
+ * one colour (`flat`, the stop it is) where it is opaque or transparent,
+ * and null where it is shaded — between two colours, or translucent, whose
+ * alpha a fill and a shading may round a level apart. A run of one colour
+ * beside another of the same is one. Null where a pixel's centre is on a
+ * stop, which is either run's as the floating point of the two has it, or
+ * a colour is not one this reads.
+ */
+function runsAlong(
+  gradient: Gradient,
+  x: number,
+  y: number,
+  w: number,
+  h: number,
+  currentColor: string,
+  lo: number,
+  hi: number,
+): {
+  across: boolean;
+  stops: readonly GradientStop[];
+  at: number[];
+  start: number;
+  dir: number;
+  length: number;
+  colors: string[];
+  rgba: (number[] | null)[];
+  merged: { a: number; b: number; flat: number | null }[];
+} | null {
+  if (gradient.kind !== 'linear') return null;
+  const across = straightAcross(gradient);
+  if (across === null) return null;
+  const length = across ? w : h;
+  if (!(length > 0)) return null;
+  // where each stop is along the axis, as `linearGradient` lays its line
+  const stops = gradient.stops;
+  const dir = across ? Math.sin(gradient.angle) : -Math.cos(gradient.angle);
+  const start = across ? x + w / 2 - (dir * w) / 2 : y + h / 2 - (dir * h) / 2;
+  const at = stopOffsets(stops, length);
+  const colors = stops.map((stop) => inkColor(stop.color, currentColor));
+  const rgba = colors.map((color) => rgbaOf(color));
+  if (rgba.some((c) => c === null)) return null;
+  const same = (i: number, j: number): boolean =>
+    rgba[i]!.every((v, k) => v === rgba[j]![k]);
+  // The runs between stops along the line, and the ends past the first
+  // stop and the last, as the pixels whose centres they hold: one colour
+  // where it is opaque or transparent — a fill and a shading may round a
+  // translucent one's alpha a level apart — and shaded otherwise.
+  const edge = (t: number): number => start + dir * length * t;
+  const pieces: { a: number; b: number; flat: number | null }[] = [];
+  const n = stops.length;
+  const runs: [number, number, number | null][] = [[-Infinity, at[0], 0]];
+  for (let i = 0; i + 1 < n; i += 1) {
+    if (at[i + 1] > at[i])
+      runs.push([at[i], at[i + 1], same(i, i + 1) ? i : null]);
+  }
+  runs.push([at[n - 1], Infinity, n - 1]);
+  for (const [from, to, run] of runs) {
+    // the ends past the first and the last stop go off the way the line does
+    let p = edge(from);
+    let q = edge(to);
+    if (p > q) [p, q] = [q, p];
+    // a pixel whose centre a stop is on is either run's, as the floating
+    // point of the two has it: left to the shading
+    for (const e of [p, q]) {
+      if (
+        Number.isFinite(e) &&
+        Math.abs(e - 0.5 - Math.round(e - 0.5)) < 1e-6
+      ) {
+        return null;
+      }
+    }
+    const a = Math.max(lo, Math.ceil(p - 0.5));
+    const b = Math.min(hi, Math.ceil(q - 0.5));
+    if (b <= a) continue;
+    // a translucent run is shaded with the rest: CoreGraphics fills one a
+    // level apart from where it shades it
+    const alpha = run === null ? 0.5 : rgba[run]![3];
+    const flat = alpha === 0 || alpha === 1 ? run : null;
+    pieces.push({ a, b, flat });
+  }
+  pieces.sort((u, v) => u.a - v.a);
+  const merged: { a: number; b: number; flat: number | null }[] = [];
+  for (const piece of pieces) {
+    const last = merged[merged.length - 1];
+    if (
+      last &&
+      last.b === piece.a &&
+      (last.flat === piece.flat ||
+        (last.flat !== null &&
+          piece.flat !== null &&
+          same(last.flat, piece.flat)))
+    ) {
+      last.b = piece.b;
+    } else merged.push({ ...piece });
+  }
+  return { across, stops, at, start, dir, length, colors, rgba, merged };
+}
+
 /**
  * A gradient straight across or down whose stops hold one colour over a
  * run, drawn a run at a time: an opaque run filled with the one colour it
@@ -15123,82 +15332,19 @@ function gradientRuns(
   part: { x: number; y: number; w: number; h: number },
   options: PaintOptions,
 ): boolean {
-  if (gradient.kind !== 'linear' || gradient.corner) return false;
-  const across = Math.abs(Math.cos(gradient.angle)) < 1e-9;
-  if (!across && Math.abs(Math.sin(gradient.angle)) >= 1e-9) return false;
   if (options.matrix || !ctx.getTransform || !canClip(ctx)) return false;
   const { x: px, y: py, w: pw, h: ph } = part;
   if (![px, py, pw, ph].every(Number.isInteger)) return false;
   const m = ctx.getTransform();
   if (m.a !== 1 || m.b !== 0 || m.c !== 0 || m.d !== 1) return false;
   if (!Number.isInteger(m.e) || !Number.isInteger(m.f)) return false;
-  const length = across ? w : h;
-  if (!(length > 0)) return false;
-  // where each stop is along the axis, as `linearGradient` lays its line
-  const stops = gradient.stops;
-  const dir = across ? Math.sin(gradient.angle) : -Math.cos(gradient.angle);
-  const start = across ? x + w / 2 - (dir * w) / 2 : y + h / 2 - (dir * h) / 2;
-  const at = stopOffsets(stops, length);
-  const colors = stops.map((stop) => inkColor(stop.color, currentColor));
-  const rgba = colors.map((color) => rgbaOf(color));
-  if (rgba.some((c) => c === null)) return false;
-  const same = (i: number, j: number): boolean =>
-    rgba[i]!.every((v, k) => v === rgba[j]![k]);
-  // The runs between stops along the line, and the ends past the first
-  // stop and the last, as the pixels whose centres they hold: one colour
-  // where it is opaque or transparent — a fill and a shading may round a
-  // translucent one's alpha a level apart — and shaded otherwise.
-  const lo = across ? px : py;
-  const hi = lo + (across ? pw : ph);
-  const edge = (t: number): number => start + dir * length * t;
-  const pieces: { a: number; b: number; flat: number | null }[] = [];
-  const n = stops.length;
-  const runs: [number, number, number | null][] = [[-Infinity, at[0], 0]];
-  for (let i = 0; i + 1 < n; i += 1) {
-    if (at[i + 1] > at[i])
-      runs.push([at[i], at[i + 1], same(i, i + 1) ? i : null]);
-  }
-  runs.push([at[n - 1], Infinity, n - 1]);
-  for (const [from, to, run] of runs) {
-    // the ends past the first and the last stop go off the way the line does
-    let p = edge(from);
-    let q = edge(to);
-    if (p > q) [p, q] = [q, p];
-    // a pixel whose centre a stop is on is either run's, as the floating
-    // point of the two has it: left to the shading
-    for (const e of [p, q]) {
-      if (
-        Number.isFinite(e) &&
-        Math.abs(e - 0.5 - Math.round(e - 0.5)) < 1e-6
-      ) {
-        return false;
-      }
-    }
-    const a = Math.max(lo, Math.ceil(p - 0.5));
-    const b = Math.min(hi, Math.ceil(q - 0.5));
-    if (b <= a) continue;
-    // a translucent run is shaded with the rest: CoreGraphics fills one a
-    // level apart from where it shades it
-    const alpha = run === null ? 0.5 : rgba[run]![3];
-    const flat = alpha === 0 || alpha === 1 ? run : null;
-    pieces.push({ a, b, flat });
-  }
-  pieces.sort((u, v) => u.a - v.a);
-  // a run of one colour next to another of the same is one run
-  const merged: { a: number; b: number; flat: number | null }[] = [];
-  for (const piece of pieces) {
-    const last = merged[merged.length - 1];
-    if (
-      last &&
-      last.b === piece.a &&
-      (last.flat === piece.flat ||
-        (last.flat !== null &&
-          piece.flat !== null &&
-          same(last.flat, piece.flat)))
-    ) {
-      last.b = piece.b;
-    } else merged.push({ ...piece });
-  }
+  const along = gradient.kind === 'linear' ? straightAcross(gradient) : null;
+  if (along === null) return false;
+  const lo = along ? px : py;
+  const hi = lo + (along ? pw : ph);
+  const runs = runsAlong(gradient, x, y, w, h, currentColor, lo, hi);
+  if (!runs) return false;
+  const { across, stops, at, start, dir, length, colors, rgba, merged } = runs;
   const fills: { a: number; b: number; flat: number }[] = [];
   for (const { a, b, flat } of merged)
     if (flat !== null) fills.push({ a, b, flat });
@@ -19384,7 +19530,7 @@ function drawingFilterPainter(box: Box, options: PaintOptions): FilterPainter {
     const matrix: Matrix = [t.a, t.b, t.c, t.d, t.e, t.f];
     const scale = Math.sqrt(Math.abs(t.a * t.d - t.b * t.c)) || 1;
     const ids = documentIds(box);
-    const bbox = options.svgBox?.(job.element) ?? null;
+    const bbox = drawingBox(job, options);
     const color = drawingColor(job.element, box.style.color);
     // the list's lengths are user units: in device pixels here
     const list = job.list.map((f) => scaledFunction(f, scale));
@@ -19625,9 +19771,21 @@ function drawGraphed(
   const graph = filterGraphOf(compiled);
   if (!graph || !runsGraph(ctx, graph)) return false;
   const r = compiled.region;
+  // the graph is in the region's own pixels, so it says the same wherever
+  // a scroll has moved the region by whole pixels: kept by it rather than
+  // by `compiled.key`, which holds where the region is, a scroll repaints
+  // what it exposed from the surfaces it has and runs nothing
+  const graphKey = JSON.stringify(graph);
+  // and what it paints is what its tree alone (`job.solo`) says, which a
+  // page's change elsewhere in the document leaves as it was: a build and
+  // a scroll, which make every kept surface stale, repaint nothing of it.
+  // A tree with what can arrive late in it — an image, text in a face —
+  // draws otherwise with no change to it, and goes by the tree
+  const said = soloSaid(job);
   const key =
-    `graph ${JSON.stringify(job.list)} ${compiled.key} ` +
-    `${treeGeneration()} ${drawingColor(job.element, box.style.color)}`;
+    `graph ${JSON.stringify(job.list)} ${graphKey} ` +
+    `${said ?? `t${treeGeneration()}`} ` +
+    `${drawingColor(job.element, box.style.color)}`;
   const kept = store.at(
     job.element,
     'drawing filter graph',
@@ -19636,9 +19794,13 @@ function drawGraphed(
     r.height,
     key,
   );
-  if (!kept.fresh) {
+  if (
+    !kept.fresh &&
+    !(said !== null && kept.group && GRAPH_GROUP_FOR.get(kept) === key)
+  ) {
     const group = store.group(kept);
     if (!group) return false;
+    GRAPH_GROUP_FOR.set(kept, key);
     const sctx = group.ctx as PaintContext & {
       setTransform?(
         a: number,
@@ -19654,11 +19816,7 @@ function drawGraphed(
     source(sctx);
     sctx.restore?.();
   }
-  const out = store.throughGraph(
-    kept,
-    graph,
-    `${compiled.key} ${JSON.stringify(job.list)}`,
-  );
+  const out = store.throughGraph(kept, graph, graphKey);
   if (!out) {
     // what is fresh is a group, and no read: one is asked for
     kept.fresh = false;
@@ -19669,6 +19827,131 @@ function drawGraphed(
   ctx.drawImage!(out, 0, 0, r.width, r.height, r.x, r.y, r.width, r.height);
   ctx.restore!();
   return true;
+}
+
+/** Each filtered element's bounding box, by the copy of its drawing it is
+ *  drawn from (`drawingBox`). */
+const DRAWING_BOXES = new WeakMap<
+  DrawingFilter,
+  { x: number; y: number; width: number; height: number } | null
+>();
+
+/**
+ * A filtered element of a drawing's bounding box, what a `<filter>`'s units
+ * are of (`PaintOptions.svgBox`): worked out once for the copy of the
+ * drawing it is drawn from, which a change to what it draws makes again —
+ * at each paint, a page whose scroll repaints a strip at a time walked its
+ * geometry for every strip. Where what it draws can change with no change
+ * to it (`soloSaid`), text in a face that arrives, it is worked out each
+ * time.
+ */
+function drawingBox(
+  job: DrawingFilter,
+  options: PaintOptions,
+): { x: number; y: number; width: number; height: number } | null {
+  if (DRAWING_BOXES.has(job)) return DRAWING_BOXES.get(job)!;
+  const box = options.svgBox?.(job.element) ?? null;
+  if (soloSaid(job) !== null) DRAWING_BOXES.set(job, box);
+  return box;
+}
+
+/** What each kept graph's group was painted under (`drawGraphed`). */
+const GRAPH_GROUP_FOR = new WeakMap<object, string>();
+
+/** What each tree a filtered element is drawn alone from says, by the
+ *  tree, as a number: null where it holds what draws otherwise with no
+ *  change to the tree. */
+const SOLO_SAID = new WeakMap<object, number | null>();
+/** The numbers what trees said are interned as, by what they said. */
+const SAID_NUMBERS = new Map<string, number>();
+let saidNumbers = 0;
+
+/** Elements that draw what arrives after the tree is made: an image, and
+ *  text, whose face may arrive. */
+const DRAWS_LATE = new Set(['image', 'text', 'foreignobject', 'feimage']);
+
+/**
+ * A number for what a filtered element of a drawing draws, from the tree it
+ * is drawn alone from: the element in what it inherits from, and what in
+ * the tree's `<defs>` it names, followed as far as it goes — their names,
+ * attributes and text. The rest of the drawing, which the `<defs>` hold
+ * too, it does not draw, and a page that changes it, or anything else in
+ * the document, leaves the number as it was. Worked out once a copy. Null
+ * where what it draws can draw otherwise while it says the same
+ * (`DRAWS_LATE`).
+ */
+function soloSaid(job: DrawingFilter): number | null {
+  const solo = job.solo;
+  if (!solo) return null;
+  const had = SOLO_SAID.get(solo);
+  if (had !== undefined) return had;
+  const byId = new Map<string, Element>();
+  const index = (el: Element): void => {
+    const id = el.attribs.id;
+    if (id && !byId.has(id)) byId.set(id, el);
+    for (const child of el.children) {
+      if (child.type === 'tag') index(child as Element);
+    }
+  };
+  index(solo);
+  const parts: string[] = [];
+  const seen = new Set<Element>();
+  let late = false;
+  const walk = (node: { type: string }): void => {
+    if (late) return;
+    if (node.type === 'text') {
+      parts.push(`"${(node as { data?: string }).data ?? ''}"`);
+      return;
+    }
+    if (node.type !== 'tag') return;
+    const el = node as Element;
+    if (DRAWS_LATE.has(localNameOf(el).toLowerCase())) {
+      late = true;
+      return;
+    }
+    parts.push(`<${el.name}`);
+    const named: Element[] = [];
+    for (const name in el.attribs) {
+      const v = el.attribs[name];
+      parts.push(` ${name}=${v}`);
+      const ids =
+        name === 'href' || name.endsWith(':href')
+          ? v.startsWith('#')
+            ? [v.slice(1)]
+            : []
+          : [...v.matchAll(/url\(\s*['"]?#([^)'"\s]+)/g)].map((m) => m[1]);
+      for (const id of ids) {
+        const at = byId.get(id);
+        if (at && !seen.has(at)) {
+          seen.add(at);
+          named.push(at);
+        }
+      }
+    }
+    parts.push('>');
+    for (const child of el.children) walk(child);
+    // what it names, after it
+    for (const at of named) walk(at);
+    parts.push('/');
+  };
+  // the root's attributes, which it inherits from, and the last of the
+  // tree's children, which is the element in the groups around it
+  parts.push('<svg');
+  for (const name in solo.attribs) parts.push(` ${name}=${solo.attribs[name]}`);
+  const drawn = solo.children[solo.children.length - 1];
+  if (drawn) walk(drawn);
+  let n: number | null = null;
+  if (!late && drawn?.type === 'tag') {
+    const text = parts.join('');
+    n = SAID_NUMBERS.get(text) ?? null;
+    if (n === null) {
+      if (SAID_NUMBERS.size > 1024) SAID_NUMBERS.clear();
+      n = ++saidNumbers;
+      SAID_NUMBERS.set(text, n);
+    }
+  }
+  SOLO_SAID.set(solo, n);
+  return n;
 }
 
 /** The `color` an element of a drawing has, which `currentColor` in its
