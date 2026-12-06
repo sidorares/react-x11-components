@@ -4616,12 +4616,12 @@ export function applyDeclaration(
       return;
     }
     case 'rotate': {
-      const turn = parseRotate(value);
+      const turn = parseRotate(value, ctx);
       if (turn !== undefined) style.rotate = turn;
       return;
     }
     case 'scale': {
-      const factors = parseScale(value);
+      const factors = parseScale(value, ctx);
       if (factors !== undefined) style.scale = factors;
       return;
     }
