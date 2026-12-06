@@ -758,6 +758,10 @@ export interface FrameShown {
   frame: Element;
   document: Document;
   url: string;
+  /** What its view resolves against where its address is none to resolve
+   *  against: an `about:blank` document's base is its creator's (HTML
+   *  2.4.1, "fallback base URL"). Absent where it is `url`. */
+  base?: string;
   /** Whether its document runs in a realm of its own (`DomShared.realms`),
    *  or is the page realm's, drawn and nothing more. */
   realm: boolean;
@@ -4687,21 +4691,26 @@ export class DomHost {
    *  shows, which take their creator's. This document's own is the
    *  handle's, or its creator's where it is an `about:blank` a window
    *  opened. */
+  /** What a document's base URL is where it has no `<base href>` (HTML
+   *  2.4.1, "fallback base URL"): its address, or for an `about:blank` or
+   *  an `about:srcdoc` one, its creator's base. */
+  private _fallbackBase(doc: Document): string {
+    if (doc === this.document) return this.creator ?? this.url;
+    const at = this._documentUrl(doc);
+    return !at || /^about:(?:blank|srcdoc)(?:[?#]|$)/i.test(at)
+      ? (this._s.blankInitiators.get(doc)?.base ??
+          this._handle.base ??
+          this.creator ??
+          this.url)
+      : at;
+  }
+
   private _documentBase(doc: Document): string {
     const own = this._handle.base ?? this.creator ?? this.url;
     // the page's: its first `<base href>` as the tree stands now, which a
     // script may have changed since `<Html>` last read it (HTML 2.4.1,
     // "dynamic changes to base URLs"), against the address it came from
-    const at =
-      doc === this.document
-        ? (this.creator ?? this.url)
-        : this._documentUrl(doc);
-    const fallback =
-      doc === this.document
-        ? at
-        : !at || /^about:(?:blank|srcdoc)(?:[?#]|$)/i.test(at)
-          ? (this._s.blankInitiators.get(doc)?.base ?? own)
-          : at;
+    const fallback = this._fallbackBase(doc);
     if (doc === this.document && !this._handle.base) return own;
     const base = DomUtils.findOne(
       (el) =>
@@ -4754,7 +4763,19 @@ export class DomHost {
       // an `<embed>` that loaded nothing has nothing to draw, and nothing a
       // page could write in: it has no `contentDocument`
       if (frame.name === 'embed' && url === 'about:blank') continue;
-      out.push({ frame, document, url, realm: this._s.realms.has(document) });
+      // an `about:blank` one resolves against what made it: a `<link>` a
+      // script put in a frame it made asked for `style.css` as written,
+      // and it failed (WPT's link-load-event-alt-002)
+      const base = /^about:blank(?:[?#]|$)/i.test(url)
+        ? this._fallbackBase(document)
+        : undefined;
+      out.push({
+        frame,
+        document,
+        url,
+        realm: this._s.realms.has(document),
+        ...(base && { base }),
+      });
     }
     return out;
   }
