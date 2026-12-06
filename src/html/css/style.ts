@@ -3337,6 +3337,13 @@ function obliqueAngle(value: string, ctx: UnitContext): number | null {
 /** The words `font-synthesis` takes. */
 const SYNTHESIS_KINDS = /^(?:weight|style|oblique-only|small-caps|position)$/;
 
+/** The standard name of a property a `-webkit-` alias names, which a
+ *  `random()`'s key is of (`random.ts`): `-webkit-animation-delay` is
+ *  `animation-delay`. Any other name as it is. */
+export function standardName(name: string): string {
+  return Object.hasOwn(PREFIXED_ALIASES, name) ? PREFIXED_ALIASES[name] : name;
+}
+
 /** `-webkit-` names that are the multicol properties' own, the
  *  animation's and `user-select`'s. */
 const PREFIXED_ALIASES: Record<string, string> = {

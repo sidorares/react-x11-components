@@ -296,7 +296,7 @@ import { FsError, opfsOp, releaseOwner } from './opfs.js';
 import { ANIMATED, drawnWithin, svgAnswer, unitSize } from './svg-geometry.js';
 import { SVG_PROPERTIES } from '../css/svg-properties.js';
 import type { SvgMeasure } from './svg-geometry.js';
-import { matchesSyntax, validSyntax } from '../css/syntax.js';
+import { matchesSyntax, syntaxMatch, validSyntax } from '../css/syntax.js';
 import {
   RELATIVE_LENGTH,
   propertyRuleText,
@@ -941,6 +941,10 @@ export interface HandleInternals {
   /** The names of an element's custom properties that have a value, as a
    *  page enumerates its computed style (`HtmlViewNode.customPropertyNames`). */
   customPropertyNames(element: Element, pseudo: string | null): string[];
+  /** The syntax a custom property is registered with in the document, null
+   *  where it is not (`HtmlViewNode.registeredSyntax`): what Typed OM
+   *  reifies its computed value by. */
+  registeredSyntax(name: string): string | null;
   /** A `<select>` left with no option selected, or showing its first
    *  again, which no change of an option's `selected` says (`selectNone`,
    *  `selectednessSettles`): its widget, which reads the option it shows as
@@ -9220,6 +9224,24 @@ export class DomHost {
           ? JSON.stringify([this.idOf(moved.node), moved.offset])
           : null;
       }
+      // the component of a registered custom property's syntax its value
+      // is of, and the items it is of, which Typed OM reifies each of by
+      // the component's type (CSS Properties and Values 1, 6.1): '' where
+      // the property is not registered, or registered as `*`
+      case 'registeredMatch': {
+        this.flush();
+        const el = this._element(a);
+        const handle = this._drawing(el) as Partial<HandleInternals> | null;
+        const syntax = handle?.registeredSyntax?.(text(b));
+        if (!syntax || syntax.trim() === '*') return '';
+        const match = syntaxMatch(text(c), syntax);
+        return match
+          ? JSON.stringify([
+              match.component.type ? match.component.name : '',
+              match.items,
+            ])
+          : '';
+      }
       // what the page registered, as `@property` rules, told at once
       case 'registeredProperties':
         this._handle.setRegisteredProperties?.(text(a));
@@ -16258,12 +16280,49 @@ export class DomHost {
       const el = list.shift()!;
       const holder = documentHolding(el);
       if (!holder) continue;
-      if (holder !== this.document && !this._autofocusIn(holder)) continue;
+      if (holder !== this.document) {
+        if (!this._autofocusIn(holder)) continue;
+        // a frame's document no view draws has nothing to take the focus,
+        // which would be lost. One whose frame has a box waits for its view,
+        // as the flush waits on what blocks a document's scripts
+        // (`frameDrawn`); one whose frame has none, or that no frames are
+        // drawn for, is no focusable area, and is passed over (HTML 6.6.5)
+        if (!this._s.drawn.get(holder)) {
+          if (this._frameShown(holder) === false) continue;
+          list.unshift(el);
+          return 0;
+        }
+      }
       if (!focusableElement(el) || isInert(el)) continue;
       done();
       return this.idOf(el);
     }
     return 0;
+  }
+
+  /** Whether the frame `doc` is shown in has a box, which a view comes to
+   *  draw `doc` in: false where it has none, or no frames are drawn; null
+   *  while the document around it is yet to be drawn or laid out. */
+  private _frameShown(doc: Document): boolean | null {
+    const frame = this._frameOf.get(doc);
+    if (!frame || !this._seams.drawsFrames) return false;
+    const view = this._drawing(frame);
+    if (!view) return null;
+    this.flush();
+    if (view.elementRect(frame)) return true;
+    const around = treeRootOf(frame) as Document;
+    const root = around.children.find((n): n is Element => n.type === 'tag');
+    return root && view.elementRect(root) ? false : null;
+  }
+
+  /** A view came to draw `doc`, a frame's document with no realm of its
+   *  own: a candidate of the top-level document's that waited for one may
+   *  take the focus now (`_autofocusFlush`). */
+  frameDrawn(doc: Document): void {
+    const top = this._realmOf(this._topOf(doc));
+    if (top && !top._autofocused && top._autofocus?.length) {
+      top._wakeForAutofocus();
+    }
   }
 
   /**

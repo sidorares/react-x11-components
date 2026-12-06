@@ -17,6 +17,7 @@
 import type { Element } from 'domhandler';
 
 import { parseMath, parseMathNumberWith } from './calc.js';
+import { hasRandom, validRandoms } from './random.js';
 import { specifiedValue } from './specified.js';
 import { resolveUrl } from '../url.js';
 import { parseContainerPrelude } from './containers.js';
@@ -1419,8 +1420,16 @@ export function parseDeclarations(text: string): Declaration[] {
             declaration.vars = true;
           } else if (
             !custom &&
-            (hasTreeCounting(value) || hasIdentFunction(value))
+            (hasTreeCounting(value) ||
+              hasIdentFunction(value) ||
+              hasRandom(value))
           ) {
+            // a `random()` that is none makes the declaration none, as a
+            // math function that is none does
+            if (hasRandom(value) && !validRandoms(value)) {
+              i = end + 1;
+              continue;
+            }
             // a tree-counting function is the element's own number, worked
             // out where the declaration is applied, as a `var()` is: in a
             // custom property it stays as written, for the element that
@@ -1797,7 +1806,8 @@ function qualifiedAttribute(
  * is not a valid one and is ignored: its prelude a custom property's name,
  * and a `syntax` and an `inherits` among its descriptors, with an
  * `initial-value` unless the syntax is the universal one. An initial value
- * has to stand for itself everywhere, so one with a `var()` is none.
+ * has to stand for itself everywhere, so one with a `var()` or a `random()`
+ * is none.
  */
 function parseProperty(prelude: string, block: string): PropertyRule | null {
   const name = prelude.trim();
@@ -1824,6 +1834,8 @@ function parseProperty(prelude: string, block: string): PropertyRule | null {
   if (initial === null && syntax !== '*') return null;
   if (initial === '' && syntax !== '*') return null;
   if (initial !== null && hasVar(initial)) return null;
+  // nor a `random()`, which is a value of an element's (CSS Values 5, 8.2)
+  if (initial !== null && hasRandom(initial)) return null;
   return { name, syntax, inherits, initial };
 }
 
