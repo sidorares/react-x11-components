@@ -4282,6 +4282,34 @@ test('translate, rotate and scale between, out of the plane', () => {
   );
 });
 
+test('a turn past either end of an interpolation keeps the quaternion it slerped to', () => {
+  // WPT's rotate-interpolation at 2: Chrome, Firefox and WebKit all read
+  // the turn about (-0.52, 0.29, 0.81) by 208.96deg, the quaternion the
+  // slerp comes to, where its matrix taken apart again is the same turn
+  // about the axis the other way by 151.04deg
+  const past = interpolateField(
+    'rotate',
+    parseRotate('1 1 0 90deg'),
+    parseRotate('0 1 1 135deg'),
+    2,
+  ) as Turn;
+  assert.ok(
+    past.kind === 'rotate3d' &&
+      Math.abs(past.x + 0.52) < 0.01 &&
+      Math.abs(past.y - 0.29) < 0.01 &&
+      Math.abs(past.z - 0.81) < 0.01 &&
+      Math.abs(past.angle - 208.96) < 0.01,
+    JSON.stringify(past),
+  );
+});
+
+test('perspective is no shorter than nothing, as an easing that overshoots takes one', () => {
+  // WPT's perspective-interpolation, at -20 and -0.3
+  assert.strictEqual(interpolateField('perspective', 50, 100, -20), 0);
+  assert.strictEqual(interpolateField('perspective', 0, 10, -0.3), 0);
+  assert.strictEqual(interpolateField('perspective', 0, 10, 0.5), 5);
+});
+
 test('font-style runs between normal and an oblique as an angle, and italic goes over at the half', () => {
   // CSS Fonts 4, 2.4: `normal` is an oblique of nought, an oblique that
   // says no angle is 14deg, and an angle stops at ninety degrees
