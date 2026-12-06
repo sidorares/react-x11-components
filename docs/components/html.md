@@ -9174,6 +9174,9 @@ sides across then down, and a stop's colour before its positions.
 `el.style` keeps a stop's colour in its canonical form, an `hwb()` and a hex
 as an `rgb()`, and `getComputedStyle` has a centre as a percentage or a length
 on each axis, every length in pixels and a conic stop's angle in degrees.
+A math function there reads as what it computes to: a direction or a conic
+stop's angle in degrees, and a sum of percentages alone a percentage, so
+`calc(0%)` is `0%` and not `0px`.
 A math function a stop is positioned by is of the stop's type, a length or a
 percentage, or in a conic gradient an angle or a percentage, or the
 declaration goes, as does a gradient whose one stop is no colour,
