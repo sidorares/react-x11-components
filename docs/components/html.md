@@ -10425,6 +10425,18 @@ unit as the `calc()` it comes to; a custom property keeps one as written.
 A percentage of one reads back as the value it came to, where a browser reads
 `random(fixed …)`.
 
+**`random-item()`** (CSS Values 5, 8.3) is one of its items,
+`random-item(auto, red, green, blue)`, an item with a comma of its own wrapped
+in braces, `{Times, serif}`.
+It is substituted as a `var()` is, so `el.style` keeps it as written and only
+its arguments are checked as it is parsed.
+Its first argument is substituted and read as a `random()`'s sharing, and the
+item is the one its base value picks out of them all: a `random()` of the same
+key shares the base value, and one that names nothing is keyed by its own
+place among the declaration's `random-item()`s, apart from the `random()`s'.
+Only the item it picks is substituted, so another with a `var()` that has
+nothing to stand for it is no matter, and an empty one is nothing.
+
 **`if()`** (CSS Values 5): a value chosen by the first branch whose condition
 holds,
 `if(style(--size: big): 2rem; media(width < 40rem): 1rem; else: 1.5rem)`,
