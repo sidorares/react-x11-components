@@ -16325,10 +16325,17 @@ function paintBackgroundImage(
   }
   const offset = (len: Len, extent: number, size: number): number =>
     resolve(len, extent - size);
-  const x0 = Math.round(at.x + offset(style.backgroundPositionX, at.width, iw));
-  const y0 = Math.round(
-    at.y + offset(style.backgroundPositionY, at.height, ih),
-  );
+  const exactX = at.x + offset(style.backgroundPositionX, at.width, iw);
+  const exactY = at.y + offset(style.backgroundPositionY, at.height, ih);
+  const x0 = Math.round(exactX);
+  const y0 = Math.round(exactY);
+  // how far the tiles are from where they are placed, which each tile's
+  // far edge is snapped from: snapped from the rounded corner, a cover
+  // image at 80% zoom, 403.2px from x 6.4, ended a column short of the
+  // box it covers, whose edges are snapped from 6.4 and 409.6 (WPT's
+  // background-image-cover-zoomed-1)
+  const fracX = exactX - x0;
+  const fracY = exactY - y0;
   // the tiles that reach the area: from the first at or before its edge
   const across = tileRun(
     repeat[0],
@@ -16436,16 +16443,16 @@ function paintBackgroundImage(
     // one at another size than the image's from a raster kept at it
     // (`drawRaster`), as an `<img>` is: at 2x every tile is
     for (let y = fromY; y < toY; y += stepY) {
-      const top = Math.round(y);
-      const height = Math.round(y + ih) - top;
+      const top = Math.round(y + fracY);
+      const height = Math.round(y + fracY + ih) - top;
       for (let x = fromX; x < toX; x += stepX) {
-        const left = Math.round(x);
+        const left = Math.round(x + fracX);
         drawRaster(
           ctx,
           loaded.image,
           left,
           top,
-          Math.round(x + iw) - left,
+          Math.round(x + fracX + iw) - left,
           height,
           options,
           area,
