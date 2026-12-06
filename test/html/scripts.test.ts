@@ -1702,6 +1702,35 @@ test('an animation frame callback another callback of the same frame cancelled d
   assert.equal(await settled(doc, 'out', (t) => t !== ''), 'false');
 });
 
+test("a frame's window's timers run as it, and never once its frame is taken out", async () => {
+  // WPT html/webappapis/timers/settimeout-detached-iframe; HTML 8.6: a
+  // timer's task is its window's document's, which an event loop runs only
+  // while that is fully active, and a frame's document taken out of the page
+  // never is again: a timeout set on it, or before it went, and an interval
+  // never run
+  const doc = await hosted(
+    '<div id="c" style="display:none"></div><p id="out"></p><script>' +
+      'var c = document.getElementById("c"), r = [], self = null;' +
+      'function frame() { var f = document.createElement("iframe"); c.appendChild(f); return f; }' +
+      'var a = frame().contentWindow;' +
+      'var gone = frame(), d = gone.contentWindow; gone.remove();' +
+      'var later = frame();' +
+      'var id = a.setTimeout(function () { self = this === a; r.push("attached"); }, 0);' +
+      'd.setTimeout(function () { r.push("detached"); }, 0);' +
+      'd.setInterval(function () { r.push("interval"); }, 0);' +
+      'later.contentWindow.setTimeout(function () { r.push("later"); }, 0); later.remove();' +
+      'setTimeout(function () { setTimeout(function () {' +
+      '  document.getElementById("out").textContent = [typeof id, self, r.join(",")].join("|");' +
+      '}, 30); }, 0);' +
+      '</script>',
+  );
+  assert.equal(
+    await settled(doc, 'out', (t) => t !== ''),
+    'number|true|attached',
+    doc.logs.join('\n'),
+  );
+});
+
 test('script blocking=render holds animation frames until it loads, then paint timing is told', async () => {
   // As test_render_blocking.js: rAF and first-paint wait on a
   // render-blocking script, then PerformancePaintTiming entries appear.
