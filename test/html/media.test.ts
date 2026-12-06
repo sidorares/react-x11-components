@@ -1611,6 +1611,23 @@ test('a size in a viewport unit is measured as the query is matched, and a size 
   assert.strictEqual(holds('(width) and (height)', 100, 0), false);
 });
 
+test("a size in a container unit in a media query is the small viewport's, since a query has no container", () => {
+  // CSS Conditional 5, 3.4: a frame 100 by 10, whose `100cqw` is its width
+  // and `100cqh` its height; read at parse time they were nought
+  const holds = (query: string, width = 100, height = 10) =>
+    mediaMatches([parseMediaQuery(query)], width, 'light', height);
+  assert.strictEqual(holds('(width: 100cqw)'), true);
+  assert.strictEqual(holds('(width: 100cqi)', 300, 50), true);
+  assert.strictEqual(holds('(width: 100cqmax)'), true);
+  assert.strictEqual(holds('(height: 100cqh)'), true);
+  assert.strictEqual(holds('(height: 100cqb)'), true);
+  assert.strictEqual(holds('(height: 100cqmin)'), true);
+  assert.strictEqual(holds('(width: 90cqw)'), false);
+  assert.strictEqual(holds('(height: 90cqh)'), false);
+  assert.strictEqual(holds('(width: calc(50cqw + 500cqh))'), true);
+  assert.strictEqual(holds('(min-width: 120cqw)'), false);
+});
+
 test("a media query on the viewport's height is answered from it, and again as it moves", async () => {
   // Media Queries 4's `height` is the viewport's, as `width` is: a query
   // on it was a feature nothing read, so it held at every height, and the
