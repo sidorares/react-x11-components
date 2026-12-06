@@ -244,7 +244,23 @@ export function stepFrom(
   const around = place ? place.parent : (from as Element);
   for (let at: Element | null = around; at; at = flatParentOf(at)) {
     const i = index.get(at);
-    if (i !== undefined) return walk(order, i, backwards, passed);
+    if (i === undefined) continue;
+    if (at === from || place) return walk(order, i, backwards, passed);
+    // a point inside a stop goes on from where it is in it: past what of
+    // the stop's own comes before it, and back to the last of that, never
+    // to the stop itself, which would hold Shift+Tab where it is
+    let p = i;
+    while (
+      p + 1 < order.length &&
+      holds(at, order[p + 1].element) &&
+      precedes(order[p + 1].element, from as Element)
+    ) {
+      p += 1;
+    }
+    if (!backwards) return walk(order, p, false, passed);
+    const past = new Set(passed ?? []);
+    past.add(order[i]);
+    return walk(order, p + 1, true, past);
   }
   // and else the first stop after it, by a binary search over the stops,
   // which are in the document's order, and from there in Tab's: after a
@@ -463,7 +479,7 @@ function inReadingFlow(el: Element): boolean {
 }
 
 /** Whether `outer` is `inner` or holds it in the flat tree. */
-function holds(outer: Element, inner: Element): boolean {
+export function holds(outer: Element, inner: Element): boolean {
   for (let at: Element | null = inner; at; at = flatParentOf(at)) {
     if (at === outer) return true;
   }

@@ -11504,6 +11504,27 @@ test('a key on a button a focus is owed to does what it does on the button', asy
   );
 });
 
+test('Tab goes on from where a press landed inside what has the focus, and Shift+Tab back from there, not to it (HTML 6.6.4)', async () => {
+  // the starting point the user moved since the focus did: WPT's
+  // sequential-focus-navigation-starting-point
+  const doc = await hosted(
+    `<div id="d" tabindex="0"><button id="b1">one</button>
+       <span id="mid">in between</span><button id="b2">two</button></div>
+     <p id="out"></p><script>var log = [];</script>`,
+  );
+  await settle();
+  const tab = async (shift: boolean) => {
+    await act(() => doc.run('d.focus()'));
+    await settle();
+    await pressOn(doc, 'mid');
+    await userEvent.tab({ shift });
+    await settle();
+    return activeIn(doc);
+  };
+  assert.equal(await tab(false), 'b2');
+  assert.equal(await tab(true), 'b1');
+});
+
 test('Tab goes on from where the focus was, once what had it is taken out, disabled or blurred (HTML 6.6.4)', async () => {
   // the sequential focus navigation starting point stays where the focused
   // element was: WPT's sequential-focus-navigation-starting-point

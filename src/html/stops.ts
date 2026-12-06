@@ -53,7 +53,7 @@ import { hx } from './hx.js';
 import { coreRoleOf } from './accessibility.js';
 import { attr, isCheckable } from './dom.js';
 import type { Element } from './dom.js';
-import { stepFrom, tabOrder } from './focus.js';
+import { holds, isPlace, stepFrom, tabOrder } from './focus.js';
 import type { FocusPlace, FocusStop } from './focus.js';
 import { fireDomEvent, modifiersOf } from './dom-events.js';
 import type { DomEventHandler } from './dom-events.js';
@@ -195,6 +195,19 @@ export function useFocusStops(options: StopsOptions): Stops {
       boxes.elementOf(target) ??
       forms.controlOf(target) ??
       (target === standIn.current ? forms.owed() : null);
+    // a press since the focus moved that landed inside what has it, which
+    // Tab goes on from (HTML 6.6.4: the starting point, where the user
+    // moved it after the focus)
+    const start = node.startingPoint;
+    if (
+      from &&
+      start &&
+      !isPlace(start) &&
+      start !== from &&
+      holds(from as Element, start)
+    ) {
+      from = start;
+    }
     if (!from) {
       const surface = target === root.current || target === (node as unknown);
       if (!surface && target !== standIn.current) return;
