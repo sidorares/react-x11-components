@@ -5661,8 +5661,10 @@ with no script in it, its initial `about:blank`, one a script writes into.
 Its `<style>` sheets are each under their `media`, and one of another type,
 disabled or under `print` styles nothing, as a page that sets a sheet's
 `media` reads at once.
-Not yet: there, as in the page, `device-width` is the frame's width, where
-`screen.width` is the page's.
+A `<link>`ed sheet styles it as the view that draws the frame loaded it, and
+one no view has loaded yet styles nothing.
+Its `device-width` and `device-height` are the screen's, the page's, as its
+`screen.width` is.
 A page that lays the frame's box out again is the frame's `resize`, and a
 `change` at each of its media query lists whose answer moved; a frame with
 no realm of its own has animation frame callbacks of its own, which run

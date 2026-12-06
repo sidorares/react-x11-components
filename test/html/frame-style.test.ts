@@ -63,3 +63,27 @@ test("a frame's device-width and device-height are the page's screen, not the fr
   // still its viewport's, and the screen no frame's size
   assert.equal(await page.until('device'), 'true true false true true false');
 });
+
+test("a frame's linked sheet styles it as the view that drew the frame loaded it", async () => {
+  const page = await scriptedPage(
+    '<iframe id="f" style="border:0;width:120px;height:60px" srcdoc="' +
+      "<link rel=stylesheet href='a.css'>" +
+      "<link rel=stylesheet media=print href='b.css'>" +
+      '<p>x</p>"></iframe>' +
+      '<script>var f = document.getElementById("f");' +
+      'f.onload = function () {' +
+      ' var c = f.contentWindow.getComputedStyle(' +
+      '  f.contentDocument.querySelector("p"));' +
+      ' console.log("linked " + c.color + " " + c.marginLeft); };</script>',
+    5000,
+    {},
+    1,
+    '<!doctype html>',
+    {
+      'https://example.test/a.css': 'p { color: rgb(0, 128, 0) }',
+      'https://example.test/b.css': 'p { margin-left: 9px }',
+    },
+  );
+  // the sheet styles it, and one under `print` does not
+  assert.equal(await page.until('linked'), 'rgb(0, 128, 0) 0px');
+});

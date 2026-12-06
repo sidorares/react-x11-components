@@ -185,6 +185,8 @@ import {
   isQuirksDocument,
   keepQuirks,
   setQuirksDocument,
+  linkApplies,
+  relTokens,
   sheetDisabled,
   styleIsCss,
   markMove,
@@ -16828,19 +16830,36 @@ export class DomHost {
     // its sheets, each under its `media` as the document's are, and none
     // of another type, disabled, or whose `media` holds nowhere here, as
     // `print` does (HTML 4.2.6): a page sets a frame's `media` and reads
-    // what it styles at once
+    // what it styles at once. A `<link>`'s is the text the view that draws
+    // the document loaded, which the realm has no other way to: one no view
+    // has loaded styles nothing yet
+    let loaded: Map<AnyNode, string> | null = null;
+    const linkedText = (link: Element): string | null => {
+      loaded ??= new Map(
+        (this._s.drawn.get(doc)?.styleSheets() ?? []).flatMap((sheet) =>
+          sheet.element ? [[sheet.element as AnyNode, sheet.text]] : [],
+        ),
+      );
+      return loaded.get(link) ?? null;
+    };
     const styles = DomUtils.findAll(
       (e) =>
-        e.name === 'style' &&
-        isStyleOrScript(e) &&
-        styleIsCss(e) &&
-        !sheetDisabled(e),
+        (e.name === 'style' &&
+          isStyleOrScript(e) &&
+          styleIsCss(e) &&
+          !sheetDisabled(e)) ||
+        (e.name === 'link' &&
+          !isForeign(e) &&
+          relTokens(e.attribs.rel).includes('stylesheet') &&
+          linkApplies(e, relTokens(e.attribs.rel)) === 'yes' &&
+          !sheetDisabled(e)),
       doc.children,
     ).flatMap((s) => {
       const media = DomUtils.getAttributeValue(s, 'media') ?? '';
       const under = sheetConditions(media);
       if (under === false) return [];
-      return [{ text: DomUtils.textContent(s), media, under }];
+      const text = s.name === 'link' ? linkedText(s) : DomUtils.textContent(s);
+      return text === null ? [] : [{ text, media, under }];
     });
     // its viewport is the frame's content box, where the frame is drawn:
     // Acid3's media queries ask a frame of 0 by 0, then of 100 by 100
