@@ -880,28 +880,11 @@ export function layoutGrid(
     for (const item of [...items.filter(takingHeight), ...heightOf.keys()]) {
       const child = item.box;
       const base = child.percentHeightBase;
-      child.percentHeightBase = heightOf.get(item) ?? spanBefore(item);
-      // and an orthogonal item not stretched down its area has the area's
-      // height for the room its lines wrap in, which it fits its content to
-      // (CSS Writing Modes 4, 7.3)
-      const given =
-        heightGiven(child) ??
-        (orthogonalAuto(child) && Number.isFinite(child.percentHeightBase)
-          ? child.percentHeightBase
-          : null);
-      if (given === null || laidAsGiven(child, given, ctx)) {
-        child.percentHeightBase = base;
-      } else {
-        again.push({ item, base, serial: child.layoutSerial });
-        item.min = -1;
-        item.max = -1;
-        // an orthogonal flow's root is as wide as its frame comes to at the
-        // height it is given, which what it measured before was not at
-        if (framed.any && FRAMES.has(child)) {
-          child.intrinsicMinContent = -1;
-          child.intrinsicMaxContent = -1;
-        }
-      }
+      const tall = heightOf.get(item) ?? spanBefore(item);
+      if (!measuresAgainAt(child, tall, ctx)) continue;
+      again.push({ item, base, serial: child.layoutSerial });
+      item.min = -1;
+      item.max = -1;
     }
     const before = widths;
     if (again.length) ({ widths, lefts } = sizeCols());
@@ -1291,6 +1274,37 @@ interface Subgrid {
   rows: SubgridAxis | null;
 }
 
+/**
+ * Hand an item the height its area has for a second sizing of the tracks
+ * across (CSS Grid 1, 12.1, steps 3 and 4), and say whether it measures
+ * otherwise at it: what it measured before is forgotten where it does, and
+ * its percentage base is put back where it does not. An orthogonal item
+ * not stretched down its area has the area's height for the room its lines
+ * wrap in, which it fits its content to (CSS Writing Modes 4, 7.3).
+ */
+export function measuresAgainAt(
+  child: Box,
+  height: number,
+  ctx: LayoutContext,
+): boolean {
+  const base = child.percentHeightBase;
+  child.percentHeightBase = height;
+  const given =
+    heightGiven(child) ??
+    (orthogonalAuto(child) && Number.isFinite(height) ? height : null);
+  if (given === null || laidAsGiven(child, given, ctx)) {
+    child.percentHeightBase = base;
+    return false;
+  }
+  // an orthogonal flow's root is as wide as its frame comes to at the
+  // height it is given, which what it measured before was not at
+  if (framed.any && FRAMES.has(child)) {
+    child.intrinsicMinContent = -1;
+    child.intrinsicMaxContent = -1;
+  }
+  return true;
+}
+
 /** The height of the area a subgrid of its parent's columns last laid an
  *  item out in, its own rows' or rows it takes from its parent: what the
  *  item's height is when the parent sizes its columns again with it
@@ -1306,7 +1320,7 @@ const AREA_HEIGHT = new WeakMap<Box, number>();
  * measured there with no height and is measured again here with its row's
  * (CSS Grid 2, 9; CSS Grid 1, 12.1, steps 3 and 4).
  */
-function subgridTakers(
+export function subgridTakers(
   items: Item[],
   until: number,
 ): { item: Item; tall: number }[] {
