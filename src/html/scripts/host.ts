@@ -16086,15 +16086,23 @@ export class DomHost {
   /**
    * `autofocus` elements that went into `doc`, a frame's document with no
    * realm of its own, as candidates of the top-level document it is in,
-   * where that document is this realm's and of `doc`'s origin (HTML 6.6.5,
-   * the insertion steps, whose target is the top-level document): at the
-   * end of its list, after anything already in it.
+   * where that document is this realm's (HTML 6.6.5, the insertion steps,
+   * whose target is the top-level document): at the end of its list, after
+   * anything already in it. None where `doc`'s sandbox holds back what
+   * happens by itself, or a document between it and the top-level one is
+   * of another origin.
    */
   private _noteFrameAutofocus(doc: Document, found: Element[]): void {
     if (this._autofocused || !found.length || this._s.realms.has(doc)) return;
+    if ((this._s.sandboxes.get(doc) ?? 0) & SB_AUTOMATIC) return;
     const top = this._topOf(doc);
     if (top === doc || this._realmOf(top) !== this) return;
-    if (this._originOfDocument(doc) !== this._originOfDocument(top)) return;
+    // an opaque origin is no other's
+    const origin = this._originOfDocument(doc);
+    if (origin === 'null') return;
+    for (let at = this._frameParent(doc); at; at = this._frameParent(at)) {
+      if (this._originOfDocument(at) !== origin) return;
+    }
     const list = this._autofocusList();
     for (const el of found) {
       const at = list.indexOf(el);
