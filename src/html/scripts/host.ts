@@ -331,6 +331,7 @@ import {
   validated,
   constraintErrors,
   copySelectedness,
+  isMultiple,
   optionElements,
   radioGroup,
   selectOf,
@@ -12453,6 +12454,33 @@ export class DomHost {
     }
   }
 
+  /**
+   * An option put into a select's list of options with its selectedness
+   * true is what a select that takes one option selects (HTML 4.10.10, the
+   * option's insertion steps; Blink's `OptionInserted`): every other
+   * option's selectedness goes, its `selected` attribute kept as its
+   * default. Of what one change put in, it is the last such option in tree
+   * order, as each one's steps undo the ones before it; through a wrapper or
+   * an optgroup, and by a move, as much as straight into the select. A
+   * selectedcontent updates after (`_selectedTouched`).
+   */
+  private _optionsInserted(added: readonly AnyNode[]): void {
+    let last: Map<Element, Element> | null = null;
+    for (const option of DomUtils.findAll(
+      (el) => el.name === 'option' && el.attribs.selected !== undefined,
+      added as AnyNode[],
+    )) {
+      if (namespaceOf(option) !== XHTML_NS) continue;
+      const select = selectOf(option);
+      if (select && !isMultiple(select))
+        (last ??= new Map()).set(select, option);
+    }
+    if (!last) return;
+    for (const option of last.values()) {
+      this._toldSelectedness(setSelectedness(option, true, false));
+    }
+  }
+
   /** Nodes put into `parent` before `before`, or at its end, each taken
    *  from wherever it was first: a record of each taking, and one of the
    *  putting. */
@@ -12655,6 +12683,7 @@ export class DomHost {
       for (const node of removed) forgetParsedForms(node);
     }
     if (added.length && !this._moving) this._hideNonces(added);
+    if (added.length) this._optionsInserted(added);
     if (anySelectedContent()) this._selectedTouched(parent, added, removed);
     // a policy a `<meta>` brings is the document's once the element is in
     // its head, and stays when it goes (HTML, the `http-equiv` "Content
