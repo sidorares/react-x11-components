@@ -20,8 +20,9 @@ import { Map3D, GOOGLE_3D_TILES } from '@react-x11/components/map3d';
 by default — in a `<glarea>`, seen from an orbit camera. It registers no host element of its own; it is composition
 over core's `<glarea>`.
 
-**Direct GL only, and on both backends where that holds.** It needs the direct GL connection: always on the Cocoa
-backend, `glPolicy: 'auto'` on X11. On an indirect connection `onError` is called and nothing is drawn.
+**Direct GL only, on every backend where that holds.** It needs the direct GL connection: always on the Cocoa,
+Windows and Wayland backends (on Windows, given a GPU vendor's driver), and on X11 only with `glPolicy: 'auto'`. On
+an indirect connection `onError` is called and nothing is drawn.
 
 ## Why it is not a mode of `<Map>`
 

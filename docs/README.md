@@ -227,9 +227,11 @@ parts.
 - **Nothing here is a hard dependency.** Where a component needs a program or
   a native module, "it is not installed" is an ordinary state with a
   `fallback` and a `status`, never a throw.
-- **A page says so when it is not backend-neutral.** react-x11 has an X11
-  backend and a native macOS one, and most of what is here draws through
-  contracts both answer. Where a component needs something only one of them
-  has — XEmbed for `<Terminal>`'s embedded emulators, `<MediaPlayer>`'s mpv
-  and VLC, and `<TrayHost>`; the X selection for PRIMARY — its page names the backend
-  rather than leaving the reader to find out on the other one.
+- **A page says so when it is not backend-neutral.** react-x11 has four
+  backends — X11, Cocoa on macOS, Windows, and native Wayland — and most of
+  what is here draws through contracts all four answer. Where a component
+  needs something only some of them have — XEmbed for `<Terminal>`'s
+  embedded emulators, `<MediaPlayer>`'s mpv and VLC, and `<TrayHost>`, which
+  only X11 has; direct GL, which X11 has only when the app asks for it; the
+  PRIMARY selection, which macOS and Windows lack — its page names the
+  backends rather than leaving the reader to find out on another one.

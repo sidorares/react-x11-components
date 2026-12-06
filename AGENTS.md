@@ -53,13 +53,14 @@ Apply the same cut before assuming a whole subsystem moves or stays. Ask
 which part is standing on internals and which part is standing on the
 element.
 
-### Two backends, and which side of them a component is on
+### Four backends, and which side of them a component is on
 
-core has an X11 backend and a native macOS one (`createRoot({ backend })`,
-`REACT_X11_BACKEND`), and **the default assumption for anything added here is
-that it runs on both** — because the things this package builds on, host
-elements and the 2D context and the text engine contract, are what both
-backends answer. Most of what is here needed no work at all to cross over;
+core has four backends — X11, native macOS (Cocoa), Windows (Win32, Direct2D
+and DirectWrite) and native Wayland (`createRoot({ backend })`,
+`REACT_X11_BACKEND`) — and **the default assumption for anything added here
+is that it runs on all of them** — because the things this package builds
+on, host elements and the 2D context and the text engine contract, are what
+every backend answers. Most of what is here needed no work at all to cross over;
 what work there was is recorded where it happened, and is worth reading
 before writing the next component:
 
@@ -69,16 +70,18 @@ before writing the next component:
   _introduced_ for every drawn element here, because 1x hid it
   ("Drawing beats composing");
 - `CGContextStrokePath` being superlinear in subpath count, which is why
-  `<Map>`'s `batchVertices` is a per-backend probe ("A map, and the three
-  caches under it");
+  `<Map>`'s `batchVertices` was a per-backend probe until core chunked the
+  stroke itself ("A map, and the three caches under it");
 - frame pacing, because a Cocoa window paints at the display's rate with no
   server backpressure behind it (`docs/prd-frame-pacing.md`).
 
 **Three components embed over XEmbed, and that part of them is X11-only
 for good**: `<Terminal>`'s embedded emulators, `<MediaPlayer>`'s mpv and VLC,
 and `<TrayHost>`. macOS has no cross-process window embedding — react-x11's
-own `docs/macos.md` says so and names this package in as much — and neither
-has Wayland. That is a wall, not a gap, so do not file it as one; the answer
+own `docs/macos.md` says so and names this package in as much — Windows'
+`<foreign>` refuses, since a cross-process child window there ties the two
+programs' input queues together, and Wayland leaves another client's window
+to the compositor. That is a wall, not a gap, so do not file it as one; the answer
 where an app needs the capability on every backend is a native sibling,
 which is what `backend="vt"` is for the terminal and `backend="ffmpeg"` is
 for the player: a decoder pushing frames into core's `<video frames>`,
@@ -87,8 +90,9 @@ silent, drawn in the paint order (react-x11 `docs/architecture/video.md`
 
 All three embedders degrade the same way there — `status: 'unavailable'` plus
 `fallback` — and all three find out from the **app**, never the machine:
-core's Cocoa `X` is a stub with no selection machinery and no reparent, the
-same posture as the headless mock's. `<TrayHost>`'s manager asks for
+core's Cocoa and Windows `X` is a stub with no selection machinery and no
+reparent, Wayland's has no reparent and no root window, and the headless
+mock's has neither. `<TrayHost>`'s manager asks for
 `SetSelectionOwner`; `canHostXEmbed(app)` in `src/embed/` asks that and
 `ReparentWindow`, and `useEmbeddedClient` answers `'unavailable'` with an
 `EmbedUnsupportedError` on the first render instead of trusting

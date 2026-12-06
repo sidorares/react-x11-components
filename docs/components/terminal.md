@@ -25,28 +25,31 @@ A real terminal in a react-x11 app, two ways behind one set of props:
 vt**. Since the last rung needs nothing installed, `auto` effectively always
 succeeds; `fallback` is reached only when there is also no pty module.
 
-**The first three rungs are X11-only.** They are XEmbed, and macOS has no
-cross-process window embedding to build that on — react-x11's own
-[macOS backend document][macos] says so and names this component in as much.
-`backend="vt"` is the whole terminal on the Cocoa backend, and it is a native
-element there rather than a hole punched in the window, so nothing is lost
-but the choice of emulator.
+**The first three rungs are X11-only.** They are XEmbed, and no other
+react-x11 backend has cross-process window embedding to build that on: macOS
+has none ([core's macOS document][macos] names this component in as much),
+Windows' `<foreign>` refuses ([core's Windows document][windows]), and
+Wayland leaves another client's window to the compositor.
+`backend="vt"` is the whole terminal on the Cocoa, Windows and Wayland
+backends, and it is a native element there rather than a hole punched in the
+window, so nothing is lost but the choice of emulator.
 
 **`'auto'` asks the app before it asks `PATH`.** Whether the app can host
 another program's window at all is a question about its connection, not
 about what is installed, so the ladder asks that first
-([`canHostXEmbed`](embed.md)) and on the Cocoa backend skips the three
+([`canHostXEmbed`](embed.md)) and everywhere but X11 skips the three
 emulators without looking for them. A Mac with XQuartz's xterm on `PATH`
-still gets vt, and an app that runs on both backends can leave `backend` at
-its default.
+still gets vt on the Cocoa backend, and an app that runs on several backends
+can leave `backend` at its default.
 
-**An emulator named outright is taken at its word.** `backend="xterm"` on the
-Cocoa backend does not quietly become vt: it reports `status: 'unavailable'`,
+**An emulator named outright is taken at its word.** `backend="xterm"` on a
+backend that cannot embed does not quietly become vt: it reports `status: 'unavailable'`,
 renders `fallback`, and sends `onError` an `EmbedUnsupportedError` saying
 this backend cannot embed another program's window. Without a `fallback` the
 pane keeps its place, empty. Either way nothing is spawned.
 
 [macos]: https://github.com/sidorares/react-x11/blob/master/docs/macos.md
+[windows]: https://github.com/sidorares/react-x11/blob/master/docs/windows.md#embedding-frame-foreign-window-embeddable
 
 ## Props
 
@@ -188,6 +191,10 @@ too: the Cocoa face grew ntk's glyph-run seams in 2.4.0
 (#433), so the same renderer draws CoreText glyph runs into a CG bitmap and
 scrolls it in place, unchanged — the adoption that moved this package's
 react-x11 floor to `^2.5.0` at the time, since raised for other reasons.
+The Windows backend answers the same seams with DirectWrite's `DrawGlyphRun`,
+and native Wayland with ntk's glyph runs on its GLES rasterizer — the last
+three things it lacked, a flat `fillRects`, `createSolidPicture` and a
+holdable `Surface` context, landed in react-x11 2.15.0.
 A text engine without those seams (a face with metrics and coverage and
 nothing else) is still an ordinary state rather than a throw: the terminal
 paints nothing and says so once in development.
