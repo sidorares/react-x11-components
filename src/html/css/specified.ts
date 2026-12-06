@@ -380,17 +380,20 @@ export function specifiedValue(
   }
   const name = prop.toLowerCase();
   // a value that is only known once it is substituted, or a keyword
-  // every property takes, is kept as written — and one that counts the
-  // element's siblings, but where box alignment's and flex layout's
-  // grammars read it (`align-specified.ts`), which keep such a function as
-  // written in its place: `flex: sign(1em - 1px) sibling-index()` sets
-  // its three longhands, the basis `0%` (WPT's `flex-shorthand-calc`)
+  // every property takes, is kept as written; and box alignment's and flex
+  // layout's grammars read one that counts the element's siblings
+  // (`align-specified.ts`), keeping such a function as written in its
+  // place: `flex: sign(1em - 1px) sibling-index()` sets its three
+  // longhands, the basis `0%` (WPT's `flex-shorthand-calc`)
+  if (/(?<![\w-])(?:var|env|attr|ident|if)\(/i.test(value)) return undefined;
+  // one that counts the element's siblings is judged where it is one math
+  // function, whose `sibling-index()` is a number (`math.ts`), and kept as
+  // written elsewhere
   if (
-    /(?<![\w-])(?:var|env|attr|ident|if)\(/i.test(value) ||
-    (/(?<![\w-])(?:sibling-index|sibling-count)\(/i.test(value) &&
-      !ALIGN_SPECIFIED.has(name))
+    /(?<![\w-])(?:sibling-index|sibling-count)\(/i.test(value) &&
+    !ALIGN_SPECIFIED.has(name)
   ) {
-    return undefined;
+    return specifiedMath(name, value);
   }
   // the trigger properties (`triggers-specified.ts`)
   const trigger = triggerSpecified(name, value);

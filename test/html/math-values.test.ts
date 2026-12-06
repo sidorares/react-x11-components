@@ -13,6 +13,7 @@ import {
   unboundedClamps,
 } from '../../src/html/css/math.js';
 import { parseMathChannel } from '../../src/html/css/calc.js';
+import { specifiedValue } from '../../src/html/css/specified.js';
 import { parseLength, parseNumber } from '../../src/html/css/values.js';
 import type { UnitContext } from '../../src/html/css/values.js';
 
@@ -152,6 +153,45 @@ test("a transform's function takes a math function in an argument, typed as the 
   assert.equal(specifiedMath('transform', 'rotate(min(1deg, 2))'), null);
   assert.equal(specifiedMath('transform', 'rotate(45deg)'), undefined);
   assert.equal(specifiedMath('transform', 'foo(calc(1px))'), undefined);
+});
+
+test('sibling-index() and sibling-count() are numbers of no argument in a math function as specified, simplified around', () => {
+  // CSS Values 5, 9. A value with one was kept as written whatever it said,
+  // `sibling-index(1)` and `calc(1px * sibling-index())` in an angle among
+  // them (WPT's calc-sibling-function-parsing)
+  const kept: [string, string, string][] = [
+    ['left', 'calc(1px * sibling-index( ))', 'calc(1px * sibling-index())'],
+    ['z-index', 'calc(sibling-index())', 'sibling-index()'],
+    ['z-index', 'sibling-count()', 'sibling-count()'],
+    [
+      'rotate',
+      'calc(sibling-index() * 2rad * pi)',
+      'calc(360deg * sibling-index())',
+    ],
+    [
+      'rotate',
+      'calc(1turn * sibling-count())',
+      'calc(360deg * sibling-count())',
+    ],
+    [
+      'animation-duration',
+      'calc(250ms * sibling-index())',
+      'calc(0.25s * sibling-index())',
+    ],
+  ];
+  for (const [prop, value, expected] of kept) {
+    assert.equal(specifiedValue(prop, value), expected, `${prop}: ${value}`);
+  }
+  const refused: [string, string][] = [
+    ['left', 'calc(1px * sibling-index(100px))'],
+    ['left', 'calc(10 * sibling-index())'],
+    ['z-index', 'sibling-count(1)'],
+    ['rotate', 'calc(1px * sibling-index())'],
+    ['opacity', 'calc(1ms * sibling-index())'],
+  ];
+  for (const [prop, value] of refused) {
+    assert.equal(specifiedValue(prop, value), null, `${prop}: ${value}`);
+  }
 });
 
 test('progress() is a math function as specified: three arguments of one type and no more than one dimension, held to its span but where no-clamp says', () => {
