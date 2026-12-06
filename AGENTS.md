@@ -437,8 +437,8 @@ imports — `react-x11` itself plus `/host`, `/node`, `/style`, `/keysyms`,
 `/ntk`, `/yoga`, `/jsx-runtime`, and `/test` and `/debug` from the suite.
 Both specs are ordinary registry ranges:
 
-- `peerDependencies.react-x11` is `^3.7.2` — what a consumer must supply.
-- `devDependencies.react-x11` is `^3.7.2` — what the suite runs against.
+- `peerDependencies.react-x11` is `^3.9.0` — what a consumer must supply.
+- `devDependencies.react-x11` is `^3.9.0` — what the suite runs against.
 
 Keep them the same range. They are one decision written twice, and a
 devDependency that drifts above the peer range means the suite passes
@@ -961,6 +961,16 @@ it up. **The floor is a running one and moves often** — every move since
   window's corner, had kept every slide off a layer with a page's scripts
   on, which its `opacity: 0` (`stops.ts`) also answers. No seam here changed
   for it; the floor moves for what a change of slide is drawn with.
+
+- `^3.9.0` — a caller's `onFocus` and `onBlur` on `<Checkbox>` and
+  `<Radio>`, called after their own (react-x11#1105). `<Html>` hands both
+  the focus a page's checkbox or radio button takes and gives up
+  (`ctx.focused`, in `widgets.ts`), where they kept it to themselves: a page
+  heard no `focus` or `blur` on one, a script's `focus()` included, and its
+  `activeElement` stayed where a script had put it as Tab or an arrow key
+  moved core's focus onto one (WPT's radio-focused-and-scrolled-into-view
+  and radio-focus-navigation-disabled). A core before it keeps the props to
+  itself, so the floor moves with the fix.
 
 Do not reach back for a `github:` spec to get at unreleased core — cut a core
 release instead.

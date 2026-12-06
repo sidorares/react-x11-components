@@ -23,6 +23,7 @@ import { ThemeProvider, createVideoFrames, useApp } from 'react-x11';
 import {
   XK_BACKSPACE,
   XK_DELETE,
+  XK_DOWN,
   XK_ESCAPE,
   XK_LEFT,
   XK_RETURN,
@@ -11289,6 +11290,50 @@ test('an arrow key moves through a radio group in tree order, checking what it l
   await settle();
   await act(() => doc.run('show()'));
   assert.equal(doc.text('out'), 'false|anbc|n|c|a|a', doc.logs.join('\n'));
+});
+
+test("a checkbox's and a radio's focus and blur are the page's, by a script's focus(), Tab and an arrow key", async () => {
+  // core's <Checkbox> and <Radio> pass a caller's onFocus and onBlur on
+  // from react-x11 3.9.0: before, a page heard nothing of either, and its
+  // activeElement stayed where a script had put it (WPT's
+  // radio-focused-and-scrolled-into-view, radio-focus-navigation-disabled)
+  const doc = await hosted(
+    `<input type="checkbox" id="c">
+     <input type="radio" name="g" id="a" disabled checked>
+     <input type="radio" name="g" id="b">
+     <input type="radio" name="g" id="d">
+     <p id="out"></p><script>
+       const r = [];
+       for (const t of ['focus', 'blur']) {
+         document.addEventListener(t, (e) => r.push(t + ':' + e.target.id), true);
+       }
+       document.getElementById('c').focus();
+       window.show = () => {
+         document.getElementById('out').textContent = r.concat(document.activeElement.id).join(' ');
+       };
+     </script>`,
+    { pane: 300 },
+  );
+  await settle();
+  await act(() => doc.run('show()'));
+  assert.equal(doc.text('out'), 'focus:c c', doc.logs.join('\n'));
+  // Tab to the group's stop, past its checked radio, which is disabled
+  await userEvent.key(XK_TAB);
+  await settle();
+  await act(() => doc.run('show()'));
+  assert.equal(
+    doc.text('out'),
+    'focus:c blur:c focus:b b',
+    doc.logs.join('\n'),
+  );
+  await userEvent.key(XK_DOWN);
+  await settle();
+  await act(() => doc.run('show()'));
+  assert.equal(
+    doc.text('out'),
+    'focus:c blur:c focus:b blur:b focus:d d',
+    doc.logs.join('\n'),
+  );
 });
 
 test("a select's selectedcontent holds a copy of what its selected option holds", async () => {
