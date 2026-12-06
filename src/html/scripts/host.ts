@@ -10432,10 +10432,18 @@ export class DomHost {
       case 'svg': {
         this.flush();
         const el = this._element(a);
-        const handle = this._drawing(el) as Partial<HandleInternals> | null;
+        const question = text(b);
+        const handle = (this._drawing(el) ??
+          // a shape in no document has an outline all the same, of its
+          // attributes, which the length and the point along it are of
+          // (SVG 2, 4.6.4), as every engine answers them; the rest ask a
+          // drawing it is in
+          (question === 'length' || question === 'point'
+            ? this._handle
+            : null)) as Partial<HandleInternals> | null;
         const measure = handle?.svgMeasure?.();
         if (!measure) return '';
-        const answer = svgAnswer(text(b), el, measure, Number(c), Number(d));
+        const answer = svgAnswer(question, el, measure, Number(c), Number(d));
         return answer ? answer.join(',') : '';
       }
       // what one of a relative unit comes to for an element's length, in
@@ -10727,6 +10735,9 @@ export class DomHost {
       // `selected` setter, `dirty`, and `new Option()`), a `<select>`'s by
       // index (its `selectedIndex` setter), and what is selected: an
       // option's own, or the ids of a select's options that are
+      // how many times a `<style>`'s children have changed
+      case 'styleBlock':
+        return this._styleBlocks.get(this._element(a)) ?? 0;
       case 'optionSelect': {
         const changes = setSelectedness(
           this._element(a),
@@ -11762,28 +11773,6 @@ export class DomHost {
         this._zlibs.get(Number(a))?.dispose();
         this._zlibs.delete(Number(a));
         return null;
-      // where what an inline drawing holds is (`svg-geometry.ts`)
-      case 'svg': {
-        this.flush();
-        const el = this._element(a);
-        const handle = this._drawing(el) as Partial<HandleInternals> | null;
-        const measure = handle?.svgMeasure?.();
-        if (!measure) return '';
-        const answer = svgAnswer(text(b), el, measure, Number(c), Number(d));
-        return answer ? answer.join(',') : '';
-      }
-      // what one of a relative unit comes to for an element's length, in
-      // user units, or for no element's (`svg-dom.ts`)
-      case 'svgLength': {
-        this.flush();
-        const el = a ? this._element(a) : null;
-        const handle = (
-          el ? this._drawing(el) : this._handle
-        ) as Partial<HandleInternals> | null;
-        const measure = handle?.svgMeasure?.();
-        if (!measure) return '';
-        return unitSize(el, text(b), text(c), measure) ?? '';
-      }
       case 'uuid':
         return crypto.randomUUID();
       case 'secureContext':
@@ -12146,6 +12135,27 @@ export class DomHost {
   // (`refresh(changes)`), and queued for the observers that watch it, as
   // DOM 4.3.2's "queue a mutation record" has them.
 
+  /** How many times each `<style>`'s children have changed, which its
+   *  sheet is made again at (`styleBlock`). */
+  private readonly _styleBlocks = new WeakMap<Element, number>();
+
+  /**
+   * A `<style>`'s children changed — a child put in or taken out, a text's or
+   * a comment's data — which updates its style block (HTML 4.2.6, the style
+   * element's children changed steps): its old sheet is let go of, and the
+   * page's next read of `sheet` is another object, whatever the text came to.
+   */
+  private _styleBlockChanged(parent: AnyNode | null): void {
+    if (
+      !(parent instanceof Element) ||
+      tagOf(parent) !== 'style' ||
+      !isStyleOrScript(parent)
+    ) {
+      return;
+    }
+    this._styleBlocks.set(parent, (this._styleBlocks.get(parent) ?? 0) + 1);
+  }
+
   /** An attribute's or a text's change, recorded. */
   private _changed(
     target: AnyNode,
@@ -12153,6 +12163,7 @@ export class DomHost {
     name: string | null,
     oldValue: string | null,
   ): void {
+    if (type === 'characterData') this._styleBlockChanged(target.parent);
     if (type === 'attributes') {
       // and as the attribute is set on one in the document
       if (
@@ -12701,6 +12712,7 @@ export class DomHost {
       for (const node of removed) forgetParsedForms(node);
     }
     if (added.length && !this._moving) this._hideNonces(added);
+    if (added.length || removed.length) this._styleBlockChanged(parent);
     if (added.length) this._optionsInserted(added);
     if (anySelectedContent()) this._selectedTouched(parent, added, removed);
     // a policy a `<meta>` brings is the document's once the element is in

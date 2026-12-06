@@ -181,6 +181,31 @@ test('an <svg> lists what a rectangle meets or holds whole, as a pointer could h
   ]);
 });
 
+test("a shape's box is nothing where a negative size makes it no shape, and an ellipse's auto radius is its other one", async () => {
+  // SVG 2, 10.2–10.4: a negative size is an error, so `auto`, which is 0
+  // for a width, a height and a radius, and an ellipse's other radius; a
+  // shape rendered as nothing has a box of nothing (svgwg#1018)
+  const box = (id: string) =>
+    `((b) => [b.x, b.y, b.width, b.height].join(" "))(document.getElementById("${id}").getBBox())`;
+  const out = await run(
+    'make("rect", { id: "w", x: "1", y: "2", width: "-10", height: "20" });' +
+      'make("circle", { id: "c", cx: "1", cy: "2", r: "-10" });' +
+      'make("ellipse", { id: "e", cx: "1", cy: "12", rx: "-5", ry: "10" });' +
+      'make("ellipse", { id: "a", cx: "6", cy: "2", rx: "5", ry: "auto" });' +
+      'make("ellipse", { id: "z", cx: "6", cy: "2", rx: "5", ry: "0" });' +
+      'make("foreignObject", { id: "f", x: "1", y: "2", width: "10", height: "-20" });' +
+      `return [${box('w')}, ${box('c')}, ${box('e')}, ${box('a')}, ${box('z')}, ${box('f')}];`,
+  );
+  assert.deepEqual(out, [
+    '0 0 0 0',
+    '0 0 0 0',
+    '-9 2 20 20',
+    '1 -3 10 10',
+    '0 0 0 0',
+    '0 0 0 0',
+  ]);
+});
+
 test('an SVGLength parses, serializes and converts as the browsers do', async () => {
   assert.deepEqual(
     await run(
@@ -641,6 +666,66 @@ test("getComputedStyle answers SVG's properties for every element, from rules, s
       '5%',
       'rgb(0, 0, 0)',
     ],
+  );
+});
+
+test("a shape's length and its points are its outline's in no document as much as in one, and an empty one has no point", async () => {
+  // SVG 2, 4.6.4: a shape a page made and put nowhere has an outline of its
+  // attributes, which every engine measures, where this answered 0 and the
+  // origin; a rectangle, a circle or an ellipse of no size has no path, so
+  // getPointAtLength throws InvalidStateError, as it did for a path alone;
+  // and getTotalLength is a `float` (WPT's getPointAtLength-03 and -05 and
+  // getTotalLength-01)
+  assert.deepEqual(
+    await run(
+      'const free = (tag, attrs) => { const el = document.createElementNS(NS, tag); for (const k in attrs) el.setAttribute(k, attrs[k]); return el; };' +
+        'const p = free("path", { d: "M0,0L100,0L100,100", pathLength: "1000" }); const r = free("rect", { width: "200", height: "300" });' +
+        'const c = free("circle", { r: "10" }); const at = r.getPointAtLength(300);' +
+        'const empty = ["path", "rect", "circle", "ellipse"].map((t) => tried(() => free(t, {}).getPointAtLength(1)));' +
+        'const drawn = ["rect", "circle", "ellipse"].map((t) => tried(() => make(t, {}).getPointAtLength(1)));' +
+        'const line = make("rect", { height: "50" }).getPointAtLength(10);' +
+        'const odd = make("path", { d: "M50,100l0,0l0,-50l100,0l86.3325,122.665z" });' +
+        'return [p.getTotalLength(), r.getTotalLength(), at.x, at.y, Math.round(c.getTotalLength()), ...empty, ...drawn, line.x, line.y, odd.getTotalLength(), free("rect", {}).getTotalLength()];',
+    ),
+    [
+      200,
+      1000,
+      200,
+      100,
+      63,
+      'throws InvalidStateError',
+      'throws InvalidStateError',
+      'throws InvalidStateError',
+      'throws InvalidStateError',
+      'throws InvalidStateError',
+      'throws InvalidStateError',
+      'throws InvalidStateError',
+      0,
+      10,
+      500,
+      0,
+    ],
+  );
+});
+
+test('getScreenCTM goes through the CSS transforms around an <svg> and its own, from its content box', async () => {
+  // SVG 2, 8.10: the screen CTM is from user units to the document's, so
+  // through every CSS transform from the <svg> up, from where its drawing
+  // is, inside its padding. It went from the corner of the box around
+  // where the <svg> was drawn, through no matrix, so a scaled or padded
+  // drawing read 1 and where nothing is drawn, and so did a shape's
+  // getBoundingClientRect (WPT's SVGGraphicsElement.getScreenCTM)
+  assert.deepEqual(
+    await run(
+      'document.body.style.margin = "0";' +
+        'const wrap = document.createElement("div"); wrap.style.cssText = "position: absolute; left: 0; top: 0; transform: scale(2, 1); transform-origin: 0 0";' +
+        'document.body.append(wrap); wrap.append(svg);' +
+        'svg.style.cssText = "display: block; padding-left: 10px; transform: scale(0.5); transform-origin: 0 0";' +
+        'const m = svg.getScreenCTM(); const r = make("rect", { x: "20", y: "20", width: "10", height: "10" }); const b = r.getBoundingClientRect();' +
+        'const t = make("rect", { width: "200", height: "100" }); svg.setAttribute("viewBox", "0 0 400 200"); const v = t.getScreenCTM();' +
+        'return [m.a, m.b, m.c, m.d, m.e, m.f, b.x, b.y, b.width, b.height, v.a, v.d, v.e];',
+    ),
+    [1, 0, 0, 0.5, 10, 0, 30, 10, 10, 5, 0.5, 0.25, 10],
   );
 });
 
