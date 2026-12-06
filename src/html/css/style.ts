@@ -7673,6 +7673,9 @@ export type ImageOutset = Times | number;
 export type ImageRepeat = 'stretch' | 'repeat' | 'round' | 'space';
 
 const ONCE: Times = { times: 1 };
+/** No outset, which is a number, as Chrome has it: a transition from it to
+ *  a multiple runs, and `0px` is another value. */
+const NO_TIMES: Times = { times: 0 };
 const ALL: Pct = { pct: 100 };
 
 export const NO_BORDER_IMAGE: BorderImage = {
@@ -7680,7 +7683,7 @@ export const NO_BORDER_IMAGE: BorderImage = {
   slice: [ALL, ALL, ALL, ALL],
   fill: false,
   width: [ONCE, ONCE, ONCE, ONCE],
-  outset: [0, 0, 0, 0],
+  outset: [NO_TIMES, NO_TIMES, NO_TIMES, NO_TIMES],
   repeat: ['stretch', 'stretch'],
 };
 
@@ -8068,19 +8071,38 @@ function borderImageSlice(
 function imageWidthOf(part: string, ctx: UnitContext): ImageWidth | null {
   const n = parseNumber(part);
   if (n !== null) return n >= 0 ? { times: n } : null;
+  const math = isMathFunction(part);
+  // a math function may come to a multiple, and what it comes to below
+  // nought is nought (CSS Values 4, 10.12), where a value written so is none
+  if (math) {
+    const times = mathNumberIn(part, ctx);
+    if (times !== null) return { times: Math.max(0, times) };
+  }
   const len = parseLength(part, ctx);
   if (len === null) return null;
-  if (typeof len === 'number') return len >= 0 ? len : null;
-  return len === 'auto' || (len.pct >= 0 && !len.px) ? len : null;
+  if (typeof len === 'number') return len >= 0 ? len : math ? 0 : null;
+  if (len === 'auto') return len;
+  if ('of' in len) return null;
+  if (!len.px) return len.pct >= 0 ? len : math ? { pct: 0 } : null;
+  // a length beside a percentage, which only a math function is, held to
+  // nought where it is drawn
+  return math ? len : null;
 }
 
 /** How far a border image reaches out on a side: a multiple, or a
- *  length; neither negative. */
+ *  length; neither negative, but a math function's, which is held to
+ *  nought. */
 function imageOutsetOf(part: string, ctx: UnitContext): ImageOutset | null {
   const n = parseNumber(part);
   if (n !== null) return n >= 0 ? { times: n } : null;
+  const math = isMathFunction(part);
+  if (math) {
+    const times = mathNumberIn(part, ctx);
+    if (times !== null) return { times: Math.max(0, times) };
+  }
   const len = parseLength(part, ctx);
-  return typeof len === 'number' && len >= 0 ? len : null;
+  if (typeof len !== 'number') return null;
+  return len >= 0 ? len : math ? 0 : null;
 }
 
 const IMAGE_REPEATS = new Set(['stretch', 'repeat', 'round', 'space']);
@@ -8338,7 +8360,9 @@ function applyBackgroundShorthand(
   }
   if (!layers.length) return;
   const [top] = layers;
-  style.backgroundClipText = false;
+  // `text` the first layer's alone, which paints through the text, as the
+  // longhand has it
+  style.backgroundClipText = top.clipText;
   style.backgroundColor = layers[layers.length - 1].color;
   style.backgroundColorSource = layers[layers.length - 1].colorSource;
   style.backgroundImage = top.image;
@@ -8655,6 +8679,9 @@ interface BackgroundLayer {
   attachment: ComputedStyle['backgroundAttachment'];
   origin: VisualBox;
   clip: BackgroundClip;
+  /** Whether the clip is `text`, with `clip` its `border-area` or the
+   *  border box (CSS Backgrounds 4, 2.1). */
+  clipText: boolean;
   position: [Len, Len] | null;
 }
 
@@ -8684,6 +8711,7 @@ function readBackgroundLayer(
     attachment: 'scroll',
     origin: 'padding-box',
     clip: 'border-box',
+    clipText: false,
     position: null,
   };
   let seen = 0;
@@ -8719,14 +8747,21 @@ function readBackgroundLayer(
       i += 1;
     } else if (isVisualBox(v)) {
       // one box is both the origin and the clip, and a second the clip —
-      // which `border-area` is instead of, and the one box the origin
-      if ((boxes += 1) > (seen & 32 ? 1 : 2)) return null;
+      // which `border-area` or `text` is instead of, and the one box the
+      // origin
+      if ((boxes += 1) > (seen & 96 ? 1 : 2)) return null;
       if (boxes === 1) layer.origin = v;
-      if (!(seen & 32)) layer.clip = v;
+      if (!(seen & 96)) layer.clip = v;
       i += 1;
-    } else if (v === 'border-area') {
-      if (boxes > 1 || !once(32)) return null;
-      layer.clip = v;
+    } else if (v === 'border-area' || v === 'text') {
+      if (boxes > 1 || !once(v === 'text' ? 64 : 32)) return null;
+      // and either clip makes the one box there is the origin alone
+      if (v === 'text') {
+        layer.clipText = true;
+        if (!(seen & 32)) layer.clip = 'border-box';
+      } else {
+        layer.clip = v;
+      }
       i += 1;
     } else if (isPositionPart(v, ctx)) {
       if (!once(8)) return null;

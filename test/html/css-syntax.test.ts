@@ -737,6 +737,21 @@ test("a function ends its component value: a minified sheet's next one follows i
   assert.deepStrictEqual(style('e').gridColumns?.names, [[], [], ['end']]);
 });
 
+test("a selector is trimmed of CSS's white space alone, and a byte order mark a host left is none of the sheet", () => {
+  // CSS Syntax 3, 4.2: WPT's inclusive-ranges. JavaScript's trim takes a
+  // vertical tab and a no-break space for white space, so `p\v` was `p`
+  // and `q\u00a0`'s class lost its last letter; CSS's decode takes a BOM
+  // off, which a host reading a file with `utf8` keeps
+  const sheet = parseStylesheet(
+    '\ufeffbody { color: red } p\u000b { color: blue }' +
+      ' .q\u00a0 { color: blue } i { color: green }',
+  );
+  assert.deepStrictEqual(
+    sheet.rules.map((rule) => rule.selector),
+    ['body', '.q\u00a0', 'i'],
+  );
+});
+
 test("a number is CSS's: an exponent, a sign, and a digit after any point", () => {
   const ctx = { em: 20, rem: 16, vw: 1000, vh: 500, scale: 1 };
   assert.strictEqual(parseLength('1e1px', ctx), 10);

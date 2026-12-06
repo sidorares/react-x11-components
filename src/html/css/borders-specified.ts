@@ -298,7 +298,8 @@ export function borderSpecified(
       if (!r) return null;
       const h = shortest(r[0]);
       const d = shortest(r[1]);
-      return h === d ? h : `${h} / ${d}`;
+      const text = h === d ? h : `${h} / ${d}`;
+      return name === '-webkit-border-radius' ? webkitRadiusText(text) : text;
     }
   }
   return undefined;
@@ -315,6 +316,16 @@ const IMAGE_LONGHANDS: Record<
   'border-image-outset': (words) => sidesText(words, outsetText),
   'border-image-repeat': imageRepeatText,
 };
+
+/** `border-radius`'s value as `-webkit-border-radius` says it, as
+ *  Chromium writes it: two values and no slash are one ellipse there, both
+ *  the across and the down of every corner, so two circular pairs are
+ *  written as three. */
+export function webkitRadiusText(text: string): string {
+  if (text.includes('/')) return text;
+  const words = splitValue(text).filter(Boolean);
+  return words.length === 2 ? `${text} ${words[0]}` : text;
+}
 
 /** The border-image longhands `border` sets back to their initial
  *  values (3.6). */
@@ -643,7 +654,8 @@ function composed(
       });
       const h = shortest(pairs.map((p) => p[0]));
       const d = shortest(pairs.map((p) => p[1]));
-      return h === d ? h : `${h} / ${d}`;
+      const text = h === d ? h : `${h} / ${d}`;
+      return name === '-webkit-border-radius' ? webkitRadiusText(text) : text;
     }
     case 'border-image': {
       // as short as it goes: what is at its initial value left out, but a

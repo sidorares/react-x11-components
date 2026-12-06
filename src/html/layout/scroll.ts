@@ -25,6 +25,8 @@ import {
   scrollsAlong,
 } from '../css/style.js';
 import {
+  COLLAPSED_END,
+  collapsesThrough,
   contained,
   placedMatrix,
   relativeOffset,
@@ -1169,26 +1171,33 @@ function reachOf(
             oy += ty;
           }
         }
+        // a box whose margins collapse through it sits past the margins
+        // before it, and its margin box ends where they, collapsed with its
+        // own, end (`COLLAPSED_END`)
+        const end = COLLAPSED_END.get(child);
+        const through = end !== undefined && collapsesThrough(child);
+        const marginTop = through ? 0 : child.marginTop;
+        const marginBottom = through ? Math.max(0, end) : child.marginBottom;
         if (ox || oy) {
           take(child.x + dx, child.y + dy, x2, y2, false, true);
           take(
             child.x + dx - ox - Math.max(0, child.marginLeft),
-            child.y + dy - oy - Math.max(0, child.marginTop),
+            child.y + dy - oy - Math.max(0, marginTop),
             x2 - ox + child.marginRight,
-            y2 - oy + child.marginBottom,
+            y2 - oy + marginBottom,
             false,
           );
         } else {
           take(
             child.x + dx - Math.max(0, child.marginLeft),
-            child.y + dy - Math.max(0, child.marginTop),
+            child.y + dy - Math.max(0, marginTop),
             x2 + child.marginRight,
-            y2 + child.marginBottom,
+            y2 + marginBottom,
             false,
           );
         }
         // and its border box, where a negative one ends that inside it
-        if (child.marginRight < 0 || child.marginBottom < 0) {
+        if (child.marginRight < 0 || marginBottom < 0) {
           take(child.x + dx, child.y + dy, x2, y2, false, true);
         }
       } else take(child.x + dx, child.y + dy, x2, y2, outOfFlow, true);
