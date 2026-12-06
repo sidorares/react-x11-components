@@ -13835,6 +13835,59 @@ test('CSS.registerProperty registers as @property does, checking what it is give
   );
 });
 
+test('a change in a shadow tree restyles the host whose :host:has() reads it', async () => {
+  // WPT's host-has-shadow-tree-element-at-subject-position: the walk up
+  // from a change for the `:has()`s it answers stopped at the tree's top,
+  // and the host is above it
+  const doc = await hosted(
+    '<div id="host"><template shadowrootmode="open"><style>' +
+      ':host:has(.d) { color: rgb(0, 128, 0) }' +
+      ':host:has(> .c) { color: rgb(0, 0, 255) }' +
+      ':host:has(:is(.a .d)) { color: rgb(128, 0, 128) }' +
+      ':host:has(.d):has(> .c) { color: rgb(255, 192, 203) }' +
+      ':host:has(> .c > .g) { color: rgb(255, 255, 240) }' +
+      ':host-context(.x):has(> .c > .g) { color: rgb(135, 206, 235) }' +
+      '</style><div id="child"><div id="grand"></div></div></template>' +
+      '<div class="c"><div class="d"></div></div>' +
+      '</div><p id="out"></p><script>' +
+      'var host = document.getElementById("host"), r = [];' +
+      'var s = host.shadowRoot;' +
+      'function c() { r.push(getComputedStyle(host).color); }' +
+      's.getElementById("grand").classList.add("d"); c();' +
+      's.getElementById("child").classList.add("a"); c();' +
+      's.getElementById("child").classList.remove("a"); c();' +
+      's.getElementById("child").classList.add("c"); c();' +
+      's.getElementById("grand").classList.remove("d"); c();' +
+      's.getElementById("grand").classList.add("g"); c();' +
+      'document.body.classList.add("x"); c();' +
+      's.getElementById("grand").classList.remove("g"); c();' +
+      's.getElementById("grand").classList.add("g"); c();' +
+      's.getElementById("grand").classList.remove("g"); c();' +
+      's.getElementById("child").classList.remove("c"); c();' +
+      's.getElementById("grand").classList.add("c"); c();' +
+      "document.getElementById('out').textContent = r.join('|');" +
+      '</script>',
+  );
+  assert.strictEqual(
+    await settled(doc, 'out', (t) => t !== ''),
+    [
+      'rgb(0, 128, 0)',
+      'rgb(128, 0, 128)',
+      'rgb(0, 128, 0)',
+      'rgb(255, 192, 203)',
+      'rgb(0, 0, 255)',
+      'rgb(255, 255, 240)',
+      'rgb(135, 206, 235)',
+      'rgb(0, 0, 255)',
+      'rgb(135, 206, 235)',
+      'rgb(0, 0, 255)',
+      'rgb(45, 52, 54)',
+      'rgb(45, 52, 54)',
+    ].join('|'),
+    doc.logs.join('\n'),
+  );
+});
+
 test('an attr() reads the attribute in no namespace, and none setAttributeNS put in one, whatever it was set over', async () => {
   // CSS Values 5, 7.7: WPT's attr-null-namespace. One a script set in a
   // namespace and with no prefix is kept under its bare name, and an attr()

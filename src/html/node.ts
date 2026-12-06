@@ -26845,12 +26845,19 @@ function spreadAnchors(
     }
     return true;
   };
-  const top = el instanceof ShadowRoot ? null : el;
+  // where a rule at a tree's edge is in force, the host is above the top
+  // of the tree it hosts, as a `:host:has()` asks it: one level above a
+  // child of the shadow root, as `> .child` reads (featureless-005)
+  const up = (node: AnyNode): AnyNode | null =>
+    crossing && node.parent instanceof ShadowRoot
+      ? node.parent.host
+      : node.parent;
+  const top = el instanceof ShadowRoot ? (crossing ? el.host : null) : el;
   let distance = holder ? 1 : 0;
   for (
     let at: AnyNode | null = top;
     at && isElement(at) && distance <= anchors.levels;
-    at = at.parent, distance += 1
+    at = up(at), distance += 1
   ) {
     if (!from(at, distance)) return false;
     if (!anchors.siblings) continue;

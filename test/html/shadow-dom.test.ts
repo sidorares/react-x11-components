@@ -289,6 +289,59 @@ test(':host matches its host in a compound of its kind and in the list of an :is
   }
 });
 
+test(':host:has() matches the host by what its shadow tree holds, and :has() alone does not', async () => {
+  // Selectors 4, 3.6: `:has()` may match a featureless element, and the
+  // host's are what its tree holds: featureless-005 and the `:has()` cases
+  // of featureless-006. `> x` is a child at the tree's top, and `~ x` none
+  const host = (rules: string, inner: string, id: string): string =>
+    `<div class="host" id="${id}"><template shadowrootmode="open">` +
+    `<style>${rules}</style>${inner}</template></div>`;
+  const { node } = await render(
+    host(
+      ':host:has(.inner) { color: #00ff00 }',
+      '<b class="inner">x</b>',
+      'a',
+    ) +
+      host(':has(.inner) { color: #ff0000 }', '<b class="inner">x</b>', 'b') +
+      host(
+        ':not(:host:has(.nope)) { color: #00ff00 }',
+        '<b class="inner">x</b>',
+        'c',
+      ) +
+      host(
+        ':host:has(> .t) { color: #00ff00 }',
+        '<i><b class="t">x</b></i>',
+        'd',
+      ) +
+      host(
+        ':host:has(> i > .t) { color: #00ff00 }',
+        '<i><b class="t">x</b></i>',
+        'e',
+      ) +
+      host(':host:has(~ .t) { color: #ff0000 }', '<b class="t">x</b>', 'f') +
+      host(
+        ':host:has(.d) { color: #ff0000 }' +
+          ':host:has(.d):has(> .c) { color: #00ff00 }',
+        '<i class="c"><b class="d">x</b></i>',
+        'g',
+      ) +
+      host(
+        ':host:has(.inner) .t { color: #00ff00 }' +
+          ':has(.inner) .u { color: #ff0000 }',
+        '<b class="inner">x</b><b id="t" class="t u">t</b>',
+        'h',
+      ),
+  );
+  const el = view(node);
+  for (const id of ['a', 'c', 'e', 'g']) {
+    assert.strictEqual(styleOf(el, id).color, '#00ff00', id);
+  }
+  for (const id of ['b', 'd', 'f']) {
+    assert.notStrictEqual(styleOf(el, id).color, '#00ff00', id);
+    assert.notStrictEqual(styleOf(el, id).color, '#ff0000', id);
+  }
+});
+
 test("the page's rules outrank the host's :host rules, and the host's !important ones outrank the page's", async () => {
   // CSS Cascade 5, 6.1: context before specificity, reversed for important
   const { node } = await render(

@@ -1736,12 +1736,15 @@ function closeOf(text: string, open: number): number {
 
 /** What one simple selector of a compound asks of its tree's host:
  *  `:host`, `:host()` or `:host-context()`, with the function's argument,
- *  null for `:host`, and whether the host's ancestors are asked too; or an
+ *  null for `:host`, and whether the host's ancestors are asked too; an
  *  `:is()`, a `:where()` or a `:not()` with one of those in its list, each
- *  entry what its compound asks, null for one that can match no host. */
+ *  entry what its compound asks, null for one that can match no host; or a
+ *  `:has()`, its relative selectors asked of what the host's shadow tree
+ *  holds. */
 type HostTerm =
   | { arg: string | null; context: boolean }
-  | { any: (HostTerm[] | null)[]; negated: boolean };
+  | { any: (HostTerm[] | null)[]; negated: boolean }
+  | { has: string };
 
 /** What a compound asks of its tree's host, every term of it, null where
  *  it can match none; and whether a `:host` stands in the compound itself,
@@ -1752,12 +1755,33 @@ interface HostCompound {
   own: boolean;
 }
 
+/** A selector with each `:host-context(X)` read as `:is(X *, X)`, what
+ *  it asks: X of the host or of an element around it. Read as `:is(X)`,
+ *  an anchor of a `:host-context(X):has()` asked the host for X, which an
+ *  element around it has (`MutationRules.noteEdge`). */
+function hostContextAround(selector: string): string {
+  const at = /:host-context\(/i.exec(selector);
+  if (!at) return selector;
+  const open = at.index + at[0].length - 1;
+  const close = closeOf(selector, open);
+  const arg = selector.slice(open + 1, close).trim();
+  return (
+    selector.slice(0, at.index) +
+    `:is(${arg} *, ${arg})` +
+    hostContextAround(selector.slice(close + 1))
+  );
+}
+
 /** `:host` or `:host-context` at the start of a string, and no longer
  *  name. */
 const HOST_AT = /^:host(-context)?(?![\w-])/i;
 /** The functions that match the host where an entry of their list does
  *  (Selectors 4, 3.6, a featureless element). */
 const HOST_LIST_AT = /^:(is|where|matches|not)\(/i;
+/** `:has(`, which matches the host by what is below it (Selectors 4,
+ *  3.6: it is "allowed to match featureless elements"), in its own tree
+ *  the shadow tree it hosts. */
+const HOST_HAS_AT = /^:has\(/i;
 
 /**
  * What a compound says of its tree's host (CSS Scoping 1, 3.2.1): undefined
@@ -1794,6 +1818,16 @@ function hostCompound(text: string): HostCompound | undefined {
         if (context && arg === null) other = true;
         terms.push({ arg, context });
         i = end;
+        continue;
+      }
+      const has = HOST_HAS_AT.exec(text.slice(i));
+      if (has) {
+        const open = i + has[0].length - 1;
+        const close = closeOf(text, open);
+        const arg = text.slice(open + 1, close).trim();
+        if (arg) terms.push({ has: arg });
+        else other = true;
+        i = close + 1;
         continue;
       }
       const fn = HOST_LIST_AT.exec(text.slice(i));
@@ -4680,8 +4714,8 @@ class MutationRules {
     declarations: readonly Declaration[],
   ): void {
     this.crossesTrees = true;
-    const read = selector.replace(
-      /::?(?:host-context|host|slotted)\(/gi,
+    const read = hostContextAround(selector).replace(
+      /::?(?:host|slotted)\(/gi,
       ':is(',
     );
     // a `::part()`'s names are its element's `part`, which no style-only
@@ -8131,7 +8165,12 @@ export class Cascade {
   ): ((host: Element) => boolean) | null {
     const tests: ((host: Element) => boolean)[] = [];
     for (const term of terms) {
-      const test = 'any' in term ? this._hostList(term) : this._hostOne(term);
+      const test =
+        'any' in term
+          ? this._hostList(term)
+          : 'has' in term
+            ? this._hostHas(term.has)
+            : this._hostOne(term);
       if (!test) return null;
       tests.push(test);
     }
@@ -8152,6 +8191,43 @@ export class Cascade {
     return (host) => {
       for (let at: Element | null = host; at; at = shadowIncludingParent(at)) {
         if (match(at)) return true;
+      }
+      return false;
+    };
+  }
+
+  /** What a `:has()` asks of the host: that an element of the shadow tree
+   *  it hosts, which is all that is below it in that tree, matches one of
+   *  its relative selectors, from the host (featureless-005). `> x` is one
+   *  at the tree's top (`:-rx-top`), `x` any of them, and `+ x` and `~ x`
+   *  none: the host has no sibling in its tree. */
+  private _hostHas(arg: string): ((host: Element) => boolean) | null {
+    const tests: ((el: Element) => boolean)[] = [];
+    for (const entry of selectorsOf(arg)) {
+      let rest = entry.trim();
+      if (!rest || rest[0] === '+' || rest[0] === '~') continue;
+      if (rest[0] === '>') {
+        const compounds = compoundsOf(rest.slice(1).trim());
+        if (!compounds.length) continue;
+        rest = '';
+        compounds.forEach(({ text, next }, i) => {
+          rest += i === 0 ? `${text}:-rx-top` : text;
+          if (next) rest += next === ' ' ? ' ' : ` ${next} `;
+        });
+      }
+      const test = this._compile(rest);
+      if (test) tests.push(test);
+    }
+    if (!tests.length) return null;
+    return (host) => {
+      const root = shadowRootOf(host);
+      if (!root) return false;
+      const stack: AnyNode[] = [...root.children];
+      while (stack.length) {
+        const node = stack.pop() as AnyNode;
+        if (!isTag(node)) continue;
+        if (tests.some((test) => test(node))) return true;
+        for (const child of node.children) stack.push(child);
       }
       return false;
     };
