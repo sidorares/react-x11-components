@@ -1311,6 +1311,7 @@ const FROM_A_BOX: ReadonlySet<string> = new Set(
     'height',
     'grid-template-columns',
     'grid-template-rows',
+    'grid-template',
     'grid-lanes',
     'inline-size',
     'block-size',
@@ -2419,6 +2420,61 @@ function templateText(template: GridTemplate | null, scale: number): string {
     .join(' ');
 }
 
+/**
+ * `grid-template` as Chromium reads it off a computed style: `none` where
+ * the templates and the areas all are; where neither template says a track,
+ * the two lists as they read on their own, a grid's tracks as laid out, with
+ * a slash between; and otherwise the templates as they compute, the areas'
+ * strings each with its row's size after it, but for `auto`, and its line's
+ * names before it. '' where the rows cannot be written beside the strings:
+ * a `repeat()` or a `subgrid` among them, or other than a row a string.
+ */
+function gridTemplateText(
+  all: Record<string, string>,
+  style: ComputedStyle,
+  scale: number,
+): string {
+  const { gridRows: rows, gridColumns: columns, gridAreas: areas } = style;
+  if (!rows && !columns && !areas) {
+    const down = all['grid-template-rows'];
+    const across = all['grid-template-columns'];
+    return down === 'none' && across === 'none'
+      ? 'none'
+      : `${down} / ${across}`;
+  }
+  const after = templateText(columns, scale);
+  if (!areas) return `${templateText(rows, scale)} / ${after}`;
+  if (
+    !rows ||
+    rows.repeat ||
+    rows.subgrid ||
+    rows.tracks.length !== areas.rows
+  ) {
+    return '';
+  }
+  // each track as written, where the rows were written as a list
+  const written = rows.written?.filter(
+    (part): part is WrittenTrack => 'track' in part,
+  );
+  const strings = areasText(areas).match(/"[^"]*"/g) ?? [];
+  const names = (line: string[] | undefined) =>
+    line?.length ? `[${line.join(' ')}]` : '';
+  const parts: string[] = [];
+  rows.tracks.forEach((track, r) => {
+    const before = names(rows.names[r]);
+    if (before) parts.push(before);
+    parts.push(strings[r]);
+    const size = writtenTrackText(
+      written?.[r] ?? { track, form: 'size' },
+      scale,
+    );
+    if (size !== 'auto') parts.push(size);
+  });
+  const last = names(rows.names[rows.tracks.length]);
+  if (last) parts.push(last);
+  return `${parts.join(' ')} / ${after}`;
+}
+
 /** `grid-lanes` (CSS Grid 3): the area string along the lanes, the lanes'
  *  template and the direction; the other axis's template is none of it.
  *  `''` where the areas are no one string along the lanes. */
@@ -2672,8 +2728,8 @@ function textDecorationText(
  *
  * Not here, and so read as a browser with no such property reads them:
  * `border-image`, whose image a style keeps in no form a page can read,
- * `grid` and `grid-template`, whose tracks resolve to what a layout came to,
- * and what a style holds nothing of.
+ * `grid`, whose tracks resolve to what a layout came to, and what a style
+ * holds nothing of.
  */
 /** `border-radius` as it computes: its corners across, and down after a
  *  slash where they differ. */
@@ -2944,6 +3000,7 @@ const SHORTHANDS: Record<string, Composer> = {
   'grid-auto-columns': (_, style, scale) =>
     autoTracksText(style.gridAutoColumnsWritten, scale),
   'grid-template-areas': (_, style) => areasText(style.gridAreas),
+  'grid-template': (all, style, scale) => gridTemplateText(all, style, scale),
   'grid-row-gap': (all) => all['row-gap'],
   'grid-column-gap': (all) => all['column-gap'],
   filter: (_, style, scale) => filterText(style.filter, style, scale),

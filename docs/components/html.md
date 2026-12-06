@@ -6920,6 +6920,11 @@ grid container's `subgrid` on an axis it subgrids nothing on — no grid around
 it, layout containment, or a size container — reads `none`.
 Across writing modes, where no subgrid is laid out here, it reads as its
 groups with a count's repetitions said out.
+The `grid-template` shorthand reads, as Chromium has it, the two lists as they
+read on their own with a slash between where neither template says a track, a
+grid's tracks laid out, and otherwise the templates as they compute, the areas'
+strings each with its row's size after it but for `auto`; `none` where all
+three are, and `''` where the rows cannot be written beside the strings.
 A grid with no template, no areas and nothing in it reads `none` for its track
 lists, where its layout made one track.
 `grid-template-areas` reads as a string a row, `grid-auto-rows` and
