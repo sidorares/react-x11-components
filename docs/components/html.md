@@ -12655,6 +12655,8 @@ document as much as in an XML one (CSS Namespaces 3; Selectors 4, 5.1 and 6.1).
 - **A prefix nothing declares makes its selector none**, and the rule goes with
   every selector in its list and all that is nested in it. An `:is()` and a
   `:where()` forgive it, as they forgive any entry, and a `:not()` does not.
+  A `@supports selector()` in a sheet holds only for a prefix declared above
+  it; `CSS.supports()`, which has no sheet to declare one, takes any prefix.
 - **A declaration is its sheet's**: no other sheet sees it, an imported one
   included. It stands after `@charset` and `@import` and ahead of everything
   else, anywhere else it is dropped, and the last one of a prefix is the one
