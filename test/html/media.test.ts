@@ -1909,3 +1909,22 @@ test("a <picture>'s source under prefers-reduced-motion is chosen again when the
   await act();
   assert.deepStrictEqual(asked, ['moving.gif', 'still.png'], 'under reduce');
 });
+
+test('an @property under a media query registers only where the query holds, and again as the viewport moves it', async () => {
+  // CSS Properties and Values 1, 3; WPT's at-property-media-query: read
+  // whatever the query said, the last rule of a name registered it
+  const { el, resize } = await renderScrolled(
+    '<style>body{margin:0}' +
+      '@property --h { syntax: "<length>"; inherits: false; initial-value: 10px }' +
+      '@media (min-height: 400px) {' +
+      ' @property --h { syntax: "<length>"; inherits: false; initial-value: 40px } }' +
+      '#t { height: var(--h) }</style><div id="t"></div>',
+    300,
+  );
+  const height = () => boxOf(el, 't').height;
+  assert.strictEqual(height(), 10, 'at 300px the query does not hold');
+  await resize(450);
+  assert.strictEqual(height(), 40, 'at 450 it does');
+  await resize(300);
+  assert.strictEqual(height(), 10, 'and at 300 again it does not');
+});

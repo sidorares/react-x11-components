@@ -83,6 +83,9 @@ export interface PropertyRule {
   /** The cascade layer it is in, null for none: the latest layer's rule
    *  of a name is the one that registers it (CSS Cascade 5, 6.4.3). */
   layer?: readonly number[] | null;
+  /** The `@media` blocks it sits under, which have to hold for it to
+   *  register anything (CSS Properties and Values 1, 3). */
+  media?: MediaCondition[][] | null;
 }
 
 /**
@@ -953,7 +956,7 @@ export function parseStylesheet(
         } else if (name === 'property' && at.block !== null) {
           const registered = parseProperty(at.prelude, at.block);
           if (registered) {
-            (sheet.properties ??= []).push({ ...registered, layer });
+            (sheet.properties ??= []).push({ ...registered, layer, media });
           }
         } else if (name === 'position-try' && at.block !== null) {
           // a dashed name, and of its declarations those of the properties

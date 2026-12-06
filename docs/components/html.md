@@ -10261,6 +10261,8 @@ it, it is its `initial-value`, which `initial` gives it too; one with
 `inherits: false` starts again at its initial value on every element that sets
 it to nothing of its own; and one a `var()` makes invalid where it is computed
 is as though `unset`.
+One under an `@media` block registers only where the block holds, and a
+resize that turns the block over registers again.
 A rule with no `syntax` or no `inherits`, or with no `initial-value` and a
 syntax other than `*`, registers nothing.
 A page reads one as a `CSSPropertyRule` (4.2): its `name`, its `syntax` as
