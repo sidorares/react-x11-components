@@ -10326,6 +10326,8 @@ what a `var()` of it substitutes:
 - **a `<length-percentage>`** a length, a percentage, or `calc(-2% + 190px)`;
 - **a `<number>` or an `<integer>`** a calculation done, an integer rounded;
 - **an `<angle>`, a `<time>` and a `<resolution>`** in `deg`, `s` and `dppx`;
+  a length in a number's or an angle's calculation is the element's, so
+  `calc(sign(20rem - 20px) * 180deg)` is `180deg`;
 - **a `<color>`** `rgb()`, or the form a modern colour keeps;
 - **a transform** each function's arguments so: `scale(calc(2 + 2))` is
   `scale(4)`;
