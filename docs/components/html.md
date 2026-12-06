@@ -8797,6 +8797,9 @@ from its `viewBox`, which is fitted to its box as `preserveAspectRatio` says.
 An SVG image with no `viewBox` is laid out at its own size and stretched to
 its box, along each axis it has a size on, as a raster image is and as Chrome
 draws one.
+A shape's `pathLength` scales its `stroke-dasharray` and
+`stroke-dashoffset`, in an attribute or a rule, by its outline's length over
+it, and a `pathLength` of 0 draws the stroke whole (SVG 2, 9.4.3).
 A percentage in its geometry is of its viewport, and so is one in a math
 function there — `width="calc(100% - 1px)"`, `min()`, `max()` and `clamp()` of
 a percentage and absolute lengths, as a geometry property's
