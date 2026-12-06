@@ -738,6 +738,20 @@ test('a gradient reads back as CSSOM writes one, specified and computed', () => 
       "-webkit-image-set(url(a.png) type('image/png'))",
       'image-set(url("a.png") 1dppx type("image/png"))',
     ],
+    // a calculation comes to what it computes to: an angle in degrees, and
+    // a sum of percentages a percentage, nought or not
+    [
+      'linear-gradient(calc(0.1turn + 0.15turn), red calc(0%), blue)',
+      'linear-gradient(90deg, rgb(255, 0, 0) 0%, rgb(0, 0, 255))',
+    ],
+    [
+      'linear-gradient(calc(200grad - 90deg), red calc(0px), blue)',
+      'linear-gradient(90deg, rgb(255, 0, 0) 0px, rgb(0, 0, 255))',
+    ],
+    [
+      'conic-gradient(red calc(50% + 10%), blue calc(30deg + 0.25turn))',
+      'conic-gradient(rgb(255, 0, 0) 60%, rgb(0, 0, 255) 120deg)',
+    ],
   ];
   assert.deepStrictEqual(
     computed.map(([v]) => [v, backgroundImageText(v)]),

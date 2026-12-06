@@ -15,6 +15,7 @@ import { rgbaOf } from './color.js';
 import { specifiedMath } from './math.js';
 import { modifiedUrlText, parseModifiedUrl } from './parse.js';
 import { parseLength, splitCommas, splitValue } from './values.js';
+import { parseAngle } from './transform.js';
 import type { UnitContext } from './values.js';
 
 const KIND = /^(?:repeating-)?(linear|radial|conic)-gradient$/;
@@ -204,7 +205,7 @@ function directionText(
     return `to ${ordered.join(' ')}`;
   }
   if (words.length !== 1) return null;
-  const angle = angleWord(words[0]) ?? (MATH.test(words[0]) ? words[0] : null);
+  const angle = angleWord(words[0]) ?? mathAngle(words[0], computed);
   if (angle === null) return null;
   if (computed && /^(?:180deg|0\.5turn|200grad)$/i.test(angle)) return '';
   return angle;
@@ -359,6 +360,8 @@ function lengthText(
     if (typeof read === 'number')
       return `${num(nonNegative ? Math.max(0, read) : read)}px`;
     if (read && typeof read === 'object' && !read.of) {
+      // a sum of percentages alone is a percentage, nought or not
+      if (percentagesOnly(word)) return `${num(read.pct)}%`;
       return sumText(read.px ?? 0, read.pct);
     }
     return serializeMath(word) ?? word;
@@ -371,6 +374,29 @@ function lengthText(
   if (!computed || per === undefined) return `${m[1]}${unit}`;
   const px = Number(m[1]) * per;
   return `${num(nonNegative ? Math.max(0, px) : px)}px`;
+}
+
+/** A math function an angle is, as written, or in degrees as it computes
+ *  (CSS Values 4, 10.1): `calc(0.1turn + 0.15turn)` is `90deg`. Null for
+ *  a word that is no math function. */
+function mathAngle(word: string, computed: boolean): string | null {
+  if (!MATH.test(word)) return null;
+  const deg = computed ? parseAngle(word, false) : null;
+  return deg === null ? word : `${num(deg)}deg`;
+}
+
+/** Whether every dimension in a math function is a percentage, so that
+ *  what it comes to is one, `calc(0%)` and `calc(50% + 10%)`, and not a
+ *  length or an angle that is nought. */
+function percentagesOnly(word: string): boolean {
+  let any = false;
+  for (const [, unit] of word
+    .replace(/[a-z-]+\(/gi, '(')
+    .matchAll(/\d(?:e[+-]?\d+)?([a-z]+|%)/gi)) {
+    if (unit !== '%') return false;
+    any = true;
+  }
+  return any;
 }
 
 /** An angle word, a bare nought as `0deg`; null for none. */
@@ -424,7 +450,16 @@ function stopText(
 /** A conic stop's or hint's position: an angle, degrees where computed, or
  *  a percentage. */
 function anglePercentageText(word: string, computed: boolean): string | null {
-  if (MATH.test(word)) return serializeMath(word) ?? word;
+  if (MATH.test(word)) {
+    if (computed && percentagesOnly(word)) {
+      const read = parseLength(word, ABSOLUTE_CTX);
+      if (read && typeof read === 'object' && !read.of) {
+        return `${num(read.pct)}%`;
+      }
+    }
+    const deg = computed ? parseAngle(word, false) : null;
+    return deg === null ? (serializeMath(word) ?? word) : `${num(deg)}deg`;
+  }
   const pct = /^([+-]?(?:\d+\.?\d*|\.\d+)(?:e[+-]?\d+)?)%$/.exec(word);
   if (pct) return `${num(Number(pct[1]))}%`;
   const angle = angleWord(word);
