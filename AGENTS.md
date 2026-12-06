@@ -11363,7 +11363,8 @@ layout, so **anything new that changes a transform without one calls
 where the box was drawn before.
 And **only a scroll container has in-flow bounds** (`reachOf`'s `inflow`,
 CSS Overflow 3, 2.2, as Blink unites them): its children's margin boxes,
-the end padding past them and a grid's tracks. An `overflow: visible` or a
+a child's with no area as much as one's with one, the end padding past them
+and a grid's tracks. An `overflow: visible` or a
 `clip` box's `scrollWidth` is its children's border boxes and what they
 hold. A vertical scroll container's children are in its frame, so
 `frameBounds` counts their margin boxes there, through `marginsPutBack`,

@@ -1137,7 +1137,11 @@ function reachOf(
         return;
       }
     }
-    if (hasRect(child) && child.width + child.height > 0) {
+    // a scroll container's own child counts by its margin box with no
+    // area of its own as much as with one, as all three engines count it
+    // (Blink's `BoxFragmentBuilder::AddChild`); anything else with no area
+    // overflows with nothing
+    if (hasRect(child) && (margins || child.width + child.height > 0)) {
       const x2 = child.x + dx + child.width;
       const y2 = child.y + dy + child.height;
       if (margins) {
