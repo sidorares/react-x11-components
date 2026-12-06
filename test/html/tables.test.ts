@@ -85,6 +85,30 @@ test('an auto table merges a column no cell starts in, unless a <col> defines it
   assert.strictEqual(width('f'), 50, 'empty');
 });
 
+test('a column and a column group measure as their columns across the rows, as CSS Tables 3 assigns their boxes', async () => {
+  // WPT's css-tables/bounding-box-computation-1 and -2: a `<col>` is laid
+  // out as nothing, and measured as the cells that start and end in it
+  // and the rows' extent
+  const { node } = await render(
+    '<style>body{margin:0}td{padding:0;width:100px;height:40px}</style>' +
+      '<table style="border-spacing:10px"><colgroup id="g"><col id="a">' +
+      '<col id="b"></colgroup><col id="c"><tr><td></td><td></td><td></td>' +
+      '</tr><tr><td></td><td></td><td></td></tr></table>',
+  );
+  const el = view(node);
+  const rect = (id: string) => {
+    const r = el.elementRect(findById(el.document, id)!)!;
+    return [r.x, r.y, r.width, r.height];
+  };
+  assert.deepStrictEqual(rect('a'), [10, 10, 100, 90]);
+  assert.deepStrictEqual(rect('b'), [120, 10, 100, 90]);
+  assert.deepStrictEqual(rect('c'), [230, 10, 100, 90]);
+  assert.deepStrictEqual(rect('g'), [10, 10, 210, 90], 'its columns');
+  assert.strictEqual(el.elementRects(findById(el.document, 'c')!)?.length, 1);
+  const offset = el.offsetRect(findById(el.document, 'b')!)!;
+  assert.deepStrictEqual([offset.width, offset.height], [100, 90]);
+});
+
 test('an image told to be a column is drawn, as one told to be a cell is', async () => {
   // a column is not drawn, and an image that is one is an inline image
   const { node } = await render(
@@ -342,6 +366,27 @@ test("a cell's content takes its percentages of the height its rows give it, whe
   assert.strictEqual(boxOf(el, 'a').height, 100, 'its table stretched it');
   assert.strictEqual(boxOf(el, 'b').height, 60, 'its row');
   assert.strictEqual(boxOf(el, 'c').height, 30, 'no height to take');
+});
+
+test('border-spacing clamps a calculation that comes to less than nothing, and refuses a negative length', async () => {
+  // CSS Values 4, 10.12: a math function out of a property's range is
+  // clamped to it, and a negative length is no value (WPT's
+  // css-tables/parsing/border-spacing-computed)
+  const { node } = await render(
+    '<style>body{margin:0}td{padding:0;width:10px;height:10px}' +
+      'table{font-size:40px}#a{border-spacing:calc(10px + 0.5em) ' +
+      'calc(10px - 0.5em)}#b{border-spacing:4px;border-spacing:-2px 6px}' +
+      '</style>' +
+      '<table id="a"><tr><td id="a1"></td><td id="a2"></td></tr>' +
+      '<tr><td id="a3"></td><td></td></tr></table>' +
+      '<table id="b"><tr><td id="b1"></td><td id="b2"></td></tr></table>',
+  );
+  const el = view(node);
+  assert.strictEqual(boxOf(el, 'a1').x, 30, 'across: 30px');
+  assert.strictEqual(boxOf(el, 'a2').x - boxOf(el, 'a1').x, 40);
+  assert.strictEqual(boxOf(el, 'a3').y - boxOf(el, 'a1').y, 10, 'down: 0');
+  // the second declaration is dropped, and the first stands
+  assert.strictEqual(boxOf(el, 'b2').x - boxOf(el, 'b1').x, 14);
 });
 
 test('a cell of a table with a height of its own sizes a scroll container that takes a percentage of its height to its least height, while that height is not known', async () => {

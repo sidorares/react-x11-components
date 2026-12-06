@@ -391,6 +391,7 @@ import {
 } from './layout/block.js';
 import { containingParent } from './layout/multicol.js';
 import { subgridAxisOf } from './layout/css-grid.js';
+import { columnPartArea } from './layout/grid.js';
 import type { PlacedTransition } from './layout/block.js';
 import { setShapeImages } from './layout/float-shape.js';
 import {
@@ -1544,6 +1545,18 @@ interface RasterPixels {
   width: number;
   height: number;
   data: Uint8Array | Uint8ClampedArray;
+}
+
+/** A details' `::details-content` box where it skips what it holds, shut
+ *  (the UA sheet's `content-visibility: hidden`), or null. */
+function skippingContent(box: Box): Box | null {
+  if (box.el?.name !== 'details') return null;
+  for (const child of box.children) {
+    if (child.pseudo === 'details-content') {
+      return child.style.skipsContents ? child : null;
+    }
+  }
+  return null;
 }
 
 /** How many boxes `_drawsNothing` looks through under one that draws
@@ -11893,7 +11906,15 @@ export class HtmlViewNode extends Node {
   ): { first: Rect; all: Rect; each: Rect[] } | null {
     // a `<br>` is a break on a line, and no block: where the line has it
     if (box.kind !== 'inline' && box.kind !== 'text' && box.kind !== 'break') {
-      const rect = { x: box.x, y: box.y, width: box.width, height: box.height };
+      // a `<col>` or a `<colgroup>` is laid out as nothing, and measures as
+      // its columns across the rows (CSS Tables 3's bounding box)
+      const column = hasRect(box) ? null : columnPartArea(box);
+      const rect = column ?? {
+        x: box.x,
+        y: box.y,
+        width: box.width,
+        height: box.height,
+      };
       // a block broken across columns: its first piece is its first
       // fragment, which Blink measures its offsets from
       const pieces = columned.any ? COLUMN_PIECES.get(box) : undefined;
@@ -14667,7 +14688,10 @@ export class HtmlViewNode extends Node {
         between.push(at);
         continue;
       }
-      if (!box.style.skipsContents) return null;
+      // a shut details skips what it holds but its summary in its
+      // `::details-content`, a box no element's, which a summary in it has a
+      // box of its own past
+      if (!box.style.skipsContents && !skippingContent(box)) return null;
       holder = at;
       break;
     }
@@ -14682,7 +14706,8 @@ export class HtmlViewNode extends Node {
    *  (`_skippedBoxOf`). */
   private _layOutSkipped(box: Box, holder: Element): BoxTree | null {
     const style = this._styleOf(holder);
-    if (!style || !containmentApplies(box, CONTAIN_SIZE)) return null;
+    const skipping = skippingContent(box) ?? box;
+    if (!style || !containmentApplies(skipping, CONTAIN_SIZE)) return null;
     // a frame's turned sides are no style the cascade gives (`framedStyle`)
     if (this._tree?.vertical) return null;
     const parent = flatParentOf(holder);

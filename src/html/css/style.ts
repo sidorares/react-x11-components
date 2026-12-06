@@ -6617,10 +6617,17 @@ export function applyDeclaration(
       // 17.6.1), never negative
       const parts = splitValue(value);
       if (parts.length < 1 || parts.length > 2) return;
-      const x = parseLength(parts[0], ctx);
-      const y = parts.length > 1 ? parseLength(parts[1], ctx) : x;
-      if (typeof x !== 'number' || typeof y !== 'number' || x < 0 || y < 0)
-        return;
+      // a math function that comes to less is clamped to the range, where
+      // a negative length is refused (CSS Values 4, 10.12)
+      const spacing = (part: string): number | null => {
+        const len = parseLength(part, ctx);
+        if (typeof len !== 'number') return null;
+        if (len < 0) return MATH_FUNCTION.test(part.trim()) ? 0 : null;
+        return len;
+      };
+      const x = spacing(parts[0]);
+      const y = parts.length > 1 ? spacing(parts[1]) : x;
+      if (x === null || y === null) return;
       style.borderSpacing = x;
       style.borderSpacingY = y;
       return;
