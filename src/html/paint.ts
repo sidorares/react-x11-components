@@ -22448,23 +22448,23 @@ function paintLineBackground(
   }
   if (!(right > left)) return;
   const top = baseline - background.ascent;
-  paintLayers(
-    ctx,
-    {
-      x: left,
-      y: top,
-      width: right - left,
-      height: baseline + background.descent - top,
-      captionTop: 0,
-      captionBottom: 0,
-      borderTop: 0,
-      borderBottom: 0,
-      borderLeft: 0,
-      borderRight: 0,
-      style: background.style,
-    },
-    options,
-  );
+  const frame: Frame = {
+    x: left,
+    y: top,
+    width: right - left,
+    height: baseline + background.descent - top,
+    captionTop: 0,
+    captionBottom: 0,
+    borderTop: 0,
+    borderBottom: 0,
+    borderLeft: 0,
+    borderRight: 0,
+    style: background.style,
+  };
+  // its images as well as its colour and gradients: with no painter of
+  // images, a `::first-line`'s `background-image` drew nothing (WPT's
+  // background-image-first-line)
+  paintLayers(ctx, frame, options, frameImages(ctx, frame, options));
 }
 
 /**

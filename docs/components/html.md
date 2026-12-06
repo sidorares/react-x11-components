@@ -9580,6 +9580,10 @@ marker, an inside marker written as a string included.
 
 **First lines:** `::first-line` (and `:first-line`) gives the first formatted
 line of a block its colour and background.
+Its background is all of one: its colour, its gradients and its images, each
+asked for by the block's element.
+Not yet: an inline box on the first line whose own background reads
+`currentColor` reads its own colour and not the first line's.
 A block whose first line is a child's, as a `<div>`'s is its first
 paragraph's, hands the style down to it.
 An element on the line with a colour of its own, a link, keeps it.
