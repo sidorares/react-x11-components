@@ -8692,7 +8692,10 @@ the document: the picture its `href` or `xlink:href` names, asked for as an
 `<img>`'s is, fitted by its `preserveAspectRatio`, with an `auto` width or
 height the picture's own, and its `load` or `error` told at the element, in
 the document or out of it.
-An SVG image's own `<image>`s are not drawn yet.
+An SVG image's own `<image>`s are drawn too, of a `data:` URL alone, as an
+image's document loads nothing else in any engine: each asked of the host as
+an image, decoded with the image, an SVG among them with its own `<image>`s
+in turn, eight deep, and the image is in once they are.
 An inline drawing's text is set in its box's font where it names none, as a
 browser sets it, so a family it gives as `var(--font-sans)`, which only the
 page could answer, is the page's.

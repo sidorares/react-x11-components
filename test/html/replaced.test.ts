@@ -2617,6 +2617,44 @@ metric(
 );
 
 metric(
+  "an SVG image draws its own <image>s of data: URLs, an SVG's and a PNG's, and nothing of another kind",
+  async () => {
+    // SVG 2, 12.3: an SVG image's `<image>` shows its picture, and an
+    // image's document loads only a `data:` URL, as every engine draws one.
+    // It drew none, so WPT's image-embedding-nested-data-url came out red
+    const inner =
+      "data:image/svg+xml,<svg xmlns='http://www.w3.org/2000/svg' width='20' height='20'>" +
+      "<rect width='20' height='20' fill='%2300aa00'/></svg>";
+    const png = solidPng(20, 20, [0, 0, 255]);
+    const pngUrl =
+      'data:image/png;base64,' + Buffer.from(png).toString('base64');
+    const outer =
+      '<svg xmlns="http://www.w3.org/2000/svg" width="80" height="20">' +
+      '<rect width="80" height="20" fill="#ff0000"/>' +
+      `<image width="20" height="20" href="${inner.replace(/'/g, '&apos;')}"/>` +
+      `<image x="20" width="20" height="20" href="${pngUrl}"/>` +
+      '<image x="40" width="20" height="20" href="other.png"/></svg>';
+    const { result } = await renderWithBytes(
+      '<style>body{margin:0}img{display:block}</style><img src="outer.svg">',
+      {
+        'outer.svg': new TextEncoder().encode(outer),
+        [inner]: new TextEncoder().encode(
+          decodeURIComponent(inner.slice(inner.indexOf(',') + 1)),
+        ),
+        [pngUrl]: png,
+        'other.png': solidPng(20, 20, [0, 0, 255]),
+      },
+    );
+    const ctx = result.ctx;
+    await expectPixel(ctx, 10, 10, '#00aa00', { message: 'the SVG it holds' });
+    await expectPixel(ctx, 30, 10, '#0000ff', { message: 'the PNG it holds' });
+    await expectPixel(ctx, 50, 10, '#ff0000', {
+      message: 'nothing of a URL that is no data: one',
+    });
+  },
+);
+
+metric(
   'a paint that names no paint server is its fallback, or none, and a url() names the element its decoded id is',
   async () => {
     // SVG 2, 13.2: `fill="url(#x) green"` is green where #x is no paint
