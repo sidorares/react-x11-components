@@ -10426,10 +10426,18 @@ export class DomHost {
       case 'svg': {
         this.flush();
         const el = this._element(a);
-        const handle = this._drawing(el) as Partial<HandleInternals> | null;
+        const question = text(b);
+        const handle = (this._drawing(el) ??
+          // a shape in no document has an outline all the same, of its
+          // attributes, which the length and the point along it are of
+          // (SVG 2, 4.6.4), as every engine answers them; the rest ask a
+          // drawing it is in
+          (question === 'length' || question === 'point'
+            ? this._handle
+            : null)) as Partial<HandleInternals> | null;
         const measure = handle?.svgMeasure?.();
         if (!measure) return '';
-        const answer = svgAnswer(text(b), el, measure, Number(c), Number(d));
+        const answer = svgAnswer(question, el, measure, Number(c), Number(d));
         return answer ? answer.join(',') : '';
       }
       // what one of a relative unit comes to for an element's length, in
@@ -11749,28 +11757,6 @@ export class DomHost {
         this._zlibs.get(Number(a))?.dispose();
         this._zlibs.delete(Number(a));
         return null;
-      // where what an inline drawing holds is (`svg-geometry.ts`)
-      case 'svg': {
-        this.flush();
-        const el = this._element(a);
-        const handle = this._drawing(el) as Partial<HandleInternals> | null;
-        const measure = handle?.svgMeasure?.();
-        if (!measure) return '';
-        const answer = svgAnswer(text(b), el, measure, Number(c), Number(d));
-        return answer ? answer.join(',') : '';
-      }
-      // what one of a relative unit comes to for an element's length, in
-      // user units, or for no element's (`svg-dom.ts`)
-      case 'svgLength': {
-        this.flush();
-        const el = a ? this._element(a) : null;
-        const handle = (
-          el ? this._drawing(el) : this._handle
-        ) as Partial<HandleInternals> | null;
-        const measure = handle?.svgMeasure?.();
-        if (!measure) return '';
-        return unitSize(el, text(b), text(c), measure) ?? '';
-      }
       case 'uuid':
         return crypto.randomUUID();
       case 'secureContext':
