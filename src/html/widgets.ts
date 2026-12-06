@@ -422,8 +422,8 @@ export function useForms(options: FormsOptions): Forms {
       const was = holder.current;
       holder.current = el;
       // what accepts typing shows however it took the focus (Selectors 4,
-      // 9.4); what a script focused, as its ask said, and a range as a
-      // button would, which a press lights no ring on
+      // 9.4); what a script focused, as its ask said, and a range, a box
+      // and a radio as a button would, which a press lights no ring on
       const ask = asked.current;
       if (ask?.el === el) asked.current = null;
       // an owed focus its widget or its stop took at last shows as it did
@@ -440,7 +440,8 @@ export function useForms(options: FormsOptions): Forms {
           isEditingHost(el) ||
           (ask?.el === el
             ? ask.visible
-            : !isRange(el) || lastInput.current !== 'pointer');
+            : !(isRange(el) || isCheckable(el)) ||
+              lastInput.current !== 'pointer');
         view.current?.setFocus(el, visible);
       }
       if (was !== el) {
@@ -1555,6 +1556,10 @@ function renderControl(
         // a page that sizes one over its label, invisible, means the label
         style: { width: '100%', height: '100%', cursor },
         onChange: (ev) => ctx.setChecked(el, ev.value),
+        // the page hears its focus and blur, which core's passes on after
+        // its own (react-x11 3.9.0)
+        onFocus: () => ctx.focused(el, true),
+        onBlur: () => ctx.focused(el, false),
       });
       break;
     case 'radio': {
@@ -1568,7 +1573,13 @@ function renderControl(
           value: attr(el, 'checked') !== undefined ? value : undefined,
           onChange: () => ctx.checkRadio(el),
         },
-        h(Radio, { key: 'r', value, disabled }),
+        h(Radio, {
+          key: 'r',
+          value,
+          disabled,
+          onFocus: () => ctx.focused(el, true),
+          onBlur: () => ctx.focused(el, false),
+        }),
       );
       break;
     }

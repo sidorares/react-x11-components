@@ -437,8 +437,8 @@ imports — `react-x11` itself plus `/host`, `/node`, `/style`, `/keysyms`,
 `/ntk`, `/yoga`, `/jsx-runtime`, and `/test` and `/debug` from the suite.
 Both specs are ordinary registry ranges:
 
-- `peerDependencies.react-x11` is `^3.7.2` — what a consumer must supply.
-- `devDependencies.react-x11` is `^3.7.2` — what the suite runs against.
+- `peerDependencies.react-x11` is `^3.9.0` — what a consumer must supply.
+- `devDependencies.react-x11` is `^3.9.0` — what the suite runs against.
 
 Keep them the same range. They are one decision written twice, and a
 devDependency that drifts above the peer range means the suite passes
@@ -961,6 +961,16 @@ it up. **The floor is a running one and moves often** — every move since
   window's corner, had kept every slide off a layer with a page's scripts
   on, which its `opacity: 0` (`stops.ts`) also answers. No seam here changed
   for it; the floor moves for what a change of slide is drawn with.
+
+- `^3.9.0` — a caller's `onFocus` and `onBlur` on `<Checkbox>` and
+  `<Radio>`, called after their own (react-x11#1105). `<Html>` hands both
+  the focus a page's checkbox or radio button takes and gives up
+  (`ctx.focused`, in `widgets.ts`), where they kept it to themselves: a page
+  heard no `focus` or `blur` on one, a script's `focus()` included, and its
+  `activeElement` stayed where a script had put it as Tab or an arrow key
+  moved core's focus onto one (WPT's radio-focused-and-scrolled-into-view
+  and radio-focus-navigation-disabled). A core before it keeps the props to
+  itself, so the floor moves with the fix.
 
 Do not reach back for a `github:` spec to get at unreleased core — cut a core
 release instead.
@@ -5303,9 +5313,8 @@ so only the scan ever sees them. Five things are load-bearing.
   fetches what the document never will, in words it never would. What would
   wait for the viewport (`loading=lazy`), what a template holds as inert
   content, and what a drawing or a formula holds but a drawing's
-  `<script>`, which goes by its `href` (`scriptUrlOf`), are asked for
-  by nobody here, since the parse asks for no drawing's `<image>`: ntk's
-  `SvgView` draws none.
+  `<script>` and `<image>`, which go by their `href` (`scriptUrlOf`,
+  `imageUrlOf`), are asked for by nobody here.
 - **What the scan keeps of what is open is the tree builder's, in short**:
   the language each element holds (`frameOf`, `BREAKS_OUT` and a `<font>`
   with a `color`, a `face` or a `size`, which `isInForeignContext` tells
@@ -8826,6 +8835,24 @@ place. Both a sheet's rule and a page's query fold the name (`typeNameOf`), as
 d3 finds an object with `select('foreignObject')`, and the rule index's type
 buckets are folded already (`compoundKey`, `bucketTag`).
 
+**An SVG `<image>` is an image of the document's, and is drawn into an
+object the copy stands for it** (`IMAGE_STANDS`, `PicturePainter`, SVG 2,
+12.3). `SvgView` draws no `<image>`, and none was asked for: every one in a
+drawing drew nothing and heard nothing. `imageUrlOf` answers for one, its
+`href` or its `xlink:href`, so the scan asks for it (`facts.resources`), a
+script's change asks again (`isImage` in the host) and `load` and `error`
+are told as an `<img>`'s are: **anything that asks what an image element
+shows asks `imageUrlOf`**, never `src`. The copy stands a `<foreignObject>`
+with the element's place, transform, clip, mask and opacity
+(`imageStand`), and the document draws the picture into it as `SvgView`
+hands it over, fitted by the element's `preserveAspectRatio`
+(`svgImagePlace`), an SVG picture drawn with that in place of its root's
+(`drawImage`'s `fit`). Two things are load-bearing. **An `auto` length is
+the picture's**, which only the paint knows: the stand is a user unit there,
+to be drawn at all, and `svgImagePlace` sizes it. And **a drawing with an
+`<image>` keeps no raster** (`drawnFrom`): the picture lands after the paint
+that asked for it.
+
 **A transform is two halves, and inside one every number is the box's
 own.** Its translation is layout's — `applyRelativeOffsets` moves the box
 and what it holds, so everything that reads a box finds it moved — and what
@@ -9433,12 +9460,11 @@ scrollport** (CSS Scroll Anchoring 1; `_takeAnchors`, `_keepAnchors`). At
 the start of a layout the viewport and each scroll container scrolled away
 from its start select an anchor node from where the last layout placed the
 boxes (2.2): the first in tree order wholly in the scrollport less its
-`scroll-padding`, looked in where it is partly there, a scroll container's
-own content left to it, passing over `overflow-anchor: none`, fixed and
-sticky boxes, an absolute box placed against something outside the
+`scroll-padding`, looked in where it is partly there, a scroll container
+nested in it as much as any box, passing over `overflow-anchor: none`, fixed
+and sticky boxes, an absolute box placed against something outside the
 scroller, and a box that takes no room, its overflow and all (`_anchorIn`,
-as Blink's "occupies space"), and looking in a box that clips but in none a
-user scrolls. An empty block's edge moves with everything above it, so kept,
+as Blink's "occupies space"). An empty block's edge moves with everything above it, so kept,
 it anchored the very margin an `overflow-anchor: none` box was taken out to
 leave alone. Only the block axis is anchored, and not at its start. Where
 the anchor is is kept from the scrollport's own corner, not from what its
@@ -9448,7 +9474,10 @@ moves it nowhere, and kept from the padded corner, a change of
 anchor moved — a scroll container through `_scrollBox`, the viewport
 through the pane's `anchorScrollBy` inside core's pass and as a held scroll
 outside one, which is where a page's script reads it straight after its
-change. Five things are load-bearing. **The anchors are taken as a change
+change. Six things are load-bearing. **The innermost scroller is adjusted
+first, and the viewport last** (`_keepAnchors`' sort): an outer one's anchor
+may be in an inner one, whose own adjustment puts it back, and adjusted
+first the outer one took the same move as well. **The anchors are taken as a change
 is told** (`touchDocument`), before a restyle in place puts the new styles
 on the boxes and before a build, whose boxes have no place yet, and taken
 again at the layout where anything scrolled since (`_anchorsAt`): a text
@@ -10450,7 +10479,16 @@ a rule starts is nothing (`cssRulesOf`), a qualified rule that starts as a
 custom property's declaration, `--x:hover {}`, is consumed and dropped
 (`CUSTOM_RULE`), and in a style rule a nested rule whose selectors do not parse
 relative to it, or a run of declarations none of which a property takes, is
-not listed (`keptRules`' `inStyle`).
+not listed (`keptRules`' `inStyle`). At the top of a sheet a style rule whose
+selectors the cascade's parser refuses is no rule either (`selectorTaken`, over
+the host's `selectorValid`, which asks `selectorList`), and `insertRule` refuses
+it as the host's `sheetInsert` does. So **what `cssRules` lists and what the
+cascade styles by are one judgement**: anything new the parser takes or refuses
+in a selector moves both. A name with a vendor's prefix is a pseudo only where a
+browser has it (`knownPseudo`: `VENDOR_ELEMENTS`, `VENDOR_CLASSES`), but for a
+`::-webkit-` pseudo-element, which is one whatever it names and matches nothing
+(the Compat Standard), so a list with one in it stands and a page's query of one
+answers nothing; `:-khtml-drag` takes its list with it.
 
 **A rule list is kept, and its rules with it** (`syncRules`, `detachRule`).
 Rules are their texts, made into objects as a page reads them, and a list

@@ -227,7 +227,13 @@ import type {
 import type { SelectionStyle } from './css/cascade.js';
 import type { DrawingUnits } from './css/shapes.js';
 import type { Element } from './dom.js';
-import { isRootElement, tagOf, topLayerOrder, treeGeneration } from './dom.js';
+import {
+  imageUrlOf,
+  isRootElement,
+  tagOf,
+  topLayerOrder,
+  treeGeneration,
+} from './dom.js';
 import {
   CLIPPED_TEXT,
   clipBoxOf,
@@ -250,6 +256,7 @@ import {
   inlineDrawing,
   quotedFamilies,
   shapesMaskImage,
+  svgImagePlace,
 } from './svg.js';
 import type {
   DrawingCut,
@@ -258,6 +265,7 @@ import type {
   ForeignPainter,
   IntrinsicSize,
   MaskImagePainter,
+  PicturePainter,
   SurfaceMaker,
 } from './svg.js';
 import { maskImageTiles } from './css/shape-masks.js';
@@ -2631,6 +2639,38 @@ function clipArea(
   style: ComputedStyle,
   rounded: boolean,
 ): Area | null {
+  // a border drawn as a shape may reach past the border box, and a layer
+  // painted in its area reaches as far, cut to it as it is painted
+  // (`pushShapedBorderArea`)
+  if (
+    style.backgroundClip === 'border-area' &&
+    'el' in box &&
+    box.style.borderShape &&
+    !(box as Box).bordersCollapsed
+  ) {
+    // as far as a stroke's miters, which half its width does not say
+    const { outer, inner, stroke } = shapedBorder(box as Box, options);
+    const polys =
+      inner || !(stroke > 0) ? outer.polys : strokeBands(outer.polys, stroke);
+    let x1 = Infinity;
+    let y1 = Infinity;
+    let x2 = -Infinity;
+    let y2 = -Infinity;
+    for (const p of polys) {
+      for (let i = 0; i < p.length; i += 2) {
+        x1 = Math.min(x1, p[i]);
+        x2 = Math.max(x2, p[i]);
+        y1 = Math.min(y1, p[i + 1]);
+        y2 = Math.max(y2, p[i + 1]);
+      }
+    }
+    const x = Math.floor(x1);
+    const y = Math.floor(y1);
+    const w = Math.ceil(x2) - x;
+    const h = Math.ceil(y2) - y;
+    if (!(w > 0 && h > 0)) return null;
+    return clampArea(options, x, y, w, h, null);
+  }
   const left = box.x + options.originX;
   const top = frameY(box) + options.originY;
   const right = left + box.width;
@@ -7638,16 +7678,23 @@ function paintShapedBorder(
   }
   if (box !== options.canvasSource) {
     const clip = style.backgroundClip;
+    // a layer of `border-area` is cut to the border's own area as it is
+    // painted (`pushShapedBorderArea`), which a single shape's stroke
+    // reaches half a width past
     const to =
-      inner && clip !== 'border-box' && clip !== 'border-area' ? inner : outer;
-    if (canClip) {
+      clip === 'border-area'
+        ? null
+        : inner && clip !== 'border-box'
+          ? inner
+          : outer;
+    if (canClip && to) {
       ctx.save();
       ctx.beginPath!();
       traceOutline(ctx, to.polys);
       ctx.clip!(to.rule);
     }
     paintLayers(ctx, box, options, frameImages(ctx, box, options));
-    if (canClip) ctx.restore();
+    if (canClip && to) ctx.restore();
   }
   if (shadows && canClip) {
     // an inset shadow falls inside the border: a single shape's from its
@@ -17776,11 +17823,41 @@ function sameRounded(a: Rounded, b: Rounded): boolean {
  * repainted in part. False where the border paints nothing in the painted
  * area or the context cannot clip, and nothing is pushed.
  */
+/** Clip to what a border drawn as a shape paints (`pushBorderArea`): the
+ *  band its stroke covers along one shape, or the area between two. False
+ *  where it paints nothing or the context cannot trace a shape, and
+ *  nothing is pushed. */
+function pushShapedBorderArea(
+  ctx: PaintContext,
+  box: Box,
+  options: PaintOptions,
+): boolean {
+  if (!ctx.beginPath || !ctx.clip || !ctx.moveTo || !ctx.lineTo) return false;
+  const { outer, inner, stroke } = shapedBorder(box, options);
+  if (!inner && !(stroke > 0)) return false;
+  ctx.save();
+  ctx.beginPath();
+  if (inner) {
+    traceOutline(ctx, outer.polys);
+    traceOutline(ctx, inner.polys);
+    ctx.clip('evenodd');
+  } else {
+    traceOutline(ctx, strokeBands(outer.polys, stroke));
+    ctx.clip();
+  }
+  return true;
+}
+
 function pushBorderArea(
   ctx: PaintContext,
   box: Frame,
   options: PaintOptions,
 ): boolean {
+  // a border drawn as a shape paints its stroke along the one shape, or the
+  // area between the two (CSS Borders 4, 7), and that is its area
+  if ('el' in box && box.style.borderShape && !(box as Box).bordersCollapsed) {
+    return pushShapedBorderArea(ctx, box as Box, options);
+  }
   const t = box.borderTop;
   const r = box.borderRight;
   const b = box.borderBottom;
@@ -18793,6 +18870,7 @@ function paintSvg(ctx: PaintContext, box: Box, options: PaintOptions): void {
       style.colorScheme,
       drawing.filteredWith(shapes) ? drawingFilterPainter(box, options) : null,
       shapesMaskImage(shapes) ? maskImagePainter(box, options) : null,
+      drawingImagePainter(box, options),
     );
   // from a raster where the context draws in whole pixels of its own, as an
   // SVG image is (`drawSvg`), and it is cut to the raster: a page's icons
@@ -18885,6 +18963,51 @@ function maskImagePainter(box: Box, options: PaintOptions): MaskImagePainter {
   const failed = options.imageFailed;
   if (failed) painter.failed = (url) => failed(url);
   return painter;
+}
+
+/**
+ * What draws a drawing's `<image>`s (`PicturePainter`): the image its `href`
+ * names, as the store has it, fitted into the object the copy stood for it
+ * as its `preserveAspectRatio` says (SVG 2, 12.3.2), an `auto` length its
+ * image's own (12.3.1). An image not in yet draws nothing, and is asked for,
+ * which paints the drawing again as it lands.
+ */
+function drawingImagePainter(box: Box, options: PaintOptions): PicturePainter {
+  return (picture, on, object) => {
+    const ctx = on as unknown as PaintContext;
+    const url = imageUrlOf(picture.element);
+    if (!url) return;
+    const loaded = options.backgroundImageFor?.(url, box);
+    if (!loaded) {
+      options.askImage?.(url, box);
+      return;
+    }
+    const placed = svgImagePlace(picture, object, loaded);
+    if (!placed) return;
+    const [dx, dy, dw, dh, clip] = placed;
+    ctx.save();
+    if (clip && ctx.beginPath && ctx.rect && ctx.clip) {
+      ctx.beginPath();
+      ctx.rect(object.x, object.y, placed[5], placed[6]);
+      ctx.clip();
+    }
+    if (loaded.image instanceof SvgDrawing) {
+      loaded.image.drawImage(
+        ctx,
+        dx,
+        dy,
+        dw,
+        dh,
+        1,
+        box.style.colorScheme,
+        surfaceMaker(options),
+        'none',
+      );
+    } else if (ctx.drawImage) {
+      drawImageSized(ctx, loaded.image, dx, dy, dw, dh);
+    }
+    ctx.restore();
+  };
 }
 
 /**

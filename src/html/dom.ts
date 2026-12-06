@@ -763,15 +763,36 @@ export function imageUrlOf(el: Element): string | undefined {
   const tag = tagOf(el);
   if (tag === 'object') return attr(el, 'data');
   if (tag === 'video') return attr(el, 'poster');
+  if (isSvgImage(el)) {
+    const href = svgImageHref(el);
+    return href ? corsKeyed(href, imageCors(el)) : undefined;
+  }
   const src = attr(el, 'src');
   return src && tag === 'img' ? corsKeyed(src, imageCors(el)) : src;
+}
+
+/** Whether an element is SVG's `<image>`, which fetches what its `href`
+ *  names and fires `load` or `error` at itself as an `<img>` does (SVG 2,
+ *  12.3, 15.9). HTML's parser makes an `<image>` outside a drawing an
+ *  `<img>`, so one with this name is in a drawing, or made in SVG's
+ *  namespace. */
+export function isSvgImage(el: Element): boolean {
+  return el.namespace === SVG_NS && tagOf(el) === 'image';
+}
+
+/** What an SVG `<image>` shows: its `href`, or SVG 1.1's `xlink:href`
+ *  where it has none (SVG 2, 15.3), undefined where it names nothing. */
+export function svgImageHref(el: Element): string | undefined {
+  const { attribs } = el;
+  const href = attribs.href ?? attribs['xlink:href'];
+  return href === undefined || href.trim() === '' ? undefined : href;
 }
 
 /** The CORS mode an `<img>` asks for its image in, by its `crossorigin`
  *  attribute (HTML 2.5.4): null where it has none, and `anonymous` for any
  *  value but `use-credentials`. */
 export function imageCors(el: Element): CorsMode | null {
-  if (tagOf(el) !== 'img') return null;
+  if (tagOf(el) !== 'img' && !isSvgImage(el)) return null;
   const raw = attr(el, 'crossorigin');
   if (raw === undefined) return null;
   return raw.toLowerCase() === 'use-credentials'
@@ -1031,6 +1052,50 @@ export function treesChanged(): void {
  *  stood holds while this does (`compileSelector`'s kept answers). */
 export function treeGeneration(): number {
   return generation;
+}
+
+/** The language a `<meta http-equiv="content-language">` set as it went
+ *  into each tree, HTML's pragma-set default language (4.2.5.3), by the
+ *  node at the top of the tree: nothing unsets it, a `<meta>` taken out
+ *  as much as any, and a later one sets another (`notePragmaLanguage`). */
+const PRAGMA_SET = new WeakMap<object, string>();
+/** How many times a `<meta>` set one, which what was worked out of them
+ *  goes by beside `treeGeneration`, since a page's script is ahead of it. */
+let pragmaSets = 0;
+
+/**
+ * A `<meta>` inserted into a tree, by the parser or a page's script: where
+ * it is a `content-language` pragma, the tree's pragma-set default
+ * language from now (HTML 4.2.5.3), its `content` up to the first white
+ * space, and none where that lists more than one or is empty. Not one in
+ * a `<template>`, whose content is no part of the tree.
+ */
+export function notePragmaLanguage(meta: Element): void {
+  const equiv = meta.attribs['http-equiv'];
+  if (equiv === undefined) return;
+  if (equiv.trim().toLowerCase() !== 'content-language') return;
+  const content = meta.attribs.content;
+  if (content === undefined || content.includes(',')) return;
+  const candidate = content.trim().split(/[\t\n\f\r ]/)[0];
+  if (!candidate) return;
+  let top: AnyNode = meta;
+  for (let up = meta.parent; up; up = up.parent) {
+    if (up instanceof Element && NON_RENDERED.has(up.name)) return;
+    top = up;
+  }
+  PRAGMA_SET.set(top, candidate);
+  pragmaSets += 1;
+}
+
+/** Where `notePragmaLanguage` has got to (`pragmaSets`). */
+export function pragmaSetCount(): number {
+  return pragmaSets;
+}
+
+/** The pragma-set default language a `<meta>` set for the tree under
+ *  `top`, or undefined (`notePragmaLanguage`). */
+export function pragmaSetLanguage(top: object): string | undefined {
+  return PRAGMA_SET.get(top);
 }
 
 /** Bumped when an application says it changed a tree (`HtmlSource.touch`),
@@ -3122,7 +3187,9 @@ function scanElements(
       (tag === 'input' &&
         (attr(el, 'type') ?? '').trim().toLowerCase() === 'image')
     ) {
-      if (imageUrlOf(el) && !isForeign(el)) facts.resources.push(el);
+      if (imageUrlOf(el) && (!isForeign(el) || isSvgImage(el))) {
+        facts.resources.push(el);
+      }
     } else if (tag === 'svg') {
       if (!inDrawing(el)) facts.drawings.push(el);
     } else if (shadow) {
@@ -6718,6 +6785,7 @@ class DocumentParser extends Parser {
     this._made = name;
     cbs.onopentag(name, attribs);
     cbs.place = null;
+    if (name === 'meta') notePragmaLanguage(this._current() as Element);
     if (positioned(name, attribs)) this._place();
     if (this._duplicated) {
       DUPLICATED.add(this._current());

@@ -115,6 +115,7 @@ import {
   isDefinedElement,
   isValueOf,
   isForeign,
+  notePragmaLanguage,
   isStyleOrScript,
   hostPreload,
   preloadKind,
@@ -183,6 +184,7 @@ import {
   styleIsCss,
   markMove,
   forgetParsedForms,
+  isSvgImage,
 } from '../dom.js';
 import { scrollMarkerState } from '../scroll-target-group.js';
 import {
@@ -1815,7 +1817,10 @@ const asciiLower = (s: string): string =>
  *  state, which fetches its `src` and fires `load` or `error` at itself as
  *  an `<img>` does (HTML 4.10.5.1.20). */
 function isImage(node: AnyNode): node is Element {
-  if (!(node instanceof Element) || node.namespace) return false;
+  if (!(node instanceof Element)) return false;
+  // SVG's `<image>` is one too (SVG 2, 12.3): what its `href` names is
+  // asked for and its `load` or `error` told as an `<img>`'s are
+  if (node.namespace) return isSvgImage(node);
   if (node.name === 'img') return true;
   return (
     node.name === 'input' && asciiLower(node.attribs.type ?? '') === 'image'
@@ -2984,8 +2989,13 @@ export function cssRulesOf(
     } else if (ch === '{' || ch === '(' || ch === '[') {
       open.push(ch === '{' ? '}' : ch === '(' ? ')' : ']');
     } else if (ch === '}' || ch === ')' || ch === ']') {
-      // a closing bracket of another kind inside is only a token
-      if (open[open.length - 1] === ch) open.pop();
+      // a closing bracket of another kind inside is only a token, and so is
+      // a `}` that closes no block: at the top of a sheet it is the next
+      // rule's prelude (CSS Syntax 3, "consume an at-rule" and "consume a
+      // qualified rule" when not nested), so `@scope }{}` is one rule, whose
+      // prelude is none, and `} b {}` drops `b`
+      if (open[open.length - 1] !== ch) continue;
+      open.pop();
       if (!open.length && ch === '}') end(i + 1, false);
     } else if (ch === ';' && !open.length) {
       end(i + 1, true);
@@ -8339,8 +8349,12 @@ export class DomHost {
               // a `:has()` holds no other (Selectors 4, 14.1)
               (TWO_HAS.test(prelude) &&
                 forgivenSelector(prelude, () => true) === null) ||
-              // an argument css-select takes as any text, as a query's
-              (TAKES_AN_IDENT.test(prelude) && !selectorList(prelude)) ||
+              // a selector the cascade does not take, as it parses a sheet:
+              // a pseudo-class nobody has, `:-khtml-drag`, an argument
+              // css-select takes as any text, as a query's
+              (highlights === null &&
+                transitionSelectorValid(prelude) === null &&
+                !selectorList(prelude)) ||
               !anPlusBValid(prelude)))
         ) {
           throw new DomError(
@@ -9032,6 +9046,10 @@ export class DomHost {
       // a sheet's text with its `url()`s resolved against a base of its own
       case 'cssAbsolute':
         return absoluteUrls(text(a), text(b));
+      // whether a style rule's selectors are what the cascade takes, as it
+      // parses a sheet (`selectorList`): a rule it drops is in no `cssRules`
+      case 'selectorValid':
+        return selectorList(text(a)) !== null;
       // whether a selector's `An+B`s are what CSS reads as one
       case 'anPlusB':
         return anPlusBValid(text(a));
@@ -12131,6 +12149,8 @@ export class DomHost {
       if (
         isImage(target) &&
         (IMAGE_ATTRIBUTES.has(name!) ||
+          // an SVG `<image>`'s source is its `href`, or its `xlink:href`
+          ((name === 'href' || name === 'xlink:href') && isSvgImage(target)) ||
           // an `<input>` that comes to be an image button asks for its image
           (name === 'type' && target.name === 'input')) &&
         imageStateMoved(name!, oldValue, target.attribs[name!] ?? null)
@@ -12732,7 +12752,13 @@ export class DomHost {
     // asked before what ends in a pseudo-element is let go of, which
     // `::highlight(foo)::after` does, and is no selector
     const valid = highlightSelectorValid(given);
-    if (valid === false) {
+    // a `::-webkit-` pseudo-element is a selector whatever it names, and
+    // matches nothing (Compat Standard): what follows it is a sheet's
+    // parser's to judge, `::-webkit-x::before` being none
+    if (
+      valid === false ||
+      (/::-webkit-/i.test(given) && selectorList(given) === null)
+    ) {
       throw new DomError('SyntaxError', `'${given}' is not a valid selector.`);
     }
     const selector = withoutPseudoElements(given);
@@ -13054,7 +13080,12 @@ export class DomHost {
    *  own, and a copy. */
   private _imagesMade(nodes: readonly AnyNode[]): void {
     for (const el of DomUtils.findAll(isImage, nodes as AnyNode[])) {
-      if (el.attribs.src === undefined && el.attribs.srcset === undefined) {
+      if (
+        isSvgImage(el)
+          ? el.attribs.href === undefined &&
+            el.attribs['xlink:href'] === undefined
+          : el.attribs.src === undefined && el.attribs.srcset === undefined
+      ) {
         continue;
       }
       this._imageDrawn(el)?.askImage?.(el);
@@ -15504,6 +15535,7 @@ export class DomHost {
         el.name === 'link' ||
         el.name === 'style' ||
         el.name === 'details' ||
+        el.name === 'meta' ||
         FRAME_TAGS.has(el.name),
       nodes as AnyNode[],
     );
@@ -15512,6 +15544,12 @@ export class DomHost {
     if (found.length) this._renderBlocking.connected(found);
     for (const el of found) {
       if (el.name === 'style') continue;
+      // a `content-language` pragma sets the document's language as it
+      // goes in, which its going leaves set (HTML 4.2.5.3)
+      if (el.name === 'meta') {
+        if (!isForeign(el)) notePragmaLanguage(el);
+        continue;
+      }
       if (el.name === 'details') {
         if (namespaceOf(el) === XHTML_NS) this._detailsInserted(el);
         continue;

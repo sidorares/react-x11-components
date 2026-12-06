@@ -20,6 +20,7 @@ import {
 import type { Element } from '../../src/html/index.js';
 import {
   parseStylesheet,
+  parseUrl,
   supportsCondition,
 } from '../../src/html/css/parse.js';
 import {
@@ -1328,6 +1329,22 @@ test('declarations after a nested rule come after it, and & is the scope at the 
   );
 });
 
+test("a newline ends a url()'s string as a bad one, and an @namespace with one declares nothing", () => {
+  // CSS Syntax 3, 4.3.5 (WPT's css-namespaces/syntax-013): the string read
+  // on to its quote across lines, so `@namespace url('fail);` was a default
+  // namespace, and no rule after it matched an element of HTML's
+  const sheet = parseStylesheet(
+    "@namespace url('fail);\n t4 { background: red !important }\n );\n" +
+      't4 { background: lime }',
+  );
+  assert.deepStrictEqual(
+    sheet.rules.map((r) => [r.selector, r.declarations[0].value]),
+    [['t4', 'lime']],
+  );
+  assert.strictEqual(parseUrl('url("a\nb")'), undefined);
+  assert.strictEqual(parseUrl('url("a\\\nb")'), 'ab');
+});
+
 test('an @layer with no name nested in a style rule is a layer of its own, as one at the top is', () => {
   // WPT's css-nesting/conditional-rules: it was dropped with what it held
   const sheet = parseStylesheet(
@@ -2284,6 +2301,10 @@ test('a @supports selector() reads the selectors a pseudo-class takes with none 
     ':host(.a .b)',
     '::slotted(:foo)',
     '::slotted(.a > .b)',
+    // and a vendor's pseudo-class no browser has, which is no selector in a
+    // list or out of one (WPT's invalid-pseudos)
+    ':is(:-webkit-foo)',
+    ':-khtml-drag',
   ];
   const selectors = [
     ':is(.a)',
@@ -2300,8 +2321,8 @@ test('a @supports selector() reads the selectors a pseudo-class takes with none 
     ':nth-child(2n)',
     ':host(:is(.a))',
     '::slotted(.a:is(b))',
-    // a vendor's own is its own affair, in a list as out of one
-    ':is(:-webkit-foo)',
+    // a vendor's own that a browser has, in a list as out of one
+    ':is(:-webkit-autofill)',
   ];
   for (const selector of none) {
     assert.strictEqual(

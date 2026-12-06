@@ -1984,7 +1984,7 @@ function isSelector(s: string, supports = false): boolean {
                 !STRUCTURAL.test(readIdent(s, i + 1).value))
             : (shadowed !== null &&
                 (TREE_ABIDING.test(readIdent(s, i + 2).value) ||
-                  (supports && HIGHLIGHTS.test(readIdent(s, i + 2).value)))) ||
+                  HIGHLIGHTS.test(readIdent(s, i + 2).value))) ||
               // a `::marker` of a `::before` or an `::after`, which a rule
               // styles too (`splitPseudoElement`)
               ((supports || endedBy === 'before' || endedBy === 'after') &&
@@ -2232,10 +2232,47 @@ const MAY_TAKE_ARGUMENT = new Set(['current', 'future', 'host', 'past']);
  * let through: which of them a browser knows is its own affair.
  */
 function knownPseudo(name: string, element: boolean): boolean {
-  if (name.startsWith('-')) return true;
-  if (element) return PSEUDO_ELEMENTS.has(name);
-  return PSEUDO_CLASSES.has(name) || LEGACY_PSEUDO_ELEMENTS.test(name);
+  // what the parser writes itself, `:-rx-ns()` and its kin
+  if (name.startsWith('-rx-')) return true;
+  if (element) {
+    return (
+      PSEUDO_ELEMENTS.has(name) ||
+      VENDOR_ELEMENTS.has(name) ||
+      // a `::-webkit-` one is a selector whatever it names, and matches
+      // nothing where nothing knows it (Compat Standard, "::-webkit-
+      // pseudo-elements"): a list with one in it stands, where another
+      // vendor's, `::-moz-x`, `::-apple-x`, takes its list with it
+      /^-webkit-./s.test(name)
+    );
+  }
+  return (
+    PSEUDO_CLASSES.has(name) ||
+    LEGACY_PSEUDO_ELEMENTS.test(name) ||
+    VENDOR_CLASSES.has(name)
+  );
 }
+
+/** The vendors' pseudo-classes a browser takes, which a sheet written for
+ *  one keeps: any other, `:-khtml-drag`, `:-webkit-full-screen-ancestor`,
+ *  is no selector, and takes its list with it. */
+const VENDOR_CLASSES = new Set([
+  '-webkit-autofill',
+  '-webkit-any',
+  '-moz-any',
+  '-webkit-any-link',
+  '-moz-any-link',
+  '-webkit-full-screen',
+  '-moz-full-screen',
+  '-webkit-drag',
+  '-moz-focusring',
+  '-moz-placeholder',
+  '-moz-placeholder-shown',
+  '-moz-ui-invalid',
+  '-moz-ui-valid',
+  '-moz-read-only',
+  '-moz-read-write',
+  '-moz-only-whitespace',
+]);
 
 const PSEUDO_ELEMENTS = new Set([
   'before',
@@ -2860,6 +2897,10 @@ export function parseUrl(value: string): string | null | undefined {
         const escape = readEscape(v, i);
         out += escape.char;
         i = escape.end;
+      } else if (v[i] === '\n' || v[i] === '\r' || v[i] === '\f') {
+        // a newline ends the string as a bad one, and the url with it
+        // (CSS Syntax 3, 4.3.5): `@namespace url('fail);` declares nothing
+        return undefined;
       } else {
         out += v[i];
         i += 1;

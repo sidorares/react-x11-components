@@ -90,6 +90,7 @@ import {
   flatParentOf,
   HtmlSource,
   imageUrlOf,
+  isSvgImage,
   indicatedElement,
   isElement,
   isForeign,
@@ -1279,14 +1280,6 @@ export function restoreAfter(ctx: Context2D, mark: number): void {
 /** How deep `@import`s are followed: an import in an import in an import is
  *  a stylesheet; sixteen of them is a loop that changes its URL each time. */
 const MAX_IMPORT_DEPTH = 16;
-
-/** Whether a user can scroll a box: `overflow: auto` or `scroll` on either
- *  axis, where `hidden` and `clip` only clip. */
-function userScrolls(box: Box): boolean {
-  if (!isScroller(box)) return false;
-  const { overflowX: x, overflowY: y } = box.style;
-  return x === 'auto' || x === 'scroll' || y === 'auto' || y === 'scroll';
-}
 
 /** How deep anchor selection looks for a scroll anchor (`_anchorIn`):
  *  deeper than any document nests what it is reading in. */
@@ -3218,6 +3211,12 @@ export class HtmlViewNode extends Node {
       url = imageUrlOf(el);
       kind = 'image';
       destination = 'image';
+    } else if (isSvgImage(el)) {
+      // a drawing's `<image>`, by its `href` (`imageUrlOf`), as the parse
+      // asks for it
+      url = imageUrlOf(el);
+      kind = 'image';
+      destination = 'image';
     } else if (tag === 'link') {
       const rels = relTokens(attr(el, 'rel'));
       const href = attr(el, 'href');
@@ -3619,7 +3618,11 @@ export class HtmlViewNode extends Node {
       }
       // the markup's own, the first time it is seen: what a page's script
       // changes after that it says (`askImage`)
-      if (tag === 'img' && props.onImage && !this._imageKeys.has(el)) {
+      if (
+        (tag === 'img' || isSvgImage(el)) &&
+        props.onImage &&
+        !this._imageKeys.has(el)
+      ) {
         this._watchImage(el);
       }
     }
@@ -4025,7 +4028,12 @@ export class HtmlViewNode extends Node {
     this._imageShown.delete(el);
     if (!url) {
       // nothing to show is news only where something was named
-      if (chooses || attr(el, 'src') !== undefined) {
+      if (
+        chooses ||
+        (isSvgImage(el)
+          ? (el.attribs.href ?? el.attribs['xlink:href']) !== undefined
+          : attr(el, 'src') !== undefined)
+      ) {
         this._tellImage(el, 'error');
       }
       return;
@@ -7122,12 +7130,11 @@ export class HtmlViewNode extends Node {
         rect.x >= port.left &&
         rect.x + rect.width <= port.right;
       if (whole && node) return child;
-      // what a scroll container a user scrolls holds is its own to anchor;
-      // one that only clips is looked in
-      if (!userScrolls(child)) {
-        const inside = this._anchorIn(tree, child, scroller, port, depth + 1);
-        if (inside) return inside;
-      }
+      // a scroll container nested in this one is looked in as any box is,
+      // as Blink's selection goes on into it: what it holds is what is
+      // read, and its own anchor is adjusted first (`_keepAnchors`)
+      const inside = this._anchorIn(tree, child, scroller, port, depth + 1);
+      if (inside) return inside;
       if (node) return child;
     }
     return null;
@@ -7225,6 +7232,22 @@ export class HtmlViewNode extends Node {
     this._anchorsTaken = false;
     const tree = this._tree;
     if (!anchors || !tree) return;
+    // the innermost first, and the viewport last: an outer one's anchor may
+    // be in an inner one, which its own adjustment puts back where it was,
+    // so the outer one finds it moved by nothing more than its layout did
+    if (anchors.length > 1) {
+      const depth = new Map<ScrollAnchor, number>();
+      for (const anchor of anchors) {
+        let n = -1;
+        if (anchor.scroller) {
+          for (let at = this._scrollerOf(anchor.scroller); at; at = at.parent) {
+            n += 1;
+          }
+        }
+        depth.set(anchor, n);
+      }
+      anchors.sort((a, b) => depth.get(b)! - depth.get(a)!);
+    }
     for (const anchor of anchors) {
       // the viewport's anchor is a width's own where one is under way
       if (!anchor.scroller && this._frameAnchor) continue;
