@@ -7791,6 +7791,10 @@ shape — a circle, an ellipse, an `inset()` with its corners, a polygon, a
 `path()`, or a box named alone, rounded by `border-radius` (the margin box's
 corners spread as a shadow's are) — clipped to the margin box and grown by
 `shape-margin`.
+A box's corners are shaped as `corner-shape` shapes them, the inner boxes'
+curves moved in along their normals as paint moves a padding edge's, and the
+margin box's drawn at its radii grown as a round corner's are, as Chromium
+lays the area out; a change of `corner-shape` lays out what goes round it.
 A line is narrowed by how far the area reaches across over all of its band,
 top to bottom, and not at all where the area has nothing there: a float whose
 area is empty, as `inset(50%)` is, shortens no line.
