@@ -4192,8 +4192,11 @@ const GENERIC_FAMILIES = new Set([
 ]);
 
 /** The properties a keyframe does not set: the animation's own, and a
- *  transition's (CSS Animations 1, 3). */
-const NOT_IN_KEYFRAMES = /^(?:-webkit-)?(?:animation|transition)(?:-|$)/;
+ *  transition's (CSS Animations 1, 3), and a container's, which are not
+ *  animatable (CSS Conditional 5, 3.1 and 3.2): an animation that set
+ *  `container-type` would change what its own queries ask. */
+const NOT_IN_KEYFRAMES =
+  /^(?:(?:-webkit-)?(?:animation|transition)(?:-|$)|container(?:-name|-type)?$)/;
 
 /**
  * One property's value in a keyframe a page's script hands an animation

@@ -227,3 +227,26 @@ test("a CSS animation's keyframe composites as its animation-composition says", 
   page.result.unmount();
   assert.deepEqual(out, ['120px']);
 });
+
+test("a keyframe sets no container's name or type, which are not animatable, from a sheet or a script", async () => {
+  // CSS Conditional 5, 3.1 and 3.2; WPT's container-longhand-animation-type
+  const page = await scriptedPage(
+    '<style>@keyframes run { from { --ref: PASS; container-name: FAIL;' +
+      ' container-type: size } to { --ref: PASS; container: FAIL / size } }' +
+      ' #a { --ref: FAIL; container-name: PASS; container-type: inline-size;' +
+      ' animation: run 1s linear paused }' +
+      ' #b { container-name: PASS; container-type: inline-size }</style>' +
+      '<div id="a"></div><div id="b"></div><script>' +
+      'var b = document.getElementById("b");' +
+      'b.animate({ containerName: ["FAIL", "FAIL"], containerType: ["size", "size"],' +
+      ' opacity: [0.5, 0.5] }, { duration: 1000 }).pause();' +
+      'console.log("out " + JSON.stringify(["a", "b"].map(function (id) {' +
+      ' var s = getComputedStyle(document.getElementById(id));' +
+      ' return [s.getPropertyValue("--ref"), s.containerName, s.containerType, s.opacity].join(" "); })));' +
+      '</script>',
+  );
+  assert.deepEqual(JSON.parse(await page.until('out')), [
+    'PASS PASS inline-size 1',
+    ' PASS inline-size 0.5',
+  ]);
+});
