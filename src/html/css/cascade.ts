@@ -86,9 +86,10 @@ import {
 import { QUIRKY, quirkyLength, svgAttributeLengths } from './quirks.js';
 import type { StyleGate } from '../dom.js';
 import {
-  BLOCK_AXIS,
-  INLINE_AXIS,
+  HEIGHT_AXIS,
   NO_SCROLL_STATES,
+  WIDTH_AXIS,
+  containerAxes,
   containerHolds,
 } from './containers.js';
 import type {
@@ -485,9 +486,10 @@ export interface KeptStyles {
 }
 
 /** Whether a container query finds in two styles of one element what it
- *  finds (`Cascade._containerFor`): its type, the names it goes by, and
+ *  finds (`Cascade._containerFor`): its type, the names it goes by,
  *  whether its box takes size containment, which a query's answer and a
- *  container unit's container turn on. */
+ *  container unit's container turn on, and whether its writing mode is
+ *  vertical, which turns its inline axis. */
 function sameContainer(a: ComputedStyle, b: ComputedStyle): boolean {
   return (
     a.containerType === b.containerType &&
@@ -495,8 +497,15 @@ function sameContainer(a: ComputedStyle, b: ComputedStyle): boolean {
     a.scrollStateContainer === b.scrollStateContainer &&
     a.anchoredContainer === b.anchoredContainer &&
     (a.containerType === 'normal' ||
-      takesSizeContainment(a.display) === takesSizeContainment(b.display))
+      (takesSizeContainment(a.display) === takesSizeContainment(b.display) &&
+        isVertical(a) === isVertical(b)))
   );
+}
+
+/** Whether a style's writing mode is vertical, where a container's inline
+ *  axis is its height. */
+function isVertical(style: ComputedStyle): boolean {
+  return style.writingMode !== 'horizontal-tb';
 }
 
 /** Whether an element of this style may have a box that takes size
@@ -741,12 +750,12 @@ const POINTER_PSEUDO_ELEMENTS = [
 const CQ_INLINE: ContainerQuery = {
   name: null,
   condition: '',
-  axes: INLINE_AXIS,
+  axes: WIDTH_AXIS,
 };
 const CQ_BLOCK: ContainerQuery = {
   name: null,
   condition: '',
-  axes: BLOCK_AXIS,
+  axes: HEIGHT_AXIS,
 };
 /** The axis each read of a container unit's basis is of: `CQ_INLINE`'s and
  *  `CQ_BLOCK`'s, and those of a query's lengths (`_queryUnitKey`), whose
@@ -8695,7 +8704,13 @@ export class Cascade {
    */
   private _counted(value: string): string {
     this._containerUnitRead = true;
-    const el = this._styling;
+    return this._countedAt(this._styling, value);
+  }
+
+  /** A value with its tree-counting functions replaced by the numbers they
+   *  come to for `el`: a container's, in what a query of it compares
+   *  (`_ask`), as much as the element being styled's. */
+  private _countedAt(el: Element | null, value: string): string {
     const siblings = el ? elementParent(el)?.children : undefined;
     if (!el || !siblings) return countTree(value, 1, 1);
     let index = 0;
@@ -8823,7 +8838,7 @@ export class Cascade {
       key = {
         name: null,
         condition: '',
-        axes: axis === 'inline' ? INLINE_AXIS : BLOCK_AXIS,
+        axes: axis === 'inline' ? WIDTH_AXIS : HEIGHT_AXIS,
       };
       UNIT_AXIS.set(key, axis);
       keys[axis] = key;
@@ -8906,6 +8921,10 @@ export class Cascade {
      *  compared with the last (`containersMoved`). */
     reader: Element | null = null,
   ): boolean {
+    // a logical feature reads the container's own writing mode
+    if (size && isVertical(style) && !size.vertical) {
+      size = { width: size.width, height: size.height, vertical: true };
+    }
     return containerHolds(
       query,
       size,
@@ -8932,9 +8951,19 @@ export class Cascade {
           vh: this.viewportHeight * zoom,
           viewport: this._queryViewportRead,
           cq: (axis) => this._queryUnit(container, axis, zoom, reader),
+          // and its `cqi` and `cqb` are of the container's writing mode,
+          // whatever the subject's
+          vertical: () => isVertical(style),
           scale: this.scale * zoom,
         };
-        const len = parseLength(text, ctx);
+        // and its `sibling-index()` is the container's place (CSS Values
+        // 5, 9)
+        const len = parseLength(
+          container && hasTreeCounting(text)
+            ? this._countedAt(container, text)
+            : text,
+          ctx,
+        );
         return typeof len === 'number' ? len : null;
       },
       scroll,
@@ -8942,18 +8971,24 @@ export class Cascade {
       // and so is an attribute an `attr()` reads (CSS Values 5, 7.7)
       (text) => {
         const attr = !!container && ATTR_IN.test(text);
-        if (!attr && !hasVar(text)) return text;
-        return substitute(
-          text,
-          style.custom ?? this._registeredBase,
-          attr
-            ? {
-                ...this._ifEnv,
-                attribute: (name, namespace) =>
-                  attributeIn(container, name, namespace),
-              }
-            : null,
-        );
+        const out =
+          !attr && !hasVar(text)
+            ? text
+            : substitute(
+                text,
+                style.custom ?? this._registeredBase,
+                attr
+                  ? {
+                      ...this._ifEnv,
+                      attribute: (name, namespace) =>
+                        attributeIn(container, name, namespace),
+                    }
+                  : null,
+              );
+        // a tree-counting function is the container's too
+        return out !== null && container && hasTreeCounting(out)
+          ? this._countedAt(container, out)
+          : out;
       },
       (name) => this._registered?.get(name) ?? null,
       (text) => {
@@ -9011,7 +9046,7 @@ export class Cascade {
         const type = style.containerType;
         if (type === 'normal') continue;
         if (units && !takesSizeContainment(style.display)) continue;
-        if (query.axes & BLOCK_AXIS && type !== 'size') continue;
+        if (query.axes & ~containerAxes(type, isVertical(style))) continue;
       }
       // a scroll-state query, of a scroll-state container, and an anchored
       // one of an anchored container

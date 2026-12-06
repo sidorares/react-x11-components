@@ -90,3 +90,37 @@ test('a rejection the page handles in its own unhandledrejection is never reject
   }
   assert.deepEqual(logs, ['unhandled a', 'unhandled b', 'handled b']);
 });
+
+test('a rejection the page handled while it heard of another of its batch is never unhandledrejection', async () => {
+  // HTML 8.1.6.3, "notify about rejected promises": each promise of the
+  // list is skipped whose [[PromiseIsHandled]] is true by its turn, which
+  // the runtime tells all the same (WPT's promise-rejection-events-many-
+  // promises, "handling a reported batch")
+  const logs: string[] = [];
+  await renderX11(
+    React.createElement(Html, {
+      source:
+        '<!doctype html><body><script>' +
+        'var ps = [1, 2, 3, 4].map(function (i) { return Promise.reject(new Error("r" + i)); });' +
+        'var told = [];' +
+        'window.onunhandledrejection = function (e) {' +
+        '  told.push(ps.indexOf(e.promise));' +
+        '  if (told.length === 1) ps.forEach(function (p) { p.catch(function () {}); });' +
+        '};' +
+        'setTimeout(function () { setTimeout(function () { console.log("told " + told.join(",")); }, 50); }, 0);' +
+        '</script>',
+      partial: false,
+      baseUrl: 'https://example.test/page.html',
+      scripts: {
+        log: (level: string, text: string) =>
+          void (level === 'log' && logs.push(text)),
+      },
+    }),
+    { backend: 'mock' },
+  );
+  const end = Date.now() + 5000;
+  while (!logs.length && Date.now() < end) {
+    await act(() => new Promise((r) => setTimeout(r, 10)));
+  }
+  assert.deepEqual(logs, ['told 0']);
+});

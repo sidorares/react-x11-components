@@ -320,16 +320,16 @@ test('a style query takes inherit as what its container inherits, and unset as i
 
 test('an @container prelude is a name, a condition, or both, and a list of them', () => {
   assert.deepStrictEqual(parseContainerPrelude('(min-width: 400px)'), [
-    { name: null, condition: '(min-width: 400px)', axes: 1 },
+    { name: null, condition: '(min-width: 400px)', axes: 4 },
   ]);
   assert.deepStrictEqual(parseContainerPrelude('card (height > 2em)'), [
-    { name: 'card', condition: '(height > 2em)', axes: 2 },
+    { name: 'card', condition: '(height > 2em)', axes: 8 },
   ]);
   assert.deepStrictEqual(
     parseContainerPrelude('style(--x: 1), side (orientation: portrait)'),
     [
       { name: null, condition: 'style(--x: 1)', axes: 0 },
-      { name: 'side', condition: '(orientation: portrait)', axes: 3 },
+      { name: 'side', condition: '(orientation: portrait)', axes: 12 },
     ],
   );
   assert.deepStrictEqual(parseContainerPrelude('card'), [
@@ -347,7 +347,7 @@ test('an @container prelude is a name, a condition, or both, and a list of them'
   ]);
   assert.deepStrictEqual(parseContainerPrelude('foo(bar), (width > 0px)'), [
     { name: null, condition: 'foo(bar)', axes: 0, unknown: true },
-    { name: null, condition: '(width > 0px)', axes: 1 },
+    { name: null, condition: '(width > 0px)', axes: 4 },
   ]);
   assert.strictEqual(parseContainerPrelude('none (width > 1px)'), null);
   assert.strictEqual(parseContainerPrelude('(a) and (b) or (c)'), null);
@@ -357,7 +357,7 @@ test('an @container prelude is a name, a condition, or both, and a list of them'
   assert.strictEqual(parseContainerPrelude('(width),'), null);
   // and a name may be escaped
   assert.deepStrictEqual(parseContainerPrelude('\\!-name (width > 1px)'), [
-    { name: '\\!-name', condition: '(width > 1px)', axes: 1 },
+    { name: '\\!-name', condition: '(width > 1px)', axes: 4 },
   ]);
   // and a rule under one is the rule with its queries, nested or not
   const sheet = parseStylesheet(
@@ -1091,6 +1091,92 @@ test('a container that goes hands the query to the one above it', async () => {
     { class: 'w' },
   );
   assert.strictEqual(colorOf(el, 't'), BLUE);
+});
+
+test('sibling-index() and sibling-count() in what a query compares are the container\u2019s', async () => {
+  // CSS Values 5, 9: a query's values are its container's, its place among
+  // its siblings as much as its lengths. Counted against the element that
+  // asks, #y (the only child of the second container) and #x (the first of
+  // three) answer otherwise
+  const { node } = await render(
+    '<style>body{margin:0}' +
+      '@property --n { syntax: "<length>"; inherits: false; initial-value: 0px }' +
+      '.c{container-type:inline-size;--n:200px}#a{width:100px}#b{width:200px}' +
+      '@container (width = calc(100px * sibling-index())) { .t { color: #0000ff } }' +
+      '@container style(--n: calc(100px * sibling-count())) { .t { background-color: #0000ff } }' +
+      '</style><div>' +
+      '<div id="a" class="c"><p class="t" id="x">x</p><p>-</p><p>-</p></div>' +
+      '<div id="b" class="c"><p class="t" id="y">y</p></div></div>',
+  );
+  const el = view(node);
+  const style = (id: string) => el.computedStyle(findById(el.document, id)!)!;
+  for (const id of ['x', 'y']) {
+    assert.strictEqual(style(id).color, 'rgb(0, 0, 255)', `its width, ${id}`);
+    assert.strictEqual(
+      style(id)['background-color'],
+      'rgb(0, 0, 255)',
+      `its style, ${id}`,
+    );
+  }
+});
+
+test('a logical size feature reads a vertical container by its writing mode, and a vertical inline-size container answers no query of its width', async () => {
+  // CSS Conditional 5, 3.1: `inline-size` is the container's own inline
+  // axis, its height in a vertical writing mode, and an `inline-size`
+  // container there answers queries of its height alone, so one of its
+  // width goes to the next container out
+  const { node } = await render(
+    '<style>body{margin:0}.v{writing-mode:vertical-rl}' +
+      '.h{writing-mode:horizontal-tb}' +
+      '#s{container-type:size;width:100px;height:200px}' +
+      '#o{container-type:inline-size;width:300px}' +
+      '#i{container-type:inline-size;width:100px;height:150px}' +
+      '@container (inline-size = 200px) and (block-size = 100px) { #a { color: #0000ff } }' +
+      '@container (width = 300px) { #b { color: #0000ff } }' +
+      '@container (inline-size = 150px) { #b { background-color: #0000ff } }' +
+      '</style>' +
+      '<div id="s" class="v"><div id="a" class="h">a</div></div>' +
+      '<div id="o"><div id="i" class="v"><div id="b" class="h">b</div></div></div>',
+  );
+  const el = view(node);
+  const style = (id: string) => el.computedStyle(findById(el.document, id)!)!;
+  assert.strictEqual(style('a').color, 'rgb(0, 0, 255)', 'a size container');
+  assert.strictEqual(style('b').color, 'rgb(0, 0, 255)', 'its width, outside');
+  assert.strictEqual(
+    style('b')['background-color'],
+    'rgb(0, 0, 255)',
+    'its inline size, its height',
+  );
+});
+
+test('cqi and cqb are of the element’s writing mode, and cqw passes over a vertical inline-size container to the next one out', async () => {
+  // CSS Conditional 5, 3.4: `cqw` and `cqh` are a container's width and
+  // height, from the nearest that answers for that axis, and `cqi` and
+  // `cqb` the element's own inline and block axes
+  const { node } = await render(
+    '<style>body{margin:0}.v{writing-mode:vertical-rl}' +
+      '.h{writing-mode:horizontal-tb}' +
+      '#o{container-type:size;width:500px;height:400px}' +
+      '#c{container-type:inline-size;width:300px;height:200px}' +
+      '.t{letter-spacing:10cqw;word-spacing:10cqh;text-indent:10cqi;' +
+      'outline-offset:10cqb}</style>' +
+      '<div id="o"><div id="c" class="v">' +
+      '<div class="t h" id="h">h</div><div class="t" id="w">w</div>' +
+      '</div></div>',
+  );
+  const el = view(node);
+  const units = (id: string) => {
+    const style = el.computedStyle(findById(el.document, id)!)!;
+    return [
+      style['letter-spacing'],
+      style['word-spacing'],
+      style['text-indent'],
+      style['outline-offset'],
+    ];
+  };
+  // #c answers for its height alone, its inline axis
+  assert.deepStrictEqual(units('h'), ['50px', '20px', '50px', '20px']);
+  assert.deepStrictEqual(units('w'), ['50px', '20px', '20px', '50px']);
 });
 
 test('a name that comes answers for a query of the name', async () => {

@@ -596,7 +596,7 @@ function recompose3(d: Decomposed3): number[] {
 }
 
 /** Two quaternions `q` of the way between, the short way round. */
-function slerp(
+export function slerpQuaternions(
   a: [number, number, number, number],
   b: [number, number, number, number],
   q: number,
@@ -646,7 +646,7 @@ export function betweenMatrices4(a: Mat4, b: Mat4, q: number): number[] | null {
     perspective: [0, 1, 2, 3].map((i) =>
       at(x.perspective[i], y.perspective[i]),
     ) as [number, number, number, number],
-    quaternion: slerp(x.quaternion, y.quaternion, q),
+    quaternion: slerpQuaternions(x.quaternion, y.quaternion, q),
   });
 }
 

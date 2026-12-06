@@ -237,3 +237,25 @@ metric('a track list added onto another adds track by track', async () => {
     '150px calc(10% + 100px)',
   );
 });
+
+metric(
+  "a repetition's names after an auto repetition are on the line after it",
+  async () => {
+    // CSS Grid 1, 7.2.3: `repeat(2, [z] 10px)` after `repeat(auto-fit, …)`
+    // names the line after the auto repetition, as `[z] 10px` written out
+    // does. Its first `[z]` went on the line before it, the first auto-fit
+    // track's (WPT's subgrid/parent-repeat-auto-fit-001 and -002), and an
+    // item placed at `z` went in before the auto-fit tracks
+    const style = await computed(
+      '<div id="t" style="display:inline-grid;width:50px;' +
+        'grid-template-columns:repeat(auto-fit,[y] 10px) repeat(2,[z] 10px)">' +
+        '<div id="i" style="grid-column:z;height:5px"></div></div>',
+    );
+    // the item at the first `z`, past the auto-fit tracks, which it
+    // leaves empty
+    assert.strictEqual(
+      style['grid-template-columns'],
+      '[y] 0px [y] 0px [y] 0px [z] 10px [z] 10px',
+    );
+  },
+);

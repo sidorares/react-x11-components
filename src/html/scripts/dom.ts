@@ -54,6 +54,7 @@ import type { installEncodedTransform } from './encoded-transform.js';
 import type { installTextTracks } from './text-tracks.js';
 import type { installStorageManager } from './storage-manager.js';
 import type { installResourceTiming } from './resource-timing.js';
+import type { installWebGPU } from './webgpu.js';
 import type { installCsp } from './csp-page.js';
 import type { installWorklets } from './worklets.js';
 import type { installTrustedTypes } from './trusted-types.js';
@@ -119,6 +120,7 @@ export function installDom(
   trustedTypesApi: typeof installTrustedTypes,
   sanitizerApi: typeof installSanitizer,
   resourceTimingApi: typeof installResourceTiming,
+  webgpuApi: typeof installWebGPU,
   namedAccess: boolean,
   inWorker: boolean,
   /** Marks what `lockStacks` made that a page can reach as a built-in's,
@@ -270,6 +272,7 @@ export function installDom(
       op !== 'customProperty' &&
       op !== 'frameDocument' &&
       op !== 'holdsDocument' &&
+      op !== 'scriptsSandboxed' &&
       op !== 'parsedForm' &&
       op !== 'selection' &&
       op !== 'fieldText' &&
@@ -280,6 +283,7 @@ export function installDom(
       op !== 'encodeImage' &&
       op !== 'image' &&
       op !== 'crypto' &&
+      op !== 'gpu' &&
       op !== 'random' &&
       op !== 'uuid' &&
       op !== 'urlPattern' &&
@@ -374,6 +378,7 @@ export function installDom(
    *  never wrong. Setting a style is here because a page's loop over a list
    *  sets one on each element, and no list reads that attribute. */
   const KEEPS_LISTS = new Set([
+    'gpu',
     'info',
     'mediaType',
     'originOfDocument',
@@ -438,6 +443,7 @@ export function installDom(
     'parsedForm',
     'named',
     'holdsDocument',
+    'scriptsSandboxed',
     'docNames',
     'lastModified',
     'byId',
@@ -2082,6 +2088,11 @@ export function installDom(
     // 8.1.8.1, step 3.1; WPT's event-handler-no-browsing-context)
     const doc = target.ownerDocument;
     if (doc && doc !== document && !windowOfDocument(doc)) return null;
+    // nor in one whose sandbox takes its scripts away, which this realm's
+    // own document's never does (WPT's event-listener-sandboxed-scripts)
+    if (doc && doc !== document && call('scriptsSandboxed', doc._id) === true) {
+      return null;
+    }
     const name = `on${type.toLowerCase()}`;
     const key = `${name}\u0000${text}`;
     // none where the document's policies refuse the attribute (HTML
@@ -20128,7 +20139,7 @@ export function installDom(
   }
 
   /** WebGL's interfaces and a canvas's context of it (`webgl.ts`). */
-  const WEBGL = webgl(Event, {
+  const glDeps = {
     call,
     base64: base64OfBytes,
     bytes: (text: string) => bytesOfBase64(text),
@@ -20192,6 +20203,27 @@ export function installDom(
       const { width, height, data } = canvasBitmap(source);
       return data ? { width, height, data: new Uint8Array(data.buffer) } : null;
     },
+  };
+  const WEBGL = webgl(Event, glDeps);
+
+  /** WebGPU's interfaces, `navigator.gpu` and a canvas's `webgpu` context
+   *  (`webgpu.ts`), where the host has an engine (`gpu.ts`). */
+  const gpuEntries: [string, () => Primitive][] = [];
+  const WEBGPU = webgpuApi({
+    call: call as Any,
+    // its entries are registered with the rest, below
+    entry: (name: string, fn: () => Any) => {
+      gpuEntries.push([name, fn]);
+    },
+    input: () => input(),
+    DOMException,
+    EventTarget,
+    Event,
+    bytesOfBase64,
+    base64OfBytes,
+    canvasId: (canvas: Any) =>
+      canvas instanceof HTMLCanvasElement ? idOf(canvas) : null,
+    pixelsOf: (source: Any) => glDeps.pixelsOf(source),
   });
 
   /**
@@ -23273,7 +23305,9 @@ export function installDom(
           : new CanvasRenderingContext2D(canvas)
         : kind === 'bitmaprenderer'
           ? new ImageBitmapRenderingContext(canvas, CANVAS_KEY)
-          : WEBGL.context(canvas, kind as 'webgl' | 'webgl2', options);
+          : kind === 'webgpu'
+            ? WEBGPU.context(canvas)
+            : WEBGL.context(canvas, kind as 'webgl' | 'webgl2', options);
     if (settings) {
       state.context._settings = settings;
       // an opaque canvas is black where nothing is drawn, which the host's
@@ -23946,7 +23980,8 @@ export function installDom(
         kind !== '2d' &&
         kind !== 'webgl' &&
         kind !== 'webgl2' &&
-        kind !== 'bitmaprenderer'
+        kind !== 'bitmaprenderer' &&
+        !(kind === 'webgpu' && WEBGPU.available)
       ) {
         return null;
       }
@@ -57785,6 +57820,26 @@ export function installDom(
   }
   // `storage` is `Navigator`'s attribute, on the prototype it has now
   placeStorage();
+  // `gpu` is `Navigator`'s too, [SecureContext], and only where the host
+  // has an engine: with none, `'gpu' in navigator` is false, as in Firefox on
+  // Linux (`webgpu.ts`)
+  if (WEBGPU.available && !inWorker && call('secureContext') === true) {
+    const proto = Object.getPrototypeOf(navigator);
+    const target = proto === Object.prototype ? navigator : proto;
+    const get = function (this: Any) {
+      if (!NAVIGATOR_DOCS.has(this)) throw new TypeError('Illegal invocation');
+      return WEBGPU.gpu;
+    };
+    Object.defineProperty(get, 'name', { value: 'get gpu' });
+    Object.defineProperty(target, 'gpu', {
+      get,
+      enumerable: true,
+      configurable: true,
+    });
+    for (const [name, value] of Object.entries(WEBGPU.classes)) {
+      define(name, value);
+    }
+  }
   // A POST the page does not wait for (Beacon, 3.2), an operation of
   // `Navigator`'s: `keepalive`, with its cookies, and by CORS only where its
   // body's type is not one a form could send. Its URL is its window's
@@ -58903,6 +58958,7 @@ export function installDom(
   };
   for (const [name, fn] of transportEntries) entry(name, fn);
   for (const [name, fn] of cryptoEntries) entry(name, fn);
+  for (const [name, fn] of gpuEntries) entry(name, fn);
   for (const [name, fn] of clipboardEntries) entry(name, fn);
   for (const [name, fn] of notificationEntries) entry(name, fn);
   for (const [name, fn] of serviceEntries) entry(name, fn);

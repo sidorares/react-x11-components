@@ -4303,6 +4303,31 @@ test('a turn past either end of an interpolation keeps the quaternion it slerped
   );
 });
 
+test('rotate adds about the axis two turns share, or the one that turns, and otherwise one turn after the other', () => {
+  // WPT's rotate-composition: Chromium adds the angles about a common axis
+  // and multiplies the quaternions about two of their own
+  const add = (u: string, v: string) =>
+    addField('rotate', parseRotate(u), parseRotate(v), false) as Turn | null;
+  const read = (t: Turn | null) =>
+    !t
+      ? 'none'
+      : t.kind === 'rotate'
+        ? `z ${+t.angle.toFixed(2)}`
+        : [t.x, t.y, t.z, t.angle].map((n) => +n.toFixed(2) + 0).join(' ');
+  // a turn of none about x is none about any axis
+  assert.strictEqual(read(add('1 0 0 0deg', '1 1 0 90deg')), '0.71 0.71 0 90');
+  assert.strictEqual(read(add('1 2 3 90deg', 'none')), '0.27 0.53 0.8 90');
+  // the angles added as they come to, past a whole turn
+  assert.strictEqual(
+    read(add('1 2 3 270deg', '2 4 6 90deg')),
+    '0.27 0.53 0.8 360',
+  );
+  assert.strictEqual(read(add('none', 'none')), 'none');
+  // a quarter turn about x and one about y are a third of a turn about
+  // the diagonal, as rotateX(90deg) rotateY(90deg) is
+  assert.strictEqual(read(add('x 90deg', 'y 90deg')), '0.58 0.58 0.58 120');
+});
+
 test('perspective is no shorter than nothing, as an easing that overshoots takes one', () => {
   // WPT's perspective-interpolation, at -20 and -0.3
   assert.strictEqual(interpolateField('perspective', 50, 100, -20), 0);
@@ -5491,6 +5516,35 @@ test('orphans, widows and a column count run as whole numbers no less than one',
     assert.strictEqual(interpolateField(key, 10, 20, 0.26), 13, key);
   }
   assert.strictEqual(interpolateField('zIndex', 10, 20, -3), -20);
+});
+
+test('a matrix of the plane runs through its skew across, as Chromium takes one apart', () => {
+  // WPT's transform-interpolation-005: CSS Transforms 1 leaves a matrix over
+  // once the turn and the scale are out of it, and runs that, where
+  // Chromium takes out a skew across and runs it with the scale
+  const ctx = { em: 16, rem: 16, vw: 0, vh: 0, scale: 1 } as never;
+  const list = (v: string) => parseTransform(v, ctx)!;
+  const at = (u: string, v: string, q: number) => {
+    const out = interpolateField('transform', list(u), list(v), q) as {
+      matrix: number[];
+    }[];
+    return out[0].matrix.map((n) => Math.round(n * 100) / 100 + 0);
+  };
+  // scaleY(7) to skewX(45deg) scaleX(7)
+  const from = 'matrix(1, 0, 0, 7, 0, 0)';
+  const to = 'matrix(7, 0, 1, 1, 0, 0)';
+  assert.deepStrictEqual(at(from, to, -1), [-5, 0, -13, 13, 0, 0]);
+  assert.deepStrictEqual(at(from, to, 1 / 3), [3, 0, 1.67, 5, 0, 0]);
+  assert.deepStrictEqual(at(from, to, 0.5), [4, 0, 2, 4, 0, 0]);
+  assert.deepStrictEqual(at(from, to, 2), [13, 0, -10, -5, 0, 0]);
+  // a skew down is a turn and a skew across, each run to none
+  const down = 'matrix(1, 0.36, 0, 1, 200, 200)';
+  const moved = 'matrix(1, 0, 0, 1, 200, 200)';
+  assert.deepStrictEqual(
+    at(down, moved, 0.5),
+    [1.02, 0.18, 0.01, 0.99, 200, 200],
+  );
+  assert.deepStrictEqual(at(down, moved, 2), [0.88, -0.32, 0, 1.13, 200, 200]);
 });
 
 test('a matrix that cannot be taken apart is a step, and accumulated onto is replaced, and a matrix in space accumulates in space', () => {

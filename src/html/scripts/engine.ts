@@ -75,6 +75,7 @@ import { installPathData } from './path-data.js';
 import { installTextTracks } from './text-tracks.js';
 import { installStorageManager } from './storage-manager.js';
 import { installResourceTiming } from './resource-timing.js';
+import { installWebGPU } from './webgpu.js';
 import { installCsp } from './csp-page.js';
 import { installWorklets } from './worklets.js';
 import { installTrustedTypes } from './trusted-types.js';
@@ -450,13 +451,14 @@ const INSTALL = `(function () {
   const trustedTypes = (${installTrustedTypes.toString()});
   const sanitizer = (${installSanitizer.toString()});
   const resourceTiming = (${installResourceTiming.toString()});
+  const webgpu = (${installWebGPU.toString()});
   const bridge = globalThis.__bridge;
   const named = globalThis.__named === true;
   const worker = globalThis.__worker === true;
   delete globalThis.__bridge;
   delete globalThis.__named;
   delete globalThis.__worker;
-  install(bridge, webgl, raster, streams, transport, socket, media, channels, webrtc, rtcTransports, webaudio, mse, geometry, svgDom, webcrypto, transfers, clipboards, notifying, windowing, serviceWorkers, cacheStorage, uiEvents, pointers, editing, encoded, textTracks, csp, smil, storageManager, pathData, worklets, trustedTypes, sanitizer, resourceTiming, named, worker, stackNatives);
+  install(bridge, webgl, raster, streams, transport, socket, media, channels, webrtc, rtcTransports, webaudio, mse, geometry, svgDom, webcrypto, transfers, clipboards, notifying, windowing, serviceWorkers, cacheStorage, uiEvents, pointers, editing, encoded, textTracks, csp, smil, storageManager, pathData, worklets, trustedTypes, sanitizer, resourceTiming, webgpu, named, worker, stackNatives);
 })()`;
 
 /**
@@ -2367,11 +2369,19 @@ export class ScriptEngine {
     // A handler made on it is a promise made from it, which the runtime's
     // promise hooks see; with none, every promise told is outstanding
     const watched = typeof promise === 'object' && promise ? promise : null;
+    // one the page handled while it heard of another of the same batch is
+    // not told (HTML 8.1.6.3, "notify about rejected promises": each is
+    // skipped whose [[PromiseIsHandled]] is true by its turn), which the
+    // runtime tells all the same
+    if (watched && this._handledWhileTold.has(watched)) return;
     let handled = false;
     const stop =
       watched && promiseHooks
         ? promiseHooks.onInit((_made, parent) => {
             if (parent === watched) handled = true;
+            else if (typeof parent === 'object' && parent) {
+              this._handledWhileTold.add(parent);
+            }
           })
         : null;
     try {
@@ -2381,6 +2391,10 @@ export class ScriptEngine {
     }
     if (watched && !handled) this._outstanding.set(watched, reason);
   }
+
+  /** The promises a handler was made on while the page heard of a rejected
+   *  one (`rejected`). */
+  private readonly _handledWhileTold = new WeakSet<object>();
 
   /** The page's promises it was told were rejected unhandled, with their
    *  reasons: HTML's outstanding rejected promises weak set. */

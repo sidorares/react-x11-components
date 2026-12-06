@@ -210,6 +210,24 @@ test("a vertical grid item's percentage height is `auto` while its row is sized,
   assert.deepStrictEqual([i.width, i.height], [30, 30]);
 });
 
+test("a subgrid's item whose span runs back past its first line is cut there", async () => {
+  // CSS Grid 2, 9: a subgrid has no tracks before its first line, and an
+  // area that starts before it is cut at it, as one past its last line is
+  // cut at that. `span b 2 / b 2` ends at its second `b` line, its third
+  // line, and has one `b` before it: it was moved along whole, as in a
+  // grid with no tracks before its first line, and ended a track late
+  // (WPT's subgrid/line-names-004)
+  const { node } = await render(
+    '<style>body{margin:0}</style>' +
+      '<div style="display:grid;grid:auto/[a] 50px 50px 50px 50px [b] 50px 50px [a b]">' +
+      '<div style="display:grid;grid-template-columns:subgrid [x] [b] [] [] [b];' +
+      'grid-auto-rows:10px;grid-column:2/span 4">' +
+      '<div id="i" style="grid-row:1;grid-column:span b 2/b 2"></div></div></div>',
+  );
+  const i = boxOf(view(node), 'i');
+  assert.deepStrictEqual([i.x, i.width], [50, 150]);
+});
+
 test('an absolute box of a vertical grid nothing positions is at its static position, and not in its grid area', async () => {
   // CSS Grid 1, 9.1 and 9.2: a grid that is not its containing block puts
   // it where it would be as its one item, at the start of its padding box:
@@ -233,6 +251,29 @@ test('an absolute box of a vertical grid nothing positions is at its static posi
     const r = el.offsetRect(findById(el.document, 'a')!)!;
     assert.deepStrictEqual([r.x, r.y], at, style || 'nothing positions it');
   }
+});
+
+test('a checkbox, a radio button and a range stretch across a grid area and down it under `normal`, and a text field keeps its width', async () => {
+  // CSS Grid 1, 6.2: `normal` keeps a replaced element at its own size and
+  // stretches any other box. A checkbox, a radio button and a range are no
+  // replaced elements in Chromium and Firefox, and fill their area; they
+  // were kept at their own size (WPT's stretch-grid-item-checkbox-input,
+  // -radio-input, and grid-self-alignment-stretch-input-range). A text
+  // field keeps its own width (stretch-grid-item-text-input-overflow)
+  const cell = (control: string, column = 80) =>
+    `<div style="display:grid;grid-template:50px/${column}px">` +
+    `<input id="i" type="${control}" style="margin:0"></div>`;
+  for (const control of ['checkbox', 'radio', 'range']) {
+    const { node } = await render(
+      '<style>body{margin:0}</style>' + cell(control),
+    );
+    const i = boxOf(view(node), 'i');
+    assert.deepStrictEqual([i.width, i.height], [80, 50], control);
+  }
+  const { node } = await render(
+    '<style>body{margin:0}</style>' + cell('text', 400),
+  );
+  assert.ok(boxOf(view(node), 'i').width < 400, 'a text field keeps its width');
 });
 
 metric(
