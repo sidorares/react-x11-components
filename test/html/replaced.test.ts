@@ -2626,7 +2626,8 @@ metric(
       "data:image/svg+xml,<svg xmlns='http://www.w3.org/2000/svg' width='20' height='20'>" +
       "<rect width='20' height='20' fill='%2300aa00'/></svg>";
     const png = solidPng(20, 20, [0, 0, 255]);
-    const pngUrl = 'data:image/png;base64,' + Buffer.from(png).toString('base64');
+    const pngUrl =
+      'data:image/png;base64,' + Buffer.from(png).toString('base64');
     const outer =
       '<svg xmlns="http://www.w3.org/2000/svg" width="80" height="20">' +
       '<rect width="80" height="20" fill="#ff0000"/>' +
