@@ -11,8 +11,8 @@
 import { parseLength, parseNumber, splitCommas, splitValue } from './values.js';
 import type { UnitContext } from './values.js';
 import { syntaxMatch } from './syntax.js';
-import { parseAngle } from './transform.js';
-import { parseMath } from './calc.js';
+import { lengthIn, parseAngle } from './transform.js';
+import { parseMath, parseMathNumberWith } from './calc.js';
 import { parseTime } from './animation.js';
 import { computedColorText } from '../computed.js';
 import { LIGHT_DARK, lightDark } from './color.js';
@@ -77,16 +77,17 @@ function computeType(
     case 'length-percentage':
       return lengthPercentage(value, ctx);
     case 'number': {
-      const n = parseNumber(value);
+      const n = numberIn(value, ctx);
       return n === null ? null : num(n);
     }
     case 'integer': {
       // a calculation's integer is rounded, a half up (CSS Values 4, 10.9)
-      const n = parseNumber(value);
+      const n = numberIn(value, ctx);
       return n === null ? null : String(Math.floor(n + 0.5));
     }
     case 'angle': {
-      const deg = parseAngle(value, false);
+      // a length in it is the element's, `sign(20rem - 20px) * 180deg`
+      const deg = parseAngle(value, false, ctx);
       return deg === null ? null : `${num(deg)}deg`;
     }
     case 'time': {
@@ -109,6 +110,12 @@ function computeType(
     }
   }
   return null;
+}
+
+/** A number, a math function of one with a length in it read in the
+ *  element's units: `sign(1em - 1px)` is a number of the element's. */
+function numberIn(value: string, ctx: UnitContext): number | null {
+  return parseNumber(value) ?? parseMathNumberWith(value, lengthIn(ctx));
 }
 
 /** A length, a percentage or a sum of both: pixels, a percentage, or the
@@ -156,9 +163,9 @@ function transformFunction(value: string, ctx: UnitContext): string | null {
   const name = v.slice(0, open);
   const args = splitCommas(v.slice(open + 1, -1)).map((arg) => {
     const a = arg.trim();
-    const n = parseNumber(a);
+    const n = numberIn(a, ctx);
     if (n !== null) return num(n);
-    const deg = parseAngle(a, false);
+    const deg = parseAngle(a, false, ctx);
     if (deg !== null) return `${num(deg)}deg`;
     return lengthPercentage(a, ctx) ?? a;
   });

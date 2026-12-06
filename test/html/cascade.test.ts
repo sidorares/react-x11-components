@@ -1110,6 +1110,46 @@ test("a registered property holds what it computes to by its syntax, against the
   );
 });
 
+test("a registered angle, number or integer computes a sign() of lengths in the element's units", async () => {
+  // WPT css-variables/variables-animation-math-functions: an `<angle>` of
+  // `calc(sign(20rem - 20px) * 180deg)` was kept as written, since the angle
+  // was read with no units to read a `rem` in, and animated as nothing
+  const registered: [name: string, syntax: string][] = [
+    ['--a', '<angle>'],
+    ['--n', '<number>'],
+    ['--i', '<integer>'],
+    ['--tf', '<transform-function>'],
+  ];
+  const { node } = await render(
+    '<style>' +
+      registered
+        .map(
+          ([name, syntax]) =>
+            `@property ${name} { syntax: "${syntax}"; inherits: false;` +
+            ` initial-value: ${syntax === '<angle>' ? '0deg' : syntax === '<transform-function>' ? 'scale(1)' : '0'} }`,
+        )
+        .join('') +
+      ':root { font-size: 10px }' +
+      '#p { --a: calc(sign(20rem - 20px) * 180deg);' +
+      ' --n: calc(sign(1em - 20px) * 3); --i: calc(sign(2rem - 1px) * 2.6);' +
+      ' --tf: rotate(calc(sign(1rem - 1px) * 90deg)) }' +
+      '</style><div id="p">x</div>',
+  );
+  const el = view(node);
+  const of = (name: string) =>
+    (
+      boxOf(el, 'p') as unknown as {
+        style: { custom: { get(n: string): string | undefined } | null };
+      }
+    ).style.custom?.get(name);
+  assert.deepStrictEqual(['--a', '--n', '--i', '--tf'].map(of), [
+    '180deg',
+    '-3',
+    '3',
+    'rotate(90deg)',
+  ]);
+});
+
 test("logical properties are the physical ones of the element's direction", async () => {
   // CSS Logical Properties 1 in the horizontal writing mode: Tailwind 4
   // writes its spacing in them, `px-4` as `padding-inline` and `mx-auto`
