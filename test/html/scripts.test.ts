@@ -13593,14 +13593,19 @@ test("what is autofocus in a frame's document of the page's origin takes the foc
   const { text, logs } = await hostedFrames(
     '<iframe id="named" src="framed.html#a"></iframe><iframe id="f" src="framed.html#"></iframe>' +
       '<p id="out"></p><script>' +
-      'onload = function () {' +
+      // once both frames show their documents, and two frames after
+      'var tries = 0;' +
+      'function shown(id) { var d = document.getElementById(id).contentDocument; return d && d.getElementById("i"); }' +
+      'function go() {' +
+      '  if (!(shown("named") && shown("f")) && ++tries < 200) return setTimeout(go, 20);' +
       '  requestAnimationFrame(function () { requestAnimationFrame(function () {' +
       '    var named = document.getElementById("named").contentDocument;' +
       '    var f = document.getElementById("f"), d = f.contentDocument;' +
       '    document.getElementById("out").textContent = [document.activeElement === f,' +
       '      d.activeElement === d.getElementById("i"), named.activeElement === named.body].join("|");' +
       '  }); });' +
-      '};' +
+      '}' +
+      'onload = go;' +
       '</script>',
     {
       'framed.html':
