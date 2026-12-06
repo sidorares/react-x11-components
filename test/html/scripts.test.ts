@@ -17296,6 +17296,26 @@ test('what a page reads of an element a drawing’s markup made, and what it wri
   );
 });
 
+test('an anchor with no href has no activation behaviour: a click on one in a summary opens its details', async () => {
+  // as every engine has it (WPT's anchor-without-link); one with an href
+  // is followed, and the details stay as they were
+  const doc = await hosted(
+    `<details id="d"><summary><a id="a">bare</a></summary>text</details>
+     <details id="e"><summary><a><i id="i">inline</i></a></summary>text</details>
+     <details id="f"><summary><a id="l" href="#x">link</a></summary>text</details>
+     <p id="out"></p>
+     <script>
+       const $ = (id) => document.getElementById(id);
+       $('a').click();
+       $('i').click();
+       $('l').click();
+       $('out').textContent = [$('d').open, $('e').open, $('f').open, location.hash].join(' ');
+     </script>`,
+  );
+  await settle();
+  assert.equal(doc.text('out'), 'true true false #x', doc.logs.join('\n'));
+});
+
 test('a click activates what was around its target as it was dispatched, whatever a listener takes out of the tree', async () => {
   // DOM 2.9, dispatch, steps 5.5 and 5.9: the button a span is clicked in is
   // pressed though a listener took the span out of it (WPT's

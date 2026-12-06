@@ -17575,6 +17575,16 @@ export function installDom(
     }
     return true;
   };
+  /** An `<a>` or an `<area>`, of HTML, SVG or MathML, with an `href`: what
+   *  has a link's activation behaviour, which one with none does not have,
+   *  as every engine has it, so a click on one goes on to what is around
+   *  it, a `<summary>` (WPT's anchor-without-link). */
+  const isHyperlink = (at: Any): boolean =>
+    (at instanceof HTMLAnchorElement ||
+      at instanceof HTMLAreaElement ||
+      at instanceof SVGAElement ||
+      at instanceof MathMLAnchorElement) &&
+    at.hasAttribute('href');
   /** An element and the elements around it, nearest first: what a click
    *  looks for its activation in, taken before its listeners run. */
   const elementPath = (target: Any): Any[] => {
@@ -29622,10 +29632,7 @@ export function installDom(
         at instanceof HTMLButtonElement ||
         at instanceof HTMLInputElement ||
         at instanceof HTMLLabelElement ||
-        at instanceof HTMLAnchorElement ||
-        at instanceof HTMLAreaElement ||
-        at instanceof SVGAElement ||
-        at instanceof MathMLAnchorElement,
+        isHyperlink(at),
     );
     const held = holdSubmissions(
       owner instanceof HTMLInputElement || owner instanceof HTMLButtonElement
@@ -29735,21 +29742,10 @@ export function installDom(
           }
           break;
         }
-        if (
-          (at instanceof HTMLAnchorElement ||
-            at instanceof HTMLAreaElement ||
-            at instanceof SVGAElement ||
-            at instanceof MathMLAnchorElement) &&
-          !followLink(at, false)
-        ) {
-          break;
-        }
+        if (isHyperlink(at) && !followLink(at, false)) break;
         if (call('activate', at._id)) break;
         if (
-          at instanceof HTMLAnchorElement ||
-          at instanceof HTMLAreaElement ||
-          at instanceof SVGAElement ||
-          at instanceof MathMLAnchorElement ||
+          isHyperlink(at) ||
           at instanceof HTMLButtonElement ||
           at instanceof HTMLInputElement
         ) {
