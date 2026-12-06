@@ -3613,11 +3613,14 @@ export function applyDeclaration(
 
   switch (name) {
     case 'color-scheme': {
-      // `initial` holds what `normal` gives: the initial value is `normal`
+      // `normal` is the page's supported colour schemes where its `<meta>`
+      // says some, on any element and not the root's alone, as every engine
+      // has it (WPT's meta-color-scheme-normal-descendant-change), and
+      // `initial`'s otherwise: the initial value is `normal`
       const scheme = usedColorScheme(
         value,
         ctx.paletteScheme ?? ctx.initial?.colorScheme,
-        ctx.initial?.colorScheme,
+        ctx.pageScheme ?? ctx.initial?.colorScheme,
       );
       if (scheme) {
         style.colorScheme = scheme;

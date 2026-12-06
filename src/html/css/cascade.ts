@@ -5837,6 +5837,11 @@ export class Cascade {
    *  as it takes a presentational attribute: under any rule that sets its
    *  `color-scheme`. Set by the box builder from the document. */
   pageColorScheme: string | null = null;
+  /** The scheme `pageColorScheme` came to, by what it was (`_pageScheme`). */
+  private _pageSchemeKept: {
+    of: string;
+    scheme: 'light' | 'dark' | undefined;
+  } | null = null;
   /** The element whose `width` and `height` size an `<img>`: its
    *  dimension attribute source (HTML 15.4.3), which is the `<source>` its
    *  `<picture>` chose where that has either (`ImageSources`), and the
@@ -10229,6 +10234,21 @@ export class Cascade {
     return typeof len === 'number' ? len : null;
   }
 
+  /** The scheme the page's supported colour schemes come to, which
+   *  `color-scheme: normal` uses where the page says some, or undefined
+   *  (`ApplyContext.pageScheme`). */
+  private _pageScheme(): 'light' | 'dark' | undefined {
+    const of = this.pageColorScheme;
+    if (!of) return undefined;
+    const kept = this._pageSchemeKept;
+    if (kept?.of === of) return kept.scheme;
+    const scheme =
+      usedColorScheme(of, this.look.colorScheme, this.initial.colorScheme) ??
+      undefined;
+    this._pageSchemeKept = { of, scheme };
+    return scheme;
+  }
+
   /** The x-height of a style's font: the font's own, asked once per face,
    *  or half an em. */
   private _exOf(style: FaceSource): number {
@@ -11239,6 +11259,7 @@ export class Cascade {
       ric: () => this._rootFace(this._icIn(rootStyle, rootStyle) * rootZoom),
       focusRing: this.look.focusRing,
       paletteScheme: this.look.colorScheme,
+      pageScheme: this._pageScheme(),
       systemColors: this._systemColors,
     };
     // The writing mode and the direction first, where a sheet declares a
