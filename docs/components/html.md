@@ -7583,6 +7583,11 @@ across then down, a side before its offset and an axis it leaves out `center`,
 so `top 17px right 18px` is `right 18px top 17px`; and `background-position-x`
 and `-y` on their own axes, logical sides among them.
 `background-image` and the `background` shorthand are kept as written.
+`box-shadow` is kept a shadow at a time in the order Chromium writes one, its
+colour, its offsets, its blur and spread where said, then `inset`, `0` as
+`0px`, so `inset 1px 2px red` is `red 1px 2px inset`; a percentage, inside a
+math function as much as out of one, is no shadow's, and a shadow with a
+`var()` is kept as written.
 
 **`corner-shape`** (CSS Borders 4) draws a corner's radii in another curve:
 `round`, `squircle`, `bevel`, `scoop`, `notch`, `square`, or `superellipse()`
