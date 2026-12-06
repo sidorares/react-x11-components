@@ -2152,6 +2152,56 @@ function countersText(list: readonly CounterChange[] | null): string {
     .join(' ');
 }
 
+/** `max-lines` as it computes (CSS Overflow 4, 5.3): `auto`, a count, or
+ *  both. */
+function maxLinesText(style: ComputedStyle): string {
+  if (style.maxLines === null) return 'auto';
+  return style.maxLinesAuto ? `${style.maxLines} auto` : String(style.maxLines);
+}
+
+/** `continue` as it computes (5.2): `auto` is its initial `normal`. */
+function continueText(style: ComputedStyle): string {
+  const value = style.clampContinue;
+  return value === 'legacy'
+    ? '-webkit-legacy'
+    : value === 'auto'
+      ? 'normal'
+      : value;
+}
+
+/** `line-clamp` from its longhands (CSS Overflow 4, 5.1): `none` where each
+ *  is initial, else its count, `auto` or both, the ellipsis where it is not
+ *  `ellipsis`, and `-webkit-legacy`; '' where `continue` is what it cannot
+ *  say. */
+function lineClampText(style: ComputedStyle): string {
+  const ellipsis = style.blockEllipsisText;
+  if (style.clampContinue === 'auto') {
+    return style.maxLines === null &&
+      !style.maxLinesAuto &&
+      ellipsis === 'no-ellipsis'
+      ? 'none'
+      : '';
+  }
+  if (style.clampContinue === 'discard') return '';
+  const parts = [maxLinesText(style)];
+  if (ellipsis !== 'ellipsis') parts.push(ellipsis);
+  if (style.clampContinue === 'legacy') parts.push('-webkit-legacy');
+  return parts.join(' ');
+}
+
+/** `-webkit-line-clamp` from the same longhands (5.1.1): `none` where they
+ *  are `line-clamp: none`'s, a count where they are what a count sets —
+ *  the count alone, `ellipsis` and `-webkit-legacy` — and '' otherwise. */
+function webkitLineClampText(style: ComputedStyle): string {
+  if (lineClampText(style) === 'none') return 'none';
+  return style.clampContinue === 'legacy' &&
+    style.maxLines !== null &&
+    !style.maxLinesAuto &&
+    style.blockEllipsisText === 'ellipsis'
+    ? String(style.maxLines)
+    : '';
+}
+
 /** A string as CSSOM serializes one. */
 function stringText(text: string): string {
   return `"${text.replace(/[\\"]/g, '\\$&').replace(/\n/g, '\\a ')}"`;
@@ -2613,6 +2663,18 @@ function textDecorationText(
  * and what a style holds nothing of.
  */
 const SHORTHANDS: Record<string, Composer> = {
+  // CSS Overflow 4's line clamp and flow-relative overflow, which no box
+  // reads from here and few pages ask for, composed as they are read
+  // rather than kept in every record
+  'overflow-block': (all, style) =>
+    all[style.writingMode === 'horizontal-tb' ? 'overflow-y' : 'overflow-x'],
+  'overflow-inline': (all, style) =>
+    all[style.writingMode === 'horizontal-tb' ? 'overflow-x' : 'overflow-y'],
+  'max-lines': (_, style) => maxLinesText(style),
+  'block-ellipsis': (_, style) => style.blockEllipsisText,
+  continue: (_, style) => continueText(style),
+  'line-clamp': (_, style) => lineClampText(style),
+  '-webkit-line-clamp': (_, style) => webkitLineClampText(style),
   ...Object.fromEntries(
     Object.entries(FOUR_SIDES).map(([name, sides]): [string, Composer] => [
       name,

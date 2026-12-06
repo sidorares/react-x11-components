@@ -9186,8 +9186,11 @@ has its header row at the left with the rows under it.
   a formatting context of its own, a `flow-root`, that ends in the room after
   the last line that does is the clamp point, kept with its lines and no
   ellipsis, as any box with no lines that fits after the last line that does
-  is, an empty block that clears a float keeping the float; and `max-lines`,
-  `continue` and `block-ellipsis` are read, a string in `line-clamp` or
+  is, an empty block that clears a float keeping the float; and `max-lines`
+  (a count, `auto` or both), `continue` (`normal` by default) and
+  `block-ellipsis` (`no-ellipsis`, `ellipsis` or a string, inherited) are
+  read, and a computed style reads them back, with `line-clamp` and
+  `-webkit-line-clamp` composed from them, a string in `line-clamp` or
   `block-ellipsis` drawn in place of the `…`, on one line, which
   `text-overflow` cuts where it is wider than the line; a line of the string
   alone keeps none of it where the `…` leaves no room for a character;
