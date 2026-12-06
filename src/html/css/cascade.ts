@@ -3051,8 +3051,20 @@ interface Place {
 }
 const PLACES = new WeakMap<Element, Place>();
 
+/** An element's type in an HTML document: its name, but for one a script
+ *  made in a namespace of no language this draws, which is its namespace
+ *  and its local name (Selectors 4, 13.4): a `span` of `http://dummy1/` is
+ *  of another type than an HTML `span` beside it (WPT's
+ *  nth-of-type-namespace). */
 const plainNameOf = (el: Element): string =>
-  el.name.endsWith(':svg') ? tagOf(el) : el.name;
+  el.namespace !== undefined &&
+  el.namespace !== HTML_NAMESPACE &&
+  el.namespace !== SVG_NS &&
+  el.namespace !== MATHML_NS
+    ? expandedNameOf(el)
+    : el.name.endsWith(':svg')
+      ? tagOf(el)
+      : el.name;
 
 /** The same in an XML document, where an element's type is its namespace and
  *  its local name (Selectors 4, 13.4): `<p>` and `<html:p>` are of one type
