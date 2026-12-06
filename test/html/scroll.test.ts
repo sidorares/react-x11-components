@@ -2868,15 +2868,60 @@ test('what is positioned against the scroll container inside a box that clips re
     '<style>body{margin:0}</style>' +
       box('hidden', 'overflow:hidden') +
       box('clip', 'overflow:clip') +
-      // and one positioned against the box that clips is its own
       box('own', 'overflow:hidden;position:relative'),
     300,
   );
-  for (const id of ['hidden', 'clip']) {
+  // Chromium's, Firefox's and WebKit's: the box that clips has no area,
+  // and its margin box counts all the same; one that does not make a
+  // formatting context of its own has its margins collapse through it
+  const sizes: Record<string, [number, number]> = {
+    hidden: [500, 500],
+    clip: [500, 350],
+    // and one positioned against the box that clips is its own, which
+    // reaches no further than its margin box
+    own: [500, 500],
+  };
+  for (const [id, size] of Object.entries(sizes)) {
     const state = node.scrollStateOf(el(node, id))!;
-    assert.deepEqual([state.width, state.height], [350, 350], id);
+    assert.deepEqual([state.width, state.height], size, id);
   }
-  // the empty box that clips reaches no further than the scrollport
-  const own = node.scrollStateOf(el(node, 'own'))!;
-  assert.deepEqual([own.width, own.height], [200, 200]);
+});
+
+test("a scroll container's own child with no area counts by its margin box, as one with an area does", async () => {
+  // Chromium's and Firefox's (Blink's BoxFragmentBuilder::AddChild: "Even
+  // an empty (0x0) fragment contributes to the inflow-bounds"), each case,
+  // and WebKit's but for the float, which it leaves out (100x300)
+  const cases: [string, number, number][] = [
+    ['<div style="width:0;height:0;margin:150px 0 0 150px"></div>', 150, 150],
+    // and two with no area have their margins collapse together
+    [
+      '<div style="width:0;height:0;margin-left:150px;margin-bottom:-50px">' +
+        '</div><div style="width:0;height:0;margin-top:220px"></div>',
+      150,
+      170,
+    ],
+    [
+      '<span style="display:inline-block;width:0;height:0;' +
+        'margin-left:250px"></span>',
+      250,
+      100,
+    ],
+    [
+      '<div style="float:left;width:0;height:0;margin:0 0 300px 300px">' +
+        '</div>',
+      300,
+      300,
+    ],
+  ];
+  const page =
+    '<style>body{margin:0}.t{width:100px;height:100px;overflow:scroll}' +
+    '</style>' +
+    cases
+      .map(([held], i) => `<div class="t" id="t${i}">${held}</div>`)
+      .join('');
+  const { el: node } = await renderScrolled(page, 500);
+  cases.forEach(([, width, height], i) => {
+    const state = node.scrollStateOf(el(node, `t${i}`))!;
+    assert.deepEqual([state.width, state.height], [width, height], `${i}`);
+  });
 });

@@ -333,6 +333,7 @@ import {
   copySelectedness,
   isMultiple,
   optionElements,
+  optionLabel,
   radioGroup,
   selectOf,
   selectedDefault,
@@ -10726,6 +10727,9 @@ export class DomHost {
       // `selected` setter, `dirty`, and `new Option()`), a `<select>`'s by
       // index (its `selectedIndex` setter), and what is selected: an
       // option's own, or the ids of a select's options that are
+      // how many times a `<style>`'s children have changed
+      case 'styleBlock':
+        return this._styleBlocks.get(this._element(a)) ?? 0;
       case 'optionSelect': {
         const changes = setSelectedness(
           this._element(a),
@@ -10750,6 +10754,9 @@ export class DomHost {
         this._selectedChanged(this._element(a));
         return null;
       }
+      // an option's text (HTML 4.10.10, `text`), as `optionLabel` reads it
+      case 'optionText':
+        return optionLabel(this._element(a));
       case 'selectedness': {
         const el = this._element(a);
         if (el.name === 'option') return el.attribs.selected !== undefined;
@@ -12142,6 +12149,27 @@ export class DomHost {
   // (`refresh(changes)`), and queued for the observers that watch it, as
   // DOM 4.3.2's "queue a mutation record" has them.
 
+  /** How many times each `<style>`'s children have changed, which its
+   *  sheet is made again at (`styleBlock`). */
+  private readonly _styleBlocks = new WeakMap<Element, number>();
+
+  /**
+   * A `<style>`'s children changed — a child put in or taken out, a text's or
+   * a comment's data — which updates its style block (HTML 4.2.6, the style
+   * element's children changed steps): its old sheet is let go of, and the
+   * page's next read of `sheet` is another object, whatever the text came to.
+   */
+  private _styleBlockChanged(parent: AnyNode | null): void {
+    if (
+      !(parent instanceof Element) ||
+      tagOf(parent) !== 'style' ||
+      !isStyleOrScript(parent)
+    ) {
+      return;
+    }
+    this._styleBlocks.set(parent, (this._styleBlocks.get(parent) ?? 0) + 1);
+  }
+
   /** An attribute's or a text's change, recorded. */
   private _changed(
     target: AnyNode,
@@ -12149,6 +12177,7 @@ export class DomHost {
     name: string | null,
     oldValue: string | null,
   ): void {
+    if (type === 'characterData') this._styleBlockChanged(target.parent);
     if (type === 'attributes') {
       // and as the attribute is set on one in the document
       if (
@@ -12697,6 +12726,7 @@ export class DomHost {
       for (const node of removed) forgetParsedForms(node);
     }
     if (added.length && !this._moving) this._hideNonces(added);
+    if (added.length || removed.length) this._styleBlockChanged(parent);
     if (added.length) this._optionsInserted(added);
     if (anySelectedContent()) this._selectedTouched(parent, added, removed);
     // a policy a `<meta>` brings is the document's once the element is in

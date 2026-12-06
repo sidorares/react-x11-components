@@ -181,6 +181,31 @@ test('an <svg> lists what a rectangle meets or holds whole, as a pointer could h
   ]);
 });
 
+test("a shape's box is nothing where a negative size makes it no shape, and an ellipse's auto radius is its other one", async () => {
+  // SVG 2, 10.2–10.4: a negative size is an error, so `auto`, which is 0
+  // for a width, a height and a radius, and an ellipse's other radius; a
+  // shape rendered as nothing has a box of nothing (svgwg#1018)
+  const box = (id: string) =>
+    `((b) => [b.x, b.y, b.width, b.height].join(" "))(document.getElementById("${id}").getBBox())`;
+  const out = await run(
+    'make("rect", { id: "w", x: "1", y: "2", width: "-10", height: "20" });' +
+      'make("circle", { id: "c", cx: "1", cy: "2", r: "-10" });' +
+      'make("ellipse", { id: "e", cx: "1", cy: "12", rx: "-5", ry: "10" });' +
+      'make("ellipse", { id: "a", cx: "6", cy: "2", rx: "5", ry: "auto" });' +
+      'make("ellipse", { id: "z", cx: "6", cy: "2", rx: "5", ry: "0" });' +
+      'make("foreignObject", { id: "f", x: "1", y: "2", width: "10", height: "-20" });' +
+      `return [${box('w')}, ${box('c')}, ${box('e')}, ${box('a')}, ${box('z')}, ${box('f')}];`,
+  );
+  assert.deepEqual(out, [
+    '0 0 0 0',
+    '0 0 0 0',
+    '-9 2 20 20',
+    '1 -3 10 10',
+    '0 0 0 0',
+    '0 0 0 0',
+  ]);
+});
+
 test('an SVGLength parses, serializes and converts as the browsers do', async () => {
   assert.deepEqual(
     await run(
@@ -641,6 +666,27 @@ test("getComputedStyle answers SVG's properties for every element, from rules, s
       '5%',
       'rgb(0, 0, 0)',
     ],
+  );
+});
+
+test('getScreenCTM goes through the CSS transforms around an <svg> and its own, from its content box', async () => {
+  // SVG 2, 8.10: the screen CTM is from user units to the document's, so
+  // through every CSS transform from the <svg> up, from where its drawing
+  // is, inside its padding. It went from the corner of the box around
+  // where the <svg> was drawn, through no matrix, so a scaled or padded
+  // drawing read 1 and where nothing is drawn, and so did a shape's
+  // getBoundingClientRect (WPT's SVGGraphicsElement.getScreenCTM)
+  assert.deepEqual(
+    await run(
+      'document.body.style.margin = "0";' +
+        'const wrap = document.createElement("div"); wrap.style.cssText = "position: absolute; left: 0; top: 0; transform: scale(2, 1); transform-origin: 0 0";' +
+        'document.body.append(wrap); wrap.append(svg);' +
+        'svg.style.cssText = "display: block; padding-left: 10px; transform: scale(0.5); transform-origin: 0 0";' +
+        'const m = svg.getScreenCTM(); const r = make("rect", { x: "20", y: "20", width: "10", height: "10" }); const b = r.getBoundingClientRect();' +
+        'const t = make("rect", { width: "200", height: "100" }); svg.setAttribute("viewBox", "0 0 400 200"); const v = t.getScreenCTM();' +
+        'return [m.a, m.b, m.c, m.d, m.e, m.f, b.x, b.y, b.width, b.height, v.a, v.d, v.e];',
+    ),
+    [1, 0, 0, 0.5, 10, 0, 30, 10, 10, 5, 0.5, 0.25, 10],
   );
 });
 

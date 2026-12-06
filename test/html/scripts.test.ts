@@ -6372,6 +6372,29 @@ test('document.evaluate reads a path, predicates and functions, over XML and HTM
   });
 });
 
+test('a style element whose children change has another sheet, its old one owned by nothing, and a rule a page inserts keeps the sheet it has', async () => {
+  // WPT's the-style-element/mutations: HTML 4.2.6's children changed steps
+  // update its style block, whatever the change, a comment's or a text's
+  const doc = await hosted(
+    '<p id="out"></p><script>' +
+      'var r = [], make = function () { return document.body.appendChild(document.createElement("style")); };' +
+      'var s = make(), a = s.sheet; s.appendChild(new Comment()); r.push(a !== s.sheet, a.ownerNode === null, s.sheet.ownerNode === s);' +
+      'var c = s.lastChild, b = s.sheet; c.appendData("x"); r.push(b !== s.sheet);' +
+      's.textContent = ""; s.append("p {}", "q {}"); var n = s.sheet; s.normalize(); r.push(s.childNodes.length, n !== s.sheet);' +
+      'var k = s.sheet; s.appendChild(new DocumentFragment()); r.push(k === s.sheet);' +
+      'k.insertRule("div { color: red }", 0); r.push(k === s.sheet, s.sheet.cssRules.length);' +
+      'document.getElementById("out").textContent = r.join("|");' +
+      '</script>',
+  );
+  assert.equal(
+    doc.text('out'),
+    ['true', 'true', 'true', 'true', '1', 'true', 'true', 'true', '3'].join(
+      '|',
+    ),
+    doc.logs.join('\n'),
+  );
+});
+
 test('a rule inserted with anything after it is a syntax error, in a sheet of a style element and in one a script made', async () => {
   const doc = await hosted(
     '<style>p { color: rgb(0, 128, 0) }</style><p id="p">x</p><p id="out"></p><script>' +
@@ -18053,6 +18076,26 @@ test('a box a script checked keeps its checkedness when its attribute changes, a
   );
 });
 
+test('a datalist’s options are the options it holds however deep, one live collection', async () => {
+  // WPT's datalistoptions: HTML 4.10.9's `options`, which was missing
+  const doc = await hosted(
+    '<datalist id="d"><label>n <select><option label="zero" value="0"><option label="one" value="1"><option label="two">2' +
+      '<option>3</select></label></datalist><p id="out"></p><script>' +
+      'var d = document.getElementById("d"), o = d.options, r = [o.length, o instanceof HTMLCollection, o === d.options];' +
+      'r.push(Array.from(o, function (e) { return e.label + "=" + e.value; }).join(","), o[0] === o.item(0));' +
+      'd.appendChild(new Option("four", "4")); r.push(o.length, "options" in HTMLDataListElement.prototype);' +
+      'document.getElementById("out").textContent = r.join("|");' +
+      '</script>',
+  );
+  assert.equal(
+    doc.text('out'),
+    ['4', 'true', 'true', 'zero=0,one=1,two=2,3=3', 'true', '5', 'true'].join(
+      '|',
+    ),
+    doc.logs.join('\n'),
+  );
+});
+
 test('a form is its controls by index and a select its options, which it takes at an index too', async () => {
   // WPT form-indexed-element, form-indexed-property-names,
   // common-HTMLOptionsCollection(-add)
@@ -18095,6 +18138,61 @@ test('a form is its controls by index and a select its options, which it takes a
       'y',
       'true',
       'true',
+    ].join('|'),
+    doc.logs.join('\n'),
+  );
+});
+
+test('an option a script set the selectedness of is dirty whether or not it moved, and its selected attribute changes it no more', async () => {
+  // WPT's option-selected, "dirty, not selected": HTML 4.10.10's `selected`
+  // setter sets the dirtiness either way, where only a move kept the
+  // attribute apart and a setAttribute after it selected the option
+  const doc = await hosted(
+    '<p id="out"></p><script>' +
+      'var r = [], check = function (e) { var seen = [e.selected]; e.setAttribute("selected", ""); seen.push(e.selected, e.getAttribute("selected")); e.removeAttribute("selected"); seen.push(e.selected); e.defaultSelected = true; seen.push(e.selected, e.defaultSelected); e.defaultSelected = false; seen.push(e.selected); return seen.join(","); };' +
+      'var a = document.createElement("option"); a.selected = false; r.push(check(a));' +
+      'var b = document.createElement("option"); b.selected = true; r.push(check(b));' +
+      'var s = document.createElement("select"); s.innerHTML = "<option>x</option><option>y</option>"; var o = s.options[1]; o.selected = false; o.setAttribute("selected", ""); r.push(s.selectedIndex, o.selected);' +
+      'document.getElementById("out").textContent = r.join("|");' +
+      '</script>',
+  );
+  assert.equal(
+    doc.text('out'),
+    [
+      'false,false,,false,false,true,false',
+      'true,true,,true,true,true,true',
+      '0',
+      'false',
+    ].join('|'),
+    doc.logs.join('\n'),
+  );
+});
+
+test('an option’s text is the text it holds but what a script in it holds, HTML’s or SVG’s, and its label and value default to that', async () => {
+  // WPT's option-text-recurse: HTML 4.10.10's `text`, which a MathML
+  // <script> and one in no namespace are no script to
+  const doc = await hosted(
+    '<p id="out"></p><script>' +
+      'var r = [], o = function (build) { var e = document.createElement("option"); build(e); return e; };' +
+      'var scripted = function (ns) { return o(function (e) { e.append(" before "); var s = ns === undefined ? document.createElement("script") : document.createElementNS(ns, "script"); s.textContent = " script "; e.append(s, " after "); }); };' +
+      'r.push(scripted().text, scripted("http://www.w3.org/2000/svg").text, scripted("http://www.w3.org/1998/Math/MathML").text, scripted(null).text);' +
+      'var held = o(function (e) { var span = e.appendChild(document.createElement("span")); span.append(" Some "); span.appendChild(document.createElement("script")).textContent = " script "; e.append(" Text "); });' +
+      'r.push(held.text, held.label, held.value);' +
+      'var inside = document.createElement("script").appendChild(document.createElement("option")); inside.textContent = "text"; r.push(inside.text);' +
+      'document.getElementById("out").textContent = r.join("|");' +
+      '</script>',
+  );
+  assert.equal(
+    doc.text('out'),
+    [
+      'before after',
+      'before after',
+      'before script after',
+      'before script after',
+      'Some Text',
+      'Some Text',
+      'Some Text',
+      'text',
     ].join('|'),
     doc.logs.join('\n'),
   );

@@ -437,8 +437,8 @@ imports — `react-x11` itself plus `/host`, `/node`, `/style`, `/keysyms`,
 `/ntk`, `/yoga`, `/jsx-runtime`, and `/test` and `/debug` from the suite.
 Both specs are ordinary registry ranges:
 
-- `peerDependencies.react-x11` is `^3.9.0` — what a consumer must supply.
-- `devDependencies.react-x11` is `^3.9.0` — what the suite runs against.
+- `peerDependencies.react-x11` is `^3.10.0` — what a consumer must supply.
+- `devDependencies.react-x11` is `^3.10.0` — what the suite runs against.
 
 Keep them the same range. They are one decision written twice, and a
 devDependency that drifts above the peer range means the suite passes
@@ -971,6 +971,15 @@ it up. **The floor is a running one and moves often** — every move since
   moved core's focus onto one (WPT's radio-focused-and-scrolled-into-view
   and radio-focus-navigation-disabled). A core before it keeps the props to
   itself, so the floor moves with the fix.
+
+- `^3.10.0` — `drawFilterGraph` and `filterGraph` on the native context
+  (react-x11#1108), over @windowkit/appkit 0.35.0's `ctxDrawFilterGraph`
+  (windowkit/appkit#143), which core's range admits only from 3.10.0: an SVG
+  `<filter>` run by Metal compute kernels and drawn into a surface, with
+  nothing read back. `<Html>` hands a drawing's element whose list is one
+  `url()` to it (`drawGraphed`, `docs/prd-svg-filters-gpu.md`). It is read at
+  run time, so an older core still reads the element back and runs the filter
+  in JavaScript; the floor moves for what a Mac draws FreeHand's strokes with.
 
 Do not reach back for a `github:` spec to get at unreleased core — cut a core
 release instead.
@@ -7318,7 +7327,14 @@ list.
   across a worker's thread carries and a fake server drives
   (`test/fake-transport.ts`). Anything new the page can ask of a session
   either is an event or answers from what the seam has at once; a seam
-  method that blocked on the network could not be proxied. What a page is
+  method that blocked on the network could not be proxied. **What is told
+  comes in no order but its own**: a stream may be told before `ready`,
+  from inside `connect` or after it, and is kept until the session is
+  established (`Session.early`, and the relay's `early` before it has a
+  session), where it was dropped and the page waited for it for good. A
+  datagram told then is dropped, as one may be. Anything new a seam tells
+  that the page must not lose is kept the same way while the session is
+  `connecting`. What a page is
   handed — every rejection, every `WebTransportError`, every stats object
   — is made in its realm, and the escape test reads what a refused
   session's `ready` rejects with. A worker's sessions are the page's seam's
@@ -10633,7 +10649,12 @@ grouping rule serializes as CSSOM writes it** (`groupText`): its prelude,
 and each rule it holds on a line of its own as written, which no engine
 indents again; a style rule its own declarations on its line where it holds
 no rule. A run first in a style rule cannot be told from its own
-declarations in the text, so one inserted there reads back as them.
+declarations in the text, so one inserted there reads back as them. And a
+rule a style rule's block may not hold — a nested rule whose selectors do
+not parse, an at-rule no group rule's — is dropped as it is read and splits
+no declarations, so what follows it is the run before it still; an `@page`'s
+declarations are read past its margin rules and any other at-rule the same
+way (`pageDeclarations`).
 
 **A `CSSCounterStyleRule` reads its descriptors by the OM's grammar, and
 the cascade by the renderer's** (`counterStyleDescriptorText`,
@@ -11372,7 +11393,8 @@ layout, so **anything new that changes a transform without one calls
 where the box was drawn before.
 And **only a scroll container has in-flow bounds** (`reachOf`'s `inflow`,
 CSS Overflow 3, 2.2, as Blink unites them): its children's margin boxes,
-the end padding past them and a grid's tracks. An `overflow: visible` or a
+a child's with no area as much as one's with one, the end padding past them
+and a grid's tracks. An `overflow: visible` or a
 `clip` box's `scrollWidth` is its children's border boxes and what they
 hold. A vertical scroll container's children are in its frame, so
 `frameBounds` counts their margin boxes there, through `marginsPutBack`,
