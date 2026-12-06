@@ -189,6 +189,11 @@ rectangle left, cleared or put back once it has been shown. An APNG that
 breaks its rules — sequence numbers out of order, a frame outside the
 canvas, an `acTL` after the image data, fewer frames than it says — shows
 its default image, as a browser shows it.
+A PNG whose `cICP` chunk names Display P3, a still one or each frame of an
+animated one, is drawn in sRGB from the space it names, each sample clipped
+to sRGB; a `cICP` wins over an `iCCP`, which is not read.
+Not yet: a `cICP` with another transfer, PQ or HLG, which needs a tone
+mapping, or BT.2020's primaries, which is drawn as though it were sRGB.
 
 An image drawn at another size than its own is smoothed, unless
 `image-rendering` says `pixelated` or `crisp-edges`: then each of its pixels

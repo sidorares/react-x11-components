@@ -33,6 +33,7 @@ import { readAnimatedWebP } from './webp.js';
 import { decodePartialPng, isPng } from './png-partial.js';
 import type { PartialInflate } from './png-partial.js';
 import type { DecodeStill } from './webp.js';
+import { p3ToSrgb, pngColourSpace } from './png-colour.js';
 import {
   densityCorrected,
   exifResolution,
@@ -639,10 +640,12 @@ export class ResourceStore {
       unturned = pngOrientation(result.bytes);
       if (unturned > 1) entry.orientation = unturned;
     }
+    // and the space its samples are in, which a PNG's `cICP` names
+    const space = pngColourSpace(result.bytes);
     const decoded = decodeImage(result.bytes);
     if (isPromise(decoded)) {
       const take = (image: ImageLike): void => {
-        const turned = turnedBy(image, unturned);
+        const turned = turnedBy(inSrgb(image, space), unturned);
         entry.image = turned;
         entry.size = naturalSize(entry, turned.width, turned.height);
         entry.state = 'ready';
@@ -654,7 +657,7 @@ export class ResourceStore {
       this._fail(url, entry, !synchronous);
       return;
     }
-    const turned = turnedBy(decoded, unturned);
+    const turned = turnedBy(inSrgb(decoded, space), unturned);
     entry.image = turned;
     entry.size = naturalSize(entry, turned.width, turned.height);
     entry.state = 'ready';
@@ -1117,9 +1120,11 @@ function pngStills(): Promise<DecodePng> {
               : decoded.convert({ format: 3, numChannels: 4, alpha: 255 });
           const { width, height } = rgba;
           const data = rgba.getBytes({ order: 0 });
-          return data.length === width * height * 4
-            ? { width, height, data }
-            : null;
+          if (data.length !== width * height * 4) return null;
+          // a frame is in the space the file's `cICP` names, which every
+          // frame's still carries (`stillOf`)
+          if (pngColourSpace(bytes)) p3ToSrgb(data);
+          return { width, height, data };
         } catch {
           return null;
         }
@@ -1335,6 +1340,14 @@ function asStored(image: unknown, orientation: number): unknown {
   }
   AS_STORED.set(raster, out);
   return out;
+}
+
+/** A decoded image's samples made sRGB's where its file names another
+ *  space (`png-colour.ts`), in place: the image was made for this. */
+function inSrgb(image: ImageLike, space: 'display-p3' | null): ImageLike {
+  const raster = space ? rasterOf(image) : null;
+  if (raster) p3ToSrgb(raster.data);
+  return image;
 }
 
 /**
