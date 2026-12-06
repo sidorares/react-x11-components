@@ -1513,28 +1513,30 @@ test("a media feature's value may hold parentheses of its own", async () => {
   assert.ok(!text.includes('narrow'), `and the narrow one does not: ${text}`);
 });
 
-test("device-width is the viewport's width", async () => {
+test("device-width is the screen's, which is the viewport where none is given", async () => {
   // The Web-exposed screen area may be the viewport's (CSSOM View 2.3),
-  // and an element has no screen of its own. DuckDuckGo Lite keeps its
-  // phone sheet under `(max-device-width: 700px)`; the feature went unread,
-  // the query held at every width, and a desktop window drew the phone's
-  // 12px dropdowns, measured too narrow for the caption the widget draws
+  // and a page's is here. DuckDuckGo Lite keeps its phone sheet under
+  // `(max-device-width: 700px)`; the feature went unread, the query held at
+  // every width, and a desktop window drew the phone's 12px dropdowns,
+  // measured too narrow for the caption the widget draws
   assert.deepStrictEqual(
     parseMediaQuery('only screen and (max-device-width: 700px)'),
-    [{ max: 700 }],
+    [{ maxDevice: 700 }],
   );
   assert.deepStrictEqual(parseMediaQuery('(min-device-width: 30em)'), [
-    { min: 480 },
+    { minDevice: 480 },
   ]);
   assert.deepStrictEqual(parseMediaQuery('(device-width < 700px)'), [
-    { max: 700 - 1 / 64 },
+    { maxDevice: 700 - 1 / 64 },
   ]);
-  // and device-height is the viewport's height, as height is
   assert.deepStrictEqual(parseMediaQuery('(max-device-height: 500px)'), [
-    { maxHeight: 500 },
+    { maxDeviceHeight: 500 },
   ]);
   assert.deepStrictEqual(parseMediaQuery('(device-height >= 30em)'), [
-    { minHeight: 480 },
+    { minDeviceHeight: 480 },
+  ]);
+  assert.deepStrictEqual(parseMediaQuery('(min-device-aspect-ratio: 2/1)'), [
+    { minDeviceAspect: 2 },
   ]);
   // and its landscape one runs a term into the `and` after it: two terms,
   // the width's and the orientation's, which is the viewport's aspect
@@ -1542,8 +1544,36 @@ test("device-width is the viewport's width", async () => {
     parseMediaQuery(
       'only screen and (max-device-width: 701px)and (orientation: landscape)',
     ),
-    [{ max: 701, minAspect: 1 + 2 ** -30 }],
+    [{ maxDevice: 701, minAspect: 1 + 2 ** -30 }],
   );
+  // answered from the viewport where no screen is given, as a page's are,
+  // and from the screen where one is, as a frame's are from the page's
+  const holds = (
+    query: string,
+    screen: { width: number; height: number } | null,
+  ) =>
+    mediaMatches(
+      [parseMediaQuery(query)],
+      117,
+      'light',
+      76,
+      1,
+      false,
+      false,
+      screen,
+    );
+  const page = { width: 800, height: 600 };
+  assert.strictEqual(holds('(device-width: 117px)', null), true);
+  assert.strictEqual(holds('(device-width: 117px)', page), false);
+  assert.strictEqual(holds('(device-width: 800px)', page), true);
+  assert.strictEqual(
+    holds('(width: 117px) and (device-height: 600px)', page),
+    true,
+  );
+  assert.strictEqual(holds('(device-aspect-ratio: 4/3)', page), true);
+  assert.strictEqual(holds('(max-device-width: 200px)', page), false);
+  // and in the boolean context, as the viewport's aspect ratio is
+  assert.strictEqual(holds('(device-aspect-ratio)', page), true);
   const source =
     '<style>#phone{display:none}' +
     '@media only screen and (max-device-width: 700px){' +

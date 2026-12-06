@@ -22,10 +22,14 @@ export interface PropertyRuleText {
 const NAME =
   /^--(?:[\w-]|[^\x00-\x7f]|\\(?:[0-9a-fA-F]{1,6}[ \t\n\r\f]?|[^\n\r\f0-9a-fA-F]))*$/;
 
-/** A length in a unit that reads an element, which no initial value under
- *  a syntax other than `*` may hold (2.5). */
-const RELATIVE_LENGTH =
-  /\d(?:em|rem|ex|rex|cap|rcap|ch|rch|ic|ric|lh|rlh|[sld]?v(?:w|h|i|b|min|max)|cq(?:w|h|i|b|min|max))\b/i;
+/** A length in a unit that reads an element — its font, its line, its
+ *  container — which no initial value under a syntax other than `*` may
+ *  hold, since it is every element's alike (2.5), for `@property` and
+ *  `registerProperty` alike. Not the viewport's, which is the same for
+ *  every element: `10vw` and `sign(100vh - 10px)` are computationally
+ *  independent, as WPT holds them. */
+export const RELATIVE_LENGTH =
+  /\d(?:em|rem|ex|rex|cap|rcap|ch|rch|ic|ric|lh|rlh|cq(?:w|h|i|b|min|max))\b/i;
 
 /** `text` cut at each `;` outside strings and brackets. */
 function descriptors(text: string): string[] {

@@ -5658,6 +5658,11 @@ Its window's `innerWidth` and `innerHeight`, `matchMedia`, `visualViewport`
 and `getComputedStyle`'s media queries answer for it and not for the page,
 whether the frame runs in a realm of its own or in the page's — a frame
 with no script in it, its initial `about:blank`, one a script writes into.
+Its `<style>` sheets are each under their `media`, and one of another type,
+disabled or under `print` styles nothing, as a page that sets a sheet's
+`media` reads at once.
+Not yet: there, as in the page, `device-width` is the frame's width, where
+`screen.width` is the page's.
 A page that lays the frame's box out again is the frame's `resize`, and a
 `change` at each of its media query lists whose answer moved; a frame with
 no realm of its own has animation frame callbacks of its own, which run
@@ -9181,6 +9186,9 @@ sides across then down, and a stop's colour before its positions.
 `el.style` keeps a stop's colour in its canonical form, an `hwb()` and a hex
 as an `rgb()`, and `getComputedStyle` has a centre as a percentage or a length
 on each axis, every length in pixels and a conic stop's angle in degrees.
+A math function there reads as what it computes to: a direction or a conic
+stop's angle in degrees, and a sum of percentages alone a percentage, so
+`calc(0%)` is `0%` and not `0px`.
 A math function a stop is positioned by is of the stop's type, a length or a
 percentage, or in a conic gradient an angle or a percentage, or the
 declaration goes, as does a gradient whose one stop is no colour,
@@ -9940,7 +9948,7 @@ text field's hint its colour and its opacity, which its widget draws: see
 - `vh`
 - `vi`
 - `vb` (the element's own inline and block axes, so the height and the width
-  in a vertical writing mode)
+  in a vertical writing mode, the one it comes to whatever rule sets it)
 - `vmin`
 - `vmax` — and the small, large and dynamic viewports' `svh`
 - `lvw`
@@ -10275,8 +10283,11 @@ A transition of one is not run yet.
 A page's `CSS.registerProperty` registers one as a rule does, ahead of any
 rule's, and at once: it throws a `SyntaxError` for a name that is no custom
 property's, a syntax that is none, or an initial value that is missing, not of
-the syntax, or not computationally independent (an `em`, a `vw`, a `var()`),
+the syntax, or not computationally independent (an `em`, a `cqw`, a `var()`),
 and an `InvalidModificationError` for a name it registered already.
+A viewport unit is computationally independent, being every element's alike,
+in `registerProperty` and `@property` both, and a `<number>` takes a math
+function of a length, `sign(100vh - 10px)`.
 
 **`attr()`** (CSS Values 5, 7.7) is replaced as a `var()` is, in any property,
 a custom property's included, by the element's attribute.
@@ -10687,6 +10698,9 @@ of the screen a page is shown on, which a browser may answer with its
 viewport's, and a document drawn into an element has no screen of its own, so
 a phone sheet under `(max-device-width: 700px)` applies where the element is
 that narrow and not otherwise.
+A frame's document the page's realm holds is answered with the page's, which
+its `screen.width` reads, and not with the frame's: a frame's `device-width`
+is the screen's, as the page's is, and its `device-aspect-ratio` the same.
 A media query list a page reads — `matchMedia(q).media`, a `MediaList`, a
 `@media` rule's `conditionText` — is as CSSOM serializes it (`media-text.ts`):
 a feature `(name: value)`, a ratio `1 / 3`, a range with a space either side

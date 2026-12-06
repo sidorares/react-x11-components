@@ -3066,6 +3066,32 @@ test('an Atomics.waitAsync promise settles with nothing else entering the page, 
   );
 });
 
+test('Atomics.wait throws in a window, which cannot block, once its arguments are checked, and waits in a dedicated worker', async () => {
+  // HTML 8.1.2, [[CanBlock]]: false for a window's agent and a service
+  // worker's, true for a dedicated or a shared worker's; ECMA-262's DoWait
+  // checks its arguments before it asks whether the agent can suspend
+  // (WPT's requires-failure.https.any and requires-success.any)
+  const doc = await hosted(
+    '<p id="out"></p><script>' +
+      'var ta = new Int32Array(new WebAssembly.Memory({ shared: true, initial: 1, maximum: 1 }).buffer);' +
+      'function thrown(f) { try { f(); return "none"; } catch (e) { return e.name; } }' +
+      'var r = [thrown(function () { return Atomics.wait(ta, 0, 0, 10); }),' +
+      '  thrown(function () { return Atomics.wait(ta, 1e9, 0, 10); }),' +
+      '  thrown(function () { return Atomics.wait(new Int32Array(4), 0, 0, 10); }),' +
+      '  Atomics.wait.name, Atomics.wait.length];' +
+      'var code = "var t = new Int32Array(new WebAssembly.Memory({ shared: true, initial: 1, maximum: 1 }).buffer);' +
+      ' postMessage(String(Atomics.wait(t, 0, 0, 1)));";' +
+      'var w = new Worker(URL.createObjectURL(new Blob([code], { type: "application/javascript" })));' +
+      'w.onmessage = function (e) { r.push(e.data); document.getElementById("out").textContent = r.join("|"); };' +
+      '</script>',
+  );
+  assert.equal(
+    await settled(doc, 'out', (t) => t !== '', 15000),
+    'TypeError|RangeError|TypeError|wait|4|timed-out',
+    doc.logs.join('\n'),
+  );
+});
+
 test("a worker's constructor reads its arguments as Web IDL does: none is a TypeError, a URL that does not parse a SyntaxError, another origin's script an error event, and a SharedWorker's name a string", async () => {
   const doc = await hosted(
     '<p id="out"></p><script>' +
@@ -13604,6 +13630,41 @@ test('the first element put in with autofocus takes the focus at a rendering ste
   assert.strictEqual(
     await settled(doc, 'out', (t) => t !== ''),
     'first|true|true',
+  );
+});
+
+test("the page's autofocus takes nothing from a frame in it that has the focus", async () => {
+  // HTML 6.6.5, "flush autofocus candidates": where the top-level
+  // document's focused area is not the document itself, its candidates are
+  // done with, and the focus in a frame's document makes its frame that
+  // area (WPT's focusable-area-in-top-document)
+  const { text, logs } = await hostedFrames(
+    '<iframe id="f" srcdoc="<input><script>document.querySelector(&quot;input&quot;).focus();</script>"></iframe>' +
+      '<p id="out"></p><script>' +
+      'var f = document.getElementById("f"), tries = 0;' +
+      // once the frame's script has focused what is in it
+      'function go() {' +
+      '  if (document.activeElement !== f && ++tries < 100) return setTimeout(go, 20);' +
+      '  var r = [document.activeElement === f];' +
+      '  var input = document.createElement("input");' +
+      '  input.autofocus = true; document.body.append(input);' +
+      '  requestAnimationFrame(function () { requestAnimationFrame(function () {' +
+      '    r.push(document.activeElement === f, document.activeElement === input);' +
+      "    document.getElementById('out').textContent = r.join('|');" +
+      '  }); });' +
+      '}' +
+      'onload = go;' +
+      '</script>',
+    {},
+  );
+  assert.equal(
+    await until(
+      () => text('page', 'out'),
+      (t) => t !== '',
+      6000,
+    ),
+    'true|true|false',
+    logs.join('\n'),
   );
 });
 

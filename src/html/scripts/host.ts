@@ -185,6 +185,7 @@ import {
   isQuirksDocument,
   keepQuirks,
   setQuirksDocument,
+  sheetDisabled,
   styleIsCss,
   markMove,
   forgetParsedForms,
@@ -274,6 +275,7 @@ import {
   scopeRuleParts,
   scriptFontFace,
   selectorList,
+  sheetConditions,
   supportsCondition,
 } from '../css/parse.js';
 import { closeBrackets, hasVar } from '../css/vars.js';
@@ -293,7 +295,11 @@ import { ANIMATED, drawnWithin, svgAnswer, unitSize } from './svg-geometry.js';
 import { SVG_PROPERTIES } from '../css/svg-properties.js';
 import type { SvgMeasure } from './svg-geometry.js';
 import { matchesSyntax, validSyntax } from '../css/syntax.js';
-import { propertyRuleText, readPropertyRule } from '../css/property-rule.js';
+import {
+  RELATIVE_LENGTH,
+  propertyRuleText,
+  readPropertyRule,
+} from '../css/property-rule.js';
 import { focusableElement, isInert, isTabbable } from '../focus.js';
 import { CONTROL_PSEUDOS } from '../control-state.js';
 import { serializeXml } from './xml.js';
@@ -5896,15 +5902,25 @@ export class DomHost {
    *  worked out (`_frameComputed`), in the look a frame is styled in. */
   private _frameMedia(doc: Document, query: string): boolean {
     const size = this._frameSize(doc);
+    const page = this._seams.viewport();
     return mediaMatches(
       [parseMediaQuery(query)],
       size.width,
       FRAME_LOOK.colorScheme,
       size.height,
-      this._seams.viewport().dpr,
+      page.dpr,
       false,
       true,
+      this._screen(),
     );
+  }
+
+  /** The screen a frame's document's `device-width` and its kin are
+   *  answered from: the page's, which its `screen.width` reads, and which
+   *  is the page's viewport. */
+  private _screen(): { width: number; height: number } {
+    const page = this._seams.viewport();
+    return { width: page.width, height: page.height };
   }
 
   /**
@@ -16081,9 +16097,9 @@ export class DomHost {
    * HTML 6.6.5, "flush autofocus candidates", at a rendering step of a
    * top-level document: the first candidate still in it that is a
    * focusable area, now done with, as all of them are where something has
-   * the focus already — the document's or the application's — or its
-   * address names an element. The element to focus, 0 for none yet, and -1
-   * once none ever will be.
+   * the focus already — the document's, a frame's in it, or the
+   * application's — or its address names an element. The element to focus,
+   * 0 for none yet, and -1 once none ever will be.
    */
   /**
    * The document's target element, as its address made it: one taken out
@@ -16123,6 +16139,9 @@ export class DomHost {
     if (!list.length) return 0;
     if (
       this._handle.activeElement ||
+      // the top-level document's focused area is one of its frames, where
+      // the focus is in a document of the frames in it (HTML 6.6.2)
+      this._frameToFocus(this.document) ||
       this._focusing ||
       // the application's own focus, which a page never takes — but for a
       // window a page opened, which is a window of its own, whatever else
@@ -16723,22 +16742,43 @@ export class DomHost {
     while (top.parent) top = top.parent;
     const doc = top as Document;
     if (!this._frameOf.has(doc)) return null;
+    // its sheets, each under its `media` as the document's are, and none
+    // of another type, disabled, or whose `media` holds nowhere here, as
+    // `print` does (HTML 4.2.6): a page sets a frame's `media` and reads
+    // what it styles at once
     const styles = DomUtils.findAll(
-      (e) => e.name === 'style' && isStyleOrScript(e),
+      (e) =>
+        e.name === 'style' &&
+        isStyleOrScript(e) &&
+        styleIsCss(e) &&
+        !sheetDisabled(e),
       doc.children,
-    );
-    const texts = styles.map((s) => DomUtils.textContent(s));
+    ).flatMap((s) => {
+      const media = DomUtils.getAttributeValue(s, 'media') ?? '';
+      const under = sheetConditions(media);
+      if (under === false) return [];
+      return [{ text: DomUtils.textContent(s), media, under }];
+    });
     // its viewport is the frame's content box, where the frame is drawn:
     // Acid3's media queries ask a frame of 0 by 0, then of 100 by 100
     const size = this._frameSize(doc);
-    const key = `${size.width}x${size.height}\u0000${texts.join('\u0000')}`;
+    const screen = this._screen();
+    const key = `${size.width}x${size.height} ${screen.width}x${screen.height}\u0000${styles
+      .map(({ text, media }) => `${media}\u0001${text}`)
+      .join('\u0000')}`;
     let kept = this._frameStyles.get(doc);
     if (!kept || kept.key !== key) {
       const sheets: Stylesheet[] = [uaStylesheet(FRAME_LOOK)];
       const layers = new Map<string, number>();
       let order = 0;
-      for (const text of texts) {
-        const sheet = parseStylesheet(text, 0, layers);
+      for (const { text, under } of styles) {
+        const sheet = parseStylesheet(
+          text,
+          0,
+          layers,
+          null,
+          under ? [under] : null,
+        );
         for (const rule of sheet.rules) rule.order = order++;
         order += 1;
         sheets.push(sheet);
@@ -16761,6 +16801,7 @@ export class DomHost {
         isQuirksDocument(doc),
       );
       cascade.frameElement = this._frameOf.get(doc) ?? null;
+      cascade.screen = screen;
       // and the timeline its animations run on, which outlives a cascade
       // made again for other sheets or another size, as a document's does
       kept = {
@@ -19910,12 +19951,6 @@ function urlJson(href: string, base: string): string {
     return '';
   }
 }
-
-/** A length in a unit that reads an element — its font, its line, the
- *  viewport, its container — which no initial value may hold, since it is
- *  every element's alike (CSS Properties and Values 1, 2.5). */
-const RELATIVE_LENGTH =
-  /\d(?:em|rem|ex|rex|cap|rcap|ch|rch|ic|ric|lh|rlh|[sld]?v(?:w|h|i|b|min|max)|cq(?:w|h|i|b|min|max))\b/i;
 
 /** A frame's document a script opened, and the parser that reads what is
  *  written to it (`DomHost._frameWrite`). */
