@@ -12,6 +12,7 @@ import {
 } from '../../src/html/css/motion.js';
 import type { Motion, MotionFrame } from '../../src/html/css/motion.js';
 import { addPassive, mixPassive } from '../../src/html/css/passive-mix.js';
+import { interpolateField } from '../../src/html/css/interpolate.js';
 import { findById, render, render2x, view } from './harness.js';
 
 afterEach(cleanup);
@@ -228,5 +229,126 @@ test('the offset properties run an entry of the passive record at a time', () =>
       'offset-anchor',
     ),
     { 'offset-anchor': '100px 100px', 'offset-distance': '10px' },
+  );
+});
+
+test('offset-path runs as the kind of path it is', () => {
+  // WPT's offset-path-interpolation-001 to -009: what runs is the passive
+  // record, its path entry by the kind of path both ends are
+  const at = (a: string, b: string, q: number) =>
+    (
+      interpolateField(
+        'passive',
+        { 'offset-path': a },
+        { 'offset-path': b },
+        q,
+      ) as Record<string, string> | undefined
+    )?.['offset-path'];
+  // two rays of one size by their angles, and where they start
+  assert.strictEqual(
+    at(
+      'ray(-10deg farthest-corner at 0% 0px)',
+      'ray(-50deg farthest-corner at 100% 100px)',
+      0.125,
+    ),
+    'ray(-15deg farthest-corner at 12.5% 12.5px)',
+  );
+  assert.strictEqual(
+    at('ray(10deg sides contain)', 'ray(50deg sides contain)', -1),
+    'ray(-30deg sides contain)',
+  );
+  // and not of sizes, or containing, apart
+  assert.strictEqual(
+    at('ray(200deg farthest-side)', 'ray(300deg sides)', 0.5),
+    undefined,
+  );
+  assert.strictEqual(
+    at('ray(200deg sides contain)', 'ray(300deg sides)', 0.5),
+    undefined,
+  );
+  // two paths of alike commands by their numbers, each made absolute, an
+  // arc's flags read as one where they come to more than nothing
+  assert.strictEqual(
+    at('path("m 10 20 h 30 v 60")', 'path("M 130 140 H 120 V 160")', 0.125),
+    'path("M 25 35 H 50 V 90")',
+  );
+  assert.strictEqual(
+    at(
+      'path("m 10 20 a 10 20 30 1 0 40 50")',
+      'path("M 18 12 A 50 100 70 0 1 90 110")',
+      -1,
+    ),
+    'path("M 2 28 A -30 -60 -10 1 0 10 30")',
+  );
+  assert.strictEqual(
+    at('path("M 10 20 z l 40 60")', 'path("M 30 40 z l 60 80")', 0.5),
+    'path("M 20 30 Z L 70 100")',
+  );
+  // and not where the commands differ
+  assert.strictEqual(
+    at('path("M 10 0 H 11")', 'path("M 20 0 V 2")', 0.5),
+    undefined,
+  );
+  assert.strictEqual(
+    at('path("M 0 0 H 1 H 2")', 'path("M 0 0 H 3")', 0.5),
+    undefined,
+  );
+  // two basic shapes as clip-path runs them, written as a computed one is
+  assert.strictEqual(at('circle(10px)', 'circle(20px)', 0.3), 'circle(13px)');
+  assert.strictEqual(
+    at('ellipse(10% 10% at 50% 50%)', 'ellipse(40% 50% at 25% 25%)', 0.3),
+    'ellipse(19% 22% at 42.5% 42.5%)',
+  );
+  assert.strictEqual(
+    at(
+      'shape(from 0px 0px, line to 10px 10px) view-box',
+      'shape(from 10px 10px, line to 20px 20px) view-box',
+      0.5,
+    ),
+    'shape(from 5px 5px, line to 15px 15px) view-box',
+  );
+  // in one box alone, and a shape never runs to a ray or a path
+  assert.strictEqual(
+    at('circle(10px)', 'circle(30px) content-box', 0.5),
+    undefined,
+  );
+  assert.strictEqual(at('circle(10px)', 'inset(20px)', 0.5), undefined);
+  assert.strictEqual(at('ray(0deg)', 'circle(10px)', 0.5), undefined);
+  // a ray adds its angle onto one of its size beneath it, and any other
+  // replaces it (offset-path-composition)
+  assert.deepStrictEqual(
+    addPassive(
+      { 'offset-path': 'ray(20deg sides)' },
+      { 'offset-path': 'ray(10deg sides)' },
+      'offset-path',
+    ),
+    { 'offset-path': 'ray(30deg sides)' },
+  );
+  assert.strictEqual(
+    addPassive(
+      { 'offset-path': 'ray(20deg closest-corner contain)' },
+      { 'offset-path': 'ray(10deg closest-corner)' },
+      'offset-path',
+    ),
+    undefined,
+  );
+});
+
+test('a box an animation of offset-path runs is drawn on the path it comes to', async () => {
+  // WPT's offset-path-path-interpolation-001: halfway from a path down and
+  // to the right to one up and to the right is one straight across
+  const { node } = await render(
+    PAGE +
+      '<style>@keyframes run{from{offset-path:path("m 100 100 l 100 100")}' +
+      'to{offset-path:path("m 100 200 l 100 -100")}}</style>' +
+      '<div id="a" style="position:absolute;left:0;top:0;width:40px;' +
+      'height:20px;transform-origin:0 0;' +
+      'animation:run 10s -5s paused linear"></div>',
+  );
+  const el = view(node);
+  const rect = el.elementRect(findById(el.document, 'a')!)!;
+  assert.ok(
+    near([rect.x, rect.y, rect.width, rect.height], [100, 150, 40, 20], 1e-6),
+    JSON.stringify(rect),
   );
 });

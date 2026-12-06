@@ -4776,6 +4776,16 @@ holds every entry the element has, and adding all of them adds what the
 animation never set. So **anything new in `MIXED_PASSIVE` parses and writes
 its computed form in `passive-mix.ts`**, and anything that sets the record
 from an animation re-reads the motion path (`motionAgain`).
+`offset-path` runs there too, by the kind of path both ends are: rays by
+their angles and where they start, `path()`s command by command made
+absolute, and basic shapes as `shape-outside` runs them, which
+`interpolate.ts` hands `mixPassive` (`ShapeMix`), since reading a shape takes
+the cascade's parser and `passive-mix.ts` imports nothing above it. The
+record is drawn from what the element wrote where it can be
+(`offsetPathText`, which a browser's rounding would move a hair), so **an
+animation that changes the record's path lets that text go**, in the
+cascade's `_apply`, or the box is drawn on the path its own declaration
+named.
 
 **A computed colour is sRGB, and keeps what it was written as beside
 it.** Every drawing context reads a colour field as `#rrggbb` or `rgba()`,
@@ -8628,8 +8638,12 @@ things are load-bearing.
 **`<?xml-stylesheet?>` is a `<link>`** (`instructionSheets`): one element a
 processing instruction, in no children and with the document for its parent, so
 `compareDocumentPosition` has it before everything, and all that holds a script
-for a parser's sheet holds it for this one. `document.styleSheets` lists it, and
-its `ownerNode` is that `<link>` and not the instruction.
+for a parser's sheet holds it for this one. `document.styleSheets` lists it.
+A page reads it as the instruction's: the instruction's `sheet` is the
+`<link>`'s, and that sheet's `ownerNode` the instruction (`instructionSheet`,
+`sheetInstruction`). Its `href` is parsed in UTF-8 whatever the document is in
+(CSSOM 6.4.2), so it is percent-encoded as UTF-8 as the `<link>` is made
+(`utf8Escaped`), which the document's encoding leaves as it is.
 
 **A script asks a drawing where things are, and the attributes answer.**
 Nothing here lays out what an `<svg>` holds, so `getBBox`, `getCTM`,
@@ -10621,6 +10635,18 @@ clone — reads what a page left in its content. Made as a copy, it was what the
 template held the first time, and from the second time on Vue moved nothing out
 of the one `<template>` it keeps for its static trees. **Anything new that puts
 a template's children somewhere else takes `content` with it.**
+
+**A node is written as HTML by HTML's own algorithm** (`serializeHtml`,
+`scripts/serialize.ts`, HTML 13.3), for `innerHTML`, `outerHTML` and
+`getHTML()`. dom-serializer, which this was, wrote an empty SVG or MathML
+element `<svg/>`, left `<` and `>` in an attribute's value, wrote a
+`<noscript>`'s text as it is wherever it was and a processing instruction
+as `<data>`. A `<noscript>`'s text is raw only where scripting is on for its
+document (`_htmlWriter`: the realm's own or one a frame shows, and never in
+a template's content), and an SVG or MathML attribute the parser lower-cased
+is written in its case (`ADJUSTED_FOREIGN_ATTRIBUTES`). **Anything new that
+writes a node as HTML for a page goes through `serializeHtml`** with the
+writer `_htmlWriter` makes of the node, never through `DomUtils`' HTML.
 
 **A shadow tree is built where a browser's parser builds it, and drawn
 through the flat tree.** The handler attaches a declarative shadow root as
