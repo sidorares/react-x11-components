@@ -3293,3 +3293,33 @@ metric(
     await at(d.x + 10, d.y + 5, '#ffff00', 'inside it');
   },
 );
+
+test('a table with a width of its own is as wide as its widest caption can be, where that is wider', async () => {
+  // CSS Tables 3, 3.9.4: the table's width is the widest of its own, its
+  // captions' least and its grid's least, which Chromium, Firefox and
+  // WebKit all take, fixed layout or not, with columns or none; the columns
+  // share what a caption adds as they share a width of the table's own
+  // (css-tables/width-distribution/computing-table-width-0). A caption's
+  // `min-width` counts, a percentage in it of nothing, as Chromium has it
+  // (css-tables/caption-cyclic-percentage)
+  const caption =
+    '<caption><span style="display:inline-block;width:100px;height:10px">' +
+    '</span></caption>';
+  const { node } = await render(
+    '<style>body{margin:0} table{border-spacing:0} td{padding:0}</style>' +
+      `<table id="a" style="width:50px;border:2px solid">${caption}<tr><td></td></tr></table>` +
+      `<table id="b" style="width:50px;border:2px solid">${caption}</table>` +
+      `<table id="c" style="width:50px;border:2px solid;table-layout:fixed">${caption}` +
+      '<tr><td id="c1"></td><td id="c2"></td></tr></table>' +
+      `<table id="d" style="width:150px;border:2px solid">${caption}<tr><td></td></tr></table>` +
+      '<div id="e" style="display:inline-block;border:10px solid">' +
+      '<div style="display:table-caption;min-width:calc(100px + 0%)"></div></div>' +
+      '<table id="f" style="width:50px"><caption style="min-width:80px"></caption>' +
+      '<tr><td></td></tr></table>',
+  );
+  const el = view(node);
+  const widths = ['a', 'b', 'c', 'd', 'e', 'f', 'c1', 'c2'].map(
+    (id) => boxOf(el, id).width,
+  );
+  assert.deepStrictEqual(widths, [100, 100, 100, 150, 120, 80, 48, 48]);
+});

@@ -2,8 +2,9 @@
 // content gives a box.
 import { afterEach, test } from 'node:test';
 import assert from 'node:assert';
-import { cleanup } from 'react-x11/test';
+import { act, cleanup } from 'react-x11/test';
 import type { FontsLike } from '../../src/html/layout/inline.js';
+import { appendChild, createText } from '../../src/html/index.js';
 import {
   boxOf,
   drawnText,
@@ -1067,6 +1068,78 @@ test("a block's justify-self, or its parent's justify-items, shrinks it to fit a
   assert.deepStrictEqual(at('margin'), [40, 20], 'auto margins first');
   assert.deepStrictEqual(at('normal'), [0, 100], 'normal fills the line');
   assert.deepStrictEqual(at('items'), [40, 20], "the parent's justify-items");
+});
+
+test('white space kept beside a block is a line of its own, and white space that collapses is none', async () => {
+  // Chromium's, Firefox's and WebKit's heights, each case: under `pre`,
+  // `pre-wrap` and a line break under `pre-line`, white space alone between
+  // two blocks, or after the last, is a line (CSS Text 3, 4.1.1), where it
+  // was dropped as white space that collapses; in a flex box it is no item
+  // whatever its `white-space` (CSS Flexbox 1, 4)
+  const cases: [string, string, number][] = [
+    ['a" style="white-space:pre', '<p>a</p>   <p>b</p>', 60],
+    ['b" style="white-space:pre-line', '<p>a</p>\n<p>b</p>', 60],
+    ['c" style="white-space:pre-line', '<p>a</p>   <p>b</p>', 40],
+    ['d" style="white-space:pre', '<p>a</p>\n', 40],
+    ['e" style="white-space:pre', '<p>a</p>  ', 40],
+    ['f" style="white-space:pre-wrap', '<p>a</p> <p>b</p>', 60],
+    ['g" style="white-space:pre', '<p>a</p>', 20],
+    ['h', '<p>a</p>   <p>b</p>', 40],
+    [
+      'i" style="white-space:pre;display:flex;flex-direction:column',
+      '<p>a</p>   <p>b</p>',
+      40,
+    ],
+  ];
+  const { node } = await render(
+    '<style>body{margin:0;font:20px/1 monospace} p{margin:0}</style>' +
+      cases.map(([id, inner]) => `<div id="${id}">${inner}</div>`).join(''),
+  );
+  const el = view(node);
+  for (const [id, , height] of cases) {
+    const key = id.split('"')[0];
+    assert.strictEqual(boxOf(el, key).height, height, `#${key}`);
+  }
+});
+
+test("spaces a script appends after a table's cell as text nodes of their own are kept under white-space: pre", async () => {
+  // css/CSS2/tables/table-anonymous-objects-214: the anonymous table around
+  // the cell takes none of the spaces after it, and they are a line's start
+  // under `pre`, so `X` after four of them lands at the left of a box whose
+  // margin takes four characters back. Each a text node of its own, the
+  // spaces were dropped as white space between two blocks, where the same
+  // spaces in one node with the `X` were not
+  const { node } = await render(
+    '<style>body{margin:0} #test{white-space:pre;font:20px/1 monospace;' +
+      'margin-left:-4ch} #cell{display:table-cell}</style>' +
+      '<div id="test"><div id="cell"></div></div>',
+  );
+  const el = view(node);
+  const test = findById(el.document, 'test')!;
+  const added = ['   ', ' ', 'X'].map((text) => {
+    const made = createText(text);
+    appendChild(test, made);
+    return made;
+  });
+  await act(() =>
+    el.touchDocument([
+      { type: 'childList', target: test, addedNodes: added, removedNodes: [] },
+    ]),
+  );
+  await act();
+  const box = boxOf(el, 'test');
+  const after = box.children.at(-1) as LaidBox & {
+    lines?: { x: number; width: number }[];
+  };
+  const line = after.lines?.[0];
+  assert.ok(line, 'a line after the table');
+  // the box starts four characters to the left, and its line holds five
+  assert.ok(box.x < 0, 'the margin takes the box back');
+  assert.strictEqual(
+    Math.round(line.width * 4),
+    Math.round(-box.x * 5),
+    'the four spaces and the X on the line',
+  );
 });
 
 test("justify-items reaches only the boxes of its element's children, not an anonymous block nor a block in an inline", async () => {

@@ -1299,6 +1299,89 @@ test("a scroll container reaches as far as Chrome's scrollHeight and scrollWidth
   }
 });
 
+test("what a scroll container's child overflows with past its scroll origin's side scrolls nothing", async () => {
+  // Chromium's and WebKit's scrollWidth and scrollHeight, each case (Firefox
+  // counts every box). A child's overflow, its border box and all it holds,
+  // cut to the side of the container's scroll origin, reaches nowhere where
+  // that leaves no area (CSS Overflow 3, 2.2, Blink's
+  // AdjustOverflowForScrollOrigin): a box wholly above the top widens the
+  // container no more than it deepens it, and one moved there by its
+  // `translate` or its relative offset has its margin box where the flow
+  // has it, which is the container's in-flow bounds, and nothing past
+  // (css-overflow/overflow-outside-padding, scrollable-overflow-
+  // transform-009)
+  const cases: [string, string, number, number][] = [
+    [
+      'u1',
+      '<div style="position:absolute;top:-500px;left:0;width:1000px;height:100px"></div>',
+      212,
+      130,
+    ],
+    [
+      'u2',
+      '<div style="position:absolute;top:-50px;left:0;width:1000px;height:100px"></div>',
+      1000,
+      130,
+    ],
+    [
+      'u3',
+      '<div style="width:100px;height:100px;transform:translate(300px,-300px)"></div>',
+      212,
+      130,
+    ],
+    [
+      'u4',
+      '<div style="width:100px;height:100px;transform:translate(-300px,300px)"></div>',
+      212,
+      130,
+    ],
+    [
+      'u5" style="direction:rtl',
+      '<div style="position:absolute;right:-1500px;top:0;width:1000px;height:50px"></div>',
+      212,
+      130,
+    ],
+    // an absolute box positioned against the container is a child of its
+    // own, whatever it is in
+    [
+      'u6',
+      '<div><div style="position:absolute;top:-500px;left:0;width:1000px;height:10px"></div>text</div>',
+      212,
+      130,
+    ],
+    [
+      'u7" style="writing-mode:vertical-rl',
+      '<div style="position:absolute;top:-1000px;width:1000px;height:1000px"></div>vrl',
+      212,
+      130,
+    ],
+    [
+      'u8',
+      '<div style="width:100px;height:100px;position:relative;top:-300px;left:300px"></div>',
+      212,
+      130,
+    ],
+  ];
+  const { el: node } = await renderScrolled(
+    '<style>body{margin:0} .s{overflow:auto;width:200px;height:100px;' +
+      'padding:10px 7px 20px 5px;border:3px solid;position:relative;' +
+      'margin-bottom:600px;line-height:20px}</style>' +
+      cases
+        .map(([id, inner]) => `<div class="s" id="${id}">${inner}</div>`)
+        .join(''),
+    300,
+  );
+  for (const [id, , width, height] of cases) {
+    const key = id.split('"')[0];
+    const state = node.scrollStateOf(el(node, key));
+    assert.deepEqual(
+      [state?.width, state?.height, state?.clientWidth, state?.clientHeight],
+      [width, height, 212, 130],
+      `#${key}`,
+    );
+  }
+});
+
 test("a flex box's wrap-reverse moves its scroll origin to the end of its cross axis", async () => {
   // Its cross-start is where its block or inline axis ends (CSS Flexbox 1,
   // 5.2), one line or many, so its lines stack from there and what spills

@@ -10142,6 +10142,31 @@ test("a box's indeterminate is a script's, a click takes it off, and :has() foll
   );
 });
 
+test('an element a script makes in another namespace is of another type to :nth-of-type than an HTML one of its name', async () => {
+  // Selectors 4, 13.4: WPT's nth-of-type-namespace. The spans of each
+  // namespace were counted together, so the third run's last was no
+  // third span of its type
+  const doc = await hosted(
+    '<style>[t]:nth-of-type(3) { color: rgb(0, 128, 0) }</style>' +
+      '<div id="c"></div><p id="out"></p><script>' +
+      'var c = document.getElementById("c");' +
+      'function run(ns) { for (var i = 0; i < 3; i += 1) {' +
+      ' var s = ns ? document.createElementNS(ns, "span")' +
+      ' : document.createElement("span");' +
+      ' if (i === 2) s.setAttribute("t", ""); c.appendChild(s); } }' +
+      'run(null); run("http://dummy1/"); run("http://dummy2/");' +
+      'document.getElementById("out").textContent =' +
+      ' [].map.call(c.querySelectorAll("[t]"), function (s) {' +
+      ' return getComputedStyle(s).color; }).join("|");' +
+      '</script>',
+  );
+  assert.strictEqual(
+    await settled(doc, 'out', (t) => t !== ''),
+    'rgb(0, 128, 0)|rgb(0, 128, 0)|rgb(0, 128, 0)',
+    doc.logs.join('\n'),
+  );
+});
+
 test('a custom element’s states are :state(), a rule’s and a query’s, and a :has() follows them', async () => {
   const doc = await hosted(
     '<style>x-on:state(open){color:#ff0000}.w:has(:state(open)) b{color:#ff0000}</style>' +
@@ -12834,6 +12859,36 @@ test('a srcdoc frame’s view asks for what it draws under its parent’s referr
   assert.equal(found()?.referrerPolicy, 'no-referrer');
   // and from the page's address, as Referrer Policy has a srcdoc's referrer
   assert.equal(found()?.client, PAGE);
+});
+
+test('an about:blank frame’s view resolves what it asks for against the base of the document that made it, as a srcdoc one does', async () => {
+  // WPT's link-load-event-alt-002: a `<link>` a script put in a frame it
+  // made asked for `style.css` as written, which no host can fetch, and its
+  // `load` was an `error`
+  const { asked } = await hostedFrames(
+    '<!doctype html><html><head><base href="https://example.test/sub/"></head><body><script>' +
+      'var f = document.createElement("iframe"); document.body.appendChild(f);' +
+      'var d = f.contentDocument, l = d.createElement("link");' +
+      'l.rel = "stylesheet"; l.href = "s.css?blank"; d.head.appendChild(l);' +
+      'var i = d.createElement("img"); i.src = "i.png?blank"; d.body.appendChild(i);' +
+      '</script></body></html>',
+    {},
+  );
+  const end = Date.now() + 5000;
+  const found = (tail: string) => asked.find((r) => r.url.endsWith(tail));
+  while ((!found('?blank') || asked.length < 2) && Date.now() < end) {
+    await act(() => new Promise((r) => setTimeout(r, 20)));
+  }
+  assert.deepEqual(
+    asked
+      .filter((r) => r.url.endsWith('?blank'))
+      .map((r) => `${r.kind} ${r.url}`)
+      .sort(),
+    [
+      'image https://example.test/sub/i.png?blank',
+      'stylesheet https://example.test/sub/s.css?blank',
+    ],
+  );
 });
 
 test('a <meta name="referrer"> says the policy wherever it is in the document, and the last put in or changed wins', async () => {
@@ -16853,6 +16908,32 @@ test("a theme switcher's page: matchMedia reads the reader's scheme, the root's 
     dark.text('log'),
     'b.css | a.css | error gone.css',
     'the first sheet again, already in, is told too',
+  );
+});
+
+test("a <link>'s sheet stays the one it was, its href with it, until the sheet a new href names loads", async () => {
+  // WPT's stylesheet-not-removed-until-next-stylesheet-loads: a sheet's
+  // location is where it came from (CSSOM 6.1), and a new `href` makes
+  // another sheet only once that loads (HTML 4.6.7.12)
+  const doc = await hosted(
+    '<html><head><link id="l" rel="stylesheet" href="a.css"></head>' +
+      '<body><p id="out"></p><script>' +
+      'var l = document.getElementById("l"), r = [];' +
+      'var which = function () { var s = document.styleSheets[0]; return s ? s.href.split("/").pop() : "none"; };' +
+      'var first = document.styleSheets[0];' +
+      'r.push(document.styleSheets.length, which());' +
+      'l.onload = function () {' +
+      '  r.push(document.styleSheets.length, which(), document.styleSheets[0] === first);' +
+      '  document.getElementById("out").textContent = r.join(" "); };' +
+      'l.href = "b.css";' +
+      'r.push(document.styleSheets.length, which(), document.styleSheets[0] === first);' +
+      '</script></body></html>',
+    { sheets: { 'a.css': 'p { color: red }', 'b.css': 'p { color: blue }' } },
+  );
+  assert.equal(
+    await settled(doc, 'out', (t) => t !== ''),
+    '1 a.css 1 a.css true 1 b.css false',
+    doc.logs.join('\n'),
   );
 });
 

@@ -38,6 +38,7 @@ import {
   linesOf,
   metric,
   pixelsIn,
+  pixelsPng,
   pointIn,
   rebuilt,
   render,
@@ -1199,6 +1200,31 @@ metric(
       (boxOf(el, 'in') as unknown as { marker: unknown }).marker,
       null,
     );
+  },
+);
+
+metric(
+  '::first-line paints its background image and gradient, not only its colour',
+  async () => {
+    // a line was given its `::first-line` background only where the colour
+    // was opaque, and the background was painted with no painter of images
+    // and never asked for (WPT's background-image-first-line)
+    const { result } = await renderWithBytes(
+      '<style>body{margin:0;background:#fff}div{width:200px;' +
+        'color:transparent;font:40px/50px sans-serif}' +
+        '#i::first-line{background-image:url(g.png)}' +
+        '#g::first-line{background-image:linear-gradient(#0000ff,#0000ff)}' +
+        '</style><div id="i">III</div><div id="g">III</div>',
+      { 'g.png': pixelsPng(8, 8, () => [0, 128, 0]) },
+    );
+    const colour = async (y: number) => [
+      ...(await pixelsIn(result.ctx, { x: 5, y, width: 1, height: 1 })).slice(
+        0,
+        3,
+      ),
+    ];
+    assert.deepStrictEqual(await colour(25), [0, 128, 0], 'the image');
+    assert.deepStrictEqual(await colour(75), [0, 0, 255], 'the gradient');
   },
 );
 
