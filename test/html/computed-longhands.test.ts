@@ -302,3 +302,60 @@ test('contain-intrinsic-size computes, logical halves and shorthand too, and el.
     '',
   ]);
 });
+
+test('appearance computes to none but on a control the UA sheet gives a look, and its -webkit- aliases read the property', async () => {
+  // WPT's widgets/appearance/default-styles, whose answers are Chrome's:
+  // `appearance` is `none` initially (CSS UI 4, 7.2), and a computed style
+  // read `-webkit-appearance` as nothing
+  const page = await scriptedPage(
+    `<div id="d"></div><p id="u" style="user-select: none"></p><script>
+      var made = function (ns, tag, type) {
+        var el = document.createElementNS(ns, tag);
+        if (type) el.setAttribute('type', type);
+        document.body.appendChild(el);
+        return el;
+      };
+      var html = 'http://www.w3.org/1999/xhtml';
+      var read = function (el) {
+        var cs = getComputedStyle(el);
+        return cs.getPropertyValue('appearance') + '/' + cs.getPropertyValue('-webkit-appearance') + '/' + cs.webkitAppearance;
+      };
+      console.log('out ' + JSON.stringify([
+        read(made(html, 'input')),
+        read(made(html, 'input', 'RANGE')),
+        read(made(html, 'select')),
+        read(made(html, 'button')),
+        read(made(html, 'textarea')),
+        read(made(html, 'progress')),
+        read(made(html, 'input', 'hidden')),
+        read(made(html, 'input', 'file')),
+        read(made(html, 'input', 'image')),
+        read(document.getElementById('d')),
+        read(made(null, 'input')),
+        read(made('http://www.w3.org/2000/svg', 'input')),
+        getComputedStyle(document.getElementById('u')).getPropertyValue('-webkit-user-select'),
+        getComputedStyle(document.getElementById('u')).webkitUserSelect,
+      ]));
+    </script>`,
+  );
+  const out = JSON.parse(await page.until('out'));
+  page.result.unmount();
+  const auto = 'auto/auto/auto';
+  const none = 'none/none/none';
+  assert.deepEqual(out, [
+    auto,
+    auto,
+    auto,
+    auto,
+    auto,
+    auto,
+    none,
+    none,
+    none,
+    none,
+    none,
+    none,
+    'none',
+    'none',
+  ]);
+});
