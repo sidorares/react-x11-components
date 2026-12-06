@@ -218,6 +218,20 @@ test('the border-image shorthand is its five longhands, and reads back from them
   assert.equal(imageSet('repeat repeat repeat'), null);
 });
 
+test("a border image's longhands are kept as its shorthand sets them", () => {
+  // CSS Backgrounds 3, 6; each as Chromium answers
+  assert.equal(kept('border-image-slice', 'fill 1 2% 3 4%'), '1 2% 3 4% fill');
+  assert.equal(kept('border-image-slice', '1 1 1 1 FILL'), '1 fill');
+  assert.equal(kept('border-image-repeat', 'space space'), 'space');
+  assert.equal(kept('border-image-repeat', 'Round Stretch'), 'round stretch');
+  assert.equal(kept('border-image-width', '1 1 1 1'), '1');
+  assert.equal(kept('border-image-width', '0 auto 2% 0'), '0 auto 2% 0');
+  assert.equal(kept('border-image-outset', '0 0px'), '0 0px');
+  assert.equal(kept('border-image-outset', '1px 1px'), '1px');
+  // and a math function as written, the cascade's to judge
+  assert.equal(kept('border-image-slice', 'calc(1 + 2)'), 'calc(1 + 2)');
+});
+
 test('what the border-image shorthand sets, the cascade takes, and it reads back as itself', () => {
   const words = [
     'none',
