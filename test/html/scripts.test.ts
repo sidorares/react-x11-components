@@ -3044,6 +3044,28 @@ test('a SharedWorker that names a shared worker with other options connects to n
   );
 });
 
+test('an Atomics.waitAsync promise settles with nothing else entering the page, at its timeout or at a notify', async () => {
+  // its promise is settled by a task of the runtime's own, whose reactions
+  // run only as the host enters the realm: the facade enters it while one
+  // waits (WPT's atomics-wait-async.https.any)
+  const doc = await hosted(
+    '<p id="out"></p><script>' +
+      'var ta = new Int32Array(new WebAssembly.Memory({ shared: true, initial: 1, maximum: 1 }).buffer);' +
+      'var timed = Atomics.waitAsync(ta, 0, 0, 10), told = Atomics.waitAsync(ta, 1, 0);' +
+      'var r = [timed.async, told.async];' +
+      'Promise.all([timed.value, told.value]).then(function (v) {' +
+      '  document.getElementById("out").textContent = r.concat(v).join("|");' +
+      '});' +
+      'setTimeout(function () { Atomics.notify(ta, 1); }, 30);' +
+      '</script>',
+  );
+  assert.equal(
+    await settled(doc, 'out', (t) => t !== '', 5000),
+    'true|true|timed-out|ok',
+    doc.logs.join('\n'),
+  );
+});
+
 test('Atomics.wait throws in a window, which cannot block, once its arguments are checked, and waits in a dedicated worker', async () => {
   // HTML 8.1.2, [[CanBlock]]: false for a window's agent and a service
   // worker's, true for a dedicated or a shared worker's; ECMA-262's DoWait

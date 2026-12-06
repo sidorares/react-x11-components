@@ -59050,6 +59050,52 @@ export function installDom(
     }
   }
 
+  // An `Atomics.waitAsync` promise is settled by a task of the runtime's own,
+  // its timeout's or a notify's from another thread, and its reactions are
+  // this realm's microtasks, which run only as the host enters the realm: no
+  // page's promise may wait on that alone. So while one waits, a timer of the
+  // facade's enters the realm, first at its timeout, then once a frame, until
+  // it has settled (WPT's atomics-wait-async).
+  const nativeWaitAsync = (Atomics as Any).waitAsync;
+  /** How often a waiting `waitAsync` is looked at, after its timeout. */
+  const WAIT_ASYNC_POLL_MS = 16;
+  const watchWaitAsync = (promise: Any, timeout: Any): void => {
+    let settled = false;
+    const done = (): void => {
+      settled = true;
+    };
+    promiseThen.call(promise, done, done);
+    const look = (): void => {
+      if (!settled) setTimer(look, WAIT_ASYNC_POLL_MS, [], false);
+    };
+    // the timeout as the runtime took it, where it is a number already, and
+    // nothing read again of an object that converts to one
+    const first =
+      typeof timeout === 'number' && timeout >= 0 && timeout < 2 ** 31
+        ? timeout
+        : WAIT_ASYNC_POLL_MS;
+    setTimer(look, first, [], false);
+  };
+  if (typeof nativeWaitAsync === 'function') {
+    Object.defineProperty(Atomics, 'waitAsync', {
+      value: {
+        waitAsync(typedArray: Any, index: Any, value: Any, timeout: Any): Any {
+          const result = reflectApply(nativeWaitAsync, Atomics, [
+            typedArray,
+            index,
+            value,
+            timeout,
+          ]);
+          if (result.async === true) watchWaitAsync(result.value, timeout);
+          return result;
+        },
+      }.waitAsync,
+      writable: true,
+      configurable: true,
+      enumerable: false,
+    });
+  }
+
   // A realm whose agent cluster is not cross-origin isolated at all has no
   // `SharedArrayBuffer` constructor (HTML 7.1.2.1, "none"): one whose top-level
   // document asked for isolation keeps it, in the "logical" mode that is all
