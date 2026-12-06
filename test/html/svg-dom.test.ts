@@ -669,6 +669,45 @@ test("getComputedStyle answers SVG's properties for every element, from rules, s
   );
 });
 
+test("a shape's length and its points are its outline's in no document as much as in one, and an empty one has no point", async () => {
+  // SVG 2, 4.6.4: a shape a page made and put nowhere has an outline of its
+  // attributes, which every engine measures, where this answered 0 and the
+  // origin; a rectangle, a circle or an ellipse of no size has no path, so
+  // getPointAtLength throws InvalidStateError, as it did for a path alone;
+  // and getTotalLength is a `float` (WPT's getPointAtLength-03 and -05 and
+  // getTotalLength-01)
+  assert.deepEqual(
+    await run(
+      'const free = (tag, attrs) => { const el = document.createElementNS(NS, tag); for (const k in attrs) el.setAttribute(k, attrs[k]); return el; };' +
+        'const p = free("path", { d: "M0,0L100,0L100,100", pathLength: "1000" }); const r = free("rect", { width: "200", height: "300" });' +
+        'const c = free("circle", { r: "10" }); const at = r.getPointAtLength(300);' +
+        'const empty = ["path", "rect", "circle", "ellipse"].map((t) => tried(() => free(t, {}).getPointAtLength(1)));' +
+        'const drawn = ["rect", "circle", "ellipse"].map((t) => tried(() => make(t, {}).getPointAtLength(1)));' +
+        'const line = make("rect", { height: "50" }).getPointAtLength(10);' +
+        'const odd = make("path", { d: "M50,100l0,0l0,-50l100,0l86.3325,122.665z" });' +
+        'return [p.getTotalLength(), r.getTotalLength(), at.x, at.y, Math.round(c.getTotalLength()), ...empty, ...drawn, line.x, line.y, odd.getTotalLength(), free("rect", {}).getTotalLength()];',
+    ),
+    [
+      200,
+      1000,
+      200,
+      100,
+      63,
+      'throws InvalidStateError',
+      'throws InvalidStateError',
+      'throws InvalidStateError',
+      'throws InvalidStateError',
+      'throws InvalidStateError',
+      'throws InvalidStateError',
+      'throws InvalidStateError',
+      0,
+      10,
+      500,
+      0,
+    ],
+  );
+});
+
 test('getScreenCTM goes through the CSS transforms around an <svg> and its own, from its content box', async () => {
   // SVG 2, 8.10: the screen CTM is from user units to the document's, so
   // through every CSS transform from the <svg> up, from where its drawing

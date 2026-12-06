@@ -1500,6 +1500,27 @@ export function unitSize(
   return base / 100;
 }
 
+/** The length of an outline as the engines measure a path, in single
+ *  precision, each coordinate and each step a `float`: what
+ *  getTotalLength answers, whose IDL is a `float` too. Summed in double, a
+ *  path of 50, 100 and two sides of 150 and 200 came to 500.0000162, and
+ *  a page that compares it with 500 finds it is not. */
+function floatLength(lines: number[][]): number {
+  const f = Math.fround;
+  let total = 0;
+  for (const line of lines) {
+    for (let i = 2; i + 1 < line.length; i += 2) {
+      const dx = f(f(line[i]) - f(line[i - 2]));
+      const dy = f(f(line[i + 1]) - f(line[i - 1]));
+      total = f(total + f(Math.sqrt(f(f(dx * dx) + f(dy * dy)))));
+    }
+  }
+  return total;
+}
+
+/** The shapes whose path is none where they have no size. */
+const EMPTY_UNSIZED = /^(rect|circle|ellipse)$/;
+
 /** What the facade asks of a drawing, as the numbers it reads back. */
 export function svgAnswer(
   question: string,
@@ -1530,11 +1551,14 @@ export function svgAnswer(
     case 'screenCtm':
       return screenCtmOf(el, measure);
     case 'length':
-      return [totalLength(shapeLines(el, measure))];
+      return [floatLength(shapeLines(el, measure))];
     case 'point': {
-      // a path with no segment has no point to answer (SVG 2, 4.6.4)
+      // a path with no segment has no point to answer (SVG 2, 4.6.4), nor
+      // has a rectangle, a circle or an ellipse of no size, whose path is
+      // none as every engine makes it
       const lines = shapeLines(el, measure);
-      return lines.some((line) => line.length >= 2)
+      return lines.some((line) => line.length >= 2) &&
+        !(EMPTY_UNSIZED.test(tag(el)) && totalLength(lines) === 0)
         ? pointAt(lines, distance)
         : [NaN];
     }
