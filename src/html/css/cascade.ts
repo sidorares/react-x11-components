@@ -12017,10 +12017,16 @@ export class Cascade {
         string,
         unknown
       >;
+      // a path an animation runs is the record's: the text the element's
+      // own declaration was written in is no longer what is drawn
+      const path = style.passive['offset-path'];
       Object.assign(style, rest);
       // the offset properties an animation runs are a passive record's,
       // which the motion path is read from
-      if (rest.passive) motionAgain(style, ctx);
+      if (rest.passive) {
+        if (style.passive['offset-path'] !== path) style.offsetPathText = null;
+        motionAgain(style, ctx);
+      }
       if (anchorInsets) {
         style.anchorInsets = mergedAnchors(
           style.anchorInsets,

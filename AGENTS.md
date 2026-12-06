@@ -4764,6 +4764,16 @@ holds every entry the element has, and adding all of them adds what the
 animation never set. So **anything new in `MIXED_PASSIVE` parses and writes
 its computed form in `passive-mix.ts`**, and anything that sets the record
 from an animation re-reads the motion path (`motionAgain`).
+`offset-path` runs there too, by the kind of path both ends are: rays by
+their angles and where they start, `path()`s command by command made
+absolute, and basic shapes as `shape-outside` runs them, which
+`interpolate.ts` hands `mixPassive` (`ShapeMix`), since reading a shape takes
+the cascade's parser and `passive-mix.ts` imports nothing above it. The
+record is drawn from what the element wrote where it can be
+(`offsetPathText`, which a browser's rounding would move a hair), so **an
+animation that changes the record's path lets that text go**, in the
+cascade's `_apply`, or the box is drawn on the path its own declaration
+named.
 
 **A computed colour is sRGB, and keeps what it was written as beside
 it.** Every drawing context reads a colour field as `#rrggbb` or `rgba()`,
