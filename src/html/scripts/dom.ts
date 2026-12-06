@@ -25995,7 +25995,19 @@ export function installDom(
     }
   }
   class HTMLOptGroupElement extends HTMLElement {}
-  class HTMLDataListElement extends HTMLElement {}
+  class HTMLDataListElement extends HTMLElement {
+    // the options it holds, however deep (HTML 4.10.9): a live collection,
+    // the same one each time
+    get options(): Any {
+      return heldList(this, 'options', () =>
+        liveCollection(() =>
+          wrapAll(call('byTag', this._id, 'option')).filter(
+            (el: Any) => el instanceof HTMLOptionElement,
+          ),
+        ),
+      );
+    }
+  }
   class HTMLSelectedContentElement extends HTMLElement {}
   class HTMLProgressElement extends HTMLElement {
     // `value` and `max` are `REFLECTED`'s
