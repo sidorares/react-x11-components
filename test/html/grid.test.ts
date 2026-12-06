@@ -2248,6 +2248,35 @@ test('a ratio stretched down a row fills it only where nothing stretches it acro
   assert.deepStrictEqual(size('e'), [80, 40]);
 });
 
+test("a subgrid's item is measured for its parent's columns at the height its subgrid's own rows give it", async () => {
+  // CSS Grid 2, 9, and Grid 1, 12.1, steps 3 and 4: a subgrid of the
+  // columns sizes its own rows as it is laid out, after its parent sized
+  // the columns with no height for its items; the parent sizes them again
+  // with what those rows came to. A vertical item in a 25px row of four
+  // `1fr` rows wraps to four lines, and its column is 100 wide, where it
+  // was one line's 25 (WPT's subgrid/standalone-axis-size-010 to -013),
+  // its rows its subgrid's own at any depth, or its subgrid's parent's
+  const { node } = await render(
+    '<style>body{margin:0}.g{display:grid;width:min-content;' +
+      'font:25px/1 monospace}.s{display:grid;grid-template-columns:subgrid}' +
+      '.v{writing-mode:vertical-lr}</style>' +
+      '<div id="a" class="g"><div class="s" style="height:100px;' +
+      'grid-template-rows:repeat(4,1fr)"><div class="v">X X X X</div>' +
+      '</div></div>' +
+      '<div id="b" class="g"><div class="s" style="grid-template-rows:100px">' +
+      '<div class="s" style="grid-template-rows:repeat(4,1fr)">' +
+      '<div class="v">X X X X</div></div></div></div>' +
+      '<div id="c" class="g"><div class="s" style="height:100px;' +
+      'grid-template-rows:repeat(4,1fr)"><div class="s" ' +
+      'style="grid-template-rows:subgrid"><div class="v">X X X X</div>' +
+      '</div></div></div>',
+  );
+  const el = view(node);
+  assert.strictEqual(boxOf(el, 'a').width, 100, 'four lines of a 25px row');
+  assert.strictEqual(boxOf(el, 'b').width, 100, 'a subgrid in a subgrid');
+  assert.strictEqual(boxOf(el, 'c').width, 100, 'rows from its parent');
+});
+
 test("a subgrid's edges are its edge tracks' whatever is in them, and no part of its gap", async () => {
   // CSS Grid 2, 9; every place is Chromium's
   const { node } = await render(

@@ -6900,6 +6900,11 @@ those its own areas give.
 It has no tracks past the ones it spans: an item placed past its last line is
 pulled back into the last track.
 Subgrids nest.
+An item of a subgrid of the columns whose width turns on its height, a
+vertical item or one with a ratio, is measured again for the parent's columns
+at the height the subgrid's rows gave it, those the subgrid sizes itself as
+much as those it takes from its parent, once the subgrid has sized them (CSS
+Grid 1, 12.1, steps 3 and 4); grid lanes do not yet.
 A box with layout or paint containment, and an item of a box that is no grid,
 is no subgrid, and its template on that axis is `none`.
 `getComputedStyle` reads a grid container's `grid-template-columns` and
