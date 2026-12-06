@@ -117,7 +117,7 @@ import {
   startsIdent,
   supportsCondition,
 } from './parse.js';
-import type { MediaCondition, SheetSource } from './parse.js';
+import type { MediaCondition, PropertyRule, SheetSource } from './parse.js';
 import type {
   Declaration,
   FunctionRule,
@@ -5579,6 +5579,7 @@ export class Cascade {
     if (width === this._viewportWidth) return;
     this._viewportWidth = width;
     this.highlightGeneration += 1;
+    this._reregister();
   }
   get viewportHeight(): number {
     return this._viewportHeight;
@@ -5587,6 +5588,7 @@ export class Cascade {
     if (height === this._viewportHeight) return;
     this._viewportHeight = height;
     this.highlightGeneration += 1;
+    this._reregister();
   }
   private _viewportWidth = 0;
   private _viewportHeight = 0;
@@ -6140,8 +6142,6 @@ export class Cascade {
     if (takes) this._takeOver(before);
     else this._makeMatchers(documentElement);
     const breakpoints = new Set<number>();
-    // the layer each registration came from (`compareLayers`)
-    const registeredLayers = new Map<string, readonly number[] | null>();
     for (const sheet of sheets) {
       // a family's feature values, a name's last over any before it
       for (const { families, values } of sheet.featureValues ?? []) {
@@ -6169,37 +6169,10 @@ export class Cascade {
         this._counterRules.push({ ...style, media, layer });
         if (media) this._keyframeMedia.push(media);
       }
-      // and a registration, so: the last valid one for a name, in the
-      // latest layer, one in no layer over every layer's (CSS Cascade 5,
-      // 6.4.3: `@property` is ordered by layer as a declaration is)
-      for (const {
-        name,
-        inherits,
-        initial,
-        syntax,
-        layer = null,
-      } of sheet.properties ?? []) {
-        const was = registeredLayers.get(name);
-        if (was !== undefined && compareLayers(layer, was) < 0) continue;
-        registeredLayers.set(name, layer);
-        (this._registered ??= new Map()).set(name, {
-          inherits,
-          // as it computes (CSS Properties and Values 1, 2.4), which is
-          // what the root inherits and an element reset to it holds: an
-          // initial value is computationally independent, so the root's
-          // size and the viewport's are all it is measured against
-          initial:
-            initial && syntax
-              ? (computeRegistered(initial, syntax, {
-                  em: this.initial.fontSize,
-                  rem: this.initial.fontSize,
-                  vw: this.viewportWidth,
-                  vh: this.viewportHeight,
-                  scale: this.scale,
-                }) ?? lengthZero(initial, syntax))
-              : initial,
-          syntax,
-        });
+      // and its registrations, made once every sheet is read (`_register`)
+      for (const rule of sheet.properties ?? []) {
+        this._propertyRules.push(rule);
+        if (rule.media) this._propertyMedia.push(rule.media);
       }
       // and the functions, every one of a name: which one a call finds is
       // asked as it is made (`_functionNamed`)
@@ -6213,22 +6186,7 @@ export class Cascade {
       }
       this._addSheet(sheet, this._document, breakpoints);
     }
-    if (this._registered) {
-      // A registered property has its initial value where nothing sets it
-      // (CSS Properties and Values 1, 2.4), which the root inherits from
-      // the start, and one that does not inherit is reset to it under
-      // anything that set it (`_customFor`). Unregistered, a `var()` of one
-      // nobody sets is no value: a page that draws a gradient's stops from
-      // `--blob-core`, registered at `0%` and set only on some elements,
-      // drew no gradient on the rest.
-      this._registeredBase = new CustomProps(null);
-      // which every element has, whether or not anything sets one
-      this._vars = true;
-      for (const [name, { inherits, initial }] of this._registered) {
-        if (initial !== null) this._registeredBase.own.set(name, initial);
-        if (!inherits) (this._nonInherited ??= new Map()).set(name, initial);
-      }
-    }
+    this._register();
     // A shadow tree's sheets go in the same indexes, each rule filed
     // under its tree (`IndexedRule.scope`) and asked of that tree's
     // elements alone (`_matchInto`): one look in a bucket for every
@@ -6268,6 +6226,87 @@ export class Cascade {
     this._counterStyles = { key, styles };
     return styles;
   }
+
+  /**
+   * The custom properties the `@property` rules register: the last valid
+   * one for a name, in the latest layer, one in no layer over every
+   * layer's (CSS Cascade 5, 6.4.3: `@property` is ordered by layer as a
+   * declaration is), of those whose `@media` blocks hold at the viewport
+   * (CSS Properties and Values 1, 3). Made again where the viewport moves
+   * a block's answer (`_reregister`).
+   */
+  private _register(): void {
+    this._registered = null;
+    this._registeredBase = null;
+    this._nonInherited = null;
+    this._propertyHolds = this._propertyMedia
+      .map((media) => (this._mediaHold(media) ? '1' : '0'))
+      .join('');
+    const layers = new Map<string, readonly number[] | null>();
+    for (const {
+      name,
+      inherits,
+      initial,
+      syntax,
+      layer = null,
+      media = null,
+    } of this._propertyRules) {
+      if (media && !this._mediaHold(media)) continue;
+      const was = layers.get(name);
+      if (was !== undefined && compareLayers(layer, was) < 0) continue;
+      layers.set(name, layer);
+      (this._registered ??= new Map()).set(name, {
+        inherits,
+        // as it computes (CSS Properties and Values 1, 2.4), which is
+        // what the root inherits and an element reset to it holds: an
+        // initial value is computationally independent, so the root's
+        // size and the viewport's are all it is measured against
+        initial:
+          initial && syntax
+            ? (computeRegistered(initial, syntax, {
+                em: this.initial.fontSize,
+                rem: this.initial.fontSize,
+                vw: this.viewportWidth,
+                vh: this.viewportHeight,
+                scale: this.scale,
+              }) ?? lengthZero(initial, syntax))
+            : initial,
+        syntax,
+      });
+    }
+    if (!this._registered) return;
+    // A registered property has its initial value where nothing sets it
+    // (CSS Properties and Values 1, 2.4), which the root inherits from the
+    // start, and one that does not inherit is reset to it under anything
+    // that set it (`_customFor`). Unregistered, a `var()` of one nobody
+    // sets is no value: a page that draws a gradient's stops from
+    // `--blob-core`, registered at `0%` and set only on some elements,
+    // drew no gradient on the rest.
+    this._registeredBase = new CustomProps(null);
+    // which every element has, whether or not anything sets one
+    this._vars = true;
+    for (const [name, { inherits, initial }] of this._registered) {
+      if (initial !== null) this._registeredBase.own.set(name, initial);
+      if (!inherits) (this._nonInherited ??= new Map()).set(name, initial);
+    }
+  }
+
+  /** `_register` again, where the viewport moved what a `@media` block
+   *  around an `@property` answers. */
+  private _reregister(): void {
+    if (!this._propertyMedia.length) return;
+    const holds = this._propertyMedia
+      .map((media) => (this._mediaHold(media) ? '1' : '0'))
+      .join('');
+    if (holds !== this._propertyHolds) this._register();
+  }
+
+  /** Every `@property` rule of the sheets, in their order, and the
+   *  `@media` blocks around those under one, with what those last answered
+   *  (`_register`). */
+  private _propertyRules: PropertyRule[] = [];
+  private _propertyMedia: MediaCondition[][][] = [];
+  private _propertyHolds = '';
 
   /** Whether the `@media` blocks around a rule hold at the viewport. */
   private _mediaHold(media: MediaCondition[][]): boolean {
@@ -7610,7 +7649,11 @@ export class Cascade {
         this.scripting,
         this.screen,
       );
-    for (const list of [this._mediaOutsideRules, this._keyframeMedia]) {
+    for (const list of [
+      this._mediaOutsideRules,
+      this._keyframeMedia,
+      this._propertyMedia,
+    ]) {
       for (const media of list) {
         if (answers(media, from, fromHeight) !== answers(media, to, toHeight)) {
           return null;
@@ -11222,7 +11265,11 @@ export class Cascade {
           for (const [prop, { value, tainted }] of custom ?? []) {
             declarations.push({
               prop,
-              value,
+              // one at no value, as a discrete transition from one comes
+              // to, is the guaranteed-invalid value `initial` gives an
+              // unregistered one (CSS Variables 1, 2.2), where a null
+              // value read as a keyword threw out of the cascade
+              value: value ?? 'initial',
               important: false,
               custom: true,
               ...(tainted ? { tainted: true as const } : null),

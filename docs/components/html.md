@@ -7743,6 +7743,11 @@ shorthand where the block declares all its longhands, as CSSOM serializes a
 declaration block, those of more longhands first: `border: 1px solid` with
 `border-top-width` changed after it is
 `border-width: 2px 1px 1px; border-style: solid; border-color: currentcolor; border-image: none`.
+A property a block declares twice is the block's once, by its last
+declaration, but that a normal one after an important one is dropped, as
+Blink and Gecko parse a block: `color: green; color: var(--x)` is
+`color: var(--x)`, and `color: red !important; color: blue` is
+`color: red !important`.
 `-webkit-border-radius` reads as `border-radius` does, in `el.style` and a
 computed style alike, but for two circular corners, which it writes as
 three: two values there are one ellipse, so `border-radius: 1px 2px` reads
@@ -8525,6 +8530,9 @@ under `transition-behavior: allow-discrete`, which runs it and has it go over
 half way (CSS Transitions 2) — `content-visibility` and `display` being the
 end that is not `hidden` or `none` all the while it runs, so what an accordion
 shuts is drawn as it shuts.
+A custom property that runs from or to no value, its guaranteed-invalid value,
+has none through that half of a discrete run, as one that is an `attr()` of a
+type its attribute is no value of.
 An element whose `display` goes to `none` starts no transition, but where
 `display` itself runs with `allow-discrete`, which keeps its box, and what
 runs beside it, to the end of the run: a popover or a menu faded out as it is
@@ -9388,7 +9396,8 @@ has its header row at the left with the rows under it.
   families a document brings with `@font-face` ([Fonts](#fonts)), the
   `font-variant` longhands
 - `font-kerning` and `font-feature-settings` (the font's own OpenType
-  features: small capitals where the font has them, none synthesized)
+  features: small capitals where the font has them, none synthesized; a
+  setting may be a math function, rounded to an integer and held at nought)
 - `text-shadow` (any number, blurred or hard)
 - `line-height`
 - `text-align` (with `justify`: a line but a paragraph's last, or one a forced
@@ -10255,6 +10264,8 @@ it, it is its `initial-value`, which `initial` gives it too; one with
 `inherits: false` starts again at its initial value on every element that sets
 it to nothing of its own; and one a `var()` makes invalid where it is computed
 is as though `unset`.
+One under an `@media` block registers only where the block holds, and a
+resize that turns the block over registers again.
 A rule with no `syntax` or no `inherits`, or with no `initial-value` and a
 syntax other than `*`, registers nothing.
 A page reads one as a `CSSPropertyRule` (4.2): its `name`, its `syntax` as

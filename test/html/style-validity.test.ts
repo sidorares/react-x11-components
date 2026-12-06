@@ -670,3 +670,38 @@ test("a legacy name alias is its property's under either name, and written under
     ),
   );
 });
+
+test("a property a block declares twice is its once, by the last declaration, but a normal one never takes an important one's place", async () => {
+  // as Blink and Gecko parse a block (WPT's variable-cssText and
+  // cssstyledeclaration-csstext-important): kept, every declaration of
+  // a `style` attribute read back, a `var()` one among them
+  const blocks = [
+    'color: green; color: blue',
+    'color: green; color: var(--p)',
+    'background: var(--p); background: green',
+    'color: red !important; color: blue',
+    'color: red; color: blue !important; color: green',
+    '-webkit-order: 1; order: 2',
+    '--a: 1; --a: 2',
+  ];
+  const page = await scriptedPage(
+    `<div id="e"></div><script>
+    var e = document.getElementById('e');
+    var out = ${JSON.stringify(blocks)}.map(function (b) {
+      e.setAttribute('style', b);
+      return [e.style.cssText, e.style.length];
+    });
+    console.log('out ' + JSON.stringify(out));</script>`,
+  );
+  const out = JSON.parse(await page.until('out'));
+  page.result.unmount();
+  assert.deepEqual(out, [
+    ['color: blue;', 1],
+    ['color: var(--p);', 1],
+    ['background: green;', 1],
+    ['color: red !important;', 1],
+    ['color: blue !important;', 1],
+    ['order: 2;', 1],
+    ['--a: 2;', 1],
+  ]);
+});
