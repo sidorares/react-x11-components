@@ -184,6 +184,7 @@ import {
   isQuirksDocument,
   keepQuirks,
   setQuirksDocument,
+  sheetDisabled,
   styleIsCss,
   markMove,
   forgetParsedForms,
@@ -272,6 +273,7 @@ import {
   scopeRuleParts,
   scriptFontFace,
   selectorList,
+  sheetConditions,
   supportsCondition,
 } from '../css/parse.js';
 import { closeBrackets, hasVar } from '../css/vars.js';
@@ -16696,22 +16698,42 @@ export class DomHost {
     while (top.parent) top = top.parent;
     const doc = top as Document;
     if (!this._frameOf.has(doc)) return null;
+    // its sheets, each under its `media` as the document's are, and none
+    // of another type, disabled, or whose `media` holds nowhere here, as
+    // `print` does (HTML 4.2.6): a page sets a frame's `media` and reads
+    // what it styles at once
     const styles = DomUtils.findAll(
-      (e) => e.name === 'style' && isStyleOrScript(e),
+      (e) =>
+        e.name === 'style' &&
+        isStyleOrScript(e) &&
+        styleIsCss(e) &&
+        !sheetDisabled(e),
       doc.children,
-    );
-    const texts = styles.map((s) => DomUtils.textContent(s));
+    ).flatMap((s) => {
+      const media = DomUtils.getAttributeValue(s, 'media') ?? '';
+      const under = sheetConditions(media);
+      if (under === false) return [];
+      return [{ text: DomUtils.textContent(s), media, under }];
+    });
     // its viewport is the frame's content box, where the frame is drawn:
     // Acid3's media queries ask a frame of 0 by 0, then of 100 by 100
     const size = this._frameSize(doc);
-    const key = `${size.width}x${size.height}\u0000${texts.join('\u0000')}`;
+    const key = `${size.width}x${size.height}\u0000${styles
+      .map(({ text, media }) => `${media}\u0001${text}`)
+      .join('\u0000')}`;
     let kept = this._frameStyles.get(doc);
     if (!kept || kept.key !== key) {
       const sheets: Stylesheet[] = [uaStylesheet(FRAME_LOOK)];
       const layers = new Map<string, number>();
       let order = 0;
-      for (const text of texts) {
-        const sheet = parseStylesheet(text, 0, layers);
+      for (const { text, under } of styles) {
+        const sheet = parseStylesheet(
+          text,
+          0,
+          layers,
+          null,
+          under ? [under] : null,
+        );
         for (const rule of sheet.rules) rule.order = order++;
         order += 1;
         sheets.push(sheet);

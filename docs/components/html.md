@@ -5658,6 +5658,11 @@ Its window's `innerWidth` and `innerHeight`, `matchMedia`, `visualViewport`
 and `getComputedStyle`'s media queries answer for it and not for the page,
 whether the frame runs in a realm of its own or in the page's — a frame
 with no script in it, its initial `about:blank`, one a script writes into.
+Its `<style>` sheets are each under their `media`, and one of another type,
+disabled or under `print` styles nothing, as a page that sets a sheet's
+`media` reads at once.
+Not yet: there, as in the page, `device-width` is the frame's width, where
+`screen.width` is the page's.
 A page that lays the frame's box out again is the frame's `resize`, and a
 `change` at each of its media query lists whose answer moved; a frame with
 no realm of its own has animation frame callbacks of its own, which run
