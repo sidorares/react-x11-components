@@ -623,7 +623,10 @@ class Parser {
     if (token.unit === '%' && !this.percentages) {
       return linear(1, 0, token.value, true);
     }
-    const px = this.dimension(`${token.value}${token.unit}`);
+    // a value written as it was, `-0` as `-0`, which a template writes as
+    // `0`: `sign(-0em)` is -0, and `1 / sign(-0em)` an infinity below nought
+    const text = `${Object.is(token.value, -0) ? '-0' : token.value}${token.unit}`;
+    const px = this.dimension(text);
     if (px !== null) return linear(1, px, 0, false);
     // an angle the caller does not read, which a trigonometric function
     // takes, and a ratio of two, and nothing else
@@ -632,7 +635,7 @@ class Parser {
     // and a length where the caller's dimension is none, as the element
     // reads it
     if (token.unit === '%' || !this.lengths) return null;
-    const other = this.lengths(`${token.value}${token.unit}`);
+    const other = this.lengths(text);
     return other === null ? null : linear(0, other, 0, false, 0, 1);
   }
 }

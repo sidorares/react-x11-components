@@ -10032,6 +10032,8 @@ much as in a length.
 computed: how far A is from B to C, three values of one type with no more than
 one dimension, held from 0 to 1 but where `no-clamp` before A says, and 0
 where B is C, or with `no-clamp` an infinity the way A lies.
+A zero below nought keeps its sign in any unit, `-0em` as much as `-0`, so
+`sign(-0em)` is -0 and `1 / sign(-0em)` an infinity below nought.
 
 **`zoom`** (CSS Viewport 1, 5) scales every length under the element, a number
 or a percentage, and nested ones multiply.
