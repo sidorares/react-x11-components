@@ -10220,6 +10220,12 @@ it to nothing of its own; and one a `var()` makes invalid where it is computed
 is as though `unset`.
 A rule with no `syntax` or no `inherits`, or with no `initial-value` and a
 syntax other than `*`, registers nothing.
+A page reads one as a `CSSPropertyRule` (4.2): its `name`, its `syntax` as
+written or `*` where it has none or one that is no syntax, its `inherits` or
+`true`, and its `initialValue` or null, which `cssText` writes in that order.
+A rule whose name is no custom property's, or whose initial value does not
+stand for itself under its syntax, is in no `cssRules`.
+An identifier in a syntax may hold escapes, `I\ dent`.
 A value is what it computes to by its `syntax` (2.4), against the element's own
 font, line height, root and viewport, and that is what its children inherit and
 what a `var()` of it substitutes:

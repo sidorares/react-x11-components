@@ -54,6 +54,11 @@ const TYPES = new Set([
 /** An ident in a syntax, or a value a `<custom-ident>` may be. */
 const IDENT = /^-?(?:[_a-zA-Z]|[^\x00-\x7f])(?:[\w-]|[^\x00-\x7f])*$/;
 
+/** An ident in a syntax as written, its escapes and all: `I\ dent` names
+ *  one ident, which a value matches as it is written. */
+const SYNTAX_IDENT =
+  /^-?(?:[_a-zA-Z]|[^\x00-\x7f]|\\[\s\S])(?:[\w-]|[^\x00-\x7f]|\\[\s\S])*$/;
+
 const CSS_WIDE =
   /^(?:inherit|initial|unset|revert|revert-layer|revert-rule|default)$/i;
 
@@ -130,7 +135,7 @@ function components(syntax: string): Component[] | null {
   let out: Component[] | null = [];
   for (const raw of syntax.split('|')) {
     const part = raw.trim();
-    const m = /^(?:<([a-z-]+)>|([^\s<>+#]+))([+#]?)$/.exec(part);
+    const m = /^(?:<([a-z-]+)>|((?:\\[\s\S]|[^\s<>+#\\])+))([+#]?)$/.exec(part);
     if (!m) {
       out = null;
       break;
@@ -140,7 +145,10 @@ function components(syntax: string): Component[] | null {
       out = null;
       break;
     }
-    if (ident !== undefined && (!IDENT.test(ident) || CSS_WIDE.test(ident))) {
+    if (
+      ident !== undefined &&
+      (!SYNTAX_IDENT.test(ident) || CSS_WIDE.test(ident))
+    ) {
       out = null;
       break;
     }

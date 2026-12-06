@@ -291,6 +291,7 @@ import { ANIMATED, drawnWithin, svgAnswer, unitSize } from './svg-geometry.js';
 import { SVG_PROPERTIES } from '../css/svg-properties.js';
 import type { SvgMeasure } from './svg-geometry.js';
 import { matchesSyntax, validSyntax } from '../css/syntax.js';
+import { propertyRuleText, readPropertyRule } from '../css/property-rule.js';
 import { focusableElement, isInert, isTabbable } from '../focus.js';
 import { CONTROL_PSEUDOS } from '../control-state.js';
 import { serializeXml } from './xml.js';
@@ -9088,6 +9089,20 @@ export class DomHost {
       // what is wrong with a property a page registers, CSS Properties
       // and Values 1, 4.1's checks of its syntax and initial value: '' for
       // nothing
+      // an `@property` rule as CSSOM reads it, its `cssText` last, or ''
+      // for one that is no rule (`property-rule.ts`)
+      case 'propertyRule': {
+        const rule = readPropertyRule(text(a));
+        return rule
+          ? JSON.stringify([
+              rule.name,
+              rule.syntax,
+              rule.inherits,
+              rule.initialValue,
+              propertyRuleText(rule),
+            ])
+          : '';
+      }
       case 'propertyRegistration': {
         const syntax = text(a);
         const initial = text(b);
