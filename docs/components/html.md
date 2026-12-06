@@ -8390,6 +8390,9 @@ it reads back as the shorthand where their lists are as long as each other.
 - `animation` and its eight longhands, under their `-webkit-` names too.
 
 They run on the document's timeline.
+A keyframe sets no animation's or transition's own property, and no
+container's name or type, which are not animatable: an animation that set
+`container-type` would change what its own queries ask.
 An element's animation starts when its style first names it, and keeps its
 time for as long as its style goes on naming it — through a hover, a
 stylesheet arriving, a document built again — and one the style stops naming
