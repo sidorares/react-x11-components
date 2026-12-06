@@ -87,14 +87,58 @@ test('a prescan finds a <meta> in the first kilobyte, past comments and other ta
   // `content` needs its `http-equiv`, and a comment holds no tag
   assert.equal(meta('<meta name=x content="charset=big5">'), null);
   assert.equal(meta('<!-- <meta charset=big5> --><p>'), null);
-  assert.equal(meta('<title><meta charset=big5></title>'), 'Big5');
   assert.equal(meta('<a title="<meta charset=big5>">'), null);
   assert.equal(meta('<meta charset=nonsense><meta charset=gbk>'), 'GBK');
   // a <meta> was readable as ASCII, so it cannot be UTF-16
   assert.equal(meta('<meta charset=utf-16>'), 'UTF-8');
   assert.equal(meta('<meta charset=x-user-defined>'), 'windows-1252');
   const far = `${' '.repeat(1024)}<meta charset=big5>`;
-  assert.equal(meta(far), null);
+  assert.equal(meta(`<body>${far}`), null);
+});
+
+// html/syntax/charset/, which all three engines pass: the scan reads
+// tokens, not bytes, and goes on past the kilobyte while still in the head
+test('a prescan reads tokens, as the browsers do, and goes on through a long head', () => {
+  const meta = (text: string) => metaEncoding(latin(text));
+  // what the tokenizer reads as text holds no tag
+  for (const holder of ['script', 'style', 'title', 'textarea', 'xmp']) {
+    assert.equal(
+      meta(`<${holder}><meta charset=big5></${holder}>`),
+      null,
+      holder,
+    );
+    assert.equal(
+      meta(`<${holder}>x</${holder.toUpperCase()} ><meta charset=big5>`),
+      'Big5',
+      holder,
+    );
+  }
+  assert.equal(meta('<script></scripts><meta charset=big5>'), null);
+  assert.equal(meta('<plaintext></plaintext><meta charset=big5>'), null);
+  // a character reference in a value is read as the tokenizer reads it
+  assert.equal(meta('<meta charset="&#119;indows-1251">'), 'windows-1251');
+  assert.equal(meta('<meta charset=&#x62;ig5>'), 'Big5');
+  // a <meta> a kilobyte down a head counts, after head content only
+  const pad = '\n'.repeat(1024);
+  assert.equal(meta(`<head><link rel=x>${pad}<meta charset=big5>`), 'Big5');
+  assert.equal(
+    meta(`<head><script>a()</script>${pad}<meta charset=big5>`),
+    'Big5',
+  );
+  assert.equal(meta(`<head><bogus>${pad}<meta charset=big5>`), null);
+  assert.equal(meta(`<head><template>${pad}<meta charset=big5>`), null);
+  // after the head, a tag that starts in the first kilobyte is read whole,
+  // and one that starts past it is not read
+  const to = (n: number) => `<head></head>${' '.repeat(n - 13)}`;
+  assert.equal(meta(`${to(1023)}<meta charset=big5>`), 'Big5');
+  assert.equal(meta(`${to(1024)}<meta charset=big5>`), null);
+  // the first charset of a <meta> is the one it names
+  assert.equal(
+    meta(
+      '<meta content="text/html; charset=big5" http-equiv=content-type charset=gbk>',
+    ),
+    'Big5',
+  );
 });
 
 test('a document is in what its byte order mark says, then its transport, then a <meta>, then its parent', () => {
@@ -114,6 +158,9 @@ test('a document is in what its byte order mark says, then its transport, then a
   assert.equal(sniffEncoding(meta, 'big5'), 'Big5');
   assert.equal(sniffEncoding(meta, 'nonsense'), 'GBK');
   assert.equal(sniffEncoding(latin('plain'), null, 'EUC-JP'), 'EUC-JP');
+  // a parent in UTF-16 says nothing of a document that does not start so
+  assert.equal(sniffEncoding(latin('plain'), null, 'UTF-16LE'), 'windows-1252');
+  assert.equal(sniffEncoding(latin('plain'), null, 'UTF-16BE'), 'windows-1252');
   assert.equal(sniffEncoding(latin('plain')), 'windows-1252');
   assert.equal(sniffEncoding(latin('caf\xe9')), 'windows-1252');
   // no label and nothing but UTF-8 could be is no reason to be UTF-8: a
@@ -125,6 +172,69 @@ test('a document is in what its byte order mark says, then its transport, then a
   );
   assert.equal(xmlEncoding(latin('<?xml version="1.0"?>')), null);
   assert.equal(bomEncoding(latin('plain')), null);
+});
+
+// html/syntax/xmldecl/: an HTML document's XML declaration names its
+// encoding in Blink, Gecko and WebKit, and a <meta> another over it
+test('an HTML document is in what an XML declaration at its start names, under a <meta>', () => {
+  const sniff = (text: string) => sniffEncoding(latin(text));
+  assert.equal(
+    sniff('<?xml version="1.0" encoding="windows-1251"?><p>ж'),
+    'windows-1251',
+  );
+  assert.equal(sniff('<?xml encoding="windows-1251"?>'), 'windows-1251');
+  assert.equal(sniff("<?xml<encoding='windows-1251'?>"), 'windows-1251');
+  assert.equal(
+    sniff('<?xml version="1.0" encoding\0=\0"windows-1251"?>'),
+    'windows-1251',
+  );
+  assert.equal(
+    sniff(`<?xml version="1.0" encoding="windows-1251"${' '.repeat(2048)}?>`),
+    'windows-1251',
+  );
+  // a <meta> names one over it, and the transport over both
+  assert.equal(
+    sniff('<?xml encoding="windows-1251"?><meta charset="windows-1253">'),
+    'windows-1253',
+  );
+  assert.equal(
+    sniffEncoding(latin('<?xml encoding="windows-1251"?>'), 'utf-8'),
+    'UTF-8',
+  );
+  // the declaration as the browsers find it, or not at all
+  for (const text of [
+    ' <?xml encoding="windows-1251"?>',
+    '<?XML encoding="windows-1251"?>',
+    '<?xml ENCODING="windows-1251"?>',
+    '<?xml encodingencoding="windows-1251"?>',
+    '<?xml encoding=windows-1251?>',
+    '<?xml encoding=" windows-1251 "?>',
+    '<?xml encoding="windows-1251\x01"?>',
+    '<?xml version="1.0" > encoding="windows-1251"?>',
+    '<?xml encoding="windows-1251?>',
+  ]) {
+    assert.equal(sniff(text), 'windows-1252', text);
+  }
+  // UTF-16 is read as UTF-8, as a <meta> has it
+  assert.equal(sniff('<?xml encoding="UTF-16"?><p>a'), 'UTF-8');
+  // a document that starts `<?x` in UTF-16 is in it, whatever a <meta> says
+  const wide = (text: string, little: boolean) =>
+    Uint8Array.from(
+      [...text].flatMap((c) =>
+        little ? [c.charCodeAt(0), 0] : [0, c.charCodeAt(0)],
+      ),
+    );
+  assert.equal(sniffEncoding(wide('<?xml?><p>', true)), 'UTF-16LE');
+  assert.equal(sniffEncoding(wide('<?xml?><p>', false)), 'UTF-16BE');
+  assert.equal(
+    sniffEncoding(
+      Uint8Array.from([
+        ...wide('<?x', true).subarray(0, 5),
+        ...latin('><meta charset="windows-1253">'),
+      ]),
+    ),
+    'windows-1253',
+  );
 });
 
 test('a document that names no encoding is in what its bytes read best in, early or late, and never UTF-8', () => {

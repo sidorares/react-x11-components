@@ -4862,6 +4862,20 @@ a best score of nothing or less is no detection, or that █ is windows-1251.
 that sniffs a document's bytes hands on its URL**, or a page written by hand
 with no `<meta charset>` has its every arrow read as `â†'`.
 
+**A `<meta>` names a document's encoding as the browsers find it, by
+tokens** (`metaEncoding`, `html/syntax/charset/`, which Blink, Gecko and
+WebKit pass and HTML's byte prescan does not, whatwg/html#6962). Nothing a
+tokenizer reads as text holds one — a `<script>`, a `<style>`, a `<title>` —
+a character reference in its value is read, a tag that starts in the first
+kilobyte is read whole, and the scan goes on past the kilobyte for as long
+as nothing but head content has come. An XML declaration at the very start
+names one under it, and `<?x` in UTF-16 names UTF-16 over it
+(`xmlDeclarationInHtml`, `utf16Declared`, `html/syntax/xmldecl/`), and no
+frame takes a parent's UTF-16 (`inherited`). **Anything new that reads a
+document's `<meta>` for its encoding goes through `metaEncoding`**, an
+`XMLHttpRequest`'s document included, which is in the encoding it was
+decoded in (`decodeResponse` answers it).
+
 **A form is a link it writes itself, and it sends nothing either.**
 `onSubmit` is `onLink` for a form: `src/html/form.ts` works out HTML's
 entry list, encodes it and resolves the action, and the host decides
@@ -6814,6 +6828,13 @@ closes a way out a DOM binding opens by accident:
   or it reads another request's answer. And **a key with a mode in it never
   reaches a host or a page**: the store asks for the URL with `cors`, and
   `imageState` answers `currentSrc` without it.
+  **A `url()`'s request URL modifiers ride in the same key**
+  (`requestKeyed`): its CORS mode, its referrer policy and its integrity
+  metadata, each after a mark of its own, which the store asks the host by
+  and checks the bytes against (`policyOfUrl`, `sriMatches`), and a paint
+  finds the image by. So **anything new that reads a style image's url as an
+  address reads it through `corsOfKey`**, or it reads the modifiers as part
+  of the URL.
   The address is every address a redirect took it through, too
   (`ImageResponse.through`, from the result's `redirects`): a no-cors
   response is opaque once its way leaves the origin, wherever it lands, so

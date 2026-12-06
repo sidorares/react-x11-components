@@ -678,6 +678,27 @@ One part is not done: a gradient an `image-set()` chooses for a list
 marker draws the `list-style-type`'s marker, as a gradient
 `list-style-image` does, where a browser draws a small square of it.
 
+### Request URL modifiers
+
+A `url()` of a string takes request URL modifiers after it (CSS Values 5,
+4.5.1.3) wherever an image goes — a background layer, an `image-set()`
+option, a border image, a mask, a list marker:
+
+- **`cross-origin(anonymous | use-credentials)`:** the image is asked for by
+  CORS, as an `<img crossorigin>`'s is, and another origin's answer that
+  does not let the document have it is no image;
+- **`integrity(<string>)`:** the image's bytes are held to the metadata as
+  a `<script integrity>`'s are (SRI), and one that is not what it says, or
+  of another origin with no CORS, is no image;
+- **`referrer-policy(<policy>)`:** the policy its `Referer` is made under,
+  over its stylesheet's, its element's and its document's.
+
+Each is said at most once, in any order, and they read back in that order.
+An unquoted `url(` takes none, and a modifier that is none of these drops
+the declaration.
+
+Not yet: an `@import` and a `@font-face` `src` read no modifiers.
+
 ### Image orientation
 
 A JPEG is drawn turned as its EXIF Orientation says, and is as large as it
@@ -6853,7 +6874,9 @@ a grid lays its own items out in, so a grid of cards, each a column ending in
 a `margin-top: auto` button, has every button at the bottom of its row.
 A grid is as wide as its tracks, whatever runs past them.
 An absolutely positioned box takes the grid area its lines name for its
-containing block, and a grid's or a flex box's child is where it would be as
+containing block, one track along where it names one line twice, as a grid
+item's placement drops an end line that is its start (CSS Grid 1, 8.3.1).
+A grid's or a flex box's child is where it would be as
 the box's one item: in a grid, the sole item of an area whose edges are the
 grid's content edges (CSS Grid 2, 10.1), aligned by its `justify-self` and
 `align-self`, a baseline falling back to the start and a last baseline to the

@@ -51,7 +51,14 @@ import { textIndentParts } from './text-indent.js';
 import { CALC_SIZE, calcSizeOf } from './calc-size.js';
 import { parseMath, parseMathAngleWith, parseMathNumberWith } from './calc.js';
 import { crossFadeSyntax, gradientSyntax } from './gradient-syntax.js';
-import { joinFamilies, parseUrl, readFamilies, resolutionOf } from './parse.js';
+import {
+  joinFamilies,
+  parseModifiedUrl,
+  parseUrl,
+  readFamilies,
+  resolutionOf,
+} from './parse.js';
+import { requestKeyed } from '../url.js';
 import { readString } from './grammars.js';
 import type { FamilyName } from './parse.js';
 import { decodesImageType } from '../image-types.js';
@@ -8432,7 +8439,28 @@ function backgroundImageOf(
   if (lower.startsWith('image(')) return imageFunctionOf(v);
   if (lower.startsWith('filter(')) return filteredImageOf(v, ctx);
   if (lower !== 'none' && !lower.startsWith('url(')) return undefined;
-  return parseUrl(v);
+  return imageUrlOf(v);
+}
+
+/**
+ * A `url()` as an image's: its url, or the store's key for it where request
+ * URL modifiers follow its string (CSS Values 5, 4.5.1.3) — the url with the
+ * CORS mode, the referrer policy and the integrity metadata the store asks
+ * the host for it under (`requestKeyed`), which a paint finds it by as it
+ * finds an `<img crossorigin>`'s. Null for none, a url of nothing with
+ * modifiers among it; undefined for a bad url, or modifiers that are not.
+ */
+function imageUrlOf(text: string): string | null | undefined {
+  const modified = parseModifiedUrl(text);
+  if (modified === null) return parseUrl(text);
+  if (!modified) return undefined;
+  const { url, modifiers } = modified;
+  if (url === null) return null;
+  return requestKeyed(url, {
+    mode: modifiers.crossOrigin ?? null,
+    integrity: modifiers.integrity,
+    referrerPolicy: modifiers.referrerPolicy,
+  });
 }
 
 /** Whether a background's part is an image's start: a `url()`, or a
@@ -8627,7 +8655,7 @@ function imageSetOption(text: string, ctx: UnitContext): ImageSetOption | null {
   let image: string | Gradient | null;
   const lower = first.toLowerCase();
   if (quoted || lower.startsWith('url(')) {
-    const url = parseUrl(first);
+    const url = quoted ? parseUrl(first) : imageUrlOf(first);
     if (url === undefined) return null;
     image = url;
   } else if (IMAGE_SET.test(first) || !IMAGE_FUNCTION.test(lower)) {

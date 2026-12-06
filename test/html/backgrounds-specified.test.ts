@@ -121,3 +121,37 @@ test('a box shadow is its colour, its lengths and inset, in that order, whatever
   assert.equal(kept('box-shadow', 'inherit'), undefined);
   assert.equal(kept('box-shadow', 'var(--s) 1px 2px'), undefined);
 });
+
+test("a url()'s request modifiers are kept in the grammar's order, each once, and only after its string", () => {
+  const url = 'url("https://a.example/a.png"';
+  assert.equal(
+    kept(
+      'background-image',
+      `${url} referrer-policy(NO-REFERRER) integrity('sha384-x') cross-origin(anonymous))`,
+    ),
+    `${url} cross-origin(anonymous) integrity("sha384-x") referrer-policy(no-referrer))`,
+  );
+  assert.equal(
+    kept(
+      'background-image',
+      `image-set(${url} cross-origin(use-credentials)) 2x)`,
+    ),
+    `image-set(${url} cross-origin(use-credentials)) 2x)`,
+  );
+  assert.equal(
+    kept('background-image', 'url("" integrity(""))'),
+    'url("" integrity(""))',
+  );
+  for (const bad of [
+    `${url} cross-origin())`,
+    `${url} cross-origin(anonymous foo))`,
+    `${url} cross-origin(anonymous) cross-origin(anonymous))`,
+    `${url} integrity(sha384-x))`,
+    `${url} referrer-policy(never))`,
+    `${url} crossorigin(anonymous))`,
+    'url(a.png cross-origin(anonymous))',
+    'url(cross-origin(anonymous) "a.png")',
+  ]) {
+    assert.equal(kept('background-image', bad), null, bad);
+  }
+});

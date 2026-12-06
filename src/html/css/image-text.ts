@@ -13,6 +13,7 @@ import { serializeMath } from './calc-tree.js';
 import { colorSpecified, legacyText } from './borders-specified.js';
 import { rgbaOf } from './color.js';
 import { specifiedMath } from './math.js';
+import { modifiedUrlText, parseModifiedUrl } from './parse.js';
 import { parseLength, splitCommas, splitValue } from './values.js';
 import type { UnitContext } from './values.js';
 
@@ -539,6 +540,14 @@ function imageSpecified(text: string): string {
   const open = text.indexOf('(');
   if (open <= 0 || !text.endsWith(')')) return text;
   const name = text.slice(0, open).toLowerCase();
+  // a `url()`'s request URL modifiers in the grammar's order (CSS Values
+  // 5, 4.5.1.3)
+  if (name === 'url') {
+    const modified = parseModifiedUrl(text);
+    return modified
+      ? modifiedUrlText(modified.url ?? '', modified.modifiers)
+      : text;
+  }
   const args = splitCommas(text.slice(open + 1, -1)).map((a) => a.trim());
   if (name === 'image-set' || name === '-webkit-image-set') {
     return `image-set(${args.map(imageSetOptionSpecified).join(', ')})`;
