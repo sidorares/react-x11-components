@@ -70,6 +70,37 @@ test('a value kept as written serializes its numbers, strings and urls as CSSOM 
   ]);
 });
 
+test("a custom property's value is serialized exactly as it was written, its url() tokens, numbers and strings too", async () => {
+  // CSS Variables 1, 2.4: what a property's value has canonical, a custom
+  // property's keeps as written, so `url(image.png)` is no string and `.5`
+  // no `0.5` (WPT's url-token-serialization and escaped-eof)
+  const out = await inPage(
+    '<div id="t"></div><style id="s">p { --u: url(foo\\</style>',
+    `var t = document.getElementById('t');
+    var values = ['url(image.png)', 'url(https://example.com/a.png?q=1&v=2#f)',
+      '.5', "'a'", 'url( b.png )'];
+    var read = values.map(function (v) {
+      t.style.setProperty('--x', v);
+      return t.style.getPropertyValue('--x');
+    });
+    t.style.setProperty('background-image', 'url(c.png)');
+    read.push(t.style.getPropertyValue('background-image'));
+    read.push(document.getElementById('s').sheet.cssRules[0].style
+      .getPropertyValue('--u'));
+    return read;`,
+  );
+  assert.deepEqual(out, [
+    'url(image.png)',
+    'url(https://example.com/a.png?q=1&v=2#f)',
+    '.5',
+    "'a'",
+    'url( b.png )',
+    // a property's is written as CSSOM has it
+    'url("c.png")',
+    'url(foo\ufffd)',
+  ]);
+});
+
 test("a style rule's selectorText takes a selector that parses, and keeps its own for one that does not", async () => {
   const out = await inPage(
     '<style id="s">.a { color: rgb(0, 0, 255) }</style><div id="e" lang="zh-CN"></div>',

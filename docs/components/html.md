@@ -6945,6 +6945,11 @@ grid container's `subgrid` on an axis it subgrids nothing on — no grid around
 it, layout containment, or a size container — reads `none`.
 Across writing modes, where no subgrid is laid out here, it reads as its
 groups with a count's repetitions said out.
+The `grid-template` shorthand reads, as Chromium has it, the two lists as they
+read on their own with a slash between where neither template says a track, a
+grid's tracks laid out, and otherwise the templates as they compute, the areas'
+strings each with its row's size after it but for `auto`; `none` where all
+three are, and `''` where the rows cannot be written beside the strings.
 A grid with no template, no areas and nothing in it reads `none` for its track
 lists, where its layout made one track.
 `grid-template-areas` reads as a string a row, `grid-auto-rows` and
@@ -7094,6 +7099,8 @@ for its tracks (3.2), and its items size them in its place: where it has a
 line of its own, in the lanes it spans, with its margin, border and padding at
 its edges, and where the lanes place it, each wherever it could go in any of
 them (3.4.1), its lines then taking none of the lanes' names.
+Once placed, it is laid out in the lanes it was placed in, sized, so an item
+of it sized by its row is sized by the lane it went to and not the first.
 The other way round, a grid lanes container that is an item of a grid, or of
 grid lanes, with `subgrid` on its lanes' axis subgrids its parent there: its
 lanes are the parent's tracks over its span, with their lines' names and the
@@ -8052,6 +8059,10 @@ height nothing.
 - `translate`
 - `rotate` and `scale` (CSS Transforms 1 and 2), about `transform-origin`, and
   the functions out of the plane of the page with them (see below).
+- a motion path (CSS Motion Path 1): `offset-path`, `offset-distance`,
+  `offset-rotate`, `offset-position` and `offset-anchor`, and the `offset`
+  shorthand, which sets all five and reads back from them as Chromium writes
+  it.
 
 A transform is no part of layout: the box is laid out as though it had none,
 moved by the translation its transform comes to — `translate(-50%, -50%)`,
@@ -10134,6 +10145,10 @@ too, as in Firefox and WebKit, where Chrome tries the value on each longhand:
 with `--x: 4px`, `all: var(--x)` has margins of 4px there.
 `:root` is the `<html>` element, the one a browser implies around a fragment
 too, so a fragment's `:root { --brand: … }` reaches all of it.
+A custom property's value reads back from `el.style` and a rule's `style`
+exactly as it was written, where a property's has its numbers, strings and
+`url()`s written as CSSOM writes them: `--u: url(a.png)` is `url(a.png)`, and
+`--n: .5` is `.5`.
 `@property` registers one (CSS Properties and Values 1): where nothing sets
 it, it is its `initial-value`, which `initial` gives it too; one with
 `inherits: false` starts again at its initial value on every element that sets

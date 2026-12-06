@@ -638,6 +638,26 @@ export function layoutGridLanes(
         child.intrinsicMinContent = -1;
         child.intrinsicMaxContent = -1;
         layoutItem(item, contentWidth, ctx, NaN, true);
+      } else if (subgridded[i] && Number.isFinite(contentWidth)) {
+        // A subgrid of the lanes is laid out across them before it is
+        // placed, in the lanes it was measured against, the first where it
+        // has no line of its own; it is laid out again in the lanes it was
+        // placed in, sized, which its rows are (CSS Grid 3, 3.2). An item of
+        // it `height: 100%` with a ratio was as wide as the first lane made
+        // it, in a lane twice as tall (WPT's
+        // row-auto-placed-subgrid-inherited-tracks-001)
+        laneSubgridPlaced(
+          child,
+          'rows',
+          sizes,
+          lefts,
+          kept,
+          from,
+          span,
+          gridGap,
+        );
+        child.percentHeightBase = area;
+        layoutItem(item, contentWidth, ctx, NaN, true);
       }
     } else {
       item.col = from;

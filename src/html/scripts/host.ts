@@ -2441,7 +2441,9 @@ function declarationsIn(block: string | null | undefined) {
   if (!block) return [];
   const out = parseDeclarations(block).flatMap((d) => {
     d = legacyNamed(d);
-    const value = tidyValue(d.value);
+    // a custom property's value is serialized exactly as it was written
+    // (CSS Variables 1, 2.4): its `url()` tokens, numbers and strings too
+    const value = d.custom ? d.value : tidyValue(d.value);
     // `font` and `font-variant` are their longhands, as `cssText` and the
     // attribute write them back (`collapseFonts`)
     if (d.prop === 'font' || d.prop === 'font-variant') {
