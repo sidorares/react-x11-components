@@ -102,7 +102,7 @@ function uaText(look: RootLook): string {
 html, body, div, p, h1, h2, h3, h4, h5, h6, ol, ul, li, dl, dt, dd,
 blockquote, pre, hr, table, form, fieldset, figure, figcaption, address,
 article, aside, footer, header, hgroup, main, nav, section, details,
-summary, dir, menu, center, marquee, dialog {
+summary, dir, menu, center, marquee, dialog, search {
   display: block;
 }
 /* <map> is inline (HTML 15.3.1), so an <area> in it the author gives a
@@ -147,11 +147,16 @@ rt {
    own (HTML 15.3.1) */
 slot { display: contents; }
 
-/* HTML's bidi rules for the two elements that are about it: <bdi> takes
-   its first strong letter's direction, and <bdo> overrides. The \`dir\`
-   attribute's isolation is a presentational hint (\`hints\`), where the
-   attribute is read already, rather than a selector every element tries */
-bdi { unicode-bidi: plaintext; }
+/* HTML's bidi rules for the two elements that are about it: a <bdi> is
+   isolated, its direction its first strong letter's (a hint,
+   \`autoDirected\`), and a <bdo> overrides, whatever its \`dir\` says. The
+   \`dir\` attribute's isolation is a presentational hint (\`hints\`), where
+   the attribute is read already, rather than a selector every element
+   tries. HTML 15.3.3 to 15.3.8 isolate the block-level elements too, which
+   waits for an isolated inline box's geometry: its contents are laid out
+   as a piece of their own, whose last white space hangs, so an \`li\` set
+   inline would start a space early, over the one before it */
+bdi { unicode-bidi: isolate; }
 bdo { unicode-bidi: isolate-override; }
 
 /* the theme's colour and font are the root's (\`initialStyle\`), and the
