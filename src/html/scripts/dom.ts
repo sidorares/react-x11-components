@@ -9694,6 +9694,9 @@ export function installDom(
     if (canvasSeen) return;
     canvasSeen = true;
     for (const ask of streamVideos) keepStreamFrames(ask);
+    // and an `<img>` of an SVG image is a raster before its `load`, for a
+    // canvas to draw (`HtmlViewNode.canvasSeen`)
+    call('canvasSeen');
   }
 
   /**

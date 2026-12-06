@@ -1995,9 +1995,16 @@ them, and to another peer the host can reach.
   is on, and its nearest pixel where it is off; a canvas drawn onto itself
   is read as it was before the draw. An `<img>`'s pixels are the host's
   decoded raster, for an image of the document's origin or one CORS let
-  through (see "A canvas keeps `origin-clean`"); an SVG image is no raster
-  and draws nothing yet, and one still on its way draws nothing, as HTML
-  has it.
+  through (see "A canvas keeps `origin-clean`"), and one still on its way
+  draws nothing, as HTML has it.
+  An SVG image is drawn from a raster of it at its natural size, made before
+  its `load` in a document whose script has made a canvas or that holds one,
+  and for an `<img>` in no document; elsewhere it draws nothing.
+  Its `:target` is the fragment its request carried to where it landed, a
+  redirect's own where its `Location` had one (Fetch 4.4).
+  Drawn larger than its natural size it is that raster scaled, so a
+  `createImageBitmap` with a `resizeWidth` past it comes out soft, where a
+  browser draws the drawing again at that size.
 - **A context's colours are CSS's** (`css/color.ts`, through the host's
   `color` and `canvasColor` ops): what the cascade refuses a context
   ignores, `currentColor` is the canvas's `color` as it is set and black

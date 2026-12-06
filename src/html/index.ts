@@ -1951,6 +1951,7 @@ export function makeHtmlHandle(
     selectionKey: () => nodeRef.current?.selectionKey() ?? '',
     hoverAgain: () => nodeRef.current?.hoverAgain(),
     fragmentShown: (url: string) => nodeRef.current?.fragmentShown(url),
+    canvasSeen: () => nodeRef.current?.canvasSeen(),
     hoverOn: (element) => nodeRef.current?.hoverOn(element),
     pointIn: (how, element, x, y) =>
       nodeRef.current?.pointIn(how, element, x, y) ?? null,

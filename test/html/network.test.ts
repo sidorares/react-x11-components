@@ -1194,6 +1194,46 @@ test('a secure page’s image redirected to an insecure URL is asked for securel
   assert.deepEqual(asked, [`${site}/hop1`, `${site}/landed1`, `${site}/hop2`]);
 });
 
+test('an image redirected lands at the fragment it carried, or at the one its Location names', async (t) => {
+  // Fetch 4.4, "HTTP-redirect fetch", step 13: a `Location` with no
+  // fragment takes the request's, and an SVG image's `:target` is where it
+  // landed, which WPT's subresource-fragments reads
+  const site = 'https://site.example';
+  t.mock.method(globalThis, 'fetch', async (input: string | URL) => {
+    const url = new URL(String(input));
+    if (url.pathname === '/hop') {
+      return new Response(null, {
+        status: 302,
+        headers: { location: url.searchParams.get('to') ?? '/' },
+      });
+    }
+    return new Response('<svg xmlns="http://www.w3.org/2000/svg"/>', {
+      status: 200,
+      headers: { 'content-type': 'image/svg+xml' },
+    });
+  });
+  const network = new HtmlNetwork({ connectTimeout: null });
+  const resources = network.resources(`${site}/page`);
+  const landed = async (url: string) => {
+    const image = await resources({
+      url,
+      kind: 'image',
+      element: new Element('img', {}),
+    });
+    return image && 'url' in image ? image.url : null;
+  };
+  assert.equal(
+    await landed(`${site}/hop?to=/a.svg#green`),
+    `${site}/a.svg#green`,
+    'its own',
+  );
+  assert.equal(
+    await landed(`${site}/hop?to=/b.svg%23green#red`),
+    `${site}/b.svg#green`,
+    "the Location's over its own",
+  );
+});
+
 test('a secure page’s script redirected to an insecure URL is upgraded by the asker before Mixed Content looks, as upgrade-insecure-requests does', async (t) => {
   // WPT's upgrade-insecure-requests `cross-http-downgrade` worklet cases:
   // since each hop was held to Mixed Content (#2262), a hop to `http:` was

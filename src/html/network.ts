@@ -1241,8 +1241,8 @@ export class HtmlNetwork {
     let policy = metadata?.referrerPolicy ?? '';
     // the fragment the request carries on: a redirect's own, where its
     // `Location` has one, else the one it had (Fetch 4.4, "HTTP-redirect
-    // fetch", step 13), which a navigation lands at and a response's URL
-    // never says
+    // fetch", step 13), which a navigation lands at, and an image's
+    // `:target` is, and a response's URL never says
     let fragment = hashOf(url);
     for (let hop = 0; ; hop += 1) {
       const sending =
@@ -1350,7 +1350,10 @@ export class HtmlNetwork {
         const landed = response.url || at;
         return answered(
           response,
-          metadata?.mode === 'navigate' && fragment && hop > 0
+          (metadata?.mode === 'navigate' ||
+            metadata?.destination === 'image') &&
+            fragment &&
+            hop > 0
             ? landed.split('#')[0] + fragment
             : landed,
           hop > 0 || response.redirected,
