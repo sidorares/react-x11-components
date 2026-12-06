@@ -7612,6 +7612,11 @@ across then down, a side before its offset and an axis it leaves out `center`,
 so `top 17px right 18px` is `right 18px top 17px`; and `background-position-x`
 and `-y` on their own axes, logical sides among them.
 `background-image` and the `background` shorthand are kept as written.
+`box-shadow` is kept a shadow at a time in the order Chromium writes one, its
+colour, its offsets, its blur and spread where said, then `inset`, `0` as
+`0px`, so `inset 1px 2px red` is `red 1px 2px inset`; a percentage, inside a
+math function as much as out of one, is no shadow's, and a shadow with a
+`var()` is kept as written.
 
 **`corner-shape`** (CSS Borders 4) draws a corner's radii in another curve:
 `round`, `squircle`, `bevel`, `scoop`, `notch`, `square`, or `superellipse()`
@@ -8838,6 +8843,9 @@ An ellipse's `rx` or `ry` that is `auto`, missing or negative is its other
 radius, and so is a rectangle's (SVG 2, 10.3 and 10.4), and a geometry property
 in an element's `style`, `style="rx: 40px"`, is drawn over its attribute and a
 rule's.
+A shape's `pathLength` scales its `stroke-dasharray` and
+`stroke-dashoffset`, in an attribute or a rule, by its outline's length over
+it, and a `pathLength` of 0 draws the stroke whole (SVG 2, 9.4.3).
 A percentage in its geometry is of its viewport, and so is one in a math
 function there — `width="calc(100% - 1px)"`, `min()`, `max()` and `clamp()` of
 a percentage and absolute lengths, as a geometry property's

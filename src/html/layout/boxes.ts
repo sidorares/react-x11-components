@@ -1555,6 +1555,9 @@ export interface BuildOptions {
    *  placeholder. `style` is the element's, as it is being built: an
    *  image is as its file stores it under `image-orientation: none`. */
   imageSize(el: Element, style?: ComputedStyle): IntrinsicSize | null;
+  /** Whether an `<img>`'s image could not be had: its request failed, and
+   *  nothing it shows will come. */
+  imageBroken?(el: Element): boolean;
   /** Whether what an `<object>` or an `<embed>` names is a document, which
    *  it shows as a frame, rather than its fallback content. */
   holdsDocument?(el: Element): boolean;
@@ -4806,6 +4809,18 @@ class Builder {
               ? 'image'
               : 'button'
             : replacedKind(el, tag);
+    // An `<img>` whose image could not be had and that says what it is
+    // (HTML 15.4.2, "images"): a phrasing element of its alt text, as
+    // Chromium and Gecko draw one, where it was an empty box of no size
+    // (WPT's img-empty-alt-replaced). One with no `alt` is a box an icon's
+    // size (`_replaced`), and one of `alt=""` represents nothing.
+    const brokenAlt =
+      replaced === 'image' &&
+      tag === 'img' &&
+      !this._options.imageSize(el) &&
+      this._options.imageBroken?.(el)
+        ? (attr(el, 'alt') ?? null)
+        : null;
     // and what a document came to has what it will have: listed, it was
     // news at every image after it
     if (
@@ -4824,7 +4839,7 @@ class Builder {
     // the palette's widget, whose look and size would be the window's.
     const drawn = replaced !== 'none' && drawnControl(el, style);
     const drawnButton = drawn && replaced === 'button';
-    if (replaced !== 'none' && !drawn) {
+    if (replaced !== 'none' && !drawn && !brokenAlt) {
       this._replaced(el, tag, replaced, style, into);
       return;
     }
@@ -5096,7 +5111,8 @@ class Builder {
         this._firstLetter = search;
       }
       this._pseudo(el, 'before', style, box);
-      this._children(el, box, style, childInFlex, el, key);
+      if (brokenAlt) this._textNode(brokenAlt, box, style, el);
+      else this._children(el, box, style, childInFlex, el, key);
       this._pseudo(el, 'after', style, box);
       this._scrollButtons(el, style, into);
       this._scrollMarkers(el, style, box, into);
@@ -5151,6 +5167,26 @@ class Builder {
       if (loaded) {
         setIntrinsics(box, loaded, scale);
         if (this._options.sizePending?.(el)) this._awaiting.push(box);
+      } else if (
+        tag === 'img' &&
+        attr(el, 'alt') === undefined &&
+        this._options.imageBroken?.(el)
+      ) {
+        // one that could not be had and says nothing of what it is: a box
+        // of the icon a browser draws for it, 16 pixels square as
+        // Chromium's, where its attributes give it no size (HTML 15.4.2),
+        // and nothing more to wait for
+        const sized = this._options.cascade.dimensionSource?.(el) ?? el;
+        const given = awaitedIntrinsics(sized, scale);
+        box.intrinsic =
+          given.width || given.height
+            ? given
+            : {
+                width: BROKEN_ICON * scale,
+                height: BROKEN_ICON * scale,
+                missing: 0,
+                ratio: 1,
+              };
       } else {
         // An image that has not arrived still needs a box, or the document
         // reflows under the reader when it does. The attributes are the
@@ -7328,6 +7364,10 @@ export function intrinsicsOf(
 /** An image box's intrinsic size while its image has not arrived: what
  *  the `width` and `height` of `sized` say, its own or the `<source>`'s
  *  its `<picture>` chose (`dimensionSource`), and no size without them. */
+/** The side of the icon a broken image with no `alt` is drawn as, in CSS
+ *  pixels: Chromium's. */
+const BROKEN_ICON = 16;
+
 export function awaitedIntrinsics(
   sized: Element,
   scale: number,

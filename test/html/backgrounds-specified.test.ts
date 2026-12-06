@@ -96,3 +96,28 @@ test("a mask layer's longhands take what CSS Masking 1 says, and a prefixed oper
   assert.strictEqual(specifiedValue('mask-origin', 'fill-box'), 'fill-box');
   assert.strictEqual(specifiedValue('-webkit-mask-clip', 'no-clip'), 'no-clip');
 });
+
+test('a box shadow is its colour, its lengths and inset, in that order, whatever order it was written in', () => {
+  assert.equal(kept('box-shadow', 'inset 1px 2px red'), 'red 1px 2px inset');
+  assert.equal(
+    kept('box-shadow', 'inset 1px -2px, -3px 4px red'),
+    '1px -2px inset, red -3px 4px',
+  );
+  assert.equal(
+    kept('box-shadow', '-4px 4px 0 0 green'),
+    'green -4px 4px 0px 0px',
+  );
+  assert.equal(
+    kept('box-shadow', 'inset #f00 4px -4px'),
+    'rgb(255, 0, 0) 4px -4px inset',
+  );
+  assert.equal(kept('box-shadow', '1px 1px calc(-1px)'), '1px 1px calc(-1px)');
+  assert.equal(kept('box-shadow', 'NONE'), 'none');
+  // and what no shadow is, refused as the cascade refuses it
+  assert.equal(kept('box-shadow', '1px calc(2px + 2%)'), null);
+  assert.equal(kept('box-shadow', '1px 2px -3px'), null);
+  assert.equal(kept('box-shadow', 'red 1px 2px blue'), null);
+  assert.equal(kept('box-shadow', 'none, 1px 2px'), null);
+  assert.equal(kept('box-shadow', 'inherit'), undefined);
+  assert.equal(kept('box-shadow', 'var(--s) 1px 2px'), undefined);
+});

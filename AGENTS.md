@@ -1791,6 +1791,20 @@ selector; never anything inside `:not()`. Anything new that reads the
 buckets reads `byAttr` and `rootRules` too — `names`, `_matchInto`,
 `_shareable` — or a rule filed there is never asked.
 
+**A document in quirks mode matches an id and a class with no regard to
+ASCII case** (HTML's "case-sensitivity of selectors"; `Cascade.quirks`,
+`NameCase`). css-select is told so (`quirksMode`), and every table that keys
+a rule by an id or a class files it folded and is asked folded: the index's
+buckets and what shares no style (`RuleIndex.fold`, through `key`), the names
+a rule asks of an ancestor (`_needsOf`, `_ownAsked`, and a drawing's
+`note`), a `:has()`'s anchors (`ChangeAnchors`) and what a change of a class
+or an id reaches (`MutationRules.folded`). **Anything new that keys a rule by
+an id or a class folds both sides or neither**: folded on one side alone,
+`.Foo` is no rule of `class="Foo"`. A page's own query folds as well, where
+the realm's document is in quirks mode (`_quirksQueries`): finding the
+document a scope is in is a walk up, and a query is asked thousands of times
+a load.
+
 **A rule says where it was written, and the parser is what keeps that
 true.** `StyleRule.at` is the offset of its selector in the text the sheet
 was parsed from, comments and all, for a developer's tools
@@ -7977,6 +7991,7 @@ property's** (`css/font-face-descriptors.ts`, CSS Fonts 4, 4).
 A rule's `style` reads, sets and serializes them through it (`faceDeclarations` in `scripts/host.ts`), what is none of it dropped, as a declaration is.
 `declarationsIn` holds a declaration to its property, which refused `font-weight: auto` and every range, and kept `src: local(A) dummy()`.
 `FontFace`'s `style`, `weight` and `stretch` write what the rule wrote (`FontFaceRule.written`), a range in the order written, where what matching reads is in order and an oblique an italic.
+`unicode-range` is read over the tokens a tokenizer makes of it (`urangesOf`, CSS Syntax 3, 7.1), never over its text: `u+0a` is an identifier and a dimension, `u+1e-20` a number in scientific notation, and a comment may stand between any two.
 The cascade loads faces by `parseFontFace`, which takes more than the grammar does.
 So **anything new a face is matched or loaded by is read in `parseFontFace`, and anything new a page reads of a rule goes through the grammar**, or the two come apart in what a page is told.
 

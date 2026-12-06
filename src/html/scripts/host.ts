@@ -12996,8 +12996,19 @@ export class DomHost {
    */
   private _query(selector: string, scope: AnyNode): (el: Element) => boolean {
     const keeps = !QUERY_SCOPED.test(selector) && !KEEPS_ANSWERS.test(selector);
-    const xml = anyXmlDocuments() && this._xml.has(this._ownerOf(scope));
-    const queries = xml ? this._xmlQueries : this._queries;
+    // an id and a class match with no regard to ASCII case in a document in
+    // quirks mode, as the cascade matches them there: worked out by a walk
+    // up from the scope only where the realm's own document is in it, since
+    // a query is asked thousands of times a load
+    const walks = anyXmlDocuments() || isQuirksDocument(this.document);
+    const owner = walks ? this._ownerOf(scope) : this.document;
+    const xml = anyXmlDocuments() && this._xml.has(owner);
+    const quirks = !xml && isQuirksDocument(owner);
+    const queries = xml
+      ? this._xmlQueries
+      : quirks
+        ? this._quirksQueries
+        : this._queries;
     const kept = keeps ? queries.get(selector) : undefined;
     if (kept) return kept;
     // a list of bare type names is a lookup of the element's, as css-select
@@ -13030,6 +13041,7 @@ export class DomHost {
     const options = {
       ...this._queryOptions(),
       ...(xml && XML_QUERY),
+      ...(quirks && { quirksMode: true }),
       cacheResults: !keeps,
     };
     const compiled = (text: string): ((el: Element) => boolean) =>
@@ -13076,6 +13088,7 @@ export class DomHost {
   }
   private readonly _queries = new Map<string, (el: Element) => boolean>();
   private readonly _xmlQueries = new Map<string, (el: Element) => boolean>();
+  private readonly _quirksQueries = new Map<string, (el: Element) => boolean>();
 
   /** Whether a node is in a `<template>`'s content. */
   private _inTemplate(node: AnyNode): boolean {
@@ -16404,6 +16417,7 @@ export class DomHost {
         [],
         null,
         this._xml.has(doc),
+        isQuirksDocument(doc),
       );
       cascade.frameElement = this._frameOf.get(doc) ?? null;
       kept = { key, cascade };

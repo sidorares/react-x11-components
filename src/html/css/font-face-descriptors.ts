@@ -50,6 +50,8 @@ export function faceDescriptor(
     case 'descent-override':
     case 'line-gap-override':
       return v.toLowerCase() === 'normal' ? 'normal' : percentageOf(v);
+    case 'unicode-range':
+      return urangesOf(v);
     case 'font-display': {
       const word = v.toLowerCase();
       return /^(?:auto|block|swap|fallback|optional)$/.test(word) ? word : null;
@@ -364,3 +366,167 @@ function techOf(inner: string): string | null {
     ? words.join(', ')
     : null;
 }
+
+/**
+ * `unicode-range`: a list of `<urange>`s, each read as CSS Syntax 3, 7.1
+ * has it, from the tokens a tokenizer makes of it — `u+a` is an identifier,
+ * a delimiter and an identifier, `u+0a` an identifier and a dimension — and
+ * written `U+` and its hex, `-` and the end's where the end is another.
+ */
+function urangesOf(value: string): string | null {
+  const tokens = urangeTokens(value);
+  if (!tokens) return null;
+  const out: string[] = [];
+  let item: UrangeToken[] = [];
+  for (const token of [...tokens, COMMA]) {
+    if (token.kind !== 'comma') {
+      item.push(token);
+      continue;
+    }
+    // white space around a `<urange>` and none in it
+    while (item[0]?.kind === 'space') item.shift();
+    while (item[item.length - 1]?.kind === 'space') item.pop();
+    const range = urangeOf(item);
+    if (!range) return null;
+    const [start, end] = range;
+    const hex = (n: number): string => n.toString(16).toUpperCase();
+    out.push(start === end ? `U+${hex(start)}` : `U+${hex(start)}-${hex(end)}`);
+    item = [];
+  }
+  return out.join(', ');
+}
+
+/** A token as a `<urange>` is read from: the text it was read from, and of
+ *  an identifier, a number and a dimension their kind. */
+interface UrangeToken {
+  kind: 'ident' | 'number' | 'dimension' | 'delim' | 'space' | 'comma';
+  text: string;
+}
+
+const COMMA: UrangeToken = { kind: 'comma', text: ',' };
+
+/**
+ * The tokens of a value as CSS Syntax 3, 4.3 makes them, as far as a
+ * `<urange>` needs: comments go, and what is no identifier, number,
+ * dimension, delimiter, white space or comma makes it null.
+ */
+function urangeTokens(value: string): UrangeToken[] | null {
+  const n = value.length;
+  const out: UrangeToken[] = [];
+  const digit = (i: number): boolean => i < n && /[0-9]/.test(value[i]);
+  const nameStart = (i: number): boolean =>
+    i < n && (/[A-Za-z_]/.test(value[i]) || value.charCodeAt(i) >= 0x80);
+  const escape = (i: number): boolean =>
+    value[i] === '\\' && i + 1 < n && value[i + 1] !== '\n';
+  const startsIdent = (i: number): boolean =>
+    nameStart(i) ||
+    escape(i) ||
+    (value[i] === '-' &&
+      (nameStart(i + 1) || value[i + 1] === '-' || escape(i + 1)));
+  const startsNumber = (i: number): boolean => {
+    const at = value[i] === '+' || value[i] === '-' ? i + 1 : i;
+    return digit(at) || (value[at] === '.' && digit(at + 1));
+  };
+  // a name, its escapes in it, from `i`; where it ends
+  const name = (i: number): number => {
+    while (i < n) {
+      if (nameStart(i) || digit(i) || value[i] === '-') i += 1;
+      else if (escape(i)) {
+        const hex = /^[0-9a-fA-F]{1,6}[ \t\n\r\f]?/.exec(value.slice(i + 1));
+        i += 1 + (hex ? hex[0].length : 1);
+      } else break;
+    }
+    return i;
+  };
+  let i = 0;
+  while (i < n) {
+    const c = value[i];
+    const from = i;
+    if (c === '/' && value[i + 1] === '*') {
+      const end = value.indexOf('*/', i + 2);
+      i = end < 0 ? n : end + 2;
+    } else if (/[ \t\n\r\f]/.test(c)) {
+      while (i < n && /[ \t\n\r\f]/.test(value[i])) i += 1;
+      out.push({ kind: 'space', text: ' ' });
+    } else if (c === ',') {
+      i += 1;
+      out.push(COMMA);
+    } else if (startsNumber(i)) {
+      if (c === '+' || c === '-') i += 1;
+      while (digit(i)) i += 1;
+      if (value[i] === '.' && digit(i + 1)) {
+        i += 1;
+        while (digit(i)) i += 1;
+      }
+      if (
+        (value[i] === 'e' || value[i] === 'E') &&
+        (digit(i + 1) ||
+          ((value[i + 1] === '+' || value[i + 1] === '-') && digit(i + 2)))
+      ) {
+        i += 2;
+        while (digit(i)) i += 1;
+      }
+      if (value[i] === '%') return null;
+      const unit = startsIdent(i);
+      if (unit) i = name(i);
+      out.push({
+        kind: unit ? 'dimension' : 'number',
+        text: value.slice(from, i),
+      });
+    } else if (startsIdent(i)) {
+      i = name(i);
+      // a function, a `url()`, is none of a `<urange>`'s
+      if (value[i] === '(') return null;
+      out.push({ kind: 'ident', text: value.slice(from, i) });
+    } else if (/["'()[\]{};\\]/.test(c)) {
+      return null;
+    } else {
+      i += 1;
+      out.push({ kind: 'delim', text: c });
+    }
+  }
+  return out;
+}
+
+/**
+ * A `<urange>`'s start and end, or null where it is none (CSS Syntax 3,
+ * 7.1): `u` and one of its six shapes of tokens, and the text they were
+ * read from after the `u` a `+`, one to six hex digits and `?`s, and with
+ * no `?` maybe a `-` and one to six more; no more than U+10FFFF, and no
+ * end before its start.
+ */
+function urangeOf(tokens: readonly UrangeToken[]): [number, number] | null {
+  const [u, ...rest] = tokens;
+  if (u?.kind !== 'ident' || unescapeText(u.text).toLowerCase() !== 'u') {
+    return null;
+  }
+  const shape = rest
+    .map((t) => (t.kind === 'delim' ? t.text : t.kind))
+    .join(' ');
+  if (!URANGE_SHAPE.test(shape)) return null;
+  const text = rest.map((t) => t.text).join('');
+  const hex = /^\+([0-9a-fA-F]*)(\?*)(?:-([0-9a-fA-F]*))?$/.exec(text);
+  if (!hex) return null;
+  const [, digits, wild, after] = hex;
+  const first = digits + wild;
+  if (!first || first.length > 6) return null;
+  let start: number;
+  let end: number;
+  if (wild) {
+    if (after !== undefined) return null;
+    start = parseInt(first.replace(/\?/g, '0'), 16);
+    end = parseInt(first.replace(/\?/g, 'F'), 16);
+  } else {
+    start = parseInt(digits, 16);
+    if (after === undefined) end = start;
+    else if (!after || after.length > 6) return null;
+    else end = parseInt(after, 16);
+  }
+  return start > 0x10ffff || end > 0x10ffff || start > end
+    ? null
+    : [start, end];
+}
+
+/** The six shapes of a `<urange>`'s tokens after its `u`. */
+const URANGE_SHAPE =
+  /^(?:\+ ident(?: \?)*|dimension(?: \?)*|number(?: \?)*|number dimension|number number|\+(?: \?)+)$/;
