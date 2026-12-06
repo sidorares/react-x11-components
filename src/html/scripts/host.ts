@@ -16260,7 +16260,7 @@ export class DomHost {
       // or under `display: none`, has no box, and is passed over for the
       // candidates after it. An `<area>` is drawn as its image is, and has
       // no box of its own; and with no layout yet, the candidate waits
-      if (documentHolding(el) === this.document && tagOf(el) !== 'area') {
+      if (holder === this.document && tagOf(el) !== 'area') {
         const rendered = this._rendered(el);
         if (rendered === null) {
           list.unshift(el);
