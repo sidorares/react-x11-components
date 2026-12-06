@@ -691,6 +691,28 @@ function placeRows(
     }
   }
 
+  // A row group's own height is a least height as a table's is: what its
+  // rows come short of it goes to them, its percentages of the group's
+  // (`growRows`), as Blink and Gecko share it (WPT's css-tables/tentative/
+  // tbody-height-redistribution)
+  const { groups } = grid;
+  let groupSizing: RowSizing[] | null = null;
+  for (let r = 0; r < rows.length && r < cut;) {
+    const group = groups[r];
+    let last = r;
+    while (last + 1 < rows.length && groups[last + 1] === group) last += 1;
+    const height = group ? resolveOrNull(group.style.height, NaN) : null;
+    if (height !== null && last < cut) {
+      let sum = rowSpacing * (last - r);
+      for (let i = r; i <= last; i += 1) sum += rowHeight[i];
+      if (height > sum) {
+        groupSizing ??= rowSizing(rows, cells);
+        growRows(rowHeight, groupSizing, height - sum, height, r, last);
+      }
+    }
+    r = last + 1;
+  }
+
   // What the rows come to before any height is shared out to them, the
   // spacing above, below and between them in (`TABLE_CONTENT`)
   let rowsOwn = rowSpacing;
