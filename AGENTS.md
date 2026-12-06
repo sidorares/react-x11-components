@@ -11275,6 +11275,15 @@ is kept of how far a container reaches (`extentOf`) is forgotten only by a
 layout, so **anything new that changes a transform without one calls
 `forgetExtentsAround`**, as a restyle in place does, or `scrollWidth` reads
 where the box was drawn before.
+And **only a scroll container has in-flow bounds** (`reachOf`'s `inflow`,
+CSS Overflow 3, 2.2, as Blink unites them): its children's margin boxes,
+the end padding past them and a grid's tracks. An `overflow: visible` or a
+`clip` box's `scrollWidth` is its children's border boxes and what they
+hold. A vertical scroll container's children are in its frame, so
+`frameBounds` counts their margin boxes there, through `marginsPutBack`,
+since a `vertical-lr` frame put its blocks back across after laying them
+out with the margins the other way round. Anything new that counts a
+margin in a frame reads it so.
 
 Three things sit on that. **A sticky box is placed again at every scroll
 of its container and after every layout** (`restickWithin`,
