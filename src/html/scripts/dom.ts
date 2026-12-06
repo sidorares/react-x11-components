@@ -12505,22 +12505,49 @@ export function installDom(
     get outerHTML(): string {
       return String(call('html', this._id, true));
     }
+    // HTML 8.5's: an element with no parent is left as it is, and one whose
+    // parent is a document cannot be replaced
     set outerHTML(v: Any) {
-      call(
-        'adjacent',
-        this._id,
-        'beforebegin',
-        trustedString(v === null ? '' : v, 'TrustedHTML', 'Element outerHTML'),
+      const markup = trustedString(
+        v === null ? '' : v,
+        'TrustedHTML',
+        'Element outerHTML',
       );
+      const parent = this.parentNode;
+      if (!parent) return;
+      if (parent.nodeType === 9) {
+        throw new DOMException(
+          "Failed to set the 'outerHTML' property on 'Element': This element's parent is of type '#document'.",
+          'NoModificationAllowedError',
+        );
+      }
+      call('adjacent', this._id, 'beforebegin', markup);
       call('remove', this._id);
     }
+    // HTML 8.5: the position first, and nothing beside an element with no
+    // parent or a document's
     insertAdjacentHTML(where: Any, html: Any): void {
-      call(
-        'adjacent',
-        this._id,
-        str(where).toLowerCase(),
-        trustedString(html, 'TrustedHTML', 'Element insertAdjacentHTML'),
+      const markup = trustedString(
+        html,
+        'TrustedHTML',
+        'Element insertAdjacentHTML',
       );
+      const position = str(where).replace(/[A-Z]/g, (c) => c.toLowerCase());
+      if (position === 'beforebegin' || position === 'afterend') {
+        const parent = this.parentNode;
+        if (!parent || parent.nodeType === 9) {
+          throw new DOMException(
+            `Failed to execute 'insertAdjacentHTML' on 'Element': ${parent ? "The element's parent is of type '#document'." : 'The element has no parent.'}`,
+            'NoModificationAllowedError',
+          );
+        }
+      } else if (position !== 'afterbegin' && position !== 'beforeend') {
+        throw new DOMException(
+          `Failed to execute 'insertAdjacentHTML' on 'Element': The value provided ('${str(where)}') is not one of 'beforeBegin', 'afterBegin', 'beforeEnd', or 'afterEnd'.`,
+          'SyntaxError',
+        );
+      }
+      call('adjacent', this._id, position, markup, true);
     }
     insertAdjacentText(where: Any, text: Any): void {
       this.insertAdjacentElement(where, document.createTextNode(text));
@@ -31003,6 +31030,7 @@ export function installDom(
       const json = sanitizerJson(options, false, 'parseHTMLUnsafe');
       const doc = wrap(Number(call('parseDocument', str(html), json)));
       doc._ownUrl = 'about:blank';
+      doc._ready = 'complete';
       return doc;
     }
     /** `Document.parseHTML` (HTML 8.5.1): as `parseHTMLUnsafe`, sanitized
@@ -31011,6 +31039,7 @@ export function installDom(
       const json = sanitizerJson(options, true, 'parseHTML');
       const doc = wrap(Number(call('parseDocument', str(html), json)));
       doc._ownUrl = 'about:blank';
+      doc._ready = 'complete';
       return doc;
     }
     get documentURI(): string {
@@ -34316,6 +34345,9 @@ export function installDom(
   };
   const madeBlank = (doc: Any): Any => {
     doc._blank = true;
+    // no document of its own is loading (HTML 3.1.1, "current document
+    // readiness", which is "complete" until a parser's says otherwise)
+    doc._ready = 'complete';
     return doc;
   };
   Object.defineProperty(Document.prototype, 'nodeName', {
@@ -39000,6 +39032,12 @@ export function installDom(
   /** `DOMParser`: markup made a document of its own, as
    *  `createHTMLDocument` makes one — HTML only, and its scripts never run. */
   class DOMParser {
+    declare _document: Any;
+    constructor() {
+      // the document of its global, whose URL what it parses is at, which a
+      // method of another realm's called on it reads too
+      Object.defineProperty(this, '_document', { value: document });
+    }
     parseFromString(markup: Any, type: Any): Any {
       markup = trustedString(
         markup,
@@ -39007,8 +39045,15 @@ export function installDom(
         'DOMParser parseFromString',
       );
       const kind = str(type);
+      // at the URL of the document of the parser's global, but not at its
+      // base, and done loading (DOM Parsing 2.1; HTML 3.1.1)
+      const made = (doc: Any): Any => {
+        doc._ownUrl = (this?._document ?? document).URL;
+        doc._ready = 'complete';
+        return doc;
+      };
       if (kind === 'text/html') {
-        return wrap(Number(call('parseDocument', str(markup))));
+        return made(wrap(Number(call('parseDocument', str(markup)))));
       }
       if (
         kind !== 'text/xml' &&
@@ -39020,11 +39065,11 @@ export function installDom(
           `Failed to execute 'parseFromString' on 'DOMParser': The provided value '${kind}' is not a valid enum value of type DOMParserSupportedType.`,
         );
       }
-      const made = wrap(Number(call('parseXml', str(markup), kind)));
+      const xml = made(wrap(Number(call('parseXml', str(markup), kind))));
       // what a parser makes is a `Document`: an `XMLDocument` is
       // `createDocument`'s
-      Object.setPrototypeOf(made, Document.prototype);
-      return made;
+      Object.setPrototypeOf(xml, Document.prototype);
+      return xml;
     }
   }
   /** `XMLSerializer` (DOM Parsing and Serialization, 3.2). */

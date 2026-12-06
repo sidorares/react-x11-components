@@ -290,6 +290,47 @@ test('rotate, scale and transform-origin are read', async () => {
   assert.deepStrictEqual(style('p').transformOrigin, [0, 0]);
 });
 
+test("a math function in rotate, scale and transform reads a length in it in the element's units", async () => {
+  // WPT's transform-with-sign-function and the math-function interpolation
+  // tests: sign(1em - 1px) is a number, which only the element's units say
+  const { node } = await render(
+    '<div id="a" style="rotate:calc(sign(20rem - 20px) * 180deg)"></div>' +
+      '<div id="b" style="scale:calc(200% * sign(1em - 1px)) calc(1 + sign(1em - 1px))"></div>' +
+      '<div id="c" style="transform:skewX(calc(sign(1em - 1px) * 2deg)) ' +
+      'scale(calc(2 * sign(1em - 1px)))"></div>' +
+      '<div id="d" style="rotate:calc(sign(1em - 1px) * 2) 0 0 calc(sign(1em - 1px) * 2deg)"></div>' +
+      '<div id="e" style="transform:matrix(calc(sign(1em - 1px) * 2), 0, 0, 1, 0, 0)"></div>' +
+      '<div id="f" style="font-size:0;rotate:calc(sign(1em - 1px) * 30deg)"></div>' +
+      '<div id="g" style="scale:calc(2 * 1px)"></div>',
+  );
+  const el = view(node);
+  const style = (id: string) => (boxOf(el, id) as Styled).style;
+  assert.deepStrictEqual(style('a').rotate, { kind: 'rotate', angle: 180 });
+  assert.deepStrictEqual(style('b').scale, [2, 2, 1]);
+  assert.deepStrictEqual(
+    style('c').transform?.map((fn) => ('fn' in fn ? fn.fn : fn)),
+    [
+      { kind: 'skew', x: 2, y: 0 },
+      { kind: 'scale', x: 2, y: 2 },
+    ],
+  );
+  assert.deepStrictEqual(style('d').rotate, {
+    kind: 'rotate3d',
+    x: 2,
+    y: 0,
+    z: 0,
+    angle: 2,
+  });
+  assert.deepStrictEqual(
+    style('e').transform?.map((fn) => ('matrix' in fn ? fn.matrix : fn)),
+    [[2, 0, 0, 1, 0, 0]],
+  );
+  // a font of nothing makes 1em - 1px less than nothing
+  assert.deepStrictEqual(style('f').rotate, { kind: 'rotate', angle: -30 });
+  // and a length is no factor
+  assert.strictEqual(style('g').scale, null);
+});
+
 test('a transform moves nothing but its box, by the translation it comes to', async () => {
   const { node } = await render(
     '<style>body{margin:0}div{width:40px;height:20px}</style>' +
