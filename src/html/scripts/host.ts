@@ -332,6 +332,7 @@ import {
   constraintErrors,
   copySelectedness,
   optionElements,
+  optionLabel,
   radioGroup,
   selectOf,
   selectedDefault,
@@ -10745,6 +10746,9 @@ export class DomHost {
         this._selectedChanged(this._element(a));
         return null;
       }
+      // an option's text (HTML 4.10.10, `text`), as `optionLabel` reads it
+      case 'optionText':
+        return optionLabel(this._element(a));
       case 'selectedness': {
         const el = this._element(a);
         if (el.name === 'option') return el.attribs.selected !== undefined;
