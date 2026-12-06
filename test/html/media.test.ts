@@ -824,6 +824,22 @@ test('a document of the scheme the palette is not is drawn on that scheme’s ca
     ),
     DARK_PAGE,
   );
+  // one in the body, the first in tree order, as in every engine (WPT's
+  // meta-color-scheme-single-value-in-body), and not one in a `<template>`,
+  // whose content is no part of the document
+  assert.deepStrictEqual(
+    await show(
+      '<!doctype html><html><head><style>body{margin:0}</style></head><body>' +
+        '<p id="p">x <a id="a" href="#">y</a></p>' +
+        '<meta name="color-scheme" content="dark"></body></html>',
+      'light',
+    ),
+    DARK_PAGE,
+  );
+  const templated =
+    '<template><meta name="color-scheme" content="dark"></template>' +
+    '<style>body{margin:0}</style><p id="p">x <a id="a" href="#">y</a></p>';
+  assert.deepStrictEqual((await show(templated, 'light')).canvas, []);
   // a rule over it, and a content that is no scheme
   const ruled = await show(meta('dark', ':root{color-scheme:light}'), 'light');
   assert.deepStrictEqual(ruled.canvas, []);
