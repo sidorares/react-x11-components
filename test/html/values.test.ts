@@ -1752,6 +1752,24 @@ test('the stepped, trigonometric, exponential and sign functions come to a value
   near(boxOf(view(node), 'm').width, 1440, "Apple's hero");
 });
 
+test('a registered custom property computes a tree-counting function as the element that holds it, in a keyframe as in its own declaration', async () => {
+  // CSS Values 5, 9: sibling-index() is a number of the element, and a
+  // registered property computes to its type. Never counted, the value
+  // was no time at all and read back as written
+  const { node } = await render(
+    '<style>@property --t {syntax: "<time>"; inherits: false; initial-value: 0s}' +
+      '@property --n {syntax: "<integer>"; inherits: false; initial-value: 0}' +
+      '@keyframes k { from { --t: calc(2s * sibling-index()) } to { --t: 13s } }' +
+      '#a { --n: sibling-count() } #b { animation: k 1000s step-end }</style>' +
+      '<div><p id="a">a</p><p>-</p><p id="b">b</p></div>',
+  );
+  const el = view(node);
+  const custom = (id: string, name: string) =>
+    el.customProperty(findById(el.document, id)!, name);
+  assert.strictEqual(custom('a', '--n'), '3', 'its own declaration');
+  assert.strictEqual(custom('b', '--t'), '6s', 'a keyframe');
+});
+
 test('attr() reads an attribute into any property: as a string, a number with a unit, or a value of a type, with its fallback', async () => {
   // CSS Values 5, 7.7: a substitution as var() is, of the element's
   // attribute. Untyped it is a string; a unit makes a number a dimension;
