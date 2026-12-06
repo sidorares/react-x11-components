@@ -10,6 +10,7 @@ import {
   propertyRuleText,
   readPropertyRule,
 } from '../../src/html/css/property-rule.js';
+import { matchesSyntax } from '../../src/html/css/syntax.js';
 import { preloadHtmlScripts } from '../../src/html/scripts/hook.js';
 import { SCRIPTS_CONTAINED } from '../../src/html/scripts/engine.js';
 import { scriptedPage } from './harness.js';
@@ -87,4 +88,38 @@ test('a page reads an @property rule as a CSSPropertyRule, and an invalid one is
     await page.until('text'),
     '@property --x { syntax: "<color> | none"; inherits: false; initial-value: red; }',
   );
+});
+
+nodeTest(
+  'a viewport length is computationally independent, and sign() of one is a number',
+  () => {
+    // the viewport is every element's alike, where a container is not
+    const initial = (syntax: string, value: string) =>
+      readPropertyRule(
+        `@property --a { syntax: "${syntax}"; initial-value: ${value} }`,
+      )?.initialValue ?? null;
+    assert.equal(initial('<length>', '10vw'), '10vw');
+    assert.equal(initial('<length>', '10cqw'), null);
+    assert.equal(
+      initial('<number>', 'calc(15 + (sign(100vh - 10px) * 5))'),
+      'calc(15 + (sign(100vh - 10px) * 5))',
+    );
+    assert.equal(matchesSyntax('sign(100vh - 10px)', '<number>'), true);
+    assert.equal(matchesSyntax('calc(2 * sign(1em - 1px))', '<integer>'), true);
+    assert.equal(matchesSyntax('sign(100vh - 10s)', '<number>'), false);
+  },
+);
+
+test('registerProperty takes an initial value in viewport units, and a sign() of one for a number', async () => {
+  const page = await scriptedPage(
+    '<script>function reg(name, syntax, value) {' +
+      ' try { CSS.registerProperty({ name: name, syntax: syntax,' +
+      '   initialValue: value, inherits: false }); return "ok"; }' +
+      ' catch (e) { return e.name; } }' +
+      'console.log("reg " + [' +
+      ' reg("--l", "<length>", "calc(15px + (sign(100vh - 10px) * 5px))"),' +
+      ' reg("--n", "<number>", "calc(15 + (sign(100vh - 10px) * 5))"),' +
+      ' reg("--e", "<length>", "3em")].join(" "));</script>',
+  );
+  assert.equal(await page.until('reg'), 'ok ok SyntaxError');
 });
