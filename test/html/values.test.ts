@@ -1215,6 +1215,24 @@ test('text-combine-upright computes to its keyword and inherits', async () => {
   assert.strictEqual(tcu('bad'), 'none', 'an invalid value is dropped');
 });
 
+test('getComputedStyle writes a min() or a max() of percentages as it is kept', async () => {
+  // CSS Values 4, 10.13: a percentage that cannot be resolved at computed
+  // time keeps its comparison. A `Pct` holding one read back as its sum,
+  // `0%`, which no browser writes.
+  const { node } = await render(
+    '<style>body { font-size: 10px }</style>' +
+      '<div id="a" style="text-indent: min(1%, 2%, 3%)">a</div>' +
+      '<div id="b" style="text-indent: max(20px, 10%)">b</div>' +
+      '<div id="c" style="text-indent: min(5em, max(10%, 2px))">c</div>',
+  );
+  const el = view(node);
+  const indent = (id: string) =>
+    el.computedStyle(findById(el.document, id)!)?.['text-indent'];
+  assert.strictEqual(indent('a'), 'min(1%, 2%, 3%)');
+  assert.strictEqual(indent('b'), 'max(20px, 10%)');
+  assert.strictEqual(indent('c'), 'min(50px, max(10%, 2px))');
+});
+
 test('letter-spacing and word-spacing keep a percentage in their computed value', async () => {
   // CSS Text 4, 7.2 and 7.3: a percentage of the font's size is what a
   // child inherits, so it is what getComputedStyle reads, with a length

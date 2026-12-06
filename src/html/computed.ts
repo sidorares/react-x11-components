@@ -205,14 +205,42 @@ function digits6(n: number): string {
   return Object.is(r, -0) || r === 0 ? '0' : String(r);
 }
 
-/** A computed length: pixels, a percentage, `calc()` of the two, `auto`. */
+/** A computed length: pixels, a percentage, `calc()` of the two, a
+ *  comparison with a percentage among its arguments, `auto`. */
 function len(value: Len | 'none', scale: number): string {
   if (value === 'auto' || value === 'none') return value;
   if (typeof value === 'number') return px(value, scale);
+  if (value.of) return comparedText(value.of, scale);
+  const sum = sumText(value, scale);
+  return value.px ? `calc(${sum})` : sum;
+}
+
+/** A percentage with pixels added, as the inside of a `calc()` writes it:
+ *  `10% + 30px`. */
+function sumText(value: { pct: number; px?: number }, scale: number): string {
   const pct = `${num(value.pct)}%`;
   if (!value.px) return pct;
   const sign = value.px < 0 ? '-' : '+';
-  return `calc(${pct} ${sign} ${px(Math.abs(value.px), scale)})`;
+  return `${pct} ${sign} ${px(Math.abs(value.px), scale)}`;
+}
+
+/** A `min()` or a `max()` that a percentage keeps for layout (`Pct.of`),
+ *  as CSS Values 4 serializes a computed one, each argument a sum or a
+ *  comparison of its own: `min(20px, 10%)`. */
+function comparedText(
+  of: { max: boolean; args: Len[] },
+  scale: number,
+): string {
+  const args = of.args.map((arg) =>
+    typeof arg === 'number'
+      ? px(arg, scale)
+      : arg === 'auto'
+        ? arg
+        : arg.of
+          ? comparedText(arg.of, scale)
+          : sumText(arg, scale),
+  );
+  return `${of.max ? 'max' : 'min'}(${args.join(', ')})`;
 }
 
 /** `text-decoration-inset` as it computes: `auto`, or its start and its
