@@ -1093,6 +1093,33 @@ test('a container that goes hands the query to the one above it', async () => {
   assert.strictEqual(colorOf(el, 't'), BLUE);
 });
 
+test('sibling-index() and sibling-count() in what a query compares are the container\u2019s', async () => {
+  // CSS Values 5, 9: a query's values are its container's, its place among
+  // its siblings as much as its lengths. Counted against the element that
+  // asks, #y (the only child of the second container) and #x (the first of
+  // three) answer otherwise
+  const { node } = await render(
+    '<style>body{margin:0}' +
+      '@property --n { syntax: "<length>"; inherits: false; initial-value: 0px }' +
+      '.c{container-type:inline-size;--n:200px}#a{width:100px}#b{width:200px}' +
+      '@container (width = calc(100px * sibling-index())) { .t { color: #0000ff } }' +
+      '@container style(--n: calc(100px * sibling-count())) { .t { background-color: #0000ff } }' +
+      '</style><div>' +
+      '<div id="a" class="c"><p class="t" id="x">x</p><p>-</p><p>-</p></div>' +
+      '<div id="b" class="c"><p class="t" id="y">y</p></div></div>',
+  );
+  const el = view(node);
+  const style = (id: string) => el.computedStyle(findById(el.document, id)!)!;
+  for (const id of ['x', 'y']) {
+    assert.strictEqual(style(id).color, 'rgb(0, 0, 255)', `its width, ${id}`);
+    assert.strictEqual(
+      style(id)['background-color'],
+      'rgb(0, 0, 255)',
+      `its style, ${id}`,
+    );
+  }
+});
+
 test('a name that comes answers for a query of the name', async () => {
   const el = await containerTurned(
     '<div id="o" class="c"><p><b class="u" id="t">t</b></p></div>',

@@ -8695,7 +8695,13 @@ export class Cascade {
    */
   private _counted(value: string): string {
     this._containerUnitRead = true;
-    const el = this._styling;
+    return this._countedAt(this._styling, value);
+  }
+
+  /** A value with its tree-counting functions replaced by the numbers they
+   *  come to for `el`: a container's, in what a query of it compares
+   *  (`_ask`), as much as the element being styled's. */
+  private _countedAt(el: Element | null, value: string): string {
     const siblings = el ? elementParent(el)?.children : undefined;
     if (!el || !siblings) return countTree(value, 1, 1);
     let index = 0;
@@ -8934,7 +8940,14 @@ export class Cascade {
           cq: (axis) => this._queryUnit(container, axis, zoom, reader),
           scale: this.scale * zoom,
         };
-        const len = parseLength(text, ctx);
+        // and its `sibling-index()` is the container's place (CSS Values
+        // 5, 9)
+        const len = parseLength(
+          container && hasTreeCounting(text)
+            ? this._countedAt(container, text)
+            : text,
+          ctx,
+        );
         return typeof len === 'number' ? len : null;
       },
       scroll,
@@ -8942,18 +8955,24 @@ export class Cascade {
       // and so is an attribute an `attr()` reads (CSS Values 5, 7.7)
       (text) => {
         const attr = !!container && ATTR_IN.test(text);
-        if (!attr && !hasVar(text)) return text;
-        return substitute(
-          text,
-          style.custom ?? this._registeredBase,
-          attr
-            ? {
-                ...this._ifEnv,
-                attribute: (name, namespace) =>
-                  attributeIn(container, name, namespace),
-              }
-            : null,
-        );
+        const out =
+          !attr && !hasVar(text)
+            ? text
+            : substitute(
+                text,
+                style.custom ?? this._registeredBase,
+                attr
+                  ? {
+                      ...this._ifEnv,
+                      attribute: (name, namespace) =>
+                        attributeIn(container, name, namespace),
+                    }
+                  : null,
+              );
+        // a tree-counting function is the container's too
+        return out !== null && container && hasTreeCounting(out)
+          ? this._countedAt(container, out)
+          : out;
       },
       (name) => this._registered?.get(name) ?? null,
       (text) => {
