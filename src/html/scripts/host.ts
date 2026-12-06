@@ -164,7 +164,9 @@ import {
   MADE_AS_HTML,
   XML_DOCUMENTS,
   anyXmlDocuments,
+  instructionSheet,
   instructionSheets,
+  sheetInstruction,
   isXmlType,
   localNameOf,
   markXmlDocument,
@@ -247,6 +249,7 @@ import type { ComputedStyle, FontQuery, RootLook } from '../css/style.js';
 import type { CanvasText } from '../canvas-text.js';
 import type { DocumentFontFace, FontMatch, WebFonts } from '../fonts.js';
 import type { FontFaceInit, Stylesheet } from '../css/parse.js';
+import { mediaListItems } from '../css/media-text.js';
 import {
   counterStyleDescriptorText,
   counterStyleDescriptorsWork,
@@ -8195,7 +8198,18 @@ export class DomHost {
         const node = this._node(a) as ChildNode;
         const where = text(b);
         const inside = where === 'afterbegin' || where === 'beforeend';
-        const kids = this._parseIn(inside ? node : node.parent, text(c));
+        // an HTML document's `<html>` is no context of `insertAdjacentHTML`'s,
+        // `d`: a `<body>` is (HTML 8.5, step 3), as no element is.
+        // `outerHTML`'s keeps it
+        const around = inside ? node : node.parent;
+        const context =
+          d === true &&
+          around instanceof Element &&
+          tagOf(around) === 'html' &&
+          !this._xml.has(this._ownerOf(around))
+            ? null
+            : around;
+        const kids = this._parseIn(context, text(c));
         if (where === 'beforebegin' || where === 'afterend') {
           if (!node.parent) throw hierarchy('The element has no parent.');
           const before = where === 'beforebegin' ? node : node.next;
@@ -9142,6 +9156,10 @@ export class DomHost {
       // parses a sheet (`selectorList`): a rule it drops is in no `cssRules`
       case 'selectorValid':
         return selectorList(text(a)) !== null;
+      // a media query list's queries as CSSOM serializes them, apart
+      // (`mediaListItems`)
+      case 'mediaItems':
+        return mediaListItems(text(a)).join('\u0001');
       // whether a selector's `An+B`s are what CSS reads as one
       case 'anPlusB':
         return anPlusBValid(text(a));
@@ -9161,6 +9179,23 @@ export class DomHost {
         return JSON.stringify(scopeRuleParts(text(a), b === true));
       // the document's sheets, in tree order: its `<style>`s and the
       // `<link>`s that are a stylesheet
+      // the `<link>` an `<?xml-stylesheet?>` before an XML document's root
+      // stands for, where it links a sheet: its `sheet` is that one's
+      // (CSSOM's LinkStyle), or ''
+      case 'instructionSheet': {
+        const node = this._node(a);
+        const doc = node.parent;
+        if (!doc || doc.type !== 'root' || !this._xml.has(doc as Document)) {
+          return '';
+        }
+        const link = instructionSheet(doc as Document, node);
+        return link ? this.idOf(link) : '';
+      }
+      // the instruction such a `<link>` stands for, its sheet's owner, or ''
+      case 'sheetInstruction': {
+        const instruction = sheetInstruction(this._node(a) as Element);
+        return instruction ? this.idOf(instruction) : '';
+      }
       case 'sheets': {
         const root = a ? (this._node(a) as ParentNode) : this.document;
         return [

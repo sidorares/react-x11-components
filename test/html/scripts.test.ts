@@ -14939,16 +14939,14 @@ test('a focused field’s selected text is the document’s selection’s text, 
 test('a select left with no option selected shows none in its widget, and its first again as the selectedness setting algorithm runs', async () => {
   // a select showing its first as no option's attribute says moves to none
   // and back with no option's change told, which is what renders the
-  // widget otherwise. On timers that change nothing else, so that nothing
-  // else renders it between
-  await hosted(
+  // widget otherwise. Each step a task of the page's that changes nothing
+  // else, so that nothing else renders it between, taken when the test has
+  // seen the one before: the page's own timers ran on a clock of their own
+  // from when its script did, which a slow runner's reads at fixed times
+  // after the page was up ran ahead of
+  const doc = await hosted(
     '<form id="f"><select id="s"><option>one</option><option>two</option></select></form>' +
-      '<script>var s = document.getElementById("s");' +
-      'setTimeout(function () { s.selectedIndex = -1; }, 300);' +
-      'setTimeout(function () { s.options[1].selected = false; }, 600);' +
-      'setTimeout(function () { s.selectedIndex = -1; }, 900);' +
-      'setTimeout(function () { document.getElementById("f").reset(); }, 1200);' +
-      '</script>',
+      '<script>var s = document.getElementById("s");</script>',
   );
   type Shown = {
     kind: string;
@@ -14961,22 +14959,21 @@ test('a select left with no option selected shows none in its widget, and its fi
       : (n.children ?? []).map(text).join('');
   const shown = () =>
     text(screen.getAllByRole('combobox')[0] as unknown as Shown);
-  const started = Date.now();
-  const at = async (ms: number) => {
-    await act(async () => {
-      await new Promise((go) => setTimeout(go, started + ms - Date.now()));
-    });
-    await act();
-    return shown();
+  const shows = async (want: string, after: string) => {
+    await waitFor(() =>
+      assert.equal(shown(), want, `the widget after ${after}`),
+    );
   };
-  const seen = [
-    await at(150),
-    await at(450),
-    await at(750),
-    await at(1050),
-    await at(1350),
-  ];
-  assert.deepEqual(seen, ['one', '', 'one', '', 'one']);
+  await shows('one', 'the page loaded');
+  for (const [step, want] of [
+    ['s.selectedIndex = -1', ''],
+    ['s.options[1].selected = false', 'one'],
+    ['s.selectedIndex = -1', ''],
+    ['document.getElementById("f").reset()', 'one'],
+  ]) {
+    await act(async () => doc.run(step));
+    await shows(want, step);
+  }
 });
 
 test("showPicker() wants the user's press behind it and spends it, refuses what is immutable and a select not rendered, and drops a select's menu, :open while it is down", async () => {

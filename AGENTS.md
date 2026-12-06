@@ -1906,6 +1906,18 @@ inherit leaks from the parent, and one that inherits loses its initial
 value at the root. A page drew a gradient's stops from `--blob-core`,
 registered at `0%` and set on few elements, and the rest drew none.
 
+**And it holds its computed value, which only the element's font can say**
+(`_computedCustom`, `computeRegistered`). The set `_customFor` makes is the
+one the element's font is read against, with the values as written; once the
+font and the line height are settled, an element that sets a registered
+property of a syntax that computes has its set made again from the same
+declarations (`DECLARED`) with each such value computed against its units,
+kept by the set and by what its values read of those units. So **anything
+new that reads an element's custom properties after its font reads
+`style.custom` as the cascade leaves it then**, and anything new an initial
+value or a set reads of the element joins the key in `_computedCustom`, or
+two elements alike in their declarations share a value one of them computed.
+
 **What an `attr()` reads never reaches a URL** (CSS Values 5, 8.7.2). The
 value an `attr()` substitutes is tainted, and so is the whole of anything
 a substitution made with one: a custom property (`CustomProps.taint`), a
@@ -4764,6 +4776,16 @@ holds every entry the element has, and adding all of them adds what the
 animation never set. So **anything new in `MIXED_PASSIVE` parses and writes
 its computed form in `passive-mix.ts`**, and anything that sets the record
 from an animation re-reads the motion path (`motionAgain`).
+`offset-path` runs there too, by the kind of path both ends are: rays by
+their angles and where they start, `path()`s command by command made
+absolute, and basic shapes as `shape-outside` runs them, which
+`interpolate.ts` hands `mixPassive` (`ShapeMix`), since reading a shape takes
+the cascade's parser and `passive-mix.ts` imports nothing above it. The
+record is drawn from what the element wrote where it can be
+(`offsetPathText`, which a browser's rounding would move a hair), so **an
+animation that changes the record's path lets that text go**, in the
+cascade's `_apply`, or the box is drawn on the path its own declaration
+named.
 
 **A computed colour is sRGB, and keeps what it was written as beside
 it.** Every drawing context reads a colour field as `#rrggbb` or `rgba()`,
@@ -8616,8 +8638,12 @@ things are load-bearing.
 **`<?xml-stylesheet?>` is a `<link>`** (`instructionSheets`): one element a
 processing instruction, in no children and with the document for its parent, so
 `compareDocumentPosition` has it before everything, and all that holds a script
-for a parser's sheet holds it for this one. `document.styleSheets` lists it, and
-its `ownerNode` is that `<link>` and not the instruction.
+for a parser's sheet holds it for this one. `document.styleSheets` lists it.
+A page reads it as the instruction's: the instruction's `sheet` is the
+`<link>`'s, and that sheet's `ownerNode` the instruction (`instructionSheet`,
+`sheetInstruction`). Its `href` is parsed in UTF-8 whatever the document is in
+(CSSOM 6.4.2), so it is percent-encoded as UTF-8 as the `<link>` is made
+(`utf8Escaped`), which the document's encoding leaves as it is.
 
 **A script asks a drawing where things are, and the attributes answer.**
 Nothing here lays out what an `<svg>` holds, so `getBBox`, `getCTM`,

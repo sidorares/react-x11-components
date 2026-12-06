@@ -6806,6 +6806,8 @@ counted back past it, makes implicit tracks there, sized by
 `grid-auto-columns` and `grid-auto-rows` as those after it are, and the cells
 free are looked for from the first of them (7.5); grid lanes make them along
 their lanes the same way.
+An item's grid area is its containing block, so a relatively positioned item's
+percentage offsets are of its area, across as well as down (CSS Grid 1, 6.2).
 It sizes its columns and its rows by the track sizing algorithm: an item
 spanning several tracks grows the ones its content sizes, and the `fr` rows of
 a grid with a height or a `min-height` fill it, which puts a page's footer at
@@ -6874,7 +6876,9 @@ a grid lays its own items out in, so a grid of cards, each a column ending in
 a `margin-top: auto` button, has every button at the bottom of its row.
 A grid is as wide as its tracks, whatever runs past them.
 An absolutely positioned box takes the grid area its lines name for its
-containing block, and a grid's or a flex box's child is where it would be as
+containing block, one track along where it names one line twice, as a grid
+item's placement drops an end line that is its start (CSS Grid 1, 8.3.1).
+A grid's or a flex box's child is where it would be as
 the box's one item: in a grid, the sole item of an area whose edges are the
 grid's content edges (CSS Grid 2, 10.1), aligned by its `justify-self` and
 `align-self`, a baseline falling back to the start and a last baseline to the
@@ -9884,6 +9888,8 @@ gives it, so a rule on `html` still sizes every `rem`, and no element at the
 top of a fragment does, nor a `<body>` written alone; a root's size or line
 height that moves — a script's, or fluid type in `vw` at a new width — moves
 every `rem` and `rlh` with it, wherever they are.
+A root's face that moves — another family, weight, slant or width — moves
+every `rex`, `rcap`, `rch` and `ric` with it the same way.
 A math function comes down to pixels and a percentage, which layout resolves
 as it does any percentage; `min(100%, 600px)`, a comparison with a percentage
 in it, is resolved against each width it meets.
@@ -9908,6 +9914,9 @@ browser refuses it.
 What this cannot judge — a function it does not know, an `anchor()`, a value
 of more than the one function, a property whose type it does not know — is
 kept as it was written.
+A `clamp()`'s bound may be `none` (CSS Values 5): `clamp(none, A, B)` is
+`min(A, B)` and `clamp(A, B, none)` is `max(A, B)`, in a colour's channel as
+much as in a length.
 
 **`zoom`** (CSS Viewport 1, 5) scales every length under the element, a number
 or a percentage, and nested ones multiply.
@@ -10132,9 +10141,24 @@ it to nothing of its own; and one a `var()` makes invalid where it is computed
 is as though `unset`.
 A rule with no `syntax` or no `inherits`, or with no `initial-value` and a
 syntax other than `*`, registers nothing.
-The `syntax` is read and not checked: a value is the one written, not computed
-to its type, but for the `0` of one registered as a length, which is `0px`, as
-`calc(1px + var(--x))` needs.
+A value is what it computes to by its `syntax` (2.4), against the element's own
+font, line height, root and viewport, and that is what its children inherit and
+what a `var()` of it substitutes:
+
+- **a `<length>`** in pixels, `14em` on an element of 10px `140px` to every
+  child whatever its own font, and a `0` `0px`, as `calc(1px + var(--x))` needs;
+- **a `<length-percentage>`** a length, a percentage, or `calc(-2% + 190px)`;
+- **a `<number>` or an `<integer>`** a calculation done, an integer rounded;
+- **an `<angle>`, a `<time>` and a `<resolution>`** in `deg`, `s` and `dppx`;
+- **a `<color>`** `rgb()`, or the form a modern colour keeps;
+- **a transform** each function's arguments so: `scale(calc(2 + 2))` is
+  `scale(4)`;
+- **a list** item by item; and the universal `*` keeps its tokens.
+
+An initial value is computed against the root's font and the viewport.
+Not yet: a `currentcolor` in a `<color>` stays `currentcolor`, a `<url>`'s
+initial value is not made absolute, and a font-relative length a `font-size`
+reads through a `var()` is not the cycle it is in a browser.
 One registered as a `<number>`, an `<integer>`, a `<length>`, a
 `<percentage>`, a `<length-percentage>`, an `<angle>`, a `<time>`, a
 `<resolution>` or a `<color>`, or a list of one of them, is interpolated as
@@ -10547,6 +10571,12 @@ of the screen a page is shown on, which a browser may answer with its
 viewport's, and a document drawn into an element has no screen of its own, so
 a phone sheet under `(max-device-width: 700px)` applies where the element is
 that narrow and not otherwise.
+A media query list a page reads — `matchMedia(q).media`, a `MediaList`, a
+`@media` rule's `conditionText` — is as CSSOM serializes it (`media-text.ts`):
+a feature `(name: value)`, a ratio `1 / 3`, a range with a space either side
+of each operator, `all and` before a condition left out, and a query Media
+Queries 4's grammar does not take, `only (orientation)` or `not and`, as
+`not all`.
 The scheme is the react-x11 palette's in force, so a
 `<ThemeProvider colorScheme>` above the element answers it and a desktop that
 switches schemes re-cascades the document.

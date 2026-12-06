@@ -10,7 +10,7 @@
 // only some take — `alpha()`, `color-layers()` — it reads as those do.
 import { colorSpecified } from './borders-specified.js';
 import { rgbaOf, SYSTEM_COLOR } from './color.js';
-import { mathKind } from './math.js';
+import { mathKind, unboundedClamps } from './math.js';
 
 type Verdict = boolean | undefined;
 
@@ -150,11 +150,13 @@ function channel(token: string, hue: boolean, keywords: string[]): Verdict {
   if (NUMBER.test(token) || PERCENT.test(token)) return true;
   if (ANGLE.test(token)) return hue;
   if (!MATH.test(token)) return token.includes('(') ? undefined : false;
-  if (NONE_IN_MATH.test(token)) return false;
+  // a `clamp()`'s bound of `none` is none of a channel's
+  const bounded = unboundedClamps(token);
+  if (NONE_IN_MATH.test(bounded)) return false;
   const words = keywords.length
     ? new RegExp(`(?<![\\w.-])(?:${keywords.join('|')})(?![\\w(-])`, 'gi')
     : null;
-  const read = words ? token.replace(words, '1') : token;
+  const read = words ? bounded.replace(words, '1') : bounded;
   // a name no channel has, and no constant of a calculation
   for (const m of read.matchAll(/(?<![\w.-])([a-z][a-z-]*)(?![\w(-])/gi)) {
     if (!/^(?:e|pi|infinity|nan)$/i.test(m[1])) return false;
@@ -174,8 +176,9 @@ function absoluteChannels(body: string): Verdict {
     tokens
       .filter((token) => MATH.test(token))
       .map((token) => {
-        if (NONE_IN_MATH.test(token)) return false;
-        const kind = mathKind(token);
+        const bounded = unboundedClamps(token);
+        if (NONE_IN_MATH.test(bounded)) return false;
+        const kind = mathKind(bounded);
         if (kind === undefined) return undefined;
         return kind === 'number' || kind === 'percent' || kind === 'angle';
       }),

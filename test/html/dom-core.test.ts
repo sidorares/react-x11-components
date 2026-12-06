@@ -809,3 +809,37 @@ test('an event constructor and its legacy initializer take what their IDL says, 
     'TypeError',
   ]);
 });
+
+test('outerHTML and insertAdjacentHTML go by the parent: none, a document, a fragment', async () => {
+  // HTML 8.5; WPT domparsing/outerhtml-0*, insert-adjacent-parent-errors
+  const out = await inPage(
+    `var lone = document.createElement('div');
+     lone.textContent = 'kept';
+     lone.outerHTML = '<p>new</p>';
+     var frag = document.createDocumentFragment(), inFrag = frag.appendChild(
+       document.createElement('i'));
+     inFrag.outerHTML = '<body><b>x</b></body>';
+     var root = document.documentElement;
+     return [lone.outerHTML,
+       ${name("root.outerHTML = '<html></html>'")},
+       ${name("document.createElement('span').insertAdjacentHTML('beforebegin', 'x')")},
+       ${name("document.createElement('span').insertAdjacentHTML('afterend', 'x')")},
+       ${name("root.insertAdjacentHTML('beforebegin', 'x')")},
+       ${name("root.insertAdjacentHTML('afterEnd', 'x')")},
+       ${name("document.createElement('span').insertAdjacentHTML('nowhere', 'x')")},
+       ${name("lone.insertAdjacentHTML('afterbegin', 'a')")},
+       frag.firstChild.outerHTML, lone.textContent];`,
+  );
+  assert.deepEqual(out, [
+    '<div>kept</div>',
+    'NoModificationAllowedError',
+    'NoModificationAllowedError',
+    'NoModificationAllowedError',
+    'NoModificationAllowedError',
+    'NoModificationAllowedError',
+    'SyntaxError',
+    'none',
+    '<b>x</b>',
+    'akept',
+  ]);
+});
