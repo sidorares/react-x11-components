@@ -9912,6 +9912,9 @@ browser refuses it.
 What this cannot judge — a function it does not know, an `anchor()`, a value
 of more than the one function, a property whose type it does not know — is
 kept as it was written.
+A `clamp()`'s bound may be `none` (CSS Values 5): `clamp(none, A, B)` is
+`min(A, B)` and `clamp(A, B, none)` is `max(A, B)`, in a colour's channel as
+much as in a length.
 
 **`zoom`** (CSS Viewport 1, 5) scales every length under the element, a number
 or a percentage, and nested ones multiply.
