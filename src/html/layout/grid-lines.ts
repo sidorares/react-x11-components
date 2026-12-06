@@ -262,12 +262,26 @@ export function placement(
         : to - (s?.span ?? 1);
   } else {
     const s = spanOf(start) ?? spanOf(end);
-    return [null, s && s.name === undefined ? s.span : 1];
+    return [null, s && s.name === undefined ? Math.min(s.span, LAST_LINE) : 1];
   }
   // the grid here has no tracks before its first line
   if (from < 0 && !before) {
     to = Math.max(1, to + -from);
     from = 0;
   }
+  // and none past line 10000, counted from the explicit grid's first, where
+  // Gecko and Blink clamp a grid's lines (CSS Grid 2, 7.10), an area past
+  // it its last track: a line of 2^31, which a calculation comes to, was as
+  // many tracks, and no array holds them (WPT's css-grid/computed-grid-column,
+  // `calc(1e100)`)
+  const last = (lines.lead ?? 0) + LAST_LINE;
+  if (to > last) {
+    to = last;
+    from = Math.min(from, to - 1);
+  }
   return [from, Math.max(1, to - from)];
 }
+
+/** The last line a grid has, as an index from its explicit grid's first:
+ *  line 10000. */
+const LAST_LINE = 9999;

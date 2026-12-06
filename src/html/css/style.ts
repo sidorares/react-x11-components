@@ -6557,8 +6557,9 @@ export function applyDeclaration(
       // an end left out is the start where the start is a name, and auto
       // where it is not (8.4)
       const parts = splitTopLevelSlash(value);
-      const start = parseGridLine(parts[0]);
-      const end = parts.length > 1 ? parseGridLine(parts[1]) : named(start);
+      const start = parseGridLine(parts[0], ctx);
+      const end =
+        parts.length > 1 ? parseGridLine(parts[1], ctx) : named(start);
       if (start === undefined || end === undefined || parts.length > 2) return;
       if (name === 'grid-column') {
         style.gridColumnStart = start;
@@ -6572,7 +6573,9 @@ export function applyDeclaration(
     case 'grid-area': {
       // the lines left out copy a name: the column start the row start's,
       // and each end its start's (8.4)
-      const parts = splitTopLevelSlash(value).map(parseGridLine);
+      const parts = splitTopLevelSlash(value).map((part) =>
+        parseGridLine(part, ctx),
+      );
       if (parts.length > 4 || parts.some((p) => p === undefined)) return;
       const rowStart = parts[0] ?? null;
       const columnStart = parts.length > 1 ? parts[1]! : named(rowStart);
@@ -6586,7 +6589,7 @@ export function applyDeclaration(
     case 'grid-column-end':
     case 'grid-row-start':
     case 'grid-row-end': {
-      const line = parseGridLine(value);
+      const line = parseGridLine(value, ctx);
       if (line === undefined) return;
       (style as unknown as Record<string, unknown>)[camel(name)] = line;
       return;
@@ -11284,9 +11287,12 @@ export function templateRows(
  * name, in either order; or `span` with a number, a name or both.
  * Undefined for a value that is none of them.
  */
-export function parseGridLine(value: string | undefined): GridLine | undefined {
+export function parseGridLine(
+  value: string | undefined,
+  ctx?: UnitContext,
+): GridLine | undefined {
   if (value === undefined) return null;
-  const words = value.trim().split(/\s+/).filter(Boolean);
+  const words = splitValue(value.trim());
   if (words.length === 1 && words[0].toLowerCase() === 'auto') return null;
   let span = false;
   let count: number | null = null;
@@ -11298,6 +11304,19 @@ export function parseGridLine(value: string | undefined): GridLine | undefined {
     } else if (/^[+-]?\d+$/.test(word)) {
       if (count !== null) return undefined;
       count = Number(word);
+    } else if (ctx && isMathFunction(word)) {
+      // an integer a calculation comes to, rounded half up and held to the
+      // 32 bits Blink keeps one in, its lengths the element's (CSS Values 4,
+      // 10.9): `calc(2 * sign(100em - 1px) - 1)` is line 1, where any math
+      // function was no line and the item placed itself (WPT's
+      // css-grid/computed-grid-column)
+      if (count !== null) return undefined;
+      const n = mathNumberIn(word, ctx);
+      if (n === null || Number.isNaN(n)) return undefined;
+      count = Math.min(
+        LARGEST_INTEGER,
+        Math.max(-LARGEST_INTEGER - 1, Math.floor(n + 0.5)),
+      );
     } else if (isLineName(word)) {
       if (name !== null) return undefined;
       name = word;

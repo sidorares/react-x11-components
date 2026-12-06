@@ -6826,6 +6826,9 @@ counted back past it, makes implicit tracks there, sized by
 `grid-auto-columns` and `grid-auto-rows` as those after it are, and the cells
 free are looked for from the first of them (7.5); grid lanes make them along
 their lanes the same way.
+A line may be a calculation, which comes to the integer nearest it, a length
+in it the element's, and a grid has no line past 10,000 either way (CSS Grid
+2, 7.10, as Gecko and Blink clamp them): an area past it is the last track.
 An item's grid area is its containing block, so a relatively positioned item's
 percentage offsets are of its area, across as well as down (CSS Grid 1, 6.2).
 A grid with no item in its flow and no explicit track on an axis has no track
