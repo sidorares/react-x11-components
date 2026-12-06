@@ -11504,6 +11504,29 @@ test('a key on a button a focus is owed to does what it does on the button', asy
   );
 });
 
+test('Tab goes on from the element a fragment navigation scrolled to (HTML 7.4.6.4)', async () => {
+  // scrolling to the fragment moves the sequential focus navigation
+  // starting point to its target, whatever was pressed to get there: WPT's
+  // sequential-focus-navigation-starting-point
+  const doc = await hosted(
+    `<a id="to" href="#frag">to it</a><button id="b1">one</button>
+     <div id="frag">here</div><button id="b2">two</button>
+     <p id="out"></p><script>var log = [];</script>`,
+  );
+  await settle();
+  const tab = async (shift: boolean) => {
+    await act(() => doc.run('location.hash = ""'));
+    await settle();
+    await pressOn(doc, 'to');
+    await userEvent.tab({ shift });
+    await settle();
+    return activeIn(doc);
+  };
+  assert.equal(await tab(false), 'b2');
+  await act(() => doc.run('document.activeElement.blur()'));
+  assert.equal(await tab(true), 'b1');
+});
+
 test('Tab goes on from where a press landed inside what has the focus, and Shift+Tab back from there, not to it (HTML 6.6.4)', async () => {
   // the starting point the user moved since the focus did: WPT's
   // sequential-focus-navigation-starting-point
@@ -20632,6 +20655,25 @@ test('an animation runs for its timing, then its promise resolves and its finish
     ].join('|'),
     doc.logs.join('\n'),
   );
+});
+
+test('an animation whose end comes before the callbacks of a frame another finished in finishes', async () => {
+  // A frame that finishes an animation runs its callbacks in a task after
+  // it, and an end timer that fires before that task asked for no frame,
+  // since one looked to be on its way: the animation never finished. A
+  // long task between A's end and its frame holds that frame past B's
+  // end, so B's end comes in between, as it does on a loaded machine.
+  const doc = await hosted(
+    '<div id="a">a</div><div id="b">b</div><p id="out"></p><script>' +
+      'var a = document.getElementById("a").animate({ opacity: [1, 0] }, 20);' +
+      'var b = document.getElementById("b").animate({ opacity: [1, 0] }, 60);' +
+      'b.onfinish = function () { document.getElementById("out").textContent = "b " + b.playState; };' +
+      'setTimeout(function () {' +
+      '  var t = performance.now(); while (performance.now() - t < 150) {}' +
+      '}, 28);' +
+      '</script>',
+  );
+  assert.equal(await settled(doc, 'out', (t) => t !== ''), 'b finished');
 });
 
 test('a menu that hides the panel it leaves once its fade ends shows one panel', async () => {
