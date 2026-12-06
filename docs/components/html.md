@@ -8855,6 +8855,11 @@ What the element itself refers to from outside its symbol, a gradient by
 document's.
 An SVG image's root `background-color`, in its `style`, covers the whole
 image, as a browser paints it over the canvas.
+An SVG image's fragment that is an `svgView()`, or the id of a `<view>`, puts
+that view's `viewBox`, `preserveAspectRatio` and `transform()` in place of the
+root's, and the image's natural ratio is the view's (SVG 2, 16.1.3); a
+`viewBox` that is no view keeps the root's, and one of no width or height
+draws nothing.
 XHTML's `<svg:svg>`, under a prefix declared for the SVG namespace, is the
 same element.
 A drawing `SvgView` cannot read — a colour it does not know, such as a root's
