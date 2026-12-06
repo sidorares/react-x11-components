@@ -14,7 +14,12 @@
 //    correct at every width, which is the whole of the resize story.
 import { parseWhiteSpace } from './white-space.js';
 import { INTRINSIC_AUTO } from '../layout/remembered.js';
-import { NO_PASSIVE, PASSIVE } from './passive-properties.js';
+import {
+  NO_PASSIVE,
+  OFFSET_LONGHANDS,
+  PASSIVE,
+  offsetLonghands,
+} from './passive-properties.js';
 import { MIXED_PASSIVE } from './passive-mix.js';
 import {
   AUTO,
@@ -3459,6 +3464,20 @@ export function applyDeclaration(
     if (mark === null || color === null) return;
     applyDeclaration(style, parent, 'text-emphasis-style', mark, ctx);
     applyDeclaration(style, parent, 'text-emphasis-color', color, ctx);
+    return;
+  }
+  // `offset` (CSS Motion Path 1, 4): its five longhands, each set back
+  // where it is not said
+  if (name === 'offset') {
+    const bare = value.replace(/\s*!\s*important$/i, '').trim();
+    const longhands =
+      /^(?:inherit|initial|unset|revert|revert-layer|revert-rule)$/i.test(bare)
+        ? OFFSET_LONGHANDS.map((part): [string, string] => [part, bare])
+        : offsetLonghands(bare);
+    if (!longhands) return;
+    for (const [part, v] of longhands) {
+      applyDeclaration(style, parent, part, v, ctx);
+    }
     return;
   }
   // `font-synthesis` (CSS Fonts 4, 7.6): `none`, or the kinds that may be
