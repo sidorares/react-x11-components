@@ -14760,6 +14760,38 @@ test('text the user selects in a field is the page’s select event', async (t) 
   );
 });
 
+test('a focused field’s selected text is the document’s selection’s text, what its widget shows of an email typed with white space and all', async (t) => {
+  // HTML 4.10.5.1.5 takes an email's white space off its ends in `value`,
+  // and leaves what the user typed on screen, which `select()` selects all
+  // of and `getSelection().toString()` reads (WPT's email-set-value); a
+  // value a script sets is what is shown once it is sanitized, and a
+  // password's selection is no text a page reads
+  const doc = await hosted(
+    '<p id="out"></p><input id="i" type="email"><input id="p" type="password" value="hidden">' +
+      '<script>' +
+      'var i = document.getElementById("i"), r = [];' +
+      'i.addEventListener("keydown", function (e) {' +
+      '  if (e.key !== "Enter") return;' +
+      '  i.select(); r.push(JSON.stringify(i.value), JSON.stringify(getSelection().toString()));' +
+      '  i.value = " a@b "; i.select(); r.push(JSON.stringify(getSelection().toString()));' +
+      '  var p = document.getElementById("p"); p.focus(); p.select(); r.push(JSON.stringify(getSelection().toString()));' +
+      "  document.getElementById('out').textContent = r.join('|'); });" +
+      'i.focus();' +
+      '</script>',
+  );
+  await act();
+  const field = screen.getAllByRole('textbox')[0] as DrawnNode;
+  await waitFor(() =>
+    assert.ok(field.focused, 'the email field has the focus'),
+  );
+  await userEvent.type(field, ' foo@bar   ', { skipClick: true });
+  await userEvent.key(XK_RETURN);
+  assert.strictEqual(
+    await settled(doc, 'out', (t) => t !== ''),
+    ['"foo@bar"', '" foo@bar   "', '"a@b"', '""'].join('|'),
+  );
+});
+
 test("showPicker() wants the user's press behind it and spends it, refuses what is immutable and a select not rendered, and drops a select's menu, :open while it is down", async () => {
   // HTML 4.10.5.4's steps, and WPT's show-picker-*: `InvalidStateError`
   // for a disabled control or a read-only one its `readonly` applies to,

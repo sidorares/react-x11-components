@@ -271,6 +271,7 @@ export function installDom(
       op !== 'frameDocument' &&
       op !== 'parsedForm' &&
       op !== 'selection' &&
+      op !== 'fieldText' &&
       op !== 'fontFaces' &&
       op !== 'fontMatch' &&
       op !== 'encodeImage' &&
@@ -472,6 +473,7 @@ export function installDom(
     'validity',
     'willValidate',
     'selection',
+    'fieldText',
     'active',
     'hasFocus',
     'log',
@@ -15864,8 +15866,8 @@ export function installDom(
     end: Any,
     dir: Any,
     was: FieldSelection = fieldSelectionOf(el),
+    length: number = el.value.length,
   ): void => {
-    const length = el.value.length;
     const to = Math.min(Number(end) >>> 0, length);
     let from = Math.min(Number(start) >>> 0, length);
     if (from > to) from = to;
@@ -16714,7 +16716,13 @@ export function installDom(
       call('setFiles', this._id, JSON.stringify(given));
     }
     select(): void {
-      if (selectsAll(this)) selectField(this, 0, this.value.length, 'none');
+      if (!selectsAll(this)) return;
+      // all of what it shows, which for an email or a number field is what
+      // was typed, its white space and a bad input with it
+      const length = selects(this)
+        ? this.value.length
+        : str(call('fieldText', this._id) ?? '').length;
+      selectField(this, 0, length, 'none', undefined, length);
     }
     setSelectionRange(start: Any, end: Any, direction?: Any): void {
       if (!selects(this)) throw notSelectable(this, 'setSelectionRange');
@@ -53813,9 +53821,27 @@ export function installDom(
       else this.collapse(node, to);
     }
     toString(): string {
+      // a text field with the focus: what it shows selected, as all three
+      // engines answer, though no range of the document's is in it — but a
+      // password's, which none hands out
+      if (this._doc === document) {
+        const field = focusedIn(document);
+        if (field && showsSelectedText(field)) {
+          const text = str(call('fieldText', field._id) ?? '');
+          const { start, end } = fieldSelectionOf(field);
+          return text.slice(start, end);
+        }
+      }
       return this._range ? this._range.toString() : '';
     }
   }
+  /** A text control whose selected text `getSelection().toString()` is
+   *  while it has the focus. */
+  const showsSelectedText = (el: Any): boolean =>
+    el instanceof HTMLTextAreaElement ||
+    (el instanceof HTMLInputElement &&
+      selectsAll(el) &&
+      el.type !== 'password');
   // Selection API 4, as WebIDL has an interface: not made by a page, its
   // tag `Selection`, and each member checking what it is called on, its
   // operations enumerable and counting their arguments
