@@ -9888,6 +9888,8 @@ gives it, so a rule on `html` still sizes every `rem`, and no element at the
 top of a fragment does, nor a `<body>` written alone; a root's size or line
 height that moves — a script's, or fluid type in `vw` at a new width — moves
 every `rem` and `rlh` with it, wherever they are.
+A root's face that moves — another family, weight, slant or width — moves
+every `rex`, `rcap`, `rch` and `ric` with it the same way.
 A math function comes down to pixels and a percentage, which layout resolves
 as it does any percentage; `min(100%, 600px)`, a comparison with a percentage
 in it, is resolved against each width it meets.
