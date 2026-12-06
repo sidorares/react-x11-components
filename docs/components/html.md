@@ -5803,6 +5803,9 @@ navigation starting point (6.6.4).
 So does Tab once a script takes the focus away, by `blur()`, by taking out
 what had it, or what held that, or by disabling it: from where it stood, as
 a live range keeps a place when what was at it goes.
+A press inside what has the focus moves the point too: Tab goes on past
+what of it comes before the press, and Shift+Tab back to the last of that,
+never to the focused element itself.
 The element focused is scrolled into
 view, by the box around the document that scrolls. An element a page's
 script focuses is `:focus-visible` only where the user's last input in the
