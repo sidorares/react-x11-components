@@ -6780,6 +6780,8 @@ counted back past it, makes implicit tracks there, sized by
 `grid-auto-columns` and `grid-auto-rows` as those after it are, and the cells
 free are looked for from the first of them (7.5); grid lanes make them along
 their lanes the same way.
+An item's grid area is its containing block, so a relatively positioned item's
+percentage offsets are of its area, across as well as down (CSS Grid 1, 6.2).
 It sizes its columns and its rows by the track sizing algorithm: an item
 spanning several tracks grows the ones its content sizes, and the `fr` rows of
 a grid with a height or a `min-height` fill it, which puts a page's footer at

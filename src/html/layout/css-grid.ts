@@ -42,7 +42,13 @@ import type {
   WrittenTrack,
 } from '../css/style.js';
 import { CONTAIN_LAYOUT, CONTAIN_PAINT } from '../css/style.js';
-import { Box, GRID_TRACKS, inOrder, isBlank } from './boxes.js';
+import {
+  Box,
+  GRID_AREA_WIDTH,
+  GRID_TRACKS,
+  inOrder,
+  isBlank,
+} from './boxes.js';
 import {
   FLEXED_HEIGHT,
   MIN_CONTENT_PROBE,
@@ -2309,6 +2315,7 @@ export function layoutItem(
       ? (parent?.justifyItems ?? 'normal')
       : style.justifySelf;
   resolveEdges(child, area);
+  GRID_AREA_WIDTH.set(child, area);
   const margins = child.marginLeft + child.marginRight;
   const room = Math.max(0, area - margins);
   const subgrid = SUBGRIDS.get(child);
