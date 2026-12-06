@@ -407,7 +407,9 @@ export function shapeValue(
     }
     case 'stroke-width': {
       // a number is user units, as a length in pixels is; a percentage is
-      // of the viewport's diagonal, which only the drawing has
+      // of the viewport's diagonal, which only the drawing has, and is left
+      // for its copy to work out (`strokeLengths`)
+      if (ofViewport(value)) return value;
       const px = NUMBER.test(value)
         ? Number(value)
         : lengthIn(value, ctx.units);
@@ -423,6 +425,8 @@ export function shapeValue(
       // (SVG 2, 13.5.5), and so here is a percentage, of the viewport's
       // diagonal, which only the drawing has
       if (value.toLowerCase() === 'none') return 'none';
+      // left as written where a part is of the viewport (`strokeLengths`)
+      if (ofViewport(value)) return value;
       const parts = value.split(/[\s,]+/).filter(Boolean);
       if (!parts.length) return null;
       const out: number[] = [];
@@ -434,6 +438,7 @@ export function shapeValue(
       return out.join(' ');
     }
     case 'stroke-dashoffset': {
+      if (ofViewport(value)) return value;
       const px = NUMBER.test(value)
         ? Number(value)
         : lengthIn(value, ctx.units);
@@ -690,6 +695,13 @@ export function quotedFamilies(list: string): string {
 
 /** A length in user units, which are CSS pixels; null for none, and for a
  *  percentage. */
+/** Whether a stroke length, or a dash pattern, holds a percentage, which
+ *  is of the viewport's diagonal (SVG 2, 13.5.6) and which only the drawing
+ *  knows: what is left for its copy to work out. */
+function ofViewport(value: string): boolean {
+  return value.includes('%');
+}
+
 function lengthIn(value: string, units: UnitContext): number | null {
   const length = parseLength(value, units);
   return typeof length === 'number' ? length / units.scale : null;
