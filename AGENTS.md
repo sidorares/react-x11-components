@@ -9510,7 +9510,10 @@ and sticky boxes, an absolute box placed against something outside the
 scroller, and a box that takes no room, its overflow and all (`_anchorIn`,
 as Blink's "occupies space"). An empty block's edge moves with everything above it, so kept,
 it anchored the very margin an `overflow-anchor: none` box was taken out to
-leave alone. Only the block axis is anchored, and not at its start. Where
+leave alone. Only the block axis is anchored, and not at its start; in a
+vertical writing mode that is across the page (`_blockAxis`), the viewport's
+by the principal writing mode, and the anchor's place is its block-start
+edge, on the page through every frame around it (`anchorOnPage`). Where
 the anchor is is kept from the scrollport's own corner, not from what its
 padding leaves (`_anchorPort`'s `startY`): the padding chooses the anchor and
 moves it nowhere, and kept from the padded corner, a change of
@@ -9535,7 +9538,12 @@ position, offsets, margins, padding, size or transform of a box from the
 anchor up to its scroller, or to how many of the elements beside one are out
 of the flow, keeps the scroll where it is. **A block's place is its border
 box, and its overflow only says whether it is seen** (`_anchorCorner`,
-`_anchorRect`). And **the width-drag path stays the viewport's while it
+`_anchorRect`), both read on the page: **anything new that reads an
+anchor's place in a vertical writing mode goes through `anchorOnPage`**,
+since a frame lays its boxes out in axes it turns, and a frame's own rect
+is in those axes too. A scroll container inside a frame takes no anchor
+yet: its scrollport is measured in the page's axes and what it holds in
+the frame's. And **the width-drag path stays the viewport's while it
 runs** (`_frameAnchor`), so a frame is never shifted twice; a layout that
 answers a question about size takes no anchors.
 
