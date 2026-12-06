@@ -9660,6 +9660,14 @@ export function installDom(
   const ariaReferenceChanged = (el: Any, n: string): void => {
     ariaExplicit.get(el)?.delete(n);
   };
+  /** A button's `popovertarget` or `commandfor` set, the same value too, or
+   *  taken away, by other than its reflecting setter: the element a script
+   *  set it to goes, as an ARIA reference's does (HTML 2.6.1, the attribute
+   *  change steps; WPT's popovertarget-reflection). */
+  const elementReferenceChanged = (el: Any, n: string): void => {
+    if (n === 'popovertarget') explicitPopoverTargets.delete(el);
+    else explicitCommandTargets.delete(el);
+  };
 
   /**
    * Whether this realm has had a canvas, an element's or an
@@ -12325,6 +12333,9 @@ export function installDom(
       // before it is set, so that a handler finds the attribute it replaces
       if (n.startsWith('on')) handlerAttributeChanged(this, n.slice(2), true);
       if (n.startsWith('aria-')) ariaReferenceChanged(this, n);
+      if (n === 'popovertarget' || n === 'commandfor') {
+        elementReferenceChanged(this, n);
+      }
       const popoverWas = n === 'popover' ? popoverType(this) : undefined;
       const asked = call('setAttr', this._id, n, str(value));
       if (popoverWas !== undefined) popoverAttributeChanged(this, popoverWas);
@@ -12395,6 +12406,9 @@ export function installDom(
       }
       if (n === 'nonce') nonces.delete(this);
       if (n.startsWith('aria-')) ariaReferenceChanged(this, n);
+      if (n === 'popovertarget' || n === 'commandfor') {
+        elementReferenceChanged(this, n);
+      }
       const popoverWas = n === 'popover' ? popoverType(this) : undefined;
       call('delAttr', this._id, n);
       if (this instanceof HTMLImageElement) imageRequestChanged(this, n);
@@ -13839,6 +13853,119 @@ export function installDom(
   };
   /** An `SVGMatrix` of what the host answered (`svg-dom.ts`). */
   const matrixFrom = (n: number[] | null): Any => (n ? SVG.matrix(n) : null);
+  /** The elements `getIntersectionList` and its kin ask about: what SVG
+   *  calls graphics elements, that a pointer can hit. */
+  const HIT_KINDS = new Set([
+    'rect',
+    'circle',
+    'ellipse',
+    'line',
+    'polyline',
+    'polygon',
+    'path',
+    'text',
+    'image',
+    'use',
+    'foreignObject',
+  ]);
+  /** A rectangle in an `<svg>`'s user units where the document draws it, as
+   *  `[x, y, right, bottom]`, or null where the `<svg>` is laid out nowhere;
+   *  a TypeError where it is no `DOMRectReadOnly`. */
+  const svgRectDrawn = (
+    svg: Any,
+    rect: Any,
+    method: string,
+    at: number,
+  ): number[] | null => {
+    if (
+      rect === null ||
+      (typeof rect !== 'object' && typeof rect !== 'function')
+    ) {
+      throw new TypeError(
+        `Failed to execute '${method}' on 'SVGSVGElement': parameter ${at} is not of type 'DOMRectReadOnly'.`,
+      );
+    }
+    const m = svgNumbers(svg, 'screenCtm');
+    if (!m) return null;
+    const x = Number(rect.x);
+    const y = Number(rect.y);
+    const w = Number(rect.width);
+    const h = Number(rect.height);
+    const xs: number[] = [];
+    const ys: number[] = [];
+    for (const [px, py] of [
+      [x, y],
+      [x + w, y],
+      [x, y + h],
+      [x + w, y + h],
+    ]) {
+      xs.push(m[0] * px + m[2] * py + m[4]);
+      ys.push(m[1] * px + m[3] * py + m[5]);
+    }
+    return [Math.min(...xs), Math.min(...ys), Math.max(...xs), Math.max(...ys)];
+  };
+  /** Whether an element's hit box meets a drawn rectangle, or lies in it. */
+  const svgHitIn = (el: Any, drawn: number[], whole: boolean): boolean => {
+    const b = svgNumbers(el, 'hit');
+    if (!b) return false;
+    const [x, y, right, bottom] = [b[0], b[1], b[0] + b[2], b[1] + b[3]];
+    return whole
+      ? x >= drawn[0] &&
+          y >= drawn[1] &&
+          right <= drawn[2] &&
+          bottom <= drawn[3]
+      : x < drawn[2] && right > drawn[0] && y < drawn[3] && bottom > drawn[1];
+  };
+  const svgHits = (
+    svg: Any,
+    rect: Any,
+    reference: Any,
+    whole: boolean,
+    method: string,
+  ): Any[] => {
+    const drawn = svgRectDrawn(svg, rect, method, 1);
+    if (reference !== null && !(reference instanceof SVGElement)) {
+      throw new TypeError(
+        `Failed to execute '${method}' on 'SVGSVGElement': parameter 2 is not of type 'SVGElement'.`,
+      );
+    }
+    if (!drawn) return [];
+    const out: Any[] = [];
+    for (const el of wrapAll(call('query', svg._id, '*', true))) {
+      if (!(el instanceof SVGElement) || !HIT_KINDS.has(el.localName)) continue;
+      if (reference && !reference.contains(el)) continue;
+      if (svgHitIn(el, drawn, whole)) out.push(el);
+    }
+    return out;
+  };
+  const svgChecks = (
+    svg: Any,
+    element: Any,
+    rect: Any,
+    whole: boolean,
+    method: string,
+  ): boolean => {
+    if (!(element instanceof SVGElement)) {
+      throw new TypeError(
+        `Failed to execute '${method}' on 'SVGSVGElement': parameter 1 is not of type 'SVGElement'.`,
+      );
+    }
+    const drawn = svgRectDrawn(svg, rect, method, 2);
+    if (!drawn) return false;
+    if (HIT_KINDS.has(element.localName)) {
+      return svgHitIn(element, drawn, whole);
+    }
+    // a group's is every graphics element in it that is drawn, as Chromium
+    // has it (WPT's svg-checkIntersection-002)
+    let any = false;
+    for (const el of wrapAll(call('query', element._id, '*', true))) {
+      if (!(el instanceof SVGElement) || !HIT_KINDS.has(el.localName)) continue;
+      if (!svgNumbers(el, 'hit')) continue;
+      if (!svgHitIn(el, drawn, whole)) return false;
+      any = true;
+    }
+    return any;
+  };
   class SVGGraphicsElement extends SVGElement {
     get farthestViewportElement(): Any {
       let last: Any = null;
@@ -13932,6 +14059,26 @@ export function installDom(
       return wrap(
         Number(call('query', this._id, `#${cssEscape(str(id))}`, false)),
       );
+    }
+    /** The graphics elements in it a rectangle in its user units meets
+     *  (SVG 2, 5.11.2), each as a pointer could hit it (`hitBox`), in its
+     *  order, and only those in `referenceElement` where one is given. */
+    getIntersectionList(rect: Any, referenceElement: Any): Any {
+      return list(
+        svgHits(this, rect, referenceElement, false, 'getIntersectionList'),
+      );
+    }
+    /** Those of them it holds whole. */
+    getEnclosureList(rect: Any, referenceElement: Any): Any {
+      return list(
+        svgHits(this, rect, referenceElement, true, 'getEnclosureList'),
+      );
+    }
+    checkIntersection(element: Any, rect: Any): boolean {
+      return svgChecks(this, element, rect, false, 'checkIntersection');
+    }
+    checkEnclosure(element: Any, rect: Any): boolean {
+      return svgChecks(this, element, rect, true, 'checkEnclosure');
     }
     suspendRedraw(): number {
       return 1;
@@ -17754,8 +17901,8 @@ export function installDom(
             "Failed to set the 'commandForElement' property on 'HTMLButtonElement': Failed to convert value to 'Element'.",
           );
         }
-        explicitCommandTargets.set(this, v);
         this.setAttribute('commandfor', '');
+        explicitCommandTargets.set(this, v);
       },
       enumerable: true,
       configurable: true,
@@ -17790,8 +17937,8 @@ export function installDom(
             "Failed to set the 'popoverTargetElement' property: The provided value is not of type 'Element'.",
           );
         }
-        explicitPopoverTargets.set(this, v);
         this.setAttribute('popovertarget', '');
+        explicitPopoverTargets.set(this, v);
       },
       configurable: true,
     });

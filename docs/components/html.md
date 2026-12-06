@@ -3738,6 +3738,10 @@ are read from `transform`, `viewBox` and each shape's own attributes
 element's font. Each element has its interface, `createSVGMatrix` and
 `createSVGPoint` among what an `<svg>` makes. A CSS transform on a shape does
 not count, since its matrices are read from the attribute.
+An `<svg>`'s `getIntersectionList`, `getEnclosureList`, `checkIntersection` and
+`checkEnclosure` go by the boxes of what a pointer could hit, cut by the clip
+paths around each, a `<use>`'s the box of what it draws; a shape's stroke and
+outline are not read, so a path whose box a rectangle meets is listed.
 Each outermost `<svg>`, an SVG document's root and one in a `<foreignObject>`
 among them, hears its own `load` after the window's, as Chromium dispatches
 it; an inner one hears none.
@@ -8638,6 +8642,9 @@ a circle, and CSS Zen Garden 215's arm reached out of its circle.
 An inline `<svg>`'s `fill` and `stroke` are the document's: properties a style
 sheet's rule sets on the element over its attributes, which inherit into it,
 and from it to the shapes it draws.
+So is an outermost `<svg>`'s `transform` attribute: the `transform` of its CSS
+box, under every rule, read in SVG's grammar, and not applied again inside the
+drawing.
 That is how an icon set paints its icons, `.icon { fill: currentColor }`.
 The rest of a stroke and a fill inherit into it from the document around it as
 well — `stroke-width`, `stroke-dasharray` and `stroke-dashoffset`, worked out
@@ -8881,12 +8888,22 @@ width and a height, either `auto` and taken from the image's ratio.
 A background has any number of layers, each with its own image, repeat, size,
 position, attachment, origin and clip, painted bottom first over the colour,
 which is clipped with the bottom layer.
+A padding or a content box's corner is the border's radius less what is
+between (CSS Backgrounds 3, 5.2), which can be wider than the box where the
+corner beside it has none, and a layer clipped to it is cut to the box and
+inside the curve.
 `background-clip: text` paints the background through the element's text
 instead of behind its box — Tailwind's `bg-clip-text text-transparent`
 headline, with `-webkit-text-fill-color` read as the glyphs' own fill — as the
 text laid out again with no ink of its own and filled with the gradient, which
 both text engines do natively; an elliptical gradient fills it as a picture of
 itself, drawn once.
+A background with an image among its layers fills it as a picture of all of
+them, colour, images and gradients painted on a surface as the box's own
+background would be, its blending included.
+Not yet: a layer whose own `background-clip` is `text` when another's is not,
+which is painted through the text with the rest: only the first layer's
+`text` is kept.
 The text is the element's and its descendants' in flow and floating, a
 heading's inside a `<div>`, an inline-block's or a flex item's, and not an
 absolutely positioned descendant's, as CSS Backgrounds 4 has it.
@@ -9204,8 +9221,11 @@ has its header row at the left with the rows under it.
   a formatting context of its own, a `flow-root`, that ends in the room after
   the last line that does is the clamp point, kept with its lines and no
   ellipsis, as any box with no lines that fits after the last line that does
-  is, an empty block that clears a float keeping the float; and `max-lines`,
-  `continue` and `block-ellipsis` are read, a string in `line-clamp` or
+  is, an empty block that clears a float keeping the float; and `max-lines`
+  (a count, `auto` or both), `continue` (`normal` by default) and
+  `block-ellipsis` (`no-ellipsis`, `ellipsis` or a string, inherited) are
+  read, and a computed style reads them back, with `line-clamp` and
+  `-webkit-line-clamp` composed from them, a string in `line-clamp` or
   `block-ellipsis` drawn in place of the `…`, on one line, which
   `text-overflow` cuts where it is wider than the line; a line of the string
   alone keeps none of it where the `…` leaves no room for a character;
@@ -11049,7 +11069,10 @@ its item at its start, a right-to-left item's past the right; and nothing a
 box inside it clips. So a
 row with negative side margins in a padded container, Bootstrap's, scrolls
 nowhere across, and a last child a negative margin draws up scrolls
-nothing below it. Its scrollport is its padding box: no
+nothing below it.
+In a vertical writing mode its children's margin boxes are its own block and inline sides', so a block-end or an inline-end margin past its end scrolls.
+A box that does not scroll, `overflow: visible` or `clip`, has no in-flow bounds: its `scrollWidth` and `scrollHeight` are of its children's border boxes and what they hold, with no margin, no end padding and no grid track past them, as Chromium and WebKit have it, where Firefox adds its end padding.
+Its scrollport is its padding box: no
 room is taken for a scroll bar, and none is drawn, as an overlay scroll bar
 is not at rest. An RTL container scrolls as an LTR one does, from its left.
 

@@ -150,6 +150,7 @@ import {
   addMotion,
   isShapeMotion,
   presentedMotion,
+  svgTransformCss,
   underAttributes,
 } from './shape-animations.js';
 import {
@@ -14910,6 +14911,15 @@ function presentationHints(
     const height = attr(el, 'height');
     const h = height ? svgSizeHint(height) : null;
     if (h) push('height', h);
+    // and its `transform` is the `transform` property's, on its CSS box,
+    // under every rule (SVG 2, 8.5, CSS Transforms 1, 13): read in SVG's own
+    // grammar, which has no units, and none for a list that is none of
+    // SVG's. The drawing takes it no further (`SvgDrawing`'s `_viewFor`)
+    const transform = attr(el, 'transform');
+    if (transform) {
+      const css = svgTransformCss(transform);
+      if (css !== 'none') push('transform', css);
+    }
     // and its paint is its `fill` and `stroke` properties' (13.2), which a
     // rule of the document's then sets over the attribute
     // — a `var()` in either among it, which the cascade substitutes as it

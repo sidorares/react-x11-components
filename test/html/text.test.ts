@@ -2109,6 +2109,68 @@ test('text-wrap: pretty leaves a paragraph a word was cut to fit a line of', () 
   assert.ok(score(false));
 });
 
+test("a computed style reads line-clamp's longhands and shorthands, and the flow-relative overflow", async () => {
+  // CSS Overflow 4, 5.1 to 5.4: `max-lines`, `block-ellipsis` (inherited)
+  // and `continue`, and `line-clamp` and `-webkit-line-clamp` composed from
+  // them (WPT's css-overflow/inheritance, parsing/webkit-line-clamp-computed
+  // and overflow-shorthand-002)
+  const { node } = await render(
+    '<div id="p" style="block-ellipsis:&quot;-&quot;">' +
+      '<p id="a">a</p></div>' +
+      '<p id="b" style="-webkit-line-clamp:2">b</p>' +
+      '<p id="c" style="-webkit-line-clamp:2;continue:collapse">c</p>' +
+      '<p id="d" style="line-clamp:3 auto no-ellipsis">d</p>' +
+      '<p id="e" style="line-clamp:ellipsis">e</p>' +
+      '<p id="f" style="max-lines:4">f</p>' +
+      '<p id="g" style="overflow:visible clip;writing-mode:vertical-lr">g</p>',
+  );
+  const el = view(node);
+  const read = (id: string, name: string) =>
+    el.computedStyle(findById(el.document, id)!)![name];
+  const each = (id: string, names: string[]) => names.map((n) => read(id, n));
+  const clamp = [
+    'max-lines',
+    'block-ellipsis',
+    'continue',
+    'line-clamp',
+    '-webkit-line-clamp',
+  ];
+  assert.deepStrictEqual(each('p', clamp), ['auto', '"-"', 'normal', '', '']);
+  assert.strictEqual(read('a', 'block-ellipsis'), '"-"', 'inherited');
+  assert.deepStrictEqual(each('b', clamp), [
+    '2',
+    'ellipsis',
+    '-webkit-legacy',
+    '2 -webkit-legacy',
+    '2',
+  ]);
+  assert.strictEqual(read('c', '-webkit-line-clamp'), '');
+  assert.strictEqual(read('c', 'line-clamp'), '2');
+  assert.deepStrictEqual(each('d', clamp).slice(0, 4), [
+    '3 auto',
+    'no-ellipsis',
+    'collapse',
+    '3 auto no-ellipsis',
+  ]);
+  assert.strictEqual(read('e', 'line-clamp'), 'auto');
+  assert.strictEqual(read('e', 'max-lines'), 'auto');
+  assert.strictEqual(read('f', 'max-lines'), '4');
+  assert.strictEqual(read('f', 'line-clamp'), '');
+  assert.deepStrictEqual(
+    each('g', [
+      'overflow-x',
+      'overflow-y',
+      'overflow-inline',
+      'overflow-block',
+    ]),
+    ['visible', 'clip', 'clip', 'visible'],
+  );
+  // every longhand initial; and an ellipsis inherited is no `none`
+  assert.strictEqual(read('g', 'line-clamp'), 'none');
+  assert.strictEqual(read('g', '-webkit-line-clamp'), 'none');
+  assert.strictEqual(read('a', 'line-clamp'), '');
+});
+
 test('line-clamp and text-overflow are read', async () => {
   const box = 'display:-webkit-box;-webkit-box-orient:vertical;';
   const { node } = await render(
