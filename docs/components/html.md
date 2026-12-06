@@ -3745,6 +3745,10 @@ are read from `transform`, `viewBox` and each shape's own attributes
 element's font. Each element has its interface, `createSVGMatrix` and
 `createSVGPoint` among what an `<svg>` makes. A CSS transform on a shape does
 not count, since its matrices are read from the attribute.
+A negative width, height or radius is `auto`, so a shape with one has a box of
+nothing, an ellipse's `auto` radius is its other one, and an `<image>`'s `auto`
+or negative size is its image's natural size, or of its other side through its
+ratio.
 An `<svg>`'s `getIntersectionList`, `getEnclosureList`, `checkIntersection` and
 `checkEnclosure` go by the boxes of what a pointer could hit, cut by the clip
 paths around each, a `<use>`'s the box of what it draws; a shape's stroke and
