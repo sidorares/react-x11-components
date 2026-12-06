@@ -467,8 +467,9 @@ it — across a fall back from GL too — so a ref taken once keeps working.
 1. neither the `renderer` prop nor `REACT_X11_MAP_RENDERER` in the
    environment says otherwise;
 2. the connection draws through the direct backend —
-   `useSupports('shaders')`. On the Cocoa backend it does. **On X11 it does
-   only if the app asked**, with `createRoot({ glPolicy: 'auto' })` on a DRI3
+   `useSupports('shaders')`. On the Cocoa, Windows and Wayland backends it
+   does (on Windows, given a GPU vendor's driver). **On X11 it does only if
+   the app asked**, with `createRoot({ glPolicy: 'auto' })` on a DRI3
    or Apple-DRI server: X11's default policy is indirect GLX, which has no
    shaders, and a map cannot raise its connection's policy after the fact.
 
@@ -863,7 +864,7 @@ becomes a clipped ring.
 ## Running it
 
 ```bash
-npm run examples:maps          # needs a real $DISPLAY and a network
+npm run examples:maps          # needs a display and a network
 npm run examples:maps -- --gl  # the same map, started on GL
 REACT_X11_MAP_RENDERER=retained npm run examples:maps   # pinned, whatever the code says
 npx tsx scripts/bench/tiles.ts # fetch the profiling corpus (real OSM tiles)

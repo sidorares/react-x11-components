@@ -939,6 +939,38 @@ test("what a box of one border shape holds is cut at its stroke's inner edge", a
   assert.strictEqual(ink(...around(42)), blue, 'the stroke, across');
 });
 
+test('a layer of background-clip: border-area is painted where a border shape is, past the border box too', async () => {
+  const red = parseColor('#ff0000');
+  // a circle of radius 45 about 90,90, stroked 10px wide from 40 to 50 in
+  // a transparent border: the background is the stroke's band, and nothing
+  // inside it (WPT's clip-border-area-border-shape)
+  const ink = await shapedAt(
+    'circle()',
+    'border-color:transparent;background-clip:border-area',
+  );
+  assert.strictEqual(ink(...around(45)), red, 'in the band');
+  assert.strictEqual(ink(...around(30)), null, 'inside it');
+  assert.strictEqual(ink(90, 90), null);
+  // a square 10px out from the half-border box, 35 to 145, stroked from 30
+  // to 150: past the border box, which ends at 40 and 140, where it was cut
+  // to the box's own border area
+  const out = await shapedAt(
+    'inset(-10px)',
+    'border-color:transparent;background-clip:border-area',
+  );
+  assert.strictEqual(out(32, 90), red, 'past the border box');
+  assert.strictEqual(out(148, 90), red);
+  assert.strictEqual(out(45, 90), null, 'inside the stroke');
+  // two shapes: the area between them
+  const diamond = 'polygon(50% 0, 100% 50%, 50% 100%, 0 50%)';
+  const two = await shapedAt(
+    `${diamond} ${diamond}`,
+    'border-color:transparent;background-clip:border-area',
+  );
+  assert.strictEqual(two(90, 45), red);
+  assert.strictEqual(two(90, 90), null);
+});
+
 test("a replaced element's picture is cut at its border shape's inner edge, as what a box holds is", async () => {
   // a border box of 120 at 0,0: circle(50%) on the half-border box is
   // radius 55 about 60,60, stroked from 50 to 60, and the image in the

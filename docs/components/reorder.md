@@ -590,7 +590,7 @@ lift.
 
 The ghost is a `<popup>`: a window of its own, so it follows the pointer out
 of the list, out of the window, and over other applications. That is what
-`'auto'` uses on both backends — on cocoa a react-x11 popup is a
+`'auto'` uses — on cocoa a react-x11 popup is a
 non-activating panel above every other application's ordinary windows, so it
 is what the desktop sees while the pointer is over the Finder.
 

@@ -61,10 +61,10 @@ interface EmbeddedClient {
 
 ### On a backend with no XEmbed
 
-react-x11's native macOS backend has no cross-process window embedding, so
-there is no window a program could draw into — and `<foreign onReady>` is no
-evidence either way, because on that backend it still fires, with
-`windowId: undefined`. A lifecycle that took it at its word spawned
+Only react-x11's X11 backend has cross-process window embedding. On the
+Cocoa, Windows and Wayland backends there is no window a program could draw
+into — and on Cocoa `<foreign onReady>` is no evidence either way, because it
+still fires there, with `windowId: undefined`. A lifecycle that took it at its word spawned
 `xterm -into undefined`. So the hook asks the app instead: where
 `canHostXEmbed(app)` (below) is false, `status` is `'unavailable'` from the
 first render, `error` is an `EmbedUnsupportedError`, `onError` hears it once,
@@ -179,8 +179,9 @@ const embeddable = canHostXEmbed(useApp());
 It asks the connection, not the machine. `app.X` has to carry
 `SetSelectionOwner` — the test `<TrayHost>` makes before it takes a
 selection — and `ReparentWindow`, the request an embed is made of.
-react-x11's X11 backend has both; the native macOS backend's `X` is a stub
-with neither, and so is the headless mock's. It takes the app rather than
+react-x11's X11 backend has both. The Cocoa and Windows backends' `X` is a
+stub with neither, Wayland's has a `SetSelectionOwner` that routes to its
+clipboard and no `ReparentWindow`, and the headless mock's has neither. It takes the app rather than
 calling `useApp()` itself, so it also works off the render path, on
 `createRoot()`'s result before there is a tree.
 

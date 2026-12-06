@@ -10853,6 +10853,40 @@ test('a press on what has the focus leaves it there, and one on something else t
   assert.equal(activeIn(doc), null);
 });
 
+test('a focused element a script takes out loses the focus at once, in the cascade and in what the page asks, whether or not it is put back', async () => {
+  // HTML's focus fixup steps (WPT's focus-within-009 and
+  // user-action-pseudo-classes-in-has): the element's ancestors kept
+  // `:focus-within` in their computed style until <Html> let the focus go
+  // at its next render, and one moved by appendChild kept the focus
+  const doc = await hosted(
+    `<style>body:focus-within { z-index: 3 }</style>
+     <div id="a"><input id="i"></div><div id="b"></div><p id="out"></p>
+     <script>
+       function state() {
+         return [getComputedStyle(document.body).zIndex,
+           document.querySelectorAll(':focus-within').length,
+           i.matches(':focus'), a.querySelectorAll(':focus-within').length].join();
+       }
+     </script>`,
+  );
+  await settle();
+  await act(() => doc.run('i.focus()'));
+  await settle();
+  await act(() => doc.run('out.textContent = state()'));
+  assert.equal(doc.text('out'), '3,4,true,1');
+  await act(() => doc.run('b.appendChild(i); out.textContent = state()'));
+  assert.equal(doc.text('out'), 'auto,0,false,0');
+  await settle();
+  await act(() => doc.run('i.focus()'));
+  await settle();
+  await act(() =>
+    doc.run(
+      'a.remove(); b.appendChild(i); i.remove(); out.textContent = state()',
+    ),
+  );
+  assert.equal(doc.text('out'), 'auto,0,false,0');
+});
+
 test('a press on the document takes back a focus still owed to something else', async () => {
   const doc = await hosted(PRESS_PAGE);
   await settle();
@@ -11289,6 +11323,45 @@ test("a select's selectedcontent holds a copy of what its selected option holds"
   assert.equal(
     doc.text('out'),
     '<b>one</b>|true|two|1|true|two|three|changed',
+    doc.logs.join('\n'),
+  );
+});
+
+test("the language a content-language meta sets stays the document's once the meta is taken out, until another sets one", async () => {
+  // HTML 4.2.5.3: the pragma-set default language is set as the `<meta>`
+  // goes in, by the parser or a script, and nothing unsets it (WPT's
+  // http-equiv-lang-removal)
+  const doc = await hosted(
+    `<meta id="m" http-equiv="content-language" content="de-DE">
+     <p id="out"></p>
+     <script>
+       const lang = (l) => document.querySelector(':root:lang(' + l + ')') !== null;
+       const meta = (content) => {
+         const m = document.createElement('meta');
+         m.setAttribute('http-equiv', 'content-language');
+         if (content !== undefined) m.setAttribute('content', content);
+         return m;
+       };
+       const r = [];
+       document.getElementById('m').remove();
+       r.push(lang('de-DE'));
+       const fr = meta('fr');
+       document.head.append(fr);
+       fr.remove();
+       r.push(lang('fr'), lang('de-DE'));
+       // one given its content after it went in set nothing as it went in
+       const late = meta();
+       document.head.append(late);
+       late.setAttribute('content', 'es');
+       late.remove();
+       r.push(lang('es'), lang('fr'));
+       document.getElementById('out').textContent = r.join(' ');
+     </script>`,
+  );
+  await settle();
+  assert.equal(
+    doc.text('out'),
+    'true true false false true',
     doc.logs.join('\n'),
   );
 });
@@ -13370,6 +13443,63 @@ test('CSS.supports answers as an @supports does, an address assigned to location
   );
 });
 
+test("a multipart body is read as HTML's parser reads it: transport padding after a delimiter, parameters quoted or not, a file's type text/plain where it says none, a string's byte order mark kept, and refused where its close delimiter runs on", async () => {
+  // RFC 2046, 5.1.1, and HTML's multipart/form-data parser, as Chrome reads
+  // them; WPT's response-form-data and response-consume
+  const cases: [string, string][] = [
+    [
+      'padded',
+      '--b \t\r\nContent-Disposition: form-data; name="a"\r\n\r\nx\r\n--b--\r\n',
+    ],
+    [
+      'second',
+      '--b\r\nContent-Disposition: form-data; name="a"\r\n\r\nx\r\n--b\t \r\nContent-Disposition: form-data; name="c"\r\n\r\ny\r\n--b--',
+    ],
+    [
+      'epilogue',
+      '--b\r\nContent-Disposition: form-data; name="a"\r\n\r\nx\r\n--b-- \r\nafter',
+    ],
+    ['none', '--b--\r\n'],
+    [
+      'unquoted',
+      '--b\r\nContent-Disposition: form-data; name=a\r\n\r\nx\r\n--b\r\nContent-Disposition: form-data; name=f; filename=f.bin\r\n\r\nyz\r\n--b--',
+    ],
+    [
+      'bom',
+      '--b\r\nContent-Disposition: form-data; name="a"\r\n\r\n\ufeffx\r\n--b--',
+    ],
+    ['runs on', '--b--b--\r\n'],
+    ['dashes', '--b- ---b--\r\n'],
+  ];
+  const doc = await hosted(
+    '<p id="out"></p><script>' +
+      `var cases = ${JSON.stringify(cases)}, r = [];` +
+      '(async function () {' +
+      '  for (var c of cases) {' +
+      '    try {' +
+      '      var fd = await new Response(c[1], { headers: { "Content-Type": "multipart/form-data; boundary=b" } }).formData();' +
+      '      r.push(c[0] + " " + Array.from(fd.entries()).map(function (e) { return e[0] + "=" + (typeof e[1] === "string" ? e[1].length + ":" + e[1] : e[1].name + ":" + e[1].type + ":" + e[1].size); }).join("&"));' +
+      '    } catch (e) { r.push(c[0] + " " + e.name); }' +
+      '  }' +
+      "  document.getElementById('out').textContent = r.join('|');" +
+      '})();' +
+      '</script>',
+  );
+  assert.equal(
+    await settled(doc, 'out', (t) => t !== ''),
+    [
+      'padded a=1:x',
+      'second a=1:x&c=1:y',
+      'epilogue a=1:x',
+      'none ',
+      'unquoted a=1:x&f=f.bin:text/plain:2',
+      'bom a=2:\ufeffx',
+      'runs on TypeError',
+      'dashes TypeError',
+    ].join('|'),
+  );
+});
+
 test('a body is extracted as Fetch has it: bytes sent as they are, a stream read to its end, its type implied, and read back as a form', async () => {
   const doc = await hosted(
     '<p id="out"></p><script>' +
@@ -13766,6 +13896,33 @@ test('an attr() reads the attribute in no namespace, and none setAttributeNS put
   assert.strictEqual(
     await settled(doc, 'out', (t) => t !== ''),
     'fallback|none',
+    doc.logs.join('\n'),
+  );
+});
+
+test('an attribute in a namespace is found by its local name, and a prefixed name given as a local name finds nothing', async () => {
+  // DOM 4.9: WPT's lang-pseudo-class-in-has-xhtml removes
+  // `(XML_NS, 'xml:lang')`, which names no attribute, and expects the
+  // element's xml:lang to stay. One with no prefix is still found by its name
+  const doc = await hosted(
+    '<p id="out"></p><div id="t"></div><script>' +
+      'var X = "http://www.w3.org/XML/1998/namespace";' +
+      'var t = document.getElementById("t"); var r = [];' +
+      't.setAttributeNS(X, "xml:lang", "kr");' +
+      't.setAttributeNS("http://a.test", "data-w", "a");' +
+      'r.push(t.getAttributeNS(X, "xml:lang"), t.hasAttributeNS(X, "xml:lang"),' +
+      ' t.getAttributeNodeNS(X, "xml:lang"));' +
+      't.removeAttributeNS(X, "xml:lang");' +
+      'r.push(t.getAttributeNS(X, "lang"), t.getAttribute("xml:lang"),' +
+      ' t.getAttributeNS("http://a.test", "data-w"));' +
+      't.removeAttributeNS(X, "lang");' +
+      'r.push(t.hasAttribute("xml:lang"));' +
+      "document.getElementById('out').textContent = r.join('|');" +
+      '</script>',
+  );
+  assert.strictEqual(
+    await settled(doc, 'out', (t) => t !== ''),
+    '|false||kr|kr|a|false',
     doc.logs.join('\n'),
   );
 });
@@ -17319,6 +17476,26 @@ test('what a page reads of an element a drawing’s markup made, and what it wri
     'true|false|true|link|true|true|3|clipPath',
     doc.logs.join('\n'),
   );
+});
+
+test('an anchor with no href has no activation behaviour: a click on one in a summary opens its details', async () => {
+  // as every engine has it (WPT's anchor-without-link); one with an href
+  // is followed, and the details stay as they were
+  const doc = await hosted(
+    `<details id="d"><summary><a id="a">bare</a></summary>text</details>
+     <details id="e"><summary><a><i id="i">inline</i></a></summary>text</details>
+     <details id="f"><summary><a id="l" href="#x">link</a></summary>text</details>
+     <p id="out"></p>
+     <script>
+       const $ = (id) => document.getElementById(id);
+       $('a').click();
+       $('i').click();
+       $('l').click();
+       $('out').textContent = [$('d').open, $('e').open, $('f').open, location.hash].join(' ');
+     </script>`,
+  );
+  await settle();
+  assert.equal(doc.text('out'), 'true true false #x', doc.logs.join('\n'));
 });
 
 test('a click activates what was around its target as it was dispatched, whatever a listener takes out of the tree', async () => {

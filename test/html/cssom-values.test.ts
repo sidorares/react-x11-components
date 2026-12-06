@@ -596,6 +596,40 @@ test('a list of rules is what CSS Syntax makes of it: no --> before a rule, no r
   assert.deepEqual(out, ['--foo', '.a', '.b', '.c', '& .e']);
 });
 
+test('a selector the cascade does not take makes no rule, and a ::-webkit- pseudo-element is one that matches nothing', async () => {
+  // WPT's invalid-pseudos, webkit-pseudo-element and css3-modsel-177a: a
+  // name with a vendor's prefix was a pseudo whatever it named, and
+  // neither cssRules nor insertRule asked whether a selector was one
+  const out = await inPage(
+    '<style id="s">p:selection { color: red } :-khtml-drag { color: red }' +
+      ' span::-WeBkIt-x, #t { color: rgb(0, 255, 0) } ::-webkitfoo, #t { color: red }' +
+      '</style><div id="t"></div>',
+    `var sheet = document.getElementById('s').sheet;
+     var r = [sheet.cssRules.length, sheet.cssRules[0].selectorText,
+       getComputedStyle(document.getElementById('t')).color];
+     ['::-apple-attachment-controls-container {}', ':-webkit-full-screen-ancestor {}',
+      '::part(p)::target-text {}', 'input::-webkit-inner-spin-button {}'].forEach(function (text) {
+       try { sheet.insertRule(text, sheet.cssRules.length); r.push('in'); }
+       catch (e) { r.push(e.name); }
+     });
+     r.push(String(document.querySelector('span::-webkit-x:hover')));
+     try { document.querySelector('span::-webkit-x::before'); r.push('found'); }
+     catch (e) { r.push(e.name); }
+     return r;`,
+  );
+  assert.deepEqual(out, [
+    1,
+    'span::-webkit-x, #t',
+    'rgb(0, 255, 0)',
+    'SyntaxError',
+    'SyntaxError',
+    'in',
+    'in',
+    'null',
+    'SyntaxError',
+  ]);
+});
+
 test("an @scope's start may hold :: in a string, which names no pseudo-element", async () => {
   // WPT's scope-rule-attr-with-colons: an attribute selector's value is
   // text, and the rule stands
