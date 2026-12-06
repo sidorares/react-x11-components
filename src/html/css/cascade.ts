@@ -11222,7 +11222,11 @@ export class Cascade {
           for (const [prop, { value, tainted }] of custom ?? []) {
             declarations.push({
               prop,
-              value,
+              // one at no value, as a discrete transition from one comes
+              // to, is the guaranteed-invalid value `initial` gives an
+              // unregistered one (CSS Variables 1, 2.2), where a null
+              // value read as a keyword threw out of the cascade
+              value: value ?? 'initial',
               important: false,
               custom: true,
               ...(tainted ? { tainted: true as const } : null),

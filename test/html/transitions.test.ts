@@ -1450,6 +1450,32 @@ test('a custom property in transition from or to an attr() is attr()-tainted all
   assert.strictEqual(doc.style('a').backgroundImage, null, 'at its end');
 });
 
+test('an unregistered custom property in a discrete transition from no value holds no value through its first half, where the cascade threw on it', async (t) => {
+  // WPT's attr-security-transition-2: an attr() of `type(<url>)` is no
+  // value, its guaranteed-invalid value, and a transition from it under
+  // allow-discrete ran from that, which the cascade read as a keyword
+  const doc = await holding(
+    t,
+    '<style>#a { --w: attr(data-leak type(<url>)); background-image: var(--w);' +
+      ' transition: --w 160ms allow-discrete; height: 10px }' +
+      '#a.on { --w: url("data:,harmless") }</style>' +
+      `<div id="a" data-leak='url("private")'></div>`,
+  );
+  const el = findById(doc.el.document, 'a')!;
+  el.attribs.class = 'on';
+  doc.el.touchDocument([
+    { type: 'attributes', target: el, attributeName: 'class', oldValue: '' },
+  ]);
+  await doc.at(32);
+  assert.strictEqual(doc.style('a').custom?.get('--w') ?? null, null);
+  assert.strictEqual(doc.style('a').backgroundImage, null, 'no value');
+  await doc.at(176);
+  assert.strictEqual(
+    doc.style('a').custom?.get('--w'),
+    'url("data:,harmless")',
+  );
+});
+
 test('an element taken out of the document and put back, and a ::before that comes to generate no box, have no transition left', async (t) => {
   const doc = await holding(
     t,

@@ -1446,7 +1446,7 @@ export class AnimationTimeline {
       const value = transitValue(field, run, now);
       if (isCustom(field)) {
         (custom ??= new Map()).set(field, {
-          value: value as string,
+          value: value as string | null,
           tainted: !!run.tainted,
         });
       } else {
@@ -2295,7 +2295,9 @@ function mixCustom(
 /** A custom property's value as a transition set it, and whether it is
  *  attr()-tainted: as an end it runs between was (CSS Values 5, 8.7.2). */
 export interface TransitionedValue {
-  value: string;
+  /** Null where it has no value, its guaranteed-invalid value: an end of
+   *  a discrete transition that was one. */
+  value: string | null;
   tainted: boolean;
 }
 
