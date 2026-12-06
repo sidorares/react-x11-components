@@ -3260,3 +3260,66 @@ test("a relative row's percentage down is of its row group's own height, not the
   const free = boxOf(el, 'p') as LaidBox & { parent: LaidBox };
   assert.strictEqual(free.y - free.parent.y, 0);
 });
+
+metric(
+  "a positioned row's and a positioned cell's collapsed borders are painted over their backgrounds",
+  async () => {
+    // A row or a cell that is positioned is a layer of its own, painted after
+    // the table's flow, and its background covered the collapsed borders the
+    // table had painted there; Blink paints such a part's borders with it
+    // (crbug.com/1180773; css-tables/collapsed-border-positioned-tr-td), moved
+    // with its relative offset
+    const { node, result } = await render(
+      '<style>body{margin:0;background:#ffffff} td{width:50px;height:50px;' +
+        'padding:0;background:#ffff00;border:2px solid #0000ff}</style>' +
+        '<table style="border-collapse:collapse">' +
+        '<tr style="position:relative"><td id="a"></td><td id="b"></td></tr>' +
+        '<tr><td id="c" style="position:relative"></td>' +
+        '<td id="d" style="position:relative;top:10px"></td></tr></table>',
+    );
+    const el = view(node);
+    const { abs } = el as unknown as { abs: { x: number; y: number } };
+    const at = (x: number, y: number, colour: string, message: string) =>
+      expectPixel(result.ctx, abs.x + x, abs.y + y, colour, { message });
+    const b = boxOf(el, 'b');
+    const c = boxOf(el, 'c');
+    const d = boxOf(el, 'd');
+    const middle = (box: LaidBox) => Math.round(box.y + box.height / 2);
+    await at(b.x, middle(b), '#0000ff', "between the positioned row's cells");
+    await at(b.x - 1, middle(b), '#0000ff', 'both halves of it');
+    await at(c.x + 10, c.y, '#0000ff', 'above a positioned cell');
+    await at(d.x, middle(c), '#0000ff', 'between two positioned cells');
+    await at(d.x + 10, d.y, '#0000ff', 'above the cell its offset moved');
+    await at(d.x + 10, d.y + 5, '#ffff00', 'inside it');
+  },
+);
+
+test('a table with a width of its own is as wide as its widest caption can be, where that is wider', async () => {
+  // CSS Tables 3, 3.9.4: the table's width is the widest of its own, its
+  // captions' least and its grid's least, which Chromium, Firefox and
+  // WebKit all take, fixed layout or not, with columns or none; the columns
+  // share what a caption adds as they share a width of the table's own
+  // (css-tables/width-distribution/computing-table-width-0). A caption's
+  // `min-width` counts, a percentage in it of nothing, as Chromium has it
+  // (css-tables/caption-cyclic-percentage)
+  const caption =
+    '<caption><span style="display:inline-block;width:100px;height:10px">' +
+    '</span></caption>';
+  const { node } = await render(
+    '<style>body{margin:0} table{border-spacing:0} td{padding:0}</style>' +
+      `<table id="a" style="width:50px;border:2px solid">${caption}<tr><td></td></tr></table>` +
+      `<table id="b" style="width:50px;border:2px solid">${caption}</table>` +
+      `<table id="c" style="width:50px;border:2px solid;table-layout:fixed">${caption}` +
+      '<tr><td id="c1"></td><td id="c2"></td></tr></table>' +
+      `<table id="d" style="width:150px;border:2px solid">${caption}<tr><td></td></tr></table>` +
+      '<div id="e" style="display:inline-block;border:10px solid">' +
+      '<div style="display:table-caption;min-width:calc(100px + 0%)"></div></div>' +
+      '<table id="f" style="width:50px"><caption style="min-width:80px"></caption>' +
+      '<tr><td></td></tr></table>',
+  );
+  const el = view(node);
+  const widths = ['a', 'b', 'c', 'd', 'e', 'f', 'c1', 'c2'].map(
+    (id) => boxOf(el, id).width,
+  );
+  assert.deepStrictEqual(widths, [100, 100, 100, 150, 120, 80, 48, 48]);
+});

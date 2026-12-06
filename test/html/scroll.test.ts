@@ -479,6 +479,63 @@ test('a change of scroll-padding alone moves no anchor: its place is kept from t
   assert.equal(node.viewportScroll().y, 300, 'a kept where it was');
 });
 
+test('a vertical-rl scroll container keeps its anchor node where it is across the page, its block axis, when a block before it grows', async () => {
+  // CSS Scroll Anchoring 1, 2.3, along the block axis (WPT's
+  // text-anchor-in-vertical-rl): the blocks run from the right, and the
+  // anchor's block-start edge is its right one
+  const page =
+    '<style>body{margin:0}#s{writing-mode:vertical-rl;overflow:auto;' +
+    'width:300px;height:300px}#s div{height:100%}</style><div id="s">' +
+    '<div id="a" style="width:300px"></div><div id="b" style="width:400px">' +
+    '</div><div id="c" style="width:300px"></div></div>';
+  const { el: node } = await renderScrolled(page, 400);
+  const s = el(node, 's');
+  node.scrollElementTo(s, { x: -300 });
+  await act();
+  assert.equal(node.scrollStateOf(s)?.x, -300);
+  // b, from 300 to 700 from the right, is the first block in the
+  // scrollport, which runs from 300 to 600
+  const was = node.elementRect(el(node, 'b'))!.x;
+  el(node, 'a').attribs.style = 'width:400px';
+  node.touchDocument(null);
+  assert.equal(node.scrollStateOf(s)?.x, -400, 'b kept where it was');
+  assert.equal(node.elementRect(el(node, 'b'))!.x, was);
+  // what is after it moves nothing
+  el(node, 'c').attribs.style = 'width:500px';
+  node.touchDocument(null);
+  assert.equal(node.scrollStateOf(s)?.x, -400);
+  // and one scrolled to its start is not anchored
+  node.scrollElementTo(s, { x: 0 });
+  el(node, 'a').attribs.style = 'width:200px';
+  node.touchDocument(null);
+  assert.equal(node.scrollStateOf(s)?.x, 0);
+});
+
+test('a vertical-rl document keeps its anchor node where it is in the viewport, across the page, when a block before it changes', async () => {
+  // the viewport's block axis is the principal writing mode's (CSS Writing
+  // Modes 4, 8), which runs its blocks from the right here
+  const page =
+    '<!DOCTYPE html><style>html{writing-mode:vertical-rl;width:800px}' +
+    'body{margin:0}div{width:100px;height:100px}</style><div id="p"></div>' +
+    '<div id="a"></div><div id="b"></div><div id="c"></div>';
+  const { el: node } = await renderScrolled(page, 300, 200);
+  await act();
+  // the pane starts at its right, at 600, and is scrolled 150 into what
+  // spills past its left: a, from 600 to 700, is the first block in it
+  node.scrollViewport(450, 0);
+  await act();
+  assert.equal(node.viewportScroll().x, 450);
+  // where it is in the viewport: its rect is the document's
+  const inView = () =>
+    node.elementRect(el(node, 'a'))!.x - node.viewportScroll().x;
+  const was = inView();
+  el(node, 'p').attribs.style = 'width:70px';
+  node.touchDocument(null);
+  node.settle();
+  assert.equal(node.viewportScroll().x, 480, 'a kept where it was');
+  assert.equal(inView(), was);
+});
+
 test('a snap container comes to rest where an area lines up, and follows it through a layout', async () => {
   // CSS Scroll Snap 1, 5.2 and 5.4: `mandatory` snaps to the nearest place
   // an area lines up at, and a layout that moves the area the container
@@ -1294,6 +1351,89 @@ test("a scroll container reaches as far as Chrome's scrollHeight and scrollWidth
         state?.clientTop,
       ],
       [width, height, 212, 130, 3],
+      `#${key}`,
+    );
+  }
+});
+
+test("what a scroll container's child overflows with past its scroll origin's side scrolls nothing", async () => {
+  // Chromium's and WebKit's scrollWidth and scrollHeight, each case (Firefox
+  // counts every box). A child's overflow, its border box and all it holds,
+  // cut to the side of the container's scroll origin, reaches nowhere where
+  // that leaves no area (CSS Overflow 3, 2.2, Blink's
+  // AdjustOverflowForScrollOrigin): a box wholly above the top widens the
+  // container no more than it deepens it, and one moved there by its
+  // `translate` or its relative offset has its margin box where the flow
+  // has it, which is the container's in-flow bounds, and nothing past
+  // (css-overflow/overflow-outside-padding, scrollable-overflow-
+  // transform-009)
+  const cases: [string, string, number, number][] = [
+    [
+      'u1',
+      '<div style="position:absolute;top:-500px;left:0;width:1000px;height:100px"></div>',
+      212,
+      130,
+    ],
+    [
+      'u2',
+      '<div style="position:absolute;top:-50px;left:0;width:1000px;height:100px"></div>',
+      1000,
+      130,
+    ],
+    [
+      'u3',
+      '<div style="width:100px;height:100px;transform:translate(300px,-300px)"></div>',
+      212,
+      130,
+    ],
+    [
+      'u4',
+      '<div style="width:100px;height:100px;transform:translate(-300px,300px)"></div>',
+      212,
+      130,
+    ],
+    [
+      'u5" style="direction:rtl',
+      '<div style="position:absolute;right:-1500px;top:0;width:1000px;height:50px"></div>',
+      212,
+      130,
+    ],
+    // an absolute box positioned against the container is a child of its
+    // own, whatever it is in
+    [
+      'u6',
+      '<div><div style="position:absolute;top:-500px;left:0;width:1000px;height:10px"></div>text</div>',
+      212,
+      130,
+    ],
+    [
+      'u7" style="writing-mode:vertical-rl',
+      '<div style="position:absolute;top:-1000px;width:1000px;height:1000px"></div>vrl',
+      212,
+      130,
+    ],
+    [
+      'u8',
+      '<div style="width:100px;height:100px;position:relative;top:-300px;left:300px"></div>',
+      212,
+      130,
+    ],
+  ];
+  const { el: node } = await renderScrolled(
+    '<style>body{margin:0} .s{overflow:auto;width:200px;height:100px;' +
+      'padding:10px 7px 20px 5px;border:3px solid;position:relative;' +
+      'margin-bottom:600px;line-height:20px}</style>' +
+      cases
+        .map(([id, inner]) => `<div class="s" id="${id}">${inner}</div>`)
+        .join(''),
+    300,
+  );
+  for (const [id, , width, height] of cases) {
+    const key = id.split('"')[0];
+    const state = node.scrollStateOf(el(node, key));
+    assert.deepEqual(
+      [state?.width, state?.height, state?.clientWidth, state?.clientHeight],
+      [width, height, 212, 130],
       `#${key}`,
     );
   }

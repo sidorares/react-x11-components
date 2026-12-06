@@ -209,14 +209,18 @@ import type {
   WidgetPart,
 } from './css/cascade.js';
 import {
+  importHead,
   mediaMatches,
   parseDeclarations,
   parseMediaQuery,
   parseStylesheet,
+  rankLayer,
   readIdent,
 } from './css/parse.js';
 import type {
   Declaration,
+  ImportLayer,
+  ImportStep,
   KeyframesRule,
   MediaCondition,
   SheetSource,
@@ -1369,12 +1373,27 @@ interface ScrollAnchor {
   el: Element | null;
   text: number;
   /** Its bounding rect's corner against the scrollport's, in device
-   *  pixels. */
+   *  pixels: its block-start edge's, across for a scroller of a vertical
+   *  writing mode (`_blockAxis`). */
   x: number;
   y: number;
+  /** Whether it is anchored across the page, the block axis of a vertical
+   *  writing mode, and the block-start edge is its right (`-rl`). */
+  across: boolean;
+  rl: boolean;
   /** What a change to which on the path from the anchor up to the
    *  scroller suppresses the adjustment (2.4): each box's own. */
   keys: string[];
+}
+
+/** A rectangle of a box, as the box lays it out, on the page: through the
+ *  turn of each frame around it, and of its own where it is a frame, whose
+ *  own rect is in the axes it turns (`pageRectOf`). */
+function anchorOnPage(box: Box, rect: Rect): Rect {
+  const own = FRAME_ROOTS.has(box)
+    ? pageRectOf(box, rect, frameTurn(box))
+    : rect;
+  return onPage(box, own);
 }
 
 interface WarmingFonts {
@@ -4890,11 +4909,11 @@ export class HtmlViewNode extends Node {
         // a sheet under its `media` is under it as an imported one is
         // under its import's: each rule, each face and each import in it
         const under = media ? [media] : null;
-        const sheet = this._parseSheet(text, layers, base, under);
-        sheet.source = sourceOfSheet(each);
+        // what it imports first, which ranks the layers it opens with and
+        // those the sheets it imports name ahead of its own
         const seen: ImportRead[] = [];
         this._placeImports(
-          sheet,
+          importHead(text, base),
           encoding,
           element,
           layers,
@@ -4904,6 +4923,8 @@ export class HtmlViewNode extends Node {
           new Set(),
           under,
         );
+        const sheet = this._parseSheet(text, layers, base, under);
+        sheet.source = sourceOfSheet(each);
         imports.push(seen);
         parsed.push(sheet);
         place(sheet, element);
@@ -4936,11 +4957,9 @@ export class HtmlViewNode extends Node {
           const each = own[index];
           const { text, encoding, element, base, media } = each;
           const under = media ? [media] : null;
-          const sheet = this._parseSheet(text, treeLayers, base, under);
-          sheet.source = { ...sourceOfSheet(each), index };
           const seen: ImportRead[] = [];
           this._placeImports(
-            sheet,
+            importHead(text, base),
             encoding,
             element,
             treeLayers,
@@ -4950,6 +4969,8 @@ export class HtmlViewNode extends Node {
             new Set(),
             under,
           );
+          const sheet = this._parseSheet(text, treeLayers, base, under);
+          sheet.source = { ...sourceOfSheet(each), index };
           treeImports.push(seen);
           placeInTree(sheet);
         }
@@ -5065,9 +5086,17 @@ export class HtmlViewNode extends Node {
    * to. `seen` records every import read, in order, which is what tells the
    * next restyle whether the sheets read the same (`_sameSheets`). A sheet
    * that imports itself, or one of the sheets importing it, is read once.
+   *
+   * It runs before the importing sheet is parsed, over the statements the
+   * sheet opens with (`importHead`), so the layers are ranked in their
+   * order (CSS Cascade 5, 2.2): a `@layer` statement's, an import's own
+   * `layer` where it stands, and the layers the sheet it brings in names,
+   * all ahead of any the importing sheet names after them. Each imported
+   * sheet is parsed inside its import's layer, or the one its importing
+   * sheet is in (`outer`).
    */
   private _placeImports(
-    sheet: Stylesheet,
+    steps: ImportStep[],
     encoding: string | undefined,
     element: Element,
     layers: Map<string, number>,
@@ -5078,12 +5107,22 @@ export class HtmlViewNode extends Node {
     /** The media queries `sheet` is itself under, where it was imported
      *  under some. */
     under: MediaCondition[][] | null = null,
+    /** The layer the importing sheet is in, where an import put it in one. */
+    outer: ImportLayer | null = null,
   ): void {
-    for (let i = 0; i < sheet.imports.length; i += 1) {
-      const url = sheet.imports[i];
+    for (const step of steps) {
+      if ('layers' in step) {
+        for (const name of step.layers) rankLayer(name, layers, outer);
+        continue;
+      }
+      const { url, conditions } = step;
+      // its layer is ranked here whether or not a sheet comes of it (WPT's
+      // layer-import, "establish layer even with network errors")
+      const inLayer =
+        step.layer === false ? outer : rankLayer(step.layer, layers, outer);
+      if (conditions === false) continue;
       // what it imports is under its import's media queries, and under
       // the ones the sheet importing it is under
-      const conditions = sheet.importConditions[i];
       const media = conditions ? [...(under ?? []), conditions] : under;
       this._resources.request({ url, kind: 'stylesheet', element });
       const fetched = this._resources.stylesheet(url, [encoding]);
@@ -5092,16 +5131,9 @@ export class HtmlViewNode extends Node {
       seen.push({ url, text: fetched?.text ?? null, base });
       const key = base ?? url;
       if (!fetched || depth >= MAX_IMPORT_DEPTH || chain.has(key)) continue;
-      const imported = this._parseSheet(fetched.text, layers, base, media);
-      imported.source = {
-        url: base ?? url,
-        element: null,
-        owner: element,
-        text: fetched.text,
-      };
       chain.add(key);
       this._placeImports(
-        imported,
+        importHead(fetched.text, base),
         fetched.encoding,
         element,
         layers,
@@ -5110,8 +5142,22 @@ export class HtmlViewNode extends Node {
         depth + 1,
         chain,
         media,
+        inLayer,
       );
       chain.delete(key);
+      const imported = this._parseSheet(
+        fetched.text,
+        layers,
+        base,
+        media,
+        inLayer,
+      );
+      imported.source = {
+        url: base ?? url,
+        element: null,
+        owner: element,
+        text: fetched.text,
+      };
       place(imported, element);
     }
   }
@@ -5131,6 +5177,8 @@ export class HtmlViewNode extends Node {
     layers: Map<string, number>,
     base: string | null,
     under: MediaCondition[][] | null,
+    /** The layer an `@import` put it in (`_placeImports`). */
+    outer: ImportLayer | null = null,
   ): Stylesheet {
     const kept = this._parsed.get(text);
     let found: ParsedSheet | null = null;
@@ -5138,6 +5186,7 @@ export class HtmlViewNode extends Node {
       for (let i = 0; i < kept.length; i += 1) {
         const at = kept[i];
         if (at.base !== base || !sameValue(at.under, under)) continue;
+        if (!sameValue(at.outer ?? null, outer)) continue;
         if (at.layers && !sameNames(at.layers.before, layers)) continue;
         kept.splice(i, 1);
         found = at;
@@ -5150,10 +5199,11 @@ export class HtmlViewNode extends Node {
     }
     if (!found) {
       const before = [...layers.keys()];
-      const sheet = parseStylesheet(text, 0, layers, base, under);
+      const sheet = parseStylesheet(text, 0, layers, base, under, outer);
       found = {
         base,
         under,
+        outer,
         sheet,
         layers: sheet.layered
           ? { before, added: [...layers.keys()].slice(before.length) }
@@ -7141,7 +7191,6 @@ export class HtmlViewNode extends Node {
     const tree = this._tree;
     if (!tree || this._laidOutWidth < 0 || this._questioned) return;
     if (this._partial || target * 2 < this.abs.width) return;
-    if (tree.vertical) return;
     let anchors: ScrollAnchor[] | null = null;
     if (!this._frameAnchor && this._pane()) {
       const anchor = this._selectAnchor(tree, null);
@@ -7167,7 +7216,11 @@ export class HtmlViewNode extends Node {
    *  string. */
   private _scrolledTo(): string {
     const pane = this._pane();
-    let at = pane ? String(this._heldDown() ?? pane.scrollY) : '';
+    // across as well as down: a page of a vertical writing mode scrolls
+    // its blocks across
+    let at = pane
+      ? `${this.heldScrollX() ?? pane.scrollX},${this._heldDown() ?? pane.scrollY}`
+      : '';
     for (const offset of this._scrollOffsets.values()) {
       at += `|${offset.x},${offset.y}`;
     }
@@ -7195,17 +7248,21 @@ export class HtmlViewNode extends Node {
     const box = scroller ? this._scrollerOf(scroller) : null;
     if (scroller && !box) return null;
     if (box && this._excludedAnchor(box, null)) return null;
+    // a scroller inside a vertical writing mode's frame is laid out in the
+    // frame's axes, which its scrollport is not measured in yet
+    if (box && tree.vertical && frameOfBox(box)) return null;
     // a snap container snaps again to what it was snapped to after a
     // layout (`_resnap`), which is its own way of keeping what it shows
     if (box ? box.style.scrollSnapType : this._viewportSnap()) return null;
     const port = this._anchorPort(box);
-    // anchored along the block axis alone, and not at the start of it
-    if (!port || port.offsetY === 0) return null;
     const root = box ?? tree.root;
+    const { across, rl } = this._blockAxis(tree, box);
+    // anchored along the block axis alone, and not at the start of it
+    if (!port || (across ? port.offsetX : port.offsetY) === 0) return null;
     if (!box && this._excludedAnchor(root, null)) return null;
     const anchor = this._anchorIn(tree, root, box, port, 0);
     if (!anchor) return null;
-    const rect = this._anchorCorner(tree, anchor);
+    const rect = this._anchorCorner(tree, anchor, rl);
     if (!rect) return null;
     let text = -1;
     const el = anchor.el;
@@ -7220,7 +7277,30 @@ export class HtmlViewNode extends Node {
       text,
       x: rect.x - port.startX,
       y: rect.y - port.startY,
+      across,
+      rl,
       keys: suppressionKeys(anchor, box ?? tree.root),
+    };
+  }
+
+  /**
+   * Which way a scroller's content runs its blocks, which is the axis its
+   * anchor is kept along (CSS Scroll Anchoring 1, 2.3): across the page
+   * for a vertical writing mode — the principal one for the viewport
+   * (`_principalWritingMode`) — with its block start at
+   * the right for `vertical-rl` and `sideways-rl`, and down it otherwise.
+   */
+  private _blockAxis(
+    tree: BoxTree,
+    scroller: Box | null,
+  ): { across: boolean; rl: boolean } {
+    if (!tree.vertical) return { across: false, rl: false };
+    const mode = scroller
+      ? scroller.style.writingMode
+      : this._principalWritingMode();
+    return {
+      across: mode !== 'horizontal-tb',
+      rl: mode === 'vertical-rl' || mode === 'sideways-rl',
     };
   }
 
@@ -7244,9 +7324,12 @@ export class HtmlViewNode extends Node {
     const across = this._scrollportOf(scroller, false);
     let top = down.start;
     let offsetY = down.offset;
+    const left = across.start;
+    const offsetX = across.offset;
     if (!scroller) {
       // where a page's scroll down is held for the pane's next pass, as the
-      // page reads it (`pageScrollY`)
+      // page reads it (`pageScrollY`); one across is the scrolled origin's
+      // (`_scrolledOrigin`)
       const pane = this._pane();
       if (!pane) return null;
       const held = this._heldDown();
@@ -7258,13 +7341,13 @@ export class HtmlViewNode extends Node {
     const [pt, pb] = this._scrollPadding(scroller, true, down.size);
     const [pl, pr] = this._scrollPadding(scroller, false, across.size);
     return {
-      left: across.start + pl,
+      left: left + pl,
       top: top + pt,
-      right: across.start + across.size - pr,
+      right: left + across.size - pr,
       bottom: top + down.size - pb,
-      startX: across.start,
+      startX: left,
       startY: top,
-      offsetX: across.offset,
+      offsetX,
       offsetY,
     };
   }
@@ -7336,6 +7419,12 @@ export class HtmlViewNode extends Node {
    *  what overflows it where it does not clip that, an inline box's or a
    *  text's fragments. */
   private _anchorRect(tree: BoxTree, box: Box): Rect | null {
+    const rect = this._anchorRectInFrame(tree, box);
+    // on the page, where a vertical writing mode's frame turns the box
+    return rect && tree.vertical ? anchorOnPage(box, rect) : rect;
+  }
+
+  private _anchorRectInFrame(tree: BoxTree, box: Box): Rect | null {
     if (box.kind === 'inline' || box.kind === 'text') {
       return this._fragmentsOf(tree, box)?.all ?? null;
     }
@@ -7360,11 +7449,19 @@ export class HtmlViewNode extends Node {
   private _anchorCorner(
     tree: BoxTree,
     box: Box,
+    rl = false,
   ): { x: number; y: number } | null {
-    if (box.kind === 'inline' || box.kind === 'text') {
-      return this._fragmentsOf(tree, box)?.all ?? null;
-    }
-    return { x: box.x, y: box.y };
+    let rect: Rect | null =
+      box.kind === 'inline' || box.kind === 'text'
+        ? (this._fragmentsOf(tree, box)?.all ?? null)
+        : { x: box.x, y: box.y, width: box.width, height: box.height };
+    if (!rect) return null;
+    if (!tree.vertical) return { x: rect.x, y: rect.y };
+    // on the page, and at the block-start edge, which is the right one for
+    // a flow that runs its blocks right to left: an anchor that grows
+    // towards the left moves nothing it is kept by
+    rect = anchorOnPage(box, rect);
+    return { x: rl ? rect.x + rect.width : rect.x, y: rect.y };
   }
 
   /** An element's own text boxes in tree order: what finds a text anchor
@@ -7451,11 +7548,15 @@ export class HtmlViewNode extends Node {
       ) {
         continue;
       }
-      const rect = this._anchorCorner(tree, box);
+      // a scroller whose writing mode turned since keeps nothing
+      const axis = this._blockAxis(tree, scroller);
+      if (axis.across !== anchor.across || axis.rl !== anchor.rl) continue;
+      const rect = this._anchorCorner(tree, box, anchor.rl);
       const port = this._anchorPort(scroller);
       if (!rect || !port) continue;
-      const dy = rect.y - port.startY - anchor.y;
-      if (Math.abs(dy) < 0.01) continue;
+      const dx = anchor.across ? rect.x - port.startX - anchor.x : 0;
+      const dy = anchor.across ? 0 : rect.y - port.startY - anchor.y;
+      if (Math.abs(dx) < 0.01 && Math.abs(dy) < 0.01) continue;
       if (scroller) {
         const state = scrollStateOf(scroller);
         const s = this._scale;
@@ -7463,12 +7564,12 @@ export class HtmlViewNode extends Node {
         const was = this._layoutScrolling;
         this._layoutScrolling = true;
         try {
-          this._scrollBox(scroller, state.x / s, (state.y + dy) / s);
+          this._scrollBox(scroller, (state.x + dx) / s, (state.y + dy) / s);
         } finally {
           this._layoutScrolling = was;
         }
       } else {
-        this._anchorViewportBy(dy);
+        this._anchorViewportBy(dx, dy);
       }
     }
   }
@@ -7489,25 +7590,30 @@ export class HtmlViewNode extends Node {
    *  moved: in core's pass the pane's own anchoring takes it
    *  (`anchorScrollBy`), and outside one it is a scroll the pane is handed
    *  as a page's is, held for its next pass where it cannot take it yet. */
-  private _anchorViewportBy(dy: number): void {
+  private _anchorViewportBy(dx: number, dy: number): void {
     const pane = this._pane();
     if (!pane) return;
     const root = this.root as { _inFlush?: boolean } | null;
     if (root?._inFlush && this._anchors()) {
       (
         this as unknown as { anchorScrollBy(dx: number, dy: number): boolean }
-      ).anchorScrollBy(0, dy);
+      ).anchorScrollBy(dx, dy);
       return;
     }
     const scale = pane.scale || 1;
-    const x = this.heldScrollX() ?? pane.scrollX;
+    const mostX = Math.max(0, this._documentWidth - pane.abs.width);
+    const x = Math.min(
+      Math.max(0, (this.heldScrollX() ?? pane.scrollX) + dx),
+      mostX,
+    );
     const most = Math.max(0, this._documentHeight - pane.abs.height);
     const y = Math.min(
       Math.max(0, (this._heldDown() ?? pane.scrollY) + dy),
       most,
     );
     pane.scrollTo({ x: x / scale, y: y / scale });
-    this.oweScrollDown(y / scale);
+    if (dx) this.oweScrollReach(x / scale);
+    if (dy) this.oweScrollDown(y / scale);
   }
 
   /** How far down the document what can be seen of it reaches: the bottom
@@ -23504,6 +23610,8 @@ const BEFORE = 2;
 interface ParsedSheet {
   base: string | null;
   under: MediaCondition[][] | null;
+  /** The layer an `@import` parsed it inside, or null. */
+  outer?: ImportLayer | null;
   sheet: Stylesheet;
   /** For a sheet that names a cascade layer, the layers ranked before its
    *  parse, in their order, and the names it ranked after them: a layer's

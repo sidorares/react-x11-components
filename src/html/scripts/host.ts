@@ -2408,6 +2408,13 @@ function serializeDeclarations(
     .join(' ');
 }
 
+/** `border-image`'s image as `el.style` keeps `border-image-source`'s;
+ *  null for none. */
+function borderImageSource(token: string): string | null {
+  const specified = specifiedValue('border-image-source', token);
+  return specified === undefined ? token : specified;
+}
+
 /** A declaration block's declarations, from its text: an element's
  *  `style` attribute, or what a rule's braces hold. */
 function declarationsIn(block: string | null | undefined) {
@@ -2432,7 +2439,7 @@ function declarationsIn(block: string | null | undefined) {
     }
     // a border shorthand is its longhands, as `cssText` and the attribute
     // write them back (`collapseBorders`)
-    const border = borderDeclared(d.prop, value);
+    const border = borderDeclared(d.prop, value, borderImageSource);
     if (border) {
       return border.map(([prop, v]) => ({ ...d, prop, value: v }));
     }
@@ -12826,13 +12833,11 @@ export class DomHost {
     // asked before what ends in a pseudo-element is let go of, which
     // `::highlight(foo)::after` does, and is no selector
     const valid = highlightSelectorValid(given);
-    // a `::-webkit-` pseudo-element is a selector whatever it names, and
-    // matches nothing (Compat Standard): what follows it is a sheet's
-    // parser's to judge, `::-webkit-x::before` being none
-    if (
-      valid === false ||
-      (/::-webkit-/i.test(given) && selectorList(given) === null)
-    ) {
+    // a pseudo-element matches nothing, and whether it is a selector is a
+    // sheet's parser's to judge: a `::-webkit-` one whatever it names
+    // (Compat Standard), and `::-webkit-x::before` none; a `::slotted()`
+    // of one compound, and `::slotted(0)` and `::slotted(a):hover` none
+    if (valid === false || (/::/.test(given) && selectorList(given) === null)) {
       throw new DomError('SyntaxError', `'${given}' is not a valid selector.`);
     }
     const selector = withoutPseudoElements(given);

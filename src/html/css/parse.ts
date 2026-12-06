@@ -502,6 +502,99 @@ export function cssInput(text: string): string {
     : text;
 }
 
+/** The cascade layer a sheet is parsed inside, where an `@import` put it
+ *  in one: the ranks down to it and its full name. */
+export interface ImportLayer {
+  ranks: readonly number[];
+  path: string;
+}
+
+/** A layer's ranks and full name, named for the first time in `layers` if
+ *  it has not been, inside `outer`: what `enter` does in a parse, for what
+ *  is ranked outside one (`importHead`). One with no name is named by its
+ *  rank, which is no other layer's. */
+export function rankLayer(
+  name: string | null,
+  layers: Map<string, number>,
+  outer: ImportLayer | null,
+): ImportLayer {
+  const ranks = outer ? [...outer.ranks] : [];
+  let full = outer?.path ?? '';
+  for (const part of (name ?? `\u0000${layers.size}`).split('.')) {
+    full = full ? `${full}.${part}` : part;
+    let rank = layers.get(full);
+    if (rank === undefined) {
+      rank = layers.size;
+      layers.set(full, rank);
+    }
+    ranks.push(rank);
+  }
+  return { ranks, path: full };
+}
+
+/** One of the statements a sheet opens with that ranks layers or brings a
+ *  sheet in (`importHead`). */
+export type ImportStep =
+  | { layers: string[] }
+  | {
+      url: string;
+      /** As `Stylesheet.importConditions` has it, `false` where no query
+       *  of it can hold, which brings nothing in. */
+      conditions: MediaCondition[] | null | false;
+      /** `layer(name)`'s name, null for a bare `layer`, false for none. */
+      layer: string | null | false;
+    };
+
+/**
+ * The `@layer` statements and `@import`s a sheet opens with, in their
+ * order: what ranks layers before the sheet's own rules do, and where each
+ * imported sheet's layers are ranked (CSS Cascade 5, 2.2 and 6.4.3). An
+ * import's layer is ranked where the `@import` stands, and so are the
+ * layers the sheet it brings in names, ahead of every layer the importing
+ * sheet names after it, which only parsing the imported sheet in that place
+ * can rank: the host reads these, ranks and parses each import, and then
+ * the sheet (`_placeImports`).
+ */
+export function importHead(text: string, base: string | null): ImportStep[] {
+  if (!/@import/i.test(text)) return [];
+  text = withoutComments(cssInput(text), false);
+  const steps: ImportStep[] = [];
+  let i = 0;
+  while (i < text.length) {
+    i = skipTrivia(text, i);
+    if (text[i] !== '@' || !startsIdent(text, i + 1)) break;
+    const at = readAtRule(text, i);
+    i = at.end;
+    const name = at.name.toLowerCase();
+    if (name === 'charset') continue;
+    if (name === 'layer' && at.block === null) {
+      const names = at.prelude
+        .split(',')
+        .map((part) => part.trim())
+        .filter(Boolean);
+      if (names.length && names.every((part) => LAYER_NAME.test(part))) {
+        steps.push({ layers: names });
+      }
+      continue;
+    }
+    if (name !== 'import') {
+      // as a parse has it: a `@namespace` and a rule close the imports,
+      // and an at-rule nobody knows is dropped as though never written
+      if (name === 'namespace') break;
+      if (at.block !== null && BLOCK_AT_RULES.has(name)) break;
+      continue;
+    }
+    const url = importUrl(at.prelude);
+    if (!url) continue;
+    steps.push({
+      url: resolveUrl(url, base),
+      conditions: importConditions(at.prelude),
+      layer: importLayerOf(importTarget(at.prelude)?.rest ?? '').layer,
+    });
+  }
+  return steps;
+}
+
 export function parseStylesheet(
   text: string,
   startOrder = 0,
@@ -518,6 +611,9 @@ export function parseStylesheet(
    *  that sheet in. Every rule and face in it is under them, as one inside
    *  an `@media` block is under the block's. */
   under: MediaCondition[][] | null = null,
+  /** The layer the whole sheet is in, where an `@import` put it in one: its
+   *  rules are in it, and the layers it names inside it. */
+  outer: ImportLayer | null = null,
 ): Stylesheet {
   const cuts: number[] = [];
   text = withoutComments(cssInput(text), false, cuts);
@@ -1079,7 +1175,8 @@ export function parseStylesheet(
     }
   };
 
-  walk(text, under);
+  if (outer) sheet.layered = true;
+  walk(text, under, outer?.ranks ?? null, outer?.path ?? '');
   sheet.breakpoints = [...breakpoints].sort((a, b) => a - b);
   return sheet;
 }
@@ -1979,7 +2076,10 @@ function isSelector(s: string, supports = false): boolean {
         !(
           d === ':' &&
           (s[i + 1] !== ':'
-            ? USER_ACTIONS.test(readIdent(s, i + 1).value) ||
+            ? // no pseudo-class follows a `::slotted()` (CSS Scoping 1,
+              // 3.2.2), not a user action's either: WPT's parse-slotted
+              (shadowed !== 'slotted' &&
+                USER_ACTIONS.test(readIdent(s, i + 1).value)) ||
               (shadowed === 'part' &&
                 !STRUCTURAL.test(readIdent(s, i + 1).value)) ||
               (transition &&
@@ -2083,6 +2183,14 @@ function isSelector(s: string, supports = false): boolean {
           ) {
             return false;
           }
+          // a `::slotted()` takes one compound selector, and nothing else
+          if (
+            element &&
+            lower === 'slotted' &&
+            !listedSelectorsFit(lower, s.slice(i + 1, end - 1))
+          ) {
+            return false;
+          }
           // `::picker()` and `::scroll-button()` name what they are of
           if (
             supports &&
@@ -2094,6 +2202,7 @@ function isSelector(s: string, supports = false): boolean {
           }
           i = end;
         } else if (!element && NEEDS_ARGUMENT.has(lower)) return false;
+        else if (element && lower === 'slotted') return false;
         else if (supports && element && ELEMENT_ARGUMENT.has(lower)) {
           return false;
         }

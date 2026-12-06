@@ -174,6 +174,33 @@ test('a selector reads back as CSSOM serializes it, its namespaces and its argum
   ]);
 });
 
+test('a ::slotted() takes one compound selector and no pseudo-class after it, in a query and a rule alike', async () => {
+  // CSS Scoping 1, 3.2.2: WPT's parse-slotted. One of a selector a
+  // function holds was left to css-select, which threw, and `::slotted`,
+  // `::slotted(0)` and `::slotted(a):hover` were each taken
+  const out = await inPage(
+    '<style id="s"></style>',
+    `var sheet = document.getElementById('s').sheet;
+     function q(s) {
+       try { document.querySelector(s); } catch (e) { return e.name; }
+       try { sheet.insertRule(s + ' {}', 0); } catch (e) { return 'rule ' + e.name; }
+       return sheet.cssRules[0].selectorText;
+     }
+     return ['::slotted(:not(foo))', '::slotted(:has(:first-child:last-child))',
+       '::slotted', '::slotted()', '::slotted(0)', '::slotted(a):hover',
+       '::slotted(a) + ::slotted(b)'].map(q);`,
+  );
+  assert.deepEqual(out, [
+    '::slotted(:not(foo))',
+    '::slotted(:has(:first-child:last-child))',
+    'SyntaxError',
+    'SyntaxError',
+    'SyntaxError',
+    'SyntaxError',
+    'SyntaxError',
+  ]);
+});
+
 test("an escape at a sheet's end is U+FFFD, and nothing in a string", async () => {
   // CSS Syntax 3, 4.3.7: WPT's escaped-eof. The rule was closed after the
   // backslash, which escaped the brace that closed it

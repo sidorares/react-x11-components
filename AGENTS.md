@@ -1806,6 +1806,16 @@ sheet, never as it is parsed: a parse is kept by its text, so two elements
 that read alike can take one in turn (`_parseSheet`), and a cascade kept
 across a new element has the element put right where it is kept.
 
+**What a sheet imports is parsed before the sheet** (`_placeImports`, over
+`importHead`), because a layer's rank is where the document first names it
+(CSS Cascade 5, 2.2): an import's `layer` where the `@import` stands, and the
+layers the sheet it brings in names, are ahead of any the importing sheet
+names after them, and only a parse of the imported sheet in that place can
+rank those. The imported sheet is parsed inside its import's layer
+(`parseStylesheet`'s `outer`), which a parse kept by its text is kept by as
+well. **Anything new that parses a sheet a document places goes through
+`_placeImports` first**, or its imports' layers rank after its own.
+
 **A rule in an `@scope` is matched from its roots, and its text says
 more than it matches** (`StyleRule.scope`, `compileRule`, CSS Cascade 6,
 2.5). The parser writes its selector absolute, `:where(:scope)` before one
@@ -9510,7 +9520,10 @@ and sticky boxes, an absolute box placed against something outside the
 scroller, and a box that takes no room, its overflow and all (`_anchorIn`,
 as Blink's "occupies space"). An empty block's edge moves with everything above it, so kept,
 it anchored the very margin an `overflow-anchor: none` box was taken out to
-leave alone. Only the block axis is anchored, and not at its start. Where
+leave alone. Only the block axis is anchored, and not at its start; in a
+vertical writing mode that is across the page (`_blockAxis`), the viewport's
+by the principal writing mode, and the anchor's place is its block-start
+edge, on the page through every frame around it (`anchorOnPage`). Where
 the anchor is is kept from the scrollport's own corner, not from what its
 padding leaves (`_anchorPort`'s `startY`): the padding chooses the anchor and
 moves it nowhere, and kept from the padded corner, a change of
@@ -9535,7 +9548,12 @@ position, offsets, margins, padding, size or transform of a box from the
 anchor up to its scroller, or to how many of the elements beside one are out
 of the flow, keeps the scroll where it is. **A block's place is its border
 box, and its overflow only says whether it is seen** (`_anchorCorner`,
-`_anchorRect`). And **the width-drag path stays the viewport's while it
+`_anchorRect`), both read on the page: **anything new that reads an
+anchor's place in a vertical writing mode goes through `anchorOnPage`**,
+since a frame lays its boxes out in axes it turns, and a frame's own rect
+is in those axes too. A scroll container inside a frame takes no anchor
+yet: its scrollport is measured in the page's axes and what it holds in
+the frame's. And **the width-drag path stays the viewport's while it
 runs** (`_frameAnchor`), so a frame is never shifted twice; a layout that
 answers a question about size takes no anchors.
 
@@ -9995,6 +10013,26 @@ a drawing made again after a page's change was painted as one with no filter,
 and its filtered elements drew nothing; asked of the attributes alone, so was
 one whose filter a rule gives. **Anything new that decides how a drawing is
 drawn asks `filteredWith(shapes)`**, never `hasFilters`.
+
+**Where the context runs the graph itself, nothing is read**
+(`drawGraphed`, `docs/prd-svg-filters-gpu.md`): react-x11's
+`drawFilterGraph`, over @windowkit/appkit's Metal kernels. `filterGraphOf`
+makes the compiled filter data with no DOM in it — lengths in region pixels
+as `run` scales them, colours premultiplied, and a displacement whose map
+is tainted at `scale: 0`, which no context can tell — and the element's
+group and what the graph made of it are kept on two surfaces
+(`FilterStore.group`, `throughGraph`), the graph run again only where
+either changed. All of a graph or none: a primitive the context does not
+list (`runsGraph`, asked before the group is painted), an `feImage`, or a
+`false` from the verb, which is remembered by the graph, goes to the read.
+Only an element whose list is one `url()` goes this way, and only a
+drawing's yet: a box's `url()` is compiled into a surface the box's size,
+which is no region's. Three things are load-bearing. **What `run` scales or
+rounds, `filterGraphOf` scales or rounds the same**, or the two paths draw
+apart, and a test reads its numbers. **A slot the read path uses is never
+the graph's** (`'drawing filter graph'`): `group` marks a slot fresh, which
+the read path takes for a read under way. And **anything new `runFilter`
+learns about taint, `filterGraphOf` learns too.**
 
 **A backdrop is painted again, not read** (`paintBackdrop`,
 `makeBackdrop`): `backdrop-filter` draws the document behind a box — from
@@ -11317,6 +11355,16 @@ hold. A vertical scroll container's children are in its frame, so
 since a `vertical-lr` frame put its blocks back across after laying them
 out with the margins the other way round. Anything new that counts a
 margin in a frame reads it so.
+And **each child of a scroll container overflows as one rectangle, cut to
+its scroll origin's side** (`reachable`, Blink's
+`AdjustOverflowForScrollOrigin`): `reachOf` holds what it takes for a child
+(`grouped`), and keeps it only where the rectangle around all of it reaches
+past that side with an area, an absolute box positioned against the
+container being a child of its own wherever it is, and a frame's children
+each one (`frameBounds`' `origin`). A child's margin box, the container's
+in-flow bounds, is taken where the flow has it and never cut, so **anything
+new `reachOf` takes of what a child draws is plain or out of the flow**,
+which the group holds, and only its margin box is not.
 
 Three things sit on that. **A sticky box is placed again at every scroll
 of its container and after every layout** (`restickWithin`,

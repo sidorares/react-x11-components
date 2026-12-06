@@ -267,6 +267,11 @@ function layoutColumnless(
       );
     }
     table.width = Math.max(0, inner) + table.horizontalExtra;
+  } else if (captions.length) {
+    // and one with a width of its own is as wide as that or its widest
+    // caption can be, whichever is wider (`captionWidened`)
+    const inner = captionMinimum(captions, ctx) - table.horizontalExtra;
+    if (inner > contentWidth) table.width = inner + table.horizontalExtra;
   }
   layoutCaptions(captions, ctx, table);
   TABLE_CONTENT.set(
@@ -303,6 +308,19 @@ function sizeColumns(
 ): Columns {
   const { cells, captions, columnCount, columnBoxes, columnGroups } = grid;
   const style = table.style;
+  // A table with a width of its own is as wide as that, as its widest
+  // caption can be and as its columns can be, whichever is the widest (CSS
+  // Tables 3, 3.9.4: max(table-root width, capmin, gridmin)), as Chromium,
+  // Firefox and WebKit have it: the columns share what a caption adds as
+  // they share a width of the table's own. A table `width: 50px` under a
+  // caption 100px wide was 50 (css-tables/width-distribution/computing-
+  // table-width-0)
+  const captionLeast =
+    !auto && captions.length
+      ? captionMinimum(captions, ctx) - table.horizontalExtra
+      : -Infinity;
+  const captionWidened = captionLeast > contentWidth;
+  if (captionWidened) contentWidth = captionLeast;
   // between the columns, and between the rows (CSS 2.1 17.6.1)
   const apart = style.borderCollapse !== 'collapse';
   // With no columns there is no spacing across, and down only where the
@@ -395,7 +413,7 @@ function sizeColumns(
   if (auto) {
     tableContentWidth = used;
     table.width = tableContentWidth + table.horizontalExtra;
-  } else if (used > contentWidth || anyGone) {
+  } else if (used > contentWidth || anyGone || captionWidened) {
     tableContentWidth = used;
     table.width = used + table.horizontalExtra;
   }
@@ -944,6 +962,15 @@ function captionMinimum(captions: Box[], ctx: LayoutContext): number {
             : caption.horizontalExtra;
         width = Math.max(width, length + extra);
       }
+    }
+    // and no narrower than its `min-width`, a percentage in it of nothing,
+    // as a cyclic percentage is (CSS Sizing 3, 5.2.1;
+    // css-tables/caption-cyclic-percentage)
+    const least = resolveOrNull(caption.style.minWidth, 0);
+    if (least !== null && least > 0) {
+      const extra =
+        caption.style.boxSizing === 'border-box' ? 0 : caption.horizontalExtra;
+      width = Math.max(width, least + extra);
     }
     widest = Math.max(widest, width + caption.marginLeft + caption.marginRight);
   }

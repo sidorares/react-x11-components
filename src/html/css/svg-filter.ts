@@ -671,13 +671,18 @@ function paramsOf(
     }
     case 'fecomponenttransfer': {
       const funcs: (TransferFunction | null)[] = [null, null, null, null];
+      const specs: (TransferSpec | null)[] = [null, null, null, null];
       for (const node of elementChildren(el)) {
         const t = tagOf(node);
         const at = ['fefuncr', 'fefuncg', 'fefuncb', 'fefunca'].indexOf(t);
         if (at < 0) continue;
         funcs[at] = transferOf(node);
+        specs[at] = funcs[at] ? transferSpecOf(node) : null;
       }
       p.funcs = funcs;
+      // the same functions as numbers, for a graph handed to a context
+      // (`filterGraphOf`)
+      p.funcSpecs = specs;
       break;
     }
     case 'fecomposite': {
@@ -882,6 +887,38 @@ function transferOf(node: Element): TransferFunction | null {
       const offset = number(attr(node, 'offset'), 0);
       return (c) => amplitude * Math.pow(c, exponent) + offset;
     }
+  }
+  return null;
+}
+
+/** A transfer function as numbers: what `transferOf` makes a function
+ *  of, for a context that runs the graph itself. */
+type TransferSpec =
+  | { type: 'table' | 'discrete'; tableValues: number[] }
+  | { type: 'linear'; slope: number; intercept: number }
+  | { type: 'gamma'; amplitude: number; exponent: number; offset: number };
+
+function transferSpecOf(node: Element): TransferSpec | null {
+  const type = (attr(node, 'type') ?? '').trim();
+  switch (type) {
+    case 'table':
+    case 'discrete': {
+      const t = numbers(attr(node, 'tableValues'));
+      return t.length ? { type, tableValues: t } : null;
+    }
+    case 'linear':
+      return {
+        type,
+        slope: number(attr(node, 'slope'), 1),
+        intercept: number(attr(node, 'intercept'), 0),
+      };
+    case 'gamma':
+      return {
+        type,
+        amplitude: number(attr(node, 'amplitude'), 1),
+        exponent: number(attr(node, 'exponent'), 1),
+        offset: number(attr(node, 'offset'), 0),
+      };
   }
   return null;
 }
@@ -2397,5 +2434,228 @@ export function shiftedFilter(
     region: move(compiled.region),
     primitives: compiled.primitives.map((p) => ({ ...p, sub: move(p.sub) })),
     matrix: [m[0], m[1], m[2], m[3], m[4] + dx, m[5] + dy],
+  };
+}
+
+// ---------------------------------------------------------------------------
+// Handing a graph to a context that runs it
+
+/** A primitive of a graph handed to a context (`FilterGraph`). */
+export interface FilterGraphNode {
+  /** Its element name, in lower case. */
+  kind: string;
+  /** A result's index among the primitives before it, or a source. */
+  inputs: (number | 'SourceGraphic' | 'SourceAlpha')[];
+  /** Its subregion, `[x, y, width, height]` in region pixels. */
+  sub: [number, number, number, number];
+  space: Space;
+  /** Its numbers: colours premultiplied sRGB 0 to 1, lengths in region
+   *  pixels (`docs/prd-svg-filters-gpu.md`, @windowkit/appkit's README). */
+  params: Record<string, unknown>;
+}
+
+/**
+ * A filter as data, for a context that runs it on the GPU and draws what
+ * it makes (`drawFilterGraph`, `docs/prd-svg-filters-gpu.md`): the region's
+ * size, user units to region pixels, and the primitives with no DOM in
+ * them.
+ */
+export interface FilterGraph {
+  width: number;
+  height: number;
+  matrix: [number, number, number, number, number, number];
+  primitives: FilterGraphNode[];
+  /** `'float'` asks for 32-bit planes where half floats would lose a
+   *  colour `runFilter` keeps. */
+  precision?: 'half' | 'float';
+}
+
+/** Whether a graph's primitives come out the same under these numbers as
+ *  `runFilter` makes of them: every kind but `feImage`, whose pictures the
+ *  graph would have to be handed beside the source. */
+const GRAPH_KINDS = new Set(
+  Object.keys(PRIMITIVES).filter((k) => k !== 'feimage'),
+);
+
+/**
+ * `compiled` as a `FilterGraph`, worked out as `runFilter` works it:
+ * lengths in region pixels as `run` scales them, colours premultiplied,
+ * and a displacement whose map is made from what no page may read moving
+ * nothing (9.13, `scale: 0`), which the context cannot tell. Null where it
+ * holds what no graph says — an `feImage`, an input that is no result nor
+ * source — so the caller runs it itself.
+ */
+export function filterGraphOf(compiled: CompiledFilter): FilterGraph | null {
+  const { region, ux, uy } = compiled;
+  const m = compiled.matrix;
+  const matrix: FilterGraph['matrix'] = [
+    m[0],
+    m[1],
+    m[2],
+    m[3],
+    m[4] - region.x,
+    m[5] - region.y,
+  ];
+  const premultiplied = (rgba: number[]): number[] => [
+    rgba[0] * rgba[3],
+    rgba[1] * rgba[3],
+    rgba[2] * rgba[3],
+    rgba[3],
+  ];
+  const zScale = (compiled.sx + compiled.sy) / 2;
+  // whether each result is made from what no page may read, as `run`
+  // works it out: the source is, and what is made from it
+  const tainted: boolean[] = [];
+  const taintOf = (ref: string | number | null): boolean =>
+    typeof ref === 'number' ? tainted[ref] : true;
+  let lit = false;
+  const primitives: FilterGraphNode[] = [];
+  for (const prim of compiled.primitives) {
+    if (!GRAPH_KINDS.has(prim.kind)) return null;
+    const inputs: FilterGraphNode['inputs'] = [];
+    for (const ref of prim.inputs) {
+      if (
+        typeof ref === 'number' ||
+        ref === 'SourceGraphic' ||
+        ref === 'SourceAlpha'
+      ) {
+        inputs.push(ref);
+      } else return null;
+    }
+    const p = prim.params;
+    if (p.invalid) return null;
+    let params: Record<string, unknown>;
+    switch (prim.kind) {
+      case 'feflood':
+        params = { rgba: premultiplied(p.rgba as number[]) };
+        break;
+      case 'feoffset':
+        params = {
+          dx: Math.round((p.dx as number) * ux),
+          dy: Math.round((p.dy as number) * uy),
+        };
+        break;
+      case 'fegaussianblur':
+        params = { sdx: (p.sdx as number) * ux, sdy: (p.sdy as number) * uy };
+        break;
+      case 'fedropshadow':
+        params = {
+          rgba: premultiplied(p.rgba as number[]),
+          dx: Math.round((p.dx as number) * ux),
+          dy: Math.round((p.dy as number) * uy),
+          sdx: (p.sdx as number) * ux,
+          sdy: (p.sdy as number) * uy,
+        };
+        break;
+      case 'fecolormatrix':
+        params = { matrix: p.matrix };
+        break;
+      case 'fecomponenttransfer':
+        params = { funcs: p.funcSpecs };
+        break;
+      case 'fecomposite':
+        params = { op: p.op, k: p.k };
+        break;
+      case 'feblend':
+        params = { mode: p.mode };
+        break;
+      case 'femorphology':
+        params = {
+          op: p.op,
+          rx: (p.rx as number) * ux,
+          ry: (p.ry as number) * uy,
+        };
+        break;
+      case 'fedisplacementmap': {
+        // a map made from what no page may read moves nothing
+        const still = taintOf(prim.inputs[1]) || !(p.scale as number);
+        params = {
+          scaleX: still ? 0 : (p.scale as number) * ux,
+          scaleY: still ? 0 : (p.scale as number) * uy,
+          xc: p.xc,
+          yc: p.yc,
+        };
+        break;
+      }
+      case 'feconvolvematrix':
+        params = {
+          ox: p.ox,
+          oy: p.oy,
+          kernel: p.kernel,
+          divisor: p.divisor,
+          bias: p.bias,
+          tx: p.tx,
+          ty: p.ty,
+          edge: p.edge,
+          preserveAlpha: p.preserveAlpha,
+        };
+        break;
+      case 'fediffuselighting':
+      case 'fespecularlighting': {
+        lit = true;
+        const light = p.light as Light;
+        const [x, y] = apply(matrix, light.x, light.y);
+        const [px, py] = apply(matrix, light.px, light.py);
+        params = {
+          rgba: premultiplied(p.rgba as number[]),
+          surfaceScale: p.surfaceScale,
+          kd: p.kd,
+          ks: p.ks,
+          exp: p.exp,
+          light: {
+            kind: light.kind,
+            azimuth: light.azimuth,
+            elevation: light.elevation,
+            x,
+            y,
+            z: light.z * zScale,
+            px,
+            py,
+            pz: light.pz * zScale,
+            exponent: light.exponent,
+            ...(light.cone === null ? {} : { cone: light.cone }),
+          },
+        };
+        break;
+      }
+      case 'feturbulence':
+        params = {
+          bx: p.bx,
+          by: p.by,
+          octaves: p.octaves,
+          fractal: p.fractal,
+          seed: p.seed,
+        };
+        break;
+      default:
+        // femerge, fetile: nothing but their inputs
+        params = {};
+    }
+    tainted.push(
+      prim.kind === 'fedisplacementmap'
+        ? taintOf(prim.inputs[0]) || prim.taintsItself
+        : prim.taintsItself || prim.inputs.some(taintOf),
+    );
+    primitives.push({
+      kind: prim.kind,
+      inputs,
+      sub: [
+        prim.sub.x - region.x,
+        prim.sub.y - region.y,
+        prim.sub.width,
+        prim.sub.height,
+      ],
+      space: prim.space,
+      params,
+    });
+  }
+  return {
+    width: region.width,
+    height: region.height,
+    matrix,
+    primitives,
+    // half floats lose the colour of a pixel all but transparent that a
+    // later primitive makes opaque, which lighting makes (appkit#143)
+    ...(lit ? { precision: 'float' as const } : {}),
   };
 }

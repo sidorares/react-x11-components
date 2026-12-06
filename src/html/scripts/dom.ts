@@ -28930,6 +28930,8 @@ export function installDom(
   class CSSStyleSheet extends StyleSheet {
     /** The `<style>` or `<link>` it is the sheet of, or none. */
     _owner: Any = null;
+    /** Where a `<link>`'s came from (`loadedFrom`), or none. */
+    _location: string | null = null;
     /** The `@import` it is the sheet of, or none: no sheet a page
      *  constructed either. */
     _ownerRule: Any = null;
@@ -29017,7 +29019,7 @@ export function installDom(
         }
       }
       return this._owner instanceof HTMLLinkElement
-        ? (this._owner as Any).href
+        ? (this._location ?? (this._owner as Any).href)
         : null;
     }
     // an empty title is none (CSSOM 6.1.1, "create a CSS style sheet":
@@ -29445,18 +29447,35 @@ export function installDom(
   }
 
   /** The sheet of a `<style>` or a `<link>`: one object for as long as the
-   *  element is. */
+   *  element is, but for a `<link>` that loads from another address, whose
+   *  next sheet is another (HTML 4.6.7.12, `linkLoaded`). */
   const ownedSheets = new WeakMap<object, Any>();
+  /** The address each `<link>`'s last `load` was told for: its sheet's
+   *  location (CSSOM 6.1), which a new `href` leaves as it was until the
+   *  sheet it names loads (WPT's
+   *  stylesheet-not-removed-until-next-stylesheet-loads). */
+  const loadedFrom = new WeakMap<object, string>();
   const sheetOf = (el: Any): Any => {
     let sheet = ownedSheets.get(el);
     if (!sheet) {
       sheet = new CSSStyleSheet();
       sheet._owner = el;
+      if (el instanceof HTMLLinkElement) {
+        sheet._location = loadedFrom.get(el) ?? str((el as Any).href);
+      }
       // the host's, a `<link>`'s from the sheet it brought in
       sheet._rules = null;
       ownedSheets.set(el, sheet);
     }
     return sheet;
+  };
+  /** A `<link>`'s sheet loaded from where its `href` is now: one made for
+   *  another address is let go of, and the next is this one's. */
+  const linkLoaded = (el: Any): void => {
+    const href = str(el.href);
+    loadedFrom.set(el, href);
+    const sheet = ownedSheets.get(el);
+    if (sheet && sheet._location !== href) ownedSheets.delete(el);
   };
 
   /** `CSS.registerProperty()`'s registrations (CSS Properties and Values
@@ -46346,12 +46365,53 @@ export function installDom(
     'column',
     'cue',
   ]);
+  /** The `-webkit-` names a computed style reads a property under as its
+   *  own, which Chromium has as aliases (`alias_for` in its
+   *  `css_properties.json5`) and reads as the property: WPT's widgets
+   *  default-styles reads `-webkit-appearance` first, and read `''`. The
+   *  cascade's `PREFIXED_ALIASES` but for `-webkit-backdrop-filter`, which
+   *  Chromium reads as nothing. */
+  const COMPUTED_ALIASES: Record<string, string> = Object.assign(
+    Object.create(null),
+    {
+      '-webkit-appearance': 'appearance',
+      '-webkit-columns': 'columns',
+      '-webkit-column-count': 'column-count',
+      '-webkit-column-width': 'column-width',
+      '-webkit-column-gap': 'column-gap',
+      '-webkit-column-break-inside': 'break-inside',
+      '-webkit-animation': 'animation',
+      '-webkit-animation-name': 'animation-name',
+      '-webkit-animation-duration': 'animation-duration',
+      '-webkit-animation-timing-function': 'animation-timing-function',
+      '-webkit-animation-delay': 'animation-delay',
+      '-webkit-animation-iteration-count': 'animation-iteration-count',
+      '-webkit-animation-direction': 'animation-direction',
+      '-webkit-animation-fill-mode': 'animation-fill-mode',
+      '-webkit-animation-play-state': 'animation-play-state',
+      '-webkit-transition': 'transition',
+      '-webkit-transition-property': 'transition-property',
+      '-webkit-transition-duration': 'transition-duration',
+      '-webkit-transition-timing-function': 'transition-timing-function',
+      '-webkit-transition-delay': 'transition-delay',
+      '-webkit-user-select': 'user-select',
+      '-webkit-filter': 'filter',
+      '-webkit-writing-mode': 'writing-mode',
+      '-webkit-text-orientation': 'text-orientation',
+      '-webkit-text-emphasis': 'text-emphasis',
+      '-webkit-text-emphasis-style': 'text-emphasis-style',
+      '-webkit-text-emphasis-color': 'text-emphasis-color',
+      '-webkit-text-emphasis-position': 'text-emphasis-position',
+    },
+  );
   /** The name a computed style holds what `key` reads under, kept as
-   *  `camel` keeps what it works out. */
+   *  `camel` keeps what it works out: a property's own, for one of its
+   *  `-webkit-` aliases (`COMPUTED_ALIASES`). */
   const computedName = (key: string): string => {
     let out = computedNames.get(key);
     if (out === undefined) {
       out = key === 'cssFloat' ? 'float' : kebab(key);
+      out = COMPUTED_ALIASES[out] ?? out;
       computedNames.set(key, out);
     }
     return out;
@@ -46666,7 +46726,8 @@ export function installDom(
     };
     read();
     const block = computedBlock(
-      (n) => {
+      (written) => {
+        const n = COMPUTED_ALIASES[written] ?? written;
         readProperty(n);
         if (!n.startsWith('--')) {
           return animated(n, values[n] ?? shorthand(n) ?? '');
@@ -46683,14 +46744,16 @@ export function installDom(
       block,
       (key) => {
         if (/^\d+$/.test(key)) return items()[Number(key)];
-        readProperty(key);
         const name = computedName(key);
+        // read under the property's own name where `key` is an alias of it
+        const own = COMPUTED_ALIASES[kebab(key)] ? name : key;
+        readProperty(own);
         // a property a style has reads '' where nothing answers for it, as
         // it does of an element in no document, and never undefined
         return animated(
           name,
           values[name] ??
-            shorthand(key) ??
+            shorthand(own) ??
             (isStyleProperty(key) ? '' : undefined),
         );
       },
@@ -59074,6 +59137,9 @@ export function installDom(
         if (target && typeof target === 'object') {
           unblockRendering(target);
           if (frameCallbacks.size || renderingOwed) wantFrame();
+        }
+        if (e.type === 'load' && target instanceof HTMLLinkElement) {
+          linkLoaded(target);
         }
         return dispatch(target, trusted(new Event(e.type)));
       default:

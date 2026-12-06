@@ -7049,9 +7049,11 @@ A table's borders collapse where it asks: one border along each edge of its
 grid, centred on it, chosen from the cells, rows, row groups, columns, column
 groups and the table that meet there as CSS 2.1 17.6.2.1 chooses — `hidden`
 first, then the widest, then the style, then the box.
+A positioned row or cell, which is painted after the table's flow as a layer of its own, paints the collapsed borders around its cells over its background again, moved with its relative offset, as Blink does.
 A caption is outside the table's border, above it or below it by
 `caption-side`, and an auto table is at least as wide as its caption's longest
 word.
+A table with a width of its own is as wide as that or as its widest caption can be, whichever is wider, its columns sharing what the caption adds, and a caption's `min-width` counts, a percentage in it of nothing, as Chromium has it.
 A header group's rows are drawn first and a footer group's last, wherever they
 stand in the markup, and a cell's background fills its row whatever
 `vertical-align` does with its content.
@@ -7422,6 +7424,11 @@ read back, run through the list and drawn where it was, its transform, clip,
 mask and opacity after the filter.
 `feImage` of an image file draws nothing yet, and a turned or skewed user
 space is taken by its scale.
+Where react-x11's context runs a filter graph itself (`drawFilterGraph`, Metal
+on macOS), an element of an inline drawing whose list is one `url()` is run on
+the GPU instead, from the element painted on a surface and with nothing read
+back, so nothing lags a frame; a graph with an `feImage`, or one the context
+says it cannot run, is read back as before.
 A filtered element is never lifted onto a layer of its own on macOS, nor is
 anything in it, and a `<video>` in one shows its poster, filtered, rather than
 a player — `backdrop-filter` (and `-webkit-backdrop-filter`) — a list makes a
@@ -7568,11 +7575,23 @@ radius of one or two values, the second left out where it is the first.
 back to their initial values as well — and read back from them as short as
 they go, the initial ones left out, so `border: green double thin` reads
 `thin double green`.
+`border-image` is set as its five longhands too, the image as
+`border-image-source` keeps it, the slices with `fill` last and a repeat of
+one keyword twice as one; it reads back with its image, its slices, a width
+after a slash and an outset after a second, and its repeat, what is initial
+left out but the slices before a width or an outset, so
+`none 1 / 1 / 1px stretch` reads `1 / / 1px`.
+A value with a math function in it is kept as written, the cascade's to
+judge.
 `cssText`, and the `style` attribute a script's change writes, have the
 shorthand where the block declares all its longhands, as CSSOM serializes a
 declaration block, those of more longhands first: `border: 1px solid` with
 `border-top-width` changed after it is
 `border-width: 2px 1px 1px; border-style: solid; border-color: currentcolor; border-image: none`.
+`-webkit-border-radius` reads as `border-radius` does, in `el.style` and a
+computed style alike, but for two circular corners, which it writes as
+three: two values there are one ellipse, so `border-radius: 1px 2px` reads
+`1px 2px 1px`, which sets the same corners again.
 `background-color` is a colour as a border's is.
 
 The background layers' properties are kept a layer at a time
@@ -8808,11 +8827,18 @@ from its `viewBox`, which is fitted to its box as `preserveAspectRatio` says.
 An SVG image with no `viewBox` is laid out at its own size and stretched to
 its box, along each axis it has a size on, as a raster image is and as Chrome
 draws one.
+An ellipse's `rx` or `ry` that is `auto`, missing or negative is its other
+radius, and so is a rectangle's (SVG 2, 10.3 and 10.4), and a geometry property
+in an element's `style`, `style="rx: 40px"`, is drawn over its attribute and a
+rule's.
 A percentage in its geometry is of its viewport, and so is one in a math
 function there — `width="calc(100% - 1px)"`, `min()`, `max()` and `clamp()` of
 a percentage and absolute lengths, as a geometry property's
 `<length-percentage>` is read — and `currentColor` is the `color` the element
 inherits.
+A percentage in `stroke-width`, `stroke-dasharray` and `stroke-dashoffset`, in
+an attribute or a rule, is of the viewport's normalized diagonal (SVG 2,
+13.5.6), and is worked out again as a `viewBox` changes.
 An inline drawing's `<use>` refers to an element anywhere in the document, so
 an icon drawn from a sprite — a `<symbol>` in a hidden `<svg>` at the top of
 the page — is drawn, in the colour of where it is used; a symbol's `viewBox`
@@ -8833,6 +8859,11 @@ What the element itself refers to from outside its symbol, a gradient by
 document's.
 An SVG image's root `background-color`, in its `style`, covers the whole
 image, as a browser paints it over the canvas.
+An SVG image's fragment that is an `svgView()`, or the id of a `<view>`, puts
+that view's `viewBox`, `preserveAspectRatio` and `transform()` in place of the
+root's, and the image's natural ratio is the view's (SVG 2, 16.1.3); a
+`viewBox` that is no view keeps the root's, and one of no width or height
+draws nothing.
 XHTML's `<svg:svg>`, under a prefix declared for the SVG namespace, is the
 same element.
 A drawing `SvgView` cannot read — a colour it does not know, such as a root's
@@ -8902,6 +8933,9 @@ where most changes are taken in place.
 An image with no size of its own, an SVG's, is sized in that area as CSS
 Images says, and `background-size` sizes any image: `cover`, `contain`, or a
 width and a height, either `auto` and taken from the image's ratio.
+A tile's edges are snapped to the pixels they fall nearest from where it is
+placed, as its box's are, so a tile placed at a fraction of a pixel, under
+`zoom` say, ends where the box does.
 A raster tile under a device pixel along an axis it repeats on is a pixel,
 as browsers draw it, so `background-size: 0.2px` fills its box.
 Not yet: an SVG's tile, which is drawn once where it would be too many tiles.
@@ -9213,8 +9247,12 @@ has its header row at the left with the rows under it.
   paragraph of text alone, which is laid out a line at a time for it, and as
   `pre-wrap`'s anywhere else, beside an image, an inline box with edges, a
   float, an indent, a clamp or justified text; and tabs go to their stops,
-  every `tab-size` spaces; a line break straight after `<pre>`'s start tag is
-  dropped, as HTML's parser drops it) and CSS Text 4's halves of it
+  every `tab-size` spaces; white space alone beside a block, between two or
+  after the last, is a line of its own under `pre` and `pre-wrap`, and under
+  `pre-line` where it holds a line break, as Chromium, Firefox and WebKit
+  make it, and no item of a flex box whatever its `white-space`; a line
+  break straight after `<pre>`'s start tag is dropped, as HTML's parser
+  drops it) and CSS Text 4's halves of it
 - `white-space-collapse` and `text-wrap-mode`
 - `text-wrap` (Tailwind 4's `text-nowrap`, and `text-balance`: a heading of up
   to six lines broken at the narrowest width that keeps as many of them, and
@@ -10905,9 +10943,10 @@ The viewport and each scroll container scrolled away from its start choose an an
 The anchor is the first box in tree order wholly in the scrollport less its `scroll-padding`, looked into where it is partly there: an element, an inline box, a line's text or an atomic inline, but never what `overflow-anchor: none` takes out, a fixed or sticky box, or an absolute box placed against something outside the scroller.
 A change to the position, offsets, margins, padding, size or transform of the anchor or of a box around it up to its scroller, or a box beside one going in or out of the flow, moves it on purpose, and the scroll stays.
 Only the block axis is anchored, and a scroller at its start is not.
+In a vertical writing mode the block axis runs across the page: a scroll container of one is anchored across, and the viewport by the principal writing mode's, each at the anchor's block-start edge, its right one where the blocks run from the right.
 A snap container keeps what it shows by snapping again instead.
 A scroll container nested in the one anchored is looked into as any box is, and is adjusted first, so the outer one is not moved for what the inner one kept in place.
-Not yet: a document in a vertical writing mode, and the suppression an edit in a `contenteditable` or a text field asks for.
+Not yet: a scroll container inside a vertical writing mode's frame, a vertical document's anchor kept through a change of the window's width, and the suppression an edit in a `contenteditable` or a text field asks for.
 
 **A snap container comes to rest where an area lines up** (CSS Scroll
 Snap 1, `layout/snap.ts`). `scroll-snap-type` makes a scroll container, or
@@ -11099,6 +11138,8 @@ nowhere across, and a last child a negative margin draws up scrolls
 nothing below it.
 In a vertical writing mode its children's margin boxes are its own block and inline sides', so a block-end or an inline-end margin past its end scrolls.
 A box that does not scroll, `overflow: visible` or `clip`, has no in-flow bounds: its `scrollWidth` and `scrollHeight` are of its children's border boxes and what they hold, with no margin, no end padding and no grid track past them, as Chromium and WebKit have it, where Firefox adds its end padding.
+What each child overflows with, its border box and all it holds, counts only where it reaches past the side of the scroll origin, on both axes, as Chromium and WebKit have it, where Firefox counts all of it: an absolute box wholly above the top of a container whose origin is at its top widens it no more than it deepens it.
+A child moved by a relative offset or by its `translate` has its margin box where the flow has it, and its border box where it is drawn, cut so.
 Its scrollport is its padding box: no
 room is taken for a scroll bar, and none is drawn, as an overlay scroll bar
 is not at rest. An RTL container scrolls as an LTR one does, from its left.
