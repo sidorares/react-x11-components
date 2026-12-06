@@ -269,6 +269,7 @@ export function installDom(
       op !== 'fontMedium' &&
       op !== 'customProperty' &&
       op !== 'frameDocument' &&
+      op !== 'holdsDocument' &&
       op !== 'scriptsSandboxed' &&
       op !== 'parsedForm' &&
       op !== 'selection' &&
@@ -437,6 +438,7 @@ export function installDom(
     'closest',
     'parsedForm',
     'named',
+    'holdsDocument',
     'scriptsSandboxed',
     'docNames',
     'lastModified',
@@ -46746,6 +46748,12 @@ export function installDom(
       '-webkit-text-emphasis-style': 'text-emphasis-style',
       '-webkit-text-emphasis-color': 'text-emphasis-color',
       '-webkit-text-emphasis-position': 'text-emphasis-position',
+      '-webkit-transform': 'transform',
+      '-webkit-transform-origin': 'transform-origin',
+      '-webkit-transform-style': 'transform-style',
+      '-webkit-perspective': 'perspective',
+      '-webkit-perspective-origin': 'perspective-origin',
+      '-webkit-backface-visibility': 'backface-visibility',
     },
   );
   /** The name a computed style holds what `key` reads under, kept as
@@ -58397,14 +58405,21 @@ export function installDom(
       }
       const found = idList(call('named', key, document._id)).map(wrap);
       if (!found.length) return undefined;
+      // a child navigable by its target name, which an `<object>` and an
+      // `<embed>` that hold a document have as an `<iframe>` and a
+      // `<frame>` do (HTML 7.3.3, "create a new child navigable")
       for (const el of found) {
+        if (el.getAttribute('name') !== key) continue;
         const tag = el.localName;
-        if (
-          (tag === 'iframe' || tag === 'frame') &&
-          el.getAttribute('name') === key
-        ) {
+        if (tag === 'iframe' || tag === 'frame') {
           const frame = el.contentWindow;
           if (frame) return frame;
+        } else if (
+          (tag === 'object' || tag === 'embed') &&
+          holdsNavigable(el) &&
+          call('holdsDocument', el._id) === true
+        ) {
+          return frameProxyOf(el);
         }
       }
       return found.length === 1 ? found[0] : collection(found);
