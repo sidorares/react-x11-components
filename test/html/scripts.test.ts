@@ -13616,14 +13616,17 @@ test('an autofocus element in a closed dialog is passed over for the next, which
   // focusable area, which one in a closed dialog is, having no box, is
   // passed over for those after it (WPT's autofocus-dialog)
   const doc = await hosted(
-    '<p id="out"></p><dialog><div id="d" tabindex="0" autofocus>d</div></dialog>' +
-      '<input id="i" autofocus><script>' +
-      'requestAnimationFrame(function () { requestAnimationFrame(function () {' +
-      '  document.getElementById("out").textContent = document.activeElement.id;' +
-      '}); });' +
+    '<p id="out"></p><div id="c"></div><script>' +
+      'onload = function () {' +
+      '  document.getElementById("c").innerHTML =' +
+      '    \'<dialog><div id="d" tabindex="0" autofocus>d</div></dialog><input id="i" autofocus>\';' +
+      '  requestAnimationFrame(function () { requestAnimationFrame(function () {' +
+      '    document.getElementById("out").textContent = document.activeElement.localName + "#" + document.activeElement.id;' +
+      '  }); });' +
+      '};' +
       '</script>',
   );
-  assert.strictEqual(await settled(doc, 'out', (t) => t !== ''), 'i');
+  assert.strictEqual(await settled(doc, 'out', (t) => t !== ''), 'input#i');
 });
 
 test("the page's autofocus takes nothing from a frame in it that has the focus", async () => {
