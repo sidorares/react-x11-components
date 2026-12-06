@@ -36,6 +36,7 @@ import {
 import { isFirstLegend, isFormAssociated } from '../form.js';
 import {
   NON_RENDERED,
+  isForeign,
   ShadowRoot,
   ATTRIBUTE_SPACES,
   anyXmlDocuments,
@@ -13762,26 +13763,30 @@ let pragmaLanguageAt = -1;
 
 /**
  * The page's supported colour schemes: the content of the first `<meta
- * name="color-scheme">` that is a `color-scheme` value (HTML 4.2.5.4), or
- * null. Looked for where a `<meta>` is, at the top of a fragment and in
- * the `<html>` and its `<head>`, and not through the body.
+ * name="color-scheme">` in tree order that is a `color-scheme` value (HTML
+ * 4.2.5.4), or null. One in the body counts, as in every engine (WPT's
+ * meta-color-scheme-single-value-in-body), and one in a `<template>`,
+ * whose content is no part of the document, does not.
  */
 export function metaColorScheme(root: { children: unknown[] }): string | null {
-  const stack: { children: unknown[] }[] = [root];
+  const stack: unknown[] = [];
+  for (let i = root.children.length - 1; i >= 0; i -= 1) {
+    stack.push(root.children[i]);
+  }
   while (stack.length) {
-    const node = stack.pop()!;
-    for (const child of node.children) {
-      if (!isTag(child as Element)) continue;
-      const el = child as Element;
-      if (el.name === 'meta') {
-        const name = el.attribs.name?.trim().toLowerCase();
-        const content = el.attribs.content?.trim();
-        if (name === 'color-scheme' && content && usedColorScheme(content)) {
-          return content;
-        }
-      } else if (el.name === 'html' || el.name === 'head') {
-        stack.push(el);
+    const el = stack.pop() as Element;
+    if (!isTag(el) || NON_RENDERED.has(el.name)) continue;
+    if (el.name === 'meta' && !isForeign(el)) {
+      const name = el.attribs.name?.trim().toLowerCase();
+      const content = el.attribs.content?.trim();
+      if (name === 'color-scheme' && content && usedColorScheme(content)) {
+        return content;
       }
+      continue;
+    }
+    // in tree order: the first child is taken next
+    for (let i = el.children.length - 1; i >= 0; i -= 1) {
+      stack.push(el.children[i]);
     }
   }
   return null;
