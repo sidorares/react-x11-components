@@ -31248,6 +31248,11 @@ export function installDom(
         true,
       );
     }
+    // what HTML keeps of the old DOM's event capturing, and of a
+    // document's `clear()`: nothing (HTML 16.3.3)
+    clear(): void {}
+    captureEvents(): void {}
+    releaseEvents(): void {}
     createElement(tag: Any, options?: Any): Any {
       // an XML document keeps the name's case, and makes it in no
       // namespace but XHTML's (DOM 4.5, `createElement`)
@@ -31869,6 +31874,23 @@ export function installDom(
     shape: TEXT,
   };
   const POPOVER_ACTION = keyword(['toggle', 'show', 'hide'], 'toggle');
+  /** A marquee's loop count (HTML 16.3.1): its `loop`'s integer where that
+   *  is above 0, else -1; set, only to a number above 0 or to -1, and only
+   *  where that changes the count. */
+  const MARQUEE_LOOP: Reflection = (attr) =>
+    accessor(
+      function () {
+        const raw = attrValue(this, attr);
+        const n = raw === null ? null : parseHtmlInteger(raw);
+        return n !== null && n > 0 && n <= MAX_LONG ? n : -1;
+      },
+      function (v) {
+        const n = Number(v) | 0;
+        if ((n > 0 || n === -1) && n !== this.loop) {
+          this._setAttr(attr, String(n));
+        }
+      },
+    );
   /** A `<meter>`'s number, read as `meterNumber` holds it and set as a
    *  `double` is. */
   const meter =
@@ -32402,6 +32424,7 @@ export function installDom(
         direction: keyword(['up', 'right', 'down', 'left'], 'left'),
         height: TEXT,
         hspace: unsigned(0),
+        loop: MARQUEE_LOOP,
         scrollAmount: unsigned(6),
         scrollDelay: unsigned(85),
         trueSpeed: FLAG,
@@ -42072,6 +42095,8 @@ export function installDom(
     'confirm',
     'prompt',
     'print',
+    'captureEvents',
+    'releaseEvents',
     'open',
     'requestAnimationFrame',
     'cancelAnimationFrame',
@@ -57916,6 +57941,10 @@ export function installDom(
   define('focus', () => WINDOWS!.focus());
   define('blur', () => {});
   define('print', () => {});
+  // the window's half of what HTML keeps of the old DOM's event capturing:
+  // nothing (HTML 16.3.3)
+  define('captureEvents', () => {});
+  define('releaseEvents', () => {});
   // HTML 7.3.1, `window.stop()`: stop document loading, which aborts the
   // navigable's ongoing navigation (HTML 7.2.6.10). While `navigate` is
   // still dispatching, the event is canceled too — a later listener sees
