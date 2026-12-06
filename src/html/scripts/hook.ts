@@ -471,6 +471,9 @@ export function useScripts(
     get webgl() {
       return latest.current.webgl;
     },
+    get webgpu() {
+      return latest.current.webgpu;
+    },
     get cookies() {
       return latest.current.cookies;
     },

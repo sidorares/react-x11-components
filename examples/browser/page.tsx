@@ -127,6 +127,7 @@ import {
   useHtmlHandle,
   videoSource,
   gpuWebGL,
+  dawnWebGPU,
 } from '../../src/html/index.js';
 import type {
   HtmlDocumentHop,
@@ -188,6 +189,13 @@ import {
 /** The GL a page's WebGL contexts draw through, where this machine has one:
  *  none, and they draw nothing. */
 const GPU_WEBGL = (await gpuWebGL()) ?? undefined;
+/** What a page's `navigator.gpu` runs on: Dawn, where the `webgpu` package is
+ *  installed and `BROWSER_WEBGPU` is not `0`; none, and a page has no
+ *  `navigator.gpu`. */
+const GPU_WEBGPU =
+  process.env.BROWSER_WEBGPU === '0'
+    ? undefined
+    : ((await dawnWebGPU()) ?? undefined);
 
 const VERTICAL_SCROLL_KEYS = new Set<number>([
   XK_UP,
@@ -1704,6 +1712,7 @@ export default function Page(props: PageProps): ReactElement {
       mediaDevices: pageMedia,
       // and its WebGL, on the GPU where x11-dri can reach one
       webgl: GPU_WEBGL,
+      webgpu: GPU_WEBGPU,
       onTimeout: () =>
         setNotice('A script on this page ran too long, and was stopped.'),
       // the browser's own chords stay the browser's, whatever a page's

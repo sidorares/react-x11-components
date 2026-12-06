@@ -317,6 +317,8 @@ export { fakeMediaDevices } from './fake-media.js';
 export { coreMediaDevices, coreTrackSource } from './core-media.js';
 export type { CoreMediaOptions } from './core-media.js';
 export { gpuWebGL } from './webgl.js';
+export { dawnWebGPU } from './webgpu.js';
+export type { HtmlWebGPU } from './webgpu.js';
 export type {
   HtmlGLCommand,
   HtmlGLContext,
