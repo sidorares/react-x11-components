@@ -18100,6 +18100,31 @@ test('a form is its controls by index and a select its options, which it takes a
   );
 });
 
+test('an option a script set the selectedness of is dirty whether or not it moved, and its selected attribute changes it no more', async () => {
+  // WPT's option-selected, "dirty, not selected": HTML 4.10.10's `selected`
+  // setter sets the dirtiness either way, where only a move kept the
+  // attribute apart and a setAttribute after it selected the option
+  const doc = await hosted(
+    '<p id="out"></p><script>' +
+      'var r = [], check = function (e) { var seen = [e.selected]; e.setAttribute("selected", ""); seen.push(e.selected, e.getAttribute("selected")); e.removeAttribute("selected"); seen.push(e.selected); e.defaultSelected = true; seen.push(e.selected, e.defaultSelected); e.defaultSelected = false; seen.push(e.selected); return seen.join(","); };' +
+      'var a = document.createElement("option"); a.selected = false; r.push(check(a));' +
+      'var b = document.createElement("option"); b.selected = true; r.push(check(b));' +
+      'var s = document.createElement("select"); s.innerHTML = "<option>x</option><option>y</option>"; var o = s.options[1]; o.selected = false; o.setAttribute("selected", ""); r.push(s.selectedIndex, o.selected);' +
+      'document.getElementById("out").textContent = r.join("|");' +
+      '</script>',
+  );
+  assert.equal(
+    doc.text('out'),
+    [
+      'false,false,,false,false,true,false',
+      'true,true,,true,true,true,true',
+      '0',
+      'false',
+    ].join('|'),
+    doc.logs.join('\n'),
+  );
+});
+
 test("an option's selectedness is its own, its selected attribute its default once a script or a select set it, and a reset puts the defaults back", async () => {
   // WPT option-selected, select-setter-dirtiness, select-ask-for-reset,
   // option-selectedness-script-mutation, reset-form-2

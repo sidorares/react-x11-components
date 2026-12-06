@@ -541,7 +541,13 @@ export function setSelectedness(
       oldValue: was,
     });
   };
-  if (dirty) SELECTED_DIRTY.add(option);
+  // a dirty option's attribute is its default from now on, whether or not
+  // its selectedness moved: `selected = false` on one not selected leaves a
+  // `setAttribute('selected')` after it no say (HTML 4.10.10)
+  if (dirty) {
+    SELECTED_DIRTY.add(option);
+    keepSelectedDefault(option);
+  }
   const select = selectOf(option);
   if (on && select && !isMultiple(select)) {
     for (const other of optionElements(select)) {
