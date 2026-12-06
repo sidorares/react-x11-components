@@ -6880,6 +6880,9 @@ A grid is as wide as its tracks, whatever runs past them.
 An absolutely positioned box takes the grid area its lines name for its
 containing block, one track along where it names one line twice, as a grid
 item's placement drops an end line that is its start (CSS Grid 1, 8.3.1).
+Only where the grid is that containing block: in a vertical grid nothing
+positions, it is at its static position, though the frame the grid is laid
+out in is what holds it.
 A grid's or a flex box's child is where it would be as
 the box's one item: in a grid, the sole item of an area whose edges are the
 grid's content edges (CSS Grid 2, 10.1), aligned by its `justify-self` and
@@ -9926,6 +9929,8 @@ every `rex`, `rcap`, `rch` and `ric` with it the same way.
 A math function comes down to pixels and a percentage, which layout resolves
 as it does any percentage; `min(100%, 600px)`, a comparison with a percentage
 in it, is resolved against each width it meets.
+`getComputedStyle` writes such a comparison as it is kept, its lengths in
+pixels: `text-indent: min(5em, 10%)` reads `min(50px, 10%)`.
 A percentage that cannot resolve makes the whole value `auto` where a plain
 percentage would be, so `calc(40px + 10%)` against a height nothing sets is no
 height.
@@ -9976,6 +9981,9 @@ are its zoom times the size they are unzoomed.
 A frame's document is laid out at its CSS size and drawn zoomed, at the
 product of the zooms where frames nest, and laid out again when a zoom around
 it moves — a frame's script zooming the `<iframe>` it holds.
+Its window's `innerWidth`, its root's `clientWidth` and its media queries
+answer that CSS size too, the frame's content box as layout used it, whatever
+a zoom or a transform draws the frame at.
 `getComputedStyle` answers as an unzoomed element's, as Chrome does, while
 `getBoundingClientRect` answers what is drawn; and a container query reads its
 container in the container's CSS pixels.

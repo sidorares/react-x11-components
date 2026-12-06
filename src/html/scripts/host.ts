@@ -188,6 +188,7 @@ import {
   markMove,
   forgetParsedForms,
   isSvgImage,
+  forgetUnended,
 } from '../dom.js';
 import { scrollMarkerState } from '../scroll-target-group.js';
 import {
@@ -7643,6 +7644,7 @@ export class DomHost {
           kids as AnyNode[],
         )) {
           this.inert.delete(el);
+          forgetUnended(el);
           if (!this._forceAsync.has(el)) this._forceAsync.set(el, true);
         }
         return null;
@@ -9291,6 +9293,13 @@ export class DomHost {
       case 'frameDocument': {
         const doc = this._frameDocument(this._element(a));
         return doc ? this.idOf(doc) : 0;
+      }
+      // whether an `<object>` or an `<embed>` holds a document it loaded,
+      // as a child navigable, asked without loading one: an image it shows
+      // is no navigable's (HTML 4.8.6, 4.8.7)
+      case 'holdsDocument': {
+        const doc = this._frames.get(this._element(a));
+        return !!doc && !this._s.mediaTypes.get(doc)?.startsWith('image/');
       }
       // the referrer policy of a document of this tree's, which a frame's
       // session reads of the one it leaves (HTML 7.2.6.5): one the realm
@@ -16688,40 +16697,51 @@ export class DomHost {
     return found?.style ?? null;
   }
 
-  /** The size of a frame's viewport: its element's content box in the
-   *  document drawn, and HTML's default where it is in none. */
+  /** The size of a frame's viewport: its element's content box as layout
+   *  used it, in the frame's own CSS pixels, and HTML's default where it is
+   *  in none. Not its rect, which a `zoom` on the frame or around it and a
+   *  transform scale: a frame's document is laid out at its CSS size and
+   *  drawn zoomed (CSS Viewport 1, 5). */
   private _frameSize(doc: Document): { width: number; height: number } {
     const frame = this._frameOf.get(doc);
-    if (!frame || !this._inDocument(frame)) return FRAME_SIZE;
+    if (!frame || !this._inShownDocument(frame)) return FRAME_SIZE;
     this.flush();
-    const rect = this._seams.handle.elementRect(frame);
-    const style = this._seams.handle.computedStyle(frame, null);
+    // measured by the view that draws it, a frame's in a frame's document
+    const view = this._drawing(frame) ?? this._seams.handle;
+    const rect = view.elementRect(frame);
+    const style = view.computedStyle(frame, null);
     if (!rect || !style) return FRAME_SIZE;
     const px = (...names: string[]): number =>
       names.reduce(
         (sum, name) => sum + (parseFloat(style[name] ?? '') || 0),
         0,
       );
+    // a used size, which is the border box's under `border-box`
+    const edges = style['box-sizing'] === 'border-box';
     return {
       width: Math.max(
         0,
-        rect.width -
-          px(
-            'border-left-width',
-            'border-right-width',
-            'padding-left',
-            'padding-right',
-          ),
+        px('width') -
+          (edges
+            ? px(
+                'border-left-width',
+                'border-right-width',
+                'padding-left',
+                'padding-right',
+              )
+            : 0),
       ),
       height: Math.max(
         0,
-        rect.height -
-          px(
-            'border-top-width',
-            'border-bottom-width',
-            'padding-top',
-            'padding-bottom',
-          ),
+        px('height') -
+          (edges
+            ? px(
+                'border-top-width',
+                'border-bottom-width',
+                'padding-top',
+                'padding-bottom',
+              )
+            : 0),
       ),
     };
   }

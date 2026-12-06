@@ -209,6 +209,31 @@ test("a subgrid's item whose span runs back past its first line is cut there", a
   assert.deepStrictEqual([i.x, i.width], [50, 150]);
 });
 
+test('an absolute box of a vertical grid nothing positions is at its static position, and not in its grid area', async () => {
+  // CSS Grid 1, 9.1 and 9.2: a grid that is not its containing block puts
+  // it where it would be as its one item, at the start of its padding box:
+  // the top right in a vertical-rl grid. A vertical grid is laid out in a
+  // frame its writing mode turns, and the turn made the frame its
+  // containing block, so it went into the area its `grid-area` names
+  // (WPT's grid-abspos-staticpos-*-vertWM-003 and -004). Where the grid is
+  // positioned, it is in its area
+  const grid = (style: string) =>
+    `<div style="display:grid;writing-mode:vertical-rl;width:40px;height:40px;` +
+    `grid:10px 20px 10px/10px 20px 10px;${style}">` +
+    '<div id="a" style="position:absolute;grid-area:2/2/3/3;width:6px;height:8px"></div></div>';
+  for (const [style, at] of [
+    ['', [34, 0]],
+    ['position:relative', [24, 10]],
+  ] as const) {
+    const { node } = await render(
+      '<style>body{margin:0;position:relative}</style>' + grid(style),
+    );
+    const el = view(node);
+    const r = el.offsetRect(findById(el.document, 'a')!)!;
+    assert.deepStrictEqual([r.x, r.y], at, style || 'nothing positions it');
+  }
+});
+
 metric(
   'an absolute box in a grid takes its grid area for its containing block',
   async () => {
