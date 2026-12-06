@@ -8050,6 +8050,10 @@ height nothing.
 - `translate`
 - `rotate` and `scale` (CSS Transforms 1 and 2), about `transform-origin`, and
   the functions out of the plane of the page with them (see below).
+- a motion path (CSS Motion Path 1): `offset-path`, `offset-distance`,
+  `offset-rotate`, `offset-position` and `offset-anchor`, and the `offset`
+  shorthand, which sets all five and reads back from them as Chromium writes
+  it.
 
 A transform is no part of layout: the box is laid out as though it had none,
 moved by the translation its transform comes to — `translate(-50%, -50%)`,
