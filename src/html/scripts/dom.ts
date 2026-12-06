@@ -37704,23 +37704,30 @@ export function installDom(
       // step 15)
       if (this._readyState !== 1) this._state(1);
     }
-    setRequestHeader(name: Any, value: Any): void {
+    setRequestHeader(rawName: Any, rawValue: Any): void {
+      // both are `ByteString`s, converted once and before any step (Web
+      // IDL 3.2.10): a code point past ISO-8859-1 is a `TypeError`, as
+      // WPT's setrequestheader-bogus-name has it for `ﾃｽﾄ`, where it was
+      // the name check's `SyntaxError`
+      const on = "Failed to execute 'setRequestHeader' on 'XMLHttpRequest'";
+      const name = byteStringOf(rawName, on);
+      const value = byteStringOf(rawValue, on);
       if (this.readyState !== 1 || this._sent) {
         throw new DOMException(
-          "Failed to execute 'setRequestHeader' on 'XMLHttpRequest': The object's state must be OPENED.",
+          `${on}: The object's state must be OPENED.`,
           'InvalidStateError',
         );
       }
       // XMLHttpRequest's own checks, which throw its own error
-      if (!HEADER_NAME.test(str(name))) {
+      if (!HEADER_NAME.test(name)) {
         throw new DOMException(
-          `Failed to execute 'setRequestHeader' on 'XMLHttpRequest': '${str(name)}' is not a valid HTTP header field name.`,
+          `${on}: '${name}' is not a valid HTTP header field name.`,
           'SyntaxError',
         );
       }
-      if (/[\0\r\n]/.test(str(value).trim())) {
+      if (/[\0\r\n]/.test(value.trim())) {
         throw new DOMException(
-          `Failed to execute 'setRequestHeader' on 'XMLHttpRequest': '${str(value)}' is not a valid HTTP header field value.`,
+          `${on}: '${value}' is not a valid HTTP header field value.`,
           'SyntaxError',
         );
       }
