@@ -244,6 +244,47 @@ metric(
   },
 );
 
+metric(
+  "rch and rcap move with the root's face, under a body whose own font keeps its style",
+  async () => {
+    // CSS Values 4, 6.1.2. What a change of the root's font was asked about
+    // was its size alone, which a `rem` reads: another family left every
+    // length in the root's face's units as the face before had it, under a
+    // `<body>` of a font of its own, which nothing else restyles (WPT's
+    // css-values/rex-invalidation and its kin)
+    const { node } = await render(
+      '<!doctype html><html id="r" style="font:20px monospace">' +
+        '<body style="margin:0;font:16px sans-serif">' +
+        '<div id="ch" style="width:10rch;height:4px"></div>' +
+        '<div id="cap" style="width:10rcap;height:4px"></div>' +
+        '<div id="mono" style="font:20px monospace;width:10ch;height:4px"></div>' +
+        '<div id="sans" style="font:20px sans-serif;width:10ch;height:4px"></div>' +
+        '<div id="sanscap" style="font:20px sans-serif;width:10cap;height:4px"></div>',
+    );
+    const el = view(node);
+    const width = (id: string) => boxOf(el, id).width;
+    assert.ok(width('mono') !== width('sans'), 'the two faces differ');
+    assert.strictEqual(width('ch'), width('mono'));
+    const root = findById(el.document, 'r')!;
+    root.attribs.style = 'font:20px sans-serif';
+    await act(() =>
+      el.touchDocument([
+        { type: 'attributes', target: root, attributeName: 'style' },
+      ]),
+    );
+    assert.strictEqual(width('ch'), width('sans'), "the root's new face");
+    assert.strictEqual(width('cap'), width('sanscap'), 'rcap as well');
+    // and its size, as before
+    root.attribs.style = 'font:30px sans-serif';
+    await act(() =>
+      el.touchDocument([
+        { type: 'attributes', target: root, attributeName: 'style' },
+      ]),
+    );
+    assert.ok(Math.abs(width('ch') - width('sans') * 1.5) < 0.5);
+  },
+);
+
 metric("ex is the font's x-height, or half an em", async () => {
   const { node } = await render(
     '<div id="d" style="width:10ex;height:10px;font-size:20px"></div>',

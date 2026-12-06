@@ -18,7 +18,11 @@ import {
   fontShorthandComposed,
   fontSpecified,
 } from './font-specified.js';
-import { PASSIVE } from './passive-properties.js';
+import {
+  PASSIVE,
+  offsetComposed,
+  offsetLonghands,
+} from './passive-properties.js';
 import { lengthIn, parseTransform } from './transform.js';
 import { parseMathFactor } from './calc.js';
 import { parseFilter } from './filter.js';
@@ -448,6 +452,16 @@ export function specifiedValue(
     if (CSS_WIDE.test(word.toLowerCase())) return undefined;
     const font = fontSpecified(name, word);
     if (font !== undefined) return font;
+  }
+  // `offset`, read as its five longhands and written back from them
+  // (`offsetLonghands`, `offsetComposed`)
+  if (name === 'offset') {
+    const word = value.trim();
+    if (CSS_WIDE.test(word.toLowerCase())) return undefined;
+    const longhands = offsetLonghands(word);
+    if (!longhands) return null;
+    const of = new Map(longhands);
+    return offsetComposed((part) => of.get(part) ?? null);
   }
   // what is held and read back and nothing here draws yet
   // (`passive-properties.ts`)
@@ -1664,6 +1678,7 @@ export function expandShorthand(
   if (corners) return corners;
   const rule = gapRuleLonghands(name, value);
   if (rule) return rule;
+  if (name === 'offset') return offsetLonghands(value);
   if (name === 'animation') return animationLonghandsOf(value);
   if (name === 'animation-range') {
     // `none` is no range, and is asked here only for the longhands' names,
@@ -1814,6 +1829,7 @@ export function composeShorthand(
     if (sides.some((v) => v === null)) return '';
     return sides.every((v) => v === sides[0]) ? sides[0] : '';
   }
+  if (name === 'offset') return offsetComposed(longhand);
   if (name === 'position-try') {
     const order = longhand('position-try-order');
     const fallbacks = longhand('position-try-fallbacks');

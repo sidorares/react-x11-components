@@ -7094,6 +7094,8 @@ for its tracks (3.2), and its items size them in its place: where it has a
 line of its own, in the lanes it spans, with its margin, border and padding at
 its edges, and where the lanes place it, each wherever it could go in any of
 them (3.4.1), its lines then taking none of the lanes' names.
+Once placed, it is laid out in the lanes it was placed in, sized, so an item
+of it sized by its row is sized by the lane it went to and not the first.
 The other way round, a grid lanes container that is an item of a grid, or of
 grid lanes, with `subgrid` on its lanes' axis subgrids its parent there: its
 lanes are the parent's tracks over its span, with their lines' names and the
@@ -8052,6 +8054,10 @@ height nothing.
 - `translate`
 - `rotate` and `scale` (CSS Transforms 1 and 2), about `transform-origin`, and
   the functions out of the plane of the page with them (see below).
+- a motion path (CSS Motion Path 1): `offset-path`, `offset-distance`,
+  `offset-rotate`, `offset-position` and `offset-anchor`, and the `offset`
+  shorthand, which sets all five and reads back from them as Chromium writes
+  it.
 
 A transform is no part of layout: the box is laid out as though it had none,
 moved by the translation its transform comes to — `translate(-50%, -50%)`,
@@ -9888,6 +9894,8 @@ gives it, so a rule on `html` still sizes every `rem`, and no element at the
 top of a fragment does, nor a `<body>` written alone; a root's size or line
 height that moves — a script's, or fluid type in `vw` at a new width — moves
 every `rem` and `rlh` with it, wherever they are.
+A root's face that moves — another family, weight, slant or width — moves
+every `rex`, `rcap`, `rch` and `ric` with it the same way.
 A math function comes down to pixels and a percentage, which layout resolves
 as it does any percentage; `min(100%, 600px)`, a comparison with a percentage
 in it, is resolved against each width it meets.
@@ -9919,6 +9927,9 @@ browser refuses it.
 What this cannot judge — a function it does not know, an `anchor()`, a value
 of more than the one function, a property whose type it does not know — is
 kept as it was written.
+A `clamp()`'s bound may be `none` (CSS Values 5): `clamp(none, A, B)` is
+`min(A, B)` and `clamp(A, B, none)` is `max(A, B)`, in a colour's channel as
+much as in a length.
 
 **`zoom`** (CSS Viewport 1, 5) scales every length under the element, a number
 or a percentage, and nested ones multiply.
