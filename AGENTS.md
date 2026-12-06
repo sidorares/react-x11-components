@@ -11354,7 +11354,14 @@ hold. A vertical scroll container's children are in its frame, so
 `frameBounds` counts their margin boxes there, through `marginsPutBack`,
 since a `vertical-lr` frame put its blocks back across after laying them
 out with the margins the other way round. Anything new that counts a
-margin in a frame reads it so.
+margin in a frame reads it so. A child's block-end margin there is the
+margin strut after it, as Blink's is (`BoxFragmentBuilder::AddChild`),
+which is its own margin but for an empty child whose margins collapse
+through it: that sits past the margins before it, and its margin box ends
+where they, collapsed with its own, end (`COLLAPSED_END`, which the flow
+loop notes as it collapses them). **Anything new that places such a child
+in a scroll container's flow notes it there**, or its own margin is
+counted again past the margin it collapsed with.
 And **each child of a scroll container overflows as one rectangle, cut to
 its scroll origin's side** (`reachable`, Blink's
 `AdjustOverflowForScrollOrigin`): `reachOf` holds what it takes for a child
