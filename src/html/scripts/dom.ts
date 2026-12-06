@@ -29996,6 +29996,9 @@ export function installDom(
           }
           break;
         }
+        // a link being edited has no activation behaviour (Blink's
+        // `IsLiveLink`, which every engine does): what is around it may
+        if (isHyperlink(at) && at.isContentEditable) continue;
         if (isHyperlink(at) && !followLink(at, false)) break;
         if (call('activate', at._id)) break;
         if (
@@ -58788,7 +58791,10 @@ export function installDom(
         if (go && e.type === 'click' && (e.button ?? 0) === 0) {
           popoverActivation(target, path);
           const anchor = path.find((at) => at.matches('a[href], area[href]'));
-          if (anchor && !followLink(anchor, true)) return false;
+          // and one that is being edited goes nowhere, here or by the host
+          // (WPT's anchor-contenteditable-navigate)
+          if (anchor && (anchor.isContentEditable || !followLink(anchor, true)))
+            return false;
         }
         return go;
       }
