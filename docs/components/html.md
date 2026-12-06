@@ -3738,6 +3738,9 @@ are read from `transform`, `viewBox` and each shape's own attributes
 element's font. Each element has its interface, `createSVGMatrix` and
 `createSVGPoint` among what an `<svg>` makes. A CSS transform on a shape does
 not count, since its matrices are read from the attribute.
+Each outermost `<svg>`, an SVG document's root and one in a `<foreignObject>`
+among them, hears its own `load` after the window's, as Chromium dispatches
+it; an inner one hears none.
 `isPointInFill` and `isPointInStroke` go by the same outlines, the fill rule,
 the stroke's width, caps and dashes, and take every join as round. So does what
 a point over an inline drawing is over (`svgElementAt`): `elementFromPoint`,

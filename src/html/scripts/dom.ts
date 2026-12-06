@@ -59699,6 +59699,7 @@ export function installDom(
       const ev = new Event('load');
       ev.isTrusted = true;
       dispatchOverridden(windowTarget, document, ev);
+      svgLoaded();
       loadEnded(
         navigationTimingOf(document, String(call('location')), pageArrival()),
         now(),
@@ -59712,6 +59713,29 @@ export function installDom(
     }
     return true;
   });
+  /**
+   * Each outermost `<svg>` of the document hears its own `load` (SVG 2,
+   * 15.2), as Chromium dispatches it to them as the document closes, after
+   * the window's (`DispatchSVGLoadEventToOutermostSVGElements`): an `onload`
+   * on an inline `<svg>` or on an SVG document's root is the element's, and
+   * every test that waited on one waited for good. One in a
+   * `<foreignObject>` is outermost too.
+   */
+  const svgLoaded = (): void => {
+    for (const svg of wrapAll(call('query', document._id, 'svg', true))) {
+      if (!(svg instanceof SVGSVGElement)) continue;
+      const up = svg.parentElement;
+      if (
+        up instanceof SVGElement &&
+        !(up instanceof SVGForeignObjectElement)
+      ) {
+        continue;
+      }
+      const loaded = new Event('load');
+      loaded.isTrusted = true;
+      dispatch(svg, loaded);
+    }
+  };
   // a frame's document shown, once the page heard its frame's `load`
   entry('__shown', () => {
     pageShown();
