@@ -734,3 +734,33 @@ test("a property a block declares twice is its once, by the last declaration, bu
     ['--a: 2;', 1],
   ]);
 });
+
+test('a percentage in an angle has nothing to be a share of, inside a math function as outside one', async () => {
+  // CSS Values 4, 10.7; WPT's percentage-without-context
+  const refused: [string, string][] = [
+    ['background', 'linear-gradient(calc(sign(50%) * 1turn), red, blue)'],
+    ['background-image', 'linear-gradient(calc(sign(50%) * 1turn), red, blue)'],
+    ['filter', 'hue-rotate(calc(sign(50%) * 1deg))'],
+    ['offset-rotate', 'auto calc(sign(50%) * 1deg)'],
+    ['color', 'hsl(calc(sign(50%) * 1deg) 82% 43%)'],
+    ['color', 'oklch(50% 0.1 calc(sign(50%) * 1deg))'],
+  ];
+  // where it is a share of something, as a stop's position, a colour's
+  // lightness or a red channel, it stands
+  const taken: [string, string][] = [
+    ['background-image', 'linear-gradient(red calc(sign(50%) * 10px), blue)'],
+    ['filter', 'hue-rotate(calc(10deg))'],
+    ['offset-rotate', 'calc(10deg)'],
+    ['color', 'hsl(10deg calc(sign(50%) * 50%) 43%)'],
+    ['color', 'hsl(calc(10) 82% 43%)'],
+  ];
+  const out = await answers([...refused, ...taken]);
+  assert.deepEqual(
+    out.slice(0, refused.length).map((a, i) => [...refused[i], ...a]),
+    refused.map((c) => [...c, '', '', '', false]),
+  );
+  for (const [i, c] of taken.entries()) {
+    const [setter, , , supports] = out[refused.length + i];
+    assert.deepEqual([setter, supports], ['set', true], c.join(': '));
+  }
+});

@@ -584,6 +584,9 @@ export const PASSIVE: Record<string, PassiveProperty> = Object.assign(
           const lower = w.toLowerCase();
           if (!mode && (lower === 'auto' || lower === 'reverse')) mode = lower;
           else if (!angle && ANGLE_TOKEN.test(w)) {
+            // a math function's is an angle, with no percentage in it to
+            // be a share of nothing (CSS Values 4, 10.7)
+            if (/\(/.test(w) && mathAngle(w) === null) return null;
             angle = /\(/.test(w) ? w : lower;
           } else return null;
         }
