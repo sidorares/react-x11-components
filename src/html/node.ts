@@ -209,14 +209,18 @@ import type {
   WidgetPart,
 } from './css/cascade.js';
 import {
+  importHead,
   mediaMatches,
   parseDeclarations,
   parseMediaQuery,
   parseStylesheet,
+  rankLayer,
   readIdent,
 } from './css/parse.js';
 import type {
   Declaration,
+  ImportLayer,
+  ImportStep,
   KeyframesRule,
   MediaCondition,
   SheetSource,
@@ -4719,11 +4723,11 @@ export class HtmlViewNode extends Node {
         // a sheet under its `media` is under it as an imported one is
         // under its import's: each rule, each face and each import in it
         const under = media ? [media] : null;
-        const sheet = this._parseSheet(text, layers, base, under);
-        sheet.source = sourceOfSheet(each);
+        // what it imports first, which ranks the layers it opens with and
+        // those the sheets it imports name ahead of its own
         const seen: ImportRead[] = [];
         this._placeImports(
-          sheet,
+          importHead(text, base),
           encoding,
           element,
           layers,
@@ -4733,6 +4737,8 @@ export class HtmlViewNode extends Node {
           new Set(),
           under,
         );
+        const sheet = this._parseSheet(text, layers, base, under);
+        sheet.source = sourceOfSheet(each);
         imports.push(seen);
         parsed.push(sheet);
         place(sheet, element);
@@ -4765,11 +4771,9 @@ export class HtmlViewNode extends Node {
           const each = own[index];
           const { text, encoding, element, base, media } = each;
           const under = media ? [media] : null;
-          const sheet = this._parseSheet(text, treeLayers, base, under);
-          sheet.source = { ...sourceOfSheet(each), index };
           const seen: ImportRead[] = [];
           this._placeImports(
-            sheet,
+            importHead(text, base),
             encoding,
             element,
             treeLayers,
@@ -4779,6 +4783,8 @@ export class HtmlViewNode extends Node {
             new Set(),
             under,
           );
+          const sheet = this._parseSheet(text, treeLayers, base, under);
+          sheet.source = { ...sourceOfSheet(each), index };
           treeImports.push(seen);
           placeInTree(sheet);
         }
@@ -4894,9 +4900,17 @@ export class HtmlViewNode extends Node {
    * to. `seen` records every import read, in order, which is what tells the
    * next restyle whether the sheets read the same (`_sameSheets`). A sheet
    * that imports itself, or one of the sheets importing it, is read once.
+   *
+   * It runs before the importing sheet is parsed, over the statements the
+   * sheet opens with (`importHead`), so the layers are ranked in their
+   * order (CSS Cascade 5, 2.2): a `@layer` statement's, an import's own
+   * `layer` where it stands, and the layers the sheet it brings in names,
+   * all ahead of any the importing sheet names after them. Each imported
+   * sheet is parsed inside its import's layer, or the one its importing
+   * sheet is in (`outer`).
    */
   private _placeImports(
-    sheet: Stylesheet,
+    steps: ImportStep[],
     encoding: string | undefined,
     element: Element,
     layers: Map<string, number>,
@@ -4907,12 +4921,22 @@ export class HtmlViewNode extends Node {
     /** The media queries `sheet` is itself under, where it was imported
      *  under some. */
     under: MediaCondition[][] | null = null,
+    /** The layer the importing sheet is in, where an import put it in one. */
+    outer: ImportLayer | null = null,
   ): void {
-    for (let i = 0; i < sheet.imports.length; i += 1) {
-      const url = sheet.imports[i];
+    for (const step of steps) {
+      if ('layers' in step) {
+        for (const name of step.layers) rankLayer(name, layers, outer);
+        continue;
+      }
+      const { url, conditions } = step;
+      // its layer is ranked here whether or not a sheet comes of it (WPT's
+      // layer-import, "establish layer even with network errors")
+      const inLayer =
+        step.layer === false ? outer : rankLayer(step.layer, layers, outer);
+      if (conditions === false) continue;
       // what it imports is under its import's media queries, and under
       // the ones the sheet importing it is under
-      const conditions = sheet.importConditions[i];
       const media = conditions ? [...(under ?? []), conditions] : under;
       this._resources.request({ url, kind: 'stylesheet', element });
       const fetched = this._resources.stylesheet(url, [encoding]);
@@ -4921,16 +4945,9 @@ export class HtmlViewNode extends Node {
       seen.push({ url, text: fetched?.text ?? null, base });
       const key = base ?? url;
       if (!fetched || depth >= MAX_IMPORT_DEPTH || chain.has(key)) continue;
-      const imported = this._parseSheet(fetched.text, layers, base, media);
-      imported.source = {
-        url: base ?? url,
-        element: null,
-        owner: element,
-        text: fetched.text,
-      };
       chain.add(key);
       this._placeImports(
-        imported,
+        importHead(fetched.text, base),
         fetched.encoding,
         element,
         layers,
@@ -4939,8 +4956,22 @@ export class HtmlViewNode extends Node {
         depth + 1,
         chain,
         media,
+        inLayer,
       );
       chain.delete(key);
+      const imported = this._parseSheet(
+        fetched.text,
+        layers,
+        base,
+        media,
+        inLayer,
+      );
+      imported.source = {
+        url: base ?? url,
+        element: null,
+        owner: element,
+        text: fetched.text,
+      };
       place(imported, element);
     }
   }
@@ -4960,6 +4991,8 @@ export class HtmlViewNode extends Node {
     layers: Map<string, number>,
     base: string | null,
     under: MediaCondition[][] | null,
+    /** The layer an `@import` put it in (`_placeImports`). */
+    outer: ImportLayer | null = null,
   ): Stylesheet {
     const kept = this._parsed.get(text);
     let found: ParsedSheet | null = null;
@@ -4967,6 +5000,7 @@ export class HtmlViewNode extends Node {
       for (let i = 0; i < kept.length; i += 1) {
         const at = kept[i];
         if (at.base !== base || !sameValue(at.under, under)) continue;
+        if (!sameValue(at.outer ?? null, outer)) continue;
         if (at.layers && !sameNames(at.layers.before, layers)) continue;
         kept.splice(i, 1);
         found = at;
@@ -4979,10 +5013,11 @@ export class HtmlViewNode extends Node {
     }
     if (!found) {
       const before = [...layers.keys()];
-      const sheet = parseStylesheet(text, 0, layers, base, under);
+      const sheet = parseStylesheet(text, 0, layers, base, under, outer);
       found = {
         base,
         under,
+        outer,
         sheet,
         layers: sheet.layered
           ? { before, added: [...layers.keys()].slice(before.length) }
@@ -23327,6 +23362,8 @@ const BEFORE = 2;
 interface ParsedSheet {
   base: string | null;
   under: MediaCondition[][] | null;
+  /** The layer an `@import` parsed it inside, or null. */
+  outer?: ImportLayer | null;
   sheet: Stylesheet;
   /** For a sheet that names a cascade layer, the layers ranked before its
    *  parse, in their order, and the names it ranked after them: a layer's

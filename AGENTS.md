@@ -1806,6 +1806,16 @@ sheet, never as it is parsed: a parse is kept by its text, so two elements
 that read alike can take one in turn (`_parseSheet`), and a cascade kept
 across a new element has the element put right where it is kept.
 
+**What a sheet imports is parsed before the sheet** (`_placeImports`, over
+`importHead`), because a layer's rank is where the document first names it
+(CSS Cascade 5, 2.2): an import's `layer` where the `@import` stands, and the
+layers the sheet it brings in names, are ahead of any the importing sheet
+names after them, and only a parse of the imported sheet in that place can
+rank those. The imported sheet is parsed inside its import's layer
+(`parseStylesheet`'s `outer`), which a parse kept by its text is kept by as
+well. **Anything new that parses a sheet a document places goes through
+`_placeImports` first**, or its imports' layers rank after its own.
+
 **A rule in an `@scope` is matched from its roots, and its text says
 more than it matches** (`StyleRule.scope`, `compileRule`, CSS Cascade 6,
 2.5). The parser writes its selector absolute, `:where(:scope)` before one
