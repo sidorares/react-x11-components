@@ -14626,7 +14626,13 @@ export class DomHost {
         const sandbox = this._frameSandbox(frame);
         this._frameLoaded(
           frame,
-          this._documentOf(written.html, true, !!this._seams.drawsFrames),
+          this._documentOf(
+            written.html,
+            true,
+            !!this._seams.drawsFrames,
+            false,
+            !(sandbox & SB_SCRIPTS),
+          ),
           written.url,
           'text/html',
           !(sandbox & (SB_SCRIPTS | SB_ORIGIN)),
@@ -14684,7 +14690,13 @@ export class DomHost {
         const sandbox = this._frameSandbox(frame);
         this._frameLoaded(
           frame,
-          this._documentOf(srcdoc, true, !!this._seams.drawsFrames, true),
+          this._documentOf(
+            srcdoc,
+            true,
+            !!this._seams.drawsFrames,
+            true,
+            !(sandbox & SB_SCRIPTS),
+          ),
           'about:srcdoc',
           'text/html',
           !(sandbox & (SB_SCRIPTS | SB_ORIGIN)),
@@ -14944,7 +14956,13 @@ export class DomHost {
           shownAs = type;
           scripts = false;
         } else if (type === 'text/html') {
-          doc = this._documentOf(text, true, !!this._seams.drawsFrames);
+          doc = this._documentOf(
+            text,
+            true,
+            !!this._seams.drawsFrames,
+            false,
+            !(this._frameSandbox(frame) & SB_SCRIPTS),
+          );
         } else if (isXmlType(type)) {
           const xml = xmlTree(text);
           // one that is not well-formed is the error and nothing of it, as
@@ -15683,11 +15701,14 @@ export class DomHost {
     markup: string,
     live = false,
     declarative = true,
+    scripting = declarative,
   ): ChildNode[] {
     const source = new HtmlSource();
     // a document scripts run in reads a `<noscript>`'s content as text, and
-    // `DOMParser`'s, the one that attaches no shadow root, runs none
-    source.setScripting(declarative);
+    // `DOMParser`'s, the one that attaches no shadow root, runs none, nor
+    // does a frame's whose sandbox takes its scripts away (HTML's
+    // "scripting is disabled")
+    source.setScripting(scripting);
     source.setDocument(true, declarative);
     source.setSource(markup, true);
     // the document it was read into, which the source made again as it
@@ -16714,10 +16735,16 @@ export class DomHost {
     document = false,
     live = false,
     srcdoc = false,
+    scripting = true,
   ): Document {
     // what a frame loads is a document's markup, and so is `DOMParser`'s,
     // which attaches no shadow root a template declares
-    const tree = this._htmlTree(markup, document && live, document);
+    const tree = this._htmlTree(
+      markup,
+      document && live,
+      document,
+      document && scripting,
+    );
     const doc = new Document([]);
     for (const kid of tree) DomUtils.appendChild(doc, kid);
     // its mode is its parser's, but for an `iframe srcdoc` document, which
