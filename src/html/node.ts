@@ -2087,7 +2087,8 @@ export class HtmlViewNode extends Node {
     const clock = new ShapeAnimations(() => animationClock.now());
     clock.running = () => this._animating();
     clock.bbox = (el) => bboxOf(el, this._svgMeasureNow());
-    clock.strokeBox = (el) => strokeBoxOf(el, this._svgMeasureNow());
+    clock.strokeBox = (el, styles) =>
+      strokeBoxOf(el, this._svgMeasureNow(), styles);
     clock.onDue = () => this._armShapes();
     return clock;
   })();

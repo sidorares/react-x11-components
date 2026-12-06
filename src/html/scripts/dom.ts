@@ -686,25 +686,47 @@ export function installDom(
     try {
       message =
         error && typeof error === 'object' && 'message' in error
-          ? `${error.name ?? 'Error'}: ${error.message}`
+          ? `${readOf(error, 'name') ?? 'Error'}: ${readOf(error, 'message')}`
           : String(error);
     } catch {
       message = 'an exception that could not be read';
     }
-    let stack = '';
-    try {
-      stack = typeof error?.stack === 'string' ? error.stack : '';
-    } catch {}
+    const stack = stackOf(error);
     return { message, text: stack || message };
+  };
+  /** A property of what was thrown, read as reporting it reads one: an
+   *  error's as it has it, and anything else's only where it is a value,
+   *  since reporting an exception runs none of a page's getters (WPT's
+   *  reporterror "doesn't invoke getters"). */
+  const isErrorValue: (value: Any) => boolean =
+    typeof (Error as Any).isError === 'function'
+      ? (Error as Any).isError
+      : (value: Any) => value instanceof Error;
+  const readOf = (error: Any, key: string): Any => {
+    if (isErrorValue(error)) return error[key];
+    for (let at = error; at; at = Object.getPrototypeOf(at)) {
+      const own = Object.getOwnPropertyDescriptor(at, key);
+      if (own) return 'value' in own ? own.value : undefined;
+    }
+    return undefined;
+  };
+  /** What was thrown's stack, or ''. */
+  const stackOf = (error: Any): string => {
+    if (!error || (typeof error !== 'object' && typeof error !== 'function')) {
+      return '';
+    }
+    try {
+      const stack = readOf(error, 'stack');
+      return typeof stack === 'string' ? stack : '';
+    } catch {
+      return '';
+    }
   };
   /** An error event's fields for what was thrown: its message, and where
    *  it was thrown, as its stack's first frame says. */
   const errorInit = (error: Any, prefix = '', made = false): Any => {
     const { message } = describe(error);
-    let stack = '';
-    try {
-      stack = typeof error?.stack === 'string' ? error.stack : '';
-    } catch {}
+    const stack = stackOf(error);
     const own = frameOf(stack);
     // no frame of its own: the script running now, `reportError(1)`'s
     const at = own ?? frameNow();
@@ -1342,7 +1364,9 @@ export function installDom(
     constructor(type: string, init: Any = {}) {
       super(type, init);
       this.message = String(init.message ?? '');
-      this.error = init.error ?? null;
+      // `any error`, with no default: undefined where none is given, and
+      // null only where null is (HTML 8.1.6.1)
+      this.error = init.error;
       this.filename = String(init.filename ?? '');
       this.lineno = Number(init.lineno ?? 0);
       this.colno = Number(init.colno ?? 0);
@@ -1353,6 +1377,12 @@ export function installDom(
     readonly promise: Any;
     readonly reason: Any;
     constructor(type: string, init: Any = {}) {
+      // its init's `promise` is required (HTML 8.1.6.3)
+      if (init?.promise === undefined) {
+        throw new TypeError(
+          "Failed to construct 'PromiseRejectionEvent': Failed to read the 'promise' property from 'PromiseRejectionEventInit': Required member is undefined.",
+        );
+      }
       super(type, init);
       this.promise = init.promise;
       this.reason = init.reason;
@@ -1501,9 +1531,44 @@ export function installDom(
       this.origin = String(init.origin ?? '');
       this.lastEventId = String(init.lastEventId ?? '');
       this.source = init.source ?? null;
-      this.ports = Array.from(init.ports ?? []);
+      this.ports = messagePorts(
+        init.ports === undefined ? [] : init.ports,
+        'construct',
+      );
+    }
+    // HTML 9.2.1's legacy initializer, its arguments the dictionary's
+    // defaults where left out
+    initMessageEvent(
+      type: Any,
+      bubbles: Any = false,
+      cancelable: Any = false,
+      data: Any = null,
+      origin: Any = '',
+      lastEventId: Any = '',
+      source: Any = null,
+      ports: Any = [],
+    ): void {
+      const list = messagePorts(ports, 'execute');
+      if (this._phase !== NONE) return;
+      (this as Any).initEvent(type, bubbles, cancelable);
+      const self = this as Any;
+      self.data = data;
+      self.origin = str(origin);
+      self.lastEventId = str(lastEventId);
+      self.source = source;
+      self.ports = list;
     }
   }
+  /** A `MessageEvent`'s ports, a `FrozenArray<MessagePort>`: a sequence of
+   *  null is no sequence (Web IDL 3.2.24). */
+  const messagePorts = (ports: Any, verb: string): Any[] => {
+    if (ports === null || typeof ports !== 'object') {
+      throw new TypeError(
+        `Failed to ${verb} ${verb === 'construct' ? "'MessageEvent'" : "'initMessageEvent' on 'MessageEvent'"}: The provided value cannot be converted to a sequence.`,
+      );
+    }
+    return Object.freeze(Array.from(ports)) as Any[];
+  };
   /** A message as a port, a window, a worker or a channel delivers it: its
    *  `data` what was posted, `undefined` as much as anything, where a page's
    *  `new MessageEvent` reads an `undefined` member as none and makes it
@@ -28456,35 +28521,98 @@ export function installDom(
             .join(' ')
         : inner;
     }
+    // a size feature, its name in lower case and a range's operators
+    // with a space either side, as a media feature is
+    if (!inStyle) {
+      const feature = sizeFeatureText(text);
+      if (feature !== null) return feature;
+    }
     if (colon < 0) return text.replace(/\s+/g, ' ');
     return `${name}: ${text.slice(colon + 1).trim()}`;
   };
-  /** An `@container` rule: its container's name, if it gives one, and its
-   *  query (CSS Conditional 5, 3.3). */
+  /** The size features a container query asks (CSS Conditional 5, 3.2). */
+  const SIZE_FEATURE =
+    /^(?:(?:min-|max-)?(?:width|height|inline-size|block-size|aspect-ratio)|orientation)$/i;
+  /** A size feature's text as CSSOM serializes it: a name alone, `name:
+   *  value` or a range. Null where it names no size feature, which is a
+   *  `<general-enclosed>` and kept as written. */
+  const sizeFeatureText = (text: string): string | null => {
+    if (SIZE_FEATURE.test(text)) return text.toLowerCase();
+    const colon = text.indexOf(':');
+    if (colon >= 0) {
+      const name = text.slice(0, colon).trim();
+      if (!SIZE_FEATURE.test(name)) return null;
+      const value = text
+        .slice(colon + 1)
+        .trim()
+        .replace(/\s+/g, ' ');
+      return `${name.toLowerCase()}: ${value}`;
+    }
+    const parts = text.split(/\s*(<=|>=|<|>|=)\s*/);
+    if (parts.length !== 3 && parts.length !== 5) return null;
+    let named = false;
+    const out = parts.map((part, i) => {
+      if (i % 2) return part;
+      const word = part.trim().replace(/\s+/g, ' ');
+      if (!SIZE_FEATURE.test(word)) return word;
+      named = true;
+      return word.toLowerCase();
+    });
+    return named ? out.join(' ') : null;
+  };
+  /** An `@container`'s conditions, from its prelude's top-level commas:
+   *  each a container's name, if it gives one, and its query, as CSSOM
+   *  serializes them (CSS Conditional 5, 3.3). */
+  const containerConditions = (
+    text: string,
+  ): { name: string; query: string }[] =>
+    commaParts(conditionOf(text)).map((part) => {
+      const condition = part.trim();
+      const first = conditionParts(condition)[0];
+      const name =
+        first?.kind === 'word' && !/^(?:and|or|not)$/i.test(first.name)
+          ? first.name
+          : '';
+      return {
+        name,
+        query: serializeCondition(condition.slice(name.length)),
+      };
+    });
+  /** An `@container` rule: its conditions, each a container's name, if it
+   *  gives one, and its query (CSS Conditional 5, 3.3). A rule of one
+   *  condition answers its name and its query apart, and one of several
+   *  neither. */
   class CSSContainerRule extends CSSConditionRule {
+    _conditions: readonly { name: string; query: string }[] | null = null;
+    _conditionsOf = '';
     override _prelude(): string {
       return `@container ${this.conditionText}`;
     }
     override get conditionText(): string {
-      const name = this.containerName;
-      return name ? `${name} ${this.containerQuery}` : this.containerQuery;
+      return this.conditions
+        .map(({ name, query }) =>
+          name && query ? `${name} ${query}` : name || query,
+        )
+        .join(', ');
     }
     get containerName(): string {
-      const first = conditionParts(conditionOf(this._text))[0];
-      return first?.kind === 'word' &&
-        !/^(?:and|or|not|none)$/i.test(first.name) &&
-        conditionParts(conditionOf(this._text)).length > 1
-        ? first.name
-        : '';
+      const all = this.conditions;
+      return all.length === 1 ? all[0].name : '';
     }
     get containerQuery(): string {
-      const condition = conditionOf(this._text).trim();
-      const name = this.containerName;
-      return serializeCondition(
-        name ? condition.slice(name.length) : condition,
-      );
+      const all = this.conditions;
+      return all.length === 1 ? all[0].query : '';
+    }
+    /** A `FrozenArray`, the same one while the rule's text is. */
+    get conditions(): readonly { name: string; query: string }[] {
+      if (!this._conditions || this._conditionsOf !== this._text) {
+        this._conditions = Object.freeze(containerConditions(this._text));
+        this._conditionsOf = this._text;
+      }
+      return this._conditions;
     }
   }
+  idlAttributes(CSSContainerRule);
   /** An `@view-transition` rule's descriptors as they parse (CSS View
    *  Transitions 2, 2.1): `navigation`, `auto` or `none`, and `types`,
    *  `none` or a list of idents, each `null` where the block has none
@@ -28674,6 +28802,10 @@ export function installDom(
     // a `@counter-style` names a counter style (CSS Counter Styles 3, 3)
     (/^@counter-style(?![\w-])/i.test(text) &&
       call('counterStyleName', conditionOf(text)) !== true) ||
+    // an `@container`'s prelude is a list of conditions the cascade reads
+    // (CSS Conditional 5, 3.1): one it refuses is no rule
+    (/^@container(?![\w-])/i.test(text) &&
+      call('containerPrelude', conditionOf(text)) !== true) ||
     // an `@layer` names its layers as it may (`layerPreludeValid`)
     (/^@layer(?![\w-])/i.test(text) && !layerPreludeValid(text)) ||
     // an `@scope` has a start, an end, or both, each a list of selectors
@@ -29229,7 +29361,7 @@ export function installDom(
       }
       // a rule the host would keep and CSS drops (`droppedRule`)
       if (
-        /^\s*@(?:view-transition|position-try|charset|import|namespace|layer|(?:-[a-z]+-)?keyframes)/i.test(
+        /^\s*@(?:view-transition|position-try|charset|import|namespace|layer|container|(?:-[a-z]+-)?keyframes)/i.test(
           text,
         ) ||
         (!/^\s*@/.test(text) && strayClose(preludeOf(text.trim())))
@@ -30913,7 +31045,19 @@ export function installDom(
       return NaN;
     }
     get head(): Any {
-      return this.querySelector('head');
+      // the `<html>`'s first `<head>` child in HTML's namespace, whatever
+      // its prefix, or none (HTML 3.1.3, "the head element")
+      const root = this.documentElement;
+      if (root?.localName !== 'html' || root.namespaceURI !== HTML_NS) {
+        return null;
+      }
+      for (let kid = root.firstElementChild; kid;) {
+        if (kid.localName === 'head' && kid.namespaceURI === HTML_NS) {
+          return kid;
+        }
+        kid = kid.nextElementSibling;
+      }
+      return null;
     }
     get body(): Any {
       // the `<html>`'s first `<body>` or `<frameset>` child, or none (HTML
@@ -31296,12 +31440,22 @@ export function installDom(
       return askEditing(this, 'queryCommandValue', name, '');
     }
     getElementsByName(name: Any): Any {
+      // the HTML elements alone, whatever a `<math>` or an `<svg>` names
+      // itself (HTML 3.1.4)
       const selector = `[name="${cssEscape(str(name))}"]`;
       return liveList(
-        () => wrapAll(call('query', this._id, selector, true)),
+        () =>
+          wrapAll(call('query', this._id, selector, true)).filter(
+            (el: Any) => el.namespaceURI === HTML_NS,
+          ),
         true,
       );
     }
+    // what HTML keeps of the old DOM's event capturing, and of a
+    // document's `clear()`: nothing (HTML 16.3.3)
+    clear(): void {}
+    captureEvents(): void {}
+    releaseEvents(): void {}
     createElement(tag: Any, options?: Any): Any {
       // an XML document keeps the name's case, and makes it in no
       // namespace but XHTML's (DOM 4.5, `createElement`)
@@ -31923,6 +32077,23 @@ export function installDom(
     shape: TEXT,
   };
   const POPOVER_ACTION = keyword(['toggle', 'show', 'hide'], 'toggle');
+  /** A marquee's loop count (HTML 16.3.1): its `loop`'s integer where that
+   *  is above 0, else -1; set, only to a number above 0 or to -1, and only
+   *  where that changes the count. */
+  const MARQUEE_LOOP: Reflection = (attr) =>
+    accessor(
+      function () {
+        const raw = attrValue(this, attr);
+        const n = raw === null ? null : parseHtmlInteger(raw);
+        return n !== null && n > 0 && n <= MAX_LONG ? n : -1;
+      },
+      function (v) {
+        const n = Number(v) | 0;
+        if ((n > 0 || n === -1) && n !== this.loop) {
+          this._setAttr(attr, String(n));
+        }
+      },
+    );
   /** A `<meter>`'s number, read as `meterNumber` holds it and set as a
    *  `double` is. */
   const meter =
@@ -32456,6 +32627,7 @@ export function installDom(
         direction: keyword(['up', 'right', 'down', 'left'], 'left'),
         height: TEXT,
         hspace: unsigned(0),
+        loop: MARQUEE_LOOP,
         scrollAmount: unsigned(6),
         scrollDelay: unsigned(85),
         trueSpeed: FLAG,
@@ -42143,6 +42315,8 @@ export function installDom(
     'confirm',
     'prompt',
     'print',
+    'captureEvents',
+    'releaseEvents',
     'open',
     'requestAnimationFrame',
     'cancelAnimationFrame',
@@ -47705,7 +47879,7 @@ export function installDom(
       try {
         handled = !dispatch(
           windowTarget,
-          new ErrorEvent('error', { message, cancelable: true }),
+          new ErrorEvent('error', { message, error: null, cancelable: true }),
         );
       } catch {
       } finally {
@@ -57987,6 +58161,10 @@ export function installDom(
   define('focus', () => WINDOWS!.focus());
   define('blur', () => {});
   define('print', () => {});
+  // the window's half of what HTML keeps of the old DOM's event capturing:
+  // nothing (HTML 16.3.3)
+  define('captureEvents', () => {});
+  define('releaseEvents', () => {});
   // HTML 7.3.1, `window.stop()`: stop document loading, which aborts the
   // navigable's ongoing navigation (HTML 7.2.6.10). While `navigate` is
   // still dispatching, the event is canceled too — a later listener sees

@@ -10,6 +10,7 @@ import {
   SVG_NS,
   boxOf,
   fillsOf,
+  findById,
   linesOf,
   metric,
   render,
@@ -309,6 +310,28 @@ test("a relatively positioned grid item's percentage offsets are of its grid are
   assert.deepStrictEqual(at('b'), [155, 60], 'and of 150px from its right');
 });
 
+test('a grid with no items and no explicit tracks has none', async () => {
+  // CSS Grid 1, 7.1: with no template, the grid is only what its items make
+  // of it, and with no item in its flow, nothing. A `min-content` grid of
+  // `grid-auto-columns: 200px` was one column wide, an absolute child or not
+  // (WPT's empty-grid-001)
+  const { node } = await render(
+    '<style>body{margin:0}.g{display:grid;width:min-content;' +
+      'grid-auto-columns:200px;grid-auto-rows:200px}</style>' +
+      '<div id="a" class="g"></div>' +
+      '<div id="b" class="g" style="position:relative">' +
+      '<div style="position:absolute">x</div></div>' +
+      '<div id="c" class="g" style="grid-template-rows:100px"></div>' +
+      '<div id="d" class="g" style="grid-template-columns:100px"></div>',
+  );
+  const el = view(node);
+  const size = (id: string) => [boxOf(el, id).width, boxOf(el, id).height];
+  assert.deepStrictEqual(size('a'), [0, 0], 'no tracks');
+  assert.deepStrictEqual(size('b'), [0, 0], 'an absolute child makes none');
+  assert.deepStrictEqual(size('c'), [0, 100], 'its explicit row, no column');
+  assert.deepStrictEqual(size('d'), [100, 0], 'and its explicit column');
+});
+
 test('implicit tracks take the sizes of grid-auto-columns and -rows in turn, back from the explicit grid', async () => {
   // CSS Grid 1, 7.6: the first past the explicit grid takes the first size,
   // the last before it the last. Only the first was taken (WPT's
@@ -374,6 +397,51 @@ test('vertical items aligned by their baselines across a column meet at their ce
     Math.abs(a.x + 5 - (b.x + 10)) < 1,
     `middles of the lines: ${a.x + 5} and ${b.x + 10}`,
   );
+});
+
+test('an item aligned by its last baseline across a column takes part in the other group, at the column it ends in', async () => {
+  // CSS Box Alignment 3, 9.1: a vertical-rl box's lines stack against the
+  // columns, so its first baseline is in its column's last group, at the
+  // end, and its last baseline in the first group, at the start; one that
+  // spans columns shares the group of the column it starts in at the
+  // start, and of the one it ends in at the end. `last baseline` was not
+  // lined up at all, and a spanning item was put in the group of its first
+  // column (WPT's grid-justify-baseline-005; every place is Chromium's)
+  const { node } = await render(
+    '<style>body{margin:0}#t>div{writing-mode:vertical-rl}</style>' +
+      '<div id="t" style="display:grid;grid-template:repeat(4,50px)/repeat(3,50px);' +
+      'width:200px;position:relative;line-height:20px">' +
+      '<div id="a" style="grid-row:1;grid-column:3;justify-self:baseline;margin-right:10px">line1<br>line2</div>' +
+      '<div id="b" style="grid-row:2;grid-column:span 3;justify-self:baseline">line1<br>line2</div>' +
+      '<div id="c" style="grid-row:3;grid-column:1;justify-self:last baseline;margin-left:10px">line1<br>line2</div>' +
+      '<div id="d" style="grid-row:4;grid-column:span 3;justify-self:last baseline">line1<br>line2</div>' +
+      '</div>',
+  );
+  const el = view(node);
+  const left = (id: string) => el.offsetRect(findById(el.document, id)!)!.x;
+  assert.deepStrictEqual(['a', 'b', 'c', 'd'].map(left), [100, 100, 10, 10]);
+});
+
+test('an item with no baseline across the columns of a vertical grid has one half way across it', async () => {
+  // CSS Box Alignment 3, 9.1: what an item synthesizes its baseline from is
+  // the grid's dominant baseline, which for a vertical grid is the central
+  // one. Its columns run down the page here, and the two horizontal items'
+  // last baselines are their last lines' (WPT's grid-justify-baseline-003)
+  const span =
+    '<span style="display:inline-block;width:1em;height:1em"></span>';
+  const { node } = await render(
+    '<style>body{margin:0}</style>' +
+      '<div id="t" style="display:grid;grid-template-columns:120px;' +
+      'justify-items:last baseline;width:200px;position:relative;' +
+      'line-height:0;writing-mode:vertical-lr">' +
+      `<div id="a" style="margin-bottom:20px;padding-bottom:20px;font-size:20px;writing-mode:horizontal-tb">${span}<br>${span}</div>` +
+      `<div id="b" style="font-size:30px;writing-mode:horizontal-tb">${span}<br>${span}</div>` +
+      `<div id="c" style="font-size:10px">${span}<br>${span}</div>` +
+      '</div>',
+  );
+  const el = view(node);
+  const top = (id: string) => el.offsetRect(findById(el.document, id)!)!.y;
+  assert.deepStrictEqual(['a', 'b', 'c'].map(top), [40, 20, 75]);
 });
 
 test("a repetition's count may pass a thousand, and the explicit grid is cut at its limit", async () => {
@@ -2318,6 +2386,35 @@ test('a ratio stretched down a row fills it only where nothing stretches it acro
   assert.deepStrictEqual(size('c'), [500, 250]);
   assert.deepStrictEqual(size('d'), [80, 40]);
   assert.deepStrictEqual(size('e'), [80, 40]);
+});
+
+test("a subgrid's item is measured for its parent's columns at the height its subgrid's own rows give it", async () => {
+  // CSS Grid 2, 9, and Grid 1, 12.1, steps 3 and 4: a subgrid of the
+  // columns sizes its own rows as it is laid out, after its parent sized
+  // the columns with no height for its items; the parent sizes them again
+  // with what those rows came to. A vertical item in a 25px row of four
+  // `1fr` rows wraps to four lines, and its column is 100 wide, where it
+  // was one line's 25 (WPT's subgrid/standalone-axis-size-010 to -013),
+  // its rows its subgrid's own at any depth, or its subgrid's parent's
+  const { node } = await render(
+    '<style>body{margin:0}.g{display:grid;width:min-content;' +
+      'font:25px/1 monospace}.s{display:grid;grid-template-columns:subgrid}' +
+      '.v{writing-mode:vertical-lr}</style>' +
+      '<div id="a" class="g"><div class="s" style="height:100px;' +
+      'grid-template-rows:repeat(4,1fr)"><div class="v">X X X X</div>' +
+      '</div></div>' +
+      '<div id="b" class="g"><div class="s" style="grid-template-rows:100px">' +
+      '<div class="s" style="grid-template-rows:repeat(4,1fr)">' +
+      '<div class="v">X X X X</div></div></div></div>' +
+      '<div id="c" class="g"><div class="s" style="height:100px;' +
+      'grid-template-rows:repeat(4,1fr)"><div class="s" ' +
+      'style="grid-template-rows:subgrid"><div class="v">X X X X</div>' +
+      '</div></div></div>',
+  );
+  const el = view(node);
+  assert.strictEqual(boxOf(el, 'a').width, 100, 'four lines of a 25px row');
+  assert.strictEqual(boxOf(el, 'b').width, 100, 'a subgrid in a subgrid');
+  assert.strictEqual(boxOf(el, 'c').width, 100, 'rows from its parent');
 });
 
 test("a subgrid's edges are its edge tracks' whatever is in them, and no part of its gap", async () => {

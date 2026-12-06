@@ -6,7 +6,8 @@
 //   form — a `<position>` horizontal first and of two values or four, a
 //   radius that is the default left out, `inset()`'s sides and radii as
 //   short as they go, `nonzero` and `round 0` dropped, path data spelled out
-//   — and the reference box after the shape, `margin-box` left out; null for
+//   with each command in the case it was written in — and the reference box
+//   after the shape, `margin-box` left out; null for
 //   what is no value of the property;
 // - computed: `shape-margin` and `shape-image-threshold` here; a shape is
 //   read as `clip-path` reads one (`parseClipPath`), so it animates as one,
@@ -252,9 +253,18 @@ function boxShape(fn: string, inner: string): Shape | null {
       : lpSpecified(s, fn === 'xywh' && i >= 2),
   );
   if (specSides.some((s) => s === null)) return null;
-  const roundText = radii
-    ? ` round ${radiiText(radii, (t) => lpSpecified(t, true)!)}`
-    : '';
+  // `rect()`'s and `xywh()`'s corners that are all square say nothing, and
+  // `round 0` is dropped, as Chromium writes them; WPT holds no `inset()`
+  // to it
+  const square =
+    fn !== 'inset' &&
+    radii?.every((list) =>
+      list.every((t) => /^[+-]?0*\.?0*(?:px|%)$/.test(lpSpecified(t, true)!)),
+    );
+  const roundText =
+    radii && !square
+      ? ` round ${radiiText(radii, (t) => lpSpecified(t, true)!)}`
+      : '';
   const specified =
     fn === 'inset'
       ? `inset(${shortest(fourOf(specSides as string[])).join(' ')}${roundText})`
@@ -450,7 +460,7 @@ export function pathText(
       }
       return absolute
         ? [up, ...abs.map(num)].join(' ')
-        : [i === 0 && cmd === 'm' ? 'M' : cmd, ...a.map(num)].join(' ');
+        : [cmd, ...a.map(num)].join(' ');
     })
     .join(' ');
 }
