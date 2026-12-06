@@ -290,7 +290,7 @@ export function declarationTaken(
     return (
       /^\s*(?:inherit|initial|unset|revert|revert-layer|revert-rule)\s*$/i.test(
         value,
-      ) || /(?:var|attr|env|if)\(/i.test(value)
+      ) || /(?:var|attr|env|if|random-item)\(/i.test(value)
     );
   }
   // a `random()` is a math function of its arguments' type (CSS Values 5,
@@ -405,7 +405,7 @@ export function specifiedValue(
   // substitution (`content-specified.ts`)
   if (
     prop.toLowerCase() === 'content' &&
-    !/(?<![\w-])(?:var|env|ident|if|sibling-index|sibling-count)\(/i.test(
+    !/(?<![\w-])(?:var|env|ident|if|random-item|sibling-index|sibling-count)\(/i.test(
       value,
     ) &&
     !CSS_WIDE.test(value.trim().toLowerCase())
@@ -427,7 +427,7 @@ export function specifiedValue(
   if (
     hasRandom(value) &&
     !name.startsWith('--') &&
-    !/(?<![\w-])(?:var|env|attr|ident|if)\(/i.test(value)
+    !/(?<![\w-])(?:var|env|attr|ident|if|random-item)\(/i.test(value)
   ) {
     if (declarationTaken(name, value) === false) return null;
     return (
@@ -436,7 +436,7 @@ export function specifiedValue(
       ) ?? null
     );
   }
-  if (/(?<![\w-])(?:var|env|attr|ident|if|random)\(/i.test(value)) {
+  if (/(?<![\w-])(?:var|env|attr|ident|if|random|random-item)\(/i.test(value)) {
     return undefined;
   }
   // one that counts the element's siblings is judged where it is one math

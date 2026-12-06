@@ -38,7 +38,7 @@ interface Sharing {
   auto: boolean;
 }
 
-const DASHED = /^--(?:[\w-]|[^\x00-\x7f]|\\[\s\S])+$/;
+const DASHED = /^--(?:[\w-]|[^\x00-\x7f]|\\[\s\S])*$/;
 const UA_IDENT = /^ua-(?:[\w-]|[^\x00-\x7f]|\\[\s\S])+$/i;
 const FIXED_NUMBER = /^(?:\d*\.\d+|\d+)(?:e[+-]?\d+)?$/i;
 const MATH_FUNCTION =
@@ -46,7 +46,7 @@ const MATH_FUNCTION =
 
 /** The words a sharing is made of, past which an argument is a value. */
 const SHARING_WORD =
-  /^(?:auto|element-scoped|property-scoped|property-index-scoped|--\S+|ua-\S+)$/i;
+  /^(?:auto|element-scoped|property-scoped|property-index-scoped|--\S*|ua-\S+)$/i;
 
 /**
  * A call's first argument as a sharing (`<random-value-sharing>`), or
@@ -436,25 +436,8 @@ export function resolveRandoms(
 ): string | null {
   const name = property.toLowerCase();
   return rewrite(value, (call, index) => {
-    const { sharing } = call;
-    let r: number;
-    if (sharing.fixed !== undefined) {
-      const fixed = plain(sharing.fixed);
-      if (!fixed || fixed.unit) return null;
-      r = Number.isNaN(fixed.n) ? 0 : Math.min(Math.max(fixed.n, 0), BELOW_ONE);
-    } else {
-      const ua =
-        sharing.ua ??
-        (sharing.scope === 'property'
-          ? `ua-${name}`
-          : sharing.scope === 'index' || sharing.auto
-            ? `ua-${name}-${index}`
-            : '');
-      r = base(
-        `${sharing.dashed ?? ''} ${ua}`,
-        sharing.element || sharing.auto,
-      );
-    }
+    const r = baseOf(call.sharing, `ua-${name}`, `ua-${name}-${index}`, base);
+    if (r === null) return null;
     const min = plain(call.min);
     const max = plain(call.max);
     const step = call.step === null ? null : plain(call.step);
@@ -482,6 +465,55 @@ export function resolveRandoms(
       `round(down, ${r} * (round(down, (${hi} - ${lo}) / ${s}, 1) + 1), 1)))`
     );
   });
+}
+
+/**
+ * A sharing's random base value: `fixed`'s number, held below 1, or the
+ * base value of the key it names — `property` its `ua-` ident where it is
+ * `property-scoped`, and `indexed` where it is `property-index-scoped` or
+ * names nothing. Null where `fixed`'s is no number.
+ */
+function baseOf(
+  sharing: Sharing,
+  property: string,
+  indexed: string,
+  base: (key: string, element: boolean) => number,
+): number | null {
+  if (sharing.fixed !== undefined) {
+    const fixed = plain(sharing.fixed);
+    if (!fixed || fixed.unit) return null;
+    return Number.isNaN(fixed.n)
+      ? 0
+      : Math.min(Math.max(fixed.n, 0), BELOW_ONE);
+  }
+  const ua =
+    sharing.ua ??
+    (sharing.scope === 'property'
+      ? property
+      : sharing.scope === 'index' || sharing.auto
+        ? indexed
+        : '');
+  return base(`${sharing.dashed ?? ''} ${ua}`, sharing.element || sharing.auto);
+}
+
+/**
+ * A `random-item()`'s random base value (CSS Values 5, 8.3), from its first
+ * argument once it is substituted, the property it is of and its place
+ * among the declaration's `random-item()`s, which its key is where it names
+ * no other: a `random()` of the same key shares it, and one that names
+ * nothing is no `random()`'s, whose places are counted apart. Null where
+ * the argument is no key.
+ */
+export function itemBase(
+  text: string,
+  property: string,
+  index: number,
+  base: (key: string, element: boolean) => number,
+): number | null {
+  const sharing = sharingOf(text);
+  if (!sharing) return null;
+  const name = property.toLowerCase();
+  return baseOf(sharing, `ua-${name}`, `ua-item-${name}-${index}`, base);
 }
 
 /** A document's own seed, so that two documents' keys come to two values

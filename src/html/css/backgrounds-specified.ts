@@ -311,7 +311,7 @@ function shadowText(words: string[]): string | null {
 function boxShadowSpecified(value: string): string | null | undefined {
   const v = value.trim();
   if (v.toLowerCase() === 'none') return 'none';
-  if (/\b(?:var|env|attr)\(/i.test(v)) return undefined;
+  if (/\b(?:var|env|attr|random-item)\(/i.test(v)) return undefined;
   // a percentage is no shadow's length, inside a math function as much as
   // out of one
   for (const part of splitCommas(v)) {
