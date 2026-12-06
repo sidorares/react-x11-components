@@ -1045,7 +1045,8 @@ function interpolateBorderImage(a: unknown, b: unknown, q: number): unknown {
     if (!(k in b)) return undefined;
     const x = a[k];
     const y = b[k];
-    if (k === 'fill') continue;
+    // what a page reads of the image goes with the image
+    if (k === 'fill' || k === 'sourceText') continue;
     if (k === 'slice' || k === 'width' || k === 'outset') {
       const xs = x as unknown[];
       const ys = y as unknown[];
@@ -1071,6 +1072,9 @@ function interpolateBorderImage(a: unknown, b: unknown, q: number): unknown {
     if (v === undefined) return undefined;
     if (!same(x, y)) runs = true;
     out[k] = v;
+  }
+  if ('sourceText' in a) {
+    out.sourceText = same(out.source, b.source) ? b.sourceText : a.sourceText;
   }
   // where nothing that differs runs, the property goes over whole, as one
   // a transition does not run on
