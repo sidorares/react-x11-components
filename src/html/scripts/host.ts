@@ -101,6 +101,7 @@ import type { MediaEventKind } from '../media.js';
 import { attachShadow, parseFragment, shadowRootOf } from '../index.js';
 import type { AdoptedSheet, ParsedReplace } from '../dom.js';
 import { sanitizeNodes } from '../sanitize.js';
+import { computedMimeType } from '../mime.js';
 import type { SanitizerConfigData } from '../sanitize.js';
 import {
   HtmlSource,
@@ -14602,10 +14603,16 @@ export class DomHost {
           this._frameRefused(frame, response.url || src!, refused, loaded);
           return;
         }
-        const type = (headerOf(response.headers, 'content-type') ?? '')
-          .split(';')[0]
-          .trim()
-          .toLowerCase();
+        // what it says it is, or where it says nothing, `*/*` among it,
+        // what its first bytes are (MIME Sniffing 7): WPT's
+        // a-type.historical serves `text/plain` with a byte order mark as
+        // `*/*`, and a page with no type at all is HTML where it starts as
+        // HTML
+        const type = computedMimeType(
+          response.headers,
+          response.bytes ??
+            new TextEncoder().encode((response.body ?? '').slice(0, 1445)),
+        );
         // an `<object>` that could not be had shows its fallback (HTML
         // 4.8.7), and an `<embed>` holds a document where it is answered
         // one: an image is its picture, and anything else a plugin's, which
