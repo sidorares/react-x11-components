@@ -7604,7 +7604,16 @@ out and `auto auto` as `auto`, neither below nought; `background-position`
 across then down, a side before its offset and an axis it leaves out `center`,
 so `top 17px right 18px` is `right 18px top 17px`; and `background-position-x`
 and `-y` on their own axes, logical sides among them.
+The layers keep a position a pair, as long as the longer axis, and
+`getComputedStyle` reads each axis as long as it was written, so
+`background-position-x: 7px` after three positions reads `7px`
+(`positionCountsOf`).
 `background-image` and the `background` shorthand are kept as written.
+`box-shadow` is kept a shadow at a time in the order Chromium writes one, its
+colour, its offsets, its blur and spread where said, then `inset`, `0` as
+`0px`, so `inset 1px 2px red` is `red 1px 2px inset`; a percentage, inside a
+math function as much as out of one, is no shadow's, and a shadow with a
+`var()` is kept as written.
 
 **`corner-shape`** (CSS Borders 4) draws a corner's radii in another curve:
 `round`, `squircle`, `bevel`, `scoop`, `notch`, `square`, or `superellipse()`
@@ -7790,6 +7799,10 @@ shape — a circle, an ellipse, an `inset()` with its corners, a polygon, a
 `path()`, or a box named alone, rounded by `border-radius` (the margin box's
 corners spread as a shadow's are) — clipped to the margin box and grown by
 `shape-margin`.
+A box's corners are shaped as `corner-shape` shapes them, the inner boxes'
+curves moved in along their normals as paint moves a padding edge's, and the
+margin box's drawn at its radii grown as a round corner's are, as Chromium
+lays the area out; a change of `corner-shape` lays out what goes round it.
 A line is narrowed by how far the area reaches across over all of its band,
 top to bottom, and not at all where the area has nothing there: a float whose
 area is empty, as `inset(50%)` is, shortens no line.
@@ -8831,6 +8844,12 @@ An ellipse's `rx` or `ry` that is `auto`, missing or negative is its other
 radius, and so is a rectangle's (SVG 2, 10.3 and 10.4), and a geometry property
 in an element's `style`, `style="rx: 40px"`, is drawn over its attribute and a
 rule's.
+A shape's `pathLength` scales its `stroke-dasharray` and
+`stroke-dashoffset`, in an attribute or a rule, by its outline's length over
+it, and a `pathLength` of 0 draws the stroke whole (SVG 2, 9.4.3).
+A `fill` or a `stroke` whose `url()` names no paint server is its fallback,
+`url(#x) green`, or `none` where it has none (SVG 2, 13.2), and a `url()`'s
+fragment is percent-decoded before the element it names is looked up.
 A percentage in its geometry is of its viewport, and so is one in a math
 function there — `width="calc(100% - 1px)"`, `min()`, `max()` and `clamp()` of
 a percentage and absolute lengths, as a geometry property's
@@ -8955,6 +8974,10 @@ itself, drawn once.
 A background with an image among its layers fills it as a picture of all of
 them, colour, images and gradients painted on a surface as the box's own
 background would be, its blending included.
+The `background` shorthand takes `text` as a clip too, beside `border-area`
+or not, and the one box beside it is the origin alone; `getComputedStyle`
+reads the first layer's as `text` or `border-area text`, and the rest of the
+list after it.
 Not yet: a layer whose own `background-clip` is `text` when another's is not,
 which is painted through the text with the rest: only the first layer's
 `text` is kept.
@@ -9084,6 +9107,12 @@ drawing or a gradient: the image cut into nine by its slices and drawn over
 the border, and past it by the outset, in place of the border's style — the
 corners scaled into theirs, the edges along their sides stretched, repeated
 from the middle, rounded to whole tiles or spaced, and the middle for `fill`.
+A width or an outset may be a math function, a multiple or a length, and what
+it comes to below nought is nought, where a value written below nought is
+none; a width may be a length beside a percentage, held to nought where it is
+drawn.
+No outset is the number `0`, so a transition from it to a multiple runs and
+`0px` reads as itself.
 Where the image is not there yet, the border is drawn as its style says.
 A piece is scaled from a copy of its own, so no colour of the image next to it
 bleeds into its edge.
@@ -11137,6 +11166,7 @@ row with negative side margins in a padded container, Bootstrap's, scrolls
 nowhere across, and a last child a negative margin draws up scrolls
 nothing below it.
 In a vertical writing mode its children's margin boxes are its own block and inline sides', so a block-end or an inline-end margin past its end scrolls.
+An empty child whose margins collapse through it reaches where they, collapsed with those before it, end, as Chromium and Firefox count it: it sits past the margin before it, and its own margin box reached a margin past the end of the content (WebKit ends it where the flow does, so a negative margin after it takes it back).
 A box that does not scroll, `overflow: visible` or `clip`, has no in-flow bounds: its `scrollWidth` and `scrollHeight` are of its children's border boxes and what they hold, with no margin, no end padding and no grid track past them, as Chromium and WebKit have it, where Firefox adds its end padding.
 What each child overflows with, its border box and all it holds, counts only where it reaches past the side of the scroll origin, on both axes, as Chromium and WebKit have it, where Firefox counts all of it: an absolute box wholly above the top of a container whose origin is at its top widens it no more than it deepens it.
 A child moved by a relative offset or by its `translate` has its margin box where the flow has it, and its border box where it is drawn, cut so.

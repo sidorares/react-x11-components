@@ -267,7 +267,7 @@ export function screenCtmOf(el: Element, measure: SvgMeasure): Matrix | null {
 
 /** A path's lines, each a flat list of points: curves cut fine enough for
  *  a length and a box, and arcs each 15° (SVG 2, 9.3.8 and B.2.4). */
-function pathLines(d: string): number[][] {
+export function pathLines(d: string): number[][] {
   const lines: number[][] = [];
   let line: number[] = [];
   let i = 0;

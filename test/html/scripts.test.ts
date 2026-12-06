@@ -10167,6 +10167,68 @@ test('an element a script makes in another namespace is of another type to :nth-
   );
 });
 
+test('a document in quirks mode matches an id and a class with no regard to ASCII case, in its rules, a sheet put in later, a change and a query', async () => {
+  // HTML's "case-sensitivity of selectors": WPT's
+  // quirks-mode-stylesheet-dynamic-add-001. Rules were filed under their
+  // names as written and css-select was told nothing of the mode, so
+  // `#FoO` was no rule of `id="foo"`; and what a change reaches, by a
+  // class's key or a :has()'s anchor, has to fold as well
+  const run = async (doctype: string): Promise<string[]> => {
+    const doc = await hosted(
+      doctype +
+        '<style>#FoO{color:rgb(0, 128, 0)}.BaR{width:30px}' +
+        '.DarK .card{height:7px}.ON{color:rgb(1, 2, 3)}' +
+        '.W:has(.Hit) b{color:rgb(9, 9, 9)}</style>' +
+        '<div id="foo"></div><div class="bar" id="b"></div>' +
+        '<div class="DARK"><p class="card" id="k"></p></div>' +
+        '<i id="t"></i><u id="o"></u>' +
+        '<div class="w"><span id="h"></span><b id="bb"></b></div>' +
+        '<p id="out"></p><script>' +
+        'function cs(id, p) { return getComputedStyle(document.getElementById(id))[p]; }' +
+        'var r = [document.compatMode, cs("foo", "color"), cs("b", "width"), cs("k", "height"), cs("o", "color"), cs("bb", "color")];' +
+        'var s = document.createElement("style");' +
+        's.textContent = "#T { width: 11px }"; document.body.appendChild(s);' +
+        'document.getElementById("o").className = "on";' +
+        'document.getElementById("h").className = "hit";' +
+        'r.push(cs("t", "width"), cs("o", "color"), cs("bb", "color"),' +
+        ' document.querySelectorAll(".BAR, #FOO").length,' +
+        ' document.getElementById("b").matches(".bAr"));' +
+        'document.getElementById("out").textContent = r.join("|");' +
+        '</script>',
+    );
+    const out = await settled(doc, 'out', (t) => t !== '');
+    return out.split('|');
+  };
+  const quirks = await run('');
+  assert.deepStrictEqual(quirks.slice(0, 3), [
+    'BackCompat',
+    'rgb(0, 128, 0)',
+    '30px',
+  ]);
+  assert.deepStrictEqual(quirks.slice(3), [
+    '7px',
+    quirks[4],
+    quirks[5],
+    '11px',
+    'rgb(1, 2, 3)',
+    'rgb(9, 9, 9)',
+    '2',
+    'true',
+  ]);
+  assert.notStrictEqual(quirks[4], 'rgb(1, 2, 3)');
+  assert.notStrictEqual(quirks[5], 'rgb(9, 9, 9)');
+  // and in no-quirks mode, with their case
+  const standards = await run('<!doctype html>');
+  assert.strictEqual(standards[0], 'CSS1Compat');
+  assert.notStrictEqual(standards[1], 'rgb(0, 128, 0)');
+  assert.notStrictEqual(standards[2], '30px');
+  assert.notStrictEqual(standards[3], '7px');
+  assert.notStrictEqual(standards[6], '11px');
+  assert.notStrictEqual(standards[7], 'rgb(1, 2, 3)');
+  assert.notStrictEqual(standards[8], 'rgb(9, 9, 9)');
+  assert.deepStrictEqual(standards.slice(9), ['0', 'false']);
+});
+
 test('a custom element’s states are :state(), a rule’s and a query’s, and a :has() follows them', async () => {
   const doc = await hosted(
     '<style>x-on:state(open){color:#ff0000}.w:has(:state(open)) b{color:#ff0000}</style>' +
@@ -10799,6 +10861,40 @@ async function pressOn(doc: Hosted, id: string): Promise<string> {
 /** Whom `activeElement` names, by id. */
 const activeIn = (doc: Hosted) => doc.handle.activeElement?.attribs.id ?? null;
 
+test('a link being edited is followed by no click, a user’s or a script’s', async () => {
+  // WPT's anchor-contenteditable-navigate: Blink's `IsLiveLink`, which every
+  // engine has, where the link ran its `javascript:` URL
+  const doc = await hosted(
+    '<p><a id="e" href="javascript:window.ran = (window.ran || 0) + 1">edited</a></p>' +
+      '<p><a id="l" href="next.html">plain</a></p><p id="out"></p><script>' +
+      'document.getElementById("e").contentEditable = true;' +
+      '</script>',
+  );
+  await settle();
+  const press = async (id: string) => {
+    const node = doc.view as unknown as DrawnNode;
+    const rect = doc.view.elementRect(doc.byId(id))!;
+    const dx = rect.x + 4 - node.abs.width / 2;
+    const dy = rect.y + rect.height / 2 - node.abs.height / 2;
+    await act(async () => {
+      fireEvent.mouseDown(node, { dx, dy });
+      fireEvent.mouseUp(node, { dx, dy });
+    });
+    await settle();
+  };
+  await press('e');
+  await act(() => doc.run('document.getElementById("e").click()'));
+  await settle();
+  await act(() =>
+    doc.run('document.getElementById("out").textContent = String(window.ran)'),
+  );
+  assert.equal(doc.text('out'), 'undefined', 'its javascript: URL never ran');
+  assert.deepStrictEqual(doc.links, []);
+  // and the plain link beside it is followed
+  await press('l');
+  assert.deepStrictEqual(doc.links, ['https://example.test/dir/next.html']);
+});
+
 test('a press a page cancels leaves the focus where it was, which is where it still was as the page heard it, and keys go on landing there', async () => {
   const doc = await hosted(PRESS_PAGE);
   await settle();
@@ -11384,7 +11480,10 @@ test("a checkbox's and a radio's focus and blur are the page's, by a script's fo
 test("a select's selectedcontent holds a copy of what its selected option holds", async () => {
   // HTML 4.10.17: as the parser closes the option, as a script sets the
   // value, as an option comes in, and a removal's update once the task is
-  // on; nothing of an option's own later changes, nor a script it holds
+  // on; nothing of an option's own later changes, nor a script it holds. An
+  // option that comes in selected takes the selection from the one before
+  // it (HTML 4.10.10's insertion steps), so its removal leaves none, and
+  // the first option is selected (the selectedness setting algorithm)
   const doc = await hosted(
     `<p id="out"></p>
      <select id="s"><button><selectedcontent id="c"></selectedcontent></button>
@@ -11412,7 +11511,7 @@ test("a select's selectedcontent holds a copy of what its selected option holds"
   await settle();
   assert.equal(
     doc.text('out'),
-    '<b>one</b>|true|two|1|true|two|three|changed',
+    '<b>one</b>|true|two|1|true|two|three|one',
     doc.logs.join('\n'),
   );
 });
@@ -14760,6 +14859,38 @@ test('text the user selects in a field is the page’s select event', async (t) 
   );
 });
 
+test('a focused field’s selected text is the document’s selection’s text, what its widget shows of an email typed with white space and all', async (t) => {
+  // HTML 4.10.5.1.5 takes an email's white space off its ends in `value`,
+  // and leaves what the user typed on screen, which `select()` selects all
+  // of and `getSelection().toString()` reads (WPT's email-set-value); a
+  // value a script sets is what is shown once it is sanitized, and a
+  // password's selection is no text a page reads
+  const doc = await hosted(
+    '<p id="out"></p><input id="i" type="email"><input id="p" type="password" value="hidden">' +
+      '<script>' +
+      'var i = document.getElementById("i"), r = [];' +
+      'i.addEventListener("keydown", function (e) {' +
+      '  if (e.key !== "Enter") return;' +
+      '  i.select(); r.push(JSON.stringify(i.value), JSON.stringify(getSelection().toString()));' +
+      '  i.value = " a@b "; i.select(); r.push(JSON.stringify(getSelection().toString()));' +
+      '  var p = document.getElementById("p"); p.focus(); p.select(); r.push(JSON.stringify(getSelection().toString()));' +
+      "  document.getElementById('out').textContent = r.join('|'); });" +
+      'i.focus();' +
+      '</script>',
+  );
+  await act();
+  const field = screen.getAllByRole('textbox')[0] as DrawnNode;
+  await waitFor(() =>
+    assert.ok(field.focused, 'the email field has the focus'),
+  );
+  await userEvent.type(field, ' foo@bar   ', { skipClick: true });
+  await userEvent.key(XK_RETURN);
+  assert.strictEqual(
+    await settled(doc, 'out', (t) => t !== ''),
+    ['"foo@bar"', '" foo@bar   "', '"a@b"', '""'].join('|'),
+  );
+});
+
 test("showPicker() wants the user's press behind it and spends it, refuses what is immutable and a select not rendered, and drops a select's menu, :open while it is down", async () => {
   // HTML 4.10.5.4's steps, and WPT's show-picker-*: `InvalidStateError`
   // for a disabled control or a read-only one its `readonly` applies to,
@@ -17992,6 +18123,35 @@ test("an option's selectedness is its own, its selected attribute its default on
       'false',
       'true',
     ].join('|'),
+    doc.logs.join('\n'),
+  );
+});
+
+test('an option put into a select selected is what it selects, through a wrapper or an optgroup, the last of what one change put in, and its attribute stays the others\u2019 default', async () => {
+  // WPT option-selectedness-wrapper: HTML 4.10.10's insertion steps, which
+  // Blink's OptionInserted and Gecko have, where the last option marked in
+  // tree order was selected whenever it came
+  const doc = await hosted(
+    '<p id="out"></p><script>' +
+      'var r = [], texts = function (s) { return Array.from(s.selectedOptions, function (o) { return o.textContent; }).join(","); };' +
+      'var make = function (attrs, html) { var d = document.createElement("div"); d.innerHTML = "<select" + attrs + ">" + html + "</select>"; return d.firstChild; };' +
+      'var wrap = function (html) { var d = document.createElement("div"); d.innerHTML = html; return d; };' +
+      'var s = document.body.appendChild(make("", "<option>One</option><option selected>Three</option>"));' +
+      's.prepend(wrap("<span><option selected>Two</option></span>")); r.push(texts(s), s.options[2].hasAttribute("selected"));' +
+      'var b = document.body.appendChild(make(" size=4", "<optgroup></optgroup><option selected>Three</option>"));' +
+      'var two = document.createElement("option"); two.textContent = "Two"; two.selected = true; b.firstChild.append(two); r.push(texts(b));' +
+      'var d = make("", "<option selected>Three</option>"); d.prepend(wrap("<option selected>One</option>"), wrap("<option selected>Two</option>")); r.push(texts(d));' +
+      'var m = document.body.appendChild(make(" multiple", "<option>One</option><option selected>Three</option>"));' +
+      'm.prepend(wrap("<option selected>Two</option>")); r.push(texts(m));' +
+      'var w = document.body.appendChild(wrap("<option selected>Two</option>")); var v = document.body.appendChild(make("", "<option>One</option><option selected>Three</option>"));' +
+      'v.moveBefore(w, v.firstChild); r.push(texts(v));' +
+      'var c = document.body.appendChild(make("", "<option selected>One</option><option>Two</option>")); c.options[1].selected = true; c.append(document.createElement("div")); r.push(texts(c));' +
+      'document.getElementById("out").textContent = r.join("|");' +
+      '</script>',
+  );
+  assert.equal(
+    doc.text('out'),
+    ['Two', 'true', 'Two', 'Two', 'Two,Three', 'Two', 'Two'].join('|'),
     doc.logs.join('\n'),
   );
 });
