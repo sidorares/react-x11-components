@@ -5334,6 +5334,35 @@ metric(
   },
 );
 
+metric(
+  'an element of a drawing runs its rotate, scale and translate, before its transform',
+  async (t) => {
+    // WPT's rotate-animation-on-svg and scale-animation-on-svg: only a
+    // `transform` in a drawing's keyframes was run, and these stood still
+    const doc = await running(
+      t,
+      '<style>body { margin: 0; background: #fff }' +
+        '#r { transform-origin: 20px 20px; animation: r 1s linear paused }' +
+        '#s { transform-origin: 60px 0; animation: s 1s linear paused;' +
+        ' transform: translateY(10px) }' +
+        '@keyframes r { from { rotate: 180deg } }' +
+        '@keyframes s { from { scale: 2 } }</style>' +
+        '<svg width="100" height="50" viewBox="0 0 100 50">' +
+        '<rect id="r" width="20" height="20" fill="#ff0000"/>' +
+        '<rect id="s" x="60" width="10" height="10" fill="#0000ff"/></svg>',
+      100,
+    );
+    // half a turn about (20, 20): from (0, 0)–(20, 20) to (20, 20)–(40, 40)
+    assert.deepStrictEqual(await pixelAt(doc, 5, 5), [255, 255, 255]);
+    assert.deepStrictEqual(await pixelAt(doc, 30, 30), [255, 0, 0]);
+    // twice its size from its corner, its transform's move of 10 down
+    // doubled with it, since the scale comes first in the list: (60, 20)
+    // to (80, 40)
+    assert.deepStrictEqual(await pixelAt(doc, 75, 35), [0, 0, 255]);
+    assert.deepStrictEqual(await pixelAt(doc, 75, 15), [255, 255, 255]);
+  },
+);
+
 test('a clip-path adds onto one of its kind, length by length, and replaces any other', () => {
   // CSS Shapes 1, 4.1: an inset's edges and its corners, a square corner
   // as one of nothing, where `add` replaced what was under it
