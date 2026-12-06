@@ -3066,6 +3066,103 @@ function needsExpanding(root: Element): boolean {
  * (`urlIds`): `SvgView` looks a reference up among the root's own
  * elements, so the drawing is drawn from a copy that has it (`copyTree`).
  */
+/** A `url()` the copy reads again (`readReferences`): one with a
+ *  percent-encoded id, or one a fallback follows. */
+const URL_TO_READ = /url\([^)]*(?:%[0-9a-f]{2}[^)]*\)|\)\s*\S)/i;
+
+/** The attributes besides a paint's that name an element by a `url()`. */
+const REFERRING_ATTRS = [
+  'clip-path',
+  'mask',
+  'filter',
+  'marker-start',
+  'marker-mid',
+  'marker-end',
+];
+
+/** A `url(#…)` and what follows it in a property's value. */
+const URL_REF = /^\s*url\(\s*(['"]?)#([^'")]*)\1\s*\)\s*(.*)$/is;
+
+/** A fragment's id as an element has it: percent-decoded (URL's
+ *  "percent-decode"), as a browser looks one up. */
+function decodedId(id: string): string {
+  if (!id.includes('%')) return id;
+  try {
+    return decodeURIComponent(id);
+  } catch {
+    return id;
+  }
+}
+
+/**
+ * A paint `SvgView` draws (SVG 2, 13.2): a `url()` to a paint server stays,
+ * by the id it decodes to, and one that names none is its fallback, or
+ * `none` where it has none. `SvgView` reads neither the fallback nor a
+ * percent-encoded id, and drew nothing for either. Null where it is no
+ * `url()`.
+ */
+function readPaint(
+  value: string,
+  find: (id: string) => Element | null,
+): string | null {
+  const m = URL_REF.exec(value);
+  if (!m) return null;
+  const id = decodedId(m[2]);
+  const fallback = m[3].trim();
+  const found = find(id);
+  const name = found ? localName(found.name) : '';
+  if (
+    name === 'lineargradient' ||
+    name === 'radialgradient' ||
+    name === 'pattern'
+  ) {
+    return fallback ? `url(#${id}) ${fallback}` : `url(#${id})`;
+  }
+  return fallback || 'none';
+}
+
+/** An element's `url()`s, in its attributes and its `style`, read as a
+ *  browser reads them: by the id they decode to, a paint by `readPaint`. */
+function readReferences(
+  attribs: Record<string, string>,
+  find: (id: string) => Element | null,
+): void {
+  const read = (name: string, value: string): string => {
+    if (name === 'fill' || name === 'stroke') {
+      return readPaint(value, find) ?? value;
+    }
+    const m = URL_REF.exec(value);
+    return m ? `url(#${decodedId(m[2])})${m[3] ? ` ${m[3]}` : ''}` : value;
+  };
+  for (const name of ['fill', 'stroke', ...REFERRING_ATTRS]) {
+    const value = attribs[name];
+    if (value !== undefined && value.includes('url(')) {
+      attribs[name] = read(name, value);
+    }
+  }
+  if (attribs.style?.includes('url(')) {
+    attribs.style = attribs.style
+      .split(';')
+      .map((declaration) => {
+        const colon = declaration.indexOf(':');
+        if (colon < 0) return declaration;
+        const name = declaration.slice(0, colon).trim().toLowerCase();
+        if (
+          name !== 'fill' &&
+          name !== 'stroke' &&
+          !REFERRING_ATTRS.includes(name)
+        ) {
+          return declaration;
+        }
+        const value = declaration.slice(colon + 1);
+        return value.includes('url(')
+          ? `${name}:${read(name, value)}`
+          : declaration;
+      })
+      .join(';');
+  }
+}
+
 function refersOutside(root: Element): boolean {
   let ids: Map<string, Element> | null = null;
   let outside = false;
@@ -3831,6 +3928,19 @@ function copyTree(
         const group = expand(el, resolve, depth, hidden, own, size);
         if (group) return group;
       }
+    }
+    // what its `url()`s name, by the id they decode to, and a paint's
+    // fallback where it names no paint server
+    if (
+      URL_TO_READ.test(attribs.fill ?? '') ||
+      URL_TO_READ.test(attribs.stroke ?? '') ||
+      (attribs.style && URL_TO_READ.test(attribs.style)) ||
+      REFERRING_ATTRS.some((name) => attribs[name]?.includes('%'))
+    ) {
+      readReferences(attribs, (id) => {
+        ids ??= idsUnder(root);
+        return ids.get(id) ?? elementById(documentOf(root), id);
+      });
     }
     // what it names outside the root, which comes with it
     urlIds(el.name, attribs, (id) =>

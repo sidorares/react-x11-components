@@ -8839,6 +8839,9 @@ rule's.
 A shape's `pathLength` scales its `stroke-dasharray` and
 `stroke-dashoffset`, in an attribute or a rule, by its outline's length over
 it, and a `pathLength` of 0 draws the stroke whole (SVG 2, 9.4.3).
+A `fill` or a `stroke` whose `url()` names no paint server is its fallback,
+`url(#x) green`, or `none` where it has none (SVG 2, 13.2), and a `url()`'s
+fragment is percent-decoded before the element it names is looked up.
 A percentage in its geometry is of its viewport, and so is one in a math
 function there — `width="calc(100% - 1px)"`, `min()`, `max()` and `clamp()` of
 a percentage and absolute lengths, as a geometry property's
