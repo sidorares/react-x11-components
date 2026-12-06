@@ -8808,6 +8808,12 @@ the page — is drawn, in the colour of where it is used; a symbol's `viewBox`
 is fitted to the viewport the `<use>` gives it, its `width` and `height`, or
 all of the drawing, and what is in it inherits the symbol's own paint,
 `<symbol fill="…">`.
+A symbol's own `width` and `height` size its viewport where the `<use>` gives
+none, which is 100% of the viewport the `<use>` is in where neither does, and
+an `<svg>` a `<use>` draws takes the `<use>`'s `width` and `height` over its
+own (SVG 2, 5.6.3).
+A percentage in a symbol, an `<svg>` or a nested `<svg>` is of the viewport it
+is drawn in, never of the outermost one.
 The sprite may come after the icons, at the end of the body, and in a document
 that is still arriving (`partial`) an icon is drawn again as more of its
 symbol arrives, as a drawing is as more of itself does.
@@ -8890,6 +8896,9 @@ where most changes are taken in place.
 An image with no size of its own, an SVG's, is sized in that area as CSS
 Images says, and `background-size` sizes any image: `cover`, `contain`, or a
 width and a height, either `auto` and taken from the image's ratio.
+A raster tile under a device pixel along an axis it repeats on is a pixel,
+as browsers draw it, so `background-size: 0.2px` fills its box.
+Not yet: an SVG's tile, which is drawn once where it would be too many tiles.
 A background has any number of layers, each with its own image, repeat, size,
 position, attachment, origin and clip, painted bottom first over the colour,
 which is clipped with the bottom layer.

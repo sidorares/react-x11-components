@@ -21,7 +21,9 @@ const test = SCRIPTS_CONTAINED ? nodeTest : nodeTest.skip;
 
 /** A page with a frame of each file, and what it logged: what each frame
  *  holds as it hears `load`, and the page's own `load` after them. */
-async function framesOf(files: Record<string, string>): Promise<string[]> {
+async function framesOf(
+  files: Record<string, string | { type: string | null; body: Uint8Array }>,
+): Promise<string[]> {
   const logs: string[] = [];
   const names = Object.keys(files);
   await renderX11(
@@ -45,16 +47,29 @@ async function framesOf(files: Record<string, string>): Promise<string[]> {
       scripts: {
         log: (level: string, text: string) =>
           void (level === 'log' && logs.push(text)),
-        fetch: async (request: FetchRequest): Promise<FetchResponse> => ({
-          url: request.url,
-          status: 200,
-          statusText: 'OK',
-          redirected: false,
-          headers: [['content-type', files[request.url.split('/').pop()!]]],
-          body: '',
-          // no character of any encoding, in what a clip's bytes are
-          bytes: Uint8Array.from({ length: 4096 }, (_, i) => (i * 73) % 256),
-        }),
+        fetch: async (request: FetchRequest): Promise<FetchResponse> => {
+          const file = files[request.url.split('/').pop()!];
+          const { type, body } =
+            typeof file === 'string'
+              ? {
+                  type: file,
+                  // no character of any encoding, in what a clip's bytes are
+                  body: Uint8Array.from(
+                    { length: 4096 },
+                    (_, i) => (i * 73) % 256,
+                  ),
+                }
+              : file;
+          return {
+            url: request.url,
+            status: 200,
+            statusText: 'OK',
+            redirected: false,
+            headers: type === null ? [] : [['content-type', type]],
+            body: '',
+            bytes: body,
+          };
+        },
       },
     }),
     { backend: 'mock' },
@@ -97,6 +112,29 @@ test('a frame sent to text is the text still, and to an image the image, and eac
     'a.json complete application/json PRE',
     'a.png complete image/png IMG',
     'a.txt complete text/plain PRE',
+  ]);
+});
+
+test('a frame sent to what says no type, or `*/*`, shows what its bytes are, as MIME Sniffing finds them', async () => {
+  // WPT's a-type.historical serves text with a byte order mark as `*/*`:
+  // it was a document of type `*/*`, and is text
+  const bytes = (s: string, bom = false): Uint8Array => {
+    const text = new TextEncoder().encode(s);
+    return bom ? Uint8Array.of(0xef, 0xbb, 0xbf, ...text) : text;
+  };
+  const logs = await framesOf({
+    'a.unknown': { type: '*/*', body: bytes('Hello World!', true) },
+    'b.unknown': { type: null, body: bytes('<!DOCTYPE html><p>hi</p>') },
+    'c.unknown': { type: 'unknown/unknown', body: bytes('just words') },
+    // a type it says stands, whatever the bytes are
+    'd.txt': { type: 'text/plain', body: bytes('<!DOCTYPE html><p>hi</p>') },
+  });
+  assert.equal(logs.pop(), 'page');
+  assert.deepEqual(logs.sort(), [
+    'a.unknown complete text/plain PRE',
+    'b.unknown complete text/html P',
+    'c.unknown complete text/plain PRE',
+    'd.txt complete text/plain PRE',
   ]);
 });
 
