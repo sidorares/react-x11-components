@@ -62,7 +62,7 @@ import {
   imageSetResolutionsOk,
 } from './image-text.js';
 import { crossFadeSyntax, gradientSyntax } from './gradient-syntax.js';
-import { mathNumber, specifiedMath } from './math.js';
+import { mathAngle, mathNumber, specifiedMath } from './math.js';
 import { CALC_SIZE, calcSizeSpecified } from './calc-size.js';
 import {
   ANIMATION_LONGHANDS,
@@ -665,9 +665,14 @@ export function specifiedValue(
     if (CSS_WIDE.test(word.toLowerCase())) return undefined;
     // a math function is valid where its type is, and clamped at computed
     // value time (`calc(-10%)`), or reads a unit no check here resolves
-    // (`cqw`): the cascade's to judge
+    // (`cqw`): the cascade's to judge, but for a hue rotation's angle, in
+    // which a percentage has nothing to be a share of (CSS Values 4, 10.7)
     if (MATH_IN.test(word)) {
-      return undefined;
+      return argumentsOf(word, 'hue-rotate').some(
+        (arg) => MATH_IN.test(arg) && mathAngle(arg) === null,
+      )
+        ? null
+        : undefined;
     }
     return parseFilter(word, CHECK) === undefined ? null : undefined;
   }
@@ -885,6 +890,15 @@ export function specifiedValue(
     // simplified
     const canonical = contrastColorsText(value);
     if (canonical !== value) return canonical;
+  }
+  // the shorthand's gradients held to their grammar as `background-image`'s
+  // are, where the cascade's probe reads no math function in one
+  if (
+    name === 'background' &&
+    GRADIENT_NAMES.test(value) &&
+    gradientsIn(value).some((g) => gradientSyntax(g) === false)
+  ) {
+    return null;
   }
   // `background-image`'s gradients and `image-set()`s in their canonical
   // forms (`image-text.ts`), where the cascade takes it
@@ -1974,6 +1988,41 @@ const MATH = /^(?:calc|min|max|clamp)\(/i;
 /** A value with a math function anywhere in it, which the rules above
  *  leave to the cascade to read: CSS Values 4's and 5's, `progress()` and
  *  the tree-counting ones among them. */
+/** A gradient function's name and its bracket. */
+const GRADIENT_NAMES =
+  /(?<![\w-])(?:repeating-)?(?:linear|radial|conic)-gradient\(/i;
+
+/** Each gradient a value holds, its function whole. */
+function gradientsIn(value: string): string[] {
+  return functionsIn(value, GRADIENT_NAMES).map((f) => f.text);
+}
+
+/** The argument list of each function named `name` in a value. */
+function argumentsOf(value: string, name: string): string[] {
+  const named = new RegExp(`(?<![\\w-])${name}\\(`, 'i');
+  return functionsIn(value, named).map((f) =>
+    f.text.slice(f.text.indexOf('(') + 1, -1).trim(),
+  );
+}
+
+/** Each function `named` finds in a value, from its name to its closing
+ *  bracket, outside the others it finds. */
+function functionsIn(value: string, named: RegExp): { text: string }[] {
+  const out: { text: string }[] = [];
+  const find = new RegExp(named.source, named.flags.replace('g', '') + 'g');
+  for (let m = find.exec(value); m; m = find.exec(value)) {
+    let depth = 0;
+    let end = m.index + m[0].length - 1;
+    for (; end < value.length; end += 1) {
+      if (value[end] === '(') depth += 1;
+      else if (value[end] === ')' && (depth -= 1) === 0) break;
+    }
+    out.push({ text: value.slice(m.index, end + 1) });
+    find.lastIndex = end + 1;
+  }
+  return out;
+}
+
 const MATH_IN =
   /(?:calc|min|max|clamp|sign|abs|round|mod|rem|sin|cos|tan|asin|acos|atan|atan2|pow|sqrt|hypot|log|exp|progress|random|sibling-index|sibling-count)\(/i;
 

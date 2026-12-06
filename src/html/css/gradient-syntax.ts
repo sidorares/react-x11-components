@@ -92,8 +92,16 @@ function mathOk(kind: string, args: readonly string[]): Answer {
       }
       continue;
     }
-    // what comes before the stops, which a stop's colour is not in
-    if (i === 0 && colourAt(lower) < 0) continue;
+    // what comes before the stops, which a stop's colour is not in: a
+    // linear gradient's angle is one, a percentage in which has nothing to
+    // be a share of (CSS Values 4, 10.7)
+    if (i === 0 && colourAt(lower) < 0) {
+      if (kind !== 'linear') continue;
+      for (const word of words) {
+        if (MATH.test(word) && mathAngle(word) === null) return false;
+      }
+      continue;
+    }
     for (const word of words) {
       if (MATH.test(word) && at(word) === null) return false;
     }

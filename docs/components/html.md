@@ -10040,6 +10040,9 @@ no layout go, and serialized as Chrome serializes it: `round(10px, 3px)` is
 One whose syntax or types are wrong, `mod(1px)` or `calc(1px + 2)` in a width,
 or a percentage where the property has nothing it is of, is refused, as a
 browser refuses it.
+So is one in an angle a value holds among other things: a linear gradient's,
+a `hue-rotate()`'s, an `offset-rotate`'s and a colour's hue, where
+`calc(sign(50%) * 1deg)` has nothing for its percentage to be a share of.
 What this cannot judge — a function it does not know, an `anchor()`, a value
 of more than the one function, a property whose type it does not know — is
 kept as it was written.

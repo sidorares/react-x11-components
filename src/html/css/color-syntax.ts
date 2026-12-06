@@ -10,7 +10,7 @@
 // only some take — `alpha()`, `color-layers()` — it reads as those do.
 import { colorSpecified } from './borders-specified.js';
 import { rgbaOf, SYSTEM_COLOR } from './color.js';
-import { mathKind, unboundedClamps } from './math.js';
+import { mathAngle, mathKind, mathNumber, unboundedClamps } from './math.js';
 
 type Verdict = boolean | undefined;
 
@@ -167,22 +167,34 @@ function channel(token: string, hue: boolean, keywords: string[]): Verdict {
 }
 
 /** A calculation in an absolute colour's channel: one whose types go
- *  together as a channel's, and none with `none` in it. */
-function absoluteChannels(body: string): Verdict {
+ *  together as a channel's, and none with `none` in it; and in its hue,
+ *  the channel at `hue`, no percentage, which a hue has nothing to be a
+ *  share of (CSS Values 4, 10.7): `hsl(calc(sign(50%) * 1deg) 82% 43%)`
+ *  is no colour. */
+function absoluteChannels(body: string, hue: number): Verdict {
   const tokens = split(body, ',')
     .flatMap((part) => split(part, '/'))
     .flatMap((part) => split(part, ' '));
   return all(
-    tokens
-      .filter((token) => MATH.test(token))
-      .map((token) => {
-        const bounded = unboundedClamps(token);
-        if (NONE_IN_MATH.test(bounded)) return false;
-        const kind = mathKind(bounded);
-        if (kind === undefined) return undefined;
-        return kind === 'number' || kind === 'percent' || kind === 'angle';
-      }),
+    tokens.map((token, i) => {
+      if (!MATH.test(token)) return true;
+      const bounded = unboundedClamps(token);
+      if (NONE_IN_MATH.test(bounded)) return false;
+      const kind = mathKind(bounded);
+      if (kind === undefined) return undefined;
+      if (i === hue) return hueMath(bounded);
+      return kind === 'number' || kind === 'percent' || kind === 'angle';
+    }),
   );
+}
+
+/** A hue's calculation: a number or an angle with no percentage in it;
+ *  undefined where neither can be said. */
+function hueMath(token: string): Verdict {
+  const angle = mathAngle(token);
+  const number = mathNumber(token);
+  if (angle || number) return true;
+  return angle === null && number === null ? false : undefined;
 }
 
 /** A relative colour (CSS Color 5, 4): `from` and its origin, the space for
@@ -317,7 +329,9 @@ function color(text: string): Verdict {
     case 'oklch':
     case 'color':
       if (/^from\s/i.test(body)) return relative(name, body);
-      return absoluteChannels(body) === false ? false : undefined;
+      return absoluteChannels(body, CHANNELS[name]?.hue ?? -1) === false
+        ? false
+        : undefined;
     case 'color-mix':
       return mix(body);
     case 'alpha':
