@@ -2853,11 +2853,14 @@ const SHORTHANDS: Record<string, Composer> = {
   'mask-clip': (_, style) => style.mask.clips.join(', '),
   'mask-composite': (_, style) => style.mask.composites.join(', '),
   'mask-mode': (_, style) => style.mask.modes.join(', '),
+  // a URL as it was resolved, anything else, a gradient say, as
+  // `background-image` reads one (`backgroundImageText`)
   'border-image-source': (_, style) => {
-    const source = style.borderImage.source;
+    const { source, sourceText } = style.borderImage;
     if (!source) return 'none';
     const url = urlOf(source);
-    return url === null ? '' : urlText(url);
+    if (url !== null) return urlText(url);
+    return sourceText === null ? '' : backgroundImageText(sourceText);
   },
   'border-image-slice': (_, style) =>
     shortest(
