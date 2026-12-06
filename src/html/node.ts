@@ -90,6 +90,7 @@ import {
   flatParentOf,
   HtmlSource,
   imageUrlOf,
+  isSvgImage,
   indicatedElement,
   isElement,
   isForeign,
@@ -3210,6 +3211,12 @@ export class HtmlViewNode extends Node {
       url = imageUrlOf(el);
       kind = 'image';
       destination = 'image';
+    } else if (isSvgImage(el)) {
+      // a drawing's `<image>`, by its `href` (`imageUrlOf`), as the parse
+      // asks for it
+      url = imageUrlOf(el);
+      kind = 'image';
+      destination = 'image';
     } else if (tag === 'link') {
       const rels = relTokens(attr(el, 'rel'));
       const href = attr(el, 'href');
@@ -3611,7 +3618,11 @@ export class HtmlViewNode extends Node {
       }
       // the markup's own, the first time it is seen: what a page's script
       // changes after that it says (`askImage`)
-      if (tag === 'img' && props.onImage && !this._imageKeys.has(el)) {
+      if (
+        (tag === 'img' || isSvgImage(el)) &&
+        props.onImage &&
+        !this._imageKeys.has(el)
+      ) {
         this._watchImage(el);
       }
     }
@@ -4017,7 +4028,12 @@ export class HtmlViewNode extends Node {
     this._imageShown.delete(el);
     if (!url) {
       // nothing to show is news only where something was named
-      if (chooses || attr(el, 'src') !== undefined) {
+      if (
+        chooses ||
+        (isSvgImage(el)
+          ? (el.attribs.href ?? el.attribs['xlink:href']) !== undefined
+          : attr(el, 'src') !== undefined)
+      ) {
         this._tellImage(el, 'error');
       }
       return;

@@ -5313,9 +5313,8 @@ so only the scan ever sees them. Five things are load-bearing.
   fetches what the document never will, in words it never would. What would
   wait for the viewport (`loading=lazy`), what a template holds as inert
   content, and what a drawing or a formula holds but a drawing's
-  `<script>`, which goes by its `href` (`scriptUrlOf`), are asked for
-  by nobody here, since the parse asks for no drawing's `<image>`: ntk's
-  `SvgView` draws none.
+  `<script>` and `<image>`, which go by their `href` (`scriptUrlOf`,
+  `imageUrlOf`), are asked for by nobody here.
 - **What the scan keeps of what is open is the tree builder's, in short**:
   the language each element holds (`frameOf`, `BREAKS_OUT` and a `<font>`
   with a `color`, a `face` or a `size`, which `isInForeignContext` tells
@@ -8835,6 +8834,24 @@ its own `overflow` attribute and every rule, where it is in no worse
 place. Both a sheet's rule and a page's query fold the name (`typeNameOf`), as
 d3 finds an object with `select('foreignObject')`, and the rule index's type
 buckets are folded already (`compoundKey`, `bucketTag`).
+
+**An SVG `<image>` is an image of the document's, and is drawn into an
+object the copy stands for it** (`IMAGE_STANDS`, `PicturePainter`, SVG 2,
+12.3). `SvgView` draws no `<image>`, and none was asked for: every one in a
+drawing drew nothing and heard nothing. `imageUrlOf` answers for one, its
+`href` or its `xlink:href`, so the scan asks for it (`facts.resources`), a
+script's change asks again (`isImage` in the host) and `load` and `error`
+are told as an `<img>`'s are: **anything that asks what an image element
+shows asks `imageUrlOf`**, never `src`. The copy stands a `<foreignObject>`
+with the element's place, transform, clip, mask and opacity
+(`imageStand`), and the document draws the picture into it as `SvgView`
+hands it over, fitted by the element's `preserveAspectRatio`
+(`svgImagePlace`), an SVG picture drawn with that in place of its root's
+(`drawImage`'s `fit`). Two things are load-bearing. **An `auto` length is
+the picture's**, which only the paint knows: the stand is a user unit there,
+to be drawn at all, and `svgImagePlace` sizes it. And **a drawing with an
+`<image>` keeps no raster** (`drawnFrom`): the picture lands after the paint
+that asked for it.
 
 **A transform is two halves, and inside one every number is the box's
 own.** Its translation is layout's — `applyRelativeOffsets` moves the box

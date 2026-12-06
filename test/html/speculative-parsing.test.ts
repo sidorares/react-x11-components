@@ -148,7 +148,7 @@ nodeTest(
 );
 
 nodeTest(
-  'in a drawing and a formula only what breaks out of them is HTML’s, and a drawing’s script by its href',
+  'in a drawing and a formula only what breaks out of them is HTML’s, and a drawing’s script and image by their href',
   () => {
     assert.deepEqual(
       named(
@@ -162,11 +162,12 @@ nodeTest(
             '<img src=after.png>',
         ),
       ),
-      // a drawing's `<script>` names its source in `href` or `xlink:href`,
-      // and a `src` is none of its
+      // a drawing's `<script>` and `<image>` name their sources in `href` or
+      // `xlink:href`, and a `src` is none of theirs
       [
         'script:sh.js',
         'script:sx.js',
+        'image:ih.png',
         'img:fo.png',
         'script:mff.js',
         'img:after.png',
@@ -193,7 +194,7 @@ nodeTest(
       scripting: true,
       hasBase: false,
     }).write(unread.ahead + unread.input.slice(unread.from));
-    assert.deepEqual(named(found), ['img:out.png']);
+    assert.deepEqual(named(found), ['image:in.png', 'img:out.png']);
   },
 );
 
@@ -441,7 +442,7 @@ test('nothing the parse would not ask for is asked for speculatively', async () 
       '<body><img src=lazy.png loading=lazy><img data-src=data.png>' +
       '<picture><source srcset=plain.png type=text/plain><img></picture>' +
       '<picture><source srcset=nomatch.png media="not all"><img></picture>' +
-      '<svg><script src=svgsrc.js></script><image href=svg.png></image></svg>' +
+      '<svg><script src=svgsrc.js></script><image src=svg.png></image></svg>' +
       '<template><img src=template.png></template>',
     { held },
   );
@@ -584,10 +585,14 @@ test('a drawing’s script is asked for ahead of the parse by its href, and runs
   const doc = await hosted(
     HEAD +
       '<body><svg><script href=svg.js></script><script xlink:href=svgx.js></script>' +
-      '<script src=svgsrc.js></script></svg>',
+      '<script src=svgsrc.js></script>' +
+      // and its image, which the parse asks for by its href too (SVG 2, 12.3)
+      '<image href=svgi.png></image><image xlink:href=svgx.png></image></svg>',
     { held },
   );
   assert.deepEqual(doc.speculated().sort(), [
+    'image svgi.png',
+    'image svgx.png',
     'script svg.js',
     'script svgx.js',
   ]);
