@@ -2082,3 +2082,25 @@ test('a data: frame of another page is of no origin, and runs', async () => {
   );
   assert.equal(await until(s, 'data origin'), 'null');
 });
+
+test('a frame whose sandbox takes its scripts away is parsed with scripting off, so a <noscript> holds markup', async () => {
+  // WPT html/syntax/parsing/inhead-noscript-head: in "in head noscript", a
+  // <head> is ignored and a <style> is the <noscript>'s child
+  const s = await scene(
+    script(`
+      for (const [id, sandbox] of [
+        ['off', 'allow-same-origin'],
+        ['on', 'allow-same-origin allow-scripts'],
+      ]) {
+        const f = document.createElement('iframe');
+        f.srcdoc = '<!DOCTYPE html><head><noscript><head><style></style>';
+        f.sandbox = sandbox;
+        f.onload = () => console.log(id, String(
+          f.contentDocument.querySelector('noscript').firstChild));
+        document.body.append(f);
+      }
+    `),
+  );
+  assert.equal(await until(s, 'off'), '[object HTMLStyleElement]');
+  assert.equal(await until(s, 'on'), '[object Text]');
+});

@@ -674,6 +674,36 @@ export function backgroundImageText(text: string | null): string {
     .join(', ');
 }
 
+/**
+ * `cursor` as it computes: each image as `background-image` writes one, a
+ * `url()` with nothing in it a string of nothing, with its hot spot after
+ * it, and then the keyword (CSS UI 4, 5.1).
+ */
+/** A `url()` with nothing in it, which `parseUrl` reads as none. */
+const EMPTY_URL = /^url\(\s*(?:""|'')?\s*\)$/i;
+
+function cursorText(cursor: string | null): string {
+  if (cursor === null) return 'auto';
+  return splitCommas(cursor)
+    .map((item) => {
+      const text = item.trim();
+      const open = text.indexOf('(');
+      const close = open > 0 ? closingParen(text, open + 1) : -1;
+      if (close < 0) return text;
+      const image = text.slice(0, close + 1);
+      const spot = text.slice(close + 1).trim();
+      const url = !/^url\(/i.test(image)
+        ? null
+        : EMPTY_URL.test(image)
+          ? ''
+          : parseUrl(image);
+      const written =
+        url !== null && url !== undefined ? urlText(url) : imageText(image);
+      return spot ? `${written} ${spot}` : written;
+    })
+    .join(', ');
+}
+
 function imageText(text: string): string {
   const lower = text.toLowerCase();
   if (lower === 'none') return 'none';
@@ -683,7 +713,9 @@ function imageText(text: string): string {
     if (modified)
       return modifiedUrlText(modified.url ?? '', modified.modifiers);
     const url = parseUrl(text);
-    return url ? urlText(url) : text;
+    if (url) return urlText(url);
+    // a `url()` with nothing in it is a string of nothing
+    return EMPTY_URL.test(text) ? urlText('') : text;
   }
   const open = text.indexOf('(');
   if (open <= 0 || closingParen(text, open + 1) !== text.length - 1) {
@@ -1435,7 +1467,7 @@ function cssomAt(
       overflowXY[0] === overflowXY[1]
         ? overflowXY[0]
         : `${overflowXY[0]} ${overflowXY[1]}`,
-    cursor: style.cursor ?? 'auto',
+    cursor: cursorText(style.cursor),
     'pointer-events': style.pointerEvents,
     'user-select': style.userSelect,
     isolation: style.isolation,

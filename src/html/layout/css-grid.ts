@@ -95,6 +95,7 @@ import {
   dominantLift,
   firstAlignedBaselineIn,
   firstBaselineIn,
+  lastAlignedBaselineIn,
   itemBaselineOf,
   mirroredBaselineIn,
 } from './inline.js';
@@ -475,34 +476,46 @@ export function alignColumnBaselines(
   fonts: FontsLike | null = null,
 ): boolean {
   const groups = new Map<string, { item: Item; offset: number }[]>();
+  // the grid's own dominant baseline is a vertical one's central baseline
+  // where its columns run down the page (CSS Inline 3, 4.3.1)
+  const central = /^vertical/.test(style.writingMode);
   for (const item of items) {
     const child = item.box;
     const own = child.style;
     const text =
       own.justifySelf === 'auto' ? style.justifyItemsText : own.justifySelfText;
-    if (!/(^|\s)baseline$/.test(text ?? '') || text.startsWith('last')) {
-      continue;
-    }
+    if (!/(^|\s)baseline$/.test(text ?? '')) continue;
     if (SUBGRIDS.get(child)?.cols || autoMargins(child, 'x').some(Boolean)) {
       continue;
     }
+    const last = text.startsWith('last');
     const start = rtl
       ? child.x + child.width + child.marginRight
       : child.x - child.marginLeft;
-    // one with no baseline across the columns synthesizes it from its
-    // line-under edge on the page: the left of an axis across the page and
-    // the bottom of one down it, wherever the frames the grid is laid out
-    // in turn that (9.1, as Chromium has it)
+    // one with no baseline across the columns synthesizes it: halfway
+    // between its edges where the grid's dominant baseline is the central
+    // one, and from its line-under edge on the page otherwise, the left of
+    // an axis across the page and the bottom of one down it, wherever the
+    // frames the grid is laid out in turn that (9.1, as Chromium has it)
     const turns = framed.any ? quarterTurnsOf(child) : 0;
-    let at = turns === 0 || turns === 3 ? child.x : child.x + child.width;
+    let at = central
+      ? child.x + child.width / 2
+      : turns === 0 || turns === 3
+        ? child.x
+        : child.x + child.width;
     let against = false;
     const frame = framed.any ? FRAMES.get(child) : undefined;
-    const found = frame ? firstBaselineIn(frame) : null;
+    // its last baseline is its last line's, read as its first is; a
+    // vertical line's dominant baseline is its central one, above the
+    // alphabetic one the frame lays its lines out on
+    const found = !frame
+      ? null
+      : last
+        ? lastAlignedBaselineIn(frame, fonts)
+        : firstBaselineIn(frame);
     if (frame && found !== null) {
       const turn = frameTurn(frame);
-      // its dominant baseline: a vertical line's central one, above the
-      // alphabetic one the frame lays its lines out on
-      const lift = fonts ? dominantLift(fonts, own) : 0;
+      const lift = fonts && !last ? dominantLift(fonts, own) : 0;
       at = pageRectOf(
         frame,
         { x: frame.x, y: found - lift, width: 0, height: 0 },
@@ -512,23 +525,28 @@ export function alignColumnBaselines(
       const forward = turnsUp(turn) || reflects(turn);
       against = rtl ? forward : !forward;
     }
-    // one whose lines stack the other way takes part in its column's last
+    // One whose lines stack the other way takes part in its column's last
     // baselines (CSS Box Alignment 3, 9.1): measured from its end, and with
     // none to meet, at its end, last baseline's fallback. At the start, a
     // `vertical-lr` box in a right-to-left grid stood beside a `vertical-rl`
-    // one it shares no baseline with (WPT's grid-justify-baseline-001)
+    // one it shares no baseline with (WPT's grid-justify-baseline-001).
+    // `last baseline` is the other group of the two, and one that spans
+    // columns shares the group of the column at its end where it is at the
+    // end (grid-justify-baseline-002 and -005)
+    const toEnd = against !== last;
     const end = rtl
       ? child.x - child.marginLeft
       : child.x + child.width + child.marginRight;
-    const offset = against
+    const offset = toEnd
       ? rtl
         ? at - end
         : end - at
       : rtl
         ? start - at
         : at - start;
-    item.shimXEnd = against;
-    const key = `${columnOf(item)} ${against}`;
+    item.shimXEnd = toEnd;
+    const column = columnOf(item) + (toEnd ? item.cols - 1 : 0);
+    const key = `${column} ${toEnd}`;
     const list = groups.get(key);
     if (list) list.push({ item, offset });
     else groups.set(key, [{ item, offset }]);

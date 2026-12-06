@@ -6063,6 +6063,19 @@ export function firstAlignedBaselineIn(
     : firstBaselineIn(box);
 }
 
+/** An item's last baseline from its last line, or what is last in it,
+ *  each line's baseline its dominant one where `fonts` is given, as
+ *  `firstAlignedBaselineIn` reads its first: what a grid's column lines its
+ *  items up by under `last baseline`. Null where it has none. */
+export function lastAlignedBaselineIn(
+  box: Box,
+  fonts: FontsLike | null,
+): number | null {
+  return fonts
+    ? withDominant(fonts, () => alignmentLast(box))
+    : alignmentLast(box);
+}
+
 function withDominant<T>(fonts: FontsLike, read: () => T): T {
   const was = dominantFonts;
   dominantFonts = fonts;

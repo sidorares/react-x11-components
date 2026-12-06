@@ -7042,16 +7042,22 @@ their shared baseline (10.6).
 An item with no baseline has its border box's bottom for one, and one with an
 `auto` margin down the rows, or whose height is a percentage of a row its
 content sizes, takes no part and aligns to the start.
-Items a column aligns by their first baselines — `justify-self` or
-`justify-items` `baseline` — are moved along it the same way, and the column
-is sized with what that moves them.
+Items a column aligns by their baselines — `justify-self` or
+`justify-items` `baseline`, `first baseline` or `last baseline` — are moved
+along it the same way, and the column is sized with what that moves them.
 An item whose lines run down the column, in a writing mode orthogonal to the
-grid's, has its first line's baseline across it; one whose lines run along it
-has none there, and has its edge on the page's line-under side, its left
-across the page or its bottom down it.
+grid's, has its first line's baseline across it, or its last line's for
+`last baseline`; one whose lines run along it has none there, and has its
+edge on the page's line-under side, its left across the page or its bottom
+down it.
+In a vertical grid, whose dominant baseline is the central one, it has its
+middle instead.
 Those whose lines stack the way the column runs share a group with those that
 have an edge, and those whose lines stack the other way, `vertical-rl` items
 in a left-to-right grid, have a group of their own, as Chromium groups them.
+`last baseline` puts an item in the other of the two groups.
+An item that spans columns is in the group of the column it starts in where
+its group is at the start, and of the one it ends in where it is at the end.
 A `baseline` an item takes no part in lays it out at the start, not stretched.
 Grid lanes of columns align their items so across each lane, those placed in
 it, and do not grow a lane for what that moves them.
@@ -9925,6 +9931,13 @@ counts for nothing there and the length stands:
 The constants `pi`, `e`, `infinity` and `NaN` are read, and a calculation that
 comes to no finite number is what a browser makes of it: NaN is nought, and an
 infinity the largest length there is.
+A calculation has the type CSS Values 4 gives it: `2px * 3px / 1px` is a
+length, a length over a length a number, and a division by nought an infinity.
+A length in the calculation of a number, an angle or a factor is in the
+element's units, so `calc(sign(1em - 1px) * 2)` is a `scale`, a `zoom` or a
+`z-index`, and `calc(90deg * sign(1em - 1px))` a `rotate`.
+A percentage times anything but a number is no value yet, since it is a
+different value at every width, and so is a length in a time.
 A value that is one math function is read, as a page's `el.style` keeps it,
 with every function of CSS Values 4 — the stepped value, trigonometric,
 exponential and sign-related ones with `calc()` and the comparisons — type
@@ -12133,6 +12146,8 @@ is not loaded, and falls back on the keyword its list ends with, which CSS
 UI 4 requires: a `cursor` with no keyword after its images, or one no list
 names (`cursor: bogus`), is dropped, as a browser drops it, and the cursor
 before it stands.
+`getComputedStyle` writes each of its images as `background-image` writes
+one, a `url()` as a string, `url()` itself as `url("")`.
 
 **What is under the pointer is what was painted there last**, for the
 cursor and the hover. `elementAt` and `hrefAt` lay out first a document
