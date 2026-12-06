@@ -149,6 +149,7 @@ import {
   containsOutOfFlow,
   viewBoxOf,
   isInlineLevel,
+  relativeOffset,
 } from './layout/block.js';
 import { containingParent, REPEATED } from './layout/multicol.js';
 import { LEGEND_PLACE, legendsPlaced } from './layout/fieldset.js';
@@ -261,6 +262,7 @@ import {
 import type {
   DrawingCut,
   ForeignBox,
+  DrawingFilter,
   FilterPainter,
   ForeignPainter,
   IntrinsicSize,
@@ -282,8 +284,10 @@ import {
 import type { ColourFilter, FilterFunction, FilterStep } from './css/filter.js';
 import { MATH_GLYPH_DRAWN, MATH_MARKS, mathml } from './layout/math-boxes.js';
 import type { FilterStore, Filtered } from './filters.js';
+import { runsGraph } from './filters.js';
 import {
   compileFilter,
+  filterGraphOf,
   filterSignature,
   shiftedFilter,
 } from './css/svg-filter.js';
@@ -9276,6 +9280,9 @@ function paintFlow(
   ) {
     paintCollapsedBorders(ctx, box, options);
   }
+  if (box.kind === 'table-row' || box.kind === 'table-cell') {
+    paintPartBorders(ctx, box, options);
+  }
   paintLater(ctx, floats, options, true);
   // a hidden box's text is drawn in no ink, so that a visible element's in
   // it is drawn (`runFor`)
@@ -12253,6 +12260,112 @@ function roundedRect(
     curveTo(right, y + q * k, right - b * k, y, right - b, y);
   }
   ctx.closePath!();
+}
+
+/**
+ * A rounded rectangle as `roundedRect` lays it down, as a polygon of points
+ * from its top left: what reads a box's corners as a shape rather than
+ * drawing them, a float's area (`float-shape.ts`), takes a shaped corner
+ * from here, so the two cannot come apart. Each curve is cut into lines a
+ * pixel or so long, and no fewer than eight.
+ */
+export function roundedPolygon(
+  x: number,
+  y: number,
+  w: number,
+  h: number,
+  c: Corners,
+): number[] {
+  const subpaths: number[][] = [];
+  let out: number[] = [];
+  let px = x;
+  let py = y;
+  const to = (ax: number, ay: number): void => {
+    out.push(ax, ay);
+    px = ax;
+    py = ay;
+  };
+  const path = {
+    moveTo(ax: number, ay: number): void {
+      out = [];
+      subpaths.push(out);
+      to(ax, ay);
+    },
+    lineTo: to,
+    bezierCurveTo(
+      c1x: number,
+      c1y: number,
+      c2x: number,
+      c2y: number,
+      ex: number,
+      ey: number,
+    ): void {
+      const reach =
+        Math.hypot(c1x - px, c1y - py) + Math.hypot(ex - c2x, ey - c2y);
+      const n = Math.min(256, Math.max(8, Math.ceil(reach)));
+      const sx = px;
+      const sy = py;
+      for (let k = 1; k <= n; k += 1) {
+        const t = k / n;
+        const u = 1 - t;
+        const a = u * u * u;
+        const b = 3 * u * u * t;
+        const d = 3 * u * t * t;
+        const e = t * t * t;
+        out.push(
+          a * sx + b * c1x + d * c2x + e * ex,
+          a * sy + b * c1y + d * c2y + e * ey,
+        );
+      }
+      px = ex;
+      py = ey;
+    },
+    closePath(): void {},
+  };
+  roundedRect(path as unknown as PaintContext, x, y, w, h, c, true);
+  if (subpaths.length < 2) return subpaths[0] ?? [];
+  // a moved edge is the rectangle and each corner's region cut out of it
+  // (`offsetEdge`): the region holds the rectangle's corner, and its other
+  // points, from the side before the corner to the side after, are that
+  // corner in one outline
+  const corners: Pt[] = [
+    [x, y],
+    [x + w, y],
+    [x + w, y + h],
+    [x, y + h],
+  ];
+  // how far a point is from the side before each corner, clockwise
+  const before = [
+    (p: Pt) => Math.abs(p[0] - x),
+    (p: Pt) => Math.abs(p[1] - y),
+    (p: Pt) => Math.abs(p[0] - x - w),
+    (p: Pt) => Math.abs(p[1] - y - h),
+  ];
+  const spliced: (Pt[] | null)[] = [null, null, null, null];
+  for (const sub of subpaths.slice(1)) {
+    const pts: Pt[] = [];
+    for (let k = 0; k + 1 < sub.length; k += 2) pts.push([sub[k], sub[k + 1]]);
+    for (let i = 0; i < 4; i += 1) {
+      const isCorner = (q: Pt): boolean =>
+        Math.abs(q[0] - corners[i][0]) < 1e-6 &&
+        Math.abs(q[1] - corners[i][1]) < 1e-6;
+      const at = pts.findIndex(isCorner);
+      if (at < 0) continue;
+      // the corner, which a closed region can hold twice, is no part of it
+      const rest = [...pts.slice(at + 1), ...pts.slice(0, at)].filter(
+        (q) => !isCorner(q),
+      );
+      if (rest.length && before[i](rest[0]) > before[i](rest[rest.length - 1]))
+        rest.reverse();
+      spliced[i] = rest;
+      break;
+    }
+  }
+  const outline: number[] = [];
+  for (let i = 0; i < 4; i += 1) {
+    for (const [qx, qy] of spliced[i] ?? [corners[i]]) outline.push(qx, qy);
+  }
+  return outline;
 }
 
 /**
@@ -16325,10 +16438,17 @@ function paintBackgroundImage(
   }
   const offset = (len: Len, extent: number, size: number): number =>
     resolve(len, extent - size);
-  const x0 = Math.round(at.x + offset(style.backgroundPositionX, at.width, iw));
-  const y0 = Math.round(
-    at.y + offset(style.backgroundPositionY, at.height, ih),
-  );
+  const exactX = at.x + offset(style.backgroundPositionX, at.width, iw);
+  const exactY = at.y + offset(style.backgroundPositionY, at.height, ih);
+  const x0 = Math.round(exactX);
+  const y0 = Math.round(exactY);
+  // how far the tiles are from where they are placed, which each tile's
+  // far edge is snapped from: snapped from the rounded corner, a cover
+  // image at 80% zoom, 403.2px from x 6.4, ended a column short of the
+  // box it covers, whose edges are snapped from 6.4 and 409.6 (WPT's
+  // background-image-cover-zoomed-1)
+  const fracX = exactX - x0;
+  const fracY = exactY - y0;
   // the tiles that reach the area: from the first at or before its edge
   const across = tileRun(
     repeat[0],
@@ -16436,16 +16556,16 @@ function paintBackgroundImage(
     // one at another size than the image's from a raster kept at it
     // (`drawRaster`), as an `<img>` is: at 2x every tile is
     for (let y = fromY; y < toY; y += stepY) {
-      const top = Math.round(y);
-      const height = Math.round(y + ih) - top;
+      const top = Math.round(y + fracY);
+      const height = Math.round(y + fracY + ih) - top;
       for (let x = fromX; x < toX; x += stepX) {
-        const left = Math.round(x);
+        const left = Math.round(x + fracX);
         drawRaster(
           ctx,
           loaded.image,
           left,
           top,
-          Math.round(x + iw) - left,
+          Math.round(x + fracX + iw) - left,
           height,
           options,
           area,
@@ -17002,7 +17122,9 @@ function paintBorderImage(
     if (w === 'auto') return slices[i] * scale;
     if (typeof w === 'number') return w;
     if ('times' in w) return w.times * borders[i];
-    return resolve(w, i % 2 ? aw : ah);
+    // a math function's sum of a length and a percentage, below nought
+    // where the area is small, is nought
+    return Math.max(0, resolve(w, i % 2 ? aw : ah));
   });
   // widths that overlap across the area are scaled down together
   const f = Math.min(
@@ -18208,6 +18330,77 @@ function paintSculpted(
   return true;
 }
 
+/** Rows `r0` to `r1` and columns `c0` to `c1` of a table's grid, ends
+ *  out, and how far a relative offset moved what is in them. */
+interface GridPart {
+  r0: number;
+  r1: number;
+  c0: number;
+  c1: number;
+  dx: number;
+  dy: number;
+}
+
+/** Whether a segment of a collapsed grid is on the edge of a part of it or
+ *  inside it: a row line from `r0` to `r1` across one of its columns, or a
+ *  column line from `c0` to `c1` down one of its rows. */
+function aroundPart(
+  at: GridPart,
+  row: number,
+  column: number,
+  horizontal: boolean,
+): boolean {
+  return horizontal
+    ? column >= at.c0 && column < at.c1 && row >= at.r0 && row <= at.r1
+    : row >= at.r0 && row < at.r1 && column >= at.c0 && column <= at.c1;
+}
+
+/**
+ * The collapsed borders around a table row or a cell painted as a layer of
+ * its own — a positioned one — over the backgrounds it paints then, which
+ * would cover the borders the table painted with its flow: Blink paints a
+ * self-painting row's or cell's collapsed borders with it (crbug.com/
+ * 1180773; css-tables/collapsed-border-positioned-tr-td). Moved as far as
+ * its relative offset and its row's moved it, where the table's grid is
+ * not.
+ */
+function paintPartBorders(
+  ctx: PaintContext,
+  part: Box,
+  options: PaintOptions,
+): void {
+  const row = part.kind === 'table-row' ? part : part.parent;
+  if (!row || row.kind !== 'table-row') return;
+  const table =
+    row.parent?.kind === 'table-row-group' ? row.parent.parent : row.parent;
+  if (!table || table.kind !== 'table' || !table.collapsed) return;
+  if (table.style.visibility !== 'visible') return;
+  let r0 = Infinity;
+  let r1 = -Infinity;
+  let c0 = Infinity;
+  let c1 = -Infinity;
+  for (const cell of tableGrid(table).cells) {
+    if (
+      part.kind === 'table-cell' ? cell.box !== part : cell.box.parent !== row
+    )
+      continue;
+    r0 = Math.min(r0, cell.row);
+    r1 = Math.max(r1, cell.row + cell.rowSpan);
+    c0 = Math.min(c0, cell.column);
+    c1 = Math.max(c1, cell.column + cell.colSpan);
+  }
+  if (!(r1 > r0 && c1 > c0)) return;
+  let dx = 0;
+  let dy = 0;
+  for (let at: Box | null = part; at && at !== table; at = at.parent) {
+    if (at.style.position !== 'relative') continue;
+    const [x, y] = relativeOffset(at);
+    dx += x;
+    dy += y;
+  }
+  paintCollapsedBorders(ctx, table, options, { r0, r1, c0, c1, dx, dy });
+}
+
 /**
  * A table's collapsed borders: one per segment of its grid, centred on the
  * line, reaching across the borders it meets at either end. The winners
@@ -18220,12 +18413,15 @@ function paintCollapsedBorders(
   ctx: PaintContext,
   table: Box,
   options: PaintOptions,
+  /** Only the segments around these rows and columns, moved by this much:
+   *  a part painted as a layer of its own (`paintPartBorders`). */
+  within: GridPart | null = null,
 ): void {
   const grid = table.collapsed!;
   const { rows: R, columns: C, lineX, lineY, horizontal, vertical } = grid;
   if (lineX.length !== C + 1 || lineY.length !== R + 1) return;
-  const ox = table.x + options.originX;
-  const oy = table.y + options.originY;
+  const ox = table.x + options.originX + (within?.dx ?? 0);
+  const oy = table.y + options.originY + (within?.dy ?? 0);
   const widthOf = (b: CollapsedBorder | null): number => (b ? b.width : 0);
   const h = (line: number, c: number): number =>
     c < 0 || c >= C ? 0 : widthOf(horizontal[line * C + c]);
@@ -18306,6 +18502,7 @@ function paintCollapsedBorders(
   );
   for (const s of segments) {
     if (isTransparent(s.border.color)) continue;
+    if (within && !aroundPart(within, s.row, s.column, s.horizontal)) continue;
     if (!clampRect(options, s.x, s.y, s.w, s.h)) continue;
     ctx.fillStyle = s.border.color;
     fillEdge(ctx, options, s.x, s.y, s.w, s.h, s.border.style, s.horizontal);
@@ -19242,6 +19439,26 @@ function drawingFilterPainter(box: Box, options: PaintOptions): FilterPainter {
       graphs.set(f.url, compiled);
       take(compiled.region);
     }
+    // one `url()` and nothing else, which a context runs on the GPU and
+    // draws (`drawFilterGraph`): the element painted on a surface the
+    // region's size, kept with what the graph made of it, and nothing read
+    if (
+      job.list.length === 1 &&
+      graphs.size === 1 &&
+      !job.imageIds.length &&
+      drawGraphed(
+        ctx,
+        box,
+        job,
+        graphs.values().next().value!,
+        store,
+        options,
+        t,
+        source,
+      )
+    ) {
+      return;
+    }
     if (job.list.some((f) => f.fn !== 'url')) {
       const b = bbox ?? {
         x: 0,
@@ -19389,6 +19606,85 @@ function drawingFilterPainter(box: Box, options: PaintOptions): FilterPainter {
     ctx.drawImage(out, 0, 0, r.width, r.height, r.x, r.y, r.width, r.height);
     ctx.restore!();
   };
+}
+
+/**
+ * An element of a drawing filtered by one `<filter>`, run by a context that
+ * runs the graph itself (`drawFilterGraph`, `docs/prd-svg-filters-gpu.md`):
+ * the element painted unfiltered on a surface the filter region's size, kept
+ * while it draws the same (`FilterStore.group`), the graph run over it onto
+ * a second, kept while the group and the graph are what they were
+ * (`FilterStore.throughGraph`), and that drawn where the region is. No read,
+ * so nothing lags and nothing is blank while one is under way. False where
+ * the context runs no such graph, or answered that it cannot run this one:
+ * the caller reads the element back and runs it itself.
+ */
+function drawGraphed(
+  ctx: PaintContext & {
+    setTransform?(
+      a: number,
+      b: number,
+      c: number,
+      d: number,
+      e: number,
+      f: number,
+    ): void;
+  },
+  box: Box,
+  job: DrawingFilter,
+  compiled: CompiledFilter,
+  store: FilterStore,
+  options: PaintOptions,
+  t: { a: number; b: number; c: number; d: number; e: number; f: number },
+  source: (on: unknown) => void,
+): boolean {
+  const graph = filterGraphOf(compiled);
+  if (!graph || !runsGraph(ctx, graph)) return false;
+  const r = compiled.region;
+  const key =
+    `graph ${JSON.stringify(job.list)} ${compiled.key} ` +
+    `${treeGeneration()} ${drawingColor(job.element, box.style.color)}`;
+  const kept = store.at(
+    job.element,
+    'drawing filter graph',
+    box,
+    r.width,
+    r.height,
+    key,
+  );
+  if (!kept.fresh) {
+    const group = store.group(kept);
+    if (!group) return false;
+    const sctx = group.ctx as PaintContext & {
+      setTransform?(
+        a: number,
+        b: number,
+        c: number,
+        d: number,
+        e: number,
+        f: number,
+      ): void;
+    };
+    sctx.save?.();
+    sctx.setTransform?.(t.a, t.b, t.c, t.d, t.e - r.x, t.f - r.y);
+    source(sctx);
+    sctx.restore?.();
+  }
+  const out = store.throughGraph(
+    kept,
+    graph,
+    `${compiled.key} ${JSON.stringify(job.list)}`,
+  );
+  if (!out) {
+    // what is fresh is a group, and no read: one is asked for
+    kept.fresh = false;
+    return false;
+  }
+  ctx.save!();
+  ctx.setTransform!(1, 0, 0, 1, 0, 0);
+  ctx.drawImage!(out, 0, 0, r.width, r.height, r.x, r.y, r.width, r.height);
+  ctx.restore!();
+  return true;
 }
 
 /** The `color` an element of a drawing has, which `currentColor` in its

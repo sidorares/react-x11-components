@@ -15,6 +15,8 @@ import {
   borderDeclared,
   collapseBorders,
 } from '../../src/html/css/borders-specified.js';
+import { borderImageTakes } from '../../src/html/css/style.js';
+import { mulberry32 } from '../mulberry32.js';
 
 /** What a shorthand reads back as once it is set, or what a longhand is
  *  kept as; '' for a value the property does not take. */
@@ -86,6 +88,20 @@ test('a radius is up to four across and four down, the second left out where it 
   assert.equal(kept('border-radius', 'calc(10% + 1px)'), 'calc(10% + 1px)');
   assert.equal(kept('border-top-left-radius', '1px 1px'), '1px');
   assert.equal(kept('-webkit-border-radius', '1px 2px'), '1px / 2px');
+  // and two circular corners in three, since two there are one ellipse, so
+  // what it reads sets the same corners again (WPT's
+  // `webkit-border-radius-valid`)
+  assert.equal(kept('-webkit-border-radius', '1px 2px 1px'), '1px 2px 1px');
+  const circles = new Map(borderDeclared('border-radius', '1px 2px'));
+  const read = composeShorthand(
+    '-webkit-border-radius',
+    (n) => circles.get(n) ?? null,
+  )!;
+  assert.equal(read, '1px 2px 1px');
+  assert.deepEqual(
+    new Map(borderDeclared('-webkit-border-radius', read)),
+    circles,
+  );
   for (const bad of [
     '1px /',
     '/ 1px',
@@ -163,4 +179,98 @@ test('the border-image shorthand refuses what the cascade refuses', () => {
     specifiedValue('border-image', '1 / 2px / 3px round'),
     null,
   );
+});
+
+/** `border-image`'s longhands from a declaration of it, its image kept as
+ *  written. */
+const imageSet = (value: string): Map<string, string> | null => {
+  const longhands = borderDeclared('border-image', value, (t) => t);
+  return longhands && new Map(longhands);
+};
+const imageKept = (value: string): string | null => {
+  const set = imageSet(value);
+  return set && composeShorthand('border-image', (n) => set.get(n) ?? null);
+};
+
+test('the border-image shorthand is its five longhands, and reads back from them as short as it goes', () => {
+  // CSS Backgrounds 3, 6.8; each as Chromium answers
+  assert.deepEqual(
+    [...imageSet('url("a.png") fill 1 2% 3 4%')!],
+    [
+      ['border-image-source', 'url("a.png")'],
+      ['border-image-slice', '1 2% 3 4% fill'],
+      ['border-image-width', '1'],
+      ['border-image-outset', '0'],
+      ['border-image-repeat', 'stretch'],
+    ],
+  );
+  const set = imageSet('1 2% 3 4% / 5% / 6 repeat round')!;
+  assert.equal(set.get('border-image-source'), 'none');
+  assert.equal(set.get('border-image-width'), '5%');
+  assert.equal(set.get('border-image-outset'), '6');
+  assert.equal(set.get('border-image-repeat'), 'repeat round');
+  assert.equal(imageSet('space space')!.get('border-image-repeat'), 'space');
+  assert.equal(imageSet('1 1 1 1')!.get('border-image-slice'), '1');
+  for (const [value, read] of [
+    ['none', 'none'],
+    ['stretch', 'none'],
+    ['none 100% / 1 / 0 stretch', 'none'],
+    ['url("a.png") 1 2 3 4 fill / 1 / 0 stretch', 'url("a.png") 1 2 3 4 fill'],
+    ['url("a.png")', 'url("a.png")'],
+    ['none space space', 'space'],
+    ['none 1 / 1 / 0 stretch', '1'],
+    ['fill 1 2% 3 4% / auto', '1 2% 3 4% fill / auto'],
+    ['1 / / 1px', '1 / / 1px'],
+    ['none 1 / 1 / 1px stretch', '1 / / 1px'],
+    ['1 / 1px 2% 3 auto / 2 2 2 2', '1 / 1px 2% 3 auto / 2'],
+  ]) {
+    assert.equal(imageKept(value), read, value);
+  }
+  // and each of them through the cascade's grammar, whose answers it takes
+  assert.equal(imageSet('1 / -2px'), null);
+  assert.equal(imageSet('1 fill 2'), null);
+  assert.equal(imageSet('repeat repeat repeat'), null);
+});
+
+test('what the border-image shorthand sets, the cascade takes, and it reads back as itself', () => {
+  const words = [
+    'none',
+    'url(a.png)',
+    'linear-gradient(red, blue)',
+    'stretch',
+    'repeat',
+    'round',
+    'space',
+    'fill',
+    '0',
+    '1',
+    '2.5',
+    '-1',
+    '20%',
+    '-5%',
+    '3px',
+    '0px',
+    'auto',
+    '/',
+    '/',
+    '/',
+  ];
+  const ctx = { em: 16, rem: 16, vw: 1, vh: 1, scale: 1 };
+  const random = mulberry32(2026_12_06);
+  let expanded = 0;
+  for (let n = 0; n < 4000; n++) {
+    const length = 1 + Math.floor(random() * 8);
+    const value = Array.from(
+      { length },
+      () => words[Math.floor(random() * words.length)],
+    ).join(' ');
+    const set = imageSet(value);
+    assert.equal(set !== null, borderImageTakes(value, ctx), value);
+    if (!set) continue;
+    expanded += 1;
+    const read = composeShorthand('border-image', (k) => set.get(k) ?? null)!;
+    assert.ok(borderImageTakes(read, ctx), `${value} reads as ${read}`);
+    assert.deepEqual(imageSet(read), set, `${value} reads as ${read}`);
+  }
+  assert.ok(expanded > 400, `only ${expanded} values were taken`);
 });

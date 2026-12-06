@@ -271,6 +271,7 @@ export function installDom(
       op !== 'frameDocument' &&
       op !== 'parsedForm' &&
       op !== 'selection' &&
+      op !== 'fieldText' &&
       op !== 'fontFaces' &&
       op !== 'fontMatch' &&
       op !== 'encodeImage' &&
@@ -472,6 +473,7 @@ export function installDom(
     'validity',
     'willValidate',
     'selection',
+    'fieldText',
     'active',
     'hasFocus',
     'log',
@@ -15864,8 +15866,8 @@ export function installDom(
     end: Any,
     dir: Any,
     was: FieldSelection = fieldSelectionOf(el),
+    length: number = el.value.length,
   ): void => {
-    const length = el.value.length;
     const to = Math.min(Number(end) >>> 0, length);
     let from = Math.min(Number(start) >>> 0, length);
     if (from > to) from = to;
@@ -16714,7 +16716,13 @@ export function installDom(
       call('setFiles', this._id, JSON.stringify(given));
     }
     select(): void {
-      if (selectsAll(this)) selectField(this, 0, this.value.length, 'none');
+      if (!selectsAll(this)) return;
+      // all of what it shows, which for an email or a number field is what
+      // was typed, its white space and a bad input with it
+      const length = selects(this)
+        ? this.value.length
+        : str(call('fieldText', this._id) ?? '').length;
+      selectField(this, 0, length, 'none', undefined, length);
     }
     setSelectionRange(start: Any, end: Any, direction?: Any): void {
       if (!selects(this)) throw notSelectable(this, 'setSelectionRange');
@@ -29996,6 +30004,9 @@ export function installDom(
           }
           break;
         }
+        // a link being edited has no activation behaviour (Blink's
+        // `IsLiveLink`, which every engine does): what is around it may
+        if (isHyperlink(at) && at.isContentEditable) continue;
         if (isHyperlink(at) && !followLink(at, false)) break;
         if (call('activate', at._id)) break;
         if (
@@ -46365,12 +46376,53 @@ export function installDom(
     'column',
     'cue',
   ]);
+  /** The `-webkit-` names a computed style reads a property under as its
+   *  own, which Chromium has as aliases (`alias_for` in its
+   *  `css_properties.json5`) and reads as the property: WPT's widgets
+   *  default-styles reads `-webkit-appearance` first, and read `''`. The
+   *  cascade's `PREFIXED_ALIASES` but for `-webkit-backdrop-filter`, which
+   *  Chromium reads as nothing. */
+  const COMPUTED_ALIASES: Record<string, string> = Object.assign(
+    Object.create(null),
+    {
+      '-webkit-appearance': 'appearance',
+      '-webkit-columns': 'columns',
+      '-webkit-column-count': 'column-count',
+      '-webkit-column-width': 'column-width',
+      '-webkit-column-gap': 'column-gap',
+      '-webkit-column-break-inside': 'break-inside',
+      '-webkit-animation': 'animation',
+      '-webkit-animation-name': 'animation-name',
+      '-webkit-animation-duration': 'animation-duration',
+      '-webkit-animation-timing-function': 'animation-timing-function',
+      '-webkit-animation-delay': 'animation-delay',
+      '-webkit-animation-iteration-count': 'animation-iteration-count',
+      '-webkit-animation-direction': 'animation-direction',
+      '-webkit-animation-fill-mode': 'animation-fill-mode',
+      '-webkit-animation-play-state': 'animation-play-state',
+      '-webkit-transition': 'transition',
+      '-webkit-transition-property': 'transition-property',
+      '-webkit-transition-duration': 'transition-duration',
+      '-webkit-transition-timing-function': 'transition-timing-function',
+      '-webkit-transition-delay': 'transition-delay',
+      '-webkit-user-select': 'user-select',
+      '-webkit-filter': 'filter',
+      '-webkit-writing-mode': 'writing-mode',
+      '-webkit-text-orientation': 'text-orientation',
+      '-webkit-text-emphasis': 'text-emphasis',
+      '-webkit-text-emphasis-style': 'text-emphasis-style',
+      '-webkit-text-emphasis-color': 'text-emphasis-color',
+      '-webkit-text-emphasis-position': 'text-emphasis-position',
+    },
+  );
   /** The name a computed style holds what `key` reads under, kept as
-   *  `camel` keeps what it works out. */
+   *  `camel` keeps what it works out: a property's own, for one of its
+   *  `-webkit-` aliases (`COMPUTED_ALIASES`). */
   const computedName = (key: string): string => {
     let out = computedNames.get(key);
     if (out === undefined) {
       out = key === 'cssFloat' ? 'float' : kebab(key);
+      out = COMPUTED_ALIASES[out] ?? out;
       computedNames.set(key, out);
     }
     return out;
@@ -46685,7 +46737,8 @@ export function installDom(
     };
     read();
     const block = computedBlock(
-      (n) => {
+      (written) => {
+        const n = COMPUTED_ALIASES[written] ?? written;
         readProperty(n);
         if (!n.startsWith('--')) {
           return animated(n, values[n] ?? shorthand(n) ?? '');
@@ -46702,14 +46755,16 @@ export function installDom(
       block,
       (key) => {
         if (/^\d+$/.test(key)) return items()[Number(key)];
-        readProperty(key);
         const name = computedName(key);
+        // read under the property's own name where `key` is an alias of it
+        const own = COMPUTED_ALIASES[kebab(key)] ? name : key;
+        readProperty(own);
         // a property a style has reads '' where nothing answers for it, as
         // it does of an element in no document, and never undefined
         return animated(
           name,
           values[name] ??
-            shorthand(key) ??
+            shorthand(own) ??
             (isStyleProperty(key) ? '' : undefined),
         );
       },
@@ -53813,9 +53868,27 @@ export function installDom(
       else this.collapse(node, to);
     }
     toString(): string {
+      // a text field with the focus: what it shows selected, as all three
+      // engines answer, though no range of the document's is in it — but a
+      // password's, which none hands out
+      if (this._doc === document) {
+        const field = focusedIn(document);
+        if (field && showsSelectedText(field)) {
+          const text = str(call('fieldText', field._id) ?? '');
+          const { start, end } = fieldSelectionOf(field);
+          return text.slice(start, end);
+        }
+      }
       return this._range ? this._range.toString() : '';
     }
   }
+  /** A text control whose selected text `getSelection().toString()` is
+   *  while it has the focus. */
+  const showsSelectedText = (el: Any): boolean =>
+    el instanceof HTMLTextAreaElement ||
+    (el instanceof HTMLInputElement &&
+      selectsAll(el) &&
+      el.type !== 'password');
   // Selection API 4, as WebIDL has an interface: not made by a page, its
   // tag `Selection`, and each member checking what it is called on, its
   // operations enumerable and counting their arguments
@@ -58788,7 +58861,10 @@ export function installDom(
         if (go && e.type === 'click' && (e.button ?? 0) === 0) {
           popoverActivation(target, path);
           const anchor = path.find((at) => at.matches('a[href], area[href]'));
-          if (anchor && !followLink(anchor, true)) return false;
+          // and one that is being edited goes nowhere, here or by the host
+          // (WPT's anchor-contenteditable-navigate)
+          if (anchor && (anchor.isContentEditable || !followLink(anchor, true)))
+            return false;
         }
         return go;
       }

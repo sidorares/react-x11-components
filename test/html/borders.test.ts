@@ -2800,6 +2800,43 @@ test("border-image's shorthand and longhands are read", async () => {
   assert.strictEqual(image('d'), NO_BORDER_IMAGE, 'a negative width is none');
 });
 
+test("a border image's width or outset from a math function is held to nought, where it was none", async () => {
+  // CSS Values 4, 10.12: `calc()` below nought is nought where the value
+  // may not be negative, and a length beside a percentage may come below it
+  // only where it is drawn
+  const { node } = await render(
+    '<style>body{margin:0}</style>' +
+      '<div id="a" style="border:10px solid;width:40px;height:20px;' +
+      'border-image:url(a.png) 5 / calc(10% - 30px) 10px / calc(-1px) calc(2 * 1)"></div>',
+  );
+  const el = view(node);
+  const image = (
+    boxOf(el, 'a') as unknown as { style: { borderImage: BorderImage } }
+  ).style.borderImage;
+  assert.deepStrictEqual(image.width, [
+    { pct: 10, px: -30 },
+    10,
+    { pct: 10, px: -30 },
+    10,
+  ]);
+  assert.deepStrictEqual(image.outset, [0, { times: 2 }, 0, { times: 2 }]);
+  const ops: PaintOp[] = [];
+  await fillsOf(el, ops, {
+    backgroundImageFor: () => ({ image: {}, width: 15, height: 15, ratio: 1 }),
+  });
+  const images = ops.flatMap((op) =>
+    op.op === 'image' ? [[op.x, op.y, op.w, op.h]] : [],
+  );
+  // the top and the bottom are 10% of 40px less 30px, nothing, and no piece
+  // is drawn turned inside out
+  assert.ok(images.length > 0, 'the sides are drawn');
+  for (const [, , w, h] of images) assert.ok(w >= 0 && h >= 0, `${w} by ${h}`);
+  assert.ok(
+    images.some(([x, , w]) => x === -20 && w === 10),
+    JSON.stringify(images),
+  );
+});
+
 test('a border image is cut into nine and drawn over the border', async () => {
   // It was not read: the border was drawn as its style said. The corners
   // are scaled into theirs, the edges along their sides, the middle drawn

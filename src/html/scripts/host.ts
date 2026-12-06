@@ -337,6 +337,7 @@ import {
   selectedDefault,
   setSelectedAttribute,
   setSelectedness,
+  shownText,
 } from '../form.js';
 import type { Bridge, Primitive } from './dom.js';
 import { PageCrypto, keySecrets } from './subtle.js';
@@ -2357,6 +2358,7 @@ const NODE_READS = new Set([
   'scrollMoves',
   'scrollState',
   'selection',
+  'fieldText',
   'setSelection',
   'setValue',
   'showPicker',
@@ -2408,6 +2410,13 @@ function serializeDeclarations(
     .join(' ');
 }
 
+/** `border-image`'s image as `el.style` keeps `border-image-source`'s;
+ *  null for none. */
+function borderImageSource(token: string): string | null {
+  const specified = specifiedValue('border-image-source', token);
+  return specified === undefined ? token : specified;
+}
+
 /** A declaration block's declarations, from its text: an element's
  *  `style` attribute, or what a rule's braces hold. */
 function declarationsIn(block: string | null | undefined) {
@@ -2432,7 +2441,7 @@ function declarationsIn(block: string | null | undefined) {
     }
     // a border shorthand is its longhands, as `cssText` and the attribute
     // write them back (`collapseBorders`)
-    const border = borderDeclared(d.prop, value);
+    const border = borderDeclared(d.prop, value, borderImageSource);
     if (border) {
       return border.map(([prop, v]) => ({ ...d, prop, value: v }));
     }
@@ -10817,6 +10826,10 @@ export class DomHost {
         const s = this._handle.controlSelection(this._element(a));
         return s ? `${s.start} ${s.end} ${s.direction}` : '';
       }
+      // what a text field's widget shows, which its selection is offsets
+      // into: an email's white space at its ends, which `value` takes off
+      case 'fieldText':
+        return shownText(this._element(a));
       case 'setSelection':
         return this._handle.setControlSelection(
           this._element(a),
@@ -12989,8 +13002,19 @@ export class DomHost {
    */
   private _query(selector: string, scope: AnyNode): (el: Element) => boolean {
     const keeps = !QUERY_SCOPED.test(selector) && !KEEPS_ANSWERS.test(selector);
-    const xml = anyXmlDocuments() && this._xml.has(this._ownerOf(scope));
-    const queries = xml ? this._xmlQueries : this._queries;
+    // an id and a class match with no regard to ASCII case in a document in
+    // quirks mode, as the cascade matches them there: worked out by a walk
+    // up from the scope only where the realm's own document is in it, since
+    // a query is asked thousands of times a load
+    const walks = anyXmlDocuments() || isQuirksDocument(this.document);
+    const owner = walks ? this._ownerOf(scope) : this.document;
+    const xml = anyXmlDocuments() && this._xml.has(owner);
+    const quirks = !xml && isQuirksDocument(owner);
+    const queries = xml
+      ? this._xmlQueries
+      : quirks
+        ? this._quirksQueries
+        : this._queries;
     const kept = keeps ? queries.get(selector) : undefined;
     if (kept) return kept;
     // a list of bare type names is a lookup of the element's, as css-select
@@ -13023,6 +13047,7 @@ export class DomHost {
     const options = {
       ...this._queryOptions(),
       ...(xml && XML_QUERY),
+      ...(quirks && { quirksMode: true }),
       cacheResults: !keeps,
     };
     const compiled = (text: string): ((el: Element) => boolean) =>
@@ -13069,6 +13094,7 @@ export class DomHost {
   }
   private readonly _queries = new Map<string, (el: Element) => boolean>();
   private readonly _xmlQueries = new Map<string, (el: Element) => boolean>();
+  private readonly _quirksQueries = new Map<string, (el: Element) => boolean>();
 
   /** Whether a node is in a `<template>`'s content. */
   private _inTemplate(node: AnyNode): boolean {
@@ -16397,6 +16423,7 @@ export class DomHost {
         [],
         null,
         this._xml.has(doc),
+        isQuirksDocument(doc),
       );
       cascade.frameElement = this._frameOf.get(doc) ?? null;
       kept = { key, cascade };

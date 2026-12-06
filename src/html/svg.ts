@@ -14,6 +14,7 @@
 // as `preserveAspectRatio` says, and clipped to it.
 import { parseDocument } from 'htmlparser2';
 import { Element, Text, cloneNode } from 'domhandler';
+import { pathLines, totalLength } from './scripts/svg-geometry.js';
 import type { AnyNode, ChildNode, ParentNode } from 'domhandler';
 import * as ntk from 'react-x11/ntk';
 import {
@@ -2682,6 +2683,174 @@ function placesByPercent(shapes: ShapeStyles | null): boolean {
   return false;
 }
 
+/** A shape's outline's length in user units, from its attributes as the
+ *  copy has worked them out, or null where one is no number. */
+function outlineLength(
+  attribs: Record<string, string>,
+  local: string,
+): number | null {
+  const n = (name: string): number => Number(attribs[name] ?? 0);
+  let length: number;
+  switch (local) {
+    case 'path':
+      length = totalLength(pathLines(attribs.d ?? ''));
+      break;
+    case 'line':
+      length = Math.hypot(n('x2') - n('x1'), n('y2') - n('y1'));
+      break;
+    case 'circle':
+      length = 2 * Math.PI * n('r');
+      break;
+    case 'ellipse':
+      length = ellipseLength(n('rx'), n('ry'));
+      break;
+    case 'rect': {
+      const w = n('width');
+      const h = n('height');
+      const rx = Math.min(Number(attribs.rx ?? attribs.ry ?? 0), w / 2);
+      const ry = Math.min(Number(attribs.ry ?? attribs.rx ?? 0), h / 2);
+      length = 2 * (w - 2 * rx) + 2 * (h - 2 * ry) + ellipseLength(rx, ry);
+      break;
+    }
+    case 'polyline':
+    case 'polygon': {
+      const p = (attribs.points ?? '')
+        .trim()
+        .split(/[\s,]+/)
+        .map(Number);
+      if (local === 'polygon' && p.length >= 2) p.push(p[0], p[1]);
+      length = totalLength([p.length % 2 ? p.slice(0, -1) : p]);
+      break;
+    }
+    default:
+      return null;
+  }
+  return Number.isFinite(length) && length >= 0 ? length : null;
+}
+
+/** The perimeter of an ellipse, by Ramanujan's second approximation. */
+function ellipseLength(rx: number, ry: number): number {
+  if (!(rx > 0) || !(ry > 0)) return 0;
+  const h = ((rx - ry) / (rx + ry)) ** 2;
+  return Math.PI * (rx + ry) * (1 + (3 * h) / (10 + Math.sqrt(4 - 3 * h)));
+}
+
+/**
+ * A shape's dash pattern and its offset, in an attribute or a `style`,
+ * scaled by its outline's length over its `pathLength` (SVG 2, 9.4.3), which
+ * `SvgView` reads nothing of. A `pathLength` of 0 is a factor of infinity,
+ * whose first dash is the whole outline; a negative one is an error.
+ */
+function scaleDashes(attribs: Record<string, string>, local: string): void {
+  const given = Number(attribs.pathLength ?? attribs.pathlength);
+  if (!Number.isFinite(given) || given < 0) return;
+  const length = outlineLength(attribs, local);
+  if (length === null) return;
+  const scaled = (value: string, list: boolean): string | null => {
+    const v = value.trim();
+    if (list && v.toLowerCase() === 'none') return null;
+    const parts = v
+      .split(/[\s,]+/)
+      .filter(Boolean)
+      .map(Number);
+    if (!parts.length || !parts.every(Number.isFinite)) return null;
+    if (given === 0) return list ? 'none' : '0';
+    return parts.map((p) => (p * length) / given).join(' ');
+  };
+  for (const [name, list] of [
+    ['stroke-dasharray', true],
+    ['stroke-dashoffset', false],
+  ] as const) {
+    const value = attribs[name];
+    if (value === undefined) continue;
+    const worked = scaled(value, list);
+    if (worked !== null) attribs[name] = worked;
+  }
+  if (attribs.style && /stroke-dash/i.test(attribs.style)) {
+    attribs.style = attribs.style
+      .split(';')
+      .map((declaration) => {
+        const colon = declaration.indexOf(':');
+        const name = declaration.slice(0, colon).trim().toLowerCase();
+        if (name !== 'stroke-dasharray' && name !== 'stroke-dashoffset') {
+          return declaration;
+        }
+        const worked = scaled(
+          declaration.slice(colon + 1).replace(/!\s*important\s*$/i, ''),
+          name === 'stroke-dasharray',
+        );
+        return worked === null ? declaration : `${name}:${worked}`;
+      })
+      .join(';');
+  }
+}
+
+/** A `style` that may declare a geometry property (`GEOMETRY_OF`). */
+const GEOMETRY_IN_STYLE = /(?:^|;)\s*(?:x|y|width|height|cx|cy|r|rx|ry|d)\s*:/i;
+
+/** The geometry properties a `style` declares, as the attributes `SvgView`
+ *  reads, over a rule's (`placeBy`): `auto` takes the attribute away, and a
+ *  `path()` is its path data. Only those of the element's own geometry. */
+function styleGeometry(attribs: Record<string, string>, tag: string): void {
+  for (const declaration of attribs.style.split(';')) {
+    const colon = declaration.indexOf(':');
+    if (colon < 0) continue;
+    const prop = declaration.slice(0, colon).trim().toLowerCase();
+    if (!GEOMETRY_OF[prop]?.has(tag)) continue;
+    const value = declaration
+      .slice(colon + 1)
+      .replace(/!\s*important\s*$/i, '')
+      .trim();
+    if (!value || value === 'inherit') continue;
+    if (value === 'auto' || value === 'none') delete attribs[prop];
+    else if (prop === 'd') {
+      const m = /^path\(\s*(['"])(.*)\1\s*\)$/s.exec(value);
+      if (m) attribs.d = m[2];
+    } else attribs[prop] = value;
+  }
+}
+
+/** A radius `SvgView` draws as written: a length that is no less than 0. A
+ *  percentage, a math function or a unit the copy works out is one too. */
+function drawnRadius(value: string | undefined): boolean {
+  if (value === undefined) return false;
+  const v = value.trim();
+  return v !== '' && v.toLowerCase() !== 'auto' && !v.startsWith('-');
+}
+
+/** Whether an ellipse or a rectangle has a radius that is its other one,
+ *  which `SvgView` does not work out: an ellipse's that is `auto`, none or
+ *  negative, a rectangle's that is `auto` or negative. */
+function radiiToWorkOut(el: Element, local: string): boolean {
+  if (local === 'ellipse') {
+    return !drawnRadius(el.attribs.rx) || !drawnRadius(el.attribs.ry);
+  }
+  if (local !== 'rect') return false;
+  const { rx, ry } = el.attribs;
+  return (
+    (rx !== undefined && !drawnRadius(rx)) ||
+    (ry !== undefined && !drawnRadius(ry))
+  );
+}
+
+/**
+ * An ellipse's or a rectangle's radii as `SvgView` draws them (SVG 2, 10.3
+ * and 10.4): one that is `auto`, none or negative — an error, so its
+ * initial `auto` — is the other one, and where both are, an ellipse draws
+ * nothing and a rectangle has square corners.
+ */
+function autoRadii(attribs: Record<string, string>): void {
+  const rx = drawnRadius(attribs.rx) ? attribs.rx : null;
+  const ry = drawnRadius(attribs.ry) ? attribs.ry : null;
+  if (rx === null && ry === null) {
+    delete attribs.rx;
+    delete attribs.ry;
+    return;
+  }
+  if (rx === null) attribs.rx = ry!;
+  if (ry === null) attribs.ry = rx!;
+}
+
 function lengthsToWorkOut(root: Element): boolean {
   const walk = (el: Element): boolean => {
     for (const child of el.children) {
@@ -2689,6 +2858,16 @@ function lengthsToWorkOut(root: Element): boolean {
       const tag = child as Element;
       const local = localName(tag.name);
       if (OWN_UNITS.has(local)) continue;
+      // a dash pattern a `pathLength` scales (`scaleDashes`)
+      if (
+        tag.attribs.pathLength !== undefined ||
+        tag.attribs.pathlength !== undefined
+      ) {
+        return true;
+      }
+      if (radiiToWorkOut(tag, local)) return true;
+      const style = tag.attribs.style;
+      if (style && GEOMETRY_IN_STYLE.test(style)) return true;
       for (const name in tag.attribs) {
         const value = tag.attribs[name].trim();
         if (name === 'style' && strokeStyleToWorkOut(value)) return true;
@@ -3624,6 +3803,11 @@ function copyTree(
       );
       placeBy(attribs, own, localName(el.name), el === root);
     }
+    // a geometry property in its `style`, which beats a rule's and which
+    // `SvgView` reads only as an attribute
+    if (el !== root && attribs.style && GEOMETRY_IN_STYLE.test(attribs.style)) {
+      styleGeometry(attribs, localName(el.name));
+    }
     if (resizing?.el === el) {
       if (resizing.width !== null) attribs.width = resizing.width;
       if (resizing.height !== null) attribs.height = resizing.height;
@@ -3676,6 +3860,10 @@ function copyTree(
         attribs.style = strokeStyle(attribs.style, diagonal(), size, lengths);
       }
     }
+    // an ellipse's radius that is `auto`, none or negative is its other one,
+    // and so is a rectangle's corner's (SVG 2, 10.3 and 10.4)
+    const local = localName(el.name);
+    if (local === 'ellipse' || local === 'rect') autoRadii(attribs);
     const children: ChildNode[] = [];
     // what a `<foreignObject>` holds is HTML, which the document draws
     // into it (`ForeignPainter`) from the element: the copy holds none of
@@ -3703,6 +3891,10 @@ function copyTree(
         break;
       }
       filters.set(f.url, found);
+    }
+    // a dash pattern of a shape with a `pathLength` is of that length
+    if (attribs.pathLength !== undefined || attribs.pathlength !== undefined) {
+      scaleDashes(attribs, localName(el.name));
     }
     ancestry.push(handedOn(attribs));
     // a nested `<svg>` is a viewport of its own, which what it holds is a
@@ -4043,10 +4235,131 @@ export function svgFromBytes(
     const doc = parseDocument(text, { xmlMode: true });
     const root = findRoot(doc.children);
     if (!root) return null;
-    const target = fragment ? elementById(doc, fragment) : null;
+    const view = svgViewSpec(fragment);
+    const target = fragment && !view ? elementById(doc, fragment) : null;
+    // the view a fragment names is the root's, which its natural size is of
+    // (SVG 2, 16.1.3): a `<view>` element's, or an `svgView()`'s
+    const shown =
+      view ??
+      (target && localName(target.name) === 'view'
+        ? viewOfElement(target)
+        : null);
+    if (shown) showView(root, shown);
     return new SvgDrawing(root, svgIntrinsics(root), true, target);
   } catch {
     return null;
+  }
+}
+
+/** What a view of an SVG image puts in place of its root's own: a
+ *  `viewBox` and a `preserveAspectRatio`, and a transform of what the root
+ *  holds (SVG 2, 16.1.3). */
+interface FragmentView {
+  viewBox?: string;
+  preserveAspectRatio?: string;
+  transform?: string;
+}
+
+/**
+ * The view an `svgView(…)` fragment specifies (SVG 2, 16.1.3): its
+ * `viewBox()`, `preserveAspectRatio()` and `transform()`, separated by `;`
+ * in any order, and a time segment after it, `&t=…`, which changes nothing
+ * here. Null for a fragment that is no `svgView()`. A `viewBox()` that is no
+ * four numbers is none, and the root keeps its own.
+ */
+function svgViewSpec(fragment: string): FragmentView | null {
+  const m = /^svgView\((.*)\)(?:&.*)?$/.exec(fragment.trim());
+  if (!m) return null;
+  const view: FragmentView = {};
+  let depth = 0;
+  let start = 0;
+  const body = m[1];
+  const take = (part: string): void => {
+    const call = /^\s*([A-Za-z]+)\((.*)\)\s*$/.exec(part);
+    if (!call) return;
+    const [, name, args] = call;
+    if (name === 'viewBox') {
+      const box = viewBoxText(args);
+      if (box) view.viewBox = box;
+    } else if (name === 'preserveAspectRatio') {
+      view.preserveAspectRatio = args.trim();
+    } else if (name === 'transform') view.transform = args.trim();
+  };
+  for (let i = 0; i < body.length; i += 1) {
+    const c = body[i];
+    if (c === '(') depth += 1;
+    else if (c === ')') depth -= 1;
+    else if (c === ';' && depth === 0) {
+      take(body.slice(start, i));
+      start = i + 1;
+    }
+  }
+  take(body.slice(start));
+  return view;
+}
+
+/** A `viewBox` as four numbers, or null where it is not: a negative width
+ *  or height is an error, as though there were none, and a zero one is a
+ *  view of nothing. */
+function viewBoxText(text: string): string | null {
+  const parts = text
+    .trim()
+    .split(/[\s,]+/)
+    .map(Number);
+  if (parts.length !== 4 || !parts.every(Number.isFinite)) return null;
+  if (parts[2] < 0 || parts[3] < 0) return null;
+  return parts.join(' ');
+}
+
+/** The view a `<view>` element is (SVG 2, 16.1.3): its `viewBox` where it
+ *  is one, and its `preserveAspectRatio`. */
+function viewOfElement(el: Element): FragmentView {
+  const view: FragmentView = {};
+  const box = svgAttr(el, 'viewBox');
+  const valid = box === undefined ? null : viewBoxText(box);
+  if (valid) view.viewBox = valid;
+  const fit = svgAttr(el, 'preserveAspectRatio');
+  if (fit !== undefined) view.preserveAspectRatio = fit;
+  return view;
+}
+
+/** What a root holds that draws nothing where it stands. */
+const UNDRAWN_AT_ROOT = new Set([
+  'style',
+  'defs',
+  'title',
+  'desc',
+  'metadata',
+  'script',
+  'view',
+]);
+
+/** A view put on an image's own root, which is the image's own parse. */
+function showView(root: Element, view: FragmentView): void {
+  if (view.viewBox !== undefined) {
+    delete root.attribs.viewbox;
+    root.attribs.viewBox = view.viewBox;
+  }
+  if (view.preserveAspectRatio !== undefined) {
+    delete root.attribs.preserveaspectratio;
+    root.attribs.preserveAspectRatio = view.preserveAspectRatio;
+  }
+  if (view.transform) {
+    const prefix = root.name.includes(':')
+      ? root.name.slice(0, root.name.indexOf(':') + 1)
+      : '';
+    // what draws goes in a group the transform is on, and what is read
+    // from the root — its sheets, its definitions — stays where it is
+    const kept: ChildNode[] = [];
+    const drawn: ChildNode[] = [];
+    for (const child of root.children) {
+      const name =
+        child.type === 'tag' ? localName((child as Element).name) : '';
+      (UNDRAWN_AT_ROOT.has(name) ? kept : drawn).push(child);
+    }
+    const group = new Element(`${prefix}g`, { transform: view.transform }, []);
+    adopt(group, drawn);
+    adopt(root, [...kept, group]);
   }
 }
 
