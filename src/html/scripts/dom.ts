@@ -7365,6 +7365,9 @@ export function installDom(
   // says a viewport moved, or what an observer measures (`__rendering`).
 
   const frameCallbacks = new Map<number, Any>();
+  /** The callbacks a frame has taken of each map of them and not run yet,
+   *  which a cancel still reaches. */
+  const takenFrameCallbacks = new WeakMap<Map<number, Any>, Map<number, Any>>();
   let frameSeq = 0;
   let frameTimer = 0;
   let quietFrames = 0;
@@ -7782,14 +7785,25 @@ export function installDom(
     // — the videos' frame callbacks first, at the same time (WICG's
     // video-rvfc: "before the animation frame callbacks")
     const videoDue = videoFramesDue(time);
-    const callbacks = [...frameCallbacks.values()];
-    frameCallbacks.clear();
+    // the handles as they are now, each run only where nothing cancelled it
+    // first, an earlier callback of the same frame among them (HTML 8.10,
+    // "run the animation frame callbacks")
+    const callbacks: Array<[Map<number, Any>, number]> = [];
+    const take = (map: Map<number, Any>): void => {
+      let taken = takenFrameCallbacks.get(map);
+      if (!taken) takenFrameCallbacks.set(map, (taken = new Map()));
+      for (const [id, fn] of map) {
+        taken.set(id, fn);
+        callbacks.push([taken, id]);
+      }
+      map.clear();
+    };
+    take(frameCallbacks);
     // and each frame's after the page's, in tree order (HTML 8.1.7.3:
     // "for each doc of docs, run the animation frame callbacks")
     for (const v of shown) {
       if (v === ownViewport || !v.callbacks.size) continue;
-      callbacks.push(...v.callbacks.values());
-      v.callbacks.clear();
+      take(v.callbacks);
     }
     if (callbacks.length || videoDue.length) {
       // queued from a microtask, after the finish notifications the
@@ -7812,15 +7826,16 @@ export function installDom(
             // what they asked of the animation frame runs in this update,
             // since its callbacks are taken after theirs run
             if (videoDue.length) {
-              callbacks.push(...frameCallbacks.values());
-              frameCallbacks.clear();
+              take(frameCallbacks);
               for (const v of shown) {
                 if (v === ownViewport || !v.callbacks.size) continue;
-                callbacks.push(...v.callbacks.values());
-                v.callbacks.clear();
+                take(v.callbacks);
               }
             }
-            for (const fn of callbacks) {
+            for (const [taken, id] of callbacks) {
+              const fn = taken.get(id);
+              if (!fn) continue;
+              taken.delete(id);
               try {
                 fn(time);
               } catch (error) {
@@ -7888,6 +7903,7 @@ export function installDom(
   };
   const cancelFrame = (id: Any): void => {
     frameCallbacks.delete(Number(id));
+    takenFrameCallbacks.get(frameCallbacks)?.delete(Number(id));
   };
 
   /** The animations a page has made that are not idle: what
@@ -19093,6 +19109,7 @@ export function installDom(
       },
       cancelAnimationFrame: (id: Any) => {
         view.callbacks.delete(Number(id));
+        takenFrameCallbacks.get(view.callbacks)?.delete(Number(id));
       },
       // its document's selection (`selectionOf`), not the page's: a range
       // in the frame's document is none of the page's to hold
@@ -60016,6 +60033,8 @@ export function installDom(
       // sixtieth of a second while a callback waits, on the worker's own
       // clock, its frames reaching the page as each task ends
       const frameCallbacks = new Map<number, Any>();
+      /** The frame's callbacks while it runs them. */
+      let dueFrameCallbacks: Map<number, Any> | null = null;
       let frameSeq = 0;
       let frameTimer = 0;
       let lastFrameAt = -1e9;
@@ -60031,16 +60050,21 @@ export function installDom(
           frameTimer = setTimer(runFrame, FRAME_MS, [], false);
           return;
         }
-        const due = [...frameCallbacks];
+        // run only where nothing cancelled it first, an earlier callback of
+        // the same frame among them
+        const due = new Map(frameCallbacks);
         frameCallbacks.clear();
+        dueFrameCallbacks = due;
         const t = now();
-        for (const [, fn] of due) {
+        for (const [id, fn] of [...due]) {
+          if (!due.delete(id)) continue;
           try {
             fn(t);
           } catch (error) {
             report(error);
           }
         }
+        dueFrameCallbacks = null;
       };
       // what the page just posted is what the next frame draws, so a frame
       // that waits for its tick is brought forward to the message: a scroll
@@ -60081,6 +60105,7 @@ export function installDom(
         'cancelAnimationFrame',
         function cancelAnimationFrame(id: Any): void {
           frameCallbacks.delete(Number(id));
+          dueFrameCallbacks?.delete(Number(id));
         },
       );
       define(

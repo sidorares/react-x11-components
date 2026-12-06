@@ -1684,6 +1684,24 @@ test('a page sees what the parser puts in the document after its first script, a
   );
 });
 
+test('an animation frame callback another callback of the same frame cancelled does not run', async () => {
+  // WPT html/webappapis/animation-frames/cancel-pending; HTML 8.10, "run
+  // the animation frame callbacks": each handle is run only where it is
+  // still in the map
+  const doc = await hosted(
+    '<p id="out"></p><script>' +
+      'var did = false, two;' +
+      'requestAnimationFrame(function () {' +
+      '  cancelAnimationFrame(two);' +
+      '  requestAnimationFrame(function () {' +
+      '    document.getElementById("out").textContent = String(did); });' +
+      '});' +
+      'two = requestAnimationFrame(function () { did = true; });' +
+      '</script>',
+  );
+  assert.equal(await settled(doc, 'out', (t) => t !== ''), 'false');
+});
+
 test('script blocking=render holds animation frames until it loads, then paint timing is told', async () => {
   // As test_render_blocking.js: rAF and first-paint wait on a
   // render-blocking script, then PerformancePaintTiming entries appear.
