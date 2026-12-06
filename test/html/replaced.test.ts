@@ -995,7 +995,7 @@ test('an image is laid out at the size its header says before its decode lands, 
   }
 });
 
-test('a decode that comes to another size than its header said lays out at that one, and one that fails at none', async (t) => {
+test('a decode that comes to another size than its header said lays out at that one, and one that fails as a broken image', async (t) => {
   // the header is believed only until the pixels are in: a file whose
   // header lies, or that does not decode, is laid out as it decodes
   const decodes = holdDecodes(t, (bytes) =>
@@ -1015,8 +1015,9 @@ test('a decode that comes to another size than its header said lays out at that 
   assert.deepStrictEqual(doc.size('b'), [20, 10], 'still its header');
   assert.strictEqual(boxOf(doc.el(), 'p').y, 20, 'what follows moved up');
   await decodes.release();
-  await waitFor(() => assert.deepStrictEqual(doc.size('b'), [0, 0]));
-  assert.strictEqual(boxOf(doc.el(), 'p').y, 10, 'and up again');
+  // a broken image's icon, since it says nothing of what it is (HTML 15.4.2)
+  await waitFor(() => assert.deepStrictEqual(doc.size('b'), [16, 16]));
+  assert.strictEqual(boxOf(doc.el(), 'p').y, 26, 'and the icon');
   assert.strictEqual(await imagesDrawn(doc.el()), 1, 'only what decoded');
 });
 
@@ -1469,6 +1470,69 @@ test("a <picture>'s sources: a media that does not hold, a source after the <img
     {},
   );
   assert.deepStrictEqual(asked, ['a.png', 'b.png', 'any.png', 'd.png']);
+});
+
+test('a broken image is an icon’s box with no alt, its alt text where it has one, and nothing where its alt is empty', async () => {
+  // WPT's img-empty-alt-replaced, and HTML 15.4.2: one that says what it
+  // is draws it, one that says nothing is a broken image's icon, as
+  // Chromium's 16 pixels, and `alt=""` represents nothing
+  const { result, node } = await render(
+    '<style>.w { width: 50px; height: auto }</style>' +
+      '<p><img id="none" src="a.png"><img id="said" src="b.png" alt="a fox">' +
+      '<img id="empty" src="c.png" alt="">' +
+      '<img id="wide" class="w" src="d.png"><img id="sized" src="e.png" width="30" height="12">' +
+      '<img id="late" src="late.png"><img id="lateSaid" src="late2.png" alt="late fox"></p>',
+    400,
+    {
+      // the first five refused at once, as they are asked for; the last two
+      // a moment later, after the boxes were built waiting for them
+      onResource: (r: { url: string }) =>
+        r.url.includes('late')
+          ? new Promise((done) => setTimeout(() => done(null), 5))
+          : null,
+    },
+  );
+  void result;
+  for (let i = 0; i < 40; i += 1) {
+    await act(() => new Promise((done) => setTimeout(done, 10)));
+    const late = boxOf(view(node), 'lateSaid') as unknown as { kind: string };
+    if (late.kind !== 'replaced') break;
+  }
+  const doc = view(node);
+  const size = (id: string): [number, number] => {
+    const box = boxOf(doc, id) as unknown as {
+      kind: string;
+      width: number;
+      height: number;
+    };
+    assert.equal(box.kind, 'replaced', `#${id} is replaced`);
+    return [box.width, box.height];
+  };
+  // the UA sheet's `img { display: inline-block }` makes it a block of
+  // its text, as tall as a line of it
+  const text = (id: string): string => {
+    const box = boxOf(doc, id) as unknown as {
+      kind: string;
+      height: number;
+    };
+    assert.equal(box.kind, 'block', `#${id} is its alt text`);
+    assert.ok(box.height > 0, `#${id} takes room`);
+    const all = (b: { text?: string; children: unknown[] }): string =>
+      (b.text ?? '') +
+      b.children
+        .map((c) => all(c as { text?: string; children: unknown[] }))
+        .join('');
+    return all(box as unknown as { text?: string; children: unknown[] });
+  };
+  assert.deepStrictEqual(size('none'), [16, 16]);
+  assert.equal(text('said'), 'a fox');
+  assert.deepStrictEqual(size('empty'), [0, 0]);
+  // a width of its own keeps the icon's proportions, and attributes their own
+  assert.deepStrictEqual(size('wide'), [50, 50]);
+  assert.deepStrictEqual(size('sized'), [30, 12]);
+  // and one that fails once its box was built is built again so
+  assert.deepStrictEqual(size('late'), [16, 16]);
+  assert.equal(text('lateSaid'), 'late fox');
 });
 
 test('a choice that is declined is a declined image, and its src is not asked for in its place', async () => {
