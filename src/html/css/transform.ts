@@ -26,7 +26,7 @@
 // animation from `rotate(0)` to `rotate(360deg)` turns once, where the
 // matrices at its ends are the same one (`css/interpolate.ts`).
 
-import { parseMath } from './calc.js';
+import { parseMath, parseMathAngleWith, parseMathNumberWith } from './calc.js';
 import {
   AUTO,
   parseLength,
@@ -270,8 +270,14 @@ const ANGLE = /^([+-]?(?:\d*\.\d+|\d+)(?:e[+-]?\d+)?)(deg|grad|rad|turn)$/;
 
 /** An angle in degrees: a number with its unit, or a `calc()` of them —
  *  and a zero without one, where `bare` lets it be, as a transform
- *  function's argument does (CSS Values 4, 7.1). Null for anything else. */
-export function parseAngle(value: string, bare = true): number | null {
+ *  function's argument does (CSS Values 4, 7.1). Where the element's units
+ *  are given, a length in a math function is read in them, so
+ *  `calc(sign(1em - 1px) * 2deg)` is an angle. Null for anything else. */
+export function parseAngle(
+  value: string,
+  bare = true,
+  ctx?: UnitContext,
+): number | null {
   const v = value.trim().toLowerCase();
   const m = ANGLE.exec(v);
   if (m) return Number(m[1]) * DEGREES[m[2]];
@@ -286,23 +292,43 @@ export function parseAngle(value: string, bare = true): number | null {
     // a trigonometric function's angle is in degrees, as this reads one
     1,
   );
-  return typeof sum === 'number' ? sum : null;
+  if (typeof sum === 'number') return sum;
+  return ctx ? parseMathAngleWith(v, lengthIn(ctx)) : null;
+}
+
+/** A length token read in an element's units, in CSS pixels, for a math
+ *  function that only asks its sign or its ratio to another (`sign()`,
+ *  `progress()`); null for what is no length. */
+function lengthIn(ctx: UnitContext): (token: string) => number | null {
+  return (token) => {
+    const len = parseLength(token, ctx);
+    return typeof len === 'number' ? len / ctx.scale : null;
+  };
+}
+
+/** A number, or a math function that comes to one, a length in it read in
+ *  the element's units where they are given. */
+function numberIn(value: string, ctx?: UnitContext): number | null {
+  const n = parseNumber(value);
+  if (n !== null || !ctx || !value.includes('(')) return n;
+  return parseMathNumberWith(value.trim().toLowerCase(), lengthIn(ctx));
 }
 
 /** A scale factor: a number, or a percentage of one (CSS Transforms 2, 5),
- *  or a `calc()` of either. */
-export function parseFactor(value: string): number | null {
+ *  or a `calc()` of either, a length in it read in the element's units
+ *  where they are given. */
+export function parseFactor(value: string, ctx?: UnitContext): number | null {
   const v = value.trim();
   if (v.endsWith('%')) {
     const n = parseNumber(v.slice(0, -1));
     return n === null ? null : n / 100;
   }
-  const n = parseNumber(v);
+  const n = numberIn(v, ctx);
   if (n !== null) return n;
   if (!v.includes('(')) return null;
-  const sum = parseMath(v.toLowerCase(), () => null);
+  const sum = parseMath(v.toLowerCase(), ctx ? lengthIn(ctx) : () => null);
   if (sum === null || sum === AUTO || typeof sum === 'number') return null;
-  return sum.of ? null : sum.pct / 100;
+  return sum.of || sum.px ? null : sum.pct / 100;
 }
 
 function parseOffset(value: string | undefined, ctx: UnitContext): Len | null {
@@ -347,11 +373,11 @@ function functionOf(
 ): TransformFunction | null | undefined {
   const count = args.length;
   const angles = (): number[] | null => {
-    const out = args.map((a) => parseAngle(a));
+    const out = args.map((a) => parseAngle(a, true, ctx));
     return out.some((a) => a === null) ? null : (out as number[]);
   };
   const factors = (): number[] | null => {
-    const out = args.map(parseFactor);
+    const out = args.map((a) => parseFactor(a, ctx));
     return out.some((n) => n === null) ? null : (out as number[]);
   };
   switch (name) {
@@ -421,8 +447,8 @@ function functionOf(
     }
     case 'rotate3d': {
       if (count !== 4) return undefined;
-      const axis = args.slice(0, 3).map(parseNumber);
-      const angle = parseAngle(args[3]);
+      const axis = args.slice(0, 3).map((a) => numberIn(a, ctx));
+      const angle = parseAngle(args[3], true, ctx);
       if (angle === null || axis.some((n) => n === null)) return undefined;
       const [x, y, z] = axis as number[];
       // still a function of the list where it turns nothing, which an
@@ -445,7 +471,7 @@ function functionOf(
     }
     case 'matrix':
     case 'matrix3d': {
-      const n = args.map(parseNumber);
+      const n = args.map((a) => numberIn(a, ctx));
       const flat = name === 'matrix';
       if (n.length !== (flat ? 6 : 16) || n.some((v) => v === null)) {
         return undefined;
@@ -499,23 +525,26 @@ function namedAxis(name: string): number[] | null {
  * not be of length one — in space (`turnAbout`). Null for `none`; undefined
  * for what is no value of it.
  */
-export function parseRotate(value: string): Turn | null | undefined {
+export function parseRotate(
+  value: string,
+  ctx?: UnitContext,
+): Turn | null | undefined {
   const parts = splitValue(value.trim().toLowerCase());
   if (parts.length === 1) {
     if (parts[0] === 'none') return null;
-    const angle = parseAngle(parts[0], false);
+    const angle = parseAngle(parts[0], false, ctx);
     return angle === null ? undefined : { kind: 'rotate', angle };
   }
   // an axis and an angle, in either order; the axis a letter or a vector
-  const at = parts.findIndex((p) => parseAngle(p, false) !== null);
-  const angle = at < 0 ? null : parseAngle(parts[at], false);
+  const at = parts.findIndex((p) => parseAngle(p, false, ctx) !== null);
+  const angle = at < 0 ? null : parseAngle(parts[at], false, ctx);
   if (angle === null || (at !== 0 && at !== parts.length - 1)) return undefined;
   const axis = parts.filter((_, i) => i !== at);
   const vector =
     axis.length === 1
       ? namedAxis(axis[0])
       : axis.length === 3
-        ? axis.map(parseNumber)
+        ? axis.map((a) => numberIn(a, ctx))
         : null;
   if (!vector || vector.some((n) => n === null)) return undefined;
   const [x, y, z] = vector as number[];
@@ -527,11 +556,12 @@ export function parseRotate(value: string): Turn | null | undefined {
  *  two are. Null for `none`. */
 export function parseScale(
   value: string,
+  ctx?: UnitContext,
 ): [number, number, number] | null | undefined {
   const parts = splitValue(value.trim());
   if (parts.length === 1 && parts[0].toLowerCase() === 'none') return null;
   if (parts.length < 1 || parts.length > 3) return undefined;
-  const factors = parts.map(parseFactor);
+  const factors = parts.map((p) => parseFactor(p, ctx));
   if (factors.some((f) => f === null)) return undefined;
   const [x, y, z] = factors as number[];
   return [x, y ?? x, z ?? 1];

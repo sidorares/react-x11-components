@@ -10,6 +10,7 @@ import { test, afterEach } from 'node:test';
 import assert from 'node:assert';
 import { existsSync, readdirSync, readFileSync } from 'node:fs';
 import { brotliDecompressSync, deflateSync } from 'node:zlib';
+import { createHash } from 'node:crypto';
 import React from 'react';
 
 import {
@@ -30,6 +31,7 @@ import type {
   ResourceResult,
 } from '../src/html/index.js';
 import { absoluteUrls, parseStylesheet } from '../src/html/css/parse.js';
+import { ResourceStore } from '../src/html/resources.js';
 import type { FontFaceRule } from '../src/html/css/parse.js';
 import { bestFace, refusal } from '../src/html/fonts.js';
 import type { Slant } from '../src/html/fonts.js';
@@ -51,7 +53,7 @@ import { gifBytes } from './gif-fixture.js';
 import { fontAxes } from '../src/html/layout/axes.js';
 import type { FontsLike } from '../src/html/layout/inline.js';
 import { isWoff2, readWoff2, woff2ToSfnt } from '../src/html/woff2.js';
-import { resolveUrl } from '../src/html/url.js';
+import { UrlResolver, requestKeyed, resolveUrl } from '../src/html/url.js';
 
 const h = React.createElement;
 
@@ -414,6 +416,86 @@ test('the string an image-set() option starts with is a URL, and comes out absol
   ]) {
     assert.strictEqual(absoluteUrls(same, base), same, same);
   }
+});
+
+test("a url()'s request modifiers come out absolute with it, in the grammar's order", () => {
+  const base = 'https://example.test/css/site.css';
+  assert.strictEqual(
+    absoluteUrls(
+      'url( "a.png" referrer-policy(origin) cross-origin(anonymous) ) no-repeat',
+      base,
+    ),
+    'url("https://example.test/css/a.png" cross-origin(anonymous) ' +
+      'referrer-policy(origin)) no-repeat',
+  );
+  assert.strictEqual(
+    absoluteUrls('image-set(url("b.png" integrity("sha256-x")) 2x)', base),
+    'image-set(url("https://example.test/css/b.png" integrity("sha256-x")) 2x)',
+  );
+});
+
+test("an image a url()'s integrity() holds to is in only where its bytes are what it says, and a policy it says is the one it is asked under", async () => {
+  const png = new Uint8Array(
+    Buffer.from(
+      'iVBORw0KGgoAAAANSUhEUgAAAAoAAAAKCAIAAAACUFjqAAAAIUlEQVR4AX3BAQEAAAiDMKR/' +
+        '59uA7UaRJEmSJEmSJEmS9EEsAROhAw00AAAAAElFTkSuQmCC',
+      'base64',
+    ),
+  );
+  const digest = createHash('sha384').update(png).digest('base64');
+  const asked: ResourceRequest[] = [];
+  const urls = new UrlResolver();
+  urls.setBase('https://a.example/page');
+  const store = new ResourceStore(
+    (request) => {
+      asked.push(request);
+      return Promise.resolve({ kind: 'image', bytes: png });
+    },
+    () => {},
+    urls,
+  );
+  const settled: string[] = [];
+  store.settled = (key) => void settled.push(key);
+  const keys = {
+    holds: requestKeyed('https://a.example/a.png', {
+      mode: null,
+      integrity: `sha384-${digest}`,
+      referrerPolicy: 'no-referrer',
+    }),
+    wrong: requestKeyed('https://a.example/b.png', {
+      mode: null,
+      integrity: 'sha256-AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA=',
+    }),
+    // another origin's, with no CORS, may not be checked at all
+    opaque: requestKeyed('https://b.example/c.png', {
+      mode: null,
+      integrity: `sha384-${digest}`,
+    }),
+    // and metadata that names no hash SRI knows holds of anything
+    unknown: requestKeyed('https://b.example/d.png', {
+      mode: null,
+      integrity: 'md5-x',
+    }),
+  };
+  for (const key of Object.values(keys)) {
+    store.request({ url: key, kind: 'image', element: null as never }, true);
+  }
+  for (let i = 0; settled.length < 4 && i < 400; i += 1) {
+    await new Promise((go) => setTimeout(go, 5));
+  }
+  assert.deepEqual(
+    Object.fromEntries(
+      Object.entries(keys).map(([k, v]) => [k, store.state(v)]),
+    ),
+    { holds: 'ready', wrong: 'failed', opaque: 'failed', unknown: 'ready' },
+  );
+  const a = asked.find((r) => r.url === 'https://a.example/a.png');
+  assert.equal(a?.referrerPolicy, 'no-referrer');
+  assert.equal(a?.policyOfUrl, true);
+  assert.equal(
+    asked.find((r) => r.url === 'https://a.example/b.png')?.referrerPolicy,
+    undefined,
+  );
 });
 
 test('a sheet parsed with a base resolves its imports and its values', () => {

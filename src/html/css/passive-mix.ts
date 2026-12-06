@@ -5,13 +5,24 @@
 // field of a style (`passive`), so what mixes is the record, an entry at a
 // time, and it runs as a whole only where every entry that differs does.
 
+import { absoluteSegments, pathSegments, pathText } from './shape-outside.js';
+
 /** The passive properties whose entries run here. */
 export const MIXED_PASSIVE: ReadonlySet<string> = new Set([
   'offset-distance',
   'offset-rotate',
   'offset-anchor',
   'offset-position',
+  'offset-path',
 ]);
+
+/**
+ * Two basic shapes of `offset-path` `q` of the way between, each as its
+ * computed value writes it and without its `<coord-box>`, or undefined
+ * where they do not run: `clip-path`'s interpolation, which `interpolate.ts`
+ * hands in, since reading a shape takes the cascade's parser.
+ */
+export type ShapeMix = (a: string, b: string, q: number) => string | undefined;
 
 /** A length-percentage, computed: CSS pixels and a percentage. */
 interface LengthPct {
@@ -119,8 +130,11 @@ function mixEntry(
   a: string,
   b: string,
   q: number,
+  shapes?: ShapeMix,
 ): string | undefined {
   switch (name) {
+    case 'offset-path':
+      return mixOffsetPath(a, b, q, shapes);
     case 'offset-distance': {
       const x = lengthPct(a);
       const y = lengthPct(b);
@@ -158,6 +172,8 @@ function addEntry(
       const y = lengthPct(value);
       return x && y ? lengthPctText(addLength(x, y)) : undefined;
     }
+    case 'offset-path':
+      return addOffsetPath(under, value);
     case 'offset-rotate': {
       const x = rotation(under);
       const y = rotation(value);
@@ -177,6 +193,179 @@ function addEntry(
   return undefined;
 }
 
+// ---------------------------------------------------------------------------
+// `offset-path` (CSS Motion Path 1, 2.1: "by computed value", each kind of
+// path as its own type runs)
+
+const COORD_BOX = /^(?:content|padding|border|margin|fill|stroke|view)-box$/i;
+
+/** A computed `offset-path`: its path, if it says one, and its
+ *  `<coord-box>`, `border-box` where it says none. */
+function offsetPathParts(text: string): { path: string | null; box: string } {
+  let path: string | null = null;
+  let box = 'border-box';
+  for (const w of topLevelWords(text)) {
+    if (COORD_BOX.test(w)) box = w.toLowerCase();
+    else path = w;
+  }
+  return { path, box };
+}
+
+/** The function a path is, in lower case. */
+function functionOf(text: string): string {
+  return /^([a-z-]+)\(/i.exec(text)?.[1].toLowerCase() ?? '';
+}
+
+/**
+ * Two `offset-path`s `q` of the way between, or undefined where they go
+ * over at the half: two in one `<coord-box>` and of one kind — two rays of
+ * one size, both or neither containing and both or neither said where, by
+ * their angles and where they start; two `path()`s of commands alike, by
+ * their numbers; two basic shapes as `clip-path` runs them.
+ */
+function mixOffsetPath(
+  a: string,
+  b: string,
+  q: number,
+  shapes?: ShapeMix,
+): string | undefined {
+  const x = offsetPathParts(a);
+  const y = offsetPathParts(b);
+  if (x.box !== y.box || !x.path || !y.path) return undefined;
+  const kind = functionOf(x.path);
+  if (kind !== functionOf(y.path)) {
+    // a shape runs to a shape of another kind where `clip-path`'s does
+    // (an inset to a `rect()` or an `xywh()`, which come to insets)
+    if (kind === 'ray' || kind === 'path' || kind === 'url') return undefined;
+  }
+  let path: string | undefined;
+  if (kind === 'ray') path = mixRays(x.path, y.path, q);
+  else if (kind === 'path') path = mixPaths(x.path, y.path, q);
+  else if (kind === 'url') path = undefined;
+  else path = shapes?.(x.path, y.path, q);
+  if (path === undefined) return undefined;
+  return x.box === 'border-box' ? path : `${path} ${x.box}`;
+}
+
+/** An `offset-path` added onto the one under it (Web Animations 1, 5.4.4):
+ *  two rays that would run, by their angles and where they start; any
+ *  other replaces the one under it. */
+function addOffsetPath(under: string, value: string): string | undefined {
+  const x = offsetPathParts(under);
+  const y = offsetPathParts(value);
+  if (x.box !== y.box || !x.path || !y.path) return undefined;
+  if (functionOf(x.path) !== 'ray' || functionOf(y.path) !== 'ray') {
+    return undefined;
+  }
+  const r = ray(x.path);
+  const s = ray(y.path);
+  if (!r || !s || !raysRun(r, s)) return undefined;
+  const at =
+    r.at && s.at
+      ? ([addLength(r.at[0], s.at[0]), addLength(r.at[1], s.at[1])] as const)
+      : null;
+  const path = rayText({ ...r, deg: r.deg + s.deg, at });
+  return x.box === 'border-box' ? path : `${path} ${x.box}`;
+}
+
+/** A computed `ray()`: its angle in degrees, its size (`null` for
+ *  `closest-side`, which it leaves out), whether it contains, and where it
+ *  starts. */
+interface Ray {
+  deg: number;
+  size: string | null;
+  contain: boolean;
+  at: readonly [LengthPct, LengthPct] | null;
+}
+
+function ray(text: string): Ray | null {
+  const m = /^ray\(([\s\S]*)\)$/i.exec(text.trim());
+  if (!m) return null;
+  const words = topLevelWords(m[1]);
+  let deg: number | null = null;
+  let size: string | null = null;
+  let contain = false;
+  let at: [LengthPct, LengthPct] | null = null;
+  for (let i = 0; i < words.length; i += 1) {
+    const w = words[i].toLowerCase();
+    const angle = new RegExp(`^(${NUMBER})deg$`, 'i').exec(w);
+    if (angle) deg = Number(angle[1]);
+    else if (w === 'contain') contain = true;
+    else if (w === 'at') {
+      const px = lengthPct(words[i + 1] ?? '');
+      const py = lengthPct(words[i + 2] ?? '');
+      if (!px || !py) return null;
+      at = [px, py];
+      i += 2;
+    } else if (/^(?:closest|farthest)-(?:side|corner)$|^sides$/.test(w)) {
+      size = w === 'closest-side' ? null : w;
+    } else return null;
+  }
+  return deg === null ? null : { deg, size, contain, at };
+}
+
+/** Whether two rays run: one size, both or neither containing, and both or
+ *  neither said where. */
+function raysRun(r: Ray, s: Ray): boolean {
+  return r.size === s.size && r.contain === s.contain && !r.at === !s.at;
+}
+
+function rayText(r: Ray): string {
+  const at = r.at && `at ${lengthPctText(r.at[0])} ${lengthPctText(r.at[1])}`;
+  return `ray(${[`${num(r.deg)}deg`, r.size, r.contain ? 'contain' : null, at]
+    .filter(Boolean)
+    .join(' ')})`;
+}
+
+function mixRays(a: string, b: string, q: number): string | undefined {
+  const r = ray(a);
+  const s = ray(b);
+  if (!r || !s || !raysRun(r, s)) return undefined;
+  const at =
+    r.at && s.at
+      ? ([
+          mixLength(r.at[0], s.at[0], q),
+          mixLength(r.at[1], s.at[1], q),
+        ] as const)
+      : null;
+  return rayText({ ...r, deg: r.deg + (s.deg - r.deg) * q, at });
+}
+
+/** A computed `path()`'s data, every command absolute, or null. */
+function pathData(text: string): Array<[string, number[]]> | null {
+  const m = /^path\(\s*(["'])([\s\S]*)\1\s*\)$/i.exec(text.trim());
+  if (!m) return null;
+  const segs = pathSegments(m[2]);
+  return segs && absoluteSegments(segs);
+}
+
+/**
+ * Two `path()`s between (CSS Shapes 1, 4.1, "interpolating paths"): every
+ * command made absolute, and where the two say the same commands in the
+ * same order, each number by its own — an arc's flags too, as a number
+ * read as one where it comes to more than nothing, as Chrome, Firefox and
+ * WebKit read them — written absolute, as all three write it.
+ */
+function mixPaths(a: string, b: string, q: number): string | undefined {
+  const x = pathData(a);
+  const y = pathData(b);
+  if (!x || !y || x.length !== y.length) return undefined;
+  const out: Array<[string, number[]]> = [];
+  for (let i = 0; i < x.length; i += 1) {
+    const [cmd, u] = x[i];
+    const v = y[i][1];
+    if (cmd !== y[i][0] || u.length !== v.length) return undefined;
+    out.push([
+      cmd,
+      u.map((n, k) => {
+        const at = n + (v[k] - n) * q;
+        return cmd === 'A' && (k === 3 || k === 4) ? (at > 0 ? 1 : 0) : at;
+      }),
+    ]);
+  }
+  return `path("${pathText(out, true)}")`;
+}
+
 type Record_ = Readonly<Record<string, string>>;
 
 /** The initial value of each entry, which an entry no record holds is. */
@@ -185,6 +374,7 @@ const INITIAL: Record_ = {
   'offset-rotate': 'auto',
   'offset-anchor': 'auto',
   'offset-position': 'normal',
+  'offset-path': 'none',
 };
 
 /** A passive record `q` of the way from `a` to `b`: every entry that is
@@ -195,6 +385,7 @@ export function mixPassive(
   a: Record_ | undefined,
   b: Record_ | undefined,
   q: number,
+  shapes?: ShapeMix,
 ): Record_ | undefined {
   const x = a ?? {};
   const y = b ?? {};
@@ -209,7 +400,7 @@ export function mixPassive(
     if (!MIXED_PASSIVE.has(name) || u === undefined || v === undefined) {
       return undefined;
     }
-    const mixed = mixEntry(name, u, v, q);
+    const mixed = mixEntry(name, u, v, q, shapes);
     if (mixed === undefined) return undefined;
     out[name] = mixed;
   }

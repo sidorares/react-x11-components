@@ -1331,10 +1331,12 @@ function HtmlDocument(props: InternalHtmlProps): ReactElement {
     const opaque = !!(sandbox & SB_ORIGIN);
     const origin = opaque ? 'null' : baseUrl ? originOfUrl(baseUrl) : null;
     return (resource: ResourceRequest) => {
-      // under the policy of the sheet that named it, where one did; else
-      // its element's referrer policy, or its document's — which a
-      // speculative parse says itself, its element standing in no document
+      // under the policy its `url()` said, or the sheet that named it,
+      // where one did; else its element's referrer policy, or its
+      // document's — which a speculative parse says itself, its element
+      // standing in no document
       const policy =
+        (resource.policyOfUrl && resource.referrerPolicy) ||
         (resource.referrer !== undefined && resource.referrerPolicy) ||
         referrerPolicyOf(
           REFERRING.has(tagOf(resource.element))

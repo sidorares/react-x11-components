@@ -195,15 +195,38 @@ class Parser {
           this.at += 1;
         }
       }
+      // a `clamp()`'s bound may be `none`, which bounds nothing (CSS
+      // Values 5, 9.2)
+      const unbounded = new Set<number>();
       for (;;) {
-        const arg = this.sum();
-        if (!arg) return null;
-        args.push(arg);
+        this.space();
+        const none =
+          name === 'clamp' &&
+          /^none(?=\s*[,)])/i.exec(this.text.slice(this.at));
+        if (none) {
+          this.at += none[0].length;
+          unbounded.add(args.length);
+          args.push({ t: 'num', value: NaN, unit: '' });
+        } else {
+          const arg = this.sum();
+          if (!arg) return null;
+          args.push(arg);
+        }
         this.space();
         const c = this.text[this.at];
         this.at += 1;
         if (c === ')') break;
         if (c !== ',') return null;
+      }
+      if (unbounded.size) {
+        // the other two of a comparison, or the value alone: `clamp(none,
+        // 2px, 3em)` is `min(2px, 3em)`
+        if (args.length !== 3 || unbounded.has(1)) return null;
+        if (unbounded.size === 2)
+          return { t: 'fn', name: 'calc', args: [args[1]] };
+        return unbounded.has(0)
+          ? { t: 'fn', name: 'min', args: [args[1], args[2]] }
+          : { t: 'fn', name: 'max', args: [args[0], args[1]] };
       }
       return strategy
         ? { t: 'fn', name, args, strategy }
@@ -223,11 +246,67 @@ class Parser {
         return { t: 'num', value: -Infinity, unit: '' };
       case 'nan':
         return { t: 'num', value: NaN, unit: '' };
+      // no calculation's value, but a `clamp()`'s bound (`value`)
+      case 'none':
+      case '-none':
+        return null;
       default:
         // a keyword of a function (`size`, an `anchor()`'s side) or nothing
         throw new Unknown(word[0]);
     }
   }
+}
+
+/**
+ * A calculation's text with each `clamp()` a bound of `none` leaves
+ * unbounded on a side written as what it is (CSS Values 5, 9.2): `clamp(none,
+ * A, B)` as `min(A, B)`, `clamp(A, B, none)` as `max(A, B)` and `clamp(none,
+ * A, none)` as `calc(A)`. What reads a calculation's text for its words — a
+ * colour's channels — reads it so, and finds no `none` that is a bound.
+ */
+export function unboundedClamps(text: string): string {
+  if (!/clamp\(/i.test(text) || !/none/i.test(text)) return text;
+  let out = '';
+  let i = 0;
+  for (;;) {
+    const m = /(?<![\w-])clamp\(/gi;
+    m.lastIndex = i;
+    const found = m.exec(text);
+    if (!found) break;
+    const open = found.index + found[0].length;
+    // the arguments at the clamp's own commas
+    const args: string[] = [];
+    let depth = 0;
+    let from = open;
+    let end = -1;
+    for (let k = open; k < text.length; k += 1) {
+      const c = text[k];
+      if (c === '(') depth += 1;
+      else if (c === ')') {
+        if (depth === 0) {
+          args.push(text.slice(from, k));
+          end = k;
+          break;
+        }
+        depth -= 1;
+      } else if (c === ',' && depth === 0) {
+        args.push(text.slice(from, k));
+        from = k + 1;
+      }
+    }
+    if (end < 0) break;
+    const parts = args.map((a) => unboundedClamps(a).trim());
+    const none = parts.map((a) => /^none$/i.test(a));
+    let written: string;
+    if (parts.length !== 3 || none[1] || (!none[0] && !none[2])) {
+      written = `${found[0]}${parts.join(', ')})`;
+    } else if (none[0] && none[2]) written = `calc(${parts[1]})`;
+    else if (none[0]) written = `min(${parts[1]}, ${parts[2]})`;
+    else written = `max(${parts[0]}, ${parts[1]})`;
+    out += text.slice(i, found.index) + written;
+    i = end + 1;
+  }
+  return out + text.slice(i);
 }
 
 /** How many arguments each function takes, least and most. */

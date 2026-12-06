@@ -21,7 +21,7 @@ import type { UnitContext } from './values.js';
 import { LIGHT_DARK, lightDark } from './color.js';
 
 /** One component of a syntax: a type or an ident, and its multiplier. */
-interface Component {
+export interface Component {
   /** A data type's name without its brackets — `length` — or an ident. */
   name: string;
   type: boolean;
@@ -77,6 +77,34 @@ export function matchesSyntax(value: string, syntax: string): boolean {
     const items = c.multiplier === '+' ? splitValue(v) : splitCommas(v);
     return items.length > 0 && items.every((item) => matchesComponent(item, c));
   });
+}
+
+/**
+ * The component of `syntax` that `value` is, the first that holds it, and
+ * the items it is of — the value itself, or each of a list's: what its
+ * computed value is computed from (`computeRegistered`). Null where it is
+ * of none, or the syntax is the universal one.
+ */
+export function syntaxMatch(
+  value: string,
+  syntax: string,
+): { component: Component; items: string[] } | null {
+  const parts = components(syntax);
+  const v = value.trim();
+  if (!parts || !v || CSS_WIDE.test(v)) return null;
+  for (const c of parts) {
+    if (!c.multiplier) {
+      if (matchesComponent(v, c)) return { component: c, items: [v] };
+      continue;
+    }
+    const items = (c.multiplier === '+' ? splitValue(v) : splitCommas(v)).map(
+      (item) => item.trim(),
+    );
+    if (items.length > 0 && items.every((item) => matchesComponent(item, c))) {
+      return { component: c, items };
+    }
+  }
+  return null;
 }
 
 const ZERO = /^[+-]?(?:0+|0*\.0+)(?:e[+-]?\d+)?$/i;
@@ -184,7 +212,10 @@ function matchesComponent(value: string, c: Component): boolean {
         TIME.test(value) || (MATH.test(value) && /\d(?:s|ms)\b/i.test(value))
       );
     case 'resolution':
-      return RESOLUTION.test(value);
+      return (
+        RESOLUTION.test(value) ||
+        (MATH.test(value) && /\d(?:dppx|x|dpi|dpcm)\b/i.test(value))
+      );
     case 'color':
       // a `light-dark()` of two colours is one (CSS Color 5, 7), which the
       // cascade picks a branch of by the scheme: an `attr()` typed as a

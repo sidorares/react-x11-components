@@ -4282,6 +4282,34 @@ test('translate, rotate and scale between, out of the plane', () => {
   );
 });
 
+test('a turn past either end of an interpolation keeps the quaternion it slerped to', () => {
+  // WPT's rotate-interpolation at 2: Chrome, Firefox and WebKit all read
+  // the turn about (-0.52, 0.29, 0.81) by 208.96deg, the quaternion the
+  // slerp comes to, where its matrix taken apart again is the same turn
+  // about the axis the other way by 151.04deg
+  const past = interpolateField(
+    'rotate',
+    parseRotate('1 1 0 90deg'),
+    parseRotate('0 1 1 135deg'),
+    2,
+  ) as Turn;
+  assert.ok(
+    past.kind === 'rotate3d' &&
+      Math.abs(past.x + 0.52) < 0.01 &&
+      Math.abs(past.y - 0.29) < 0.01 &&
+      Math.abs(past.z - 0.81) < 0.01 &&
+      Math.abs(past.angle - 208.96) < 0.01,
+    JSON.stringify(past),
+  );
+});
+
+test('perspective is no shorter than nothing, as an easing that overshoots takes one', () => {
+  // WPT's perspective-interpolation, at -20 and -0.3
+  assert.strictEqual(interpolateField('perspective', 50, 100, -20), 0);
+  assert.strictEqual(interpolateField('perspective', 0, 10, -0.3), 0);
+  assert.strictEqual(interpolateField('perspective', 0, 10, 0.5), 5);
+});
+
 test('a transform, a move, a turn, a scale and the offsets are interpolated at either end too', () => {
   // WPT's transform-interpolation-001 and its kin: `none` run to a list is
   // the list's functions at nothing, at its start as well, which reads
@@ -5356,6 +5384,35 @@ metric(
     assert.deepStrictEqual(await pixelAt(doc, 32, 32), [255, 0, 0]);
     assert.deepStrictEqual(await pixelAt(doc, 20, 20), [0, 0, 0]);
     assert.deepStrictEqual(await pixelAt(doc, 16, 16), [255, 255, 255]);
+  },
+);
+
+metric(
+  'an element of a drawing runs its rotate, scale and translate, before its transform',
+  async (t) => {
+    // WPT's rotate-animation-on-svg and scale-animation-on-svg: only a
+    // `transform` in a drawing's keyframes was run, and these stood still
+    const doc = await running(
+      t,
+      '<style>body { margin: 0; background: #fff }' +
+        '#r { transform-origin: 20px 20px; animation: r 1s linear paused }' +
+        '#s { transform-origin: 60px 0; animation: s 1s linear paused;' +
+        ' transform: translateY(10px) }' +
+        '@keyframes r { from { rotate: 180deg } }' +
+        '@keyframes s { from { scale: 2 } }</style>' +
+        '<svg width="100" height="50" viewBox="0 0 100 50">' +
+        '<rect id="r" width="20" height="20" fill="#ff0000"/>' +
+        '<rect id="s" x="60" width="10" height="10" fill="#0000ff"/></svg>',
+      100,
+    );
+    // half a turn about (20, 20): from (0, 0)–(20, 20) to (20, 20)–(40, 40)
+    assert.deepStrictEqual(await pixelAt(doc, 5, 5), [255, 255, 255]);
+    assert.deepStrictEqual(await pixelAt(doc, 30, 30), [255, 0, 0]);
+    // twice its size from its corner, its transform's move of 10 down
+    // doubled with it, since the scale comes first in the list: (60, 20)
+    // to (80, 40)
+    assert.deepStrictEqual(await pixelAt(doc, 75, 35), [0, 0, 255]);
+    assert.deepStrictEqual(await pixelAt(doc, 75, 15), [255, 255, 255]);
   },
 );
 

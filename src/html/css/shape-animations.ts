@@ -212,6 +212,10 @@ export class ShapeAnimations {
     let out: Record<string, string> | null = null;
     // the transform at its keyframes, which are interpolated as lists
     let transform: TransformFunction[] | null | undefined = undefined;
+    // and `translate`, `rotate` and `scale` where an animation sets them,
+    // each as the list of functions it comes to, interpolated as one
+    const individual: Partial<Record<Individual, TransformFunction[] | null>> =
+      {};
     let next = Infinity;
     const underlying = (prop: string): string => {
       const mine = own?.[prop];
@@ -247,6 +251,18 @@ export class ShapeAnimations {
       const easing = animations.easings[i % animations.easings.length];
       for (const [prop, frames] of tracksOf(rule)) {
         const span = spanAt(frames, at.progress, easing);
+        if (prop === 'translate' || prop === 'rotate' || prop === 'scale') {
+          const listOf = (text: string | null | undefined) =>
+            this._transformOf(individualTransform(prop, text ?? null), ctx);
+          const own = listOf(motion[prop]);
+          const from = span.from ? listOf(span.from.declaration.value) : own;
+          const to = span.to ? listOf(span.to.declaration.value) : own;
+          if (from === undefined || to === undefined) continue;
+          const mixed = interpolateTransforms(from, to, span.q);
+          individual[prop] =
+            mixed === undefined ? (span.q < 0.5 ? from : to) : mixed;
+          continue;
+        }
         if (prop === 'transform') {
           const own = this._transformOf(motion.transform, ctx);
           const from = span.from
@@ -274,6 +290,28 @@ export class ShapeAnimations {
     if (kept.size) this._starts.set(el, kept);
     else if (starts) this._starts.delete(el);
     if (next < Infinity) this._note(root, next);
+    // an individual transform an animation sets goes before the others and
+    // the transform list, as the ones the rules give do (CSS Transforms 2,
+    // 6)
+    if (Object.keys(individual).length) {
+      const list: TransformFunction[] = [];
+      for (const prop of INDIVIDUAL) {
+        const own =
+          prop in individual
+            ? individual[prop]
+            : this._transformOf(
+                individualTransform(prop, motion[prop] ?? null),
+                ctx,
+              );
+        if (own) list.push(...own);
+      }
+      const rest =
+        transform !== undefined
+          ? transform
+          : this._transformOf(motion.transform, ctx);
+      if (rest) list.push(...rest);
+      transform = list.length ? list : null;
+    }
     // a transform the rules give it, where no animation set one
     const fixed = staticTransform(motion);
     if (transform === undefined && fixed !== null) {
@@ -777,6 +815,26 @@ function strokeWidthOf(
     own?.['stroke-width'] ?? el.attribs['stroke-width'] ?? '1',
   );
   return Number.isFinite(width) && width > 0 ? width : 0;
+}
+
+/** The individual transforms, in the order they are applied. */
+type Individual = 'translate' | 'rotate' | 'scale';
+const INDIVIDUAL: readonly Individual[] = ['translate', 'rotate', 'scale'];
+
+/** One individual transform's value as the list of functions it is, `none`
+ *  where it is none, and null where it is not set. */
+function individualTransform(
+  prop: Individual,
+  value: string | null,
+): string | null {
+  if (value === null) return null;
+  return staticTransform({
+    animations: NO_ANIMATIONS,
+    transform: null,
+    origin: null,
+    box: null,
+    [prop]: value,
+  });
 }
 
 /** Whether a rule set any of `translate`, `rotate` and `scale`. */

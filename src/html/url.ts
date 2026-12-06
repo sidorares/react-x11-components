@@ -148,13 +148,48 @@ export function corsKeyed(url: string, mode: CorsMode | null): string {
   return mode ? url + CORS_MARK + mode : url;
 }
 
-/** A key's URL, and the CORS mode it is asked in (`corsKeyed`). */
-export function corsOfKey(key: string): {
-  url: string;
+/** What a `url()`'s request URL modifiers say of the request its image is
+ *  fetched by (CSS Values 5, 4.5.1.3): its CORS mode, the integrity metadata
+ *  its body is held to, and the policy its `Referer` is made under. */
+export interface UrlRequest {
   mode: CorsMode | null;
-} {
+  integrity?: string;
+  referrerPolicy?: string;
+}
+
+/**
+ * Where a store keeps an image a `url()` asks for with request URL
+ * modifiers: as `corsKeyed`'s key, the mode followed by the referrer policy
+ * and the integrity metadata, each after a mark of its own. Two `url()`s of
+ * one URL under other modifiers are two requests, as an `<img>` and an `<img
+ * crossorigin>` are, and the store asks the host as the key says
+ * (`corsOfKey`). The URL alone where there are none.
+ */
+export function requestKeyed(url: string, request: UrlRequest): string {
+  const { mode, integrity, referrerPolicy } = request;
+  if (integrity === undefined && !referrerPolicy) return corsKeyed(url, mode);
+  return (
+    url +
+    CORS_MARK +
+    (mode ?? '') +
+    CORS_MARK +
+    (referrerPolicy ?? '') +
+    (integrity === undefined ? '' : CORS_MARK + integrity)
+  );
+}
+
+/** A key's URL, and the CORS mode it is asked in (`corsKeyed`), with the
+ *  referrer policy and integrity a `url()` said where it said them
+ *  (`requestKeyed`). */
+export function corsOfKey(key: string): UrlRequest & { url: string } {
   const at = key.indexOf(CORS_MARK);
-  return at < 0
-    ? { url: key, mode: null }
-    : { url: key.slice(0, at), mode: key.slice(at + 1) as CorsMode };
+  if (at < 0) return { url: key, mode: null };
+  const parts = key.slice(at + 1).split(CORS_MARK);
+  const out: UrlRequest & { url: string } = {
+    url: key.slice(0, at),
+    mode: (parts[0] || null) as CorsMode | null,
+  };
+  if (parts[1]) out.referrerPolicy = parts[1];
+  if (parts.length > 2) out.integrity = parts[2];
+  return out;
 }
