@@ -196,6 +196,15 @@ export interface Forms {
   /** What the page has been told has the focus that nothing has taken yet,
    *  or null: `activeElement`, and what the next render hands on. */
   owed(): Element | null;
+  /** What had the focus lost what took it for it — its stop or its widget
+   *  went, as one disabled, hidden or no longer focusable does — and the
+   *  focus is owed to it as `owe` owes it, until the rendering update's
+   *  focus fixup asks (`lost`, HTML 8.1.7.3): the page has it focused till
+   *  then, as a browser's does. */
+  lose(el: Element): void;
+  /** What `lose` was told, while the focus is still owed to it and it is in
+   *  the document, or null. */
+  lost(): Element | null;
   /** What the user last did in the document, heard before anything else
    *  hears it: a press, or a key that is not a modifier's or a chord's. */
   userInput(kind: 'pointer' | 'keyboard'): void;
@@ -406,6 +415,8 @@ export function useForms(options: FormsOptions): Forms {
   // told it has the focus and goes by that: Monaco, believing it, asks for
   // nothing when it is pressed, so a focus let go of here was never had.
   const owedTo = React.useRef<Element | null>(null);
+  // what lost its stop or its widget with the focus (`lose`)
+  const lostTo = React.useRef<Element | null>(null);
   // the user's last input in the document, and the element a script last
   // asked to focus with whether its focus shows (`scriptFocus`)
   const lastInput = React.useRef<'pointer' | 'keyboard' | null>(null);
@@ -1191,6 +1202,15 @@ export function useForms(options: FormsOptions): Forms {
     letGo,
     owe: (el) => {
       owedTo.current = el;
+      lostTo.current = null;
+    },
+    lose: (el) => {
+      owedTo.current = el;
+      lostTo.current = el;
+    },
+    lost: () => {
+      const el = lostTo.current;
+      return el && el === owedTo.current && connected(el) ? el : null;
     },
     // not one taken out since, or in what was taken out, which nothing
     // will come for

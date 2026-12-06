@@ -11504,6 +11504,36 @@ test('a key on a button a focus is owed to does what it does on the button', asy
   );
 });
 
+test('a focused element that is disabled or hidden keeps the focus until the rendering update fixes it up, after its callbacks (HTML 8.1.7.3)', async () => {
+  // WPT's focus-fixup-rule-one-no-dialogs: what took the focus for it goes
+  // at the render after the change, and the page still has it focused in
+  // the animation frame callbacks, the body only after them
+  const doc = await hosted(
+    `<button id="b1">one</button><button id="b2">two</button>
+     <p id="out"></p><script>
+       window.change = function (el, how) {
+         el.focus();
+         how(el);
+         requestAnimationFrame(function () {
+           var during = document.activeElement.id || document.activeElement.localName;
+           requestAnimationFrame(function () {
+             out.textContent += during + ' ' +
+               (document.activeElement.id || document.activeElement.localName) + '|';
+           });
+         });
+       };
+     </script>`,
+  );
+  await settle();
+  await act(() => doc.run('change(b1, function (el) { el.disabled = true; })'));
+  await settled(doc, 'out', (t) => t.includes('|'));
+  await act(() => doc.run('change(b2, function (el) { el.hidden = true; })'));
+  assert.equal(
+    await settled(doc, 'out', (t) => t.split('|').length > 2),
+    'b1 body|b2 body|',
+  );
+});
+
 test('Tab goes on from the element a fragment navigation scrolled to (HTML 7.4.6.4)', async () => {
   // scrolling to the fragment moves the sequential focus navigation
   // starting point to its target, whatever was pressed to get there: WPT's

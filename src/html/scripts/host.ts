@@ -1009,6 +1009,9 @@ export interface HandleInternals {
   /** Whether something of the window around the document has core's focus:
    *  the application's own field, which autofocus leaves it in. */
   focusOutside(): boolean;
+  /** What had the focus and lost what took it for it, focused until the
+   *  rendering update's fixup (`DocumentInteraction.focusLost`). */
+  focusLost?(): Element | null;
   /** What is selected in the document, as it is drawn: what a copy of it
    *  puts on the clipboard. */
   selectedText(): string;
@@ -5539,6 +5542,13 @@ export class DomHost {
 
   renderingMoved(): void {
     if (this._disposed || !this.entries || this._viewportsWoken) return;
+    // a focus whose element lost what took it, which the next rendering
+    // update fixes up (`focusFixup`)
+    if (this._handle.focusLost?.()) {
+      this._viewportsWoken = true;
+      this.entries.call('__rendering', null);
+      return;
+    }
     // what the page's first paints are marked by, which only a paint
     // moves, and nothing else wakes a frame for
     if (this._paintsOwed) {
@@ -7999,6 +8009,16 @@ export class DomHost {
       // none, as `hidden` makes it, or a closed dialog around it: 2 for one
       // Tab reaches too, which is all a dialog's steps take, 1 for one it
       // does not, 0 for none
+      // HTML 8.1.7.3, the focus fixup: what had the focus and lost what
+      // took it for it, where it is no focusable area now — one disabled,
+      // hidden or no longer focusable — to be blurred
+      case 'focusFixup': {
+        const el = this._handle.focusLost?.();
+        if (!el || this._ownerOf(el) !== this.document) return 0;
+        return this._opIn('focusable', this.idOf(el), b, c, d) === 0
+          ? this.idOf(el)
+          : 0;
+      }
       case 'focusable': {
         const el = this._element(a);
         if (isInert(el)) return 0;

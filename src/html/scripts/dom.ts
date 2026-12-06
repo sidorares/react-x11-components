@@ -7919,6 +7919,10 @@ export function installDom(
   const focusFixup = (): void => {
     const el = focusedIn(document);
     if (el && isDisabled(el)) el.blur();
+    // and one whose stop or widget went with the focus, which the page has
+    // had focused till now, where it is no focusable area any more
+    const lost = Number(call('focusFixup'));
+    if (lost) wrap(lost)?.blur?.();
   };
   /** The next frame, where something waits for one. */
   const nextFrame = (): void => {
