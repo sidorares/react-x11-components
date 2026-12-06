@@ -3018,8 +3018,15 @@ export function cssRulesOf(
       if (dropped) dropped.any = true;
       return out;
     }
-    if (inside && inside !== '*/' && /(?<!\\)(?:\\\\)*\\$/.test(rule)) {
-      rule = rule.slice(0, -1);
+    // an escape at the end of the text is nothing in a string, and U+FFFD
+    // anywhere else (CSS Syntax 3, 4.3.7): `--foo: foo\` is `foo\uFFFD`,
+    // where the brace closing the rule after it was what it escaped
+    // (asked of the text, since the rule is trimmed: `foo\ ` escapes a space)
+    if (inside !== '*/' && /(?<!\\)(?:\\\\)*\\$/.test(css)) {
+      rule = rule.slice(0, -1) + (inside ? '' : '\uFFFD');
+    } else if (/(?<!\\)(?:\\\\)*\\$/.test(rule)) {
+      // the white space it escaped, which the trim took
+      rule += ' ';
     }
     rule += inside + open.reverse().join('');
     out.push(atRule && !rule.endsWith('}') ? `${rule};` : rule);
