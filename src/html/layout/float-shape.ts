@@ -25,6 +25,7 @@ import {
   insetCorners,
   lineAngle,
   radialShape,
+  roundedPolygon,
   conicTable,
   conicPlace,
   spreadCorners,
@@ -277,12 +278,34 @@ function shapeAreaPolygons(box: Box, path: ClipPath): number[][] | null {
     let c: Corners | null = null;
     if (corners) {
       const [t, r, b, l] = ref.insets;
-      c =
-        path.box === 'margin-box'
-          ? spreadCorners(corners, box.width, box.height, -t, -r, -b, -l)
-          : insetCorners(corners, t, r, b, l);
+      if (path.box === 'margin-box') {
+        // the margin box's radii are the border box's grown as round ones
+        // grow by a spread, and a shape `corner-shape` gives them is drawn
+        // at those radii, as Chromium lays the area out — not the curve
+        // moved out along its normals, as a shadow's is
+        const shape = corners.shape;
+        const round = shape ? { x: corners.x, y: corners.y } : corners;
+        const grown = spreadCorners(
+          round,
+          box.width,
+          box.height,
+          -t,
+          -r,
+          -b,
+          -l,
+        );
+        c = grown && shape ? { x: grown.x, y: grown.y, shape } : grown;
+      } else {
+        c = insetCorners(corners, t, r, b, l);
+      }
     }
-    return [roundedRect(x0, y0, width, height, c)];
+    // a corner `corner-shape` draws in another curve is that curve, as
+    // paint lays it down (CSS Borders 4, 3.9)
+    return [
+      c?.shape
+        ? roundedPolygon(x0, y0, width, height, c)
+        : roundedRect(x0, y0, width, height, c),
+    ];
   }
   const [a, b, c, d] = path.lengths as readonly [Len, Len, Len, Len];
   let top = 0;

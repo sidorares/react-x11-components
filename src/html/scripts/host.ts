@@ -337,6 +337,7 @@ import {
   selectedDefault,
   setSelectedAttribute,
   setSelectedness,
+  shownText,
 } from '../form.js';
 import type { Bridge, Primitive } from './dom.js';
 import { PageCrypto, keySecrets } from './subtle.js';
@@ -2357,6 +2358,7 @@ const NODE_READS = new Set([
   'scrollMoves',
   'scrollState',
   'selection',
+  'fieldText',
   'setSelection',
   'setValue',
   'showPicker',
@@ -10824,6 +10826,10 @@ export class DomHost {
         const s = this._handle.controlSelection(this._element(a));
         return s ? `${s.start} ${s.end} ${s.direction}` : '';
       }
+      // what a text field's widget shows, which its selection is offsets
+      // into: an email's white space at its ends, which `value` takes off
+      case 'fieldText':
+        return shownText(this._element(a));
       case 'setSelection':
         return this._handle.setControlSelection(
           this._element(a),
