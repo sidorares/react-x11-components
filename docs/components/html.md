@@ -10397,6 +10397,34 @@ escaped is: `ident(1 x)` is `\31 x`.
 An argument of another kind, math that comes to no number, and a name of
 nothing leave the property as though `unset`.
 
+**`random()`** (CSS Values 5, 8.2) is a value from its minimum to its maximum,
+`random(1px, 300px)`, a multiple of a step from its minimum where it has one,
+`random(0, 100, 5)`, and its minimum where its maximum is no more.
+Its value is the same wherever its key is: by default its element, its
+property and its place among the declaration's calls, so two elements, two
+properties and two calls in one `margin` each have their own; and what its
+sharing names, `random(--hue, 0, 360)` shared by every element and property
+that names `--hue`, `element-scoped`, `property-scoped` and
+`property-index-scoped` adding the element, the property or its place, and
+`fixed 0.3` a base value of its own.
+A key is its document's, so two documents come to two values.
+It is worked out where the declaration is applied, as `ident()` is, into a
+number or a dimension where its arguments are numbers or dimensions of one
+unit, and into a calculation of them otherwise, which layout resolves a
+percentage in.
+A registered custom property computes it, keyed by its own name, and an
+unregistered one keeps it as written, as it keeps a `sibling-index()`.
+One whose sharing is not one, whose argument is no calculation, or whose
+arguments are not of the property's type is no value, in a sheet and in
+`el.style`; one in a typed `attr()` is keyed `ua-early-` and the property.
+A `@property` rule whose initial value has one registers nothing.
+`el.style` writes one's sharing out, `random(0px, 100px)` as
+`random(element-scoped ua-width-1, 0px, 100px)`, simplifies its arguments as a
+math function's, and writes a `fixed` one whose arguments are of one absolute
+unit as the `calc()` it comes to; a custom property keeps one as written.
+A percentage of one reads back as the value it came to, where a browser reads
+`random(fixed …)`.
+
 **`if()`** (CSS Values 5): a value chosen by the first branch whose condition
 holds,
 `if(style(--size: big): 2rem; media(width < 40rem): 1rem; else: 1.5rem)`,

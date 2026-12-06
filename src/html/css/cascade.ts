@@ -22,6 +22,7 @@ import { compile } from 'css-select';
 import * as DomUtils from 'domutils';
 import { Element as DomElement, isDocument, isTag } from 'domhandler';
 import { parseMathNumberWith } from './calc.js';
+import { hasRandom, randomBase, resolveRandoms } from './random.js';
 import type { AnyNode, Element } from 'domhandler';
 
 import { CONTROL_PSEUDOS } from '../control-state.js';
@@ -208,6 +209,7 @@ import {
   drawingClipOf,
   keepComputedOverflow,
   computedShapeOf,
+  standardName,
 } from './style.js';
 import type {
   FeatureValues,
@@ -5977,6 +5979,20 @@ export class Cascade {
    *  the line height settled ahead of the declarations that read it. */
   /** The element whose style is being computed (`_cascadeStyle`). */
   private _styling: Element | null = null;
+  /** `random()`'s base value for a key (`random.ts`), in the document the
+   *  element being styled is in, and the element's own where the call is
+   *  element-scoped: a style no other element shares, as one that counts
+   *  the element's siblings is. */
+  private _randomBase = (key: string, element: boolean): number => {
+    const el = this._styling;
+    if (element) this._containerUnitRead = true;
+    let root: object = this;
+    for (let at: { parent: unknown } | null = el; at;) {
+      root = at;
+      at = at.parent as { parent: unknown } | null;
+    }
+    return randomBase(root, key, element ? el : null);
+  };
   /** Its attribute of a name, for an `attr()` (`IfEnvironment.attribute`,
    *  `attributeIn`). */
   private _attributeOf = (
@@ -9428,12 +9444,17 @@ export class Cascade {
       declared.tainted,
       // a tree-counting function is a number of the element that holds
       // the property (CSS Values 5, 9), a keyframe's as much as its own
-      (value, syntax) =>
-        computeRegistered(
-          hasTreeCounting(value) ? this._counted(value) : value,
-          syntax,
-          units,
-        ),
+      // and a `random()` its own, keyed by the property (`random.ts`),
+      // where its syntax is a type's: under `*` it is kept as written
+      (value, syntax, name) => {
+        let v = hasTreeCounting(value) ? this._counted(value) : value;
+        if (hasRandom(v) && syntax.trim() !== '*') {
+          const resolved = resolveRandoms(v, name, this._randomBase);
+          if (resolved === null) return null;
+          v = resolved;
+        }
+        return computeRegistered(v, syntax, units);
+      },
     );
     if (key !== null) {
       if (!kept) COMPUTED_SETS.set(raw, (kept = new Map()));
@@ -12413,11 +12434,24 @@ export class Cascade {
     let env = hasInherit(d.value)
       ? this._inheritEnv(parentStyle, d.prop)
       : this._ifEnv;
-    if (ATTR_IN.test(d.value)) env = { ...env, attribute: this._attributeOf };
+    if (ATTR_IN.test(d.value)) {
+      env = {
+        ...env,
+        attribute: this._attributeOf,
+        property: env.property ?? standardName(d.prop),
+        randomsEarly: { n: 0 },
+      };
+    }
     let value = substituteIn(d.value, style.custom, env);
     // after the `var()`s, so one that brings a tree-counting function in
     // counts the element that reads it and not the one that set it
     if (value !== null && hasTreeCounting(value)) value = this._counted(value);
+    // and a `random()`, which the element and the property it is of are a
+    // key of, and the call's place in the value is (`random.ts`): after
+    // what was substituted, whose calls count among the declaration's
+    if (value !== null && hasRandom(value)) {
+      value = resolveRandoms(value, standardName(d.prop), this._randomBase);
+    }
     // and an `ident()`, whose integers are worked out in its units
     if (value !== null && hasIdentFunction(value)) {
       value = resolveIdentFunctions(value, (math) =>
@@ -14726,7 +14760,8 @@ const UNIT_CYCLES = new WeakMap<ComputedStyle, Map<string, Set<string>>>();
 
 /** A unit or a function a registered value reads of the element alone: a
  *  container's size, its place among its siblings. */
-const ELEMENT_UNITS = /\dcq(?:[whib]|min|max)\b|sibling-(?:index|count)\(/i;
+const ELEMENT_UNITS =
+  /\dcq(?:[whib]|min|max)\b|sibling-(?:index|count)\(|(?<![\w-])random\(/i;
 
 /** A unit a registered value reads of the element's font, line height,
  *  root, viewport or writing mode. */
