@@ -368,6 +368,8 @@ function FrameDocument({
     const { drawn } = host.shared;
     drawn.set(document, handle);
     host.framesRun.add(document);
+    // an autofocus candidate in it waits for this view to take the focus
+    host.frameDrawn(document);
     return () => {
       if (drawn.get(document) === handle) {
         drawn.delete(document);
