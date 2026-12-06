@@ -8199,7 +8199,18 @@ export class DomHost {
         const node = this._node(a) as ChildNode;
         const where = text(b);
         const inside = where === 'afterbegin' || where === 'beforeend';
-        const kids = this._parseIn(inside ? node : node.parent, text(c));
+        // an HTML document's `<html>` is no context of `insertAdjacentHTML`'s,
+        // `d`: a `<body>` is (HTML 8.5, step 3), as no element is.
+        // `outerHTML`'s keeps it
+        const around = inside ? node : node.parent;
+        const context =
+          d === true &&
+          around instanceof Element &&
+          tagOf(around) === 'html' &&
+          !this._xml.has(this._ownerOf(around))
+            ? null
+            : around;
+        const kids = this._parseIn(context, text(c));
         if (where === 'beforebegin' || where === 'afterend') {
           if (!node.parent) throw hierarchy('The element has no parent.');
           const before = where === 'beforebegin' ? node : node.next;

@@ -5707,6 +5707,7 @@ export class Cascade {
   };
   /** A length read from the root's face, noted as such (`ROOT_FACE`). */
   private _rootFace(length: number): number {
+    this._rootRead |= ROOT_FACE;
     this._rootBits |= ROOT_FACE;
     return length;
   }
@@ -5776,7 +5777,8 @@ export class Cascade {
   }
 
   /** What of the root element's font some style of the document, or some
-   *  container query, reads (`ROOT_FONT_SIZE`, `ROOT_LINE_HEIGHT`). */
+   *  container query, reads (`ROOT_FONT_SIZE`, `ROOT_LINE_HEIGHT`,
+   *  `ROOT_FACE`). */
   get readsRoot(): number {
     return this._rootRead;
   }
@@ -5817,10 +5819,20 @@ export class Cascade {
 
   /** What of the root element's font differs between two of its styles,
    *  of what the document reads of it: its size, a `rem`; its line height,
-   *  an `rlh`, which its size moves where it is `normal` or a number. */
+   *  an `rlh`, which its size moves where it is `normal` or a number; and
+   *  its face, an `rex`, an `rcap`, an `rch` or an `ric`, which another
+   *  family, weight, slant or width moves whatever its size. */
   rootMetricsMoved(was: ComputedStyle, now: ComputedStyle): number {
     let moved = 0;
     const read = this._rootRead;
+    if (
+      read & ROOT_FACE &&
+      (faceKey(was) !== faceKey(now) ||
+        was.fontSizeAdjust?.metric !== now.fontSizeAdjust?.metric ||
+        was.fontSizeAdjust?.value !== now.fontSizeAdjust?.value)
+    ) {
+      moved |= ROOT_FACE;
+    }
     if (read & ROOT_FONT_SIZE && was.fontSize !== now.fontSize) {
       moved |= ROOT_FONT_SIZE;
     }
@@ -11566,6 +11578,7 @@ export class Cascade {
       lh: () => this._lineHeightOf(parentStyle),
       rlh: () => {
         this._rlhRead();
+        this._rootRead |= ROOT_FACE;
         this._rootBits |= ROOT_FACE;
         return this._lineHeightOf(rootStyle) * rootZoom;
       },
