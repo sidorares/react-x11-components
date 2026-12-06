@@ -3758,6 +3758,8 @@ a rectangle, a circle or an ellipse of no size has no path, so its
 `getPointAtLength` throws `InvalidStateError` as a path's does with no
 segment. `getTotalLength` is summed in single precision, as the engines
 measure a path and as its IDL's `float` has it.
+Its `getCTM` and `getScreenCTM` are its own `transform`, with no viewport
+above it to place it in.
 An `<svg>`'s `getIntersectionList`, `getEnclosureList`, `checkIntersection` and
 `checkEnclosure` go by the boxes of what a pointer could hit, cut by the clip
 paths around each, a `<use>`'s the box of what it draws; a shape's stroke and

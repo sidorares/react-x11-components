@@ -10432,13 +10432,16 @@ export class DomHost {
       case 'svg': {
         this.flush();
         const el = this._element(a);
-        const question = text(b);
-        const handle = (this._drawing(el) ??
-          // a shape in no document has an outline all the same, of its
-          // attributes, which the length and the point along it are of
-          // (SVG 2, 4.6.4), as every engine answers them; the rest ask a
-          // drawing it is in
-          (question === 'length' || question === 'point'
+        const drawing = this._drawing(el);
+        let question = text(b);
+        // a shape in no document has an outline all the same, of its
+        // attributes, which the length and the point along it are of (SVG 2,
+        // 4.6.4), and matrices of its own `transform`s, with no viewport to
+        // place them in, so its screen CTM is its CTM, as every engine
+        // answers them; the rest ask a drawing it is in
+        if (!drawing && question === 'screenCtm') question = 'ctm';
+        const handle = (drawing ??
+          (question === 'length' || question === 'point' || question === 'ctm'
             ? this._handle
             : null)) as Partial<HandleInternals> | null;
         const measure = handle?.svgMeasure?.();

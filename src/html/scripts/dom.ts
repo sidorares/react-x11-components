@@ -13998,9 +13998,13 @@ export function installDom(
     getScreenCTM(): Any {
       const n = svgNumbers(this, 'screenCtm');
       if (!n) return null;
-      const v = viewport();
-      n[4] -= v.scrollX;
-      n[5] -= v.scrollY;
+      // the document's, and none for an element in no document, whose
+      // screen CTM is its CTM
+      if (this.isConnected) {
+        const v = viewport();
+        n[4] -= v.scrollX;
+        n[5] -= v.scrollY;
+      }
       return matrixFrom(n);
     }
     /** What a drawing holds has no box of its own, and is where its
