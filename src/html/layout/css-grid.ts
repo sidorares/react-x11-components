@@ -265,40 +265,46 @@ function alignBaselines(
   /** The text engine, where the grid is vertical: its items are lined up
    *  by their lines' central baselines (`firstAlignedBaselineIn`). */
   fonts: FontsLike | null = null,
+  /** Where the grid is a subgrid of its parent's rows, the baselines its
+   *  rows share with the parent's items there (`SubgridAxis.baselines`). */
+  shared: SubgridAxis['baselines'] = undefined,
+  /** Whether a subgrid's items share the grid's rows' baselines: where its
+   *  rows run down the page. A vertical grid's are no row's yet. */
+  subgrids = false,
 ): void {
-  const rows = new Map<number, { item: Item; offset: number }[]>();
+  /** A subgrid's item in the grid's group: the item its subgrid handed on
+   *  (`SubgridAxis.items`), which the rows are sized with, and where the
+   *  grid's subgrid it is in shares the row: the subgrid's row and how far
+   *  its track starts or ends inside the grid's. */
+  interface Held {
+    axis: SubgridAxis;
+    row: number;
+    edge: number;
+    handed: Item;
+  }
+  type Entry = { item: Item; offset: number; held?: Held };
+  const rows = new Map<number, Entry[]>();
   // and those aligned by their last baselines, each group by the row it
   // ends in, which it is set at the end of: how far each is from its
   // margin box's bottom to its last baseline
-  const ends = new Map<number, { item: Item; offset: number }[]>();
-  for (const item of items) {
-    item.shim = undefined;
-    item.shimEnd = undefined;
+  const ends = new Map<number, Entry[]>();
+  const join = (item: Item, text: string, edge = 0, held?: Held) => {
     const child = item.box;
-    const own = child.style;
-    const text =
-      own.alignSelf === AUTO ? style.alignItemsText : own.alignSelfText;
-    if (!/(^|\s)baseline$/.test(text)) continue;
-    if (
-      SUBGRIDS.get(child)?.rows ||
-      autoMargins(child, 'y').some(Boolean) ||
-      cyclic(item)
-    ) {
-      continue;
-    }
     if (text.startsWith('last')) {
-      if (!lastBaselines) continue;
+      if (!lastBaselines) return;
       const at = fonts
         ? dominantBaselineOf(child, fonts, true)
         : itemBaselineOf(child, true);
       const offset =
         (across ? at - child.y : child.y + child.height - at) +
-        child.marginBottom;
+        child.marginBottom +
+        edge;
       const row = item.row + item.rows - 1;
       const list = ends.get(row);
-      if (list) list.push({ item, offset });
-      else ends.set(row, [{ item, offset }]);
-      continue;
+      const entry = { item, offset, held };
+      if (list) list.push(entry);
+      else ends.set(row, [entry]);
+      return;
     }
     // An item put back across moves its lines with it, each whole
     // (`mirroredBaselineIn`); one with no baseline of its own is taken as
@@ -309,20 +315,89 @@ function alignBaselines(
     const at = found === null ? child.y + child.height : found;
     const offset =
       (across && found === null ? child.y + child.height - at : at - child.y) +
-      child.marginTop;
+      child.marginTop +
+      edge;
     const list = rows.get(item.row);
-    if (list) list.push({ item, offset });
-    else rows.set(item.row, [{ item, offset }]);
+    const entry = { item, offset, held };
+    if (list) list.push(entry);
+    else rows.set(item.row, [entry]);
+  };
+  for (const item of items) {
+    item.shim = undefined;
+    item.shimEnd = undefined;
+    const child = item.box;
+    const own = child.style;
+    // A subgrid of the rows is aligned by none of its own, and its items,
+    // and those of a subgrid in it at any depth, share the baselines of the
+    // grid's rows they are in with the grid's items there (CSS Grid 2, 9),
+    // the margins, borders and paddings of the subgrids at their edges as
+    // more margin for an item at that edge (`throughSubgrid`). The subgrid
+    // is handed what each of its rows shares, which it hands on in turn.
+    const sub = SUBGRIDS.get(child)?.rows;
+    if (sub) {
+      sub.baselines = { first: new Map(), last: new Map() };
+      if (!subgrids) continue;
+      const [before, after, half] = subgridRowEdges(child, sub);
+      for (const moved of throughSubgrid(item, 'rows')) {
+        const inner = moved.box;
+        if (moved.edge !== undefined || !inner.parent) continue;
+        const owner = inner.parent;
+        const handed = SUBGRIDS.get(owner)?.rows?.items?.find(
+          (it) => it.box === inner,
+        );
+        if (!handed) continue;
+        handed.shim = undefined;
+        handed.shimEnd = undefined;
+        const text =
+          inner.style.alignSelf === AUTO
+            ? owner.style.alignItemsText
+            : inner.style.alignSelfText;
+        if (!/(^|\s)baseline$/.test(text)) continue;
+        if (autoMargins(inner, 'y').some(Boolean) || cyclic(moved)) continue;
+        const last = text.startsWith('last');
+        const row = (last ? moved.row + moved.rows - 1 : moved.row) - item.row;
+        join(moved, text, last ? moved.after : moved.before, {
+          axis: sub,
+          row,
+          edge: last
+            ? row === item.rows - 1
+              ? after
+              : half
+            : row === 0
+              ? before
+              : half,
+          handed,
+        });
+      }
+      continue;
+    }
+    const text =
+      own.alignSelf === AUTO ? style.alignItemsText : own.alignSelfText;
+    if (!/(^|\s)baseline$/.test(text)) continue;
+    if (autoMargins(child, 'y').some(Boolean) || cyclic(item)) continue;
+    join(item, text);
   }
-  for (const list of rows.values()) {
+  for (const [row, list] of rows) {
     let lowest = -Infinity;
     for (const { offset } of list) lowest = Math.max(lowest, offset);
-    for (const { item, offset } of list) item.shim = lowest - offset;
+    lowest = Math.max(lowest, shared?.first.get(row) ?? -Infinity);
+    for (const { item, offset, held } of list) {
+      if (held) {
+        held.handed.shim = lowest - offset;
+        held.axis.baselines!.first.set(held.row, lowest - held.edge);
+      } else item.shim = lowest - offset;
+    }
   }
-  for (const list of ends.values()) {
+  for (const [row, list] of ends) {
     let furthest = -Infinity;
     for (const { offset } of list) furthest = Math.max(furthest, offset);
-    for (const { item, offset } of list) item.shimEnd = furthest - offset;
+    furthest = Math.max(furthest, shared?.last.get(row) ?? -Infinity);
+    for (const { item, offset, held } of list) {
+      if (held) {
+        held.handed.shimEnd = furthest - offset;
+        held.axis.baselines!.last.set(held.row, furthest - held.edge);
+      } else item.shimEnd = furthest - offset;
+    }
   }
 }
 
@@ -724,6 +799,9 @@ export function layoutGrid(
         ? !(framed.any && inFrame(box))
         : !putBackAcross(box),
       box.style.writingMode === 'horizontal-tb' ? null : ctx.engine,
+      sub?.rows?.baselines,
+      box.style.writingMode === 'horizontal-tb' &&
+        !(framed.any && inFrame(box)),
     );
   };
   // the rows sized and placed, in the grid's height or its own
@@ -1266,6 +1344,11 @@ export interface SubgridAxis {
    *  with: placed before the grid's columns are sized, and for the rows,
    *  as tall as the subgrid's last layout made them at their widths. */
   items: Item[] | null;
+  /** Down the rows, the baselines of the grid's rows the subgrid's items
+   *  share with the grid's own (CSS Grid 2, 9), by the subgrid's row: how
+   *  far below the track's start the row's first baseline is, and how far
+   *  above its end its last baseline is (`alignBaselines`). */
+  baselines?: { first: Map<number, number>; last: Map<number, number> };
 }
 
 interface Subgrid {
@@ -1929,6 +2012,23 @@ function throughSubgrid(item: Item, axis: 'cols' | 'rows'): Item[] {
     add(edge('end'), n - 1, 1);
   } else add(edge('both'), 0, 1);
   return out;
+}
+
+/** How far a subgrid of its parent's rows moves its tracks in from the
+ *  parent's (`throughSubgrid`): its margin, border and padding before its
+ *  first row and after its last, and half what its gap is more than its
+ *  parent's on each side of a gap. */
+function subgridRowEdges(
+  box: Box,
+  sub: SubgridAxis,
+): [before: number, after: number, half: number] {
+  const style = box.style;
+  const gap = style.rowGapNormal ? sub.gap : gapOf(style.rowGap, NaN);
+  return [
+    box.marginTop + box.borderTop + box.padTop,
+    box.marginBottom + box.borderBottom + box.padBottom,
+    (gap - sub.gap) / 2,
+  ];
 }
 
 /** A subgrid's margin, border and padding at the start and at the end of

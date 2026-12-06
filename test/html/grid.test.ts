@@ -398,6 +398,35 @@ test('vertical items aligned by their baselines across a column meet at their ce
   );
 });
 
+test("a subgrid's items share the baselines of their parent's rows with the parent's items, at any depth", async () => {
+  // CSS Grid 2, 9: a subgrid of the rows is aligned by none of its own,
+  // and its items, a subgrid's in it among them, join the baseline groups
+  // of the parent's rows they are in, the subgrids' paddings as more
+  // margin at their edges. They were lined up within their subgrid alone,
+  // and the parent's item stood at its row's top (WPT's
+  // subgrid-baseline-001 and -005)
+  const piece = (h: number) =>
+    `<span style="display:inline-block;width:10px;height:${h}px"></span>`;
+  const { node } = await render(
+    '<style>body{margin:0}</style>' +
+      '<div style="display:grid;grid-template-columns:50px 100px;' +
+      'align-items:baseline;font-size:0;line-height:0">' +
+      `<div id="a">${piece(10)}</div>` +
+      '<div style="display:grid;grid-template-rows:subgrid;' +
+      'grid-template-columns:50px 50px;align-items:baseline;padding-top:7px">' +
+      `<div id="b">${piece(40)}</div>` +
+      '<div style="display:grid;grid-template-rows:subgrid;' +
+      'align-items:baseline;padding-top:3px">' +
+      `<div id="c">${piece(60)}</div></div></div></div>`,
+  );
+  const el = view(node);
+  // the furthest baseline is c's, 7 + 3 + 60 down the row
+  assert.deepStrictEqual(
+    ['a', 'b', 'c'].map((id) => boxOf(el, id).y),
+    [60, 30, 10],
+  );
+});
+
 test("a repetition's count may pass a thousand, and the explicit grid is cut at its limit", async () => {
   // CSS Grid 2, 7.10: a UA clamps an overlarge grid rather than refusing
   // it. A count over 1000 was no track list, and a list of ten thousand
