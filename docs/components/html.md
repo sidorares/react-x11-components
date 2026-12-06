@@ -6892,6 +6892,8 @@ its height on to one, as Chromium and WebKit have it, Firefox sizing them
 once.
 A grid stays as tall as the first rows made it, what the second ones add
 running past it, in those two as well.
+An item's own percentage height is `auto` when the rows are sized the second
+time, as it was the first, and is of the rows only once they are placed.
 And a grid with no limit on its width is no narrower than at its narrowest,
 which is Chromium's alone: a ratio beside words makes the row taller where
 they wrap, and wider for it.

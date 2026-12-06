@@ -646,6 +646,12 @@ export function layoutGrid(
     if (sizedRows !== null) {
       return extent(sizedRows.heights, sizedRows.tops, item.row, item.rows);
     }
+    return fixedSpan(item);
+  };
+  /** The height of an item's rows where each has a length for its greatest
+   *  size, and none where one does not: what they are before any sizing. */
+  const fixedSpan = (item: Item): number => {
+    if (item.row < 0) return NaN;
     let span = rowGap * Math.max(0, item.rows - 1);
     for (let r = item.row; r < item.row + item.rows; r += 1) {
       const fixed = fixedRows[r];
@@ -744,15 +750,21 @@ export function layoutGrid(
   const kept = cut < rowCount ? KEPT_ROWS.get(box)! : null;
 
   // each item at its area's width, for its height
-  const layOut = (from: number, to: number): void => {
+  const layOut = (
+    from: number,
+    to: number,
+    /** Whether the rows are being sized again, an item's own percentage
+     *  heights `auto` there as they were the first time. */
+    again = false,
+  ): void => {
     for (const item of items) {
       if (item.row < from || item.row >= to) continue;
-      layoutItem(
-        item,
-        extent(widths, lefts, item.col, item.cols),
-        ctx,
-        spanBefore(item),
-      );
+      let rows = spanBefore(item);
+      if (again && percentOwn(item.box)) {
+        rows = fixedSpan(item);
+        item.box.percentHeightBase = rows;
+      }
+      layoutItem(item, extent(widths, lefts, item.col, item.cols), ctx, rows);
     }
   };
   for (const item of items) {
@@ -973,7 +985,12 @@ export function layoutGrid(
       widths.some((width, i) => Math.abs(width - before[i]) > 1e-6)
     ) {
       handOnCols();
-      layOut(0, cut);
+      // the rows sized again with an item's own percentage heights as
+      // unknown as they were the first time (12.1, step 4): of the rows the
+      // first sizing found, a canvas `height: 200%` in an `auto` row made it
+      // twice as tall, and itself twice that (WPT's
+      // grid-item-percentage-quirk-001)
+      layOut(0, cut, true);
       handOnRows();
       if (!givenRows) ({ heights, tops } = placeSizedRows());
     } else {
