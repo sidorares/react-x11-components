@@ -10477,6 +10477,16 @@ again on a change of it (`Cascade._noteEdge`); and they are compiled as the
 sheets are read, so the cascade's css-select adapter exists before the
 first sheet does.
 
+**A `:has()` in a `:host` compound asks what the host's shadow tree holds**
+(`_hostHas`, Selectors 4, 3.6): `:host:has(> .c)` is a child at the tree's
+top, and no `:has()` alone matches the featureless host. So the walk up
+from a change for the `:has()`s it answers goes on from a tree's top to its
+host where an edge rule is in force (`spreadAnchors`' `crossing`), and an
+edge rule's `:host-context(X)` is read for its keys as `:is(X *, X)`
+(`hostContextAround`): read as `:is(X)`, its anchor asked the host for an X
+an element around it has. **Anything new that walks up from a change for
+an edge rule goes on to the host the same way.**
+
 **A rule's text stands alone.** A `<style>`'s rules are kept as text and
 written back as the element's text, one after another (`_writeSheets`), and a
 constructed sheet's are joined the same way, where a browser keeps rules parsed
