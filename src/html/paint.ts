@@ -227,7 +227,13 @@ import type {
 import type { SelectionStyle } from './css/cascade.js';
 import type { DrawingUnits } from './css/shapes.js';
 import type { Element } from './dom.js';
-import { isRootElement, tagOf, topLayerOrder, treeGeneration } from './dom.js';
+import {
+  imageUrlOf,
+  isRootElement,
+  tagOf,
+  topLayerOrder,
+  treeGeneration,
+} from './dom.js';
 import {
   CLIPPED_TEXT,
   clipBoxOf,
@@ -250,6 +256,7 @@ import {
   inlineDrawing,
   quotedFamilies,
   shapesMaskImage,
+  svgImagePlace,
 } from './svg.js';
 import type {
   DrawingCut,
@@ -258,6 +265,7 @@ import type {
   ForeignPainter,
   IntrinsicSize,
   MaskImagePainter,
+  PicturePainter,
   SurfaceMaker,
 } from './svg.js';
 import { maskImageTiles } from './css/shape-masks.js';
@@ -18787,6 +18795,7 @@ function paintSvg(ctx: PaintContext, box: Box, options: PaintOptions): void {
       style.colorScheme,
       drawing.filteredWith(shapes) ? drawingFilterPainter(box, options) : null,
       shapesMaskImage(shapes) ? maskImagePainter(box, options) : null,
+      drawingImagePainter(box, options),
     );
   // from a raster where the context draws in whole pixels of its own, as an
   // SVG image is (`drawSvg`), and it is cut to the raster: a page's icons
@@ -18879,6 +18888,51 @@ function maskImagePainter(box: Box, options: PaintOptions): MaskImagePainter {
   const failed = options.imageFailed;
   if (failed) painter.failed = (url) => failed(url);
   return painter;
+}
+
+/**
+ * What draws a drawing's `<image>`s (`PicturePainter`): the image its `href`
+ * names, as the store has it, fitted into the object the copy stood for it
+ * as its `preserveAspectRatio` says (SVG 2, 12.3.2), an `auto` length its
+ * image's own (12.3.1). An image not in yet draws nothing, and is asked for,
+ * which paints the drawing again as it lands.
+ */
+function drawingImagePainter(box: Box, options: PaintOptions): PicturePainter {
+  return (picture, on, object) => {
+    const ctx = on as unknown as PaintContext;
+    const url = imageUrlOf(picture.element);
+    if (!url) return;
+    const loaded = options.backgroundImageFor?.(url, box);
+    if (!loaded) {
+      options.askImage?.(url, box);
+      return;
+    }
+    const placed = svgImagePlace(picture, object, loaded);
+    if (!placed) return;
+    const [dx, dy, dw, dh, clip] = placed;
+    ctx.save();
+    if (clip && ctx.beginPath && ctx.rect && ctx.clip) {
+      ctx.beginPath();
+      ctx.rect(object.x, object.y, placed[5], placed[6]);
+      ctx.clip();
+    }
+    if (loaded.image instanceof SvgDrawing) {
+      loaded.image.drawImage(
+        ctx,
+        dx,
+        dy,
+        dw,
+        dh,
+        1,
+        box.style.colorScheme,
+        surfaceMaker(options),
+        'none',
+      );
+    } else if (ctx.drawImage) {
+      drawImageSized(ctx, loaded.image, dx, dy, dw, dh);
+    }
+    ctx.restore();
+  };
 }
 
 /**

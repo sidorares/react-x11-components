@@ -6096,9 +6096,8 @@ It asks only for what the parse would, and as it would:
 Each goes by the first `<base href>` before it, and the `<meta name=referrer>`
 and the `<meta http-equiv=Content-Security-Policy>` in the head before it.
 Nothing in a `<template>`'s inert content is asked for, nor in a `<noscript>`,
-nor in raw text, nor after a `<plaintext>`, nor in a drawing or a formula: the
-parse reads a drawing's `<script>` by its `src`, where browsers read `href`,
-and asks for no drawing's `<image>`, so the scan asks for neither.
+nor in raw text, nor after a `<plaintext>`, nor in a drawing or a formula but
+a drawing's `<script>` and `<image>`, each by its `href` or `xlink:href`.
 Nothing is read ahead where the document is under a Content Security Policy
 of its own, from its response or a `<meta>` the parse has met, nor where it
 says `Document-Policy: expect-no-linked-resources`; a `<meta>` policy the scan
@@ -8591,6 +8590,12 @@ ntk's `SvgView`, which core's own `<svg>` element draws with, so they draw its
 subset: shapes and paths, groups, `<use>`, gradients, text with its
 `<tspan>`s, masks and clip paths, with presentation attributes and `style`
 attributes — not filters.
+An inline drawing's `<image>`, which `SvgView` draws nothing of, is drawn by
+the document: the picture its `href` or `xlink:href` names, asked for as an
+`<img>`'s is, fitted by its `preserveAspectRatio`, with an `auto` width or
+height the picture's own, and its `load` or `error` told at the element, in
+the document or out of it.
+An SVG image's own `<image>`s are not drawn yet.
 An inline drawing's text is set in its box's font where it names none, as a
 browser sets it, so a family it gives as `var(--font-sans)`, which only the
 page could answer, is the page's.
@@ -12602,7 +12607,7 @@ what a drawing costs on a refresh where it is set from its paths. One that
 names an element outside itself, a sprite's symbol or a gradient, is read
 again at any refresh, since a change to that element need not mention it. A
 change to a drawing left off the list is drawn as it was. A drawing that sets text,
-holds a `<foreignObject>`, names an element the document does not have, is
+holds a `<foreignObject>` or an `<image>`, names an element the document does not have, is
 given a `url()` by a rule, or shows what is past its box (`overflow:
 visible`) is set from its paths as before. On a webmail page of sixty icons,
 a drag of the window's edge spent 8 ms a paint on them where it spends 3, and
