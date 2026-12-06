@@ -1257,7 +1257,9 @@ export function bboxOf(el: Element, measure: SvgMeasure): Box | null {
           height = ratio ? width / ratio : natural.height;
         }
       }
-      if (!(width! > 0) || !(height! > 0)) return null;
+      if (width === null || height === null || !(width > 0) || !(height > 0)) {
+        return null;
+      }
       return {
         x: length(attr(el, 'x'), em, pw, rel),
         y: length(attr(el, 'y'), em, ph, rel),
