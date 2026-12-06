@@ -74,17 +74,20 @@ const CANONICAL: Record<string, [string, number]> = {
 };
 
 const MATH_NAMES =
-  /^(?:-webkit-)?(calc|min|max|clamp|round|mod|rem|sin|cos|tan|asin|acos|atan2|atan|pow|sqrt|hypot|log|exp|abs|sign)\($/i;
+  /^(?:-webkit-)?(calc|min|max|clamp|round|mod|rem|sin|cos|tan|asin|acos|atan2|atan|pow|sqrt|hypot|log|exp|abs|sign|progress)\($/i;
 
 /** Whether a value starts with a math function. */
 export const STARTS_WITH_MATH =
-  /^\s*(?:-webkit-)?(?:calc|min|max|clamp|round|mod|rem|sin|cos|tan|asin|acos|atan2|atan|pow|sqrt|hypot|log|exp|abs|sign)\(/i;
+  /^\s*(?:-webkit-)?(?:calc|min|max|clamp|round|mod|rem|sin|cos|tan|asin|acos|atan2|atan|pow|sqrt|hypot|log|exp|abs|sign|progress)\(/i;
 
 /** Why a parse gave up: a syntax error, or something it cannot judge. */
 class Unknown extends Error {}
 
 class Parser {
   at = 0;
+  /** How many `progress()`s the text read is in, where a word no
+   *  calculation reads is an error and not a keyword of something else. */
+  inProgress = 0;
   constructor(readonly text: string) {}
 
   space(): void {
@@ -195,9 +198,21 @@ class Parser {
           this.at += 1;
         }
       }
+      // a `progress()` may hold to no span, and says so before its value,
+      // with no comma after it (CSS Values 5, 10.1)
+      if (name === 'progress') {
+        const word = /^no-clamp(?![\w-])/i.exec(this.text.slice(this.at));
+        if (word) {
+          strategy = 'no-clamp';
+          this.at += word[0].length;
+          if (!/^\s/.test(this.text.slice(this.at))) return null;
+          this.space();
+        }
+      }
       // a `clamp()`'s bound may be `none`, which bounds nothing (CSS
       // Values 5, 9.2)
       const unbounded = new Set<number>();
+      if (name === 'progress') this.inProgress += 1;
       for (;;) {
         this.space();
         const none =
@@ -218,6 +233,7 @@ class Parser {
         if (c === ')') break;
         if (c !== ',') return null;
       }
+      if (name === 'progress') this.inProgress -= 1;
       if (unbounded.size) {
         // the other two of a comparison, or the value alone: `clamp(none,
         // 2px, 3em)` is `min(2px, 3em)`
@@ -251,7 +267,9 @@ class Parser {
       case '-none':
         return null;
       default:
-        // a keyword of a function (`size`, an `anchor()`'s side) or nothing
+        // a keyword of a function (`size`, an `anchor()`'s side), or
+        // nothing: in a `progress()`, which takes none, nothing
+        if (this.inProgress) return null;
         throw new Unknown(word[0]);
     }
   }
@@ -332,6 +350,7 @@ const ARITY: Record<string, [number, number]> = {
   exp: [1, 1],
   abs: [1, 1],
   sign: [1, 1],
+  progress: [3, 3],
 };
 
 const NUMBER: MathType = {};
@@ -456,6 +475,17 @@ function typeOf(
         case 'sqrt':
         case 'exp':
           return same(all[0], NUMBER) ? NUMBER : null;
+        case 'progress': {
+          // a number of where the first is between the other two, which
+          // are of one type, and of one dimension at most: a length times
+          // a length is none (CSS Values 5, 10.1)
+          const t = alike();
+          if (!t) return null;
+          const powers = Object.values(t);
+          return powers.length <= 1 && powers.every((p) => p === 1)
+            ? NUMBER
+            : null;
+        }
       }
       return null;
     }
@@ -470,6 +500,29 @@ function canonical(node: Node): Node {
 }
 
 const DEG = Math.PI / 180;
+
+/**
+ * `progress()` of a value from a start to an end (CSS Values 5, 10.1): how
+ * far between them it is, held to 0 and 1 but where `no-clamp` says, and 0
+ * of a span of nothing, which with `no-clamp` is an infinity the way the
+ * value lies from it.
+ */
+export function progressOf(
+  value: number,
+  from: number,
+  to: number,
+  strategy?: string,
+): number {
+  const span = to - from;
+  const free = strategy === 'no-clamp';
+  if (span === 0) {
+    if (!free || value === from) return Number.isNaN(value) ? NaN : 0;
+    return value > from ? Infinity : -Infinity;
+  }
+  const at = (value - from) / span;
+  if (free || Number.isNaN(at)) return at;
+  return Math.max(0, Math.min(1, at));
+}
 
 /** A function of numbers of one unit worked out, or null where it cannot be. */
 function evaluate(
@@ -566,6 +619,8 @@ function evaluate(
         value: v.length > 1 ? Math.log(v[0]) / Math.log(v[1]) : Math.log(v[0]),
         unit: '',
       };
+    case 'progress':
+      return { value: progressOf(v[0], v[1], v[2], strategy), unit: '' };
   }
   return null;
 }
@@ -605,10 +660,12 @@ function simplify(node: Node): Node {
         const unit = nums[0].unit;
         // a trigonometric function of a turn, which is the same in any unit
         const angles = ['sin', 'cos', 'tan'].includes(node.name);
+        // and a progress of percentages, the same whatever they are of
+        const share = node.name === 'progress' && unit === '%';
         if (
-          unit !== '%' &&
+          (unit !== '%' || share) &&
           nums.every((a) => a.unit === unit) &&
-          (unit === '' || CANONICAL[unit] || angles)
+          (unit === '' || CANONICAL[unit] || angles || share)
         ) {
           const out = evaluate(
             node.name,
@@ -753,7 +810,9 @@ function serialize(node: Node, root = false): string {
       return node.text;
     case 'fn': {
       const args = node.args.map((a) => serialize(a, true));
-      if (node.strategy && node.strategy !== 'nearest')
+      // `no-clamp` before a progress's value, with no comma after it
+      if (node.strategy === 'no-clamp') args[0] = `no-clamp ${args[0]}`;
+      else if (node.strategy && node.strategy !== 'nearest')
         args.unshift(node.strategy);
       return `${node.name}(${args.join(', ')})`;
     }
@@ -1063,7 +1122,7 @@ function topLevelArgs(text: string): string[] {
  */
 function specifiedTransform(value: string): string | null | undefined {
   if (
-    !/(?:calc|min|max|clamp|round|mod|rem|sin|cos|tan|asin|acos|atan2?|pow|sqrt|hypot|log|exp|abs|sign)\(/i.test(
+    !/(?:calc|min|max|clamp|round|mod|rem|sin|cos|tan|asin|acos|atan2?|pow|sqrt|hypot|log|exp|abs|sign|progress)\(/i.test(
       value,
     )
   ) {

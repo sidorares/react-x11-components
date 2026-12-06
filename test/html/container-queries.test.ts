@@ -1161,13 +1161,43 @@ test('a name that comes answers for a query of the name', async () => {
   assert.strictEqual(colorOf(el, 't'), BLUE);
 });
 
-test('a container turned inline answers for nothing, its query the next one out', async () => {
-  const el = await containerTurned(
-    '<div class="c"><div class="w"><div id="o" class="c"><p><b class="t" id="t">t</b></p></div></div></div>',
-    'o',
-    { class: 'c i' },
+test('a container turned inline is still the query’s, and its size features are unknown', async () => {
+  // CSS Conditional 5, 3.1: an inline box takes no size containment, and a
+  // query that finds it is unknown, not the next container out's, which
+  // here is as wide and would answer
+  const markup =
+    '<div class="c"><div id="o" class="c"><p><b class="t" id="t">t</b></p></div></div>';
+  const kept = await containerTurned(markup, 'o', { class: 'c' });
+  assert.strictEqual(colorOf(kept, 't'), BLUE, 'a block container answers');
+  cleanup();
+  const turned = await containerTurned(markup, 'o', { class: 'c i' });
+  assert.strictEqual(colorOf(turned, 't'), '#000000');
+});
+
+test('a query of a container whose box takes no size containment is unknown, and a container unit passes over it', async () => {
+  // CSS Conditional 5, 3.1 and 3.4: an inline box, a table cell and an
+  // element of no box take no size containment. A query that finds one is
+  // unknown, where the next container out would answer; a container unit
+  // takes the next one's size.
+  const displays = ['inline', 'table-cell', 'contents'];
+  const { node } = await render(
+    '<style>body{margin:0}.g{container-type:size;width:300px;height:50px}' +
+      '.p{container-type:size;width:200px;height:20px}.t{width:10cqw}' +
+      '@container (width >= 0px) { .t { color: #0000ff } }</style>' +
+      displays
+        .map(
+          (display, i) =>
+            `<div class="g"><div class="p" style="display: ${display}">` +
+            `<div class="t" id="t${i}">t</div></div></div>`,
+        )
+        .join(''),
   );
-  assert.strictEqual(colorOf(el, 't'), BLUE);
+  const el = view(node);
+  displays.forEach((display, i) => {
+    const style = el.computedStyle(findById(el.document, `t${i}`)!)!;
+    assert.notStrictEqual(style.color, 'rgb(0, 0, 255)', `a query, ${display}`);
+    assert.strictEqual(style.width, '30px', `a unit, ${display}`);
+  });
 });
 
 /** An element's class set, and `refresh` told of it. */

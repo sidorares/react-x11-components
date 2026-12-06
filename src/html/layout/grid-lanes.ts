@@ -93,7 +93,9 @@ import {
   trackList,
   tracksOf,
   leastAlong,
+  measuresAgainAt,
   mostAlong,
+  subgridTakers,
 } from './css-grid.js';
 import type { Item } from './css-grid.js';
 import { gridLines, placement, withLead } from './grid-lines.js';
@@ -532,27 +534,23 @@ export function layoutGridLanes(
       ? definite
       : Math.max(own ? definite : least, used)
     : gridSize;
-  const lefts = fromAbove
-    ? fromAbove.at
-    : starts(
-        sizes,
-        gridGap,
-        flowContent(
-          rows ? style.alignContentText : style.justifyContentText,
-          rows
-            ? style.alignContent
-            : inlineAligned(
-                style.justifyContent,
-                style.justifyContentText,
-                rtl,
-              ),
-          trackReverse,
-        ),
-        gridRoom,
-        (rows ? style.alignContentText : style.justifyContentText).startsWith(
-          'safe ',
-        ),
-      );
+  const startsOf = (sizes: number[]): number[] =>
+    starts(
+      sizes,
+      gridGap,
+      flowContent(
+        rows ? style.alignContentText : style.justifyContentText,
+        rows
+          ? style.alignContent
+          : inlineAligned(style.justifyContent, style.justifyContentText, rtl),
+        trackReverse,
+      ),
+      gridRoom,
+      (rows ? style.alignContentText : style.justifyContentText).startsWith(
+        'safe ',
+      ),
+    );
+  let lefts = fromAbove ? fromAbove.at : startsOf(sizes);
 
   // the tie threshold: `normal` is 1em here, a percentage is of the grid
   // axis's content size (4.2)
@@ -589,7 +587,7 @@ export function layoutGridLanes(
     for (let t = start; t < start + span; t += 1) at = Math.max(at, running[t]);
     return at;
   };
-  items.forEach((item, i) => {
+  const placeOne = (item: Item, i: number) => {
     const span = Math.min(spanOf(item), n);
     const own = given[i];
     const cursorWas = cursor;
@@ -724,7 +722,47 @@ export function layoutGridLanes(
       item.col = physical(start, span);
     }
     placed.push({ item, start, span, pos, outer });
-  });
+  };
+  const place = () => items.forEach(placeOne);
+  place();
+  // What an item of a subgrid of column lanes is as wide as may turn on the
+  // height its subgrid's own rows give it, which only the subgrid's layout
+  // in its lane says: so with the items laid out, the lanes are sized again
+  // with such items at those heights, and where that moves them, the items
+  // are placed again (CSS Grid 1, 12.1, steps 3 and 4, as a grid's columns
+  // are; `subgridTakers`)
+  if (!rows && !fromAbove && subgridded.some(Boolean)) {
+    const takers = subgridTakers(
+      items.filter((_, i) => subgridded[i]),
+      Infinity,
+    );
+    const again: { child: Box; base: number; serial: number }[] = [];
+    for (const { item, tall } of takers) {
+      const child = item.box;
+      const base = child.percentHeightBase;
+      if (!measuresAgainAt(child, tall, ctx)) continue;
+      again.push({ child, base, serial: child.layoutSerial });
+      widths.delete(child);
+    }
+    const resized = again.length
+      ? sizeLanes(gridSize, contentWidth, leastWidthInside(box))
+      : sizes;
+    // and what measuring an item laid out it is laid out again in its area
+    if (
+      again.some(({ child, serial }) => child.layoutSerial !== serial) ||
+      resized.some((size, t) => Math.abs(size - sizes[t]) > 1e-6)
+    ) {
+      sizes = resized;
+      lefts = startsOf(sizes);
+      running.fill(0);
+      for (const list of held) list.length = 0;
+      placed.length = 0;
+      cursor = 0;
+      place();
+    } else {
+      for (const { child, base } of again) child.percentHeightBase = base;
+    }
+  }
 
   // the stacking range: from the fill start to the far edge of the last
   // item in any track

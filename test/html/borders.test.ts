@@ -779,7 +779,8 @@ test('border-shape reads one or two basic shapes, each in a box of its own', asy
     kind: 'ellipse',
     rx: 20,
     ry: { pct: 30 },
-    at: [0, 0],
+    // a keyword is the percentage it stands for
+    at: [{ pct: 0 }, { pct: 0 }],
   });
   const d = shape('d')!;
   assert.ok(d.outer.shape.kind === 'path');

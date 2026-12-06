@@ -6932,11 +6932,18 @@ those its own areas give.
 It has no tracks past the ones it spans: an item placed past its last line is
 pulled back into the last track.
 Subgrids nest.
+A subgrid of the rows is aligned by no baseline of its own, and its items, and
+those of the subgrids in it, share the baselines of the parent's rows they are
+in with the parent's items there, the subgrids' margins, borders and paddings
+at their edges as more margin.
+In a vertical grid they are still lined up within their subgrid alone.
 An item of a subgrid of the columns whose width turns on its height, a
 vertical item or one with a ratio, is measured again for the parent's columns
 at the height the subgrid's rows gave it, those the subgrid sizes itself as
 much as those it takes from its parent, once the subgrid has sized them (CSS
-Grid 1, 12.1, steps 3 and 4); grid lanes do not yet.
+Grid 1, 12.1, steps 3 and 4).
+Column lanes do the same once their items are laid out, and place the items
+again where it moves a lane.
 A box with layout or paint containment, and an item of a box that is no grid,
 is no subgrid, and its template on that axis is `none`.
 `getComputedStyle` reads a grid container's `grid-template-columns` and
@@ -9948,6 +9955,10 @@ kept as it was written.
 A `clamp()`'s bound may be `none` (CSS Values 5): `clamp(none, A, B)` is
 `min(A, B)` and `clamp(A, B, none)` is `max(A, B)`, in a colour's channel as
 much as in a length.
+`progress(A, B, C)` (CSS Values 5, 10.1) is a number, as specified and as
+computed: how far A is from B to C, three values of one type with no more than
+one dimension, held from 0 to 1 but where `no-clamp` before A says, and 0
+where B is C, or with `no-clamp` an infinity the way A lies.
 
 **`zoom`** (CSS Viewport 1, 5) scales every length under the element, a number
 or a percentage, and nested ones multiply.
@@ -10699,15 +10710,21 @@ holds.
 containment, both with style containment, and makes the box a formatting
 context of its own: it holds its floats and keeps its children's margins.
 It is no containing block for what is positioned in it, as in Chrome.
-An inline box takes no size containment, and is no size container; an element
-of no box, `display: contents`, still is one, whose size features are unknown,
-so `(width > 0) or style(--x: 1)` answers by its custom property.
+A container whose box takes no size containment — an inline box, a table or a
+cell, an element of no box, `display: contents` — is still the container a
+query finds, and its size features are unknown, so `(width > 0) or style(--x:
+1)` answers by its custom property and a query of the next container out is
+not asked.
+Whether the box takes it is read from its style first, so a container that
+turns inline answers so for what is under it in the same restyle.
 A name may be a dashed identifier (`--root`).
 A script's change to a container's custom property is what its `style()`
 queries read straight after.
 `cqw`, `cqh`, `cqi`, `cqb`, `cqmin` and `cqmax` are hundredths of the nearest
 size container's content box that has the axis, or the viewport's where none
 has.
+A container unit passes over a container whose box takes no size containment,
+to the next one out.
 `inline-size` and `block-size` in a query are the container's own axes, so in
 a vertical writing mode `inline-size` is its height, and an `inline-size`
 container there answers for its height alone: a query of its `width` goes to

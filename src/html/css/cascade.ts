@@ -129,7 +129,7 @@ import { lengthZero, matchesSyntax } from './syntax.js';
 import { computeRegistered } from './registered-compute.js';
 import { mixAnchored, readsAnchor } from './anchor.js';
 import type { AnchorInset, AnchorSize, InsetSide } from './anchor.js';
-import { computedText } from '../computed.js';
+import { computedText, shapeOutsideText } from '../computed.js';
 import {
   NO_ANIMATIONS,
   restingFrames,
@@ -207,12 +207,14 @@ import {
   sameStyle,
   drawingClipOf,
   keepComputedOverflow,
+  computedShapeOf,
 } from './style.js';
 import type {
   FeatureValues,
   AnchorSizeField,
   BoxShadow,
   ComputedStyle,
+  Display,
   RootLook,
 } from './style.js';
 import type { FontFamilies } from '../fonts.js';
@@ -238,6 +240,7 @@ import {
   waitsForColor,
   colorEnd,
   colorFieldsOf,
+  splitValue,
 } from './values.js';
 import {
   CustomProps,
@@ -484,8 +487,9 @@ export interface KeptStyles {
 
 /** Whether a container query finds in two styles of one element what it
  *  finds (`Cascade._containerFor`): its type, the names it goes by,
- *  whether it is an inline box, which takes no size containment, and
- *  whether its writing mode is vertical, which turns its inline axis. */
+ *  whether its box takes size containment, which a query's answer and a
+ *  container unit's container turn on, and whether its writing mode is
+ *  vertical, which turns its inline axis. */
 function sameContainer(a: ComputedStyle, b: ComputedStyle): boolean {
   return (
     a.containerType === b.containerType &&
@@ -493,7 +497,7 @@ function sameContainer(a: ComputedStyle, b: ComputedStyle): boolean {
     a.scrollStateContainer === b.scrollStateContainer &&
     a.anchoredContainer === b.anchoredContainer &&
     (a.containerType === 'normal' ||
-      ((a.display === 'inline') === (b.display === 'inline') &&
+      (takesSizeContainment(a.display) === takesSizeContainment(b.display) &&
         isVertical(a) === isVertical(b)))
   );
 }
@@ -502,6 +506,50 @@ function sameContainer(a: ComputedStyle, b: ComputedStyle): boolean {
  *  axis is its height. */
 function isVertical(style: ComputedStyle): boolean {
   return style.writingMode !== 'horizontal-tb';
+}
+
+/** Whether an element of this style may have a box that takes size
+ *  containment: as `takesSizeContainment` says, or an inline box that may be
+ *  replaced, which is atomic and takes it where its box is one. */
+function mayTakeSizeContainment(el: Element, style: ComputedStyle): boolean {
+  if (takesSizeContainment(style.display)) return true;
+  return style.display === 'inline' && MAYBE_REPLACED.has(tagOf(el));
+}
+
+/** The elements a box may be replaced for (`replacedKind`, and an
+ *  `<object>`'s image). */
+const MAYBE_REPLACED = new Set([
+  'img',
+  'svg',
+  'iframe',
+  'video',
+  'embed',
+  'canvas',
+  'object',
+  'textarea',
+  'meter',
+  'progress',
+  'select',
+  'input',
+]);
+
+/** Whether a box of this `display` takes size containment (CSS Containment
+ *  2, 3.1), as `containmentApplies` has it of a box: none for no box, an
+ *  inline box, a table or any part of one but its caption. An inline box
+ *  that is replaced takes it, which only its box says (`laidOutSize`); a
+ *  container unit, which goes by this, passes over one. */
+function takesSizeContainment(display: Display): boolean {
+  switch (display) {
+    case 'block':
+    case 'inline-block':
+    case 'list-item':
+    case 'flex':
+    case 'inline-flex':
+    case 'table-caption':
+      return true;
+    default:
+      return false;
+  }
 }
 
 /** A shadow tree's sheets, as the cascade is handed them: every tree whose
@@ -8682,7 +8730,7 @@ export class Cascade {
     axis: 'inline' | 'block',
   ): number {
     const query = axis === 'inline' ? CQ_INLINE : CQ_BLOCK;
-    const found = this._containerFor(query, el, self);
+    const found = this._containerFor(query, el, self, true);
     this._containerUnitRead = true;
     const value = this._unitBasis(query, found ? this._sizeOf(found[0]) : null);
     if (found) {
@@ -8743,7 +8791,12 @@ export class Cascade {
   ): number {
     const inline = axis === 'inline';
     const found = container
-      ? this._containerFor(inline ? CQ_INLINE : CQ_BLOCK, container, false)
+      ? this._containerFor(
+          inline ? CQ_INLINE : CQ_BLOCK,
+          container,
+          false,
+          true,
+        )
       : null;
     const size = found ? this._sizeOf(found[0]) : null;
     const viewport = inline ? this.viewportWidth : this.viewportHeight;
@@ -8818,7 +8871,12 @@ export class Cascade {
     // no container is an unknown, and holds nowhere
     if (!found) return false;
     const [container, style] = found;
-    const size = query.axes ? this._sizeOf(container) : null;
+    // its style says first whether its box takes size containment, since
+    // the last layout's box may be of the style before (`sameContainer`)
+    const size =
+      query.axes && mayTakeSizeContainment(container, style)
+        ? this._sizeOf(container)
+        : null;
     const scroll =
       query.scroll || query.anchored
         ? (this.laidOutScroll?.(container) ??
@@ -8941,14 +8999,18 @@ export class Cascade {
   /** The container a query asks for `el`, and its style: the nearest
    *  ancestor in the flat tree — or `el`, for its pseudo-element — of the
    *  query's name, if it gives one, and that is a size container of the
-   *  axes it reads. An inline box takes no size containment, and is no
-   *  size container; an element of no box — `display: contents` — still
-   *  is one, whose size features are unknown (CSS Conditional 5, 3.1), so
-   *  a style feature beside them in an `or` still answers. */
+   *  axes it reads, whatever its box. One whose box takes no size
+   *  containment — an inline box, a table or a cell, `display: contents`,
+   *  an element of a drawing — is the query's container all the same, and
+   *  its size features are unknown (CSS Conditional 5, 3.1: `_sizeOf` is
+   *  null), so a style feature beside them in an `or` still answers. A
+   *  container unit (`units`) passes over such a container to the next
+   *  that takes it (3.4). */
   private _containerFor(
     query: ContainerQuery,
     el: Element,
     self: boolean,
+    units = false,
   ): [Element, ComputedStyle] | null {
     const stylesOf = this.stylesOf;
     if (!stylesOf) return null;
@@ -8963,7 +9025,8 @@ export class Cascade {
       }
       if (query.axes) {
         const type = style.containerType;
-        if (type === 'normal' || style.display === 'inline') continue;
+        if (type === 'normal') continue;
+        if (units && !takesSizeContainment(style.display)) continue;
         if (query.axes & ~containerAxes(type, isVertical(style))) continue;
       }
       // a scroll-state query, of a scroll-state container, and an anchored
@@ -12186,6 +12249,7 @@ export class Cascade {
           : quirkyLength(d.prop, d.value);
       const value = quirky !== d.value && this._inQuirks() ? quirky : d.value;
       applyDeclaration(style, parentStyle, d.prop, value, ctx);
+      if (OFFSET_PATH_SET.has(d.prop)) computeOffsetShape(style, ctx);
       return;
     }
     let env = hasInherit(d.value)
@@ -12216,6 +12280,7 @@ export class Cascade {
     }
     if (value !== null)
       applyDeclaration(style, parentStyle, d.prop, value, ctx);
+    if (OFFSET_PATH_SET.has(d.prop)) computeOffsetShape(style, ctx);
   }
 
   /**
@@ -16134,4 +16199,37 @@ function drawingClipPath(
   }
   // a shape of no area clips everything away
   return `${CLIP_PATH}${rule} ${d || 'M0 0Z'}`;
+}
+
+/** The declarations that set `offset-path`. */
+const OFFSET_PATH_SET = new Set(['offset-path', 'offset']);
+
+/**
+ * `offset-path`'s record made to hold a basic shape as it computes (CSS
+ * Motion Path 1, 2.1), as `shape-outside` writes one (`shapeOutsideText`):
+ * its lengths in pixels, its centre a position from the reference box's
+ * corner where it said one, `rect()` and `xywh()` the `inset()` they come
+ * to, and the box after it where it is not the border box. Worked out here,
+ * where the writer is reached, from the text as written, which the motion
+ * path goes on being drawn from (`offsetPathText`); a ray computes in the
+ * record already, and a path and a `url()` are as written.
+ */
+function computeOffsetShape(style: ComputedStyle, ctx: UnitContext): void {
+  const kept = style.passive['offset-path'];
+  if (kept === undefined || kept === 'none') return;
+  const written = style.offsetPathText ?? kept;
+  let box = 'border-box';
+  let fn: string | null = null;
+  for (const part of splitValue(written)) {
+    if (/^[a-z-]+-box$/i.test(part)) box = part.toLowerCase();
+    else fn = part;
+  }
+  if (fn === null || /^(?:ray|url|path)\(/i.test(fn)) return;
+  const shape = computedShapeOf(fn, ctx);
+  if (!shape) return;
+  const text = shapeOutsideText(shape, ctx.scale);
+  const computed = box === 'border-box' ? text : `${text} ${box}`;
+  if (computed === kept) return;
+  style.offsetPathText = written;
+  style.passive = { ...style.passive, 'offset-path': computed };
 }
