@@ -10483,7 +10483,7 @@ export class HtmlViewNode extends Node {
     const fragments = tree && box ? this._fragmentsOf(tree, box) : null;
     if (!fragments) return null;
     return fragments.each.map((r) =>
-      this._moveToViewport(box!, throughTransforms(r, box)),
+      this._moveToViewport(box!, throughTransforms(r, box, true)),
     );
   }
 
@@ -11868,7 +11868,11 @@ export class HtmlViewNode extends Node {
   private _drawnRect(tree: BoxTree, box: Box, first: boolean): Rect | null {
     const fragments = this._fragmentsOf(tree, box);
     if (!fragments) return null;
-    return throughTransforms(first ? fragments.first : fragments.all, box);
+    return throughTransforms(
+      first ? fragments.first : fragments.all,
+      box,
+      true,
+    );
   }
 
   /**
@@ -25565,13 +25569,27 @@ function caretAt(
  * (`placedMatrix`). The rectangle itself, in a document that transforms
  * nothing but by moving it.
  */
-function throughTransforms(rect: Rect, from: Box | null): Rect {
+function throughTransforms(rect: Rect, from: Box | null, single = false): Rect {
+  let mapped = false;
   // up to a box in the top layer, which nothing around it moves
   for (let at = from; at; at = at.topLayer ? null : at.parent) {
     const matrix = placedMatrix(at);
-    if (matrix) rect = mapRect(matrix, rect.x, rect.y, rect.width, rect.height);
+    if (!matrix) continue;
+    rect = mapRect(matrix, rect.x, rect.y, rect.width, rect.height);
+    mapped = true;
   }
-  return rect;
+  if (!mapped || !single) return rect;
+  // what a page reads is in single precision, as Chromium maps a quad and
+  // bounds it: a turn and its inverse come back to the box's own width,
+  // where in doubles they came to 200.00000000000003
+  const x = Math.fround(rect.x);
+  const y = Math.fround(rect.y);
+  return {
+    x,
+    y,
+    width: Math.fround(Math.fround(rect.x + rect.width) - x),
+    height: Math.fround(Math.fround(rect.y + rect.height) - y),
+  };
 }
 
 /**
