@@ -3625,6 +3625,33 @@ metric(
   },
 );
 
+test('an attr() in a rule for a drawing’s shape reads that shape’s attribute', async () => {
+  // CSS Values 5, 7.7. A drawing's shapes are styled by a cascade of their
+  // own, which substituted a `var()` and left an `attr()` as it was
+  // written, which is no colour: the shape kept its own fill. WPT's
+  // svg-attr-case-sensitivity reads an SVG element's attribute by its name
+  // in its case, as `attributeIn` does for any element
+  const { result } = await render(
+    '<style>body{margin:0} svg{display:block}' +
+      '.a rect { fill: attr(data-ink type(<color>), #ff0000) }' +
+      '.b rect { fill: attr(data-none type(<color>), #0000ff) }' +
+      '.c rect { fill: attr(data-ink type(<color>), #ff0000) }</style>' +
+      '<svg class="a" width="10" height="10"><rect width="10" height="10" ' +
+      'data-ink="#00aa00"/></svg>' +
+      '<svg class="b" width="10" height="10"><rect width="10" height="10" ' +
+      'data-ink="#00aa00"/></svg>' +
+      '<svg class="c" width="10" height="10"><rect width="10" height="10" ' +
+      'data-ink="not a colour"/></svg>',
+  );
+  await expectPixel(result.ctx, 5, 5, '#00aa00', { message: 'its own' });
+  await expectPixel(result.ctx, 5, 15, '#0000ff', {
+    message: 'none: fallback',
+  });
+  await expectPixel(result.ctx, 5, 25, '#ff0000', {
+    message: 'no colour: fallback',
+  });
+});
+
 /** A window pixel as `[r, g, b]`. */
 async function rgbAt(ctx: unknown, x: number, y: number): Promise<number[]> {
   return [...(await pixelsIn(ctx, { x, y, width: 1, height: 1 }))].slice(0, 3);

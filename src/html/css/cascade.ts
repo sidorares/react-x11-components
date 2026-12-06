@@ -12991,23 +12991,37 @@ export class Cascade {
       let motion: ShapeMotion | null = null;
       /** Its CSS mask's declarations, in cascade order (`drawingMask`). */
       let masks: [string, string][] | null = null;
+      /** A declaration's value with its `var()`s and its `attr()`s
+       *  substituted: an `attr()` reads the element's own attribute (CSS
+       *  Values 5, 7.7), by its name as written, which an SVG element keeps
+       *  in its case. What a `<use>` copies is styled for every copy, and
+       *  is left as it is written. */
+      const substituted = (d: Declaration): string | null =>
+        substituteIn(
+          d.value,
+          custom,
+          el && ATTR_IN.test(d.value)
+            ? {
+                ...this._ifEnv,
+                attribute: (name, namespace) =>
+                  attributeIn(el, name, namespace),
+                property: d.prop,
+              }
+            : this._ifEnv,
+        );
       for (const c of candidates) {
         for (const d of pick(c)) {
           if (isShapeMotion(d.prop)) {
             // the root's are its box's, which the document animates
             if (isRoot || !el) continue;
-            const raw = d.vars
-              ? substituteIn(d.value, custom, this._ifEnv)
-              : d.value;
+            const raw = d.vars ? substituted(d) : d.value;
             if (raw !== null) motion = addMotion(motion, d.prop, raw);
             continue;
           }
           if (isShapeMask(d.prop)) {
             // the root's mask is its box's, which the document draws
             if (isRoot || !el) continue;
-            const raw = d.vars
-              ? substituteIn(d.value, custom, this._ifEnv)
-              : d.value;
+            const raw = d.vars ? substituted(d) : d.value;
             if (raw !== null) (masks ??= []).push([d.prop, raw]);
             continue;
           }
@@ -13024,9 +13038,7 @@ export class Cascade {
           // a `var()` with nothing to stand for it, or that stands for
           // something the property does not take, is invalid at
           // computed-value time, and the property as though `unset`
-          const raw = d.vars
-            ? substituteIn(d.value, custom, this._ifEnv)
-            : d.value;
+          const raw = d.vars ? substituted(d) : d.value;
           if (d.prop === 'font') {
             // a shorthand, which sets its longhands, or is `unset` where
             // a `var()` in it made it nothing
