@@ -4905,7 +4905,12 @@ class Builder {
         this._firstLine = true;
       }
     }
-    if (namesImages(style)) this._backgrounds.push(box);
+    // a block whose `::first-line` names an image, which is asked for by
+    // the block's element (`_requestBackgrounds`)
+    const firstLine = this._firstLine ? FIRST_LINE.get(box) : undefined;
+    if (namesImages(style) || (firstLine && namesImages(firstLine))) {
+      this._backgrounds.push(box);
+    }
     placeInFlow(box, style, into);
     if (style.overlay === 'auto') box.topLayer = true;
     if (into.kind === 'inline' && (box.outOfFlow || box.isFloat))

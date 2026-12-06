@@ -304,6 +304,7 @@ import {
   COLUMN_ROWS,
   BROKEN_BY,
   CUT_BLOCKS,
+  FIRST_LINE,
   GENERATED_FROM,
   COLUMN_BOXES,
   GENERATED_ON,
@@ -4218,6 +4219,17 @@ export class HtmlViewNode extends Node {
       for (const image of box.style.backgroundImages ?? [
         box.style.backgroundImage,
       ]) {
+        const url = urlOf(image);
+        if (url !== null) {
+          this._resources.request({ url, kind: 'image', element }, true);
+        }
+      }
+      // and its `::first-line`'s, which paints behind the first line
+      // (`paintLineBackground`)
+      const firstLine = tree.firstLine ? FIRST_LINE.get(box) : undefined;
+      for (const image of firstLine
+        ? (firstLine.backgroundImages ?? [firstLine.backgroundImage])
+        : []) {
         const url = urlOf(image);
         if (url !== null) {
           this._resources.request({ url, kind: 'image', element }, true);
