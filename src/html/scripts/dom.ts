@@ -26599,12 +26599,12 @@ export function installDom(
     }
     return `${text}\n}`;
   };
-  /** The queries a media query list's text holds, each as written. */
-  const mediaItems = (text: string): string[] =>
-    text
-      .split(',')
-      .map((m) => m.trim())
-      .filter(Boolean);
+  /** The queries a media query list's text holds, each as CSSOM
+   *  serializes one (`mediaListItems`): `not all` for one that is none. */
+  const mediaItems = (text: string): string[] => {
+    if (text.trim() === '') return [];
+    return String(call('mediaItems', text) ?? '').split('\u0001');
+  };
   /** What each media query list reads its queries from and writes them
    *  back to, by the list and by the proxy a page holds of it. */
   const mediaSources = new WeakMap<
@@ -26639,13 +26639,15 @@ export function installDom(
     }
     appendMedium(medium: Any): void {
       const items = mediaItemsOf(this);
-      const m = str(medium).trim();
-      if (!m || m.includes(',') || items.includes(m)) return;
+      const read = mediaItems(str(medium));
+      if (read.length !== 1) return;
+      const [m] = read;
+      if (items.includes(m)) return;
       writeMedia(this, [...items, m]);
     }
     deleteMedium(medium: Any): void {
       const items = mediaItemsOf(this);
-      const m = str(medium).trim();
+      const m = mediaItems(str(medium))[0] ?? str(medium).trim();
       const kept = items.filter((item) => item !== m);
       if (kept.length === items.length) {
         throw new DOMException(
@@ -27334,6 +27336,10 @@ export function installDom(
   }
   class CSSMediaRule extends CSSConditionRule {
     override _type = 4;
+    // its media query list as CSSOM serializes one
+    override get conditionText(): string {
+      return String(this.media.mediaText);
+    }
     override _prelude(): string {
       const media = String(this.media.mediaText);
       return media ? `@media ${media}` : '@media';
@@ -35063,7 +35069,8 @@ export function installDom(
     makingList = true;
     try {
       const list = new MediaQueryList();
-      list._media = str(query);
+      // as CSSOM serializes the list, which is what it is asked of too
+      list._media = mediaItems(str(query)).join(', ');
       list._of = v;
       return list;
     } finally {
