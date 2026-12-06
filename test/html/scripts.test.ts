@@ -12836,6 +12836,36 @@ test('a srcdoc frame’s view asks for what it draws under its parent’s referr
   assert.equal(found()?.client, PAGE);
 });
 
+test('an about:blank frame’s view resolves what it asks for against the base of the document that made it, as a srcdoc one does', async () => {
+  // WPT's link-load-event-alt-002: a `<link>` a script put in a frame it
+  // made asked for `style.css` as written, which no host can fetch, and its
+  // `load` was an `error`
+  const { asked } = await hostedFrames(
+    '<!doctype html><html><head><base href="https://example.test/sub/"></head><body><script>' +
+      'var f = document.createElement("iframe"); document.body.appendChild(f);' +
+      'var d = f.contentDocument, l = d.createElement("link");' +
+      'l.rel = "stylesheet"; l.href = "s.css?blank"; d.head.appendChild(l);' +
+      'var i = d.createElement("img"); i.src = "i.png?blank"; d.body.appendChild(i);' +
+      '</script></body></html>',
+    {},
+  );
+  const end = Date.now() + 5000;
+  const found = (tail: string) => asked.find((r) => r.url.endsWith(tail));
+  while ((!found('?blank') || asked.length < 2) && Date.now() < end) {
+    await act(() => new Promise((r) => setTimeout(r, 20)));
+  }
+  assert.deepEqual(
+    asked
+      .filter((r) => r.url.endsWith('?blank'))
+      .map((r) => `${r.kind} ${r.url}`)
+      .sort(),
+    [
+      'image https://example.test/sub/i.png?blank',
+      'stylesheet https://example.test/sub/s.css?blank',
+    ],
+  );
+});
+
 test('a <meta name="referrer"> says the policy wherever it is in the document, and the last put in or changed wins', async () => {
   const doc = await hosted(
     '<p id="out"></p><meta name="referrer" content="no-referrer" id="m"><script>' +
