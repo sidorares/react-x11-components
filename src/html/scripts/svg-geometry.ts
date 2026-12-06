@@ -39,6 +39,13 @@ export interface SvgMeasure {
   /** Whether an element's text runs down rather than across, by its
    *  `writing-mode`; across where nothing says. */
   vertical?(el: Element): boolean;
+  /** An `<image>`'s natural size in CSS pixels, its sides null where it
+   *  has none, or null where its image is not in. */
+  imageSize?(el: Element): {
+    width: number | null;
+    height: number | null;
+    ratio: number;
+  } | null;
 }
 
 /** The `<use>`s whose boxes are being worked out, which one that reaches
@@ -511,20 +518,34 @@ export function shapeLines(el: Element, measure: SvgMeasure): number[][] {
     case 'path':
       return pathLines(measure.pathData?.(el) ?? attr(el, 'd') ?? '');
     case 'rect': {
+      // a negative size is an error, so `auto`, which for a rectangle is 0
+      // (SVG 2, 10.2): a rectangle not drawn
       const [x, y, w, h] = [
         across('x'),
         down('y'),
-        across('width'),
-        down('height'),
+        Math.max(0, across('width')),
+        Math.max(0, down('height')),
       ];
       return [[x, y, x + w, y, x + w, y + h, x, y + h, x, y]];
     }
     case 'circle': {
-      const r = length(attr(el, 'r'), em, Math.hypot(pw, ph) / Math.SQRT2, rel);
+      const r = Math.max(
+        0,
+        length(attr(el, 'r'), em, Math.hypot(pw, ph) / Math.SQRT2, rel),
+      );
       return [ring(across('cx'), down('cy'), r, r)];
     }
-    case 'ellipse':
-      return [ring(across('cx'), down('cy'), across('rx'), down('ry'))];
+    case 'ellipse': {
+      // a radius that is `auto`, none or negative is the other one (SVG 2,
+      // 10.4)
+      const given = (name: string): boolean => {
+        const v = (attr(el, name) ?? '').trim();
+        return v !== '' && v.toLowerCase() !== 'auto' && !v.startsWith('-');
+      };
+      const rx = given('rx') ? across('rx') : given('ry') ? down('ry') : 0;
+      const ry = given('ry') ? down('ry') : given('rx') ? across('rx') : 0;
+      return [ring(across('cx'), down('cy'), rx, ry)];
+    }
     case 'line':
       return [[across('x1'), down('y1'), across('x2'), down('y2')]];
     case 'polyline':
@@ -1211,11 +1232,55 @@ export function bboxOf(el: Element, measure: SvgMeasure): Box | null {
       const svg = viewportOf(el);
       const [pw, ph] = svg ? viewportSize(svg, measure) : [0, 0];
       const rel = relativeTo(el, measure);
+      // a size that is `auto`, none or negative — an error, so `auto` — is
+      // an image's natural size, or of its other side through its ratio,
+      // and a foreignObject's 0 (SVG 2, 12.3.3 and 23.2); one rendered as
+      // nothing has no box (svgwg#1018)
+      const given = (name: string): boolean => {
+        const v = (attr(el, name) ?? '').trim();
+        return v !== '' && v.toLowerCase() !== 'auto' && !v.startsWith('-');
+      };
+      let width = given('width')
+        ? length(attr(el, 'width'), em, pw, rel)
+        : null;
+      let height = given('height')
+        ? length(attr(el, 'height'), em, ph, rel)
+        : null;
+      const natural = name === 'image' ? measure.imageSize?.(el) : null;
+      if (natural && (width === null || height === null)) {
+        const ratio = natural.ratio;
+        if (width === null && height === null) {
+          width =
+            natural.width ??
+            (natural.height && ratio ? natural.height * ratio : null);
+          height =
+            natural.height ?? (width !== null && ratio ? width / ratio : null);
+        } else if (width === null) {
+          width = ratio ? height! * ratio : natural.width;
+        } else {
+          height = ratio ? width / ratio : natural.height;
+        }
+      }
+      if (name === 'foreignobject') {
+        // what it holds is laid out whatever its size, from its corner, as
+        // mermaid and d3 size one from its label, so its box stays for that
+        // (`drawnWithin`), and `getBBox` reads one of no area as none
+        // (`svgAnswer`)
+        width = width !== null && width > 0 ? width : 0;
+        height = height !== null && height > 0 ? height : 0;
+      } else if (
+        width === null ||
+        height === null ||
+        !(width > 0) ||
+        !(height > 0)
+      ) {
+        return null;
+      }
       return {
         x: length(attr(el, 'x'), em, pw, rel),
         y: length(attr(el, 'y'), em, ph, rel),
-        width: length(attr(el, 'width'), em, pw, rel),
-        height: length(attr(el, 'height'), em, ph, rel),
+        width,
+        height,
       };
     }
     default: {
@@ -1432,8 +1497,16 @@ export function svgAnswer(
   const box = (b: Box | null): number[] | null =>
     b && [b.x, b.y, b.width, b.height];
   switch (question) {
-    case 'bbox':
-      return box(unrendered(el, measure) ? null : bboxOf(el, measure));
+    case 'bbox': {
+      const b = unrendered(el, measure) ? null : bboxOf(el, measure);
+      // a foreignObject of no area is rendered as nothing, whose box is
+      // nothing (svgwg#1018)
+      const none =
+        b !== null &&
+        tag(el) === 'foreignobject' &&
+        !(b.width > 0 && b.height > 0);
+      return box(none ? null : b);
+    }
     case 'drawn':
       return box(drawnBox(el, measure));
     case 'hit':

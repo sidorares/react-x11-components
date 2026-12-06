@@ -31,6 +31,7 @@ import {
   isDropDown,
   isElement,
   isForeign,
+  isStyleOrScript,
   parsedForm,
   tagOf,
   treeGeneration,
@@ -395,12 +396,19 @@ export function optionElements(select: Element): Element[] {
 const OPTIONS_NOT_IN = new Set(['select', 'hr', 'datalist']);
 
 /** An option's text, its white space collapsed, as HTML's `text` IDL
- *  attribute reads it. */
+ *  attribute reads it (4.10.10): of the text nodes in it, but those in a
+ *  script in it, HTML's or SVG's, whose text is no option's. */
 export function optionLabel(option: Element): string {
   let text = '';
   const walk = (node: AnyNode): void => {
     if (node.type === 'text') text += node.data;
-    else for (const child of childrenOf(node)) walk(child);
+    else if (
+      !isElement(node) ||
+      tagOf(node) !== 'script' ||
+      !isStyleOrScript(node)
+    ) {
+      for (const child of childrenOf(node)) walk(child);
+    }
   };
   walk(option);
   return text.replace(/[\t\n\f\r ]+/g, ' ').trim();
