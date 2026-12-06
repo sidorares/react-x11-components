@@ -339,9 +339,11 @@ const PAIRS: [name: string, large: string, same: string, apart?: number][] = [
         'url(big.png) 40000px 0/40px 40px no-repeat',
         'image-rendering:pixelated',
       ],
+      // a tile just over a pixel: one under a pixel is a pixel, and a
+      // whole number of pixels is copied from a block of tiles
       [
         'a background of more tiles than are drawn',
-        'url(big.png) -60000px 0/.9px .9px',
+        'url(big.png) -60000px 0/1.01px 1.01px',
         '',
       ],
     ] as const
