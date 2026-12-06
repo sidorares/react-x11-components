@@ -2860,6 +2860,10 @@ export function parseUrl(value: string): string | null | undefined {
         const escape = readEscape(v, i);
         out += escape.char;
         i = escape.end;
+      } else if (v[i] === '\n' || v[i] === '\r' || v[i] === '\f') {
+        // a newline ends the string as a bad one, and the url with it
+        // (CSS Syntax 3, 4.3.5): `@namespace url('fail);` declares nothing
+        return undefined;
       } else {
         out += v[i];
         i += 1;

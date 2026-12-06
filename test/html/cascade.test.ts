@@ -20,6 +20,7 @@ import {
 import type { Element } from '../../src/html/index.js';
 import {
   parseStylesheet,
+  parseUrl,
   supportsCondition,
 } from '../../src/html/css/parse.js';
 import {
@@ -1326,6 +1327,22 @@ test('declarations after a nested rule come after it, and & is the scope at the 
     top.rules.map((r) => r.specificity),
     [0, 0],
   );
+});
+
+test("a newline ends a url()'s string as a bad one, and an @namespace with one declares nothing", () => {
+  // CSS Syntax 3, 4.3.5 (WPT's css-namespaces/syntax-013): the string read
+  // on to its quote across lines, so `@namespace url('fail);` was a default
+  // namespace, and no rule after it matched an element of HTML's
+  const sheet = parseStylesheet(
+    "@namespace url('fail);\n t4 { background: red !important }\n );\n" +
+      't4 { background: lime }',
+  );
+  assert.deepStrictEqual(
+    sheet.rules.map((r) => [r.selector, r.declarations[0].value]),
+    [['t4', 'lime']],
+  );
+  assert.strictEqual(parseUrl('url("a\nb")'), undefined);
+  assert.strictEqual(parseUrl('url("a\\\nb")'), 'ab');
 });
 
 test('an @layer with no name nested in a style rule is a layer of its own, as one at the top is', () => {
