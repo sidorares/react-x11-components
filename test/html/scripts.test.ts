@@ -11970,6 +11970,27 @@ test('a button runs its command at what its commandfor names, after a command ev
   );
 });
 
+test("a button's popovertarget and commandfor set again let go of the element a script set, the same value or not", async () => {
+  // HTML 2.6.1's attribute change steps, as an ARIA reference's do: the
+  // explicitly set element goes as the content attribute is set by anything
+  // but the reflecting setter (WPT's popovertarget-reflection)
+  const doc = await hosted(
+    '<button id="b">b</button><div id="p" popover>p</div><p id="out"></p><script>' +
+      'const b = document.getElementById("b"); const p = document.getElementById("p");' +
+      'const r = [];' +
+      'b.popoverTargetElement = p; r.push(b.getAttribute("popovertarget"), b.popoverTargetElement === p);' +
+      'b.setAttribute("popovertarget", ""); r.push(b.popoverTargetElement);' +
+      'b.popoverTargetElement = p; b.setAttribute("popovertarget", "p"); r.push(b.popoverTargetElement === p);' +
+      'b.commandForElement = p; r.push(b.commandForElement === p);' +
+      'b.setAttribute("commandfor", ""); r.push(b.commandForElement);' +
+      'b.commandForElement = p; b.removeAttribute("commandfor"); b.setAttribute("commandfor", ""); r.push(b.commandForElement);' +
+      'document.getElementById("out").textContent = r.join(" ");' +
+      '</script>',
+  );
+  await settle();
+  assert.equal(doc.text('out'), ' true  true true  ', doc.logs.join('\n'));
+});
+
 test('a command’s and a toggle’s source is the invoker, read retargeted out of a shadow tree, and a button in one can command its own host', async () => {
   // HTML 4.10.6 and 6.12: the button's command composed, as Chromium has it,
   // its source ending the path where it retargets to the next node; a
