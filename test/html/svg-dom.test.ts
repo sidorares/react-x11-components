@@ -87,7 +87,7 @@ async function run(body: string, markup = ''): Promise<unknown> {
   return JSON.parse(logs[0]);
 }
 
-test("an SVG <a> reflects relList and referrerPolicy as an HTML <a> does", async () => {
+test('an SVG <a> reflects relList and referrerPolicy as an HTML <a> does', async () => {
   // SVG 2, 16.3.1: SVGAElement has an HTML <a>'s `relList` and
   // `referrerPolicy`, which it did not have (WPT's
   // a-referrerpolicy-reflection, a.referrer-invalid-value,
