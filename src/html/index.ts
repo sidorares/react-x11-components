@@ -1939,6 +1939,8 @@ export function makeHtmlHandle(
     showStream: (element: Element, shown: StreamShown | null) =>
       nodeRef.current?.showStream(element, shown),
     geometryKey: () => nodeRef.current?.geometryKey() ?? '',
+    customPropertyNames: (element: Element, pseudo: string | null) =>
+      nodeRef.current?.customPropertyNames(element, pseudo) ?? [],
     geometryOwed: () => nodeRef.current?.geometryOwed() ?? false,
     updateContentVisibility: () => nodeRef.current?.updateContentVisibility(),
     revealSkipped: (element: Element) =>

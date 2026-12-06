@@ -11594,6 +11594,40 @@ export class HtmlViewNode extends Node {
   }
 
   /**
+   * The names of the custom properties an element's computed style has, as
+   * a page enumerates it (CSSOM 6.7.2): each that has a value, its own and
+   * what it inherits, a registered one's initial value among them, and none
+   * that is guaranteed-invalid. In order of their names.
+   */
+  customPropertyNames(
+    element: Element,
+    pseudo: string | null = null,
+  ): string[] {
+    this._prepare(this.abs.width || 1);
+    this._settleSoughtAround(element);
+    const style = this._styledNow(element);
+    const own =
+      !style || !pseudo
+        ? style
+        : pseudo === 'before' || pseudo === 'after'
+          ? (this._cascade?.pseudoComputedStyle(element, pseudo, style) ??
+            style)
+          : style;
+    const custom = own?.custom;
+    if (!custom) return [];
+    const seen = new Set<string>();
+    for (let at: typeof custom | null = custom; at; at = at.parent) {
+      for (const name of at.own.keys()) seen.add(name);
+    }
+    return [...seen]
+      .filter((name) => {
+        const value = custom.get(name);
+        return value !== undefined && value !== null;
+      })
+      .sort();
+  }
+
+  /**
    * A block's `::first-line` or `::first-letter` as a page reads it: what
    * the rules give it over its element's style, or, where none reaches it,
    * the style it would be made with, its element's inherited, as Chrome
