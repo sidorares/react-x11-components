@@ -54,6 +54,7 @@ import {
 } from './css/values.js';
 import type { UnitContext } from './css/values.js';
 import { mapRect, multiply } from './css/transform.js';
+import { drawImageSized } from './draw-image.js';
 import type { Matrix } from './css/transform.js';
 
 export { isSvgRoot, quotedFamilies };
@@ -497,6 +498,40 @@ export type PicturePainter = (
   ctx: ClipContext,
   box: ForeignBox,
 ) => void;
+
+/** A picture an SVG image's `<image>` shows (`SvgDrawing.nested`): a
+ *  raster, or a drawing of its own, and its natural size. */
+export interface NestedImage {
+  image: unknown;
+  size: IntrinsicSize;
+}
+
+/** The `data:` URL an SVG image's `<image>` names, which is all an image's
+ *  document may load (HTML 2.5's secure animated mode, as every engine
+ *  draws an SVG image), or null for one that names another kind. */
+export function nestedImageUrl(el: Element): string | null {
+  const href = (svgAttr(el, 'href') ?? el.attribs['xlink:href'] ?? '').trim();
+  return /^data:/i.test(href) ? href : null;
+}
+
+/** The `data:` URLs an SVG image's `<image>`s name, each once, in its
+ *  order: what its store asks for before it is in. */
+export function nestedImageUrls(root: Element): string[] {
+  const out = new Set<string>();
+  const walk = (el: Element): void => {
+    for (const child of el.children) {
+      if (child.type !== 'tag') continue;
+      const c = child as Element;
+      if (localName(c.name) === 'image') {
+        const url = nestedImageUrl(c);
+        if (url) out.add(url);
+      }
+      walk(c);
+    }
+  };
+  walk(root);
+  return [...out];
+}
 
 /** The objects `copyTree` stood in for `<image>`s, by the object. */
 const IMAGE_STANDS = new WeakMap<Element, DrawingImage>();
@@ -1702,8 +1737,59 @@ export class SvgDrawing {
       null,
       CUT_BOTH,
       scheme,
+      null,
+      null,
+      this.nested.size ? this._nestedPainter : null,
     );
   }
+
+  /**
+   * The pictures of an SVG image's own `<image>`s, by their `data:` URL,
+   * which the image's store decoded before the image was in (`nestedImages`
+   * in resources.ts): an image's document loads nothing else, and nothing
+   * it loads comes later, so it is drawn whole or not at all.
+   */
+  readonly nested = new Map<string, NestedImage>();
+
+  /** The `data:` URLs its `<image>`s name (`nestedImageUrls`). */
+  nestedUrls(): string[] {
+    return nestedImageUrls(this._root);
+  }
+
+  /** What draws an SVG image's `<image>`s (`PicturePainter`): the picture
+   *  its `href` names, fitted into its stand as its `preserveAspectRatio`
+   *  says, as the document draws an inline drawing's (`drawingImagePainter`
+   *  in paint.ts). One whose picture is not among `nested` draws nothing. */
+  private readonly _nestedPainter: PicturePainter = (picture, on, object) => {
+    const nested = this.nested.get(nestedImageUrl(picture.element) ?? '');
+    if (!nested) return;
+    const placed = svgImagePlace(picture, object, nested.size);
+    if (!placed) return;
+    const [dx, dy, dw, dh, clip] = placed;
+    const ctx = on as ClipContext & {
+      save?(): void;
+      restore?(): void;
+      beginPath?(): void;
+      rect?(x: number, y: number, w: number, h: number): void;
+      clip?(): void;
+      drawImage?: unknown;
+    };
+    ctx.save?.();
+    try {
+      if (clip && ctx.beginPath && ctx.rect && ctx.clip) {
+        ctx.beginPath();
+        ctx.rect(object.x, object.y, placed[5], placed[6]);
+        ctx.clip();
+      }
+      if (nested.image instanceof SvgDrawing) {
+        nested.image.drawImage(ctx, dx, dy, dw, dh, 1, 'light', null, 'none');
+      } else if (ctx.drawImage) {
+        drawImageSized(ctx as never, nested.image, dx, dy, dw, dh);
+      }
+    } finally {
+      ctx.restore?.();
+    }
+  };
 
   /**
    * The `filter` an image's root has (Filter Effects 1, 5: it applies to

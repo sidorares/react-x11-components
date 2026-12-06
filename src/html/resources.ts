@@ -18,7 +18,7 @@ import * as ntk from 'react-x11/ntk';
 import { decodeStylesheet } from './css/decode.js';
 import type { DecodedStylesheet } from './css/decode.js';
 import { svgFromBytes } from './svg.js';
-import type { IntrinsicSize } from './svg.js';
+import type { IntrinsicSize, NestedImage, SvgDrawing } from './svg.js';
 import { decodeBmp } from './bmp.js';
 import { GifCanvas, readGif } from './gif.js';
 import {
@@ -519,7 +519,14 @@ export class ResourceStore {
     if (isPromise(answer)) {
       answer.then(
         (result) => {
-          this._settle(url, entry, result, false, request.kind);
+          this._settle(
+            url,
+            entry,
+            result,
+            false,
+            request.kind,
+            request.element,
+          );
           if (entry.state !== 'pending') this._done(url);
         },
         () => {
@@ -529,7 +536,7 @@ export class ResourceStore {
       );
       return;
     }
-    this._settle(url, entry, answer, !late);
+    this._settle(url, entry, answer, !late, null, request.element);
     if (late && entry.state !== 'pending') this._done(url);
   }
 
@@ -545,6 +552,9 @@ export class ResourceStore {
     result: ResourceResult | null,
     synchronous = false,
     asked: ResourceRequest['kind'] | null = null,
+    /** What asked for it, which an SVG image's own images are asked for in
+     *  the name of (`_nestedImages`). */
+    element: Element | null = null,
   ): void {
     if (this._destroyed) return;
     // a font is `fonts.ts`'s to ask for, and never comes through here; a
@@ -622,9 +632,19 @@ export class ResourceStore {
       fragmentOf(landed || corsOfKey(url).url),
     );
     if (svg) {
-      entry.image = svg;
-      entry.size = svg.intrinsics;
-      entry.state = 'ready';
+      const take = (): void => {
+        entry.image = svg;
+        entry.size = svg.intrinsics;
+        entry.state = 'ready';
+      };
+      // its own `<image>`s are part of its pixels, and it is in once they
+      // are, as its `load` waits for them in every engine
+      const nested = element && this._nestedImages(svg, element, 0);
+      if (nested) {
+        this._decoding(url, entry, result.bytes, nested, take, synchronous);
+        return;
+      }
+      take();
       if (!synchronous) this._arrived(url, entry);
       return;
     }
@@ -676,6 +696,62 @@ export class ResourceStore {
     entry.size = naturalSize(entry, turned.width, turned.height);
     entry.state = 'ready';
     if (!synchronous) this._arrived(url, entry);
+  }
+
+  /**
+   * The pictures of an SVG image's own `<image>`s (`SvgDrawing.nested`):
+   * each `data:` URL one names asked of the host as an image is, in the
+   * name of the element that asked for the image, and decoded here, a
+   * drawing among them with its own `<image>`s in turn, `NESTED_DEPTH`
+   * deep. An image's document loads nothing but a `data:` URL, so one of
+   * another kind is never asked for. Null where it names none.
+   */
+  private _nestedImages(
+    svg: SvgDrawing,
+    element: Element,
+    depth: number,
+  ): Promise<void> | null {
+    const urls = depth < NESTED_DEPTH ? svg.nestedUrls() : [];
+    if (!urls.length) return null;
+    return Promise.all(
+      urls.map(async (url) => {
+        const got = await this._nestedImage(url, element, depth);
+        if (got) svg.nested.set(url, got);
+      }),
+    ).then(() => undefined);
+  }
+
+  private async _nestedImage(
+    url: string,
+    element: Element,
+    depth: number,
+  ): Promise<NestedImage | null> {
+    let result: ResourceResult | null;
+    try {
+      result = await this._ask({ kind: 'image', url, element });
+    } catch {
+      return null;
+    }
+    if (this._destroyed || !result || result.kind !== 'image') return null;
+    if ('image' in result) {
+      return {
+        image: result.image,
+        size: rasterSize(result.width, result.height),
+      };
+    }
+    const inner = svgFromBytes(result.bytes, fragmentOf(url));
+    if (inner) {
+      await this._nestedImages(inner, element, depth + 1);
+      return { image: inner, size: inner.intrinsics };
+    }
+    try {
+      const image = await decodeImage(result.bytes);
+      return image
+        ? { image, size: rasterSize(image.width, image.height) }
+        : null;
+    } catch {
+      return null;
+    }
   }
 
   /** How many resources have been told of, which what reads the store's
@@ -1025,6 +1101,11 @@ function naturalSize(
 }
 
 /** A raster image's size: both dimensions, and their ratio. */
+/** How deep an SVG image's images are drawn from images of their own
+ *  (`_nestedImages`): enough for a page's, and an end to one that names
+ *  itself. */
+const NESTED_DEPTH = 8;
+
 function rasterSize(width: number, height: number): IntrinsicSize {
   return {
     width,
