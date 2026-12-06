@@ -669,6 +669,27 @@ test("getComputedStyle answers SVG's properties for every element, from rules, s
   );
 });
 
+test('getScreenCTM goes through the CSS transforms around an <svg> and its own, from its content box', async () => {
+  // SVG 2, 8.10: the screen CTM is from user units to the document's, so
+  // through every CSS transform from the <svg> up, from where its drawing
+  // is, inside its padding. It went from the corner of the box around
+  // where the <svg> was drawn, through no matrix, so a scaled or padded
+  // drawing read 1 and where nothing is drawn, and so did a shape's
+  // getBoundingClientRect (WPT's SVGGraphicsElement.getScreenCTM)
+  assert.deepEqual(
+    await run(
+      'document.body.style.margin = "0";' +
+        'const wrap = document.createElement("div"); wrap.style.cssText = "position: absolute; left: 0; top: 0; transform: scale(2, 1); transform-origin: 0 0";' +
+        'document.body.append(wrap); wrap.append(svg);' +
+        'svg.style.cssText = "display: block; padding-left: 10px; transform: scale(0.5); transform-origin: 0 0";' +
+        'const m = svg.getScreenCTM(); const r = make("rect", { x: "20", y: "20", width: "10", height: "10" }); const b = r.getBoundingClientRect();' +
+        'const t = make("rect", { width: "200", height: "100" }); svg.setAttribute("viewBox", "0 0 400 200"); const v = t.getScreenCTM();' +
+        'return [m.a, m.b, m.c, m.d, m.e, m.f, b.x, b.y, b.width, b.height, v.a, v.d, v.e];',
+    ),
+    [1, 0, 0, 0.5, 10, 0, 30, 10, 10, 5, 0.5, 0.25, 10],
+  );
+});
+
 test("an SVG element's presentation attributes are the properties SVG 2 names, on the elements it names them on", async () => {
   // SVG 2, 6.6: `filter`, `mask`, `overflow`, `transform-origin`,
   // `white-space` and the rest are presentation attributes on every SVG

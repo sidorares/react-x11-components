@@ -3749,6 +3749,10 @@ A negative width, height or radius is `auto`, so a shape with one has a box of
 nothing, an ellipse's `auto` radius is its other one, and an `<image>`'s `auto`
 or negative size is its image's natural size, or of its other side through its
 ratio.
+`getScreenCTM`, and a shape's `getBoundingClientRect`, go from the outermost
+`<svg>`'s content box through the CSS transforms of the boxes around it and
+its own, as Chromium composes them; one a perspective draws goes from the
+corner of the box around it, as before.
 An `<svg>`'s `getIntersectionList`, `getEnclosureList`, `checkIntersection` and
 `checkEnclosure` go by the boxes of what a pointer could hit, cut by the clip
 paths around each, a `<use>`'s the box of what it draws; a shape's stroke and

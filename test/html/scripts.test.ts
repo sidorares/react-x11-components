@@ -18076,6 +18076,26 @@ test('a box a script checked keeps its checkedness when its attribute changes, a
   );
 });
 
+test('a datalist’s options are the options it holds however deep, one live collection', async () => {
+  // WPT's datalistoptions: HTML 4.10.9's `options`, which was missing
+  const doc = await hosted(
+    '<datalist id="d"><label>n <select><option label="zero" value="0"><option label="one" value="1"><option label="two">2' +
+      '<option>3</select></label></datalist><p id="out"></p><script>' +
+      'var d = document.getElementById("d"), o = d.options, r = [o.length, o instanceof HTMLCollection, o === d.options];' +
+      'r.push(Array.from(o, function (e) { return e.label + "=" + e.value; }).join(","), o[0] === o.item(0));' +
+      'd.appendChild(new Option("four", "4")); r.push(o.length, "options" in HTMLDataListElement.prototype);' +
+      'document.getElementById("out").textContent = r.join("|");' +
+      '</script>',
+  );
+  assert.equal(
+    doc.text('out'),
+    ['4', 'true', 'true', 'zero=0,one=1,two=2,3=3', 'true', '5', 'true'].join(
+      '|',
+    ),
+    doc.logs.join('\n'),
+  );
+});
+
 test('a form is its controls by index and a select its options, which it takes at an index too', async () => {
   // WPT form-indexed-element, form-indexed-property-names,
   // common-HTMLOptionsCollection(-add)
@@ -18118,6 +18138,31 @@ test('a form is its controls by index and a select its options, which it takes a
       'y',
       'true',
       'true',
+    ].join('|'),
+    doc.logs.join('\n'),
+  );
+});
+
+test('an option a script set the selectedness of is dirty whether or not it moved, and its selected attribute changes it no more', async () => {
+  // WPT's option-selected, "dirty, not selected": HTML 4.10.10's `selected`
+  // setter sets the dirtiness either way, where only a move kept the
+  // attribute apart and a setAttribute after it selected the option
+  const doc = await hosted(
+    '<p id="out"></p><script>' +
+      'var r = [], check = function (e) { var seen = [e.selected]; e.setAttribute("selected", ""); seen.push(e.selected, e.getAttribute("selected")); e.removeAttribute("selected"); seen.push(e.selected); e.defaultSelected = true; seen.push(e.selected, e.defaultSelected); e.defaultSelected = false; seen.push(e.selected); return seen.join(","); };' +
+      'var a = document.createElement("option"); a.selected = false; r.push(check(a));' +
+      'var b = document.createElement("option"); b.selected = true; r.push(check(b));' +
+      'var s = document.createElement("select"); s.innerHTML = "<option>x</option><option>y</option>"; var o = s.options[1]; o.selected = false; o.setAttribute("selected", ""); r.push(s.selectedIndex, o.selected);' +
+      'document.getElementById("out").textContent = r.join("|");' +
+      '</script>',
+  );
+  assert.equal(
+    doc.text('out'),
+    [
+      'false,false,,false,false,true,false',
+      'true,true,,true,true,true,true',
+      '0',
+      'false',
     ].join('|'),
     doc.logs.join('\n'),
   );
