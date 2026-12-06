@@ -13835,6 +13835,30 @@ test('CSS.registerProperty registers as @property does, checking what it is give
   );
 });
 
+test('a sheet of 131,072 rules a script writes styles the document, where it overflowed the stack and left it blank', async () => {
+  // WPT's tons-of-declarations-crash: the rules a sheet adds were spread
+  // into one call (`addedRules`)
+  const doc = await hosted(
+    '<style id="s"></style><p id="out"></p><input id="t"><script>' +
+      'requestAnimationFrame(function () {' +
+      ' document.getElementById("s").textContent =' +
+      ' "input { color: rgb(0, 128, 0) }".repeat(2 << 16);' +
+      ' requestAnimationFrame(function () {' +
+      '  document.getElementById("out").textContent =' +
+      '  getComputedStyle(document.getElementById("t")).color; }); });' +
+      '</script>',
+  );
+  assert.strictEqual(
+    await settled(doc, 'out', (t) => t !== ''),
+    'rgb(0, 128, 0)',
+    doc.logs.join('\n'),
+  );
+  assert.ok(
+    !doc.logs.some((line) => /call stack/.test(line)),
+    doc.logs.join('\n'),
+  );
+});
+
 test('an attr() reads the attribute in no namespace, and none setAttributeNS put in one, whatever it was set over', async () => {
   // CSS Values 5, 7.7: WPT's attr-null-namespace. One a script set in a
   // namespace and with no prefix is kept under its bare name, and an attr()
