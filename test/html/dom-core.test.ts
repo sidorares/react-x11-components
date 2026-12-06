@@ -843,3 +843,21 @@ test('outerHTML and insertAdjacentHTML go by the parent: none, a document, a fra
     'akept',
   ]);
 });
+
+test("a navigator's productSub and vendor are its compatibility mode's, as its user agent says it, and clientInformation is it", async () => {
+  // WPT the-navigator-object/navigator.any and clientinformation.window
+  const out = await inPage(
+    `var ua = navigator.userAgent;
+     var mode = ua.includes('Chrome') ? 'chrome' : ua.includes('WebKit') ? 'webkit' : 'gecko';
+     var want = { chrome: ['20030107', 'Google Inc.'],
+       webkit: ['20030107', 'Apple Computer, Inc.'], gecko: ['20100101', ''] }[mode];
+     var same = [navigator.productSub === want[0], navigator.vendor === want[1],
+       navigator.vendorSub === '',
+       ('oscpu' in navigator) === (mode === 'gecko'),
+       ('taintEnabled' in navigator) === (mode === 'gecko'),
+       window.clientInformation === navigator];
+     window.clientInformation = 1;
+     return same.concat(window.clientInformation === 1);`,
+  );
+  assert.deepEqual(out, [true, true, true, true, true, true, true]);
+});
