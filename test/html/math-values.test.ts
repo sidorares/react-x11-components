@@ -68,12 +68,79 @@ test('what is wrong with one, its syntax or its types, is refused, and what it c
   for (const [prop, value] of [
     ['width', 'calc(anchor(top) + 1px)'],
     ['background-position', 'calc(2px + 3px) calc(4px + 5px)'],
-    ['tab-size', 'calc(1px + 1px)'],
+    ['line-height', 'calc(1px + 1px)'],
     ['width', '10px'],
   ]) {
     assert.equal(specifiedMath(prop, value), undefined, `${prop}: ${value}`);
   }
 });
+
+test('a property that takes one value takes nothing after a math function, and a tab size is a number or a length', () => {
+  // WPT's calc-numbers and calc-letter-spacing: kept as written, such a
+  // value took the place of the one before it and the cascade read nothing
+  for (const [prop, value] of [
+    ['letter-spacing', 'calc(10px) bla'],
+    ['letter-spacing', 'calc(bla) 10px'],
+    ['tab-size', 'calc(10px) bla'],
+    ['opacity', 'calc(2 / 4) * 1px'],
+    ['width', 'calc(10px) /* a comment */ 2px'],
+    ['tab-size', 'calc(100%)'],
+    ['tab-size', 'calc(1 + 1px)'],
+  ]) {
+    assert.equal(specifiedMath(prop, value), null, `${prop}: ${value}`);
+  }
+  assert.equal(
+    specifiedMath('width', 'calc(10px) /* a comment */'),
+    'calc(10px)',
+  );
+  assert.equal(specifiedMath('tab-size', 'calc(2 * 3)'), 'calc(6)');
+  assert.equal(specifiedMath('tab-size', 'calc(2 * -4)'), 'calc(-8)');
+  assert.equal(specifiedMath('tab-size', 'calc(1px + 1px)'), 'calc(2px)');
+  // what may be more than the function is the property's own to read
+  for (const [prop, value] of [
+    ['scale', 'calc(2) 3'],
+    ['rotate', 'calc(10deg) x'],
+    ['text-indent', 'calc(10px) hanging'],
+    ['transition-duration', 'calc(1s), 2s'],
+  ]) {
+    assert.equal(specifiedMath(prop, value), undefined, `${prop}: ${value}`);
+  }
+});
+
+(SCRIPTS_CONTAINED ? test : test.skip)(
+  'a tab size and an opacity a math function comes to are computed, a tab size held at nought',
+  async () => {
+    const page = await scriptedPage(
+      `<div id="e"></div><script>
+      var e = document.getElementById('e'), r = [];
+      for (var v of ['calc(2 * 3)', 'calc(2 * -4)', 'calc(2 / 4)', 'calc(-10px)']) {
+        e.style.tabSize = v;
+        r.push(getComputedStyle(e).tabSize);
+      }
+      e.style.tabSize = '12345';
+      e.style.tabSize = 'calc(10px) bla';
+      r.push(e.style.tabSize, getComputedStyle(e).tabSize);
+      e.style.opacity = 'calc(90%)';
+      r.push(getComputedStyle(e).opacity);
+      e.style.opacity = 'calc(2 / 4) * 1px';
+      r.push(getComputedStyle(e).opacity);
+      console.log('out ' + JSON.stringify(r));
+    </script>`,
+    );
+    const out = JSON.parse(await page.until('out'));
+    page.result.unmount();
+    assert.deepEqual(out, [
+      '6',
+      '0',
+      '0.5',
+      '0px',
+      '12345',
+      '12345',
+      '0.9',
+      '0.9',
+    ]);
+  },
+);
 
 (SCRIPTS_CONTAINED ? test : test.skip)(
   "a page's el.style keeps a math function simplified, and nothing of an invalid one",

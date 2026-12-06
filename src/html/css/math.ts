@@ -915,6 +915,9 @@ interface Expected {
   number?: boolean;
   /** A percentage is a type of its own, of no base (`font-width`). */
   percent?: boolean;
+  /** A number is taken where `type` is not one, and a percentage is not,
+   *  as `tab-size` takes a number of spaces or a length. */
+  orNumber?: boolean;
 }
 
 const LENGTH_PCT: Expected = { type: { length: 1 }, pct: 'length' };
@@ -941,6 +944,7 @@ const EXPECTED: Record<string, Expected> = {
   orphans: NUMBER_ONLY,
   widows: NUMBER_ONLY,
   'column-count': NUMBER_ONLY,
+  'tab-size': { type: { length: 1 }, pct: null, orNumber: true },
   rotate: { type: { angle: 1 }, pct: null },
   'transition-delay': { type: { time: 1 }, pct: null },
   'transition-duration': { type: { time: 1 }, pct: null },
@@ -1022,7 +1026,50 @@ export function specifiedMath(
 ): string | null | undefined {
   const name = prop.toLowerCase();
   if (name === 'transform') return specifiedTransform(value);
-  return mathAs(EXPECTED[name], value);
+  const expected = EXPECTED[name];
+  // a property that takes one value takes nothing after the function, and
+  // a value with more is no value of it: `calc(10px) bla`, `calc(2 / 4) *
+  // 1px`, whatever the function in it reads
+  if (
+    expected &&
+    !MORE_THAN_ONE.has(name) &&
+    STARTS_WITH_MATH.test(value) &&
+    moreAfter(value)
+  ) {
+    return null;
+  }
+  return mathAs(expected, value);
+}
+
+/** The properties of `EXPECTED` whose value may be more than the math
+ *  function: an axis or numbers beside a rotation's angle, a scale's other
+ *  factors, a list of times, `snap` after a resolution, a box after a clip
+ *  margin, `hanging` after an indent. */
+const MORE_THAN_ONE = new Set([
+  'rotate',
+  'scale',
+  'transition-delay',
+  'transition-duration',
+  'animation-delay',
+  'animation-duration',
+  'image-resolution',
+  'overflow-clip-margin',
+  'text-indent',
+]);
+
+/** Whether anything but a comment follows the first function of a value
+ *  that starts with one. */
+function moreAfter(value: string): boolean {
+  const text = value.replace(/\/\*[\s\S]*?\*\//g, ' ');
+  let depth = 0;
+  for (let i = text.indexOf('('); i < text.length; i += 1) {
+    const c = text[i];
+    if (c === '(') depth += 1;
+    else if (c === ')' && (depth -= 1) === 0) {
+      return text.slice(i + 1).trim() !== '';
+    }
+  }
+  return false;
 }
 
 /** What a value that is one math function comes to, a percentage being a
@@ -1096,7 +1143,8 @@ function mathAs(
   }
   const fits =
     same(pctType, expected.type) ||
-    (expected.number && (same(type, NUMBER) || same(type, { percent: 1 })));
+    (expected.number && (same(type, NUMBER) || same(type, { percent: 1 }))) ||
+    (expected.orNumber && same(type, NUMBER));
   if (!fits) return null;
   // a function no comparison is, unresolved, keeps the `calc()` around it
   const simplified = simplify(node);

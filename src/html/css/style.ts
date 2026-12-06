@@ -4416,7 +4416,7 @@ export function applyDeclaration(
       return;
     }
     case 'opacity': {
-      const a = parseAlpha(value);
+      const a = parseAlpha(value, lengthIn(ctx));
       if (a !== null) style.opacity = a;
       return;
     }
@@ -5814,16 +5814,24 @@ export function applyDeclaration(
     }
     case 'tab-size':
     case '-moz-tab-size': {
-      // a number of spaces, or a length; neither below nought
+      // a number of spaces, or a length; neither below nought, and one a
+      // math function comes to clamped there (CSS Values 4, 10.12)
       const v = value.trim();
       if (/^[+]?(\d+\.?\d*|\.\d+)$/.test(v)) {
         style.tabSize = Number(v);
         style.tabSizeIsLength = false;
         return;
       }
+      const math = /^[a-z-]+\(/i.test(v);
+      const spaces = math ? parseMathNumberWith(v, lengthIn(ctx)) : null;
+      if (spaces !== null) {
+        style.tabSize = Math.max(0, spaces);
+        style.tabSizeIsLength = false;
+        return;
+      }
       const len = parseLength(v, ctx);
-      if (typeof len === 'number' && len >= 0) {
-        style.tabSize = len;
+      if (typeof len === 'number' && (len >= 0 || math)) {
+        style.tabSize = Math.max(0, len);
         style.tabSizeIsLength = true;
       }
       return;
