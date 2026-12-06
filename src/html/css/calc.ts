@@ -663,8 +663,16 @@ function linear(
   return out;
 }
 
+/** Whether a term is a number: of no dimension, and no share of one, which
+ *  a percentage over a length is (`20% / 1px`). */
 function isNumber(term: Term): term is Linear {
-  return term.kind === 'linear' && !term.length && !term.angle && !term.other;
+  return (
+    term.kind === 'linear' &&
+    !term.length &&
+    !term.angle &&
+    !term.other &&
+    !term.hasPct
+  );
 }
 
 function number(n: number): Linear {
@@ -692,17 +700,25 @@ function sameType(a: Term, b: Term): boolean {
 /**
  * `a * b`, or `a / b` for a sign of -1, where neither is a number: the
  * powers of their dimensions added (CSS Values 4, 10.8.1), so `2px * 3px /
- * 1px` is a length. A percentage on either side is a different value at
- * every width, and none here; a division by nought is an infinity.
+ * 1px` is a length. A percentage on one side is scaled as its pixels are,
+ * since the value is still that share of what it is a percentage of, and
+ * layout resolves it: `calc(20% * 0.5em / 1px)` is `160%` in a 16px font.
+ * One on both sides, or one divided by, is a different value at every
+ * width, and none here; a division by nought is an infinity.
  */
 function multiply(a: Term, b: Term, sign: 1 | -1): Linear | null {
   if (a.kind !== 'linear' || b.kind !== 'linear') return null;
-  if (a.hasPct || b.hasPct) return null;
+  if (b.hasPct) {
+    // a product commutes, and a quotient by a percentage is no share
+    if (sign === -1 || a.hasPct) return null;
+    [a, b] = [b, a];
+  }
+  const by = (n: number): number => (sign === 1 ? n * b.px : n / b.px);
   return linear(
     a.length + sign * b.length,
-    sign === 1 ? a.px * b.px : a.px / b.px,
-    0,
-    false,
+    by(a.px),
+    a.hasPct ? by(a.pct) : 0,
+    a.hasPct,
     (a.angle ?? 0) + sign * (b.angle ?? 0),
     (a.other ?? 0) + sign * (b.other ?? 0),
   );

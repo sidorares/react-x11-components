@@ -166,6 +166,26 @@ test('a property that takes one value takes nothing after a math function, and a
   },
 );
 
+test('a percentage times a length and over another is the share it comes to, which layout resolves', () => {
+  // CSS Values 4, 10.8.1: `20% * 0.5em / 1px` is 160% in a 16px font, and
+  // `20% / 0.5em * 1px` 2.5%; a quotient by a percentage is a different
+  // value at every width, and none here
+  assert.deepEqual(parseLength('calc(20% * 0.5em / 1px)', UNITS), {
+    pct: 160,
+    px: 0,
+  });
+  assert.deepEqual(parseLength('calc(20% / 0.5em * 1px)', UNITS), {
+    pct: 2.5,
+    px: 0,
+  });
+  assert.deepEqual(parseLength('calc(1px * (10% + 2px) / 1px)', UNITS), {
+    pct: 10,
+    px: 2,
+  });
+  assert.equal(parseLength('calc(52px * 1px / 10%)', UNITS), null);
+  assert.equal(parseLength('calc(10% * 10%)', UNITS), null);
+});
+
 test("a clamp()'s bound of none bounds nothing: it is the min() or the max() of the other two, as specified and as computed", () => {
   // CSS Values 5, 9.2; WPT css/css-values/clamp-length-serialize,
   // clamp-partial-serialize.tentative, clamp-length-invalid
