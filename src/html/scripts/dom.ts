@@ -59058,6 +59058,51 @@ export function installDom(
   // read before this, or behind a `typeof`.
   if (call('isolationMode') !== 'logical') delete (G as Any).SharedArrayBuffer;
 
+  // An agent that cannot block, a window's or a service worker's (HTML
+  // 8.1.2, [[CanBlock]] false), has `Atomics.wait` throw a TypeError once
+  // its arguments are checked as the runtime checks them (ECMA-262, DoWait):
+  // a page's realm runs on the application's thread, which a wait would
+  // hold for as long as the page asked. A dedicated or a shared worker's
+  // thread may block, and has the runtime's back (`__becomeWorker`).
+  const atomicsWait = Atomics.wait;
+  const typedArrayProto = Object.getPrototypeOf(Int32Array.prototype);
+  const typedArrayTag = Object.getOwnPropertyDescriptor(
+    typedArrayProto,
+    Symbol.toStringTag,
+  )!.get!;
+  const typedArrayBuffer = Object.getOwnPropertyDescriptor(
+    typedArrayProto,
+    'buffer',
+  )!.get!;
+  const objectTag = Object.prototype.toString;
+  const atomicsLoad = Atomics.load;
+  const bigIntOf = BigInt64Array.of.bind(BigInt64Array);
+  Object.defineProperty(Atomics, 'wait', {
+    value: {
+      wait(typedArray: Any, index: Any, value: Any, timeout: Any): never {
+        const tag = typedArrayTag.call(typedArray);
+        if (
+          (tag !== 'Int32Array' && tag !== 'BigInt64Array') ||
+          objectTag.call(typedArrayBuffer.call(typedArray)) !==
+            '[object SharedArrayBuffer]'
+        ) {
+          throw new TypeError(
+            'Atomics.wait takes an Int32Array or a BigInt64Array over shared memory.',
+          );
+        }
+        // the index, a RangeError where it is out of the array
+        atomicsLoad(typedArray, index);
+        if (tag === 'BigInt64Array') bigIntOf(value);
+        else void +value;
+        void +timeout;
+        throw new TypeError('Atomics.wait cannot be called in this context');
+      },
+    }.wait,
+    writable: true,
+    configurable: true,
+    enumerable: false,
+  });
+
   // What a frame's window shares with this one (`frameWindowOf`): every
   // global defined as a value, as it is before any page code runs.
   realmGlobals = Object.getOwnPropertyNames(G).flatMap((name) => {
@@ -59932,6 +59977,16 @@ export function installDom(
     // and a service worker starts no workers of its own (`Worker` is
     // `[Exposed=(Window,DedicatedWorker,SharedWorker)]`)
     if (service) delete (G as Any).Worker;
+    // where a dedicated or a shared worker may block, and a service worker
+    // may not (HTML 8.1.2, [[CanBlock]])
+    else {
+      Object.defineProperty(Atomics, 'wait', {
+        value: atomicsWait,
+        writable: true,
+        configurable: true,
+        enumerable: false,
+      });
+    }
     GEOMETRY.worker();
     // nor an `RTCCertificate`, which a message to it is a `messageerror` for
     certificatesOf = null;

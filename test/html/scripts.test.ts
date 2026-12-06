@@ -3044,6 +3044,32 @@ test('a SharedWorker that names a shared worker with other options connects to n
   );
 });
 
+test('Atomics.wait throws in a window, which cannot block, once its arguments are checked, and waits in a dedicated worker', async () => {
+  // HTML 8.1.2, [[CanBlock]]: false for a window's agent and a service
+  // worker's, true for a dedicated or a shared worker's; ECMA-262's DoWait
+  // checks its arguments before it asks whether the agent can suspend
+  // (WPT's requires-failure.https.any and requires-success.any)
+  const doc = await hosted(
+    '<p id="out"></p><script>' +
+      'var ta = new Int32Array(new WebAssembly.Memory({ shared: true, initial: 1, maximum: 1 }).buffer);' +
+      'function thrown(f) { try { f(); return "none"; } catch (e) { return e.name; } }' +
+      'var r = [thrown(function () { return Atomics.wait(ta, 0, 0, 10); }),' +
+      '  thrown(function () { return Atomics.wait(ta, 1e9, 0, 10); }),' +
+      '  thrown(function () { return Atomics.wait(new Int32Array(4), 0, 0, 10); }),' +
+      '  Atomics.wait.name, Atomics.wait.length];' +
+      'var code = "var t = new Int32Array(new WebAssembly.Memory({ shared: true, initial: 1, maximum: 1 }).buffer);' +
+      ' postMessage(String(Atomics.wait(t, 0, 0, 1)));";' +
+      'var w = new Worker(URL.createObjectURL(new Blob([code], { type: "application/javascript" })));' +
+      'w.onmessage = function (e) { r.push(e.data); document.getElementById("out").textContent = r.join("|"); };' +
+      '</script>',
+  );
+  assert.equal(
+    await settled(doc, 'out', (t) => t !== '', 15000),
+    'TypeError|RangeError|TypeError|wait|4|timed-out',
+    doc.logs.join('\n'),
+  );
+});
+
 test("a worker's constructor reads its arguments as Web IDL does: none is a TypeError, a URL that does not parse a SyntaxError, another origin's script an error event, and a SharedWorker's name a string", async () => {
   const doc = await hosted(
     '<p id="out"></p><script>' +
