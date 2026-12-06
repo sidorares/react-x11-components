@@ -69,13 +69,14 @@ export function linkOpener(
 }
 
 /** A link's target (HTML 4.6.5, "get an element's target"): its own
- *  `target`, else the document's first `<base target>`. */
+ *  `target`, else the document's first `<base target>`. An empty `target`
+ *  is none, as all three engines read it (WPT's base_multiple). */
 export function linkTarget(
   link: Element | null,
   document: Document | null,
 ): string {
   const own = link?.attribs.target;
-  if (own !== undefined) return own;
+  if (own) return own;
   const base =
     document &&
     DomUtils.findOne(

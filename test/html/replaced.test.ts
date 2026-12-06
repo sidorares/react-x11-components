@@ -2422,6 +2422,63 @@ metric(
 );
 
 metric(
+  "a <use>'s width and height size the viewport of the symbol or the <svg> it draws, and a percentage in it is of that",
+  async () => {
+    // SVG 2, 5.6.3: a symbol is drawn in a viewport its own `width` and
+    // `height` size, or the `<use>`'s over them, 100% of the viewport the
+    // `<use>` is in where neither says; and an `<svg>` a `<use>` draws
+    // takes the `<use>`'s size over its own. What is in either is of that
+    // viewport. The copy took a percentage as of the root's viewport, a
+    // symbol of no `viewBox` had no viewport at all, and an `<svg>` kept
+    // its own size whatever the `<use>` said.
+    const { result } = await renderWithBytes(
+      '<style>body{margin:0}svg{display:block}</style>' +
+        '<svg width="100" height="60"><defs>' +
+        '<symbol id="s"><rect width="100%" height="100%" fill="#00aa00"/></symbol>' +
+        '<symbol id="t" width="10" height="10"><rect width="100%" height="100%"' +
+        ' fill="#0000ff"/></symbol>' +
+        '<svg id="v" width="10" height="10"><rect width="100%" height="100%"' +
+        ' fill="#ff0000"/></svg></defs>' +
+        // the symbol is 100% of the nested viewport, and so is its rect
+        '<svg width="10" height="10" overflow="visible">' +
+        '<use href="#s"/><use href="#s" x="20" width="20" height="5"/></svg>' +
+        // a symbol's own size, and the use's over it
+        '<use href="#t" y="20"/><use href="#t" x="20" y="20" width="20"/>' +
+        // an svg's own size, and the use's over it
+        '<use href="#v" y="40"/><use href="#v" x="20" y="40" height="15"/></svg>',
+      {},
+    );
+    const ctx = result.ctx;
+    await expectPixel(ctx, 5, 5, '#00aa00', {
+      message: 'the symbol fills its viewport',
+    });
+    await expectPixel(ctx, 15, 5, '#ffffff', { message: 'and no more' });
+    await expectPixel(ctx, 35, 2, '#00aa00', { message: "the use's width" });
+    await expectPixel(ctx, 35, 7, '#ffffff', {
+      message: "and the use's height",
+    });
+    await expectPixel(ctx, 5, 25, '#0000ff', {
+      message: "the symbol's own size",
+    });
+    await expectPixel(ctx, 15, 25, '#ffffff', { message: 'and no more' });
+    await expectPixel(ctx, 35, 25, '#0000ff', {
+      message: "the use's width over it",
+    });
+    await expectPixel(ctx, 35, 35, '#ffffff', {
+      message: "and the symbol's height",
+    });
+    await expectPixel(ctx, 5, 45, '#ff0000', { message: "the svg's own size" });
+    await expectPixel(ctx, 5, 52, '#ffffff', { message: 'and no more' });
+    await expectPixel(ctx, 25, 52, '#ff0000', {
+      message: "the use's height over it",
+    });
+    await expectPixel(ctx, 35, 45, '#ffffff', {
+      message: "and the svg's width",
+    });
+  },
+);
+
+metric(
   'a drawing is cut to the clipPath its clip-path names, through a use in it as Illustrator writes one, in an image and inline',
   async () => {
     // CSS Zen Garden 215's arm in a circle: an Illustrator drawing whose

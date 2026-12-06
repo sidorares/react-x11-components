@@ -80,6 +80,9 @@ export interface PropertyRule {
   /** Its `initial-value`, or null for none, which only the universal
    *  syntax may have: the guaranteed-invalid value. */
   initial: string | null;
+  /** The cascade layer it is in, null for none: the latest layer's rule
+   *  of a name is the one that registers it (CSS Cascade 5, 6.4.3). */
+  layer?: readonly number[] | null;
 }
 
 /**
@@ -219,6 +222,8 @@ export interface Stylesheet {
     prelude: string;
     declarations: Declaration[];
     media: MediaCondition[][] | null;
+    /** Its cascade layer, as a `@property`'s (`PropertyRule.layer`). */
+    layer: readonly number[] | null;
   }[];
   /** `@font-feature-values` rules, in order (`FeatureValuesRule`). */
   featureValues?: FeatureValuesRule[];
@@ -798,7 +803,9 @@ export function parseStylesheet(
           if (face) sheet.fontFaces.push(face);
         } else if (name === 'property' && at.block !== null) {
           const registered = parseProperty(at.prelude, at.block);
-          if (registered) (sheet.properties ??= []).push(registered);
+          if (registered) {
+            (sheet.properties ??= []).push({ ...registered, layer });
+          }
         } else if (name === 'position-try' && at.block !== null) {
           // a dashed name, and of its declarations those of the properties
           // a position option sets, without `!important`
@@ -823,6 +830,7 @@ export function parseStylesheet(
             prelude: at.prelude,
             declarations: parseDeclarations(at.block),
             media,
+            layer,
           });
         } else if (
           (name === 'keyframes' || name === '-webkit-keyframes') &&

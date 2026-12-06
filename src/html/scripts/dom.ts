@@ -13853,6 +13853,119 @@ export function installDom(
   };
   /** An `SVGMatrix` of what the host answered (`svg-dom.ts`). */
   const matrixFrom = (n: number[] | null): Any => (n ? SVG.matrix(n) : null);
+  /** The elements `getIntersectionList` and its kin ask about: what SVG
+   *  calls graphics elements, that a pointer can hit. */
+  const HIT_KINDS = new Set([
+    'rect',
+    'circle',
+    'ellipse',
+    'line',
+    'polyline',
+    'polygon',
+    'path',
+    'text',
+    'image',
+    'use',
+    'foreignObject',
+  ]);
+  /** A rectangle in an `<svg>`'s user units where the document draws it, as
+   *  `[x, y, right, bottom]`, or null where the `<svg>` is laid out nowhere;
+   *  a TypeError where it is no `DOMRectReadOnly`. */
+  const svgRectDrawn = (
+    svg: Any,
+    rect: Any,
+    method: string,
+    at: number,
+  ): number[] | null => {
+    if (
+      rect === null ||
+      (typeof rect !== 'object' && typeof rect !== 'function')
+    ) {
+      throw new TypeError(
+        `Failed to execute '${method}' on 'SVGSVGElement': parameter ${at} is not of type 'DOMRectReadOnly'.`,
+      );
+    }
+    const m = svgNumbers(svg, 'screenCtm');
+    if (!m) return null;
+    const x = Number(rect.x);
+    const y = Number(rect.y);
+    const w = Number(rect.width);
+    const h = Number(rect.height);
+    const xs: number[] = [];
+    const ys: number[] = [];
+    for (const [px, py] of [
+      [x, y],
+      [x + w, y],
+      [x, y + h],
+      [x + w, y + h],
+    ]) {
+      xs.push(m[0] * px + m[2] * py + m[4]);
+      ys.push(m[1] * px + m[3] * py + m[5]);
+    }
+    return [Math.min(...xs), Math.min(...ys), Math.max(...xs), Math.max(...ys)];
+  };
+  /** Whether an element's hit box meets a drawn rectangle, or lies in it. */
+  const svgHitIn = (el: Any, drawn: number[], whole: boolean): boolean => {
+    const b = svgNumbers(el, 'hit');
+    if (!b) return false;
+    const [x, y, right, bottom] = [b[0], b[1], b[0] + b[2], b[1] + b[3]];
+    return whole
+      ? x >= drawn[0] &&
+          y >= drawn[1] &&
+          right <= drawn[2] &&
+          bottom <= drawn[3]
+      : x < drawn[2] && right > drawn[0] && y < drawn[3] && bottom > drawn[1];
+  };
+  const svgHits = (
+    svg: Any,
+    rect: Any,
+    reference: Any,
+    whole: boolean,
+    method: string,
+  ): Any[] => {
+    const drawn = svgRectDrawn(svg, rect, method, 1);
+    if (reference !== null && !(reference instanceof SVGElement)) {
+      throw new TypeError(
+        `Failed to execute '${method}' on 'SVGSVGElement': parameter 2 is not of type 'SVGElement'.`,
+      );
+    }
+    if (!drawn) return [];
+    const out: Any[] = [];
+    for (const el of wrapAll(call('query', svg._id, '*', true))) {
+      if (!(el instanceof SVGElement) || !HIT_KINDS.has(el.localName)) continue;
+      if (reference && !reference.contains(el)) continue;
+      if (svgHitIn(el, drawn, whole)) out.push(el);
+    }
+    return out;
+  };
+  const svgChecks = (
+    svg: Any,
+    element: Any,
+    rect: Any,
+    whole: boolean,
+    method: string,
+  ): boolean => {
+    if (!(element instanceof SVGElement)) {
+      throw new TypeError(
+        `Failed to execute '${method}' on 'SVGSVGElement': parameter 1 is not of type 'SVGElement'.`,
+      );
+    }
+    const drawn = svgRectDrawn(svg, rect, method, 2);
+    if (!drawn) return false;
+    if (HIT_KINDS.has(element.localName)) {
+      return svgHitIn(element, drawn, whole);
+    }
+    // a group's is every graphics element in it that is drawn, as Chromium
+    // has it (WPT's svg-checkIntersection-002)
+    let any = false;
+    for (const el of wrapAll(call('query', element._id, '*', true))) {
+      if (!(el instanceof SVGElement) || !HIT_KINDS.has(el.localName)) continue;
+      if (!svgNumbers(el, 'hit')) continue;
+      if (!svgHitIn(el, drawn, whole)) return false;
+      any = true;
+    }
+    return any;
+  };
   class SVGGraphicsElement extends SVGElement {
     get farthestViewportElement(): Any {
       let last: Any = null;
@@ -13946,6 +14059,26 @@ export function installDom(
       return wrap(
         Number(call('query', this._id, `#${cssEscape(str(id))}`, false)),
       );
+    }
+    /** The graphics elements in it a rectangle in its user units meets
+     *  (SVG 2, 5.11.2), each as a pointer could hit it (`hitBox`), in its
+     *  order, and only those in `referenceElement` where one is given. */
+    getIntersectionList(rect: Any, referenceElement: Any): Any {
+      return list(
+        svgHits(this, rect, referenceElement, false, 'getIntersectionList'),
+      );
+    }
+    /** Those of them it holds whole. */
+    getEnclosureList(rect: Any, referenceElement: Any): Any {
+      return list(
+        svgHits(this, rect, referenceElement, true, 'getEnclosureList'),
+      );
+    }
+    checkIntersection(element: Any, rect: Any): boolean {
+      return svgChecks(this, element, rect, false, 'checkIntersection');
+    }
+    checkEnclosure(element: Any, rect: Any): boolean {
+      return svgChecks(this, element, rect, true, 'checkEnclosure');
     }
     suspendRedraw(): number {
       return 1;
@@ -50283,6 +50416,23 @@ export function installDom(
     return pageSession.session;
   };
 
+  /** A link's target (HTML 4.6.5, "get an element's target"): its own
+   *  `target`, else its document's first HTML `<base target>`. An empty
+   *  `target` is none, as all three engines read it, where the text has
+   *  it the link's own (WPT's base_multiple). */
+  const linkTargetOf = (anchor: Any): string => {
+    const own = str(anchor.getAttribute('target') ?? '');
+    if (own) return own;
+    const doc = anchor.ownerDocument;
+    if (!doc) return '';
+    for (const base of Array.from(doc.querySelectorAll('base[target]'))) {
+      if ((base as Any).namespaceURI === HTML_NS) {
+        return str((base as Any).getAttribute('target') ?? '');
+      }
+    }
+    return '';
+  };
+
   const followLink = (anchor: Any, userInitiated: boolean): boolean => {
     if (!anchor.hasAttribute('href')) return true;
     // a link in a document no longer fully active, one its frame has
@@ -50314,7 +50464,7 @@ export function installDom(
       return false;
     }
     auditLink(anchor);
-    const target = anchor.getAttribute('target') ?? '';
+    const target = linkTargetOf(anchor);
     if (!/^(|_self)$/i.test(target)) {
       // a frame of this document's that the target names hears it as its
       // own navigation; a window of its group goes where it is sent, and

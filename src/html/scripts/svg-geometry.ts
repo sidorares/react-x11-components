@@ -37,6 +37,10 @@ export interface SvgMeasure {
   vertical?(el: Element): boolean;
 }
 
+/** The `<use>`s whose boxes are being worked out, which one that reaches
+ *  itself finds itself among. */
+const MEASURING_USES = new Set<Element>();
+
 /** What a drawing holds and does not draw: it is drawn by what names it. */
 const NEVER_DRAWN = /^(defs|symbol|clippath|mask|marker|pattern)$/;
 /** Whether an element is one nothing renders (SVG 2, w3c/svgwg#1018), which
@@ -44,7 +48,8 @@ const NEVER_DRAWN = /^(defs|symbol|clippath|mask|marker|pattern)$/;
 function unrendered(el: Element, measure: SvgMeasure): boolean {
   for (let at: Element | null = el; at; at = at.parent as Element | null) {
     if (!(at instanceof Element) || isSvg(at)) return measure.hidden(el);
-    if (NEVER_DRAWN.test(tag(at))) return true;
+    // what a `<use>` draws is drawn wherever it is kept
+    if (NEVER_DRAWN.test(tag(at)) && !MEASURING_USES.size) return true;
   }
   return measure.hidden(el);
 }
@@ -1156,6 +1161,47 @@ export function bboxOf(el: Element, measure: SvgMeasure): Box | null {
       const flat = /^(rect|circle|ellipse)$/.test(name);
       return flat && box && !(box.width > 0 && box.height > 0) ? null : box;
     }
+    case 'use': {
+      // what it draws, in its own user units, moved by its `x` and `y`
+      // (SVG 2, 5.6.2): a symbol's content as it stands, anything else
+      // through its own transform
+      const href = (attr(el, 'href') ?? attr(el, 'xlink:href') ?? '').trim();
+      const target = href.startsWith('#')
+        ? elementByIdIn(el, href.slice(1))
+        : null;
+      // a `<use>` that reaches itself, through what it names, draws nothing
+      if (!target || MEASURING_USES.has(el)) return null;
+      MEASURING_USES.add(el);
+      let box: Box | null = null;
+      try {
+        if (tag(target) === 'symbol') {
+          for (const kid of kids(target)) {
+            const inner = bboxOf(kid, measure);
+            if (inner) box = union(box, through(ownTransform(kid), inner));
+          }
+        } else {
+          const inner = bboxOf(target, measure);
+          if (inner) box = through(ownTransform(target), inner);
+        }
+      } finally {
+        MEASURING_USES.delete(el);
+      }
+      if (!box) return null;
+      const svg = viewportOf(el);
+      const [pw, ph] = svg ? viewportSize(svg, measure) : [0, 0];
+      const rel = relativeTo(el, measure);
+      return through(
+        [
+          1,
+          0,
+          0,
+          1,
+          length(attr(el, 'x'), em, pw, rel),
+          length(attr(el, 'y'), em, ph, rel),
+        ],
+        box,
+      );
+    }
     case 'image':
     case 'foreignobject': {
       const svg = viewportOf(el);
@@ -1237,6 +1283,99 @@ export function drawnBox(el: Element, measure: SvgMeasure): Box | null {
   return box && ctm ? through(ctm, box) : null;
 }
 
+/** The element of a tree with an `id`, the first in its order: what a
+ *  `url(#id)` in a drawing names. */
+function elementByIdIn(from: Element, id: string): Element | null {
+  let top: AnyNode = from;
+  while (top.parent) top = top.parent;
+  const walk = (node: AnyNode): Element | null => {
+    if (!('children' in node)) return null;
+    for (const kid of node.children) {
+      if (!(kid instanceof Element)) continue;
+      if (kid.attribs.id === id) return kid;
+      const found = walk(kid);
+      if (found) return found;
+    }
+    return null;
+  };
+  return walk(top);
+}
+
+/** The box two boxes share, null where they share none. */
+function overlap(a: Box, b: Box): Box | null {
+  const x = Math.max(a.x, b.x);
+  const y = Math.max(a.y, b.y);
+  const right = Math.min(a.x + a.width, b.x + b.width);
+  const bottom = Math.min(a.y + a.height, b.y + b.height);
+  return right > x && bottom > y
+    ? { x, y, width: right - x, height: bottom - y }
+    : null;
+}
+
+/** The pointer-events values that hit only what is visible. */
+const VISIBLE_HITS =
+  /^(?:visiblepainted|visiblefill|visiblestroke|visible|auto)$/;
+
+/**
+ * Where an element is drawn as `getIntersectionList`, `getEnclosureList`,
+ * `checkIntersection` and `checkEnclosure` see it (SVG 2, 5.11.2): its box
+ * in the document's CSS pixels, cut by the clip paths it and the elements
+ * around it name, each `<clipPath>`'s region the box of what it holds in
+ * the user space of what it clips. Null where a pointer could not hit it:
+ * not rendered, `pointer-events: none`, or hidden where its pointer events
+ * are only of what is visible.
+ */
+export function hitBox(el: Element, measure: SvgMeasure): Box | null {
+  if (unrendered(el, measure)) return null;
+  for (let at: AnyNode | null = el; at instanceof Element; at = at.parent) {
+    if (attr(at, 'display') === 'none') return null;
+    if (isSvg(at) && !viewportOf(at)) break;
+  }
+  const events = (
+    inheritedProperty(el, 'pointer-events') ?? 'visiblepainted'
+  ).toLowerCase();
+  if (events === 'none') return null;
+  const visibility = (
+    inheritedProperty(el, 'visibility') ?? 'visible'
+  ).toLowerCase();
+  if (VISIBLE_HITS.test(events) && visibility !== 'visible') return null;
+  let box = drawnBox(el, measure);
+  for (
+    let at: AnyNode | null = el;
+    box && at instanceof Element;
+    at = at.parent
+  ) {
+    const clip = /url\(\s*['"]?#([^'")\s]+)/i.exec(
+      ownProperty(at, 'clip-path') ?? '',
+    );
+    const path = clip ? elementByIdIn(at, clip[1]) : null;
+    if (path && tag(path) === 'clippath') {
+      let region: Box | null = null;
+      for (const kid of kids(path)) {
+        const inner = bboxOf(kid, measure);
+        if (inner) region = union(region, through(ownTransform(kid), inner));
+      }
+      const ctm = screenCtmOf(at, measure);
+      box = region && ctm ? overlap(box, through(ctm, region)) : null;
+    }
+    if (isSvg(at) && !viewportOf(at)) break;
+  }
+  return box;
+}
+
+/** A property an element sets itself, in its `style` or as an attribute,
+ *  and does not inherit: a `clip-path`. */
+function ownProperty(el: Element, name: string): string | undefined {
+  const style = attr(el, 'style');
+  if (style) {
+    const m = new RegExp(`(?:^|;)\\s*${name}\\s*:\\s*([^;!]+)`, 'i').exec(
+      style,
+    );
+    if (m) return m[1].trim();
+  }
+  return attr(el, name)?.trim();
+}
+
 /** Where a rectangle in an element, from its corner in its user units, is
  *  drawn: what a `<foreignObject>` holds, in the document's CSS pixels. */
 export function drawnWithin(
@@ -1293,6 +1432,8 @@ export function svgAnswer(
       return box(unrendered(el, measure) ? null : bboxOf(el, measure));
     case 'drawn':
       return box(drawnBox(el, measure));
+    case 'hit':
+      return box(hitBox(el, measure));
     case 'ctm':
       return ctmOf(el, measure);
     case 'screenCtm':

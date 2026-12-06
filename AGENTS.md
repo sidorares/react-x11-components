@@ -8773,6 +8773,19 @@ among them, is `SvgView`'s; `<Html>`'s part is to keep them: `svgPaint`
 takes them from a rule, and nothing between the cascade and the copy turns
 one into a colour.
 
+**A percentage in the copy is of the viewport it is drawn in** (`viewport`
+in `copyTree`): `SvgView` reads one in a shape as the number before it, so
+the copy works each out, and a nested `<svg>`, and a symbol's or an
+`<svg>`'s viewport a `<use>` makes, is the viewport for what it holds while
+it is copied (`nestedViewport`). A `<symbol>` has no viewport where it
+stands, only where a `<use>` draws it, so its percentages are left as they
+are there (`inSymbol`), and a `<use>` of one that holds any is drawn from a
+copy at the `<use>` (`holdsPercent`). An `<svg>` a `<use>` sizes is copied
+at the `<use>`'s size and without its id (`resizing`), or `SvgView` finds the
+copy in place of the original for the next `<use>`. **Anything new that
+copies an element with a viewport sets `viewport` for what it holds**, or a
+`width="100%"` in it is the outermost drawing's width.
+
 **What a `<foreignObject>` holds is a document of its own, which the
 drawing paints.** Its HTML is a `BoxTree` of its own (`ForeignObject`,
 `BoxTree.foreign`, by the object): built by a builder of its own inside
@@ -10476,6 +10489,16 @@ place asks, so one that tests the pointer or the focus builds the boxes
 again on a change of it (`Cascade._noteEdge`); and they are compiled as the
 sheets are read, so the cascade's css-select adapter exists before the
 first sheet does.
+
+**A `:has()` in a `:host` compound asks what the host's shadow tree holds**
+(`_hostHas`, Selectors 4, 3.6): `:host:has(> .c)` is a child at the tree's
+top, and no `:has()` alone matches the featureless host. So the walk up
+from a change for the `:has()`s it answers goes on from a tree's top to its
+host where an edge rule is in force (`spreadAnchors`' `crossing`), and an
+edge rule's `:host-context(X)` is read for its keys as `:is(X *, X)`
+(`hostContextAround`): read as `:is(X)`, its anchor asked the host for an X
+an element around it has. **Anything new that walks up from a change for
+an edge rule goes on to the host the same way.**
 
 **A rule's text stands alone.** A `<style>`'s rules are kept as text and
 written back as the element's text, one after another (`_writeSheets`), and a
