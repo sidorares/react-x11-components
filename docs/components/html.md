@@ -8913,6 +8913,12 @@ that view's `viewBox`, `preserveAspectRatio` and `transform()` in place of the
 root's, and the image's natural ratio is the view's (SVG 2, 16.1.3); a
 `viewBox` that is no view keeps the root's, and one of no width or height
 draws nothing.
+A spatial media fragment, `#xywh=x,y,w,h` in whole pixels or
+`#xywh=percent:…`, cuts the image to that region of its natural size, or of
+its `viewBox` or 300 by 150 where it has none, and the region is its natural
+size; the last of several `&`-separated wins, one past the image's edge is
+cut to it, and a fragment with an `svgView()` in it is neither (Media
+Fragments URI 1.0, 4.2.2).
 XHTML's `<svg:svg>`, under a prefix declared for the SVG namespace, is the
 same element.
 A drawing `SvgView` cannot read — a colour it does not know, such as a root's
