@@ -851,14 +851,18 @@ export function layoutGrid(
   // no height reaches is measured once: its sizes are as they were. The grid
   // stays as tall as the first rows made it, as in Chromium, what the second
   // ones add running past it.
-  if (!givenCols && items.some(takingHeight)) {
+  // — and an item of a subgrid of its columns, whose height is what the
+  // subgrid's rows gave it (`subgridTakers`)
+  const takers = givenCols ? [] : subgridTakers(items, cut);
+  if (!givenCols && (items.some(takingHeight) || takers.length)) {
     sizedRows = { heights, tops };
     const again: { item: Item; base: number; serial: number }[] = [];
-    for (const item of items) {
-      if (!takingHeight(item)) continue;
+    const heightOf = new Map<Item, number>();
+    for (const { item, tall } of takers) heightOf.set(item, tall);
+    for (const item of [...items.filter(takingHeight), ...heightOf.keys()]) {
       const child = item.box;
       const base = child.percentHeightBase;
-      child.percentHeightBase = spanBefore(item);
+      child.percentHeightBase = heightOf.get(item) ?? spanBefore(item);
       // and an orthogonal item not stretched down its area has the area's
       // height for the room its lines wrap in, which it fits its content to
       // (CSS Writing Modes 4, 7.3)
@@ -908,6 +912,8 @@ export function layoutGrid(
     if (item.row >= cut) continue;
     const child = item.box;
     const tall = extent(heights, tops, item.row, item.rows);
+    // what a parent whose columns these are sizes them again with
+    if (givenCols) AREA_HEIGHT.set(child, tall);
     if (Object.is(child.percentHeightBase, tall)) continue;
     if (!percentOwn(child) && !stretchLimited(child)) {
       // one that is moved by it is laid out no other way
@@ -1267,6 +1273,46 @@ interface Subgrid {
   rows: SubgridAxis | null;
 }
 
+/** The height of the area a subgrid of its parent's columns last laid an
+ *  item out in, its own rows' or rows it takes from its parent: what the
+ *  item's height is when the parent sizes its columns again with it
+ *  (`subgridTakers`). */
+const AREA_HEIGHT = new WeakMap<Box, number>();
+
+/**
+ * The items of a grid's subgrids of its columns, at any depth, that may be
+ * wider for the height their rows give them — an orthogonal flow, a ratio —
+ * and that height, which their subgrid's layout recorded (`AREA_HEIGHT`).
+ * A subgrid's rows that are its own are sized by its layout, which the
+ * parent's first sizing of its columns comes before, so such an item is
+ * measured there with no height and is measured again here with its row's
+ * (CSS Grid 2, 9; CSS Grid 1, 12.1, steps 3 and 4).
+ */
+function subgridTakers(
+  items: Item[],
+  until: number,
+): { item: Item; tall: number }[] {
+  const out: { item: Item; tall: number }[] = [];
+  const into = (item: Item): void => {
+    const inner = SUBGRIDS.get(item.box)?.cols?.items;
+    if (!inner) return;
+    for (const it of inner) {
+      if (SUBGRIDS.get(it.box)?.cols) {
+        into(it);
+        continue;
+      }
+      const child = it.box;
+      if (!takesHeight(child) && !orthogonalAuto(child)) continue;
+      const tall = AREA_HEIGHT.get(child);
+      if (tall !== undefined && Number.isFinite(tall)) {
+        out.push({ item: it, tall });
+      }
+    }
+  };
+  for (const item of items) if (item.row < until) into(item);
+  return out;
+}
+
 /** The subgrids among a grid's items, each with what the grid hands it
  *  (`SubgridAxis`), by box; set by the grid's layout for its items alone,
  *  and none for a box that is no subgrid. */
@@ -1416,7 +1462,7 @@ function planGrid(
   // an item placed past the explicit grid makes tracks of its own
   const widest = items.reduce(
     (n, item) => Math.max(n, item.col + item.cols),
-    Math.max(1, leadCols + explicitCols),
+    Math.max(items.length > 0 ? 1 : 0, leadCols + explicitCols),
   );
   while (cols.length < widest) {
     cols.push(autoCol(cols.length - leadCols - template.tracks.length));

@@ -37,6 +37,12 @@ import { Cascade } from '../../src/html/css/cascade.js';
 import { parseShapeFunction } from '../../src/html/css/shape-function.js';
 import { parseAngle } from '../../src/html/css/transform.js';
 import {
+  LARGEST,
+  parseMath,
+  parseMathFactor,
+  parseMathNumberWith,
+} from '../../src/html/css/calc.js';
+import {
   composeShorthand,
   expandShorthand,
   specifiedValue,
@@ -599,9 +605,10 @@ test('calc() and its kin come down to pixels and a percentage of what layout kno
   // `+` and `-` want white space on both sides
   assert.strictEqual(len('calc(1px+2px)'), null);
   assert.strictEqual(len('calc(100% -1px)'), null);
-  // a number is no length, and a division by zero no value
+  // a number is no length, and a division by zero an infinity, the
+  // largest length there is (CSS Values 4, 10.9), as `el.style` reads it
   assert.strictEqual(len('calc(1 + 2)'), null);
-  assert.strictEqual(len('calc(10px / 0)'), null);
+  assert.strictEqual(len('calc(10px / 0)'), LARGEST);
   assert.strictEqual(parseNumber('calc(1 + 0.5)'), 1.5);
   // a length over a length is a number (CSS Values 4, 10.9.1), where its
   // units are absolute: nothing says what an em is in a number
@@ -609,7 +616,7 @@ test('calc() and its kin come down to pixels and a percentage of what layout kno
   assert.strictEqual(parseNumber('calc(1in / 1px + 1pt / 1pt)'), 97);
   assert.strictEqual(parseNumber('calc(1em / 1px)'), null);
   assert.strictEqual(parseNumber('calc(10% / 1px)'), null);
-  assert.strictEqual(parseNumber('calc(1px / 0px)'), null);
+  assert.strictEqual(parseNumber('calc(1px / 0px)'), LARGEST);
   assert.strictEqual(parseNumber('calc(1px)'), null);
   // and a length again where another scales it
   assert.strictEqual(len('calc(100px / 4px * 1em)'), 500);
@@ -722,6 +729,81 @@ metric('z-index is an integer, and a calc() rounds to one', async () => {
   assert.strictEqual(z('b'), 2);
   assert.strictEqual(z('c'), -1);
 });
+
+test("a calculation keeps its type: a length's powers, and a length where the value is a number, an angle, a factor or a time", () => {
+  // CSS Values 4, 10.8.1. A term was a length or a number, so a length
+  // times a length was no value, and a length in a number's calculation
+  // was read in absolute units alone: `sign(1em - 1px)` made a scale, a
+  // rotate, a zoom and a z-index invalid (WPT's css-values signs, trig and
+  // typed arithmetic tests, and css-viewport's zoom)
+  const px = (token: string) => {
+    const m = /^(-?[\d.]+)px$/.exec(token);
+    return m ? Number(m[1]) : null;
+  };
+  // the element's lengths: an em of 20px and a rem of 16px
+  const lengths = (token: string) => {
+    const m = /^(-?[\d.]+)(px|em|rem)$/.exec(token);
+    if (!m) return null;
+    return Number(m[1]) * (m[2] === 'em' ? 20 : m[2] === 'rem' ? 16 : 1);
+  };
+  assert.strictEqual(parseMath('calc((0px * 0px - 2px * 3px) / 1px)', px), -6);
+  assert.strictEqual(parseMath('calc(2px * 3px)', px), null, 'an area');
+  assert.strictEqual(parseMath('calc(10% * 1px / 1px)', px), null);
+  assert.strictEqual(parseMathNumberWith('calc(10em / 1rem)', lengths), 12.5);
+  assert.strictEqual(
+    parseMathFactor('calc(sign(1em - 1px) * 2)', lengths),
+    2,
+    'a scale or a zoom by a length',
+  );
+  assert.strictEqual(parseMathFactor('calc(100% - 50%)'), 0.5);
+  assert.strictEqual(parseMathFactor('min(50%, 80%)'), 0.5);
+  assert.strictEqual(parseMathFactor('calc(sign(5px - 10px) * 0.5)'), -0.5);
+  assert.strictEqual(parseMathFactor('calc(1 + 10%)'), null);
+  assert.strictEqual(
+    parseAngle('calc(180deg * sign(1em - 1px))', true, {
+      em: 20,
+      rem: 16,
+      vw: 1000,
+      vh: 500,
+      scale: 1,
+    }),
+    180,
+  );
+  // a division by nought is an infinity, the largest there is (10.9)
+  assert.strictEqual(
+    parseMathNumberWith('calc(1 / sign(1em - 20px))', lengths),
+    LARGEST,
+  );
+  // and a time with a length in it, read where the caller says how
+  const ms = (token: string) => {
+    const m = /^(-?[\d.]+)(ms|s)$/.exec(token);
+    return m ? Number(m[1]) * (m[2] === 's' ? 1000 : 1) : null;
+  };
+  assert.strictEqual(
+    parseMath('calc(1s * sign(1em - 1px))', ms, null, lengths),
+    1000,
+  );
+});
+
+metric(
+  'a z-index, a scale, a rotate and a zoom read a length in a calculation in the units of the element',
+  async () => {
+    const { el } = await renderWithBytes(
+      '<div style="font-size:20px">' +
+        '<p id="z" style="position:relative;z-index:calc(10em / 1px)">z</p>' +
+        '<p id="s" style="scale:calc(sign(1em - 1px) * 2)">s</p>' +
+        '<p id="r" style="rotate:calc(90deg * sign(1em - 1px))">r</p>' +
+        '<p id="o" style="zoom:calc(sign(1em - 1px) * 2)">o</p></div>',
+      {},
+    );
+    const style = (id: string) =>
+      (boxOf(el, id) as unknown as { style: Record<string, unknown> }).style;
+    assert.strictEqual(style('z').zIndex, 200, '200px over a pixel');
+    assert.deepStrictEqual(style('s').scale, [2, 2, 1]);
+    assert.deepStrictEqual(style('r').rotate, { kind: 'rotate', angle: 90 });
+    assert.strictEqual(style('o').zoom, 2);
+  },
+);
 
 metric(
   'a custom property is inherited, and a var() reads it before the declaration is',

@@ -6808,6 +6808,8 @@ free are looked for from the first of them (7.5); grid lanes make them along
 their lanes the same way.
 An item's grid area is its containing block, so a relatively positioned item's
 percentage offsets are of its area, across as well as down (CSS Grid 1, 6.2).
+A grid with no item in its flow and no explicit track on an axis has no track
+on it, whatever its `grid-auto-columns` or `grid-auto-rows` say.
 It sizes its columns and its rows by the track sizing algorithm: an item
 spanning several tracks grows the ones its content sizes, and the `fr` rows of
 a grid with a height or a `min-height` fill it, which puts a page's footer at
@@ -6930,6 +6932,11 @@ those its own areas give.
 It has no tracks past the ones it spans: an item placed past its last line is
 pulled back into the last track.
 Subgrids nest.
+An item of a subgrid of the columns whose width turns on its height, a
+vertical item or one with a ratio, is measured again for the parent's columns
+at the height the subgrid's rows gave it, those the subgrid sizes itself as
+much as those it takes from its parent, once the subgrid has sized them (CSS
+Grid 1, 12.1, steps 3 and 4); grid lanes do not yet.
 A box with layout or paint containment, and an item of a box that is no grid,
 is no subgrid, and its template on that axis is `none`.
 `getComputedStyle` reads a grid container's `grid-template-columns` and
@@ -9915,6 +9922,13 @@ counts for nothing there and the length stands:
 The constants `pi`, `e`, `infinity` and `NaN` are read, and a calculation that
 comes to no finite number is what a browser makes of it: NaN is nought, and an
 infinity the largest length there is.
+A calculation has the type CSS Values 4 gives it: `2px * 3px / 1px` is a
+length, a length over a length a number, and a division by nought an infinity.
+A length in the calculation of a number, an angle or a factor is in the
+element's units, so `calc(sign(1em - 1px) * 2)` is a `scale`, a `zoom` or a
+`z-index`, and `calc(90deg * sign(1em - 1px))` a `rotate`.
+A percentage times anything but a number is no value yet, since it is a
+different value at every width, and so is a length in a time.
 A value that is one math function is read, as a page's `el.style` keeps it,
 with every function of CSS Values 4 — the stepped value, trigonometric,
 exponential and sign-related ones with `calc()` and the comparisons — type
