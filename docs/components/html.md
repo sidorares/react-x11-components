@@ -3797,7 +3797,18 @@ the markers, `cx` to `ry`, a path's `d` as `path("…")`, and the rest, for ever
 element, and `el.style` keeps each in its canonical form. The attributes of
 CSS's own properties that SVG has as presentation attributes, `color`,
 `opacity`, `display`, `visibility` and the font's among them, are
-declarations of them on any SVG element (`presentationHints`). What an SVG
+declarations of them on any SVG element (`presentationHints`).
+So are `filter`, `mask`, `overflow`, `transform-origin`, `white-space`,
+`text-overflow`, `font-size-adjust` and `baseline-shift`.
+`transform` is one on every SVG element but a `<foreignObject>`, whose the
+drawing turns its HTML by, spelled `gradientTransform` on a gradient and
+`patternTransform` on a pattern, where the other spellings are nothing.
+`width` and `height` are ones on a rectangle, an image, a `<foreignObject>`
+and the outermost `<svg>` alone (svgwg#1057), and an animation element's
+`fill` is SMIL's and no paint.
+An inline `<svg>`'s `overflow="visible"` so shows what it draws past its
+box, over the UA sheet's `hidden`.
+What an SVG
 property's value is while a CSS animation or transition runs on it is not
 worked out: it reads the value at rest.
 

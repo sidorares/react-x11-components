@@ -508,6 +508,21 @@ export const SVG_PROPERTIES: Readonly<Record<string, SvgProperty>> = {
   'vector-effect': keywordProperty(false, 'none', 'non-scaling-stroke'),
   'mask-type': keywordProperty(false, 'luminance', 'alpha'),
   'buffered-rendering': keywordProperty(true, 'auto', 'dynamic', 'static'),
+  // the property SVG 1.1 turned a vertical line's glyphs by, which CSS
+  // Writing Modes 4, 9.1 keeps for its presentation attribute: `auto` or a
+  // quarter turn, a bare number in degrees. Chromium has none, so this is
+  // WebKit's reading of it
+  'glyph-orientation-vertical': {
+    inherited: true,
+    initial: 'auto',
+    specified(value) {
+      const v = value.trim().toLowerCase();
+      if (v === 'auto') return v;
+      const m = /^(0|90)(?:deg)?$/.exec(v);
+      return m ? `${m[1]}deg` : null;
+    },
+    computed: (specified) => specified,
+  },
   cx: lengthProperty('0px', false),
   cy: lengthProperty('0px', false),
   x: lengthProperty('0px', false),
@@ -619,8 +634,20 @@ const GEOMETRY_ON: Record<string, ReadonlySet<string>> = {
  *  properties', which are each on the elements they size. */
 export function presentsProperty(tag: string, prop: string): boolean {
   const on = GEOMETRY_ON[prop];
-  return on ? on.has(tag.toLowerCase()) : prop in SVG_PROPERTIES;
+  if (on) return on.has(tag.toLowerCase());
+  // an animation element's `fill` says what it holds at its end, and is no
+  // paint of it (SVG 2, 6.6)
+  if (prop === 'fill' && ANIMATIONS.has(tag.toLowerCase())) return false;
+  return prop in SVG_PROPERTIES;
 }
+
+/** The animation elements, whose `fill` is SMIL's (`presentsProperty`). */
+const ANIMATIONS = new Set([
+  'animate',
+  'animatemotion',
+  'animatetransform',
+  'set',
+]);
 
 /** The `marker` shorthand's three, each its value. */
 export const MARKER_LONGHANDS = ['marker-start', 'marker-mid', 'marker-end'];

@@ -14892,6 +14892,14 @@ const SVG_CSS_HINTS = new Set([
   'pointer-events',
   'writing-mode',
   'clip-path',
+  'filter',
+  'mask',
+  'overflow',
+  'transform-origin',
+  'white-space',
+  'text-overflow',
+  'font-size-adjust',
+  'baseline-shift',
 ]);
 /** Those of them a bare number of which is a length in user units, as a
  *  presentation attribute reads it (`svgAttributeLengths`). */
@@ -14900,7 +14908,19 @@ const SVG_LENGTH_HINTS = new Set([
   'letter-spacing',
   'word-spacing',
   'clip-path',
+  'transform-origin',
+  'baseline-shift',
 ]);
+/** What a `<foreignObject>`'s attributes say that the drawing does for it:
+ *  it hands the object's HTML a context already turned, masked and
+ *  filtered (`ForeignPainter`, `DrawingFilter`), so on the box the HTML is
+ *  laid out in they would turn, mask or filter it twice. Its `overflow` is
+ *  its own hint (`presentationHints`). */
+const FOREIGN_DRAWN = new Set(['filter', 'mask', 'overflow']);
+/** The elements an attribute names the size of (SVG 2, 6.6's `width` and
+ *  `height`): a rectangle, an image and a `<foreignObject>`, and an `<svg>`
+ *  where it is the outermost one, which its own branch has. */
+const SIZED_BY_ATTRIBUTES = new Set(['rect', 'image', 'foreignobject']);
 const SVG_NAMESPACE = 'http://www.w3.org/2000/svg';
 
 /** Whether an element's direction is its text's: `dir=auto`, or a <bdi>
@@ -15129,13 +15149,18 @@ function presentationHints(
       }
     }
   } else if (tag === 'svg') {
-    // an SVG's are CSS lengths of their own, units and all (SVG 2, 5.1.1)
-    const width = attr(el, 'width');
-    const w = width ? svgSizeHint(width) : null;
-    if (w) push('width', w);
-    const height = attr(el, 'height');
-    const h = height ? svgSizeHint(height) : null;
-    if (h) push('height', h);
+    // an SVG's are CSS lengths of their own, units and all (SVG 2, 5.1.1),
+    // where it is the outermost one: an `<svg>` inside another is sized by
+    // its attributes alone, which are no presentation attributes there
+    // (svgwg#1057), as every engine has them
+    if (outermostSvg(el)) {
+      const width = attr(el, 'width');
+      const w = width ? svgSizeHint(width) : null;
+      if (w) push('width', w);
+      const height = attr(el, 'height');
+      const h = height ? svgSizeHint(height) : null;
+      if (h) push('height', h);
+    }
     // and its `transform` is the `transform` property's, on its CSS box,
     // under every rule (SVG 2, 8.5, CSS Transforms 1, 13): read in SVG's own
     // grammar, which has no units, and none for a list that is none of
@@ -15166,6 +15191,7 @@ function presentationHints(
     if (!SVG_CSS_HINTS.has(name)) continue;
     svg ??= namespaceOf(el) === SVG_NAMESPACE;
     if (!svg) break;
+    if (tag === 'foreignobject' && FOREIGN_DRAWN.has(name)) continue;
     const value = el.attribs[name].trim();
     if (value && !hasVar(value)) {
       push(
@@ -15174,12 +15200,40 @@ function presentationHints(
       );
     }
   }
+  // its `transform` is the `transform` property's (SVG 2, 8.5), spelled
+  // `gradientTransform` on a gradient and `patternTransform` on a pattern,
+  // and the other spellings nothing; the outermost `<svg>`'s is its box's,
+  // above, and a `<foreignObject>`'s the drawing's to turn what it holds by
+  const turn =
+    tag === 'lineargradient' || tag === 'radialgradient'
+      ? (el.attribs.gradientTransform ?? el.attribs.gradienttransform)
+      : tag === 'pattern'
+        ? (el.attribs.patternTransform ?? el.attribs.patterntransform)
+        : tag === 'svg' || tag === 'foreignobject'
+          ? undefined
+          : el.attribs.transform;
+  if (turn !== undefined && (svg ??= namespaceOf(el) === SVG_NAMESPACE)) {
+    const css = svgTransformCss(turn);
+    if (css !== 'none') push('transform', css);
+  }
+  // and the size of a rectangle, an image and a `<foreignObject>` is its
+  // `width` and `height` properties', units and all
+  if (SIZED_BY_ATTRIBUTES.has(tag)) {
+    for (const prop of ['width', 'height']) {
+      const value = attr(el, prop);
+      if (value === undefined) continue;
+      if (!(svg ??= namespaceOf(el) === SVG_NAMESPACE)) break;
+      const v = value.trim();
+      const size = /^auto$/i.test(v) ? 'auto' : svgSizeHint(v);
+      if (size) push(prop, size);
+    }
+  }
   if (tag === 'foreignobject') {
     // what it holds is cut to it, as SVG's UA sheet has it (SVG 2,
     // appendix D) — a hint and not a rule of the UA sheet's, since a type
     // selector here matches no element with a capital in its name — unless
     // its `overflow` attribute, a presentation attribute, says otherwise
-    push('overflow', attr(el, 'overflow') ?? 'hidden');
+    push('overflow', attr(el, 'overflow')?.trim() || 'hidden');
   }
 
   if (tag === 'table') {
@@ -15604,6 +15658,17 @@ const SVG_LENGTH =
  * `height="50%"` is a percentage of the containing block like a style's.
  * A bare number is pixels; null for what CSS would not parse.
  */
+/** Whether an `<svg>` is an outermost one (SVG 2, 5.1.2): not in another
+ *  SVG element, or straight in a `<foreignObject>`, whose HTML it is. */
+function outermostSvg(el: Element): boolean {
+  const parent = el.parent;
+  if (!parent || parent.type !== 'tag') return true;
+  return (
+    namespaceOf(parent as Element) !== SVG_NAMESPACE ||
+    tagOf(parent) === 'foreignobject'
+  );
+}
+
 function svgSizeHint(value: string): string | null {
   const v = value.trim();
   if (/^[+-]?(?:\d+\.?\d*|\.\d+)(?:e[+-]?\d+)?%$/i.test(v)) return v;
