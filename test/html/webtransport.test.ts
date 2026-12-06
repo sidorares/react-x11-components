@@ -560,12 +560,14 @@ test('a worker’s sessions are carried across its thread over the page’s seam
     ]);
     server = s;
     // a stream of the server's, as WPT's echo handler opens one with the
-    // session
-    setTimeout(() => {
+    // session: once it is established, where a 10 ms timer opened it, and
+    // ran before the session's own 1 ms one wherever the test's polling had
+    // a 10 ms timer armed a little earlier
+    s.onReady = () => {
       const st = s.open(false);
       st.send(new TextEncoder().encode('from the server'));
       st.end();
-    }, 10);
+    };
   });
   const worker =
     'function log() { postMessage([].slice.call(arguments).join("|")); }' +
@@ -618,6 +620,44 @@ test('a worker’s sessions are carried across its thread over the page’s seam
   // the worker's send group, mapped to the session's own number
   assert.equal(s.streams[1].priority.sendGroup, 1);
   assert.deepEqual(s.closedWith, { closeCode: 9, reason: 'bye' });
+});
+
+test('a stream the server opens before the session is established reaches the page once it is, in a window and in its worker', async () => {
+  // a seam may tell of a stream before the session's `ready`: from inside
+  // `connect`, or a turn after it, as a connection may have one that came
+  // before the CONNECT's response, and as this file's worker test did where
+  // its server's 10 ms timer ran before the session's 1 ms one (Node runs a
+  // list of timers armed earlier first, with every timer due in it)
+  const transport = new FakeTransport((s) => {
+    const open = () => {
+      const st = s.open(false);
+      st.send(new TextEncoder().encode(s.request.url.slice(-6)));
+      st.end();
+    };
+    s.accept();
+    if (s.request.url.endsWith('during')) open();
+    else queueMicrotask(open);
+  });
+  const read =
+    'function read(where, say) { var wt = new WebTransport("https://wt.test/" + where);' +
+    '  wt.incomingUnidirectionalStreams.getReader().read().then(async function (r) {' +
+    '    var t = ""; for await (var c of r.value) t += new TextDecoder().decode(c); say(where + "|" + wt.reliability + "|" + t);' +
+    '  }).catch(function (e) { say(where + "|failed|" + e.name); }); }';
+  const worker =
+    read + 'read("during", postMessage); read("before", postMessage);';
+  const p = await page(
+    LOG +
+      read +
+      'read("during", function (m) { log("page", m); }); read("before", function (m) { log("page", m); });' +
+      `var source = ${JSON.stringify(worker)};` +
+      'var w = new Worker(URL.createObjectURL(new Blob([source], { type: "text/javascript" })));' +
+      'w.onmessage = function (e) { log("worker", e.data); };',
+    transport,
+  );
+  for (const who of ['page', 'worker']) {
+    assert.equal(await p.until(`${who}|during|`), 'supports-unreliable|during');
+    assert.equal(await p.until(`${who}|before|`), 'supports-unreliable|before');
+  }
 });
 
 test('a worker’s stream closed and aborted in one task ends in RESET_STREAM alone, as a window’s does', async () => {

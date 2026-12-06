@@ -98,7 +98,9 @@ export interface WebTransportSessionEvents {
   closed(closeCode: number, reason: string): void;
   /** A datagram arrived. */
   datagram(bytes: Uint8Array): void;
-  /** The server opened a stream. */
+  /** The server opened a stream. It may be told before `ready`, as a
+   *  connection may have one before the CONNECT's response, and the page
+   *  hears of it once the session is established. */
   stream(stream: WebTransportStreamLike, bidirectional: boolean): void;
 }
 

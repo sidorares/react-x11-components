@@ -75,6 +75,10 @@ interface Session {
   /** What is asked of it while it is being established. */
   waiting: (() => void)[];
   streams: Set<number>;
+  /** The streams the seam told of while it was being established, which
+   *  the page hears of once it is: a seam may have one first, and a stream
+   *  keeps what arrives before it is listened to. */
+  early: [WebTransportStreamLike, boolean][];
 }
 
 interface Stream {
@@ -263,6 +267,7 @@ export class PageTransports {
       stats: null,
       waiting: [],
       streams: new Set(),
+      early: [],
     };
     this._sessions.set(id, s);
     const url = String(raw.url ?? '');
@@ -367,6 +372,9 @@ export class PageTransports {
                 responseHeaders: responseHeadersOf(info.responseHeaders),
               },
             ]);
+            for (const [stream, bidirectional] of s.early.splice(0)) {
+              this._incoming(s, stream, bidirectional);
+            }
           },
           failed: (message) => {
             void this._snapshot(s).finally(() => fail(String(message)));
@@ -393,9 +401,16 @@ export class PageTransports {
             this._tell('__wtDatagram', [id, base64Of(bytes)]);
           },
           stream: (stream, bidirectional) => {
+            // one told before the session is established waits for it,
+            // where it was dropped and the page waited for it for good: a
+            // worker's relay can tell a stream before `ready`, and so can a
+            // connection that had it before the CONNECT's response
+            if (s.state === 'connecting') {
+              s.early.push([stream, bidirectional]);
+              return;
+            }
             if (s.state !== 'connected') return;
-            const sid = this._adopt(s, stream);
-            this._tell('__wtIncoming', [id, sid, bidirectional]);
+            this._incoming(s, stream, bidirectional);
           },
         },
       );
@@ -450,6 +465,16 @@ export class PageTransports {
       );
     }
     close();
+  }
+
+  /** A stream the server opened, told to the page. */
+  private _incoming(
+    s: Session,
+    stream: WebTransportStreamLike,
+    bidirectional: boolean,
+  ): void {
+    const sid = this._adopt(s, stream);
+    this._tell('__wtIncoming', [s.id, sid, bidirectional]);
   }
 
   private _adopt(s: Session, stream: WebTransportStreamLike): number {
