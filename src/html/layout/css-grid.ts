@@ -1767,10 +1767,12 @@ export function lanesSubgridItems(
   for (const child of inFlow(box)) {
     if (!heights) resolveEdges(child, 0);
     const s = child.style;
-    const [given, wanted] = rows
-      ? placement(s.gridRowStart, s.gridRowEnd, lines)
-      : placement(s.gridColumnStart, s.gridColumnEnd, lines);
-    const span = Math.min(wanted, n);
+    const [first, wanted] = rows
+      ? placement(s.gridRowStart, s.gridRowEnd, lines, true)
+      : placement(s.gridColumnStart, s.gridColumnEnd, lines, true);
+    const [given, cut] =
+      first === null ? [null, wanted] : fromFirstLine(first, wanted);
+    const span = Math.min(cut, n);
     const start = given === null ? null : Math.min(given, n - span);
     if (!heights) {
       laneSubgrid(
@@ -2332,11 +2334,16 @@ function place(
   const placed = boxes.map((box) => {
     const style = box.style;
     const [col, colSpan] = clampTo(
-      placement(style.gridColumnStart, style.gridColumnEnd, cols),
+      placement(
+        style.gridColumnStart,
+        style.gridColumnEnd,
+        cols,
+        colLimit !== null,
+      ),
       colLimit,
     );
     const [row, rowSpan] = clampTo(
-      placement(style.gridRowStart, style.gridRowEnd, rows),
+      placement(style.gridRowStart, style.gridRowEnd, rows, rowLimit !== null),
       rowLimit,
     );
     return byColumn
@@ -2428,8 +2435,23 @@ function clampTo(
 ): [number | null, number] {
   if (limit === null) return [start, span];
   if (start === null) return [null, Math.min(span, limit)];
+  [start, span] = fromFirstLine(start, span);
   if (start >= limit) return [limit - 1, 1];
   return [start, Math.min(span, limit - start)];
+}
+
+/**
+ * An area on an axis of a subgrid that starts before its first line, as a
+ * span counted back past it to a name does: cut at the first line, one
+ * track where it ends before it (CSS Grid 2, 9), as one past its last line
+ * is cut at that. It was moved along whole, as in a grid with no tracks
+ * before its first line, and `span b 2 / b 2` ended a track late (WPT's
+ * subgrid/line-names-004). Its placement is asked for the line before the
+ * first (`placement`'s `before`).
+ */
+export function fromFirstLine(start: number, span: number): [number, number] {
+  if (start >= 0) return [start, span];
+  return [0, Math.max(1, span + start)];
 }
 
 /** A track's minimum or maximum where it is a length or a percentage of
