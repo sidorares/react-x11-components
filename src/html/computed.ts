@@ -44,6 +44,7 @@ import {
   fontVariantPartText,
   fontVariantText,
   physicalSide,
+  positionCountsOf,
   urlOf,
 } from './css/style.js';
 import type { CounterChange } from './css/content.js';
@@ -2551,6 +2552,17 @@ function eachLayer<T>(
   return (list ?? [one]).map(text).join(', ');
 }
 
+/** The layers' positions as long as one axis was given. */
+function axisList(
+  style: ComputedStyle,
+  axis: 0 | 1,
+): readonly (readonly [Len, Len])[] | null {
+  const pairs = style.backgroundPositions;
+  if (!pairs) return pairs;
+  const n = positionCountsOf(pairs)[axis];
+  return n < pairs.length ? pairs.slice(0, n) : pairs;
+}
+
 /** The first layer's position, which a style keeps apart from the list. */
 function positionOf(style: ComputedStyle): readonly [Len, Len] {
   return [style.backgroundPositionX, style.backgroundPositionY];
@@ -2826,12 +2838,14 @@ const SHORTHANDS: Record<string, Composer> = {
       positionOf(style),
       ([x, y]) => `${len(x, scale)} ${len(y, scale)}`,
     ),
+  // each axis as long as it was written, which the list of pairs is not
+  // where the other was given more (`positionCountsOf`)
   'background-position-x': (all, style, scale) =>
-    eachLayer(all, style.backgroundPositions, positionOf(style), ([x]) =>
+    eachLayer(all, axisList(style, 0), positionOf(style), ([x]) =>
       len(x, scale),
     ),
   'background-position-y': (all, style, scale) =>
-    eachLayer(all, style.backgroundPositions, positionOf(style), ([, y]) =>
+    eachLayer(all, axisList(style, 1), positionOf(style), ([, y]) =>
       len(y, scale),
     ),
   // a mask layer's longhands (CSS Masking 1, 7), a value a layer, composed
