@@ -2596,6 +2596,72 @@ function placesByPercent(shapes: ShapeStyles | null): boolean {
   return false;
 }
 
+/** A `style` that may declare a geometry property (`GEOMETRY_OF`). */
+const GEOMETRY_IN_STYLE = /(?:^|;)\s*(?:x|y|width|height|cx|cy|r|rx|ry|d)\s*:/i;
+
+/** The geometry properties a `style` declares, as the attributes `SvgView`
+ *  reads, over a rule's (`placeBy`): `auto` takes the attribute away, and a
+ *  `path()` is its path data. Only those of the element's own geometry. */
+function styleGeometry(attribs: Record<string, string>, tag: string): void {
+  for (const declaration of attribs.style.split(';')) {
+    const colon = declaration.indexOf(':');
+    if (colon < 0) continue;
+    const prop = declaration.slice(0, colon).trim().toLowerCase();
+    if (!GEOMETRY_OF[prop]?.has(tag)) continue;
+    const value = declaration
+      .slice(colon + 1)
+      .replace(/!\s*important\s*$/i, '')
+      .trim();
+    if (!value || value === 'inherit') continue;
+    if (value === 'auto' || value === 'none') delete attribs[prop];
+    else if (prop === 'd') {
+      const m = /^path\(\s*(['"])(.*)\1\s*\)$/s.exec(value);
+      if (m) attribs.d = m[2];
+    } else attribs[prop] = value;
+  }
+}
+
+/** A radius `SvgView` draws as written: a length that is no less than 0. A
+ *  percentage, a math function or a unit the copy works out is one too. */
+function drawnRadius(value: string | undefined): boolean {
+  if (value === undefined) return false;
+  const v = value.trim();
+  return v !== '' && v.toLowerCase() !== 'auto' && !v.startsWith('-');
+}
+
+/** Whether an ellipse or a rectangle has a radius that is its other one,
+ *  which `SvgView` does not work out: an ellipse's that is `auto`, none or
+ *  negative, a rectangle's that is `auto` or negative. */
+function radiiToWorkOut(el: Element, local: string): boolean {
+  if (local === 'ellipse') {
+    return !drawnRadius(el.attribs.rx) || !drawnRadius(el.attribs.ry);
+  }
+  if (local !== 'rect') return false;
+  const { rx, ry } = el.attribs;
+  return (
+    (rx !== undefined && !drawnRadius(rx)) ||
+    (ry !== undefined && !drawnRadius(ry))
+  );
+}
+
+/**
+ * An ellipse's or a rectangle's radii as `SvgView` draws them (SVG 2, 10.3
+ * and 10.4): one that is `auto`, none or negative — an error, so its
+ * initial `auto` — is the other one, and where both are, an ellipse draws
+ * nothing and a rectangle has square corners.
+ */
+function autoRadii(attribs: Record<string, string>): void {
+  const rx = drawnRadius(attribs.rx) ? attribs.rx : null;
+  const ry = drawnRadius(attribs.ry) ? attribs.ry : null;
+  if (rx === null && ry === null) {
+    delete attribs.rx;
+    delete attribs.ry;
+    return;
+  }
+  if (rx === null) attribs.rx = ry!;
+  if (ry === null) attribs.ry = rx!;
+}
+
 function lengthsToWorkOut(root: Element): boolean {
   const walk = (el: Element): boolean => {
     for (const child of el.children) {
@@ -2603,6 +2669,9 @@ function lengthsToWorkOut(root: Element): boolean {
       const tag = child as Element;
       const local = localName(tag.name);
       if (OWN_UNITS.has(local)) continue;
+      if (radiiToWorkOut(tag, local)) return true;
+      const style = tag.attribs.style;
+      if (style && GEOMETRY_IN_STYLE.test(style)) return true;
       for (const name in tag.attribs) {
         const value = tag.attribs[name].trim();
         if (name === 'font-size' || name === 'style') {
@@ -3533,6 +3602,11 @@ function copyTree(
       );
       placeBy(attribs, own, localName(el.name), el === root);
     }
+    // a geometry property in its `style`, which beats a rule's and which
+    // `SvgView` reads only as an attribute
+    if (el !== root && attribs.style && GEOMETRY_IN_STYLE.test(attribs.style)) {
+      styleGeometry(attribs, localName(el.name));
+    }
     if (resizing?.el === el) {
       if (resizing.width !== null) attribs.width = resizing.width;
       if (resizing.height !== null) attribs.height = resizing.height;
@@ -3574,6 +3648,10 @@ function copyTree(
         if (length !== null) attribs[name] = String(length);
       }
     }
+    // an ellipse's radius that is `auto`, none or negative is its other one,
+    // and so is a rectangle's corner's (SVG 2, 10.3 and 10.4)
+    const local = localName(el.name);
+    if (local === 'ellipse' || local === 'rect') autoRadii(attribs);
     const children: ChildNode[] = [];
     // what a `<foreignObject>` holds is HTML, which the document draws
     // into it (`ForeignPainter`) from the element: the copy holds none of
