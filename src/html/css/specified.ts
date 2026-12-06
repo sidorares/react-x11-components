@@ -26,7 +26,12 @@ import {
 import { lengthIn, parseTransform, webkitLengths } from './transform.js';
 import { parseMathFactor } from './calc.js';
 import { parseFilter } from './filter.js';
-import { borderImageTakes, cascadeTakes, maskShorthandTakes } from './style.js';
+import {
+  borderImageTakes,
+  cascadeTakes,
+  maskShorthandTakes,
+  standardName,
+} from './style.js';
 import {
   CORNER_SHAPE_SHORTHANDS,
   cornerShapeComposed,
@@ -126,6 +131,12 @@ import {
   listStyleSpecified,
 } from './list-specified.js';
 import { closingParen, hasVar, validVars } from './vars.js';
+import {
+  canonicalRandoms,
+  hasRandom,
+  representative,
+  validRandoms,
+} from './random.js';
 import { contentSpecified } from './content-specified.js';
 import { MARKER_LONGHANDS, SVG_PROPERTIES } from './svg-properties.js';
 import type { UnitContext } from './values.js';
@@ -245,6 +256,17 @@ function scaleSpecified(value: string): string | null | undefined {
   return y === x ? text(x) : `${text(x)} ${text(y)}`;
 }
 
+/** An argument of a `random()` as the property specifies a math function
+ *  of it: `10 * 100px` is `1000px` and `1turn` in an angle `360deg`. One
+ *  the property's math does not judge is as written. */
+function simplifiedArg(prop: string, arg: string): string {
+  const written = arg.trim();
+  const math = specifiedMath(prop, `calc(${written})`);
+  if (typeof math !== 'string') return written;
+  const single = /^calc\(([^()\s,]+)\)$/.exec(math);
+  return single ? single[1] : math;
+}
+
 /**
  * Whether a property takes a value, as a page's script is answered:
  * `el.style`'s setter, `cssText`, a rule's `style` and `CSS.supports()`.
@@ -270,6 +292,14 @@ export function declarationTaken(
         value,
       ) || /(?:var|attr|env|if)\(/i.test(value)
     );
+  }
+  // a `random()` is a math function of its arguments' type (CSS Values 5,
+  // 8.2), checked as one where none of it is substituted: as a calculation
+  // of the minimum's type, which its maximum and its step have to be of
+  if (hasRandom(value) && !hasVar(value)) {
+    if (!validRandoms(value)) return false;
+    const like = representative(value);
+    return like !== null && declarationTaken(prop, like) !== false;
   }
   const specified = specifiedValue(prop, value);
   if (specified !== undefined) return specified !== null;
@@ -389,7 +419,26 @@ export function specifiedValue(
   // (`align-specified.ts`), keeping such a function as written in its
   // place: `flex: sign(1em - 1px) sibling-index()` sets its three
   // longhands, the basis `0%` (WPT's `flex-shorthand-calc`)
-  if (/(?<![\w-])(?:var|env|attr|ident|if)\(/i.test(value)) return undefined;
+  // a `random()` with nothing substituted in it is specified with its
+  // sharing written out, keyed by the standard name of a `-webkit-` alias,
+  // and its arguments simplified (`canonicalRandoms`), once its arguments
+  // are of the property's type; a custom property's is a token sequence,
+  // keyed by where a `var()` puts it
+  if (
+    hasRandom(value) &&
+    !name.startsWith('--') &&
+    !/(?<![\w-])(?:var|env|attr|ident|if)\(/i.test(value)
+  ) {
+    if (declarationTaken(name, value) === false) return null;
+    return (
+      canonicalRandoms(value.trim(), standardName(name), (arg) =>
+        simplifiedArg(name, arg),
+      ) ?? null
+    );
+  }
+  if (/(?<![\w-])(?:var|env|attr|ident|if|random)\(/i.test(value)) {
+    return undefined;
+  }
   // one that counts the element's siblings is judged where it is one math
   // function, whose `sibling-index()` is a number (`math.ts`), and kept as
   // written elsewhere

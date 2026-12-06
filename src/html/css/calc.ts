@@ -94,6 +94,15 @@ export function parseMathNumber(
   return censor(term.px, largest);
 }
 
+/** A math function's value as a number as it comes out, NaN and the
+ *  infinities as they are, where `parseMathNumber` makes them a number a
+ *  property holds: what `random()` decides its range by (`random.ts`).
+ *  Null where it is no number. */
+export function mathNumberRaw(value: string): number | null {
+  const term = parseTerm(value, absoluteLength);
+  return term && isNumber(term) ? term.px : null;
+}
+
 /** A math function's value as a number, where a length in it is read by
  *  `dimension` — the element's units, so `sign(1em - 1px)` is a number —
  *  or null where it is none. */

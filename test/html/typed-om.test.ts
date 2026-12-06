@@ -299,3 +299,44 @@ test('a style map sets a number only where the property takes its kind, a negati
     'CSSStyleValue',
   ]);
 });
+
+test("a registered custom property's computed value is reified by its syntax, and an unregistered one as tokens", async () => {
+  // CSS Properties and Values 1, 6.1: registered by `@property` or by
+  // `CSS.registerProperty`, each item of what its syntax matches is reified
+  // as that component's type is; unregistered, or registered as `*`, a token
+  // sequence. Every custom property came out a token sequence
+  const page = await scriptedPage(
+    `<style>
+      @property --len { syntax: '<length>'; inherits: false; initial-value: 0px }
+      @property --sum { syntax: '<length-percentage>'; inherits: false; initial-value: 0px }
+      @property --pick { syntax: '<custom-ident> | <length>'; inherits: false; initial-value: a }
+      @property --list { syntax: '<length>+'; inherits: false; initial-value: 0px }
+      @property --any { syntax: '*'; inherits: false }
+      #e { --len: 10px; --sum: calc(10px + 10%); --pick: none; --list: 1px 2px 3px;
+        --any: 5px; --plain: 5px }
+    </style><div id="e"></div><script>
+    CSS.registerProperty({ name: '--n', syntax: '<integer>', inherits: false,
+      initialValue: '0' });
+    var e = document.getElementById('e'), m = e.computedStyleMap();
+    var kind = function (v) { return v.constructor.name + ' ' + v; };
+    var iterated = Array.from(m).filter(function (x) { return x[0] === '--len'; });
+    console.log('out ' + JSON.stringify([
+      kind(m.get('--len')), m.get('--len').unit, kind(m.get('--sum')),
+      kind(m.get('--pick')), m.getAll('--list').map(kind).join(', '),
+      kind(m.get('--n')), kind(m.get('--any')), kind(m.get('--plain')),
+      kind(iterated[0][1][0])]));</script>`,
+  );
+  const out = JSON.parse(await page.until('out'));
+  page.result.unmount();
+  assert.deepEqual(out, [
+    'CSSUnitValue 10px',
+    'px',
+    'CSSMathSum calc(10% + 10px)',
+    'CSSKeywordValue none',
+    'CSSUnitValue 1px, CSSUnitValue 2px, CSSUnitValue 3px',
+    'CSSUnitValue 0',
+    'CSSUnparsedValue 5px',
+    'CSSUnparsedValue 5px',
+    'CSSUnitValue 10px',
+  ]);
+});
