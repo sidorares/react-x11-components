@@ -9123,6 +9123,10 @@ No outset is the number `0`, so a transition from it to a multiple runs and
 Where the image is not there yet, the border is drawn as its style says.
 A piece is scaled from a copy of its own, so no colour of the image next to it
 bleeds into its edge.
+`getComputedStyle` reads `border-image-source` as `background-image` reads an
+image, a gradient's colours as computed colours, from its text as written
+beside the image (`BorderImage.sourceText`), which goes with the image when
+it goes over in a transition.
 
 **Masks:**
 
