@@ -2102,6 +2102,23 @@ test('the small, large and dynamic viewports, and its inline and block axes, are
   assert.deepStrictEqual(size('m'), [50, 60]);
 });
 
+test('vi and vb are of the writing mode the element comes to, whatever rule set them', async () => {
+  // a rule with `writing-mode: initial` ahead of the one that makes the
+  // element vertical: its `vi` was the viewport's width, read before the
+  // later rule's writing mode came
+  const { el } = await renderScrolled(
+    '<style>div { writing-mode: initial; height: 10vi; width: 10vb }' +
+      '.v { writing-mode: vertical-rl }</style>' +
+      '<body style="margin:0"><div id="h"></div><div id="v" class="v"></div>' +
+      '</body>',
+    300,
+    400,
+  );
+  const size = (id: string) => [boxOf(el, id).width, boxOf(el, id).height];
+  assert.deepStrictEqual(size('h'), [30, 40]);
+  assert.deepStrictEqual(size('v'), [40, 30]);
+});
+
 metric(
   'a fixed box in a masked element is drawn where the viewport is, on its surface',
   async () => {
