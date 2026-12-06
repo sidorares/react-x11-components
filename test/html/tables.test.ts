@@ -20,6 +20,40 @@ import type { LaidBox, PaintOp } from './harness.js';
 
 afterEach(cleanup);
 
+test("table-layout: fixed applies to every width but auto and max-content, and a keyword comes to its columns' set widths", async () => {
+  // CSS Tables 3, 3.9.3, csswg-drafts#10937 (WPT's css-tables/fixed-layout-
+  // 2): a fixed table's min-content and max-content are its columns' set
+  // widths, which no content adds to, so its first column of 50px and a
+  // second with none make it 50 wide under any keyword; with `auto` and
+  // `max-content` it is laid out by its content, 100 wide
+  const widths = [
+    'min-content',
+    'fit-content',
+    'fit-content(0)',
+    'calc-size(auto, size)',
+    'calc-size(max-content, size)',
+    'auto',
+    'max-content',
+  ];
+  const { node } = await render(
+    '<style>body{margin:0}.w{width:0}table{table-layout:fixed;' +
+      'border-spacing:0}td{padding:0;height:10px}td:first-child{width:50px}' +
+      'td>div{width:100px}</style>' +
+      widths
+        .map(
+          (width, i) =>
+            `<div class="w"><table id="t${i}" style="width:${width}"><tr>` +
+            '<td><div></div></td><td></td></tr></table></div>',
+        )
+        .join(''),
+  );
+  const el = view(node);
+  widths.forEach((width, i) => {
+    const expected = width === 'auto' || width === 'max-content' ? 100 : 50;
+    assert.strictEqual(boxOf(el, `t${i}`).width, expected, width);
+  });
+});
+
 test("a column a <col> defines is one of the table's whether or not a cell starts in it", async () => {
   // CSS Tables 3, dimensioning the row/column grid (WPT's css-tables/
   // html5-table-formatting-2): two columns of 50px over rows with no cells,

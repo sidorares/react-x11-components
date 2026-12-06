@@ -7109,6 +7109,7 @@ and a content-box cell's padding and borders go on its share, so two cells of
 Where no column is set to neither, what is left goes to the lengths, or
 failing those to the percentages.
 Only the lengths, and a `<col>`'s `min-width`, widen the table.
+Fixed layout applies to every `width` but `auto` and `max-content`: `min-content`, `fit-content`, `fit-content()` and any `calc-size()` too (CSS Tables 3, 3.9.3), and a fixed table's min-content and max-content are its columns' set widths and the spacing, which no content adds to, so each of those keywords comes to that.
 A cell spanning columns gives each it spans with no length an even share of
 its width less the spacing between them, and each with neither an even share
 of its percentage.
