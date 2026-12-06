@@ -5044,6 +5044,24 @@ const LONGHAND_ROWS: readonly (readonly [string, string, string])[] = [
   ['background-clip', '', 'border-box'],
   ['background-clip', 'background-clip: content-box', 'content-box'],
   ['background-clip', 'background-clip: text', 'text'],
+  // as WPT's `background-computed` has them
+  ['background-clip', 'background-clip: border-area text', 'border-area text'],
+  [
+    'background-clip',
+    'background-clip: text border-area, content-box',
+    'border-area text, content-box',
+  ],
+  [
+    'background-clip',
+    'background-clip: text, padding-box',
+    'text, padding-box',
+  ],
+  // and through the shorthand, where `text` is a clip and the one box beside
+  // it the origin alone
+  ['background-clip', 'background: border-area text', 'border-area text'],
+  ['background-clip', 'background: text border-area', 'border-area text'],
+  ['background-clip', 'background: content-box text', 'text'],
+  ['background-origin', 'background: content-box text', 'content-box'],
   ['background-origin', '', 'padding-box'],
   ['background-origin', 'background-origin: border-box', 'border-box'],
   ['background-repeat', '', 'repeat'],

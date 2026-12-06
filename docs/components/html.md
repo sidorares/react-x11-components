@@ -8963,6 +8963,10 @@ itself, drawn once.
 A background with an image among its layers fills it as a picture of all of
 them, colour, images and gradients painted on a surface as the box's own
 background would be, its blending included.
+The `background` shorthand takes `text` as a clip too, beside `border-area`
+or not, and the one box beside it is the origin alone; `getComputedStyle`
+reads the first layer's as `text` or `border-area text`, and the rest of the
+list after it.
 Not yet: a layer whose own `background-clip` is `text` when another's is not,
 which is painted through the text with the rest: only the first layer's
 `text` is kept.
