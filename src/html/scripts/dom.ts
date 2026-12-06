@@ -12420,6 +12420,10 @@ export function installDom(
       }
       const popoverWas = n === 'popover' ? popoverType(this) : undefined;
       call('delAttr', this._id, n);
+      // and with it the namespace it was set in, which one set in its place
+      // has none of
+      this._unprefixedSpaces?.delete(n);
+      this._attrSpaces?.delete(n);
       if (this instanceof HTMLImageElement) imageRequestChanged(this, n);
       if (popoverWas !== undefined) popoverAttributeChanged(this, popoverWas);
       // a missing `loading` is eager: a lazy media element goes on
@@ -13998,9 +14002,13 @@ export function installDom(
     getScreenCTM(): Any {
       const n = svgNumbers(this, 'screenCtm');
       if (!n) return null;
-      const v = viewport();
-      n[4] -= v.scrollX;
-      n[5] -= v.scrollY;
+      // the document's, and none for an element in no document, whose
+      // screen CTM is its CTM
+      if (this.isConnected) {
+        const v = viewport();
+        n[4] -= v.scrollX;
+        n[5] -= v.scrollY;
+      }
       return matrixFrom(n);
     }
     /** What a drawing holds has no box of its own, and is where its
@@ -14292,6 +14300,13 @@ export function installDom(
 
   /** A content attribute's value, or null where there is none. */
   const attrValue = (el: Any, name: string): string | null => {
+    // what HTML reads of its own element is the attribute in no namespace
+    // (HTML 2.6.1, "get an attribute value"), and one `setAttributeNS` gave
+    // a namespace and no prefix is kept under the same name: an option's
+    // `label` read it, where it is the option's text
+    if (el._unprefixedSpaces?.has(name) && el instanceof HTMLElement) {
+      return null;
+    }
     const v = call('attr', el._id, name);
     return typeof v === 'string' ? v : null;
   };

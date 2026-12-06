@@ -718,10 +718,22 @@ export function pointInStroke(
 ): boolean {
   if (!Number.isFinite(x) || !Number.isFinite(y)) return false;
   const em = measure.fontSize(el);
-  const width = length(inheritedProperty(el, 'stroke-width') ?? '1', em, 0);
+  let width = length(inheritedProperty(el, 'stroke-width') ?? '1', em, 0);
+  // a stroke that does not scale is as wide on the screen as it says, so
+  // in user units as much narrower as they are drawn larger (SVG 2, 13.6)
+  if (ownProperty(el, 'vector-effect') === 'non-scaling-stroke') {
+    const m = screenCtmOf(el, measure) ?? ctmOf(el, measure);
+    const scale = Math.sqrt(Math.abs(m[0] * m[3] - m[1] * m[2]));
+    if (scale > 0) width /= scale;
+  }
   if (!(width > 0)) return false;
   const half = width / 2;
   const cap = inheritedProperty(el, 'stroke-linecap') ?? 'butt';
+  const join = inheritedProperty(el, 'stroke-linejoin') ?? 'miter';
+  const limit = Math.max(
+    1,
+    Number(inheritedProperty(el, 'stroke-miterlimit') ?? 4) || 4,
+  );
   const lines = shapeLines(el, measure);
   const dashes = numbers(inheritedProperty(el, 'stroke-dasharray')).map((d) =>
     Math.abs(d),
@@ -735,8 +747,8 @@ export function pointInStroke(
     length(inheritedProperty(el, 'stroke-dashoffset') ?? '0', em, 0) * scale;
   const dashed = (at: number): boolean => {
     if (!(period > 0)) return true;
-    let t =
-      (((at + offset) % (period * scale)) + period * scale) % (period * scale);
+    const p = period * scale;
+    let t = (((at + offset) % p) + p) % p;
     for (let i = 0; i < dashes.length; i += 1) {
       const d = dashes[i] * scale;
       if (t <= d) return i % 2 === 0;
@@ -744,36 +756,180 @@ export function pointInStroke(
     }
     return false;
   };
-  let along = 0;
+  // whether a dash covers any of `from` to `to` along a line `total` long:
+  // what a square or a round cap at a dash's end reaches past it, which a
+  // line's own ends bound unless it is closed
+  const dashedWithin = (
+    from: number,
+    to: number,
+    total: number,
+    closed: boolean,
+  ): boolean => {
+    if (!(period > 0)) return true;
+    if (!closed) {
+      from = Math.max(0, from);
+      to = Math.min(total, to);
+    }
+    if (dashed(from) || dashed(to)) return true;
+    const p = period * scale;
+    // a dash starts within: each start of one in the pattern
+    let start = 0;
+    for (let i = 0; i < dashes.length; i += 1) {
+      if (i % 2 === 0 && dashes[i] > 0) {
+        const at = start * scale - offset;
+        const k = Math.ceil((from - at) / p);
+        if (at + k * p <= to) return true;
+      }
+      start += dashes[i];
+    }
+    return false;
+  };
+  // a point in the triangle a, b, c, its edges counted in
+  const inTriangle = (
+    ax: number,
+    ay: number,
+    bx: number,
+    by: number,
+    cx: number,
+    cy: number,
+  ): boolean => {
+    const d1 = (x - bx) * (ay - by) - (ax - bx) * (y - by);
+    const d2 = (x - cx) * (by - cy) - (bx - cx) * (y - cy);
+    const d3 = (x - ax) * (cy - ay) - (cx - ax) * (y - ay);
+    const neg = d1 < -1e-9 || d2 < -1e-9 || d3 < -1e-9;
+    const pos = d1 > 1e-9 || d2 > 1e-9 || d3 > 1e-9;
+    return !(neg && pos);
+  };
   for (const line of lines) {
     const n = line.length;
+    if (n < 4) continue;
     const closed = n >= 6 && line[0] === line[n - 2] && line[1] === line[n - 1];
+    // the line's steps, those of no length left out, each with where it
+    // starts along it
+    const steps: {
+      x0: number;
+      y0: number;
+      ux: number;
+      uy: number;
+      len: number;
+      at: number;
+    }[] = [];
+    let total = 0;
     for (let i = 2; i + 1 < n; i += 2) {
-      const x0 = line[i - 2];
-      const y0 = line[i - 1];
-      const x1 = line[i];
-      const y1 = line[i + 1];
-      const dx = x1 - x0;
-      const dy = y1 - y0;
-      const step = Math.hypot(dx, dy);
-      const t = step ? ((x - x0) * dx + (y - y0) * dy) / (step * step) : 0;
-      const first = i === 2 && !closed;
-      const last = i + 2 >= n && !closed;
-      // a butt end stops where the line does, a square one half a width on
-      const reach = cap === 'square' ? half / (step || 1) : 0;
-      const inside =
-        (t >= -reach || !first || cap === 'round') &&
-        (t <= 1 + reach || !last || cap === 'round');
-      const k = Math.max(first ? -reach : 0, Math.min(last ? 1 + reach : 1, t));
-      const distance = Math.hypot(x - (x0 + dx * k), y - (y0 + dy * k));
+      const dx = line[i] - line[i - 2];
+      const dy = line[i + 1] - line[i - 1];
+      const len = Math.hypot(dx, dy);
+      if (!(len > 0)) continue;
+      steps.push({
+        x0: line[i - 2],
+        y0: line[i - 1],
+        ux: dx / len,
+        uy: dy / len,
+        len,
+        at: total,
+      });
+      total += len;
+    }
+    if (!steps.length) {
+      // a line of no length draws a dot where its cap is round or square
+      if (cap === 'butt' || !dashed(0)) continue;
+      const dx = x - line[0];
+      const dy = y - line[1];
       if (
-        inside &&
-        distance <= half &&
-        dashed(along + step * Math.max(0, Math.min(1, t)))
+        cap === 'round'
+          ? Math.hypot(dx, dy) <= half
+          : Math.max(Math.abs(dx), Math.abs(dy)) <= half
       ) {
         return true;
       }
-      along += step;
+      continue;
+    }
+    for (const s of steps) {
+      const along = (x - s.x0) * s.ux + (y - s.y0) * s.uy;
+      const across = Math.abs(-(x - s.x0) * s.uy + (y - s.y0) * s.ux);
+      if (across > half) continue;
+      if (along >= 0 && along <= s.len) {
+        const at = s.at + along;
+        // what a dash's cap reaches past its end, along the line
+        const reach =
+          cap === 'square'
+            ? half
+            : cap === 'round'
+              ? Math.sqrt(half * half - across * across)
+              : 0;
+        if (
+          reach > 0
+            ? dashedWithin(at - reach, at + reach, total, closed)
+            : dashed(at)
+        ) {
+          return true;
+        }
+      }
+    }
+    // a line's ends, where it is open: its caps
+    if (!closed && cap !== 'butt') {
+      const first = steps[0];
+      const last = steps[steps.length - 1];
+      for (const [px, py, ux, uy, at] of [
+        [first.x0, first.y0, -first.ux, -first.uy, 0],
+        [
+          last.x0 + last.ux * last.len,
+          last.y0 + last.uy * last.len,
+          last.ux,
+          last.uy,
+          total,
+        ],
+      ] as const) {
+        if (!dashed(at)) continue;
+        const along = (x - px) * ux + (y - py) * uy;
+        const across = Math.abs(-(x - px) * uy + (y - py) * ux);
+        if (along < 0) continue;
+        if (
+          cap === 'round'
+            ? Math.hypot(x - px, y - py) <= half
+            : along <= half && across <= half
+        ) {
+          return true;
+        }
+      }
+    }
+    // and where it turns, its joins, by `stroke-linejoin` and
+    // `stroke-miterlimit` (SVG 2, 13.5.4): a round one a circle, a bevel
+    // the triangle between the outer corners, a miter out to where the
+    // outer edges meet while that is no further than the limit allows
+    const turns = closed ? steps.length : steps.length - 1;
+    for (let i = 0; i < turns; i += 1) {
+      const a = steps[i];
+      const b = steps[(i + 1) % steps.length];
+      const jx = b.x0;
+      const jy = b.y0;
+      const at = i + 1 < steps.length ? b.at : total;
+      if (!dashed(at)) continue;
+      if (join === 'round') {
+        if (Math.hypot(x - jx, y - jy) <= half) return true;
+        continue;
+      }
+      const cross = a.ux * b.uy - a.uy * b.ux;
+      if (Math.abs(cross) < 1e-12 && a.ux * b.ux + a.uy * b.uy > 0) continue;
+      const side = cross > 0 ? 1 : -1;
+      // the outer side's normals of the two steps
+      const n1x = a.uy * side;
+      const n1y = -a.ux * side;
+      const n2x = b.uy * side;
+      const n2y = -b.ux * side;
+      const ax = jx + n1x * half;
+      const ay = jy + n1y * half;
+      const bx = jx + n2x * half;
+      const by = jy + n2y * half;
+      if (inTriangle(jx, jy, ax, ay, bx, by)) return true;
+      if (join === 'bevel') continue;
+      const cosHalf = Math.sqrt(Math.max(0, (1 + n1x * n2x + n1y * n2y) / 2));
+      if (!(cosHalf > 0) || 1 / cosHalf > limit) continue;
+      const mx = (n1x + n2x) / 2 / (cosHalf * cosHalf);
+      const my = (n1y + n2y) / 2 / (cosHalf * cosHalf);
+      const tx = jx + mx * half;
+      const ty = jy + my * half;
+      if (inTriangle(ax, ay, tx, ty, bx, by)) return true;
     }
   }
   return false;

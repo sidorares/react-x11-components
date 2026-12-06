@@ -796,6 +796,57 @@ test("an <svg> a foreignObject holds is an outermost one, placed through the obj
   );
 });
 
+test('a shape in no document has a CTM and a screen CTM of its own transform, each an SVGMatrix', async () => {
+  // SVG 2, 8.10: a graphics element's CTM is of the transforms down to
+  // it, and one in no document has no viewport above it, so both are its
+  // own `transform`, an SVGMatrix as every engine answers; this answered
+  // null for both (WPT's SVGGraphicsElement.svg)
+  assert.deepEqual(
+    await run(
+      'const r = document.createElementNS(NS, "rect"); r.setAttribute("transform", "translate(3 4) scale(2)");' +
+        'const c = r.getCTM(), s = r.getScreenCTM(), b = document.createElementNS(NS, "rect").getCTM();' +
+        'return [c instanceof SVGMatrix, s instanceof SVGMatrix, c.a, c.e, c.f, s.d, s.e, s.f, b.a, b.e];',
+    ),
+    [true, true, 2, 3, 4, 2, 3, 4, 1, 0],
+  );
+});
+
+test("isPointInStroke goes by a stroke's joins, its miter limit, its caps at a dash's ends and a stroke that does not scale", async () => {
+  // SVG 2, 13.5 and 13.6: a join is a miter while the limit allows it and
+  // a bevel past it, a dash ends as its cap says, and a non-scaling
+  // stroke's width is the screen's. Every join was round and a dash's end
+  // too, and a stroke's width was its user units' (WPT's
+  // isPointInStroke-01 and -02)
+  assert.deepEqual(
+    await run(
+      'const at = (id, x, y) => document.getElementById(id).isPointInStroke({ x, y });' +
+        'return [at("bevel", 110, 320), at("bevel", 113, 320), at("miter", 123, 320), at("miter", 147, 320),' +
+        ' at("round", 114, 320), at("round", 116, 320), at("dash", 10.4, 50), at("dash", 9.6, 50), at("square", 24, 60), at("square", 26, 60),' +
+        ' at("thin", 9.975, 20), at("thin", 9.9, 20)];',
+      '<polygon id="bevel" points="10,300 110,320 10,340" fill="none" stroke="black" stroke-width="10"/>' +
+        '<polygon id="miter" points="20,300 120,320 20,340" fill="none" stroke="black" stroke-width="10" stroke-miterlimit="10"/>' +
+        '<polygon id="round" points="10,300 110,320 10,340" fill="none" stroke="black" stroke-width="10" stroke-linejoin="round"/>' +
+        '<line id="dash" x1="0" y1="50" x2="100" y2="50" stroke="black" stroke-width="4" stroke-dasharray="10 10"/>' +
+        '<line id="square" x1="0" y1="60" x2="20" y2="60" stroke="black" stroke-width="10" stroke-linecap="square"/>' +
+        '<g transform="scale(10)"><circle id="thin" cx="20" cy="20" r="10" fill="none" stroke="black" stroke-width="1" vector-effect="non-scaling-stroke"/></g>',
+    ),
+    [
+      true,
+      false,
+      true,
+      false,
+      true,
+      false,
+      false,
+      true,
+      true,
+      false,
+      true,
+      false,
+    ],
+  );
+});
+
 test("el.style keeps an SVG property's value canonical, and none it does not take", async () => {
   assert.deepEqual(
     await run(
