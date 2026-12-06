@@ -2805,10 +2805,15 @@ const SHORTHANDS: Record<string, Composer> = {
   // They are no item of the list a page walks, which a browser's has.
   'background-attachment': (all, style) =>
     eachLayer(all, style.backgroundAttachments, style.backgroundAttachment),
-  'background-clip': (all, style) =>
-    style.backgroundClipText
-      ? 'text'
-      : eachLayer(all, style.backgroundClips, style.backgroundClip),
+  // the first layer's `text`, with its `border-area` where it has one, and
+  // the rest of the list as it is (CSS Backgrounds 4, 2.1)
+  'background-clip': (all, style) => {
+    const clips = eachLayer(all, style.backgroundClips, style.backgroundClip);
+    if (!style.backgroundClipText) return clips;
+    const [first, ...rest] = clips.split(', ');
+    const text = first === 'border-area' ? 'border-area text' : 'text';
+    return [text, ...rest].join(', ');
+  },
   'background-origin': (all, style) =>
     eachLayer(all, style.backgroundOrigins, style.backgroundOrigin),
   'background-repeat': (all, style) =>
