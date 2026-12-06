@@ -216,6 +216,29 @@ test('an absolute box of a vertical grid nothing positions is at its static posi
   }
 });
 
+test('a checkbox, a radio button and a range stretch across a grid area and down it under `normal`, and a text field keeps its width', async () => {
+  // CSS Grid 1, 6.2: `normal` keeps a replaced element at its own size and
+  // stretches any other box. A checkbox, a radio button and a range are no
+  // replaced elements in Chromium and Firefox, and fill their area; they
+  // were kept at their own size (WPT's stretch-grid-item-checkbox-input,
+  // -radio-input, and grid-self-alignment-stretch-input-range). A text
+  // field keeps its own width (stretch-grid-item-text-input-overflow)
+  const cell = (control: string, column = 80) =>
+    `<div style="display:grid;grid-template:50px/${column}px">` +
+    `<input id="i" type="${control}" style="margin:0"></div>`;
+  for (const control of ['checkbox', 'radio', 'range']) {
+    const { node } = await render(
+      '<style>body{margin:0}</style>' + cell(control),
+    );
+    const i = boxOf(view(node), 'i');
+    assert.deepStrictEqual([i.width, i.height], [80, 50], control);
+  }
+  const { node } = await render(
+    '<style>body{margin:0}</style>' + cell('text', 400),
+  );
+  assert.ok(boxOf(view(node), 'i').width < 400, 'a text field keeps its width');
+});
+
 metric(
   'an absolute box in a grid takes its grid area for its containing block',
   async () => {
