@@ -4794,6 +4794,33 @@ test('a click on an <a> in a drawing goes where it says, as one in the document 
   assert.equal(doc.text('out'), '#there,true,true');
 });
 
+test("a drawing's <a> with an xlink:href and no href is a link a click follows", async () => {
+  // WPT query-encoding/*?include=svg, "SVG <a>"; SVG 2, 16.1: an href, or
+  // SVG 1.1's xlink:href where there is none
+  const doc = await hosted(
+    `<p id=out></p>
+     <script>
+       const svg = document.createElementNS('http://www.w3.org/2000/svg', 'svg');
+       const a = document.createElementNS('http://www.w3.org/2000/svg', 'a');
+       a.setAttributeNS('http://www.w3.org/1999/xlink', 'xlink:href', '#there');
+       const span = document.createElement('span');
+       a.appendChild(span);
+       svg.appendChild(a);
+       document.body.appendChild(svg);
+       navigation.onnavigate = (e) => {
+         e.preventDefault();
+         document.getElementById('out').textContent = [
+           new URL(e.destination.url).hash,
+           e.sourceElement === a,
+         ].join();
+       };
+       span.click();
+     </script>`,
+  );
+  await settle();
+  assert.equal(doc.text('out'), '#there,true');
+});
+
 test('an XMLHttpRequest and its upload are XMLHttpRequestEventTargets', async () => {
   const doc = await hosted(
     `<p id=out></p>
