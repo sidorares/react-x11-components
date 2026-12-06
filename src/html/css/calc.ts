@@ -190,7 +190,7 @@ const NUMBER = /^[+-]?(?:\d*\.\d+|\d+)(?:e[+-]?\d+)?/;
 const CONSTANT = /^(?:-?infinity|nan|pi|e)(?![a-z0-9_(-])/i;
 
 /** A `round()`'s rounding strategy (CSS Values 4, 10.4.1). */
-const STRATEGY = /^(?:nearest|up|down|to-zero)(?![a-z0-9_(-])/i;
+const STRATEGY = /^(?:nearest|up|down|to-zero|none)(?![a-z0-9_(-])/i;
 
 /** Degrees in one of each angle unit. */
 const DEGREES: Record<string, number> = {
@@ -314,6 +314,18 @@ class Parser {
     if (this.peek()?.t === 'space') this.pos += 1;
   }
 
+  /** Whether `none` alone is the argument here, which it is taken as. */
+  private none(): boolean {
+    let at = this.pos;
+    if (this.tokens[at]?.t === 'space') at += 1;
+    const word = this.tokens[at];
+    if (word?.t !== 'word' || word.value.toLowerCase() !== 'none') return false;
+    const after = this.tokens[at + 1]?.t;
+    if (after !== 'comma' && after !== 'close') return false;
+    this.pos = at + 1;
+    return true;
+  }
+
   /** A whole math function, `calc(…)` and the rest. */
   value(): Term | null {
     this.skipSpace();
@@ -333,6 +345,7 @@ class Parser {
     const first = this.tokens[this.pos]?.t === 'space' ? 1 : 0;
     const word = this.tokens[this.pos + first];
     if (fn === 'round' && word?.t === 'word') {
+      if (word.value.toLowerCase() === 'none') return null;
       strategy = word.value;
       this.pos += first + 1;
       this.skipSpace();
@@ -340,10 +353,18 @@ class Parser {
       this.pos += 1;
     }
     const args: Term[] = [];
+    // a `clamp()`'s bound of `none`, which bounds nothing (CSS Values 5,
+    // 9.2): `clamp(none, A, B)` is `min(A, B)`
+    const unbounded = new Set<number>();
     for (;;) {
-      const sum = this.sum();
-      if (!sum) return null;
-      args.push(sum);
+      if (fn === 'clamp' && this.none()) {
+        unbounded.add(args.length);
+        args.push(number(NaN));
+      } else {
+        const sum = this.sum();
+        if (!sum) return null;
+        args.push(sum);
+      }
       const next = this.peek();
       if (next?.t === 'comma') {
         this.pos += 1;
@@ -361,9 +382,12 @@ class Parser {
       case 'max':
         return compare(args, fn === 'max');
       case 'clamp': {
-        if (args.length !== 3) return null;
-        const upper = compare([args[1], args[2]], false);
-        return upper && compare([args[0], upper], true);
+        if (args.length !== 3 || unbounded.has(1)) return null;
+        const upper = unbounded.has(2)
+          ? args[1]
+          : compare([args[1], args[2]], false);
+        if (!upper || unbounded.has(0)) return upper;
+        return compare([args[0], upper], true);
       }
       case 'sin':
       case 'cos':

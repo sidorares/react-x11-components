@@ -370,6 +370,51 @@ export function pathSegments(text: string): Array<[string, number[]]> | null {
   }
   return out.length ? out : null;
 }
+/** Path data with every command absolute, as `pathText` writes it when
+ *  `absolute`: each command in capitals, its coordinates from the origin,
+ *  and a closing returning to where its subpath started. */
+export function absoluteSegments(
+  segs: Array<[string, number[]]>,
+): Array<[string, number[]]> {
+  let x = 0;
+  let y = 0;
+  let sx = 0;
+  let sy = 0;
+  return segs.map(([cmd, a], i): [string, number[]] => {
+    const up = cmd.toUpperCase();
+    if (up === 'Z') {
+      x = sx;
+      y = sy;
+      return ['Z', []];
+    }
+    const abs = a.slice();
+    if (cmd !== up && i > 0) {
+      if (up === 'H') abs[0] += x;
+      else if (up === 'V') abs[0] += y;
+      else if (up === 'A') {
+        abs[5] += x;
+        abs[6] += y;
+      } else {
+        for (let k = 0; k < abs.length; k += 2) {
+          abs[k] += x;
+          abs[k + 1] += y;
+        }
+      }
+    }
+    if (up === 'H') x = abs[0];
+    else if (up === 'V') y = abs[0];
+    else {
+      x = abs[abs.length - 2];
+      y = abs[abs.length - 1];
+    }
+    if (up === 'M') {
+      sx = x;
+      sy = y;
+    }
+    return [up, abs];
+  });
+}
+
 /** Path data as Chromium writes it: as written, or every command absolute
  *  (`computed`). */
 export function pathText(

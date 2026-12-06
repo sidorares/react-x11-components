@@ -164,7 +164,6 @@ const ANGLE_TOKEN =
  *  degrees, after `auto` where it says one — `reverse` is `auto` and half
  *  a turn more — and `auto` alone where that is all. */
 function rotateComputed(taken: string, ctx: UnitContext): string {
-  void ctx;
   let auto = false;
   let angle = 0;
   for (const w of topLevel(taken)) {
@@ -173,7 +172,7 @@ function rotateComputed(taken: string, ctx: UnitContext): string {
       auto = true;
       angle += 180;
     } else {
-      const a = parseAngle(w);
+      const a = parseAngle(w, true, ctx);
       if (a === null) return taken;
       angle += a;
     }
@@ -295,7 +294,7 @@ function offsetPathComputed(taken: string, ctx: UnitContext): string {
   if (!m) return taken;
   const ray = rayParts(m[1]);
   if (!ray) return taken;
-  const angle = parseAngle(ray.angle);
+  const angle = parseAngle(ray.angle, true, ctx);
   if (angle === null) return taken;
   const at = ray.at === null ? null : positionComputed(ray.at, ctx);
   return rayText({ ...ray, angle: `${num(angle)}deg`, at }) + (m[2] ?? '');
