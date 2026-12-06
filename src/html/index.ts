@@ -2118,6 +2118,8 @@ export function makeHtmlHandle(
     matchedRules: (element: Element) =>
       nodeRef.current?.matchedRules(element) ?? [],
     styleSheets: () => nodeRef.current?.styleSheets() ?? [],
+    registeredSyntax: (name: string) =>
+      nodeRef.current?.registeredSyntax(name) ?? null,
     parserWrite: (
       script: Element,
       markup: string,

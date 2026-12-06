@@ -10991,6 +10991,13 @@ export class HtmlViewNode extends Node {
     return this._cascade?.matchedRules(element) ?? [];
   }
 
+  /** The syntax a custom property is registered with in the document,
+   *  its sheets as they stand (`Cascade.registeredSyntax`). */
+  registeredSyntax(name: string): string | null {
+    this._prepare(this.abs.width || 1);
+    return this._cascade?.registeredSyntax(name) ?? null;
+  }
+
   /** The sheets the document is styled by (`Cascade.sheetSources`). */
   styleSheets(): SheetSource[] {
     this._prepare(this.abs.width || 1);

@@ -4785,6 +4785,37 @@ export function installDom(
     const json = str(call('computed', el._id, '', undefined, 'values'));
     return json ? JSON.parse(json) : null;
   };
+  /** A custom property's computed value reified (CSS Properties and
+   *  Values 1, 6.1): as a token sequence where it is not registered, or is
+   *  registered as `*`, and otherwise each item of what its syntax matches
+   *  as that component's type is, a number or a dimension a numeric value,
+   *  a name a keyword, an image an image, a transform its components and
+   *  anything else a value as written. Whether it is registered, and by
+   *  which syntax, is the document's (`registeredMatch`): an `@property`
+   *  rule registers one as much as `CSS.registerProperty` does. */
+  const reifyCustom = (el: Any, name: string, text: string): Any[] => {
+    const json =
+      el instanceof Element
+        ? str(call('registeredMatch', el._id, name, text))
+        : '';
+    if (!json) return [unparsedOf(text)];
+    const [type, items] = JSON.parse(json) as [string, string[]];
+    return items.map((item) => {
+      if (!type || type === 'custom-ident') return new CSSKeywordValue(item);
+      if (type === 'image') return new (CSSImageValue as Any)(MADE, item);
+      if (type === 'transform-function' || type === 'transform-list') {
+        return reifyTransform(item) ?? styleValueOf(item);
+      }
+      if (type === 'color' || type === 'url' || type === 'string') {
+        return styleValueOf(item);
+      }
+      try {
+        return CSSNumericValue.parse(item);
+      } catch {
+        return styleValueOf(item);
+      }
+    });
+  };
   /** An element's computed style as Typed OM reads it (CSS Typed OM 1,
    *  4.1), `computedStyleMap()`: what `getComputedStyle` answers, each
    *  value reified as it is asked for. */
@@ -4813,7 +4844,9 @@ export function installDom(
     _values(name: string): Any[] | undefined {
       if (name.startsWith('--')) {
         const text = getComputedStyle(this._el).getPropertyValue(name);
-        return text === '' ? undefined : [unparsedOf(text.trim())];
+        return text === ''
+          ? undefined
+          : reifyCustom(this._el, name, text.trim());
       }
       // the computed value, where `getComputedStyle` has the resolved one:
       // an inset of `auto` on a positioned box is `auto` here
@@ -4835,7 +4868,13 @@ export function installDom(
       const style = getComputedStyle(this._el);
       for (let i = 0; i < style.length; i += 1) {
         const name = style[i];
-        yield [name, reifyComputedOf(name, style.getPropertyValue(name))];
+        const text = style.getPropertyValue(name);
+        yield [
+          name,
+          name.startsWith('--')
+            ? reifyCustom(this._el, name, text.trim())
+            : reifyComputedOf(name, text),
+        ];
       }
     }
     *keys(): IterableIterator<string> {

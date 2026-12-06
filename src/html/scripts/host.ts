@@ -296,7 +296,7 @@ import { FsError, opfsOp, releaseOwner } from './opfs.js';
 import { ANIMATED, drawnWithin, svgAnswer, unitSize } from './svg-geometry.js';
 import { SVG_PROPERTIES } from '../css/svg-properties.js';
 import type { SvgMeasure } from './svg-geometry.js';
-import { matchesSyntax, validSyntax } from '../css/syntax.js';
+import { matchesSyntax, syntaxMatch, validSyntax } from '../css/syntax.js';
 import {
   RELATIVE_LENGTH,
   propertyRuleText,
@@ -941,6 +941,10 @@ export interface HandleInternals {
   /** The names of an element's custom properties that have a value, as a
    *  page enumerates its computed style (`HtmlViewNode.customPropertyNames`). */
   customPropertyNames(element: Element, pseudo: string | null): string[];
+  /** The syntax a custom property is registered with in the document, null
+   *  where it is not (`HtmlViewNode.registeredSyntax`): what Typed OM
+   *  reifies its computed value by. */
+  registeredSyntax(name: string): string | null;
   /** A `<select>` left with no option selected, or showing its first
    *  again, which no change of an option's `selected` says (`selectNone`,
    *  `selectednessSettles`): its widget, which reads the option it shows as
@@ -9219,6 +9223,24 @@ export class DomHost {
         return moved
           ? JSON.stringify([this.idOf(moved.node), moved.offset])
           : null;
+      }
+      // the component of a registered custom property's syntax its value
+      // is of, and the items it is of, which Typed OM reifies each of by
+      // the component's type (CSS Properties and Values 1, 6.1): '' where
+      // the property is not registered, or registered as `*`
+      case 'registeredMatch': {
+        this.flush();
+        const el = this._element(a);
+        const handle = this._drawing(el) as Partial<HandleInternals> | null;
+        const syntax = handle?.registeredSyntax?.(text(b));
+        if (!syntax || syntax.trim() === '*') return '';
+        const match = syntaxMatch(text(c), syntax);
+        return match
+          ? JSON.stringify([
+              match.component.type ? match.component.name : '',
+              match.items,
+            ])
+          : '';
       }
       // what the page registered, as `@property` rules, told at once
       case 'registeredProperties':

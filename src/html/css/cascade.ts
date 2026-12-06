@@ -7951,6 +7951,12 @@ export class Cascade {
    *  of one runs it as (`AnimationTimeline.transition`). */
   private _registration = (name: string): Registration | null =>
     this._registered?.get(name) ?? null;
+  /** The syntax a custom property is registered with, by `@property` or by
+   *  a page's `CSS.registerProperty`, which Typed OM reifies its computed
+   *  value by; null where it is not registered. */
+  registeredSyntax(name: string): string | null {
+    return this._registered?.get(name)?.syntax ?? null;
+  }
   /** What the root inherits: each registered property's initial value. */
   private _registeredBase: CustomProps | null = null;
   /** The registered properties that do not inherit, with their initial
