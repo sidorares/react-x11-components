@@ -989,6 +989,9 @@ export interface DocumentInteraction {
   pressLanded(at: Element | null): void;
   controlValue(el: Element): string | boolean | null;
   setControlValue(el: Element, value: string | boolean): boolean;
+  /** A select's widget rendered again, for what no option's change says
+   *  (`HandleInternals.showSelection`). */
+  showSelection(el: Element): void;
   controlSelection(el: Element): FieldSelection | null;
   setControlSelection(el: Element, selection: FieldSelection): boolean;
   showPicker(el: Element): boolean;

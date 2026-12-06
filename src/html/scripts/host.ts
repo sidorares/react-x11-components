@@ -918,6 +918,11 @@ interface PreflightEntry {
  * around it.
  */
 export interface HandleInternals {
+  /** A `<select>` left with no option selected, or showing its first
+   *  again, which no change of an option's `selected` says (`selectNone`,
+   *  `selectednessSettles`): its widget, which reads the option it shows as
+   *  it renders, is rendered again. */
+  showSelection(select: Element): void;
   /** Every element under a point of the window, the topmost first
    *  (`HtmlViewNode.elementsAtPoint`): `elementsFromPoint`. */
   elementsAt(x: number, y: number): Element[];
@@ -10751,7 +10756,9 @@ export class DomHost {
         // the option asks for a reset (HTML 4.10.10, `selected`'s setter):
         // a drop-down box left with none shows its first again
         const select = selectOf(this._element(a));
-        if (select) selectednessSettles(select);
+        if (select && selectednessSettles(select)) {
+          this._handle.showSelection?.(select);
+        }
         this._toldSelectedness(changes);
         // the same selectedness set again shows nothing new
         if (changes.length) this._selectedChanged(this._element(a));
@@ -10764,12 +10771,17 @@ export class DomHost {
         options.forEach((o, i) => {
           if (i !== index) changes.push(...setSelectedness(o, false, false));
         });
+        const select = this._element(a);
+        const had = noneSelected(select);
         const chosen = options[index];
         if (chosen) changes.push(...setSelectedness(chosen, true, true));
-        // and with none at the index, none is selected (HTML 4.10.7)
-        else selectNone(this._element(a));
+        // and with none at the index, none is selected (HTML 4.10.7), which
+        // a select showing its first as none of its options' attributes
+        // says is no change of theirs
+        else selectNone(select);
+        if (noneSelected(select) !== had) this._handle.showSelection?.(select);
         this._toldSelectedness(changes);
-        this._selectedChanged(this._element(a));
+        this._selectedChanged(select);
         return null;
       }
       // an option's text (HTML 4.10.10, `text`), as `optionLabel` reads it
@@ -12262,7 +12274,9 @@ export class DomHost {
             (target.name === 'option' || target.name === 'optgroup')))
       ) {
         const select = target.name === 'select' ? target : selectOf(target);
-        if (select) selectednessSettles(select);
+        if (select && selectednessSettles(select)) {
+          this._handle.showSelection?.(select);
+        }
       }
       if (
         anySelectedContent() &&
@@ -12553,7 +12567,7 @@ export class DomHost {
       at = at.parent
     ) {
       if (at.name === 'select') {
-        selectednessSettles(at);
+        if (selectednessSettles(at)) this._handle.showSelection?.(at);
         return;
       }
       if (at.name === 'datalist') return;

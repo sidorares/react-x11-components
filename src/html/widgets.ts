@@ -219,6 +219,9 @@ export interface Forms {
    *  widget shows it where it is, caret and focus kept. False for what is
    *  no control. */
   setValue(el: Element, value: string | boolean): boolean;
+  /** The widgets rendered again, for a select left with no option selected
+   *  or showing its first again, which no option's change says. */
+  showSelection(): void;
   /** A text field's selection, as a script reads `selectionStart`,
    *  `selectionEnd` and `selectionDirection`: its widget's, where one is
    *  mounted that says, and else what was last set or kept of it — a caret
@@ -1021,6 +1024,7 @@ export function useForms(options: FormsOptions): Forms {
     },
     controlOf: (node) => widgets.elementOf(node),
     value: (el) => controlState(el, forms),
+    showSelection: () => setShown((n) => n + 1),
     setValue: (el, value) => {
       const tag = tagOf(el);
       const type = tag === 'input' ? inputType(el) : '';

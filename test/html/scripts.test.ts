@@ -14936,6 +14936,49 @@ test('a focused field’s selected text is the document’s selection’s text, 
   );
 });
 
+test('a select left with no option selected shows none in its widget, and its first again as the selectedness setting algorithm runs', async () => {
+  // a select showing its first as no option's attribute says moves to none
+  // and back with no option's change told, which is what renders the
+  // widget otherwise. On timers that change nothing else, so that nothing
+  // else renders it between
+  await hosted(
+    '<form id="f"><select id="s"><option>one</option><option>two</option></select></form>' +
+      '<script>var s = document.getElementById("s");' +
+      'setTimeout(function () { s.selectedIndex = -1; }, 300);' +
+      'setTimeout(function () { s.options[1].selected = false; }, 600);' +
+      'setTimeout(function () { s.selectedIndex = -1; }, 900);' +
+      'setTimeout(function () { document.getElementById("f").reset(); }, 1200);' +
+      '</script>',
+  );
+  type Shown = {
+    kind: string;
+    children?: Shown[];
+    textContent(): string | null;
+  };
+  const text = (n: Shown): string =>
+    n.kind === 'text'
+      ? (n.textContent() ?? '')
+      : (n.children ?? []).map(text).join('');
+  const shown = () =>
+    text(screen.getAllByRole('combobox')[0] as unknown as Shown);
+  const started = Date.now();
+  const at = async (ms: number) => {
+    await act(async () => {
+      await new Promise((go) => setTimeout(go, started + ms - Date.now()));
+    });
+    await act();
+    return shown();
+  };
+  const seen = [
+    await at(150),
+    await at(450),
+    await at(750),
+    await at(1050),
+    await at(1350),
+  ];
+  assert.deepEqual(seen, ['one', '', 'one', '', 'one']);
+});
+
 test("showPicker() wants the user's press behind it and spends it, refuses what is immutable and a select not rendered, and drops a select's menu, :open while it is down", async () => {
   // HTML 4.10.5.4's steps, and WPT's show-picker-*: `InvalidStateError`
   // for a disabled control or a read-only one its `readonly` applies to,
