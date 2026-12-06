@@ -191,3 +191,43 @@ test('the offset properties compute to their lengths and percentages, and their 
     'ray(90deg at 50% 0%)',
   ]);
 });
+
+test('offset-path computes a basic shape as shape-outside computes one, its box after it where it is not the border box', async () => {
+  // WPT's offset-path-computed and offset-path-shape-computed: lengths in
+  // pixels, a centre as a position from the corner where one was said,
+  // `rect()` and `xywh()` as the `inset()` they come to
+  const page = await scriptedPage(
+    `<style>html { font-size: 16px }</style>
+    <div id="a"></div><script>
+    var a = document.getElementById('a');
+    var read = function (value) {
+      a.style.offsetPath = value;
+      return getComputedStyle(a).offsetPath;
+    };
+    console.log('out ' + JSON.stringify([
+      read('inset(0px 1px 2% 3em)'),
+      read('circle()'),
+      read('circle(4% at top right)'),
+      read('ellipse(closest-side closest-side at 10% 20%) padding-box'),
+      read('xywh(0 1% 2px 3em round 0 1px)'),
+      read('rect(0px 1% auto 3em)'),
+      read('polygon(1px 2px, 3em 4%)'),
+      read('shape(from 1em 50px, line to 10rem 10%)'),
+      read('ray(45deg)'),
+    ]));
+    </script>`,
+  );
+  const out = JSON.parse(await page.until('out'));
+  page.result.unmount();
+  assert.deepEqual(out, [
+    'inset(0px 1px 2% 48px)',
+    'circle()',
+    'circle(4% at 100% 0%)',
+    'ellipse(at 10% 20%) padding-box',
+    'inset(1% calc(100% - 2px) calc(99% - 48px) 0px round 0px 1px)',
+    'inset(0px 99% 0% 48px)',
+    'polygon(1px 2px, 48px 4%)',
+    'shape(from 16px 50px, line to 160px 10%)',
+    'ray(45deg)',
+  ]);
+});

@@ -128,7 +128,7 @@ import { lengthZero, matchesSyntax } from './syntax.js';
 import { computeRegistered } from './registered-compute.js';
 import { mixAnchored, readsAnchor } from './anchor.js';
 import type { AnchorInset, AnchorSize, InsetSide } from './anchor.js';
-import { computedText } from '../computed.js';
+import { computedText, shapeOutsideText } from '../computed.js';
 import {
   NO_ANIMATIONS,
   restingFrames,
@@ -205,6 +205,7 @@ import {
   sameStyle,
   drawingClipOf,
   keepComputedOverflow,
+  computedShapeOf,
 } from './style.js';
 import type {
   FeatureValues,
@@ -236,6 +237,7 @@ import {
   waitsForColor,
   colorEnd,
   colorFieldsOf,
+  splitValue,
 } from './values.js';
 import {
   CustomProps,
@@ -12154,6 +12156,7 @@ export class Cascade {
           : quirkyLength(d.prop, d.value);
       const value = quirky !== d.value && this._inQuirks() ? quirky : d.value;
       applyDeclaration(style, parentStyle, d.prop, value, ctx);
+      if (OFFSET_PATH_SET.has(d.prop)) computeOffsetShape(style, ctx);
       return;
     }
     let env = hasInherit(d.value)
@@ -12184,6 +12187,7 @@ export class Cascade {
     }
     if (value !== null)
       applyDeclaration(style, parentStyle, d.prop, value, ctx);
+    if (OFFSET_PATH_SET.has(d.prop)) computeOffsetShape(style, ctx);
   }
 
   /**
@@ -16069,4 +16073,37 @@ function drawingClipPath(
   }
   // a shape of no area clips everything away
   return `${CLIP_PATH}${rule} ${d || 'M0 0Z'}`;
+}
+
+/** The declarations that set `offset-path`. */
+const OFFSET_PATH_SET = new Set(['offset-path', 'offset']);
+
+/**
+ * `offset-path`'s record made to hold a basic shape as it computes (CSS
+ * Motion Path 1, 2.1), as `shape-outside` writes one (`shapeOutsideText`):
+ * its lengths in pixels, its centre a position from the reference box's
+ * corner where it said one, `rect()` and `xywh()` the `inset()` they come
+ * to, and the box after it where it is not the border box. Worked out here,
+ * where the writer is reached, from the text as written, which the motion
+ * path goes on being drawn from (`offsetPathText`); a ray computes in the
+ * record already, and a path and a `url()` are as written.
+ */
+function computeOffsetShape(style: ComputedStyle, ctx: UnitContext): void {
+  const kept = style.passive['offset-path'];
+  if (kept === undefined || kept === 'none') return;
+  const written = style.offsetPathText ?? kept;
+  let box = 'border-box';
+  let fn: string | null = null;
+  for (const part of splitValue(written)) {
+    if (/^[a-z-]+-box$/i.test(part)) box = part.toLowerCase();
+    else fn = part;
+  }
+  if (fn === null || /^(?:ray|url|path)\(/i.test(fn)) return;
+  const shape = computedShapeOf(fn, ctx);
+  if (!shape) return;
+  const text = shapeOutsideText(shape, ctx.scale);
+  const computed = box === 'border-box' ? text : `${text} ${box}`;
+  if (computed === kept) return;
+  style.offsetPathText = written;
+  style.passive = { ...style.passive, 'offset-path': computed };
 }
