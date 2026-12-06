@@ -31,6 +31,7 @@ import {
 import { preloadHtmlScripts } from '../../src/html/index.js';
 import { SCRIPTS_CONTAINED } from '../../src/html/scripts/engine.js';
 import type { HtmlViewNode } from '../../src/html/index.js';
+import { HtmlViewNode as ViewNode } from '../../src/html/node.js';
 
 afterEach(cleanup);
 
@@ -779,6 +780,38 @@ test('a chain of containers each sized by the query on the one around it answers
     widths,
     Array.from({ length: levels }, (_, i) => 200 - i),
   );
+});
+
+test('a query that answers again for what it answered for before stops at four passes, as a cycle does', async () => {
+  // `.x` is tall enough to make its container scroll, which answers the
+  // query that makes it short, which answers it the other way: each pass
+  // answers for `.x` again, which is no chain going down the tree
+  const proto = ViewNode.prototype as unknown as {
+    _containersMoved(tree: unknown): Set<unknown> | null;
+  };
+  const real = proto._containersMoved;
+  const answered: number[] = [];
+  proto._containersMoved = function (tree) {
+    const out = real.call(this, tree);
+    answered.push(out ? out.size : 0);
+    return out;
+  };
+  try {
+    await render(
+      '<style>body { margin: 0 }' +
+        '.c { container-type: scroll-state; overflow-y: auto; height: 100px }' +
+        '.x { height: 300px }' +
+        '@container scroll-state(scrollable: y) { .x { height: 50px } }' +
+        '</style><div class="c"><div class="x"></div></div>',
+      400,
+    );
+  } finally {
+    proto._containersMoved = real;
+  }
+  // it goes on moving, and is asked four times and once more, to find it
+  // went nowhere down the tree, where a cap alone would ask 260 times
+  assert.deepStrictEqual(answered.slice(0, 4), [1, 1, 1, 1]);
+  assert.ok(answered.length <= 5, `asked ${answered.length} times`);
 });
 
 metric(

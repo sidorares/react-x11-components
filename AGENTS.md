@@ -2174,10 +2174,12 @@ which container each read and what it came to (`_containerReads`). Every
 layout then hands the containers' boxes back
 (`HtmlViewNode._containersMoved`), and the subtrees of the elements whose
 answers moved are built again and laid out again, at most
-`CONTAINER_PASSES` times, and `DESCENDING_PASSES` more while each pass's
-answers move only inside the elements the pass before answered for
-(`insideOf`), which a chain of containers nested deeper than four does and a
-cycle does not. Four things are load-bearing. **A read is noted
+`CONTAINER_PASSES` times, and more only while each pass's answers move
+strictly inside the elements the pass before answered for (`insideOf`): a
+chain of containers nested deeper than four does, a level a pass, and ends
+at its bottom, at most `DESCENDING_PASSES` past the four, and a cycle, which
+answers again for what it answered for or for what is around it, stops at
+four. Four things are load-bearing. **A read is noted
 only where the selector matched**, so a query is a cost of the elements it
 styles and not of its bucket. **An element a container rule reaches, or
 whose style holds a container unit, shares no style** (`UNSHAREABLE`'s
