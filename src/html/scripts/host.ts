@@ -8340,8 +8340,12 @@ export class DomHost {
               // a `:has()` holds no other (Selectors 4, 14.1)
               (TWO_HAS.test(prelude) &&
                 forgivenSelector(prelude, () => true) === null) ||
-              // an argument css-select takes as any text, as a query's
-              (TAKES_AN_IDENT.test(prelude) && !selectorList(prelude)) ||
+              // a selector the cascade does not take, as it parses a sheet:
+              // a pseudo-class nobody has, `:-khtml-drag`, an argument
+              // css-select takes as any text, as a query's
+              (highlights === null &&
+                transitionSelectorValid(prelude) === null &&
+                !selectorList(prelude)) ||
               !anPlusBValid(prelude)))
         ) {
           throw new DomError(
@@ -9033,6 +9037,10 @@ export class DomHost {
       // a sheet's text with its `url()`s resolved against a base of its own
       case 'cssAbsolute':
         return absoluteUrls(text(a), text(b));
+      // whether a style rule's selectors are what the cascade takes, as it
+      // parses a sheet (`selectorList`): a rule it drops is in no `cssRules`
+      case 'selectorValid':
+        return selectorList(text(a)) !== null;
       // whether a selector's `An+B`s are what CSS reads as one
       case 'anPlusB':
         return anPlusBValid(text(a));
@@ -12733,7 +12741,13 @@ export class DomHost {
     // asked before what ends in a pseudo-element is let go of, which
     // `::highlight(foo)::after` does, and is no selector
     const valid = highlightSelectorValid(given);
-    if (valid === false) {
+    // a `::-webkit-` pseudo-element is a selector whatever it names, and
+    // matches nothing (Compat Standard): what follows it is a sheet's
+    // parser's to judge, `::-webkit-x::before` being none
+    if (
+      valid === false ||
+      (/::-webkit-/i.test(given) && selectorList(given) === null)
+    ) {
       throw new DomError('SyntaxError', `'${given}' is not a valid selector.`);
     }
     const selector = withoutPseudoElements(given);

@@ -26890,6 +26890,11 @@ export function installDom(
       },
     );
     v = v.replace(new RegExp(`${start}\\*(?=[.#:\\u0000])`, 'g'), '$1');
+    // a pseudo-element's name in ASCII's lower case, as CSSOM writes it:
+    // `::-WeBkIt-x` is `::-webkit-x` (WPT's webkit-pseudo-element)
+    v = v.replace(/::[\w-]+/g, (name) =>
+      name.replace(/[A-Z]+/g, (upper) => upper.toLowerCase()),
+    );
     v = v.replace(
       /:(nth-(?:last-)?(?:child|of-type))\(\s*([^()]*?)\s*\)/gi,
       (all, name: string, arg: string) => {
@@ -28332,6 +28337,18 @@ export function installDom(
     }
     override set cssText(_v: Any) {}
   }
+  /** Whether the cascade takes a style rule's selectors (`selectorValid`),
+   *  kept by its text, since a sheet's list is read again at each edit. */
+  const selectorTaken = (prelude: string): boolean => {
+    let known = TAKEN_SELECTORS.get(prelude);
+    if (known === undefined) {
+      known = call('selectorValid', prelude) === true;
+      if (TAKEN_SELECTORS.size >= 4096) TAKEN_SELECTORS.clear();
+      TAKEN_SELECTORS.set(prelude, known);
+    }
+    return known;
+  };
+  const TAKEN_SELECTORS = new Map<string, boolean>();
   /** A qualified rule's prelude that starts as a custom property's
    *  declaration does: a dashed name, then a colon (`droppedRule`). */
   const CUSTOM_RULE = /^--(?:[^\s:\\{;]|\\[\s\S])*\s*:/;
@@ -28633,6 +28650,17 @@ export function installDom(
         text[0] !== '@' &&
         text[0] !== ';' &&
         !nestedSelectorValid(preludeOf(text))
+      ) {
+        return;
+      }
+      // and a style rule at the top of a sheet whose selectors the cascade
+      // does not take, as it parses the sheet, is none (CSS Syntax 3,
+      // "consume a qualified rule"): `p:selection {}`, `:-khtml-drag {}`
+      if (
+        !nested &&
+        text[0] !== '@' &&
+        text[0] !== ';' &&
+        !selectorTaken(withoutComments(preludeOf(text)))
       ) {
         return;
       }

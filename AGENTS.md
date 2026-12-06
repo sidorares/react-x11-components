@@ -10450,7 +10450,16 @@ a rule starts is nothing (`cssRulesOf`), a qualified rule that starts as a
 custom property's declaration, `--x:hover {}`, is consumed and dropped
 (`CUSTOM_RULE`), and in a style rule a nested rule whose selectors do not parse
 relative to it, or a run of declarations none of which a property takes, is
-not listed (`keptRules`' `inStyle`).
+not listed (`keptRules`' `inStyle`). At the top of a sheet a style rule whose
+selectors the cascade's parser refuses is no rule either (`selectorTaken`, over
+the host's `selectorValid`, which asks `selectorList`), and `insertRule` refuses
+it as the host's `sheetInsert` does. So **what `cssRules` lists and what the
+cascade styles by are one judgement**: anything new the parser takes or refuses
+in a selector moves both. A name with a vendor's prefix is a pseudo only where a
+browser has it (`knownPseudo`: `VENDOR_ELEMENTS`, `VENDOR_CLASSES`), but for a
+`::-webkit-` pseudo-element, which is one whatever it names and matches nothing
+(the Compat Standard), so a list with one in it stands and a page's query of one
+answers nothing; `:-khtml-drag` takes its list with it.
 
 **A rule list is kept, and its rules with it** (`syncRules`, `detachRule`).
 Rules are their texts, made into objects as a page reads them, and a list
