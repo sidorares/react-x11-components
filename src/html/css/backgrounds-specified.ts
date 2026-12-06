@@ -3,7 +3,9 @@
 // positions): a comma-separated list, a layer at a time, each in its
 // canonical form as Chromium keeps it, or none for a value the property does
 // not take. `background-image` and the `background` shorthand are not here.
+// And `box-shadow` (7.1), a list of shadows each in Chromium's order.
 
+import { colorSpecified } from './borders-specified.js';
 import { serializeMath } from './calc-tree.js';
 import { parseLength, splitCommas, splitValue } from './values.js';
 import type { UnitContext } from './values.js';
@@ -251,6 +253,76 @@ const READERS: Record<string, (words: string[]) => string | null> = {
   'mask-mode': oneOf(new Set(['alpha', 'luminance', 'match-source'])),
 };
 
+/** A shadow's length: `0` as `0px`, no percentage; with `nonNegative`,
+ *  none below nought, but for a math function, which the cascade clamps. */
+function shadowLength(token: string, nonNegative: boolean): string | null {
+  if (MATH.test(token)) {
+    const v = parseLength(token, CHECK);
+    return typeof v === 'number' ? (serializeMath(token) ?? null) : null;
+  }
+  const length = lengthPercentage(token, nonNegative);
+  return length?.endsWith('%') ? null : length;
+}
+
+/** One shadow of `box-shadow`, as Chromium writes it: its colour, its
+ *  offsets, its blur and spread where said, then `inset`, whatever order
+ *  they were written in; null where it is no shadow this can say. */
+function shadowText(words: string[]): string | null {
+  let color: string | null = null;
+  let inset = false;
+  let lengths: string[] | null = null;
+  for (let i = 0; i < words.length;) {
+    const word = words[i];
+    if (word.toLowerCase() === 'inset') {
+      if (inset) return null;
+      inset = true;
+      i += 1;
+    } else if (MATH.test(word) || DIMENSION.test(word)) {
+      if (lengths) return null;
+      let end = i;
+      while (
+        end < words.length &&
+        (MATH.test(words[end]) || DIMENSION.test(words[end]))
+      ) {
+        end += 1;
+      }
+      const run = words.slice(i, end);
+      if (run.length < 2 || run.length > 4) return null;
+      lengths = run.map((w, k) => shadowLength(w, k === 2)) as string[];
+      if (lengths.some((l) => l === null)) return null;
+      i = end;
+    } else {
+      if (color !== null) return null;
+      color = colorSpecified(word);
+      if (color === null) return null;
+      i += 1;
+    }
+  }
+  if (!lengths) return null;
+  return [color, ...lengths, inset ? 'inset' : null]
+    .filter((w) => w !== null)
+    .join(' ');
+}
+
+/** `box-shadow` as `el.style` keeps it: `none`, or each shadow as Chromium
+ *  writes it; null for a percentage, which no shadow takes; undefined where
+ *  a shadow is none this can say, which is kept as written for the cascade
+ *  to judge. */
+function boxShadowSpecified(value: string): string | null | undefined {
+  const v = value.trim();
+  if (v.toLowerCase() === 'none') return 'none';
+  if (/\b(?:var|env|attr)\(/i.test(v)) return undefined;
+  // a percentage is no shadow's length, inside a math function as much as
+  // out of one
+  for (const part of splitCommas(v)) {
+    for (const word of splitValue(part.trim())) {
+      if (MATH.test(word) && typeof parseLength(word, CHECK) === 'object')
+        return null;
+    }
+  }
+  return layers(v, shadowText) ?? undefined;
+}
+
 /** A background layer property as `el.style` keeps it; undefined for a
  *  name this is not, or a value every property takes. */
 export function backgroundSpecified(
@@ -264,7 +336,8 @@ export function backgroundSpecified(
     (name.startsWith('-webkit-mask-') && name !== '-webkit-mask-composite'
       ? READERS[name.slice(8)]
       : undefined);
-  if (!read) return undefined;
   if (CSS_WIDE.test(value.trim())) return undefined;
+  if (name === 'box-shadow') return boxShadowSpecified(value);
+  if (!read) return undefined;
   return layers(value, read);
 }
