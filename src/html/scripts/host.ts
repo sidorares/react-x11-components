@@ -7631,9 +7631,10 @@ export class DomHost {
       // around it need say, for what a selector reads of it
       // the scripts `createContextualFragment` parsed, which run as they
       // are put in a document as a parser's would not (DOM's Range,
-      // "unmark all scripts in fragment as already started"); made by a
-      // parser, their `async` is not forced on, so an external one runs in
-      // the order it went in, as soon as it can (HTML 4.12.1.1)
+      // "unmark all scripts in fragment as already started"); a parser in
+      // its fragment scripting mode leaves their `async` forced on
+      // (whatwg/html#13079), so an external one runs as soon as it can, in
+      // no order with the rest (HTML 4.12.1.1)
       case 'scriptsUnstarted': {
         const at = this._node(a);
         const kids = 'children' in at ? at.children : [];
@@ -7642,7 +7643,7 @@ export class DomHost {
           kids as AnyNode[],
         )) {
           this.inert.delete(el);
-          if (!this._forceAsync.has(el)) this._forceAsync.set(el, false);
+          if (!this._forceAsync.has(el)) this._forceAsync.set(el, true);
         }
         return null;
       }
