@@ -5658,6 +5658,11 @@ Its window's `innerWidth` and `innerHeight`, `matchMedia`, `visualViewport`
 and `getComputedStyle`'s media queries answer for it and not for the page,
 whether the frame runs in a realm of its own or in the page's — a frame
 with no script in it, its initial `about:blank`, one a script writes into.
+Its `<style>` sheets are each under their `media`, and one of another type,
+disabled or under `print` styles nothing, as a page that sets a sheet's
+`media` reads at once.
+Not yet: there, as in the page, `device-width` is the frame's width, where
+`screen.width` is the page's.
 A page that lays the frame's box out again is the frame's `resize`, and a
 `change` at each of its media query lists whose answer moved; a frame with
 no realm of its own has animation frame callbacks of its own, which run
@@ -5669,6 +5674,11 @@ Not yet: a frame in a realm of its own runs its frames on its own clock,
 apart from the page's. A frame whose
 `scrolling` is `no`, `off` or `noscroll` shows no scroll bars, whatever its
 document's `overflow` (HTML 15.4.4).
+A frame's document no view draws, as one with no box or none laid out yet,
+runs its CSS animations on a timeline of its own as `getComputedStyle`
+reads it, each from where it is first styled, since no paint shows it.
+Not yet: one a view draws is read with its animations at rest, a forwards
+fill at its end, where the view's timeline has them.
 
 ## A page's canvas on the native context
 
@@ -6826,10 +6836,15 @@ counted back past it, makes implicit tracks there, sized by
 `grid-auto-columns` and `grid-auto-rows` as those after it are, and the cells
 free are looked for from the first of them (7.5); grid lanes make them along
 their lanes the same way.
+A line may be a calculation, which comes to the integer nearest it, a length
+in it the element's, and a grid has no line past 10,000 either way (CSS Grid
+2, 7.10, as Gecko and Blink clamp them): an area past it is the last track.
 An item's grid area is its containing block, so a relatively positioned item's
 percentage offsets are of its area, across as well as down (CSS Grid 1, 6.2).
 A grid with no item in its flow and no explicit track on an axis has no track
 on it, whatever its `grid-auto-columns` or `grid-auto-rows` say.
+Such an axis still has its one line, at the start of its content box, which an
+absolutely positioned box may be placed from.
 It sizes its columns and its rows by the track sizing algorithm: an item
 spanning several tracks grows the ones its content sizes, and the `fr` rows of
 a grid with a height or a `min-height` fill it, which puts a page's footer at
@@ -6892,6 +6907,8 @@ its height on to one, as Chromium and WebKit have it, Firefox sizing them
 once.
 A grid stays as tall as the first rows made it, what the second ones add
 running past it, in those two as well.
+An item's own percentage height is `auto` when the rows are sized the second
+time, as it was the first, and is of the rows only once they are placed.
 And a grid with no limit on its width is no narrower than at its narrowest,
 which is Chromium's alone: a ratio beside words makes the row taller where
 they wrap, and wider for it.

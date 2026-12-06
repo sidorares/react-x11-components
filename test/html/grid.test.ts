@@ -434,6 +434,37 @@ test('a grid with no items and no explicit tracks has none', async () => {
   assert.deepStrictEqual(size('d'), [100, 0], 'and its explicit column');
 });
 
+test("an axis with no tracks has its one line at its content box's start, for an absolute box", async () => {
+  // CSS Grid 1, 9.1: line 1 of an axis with no tracks is there all the
+  // same. An absolute box placed from it took it for a line the grid has
+  // not, `auto`, and filled the padding box (WPT's
+  // abspos/positioned-grid-items-022): from it to `auto` is the content box
+  // to the far padding edge, and from `auto` to it across the padding, the
+  // other way round where the columns run right to left
+  const boxes = async (dir: string) => {
+    const { node } = await render(
+      '<style>body{margin:0}.a{position:absolute;inset:0}</style>' +
+        `<div style="display:grid;direction:${dir};width:100px;height:100px;` +
+        'position:relative;padding:5px">' +
+        '<div id="s" class="a" style="grid-area:1/1/auto/auto"></div>' +
+        '<div id="e" class="a" style="grid-area:auto/auto/1/1"></div></div>',
+    );
+    const el = view(node);
+    return ['s', 'e'].map((id) => {
+      const b = boxOf(el, id);
+      return [b.x, b.y, b.width, b.height];
+    });
+  };
+  assert.deepStrictEqual(await boxes('ltr'), [
+    [5, 5, 105, 105],
+    [0, 0, 5, 5],
+  ]);
+  assert.deepStrictEqual(await boxes('rtl'), [
+    [0, 5, 105, 105],
+    [105, 0, 5, 5],
+  ]);
+});
+
 test('implicit tracks take the sizes of grid-auto-columns and -rows in turn, back from the explicit grid', async () => {
   // CSS Grid 1, 7.6: the first past the explicit grid takes the first size,
   // the last before it the last. Only the first was taken (WPT's
@@ -2393,6 +2424,26 @@ test("a grid's columns are sized again from its rows, which a ratio makes widths
       `${item}: ${got[i]}, not ${width}`,
     );
   });
+});
+
+test("a grid item's own percentage height is auto when the rows are sized again", async () => {
+  // CSS Grid 1, 12.1, step 4: the rows are sized again once the columns are
+  // sized from them, a percentage of an item's area as cyclic as it was the
+  // first time. A canvas `height: 200%` in an `auto` row took it of the rows
+  // the first sizing found, made its row twice as tall, and was twice that
+  // itself (WPT's grid-item-percentage-quirk-001)
+  const { node } = await render(
+    '<style>body{margin:0}</style>' +
+      '<div id="g" style="display:inline-grid;line-height:0">' +
+      '<canvas id="c" width="10" height="10" style="height:200%"></canvas>' +
+      '</div>',
+  );
+  const c = boxOf(view(node), 'c');
+  const g = boxOf(view(node), 'g');
+  assert.deepStrictEqual(
+    [c.width, c.height, g.width, g.height],
+    [20, 20, 20, 10],
+  );
 });
 
 test("a grid item not stretched across is as wide as its content at the height its row gives it, a ratio's in it", async () => {

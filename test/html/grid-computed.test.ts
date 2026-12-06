@@ -90,6 +90,39 @@ metric(
 );
 
 metric(
+  'a line a calculation comes to is that integer, and one past line 10000 is the last',
+  async () => {
+    // CSS Values 4, 10.9: an integer a math function comes to is rounded
+    // half up, its lengths the element's. A grid line took none, and an
+    // item at `calc(2 * sign(100em - 1px) - 1)` placed itself (WPT's
+    // css-grid/computed-grid-column)
+    const style = await computed(
+      '<div style="display:grid"><div id="t" style="' +
+        'grid-row:calc(2 * sign(100em - 1px) - 1);' +
+        'grid-column:calc(3 - sign(100em - 1px)) / span calc(1.5)"></div></div>',
+    );
+    assert.strictEqual(style['grid-row'], '1');
+    assert.strictEqual(style['grid-column'], '2 / span 2');
+    // and a line past 10000 is in the last track (CSS Grid 2, 7.10): line
+    // 2^31, which `calc(1e100)` comes to, was as many tracks, and the
+    // document was left blank
+    const grid = await computed(
+      '<div id="t" style="display:grid;grid-auto-rows:1px">' +
+        '<div style="grid-row:calc(1e100)"></div></div>',
+    );
+    assert.strictEqual(grid.height, '9999px');
+    // counted from the explicit grid's first line, whatever tracks come
+    // before it: two here, at line -3
+    const led = await computed(
+      '<div id="t" style="display:grid;grid-auto-rows:1px">' +
+        '<div style="grid-row:-3"></div>' +
+        '<div style="grid-row:calc(1e100)"></div></div>',
+    );
+    assert.strictEqual(led.height, '10001px');
+  },
+);
+
+metric(
   'grid lanes read their lanes as laid out, and the shorthand as it computes',
   async () => {
     const lanes = await computed(

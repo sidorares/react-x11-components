@@ -18398,6 +18398,9 @@ export function installDom(
     'matchMedia',
     'requestAnimationFrame',
     'cancelAnimationFrame',
+    // its timers run only while its document is fully active
+    'setTimeout',
+    'setInterval',
     // its document's selection (`selectionOf`)
     'getSelection',
     // its own `Navigator`, whose beacons are its document's
@@ -18627,6 +18630,8 @@ export function installDom(
     'matchMedia',
     'requestAnimationFrame',
     'cancelAnimationFrame',
+    'setTimeout',
+    'setInterval',
     'addEventListener',
     'removeEventListener',
     'dispatchEvent',
@@ -18889,6 +18894,24 @@ export function installDom(
     // its own viewport, the frame's content box, which its size, its media
     // queries and its rendering steps are of
     const view = viewportFor(frame, () => current, target);
+    /** A timer of this window's, which runs as it, and only while its
+     *  document is fully active all the way up (`setTimer`'s `owner`). */
+    const owner: TimerOwner = {
+      self: proxy,
+      live: () => activeToTheTop(current),
+    };
+    const frameTimer = (
+      fn: Any,
+      ms: Any,
+      args: Any[],
+      repeat: boolean,
+      name: string,
+    ): number => {
+      const handler = timerHandler(fn, name);
+      return stringRefused(handler)
+        ? 0
+        : setTimer(handler, timeoutOf(ms), args, repeat, true, owner);
+    };
     win = Object.create(Window.prototype);
     for (const [name, value] of realmGlobals) {
       Object.defineProperty(win, name, {
@@ -19095,6 +19118,12 @@ export function installDom(
         }
         return G.open(url, target, features);
       },
+      // its timers are its document's tasks, which run only while that is
+      // fully active (HTML 8.6): a removed frame's never do
+      setTimeout: (fn: Any, ms?: Any, ...args: Any[]) =>
+        frameTimer(fn, ms, args, false, 'setTimeout'),
+      setInterval: (fn: Any, ms?: Any, ...args: Any[]) =>
+        frameTimer(fn, ms, args, true, 'setInterval'),
       // its `scrollTo`, `scroll` and `scrollBy` scroll its own view (below)
       matchMedia: (query: Any) => mediaListIn(view, query),
       requestAnimationFrame: (fn: Any) => {
@@ -35388,9 +35417,22 @@ export function installDom(
   /** The nesting level of the timer task running now, 0 outside one
    *  (HTML 8.6). */
   let timerLevel = 0;
+  /** A frame's window's timer runs as that window, and only while its
+   *  document is fully active (`frameWindowOf`). */
+  interface TimerOwner {
+    self: Any;
+    live: () => boolean;
+  }
   const timers = new Map<
     number,
-    { fn: Any; args: Any[]; repeat: boolean; level: number; page: boolean }
+    {
+      fn: Any;
+      args: Any[];
+      repeat: boolean;
+      level: number;
+      page: boolean;
+      owner: TimerOwner | null;
+    }
   >();
   /**
    * A task after `ms`: the page's `setTimeout` and `setInterval` where
@@ -35408,6 +35450,7 @@ export function installDom(
     args: Any[],
     repeat: boolean,
     page = false,
+    owner: TimerOwner | null = null,
   ): number => {
     const id = ++timerSeq;
     // HTML 8.6, the timer initialization steps: a timer set from a timer's
@@ -35415,7 +35458,7 @@ export function installDom(
     const level = page ? timerLevel + 1 : 0;
     let timeout = Math.max(0, Number(ms) || 0);
     if (level > 5 && timeout < 4) timeout = 4;
-    timers.set(id, { fn, args, repeat, level, page });
+    timers.set(id, { fn, args, repeat, level, page, owner });
     call('timer', id, timeout, repeat);
     return id;
   };
@@ -52249,13 +52292,16 @@ export function installDom(
    *  `TRANSIENT_ACTIVATION_MS` after, Chrome's and Firefox's five seconds,
    *  until an API that takes it spends it (`consumeActivation`) — a
    *  `showPicker()` from a click's handler, which a second call in the
-   *  same handler is refused for. */
+   *  same handler is refused for. It is spent in every window of the
+   *  page's frames (HTML 6.4.2, "consume user activation"), which the host
+   *  tells the other realms of (`activationConsumed`). */
   let lastActivation = -Infinity;
   const TRANSIENT_ACTIVATION_MS = 5000;
   const hasTransientActivation = (): boolean =>
     now() - lastActivation < TRANSIENT_ACTIVATION_MS;
   const consumeActivation = (): void => {
     lastActivation = -Infinity;
+    call('activationConsumed');
   };
 
   /** A document and the documents its frames hold in this realm, each with
@@ -59709,6 +59755,13 @@ export function installDom(
     const timer = timers.get(id);
     if (!timer) return false;
     if (!timer.repeat) timers.delete(id);
+    // a task of a document that is not fully active is not run (HTML 8.1.7.3),
+    // and a frame's document taken out of the page never is again, so its
+    // interval goes too
+    if (timer.owner && !timer.owner.live()) {
+      if (timer.repeat) clearTimer(id);
+      return true;
+    }
     // the task's nesting level, which a timer it sets is one deeper than;
     // an interval's goes one deeper at each repeat
     const outer = timerLevel;
@@ -59724,7 +59777,9 @@ export function installDom(
   const runTimer = (timer: Any): void => {
     // with the window as `this`, strict or not (HTML 8.6, the timer
     // initialization steps' thisArg), never the record it is kept in
-    if (typeof timer.fn === 'function') reflectApply(timer.fn, G, timer.args);
+    if (typeof timer.fn === 'function') {
+      reflectApply(timer.fn, timer.owner?.self ?? G, timer.args);
+    }
     // asked of the policies as it was set (`stringRefused`); one that does
     // not parse is reported at the document's address, as its script is
     // (HTML 8.1.3.2, "create a classic script")
@@ -60723,6 +60778,11 @@ export function installDom(
   // 6.4.2, "consume history-action user activation")
   entry('__historyConsumed', () => {
     historyActionActivation = false;
+  });
+  // an API in another window of the page took the user's activation, which
+  // spends it in every one of them (HTML 6.4.2, "consume user activation")
+  entry('__activationConsumed', () => {
+    lastActivation = -Infinity;
   });
   entry('__windowFocus', () => {
     const [id, focused, elementId] = input();

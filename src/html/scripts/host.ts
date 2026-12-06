@@ -95,6 +95,7 @@ import type {
   ElementIntersections,
   ScriptRequest,
 } from '../node.js';
+import { animationClock } from '../node.js';
 import type { MarginLength } from '../paint.js';
 import type { ImageResponse } from '../resources.js';
 import type { MediaEventKind } from '../media.js';
@@ -184,6 +185,7 @@ import {
   isQuirksDocument,
   keepQuirks,
   setQuirksDocument,
+  sheetDisabled,
   styleIsCss,
   markMove,
   forgetParsedForms,
@@ -223,6 +225,7 @@ import {
 import { languageOf } from '../css/cascade.js';
 import type { HighlightPseudoStyle } from '../css/cascade.js';
 import { uaStylesheet } from '../css/ua.js';
+import { AnimationTimeline } from '../css/timeline.js';
 import {
   colorFormText,
   LIGHT_DARK,
@@ -272,6 +275,7 @@ import {
   scopeRuleParts,
   scriptFontFace,
   selectorList,
+  sheetConditions,
   supportsCondition,
 } from '../css/parse.js';
 import { closeBrackets, hasVar } from '../css/vars.js';
@@ -3432,7 +3436,7 @@ export class DomShared {
   readonly frameOf = new WeakMap<Document, Element>();
   readonly frameStyles = new WeakMap<
     Document,
-    { key: string; cascade: Cascade }
+    { key: string; cascade: Cascade; timeline: AnimationTimeline }
   >();
   readonly checkedDefaults = new WeakMap<Element, string | null>();
   readonly frameLoads = new WeakMap<Element, number>();
@@ -3696,7 +3700,7 @@ export class DomHost {
   private readonly _frameOf: WeakMap<Document, Element>;
   private readonly _frameStyles: WeakMap<
     Document,
-    { key: string; cascade: Cascade }
+    { key: string; cascade: Cascade; timeline: AnimationTimeline }
   >;
   /** The script the parser met that is running, whose `document.write`
    *  goes in after it (`write`), and the last node each wrote. */
@@ -6993,10 +6997,13 @@ export class DomHost {
     return told.get(this)!;
   }
 
-  /** HTML 6.4.2, "consume history-action user activation": spent in the
-   *  window of every document of the page's frames, which each realm that
-   *  runs one other than this hears (`__historyConsumed`). */
-  private _historyConsumed(): void {
+  /** HTML 6.4.2, "consume user activation" and "consume history-action
+   *  user activation": spent in the window of every document of the page's
+   *  frames, whatever its origin, which each realm that runs one other than
+   *  this hears (`__activationConsumed`, `__historyConsumed`). */
+  private _spentInPage(
+    entry: '__activationConsumed' | '__historyConsumed',
+  ): void {
     let top: Document = this.document;
     for (let at = this._frameParent(top); at; at = this._frameParent(at)) {
       top = at;
@@ -7011,7 +7018,7 @@ export class DomHost {
       if (host) hosts.add(host);
     }
     hosts.delete(this);
-    for (const host of hosts) host.entries?.call('__historyConsumed', null);
+    for (const host of hosts) host.entries?.call(entry, null);
   }
 
   /** `focus` or `blur` at the window of `doc`, in whichever realm runs it:
@@ -12021,9 +12028,14 @@ export class DomHost {
       case 'fullyActive':
         return this._fullyActive();
       // a close request cancelled spent the user's activation it stood on,
-      // in every window of the page (`_historyConsumed`)
+      // in every window of the page (`_spentInPage`)
       case 'historyConsumed':
-        this._historyConsumed();
+        this._spentInPage('__historyConsumed');
+        return null;
+      // an API that takes the user's activation spent it, in every window
+      // of the page (`_spentInPage`)
+      case 'activationConsumed':
+        this._spentInPage('__activationConsumed');
         return null;
       // a page's `crypto.subtle` (`subtle.ts`): what it asks the runtime,
       // whose errors are told, and what opens a key
@@ -16146,9 +16158,9 @@ export class DomHost {
    * HTML 6.6.5, "flush autofocus candidates", at a rendering step of a
    * top-level document: the first candidate still in it that is a
    * focusable area, now done with, as all of them are where something has
-   * the focus already — the document's or the application's — or its
-   * address names an element. The element to focus, 0 for none yet, and -1
-   * once none ever will be.
+   * the focus already — the document's, a frame's in it, or the
+   * application's — or its address names an element. The element to focus,
+   * 0 for none yet, and -1 once none ever will be.
    */
   /**
    * The document's target element, as its address made it: one taken out
@@ -16188,6 +16200,9 @@ export class DomHost {
     if (!list.length) return 0;
     if (
       this._handle.activeElement ||
+      // the top-level document's focused area is one of its frames, where
+      // the focus is in a document of the frames in it (HTML 6.6.2)
+      this._frameToFocus(this.document) ||
       this._focusing ||
       // the application's own focus, which a page never takes — but for a
       // window a page opened, which is a window of its own, whatever else
@@ -16790,22 +16805,42 @@ export class DomHost {
     while (top.parent) top = top.parent;
     const doc = top as Document;
     if (!this._frameOf.has(doc)) return null;
+    // its sheets, each under its `media` as the document's are, and none
+    // of another type, disabled, or whose `media` holds nowhere here, as
+    // `print` does (HTML 4.2.6): a page sets a frame's `media` and reads
+    // what it styles at once
     const styles = DomUtils.findAll(
-      (e) => e.name === 'style' && isStyleOrScript(e),
+      (e) =>
+        e.name === 'style' &&
+        isStyleOrScript(e) &&
+        styleIsCss(e) &&
+        !sheetDisabled(e),
       doc.children,
-    );
-    const texts = styles.map((s) => DomUtils.textContent(s));
+    ).flatMap((s) => {
+      const media = DomUtils.getAttributeValue(s, 'media') ?? '';
+      const under = sheetConditions(media);
+      if (under === false) return [];
+      return [{ text: DomUtils.textContent(s), media, under }];
+    });
     // its viewport is the frame's content box, where the frame is drawn:
     // Acid3's media queries ask a frame of 0 by 0, then of 100 by 100
     const size = this._frameSize(doc);
-    const key = `${size.width}x${size.height}\u0000${texts.join('\u0000')}`;
+    const key = `${size.width}x${size.height}\u0000${styles
+      .map(({ text, media }) => `${media}\u0001${text}`)
+      .join('\u0000')}`;
     let kept = this._frameStyles.get(doc);
     if (!kept || kept.key !== key) {
       const sheets: Stylesheet[] = [uaStylesheet(FRAME_LOOK)];
       const layers = new Map<string, number>();
       let order = 0;
-      for (const text of texts) {
-        const sheet = parseStylesheet(text, 0, layers);
+      for (const { text, under } of styles) {
+        const sheet = parseStylesheet(
+          text,
+          0,
+          layers,
+          null,
+          under ? [under] : null,
+        );
         for (const rule of sheet.rules) rule.order = order++;
         order += 1;
         sheets.push(sheet);
@@ -16828,10 +16863,22 @@ export class DomHost {
         isQuirksDocument(doc),
       );
       cascade.frameElement = this._frameOf.get(doc) ?? null;
-      kept = { key, cascade };
+      // and the timeline its animations run on, which outlives a cascade
+      // made again for other sheets or another size, as a document's does
+      kept = {
+        key,
+        cascade,
+        timeline: kept?.timeline ?? new AnimationTimeline(),
+      };
       this._frameStyles.set(doc, kept);
     }
-    const { cascade } = kept;
+    const { cascade, timeline } = kept;
+    // its animations, at the time it is read, where no view draws it: one
+    // starts as it is first styled, since nothing paints it. Where a view
+    // does, they run on the view's timeline, which a page's seek reaches,
+    // and are read here at rest, a forwards fill at its end
+    timeline.now = animationClock.now();
+    cascade.timeline = this._s.drawn.has(doc) ? null : timeline;
     // what css-select kept of a tree is good while no tree changed
     if (this._foreignSeen !== this._s.foreignChanges) {
       this._foreignSeen = this._s.foreignChanges;

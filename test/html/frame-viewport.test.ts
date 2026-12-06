@@ -32,3 +32,19 @@ test("a frame's viewport is its CSS size, whatever its zoom or a transform draws
   );
   assert.equal(await page.until('sizes'), '80 40 80 true 60 30');
 });
+
+test("a frame's document no view draws runs its animations as a page reads its style", async () => {
+  const page = await scriptedPage(
+    // with no box, no view draws it, and its viewport is HTML's default
+    '<iframe id="f" style="display:none"></iframe>' +
+      '<script>var f = document.getElementById("f");' +
+      'var doc = f.contentDocument, win = f.contentWindow;' +
+      'doc.body.innerHTML = "<style>@keyframes a { from { height: 0px;' +
+      ' margin-left: 0px } to { height: 100vw; margin-left: 10px } }' +
+      ' div { animation: a linear 10s -5s paused }</style><div></div>";' +
+      'var s = win.getComputedStyle(doc.querySelector("div"));' +
+      'console.log("style " + s.height + " " + s.marginLeft);</script>',
+  );
+  // half way to the frame's 100vw, 300px, where it read neither
+  assert.equal(await page.until('style'), '150px 5px');
+});
