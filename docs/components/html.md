@@ -8884,6 +8884,10 @@ width and a height, either `auto` and taken from the image's ratio.
 A background has any number of layers, each with its own image, repeat, size,
 position, attachment, origin and clip, painted bottom first over the colour,
 which is clipped with the bottom layer.
+A padding or a content box's corner is the border's radius less what is
+between (CSS Backgrounds 3, 5.2), which can be wider than the box where the
+corner beside it has none, and a layer clipped to it is cut to the box and
+inside the curve.
 `background-clip: text` paints the background through the element's text
 instead of behind its box — Tailwind's `bg-clip-text text-transparent`
 headline, with `-webkit-text-fill-color` read as the glyphs' own fill — as the
