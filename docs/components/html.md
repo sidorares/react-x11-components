@@ -9904,6 +9904,8 @@ every `rex`, `rcap`, `rch` and `ric` with it the same way.
 A math function comes down to pixels and a percentage, which layout resolves
 as it does any percentage; `min(100%, 600px)`, a comparison with a percentage
 in it, is resolved against each width it meets.
+`getComputedStyle` writes such a comparison as it is kept, its lengths in
+pixels: `text-indent: min(5em, 10%)` reads `min(50px, 10%)`.
 A percentage that cannot resolve makes the whole value `auto` where a plain
 percentage would be, so `calc(40px + 10%)` against a height nothing sets is no
 height.
