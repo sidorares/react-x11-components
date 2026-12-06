@@ -843,3 +843,21 @@ test('outerHTML and insertAdjacentHTML go by the parent: none, a document, a fra
     'akept',
   ]);
 });
+
+test('atob takes off one or two = only where the length is a multiple of four, and refuses one left anywhere', async () => {
+  // WPT html/webappapis/atob/base64.any: Infra's forgiving-base64 decode
+  const out = await inPage(
+    `return [' abcd===', 'ab=', 'a', 'YQ', ' YQ== ', 'YR==', 'abc=', 'ab==='].map(
+       function (s) { try { return atob(s); } catch (e) { return e.name; } });`,
+  );
+  assert.deepEqual(out, [
+    'InvalidCharacterError',
+    'InvalidCharacterError',
+    'InvalidCharacterError',
+    'a',
+    'a',
+    'a',
+    'i·',
+    'InvalidCharacterError',
+  ]);
+});
