@@ -948,6 +948,23 @@ function toSrgb(c: number): number {
 }
 
 /** `plane` in `space`, a copy where it was in the other. */
+/** `inSpace` over the plane's own array, which nothing else reads. */
+function inSpaceInPlace(plane: Plane, space: Space): Plane {
+  const conv = space === 'linear' ? toLinear : toSrgb;
+  const d = plane.data;
+  for (let i = 0; i < d.length; i += 4) {
+    const a = d[i + 3];
+    if (!(a > 0)) {
+      d[i] = d[i + 1] = d[i + 2] = d[i + 3] = 0;
+      continue;
+    }
+    d[i] = conv(d[i] / a) * a;
+    d[i + 1] = conv(d[i + 1] / a) * a;
+    d[i + 2] = conv(d[i + 2] / a) * a;
+  }
+  return { data: d, space, tainted: plane.tainted };
+}
+
 function inSpace(plane: Plane, space: Space): Plane {
   if (plane.space === space) return plane;
   const conv = space === 'linear' ? toLinear : toSrgb;
@@ -1183,37 +1200,82 @@ export function runFilter(
       src[i + 3] = a;
     }
   }
-  const sourceGraphic: Plane = { data: src, space: 'srgb', tainted: true };
+  let sourceGraphic: Plane | null = { data: src, space: 'srgb', tainted: true };
   let sourceAlpha: Plane | null = null;
   const empty = (): Plane => ({
     data: new Float32Array(n),
     space: 'srgb',
     tainted: false,
   });
-  const results: Plane[] = [];
-  const input = (ref: string | number | null, space: Space): Plane => {
+  // how many reads each plane has left — a result's by its index, the source
+  // graphic's (and the source alpha's, made from it) as `-1` — so that a
+  // plane read for the last time is let go, and converted where it is
+  // rather than copied: at a display's scale of 2 a plane of a region a
+  // window wide is some 160 MB, and a run held five of them at once
+  const SOURCE = -1;
+  const keyOf = (ref: string | number | null): number | null =>
+    typeof ref === 'number'
+      ? ref
+      : ref === 'SourceGraphic' || ref === null || ref === 'SourceAlpha'
+        ? SOURCE
+        : null;
+  const left = new Map<number, number>();
+  const read = (key: number | null) => {
+    if (key !== null) left.set(key, (left.get(key) ?? 0) + 1);
+  };
+  for (const prim of compiled.primitives)
+    prim.inputs.forEach((r) => read(keyOf(r)));
+  read(compiled.primitives.length - 1);
+  // the arrays more than one plane holds, which are never converted in place
+  const shared = new Set<Float32Array>();
+  let handed: Float32Array[] = [];
+  const results: (Plane | null)[] = [];
+  const input = (ref: string | number | null, space: Space | null): Plane => {
+    const key = keyOf(ref);
+    const last =
+      key !== null && (left.set(key, left.get(key)! - 1), left.get(key) === 0);
     let plane: Plane;
-    if (typeof ref === 'number') plane = results[ref];
-    else if (ref === 'SourceGraphic' || ref === null) plane = sourceGraphic;
-    else if (ref === 'SourceAlpha') {
+    if (typeof ref === 'number') {
+      plane = results[ref]!;
+      if (last) results[ref] = null;
+    } else if (ref === 'SourceGraphic' || ref === null) {
+      plane = sourceGraphic!;
+      if (last) sourceGraphic = null;
+    } else if (ref === 'SourceAlpha') {
       if (!sourceAlpha) {
         const a = new Float32Array(n);
         for (let i = 3; i < n; i += 4) a[i] = src[i];
         sourceAlpha = { data: a, space: 'srgb', tainted: true };
       }
       plane = sourceAlpha;
+      if (last) sourceGraphic = null;
+      handed.push(plane.data);
       // alpha alone is the same in either space
-      return { ...plane, space };
+      return { ...plane, space: space ?? plane.space };
     } else {
       // BackgroundImage and the paints: nothing (9.3), and tainted
       plane = { ...empty(), tainted: true };
-      return { ...plane, space };
+      return { ...plane, space: space ?? plane.space };
     }
-    return inSpace(plane, space);
+    const made =
+      space === null || plane.space === space
+        ? plane
+        : last &&
+            !shared.has(plane.data) &&
+            // nor one this primitive was handed already, as its other input
+            !handed.includes(plane.data) &&
+            plane.data !== sourceAlpha?.data
+          ? inSpaceInPlace(plane, space)
+          : inSpace(plane, space);
+    handed.push(made.data);
+    return made;
   };
   for (const prim of compiled.primitives) {
     const span = spans ? spanOf(prim.sub, region, W, H) : null;
+    handed = [];
     const out = run(prim, compiled, input, W, H, hooks, span);
+    // a result that is one of its inputs is held by two planes
+    if (handed.includes(out.data)) shared.add(out.data);
     // a primitive worked out within its subregion alone is nothing outside
     // it already
     if (!span || !WITHIN_SPAN.has(prim.kind)) {
@@ -1221,7 +1283,7 @@ export function runFilter(
     }
     results.push(out);
   }
-  const last = inSpace(results[results.length - 1], 'srgb');
+  const last = input(compiled.primitives.length - 1, 'srgb');
   const data = new Uint8ClampedArray(n);
   const f = last.data;
   for (let i = 0; i < n; i += 4) {
@@ -1236,7 +1298,8 @@ export function runFilter(
   return { width: W, height: H, data };
 }
 
-type Input = (ref: string | number | null, space: Space) => Plane;
+/** A plane an input names, in `space`, or in its own where that is null. */
+type Input = (ref: string | number | null, space: Space | null) => Plane;
 
 function run(
   prim: CompiledPrimitive,
@@ -1258,7 +1321,12 @@ function run(
   const p = prim.params;
   const space = prim.space;
   const n = W * H * 4;
-  const inputs = prim.inputs.map((ref) => input(ref, space));
+  // `in` of a displacement map is used as it is, in its own space; only
+  // `in2` is read in the primitive's (9.13)
+  const inputs =
+    prim.kind === 'fedisplacementmap'
+      ? [input(prim.inputs[0], null), input(prim.inputs[1], space)]
+      : prim.inputs.map((ref) => input(ref, space));
   const tainted = prim.taintsItself || inputs.some((plane) => plane.tainted);
   const made = (data: Float32Array, at: Space = space): Plane => ({
     data,
@@ -1453,9 +1521,7 @@ function run(
       );
     case 'fedisplacementmap': {
       const pic = inputs[0];
-      // `in` is used as it is, in its own space; only `in2` is read in the
-      // primitive's (9.13)
-      const raw = input(prim.inputs[0], inputs[0].space);
+      const raw = pic;
       const map = inputs[1];
       // a tainted map moves nothing (9.13, the restrictions)
       if (map.tainted || !(p.scale as number)) {

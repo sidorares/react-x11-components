@@ -37,6 +37,7 @@ import { GifCanvas, decodeGif, readGif } from '../src/html/gif.js';
 import { AnimatedImage, gifAnimation } from '../src/html/animated.js';
 import { WebPCanvas, readAnimatedWebP } from '../src/html/webp.js';
 import { ApngCanvas, readApng } from '../src/html/apng.js';
+import { pngColourSpace } from '../src/html/png-colour.js';
 import {
   densityCorrected,
   exifResolution,
@@ -1291,6 +1292,86 @@ test('an animated PNG that breaks its rules is its default image', () => {
   assert.strictEqual(readApng(still), null);
   assert.strictEqual(readApng(bytesOf(PLAIN_GIF)), null);
 });
+
+withFonts(
+  "a PNG whose cICP names Display P3 is drawn in sRGB, an animated one's frames too",
+  async () => {
+    // a browser draws a PNG's samples in the space its cICP names (PNG 3,
+    // 11.3.2.6; WPT's png/cicp-chunk, png/apng/fDAT-inherits-cICP), and
+    // the decoder read them as sRGB's: P3's 51, 102, 153 is sRGB's 27,
+    // 104, 157, where it was drawn as #336699
+    const cicp = (primaries: number, transfer: number) =>
+      pngChunk('cICP', new Uint8Array([primaries, transfer, 0, 1]));
+    const P3 = [51, 102, 153, 255];
+    const signature = new Uint8Array([137, 80, 78, 71, 13, 10, 26, 10]);
+    const ihdr = (w: number, h: number) =>
+      pngChunk('IHDR', new Uint8Array([...u32be(w, h), 8, 6, 0, 0, 0]));
+    const still = (...colour: Uint8Array[]) =>
+      Buffer.concat([
+        signature,
+        ihdr(4, 4),
+        ...colour,
+        pngChunk('IDAT', scanlines(4, Array(16).fill(P3))),
+        pngChunk('IEND', new Uint8Array(0)),
+      ]);
+    assert.strictEqual(pngColourSpace(still(cicp(12, 13))), 'display-p3');
+    assert.strictEqual(pngColourSpace(still(cicp(1, 13))), null, 'sRGB');
+    // a PQ transfer needs a tone mapping, and is drawn as it was
+    assert.strictEqual(pngColourSpace(still(cicp(12, 16))), null, 'PQ');
+    assert.strictEqual(pngColourSpace(still()), null);
+    // after the image data it is no cICP of the image's
+    const late = still();
+    const iend = late.length - 12;
+    assert.strictEqual(
+      pngColourSpace(
+        Buffer.concat([
+          late.subarray(0, iend),
+          cicp(12, 13),
+          late.subarray(iend),
+        ]),
+      ),
+      null,
+    );
+    const frame = { left: 0, top: 0, width: 4, dispose: 0, blend: 0 };
+    const apng = apngBytes(
+      4,
+      4,
+      [
+        { ...frame, pixels: Array(16).fill(P3) },
+        { ...frame, pixels: Array(16).fill(P3) },
+      ],
+      0,
+    );
+    // every frame's still carries the chunks before the image data
+    const animated = Buffer.concat([
+      apng.subarray(0, 33),
+      cicp(12, 13),
+      apng.subarray(33),
+    ]);
+    const files: Record<string, Uint8Array> = {
+      'p3.png': still(cicp(12, 13)),
+      'srgb.png': still(),
+      'a.png': animated,
+    };
+    const { result, node } = await mount(
+      '<style>body{margin:0}img{display:block}</style>' +
+        '<img src="p3.png"><img src="srgb.png"><img src="a.png">',
+      (r) =>
+        r.kind === 'image' && files[r.url]
+          ? { kind: 'image', bytes: files[r.url] }
+          : null,
+      {},
+      true,
+    );
+    await settle(node);
+    await waitForPixel(result.ctx, 1, 1, '#1b689d', { tolerance: 2 });
+    await expectPixel(result.ctx, 1, 5, '#336699', {
+      tolerance: 2,
+      message: 'no cICP: as it is',
+    });
+    await waitForPixel(result.ctx, 1, 9, '#1b689d', { tolerance: 2 });
+  },
+);
 
 // --- an image's size, from its header ----------------------------------------
 

@@ -53,13 +53,14 @@ Apply the same cut before assuming a whole subsystem moves or stays. Ask
 which part is standing on internals and which part is standing on the
 element.
 
-### Two backends, and which side of them a component is on
+### Four backends, and which side of them a component is on
 
-core has an X11 backend and a native macOS one (`createRoot({ backend })`,
-`REACT_X11_BACKEND`), and **the default assumption for anything added here is
-that it runs on both** — because the things this package builds on, host
-elements and the 2D context and the text engine contract, are what both
-backends answer. Most of what is here needed no work at all to cross over;
+core has four backends — X11, native macOS (Cocoa), Windows (Win32, Direct2D
+and DirectWrite) and native Wayland (`createRoot({ backend })`,
+`REACT_X11_BACKEND`) — and **the default assumption for anything added here
+is that it runs on all of them** — because the things this package builds
+on, host elements and the 2D context and the text engine contract, are what
+every backend answers. Most of what is here needed no work at all to cross over;
 what work there was is recorded where it happened, and is worth reading
 before writing the next component:
 
@@ -69,16 +70,18 @@ before writing the next component:
   _introduced_ for every drawn element here, because 1x hid it
   ("Drawing beats composing");
 - `CGContextStrokePath` being superlinear in subpath count, which is why
-  `<Map>`'s `batchVertices` is a per-backend probe ("A map, and the three
-  caches under it");
+  `<Map>`'s `batchVertices` was a per-backend probe until core chunked the
+  stroke itself ("A map, and the three caches under it");
 - frame pacing, because a Cocoa window paints at the display's rate with no
   server backpressure behind it (`docs/prd-frame-pacing.md`).
 
 **Three components embed over XEmbed, and that part of them is X11-only
 for good**: `<Terminal>`'s embedded emulators, `<MediaPlayer>`'s mpv and VLC,
 and `<TrayHost>`. macOS has no cross-process window embedding — react-x11's
-own `docs/macos.md` says so and names this package in as much — and neither
-has Wayland. That is a wall, not a gap, so do not file it as one; the answer
+own `docs/macos.md` says so and names this package in as much — Windows'
+`<foreign>` refuses, since a cross-process child window there ties the two
+programs' input queues together, and Wayland leaves another client's window
+to the compositor. That is a wall, not a gap, so do not file it as one; the answer
 where an app needs the capability on every backend is a native sibling,
 which is what `backend="vt"` is for the terminal and `backend="ffmpeg"` is
 for the player: a decoder pushing frames into core's `<video frames>`,
@@ -87,8 +90,9 @@ silent, drawn in the paint order (react-x11 `docs/architecture/video.md`
 
 All three embedders degrade the same way there — `status: 'unavailable'` plus
 `fallback` — and all three find out from the **app**, never the machine:
-core's Cocoa `X` is a stub with no selection machinery and no reparent, the
-same posture as the headless mock's. `<TrayHost>`'s manager asks for
+core's Cocoa and Windows `X` is a stub with no selection machinery and no
+reparent, Wayland's has no reparent and no root window, and the headless
+mock's has neither. `<TrayHost>`'s manager asks for
 `SetSelectionOwner`; `canHostXEmbed(app)` in `src/embed/` asks that and
 `ReparentWindow`, and `useEmbeddedClient` answers `'unavailable'` with an
 `EmbedUnsupportedError` on the first render instead of trusting
@@ -2326,6 +2330,17 @@ the host nothing. `:focus-visible` is the element's alone. The cascade's
 `matchesFocus`, and a restyle reaches the hosts through the focus's flat
 chain (`within`), which holds them. **Anything new that answers `:focus`
 asks `matchesFocus`**, never `=== focused`.
+
+**A focused element a script takes out loses the focus in the same task**
+(HTML's focus fixup steps), put back or not, and no event is told of it. `<Html>`
+lets its widget go only at its next render, so the host notes the element as it
+goes (`_focusFixedUp`, from `_childList`), which `activeElement` and the page's
+`:focus` and `:focus-within` pass over, and the view lets the cascade's focus go
+as the change is told (`_focusTakenOut`, from `touchDocument`), where a page
+that read `getComputedStyle` straight after found the old chain still
+`:focus-within`. A move (`isMove`) keeps the focus. **Anything new that answers
+what has the focus from the page's side asks `focusedNow`** in the host, or a
+taken-out element answers as focused until the next render.
 
 **Which frame has the focus is the tree's, not a view's** (`DomShared.focused`).
 Each `<Html>` knows only what it focused itself, so the document the focus is in
@@ -10435,7 +10450,16 @@ a rule starts is nothing (`cssRulesOf`), a qualified rule that starts as a
 custom property's declaration, `--x:hover {}`, is consumed and dropped
 (`CUSTOM_RULE`), and in a style rule a nested rule whose selectors do not parse
 relative to it, or a run of declarations none of which a property takes, is
-not listed (`keptRules`' `inStyle`).
+not listed (`keptRules`' `inStyle`). At the top of a sheet a style rule whose
+selectors the cascade's parser refuses is no rule either (`selectorTaken`, over
+the host's `selectorValid`, which asks `selectorList`), and `insertRule` refuses
+it as the host's `sheetInsert` does. So **what `cssRules` lists and what the
+cascade styles by are one judgement**: anything new the parser takes or refuses
+in a selector moves both. A name with a vendor's prefix is a pseudo only where a
+browser has it (`knownPseudo`: `VENDOR_ELEMENTS`, `VENDOR_CLASSES`), but for a
+`::-webkit-` pseudo-element, which is one whatever it names and matches nothing
+(the Compat Standard), so a list with one in it stands and a page's query of one
+answers nothing; `:-khtml-drag` takes its list with it.
 
 **A rule list is kept, and its rules with it** (`syncRules`, `detachRule`).
 Rules are their texts, made into objects as a page reads them, and a list

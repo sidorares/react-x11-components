@@ -211,7 +211,7 @@ composing its own wrapper over it.
 
 ## Example
 
-`npm run examples:charts` (needs a real `$DISPLAY`) is the demo: a
+`npm run examples:charts` (needs a display: an X server, or a desktop core draws natively on) is the demo: a
 streaming line chart over a `ChartData` window, the same million points at
 full width and as twelve 90px small multiples, grouped/stacked bars (click
 to flip), smooth stacked areas, a 200k-point scatter, and a scroll-away

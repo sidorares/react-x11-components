@@ -2247,3 +2247,24 @@ test("feTurbulence's noise is the reference code's to the bit, fractal and turbu
     }
   }
 });
+
+test('a plane read twice by one primitive is not converted under the other read, and a displacement moves its `in` in its own space', () => {
+  // each plane read for the last time is converted where it is rather than
+  // copied: a displacement map of the source by itself reads one plane as
+  // both inputs, and the second read converted the first's
+  const twice = filtered(
+    '<filter id="f" color-interpolation-filters="linearRGB"><feDisplacementMap in="SourceGraphic" in2="SourceGraphic" scale="12" xChannelSelector="R" yChannelSelector="A"/></filter>',
+  );
+  const apart = filtered(
+    '<filter id="f" color-interpolation-filters="linearRGB"><feOffset in="SourceGraphic" result="copy"/><feDisplacementMap in="SourceGraphic" in2="copy" scale="12" xChannelSelector="R" yChannelSelector="A"/></filter>',
+  );
+  assert.ok(twice && twice !== 'none' && apart && apart !== 'none');
+  for (let y = -10; y < 110; y += 3) {
+    for (let x = -10; x < 110; x += 3) {
+      assert.deepStrictEqual(twice.at(x, y), apart.at(x, y), `${x},${y}`);
+    }
+  }
+  // the red half moved by its own red, so the green half shows across the
+  // line between them
+  assert.deepStrictEqual(twice.at(10, 50), [255, 0, 0, 255]);
+});

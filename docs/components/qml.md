@@ -254,7 +254,7 @@ measured costs, the full semantic map against Qt — is react-x11's QML RFC
 (`docs/qml.md` in the react-x11 repository).
 
 ```bash
-npm run examples:qml   # needs a real $DISPLAY
+npm run examples:qml   # needs a display, X11 or native
 ```
 
 The example (`examples/qml/`) shows all the resolution paths side by

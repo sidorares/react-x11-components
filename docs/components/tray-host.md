@@ -20,11 +20,12 @@ tray is handed windows by applications that were already running. The
 is XEmbed's biggest surviving consumer.
 
 **X11-only**, and it degrades rather than failing: the manager selection is
-X's, and on the Cocoa backend — whose `X` is a stub with no selection
-machinery — the host reports `status: 'unavailable'` and renders `fallback`,
-the same posture it has against the headless test server. That is the tray as
-a _container_. Putting an icon _into_ a Mac's status bar is the other
-direction and is core's `useTray()`, over `NSStatusItem`.
+X's, and on the Cocoa, Windows and Wayland backends — where there is no root
+window and no selection to manage — the host reports `status: 'unavailable'`
+and renders `fallback`, the same posture it has against the headless test
+server. That is the tray as a _container_. Putting an icon _into_ a Mac's
+status bar or the Windows notification area is the other direction and is
+core's `useTray()`, over `NSStatusItem` and `Shell_NotifyIcon`.
 
 Mounting it takes the `_NET_SYSTEM_TRAY_S<screen>` selection with a real
 server timestamp, publishes `_NET_SYSTEM_TRAY_ORIENTATION`, and broadcasts

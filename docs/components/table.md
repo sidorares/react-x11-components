@@ -416,4 +416,4 @@ Change the import. Then, only if it matters:
 `npm run examples:table` — a process monitor over the real `ps` output:
 zero-config columns on the left, and the same table grown rung by rung —
 custom cells, multiple selection, sorting, a hundred thousand measured rows
-— on the right. It needs a real `$DISPLAY`.
+— on the right. It needs a display: an X server, or a desktop core draws natively on.

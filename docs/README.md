@@ -65,6 +65,10 @@ parts.
   experimental, off by default: `<Html scripts>` 2d canvases replayed on
   CoreGraphics instead of the realm's JS rasterizer, what it keeps and
   where a canvas goes back to the realm, and what it measured on wland.
+- [SVG filters on the GPU](prd-svg-filters-gpu.md) — design: what the
+  JavaScript path still costs on FreeHand and nnnoise, a context verb that runs
+  a compiled filter graph and draws it, the graph as data, Metal, Direct2D and
+  GLES per bridge, how it is held to the JavaScript reference, and the phases.
 - [A page's canvas on the GPU](prd-native-canvas-gpu.md) — what is left
   after the native context: a canvas shown on a layer with no copy, and why
   Skia over Metal and a shared readback were measured and not built.
@@ -227,9 +231,11 @@ parts.
 - **Nothing here is a hard dependency.** Where a component needs a program or
   a native module, "it is not installed" is an ordinary state with a
   `fallback` and a `status`, never a throw.
-- **A page says so when it is not backend-neutral.** react-x11 has an X11
-  backend and a native macOS one, and most of what is here draws through
-  contracts both answer. Where a component needs something only one of them
-  has — XEmbed for `<Terminal>`'s embedded emulators, `<MediaPlayer>`'s mpv
-  and VLC, and `<TrayHost>`; the X selection for PRIMARY — its page names the backend
-  rather than leaving the reader to find out on the other one.
+- **A page says so when it is not backend-neutral.** react-x11 has four
+  backends — X11, Cocoa on macOS, Windows, and native Wayland — and most of
+  what is here draws through contracts all four answer. Where a component
+  needs something only some of them have — XEmbed for `<Terminal>`'s
+  embedded emulators, `<MediaPlayer>`'s mpv and VLC, and `<TrayHost>`, which
+  only X11 has; direct GL, which X11 has only when the app asks for it; the
+  PRIMARY selection, which macOS and Windows lack — its page names the
+  backends rather than leaving the reader to find out on another one.
