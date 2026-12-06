@@ -16123,6 +16123,23 @@ export class DomHost {
     this._target = indicatedElement(this.document, fragment) !== null;
   }
 
+  /** Whether an element of this document is drawn, as the `focusable` op
+   *  asks: a focusable area is being rendered (HTML 6.6.2). Null where the
+   *  document has no layout yet to say, as before its first one. */
+  private _rendered(el: Element): boolean | null {
+    this.flush();
+    const root = this.document.children.find(
+      (n): n is Element => n instanceof Element,
+    );
+    if (!root || !this._handle.elementRect(root)) return null;
+    return (
+      this._handle.checkVisibility?.(el, {
+        opacity: false,
+        visibility: true,
+      }) ?? !!this._handle.elementRect(el)
+    );
+  }
+
   private _autofocusFlush(): number {
     if (this._autofocused || this.frameParent) return -1;
     const done = (): void => {
@@ -16156,6 +16173,18 @@ export class DomHost {
       const el = list.shift()!;
       if (documentHolding(el) !== this.document) continue;
       if (!focusableElement(el) || isInert(el)) continue;
+      // and rendered (HTML 6.6.2, a focusable area): one in a closed dialog,
+      // or under `display: none`, has no box, and is passed over for the
+      // candidates after it. An `<area>` is drawn as its image is, and has
+      // no box of its own; and with no layout yet, the candidate waits
+      if (documentHolding(el) === this.document && tagOf(el) !== 'area') {
+        const rendered = this._rendered(el);
+        if (rendered === null) {
+          list.unshift(el);
+          return 0;
+        }
+        if (!rendered) continue;
+      }
       done();
       return this.idOf(el);
     }
