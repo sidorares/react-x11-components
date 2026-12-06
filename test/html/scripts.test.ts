@@ -10142,6 +10142,31 @@ test("a box's indeterminate is a script's, a click takes it off, and :has() foll
   );
 });
 
+test('an element a script makes in another namespace is of another type to :nth-of-type than an HTML one of its name', async () => {
+  // Selectors 4, 13.4: WPT's nth-of-type-namespace. The spans of each
+  // namespace were counted together, so the third run's last was no
+  // third span of its type
+  const doc = await hosted(
+    '<style>[t]:nth-of-type(3) { color: rgb(0, 128, 0) }</style>' +
+      '<div id="c"></div><p id="out"></p><script>' +
+      'var c = document.getElementById("c");' +
+      'function run(ns) { for (var i = 0; i < 3; i += 1) {' +
+      ' var s = ns ? document.createElementNS(ns, "span")' +
+      ' : document.createElement("span");' +
+      ' if (i === 2) s.setAttribute("t", ""); c.appendChild(s); } }' +
+      'run(null); run("http://dummy1/"); run("http://dummy2/");' +
+      'document.getElementById("out").textContent =' +
+      ' [].map.call(c.querySelectorAll("[t]"), function (s) {' +
+      ' return getComputedStyle(s).color; }).join("|");' +
+      '</script>',
+  );
+  assert.strictEqual(
+    await settled(doc, 'out', (t) => t !== ''),
+    'rgb(0, 128, 0)|rgb(0, 128, 0)|rgb(0, 128, 0)',
+    doc.logs.join('\n'),
+  );
+});
+
 test('a custom element’s states are :state(), a rule’s and a query’s, and a :has() follows them', async () => {
   const doc = await hosted(
     '<style>x-on:state(open){color:#ff0000}.w:has(:state(open)) b{color:#ff0000}</style>' +
