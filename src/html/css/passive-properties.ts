@@ -15,6 +15,7 @@ import { readString } from './grammars.js';
 import { parseMathNumberWith } from './calc.js';
 import { AUTO, parseLength } from './values.js';
 import type { Len, UnitContext } from './values.js';
+import { mathAngle } from './math.js';
 import { parseAngle } from './transform.js';
 import { basicShapeSpecified, shapeOutsideSpecified } from './shape-outside.js';
 
@@ -232,7 +233,11 @@ function rayParts(inner: string): {
       size = lower;
     } else if (ANGLE_TOKEN.test(w)) {
       if (angle !== null) return null;
-      angle = /\(/.test(w) ? w : lower;
+      // a math function simplified as `el.style` keeps one:
+      // `calc(180deg - 45deg)` is `calc(135deg)`
+      const math = /\(/.test(w) ? mathAngle(w) : undefined;
+      if (math === null) return null;
+      angle = math ?? (/\(/.test(w) ? w : lower);
     } else return null;
   }
   if (angle === null) return null;

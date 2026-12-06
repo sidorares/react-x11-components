@@ -56,6 +56,23 @@ nodeTest(
       ['offset-path', 'fill-box ellipse(50% 60%)', 'ellipse(50% 60%) fill-box'],
       ['offset-path', 'inset(10% 20%) border-box', 'inset(10% 20%)'],
       ['offset-path', 'path("M 20 30 A 60 70 80")', null],
+      // a path's first command in the case it was written in, square
+      // corners of a `rect()` or an `xywh()` left out, and a ray's angle
+      // simplified
+      ['offset-path', "path('m 20 0  h -100')", 'path("m 20 0 h -100")'],
+      ['offset-path', 'xywh(0px 1% 2px 3em round 0)', 'xywh(0px 1% 2px 3em)'],
+      [
+        'offset-path',
+        'rect(0px 100% auto 4em round 0 1px)',
+        'rect(0px 100% auto 4em round 0px 1px)',
+      ],
+      ['offset-path', 'inset(0px round 0)', 'inset(0px round 0px)'],
+      [
+        'offset-path',
+        'ray(calc(180deg - 45deg) farthest-side)',
+        'ray(calc(135deg) farthest-side)',
+      ],
+      ['offset-path', 'ray(calc(20% + 1px))', null],
       ['page', 'default', null],
       ['hyphenate-limit-chars', 'auto auto auto', 'auto'],
       ['hyphenate-limit-chars', '5 2 2', '5 2'],
