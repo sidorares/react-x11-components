@@ -7037,16 +7037,22 @@ their shared baseline (10.6).
 An item with no baseline has its border box's bottom for one, and one with an
 `auto` margin down the rows, or whose height is a percentage of a row its
 content sizes, takes no part and aligns to the start.
-Items a column aligns by their first baselines — `justify-self` or
-`justify-items` `baseline` — are moved along it the same way, and the column
-is sized with what that moves them.
+Items a column aligns by their baselines — `justify-self` or
+`justify-items` `baseline`, `first baseline` or `last baseline` — are moved
+along it the same way, and the column is sized with what that moves them.
 An item whose lines run down the column, in a writing mode orthogonal to the
-grid's, has its first line's baseline across it; one whose lines run along it
-has none there, and has its edge on the page's line-under side, its left
-across the page or its bottom down it.
+grid's, has its first line's baseline across it, or its last line's for
+`last baseline`; one whose lines run along it has none there, and has its
+edge on the page's line-under side, its left across the page or its bottom
+down it.
+In a vertical grid, whose dominant baseline is the central one, it has its
+middle instead.
 Those whose lines stack the way the column runs share a group with those that
 have an edge, and those whose lines stack the other way, `vertical-rl` items
 in a left-to-right grid, have a group of their own, as Chromium groups them.
+`last baseline` puts an item in the other of the two groups.
+An item that spans columns is in the group of the column it starts in where
+its group is at the start, and of the one it ends in where it is at the end.
 A `baseline` an item takes no part in lays it out at the start, not stretched.
 Grid lanes of columns align their items so across each lane, those placed in
 it, and do not grow a lane for what that moves them.
