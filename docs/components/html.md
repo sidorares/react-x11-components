@@ -3766,7 +3766,11 @@ Each outermost `<svg>`, an SVG document's root and one in a `<foreignObject>`
 among them, hears its own `load` after the window's, as Chromium dispatches
 it; an inner one hears none.
 `isPointInFill` and `isPointInStroke` go by the same outlines, the fill rule,
-the stroke's width, caps and dashes, and take every join as round. So does what
+the stroke's width, caps and dashes.
+A stroke's join is a miter while `stroke-miterlimit` allows it and a bevel
+past it, or round or a bevel as `stroke-linejoin` says; a dash ends as
+`stroke-linecap` says; and a `vector-effect: non-scaling-stroke` width is
+the screen's, as much narrower in user units as they are drawn larger. So does what
 a point over an inline drawing is over (`svgElementAt`): `elementFromPoint`,
 and every press, move and hover, find the shape drawn topmost there through
 the transforms around it, its fill where `pointer-events` asks for a
