@@ -20,6 +20,36 @@ import type { LaidBox, PaintOp } from './harness.js';
 
 afterEach(cleanup);
 
+test("a row group's height is a least height its rows share, as a table's is", async () => {
+  // WPT's css-tables/tentative/tbody-height-redistribution, as Blink and
+  // Gecko share it: to the rows nothing sets in proportion to their
+  // heights, a percentage of the group's first, and to the empty rows
+  // nothing sets where every other row is set
+  const { node } = await render(
+    '<style>body{margin:0}table{border-collapse:collapse}td{padding:0}' +
+      '</style>' +
+      '<table><tbody style="height:100px"><tr id="a1"><td>' +
+      '<div style="height:10px"></div></td></tr><tr id="a2"><td>' +
+      '<div style="height:30px"></div></td></tr></tbody></table>' +
+      '<table><tbody style="height:100px"><tr id="b1" style="height:25%">' +
+      '<td></td></tr><tr id="b2" style="height:50%"><td></td></tr>' +
+      '<tr id="b3"><td><div style="height:5px"></div></td></tr></tbody>' +
+      '</table>' +
+      '<table><tbody style="height:100px"><tr id="c1" style="height:20px">' +
+      '<td></td></tr><tr id="c2" style="height:30px"><td></td></tr>' +
+      '<tr id="c3"><td></td></tr></tbody></table>' +
+      // and no less than its rows need
+      '<table><tbody id="d" style="height:100px"><tr style="height:125px">' +
+      '<td></td></tr></tbody></table>',
+  );
+  const el = view(node);
+  const h = (id: string) => boxOf(el, id).height;
+  assert.deepStrictEqual([h('a1'), h('a2')], [25, 75]);
+  assert.deepStrictEqual([h('b1'), h('b2'), h('b3')], [25, 50, 25]);
+  assert.deepStrictEqual([h('c1'), h('c2'), h('c3')], [20, 30, 50]);
+  assert.strictEqual(h('d'), 125);
+});
+
 test("table-layout: fixed applies to every width but auto and max-content, and a keyword comes to its columns' set widths", async () => {
   // CSS Tables 3, 3.9.3, csswg-drafts#10937 (WPT's css-tables/fixed-layout-
   // 2): a fixed table's min-content and max-content are its columns' set
