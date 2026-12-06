@@ -10751,6 +10751,9 @@ not asked.
 Whether the box takes it is read from its style first, so a container that
 turns inline answers so for what is under it in the same restyle.
 A name may be a dashed identifier (`--root`).
+A `sibling-index()` or a `sibling-count()` in what a query compares, a size
+feature's length or a `style()` value, is the container's place among its
+siblings, not the element's that asks.
 A script's change to a container's custom property is what its `style()`
 queries read straight after.
 `cqw`, `cqh`, `cqi`, `cqb`, `cqmin` and `cqmax` are hundredths of the nearest
