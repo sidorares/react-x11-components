@@ -10881,7 +10881,13 @@ export function parseGridTemplate(
           i < times && into.length < MAX_EXPLICIT_TRACKS;
           i += 1
         ) {
-          names[names.length - 1].push(...innerNames[0]);
+          // the first repetition's names after an auto repetition are on
+          // the line after it, as a group written there is: put on the
+          // line before it, they were the first auto-fit track's
+          // (WPT's subgrid/parent-repeat-auto-fit-001)
+          (i === 0 && top && pending ? pending : names[names.length - 1]).push(
+            ...innerNames[0],
+          );
           for (let t = 0; t < inner.length; t += 1) {
             into.push(inner[t]);
             names.push([...innerNames[t + 1]]);
