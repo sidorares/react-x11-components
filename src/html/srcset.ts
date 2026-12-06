@@ -846,7 +846,8 @@ function readsHeight(media: MediaCondition[]): boolean {
       c.minDeviceHeight !== undefined ||
       c.maxDeviceHeight !== undefined ||
       c.minDeviceAspect !== undefined ||
-      c.maxDeviceAspect !== undefined,
+      c.maxDeviceAspect !== undefined ||
+      c.relative !== undefined,
   );
 }
 
