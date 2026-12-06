@@ -10482,6 +10482,10 @@ writes what `getKeyframes()` reads.
 And a `::before`'s frame reads the style an animation has moved, so a length
 under it reads the animated value, where an element's reads its own.
 
+A computed style a page enumerates, `Array.from(getComputedStyle(el))` or by
+index, lists the element's custom properties after its longhands, each that has
+a value, its own, those it inherits and a registered one's initial value, in
+order of their names; they are asked for only as a page enumerates it.
 What `getComputedStyle` reads of a shorthand is its longhands as they resolve,
 written as Chrome writes them, by `getPropertyValue('border-top')` and
 `.borderTop` alike.

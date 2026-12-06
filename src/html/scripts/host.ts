@@ -927,6 +927,9 @@ interface PreflightEntry {
  * around it.
  */
 export interface HandleInternals {
+  /** The names of an element's custom properties that have a value, as a
+   *  page enumerates its computed style (`HtmlViewNode.customPropertyNames`). */
+  customPropertyNames(element: Element, pseudo: string | null): string[];
   /** A `<select>` left with no option selected, or showing its first
    *  again, which no change of an option's `selected` says (`selectNone`,
    *  `selectednessSettles`): its widget, which reads the option it shows as
@@ -10176,6 +10179,20 @@ export class DomHost {
       }
       // one custom property's, by its name: a theme's hundreds are no part
       // of what `computed` sends
+      // the names of an element's custom properties, as its computed style
+      // is enumerated: asked only then, since a theme sets hundreds of them
+      case 'customNames': {
+        this.flush();
+        const el = this._element(a);
+        if (!this._inDocument(el)) return '';
+        const pseudo = computedPseudo(b);
+        return (
+          this._handle.customPropertyNames?.(
+            el,
+            pseudo === 'before' || pseudo === 'after' ? pseudo : null,
+          ) ?? []
+        ).join('\n');
+      }
       case 'customProperty': {
         this.flush();
         const el = this._element(a);

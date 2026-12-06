@@ -47064,6 +47064,12 @@ export function installDom(
         // it over them, or take them all off with a '' it reads
         if (!COMPUTED_SHORTHANDS.has(name)) names.push(name);
       }
+      // and its custom properties after them, as Chrome lists them, asked
+      // for here alone (CSSOM 6.7.2)
+      if (json) {
+        const custom = String(call('customNames', id, which) ?? '');
+        if (custom) names.push(...custom.split('\n'));
+      }
       return names;
     };
     const read = (): void => {
