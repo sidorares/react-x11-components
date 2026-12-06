@@ -1228,6 +1228,13 @@ export interface HandleInternals {
     scrollWidth?: number;
     scrollHeight?: number;
   } | null;
+  /** A size container's content box as the last layout left it, in CSS
+   *  pixels (`HtmlViewNode.containerSizeOf`): what a frame's document is
+   *  styled by on the page's side reads its containers by. Undefined where
+   *  no layout has said. */
+  containerSize?(
+    element: Element,
+  ): { width: number; height: number; vertical?: boolean } | null | undefined;
   /** Whether an element is drawn, as `checkVisibility` asks, faded to
    *  nothing or invisible where `asks` says to look
    *  (`HtmlViewNode.checkVisibility`). */
@@ -16920,17 +16927,35 @@ export class DomHost {
     // and are read here at rest, a forwards fill at its end
     timeline.now = animationClock.now();
     cascade.timeline = this._s.drawn.has(doc) ? null : timeline;
+    // its containers are as big as the view that draws it laid them out,
+    // where one does (CSS Conditional 5, 3.1): with none, a `cqw` was the
+    // viewport's and a size query never matched
+    const drawn = this._s.drawn.get(doc) as
+      (HtmlHandle & Partial<HandleInternals>) | undefined;
+    cascade.laidOutSize = drawn?.containerSize
+      ? (e) => drawn.containerSize!(e)
+      : null;
     // what css-select kept of a tree is good while no tree changed
     if (this._foreignSeen !== this._s.foreignChanges) {
       this._foreignSeen = this._s.foreignChanges;
       treesChanged();
     }
-    const styleOf = (e: Element): ComputedStyle =>
-      cascade.styleFor(
-        e,
-        e.parent instanceof Element ? styleOf(e.parent) : cascade.initial,
-        false,
-      );
+    // each styled before what it holds, and kept for this read, which is
+    // where a container query or unit finds the container above it
+    const styled = new Map<Element, ComputedStyle>();
+    const styleOf = (e: Element): ComputedStyle => {
+      let style = styled.get(e);
+      if (!style) {
+        style = cascade.styleFor(
+          e,
+          e.parent instanceof Element ? styleOf(e.parent) : cascade.initial,
+          false,
+        );
+        styled.set(e, style);
+      }
+      return style;
+    };
+    cascade.stylesOf = (e) => styled.get(e);
     const style = styleOf(el);
     if (pseudo === 'before' || pseudo === 'after') {
       return cascade.pseudoComputedStyle(el, pseudo, style);

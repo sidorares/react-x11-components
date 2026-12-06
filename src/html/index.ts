@@ -1908,6 +1908,8 @@ export function makeHtmlHandle(
       },
     clientBox: (element: Element) =>
       nodeRef.current?.clientBoxOf(element) ?? null,
+    containerSize: (element: Element) =>
+      nodeRef.current?.containerSizeOf(element),
     scrollableRegion: (element: Element) =>
       nodeRef.current?.scrollableRegion(element) ?? false,
     checkVisibility: (element, asks) =>
