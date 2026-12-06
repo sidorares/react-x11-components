@@ -1091,3 +1091,30 @@ test('field-sizing is a property a page asks for, reads and sets, as Chrome has 
     'content',
   ]);
 });
+
+test('a nested rule whose selectors do not parse splits no declarations, as a block in a declaration makes it one', async () => {
+  // CSS Syntax 3, "consume a block's contents", csswg-drafts#9317: WPT's
+  // var-with-blocks. `color: var(--x) { }` is a bad declaration and then
+  // a rule of no selector, and what follows it was a CSSNestedDeclarations
+  const out = await inPage(
+    '<style id="s">.a { color: rgb(2, 2, 2); color: var(--x) { };' +
+      ' background-color: rgb(1, 1, 1); }' +
+      '.b { color: rgb(2, 2, 2); color: x { var(--x) }; margin-left: 1px;' +
+      ' & .c {} padding-left: 2px; }</style>',
+    `var rules = document.getElementById('s').sheet.cssRules;
+     var a = rules[0], b = rules[1];
+     return [rules.length, a.style.color, a.style.backgroundColor,
+       a.cssRules.length, b.style.marginLeft, b.cssRules.length,
+       b.cssRules[0].selectorText, b.cssRules[1].style.paddingLeft];`,
+  );
+  assert.deepEqual(out, [
+    2,
+    'rgb(2, 2, 2)',
+    'rgb(1, 1, 1)',
+    0,
+    '1px',
+    2,
+    '& .c',
+    '2px',
+  ]);
+});
