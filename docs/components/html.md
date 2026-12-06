@@ -7048,6 +7048,7 @@ first, then the widest, then the style, then the box.
 A caption is outside the table's border, above it or below it by
 `caption-side`, and an auto table is at least as wide as its caption's longest
 word.
+A table with a width of its own is as wide as that or as its widest caption can be, whichever is wider, its columns sharing what the caption adds, and a caption's `min-width` counts, a percentage in it of nothing, as Chromium has it.
 A header group's rows are drawn first and a footer group's last, wherever they
 stand in the markup, and a cell's background fills its row whatever
 `vertical-align` does with its content.
