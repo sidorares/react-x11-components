@@ -6848,7 +6848,9 @@ a grid lays its own items out in, so a grid of cards, each a column ending in
 a `margin-top: auto` button, has every button at the bottom of its row.
 A grid is as wide as its tracks, whatever runs past them.
 An absolutely positioned box takes the grid area its lines name for its
-containing block, and a grid's or a flex box's child is where it would be as
+containing block, one track along where it names one line twice, as a grid
+item's placement drops an end line that is its start (CSS Grid 1, 8.3.1).
+A grid's or a flex box's child is where it would be as
 the box's one item: in a grid, the sole item of an area whose edges are the
 grid's content edges (CSS Grid 2, 10.1), aligned by its `justify-self` and
 `align-self`, a baseline falling back to the start and a last baseline to the
