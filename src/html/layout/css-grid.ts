@@ -2197,8 +2197,13 @@ export function fromParent(
   const half = (gap - axis.gap) / 2;
   const out = { sizes: [] as number[], at: [] as number[], size };
   for (let t = 0; t < n; t += 1) {
-    const start = t === 0 ? 0 : at[t] - before + half;
+    let start = t === 0 ? 0 : at[t] - before + half;
     const end = t === n - 1 ? size : at[t] + sizes[t] - before - half;
+    // the last ends at the far content edge whatever its size, so one the
+    // edge is wider than starts there too, and its line there is the last
+    // line: kept where the parent's track starts, `3 / -1` ran past the
+    // content edge by what the edge is wider (WPT's subgrid/abs-pos-002)
+    if (t === n - 1) start = Math.min(start, end);
     out.at.push(start);
     out.sizes.push(Math.max(0, end - start));
   }

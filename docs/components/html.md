@@ -6951,6 +6951,8 @@ The subgrid's margin, border and padding are more margin for its items at
 those edges, and are kept in the track at an edge it leaves empty; a gap of
 its own moves its items either side of one by half what it is more than its
 parent's, and `normal` is the parent's.
+Its last track ends at its far content edge, and starts there where that edge
+is wider than the track, so its last line is the content edge.
 Its lines take the parent's names, and the edges of the parent's named areas
 over it, an area it only partly covers ending or starting at its edge, with
 the names it lists after `subgrid` — `repeat(auto-fill, …)` among them — and
