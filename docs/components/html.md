@@ -7594,6 +7594,10 @@ left out but the slices before a width or an outset, so
 `none 1 / 1 / 1px stretch` reads `1 / / 1px`.
 A value with a math function in it is kept as written, the cascade's to
 judge.
+The longhands are kept as the shorthand sets them, set alone as much as
+through it: `border-image-slice: fill 1 2% 3 4%` is `1 2% 3 4% fill`,
+`border-image-repeat: space space` is `space`, and the four sides of a slice,
+a width or an outset as few as say them.
 `cssText`, and the `style` attribute a script's change writes, have the
 shorthand where the block declares all its longhands, as CSSOM serializes a
 declaration block, those of more longhands first: `border: 1px solid` with

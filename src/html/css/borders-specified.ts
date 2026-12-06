@@ -258,6 +258,13 @@ export function borderSpecified(
     const c = cornerOf(v);
     return c && cornerText(c);
   }
+  // a border image's longhands as its shorthand sets them; a math function,
+  // and what this does not read, kept as written for the cascade to judge
+  const image = IMAGE_LONGHANDS[name];
+  if (image) {
+    if (MATH_IN.test(v) || /\b(?:var|env|attr)\(/i.test(v)) return undefined;
+    return image(splitValue(v).filter(Boolean)) ?? undefined;
+  }
   switch (name) {
     case 'border-width': {
       const s = sidesOf(v, widthSpecified);
@@ -297,6 +304,18 @@ export function borderSpecified(
   }
   return undefined;
 }
+
+/** How `el.style` reads each of a border image's longhands but its
+ *  source. */
+const IMAGE_LONGHANDS: Record<
+  string,
+  (words: readonly string[]) => string | null
+> = {
+  'border-image-slice': imageSliceText,
+  'border-image-width': (words) => sidesText(words, imageWidthText),
+  'border-image-outset': (words) => sidesText(words, outsetText),
+  'border-image-repeat': imageRepeatText,
+};
 
 /** `border-radius`'s value as `-webkit-border-radius` says it, as
  *  Chromium writes it: two values and no slash are one ellipse there, both
@@ -349,6 +368,26 @@ function imageWidthText(token: string): string | null {
 const outsetText = (token: string): string | null =>
   countText(token) ?? lengthSpecified(token, false);
 
+/** `border-image-slice`: one to four depths, and `fill` after them,
+ *  wherever it was written. */
+function imageSliceText(tokens: readonly string[]): string | null {
+  const words = tokens.map((p) => p.toLowerCase());
+  const at = words.indexOf('fill');
+  if (at > 0 && at !== words.length - 1) return null;
+  if (at >= 0) words.splice(at, 1);
+  const slice = sidesText(words, sliceText);
+  return slice === null || at < 0 ? slice : `${slice} fill`;
+}
+/** `border-image-repeat`: a keyword across and one down, one where they
+ *  are one. */
+function imageRepeatText(tokens: readonly string[]): string | null {
+  const words = tokens.map((p) => p.toLowerCase());
+  if (!words.length || words.length > 2) return null;
+  if (!words.every((w) => IMAGE_REPEATS.has(w))) return null;
+  const [x, y = x] = words;
+  return x === y ? x : `${x} ${y}`;
+}
+
 /** One to four sides of `read`'s, as few as say them. */
 function sidesText(
   tokens: readonly string[],
@@ -400,22 +439,18 @@ function borderImageLonghands(
       out.set('border-image-source', source);
       i += 1;
     } else if (IMAGE_REPEATS.has(word)) {
-      const x = word;
       const next = parts[i + 1]?.toLowerCase();
-      const y = next && IMAGE_REPEATS.has(next) ? next : x;
-      if (!once('repeat')) return null;
-      out.set('border-image-repeat', x === y ? x : `${x} ${y}`);
-      i += next && IMAGE_REPEATS.has(next) ? 2 : 1;
+      const end = next !== undefined && IMAGE_REPEATS.has(next) ? i + 2 : i + 1;
+      const repeat = imageRepeatText(parts.slice(i, end));
+      if (repeat === null || !once('repeat')) return null;
+      out.set('border-image-repeat', repeat);
+      i = end;
     } else if (isSlice(part)) {
       let end = i;
       while (end < parts.length && isSlice(parts[end])) end += 1;
-      const words = parts.slice(i, end).map((p) => p.toLowerCase());
-      const at = words.indexOf('fill');
-      if (at > 0 && at !== words.length - 1) return null;
-      if (at >= 0) words.splice(at, 1);
-      const slice = sidesText(words, sliceText);
+      const slice = imageSliceText(parts.slice(i, end));
       if (slice === null || !once('slice')) return null;
-      out.set('border-image-slice', at >= 0 ? `${slice} fill` : slice);
+      out.set('border-image-slice', slice);
       i = end;
       if (parts[i] !== '/') continue;
       // `/ width`, `/ width / outset` or `/ / outset`
