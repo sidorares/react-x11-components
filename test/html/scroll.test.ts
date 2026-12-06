@@ -1299,6 +1299,36 @@ test("a scroll container reaches as far as Chrome's scrollHeight and scrollWidth
   }
 });
 
+test("a flex box's wrap-reverse moves its scroll origin to the end of its cross axis", async () => {
+  // Its cross-start is where its block or inline axis ends (CSS Flexbox 1,
+  // 5.2), one line or many, so its lines stack from there and what spills
+  // the other way scrolls, as Chromium, Firefox and WebKit have it: a row's
+  // from the bottom, a column's from the right, and an `rtl` column's from
+  // the left (css-flexbox/negative-overflow, css-overflow/scrollable-
+  // overflow-transform-unreachable-region). Each line is 100px across a
+  // box 50px each way, so two of them reach 200
+  const row = '<div style="width:100%;height:100px"></div>'.repeat(2);
+  const column = '<div style="height:100%;width:100px"></div>'.repeat(2);
+  const cases: [string, string, number, number][] = [
+    ['r" style="flex-wrap:wrap-reverse', row, 50, 200],
+    ['c" style="flex-flow:column wrap-reverse', column, 200, 50],
+    ['l" style="flex-flow:column wrap-reverse;direction:rtl', column, 200, 50],
+  ];
+  const { el: node } = await renderScrolled(
+    '<style>body{margin:0} .f{display:flex;overflow:auto;width:50px;' +
+      'height:50px;margin-bottom:300px}</style>' +
+      cases
+        .map(([id, inner]) => `<div class="f" id="${id}">${inner}</div>`)
+        .join(''),
+    300,
+  );
+  for (const [id, , width, height] of cases) {
+    const key = id.split('"')[0];
+    const state = node.scrollStateOf(el(node, key));
+    assert.deepEqual([state?.width, state?.height], [width, height], `#${key}`);
+  }
+});
+
 test('a box drawn through a matrix reaches where the matrix draws it', async () => {
   // A turn, a scale or a skew is paint's, so the boxes stay where layout put
   // them, and what the scroll container reached was the box unturned.

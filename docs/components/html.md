@@ -10808,7 +10808,9 @@ again keeps it. A new document starts at none.
 **A scroll starts at its scroll origin** (CSS Overflow 3, 2.3), which is
 where the content starts: the left and the top, but the right for an `rtl`
 box and a `vertical-rl` one, and the far end of a reversed flex box's main
-axis — the right for `row-reverse`, the bottom for `column-reverse`. What
+axis — the right for `row-reverse`, the bottom for `column-reverse` — and
+of its cross axis under `flex-wrap: wrap-reverse`, one line or many: the
+bottom for a row, the right for a column, and the left for an `rtl` one. What
 scrolls is what spills past the other side, and what spills past the
 origin is out of reach, as in a browser; `scrollLeft` and `scrollTop`
 count from the origin, so they go negative from one at the right or the
