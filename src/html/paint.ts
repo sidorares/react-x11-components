@@ -254,6 +254,7 @@ import {
 import type {
   DrawingCut,
   ForeignBox,
+  DrawingFilter,
   FilterPainter,
   ForeignPainter,
   IntrinsicSize,
@@ -274,8 +275,10 @@ import {
 import type { ColourFilter, FilterFunction, FilterStep } from './css/filter.js';
 import { MATH_GLYPH_DRAWN, MATH_MARKS, mathml } from './layout/math-boxes.js';
 import type { FilterStore, Filtered } from './filters.js';
+import { runsGraph } from './filters.js';
 import {
   compileFilter,
+  filterGraphOf,
   filterSignature,
   shiftedFilter,
 } from './css/svg-filter.js';
@@ -18956,6 +18959,26 @@ function drawingFilterPainter(box: Box, options: PaintOptions): FilterPainter {
       graphs.set(f.url, compiled);
       take(compiled.region);
     }
+    // one `url()` and nothing else, which a context runs on the GPU and
+    // draws (`drawFilterGraph`): the element painted on a surface the
+    // region's size, kept with what the graph made of it, and nothing read
+    if (
+      job.list.length === 1 &&
+      graphs.size === 1 &&
+      !job.imageIds.length &&
+      drawGraphed(
+        ctx,
+        box,
+        job,
+        graphs.values().next().value!,
+        store,
+        options,
+        t,
+        source,
+      )
+    ) {
+      return;
+    }
     if (job.list.some((f) => f.fn !== 'url')) {
       const b = bbox ?? {
         x: 0,
@@ -19103,6 +19126,85 @@ function drawingFilterPainter(box: Box, options: PaintOptions): FilterPainter {
     ctx.drawImage(out, 0, 0, r.width, r.height, r.x, r.y, r.width, r.height);
     ctx.restore!();
   };
+}
+
+/**
+ * An element of a drawing filtered by one `<filter>`, run by a context that
+ * runs the graph itself (`drawFilterGraph`, `docs/prd-svg-filters-gpu.md`):
+ * the element painted unfiltered on a surface the filter region's size, kept
+ * while it draws the same (`FilterStore.group`), the graph run over it onto
+ * a second, kept while the group and the graph are what they were
+ * (`FilterStore.throughGraph`), and that drawn where the region is. No read,
+ * so nothing lags and nothing is blank while one is under way. False where
+ * the context runs no such graph, or answered that it cannot run this one:
+ * the caller reads the element back and runs it itself.
+ */
+function drawGraphed(
+  ctx: PaintContext & {
+    setTransform?(
+      a: number,
+      b: number,
+      c: number,
+      d: number,
+      e: number,
+      f: number,
+    ): void;
+  },
+  box: Box,
+  job: DrawingFilter,
+  compiled: CompiledFilter,
+  store: FilterStore,
+  options: PaintOptions,
+  t: { a: number; b: number; c: number; d: number; e: number; f: number },
+  source: (on: unknown) => void,
+): boolean {
+  const graph = filterGraphOf(compiled);
+  if (!graph || !runsGraph(ctx, graph)) return false;
+  const r = compiled.region;
+  const key =
+    `graph ${JSON.stringify(job.list)} ${compiled.key} ` +
+    `${treeGeneration()} ${drawingColor(job.element, box.style.color)}`;
+  const kept = store.at(
+    job.element,
+    'drawing filter graph',
+    box,
+    r.width,
+    r.height,
+    key,
+  );
+  if (!kept.fresh) {
+    const group = store.group(kept);
+    if (!group) return false;
+    const sctx = group.ctx as PaintContext & {
+      setTransform?(
+        a: number,
+        b: number,
+        c: number,
+        d: number,
+        e: number,
+        f: number,
+      ): void;
+    };
+    sctx.save?.();
+    sctx.setTransform?.(t.a, t.b, t.c, t.d, t.e - r.x, t.f - r.y);
+    source(sctx);
+    sctx.restore?.();
+  }
+  const out = store.throughGraph(
+    kept,
+    graph,
+    `${compiled.key} ${JSON.stringify(job.list)}`,
+  );
+  if (!out) {
+    // what is fresh is a group, and no read: one is asked for
+    kept.fresh = false;
+    return false;
+  }
+  ctx.save!();
+  ctx.setTransform!(1, 0, 0, 1, 0, 0);
+  ctx.drawImage!(out, 0, 0, r.width, r.height, r.x, r.y, r.width, r.height);
+  ctx.restore!();
+  return true;
 }
 
 /** The `color` an element of a drawing has, which `currentColor` in its

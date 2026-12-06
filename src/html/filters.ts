@@ -35,6 +35,7 @@ import {
   stepsKey,
 } from './css/filter.js';
 import type { ColourMatrix, FilterStep } from './css/filter.js';
+import type { FilterGraph } from './css/svg-filter.js';
 import { newSurface } from './surfaces.js';
 import type { SurfaceLike } from './surfaces.js';
 
@@ -154,6 +155,30 @@ interface Filtering {
   globalCompositeOperation: string;
   fillStyle: string;
   fillRect(x: number, y: number, width: number, height: number): void;
+}
+
+/** A context that runs an SVG filter graph itself (react-x11's, over
+ *  @windowkit/appkit's Metal kernels), and the primitives it runs. */
+export interface GraphDrawing {
+  readonly filterGraph?: { readonly primitives: ReadonlySet<string> };
+  drawFilterGraph(
+    source: unknown,
+    graph: FilterGraph,
+    dx: number,
+    dy: number,
+    images?: readonly unknown[],
+  ): boolean;
+  clearRect(x: number, y: number, width: number, height: number): void;
+}
+
+/** Whether `ctx` runs every primitive of `graph` itself: asked before a
+ *  group is painted for it, so a graph it cannot run goes to a read from
+ *  the start (`docs/prd-svg-filters-gpu.md`). */
+export function runsGraph(ctx: unknown, graph: FilterGraph): boolean {
+  const c = ctx as Partial<GraphDrawing> | null;
+  const kinds = c?.filterGraph?.primitives;
+  if (!kinds || typeof c?.drawFilterGraph !== 'function') return false;
+  return graph.primitives.every((p) => kinds.has(p.kind));
 }
 
 /** A timer, as the element's animation clock arms one: what a test holds. */
@@ -483,6 +508,56 @@ export class FilterStore {
     kept.outFor = want;
     return kept.out;
   }
+
+  /**
+   * The group kept for `kept` run through `graph` by a context that runs an
+   * SVG filter graph itself (react-x11's `drawFilterGraph`, on the GPU:
+   * `docs/prd-svg-filters-gpu.md`), onto the surface the filtered pixels go
+   * on: in the paint that asks, with no read and nothing to lag, and run
+   * again only where the group or the graph (`key`) is other than it was.
+   * The group is the graph's region, its corner the surface's. Null where
+   * the context has no such verb or it answered that it cannot run this
+   * graph, which is remembered for the key: the caller runs it itself.
+   */
+  throughGraph(
+    kept: Filtered,
+    graph: FilterGraph,
+    key: string,
+  ): SurfaceLike | null {
+    if (!kept.group || this.refusedGraphs.has(key)) return null;
+    const { width, height } = kept;
+    const want = `graph ${kept.groupSerial} ${key}`;
+    if (kept.out && kept.outFor === want) return kept.out;
+    if (!kept.out || kept.outWidth !== width || kept.outHeight !== height) {
+      dropOut(kept);
+      kept.out = this.make(width, height);
+      kept.outCtx = kept.out?.getContext('2d') as Partial<Writable> | null;
+      kept.outWidth = width;
+      kept.outHeight = height;
+      if (!kept.out) return null;
+    }
+    const ctx = kept.outCtx as Partial<GraphDrawing> | null;
+    let drew = false;
+    if (typeof ctx?.drawFilterGraph === 'function') {
+      ctx.clearRect?.(0, 0, width, height);
+      try {
+        drew = ctx.drawFilterGraph(kept.group, graph, 0, 0) === true;
+      } catch {
+        drew = false;
+      }
+    }
+    if (!drew) {
+      if (this.refusedGraphs.size > 256) this.refusedGraphs.clear();
+      this.refusedGraphs.add(key);
+      kept.outFor = null;
+      return null;
+    }
+    kept.outFor = want;
+    return kept.out;
+  }
+
+  /** The graphs a context answered it cannot run, by key. */
+  private readonly refusedGraphs = new Set<string>();
 
   /**
    * The shadows a box casts, as drawn for the silhouette it has now, where
