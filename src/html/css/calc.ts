@@ -15,6 +15,7 @@
 // no typed division, and sized its hero by the ratio of two.
 
 import type { Len } from './values.js';
+import { progressOf } from './math.js';
 
 /** A sum: a number, or a length as pixels plus a percentage. */
 interface Linear {
@@ -190,7 +191,7 @@ const NUMBER = /^[+-]?(?:\d*\.\d+|\d+)(?:e[+-]?\d+)?/;
 const CONSTANT = /^(?:-?infinity|nan|pi|e)(?![a-z0-9_(-])/i;
 
 /** A `round()`'s rounding strategy (CSS Values 4, 10.4.1). */
-const STRATEGY = /^(?:nearest|up|down|to-zero|none)(?![a-z0-9_(-])/i;
+const STRATEGY = /^(?:nearest|up|down|to-zero|none|no-clamp)(?![a-z0-9_(-])/i;
 
 /** Degrees in one of each angle unit. */
 const DEGREES: Record<string, number> = {
@@ -345,12 +346,21 @@ class Parser {
     const first = this.tokens[this.pos]?.t === 'space' ? 1 : 0;
     const word = this.tokens[this.pos + first];
     if (fn === 'round' && word?.t === 'word') {
-      if (word.value.toLowerCase() === 'none') return null;
+      if (/^(?:none|no-clamp)$/i.test(word.value)) return null;
       strategy = word.value;
       this.pos += first + 1;
       this.skipSpace();
       if (this.peek()?.t !== 'comma') return null;
       this.pos += 1;
+    }
+    // a `progress()` held to no span says so before its value, a space and
+    // no comma after it (CSS Values 5, 10.1)
+    if (fn === 'progress' && word?.t === 'word') {
+      if (word.value !== 'no-clamp') return null;
+      strategy = word.value;
+      this.pos += first + 1;
+      if (this.peek()?.t !== 'space') return null;
+      this.skipSpace();
     }
     const args: Term[] = [];
     // a `clamp()`'s bound of `none`, which bounds nothing (CSS Values 5,
@@ -460,12 +470,10 @@ class Parser {
       }
       case 'progress': {
         // where the first is between the other two (CSS Values 5, 10.1),
-        // held to that span; a span of nothing comes to 0
+        // held to that span but where `no-clamp` says (`progressOf`)
         const [v, from, to] = args.length === 3 ? (resolved(args) ?? []) : [];
         if (!v) return null;
-        const span = to.px - from.px;
-        const at = span === 0 ? 0 : (v.px - from.px) / span;
-        return number(Number.isNaN(at) ? 0 : Math.max(0, Math.min(1, at)));
+        return number(progressOf(v.px, from.px, to.px, strategy));
       }
       default:
         return null;
