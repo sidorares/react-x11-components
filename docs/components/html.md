@@ -7600,6 +7600,10 @@ out and `auto auto` as `auto`, neither below nought; `background-position`
 across then down, a side before its offset and an axis it leaves out `center`,
 so `top 17px right 18px` is `right 18px top 17px`; and `background-position-x`
 and `-y` on their own axes, logical sides among them.
+The layers keep a position a pair, as long as the longer axis, and
+`getComputedStyle` reads each axis as long as it was written, so
+`background-position-x: 7px` after three positions reads `7px`
+(`positionCountsOf`).
 `background-image` and the `background` shorthand are kept as written.
 `box-shadow` is kept a shadow at a time in the order Chromium writes one, its
 colour, its offsets, its blur and spread where said, then `inset`, `0` as

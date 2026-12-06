@@ -5084,6 +5084,28 @@ const LONGHAND_ROWS: readonly (readonly [string, string, string])[] = [
   ['background-position', 'background-position: 20px 50%', '20px 50%'],
   ['background-position-x', 'background-position: 20px 50%', '20px'],
   ['background-position-y', 'background-position: 20px 50%', '50%'],
+  // each axis as long as it was written, whatever the other was given, as
+  // WPT's `background-computed` has them
+  [
+    'background-position-x',
+    'background-position: 1px 2px, 3px 4px, 5px 6px; background-position-x: 7px',
+    '7px',
+  ],
+  [
+    'background-position-y',
+    'background-position: 1px 2px, 3px 4px, 5px 6px; background-position-x: 7px',
+    '2px, 4px, 6px',
+  ],
+  [
+    'background-position-x',
+    'background-position-y: 1px, 2px, 3px; background-position-x: 4px, 5px',
+    '4px, 5px',
+  ],
+  [
+    'background-position-y',
+    'background-position-y: 1px, 2px, 3px; background-position-x: 4px, 5px',
+    '1px, 2px, 3px',
+  ],
   ['border-image-source', '', 'none'],
   [
     'border-image-source',

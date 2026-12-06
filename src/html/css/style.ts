@@ -5305,6 +5305,12 @@ export function applyDeclaration(
         const offset = offsets[i % offsets.length];
         pairs.push(down ? [x, offset] : [offset, y]);
       }
+      const [cx, cy] = positionCountsOf(was);
+      notePositionCounts(
+        pairs,
+        down ? cx : offsets.length,
+        down ? offsets.length : cy,
+      );
       [style.backgroundPositionX, style.backgroundPositionY] = pairs[0];
       style.backgroundPositions = pairs;
       return;
@@ -12816,9 +12822,39 @@ function positionAxisPart(down: boolean): FieldPart {
       const [fx, fy] = theirs[i % theirs.length];
       pairs.push(down ? [x, fy] : [fx, y]);
     }
+    const [ox, oy] = positionCountsOf(own);
+    const [tx, ty] = positionCountsOf(theirs);
+    notePositionCounts(pairs, down ? ox : tx, down ? ty : oy);
     [style.backgroundPositionX, style.backgroundPositionY] = pairs[0];
     style.backgroundPositions = pairs;
   };
+}
+
+/**
+ * How many values each axis was given (`background-position-x` and `-y`),
+ * by the list of pairs a style keeps them in, which is as long as the longer
+ * of the two, the shorter repeated: `getComputedStyle` reads each axis as
+ * long as it was written (CSS Backgrounds 3, 2.2), and the list says only
+ * the longer. Kept by the list, which a keyword's copy takes whole, and so
+ * nothing where both are its length, as a list an animation made is.
+ */
+const POSITION_COUNTS = new WeakMap<object, readonly [number, number]>();
+
+function notePositionCounts(
+  pairs: readonly (readonly [Len, Len])[],
+  x: number,
+  y: number,
+): void {
+  if (x !== pairs.length || y !== pairs.length) {
+    POSITION_COUNTS.set(pairs, [x, y]);
+  }
+}
+
+/** How many values each axis of a list of positions was given. */
+export function positionCountsOf(
+  pairs: readonly (readonly [Len, Len])[],
+): readonly [number, number] {
+  return POSITION_COUNTS.get(pairs) ?? [pairs.length, pairs.length];
 }
 
 const FIELD_PARTS = new Map<string, FieldPart>([
