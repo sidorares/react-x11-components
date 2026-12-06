@@ -1120,15 +1120,16 @@ export function layoutGrid(
       child.style.height === AUTO &&
       !child.style.heightKeyword &&
       (align === 'stretch' ||
-        (child.kind !== 'replaced' && !child.style.aspectRatio))
+        (!keepsOwnSize(child) && !child.style.aspectRatio))
     ) {
       // a stretched item is its area's height, within its own least and
       // greatest (10.3): taller than what it holds, or shorter where its
-      // tracks let it be, what it holds then running past it. An image, a
-      // control or a box with an `aspect-ratio` keeps its own height under
-      // `normal`, which stretches only an item with neither a natural size
-      // nor a ratio, and is stretched by `stretch`, the grid's or its own
-      // (6.2, and CSS Box Alignment 3, 6.1).
+      // tracks let it be, what it holds then running past it. An image or
+      // a box with an `aspect-ratio` keeps its own height under `normal`,
+      // which stretches only an item with neither a natural size nor a
+      // ratio, and is stretched by `stretch`, the grid's or its own (6.2,
+      // and CSS Box Alignment 3, 6.1). A checkbox, a radio button and a
+      // range stretch (`keepsOwnSize`).
       const stretched = tall - child.marginTop - child.marginBottom;
       const inArea = Math.max(stretched, child.verticalExtra);
       const sized = child.style.heightSize;
@@ -1766,10 +1767,12 @@ export function lanesSubgridItems(
   for (const child of inFlow(box)) {
     if (!heights) resolveEdges(child, 0);
     const s = child.style;
-    const [given, wanted] = rows
-      ? placement(s.gridRowStart, s.gridRowEnd, lines)
-      : placement(s.gridColumnStart, s.gridColumnEnd, lines);
-    const span = Math.min(wanted, n);
+    const [first, wanted] = rows
+      ? placement(s.gridRowStart, s.gridRowEnd, lines, true)
+      : placement(s.gridColumnStart, s.gridColumnEnd, lines, true);
+    const [given, cut] =
+      first === null ? [null, wanted] : fromFirstLine(first, wanted);
+    const span = Math.min(cut, n);
     const start = given === null ? null : Math.min(given, n - span);
     if (!heights) {
       laneSubgrid(
@@ -2063,6 +2066,27 @@ function subgridRowEdges(
   ];
 }
 
+/**
+ * Whether `normal` sizes a grid item as a replaced element, at its own size
+ * (CSS Grid 1, 6.2): an image, a drawing, a frame, and the form controls
+ * the browsers keep at their own width. A checkbox, a radio button and a
+ * range are none of these, and stretch across their area and down it as
+ * any box does, as in Chromium and Firefox: a checkbox in a 50px cell is
+ * 50px square, its mark in its middle (WPT's stretch-grid-item-checkbox-
+ * input, -radio-input, and grid-self-alignment-stretch-input-range's
+ * `place-self: normal`). A text field keeps its width
+ * (stretch-grid-item-text-input-overflow).
+ */
+function keepsOwnSize(box: Box): boolean {
+  return box.kind === 'replaced' && !STRETCHED_CONTROLS.has(box.replaced);
+}
+
+const STRETCHED_CONTROLS = new Set<Box['replaced']>([
+  'checkbox',
+  'radio',
+  'range',
+]);
+
 /** A subgrid's margin, border and padding at the start and at the end of
  *  its own columns: its left and its right, or its right and its left where
  *  it runs right to left. */
@@ -2310,11 +2334,16 @@ function place(
   const placed = boxes.map((box) => {
     const style = box.style;
     const [col, colSpan] = clampTo(
-      placement(style.gridColumnStart, style.gridColumnEnd, cols),
+      placement(
+        style.gridColumnStart,
+        style.gridColumnEnd,
+        cols,
+        colLimit !== null,
+      ),
       colLimit,
     );
     const [row, rowSpan] = clampTo(
-      placement(style.gridRowStart, style.gridRowEnd, rows),
+      placement(style.gridRowStart, style.gridRowEnd, rows, rowLimit !== null),
       rowLimit,
     );
     return byColumn
@@ -2406,8 +2435,23 @@ function clampTo(
 ): [number | null, number] {
   if (limit === null) return [start, span];
   if (start === null) return [null, Math.min(span, limit)];
+  [start, span] = fromFirstLine(start, span);
   if (start >= limit) return [limit - 1, 1];
   return [start, Math.min(span, limit - start)];
+}
+
+/**
+ * An area on an axis of a subgrid that starts before its first line, as a
+ * span counted back past it to a name does: cut at the first line, one
+ * track where it ends before it (CSS Grid 2, 9), as one past its last line
+ * is cut at that. It was moved along whole, as in a grid with no tracks
+ * before its first line, and `span b 2 / b 2` ended a track late (WPT's
+ * subgrid/line-names-004). Its placement is asked for the line before the
+ * first (`placement`'s `before`).
+ */
+export function fromFirstLine(start: number, span: number): [number, number] {
+  if (start >= 0) return [start, span];
+  return [0, Math.max(1, span + start)];
 }
 
 /** A track's minimum or maximum where it is a length or a percentage of
@@ -2574,8 +2618,7 @@ export function layoutItem(
   // as a block would be where it has no height yet (CSS Grid 1, 6.2)
   const across =
     !fit &&
-    (justify === 'stretch' ||
-      (justify === 'normal' && child.kind !== 'replaced')) &&
+    (justify === 'stretch' || (justify === 'normal' && !keepsOwnSize(child))) &&
     !autoMargins(child, 'x').some(Boolean);
   // a height it has already, through a ratio: its width, whatever its
   // content says, where `stretch` does not fill its area (CSS Sizing 4,
@@ -2643,7 +2686,9 @@ export function layoutItem(
   if (through !== null) {
     child.width = width;
     child.height = tall!;
-  } else if (fills) {
+  } else if (fills || across) {
+    // `normal` stretches a checkbox, a radio button and a range across as
+    // `stretch` does (`keepsOwnSize`)
     child.width = clampWidth(child, width, area, ctx);
     const down =
       style.height === AUTO ? heightThroughRatio(child, child.width) : null;

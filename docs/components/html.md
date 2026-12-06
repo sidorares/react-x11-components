@@ -6805,6 +6805,8 @@ count or by what fits, an `auto-fit` repetition that no item is in collapsing
 with the gaps beside it — and those past the template from `grid-auto-columns`
 and `grid-auto-rows`, with gaps of lengths or percentages of the grid's size
 along them.
+The names that start a `repeat()` by a count after one by what fits are on the
+line after the repetitions, as a group written there is.
 A `repeat()` by what fits, where the grid has no size of its own along it, is
 counted to fit its `max-width` or `max-height`, or its least size where that is
 more, and with neither to fill its least size (CSS Grid 1, 7.2.3.2); a
@@ -6865,6 +6867,9 @@ wide as a height it has makes it, and as a block would be where it has none,
 or as its row makes it where `justify-self` does not stretch it across;
 `stretch`, the grid's or the item's own, stretches those too, and an item
 stretched down its area is as wide as its ratio makes that height.
+A checkbox, a radio button and a range are no images there: `normal` stretches
+them across their area and down it, as Chromium and Firefox do, where a text
+field keeps its own width.
 In a flex box `normal` is `stretch`.
 A table among the items is stretched across its area too, as Chrome stretches
 one, where in a block's flow it is as wide as its columns.
@@ -6952,6 +6957,8 @@ the names it lists after `subgrid` — `repeat(auto-fill, …)` among them — a
 those its own areas give.
 It has no tracks past the ones it spans: an item placed past its last line is
 pulled back into the last track.
+One whose area starts before its first line, as a span counted back past it to
+a name does, is cut at the first line.
 Subgrids nest.
 A subgrid of the rows is aligned by no baseline of its own, and its items, and
 those of the subgrids in it, share the baselines of the parent's rows they are
@@ -10744,6 +10751,9 @@ not asked.
 Whether the box takes it is read from its style first, so a container that
 turns inline answers so for what is under it in the same restyle.
 A name may be a dashed identifier (`--root`).
+A `sibling-index()` or a `sibling-count()` in what a query compares, a size
+feature's length or a `style()` value, is the container's place among its
+siblings, not the element's that asks.
 A script's change to a container's custom property is what its `style()`
 queries read straight after.
 `cqw`, `cqh`, `cqi`, `cqb`, `cqmin` and `cqmax` are hundredths of the nearest

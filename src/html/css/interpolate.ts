@@ -1399,6 +1399,36 @@ function interpolateRotate(
 
 type Quaternion = [number, number, number, number];
 
+/**
+ * Two values of `rotate` added, as Chromium adds them (`Rotation::Add`):
+ * about the axis they share, or the one of the two that turns at all, by
+ * their angles added, kept as they come to, and about axes of their own as
+ * the one turn and then the other, their quaternions multiplied. Summed as
+ * records, their axes were added too, and a turn of none about x added to
+ * a quarter turn about x and y was a turn about neither.
+ */
+function addRotate(a: Turn | null, b: Turn | null): Turn | null {
+  if (!a && !b) return null;
+  const s = a ?? NO_TURN;
+  const t = b ?? NO_TURN;
+  const u = axisOf(s);
+  const v = axisOf(t);
+  const axis = !u[3] ? v : !v[3] ? u : sameAxis(u, v) ? u : null;
+  if (axis) return turnAbout(axis[0], axis[1], axis[2], u[3] + v[3]);
+  const [ax, ay, az, aw] = quaternionOfTurn(s);
+  const [bx, by, bz, bw] = quaternionOfTurn(t);
+  const product: Quaternion = [
+    aw * bx + ax * bw + ay * bz - az * by,
+    aw * by - ax * bz + ay * bw + az * bx,
+    aw * bz + ax * by - ay * bx + az * bw,
+    aw * bw - ax * bx - ay * by - az * bz,
+  ];
+  // the turn of the two the shorter way round
+  return turnOfQuaternion(
+    product[3] < 0 ? (product.map((n) => -n) as Quaternion) : product,
+  );
+}
+
 /** A turn as a quaternion: its axis of length one by the sine of half its
  *  angle, and the cosine of half its angle. */
 function quaternionOfTurn(fn: Turn): Quaternion {
@@ -1785,6 +1815,8 @@ export function addField(
     }
     case 'translate':
       return sum(under ?? NO_MOVE, value ?? NO_MOVE);
+    case 'rotate':
+      return addRotate(under as Turn | null, value as Turn | null);
     case 'scale': {
       const u = (under ?? NO_SCALE) as number[];
       const v = (value ?? NO_SCALE) as number[];

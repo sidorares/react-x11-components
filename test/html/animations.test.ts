@@ -4303,6 +4303,31 @@ test('a turn past either end of an interpolation keeps the quaternion it slerped
   );
 });
 
+test('rotate adds about the axis two turns share, or the one that turns, and otherwise one turn after the other', () => {
+  // WPT's rotate-composition: Chromium adds the angles about a common axis
+  // and multiplies the quaternions about two of their own
+  const add = (u: string, v: string) =>
+    addField('rotate', parseRotate(u), parseRotate(v), false) as Turn | null;
+  const read = (t: Turn | null) =>
+    !t
+      ? 'none'
+      : t.kind === 'rotate'
+        ? `z ${+t.angle.toFixed(2)}`
+        : [t.x, t.y, t.z, t.angle].map((n) => +n.toFixed(2) + 0).join(' ');
+  // a turn of none about x is none about any axis
+  assert.strictEqual(read(add('1 0 0 0deg', '1 1 0 90deg')), '0.71 0.71 0 90');
+  assert.strictEqual(read(add('1 2 3 90deg', 'none')), '0.27 0.53 0.8 90');
+  // the angles added as they come to, past a whole turn
+  assert.strictEqual(
+    read(add('1 2 3 270deg', '2 4 6 90deg')),
+    '0.27 0.53 0.8 360',
+  );
+  assert.strictEqual(read(add('none', 'none')), 'none');
+  // a quarter turn about x and one about y are a third of a turn about
+  // the diagonal, as rotateX(90deg) rotateY(90deg) is
+  assert.strictEqual(read(add('x 90deg', 'y 90deg')), '0.58 0.58 0.58 120');
+});
+
 test('perspective is no shorter than nothing, as an easing that overshoots takes one', () => {
   // WPT's perspective-interpolation, at -20 and -0.3
   assert.strictEqual(interpolateField('perspective', 50, 100, -20), 0);

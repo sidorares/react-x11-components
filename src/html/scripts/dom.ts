@@ -17887,7 +17887,12 @@ export function installDom(
       at instanceof HTMLAreaElement ||
       at instanceof SVGAElement ||
       at instanceof MathMLAnchorElement) &&
-    at.hasAttribute('href');
+    linkHasHref(at);
+  /** Whether a link names somewhere: its `href`, or a drawing's `<a>`'s SVG
+   *  1.1 `xlink:href` where it has none (SVG 2, 16.1). */
+  const linkHasHref = (at: Any): boolean =>
+    at.hasAttribute('href') ||
+    (at instanceof SVGAElement && at.hasAttribute('xlink:href'));
   /** An element and the elements around it, nearest first: what a click
    *  looks for its activation in, taken before its listeners run. */
   const elementPath = (target: Any): Any[] => {
@@ -41842,6 +41847,14 @@ export function installDom(
       const { data, moved } = cloneMoving(message, list);
       giveUp(transfer);
       if (doomed || this._closed || !other || other._closed) return;
+      // the task is the receiving port's (HTML 9.4.4, "message port post
+      // message steps"): a wire's end hands it across at once, and the
+      // other side queues it there, so a worker's `close()` straight after,
+      // which discards its own tasks, loses nothing it posted
+      if (!(other instanceof MessagePort)) {
+        other._deliver(data, moved);
+        return;
+      }
       setTimer(() => other._deliver(data, moved), 0, [], false);
     }
     /** A message to this port, with what it transferred: the ports of
@@ -47172,10 +47185,19 @@ export function installDom(
     }
     return out;
   };
+  /** Infra's forgiving-base64 decode: white space out, then one or two
+   *  `=` off the end only where the length is a multiple of four, and a
+   *  failure where a fourth would be one letter or a letter is none of the
+   *  alphabet, an `=` left anywhere among them. */
   const atob = (input: Any): string => {
-    const s = str(input)
-      .replace(/[\t\n\f\r ]+/g, '')
-      .replace(/=+$/, '');
+    let s = str(input).replace(/[\t\n\f\r ]+/g, '');
+    if (s.length % 4 === 0) s = s.replace(/==?$/, '');
+    if (s.length % 4 === 1) {
+      throw new DOMException(
+        'The string to be decoded is not correctly encoded.',
+        'InvalidCharacterError',
+      );
+    }
     let out = '';
     let bits = 0;
     let n = 0;
@@ -50930,7 +50952,7 @@ export function installDom(
   };
 
   const followLink = (anchor: Any, userInitiated: boolean): boolean => {
-    if (!anchor.hasAttribute('href')) return true;
+    if (!linkHasHref(anchor)) return true;
     // a link in a document no longer fully active, one its frame has
     // navigated away from, goes nowhere (HTML 7.4.2.2, "follow the
     // hyperlink", step 1): clicked from the page, it sent the frame there
