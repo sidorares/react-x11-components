@@ -2617,6 +2617,35 @@ metric(
 );
 
 metric(
+  'a paint that names no paint server is its fallback, or none, and a url() names the element its decoded id is',
+  async () => {
+    // SVG 2, 13.2: `fill="url(#x) green"` is green where #x is no paint
+    // server, and nothing where no fallback is given; and a fragment is
+    // percent-decoded before the id is looked up (URL's fragment). `SvgView`
+    // read neither, and drew nothing for both
+    const { result } = await renderWithBytes(
+      '<style>body{margin:0} svg{display:block}' +
+        ' .s{fill:url(#none) #0000ff}</style>' +
+        '<svg width="100" height="20">' +
+        '<linearGradient id="g"><stop stop-color="#00aa00"/></linearGradient>' +
+        '<rect width="20" height="20" fill="url(#missing) #00aa00"/>' +
+        '<rect x="20" width="20" height="20" fill="url(#missing)"/>' +
+        '<rect x="40" width="20" height="20" fill="url(#%67)"/>' +
+        '<rect x="60" width="20" height="20" class="s"/>' +
+        '<rect x="80" width="20" height="20" fill="#ff0000"' +
+        ' style="fill: url(#%67)"/></svg>',
+      {},
+    );
+    const ctx = result.ctx;
+    await expectPixel(ctx, 10, 10, '#00aa00', { message: 'its fallback' });
+    await expectPixel(ctx, 30, 10, '#ffffff', { message: 'none' });
+    await expectPixel(ctx, 50, 10, '#00aa00', { message: 'a decoded id' });
+    await expectPixel(ctx, 70, 10, '#0000ff', { message: "a rule's fallback" });
+    await expectPixel(ctx, 90, 10, '#00aa00', { message: "a style's id" });
+  },
+);
+
+metric(
   "a shape's pathLength scales its dash pattern and its offset, in an attribute and a rule",
   async () => {
     // SVG 2, 9.4.3: `pathLength` says how long the author takes the outline
