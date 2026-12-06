@@ -87,6 +87,27 @@ async function run(body: string, markup = ''): Promise<unknown> {
   return JSON.parse(logs[0]);
 }
 
+test("an outermost <svg> hears its own load after the window's, and an inner one none", async () => {
+  // SVG 2, 15.2: Chromium dispatches `load` to each outermost <svg> as the
+  // document closes, after the window's. No <svg onload> ran, and every WPT
+  // test that waited on one (svg/animations/conditional-processing-01,
+  // svg/render/reftests/change-sync-for-nested-use, an SVG document's root
+  // reftest-wait) waited for good
+  const logs = await page(
+    '<!DOCTYPE html><html><body>' +
+      '<svg id="a" onload="console.log(\'a \' + event.target.id)">' +
+      '<svg id="inner" onload="console.log(\'inner\')"></svg>' +
+      '<foreignObject><svg id="fo" onload="console.log(\'fo\')"></svg>' +
+      '</foreignObject></svg>' +
+      '<script>window.addEventListener("load", () => console.log("window"));' +
+      'setTimeout(() => console.log("done"), 300);</script></body></html>',
+  );
+  assert.deepEqual(
+    logs.filter((l) => l !== 'done'),
+    ['window', 'a a', 'fo'],
+  );
+});
+
 test('an SVGLength parses, serializes and converts as the browsers do', async () => {
   assert.deepEqual(
     await run(
