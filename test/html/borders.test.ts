@@ -939,6 +939,31 @@ test("what a box of one border shape holds is cut at its stroke's inner edge", a
   assert.strictEqual(ink(...around(42)), blue, 'the stroke, across');
 });
 
+test("a replaced element's picture is cut at its border shape's inner edge, as what a box holds is", async () => {
+  // a border box of 120 at 0,0: circle(50%) on the half-border box is
+  // radius 55 about 60,60, stroked from 50 to 60, and the image in the
+  // content box, 10 to 110, is cut at 50 from the middle (WPT's
+  // border-shape-overflow-replaced-self), where it was a square
+  const image = pixelsPng(4, 4, () => [0, 255, 0]);
+  const { result } = await renderWithBytes(
+    '<style>body{margin:0}img{display:block;width:100px;height:100px;' +
+      'border:10px solid #0000ff;border-shape:circle(50%);overflow:hidden}' +
+      '</style><img src="i.png">',
+    { 'i.png': image },
+  );
+  const at = async (x: number, y: number) => [
+    ...(await pixelsIn(result.ctx, { x, y, width: 1, height: 1 })).slice(0, 3),
+  ];
+  assert.deepStrictEqual(await at(60, 60), [0, 255, 0], 'the middle');
+  assert.deepStrictEqual(await at(15, 60), [0, 255, 0], 'inside the edge');
+  assert.deepStrictEqual(await at(55, 6), [0, 0, 255], 'the stroke');
+  assert.notDeepStrictEqual(
+    await at(14, 14),
+    [0, 255, 0],
+    "the content box's corner, past the shape",
+  );
+});
+
 test('two border shapes fill the area between them in the border colour', async () => {
   const red = parseColor('#ff0000');
   const blue = parseColor('#0000ff');
