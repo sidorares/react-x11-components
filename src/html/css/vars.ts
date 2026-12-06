@@ -236,11 +236,13 @@ export function customProperties(
       const before = taints;
       // an `inherit()` finds the parent's, its own name's where it names
       // none
-      const value = substitute(
-        raw,
-        visit,
-        hasInherit(raw) ? inheritingEnv(env, name, parent) : env,
-      );
+      let using = hasInherit(raw) ? inheritingEnv(env, name, parent) : env;
+      // a `random-item()` is keyed by the property it is of, and its place
+      // among the property's own
+      if (using?.randomItem && ITEM_CALL.test(raw)) {
+        using = { ...using, property: name, randomItems: { n: 0 } };
+      }
+      const value = substitute(raw, visit, using);
       const made = value !== null && !cyclic.has(name);
       // a keyword a fallback left as the whole value is the property's, as
       // one written there is: `--c: var(--none, unset)`
@@ -301,6 +303,7 @@ export function substituteIn(
       (MEDIA.test(value) ||
         INHERIT_CALL.test(value) ||
         (env.attribute && ATTR_CALL.test(value)) ||
+        (env.randomItem && ITEM_CALL.test(value)) ||
         (env.functionsReadMedia && DASHED_CALL.test(value))))
   ) {
     return substituteUntainted(value, props, env);
@@ -386,6 +389,11 @@ const URL_STRINGS = new Set(['image', 'image-set', '-webkit-image-set']);
 const SUBSTITUTED = new WeakMap<CustomProps, Map<string, string | null>>();
 
 const MEDIA = /(?:^|[^\w-])media\(/i;
+
+/** Whether a value has a `random-item()` in it. */
+export function hasRandomItem(value: string): boolean {
+  return ITEM_CALL.test(value);
+}
 
 /** Whether a value has a `var()`, an `env()`, an `if()`, an `inherit()`
  *  or a custom function's call in it: whether it is read only once the
@@ -590,6 +598,15 @@ export interface IfEnvironment {
    *  in, each keyed early by its place (`earlyRandoms`): one count across
    *  the declaration. */
   randomsEarly?: { n: number };
+  /** A `random-item()`'s random base value, in [0, 1), for its first
+   *  argument once that is substituted, a declaration of `property`, and
+   *  its place among the declaration's `random-item()`s; null where the
+   *  argument is no key (`random.ts`, `itemBase`). Absent, a call is left
+   *  as it is written, and the value it is in is none. */
+  randomItem?(key: string, property: string, index: number): number | null;
+  /** How many `random-item()`s the declaration has had picked, which
+   *  counts each one's place: one count across the declaration. */
+  randomItems?: { n: number };
 }
 
 /**
@@ -656,10 +673,14 @@ export function validVars(value: string): boolean {
       i = close + 1;
       continue;
     }
-    if (kind === 'if' || kind === 'fn') {
-      if (!(kind === 'if' ? validIf(inner) : validArguments(inner))) {
-        return false;
-      }
+    if (kind === 'if' || kind === 'fn' || kind === 'item') {
+      const valid =
+        kind === 'if'
+          ? validIf(inner)
+          : kind === 'item'
+            ? validItems(inner)
+            : validArguments(inner);
+      if (!valid) return false;
       i = close + 1;
       continue;
     }
@@ -705,7 +726,11 @@ function unescapeName(name: string): string {
   );
 }
 
-const VAR = /(?:^|[^\w-])(?:var|env|if|inherit|attr)\(/i;
+const VAR = /(?:^|[^\w-])(?:var|env|if|inherit|attr|random-item)\(/i;
+
+/** A `random-item()`, which picks one of its items for the element and the
+ *  property (CSS Values 5, 8.3). */
+const ITEM_CALL = /(?:^|[^\w-])random-item\(/i;
 
 /** What an `env()` names before its fallback (CSS Environment Variables 1,
  *  3): a `<custom-ident>`, and the indices into it where the variable is an
@@ -774,6 +799,11 @@ export function substitute(
     } else if (kind === 'fn') {
       const name = value.slice(at, open - 1);
       replacement = callFunction(name, inner, get, env, calls);
+      if (replacement === null) return null;
+    } else if (kind === 'item') {
+      replacement = env?.randomItem
+        ? chooseItem(inner, get, env, calls)
+        : value.slice(at, close + 1);
       if (replacement === null) return null;
     } else {
       const comma = topLevelComma(inner);
@@ -1272,6 +1302,80 @@ function validIf(inner: string): boolean {
   return !hasVar(inner) || validVars(inner);
 }
 
+/**
+ * Whether a `random-item()`'s arguments are ones as it is parsed (CSS
+ * Values 5, 8.3): a first argument, and one item at least after it, each a
+ * value that may be empty, with no `;` or `!` outside its brackets and no
+ * bracket closed that it did not open. An item with a comma of its own is
+ * wrapped whole in `{}`, and one is that or holds no `{}` (CSS Values 5,
+ * 2.6). What the first argument keys the call by is known once it is
+ * substituted, so it is not read here.
+ */
+function validItems(inner: string): boolean {
+  const args = topLevelSplit(inner, ',');
+  if (args.length < 2 || !args[0].trim()) return false;
+  for (const arg of args) {
+    if (unbalanced(arg) || closeBrackets(arg) !== arg) return false;
+    if (topLevel(arg, ';') >= 0 || topLevel(arg, '!') >= 0) return false;
+    const t = arg.trim();
+    if (braceAtTop(t) && !wrappedInBraces(t)) return false;
+    if (hasVar(arg) && !validVars(arg)) return false;
+  }
+  return true;
+}
+
+/** Whether a `{` opens outside any bracket or string in `text`. */
+function braceAtTop(text: string): boolean {
+  let depth = 0;
+  for (let i = 0; i < text.length; i += 1) {
+    const c = text[i];
+    if (c === '\\') {
+      i += 1;
+    } else if (c === '"' || c === "'") {
+      const end = stringEnd(text, i);
+      if (end < 0) return false;
+      i = end;
+    } else if (c === '{' && depth === 0) {
+      return true;
+    } else if (c === '(' || c === '[' || c === '{') {
+      depth += 1;
+    } else if (c === ')' || c === ']' || c === '}') {
+      depth -= 1;
+    }
+  }
+  return false;
+}
+
+/**
+ * The item a `random-item()` picks (CSS Values 5, 8.3): its first argument
+ * substituted and read as a key, whose random base value of `n` items is
+ * the `floor(n × base)`th, its `{}` taken off and its own substitutions
+ * made — those of the items it does not pick are never made, so one that
+ * has nothing to stand for it does not make the value none. Nothing where
+ * the item is empty, and null where the first argument is no key.
+ */
+function chooseItem(
+  inner: string,
+  get: (name: string) => string | undefined,
+  env: IfEnvironment,
+  calls: readonly string[],
+): string | null {
+  const args = topLevelSplit(inner, ',');
+  if (args.length < 2) return null;
+  const counter = (env.randomItems ??= { n: 0 });
+  counter.n += 1;
+  const index = counter.n;
+  const key = hasVar(args[0]) ? substitute(args[0], get, env, calls) : args[0];
+  if (key === null) return null;
+  const base = env.randomItem!(key.trim(), env.property ?? '', index);
+  if (base === null) return null;
+  const items = args.slice(1);
+  let item =
+    items[Math.min(items.length - 1, Math.floor(base * items.length))].trim();
+  if (wrappedInBraces(item)) item = item.slice(1, -1).trim();
+  return hasVar(item) ? substitute(item, get, env, calls) : item;
+}
+
 /** `value` cut at each `sep` outside brackets and strings. */
 function topLevelSplit(value: string, sep: string): string[] {
   const out: string[] = [];
@@ -1291,7 +1395,7 @@ function topLevelSplit(value: string, sep: string): string[] {
 interface Found {
   at: number;
   open: number;
-  kind: 'var' | 'env' | 'if' | 'inherit' | 'fn' | 'attr';
+  kind: 'var' | 'env' | 'if' | 'inherit' | 'fn' | 'attr' | 'item';
 }
 
 /** The next `var(`, `if(`, `inherit(` or `--name(` from `from` that is a
@@ -1329,6 +1433,10 @@ function findVar(value: string, from: number): Found | null {
     } else if (c === 'e' || c === 'E') {
       if (value.slice(i, i + 4).toLowerCase() === 'env(') {
         return { at: i, open: i + 4, kind: 'env' };
+      }
+    } else if (c === 'r' || c === 'R') {
+      if (value.slice(i, i + 12).toLowerCase() === 'random-item(') {
+        return { at: i, open: i + 12, kind: 'item' };
       }
     } else if (c === '-' && value[i + 1] === '-') {
       let end = i + 2;

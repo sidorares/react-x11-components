@@ -1,6 +1,7 @@
 // `random()` (CSS Values 5, 8.2): what a call comes to for its base value,
 // which calls share a base value, what makes one none, and the cascade and
-// `el.style` taking it. WPT's `css/css-values/random-*` holds the rest.
+// `el.style` taking it; and `random-item()` (8.3), which item it picks and
+// what makes one none. WPT's `css/css-values/random-*` holds the rest.
 import assert from 'node:assert/strict';
 import { afterEach, test as nodeTest } from 'node:test';
 import { cleanup } from 'react-x11/test';
@@ -11,6 +12,8 @@ import {
   validRandoms,
 } from '../../src/html/css/random.js';
 import { specifiedValue } from '../../src/html/css/specified.js';
+import { hasVar, substitute, validVars } from '../../src/html/css/vars.js';
+import type { IfEnvironment } from '../../src/html/css/vars.js';
 import { preloadHtmlScripts } from '../../src/html/scripts/hook.js';
 import { SCRIPTS_CONTAINED } from '../../src/html/scripts/engine.js';
 import { scriptedPage } from './harness.js';
@@ -219,6 +222,134 @@ scripted(
       false,
       '5',
       // an initial value with a random() in it registers nothing
+      '',
+    ]);
+  },
+);
+
+test('a random-item() is one where a first argument and an item follow it, each a value, and an item with a comma is wrapped whole in braces', () => {
+  const valid = [
+    'random-item(auto, serif)',
+    'random-item(auto ,serif ,sans-serif)',
+    'random-item(auto, )',
+    'random-item(auto, ,)',
+    'random-item(auto, {Times, serif}, { Arial, sans-serif })',
+    'random-item(foo, serif, sans-serif)',
+    'random-item(var(--key), serif, sans-serif)',
+    'random-item(fixed 0, random-item(fixed 0.5, red, blue), green)',
+  ];
+  const invalid = [
+    'random-item()',
+    'random-item(auto)',
+    'random-item(, serif, sans-serif)',
+    'random-item(auto, !)',
+    'random-item(auto, ;)',
+    'random-item(auto, })',
+    'random-item(auto, {serif)',
+    'random-item(auto, {Times, serif)',
+    'random-item({auto, serif, sans-serif)',
+    'random-item(auto, {Times, serif} extra)',
+    'random-item(auto, extra {Times, serif})',
+  ];
+  assert.ok(valid.every(hasVar));
+  assert.deepEqual(
+    valid.filter((v) => !validVars(v)),
+    [],
+  );
+  assert.deepEqual(
+    invalid.filter((v) => validVars(v)),
+    [],
+  );
+});
+
+test('a random-item() picks the floor(n × base)th item, its braces taken off, and substitutes in that item alone', () => {
+  const asked: [string, string, number][] = [];
+  const env = (base: number): IfEnvironment => ({
+    media: () => false,
+    supports: () => false,
+    property: 'color',
+    randomItems: { n: 0 },
+    randomItem: (key, property, index) => {
+      asked.push([key, property, index]);
+      return /^fixed /.test(key) ? Number(key.slice(6)) : base;
+    },
+  });
+  const get = (name: string) => ({ '--a': '10px', '--k': 'fixed 0' })[name];
+  const pick = (value: string, base = 0.5) => substitute(value, get, env(base));
+  assert.equal(pick('random-item(auto, a, b, c)', 0), 'a');
+  assert.equal(pick('random-item(auto, a, b, c)'), 'b');
+  assert.equal(pick('random-item(auto, a, b, c)', 0.999), 'c');
+  assert.equal(pick('random-item(auto, {Times, serif}, b)', 0), 'Times, serif');
+  // an item it does not pick has nothing to stand for it, and that is no
+  // matter; one it picks that has nothing makes the value none
+  assert.equal(
+    pick('random-item(auto, var(--missing), var(--a))', 0.9),
+    '10px',
+  );
+  assert.equal(pick('random-item(auto, var(--missing), var(--a))', 0), null);
+  // an empty item is nothing, and a first argument that is no key is none
+  assert.equal(pick('random-item(auto, , b)', 0), '');
+  asked.length = 0;
+  // the first argument is substituted first, and an item picked inside
+  // another is keyed after it
+  assert.equal(
+    pick('random-item(var(--k), random-item(auto, x, y), z) 1px'),
+    'y 1px',
+  );
+  assert.deepEqual(asked, [
+    ['fixed 0', 'color', 1],
+    ['auto', 'color', 2],
+  ]);
+  // with nothing to pick by, a call is left as written
+  assert.equal(
+    substitute('random-item(auto, a, b)', get, null),
+    'random-item(auto, a, b)',
+  );
+});
+
+scripted(
+  "an element's random-item() is its own where it names nothing, shared where it names a dashed ident, and kept as written by el.style",
+  async () => {
+    const items = Array.from({ length: 12 }, (_, i) => `${i + 1}px`).join(', ');
+    const page = await scriptedPage(
+      `<style>
+      .a { width: random-item(auto, ${items}) }
+      .b { width: random-item(--shared, ${items}) }
+      .c { margin-left: random-item(element-scoped, ${items});
+        width: random(element-scoped, 1px, 12px, 1px) }
+      @property --len { syntax: '<length>'; inherits: false; initial-value: 0px }
+      .d { --len: random-item(fixed 0.999, 5px, 15px); --x: random-item(fixed 0, {a, b}, c) }
+    </style>
+    ${'<div class="a"></div>'.repeat(8)}
+    <div class="b"></div><div class="b"></div>
+    <div class="c"></div><div class="d"></div>
+    <div id="e"></div><script>
+    var all = function (c) {
+      return Array.prototype.map.call(document.querySelectorAll(c),
+        function (el) { return getComputedStyle(el).width; }); };
+    var a = all('.a'), b = all('.b');
+    var c = getComputedStyle(document.querySelector('.c'));
+    var d = getComputedStyle(document.querySelector('.d'));
+    var e = document.getElementById('e');
+    e.style.fontFamily = 'random-item(auto ,serif ,sans-serif)';
+    var kept = e.style.fontFamily;
+    e.style.color = 'random-item(auto, {Times, serif} extra)';
+    console.log('out ' + JSON.stringify([
+      new Set(a).size > 1, b[0] === b[1], c.marginLeft === c.width,
+      d.getPropertyValue('--len'), d.getPropertyValue('--x'),
+      kept, e.style.color]));</script>`,
+    );
+    const out = JSON.parse(await page.until('out'));
+    page.result.unmount();
+    assert.deepEqual(out, [
+      true,
+      true,
+      // a `random()` of the same key shares its base value
+      true,
+      '15px',
+      'a, b',
+      'random-item(auto ,serif ,sans-serif)',
+      // an item that is a block and more is none
       '',
     ]);
   },

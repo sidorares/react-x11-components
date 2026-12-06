@@ -262,7 +262,9 @@ export function borderSpecified(
   // and what this does not read, kept as written for the cascade to judge
   const image = IMAGE_LONGHANDS[name];
   if (image) {
-    if (MATH_IN.test(v) || /\b(?:var|env|attr)\(/i.test(v)) return undefined;
+    if (MATH_IN.test(v) || /\b(?:var|env|attr|random-item)\(/i.test(v)) {
+      return undefined;
+    }
     return image(splitValue(v).filter(Boolean)) ?? undefined;
   }
   switch (name) {
@@ -598,7 +600,9 @@ export function borderComposed(
   // longhand has it, and a value still to be substituted is none of it
   const values = names.map(longhand);
   const wide = values.filter(
-    (v) => v !== null && (CSS_WIDE.test(v) || /\b(?:var|env|attr)\(/i.test(v)),
+    (v) =>
+      v !== null &&
+      (CSS_WIDE.test(v) || /\b(?:var|env|attr|random-item)\(/i.test(v)),
   );
   if (wide.length) {
     return wide.length === names.length &&
@@ -749,7 +753,7 @@ export function borderDeclared(
 ): [string, string][] | null {
   const prop = name.toLowerCase();
   if (!SHORTHANDS.has(prop) && prop !== 'border-image') return null;
-  if (/\b(?:var|env|attr)\(/i.test(value)) return null;
+  if (/\b(?:var|env|attr|random-item)\(/i.test(value)) return null;
   const v = value.trim();
   if (CSS_WIDE.test(v)) return namesOf(prop).map((n) => [n, v.toLowerCase()]);
   if (prop === 'border-image') return borderImageLonghands(v, image);

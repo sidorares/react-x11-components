@@ -23,7 +23,7 @@ const GRADIENT = /^(repeating-)?(linear|radial|conic)-gradient\(([\s\S]*)\)$/i;
 
 /** What this does not read, and leaves to the gradient's own parse. */
 const UNREAD =
-  /(?<![\w-])(?:calc|min|max|clamp|sign|abs|round|mod|rem|progress|var|env|attr|alpha|color-layers|contrast-color|light-dark|color-mix)\(|\\|\/\*/i;
+  /(?<![\w-])(?:calc|min|max|clamp|sign|abs|round|mod|rem|progress|var|env|attr|random-item|alpha|color-layers|contrast-color|light-dark|color-mix)\(|\\|\/\*/i;
 
 const RECTANGULAR = new Set([
   'srgb',

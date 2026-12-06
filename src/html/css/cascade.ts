@@ -22,7 +22,7 @@ import { compile } from 'css-select';
 import * as DomUtils from 'domutils';
 import { Element as DomElement, isDocument, isTag } from 'domhandler';
 import { parseMathNumberWith } from './calc.js';
-import { hasRandom, randomBase, resolveRandoms } from './random.js';
+import { hasRandom, itemBase, randomBase, resolveRandoms } from './random.js';
 import type { AnyNode, Element } from 'domhandler';
 
 import { CONTROL_PSEUDOS } from '../control-state.js';
@@ -250,6 +250,7 @@ import {
   customProperties,
   hasIdentFunction,
   hasInherit,
+  hasRandomItem,
   hasTreeCounting,
   hasVar,
   substitute,
@@ -5993,6 +5994,14 @@ export class Cascade {
     }
     return randomBase(root, key, element ? el : null);
   };
+  /** A `random-item()`'s base value (`IfEnvironment.randomItem`), keyed by
+   *  the standard name of a `-webkit-` alias, as a `random()` is. */
+  private _randomItem = (
+    key: string,
+    property: string,
+    index: number,
+  ): number | null =>
+    itemBase(key, standardName(property), index, this._randomBase);
   /** Its attribute of a name, for an `attr()` (`IfEnvironment.attribute`,
    *  `attributeIn`). */
   private _attributeOf = (
@@ -9290,15 +9299,20 @@ export class Cascade {
   ): CustomProps | null {
     let key = '';
     let inherits = false;
-    // a set that reads the element's attributes is the element's alone
+    // a set that reads the element's attributes is the element's alone,
+    // and so is one that picks a `random-item()`'s item, which may be
+    // keyed by the element
     let attributes = false;
+    let items = false;
     for (const c of candidates) {
       if (!this._hasCustom(c)) continue;
       key += `${this._idOf(c.declarations)}:${c.only},`;
       if (!inherits && customInherits(c)) inherits = true;
-      if (!attributes) {
+      if (!attributes || !items) {
         for (const d of pick(c)) {
-          if (d.custom && ATTR_IN.test(d.value)) attributes = true;
+          if (!d.custom) continue;
+          if (ATTR_IN.test(d.value)) attributes = true;
+          if (hasRandomItem(d.value)) items = true;
         }
       }
     }
@@ -9312,7 +9326,7 @@ export class Cascade {
       parent && this._nonInherited ? this._resetsUnder(parent) : null;
     if (!key && !resets) return parent;
     key = `${parent ? this._idOf(parent) : 0}|${key}`;
-    const hit = attributes ? undefined : this._customs.get(key);
+    const hit = attributes || items ? undefined : this._customs.get(key);
     if (hit) return hit;
     const own = new Map<string, string>();
     // what a transition run from an attr()-tainted value set (`tainted`)
@@ -9348,9 +9362,11 @@ export class Cascade {
       }
     }
     const env = inherits ? this._inheritEnv(parentStyle, '') : this._ifEnv;
-    const withAttributes = attributes
+    let withAttributes = attributes
       ? { ...env, attribute: this._attributeOf }
       : env;
+    if (items)
+      withAttributes = { ...withAttributes, randomItem: this._randomItem };
     const made = customProperties(
       own,
       parent,
@@ -9363,7 +9379,7 @@ export class Cascade {
     if (this._registered && this._setsRegistered(own)) {
       DECLARED.set(made, { own, parent, env: withAttributes, tainted });
     }
-    if (!attributes) this._customs.set(key, made);
+    if (!attributes && !items) this._customs.set(key, made);
     return made;
   }
 
@@ -12442,6 +12458,14 @@ export class Cascade {
         randomsEarly: { n: 0 },
       };
     }
+    if (hasRandomItem(d.value)) {
+      env = {
+        ...env,
+        property: env.property ?? standardName(d.prop),
+        randomItem: this._randomItem,
+        randomItems: { n: 0 },
+      };
+    }
     let value = substituteIn(d.value, style.custom, env);
     // after the `var()`s, so one that brings a tree-counting function in
     // counts the element that reads it and not the one that set it
@@ -14761,7 +14785,7 @@ const UNIT_CYCLES = new WeakMap<ComputedStyle, Map<string, Set<string>>>();
 /** A unit or a function a registered value reads of the element alone: a
  *  container's size, its place among its siblings. */
 const ELEMENT_UNITS =
-  /\dcq(?:[whib]|min|max)\b|sibling-(?:index|count)\(|(?<![\w-])random\(/i;
+  /\dcq(?:[whib]|min|max)\b|sibling-(?:index|count)\(|(?<![\w-])random(?:-item)?\(/i;
 
 /** A unit a registered value reads of the element's font, line height,
  *  root, viewport or writing mode. */
