@@ -11622,6 +11622,33 @@ test('a focus listener reads :focus and :focus-visible in the computed style of 
   ]);
 });
 
+test("focus()'s focusVisible shows the focus or not, as the page says, whatever the document would decide", async () => {
+  // HTML 6.6.3, the focus() method steps: a field shows its focus however
+  // it took it, and a button a script focuses after a press does not, but
+  // `focusVisible` decides for both (WPT's focusVisible)
+  const doc = await hosted(
+    `<button id="b">b</button><input id="i"><div id="d" tabindex="0">d</div>
+     <p id="out"></p>
+     <script>
+       const r = [];
+       const look = (el, options) => {
+         el.focus(options);
+         r.push(el.id + (document.activeElement === el ? '' : '!') + ':' +
+           el.matches(':focus-visible'));
+       };
+       look(i, { focusVisible: false });
+       look(d, { focusVisible: false });
+       look(b, { focusVisible: true });
+       look(i, {});
+       look(d, { focusVisible: false });
+       look(d, { focusVisible: true });
+       out.textContent = r.join(' ');
+     </script>`,
+  );
+  await settle();
+  assert.equal(doc.text('out'), 'i:false d:false b:true i:true d:false d:true');
+});
+
 test("an option is a select's however deep it stands, in a wrapper as much as in an optgroup", async () => {
   // HTML 4.10.7, the list of options. Held in a list made before it moved,
   // an option in a `<div>` read as one until the list came to be live
