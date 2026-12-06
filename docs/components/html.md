@@ -10253,6 +10253,11 @@ written or `*` where it has none or one that is no syntax, its `inherits` or
 A rule whose name is no custom property's, or whose initial value does not
 stand for itself under its syntax, is in no `cssRules`.
 An identifier in a syntax may hold escapes, `I\ dent`.
+One whose value is in a unit of the font, read by the font, is in a cycle with
+it (2.5): `--x: 2em; font-size: var(--x)` leaves the font as it inherits and
+`--x` at its initial value, an unregistered property on the way, as in
+`--y: var(--x)`, the guaranteed-invalid value, and `lh` read by `line-height`
+the same, the root's `rem` and `rlh` on the root.
 A value is what it computes to by its `syntax` (2.4), against the element's own
 font, line height, root and viewport, and that is what its children inherit and
 what a `var()` of it substitutes:
