@@ -44,6 +44,7 @@ import {
   frameTurn,
   frameOf,
   framed,
+  marginsPutBack,
   onPage,
   pageRectOf,
   quarterTurnsOf,
@@ -594,7 +595,11 @@ export function scrollStateOf(box: Box): ScrollState {
  *  clips. */
 function frameBounds(
   frame: Box,
-  /** Whether a grid's tracks count (`gridReach`): a scroll container's. */
+  /** Whether the frame is a scroll container's content, whose in-flow
+   *  bounds count: a grid's tracks (`gridReach`), and its children's
+   *  margin boxes, as `reachOf` takes a scroll container's own children
+   *  (CSS Overflow 3, 2.2; css-overflow/orthogonal-flow-with-inline-end-
+   *  margin, scrollable-overflow-height-with-flex-item-margin-inline-end). */
   scroller = false,
 ): {
   x: number;
@@ -623,6 +628,18 @@ function frameBounds(
     }
   };
   lines(frame);
+  if (scroller) {
+    const mode = frameTurn(frame);
+    for (const child of frame.children) {
+      if (child.kind === 'text' || child.kind === 'break') continue;
+      if (child.outOfFlow || !hasRect(child)) continue;
+      const [mt, mr, mb, ml] = marginsPutBack(child, mode);
+      x1 = Math.min(x1, child.x - Math.max(0, ml));
+      y1 = Math.min(y1, child.y - Math.max(0, mt));
+      x2 = Math.max(x2, child.x + child.width + mr);
+      y2 = Math.max(y2, child.y + child.height + mb);
+    }
+  }
   while (stack.length) {
     const box = stack.pop()!;
     if (box.kind === 'text' || box.kind === 'break') continue;
@@ -766,6 +783,14 @@ function reachOf(
   holderDy: number,
   /** A box measured as its matrix leaves it: the one a caller maps. */
   unturned: Box | null = null,
+  /** Whether `children` are a scroll container's own, whose in-flow bounds
+   *  count: their margin boxes and the lines beside them, which its end
+   *  padding goes past. A box that does not scroll has none, and what it
+   *  holds reaches by its border boxes alone (CSS Overflow 3, 2.2, as
+   *  Blink's `ScrollableOverflowCalculator` unites the in-flow bounds only
+   *  for a scroll container; css-overflow/scrollable-overflow-with-flex-
+   *  item-margin-inline-end). */
+  inflow = true,
 ): Reach {
   let right = -Infinity;
   let bottom = -Infinity;
@@ -865,7 +890,10 @@ function reachOf(
     if (FRAME_ROOTS.has(child)) {
       const at = pageRectOf(
         child,
-        frameBounds(child, holder !== null && child.parent === holder),
+        frameBounds(
+          child,
+          margins && holder !== null && child.parent === holder,
+        ),
         frameTurn(child),
       );
       take(
@@ -1067,9 +1095,11 @@ function reachOf(
         plain,
       );
   };
-  linesOf(lines, false, 0, 0);
-  for (const child of children) walk(child, false, child !== unturned, 0, 0);
-  if (holder) aside(holder, false, holderDy);
+  linesOf(lines, false, 0, 0, !inflow);
+  for (const child of children) {
+    walk(child, false, inflow && child !== unturned, 0, 0);
+  }
+  if (holder) aside(holder, false, holderDy, !inflow);
   return {
     right,
     bottom,
@@ -1184,6 +1214,9 @@ export function viewportReach(root: Box): {
 function extentOf(box: Box, at: ScrollOffset | undefined): Extent {
   let extent = extents.get(box);
   if (extent) return extent;
+  // a box that does not scroll — `scrollWidth` of an `overflow: visible` or
+  // a `clip` one — has no in-flow bounds, nor padding past them
+  const scroller = isScroller(box);
   const left = box.x + box.borderLeft;
   const top = box.y + box.borderTop;
   const {
@@ -1203,12 +1236,14 @@ function extentOf(box: Box, at: ScrollOffset | undefined): Extent {
     (child) => escapes(child, box),
     box,
     -(at?.y ?? 0),
+    null,
+    scroller,
   );
   const shift = { x: at?.x ?? 0, y: at?.y ?? 0 };
   let { right, bottom, leftmost, topmost } = inFlow;
-  // and a grid's tracks, whatever is in them: its areas are what its content
-  // is aligned in (CSS Overflow 3, 2.2)
-  const tracks = gridReach(box);
+  // and a scroll container's grid tracks, whatever is in them: its areas
+  // are what its content is aligned in (CSS Overflow 3, 2.2)
+  const tracks = scroller ? gridReach(box) : null;
   if (tracks) {
     leftmost = Math.min(leftmost, tracks.x1 - shift.x);
     topmost = Math.min(topmost, tracks.y1 - shift.y);

@@ -108,6 +108,56 @@ test("an outermost <svg> hears its own load after the window's, and an inner one
   );
 });
 
+test('an <svg> lists what a rectangle meets or holds whole, as a pointer could hit it', async () => {
+  // SVG 2, 5.11.2: getIntersectionList, getEnclosureList, checkIntersection
+  // and checkEnclosure, which no <svg> had (WPT's svg-getIntersectionList-*,
+  // svg-checkIntersection-*): what a pointer could not hit is left out, a
+  // clip path cuts what it clips, a <use> is what it draws, and a group
+  // passes where every graphics element in it does
+  const out = await run(
+    'const g = make("g", { id: "g" });' +
+      'const a = document.createElementNS(NS, "rect"); a.id = "a";' +
+      'a.setAttribute("width", "50"); a.setAttribute("height", "50"); g.appendChild(a);' +
+      'const b = document.createElementNS(NS, "rect"); b.id = "b";' +
+      'b.setAttribute("x", "50"); b.setAttribute("width", "50"); b.setAttribute("height", "50"); g.appendChild(b);' +
+      'make("rect", { id: "none", width: "200", height: "100", "pointer-events": "none" });' +
+      'make("rect", { id: "gone", width: "200", height: "100", display: "none" });' +
+      'const clip = make("clipPath", { id: "c" });' +
+      'const cr = document.createElementNS(NS, "rect"); cr.setAttribute("y", "60");' +
+      'cr.setAttribute("width", "200"); cr.setAttribute("height", "40"); clip.appendChild(cr);' +
+      'make("rect", { id: "clipped", width: "200", height: "100", "clip-path": "url(#c)" });' +
+      'make("use", { id: "u", href: "#a", x: "120" });' +
+      'const r = (x, y, w, h) => Object.assign(svg.createSVGRect(), { x, y, width: w, height: h });' +
+      'const ids = (l) => Array.from(l).map((e) => e.id).join(" ");' +
+      'return [' +
+      '  ids(svg.getIntersectionList(r(10, 10, 10, 10), null)),' +
+      '  ids(svg.getIntersectionList(r(10, 70, 10, 10), null)),' +
+      '  ids(svg.getIntersectionList(r(130, 10, 5, 5), null)),' +
+      '  ids(svg.getIntersectionList(r(10, 10, 80, 10), g)),' +
+      '  ids(svg.getEnclosureList(r(-1, -1, 52, 52), null)),' +
+      '  svg.checkIntersection(g, r(10, 10, 80, 10)),' +
+      '  svg.checkIntersection(g, r(60, 10, 10, 10)),' +
+      '  svg.checkEnclosure(a, r(0, 0, 50, 50)),' +
+      '  tried(() => svg.checkIntersection(null, r(0, 0, 1, 1))),' +
+      '  tried(() => svg.getIntersectionList(null, null)),' +
+      '  ((b) => [b.x, b.y, b.width, b.height].join(" "))(document.getElementById("u").getBBox()),' +
+      '];',
+  );
+  assert.deepEqual(out, [
+    'a',
+    'clipped',
+    'u',
+    'a b',
+    'a',
+    true,
+    false,
+    true,
+    'throws TypeError',
+    'throws TypeError',
+    '120 0 50 50',
+  ]);
+});
+
 test('an SVGLength parses, serializes and converts as the browsers do', async () => {
   assert.deepEqual(
     await run(

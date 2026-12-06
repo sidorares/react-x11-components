@@ -201,6 +201,22 @@ test('a ::slotted() takes one compound selector and no pseudo-class after it, in
   ]);
 });
 
+test("an escape at a sheet's end is U+FFFD, and nothing in a string", async () => {
+  // CSS Syntax 3, 4.3.7: WPT's escaped-eof. The rule was closed after the
+  // backslash, which escaped the brace that closed it
+  const out = await inPage(
+    '<style id="a">a { --a:foo\\</style>' +
+      '<style id="b">a { --a:1foo\\</style>' +
+      '<style id="c">a { --a:"foo\\</style>' +
+      '<style id="d">a { --a:foo\\ </style>',
+    `return ['a', 'b', 'c', 'd'].map(function (id) {
+       var s = document.getElementById(id).sheet;
+       return s.cssRules[0].style.getPropertyValue('--a');
+     });`,
+  );
+  assert.deepEqual(out, ['foo\uFFFD', '1foo\uFFFD', '"foo"', 'foo\\ ']);
+});
+
 test('a } at the top of a sheet that closes no block is the next rule’s prelude, and no rule ends at it', async () => {
   // CSS Syntax 3, "consume an at-rule" and "consume a qualified rule" when
   // not nested: WPT's at-scope-parsing holds `@scope }{}` to be no rule

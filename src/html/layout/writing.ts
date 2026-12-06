@@ -436,6 +436,21 @@ function reflectsMargins(
 }
 const FRAME_SIDES: readonly Side[] = ['Top', 'Right', 'Bottom', 'Left'];
 
+/** A box's margins in `mode`'s frame — top, right, bottom, left — where the
+ *  frame has the box once `reflectFrame` has put its blocks back across: a
+ *  box that takes them reflected (`reflectsMargins`) was laid out with the
+ *  margin before it that is after it now, so its top and bottom are the
+ *  other way round. What a scroll container's frame counts of its
+ *  children's margin boxes (`frameBounds` in `scroll.ts`). */
+export function marginsPutBack(
+  box: Box,
+  mode: WritingMode,
+): [number, number, number, number] {
+  return reflectsMargins(box.style, mode)
+    ? [box.marginBottom, box.marginRight, box.marginTop, box.marginLeft]
+    : [box.marginTop, box.marginRight, box.marginBottom, box.marginLeft];
+}
+
 /** The style each turned one was made from (`framedStyle`): what a float's
  *  `shape-outside` is laid down from, on the page, before it is turned into
  *  the frame (`float-shape.ts`). */

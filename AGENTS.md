@@ -10477,6 +10477,16 @@ again on a change of it (`Cascade._noteEdge`); and they are compiled as the
 sheets are read, so the cascade's css-select adapter exists before the
 first sheet does.
 
+**A `:has()` in a `:host` compound asks what the host's shadow tree holds**
+(`_hostHas`, Selectors 4, 3.6): `:host:has(> .c)` is a child at the tree's
+top, and no `:has()` alone matches the featureless host. So the walk up
+from a change for the `:has()`s it answers goes on from a tree's top to its
+host where an edge rule is in force (`spreadAnchors`' `crossing`), and an
+edge rule's `:host-context(X)` is read for its keys as `:is(X *, X)`
+(`hostContextAround`): read as `:is(X)`, its anchor asked the host for an X
+an element around it has. **Anything new that walks up from a change for
+an edge rule goes on to the host the same way.**
+
 **A rule's text stands alone.** A `<style>`'s rules are kept as text and
 written back as the element's text, one after another (`_writeSheets`), and a
 constructed sheet's are joined the same way, where a browser keeps rules parsed
@@ -11275,6 +11285,15 @@ is kept of how far a container reaches (`extentOf`) is forgotten only by a
 layout, so **anything new that changes a transform without one calls
 `forgetExtentsAround`**, as a restyle in place does, or `scrollWidth` reads
 where the box was drawn before.
+And **only a scroll container has in-flow bounds** (`reachOf`'s `inflow`,
+CSS Overflow 3, 2.2, as Blink unites them): its children's margin boxes,
+the end padding past them and a grid's tracks. An `overflow: visible` or a
+`clip` box's `scrollWidth` is its children's border boxes and what they
+hold. A vertical scroll container's children are in its frame, so
+`frameBounds` counts their margin boxes there, through `marginsPutBack`,
+since a `vertical-lr` frame put its blocks back across after laying them
+out with the margins the other way round. Anything new that counts a
+margin in a frame reads it so.
 
 Three things sit on that. **A sticky box is placed again at every scroll
 of its container and after every layout** (`restickWithin`,

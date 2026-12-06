@@ -3738,6 +3738,10 @@ are read from `transform`, `viewBox` and each shape's own attributes
 element's font. Each element has its interface, `createSVGMatrix` and
 `createSVGPoint` among what an `<svg>` makes. A CSS transform on a shape does
 not count, since its matrices are read from the attribute.
+An `<svg>`'s `getIntersectionList`, `getEnclosureList`, `checkIntersection` and
+`checkEnclosure` go by the boxes of what a pointer could hit, cut by the clip
+paths around each, a `<use>`'s the box of what it draws; a shape's stroke and
+outline are not read, so a path whose box a rectangle meets is listed.
 Each outermost `<svg>`, an SVG document's root and one in a `<foreignObject>`
 among them, hears its own `load` after the window's, as Chromium dispatches
 it; an inner one hears none.
@@ -8894,6 +8898,12 @@ headline, with `-webkit-text-fill-color` read as the glyphs' own fill — as the
 text laid out again with no ink of its own and filled with the gradient, which
 both text engines do natively; an elliptical gradient fills it as a picture of
 itself, drawn once.
+A background with an image among its layers fills it as a picture of all of
+them, colour, images and gradients painted on a surface as the box's own
+background would be, its blending included.
+Not yet: a layer whose own `background-clip` is `text` when another's is not,
+which is painted through the text with the rest: only the first layer's
+`text` is kept.
 The text is the element's and its descendants' in flow and floating, a
 heading's inside a `<div>`, an inline-block's or a flex item's, and not an
 absolutely positioned descendant's, as CSS Backgrounds 4 has it.
@@ -11057,7 +11067,10 @@ its item at its start, a right-to-left item's past the right; and nothing a
 box inside it clips. So a
 row with negative side margins in a padded container, Bootstrap's, scrolls
 nowhere across, and a last child a negative margin draws up scrolls
-nothing below it. Its scrollport is its padding box: no
+nothing below it.
+In a vertical writing mode its children's margin boxes are its own block and inline sides', so a block-end or an inline-end margin past its end scrolls.
+A box that does not scroll, `overflow: visible` or `clip`, has no in-flow bounds: its `scrollWidth` and `scrollHeight` are of its children's border boxes and what they hold, with no margin, no end padding and no grid track past them, as Chromium and WebKit have it, where Firefox adds its end padding.
+Its scrollport is its padding box: no
 room is taken for a scroll bar, and none is drawn, as an overlay scroll bar
 is not at rest. An RTL container scrolls as an LTR one does, from its left.
 
