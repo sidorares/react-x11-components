@@ -1029,12 +1029,17 @@ export function accessibleName(el: Element, seams: AccessibilitySeams): string {
   );
 }
 
-/** What an element is to assistive technology: its role and its name. */
+/** What an element is to assistive technology: its role and its name. An
+ *  element hidden from all users, which nothing renders, is in no
+ *  accessibility tree, and its role is `none`, as Chromium and Firefox
+ *  answer it: a popover that is not showing, which shows as a `group`
+ *  (WPT's popover-minimum-role). */
 export function accessibleElement(
   el: Element,
   seams: AccessibilitySeams,
 ): AccessibleElement {
-  return { role: computedRole(el, seams), name: accessibleName(el, seams) };
+  const role = hiddenFromAll(el, seams) ? 'none' : computedRole(el, seams);
+  return { role, name: accessibleName(el, seams) };
 }
 
 /** The roles a control embedded in another's name stands in it for by its
