@@ -4441,9 +4441,98 @@ export function svgFromBytes(
         ? viewOfElement(target)
         : null);
     if (shown) showView(root, shown);
+    else {
+      const region = !target && mediaFragment(fragment);
+      if (region) showRegion(root, region);
+    }
     return new SvgDrawing(root, svgIntrinsics(root), true, target);
   } catch {
     return null;
+  }
+}
+
+/** The region a spatial media fragment names (`mediaFragment`). */
+interface MediaRegion {
+  percent: boolean;
+  x: number;
+  y: number;
+  w: number;
+  h: number;
+}
+
+/**
+ * The region an SVG image's spatial media fragment names (Media Fragments
+ * URI 1.0, 4.2.2; SVG 2, 16.1.3): `xywh=` and four numbers, whole pixels
+ * where it says `pixel:` or nothing, and percentages of the image where it
+ * says `percent:`, the last valid one where `&` separates several. A size of
+ * nothing, a negative number or a fraction of a pixel is no region, and
+ * null; so is a fragment with anything in it but `name=value` pairs.
+ */
+function mediaFragment(fragment: string): MediaRegion | null {
+  let found: MediaRegion | null = null;
+  const parts = fragment.split('&');
+  // a media fragment is `name=value` pairs, and one that holds anything
+  // else, an `svgView()` among them, is no fragment of either kind
+  if (!parts.every((part) => /^[^=()]+=/.test(part.trim()))) return null;
+  for (const part of parts) {
+    const m = /^xywh=(?:(pixel|percent):)?(.*)$/.exec(part.trim());
+    if (!m) continue;
+    const percent = m[1] === 'percent';
+    const parts = m[2].split(',');
+    const number = percent ? /^\d+(?:\.\d+)?$/ : /^\d+$/;
+    if (parts.length !== 4 || !parts.every((n) => number.test(n.trim()))) {
+      continue;
+    }
+    const [x, y, w, h] = parts.map(Number);
+    if (!(w > 0 && h > 0)) continue;
+    found = { percent, x, y, w, h };
+  }
+  return found;
+}
+
+/**
+ * An SVG image cut to the region a media fragment names: the region its
+ * view, and its size its natural size where it had one. The region is of
+ * the image's natural size, or of its `viewBox` where it has none, or of
+ * 300 by 150, as a drawing that says nothing is drawn; a region past the
+ * image's edge is cut to it, and one that starts past it shows the whole.
+ */
+function showRegion(root: Element, region: MediaRegion): void {
+  const natural = svgIntrinsics(root);
+  const box = viewBoxOf(root);
+  let width = natural.width;
+  let height = natural.height;
+  if (width !== null && height === null && natural.ratio > 0) {
+    height = width / natural.ratio;
+  } else if (height !== null && width === null && natural.ratio > 0) {
+    width = height * natural.ratio;
+  }
+  const sized = width !== null && height !== null && width > 0 && height > 0;
+  const refW = sized ? width! : box ? box[2] : 300;
+  const refH = sized ? height! : box ? box[3] : 150;
+  if (!(refW > 0 && refH > 0)) return;
+  let { x, y, w, h } = region;
+  if (region.percent) {
+    x = (x / 100) * refW;
+    y = (y / 100) * refH;
+    w = (w / 100) * refW;
+    h = (h / 100) * refH;
+  }
+  if (x >= refW || y >= refH) return;
+  w = Math.min(w, refW - x);
+  h = Math.min(h, refH - y);
+  // into the root's user units, which its `viewBox` maps the image onto
+  const sx = box ? box[2] / refW : 1;
+  const sy = box ? box[3] / refH : 1;
+  const ox = box ? box[0] : 0;
+  const oy = box ? box[1] : 0;
+  showView(root, {
+    viewBox: `${ox + x * sx} ${oy + y * sy} ${w * sx} ${h * sy}`,
+    preserveAspectRatio: 'none',
+  });
+  if (sized) {
+    root.attribs.width = String(w);
+    root.attribs.height = String(h);
   }
 }
 
@@ -4464,7 +4553,9 @@ interface FragmentView {
  * four numbers is none, and the root keeps its own.
  */
 function svgViewSpec(fragment: string): FragmentView | null {
-  const m = /^svgView\((.*)\)(?:&.*)?$/.exec(fragment.trim());
+  // what may follow is a time segment alone (SVG 2, 16.1.3), and a
+  // fragment with anything else after it is no view of any kind
+  const m = /^svgView\((.*)\)(?:&t=[^&]*)?$/.exec(fragment.trim());
   if (!m) return null;
   const view: FragmentView = {};
   let depth = 0;
