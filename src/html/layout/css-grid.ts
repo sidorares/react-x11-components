@@ -1462,7 +1462,7 @@ function planGrid(
   // an item placed past the explicit grid makes tracks of its own
   const widest = items.reduce(
     (n, item) => Math.max(n, item.col + item.cols),
-    Math.max(1, leadCols + explicitCols),
+    Math.max(items.length > 0 ? 1 : 0, leadCols + explicitCols),
   );
   while (cols.length < widest) {
     cols.push(autoCol(cols.length - leadCols - template.tracks.length));

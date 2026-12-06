@@ -309,6 +309,28 @@ test("a relatively positioned grid item's percentage offsets are of its grid are
   assert.deepStrictEqual(at('b'), [155, 60], 'and of 150px from its right');
 });
 
+test('a grid with no items and no explicit tracks has none', async () => {
+  // CSS Grid 1, 7.1: with no template, the grid is only what its items make
+  // of it, and with no item in its flow, nothing. A `min-content` grid of
+  // `grid-auto-columns: 200px` was one column wide, an absolute child or not
+  // (WPT's empty-grid-001)
+  const { node } = await render(
+    '<style>body{margin:0}.g{display:grid;width:min-content;' +
+      'grid-auto-columns:200px;grid-auto-rows:200px}</style>' +
+      '<div id="a" class="g"></div>' +
+      '<div id="b" class="g" style="position:relative">' +
+      '<div style="position:absolute">x</div></div>' +
+      '<div id="c" class="g" style="grid-template-rows:100px"></div>' +
+      '<div id="d" class="g" style="grid-template-columns:100px"></div>',
+  );
+  const el = view(node);
+  const size = (id: string) => [boxOf(el, id).width, boxOf(el, id).height];
+  assert.deepStrictEqual(size('a'), [0, 0], 'no tracks');
+  assert.deepStrictEqual(size('b'), [0, 0], 'an absolute child makes none');
+  assert.deepStrictEqual(size('c'), [0, 100], 'its explicit row, no column');
+  assert.deepStrictEqual(size('d'), [100, 0], 'and its explicit column');
+});
+
 test('implicit tracks take the sizes of grid-auto-columns and -rows in turn, back from the explicit grid', async () => {
   // CSS Grid 1, 7.6: the first past the explicit grid takes the first size,
   // the last before it the last. Only the first was taken (WPT's
