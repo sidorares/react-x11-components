@@ -18243,6 +18243,30 @@ test('an option’s text is the text it holds but what a script in it holds, HTM
   );
 });
 
+test('an option’s label and value are its attributes in no namespace, as any reflected attribute is, and one of another namespace is none', async () => {
+  // WPT's option-label and option-value: HTML 2.6.1, "get an attribute
+  // value", which asks for the attribute in no namespace
+  const doc = await hosted(
+    '<p id="out"></p><script>' +
+      'var r = [], NS = "http://www.example.com/";' +
+      'var o = document.createElement("option");' +
+      'o.setAttributeNS(NS, "label", "label"); o.setAttributeNS(NS, "value", "value");' +
+      'r.push(o.label, o.value, o.getAttribute("label"));' +
+      'o.append(" child ", " node "); r.push(o.label, o.value);' +
+      // taken out, the name set in no namespace is reflected again
+      'o.removeAttributeNS(NS, "label"); o.setAttribute("label", "own"); r.push(o.label);' +
+      'var a = document.createElement("a"); a.setAttributeNS(NS, "title", "t");' +
+      'r.push(a.title, a.getAttributeNS(NS, "title"));' +
+      'document.getElementById("out").textContent = JSON.stringify(r);' +
+      '</script>',
+  );
+  assert.deepEqual(
+    JSON.parse(doc.text('out')),
+    ['', '', 'label', 'child node', 'child node', 'own', '', 't'],
+    doc.logs.join('\n'),
+  );
+});
+
 test("an option's selectedness is its own, its selected attribute its default once a script or a select set it, and a reset puts the defaults back", async () => {
   // WPT option-selected, select-setter-dirtiness, select-ask-for-reset,
   // option-selectedness-script-mutation, reset-form-2
