@@ -9148,6 +9148,17 @@ goes through `invalidate`**, which it does unless it reaches past the
 node. `animate={false}` draws each animation at rest, which is how the Zen
 Garden bench runs `<Html>`.
 
+**An end of an interpolation is not always the end as written**
+(`MIXED_AT_ENDS`). Web Animations interpolates at an interval distance of 0
+and 1 as at any other, and for most fields that comes to the end itself, so
+`interpolateField` hands an end back unworked. For a transform it does not:
+`none` run to `rotate(90deg)` is `rotate(0deg)` at its start, which reads
+`matrix(1, 0, 0, 1, 0, 0)`; a length run to a percentage is
+`calc(0% + 10px)` at its start; a turn about an axis of its own reads its
+axis at length one. **A field whose interpolation can read otherwise than
+its end joins `MIXED_AT_ENDS`**, or a page reads the end as written for the
+first and last frames of every animation and transition of it.
+
 **A frame waits for a change anyone sees.** An animation under way asks for
 its next frame when what it draws next changes by the least anyone sees —
 an eighth of a device pixel in where something is drawn (`SEEN_PX`), a
