@@ -7172,6 +7172,7 @@ mode turns.
 `border-spacing` takes a length for the rows as well as the columns, and a
 table's `width` includes its borders, as HTML's rendering rules give every
 table `box-sizing: border-box`.
+A calculation in `border-spacing` that comes to less than nothing is clamped to nothing, where a negative length drops the declaration.
 Table cells in an inline box are an inline table, with the spaces either side
 of them kept.
 A table right to left — by `direction`, or HTML's `dir`, which is read as it —
@@ -8694,7 +8695,10 @@ the document: the picture its `href` or `xlink:href` names, asked for as an
 `<img>`'s is, fitted by its `preserveAspectRatio`, with an `auto` width or
 height the picture's own, and its `load` or `error` told at the element, in
 the document or out of it.
-An SVG image's own `<image>`s are not drawn yet.
+An SVG image's own `<image>`s are drawn too, of a `data:` URL alone, as an
+image's document loads nothing else in any engine: each asked of the host as
+an image, decoded with the image, an SVG among them with its own `<image>`s
+in turn, eight deep, and the image is in once they are.
 An inline drawing's text is set in its box's font where it names none, as a
 browser sets it, so a family it gives as `var(--font-sans)`, which only the
 page could answer, is the page's.
