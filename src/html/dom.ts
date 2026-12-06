@@ -5100,7 +5100,18 @@ class DocumentParser extends Parser {
   }
 
   override onattribend(quote: number, endIndex: number): void {
-    const self = this as unknown as ParserInternals & { attribname: string };
+    const self = this as unknown as ParserInternals & {
+      attribname: string;
+      attribvalue: string;
+    };
+    // a NULL in an attribute's name or its value is U+FFFD (HTML 13.2.5.33
+    // to 13.2.5.38), after a `&` as anywhere else
+    if (self.attribname.includes('\0')) {
+      self.attribname = self.attribname.replace(/\0/g, '\ufffd');
+    }
+    if (self.attribvalue.includes('\0')) {
+      self.attribvalue = self.attribvalue.replace(/\0/g, '\ufffd');
+    }
     if (self.attribs && Object.hasOwn(self.attribs, self.attribname)) {
       this._duplicated = true;
     }
