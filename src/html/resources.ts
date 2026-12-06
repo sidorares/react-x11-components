@@ -46,6 +46,7 @@ import {
 } from './image-header.js';
 import type { ExifResolution } from './image-header.js';
 import { CORS_MARK, corsOfKey } from './url.js';
+import { sriMatches } from './sri.js';
 import type { UrlResolver } from './url.js';
 import type { ResourceClock } from './resource-timing.js';
 import type { Element } from 'domhandler';
@@ -113,6 +114,11 @@ export interface ResourceRequest {
    *  `Referrer-Policy` and its `<meta name="referrer">`. Absent, the
    *  default, `strict-origin-when-cross-origin`. */
   referrerPolicy?: string;
+  /** Its `referrerPolicy` is what its `url()`'s `referrer-policy()` said
+   *  (CSS Values 5, 4.5.1.3): the request's own, which neither the policy
+   *  of the stylesheet that named it nor its element's or its document's
+   *  takes the place of. */
+  policyOfUrl?: boolean;
   /** Where a redirect is followed to, asked before that request is sent:
    *  the URL it leads to as it is to be asked for, or null where it may not
    *  be followed. What the document's Content Security Policy refuses is
@@ -326,6 +332,9 @@ interface Entry {
   paints?: boolean;
   /** The CORS request an image was asked for by, where it was one. */
   cors?: ResourceCors;
+  /** The integrity metadata a `url()`'s `integrity()` holds the image's
+   *  body to (`requestKeyed`), until its body has been checked. */
+  integrity?: string;
   /** Where an image's or a stylesheet's response came from, and its type
    *  where known. */
   response?: ImageResponse;
@@ -496,15 +505,22 @@ export class ResourceStore {
     };
     if (!request.speculative) notePainter(entry, request.element);
     this._entries.set(url, entry);
-    // the host is asked for the URL, by CORS where the key says so
-    const { url: asked, mode } = corsOfKey(url);
+    // the host is asked for the URL, by CORS where the key says so, and
+    // under the referrer policy a `url()` said (`requestKeyed`)
+    const { url: asked, mode, referrerPolicy, integrity } = corsOfKey(url);
     if (mode) entry.cors = { origin: this._origin(), mode };
+    if (integrity) entry.integrity = integrity;
     let answer: Promise<ResourceResult | null> | ResourceResult | null;
     try {
       answer = this._ask(
-        url === request.url && !mode
+        url === request.url && asked === url
           ? request
-          : { ...request, url: asked, ...(entry.cors && { cors: entry.cors }) },
+          : {
+              ...request,
+              url: asked,
+              ...(entry.cors && { cors: entry.cors }),
+              ...(referrerPolicy && { referrerPolicy, policyOfUrl: true }),
+            },
       );
     } catch {
       this._fail(url, entry, !!late);
@@ -614,6 +630,27 @@ export class ResourceStore {
     if (!response) {
       // a CORS request another origin did not let through is no image
       this._fail(url, entry, !synchronous);
+      return;
+    }
+    const metadata = entry.integrity;
+    if (metadata) {
+      // a body that is not what its `url()`'s `integrity()` says is a
+      // network error (SRI 3.3.5); one that is goes on as any image does
+      entry.integrity = undefined;
+      const eligible =
+        response.type === 'basic' ||
+        response.type === 'cors' ||
+        (!response.type &&
+          !response.through &&
+          originOf(response.url) === this._origin());
+      sriMatches(metadata, 'bytes' in result ? result.bytes : null, eligible)
+        .catch(() => false)
+        .then((holds) => {
+          if (this._destroyed) return;
+          if (holds) this._settle(url, entry, result, false, asked, element);
+          else this._fail(url, entry, true);
+          if (entry.state !== 'pending') this._done(url);
+        });
       return;
     }
     entry.response = response;

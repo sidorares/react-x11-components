@@ -2,6 +2,7 @@
 // fetched is what its metadata says. A script that is not is a network
 // error, and runs nothing. Pure but for the digest, which is node's.
 import { nodeModule } from './platform.js';
+import { SRI_ALGORITHMS, sriDigestMatches, sriHashes } from '../sri.js';
 
 interface CryptoModule {
   createHash(name: string): {
@@ -12,9 +13,6 @@ interface CryptoModule {
   };
 }
 const { createHash } = await nodeModule<CryptoModule>('crypto');
-
-/** The hash functions SRI knows, weakest first (SRI 3.3.4). */
-const ALGORITHMS = ['sha256', 'sha384', 'sha512'];
 
 /** A body's digest under `algorithm`, as SRI and CSP write one: base64,
  *  of its text as UTF-8, or of its bytes. */
@@ -37,25 +35,9 @@ export function integrityMatches(
   text: string | Uint8Array,
   eligible: boolean,
 ): boolean {
-  const known: { algorithm: number; value: string }[] = [];
-  for (const token of metadata.split(/[\t\n\f\r ]+/)) {
-    const dash = token.indexOf('-');
-    if (dash < 0) continue;
-    const algorithm = ALGORITHMS.indexOf(token.slice(0, dash).toLowerCase());
-    if (algorithm < 0) continue;
-    // options after a `?` are reserved, and read as nothing
-    const value = token.slice(dash + 1).split('?')[0];
-    known.push({ algorithm, value });
-  }
+  const known = sriHashes(metadata);
   if (!known.length) return true;
   if (!eligible) return false;
   const strongest = Math.max(...known.map((m) => m.algorithm));
-  const digest = digestOf(ALGORITHMS[strongest], text);
-  // base64url is read as base64, and padding left off as there, as
-  // browsers read them
-  const plain = (value: string) =>
-    value.replace(/-/g, '+').replace(/_/g, '/').replace(/=+$/, '');
-  return known.some(
-    (m) => m.algorithm === strongest && plain(m.value) === plain(digest),
-  );
+  return sriDigestMatches(known, digestOf(SRI_ALGORITHMS[strongest], text));
 }

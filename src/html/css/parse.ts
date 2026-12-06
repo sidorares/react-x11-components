@@ -3064,6 +3064,128 @@ export function parseUrl(value: string): string | null | undefined {
   return rest(v, i) ? undefined : out || null;
 }
 
+/** A `url()`'s request URL modifiers (CSS Values 5, 4.5.1.3), each where it
+ *  was said: the CORS mode, the integrity metadata and the referrer policy
+ *  its image is fetched under. */
+export interface UrlModifiers {
+  crossOrigin?: 'anonymous' | 'use-credentials';
+  integrity?: string;
+  referrerPolicy?: string;
+}
+
+/** The policies a `referrer-policy()` takes, Referrer Policy's tokens but
+ *  for the empty one. */
+const URL_REFERRER_POLICIES = new Set([
+  'no-referrer',
+  'no-referrer-when-downgrade',
+  'same-origin',
+  'origin',
+  'strict-origin',
+  'origin-when-cross-origin',
+  'strict-origin-when-cross-origin',
+  'unsafe-url',
+]);
+
+const MODIFIER_NAME = /[a-z-]+\(/iy;
+
+/**
+ * A `url()` of a string with request URL modifiers after it (CSS Values 5,
+ * 4.5.1.3): the url — null for one of nothing — and the modifiers, in any
+ * order and each at most once. Only the function form takes one: an
+ * unquoted `url(` is a single token, which nothing follows inside. Null
+ * where it is no such `url()`, a string alone or none, which `parseUrl`
+ * reads; undefined where what follows the string is no modifier, which
+ * makes the declaration it is in invalid.
+ */
+export function parseModifiedUrl(
+  value: string,
+): { url: string | null; modifiers: UrlModifiers } | null | undefined {
+  const v = value.trim();
+  if (!/^url\(/i.test(v)) return null;
+  let i = 4;
+  while (i < v.length && isSpace(v[i])) i += 1;
+  const quote = v[i];
+  if (quote !== '"' && quote !== "'") return null;
+  const close = stringEnd(v, i);
+  // an unclosed or bad string is `parseUrl`'s to judge
+  if (close <= i + 1 || v[close - 1] !== quote) return null;
+  let j = close;
+  while (j < v.length && isSpace(v[j])) j += 1;
+  if (j >= v.length || v[j] === ')') return null;
+  const modifiers: UrlModifiers = {};
+  while (j < v.length && v[j] !== ')') {
+    MODIFIER_NAME.lastIndex = j;
+    const named = MODIFIER_NAME.exec(v);
+    if (!named) return undefined;
+    const paren = j + named[0].length - 1;
+    const end = blockEnd(v, paren);
+    if (v[end - 1] !== ')') return undefined;
+    const name = named[0].slice(0, -1).toLowerCase();
+    const arg = v.slice(paren + 1, end - 1).trim();
+    if (name === 'cross-origin') {
+      const mode = arg.toLowerCase();
+      if (
+        modifiers.crossOrigin ||
+        !/^(?:anonymous|use-credentials)$/.test(mode)
+      )
+        return undefined;
+      modifiers.crossOrigin = mode as UrlModifiers['crossOrigin'];
+    } else if (name === 'integrity') {
+      if (modifiers.integrity !== undefined) return undefined;
+      if (
+        (arg[0] !== '"' && arg[0] !== "'") ||
+        stringEnd(arg, 0) !== arg.length ||
+        arg[arg.length - 1] !== arg[0] ||
+        arg.length < 2
+      ) {
+        return undefined;
+      }
+      const text = parseUrl(`url(${arg})`);
+      if (text === undefined) return undefined;
+      modifiers.integrity = text ?? '';
+    } else if (name === 'referrer-policy') {
+      const policy = arg.toLowerCase();
+      if (modifiers.referrerPolicy || !URL_REFERRER_POLICIES.has(policy))
+        return undefined;
+      modifiers.referrerPolicy = policy;
+    } else return undefined;
+    j = end;
+    while (j < v.length && isSpace(v[j])) j += 1;
+  }
+  if (j !== v.length - 1) return undefined;
+  const url = parseUrl(v.slice(0, close) + ')');
+  if (url === undefined) return undefined;
+  return { url, modifiers };
+}
+
+/** A `url()` of a url and its request URL modifiers as CSSOM writes one:
+ *  the url quoted, then the modifiers in the grammar's order — `cross-origin()`,
+ *  `integrity()`, `referrer-policy()` — whatever order they were written in. */
+export function modifiedUrlText(url: string, modifiers: UrlModifiers): string {
+  let text = cssUrl(url).slice(0, -1);
+  if (modifiers.crossOrigin) text += ` cross-origin(${modifiers.crossOrigin})`;
+  if (modifiers.integrity !== undefined) {
+    text += ` integrity(${cssUrl(modifiers.integrity).slice(4, -1)})`;
+  }
+  if (modifiers.referrerPolicy) {
+    text += ` referrer-policy(${modifiers.referrerPolicy})`;
+  }
+  return `${text})`;
+}
+
+/** A `url()` as the text it computes to: absolute against `base` where it
+ *  is relative, its modifiers in their canonical order. Null where it is
+ *  none with modifiers. */
+export function modifiedUrlAgainst(value: string, base: string): string | null {
+  const read = parseModifiedUrl(value);
+  if (!read) return null;
+  const url =
+    read.url && read.url[0] !== '#' && !/^data:/i.test(read.url)
+      ? resolveUrl(read.url, base)
+      : (read.url ?? '');
+  return modifiedUrlText(url, read.modifiers);
+}
+
 /** Whether anything follows a url's `)` at `at`: `url(a) repeat` is no
  *  image, and the declaration it is in is invalid. */
 function rest(v: string, at: number): boolean {
@@ -3860,6 +3982,13 @@ export function absoluteUrls(value: string, base: string): string {
   let depth = 0;
   let option = false;
   const resolve = (start: number, end: number): void => {
+    // a `url()` with request URL modifiers keeps them, in their order
+    const modified = modifiedUrlAgainst(value.slice(start, end), base);
+    if (modified !== null) {
+      out += value.slice(from, start) + modified;
+      from = end;
+      return;
+    }
     const url = parseUrl(value.slice(start, end));
     if (typeof url === 'string' && url[0] !== '#' && !/^data:/i.test(url)) {
       const resolved = resolveUrl(url, base);
