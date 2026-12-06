@@ -9660,6 +9660,14 @@ export function installDom(
   const ariaReferenceChanged = (el: Any, n: string): void => {
     ariaExplicit.get(el)?.delete(n);
   };
+  /** A button's `popovertarget` or `commandfor` set, the same value too, or
+   *  taken away, by other than its reflecting setter: the element a script
+   *  set it to goes, as an ARIA reference's does (HTML 2.6.1, the attribute
+   *  change steps; WPT's popovertarget-reflection). */
+  const elementReferenceChanged = (el: Any, n: string): void => {
+    if (n === 'popovertarget') explicitPopoverTargets.delete(el);
+    else explicitCommandTargets.delete(el);
+  };
 
   /**
    * Whether this realm has had a canvas, an element's or an
@@ -12325,6 +12333,9 @@ export function installDom(
       // before it is set, so that a handler finds the attribute it replaces
       if (n.startsWith('on')) handlerAttributeChanged(this, n.slice(2), true);
       if (n.startsWith('aria-')) ariaReferenceChanged(this, n);
+      if (n === 'popovertarget' || n === 'commandfor') {
+        elementReferenceChanged(this, n);
+      }
       const popoverWas = n === 'popover' ? popoverType(this) : undefined;
       const asked = call('setAttr', this._id, n, str(value));
       if (popoverWas !== undefined) popoverAttributeChanged(this, popoverWas);
@@ -12395,6 +12406,9 @@ export function installDom(
       }
       if (n === 'nonce') nonces.delete(this);
       if (n.startsWith('aria-')) ariaReferenceChanged(this, n);
+      if (n === 'popovertarget' || n === 'commandfor') {
+        elementReferenceChanged(this, n);
+      }
       const popoverWas = n === 'popover' ? popoverType(this) : undefined;
       call('delAttr', this._id, n);
       if (this instanceof HTMLImageElement) imageRequestChanged(this, n);
@@ -17754,8 +17768,8 @@ export function installDom(
             "Failed to set the 'commandForElement' property on 'HTMLButtonElement': Failed to convert value to 'Element'.",
           );
         }
-        explicitCommandTargets.set(this, v);
         this.setAttribute('commandfor', '');
+        explicitCommandTargets.set(this, v);
       },
       enumerable: true,
       configurable: true,
@@ -17790,8 +17804,8 @@ export function installDom(
             "Failed to set the 'popoverTargetElement' property: The provided value is not of type 'Element'.",
           );
         }
-        explicitPopoverTargets.set(this, v);
         this.setAttribute('popovertarget', '');
+        explicitPopoverTargets.set(this, v);
       },
       configurable: true,
     });
@@ -59699,6 +59713,7 @@ export function installDom(
       const ev = new Event('load');
       ev.isTrusted = true;
       dispatchOverridden(windowTarget, document, ev);
+      svgLoaded();
       loadEnded(
         navigationTimingOf(document, String(call('location')), pageArrival()),
         now(),
@@ -59712,6 +59727,29 @@ export function installDom(
     }
     return true;
   });
+  /**
+   * Each outermost `<svg>` of the document hears its own `load` (SVG 2,
+   * 15.2), as Chromium dispatches it to them as the document closes, after
+   * the window's (`DispatchSVGLoadEventToOutermostSVGElements`): an `onload`
+   * on an inline `<svg>` or on an SVG document's root is the element's, and
+   * every test that waited on one waited for good. One in a
+   * `<foreignObject>` is outermost too.
+   */
+  const svgLoaded = (): void => {
+    for (const svg of wrapAll(call('query', document._id, 'svg', true))) {
+      if (!(svg instanceof SVGSVGElement)) continue;
+      const up = svg.parentElement;
+      if (
+        up instanceof SVGElement &&
+        !(up instanceof SVGForeignObjectElement)
+      ) {
+        continue;
+      }
+      const loaded = new Event('load');
+      loaded.isTrusted = true;
+      dispatch(svg, loaded);
+    }
+  };
   // a frame's document shown, once the page heard its frame's `load`
   entry('__shown', () => {
     pageShown();

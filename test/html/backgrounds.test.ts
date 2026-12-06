@@ -2642,6 +2642,29 @@ test("an image is trimmed to its box's corners", async () => {
   assert.strictEqual(drawn(0, 74), null);
 });
 
+metric(
+  "a padding edge's corner wider than the padding box is cut to it",
+  async () => {
+    // CSS Backgrounds 3, 5.2: the padding edge's radius is the border's less
+    // the border's width, 125px here in a padding box 100px across, and what
+    // a background clipped to it covers is the box and inside the curve; the
+    // curve ran on past the box, and the background was drawn in the border
+    // beside it (WPT's background-clip-padding-box-with-border-radius-003)
+    const { result } = await render(
+      '<style>body{margin:0;background:#fff}</style><div style="width:50px;' +
+        'height:50px;padding:25px;border:25px solid transparent;' +
+        'border-radius:100% 0 0 0;background:#000;background-clip:padding-box">' +
+        '</div>',
+    );
+    const at = async (x: number, y: number) =>
+      (await pixelsIn(result.ctx, { x, y, width: 1, height: 1 }))[0];
+    assert.strictEqual(await at(100, 100), 0, 'inside the curve: black');
+    assert.strictEqual(await at(30, 30), 255, 'outside it: the page');
+    assert.strictEqual(await at(135, 25), 255, 'the right border: the page');
+    assert.strictEqual(await at(25, 135), 255, 'the bottom border: the page');
+  },
+);
+
 test('background-clip and background-origin name the boxes a layer takes', async () => {
   // only `text` was read: a background was painted over the border box
   // and placed at the padding box's corner whatever they said (CSS

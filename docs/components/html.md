@@ -3738,6 +3738,9 @@ are read from `transform`, `viewBox` and each shape's own attributes
 element's font. Each element has its interface, `createSVGMatrix` and
 `createSVGPoint` among what an `<svg>` makes. A CSS transform on a shape does
 not count, since its matrices are read from the attribute.
+Each outermost `<svg>`, an SVG document's root and one in a `<foreignObject>`
+among them, hears its own `load` after the window's, as Chromium dispatches
+it; an inner one hears none.
 `isPointInFill` and `isPointInStroke` go by the same outlines, the fill rule,
 the stroke's width, caps and dashes, and take every join as round. So does what
 a point over an inline drawing is over (`svgElementAt`): `elementFromPoint`,
@@ -7112,6 +7115,9 @@ A length `max-width` holds a length `width` and not a percentage one, in a
 fixed table's first row too, where a `min-width` only raises it.
 The cell is then laid out at the width of the columns it spans, whatever its
 limits say (3.10.2).
+A cell with a height of its own, or one its rows make taller than its content in a table with a height of its own, lays its content out again in the height it comes to, so a child `height: 100%` fills it, as Chrome and Safari have it; with no height anywhere, such a percentage is `auto`.
+A replaced box in a cell takes its percentage of the height the cell sets, whatever its rows make of the cell.
+In a table with a height of its own, a scroll container that takes a percentage of its cell's height is its least height while that height is not known, and adds nothing to its row.
 A column's or a column group's `min-width` is the least it is, and its
 `max-width` does nothing, as in Blink: a column's outer min-content width is
 `max(min-width, width)` already.
@@ -7446,6 +7452,13 @@ clip or a rounded edge comes out off in those two.
 Where the context has no such mode — ntk's on a server below RENDER 0.11 — the
 box is drawn as `normal`, and so is an inline box, whose text is drawn on its
 block's lines, and a box larger than a surface can be.
+`background-blend-mode` blends each of a box's background layers with the
+layers under it and the background colour, by the same modes, in an isolated
+group of its own (CSS Compositing 1, 6): the layers are painted on a surface
+the size of the border box with nothing under them, which is drawn over the
+page as it is, so no layer blends with what is behind the box.
+Not yet: a background with a border shape, whose area reaches past the border
+box, and one painted through its text, are drawn as `normal`.
 A box that blends is never lifted onto a layer of its own — `will-change` — a
 property named in it makes the box what a value of the property other than its
 initial one would (CSS Will Change 1, 2): a stacking context for `opacity`, a
@@ -8625,6 +8638,9 @@ a circle, and CSS Zen Garden 215's arm reached out of its circle.
 An inline `<svg>`'s `fill` and `stroke` are the document's: properties a style
 sheet's rule sets on the element over its attributes, which inherit into it,
 and from it to the shapes it draws.
+So is an outermost `<svg>`'s `transform` attribute: the `transform` of its CSS
+box, under every rule, read in SVG's grammar, and not applied again inside the
+drawing.
 That is how an icon set paints its icons, `.icon { fill: currentColor }`.
 The rest of a stroke and a fill inherit into it from the document around it as
 well — `stroke-width`, `stroke-dasharray` and `stroke-dashoffset`, worked out
@@ -8871,6 +8887,10 @@ Not yet: an SVG's tile, which is drawn once where it would be too many tiles.
 A background has any number of layers, each with its own image, repeat, size,
 position, attachment, origin and clip, painted bottom first over the colour,
 which is clipped with the bottom layer.
+A padding or a content box's corner is the border's radius less what is
+between (CSS Backgrounds 3, 5.2), which can be wider than the box where the
+corner beside it has none, and a layer clipped to it is cut to the box and
+inside the curve.
 `background-clip: text` paints the background through the element's text
 instead of behind its box — Tailwind's `bg-clip-text text-transparent`
 headline, with `-webkit-text-fill-color` read as the glyphs' own fill — as the
@@ -9194,8 +9214,11 @@ has its header row at the left with the rows under it.
   a formatting context of its own, a `flow-root`, that ends in the room after
   the last line that does is the clamp point, kept with its lines and no
   ellipsis, as any box with no lines that fits after the last line that does
-  is, an empty block that clears a float keeping the float; and `max-lines`,
-  `continue` and `block-ellipsis` are read, a string in `line-clamp` or
+  is, an empty block that clears a float keeping the float; and `max-lines`
+  (a count, `auto` or both), `continue` (`normal` by default) and
+  `block-ellipsis` (`no-ellipsis`, `ellipsis` or a string, inherited) are
+  read, and a computed style reads them back, with `line-clamp` and
+  `-webkit-line-clamp` composed from them, a string in `line-clamp` or
   `block-ellipsis` drawn in place of the `…`, on one line, which
   `text-overflow` cuts where it is wider than the line; a line of the string
   alone keeps none of it where the `…` leaves no room for a character;

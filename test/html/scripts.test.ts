@@ -11970,6 +11970,27 @@ test('a button runs its command at what its commandfor names, after a command ev
   );
 });
 
+test("a button's popovertarget and commandfor set again let go of the element a script set, the same value or not", async () => {
+  // HTML 2.6.1's attribute change steps, as an ARIA reference's do: the
+  // explicitly set element goes as the content attribute is set by anything
+  // but the reflecting setter (WPT's popovertarget-reflection)
+  const doc = await hosted(
+    '<button id="b">b</button><div id="p" popover>p</div><p id="out"></p><script>' +
+      'const b = document.getElementById("b"); const p = document.getElementById("p");' +
+      'const r = [];' +
+      'b.popoverTargetElement = p; r.push(b.getAttribute("popovertarget"), b.popoverTargetElement === p);' +
+      'b.setAttribute("popovertarget", ""); r.push(b.popoverTargetElement);' +
+      'b.popoverTargetElement = p; b.setAttribute("popovertarget", "p"); r.push(b.popoverTargetElement === p);' +
+      'b.commandForElement = p; r.push(b.commandForElement === p);' +
+      'b.setAttribute("commandfor", ""); r.push(b.commandForElement);' +
+      'b.commandForElement = p; b.removeAttribute("commandfor"); b.setAttribute("commandfor", ""); r.push(b.commandForElement);' +
+      'document.getElementById("out").textContent = r.join(" ");' +
+      '</script>',
+  );
+  await settle();
+  assert.equal(doc.text('out'), ' true  true true  ', doc.logs.join('\n'));
+});
+
 test('a command’s and a toggle’s source is the invoker, read retargeted out of a shadow tree, and a button in one can command its own host', async () => {
   // HTML 4.10.6 and 6.12: the button's command composed, as Chromium has it,
   // its source ending the path where it retargets to the next node; a
@@ -13916,6 +13937,30 @@ test('CSS.registerProperty registers as @property does, checking what it is give
     await settled(doc, 'out', (t) => t !== ''),
     'ok|InvalidModificationError|SyntaxError|SyntaxError|SyntaxError|SyntaxError|SyntaxError|TypeError|' +
       '3px|12px|30px|attr(data-w px)|7px|20px',
+  );
+});
+
+test('a sheet of 131,072 rules a script writes styles the document, where it overflowed the stack and left it blank', async () => {
+  // WPT's tons-of-declarations-crash: the rules a sheet adds were spread
+  // into one call (`addedRules`)
+  const doc = await hosted(
+    '<style id="s"></style><p id="out"></p><input id="t"><script>' +
+      'requestAnimationFrame(function () {' +
+      ' document.getElementById("s").textContent =' +
+      ' "input { color: rgb(0, 128, 0) }".repeat(2 << 16);' +
+      ' requestAnimationFrame(function () {' +
+      '  document.getElementById("out").textContent =' +
+      '  getComputedStyle(document.getElementById("t")).color; }); });' +
+      '</script>',
+  );
+  assert.strictEqual(
+    await settled(doc, 'out', (t) => t !== ''),
+    'rgb(0, 128, 0)',
+    doc.logs.join('\n'),
+  );
+  assert.ok(
+    !doc.logs.some((line) => /call stack/.test(line)),
+    doc.logs.join('\n'),
   );
 });
 

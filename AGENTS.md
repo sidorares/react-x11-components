@@ -2754,6 +2754,24 @@ down with the content. Anything else that moves what a box holds inside it
 goes through it too, or an absolute box with no offsets is left where the
 flow used to be.
 
+**A cell's content is laid out again in the height its rows give it,
+where that height is definite and something in it takes a percentage of it**
+(`cellsAgain`, from `placeRows`; Blink's `ComputeCellBlockSize`): a cell with
+a height of its own, or one its rows made taller than its content in a table
+with a height of its own. It runs before the cell's content is moved for
+`vertical-align`, since `moveContent` adds to where the content stands and is
+asked once a layout, and only past `percentHeightsIn`, so a table with no
+percentage in it lays nothing out twice. Two things are load-bearing. **A
+replaced box keeps the height a cell sets for its percentages in both
+layouts** (`percentReplacedIn`), as Blink's `CalculateReplacedChildPercentageSize`
+does, so a cell with one is not laid out again. And **a cell of a table with
+a height of its own hands a scroll container that takes a percentage of its
+height a base of nothing while that height is not known** (`sizedToLeast`,
+in `givePercentBase`): it is its least height, and adds nothing to its row,
+as Blink's `IsRestrictedBlockSizeTableCellChild` has it. Anything new that
+gives a cell's children a percentage base goes through `givePercentBase`,
+or that rule is skipped.
+
 **`text-wrap: pretty` is Blink's score line breaker, and asks the engine
 for its breaks with a character.** The scoring is `layout/pretty.ts`, pure:
 the last four lines of a paragraph, only where they end on a short word
@@ -8666,6 +8684,9 @@ was. **Anything new that places a drawing's element by its transform joins
 draws it at its origin. Its `translate`, `rotate` and `scale` are written
 before its `transform` as one list (`staticTransform`), so anything new that
 moves a drawing's element without an animation goes through it.
+An outermost `<svg>`'s `transform` is no drawing's: it is a presentation
+hint for its CSS box's `transform` (`presentationHints`), and the drawing is
+handed a root without it (`withoutTransform`), or it is drawn twice over.
 
 **A basic-shape `clip-path` on a drawing's element is a `<clipPath>` of
 the copy's** (`drawingClipPath` in the cascade, `clipCopies` in `svg.ts`).
