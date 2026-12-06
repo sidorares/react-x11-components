@@ -7045,6 +7045,7 @@ A table's borders collapse where it asks: one border along each edge of its
 grid, centred on it, chosen from the cells, rows, row groups, columns, column
 groups and the table that meet there as CSS 2.1 17.6.2.1 chooses — `hidden`
 first, then the widest, then the style, then the box.
+A positioned row or cell, which is painted after the table's flow as a layer of its own, paints the collapsed borders around its cells over its background again, moved with its relative offset, as Blink does.
 A caption is outside the table's border, above it or below it by
 `caption-side`, and an auto table is at least as wide as its caption's longest
 word.

@@ -149,6 +149,7 @@ import {
   containsOutOfFlow,
   viewBoxOf,
   isInlineLevel,
+  relativeOffset,
 } from './layout/block.js';
 import { containingParent, REPEATED } from './layout/multicol.js';
 import { LEGEND_PLACE, legendsPlaced } from './layout/fieldset.js';
@@ -9279,6 +9280,9 @@ function paintFlow(
   ) {
     paintCollapsedBorders(ctx, box, options);
   }
+  if (box.kind === 'table-row' || box.kind === 'table-cell') {
+    paintPartBorders(ctx, box, options);
+  }
   paintLater(ctx, floats, options, true);
   // a hidden box's text is drawn in no ink, so that a visible element's in
   // it is drawn (`runFor`)
@@ -18218,6 +18222,77 @@ function paintSculpted(
   return true;
 }
 
+/** Rows `r0` to `r1` and columns `c0` to `c1` of a table's grid, ends
+ *  out, and how far a relative offset moved what is in them. */
+interface GridPart {
+  r0: number;
+  r1: number;
+  c0: number;
+  c1: number;
+  dx: number;
+  dy: number;
+}
+
+/** Whether a segment of a collapsed grid is on the edge of a part of it or
+ *  inside it: a row line from `r0` to `r1` across one of its columns, or a
+ *  column line from `c0` to `c1` down one of its rows. */
+function aroundPart(
+  at: GridPart,
+  row: number,
+  column: number,
+  horizontal: boolean,
+): boolean {
+  return horizontal
+    ? column >= at.c0 && column < at.c1 && row >= at.r0 && row <= at.r1
+    : row >= at.r0 && row < at.r1 && column >= at.c0 && column <= at.c1;
+}
+
+/**
+ * The collapsed borders around a table row or a cell painted as a layer of
+ * its own — a positioned one — over the backgrounds it paints then, which
+ * would cover the borders the table painted with its flow: Blink paints a
+ * self-painting row's or cell's collapsed borders with it (crbug.com/
+ * 1180773; css-tables/collapsed-border-positioned-tr-td). Moved as far as
+ * its relative offset and its row's moved it, where the table's grid is
+ * not.
+ */
+function paintPartBorders(
+  ctx: PaintContext,
+  part: Box,
+  options: PaintOptions,
+): void {
+  const row = part.kind === 'table-row' ? part : part.parent;
+  if (!row || row.kind !== 'table-row') return;
+  const table =
+    row.parent?.kind === 'table-row-group' ? row.parent.parent : row.parent;
+  if (!table || table.kind !== 'table' || !table.collapsed) return;
+  if (table.style.visibility !== 'visible') return;
+  let r0 = Infinity;
+  let r1 = -Infinity;
+  let c0 = Infinity;
+  let c1 = -Infinity;
+  for (const cell of tableGrid(table).cells) {
+    if (
+      part.kind === 'table-cell' ? cell.box !== part : cell.box.parent !== row
+    )
+      continue;
+    r0 = Math.min(r0, cell.row);
+    r1 = Math.max(r1, cell.row + cell.rowSpan);
+    c0 = Math.min(c0, cell.column);
+    c1 = Math.max(c1, cell.column + cell.colSpan);
+  }
+  if (!(r1 > r0 && c1 > c0)) return;
+  let dx = 0;
+  let dy = 0;
+  for (let at: Box | null = part; at && at !== table; at = at.parent) {
+    if (at.style.position !== 'relative') continue;
+    const [x, y] = relativeOffset(at);
+    dx += x;
+    dy += y;
+  }
+  paintCollapsedBorders(ctx, table, options, { r0, r1, c0, c1, dx, dy });
+}
+
 /**
  * A table's collapsed borders: one per segment of its grid, centred on the
  * line, reaching across the borders it meets at either end. The winners
@@ -18230,12 +18305,15 @@ function paintCollapsedBorders(
   ctx: PaintContext,
   table: Box,
   options: PaintOptions,
+  /** Only the segments around these rows and columns, moved by this much:
+   *  a part painted as a layer of its own (`paintPartBorders`). */
+  within: GridPart | null = null,
 ): void {
   const grid = table.collapsed!;
   const { rows: R, columns: C, lineX, lineY, horizontal, vertical } = grid;
   if (lineX.length !== C + 1 || lineY.length !== R + 1) return;
-  const ox = table.x + options.originX;
-  const oy = table.y + options.originY;
+  const ox = table.x + options.originX + (within?.dx ?? 0);
+  const oy = table.y + options.originY + (within?.dy ?? 0);
   const widthOf = (b: CollapsedBorder | null): number => (b ? b.width : 0);
   const h = (line: number, c: number): number =>
     c < 0 || c >= C ? 0 : widthOf(horizontal[line * C + c]);
@@ -18316,6 +18394,7 @@ function paintCollapsedBorders(
   );
   for (const s of segments) {
     if (isTransparent(s.border.color)) continue;
+    if (within && !aroundPart(within, s.row, s.column, s.horizontal)) continue;
     if (!clampRect(options, s.x, s.y, s.w, s.h)) continue;
     ctx.fillStyle = s.border.color;
     fillEdge(ctx, options, s.x, s.y, s.w, s.h, s.border.style, s.horizontal);
