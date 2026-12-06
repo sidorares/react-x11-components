@@ -621,7 +621,8 @@ test('calc() and its kin come down to pixels and a percentage of what layout kno
   // and a length again where another scales it
   assert.strictEqual(len('calc(100px / 4px * 1em)'), 500);
   assert.strictEqual(len('calc(100px / 4px)'), null);
-  assert.strictEqual(len('calc(100% / 4px * 1px)'), null);
+  // and a percentage over a length and times another is a share again
+  assert.deepStrictEqual(len('calc(100% / 4px * 1px)'), { pct: 25, px: 0 });
   // with no percentage in them, the comparisons come to a length
   assert.strictEqual(len('min(10px, 2em)'), 10);
   assert.strictEqual(len('max(10px, 2em)'), 40);
@@ -748,7 +749,11 @@ test("a calculation keeps its type: a length's powers, and a length where the va
   };
   assert.strictEqual(parseMath('calc((0px * 0px - 2px * 3px) / 1px)', px), -6);
   assert.strictEqual(parseMath('calc(2px * 3px)', px), null, 'an area');
-  assert.strictEqual(parseMath('calc(10% * 1px / 1px)', px), null);
+  // a percentage scaled by a length over a length is a share still
+  assert.deepStrictEqual(parseMath('calc(10% * 1px / 1px)', px), {
+    pct: 10,
+    px: 0,
+  });
   assert.strictEqual(parseMathNumberWith('calc(10em / 1rem)', lengths), 12.5);
   assert.strictEqual(
     parseMathFactor('calc(sign(1em - 1px) * 2)', lengths),
