@@ -3745,6 +3745,10 @@ are read from `transform`, `viewBox` and each shape's own attributes
 element's font. Each element has its interface, `createSVGMatrix` and
 `createSVGPoint` among what an `<svg>` makes. A CSS transform on a shape does
 not count, since its matrices are read from the attribute.
+A negative width, height or radius is `auto`, so a shape with one has a box of
+nothing, an ellipse's `auto` radius is its other one, and an `<image>`'s `auto`
+or negative size is its image's natural size, or of its other side through its
+ratio.
 A shape in no document has a length and points too, of its attributes, and
 a rectangle, a circle or an ellipse of no size has no path, so its
 `getPointAtLength` throws `InvalidStateError` as a path's does with no
@@ -7595,6 +7599,10 @@ left out but the slices before a width or an outset, so
 `none 1 / 1 / 1px stretch` reads `1 / / 1px`.
 A value with a math function in it is kept as written, the cascade's to
 judge.
+The longhands are kept as the shorthand sets them, set alone as much as
+through it: `border-image-slice: fill 1 2% 3 4%` is `1 2% 3 4% fill`,
+`border-image-repeat: space space` is `space`, and the four sides of a slice,
+a width or an outset as few as say them.
 `cssText`, and the `style` attribute a script's change writes, have the
 shorthand where the block declares all its longhands, as CSSOM serializes a
 declaration block, those of more longhands first: `border: 1px solid` with
@@ -8231,6 +8239,9 @@ visible all the way between a visible end and another, and `transform` lists,
 function by function where their functions are alike, so `rotate(0)` to
 `rotate(360deg)` turns once, and as matrices taken apart into a translation, a
 turn, a scale and a skew where they are not.
+A corner's radius past either end, as an easing that overshoots takes it, is
+no less than nothing, a length beside a percentage held to nothing where it is
+drawn.
 `translate` and `scale` go by their values, a depth with them, and `rotate` by
 its angle about the axis its two ends share, as a `rotate3d()` goes; `none` at
 either end is a move by nothing, a scale by one, or a turn of none about the
