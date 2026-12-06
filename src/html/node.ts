@@ -86,6 +86,7 @@ import type { InvalidateReason } from '../internal/invalidate.js';
 import {
   attr,
   choosesSource,
+  editedLinkSheet,
   flatChildrenOf,
   flatParentOf,
   HtmlSource,
@@ -4833,7 +4834,14 @@ export class HtmlViewNode extends Node {
               attr(ref.element, 'charset') || undefined,
               props.charset,
             ]);
-      const text = ref.kind === 'inline' ? ref.text : linked?.text;
+      // a fetched sheet a page's script edited (`insertRule`, `deleteRule`)
+      // is read as the script left it, as CSSOM's rules are the sheet's
+      const text =
+        ref.kind === 'inline'
+          ? ref.text
+          : linked?.text === undefined
+            ? undefined
+            : (editedLinkSheet(ref.element) ?? linked.text);
       // an empty sheet is a sheet all the same, whose `load` is told: only
       // one not in yet is none
       if (text === undefined) continue;
@@ -26821,7 +26829,8 @@ const CASCADE_TAGS = new Set(['style', 'link', 'meta', 'base']);
  * cascade: one of those its sheets, its pragmas and its base are read from
  * (`DocumentSource.facts`, `metaColorScheme`, `pragmaLanguage`) — a
  * `<style>`'s `media` and `type`, a sheet's `<link>`'s `href` and `media` and any
- * `<link>`'s `rel`, a sheet a script disabled (`-rx-sheet-disabled`), a
+ * `<link>`'s `rel`, a sheet a script disabled (`-rx-sheet-disabled`) or a
+ * `<link>`'s a script edited (`-rx-sheet-edited`), a
  * pragma `<meta>`'s, before or after (`pragmaMeta`), a
  * `<base>`'s `href`. Any other is an attribute as any element's is: a
  * bundler marks the `<link>` it is loading (rspack's
@@ -26845,7 +26854,8 @@ function changesCascade(
     case 'link':
       return (
         (name === 'rel' && !isForeign(el)) ||
-        (name === '-rx-sheet-disabled' && isSheetLink(el)) ||
+        ((name === '-rx-sheet-disabled' || name === '-rx-sheet-edited') &&
+          isSheetLink(el)) ||
         ((name === 'href' ||
           name === 'media' ||
           name === 'disabled' ||

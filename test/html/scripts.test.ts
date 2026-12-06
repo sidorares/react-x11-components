@@ -17646,6 +17646,39 @@ test("a <link>'s sheet lists the rules it brought in, and a rule inserted into i
   assert.equal(doc.text('out'), '2 | p | 0px | 3 | i');
 });
 
+test("a rule inserted into a <link>'s sheet styles the document, and one deleted from it stops, until a new href brings another sheet", async () => {
+  // bom.gov.au's MetEye timeline sizes its days with `insertRule` into
+  // `document.styleSheets[0]`, which is the page's first `<link>`: with the
+  // rule kept in the CSSOM alone, each day was a float as wide as its label
+  const doc = await hosted(
+    '<html><head><link id="l" rel="stylesheet" href="a.css"></head>' +
+      '<body><ul><li id="day" class="day"><span>Mon</span></li></ul>' +
+      '<p id="p">x</p><p id="out"></p><script>' +
+      'var $ = function (id) { return document.getElementById(id) }, r = [];' +
+      "var read = function () { r.push(Math.round($('day').getBoundingClientRect().width), getComputedStyle($('p')).color) };" +
+      "onload = function () { var s = $('l').sheet;" +
+      "  s.insertRule('li.day { width: 50% }', s.cssRules.length);" +
+      '  s.deleteRule(0);' +
+      '  setTimeout(function () { read();' +
+      "    $('l').onload = function () { read(); $('out').textContent = r.join(' ') };" +
+      "    $('l').href = 'b.css' }, 0) };" +
+      '</script></body></html>',
+    {
+      sheets: {
+        'a.css':
+          'p { color: red }\nul { width: 200px; margin: 0; padding: 0 } li { float: left }',
+        'b.css':
+          'ul { width: 200px; margin: 0; padding: 0 } li { float: left; width: 30px }',
+      },
+    },
+  );
+  assert.equal(
+    await settled(doc, 'out', (t) => t !== ''),
+    '100 rgb(45, 52, 54) 30 rgb(45, 52, 54)',
+    doc.logs.join('\n'),
+  );
+});
+
 test('an empty <style>, and a <link> to an empty sheet, tell their load as any sheet does', async () => {
   const doc = await hosted(
     '<html><head><script>var loads = [];</script>' +

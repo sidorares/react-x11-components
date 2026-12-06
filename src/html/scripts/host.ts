@@ -175,6 +175,7 @@ import {
   tagOf,
   typeNameOf,
   enableLink,
+  setEditedLinkSheet,
   setSheetDisabled,
   setStyleGate,
   sourcePositionOf,
@@ -14021,9 +14022,22 @@ export class DomHost {
   private _writeSheets(): void {
     for (const el of this._sheetsChanged) {
       const state = this._sheets.get(el);
+      if (!state) continue;
       // a `<link>`'s sheet is not its text: what a page edits of it is kept
-      // with its rules, and the document is not styled by it
-      if (!state || tagOf(el) === 'link') continue;
+      // beside the element, for the `href` its sheet came from, and the
+      // cascade reads it in place of what was fetched (`editedLinkSheet`).
+      // A timeline that sizes its days with `insertRule` into the first
+      // sheet, a `<link>`'s, had its days as wide as their labels.
+      if (tagOf(el) === 'link') {
+        if (setEditedLinkSheet(el, state.rules.join('\n'))) {
+          this._tell(el, {
+            type: 'attributes',
+            target: el,
+            attributeName: '-rx-sheet-edited',
+          });
+        }
+        continue;
+      }
       // what the policies said of the sheet as it was, which holds for what
       // CSSOM makes of it (`_styleAllowed`)
       const before = this._policed(el)

@@ -3145,6 +3145,33 @@ export function setSheetDisabled(el: Element, disabled: boolean): boolean {
   return true;
 }
 
+/** The rules a page's script left in a `<link>`'s sheet (`insertRule`,
+ *  `deleteRule`), with the `href` it had then: a `<link>`'s sheet is no
+ *  text of the element's, so its edit is kept here for the cascade to read
+ *  in place of what was fetched. */
+const EDITED_LINK_SHEETS = new WeakMap<
+  Element,
+  { href: string; text: string }
+>();
+
+/** What a page's script left of a `<link>`'s sheet, or undefined where it
+ *  edited none: an edit of the sheet one `href` brought is nothing of the
+ *  sheet another brings. */
+export function editedLinkSheet(el: Element): string | undefined {
+  const edit = EDITED_LINK_SHEETS.get(el);
+  return edit && edit.href === (attr(el, 'href') ?? '') ? edit.text : undefined;
+}
+
+/** Keep what a page's script left of a `<link>`'s sheet: whether that
+ *  changed what the cascade reads. */
+export function setEditedLinkSheet(el: Element, text: string): boolean {
+  const href = attr(el, 'href') ?? '';
+  const was = EDITED_LINK_SHEETS.get(el);
+  if (was?.href === href && was.text === text) return false;
+  EDITED_LINK_SHEETS.set(el, { href, text });
+  return true;
+}
+
 function scanElements(
   facts: ScannedFacts,
   elements: Iterable<Element>,
