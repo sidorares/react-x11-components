@@ -6880,6 +6880,9 @@ A grid is as wide as its tracks, whatever runs past them.
 An absolutely positioned box takes the grid area its lines name for its
 containing block, one track along where it names one line twice, as a grid
 item's placement drops an end line that is its start (CSS Grid 1, 8.3.1).
+Only where the grid is that containing block: in a vertical grid nothing
+positions, it is at its static position, though the frame the grid is laid
+out in is what holds it.
 A grid's or a flex box's child is where it would be as
 the box's one item: in a grid, the sole item of an area whose edges are the
 grid's content edges (CSS Grid 2, 10.1), aligned by its `justify-self` and
