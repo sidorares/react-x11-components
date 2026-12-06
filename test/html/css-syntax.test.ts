@@ -142,7 +142,8 @@ test("the document's language follows a meta a stream brings and one an applicat
 
 test("a document's language is its response's Content-Language, where nothing in it says", async () => {
   // HTML 3.2.6.2: after a `lang` and the pragma-set default language, the
-  // language the response came in says; a header that lists two says none
+  // language the response came in says; a header that lists two says the
+  // first, as two headers joined do (WPT's the-lang-attribute-011)
   const sheet =
     '<style>:lang(fr) { color: #00ff00 } :lang(de) { color: #0000ff }</style>';
   const doc = (source: string, headers: [string, string][]) =>
@@ -166,10 +167,16 @@ test("a document's language is its response's Content-Language, where nothing in
   await act(() =>
     result.rerender(doc(source, [['content-language', 'de, fr']])),
   );
-  assert.ok(
-    !['#00ff00', '#0000ff'].includes(color('a')),
-    'two languages are none',
+  assert.strictEqual(color('a'), '#0000ff', 'of two languages, the first');
+  await act(() =>
+    result.rerender(
+      doc(source, [
+        ['content-language', 'fr'],
+        ['content-language', 'de'],
+      ]),
+    ),
   );
+  assert.strictEqual(color('a'), '#00ff00', 'of two headers, the first');
   await act(() =>
     result.rerender(
       doc('<meta http-equiv="content-language" content="de">' + source, [

@@ -14155,10 +14155,12 @@ const RESPONSE_LANGUAGE = new WeakMap<object, string>();
  * The language a document's response says it is in, its
  * `Content-Language` header, which HTML has as the language of an element
  * nothing else gives one: after a `lang`, an `xml:lang` and the
- * pragma-set default language (HTML 3.2.6.2), and as `pragmaLanguage`
- * reads a `<meta>`'s, so a header that names more than one language names
- * none. Kept by the document node, the parent of its root element.
- * Whether that moved the document's language.
+ * pragma-set default language (HTML 3.2.6.2). A header that names more
+ * than one language, or two headers, which a network joins into one list,
+ * names the first, as Blink reads it (WPT's the-lang-attribute-011),
+ * where a `<meta>` that names more than one names none (`pragmaLanguage`).
+ * Kept by the document node, the parent of its root element. Whether that
+ * moved the document's language.
  */
 export function setResponseLanguage(
   doc: object,
@@ -14168,9 +14170,12 @@ export function setResponseLanguage(
     ([name]) => name.trim().toLowerCase() === 'content-language',
   )?.[1];
   const lang =
-    value === undefined || value.includes(',')
+    value === undefined
       ? ''
-      : value.trim().split(/[\t\n\f\r ]/)[0];
+      : value
+          .split(',')[0]
+          .trim()
+          .split(/[\t\n\f\r ]/)[0];
   const before = RESPONSE_LANGUAGE.get(doc) ?? '';
   if (lang) RESPONSE_LANGUAGE.set(doc, lang);
   else RESPONSE_LANGUAGE.delete(doc);
