@@ -1515,7 +1515,7 @@ test('a script createContextualFragment parsed runs as it is put in the document
   assert.equal(await rootLog(doc, (t) => t.length > 0), 'made,fragment,in');
 });
 
-test("an external script createContextualFragment parsed runs in order as soon as it can, holding the page's load and not its DOMContentLoaded", async () => {
+test("an external script createContextualFragment parsed runs as soon as it can, holding the page's load and not its DOMContentLoaded", async () => {
   let release!: (code: string) => void;
   const held = new Promise<string>((go) => (release = go));
   const doc = await hosted(
@@ -1532,6 +1532,36 @@ test("an external script createContextualFragment parsed runs in order as soon a
   assert.equal(await rootLog(doc, (t) => t.includes('dcl'), 2000), 'dcl');
   release("note('ran');");
   assert.equal(await rootLog(doc, (t) => t.includes('load')), 'dcl ran load');
+});
+
+test('a script createContextualFragment parsed has its async forced on, so an external one runs as soon as it is in, before one put in ahead of it', async () => {
+  // WPT domparsing/createContextualFragment-external-scripts-async
+  let release!: (code: string) => void;
+  const held = new Promise<string>((go) => (release = go));
+  const doc = await hosted(
+    '<!doctype html><html id="root"><head><script>' +
+      ROOT_NOTE +
+      '</script></head><body><script>' +
+      'var f = document.createRange().createContextualFragment(\'<script src="slow.js"><\\/script><script src="fast.js"><\\/script><script>note("inline")<\\/script>\');' +
+      "note(Array.prototype.map.call(f.querySelectorAll('script'), function (s) { return s.async; }).join());" +
+      'document.body.appendChild(f);' +
+      '</script></body></html>',
+    {
+      scripts: {
+        'https://example.test/dir/slow.js': held,
+        'https://example.test/dir/fast.js': "note('fast');",
+      },
+    },
+  );
+  assert.equal(
+    await rootLog(doc, (t) => t.includes('fast')),
+    'true,true,true inline fast',
+  );
+  release("note('slow');");
+  assert.equal(
+    await rootLog(doc, (t) => t.includes('slow')),
+    'true,true,true inline fast slow',
+  );
 });
 
 test('a module two scripts name runs once, and what it threw is reported for each', async () => {
