@@ -2426,6 +2426,26 @@ test("a grid's columns are sized again from its rows, which a ratio makes widths
   });
 });
 
+test("a grid item's own percentage height is auto when the rows are sized again", async () => {
+  // CSS Grid 1, 12.1, step 4: the rows are sized again once the columns are
+  // sized from them, a percentage of an item's area as cyclic as it was the
+  // first time. A canvas `height: 200%` in an `auto` row took it of the rows
+  // the first sizing found, made its row twice as tall, and was twice that
+  // itself (WPT's grid-item-percentage-quirk-001)
+  const { node } = await render(
+    '<style>body{margin:0}</style>' +
+      '<div id="g" style="display:inline-grid;line-height:0">' +
+      '<canvas id="c" width="10" height="10" style="height:200%"></canvas>' +
+      '</div>',
+  );
+  const c = boxOf(view(node), 'c');
+  const g = boxOf(view(node), 'g');
+  assert.deepStrictEqual(
+    [c.width, c.height, g.width, g.height],
+    [20, 20, 20, 10],
+  );
+});
+
 test("a grid item not stretched across is as wide as its content at the height its row gives it, a ratio's in it", async () => {
   // A box a ratio in it makes wide at the height its area gives it: the
   // columns were sized again for that, and the item itself was as wide as
