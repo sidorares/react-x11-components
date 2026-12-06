@@ -9316,7 +9316,13 @@ export class Cascade {
       if (value && this._registered?.get(name)?.syntax) read += `${value} `;
     }
     let key: string | null = '';
-    if (ELEMENT_UNITS.test(read)) key = null;
+    // the ones in a cycle with the element's font come to their initial
+    // values (`_unitCycle`), which no other element's set shares
+    const noted = UNIT_CYCLES.get(style);
+    const cycles = noted
+      ? new Set([...noted.values()].flatMap((names) => [...names]))
+      : null;
+    if (ELEMENT_UNITS.test(read) || cycles) key = null;
     else if (FONT_UNITS.test(read)) {
       key = [
         ctx.em,
@@ -9337,8 +9343,16 @@ export class Cascade {
     const hit = key === null ? undefined : kept?.get(key);
     if (hit) return hit;
     const units = { ...ctx, colorScheme: style.colorScheme };
+    let own = declared.own;
+    if (cycles) {
+      const swapped = new Map(own);
+      // a registered one to its initial value, and an unregistered one
+      // to the guaranteed-invalid value, which a `var()` falls back from
+      for (const name of cycles) swapped.set(name, 'initial');
+      own = swapped;
+    }
     const made = customProperties(
-      declared.own,
+      own,
       declared.parent,
       declared.env,
       this._registered,
@@ -12262,6 +12276,26 @@ export class Cascade {
     if (this._styling && INHERIT_VALUE.test(d.value)) {
       INHERITS_EXPLICITLY.add(this._styling);
     }
+    // a registered property whose value reads the font back, read by the
+    // font: the two are a cycle, and the declaration is invalid at
+    // computed-value time, as the property is (CSS Properties and Values
+    // 1, 2.5)
+    if (d.vars && this._registered && UNIT_CYCLE_PROPS.has(d.prop)) {
+      // noted for the declaration as well, since one applied again once
+      // the properties have come to their initial values finds no unit
+      let noted = UNIT_CYCLES.get(style);
+      const cyclic =
+        this._unitCycle(d, style.custom, !!ctx.rootElement) ??
+        (noted?.get(d.prop)?.size ? [...noted.get(d.prop)!] : null);
+      if (cyclic) {
+        if (!noted) UNIT_CYCLES.set(style, (noted = new Map()));
+        let names = noted.get(d.prop);
+        if (!names) noted.set(d.prop, (names = new Set()));
+        for (const name of cyclic) names.add(name);
+        applyDeclaration(style, parentStyle, d.prop, 'unset', ctx);
+        return;
+      }
+    }
     if (!d.vars) {
       if (d.value === QUIRK_INHERIT && d.prop === 'color') {
         this._quirkColor(style, parentStyle, ctx);
@@ -12307,6 +12341,98 @@ export class Cascade {
     if (value !== null)
       applyDeclaration(style, parentStyle, d.prop, value, ctx);
     if (OFFSET_PATH_SET.has(d.prop)) computeOffsetShape(style, ctx);
+  }
+
+  /**
+   * The custom properties a `font-size`, a `font` or a `line-height` reads
+   * that are in a cycle with it (CSS Properties and Values 1, 2.5), a
+   * fallback's among them: a registered one whose value holds a unit that
+   * reads the property back, `em` and its kin for the font and `lh` for the
+   * line, the root's `rem` and `rlh` on the root, there or in what it
+   * substitutes; and every one on the way to it, an unregistered one that
+   * reads such a property included. A universal one is no cycle, and one
+   * that inherits a computed value holds none of the units. Null for none.
+   */
+  private _unitCycle(
+    d: Declaration,
+    custom: CustomProps | null,
+    root: boolean,
+  ): string[] | null {
+    if (!custom) return null;
+    // the element's own as declared, where a `var()` in an unregistered
+    // one still says what it reads, and what it inherits as computed
+    const declared = DECLARED.get(custom)?.own;
+    const valueOf = (name: string): string | undefined =>
+      declared?.get(name) ?? custom.get(name);
+    const units =
+      d.prop === 'line-height'
+        ? root
+          ? LINE_CYCLE_ROOT
+          : LINE_CYCLE
+        : root
+          ? FONT_CYCLE_ROOT
+          : FONT_CYCLE;
+    const computes = (name: string): boolean => {
+      const syntax = this._registered?.get(name)?.syntax;
+      return !!syntax && syntax.trim() !== '*';
+    };
+    const known = new Map<string, boolean>();
+    // whether a property's computed value reads the font: a registered
+    // one's where what it substitutes holds the unit, an unregistered one's
+    // where it reads such a registered one
+    const reads = (name: string, seen: Set<string>): boolean => {
+      const was = known.get(name);
+      if (was !== undefined) return was;
+      if (seen.has(name)) return false;
+      seen.add(name);
+      const value = valueOf(name);
+      let out = false;
+      if (value !== undefined) {
+        out = computes(name) ? holds(value, seen) : readsAny(value, seen);
+      }
+      seen.delete(name);
+      known.set(name, out);
+      return out;
+    };
+    // whether text a registered property substitutes holds the unit: in
+    // itself, in an unregistered property's text it takes in, or in a
+    // registered one's computed value that reads the font
+    const holds = (text: string, seen: Set<string>): boolean => {
+      if (units.test(text)) return true;
+      for (const [, name] of text.matchAll(VAR_NAMES)) {
+        if (seen.has(name)) continue;
+        if (computes(name)) {
+          if (reads(name, seen)) return true;
+          continue;
+        }
+        const value = valueOf(name);
+        if (value === undefined) continue;
+        seen.add(name);
+        const found = holds(value, seen);
+        seen.delete(name);
+        if (found) return true;
+      }
+      return false;
+    };
+    const readsAny = (text: string, seen: Set<string>): boolean => {
+      for (const [, name] of text.matchAll(VAR_NAMES)) {
+        if (reads(name, seen)) return true;
+      }
+      return false;
+    };
+    // the ones on the way from the declaration to the unit
+    let out: string[] | null = null;
+    const walk = (text: string, seen: Set<string>): void => {
+      for (const [, name] of text.matchAll(VAR_NAMES)) {
+        if (seen.has(name) || !reads(name, new Set())) continue;
+        seen.add(name);
+        (out ??= []).push(name);
+        const value = valueOf(name);
+        if (value !== undefined) walk(value, seen);
+      }
+    };
+    walk(d.value, new Set());
+    return out;
   }
 
   /**
@@ -14480,6 +14606,19 @@ const DECLARED = new WeakMap<
 /** The sets `_computedCustom` made of one, by what its values read of the
  *  element's units. */
 const COMPUTED_SETS = new WeakMap<CustomProps, Map<string, CustomProps>>();
+
+/** The properties that read the font or the line a unit is measured in,
+ *  which a registered property holding the unit makes a cycle with. */
+const UNIT_CYCLE_PROPS = new Set(['font-size', 'font', 'line-height']);
+const FONT_CYCLE = /(?:\d|\.)(?:em|ex|cap|ch|ic|lh)(?![\w-])/i;
+const FONT_CYCLE_ROOT = /(?:\d|\.)r?(?:em|ex|cap|ch|ic|lh)(?![\w-])/i;
+const LINE_CYCLE = /(?:\d|\.)lh(?![\w-])/i;
+const LINE_CYCLE_ROOT = /(?:\d|\.)r?lh(?![\w-])/i;
+const VAR_NAMES = /var\(\s*(--[^\s,)]+)/g;
+
+/** The registered properties a style's font or line made a cycle with
+ *  (`_unitCycle`), which come to their initial values. */
+const UNIT_CYCLES = new WeakMap<ComputedStyle, Map<string, Set<string>>>();
 
 /** A unit or a function a registered value reads of the element alone: a
  *  container's size, its place among its siblings. */
