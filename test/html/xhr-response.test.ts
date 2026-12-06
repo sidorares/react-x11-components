@@ -181,6 +181,15 @@ const ENCODED: Record<string, [string, number[]]> = {
     [...latin('<meta charset=windows-1252><x>'), 0xe6, 0xa9, 0x9f],
   ],
   json: ['application/json;charset=windows-1252', [0x22, 0xc3, 0xa9, 0x22]],
+  // a <meta> a kilobyte down a head counts, as in every engine
+  late: [
+    'text/html',
+    [
+      ...latin(`<head><title>t</title>${'\n'.repeat(1024)}`),
+      ...latin('<meta charset=windows-1252><x>'),
+      0xe6,
+    ],
+  ],
 };
 
 test("a text response is decoded by its byte order mark, its charset, or what an XML or a document's HTML says of itself, and JSON as UTF-8", async () => {
@@ -191,10 +200,12 @@ test("a text response is decoded by its byte order mark, its charset, or what an
         '<!doctype html><html><body><script>' +
         GET +
         'Promise.all([get("bom16"), get("xmldecl"), get("xmldecl", "text"), get("xmldecl", "document"),' +
-        '  get("meta"), get("meta", "document"), get("json", "json")])' +
+        '  get("meta"), get("meta", "document"), get("json", "json"), get("late", "document")])' +
         '.then(function (x) { console.log(JSON.stringify([x[0].responseText, x[1].responseText, x[2].responseText,' +
         '  x[3].response.querySelector("x").textContent, x[4].responseText,' +
-        '  x[5].response.querySelector("x").textContent, x[6].response])) });' +
+        '  x[5].response.querySelector("x").textContent, x[6].response,' +
+        '  x[5].response.characterSet, x[7].response.characterSet,' +
+        '  x[7].response.querySelector("x").textContent])) });' +
         '</script></body></html>',
       partial: false,
       baseUrl: 'https://example.test/page.html',
@@ -221,9 +232,8 @@ test("a text response is decoded by its byte order mark, its charset, or what an
   while (!logs.length && Date.now() < end) {
     await act(() => new Promise((r) => setTimeout(r, 10)));
   }
-  const [bom, xml, xmlText, xmlDoc, html, htmlDoc, json] = JSON.parse(
-    logs[0] ?? '[]',
-  ) as string[];
+  const [bom, xml, xmlText, xmlDoc, html, htmlDoc, json, set, lateSet, late] =
+    JSON.parse(logs[0] ?? '[]') as string[];
   assert.equal(bom, 'P');
   // windows-1252, as the declaration says, where `responseType` is ''
   assert.ok(xml.endsWith('<x>æ©Ÿ</x>'), xml);
@@ -234,6 +244,10 @@ test("a text response is decoded by its byte order mark, its charset, or what an
   assert.ok(html.endsWith('<x>機'), html);
   assert.equal(htmlDoc, 'æ©Ÿ');
   assert.equal(json, 'é');
+  // and the document is in the encoding it was decoded in
+  assert.equal(set, 'windows-1252');
+  assert.equal(lateSet, 'windows-1252');
+  assert.equal(late, 'æ');
 });
 
 test('a response document is at the response URL, loaded, and last modified as its header says', async () => {
