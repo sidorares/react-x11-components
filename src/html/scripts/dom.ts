@@ -34819,7 +34819,8 @@ export function installDom(
   };
   Object.defineProperty(Element.prototype, 'requestFullscreen', {
     /** Fullscreen 2, `requestFullscreen()`: refused for an element out of
-     *  the document, a showing popover or a modal dialog; else the
+     *  the document, a showing popover or a modal dialog, and where the
+     *  window has no transient activation; else the activation spent, the
      *  popovers it is not in hidden, as a modal dialog hides them, and it
      *  the fullscreen element. */
     value(this: Any): Promise<void> {
@@ -34828,13 +34829,15 @@ export function installDom(
         const refused =
           !el.isConnected ||
           popoverShowing(el) ||
-          (el instanceof HTMLDialogElement && isModalDialog(el));
+          (el instanceof HTMLDialogElement && isModalDialog(el)) ||
+          !hasTransientActivation();
         if (refused) {
           fullscreenEvent(el, 'fullscreenerror', () =>
             reject(new TypeError('Fullscreen request denied.')),
           );
           return;
         }
+        consumeActivation();
         hidePopoversUntil(topmostPopoverAncestor(el, null), false, true);
         call('fullscreen', el._id, true);
         const at = fullscreenStack.indexOf(el);

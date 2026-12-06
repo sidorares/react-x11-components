@@ -22784,7 +22784,7 @@ test('showModal() and requestFullscreen() refuse a showing popover and hide the 
     '<!DOCTYPE html><html><body>' +
       '<div id="outer" popover="auto"><div id="inner" popover="auto"></div></div>' +
       '<div id="other" popover="auto"></div><div id="fs" style="width:10px"></div>' +
-      '<p id="out"></p><script>' +
+      '<p id="out"></p><input type="button" id="b" value="go"><script>' +
       'var r = [], outer = document.getElementById("outer"), inner = document.getElementById("inner");' +
       'var dialog = document.createElement("dialog"); inner.appendChild(dialog);' +
       'outer.showPopover(); inner.showPopover();' +
@@ -22796,19 +22796,23 @@ test('showModal() and requestFullscreen() refuse a showing popover and hide the 
       'dialog.hidePopover();' +
       'var fs = document.getElementById("fs"), other = document.getElementById("other"), events = [];' +
       'document.addEventListener("fullscreenchange", function (e) { events.push(e.target.id); });' +
-      'other.showPopover();' +
-      'other.requestFullscreen().then(function () { r.push("fullscreen"); }, function (e) { r.push(e.name); })' +
-      '.then(function () { other.hidePopover(); outer.showPopover(); return fs.requestFullscreen(); }).then(function () {' +
+      // fullscreen wants the user's press behind it
+      'document.getElementById("b").onclick = function () {' +
+      '  other.showPopover();' +
+      '  other.requestFullscreen().then(function () { r.push("fullscreen"); }, function (e) { r.push(e.name); })' +
+      '  .then(function () { other.hidePopover(); outer.showPopover(); return fs.requestFullscreen(); }).then(function () {' +
       // an element outside the popovers closes them all
-      '  r.push(outer.matches(":popover-open"), document.fullscreenElement === fs, fs.matches(":fullscreen"),' +
-      '    getComputedStyle(fs).position, getComputedStyle(fs).width !== "10px");' +
-      '  return document.exitFullscreen();' +
-      '}).then(function () {' +
-      '  r.push(document.fullscreenElement, fs.matches(":fullscreen"), events.join(","));' +
-      '  document.getElementById("out").textContent = JSON.stringify(r);' +
-      '});' +
+      '    r.push(outer.matches(":popover-open"), document.fullscreenElement === fs, fs.matches(":fullscreen"),' +
+      '      getComputedStyle(fs).position, getComputedStyle(fs).width !== "10px");' +
+      '    return document.exitFullscreen();' +
+      '  }).then(function () {' +
+      '    r.push(document.fullscreenElement, fs.matches(":fullscreen"), events.join(","));' +
+      '    document.getElementById("out").textContent = JSON.stringify(r);' +
+      '  });' +
+      '};' +
       '</script></body></html>',
   );
+  await userEvent.click(screen.getByRole('button') as DrawnNode);
   assert.deepStrictEqual(
     JSON.parse(await settled(doc, 'out', (t) => t !== '')),
     [
@@ -22826,6 +22830,42 @@ test('showModal() and requestFullscreen() refuse a showing popover and hide the 
       false,
       'fs,fs',
     ],
+    doc.logs.join('\n'),
+  );
+});
+
+test("requestFullscreen() wants the user's press behind it and spends it, so a second request in the same press is refused", async () => {
+  // Fullscreen 2, `requestFullscreen()`: an error, a `fullscreenerror` at
+  // the element and a TypeError, where the window has no transient
+  // activation, and the activation spent where it goes on. WPT's
+  // html/user-activation/activation-trigger-* spend a press's activation
+  // so, and read that the mouseup or keyup after it has none to spend.
+  const doc = await hosted(
+    '<p id="out"></p><div id="fs"></div><input type="button" id="b" value="go">' +
+      '<script>' +
+      'var fs = document.getElementById("fs"), out = document.getElementById("out"), r = [];' +
+      'var act = function () { return navigator.userActivation.isActive; };' +
+      'var settle = function (p) { return p.then(function () { return "full"; }, function (e) { return e.name; }); };' +
+      'fs.addEventListener("fullscreenerror", function () { r.push("error"); });' +
+      'settle(fs.requestFullscreen()).then(function (v) { r.push(v); out.textContent = r.join("|"); });' +
+      'document.getElementById("b").onclick = function () {' +
+      '  var a = [act()], first = settle(fs.requestFullscreen());' +
+      '  a.push(act());' +
+      '  Promise.all([first, settle(fs.requestFullscreen())]).then(function (v) {' +
+      '    out.textContent = a.concat(v, document.fullscreenElement === fs).join("|");' +
+      '  });' +
+      '};' +
+      '</script>',
+  );
+  assert.equal(
+    await settled(doc, 'out', (t) => t !== ''),
+    'error|TypeError',
+    'no press yet',
+  );
+  await userEvent.click(screen.getByRole('button') as DrawnNode);
+  assert.equal(
+    await settled(doc, 'out', (t) => t.startsWith('true')),
+    'true|false|full|TypeError|true',
     doc.logs.join('\n'),
   );
 });
