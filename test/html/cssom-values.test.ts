@@ -174,6 +174,22 @@ test('a selector reads back as CSSOM serializes it, its namespaces and its argum
   ]);
 });
 
+test("an escape at a sheet's end is U+FFFD, and nothing in a string", async () => {
+  // CSS Syntax 3, 4.3.7: WPT's escaped-eof. The rule was closed after the
+  // backslash, which escaped the brace that closed it
+  const out = await inPage(
+    '<style id="a">a { --a:foo\\</style>' +
+      '<style id="b">a { --a:1foo\\</style>' +
+      '<style id="c">a { --a:"foo\\</style>' +
+      '<style id="d">a { --a:foo\\ </style>',
+    `return ['a', 'b', 'c', 'd'].map(function (id) {
+       var s = document.getElementById(id).sheet;
+       return s.cssRules[0].style.getPropertyValue('--a');
+     });`,
+  );
+  assert.deepEqual(out, ['foo\uFFFD', '1foo\uFFFD', '"foo"', 'foo\\ ']);
+});
+
 test('a sheet the document adopts styles it in the task that adopted it', async () => {
   const out = await inPage(
     '<span id="g">x</span>',
