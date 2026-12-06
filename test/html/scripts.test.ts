@@ -18123,6 +18123,36 @@ test('a form is its controls by index and a select its options, which it takes a
   );
 });
 
+test('an option’s text is the text it holds but what a script in it holds, HTML’s or SVG’s, and its label and value default to that', async () => {
+  // WPT's option-text-recurse: HTML 4.10.10's `text`, which a MathML
+  // <script> and one in no namespace are no script to
+  const doc = await hosted(
+    '<p id="out"></p><script>' +
+      'var r = [], o = function (build) { var e = document.createElement("option"); build(e); return e; };' +
+      'var scripted = function (ns) { return o(function (e) { e.append(" before "); var s = ns === undefined ? document.createElement("script") : document.createElementNS(ns, "script"); s.textContent = " script "; e.append(s, " after "); }); };' +
+      'r.push(scripted().text, scripted("http://www.w3.org/2000/svg").text, scripted("http://www.w3.org/1998/Math/MathML").text, scripted(null).text);' +
+      'var held = o(function (e) { var span = e.appendChild(document.createElement("span")); span.append(" Some "); span.appendChild(document.createElement("script")).textContent = " script "; e.append(" Text "); });' +
+      'r.push(held.text, held.label, held.value);' +
+      'var inside = document.createElement("script").appendChild(document.createElement("option")); inside.textContent = "text"; r.push(inside.text);' +
+      'document.getElementById("out").textContent = r.join("|");' +
+      '</script>',
+  );
+  assert.equal(
+    doc.text('out'),
+    [
+      'before after',
+      'before after',
+      'before script after',
+      'before script after',
+      'Some Text',
+      'Some Text',
+      'Some Text',
+      'text',
+    ].join('|'),
+    doc.logs.join('\n'),
+  );
+});
+
 test("an option's selectedness is its own, its selected attribute its default once a script or a select set it, and a reset puts the defaults back", async () => {
   // WPT option-selected, select-setter-dirtiness, select-ask-for-reset,
   // option-selectedness-script-mutation, reset-form-2

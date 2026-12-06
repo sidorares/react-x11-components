@@ -1146,6 +1146,33 @@ test('a nested rule whose selectors do not parse splits no declarations, as a bl
   ]);
 });
 
+test('an at-rule that may not stand in a block splits no declarations, in a style rule and in an @page', async () => {
+  // CSS Syntax 3, "consume a block's contents": WPT's
+  // at-rule-in-declaration-list. In a style rule `@at {}` and `@at at;` are
+  // dropped, where what followed was a CSSNestedDeclarations; in an @page
+  // the declaration after `@at {}` was read as one named `@at {} margin-top`
+  const out = await inPage(
+    '<style id="s">.a { @at {} color: rgb(1, 1, 1); }' +
+      '.b { @at at; color: rgb(2, 2, 2); @media all { } margin-left: 3px; }' +
+      '@page { @at {} margin-top: 20px; @top-left { content: "x" } margin-bottom: 4px; }' +
+      '</style>',
+    `var rules = document.getElementById('s').sheet.cssRules;
+     var a = rules[0], b = rules[1], page = rules[2];
+     return [a.style.color, a.cssRules.length, b.style.color,
+       b.cssRules.length, b.cssRules[1].style.marginLeft,
+       page.style.marginTop, page.style.marginBottom];`,
+  );
+  assert.deepEqual(out, [
+    'rgb(1, 1, 1)',
+    0,
+    'rgb(2, 2, 2)',
+    2,
+    '3px',
+    '20px',
+    '4px',
+  ]);
+});
+
 test('a vertical tab after a selector makes it none, for selectorText and a query, where it was trimmed off as white space', async () => {
   // CSS Syntax 3, 4.2: WPT's inclusive-ranges. U+000B is no CSS white
   // space, and JavaScript's trim, and a query's list of type names, read

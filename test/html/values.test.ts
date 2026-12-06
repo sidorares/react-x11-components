@@ -5112,6 +5112,21 @@ const LONGHAND_ROWS: readonly (readonly [string, string, string])[] = [
     'border-image-source: url(https://example.test/a.png)',
     'url("https://example.test/a.png")',
   ],
+  [
+    'border-image-source',
+    'border-image-source: linear-gradient(45deg, red calc(10% + 5px), blue 90%)',
+    'linear-gradient(45deg, rgb(255, 0, 0) calc(10% + 5px), rgb(0, 0, 255) 90%)',
+  ],
+  [
+    'border-image-source',
+    'border-image-source: radial-gradient(circle at calc(50% * 2 / 4) 40%, red, blue)',
+    'radial-gradient(circle at 25% 40%, rgb(255, 0, 0), rgb(0, 0, 255))',
+  ],
+  [
+    'border-image-source',
+    'border-image: conic-gradient(from 90deg at 80% 90%, lime, black) 30 round',
+    'conic-gradient(from 90deg at 80% 90%, rgb(0, 255, 0), rgb(0, 0, 0))',
+  ],
   ['border-image-slice', '', '100%'],
   ['border-image-slice', 'border-image-slice: 10 20% fill', '10 20% fill'],
   ['border-image-slice', 'border-image-slice: 1 2 3 4', '1 2 3 4'],
