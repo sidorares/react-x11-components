@@ -7564,6 +7564,14 @@ radius of one or two values, the second left out where it is the first.
 back to their initial values as well — and read back from them as short as
 they go, the initial ones left out, so `border: green double thin` reads
 `thin double green`.
+`border-image` is set as its five longhands too, the image as
+`border-image-source` keeps it, the slices with `fill` last and a repeat of
+one keyword twice as one; it reads back with its image, its slices, a width
+after a slash and an outset after a second, and its repeat, what is initial
+left out but the slices before a width or an outset, so
+`none 1 / 1 / 1px stretch` reads `1 / / 1px`.
+A value with a math function in it is kept as written, the cascade's to
+judge.
 `cssText`, and the `style` attribute a script's change writes, have the
 shorthand where the block declares all its longhands, as CSSOM serializes a
 declaration block, those of more longhands first: `border: 1px solid` with

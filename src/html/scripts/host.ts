@@ -2408,6 +2408,13 @@ function serializeDeclarations(
     .join(' ');
 }
 
+/** `border-image`'s image as `el.style` keeps `border-image-source`'s;
+ *  null for none. */
+function borderImageSource(token: string): string | null {
+  const specified = specifiedValue('border-image-source', token);
+  return specified === undefined ? token : specified;
+}
+
 /** A declaration block's declarations, from its text: an element's
  *  `style` attribute, or what a rule's braces hold. */
 function declarationsIn(block: string | null | undefined) {
@@ -2432,7 +2439,7 @@ function declarationsIn(block: string | null | undefined) {
     }
     // a border shorthand is its longhands, as `cssText` and the attribute
     // write them back (`collapseBorders`)
-    const border = borderDeclared(d.prop, value);
+    const border = borderDeclared(d.prop, value, borderImageSource);
     if (border) {
       return border.map(([prop, v]) => ({ ...d, prop, value: v }));
     }
