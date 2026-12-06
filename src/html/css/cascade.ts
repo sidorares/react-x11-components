@@ -9343,7 +9343,14 @@ export class Cascade {
       declared.env,
       this._registered,
       declared.tainted,
-      (value, syntax) => computeRegistered(value, syntax, units),
+      // a tree-counting function is a number of the element that holds
+      // the property (CSS Values 5, 9), a keyframe's as much as its own
+      (value, syntax) =>
+        computeRegistered(
+          hasTreeCounting(value) ? this._counted(value) : value,
+          syntax,
+          units,
+        ),
     );
     if (key !== null) {
       if (!kept) COMPUTED_SETS.set(raw, (kept = new Map()));

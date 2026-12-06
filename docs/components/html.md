@@ -10234,6 +10234,9 @@ what a `var()` of it substitutes:
   `scale(4)`;
 - **a list** item by item; and the universal `*` keeps its tokens.
 
+A `sibling-index()` or a `sibling-count()` in it is the element's that holds
+the property, set in a keyframe as much as in its own declaration, so
+`calc(2s * sibling-index())` is `6s` on a third child.
 An initial value is computed against the root's font and the viewport.
 Not yet: a `currentcolor` in a `<color>` stays `currentcolor`, a `<url>`'s
 initial value is not made absolute, and a font-relative length a `font-size`
