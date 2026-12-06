@@ -125,6 +125,7 @@ import type {
   Stylesheet,
 } from './parse.js';
 import { lengthZero, matchesSyntax } from './syntax.js';
+import { computeRegistered } from './registered-compute.js';
 import { mixAnchored, readsAnchor } from './anchor.js';
 import type { AnchorInset, AnchorSize, InsetSide } from './anchor.js';
 import { computedText } from '../computed.js';
@@ -6100,7 +6101,20 @@ export class Cascade {
         registeredLayers.set(name, layer);
         (this._registered ??= new Map()).set(name, {
           inherits,
-          initial: initial && syntax ? lengthZero(initial, syntax) : initial,
+          // as it computes (CSS Properties and Values 1, 2.4), which is
+          // what the root inherits and an element reset to it holds: an
+          // initial value is computationally independent, so the root's
+          // size and the viewport's are all it is measured against
+          initial:
+            initial && syntax
+              ? (computeRegistered(initial, syntax, {
+                  em: this.initial.fontSize,
+                  rem: this.initial.fontSize,
+                  vw: this.viewportWidth,
+                  vh: this.viewportHeight,
+                  scale: this.scale,
+                }) ?? lengthZero(initial, syntax))
+              : initial,
           syntax,
         });
       }
@@ -9136,14 +9150,92 @@ export class Cascade {
       }
     }
     const env = inherits ? this._inheritEnv(parentStyle, '') : this._ifEnv;
+    const withAttributes = attributes
+      ? { ...env, attribute: this._attributeOf }
+      : env;
     const made = customProperties(
       own,
       parent,
-      attributes ? { ...env, attribute: this._attributeOf } : env,
+      withAttributes,
       this._registered,
       tainted,
     );
+    // what a registered property's value computes to waits for the
+    // element's font (`_computedCustom`), which may have read the set
+    if (this._registered && this._setsRegistered(own)) {
+      DECLARED.set(made, { own, parent, env: withAttributes, tainted });
+    }
     if (!attributes) this._customs.set(key, made);
+    return made;
+  }
+
+  /** Whether a set of declared custom properties holds a registered one of
+   *  a syntax that computes: what has to be computed again once the
+   *  element's font is known. */
+  private _setsRegistered(own: ReadonlyMap<string, string>): boolean {
+    for (const name of own.keys()) {
+      const syntax = this._registered!.get(name)?.syntax;
+      if (syntax !== undefined && syntax.trim() !== '*') return true;
+    }
+    return false;
+  }
+
+  /**
+   * An element's custom properties with each registered one it sets at its
+   * computed value (CSS Properties and Values 1, 2.4), against the
+   * element's own font, line height, root and viewport: `14em` is `140px`
+   * on an element of 10px, to its children and to a `var()` of it, an
+   * unregistered property's among them. The set `_customFor` made is what
+   * the element's font itself was read against, as written. Kept by that
+   * set and what its values read of the element's units, so the elements
+   * that share a set share this too, but where a value reads a container
+   * or the element's place among its siblings.
+   */
+  private _computedCustom(
+    raw: CustomProps,
+    ctx: UnitContext,
+    style: ComputedStyle,
+  ): CustomProps {
+    const declared = DECLARED.get(raw);
+    if (!declared) return raw;
+    let read = '';
+    for (const [name, value] of raw.own) {
+      if (value && this._registered?.get(name)?.syntax) read += `${value} `;
+    }
+    let key: string | null = '';
+    if (ELEMENT_UNITS.test(read)) key = null;
+    else if (FONT_UNITS.test(read)) {
+      key = [
+        ctx.em,
+        ctx.rem,
+        ctx.vw,
+        ctx.vh,
+        ctx.scale,
+        style.fontFamily,
+        style.fontWeight,
+        style.fontStyle,
+        style.fontStretch,
+        style.lineHeight,
+        style.writingMode,
+      ].join('|');
+    }
+    if (key !== null && LIGHT_DARK.test(read)) key += `|${style.colorScheme}`;
+    let kept = COMPUTED_SETS.get(raw);
+    const hit = key === null ? undefined : kept?.get(key);
+    if (hit) return hit;
+    const units = { ...ctx, colorScheme: style.colorScheme };
+    const made = customProperties(
+      declared.own,
+      declared.parent,
+      declared.env,
+      this._registered,
+      declared.tainted,
+      (value, syntax) => computeRegistered(value, syntax, units),
+    );
+    if (key !== null) {
+      if (!kept) COMPUTED_SETS.set(raw, (kept = new Map()));
+      kept.set(key, made);
+    }
     return made;
   }
 
@@ -11650,6 +11742,11 @@ export class Cascade {
         lineHeightIsLength: style.lineHeightIsLength,
       };
       if (roll) roll.line = line;
+    }
+    // the registered custom properties it sets, at their computed values
+    // now that its units are known
+    if (style.custom && this._registered) {
+      style.custom = this._computedCustom(style.custom, ctx, style);
     }
     // the tree whose rule named the animations, where it is a shadow tree
     let animationTree: ShadowRoot | null = null;
@@ -14204,6 +14301,32 @@ function setsContent(c: Candidate): boolean {
 
 /** Whether a rule's declarations set a custom property, by the array. */
 const CUSTOM_IN = new WeakMap<Declaration[], boolean>();
+
+/** A custom property set's declarations, by the set `_customFor` made of
+ *  them, where a registered one among them computes: what
+ *  `_computedCustom` makes it again from. */
+const DECLARED = new WeakMap<
+  CustomProps,
+  {
+    own: ReadonlyMap<string, string>;
+    parent: CustomProps | null;
+    env: IfEnvironment | null;
+    tainted: ReadonlySet<string> | null;
+  }
+>();
+
+/** The sets `_computedCustom` made of one, by what its values read of the
+ *  element's units. */
+const COMPUTED_SETS = new WeakMap<CustomProps, Map<string, CustomProps>>();
+
+/** A unit or a function a registered value reads of the element alone: a
+ *  container's size, its place among its siblings. */
+const ELEMENT_UNITS = /\dcq(?:[whib]|min|max)\b|sibling-(?:index|count)\(/i;
+
+/** A unit a registered value reads of the element's font, line height,
+ *  root, viewport or writing mode. */
+const FONT_UNITS =
+  /[\d.](?:r?(?:em|ex|ch|ic|cap|lh)|[sld]?v(?:[whib]|min|max))\b/i;
 
 /** Whether a candidate sets a custom property with an `inherit()` in it,
  *  which reads the parent's style (`_customFor`). */

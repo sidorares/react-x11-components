@@ -1906,6 +1906,18 @@ inherit leaks from the parent, and one that inherits loses its initial
 value at the root. A page drew a gradient's stops from `--blob-core`,
 registered at `0%` and set on few elements, and the rest drew none.
 
+**And it holds its computed value, which only the element's font can say**
+(`_computedCustom`, `computeRegistered`). The set `_customFor` makes is the
+one the element's font is read against, with the values as written; once the
+font and the line height are settled, an element that sets a registered
+property of a syntax that computes has its set made again from the same
+declarations (`DECLARED`) with each such value computed against its units,
+kept by the set and by what its values read of those units. So **anything
+new that reads an element's custom properties after its font reads
+`style.custom` as the cascade leaves it then**, and anything new an initial
+value or a set reads of the element joins the key in `_computedCustom`, or
+two elements alike in their declarations share a value one of them computed.
+
 **What an `attr()` reads never reaches a URL** (CSS Values 5, 8.7.2). The
 value an `attr()` substitutes is tainted, and so is the whole of anything
 a substitution made with one: a custom property (`CustomProps.taint`), a

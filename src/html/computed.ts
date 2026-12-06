@@ -800,6 +800,10 @@ function imageWords(text: string): string {
 
 /** A colour as a computed value serializes it, `currentcolor` as itself;
  *  null for a word that is no colour. */
+export function computedColorText(word: string): string | null {
+  return colorText(word);
+}
+
 function colorText(word: string): string | null {
   const parsed = parseColor(word);
   if (parsed === null) return null;
