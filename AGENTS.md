@@ -1791,6 +1791,20 @@ selector; never anything inside `:not()`. Anything new that reads the
 buckets reads `byAttr` and `rootRules` too — `names`, `_matchInto`,
 `_shareable` — or a rule filed there is never asked.
 
+**A document in quirks mode matches an id and a class with no regard to
+ASCII case** (HTML's "case-sensitivity of selectors"; `Cascade.quirks`,
+`NameCase`). css-select is told so (`quirksMode`), and every table that keys
+a rule by an id or a class files it folded and is asked folded: the index's
+buckets and what shares no style (`RuleIndex.fold`, through `key`), the names
+a rule asks of an ancestor (`_needsOf`, `_ownAsked`, and a drawing's
+`note`), a `:has()`'s anchors (`ChangeAnchors`) and what a change of a class
+or an id reaches (`MutationRules.folded`). **Anything new that keys a rule by
+an id or a class folds both sides or neither**: folded on one side alone,
+`.Foo` is no rule of `class="Foo"`. A page's own query folds as well, where
+the realm's document is in quirks mode (`_quirksQueries`): finding the
+document a scope is in is a walk up, and a query is asked thousands of times
+a load.
+
 **A rule says where it was written, and the parser is what keeps that
 true.** `StyleRule.at` is the offset of its selector in the text the sheet
 was parsed from, comments and all, for a developer's tools

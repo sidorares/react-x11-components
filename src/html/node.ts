@@ -4974,6 +4974,7 @@ export class HtmlViewNode extends Node {
         kept.scale === this._scale &&
         kept.fonts === fonts &&
         kept.cascade.xml === isXmlDocument(this._source.document) &&
+        kept.cascade.quirks === isQuirksDocument(this._source.document) &&
         (kept.cascade === this._styledWith ||
           kept.cascade === this._acrossSheets);
       this._cascade = new Cascade(
@@ -4993,6 +4994,7 @@ export class HtmlViewNode extends Node {
         shadows,
         kept?.cascade ?? null,
         isXmlDocument(this._source.document),
+        isQuirksDocument(this._source.document),
       );
       this._acrossSheets = across ? this._cascade : null;
       this._cascade.laidOutSize = this._laidOutSize;
