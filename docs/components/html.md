@@ -8802,6 +8802,9 @@ function there — `width="calc(100% - 1px)"`, `min()`, `max()` and `clamp()` of
 a percentage and absolute lengths, as a geometry property's
 `<length-percentage>` is read — and `currentColor` is the `color` the element
 inherits.
+A percentage in `stroke-width`, `stroke-dasharray` and `stroke-dashoffset`, in
+an attribute or a rule, is of the viewport's normalized diagonal (SVG 2,
+13.5.6), and is worked out again as a `viewBox` changes.
 An inline drawing's `<use>` refers to an element anywhere in the document, so
 an icon drawn from a sprite — a `<symbol>` in a hidden `<svg>` at the top of
 the page — is drawn, in the colour of where it is used; a symbol's `viewBox`
