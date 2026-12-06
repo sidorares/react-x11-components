@@ -196,6 +196,21 @@ metric('dense puts an item back in a hole a spanning item left', async () => {
   assert.deepStrictEqual(dense.f, [200, 60, 100, 20]);
 });
 
+test('a subgrid of row lanes is laid out in the lanes it was placed in', async () => {
+  // CSS Grid 3, 3.2: an auto-placed subgrid was laid out across the lanes
+  // against the first, 50px, and its item `height: 100%` with a ratio was 50
+  // wide in a 100px lane (WPT's row-auto-placed-subgrid-inherited-tracks-001)
+  const { items } = await lanes(
+    'display:grid-lanes;grid-template-rows:50px 100px;fit-tolerance:0;' +
+      'position:absolute',
+    item('a', 'grid-row:1;width:100px;height:50px') +
+      '<div id="s" style="display:grid;grid:subgrid/auto;' +
+      'grid-row:auto/span 1"><div style="aspect-ratio:1;height:100%">' +
+      '</div></div>',
+  );
+  assert.deepStrictEqual(items.s, [0, 50, 100, 100], 'its lane, its width');
+});
+
 metric('auto-fit collapses the lanes no item can need', async () => {
   // 3.3.1: two items, two lanes in use, and the rest of the repetition gone
   const { items } = await lanes(

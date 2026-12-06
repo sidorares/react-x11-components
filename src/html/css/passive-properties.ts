@@ -98,6 +98,19 @@ function positionParts(
 const positionTake = (value: string): string | null =>
   positionParts(value) ? topLevel(value).map(normalWord).join(' ') : null;
 
+/** A `<position>` across then down, as `el.style` keeps `offset-position`
+ *  and `offset-anchor`: the pair Chromium parses it to, `center` for an
+ *  axis one value leaves out and two keywords across first, so `top
+ *  right` is `right top` and `100px` is `100px center`; or null. */
+function positionOrdered(value: string): string | null {
+  const parts = positionParts(value);
+  if (!parts) return null;
+  return [...parts.across, ...parts.down]
+    .filter((w): w is string => w !== null)
+    .map(normalWord)
+    .join(' ');
+}
+
 function normalWord(w: string): string {
   if (/\(/.test(w)) return w;
   return lengthOf(w, true) ?? w.toLowerCase();
@@ -534,7 +547,7 @@ export const PASSIVE: Record<string, PassiveProperty> = Object.assign(
     'math-shift': inherited('normal', keyword('normal', 'compact')),
     'offset-anchor': {
       ...own('auto', (v) =>
-        /^auto$/i.test(v.trim()) ? 'auto' : positionTake(v),
+        /^auto$/i.test(v.trim()) ? 'auto' : positionOrdered(v),
       ),
       computed: (v: string, ctx: UnitContext) =>
         v === 'auto' ? v : positionComputed(v, ctx),
@@ -551,7 +564,7 @@ export const PASSIVE: Record<string, PassiveProperty> = Object.assign(
       ...own('normal', (v) =>
         /^(?:normal|auto)$/i.test(v.trim())
           ? v.trim().toLowerCase()
-          : positionTake(v),
+          : positionOrdered(v),
       ),
       computed: (v: string, ctx: UnitContext) =>
         v === 'normal' || v === 'auto' ? v : positionComputed(v, ctx),
@@ -815,4 +828,169 @@ export function marginTrimOf(
     else if (w === 'inline-end') bits |= 8;
   }
   return bits;
+}
+
+/** `offset`'s longhands, in the order the shorthand says them. */
+export const OFFSET_LONGHANDS = [
+  'offset-position',
+  'offset-path',
+  'offset-distance',
+  'offset-rotate',
+  'offset-anchor',
+] as const;
+
+/** A math function whose units are an angle's, which `offset-rotate`
+ *  takes where `offset-distance` takes any other. */
+const ANGLE_UNIT_IN = /\d(?:deg|grad|rad|turn)\b/i;
+const PATH_FUNCTION =
+  /^(?:ray|url|path|shape|circle|ellipse|inset|polygon|rect|xywh)\(/i;
+const POSITION_WORD = /^(?:left|right|top|bottom|center)$/i;
+
+/** `offset`'s parts at its top level, a `/` outside any function one of
+ *  its own. */
+function offsetParts(value: string): string[] {
+  const out: string[] = [];
+  let depth = 0;
+  let part = '';
+  const end = () => {
+    if (part) out.push(part);
+    part = '';
+  };
+  for (const c of value.trim()) {
+    if (c === '(') depth += 1;
+    else if (c === ')') depth = Math.max(0, depth - 1);
+    if (depth === 0 && /\s/.test(c)) end();
+    else if (depth === 0 && c === '/') {
+      end();
+      out.push('/');
+    } else part += c;
+  }
+  end();
+  return out;
+}
+
+const isMath = (w: string): boolean => /^[a-z-]+\(/i.test(w);
+/** A part `offset-rotate` may hold: `auto`, `reverse` or an angle. */
+const rotatePart = (w: string): boolean =>
+  /^(?:auto|reverse)$/i.test(w) ||
+  (ANGLE_TOKEN.test(w) && (!isMath(w) || ANGLE_UNIT_IN.test(w)));
+/** A `<length-percentage>`, which is a position before the path and a
+ *  distance after it. */
+const lengthPart = (w: string): boolean =>
+  lengthOf(w, true) !== null && !(isMath(w) && ANGLE_UNIT_IN.test(w));
+
+/**
+ * `offset` (CSS Motion Path 1, 4) as its five longhands, each as `el.style`
+ * keeps it: `[ <'offset-position'>? [ <'offset-path'> [ <'offset-distance'>
+ * || <'offset-rotate'> ]? ]? ]! [ / <'offset-anchor'> ]?`, what it does not
+ * say at its initial value. A distance and a rotation come only after a
+ * path, each in one piece; a position runs to the path, which a length
+ * cannot start. Null for a value the shorthand does not take.
+ */
+export function offsetLonghands(value: string): [string, string][] | null {
+  const parts = offsetParts(value);
+  const slash = parts.indexOf('/');
+  if (slash >= 0 && parts.lastIndexOf('/') !== slash) return null;
+  const before = slash < 0 ? parts : parts.slice(0, slash);
+  let anchor = 'auto';
+  if (slash >= 0) {
+    const taken = PASSIVE['offset-anchor'].take(
+      parts.slice(slash + 1).join(' '),
+    );
+    if (slash === parts.length - 1 || taken === null) return null;
+    anchor = taken;
+  }
+  let i = 0;
+  let position: string | null = null;
+  const first = before[0]?.toLowerCase();
+  if (first === 'normal' || first === 'auto') {
+    position = first;
+    i = 1;
+  } else {
+    while (
+      i < before.length &&
+      (POSITION_WORD.test(before[i]) || lengthPart(before[i]))
+    ) {
+      i += 1;
+    }
+    if (i) {
+      position = positionOrdered(before.slice(0, i).join(' '));
+      if (position === null) return null;
+    }
+  }
+  let path: string | null = null;
+  const from = i;
+  while (
+    i < before.length &&
+    i - from < 2 &&
+    (/^none$/i.test(before[i]) ||
+      COORD_BOXES.test(before[i]) ||
+      PATH_FUNCTION.test(before[i]))
+  ) {
+    i += 1;
+  }
+  if (i > from) {
+    path = offsetPathTake(before.slice(from, i).join(' '));
+    if (path === null) return null;
+  }
+  if (position === null && path === null) return null;
+  let distance: string | null = null;
+  let rotate: string | null = null;
+  while (i < before.length) {
+    if (path === null) return null;
+    if (rotatePart(before[i])) {
+      if (rotate !== null) return null;
+      const at = i;
+      i += 1;
+      if (i < before.length && rotatePart(before[i])) i += 1;
+      rotate = PASSIVE['offset-rotate'].take(before.slice(at, i).join(' '));
+      if (rotate === null) return null;
+    } else if (lengthPart(before[i])) {
+      if (distance !== null) return null;
+      distance = PASSIVE['offset-distance'].take(before[i]);
+      i += 1;
+    } else return null;
+  }
+  return [
+    ['offset-position', position ?? 'normal'],
+    ['offset-path', path ?? 'none'],
+    ['offset-distance', distance ?? '0px'],
+    ['offset-rotate', rotate ?? 'auto'],
+    ['offset-anchor', anchor],
+  ];
+}
+
+/** Whether an `offset-rotate` is its initial value: `auto` at no angle. */
+function rotateInitial(rotate: string): boolean {
+  const [mode, angle] = rotate.split(' ');
+  return mode === 'auto' && (angle === undefined || parseFloat(angle) === 0);
+}
+
+/**
+ * `offset` from its longhands as `el.style` keeps them, as Chromium writes
+ * it: the position where it is not `normal`, the path where it or what
+ * follows it is said, the distance and the rotation where they are not
+ * their initial values, and the anchor after a `/` where it is not
+ * `auto`; '' where they are no value of the shorthand's.
+ */
+export function offsetComposed(
+  longhand: (name: string) => string | null,
+): string {
+  const values = OFFSET_LONGHANDS.map(longhand);
+  if (values.some((v) => v === null || /var\(/i.test(v))) return '';
+  const [position, path, distance, rotate, anchor] = values as string[];
+  const wide = /^(?:inherit|initial|unset|revert|revert-layer|revert-rule)$/i;
+  if (values.some((v) => wide.test(v!))) {
+    return values.every((v) => v === position) ? position : '';
+  }
+  const out: string[] = [];
+  if (position !== 'normal') out.push(position);
+  const distanceSaid = distance !== '0px';
+  const rotateSaid = !rotateInitial(rotate);
+  if (path !== 'none' || distanceSaid || rotateSaid) out.push(path);
+  if (distanceSaid) out.push(distance);
+  if (rotateSaid) out.push(rotate);
+  if (!out.length) out.push(position);
+  if (anchor !== 'auto') out.push('/', anchor);
+  return out.join(' ');
 }

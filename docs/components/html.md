@@ -7094,6 +7094,8 @@ for its tracks (3.2), and its items size them in its place: where it has a
 line of its own, in the lanes it spans, with its margin, border and padding at
 its edges, and where the lanes place it, each wherever it could go in any of
 them (3.4.1), its lines then taking none of the lanes' names.
+Once placed, it is laid out in the lanes it was placed in, sized, so an item
+of it sized by its row is sized by the lane it went to and not the first.
 The other way round, a grid lanes container that is an item of a grid, or of
 grid lanes, with `subgrid` on its lanes' axis subgrids its parent there: its
 lanes are the parent's tracks over its span, with their lines' names and the
@@ -8052,6 +8054,10 @@ height nothing.
 - `translate`
 - `rotate` and `scale` (CSS Transforms 1 and 2), about `transform-origin`, and
   the functions out of the plane of the page with them (see below).
+- a motion path (CSS Motion Path 1): `offset-path`, `offset-distance`,
+  `offset-rotate`, `offset-position` and `offset-anchor`, and the `offset`
+  shorthand, which sets all five and reads back from them as Chromium writes
+  it.
 
 A transform is no part of layout: the box is laid out as though it had none,
 moved by the translation its transform comes to — `translate(-50%, -50%)`,
