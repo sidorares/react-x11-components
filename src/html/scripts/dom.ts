@@ -686,25 +686,47 @@ export function installDom(
     try {
       message =
         error && typeof error === 'object' && 'message' in error
-          ? `${error.name ?? 'Error'}: ${error.message}`
+          ? `${readOf(error, 'name') ?? 'Error'}: ${readOf(error, 'message')}`
           : String(error);
     } catch {
       message = 'an exception that could not be read';
     }
-    let stack = '';
-    try {
-      stack = typeof error?.stack === 'string' ? error.stack : '';
-    } catch {}
+    const stack = stackOf(error);
     return { message, text: stack || message };
+  };
+  /** A property of what was thrown, read as reporting it reads one: an
+   *  error's as it has it, and anything else's only where it is a value,
+   *  since reporting an exception runs none of a page's getters (WPT's
+   *  reporterror "doesn't invoke getters"). */
+  const isErrorValue: (value: Any) => boolean =
+    typeof (Error as Any).isError === 'function'
+      ? (Error as Any).isError
+      : (value: Any) => value instanceof Error;
+  const readOf = (error: Any, key: string): Any => {
+    if (isErrorValue(error)) return error[key];
+    for (let at = error; at; at = Object.getPrototypeOf(at)) {
+      const own = Object.getOwnPropertyDescriptor(at, key);
+      if (own) return 'value' in own ? own.value : undefined;
+    }
+    return undefined;
+  };
+  /** What was thrown's stack, or ''. */
+  const stackOf = (error: Any): string => {
+    if (!error || (typeof error !== 'object' && typeof error !== 'function')) {
+      return '';
+    }
+    try {
+      const stack = readOf(error, 'stack');
+      return typeof stack === 'string' ? stack : '';
+    } catch {
+      return '';
+    }
   };
   /** An error event's fields for what was thrown: its message, and where
    *  it was thrown, as its stack's first frame says. */
   const errorInit = (error: Any, prefix = '', made = false): Any => {
     const { message } = describe(error);
-    let stack = '';
-    try {
-      stack = typeof error?.stack === 'string' ? error.stack : '';
-    } catch {}
+    const stack = stackOf(error);
     const own = frameOf(stack);
     // no frame of its own: the script running now, `reportError(1)`'s
     const at = own ?? frameNow();
@@ -1342,7 +1364,9 @@ export function installDom(
     constructor(type: string, init: Any = {}) {
       super(type, init);
       this.message = String(init.message ?? '');
-      this.error = init.error ?? null;
+      // `any error`, with no default: undefined where none is given, and
+      // null only where null is (HTML 8.1.6.1)
+      this.error = init.error;
       this.filename = String(init.filename ?? '');
       this.lineno = Number(init.lineno ?? 0);
       this.colno = Number(init.colno ?? 0);
@@ -1353,6 +1377,12 @@ export function installDom(
     readonly promise: Any;
     readonly reason: Any;
     constructor(type: string, init: Any = {}) {
+      // its init's `promise` is required (HTML 8.1.6.3)
+      if (init?.promise === undefined) {
+        throw new TypeError(
+          "Failed to construct 'PromiseRejectionEvent': Failed to read the 'promise' property from 'PromiseRejectionEventInit': Required member is undefined.",
+        );
+      }
       super(type, init);
       this.promise = init.promise;
       this.reason = init.reason;
@@ -1501,9 +1531,44 @@ export function installDom(
       this.origin = String(init.origin ?? '');
       this.lastEventId = String(init.lastEventId ?? '');
       this.source = init.source ?? null;
-      this.ports = Array.from(init.ports ?? []);
+      this.ports = messagePorts(
+        init.ports === undefined ? [] : init.ports,
+        'construct',
+      );
+    }
+    // HTML 9.2.1's legacy initializer, its arguments the dictionary's
+    // defaults where left out
+    initMessageEvent(
+      type: Any,
+      bubbles: Any = false,
+      cancelable: Any = false,
+      data: Any = null,
+      origin: Any = '',
+      lastEventId: Any = '',
+      source: Any = null,
+      ports: Any = [],
+    ): void {
+      const list = messagePorts(ports, 'execute');
+      if (this._phase !== NONE) return;
+      (this as Any).initEvent(type, bubbles, cancelable);
+      const self = this as Any;
+      self.data = data;
+      self.origin = str(origin);
+      self.lastEventId = str(lastEventId);
+      self.source = source;
+      self.ports = list;
     }
   }
+  /** A `MessageEvent`'s ports, a `FrozenArray<MessagePort>`: a sequence of
+   *  null is no sequence (Web IDL 3.2.24). */
+  const messagePorts = (ports: Any, verb: string): Any[] => {
+    if (ports === null || typeof ports !== 'object') {
+      throw new TypeError(
+        `Failed to ${verb} ${verb === 'construct' ? "'MessageEvent'" : "'initMessageEvent' on 'MessageEvent'"}: The provided value cannot be converted to a sequence.`,
+      );
+    }
+    return Object.freeze(Array.from(ports)) as Any[];
+  };
   /** A message as a port, a window, a worker or a channel delivers it: its
    *  `data` what was posted, `undefined` as much as anything, where a page's
    *  `new MessageEvent` reads an `undefined` member as none and makes it
@@ -47634,7 +47699,7 @@ export function installDom(
       try {
         handled = !dispatch(
           windowTarget,
-          new ErrorEvent('error', { message, cancelable: true }),
+          new ErrorEvent('error', { message, error: null, cancelable: true }),
         );
       } catch {
       } finally {
