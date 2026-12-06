@@ -6830,6 +6830,8 @@ An item's grid area is its containing block, so a relatively positioned item's
 percentage offsets are of its area, across as well as down (CSS Grid 1, 6.2).
 A grid with no item in its flow and no explicit track on an axis has no track
 on it, whatever its `grid-auto-columns` or `grid-auto-rows` say.
+Such an axis still has its one line, at the start of its content box, which an
+absolutely positioned box may be placed from.
 It sizes its columns and its rows by the track sizing algorithm: an item
 spanning several tracks grows the ones its content sizes, and the `fr` rows of
 a grid with a height or a `min-height` fill it, which puts a page's footer at
