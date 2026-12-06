@@ -15396,16 +15396,17 @@ export class DomHost {
       if (scripted) this._goLive(doc);
       return;
     }
-    // what in it is `autofocus`, the top-level document's candidates
-    if (!this._autofocused) {
-      this._noteFrameAutofocus(
-        doc,
-        DomUtils.findAll(
-          (el) => el.attribs.autofocus !== undefined,
-          doc.children,
-        ),
-      );
-    }
+    // what in it is `autofocus`, the top-level document's candidates, and
+    // none the view that draws it takes for itself
+    this._noteFrameAutofocus(
+      doc,
+      this._autofocused
+        ? []
+        : DomUtils.findAll(
+            (el) => el.attribs.autofocus !== undefined,
+            doc.children,
+          ),
+    );
     // its window and session, before any script reads `contentWindow`, so
     // a parent setting `src` next still pushes onto this document's history
     if (this.entries && this._loadsFrame(frame)) {
@@ -16102,10 +16103,13 @@ export class DomHost {
    * whose target is the top-level document): at the end of its list, after
    * anything already in it. None where `doc`'s sandbox holds back what
    * happens by itself, or a document between it and the top-level one is
-   * of another origin.
+   * of another origin. Its autofocus is then the top-level document's
+   * alone, so it is done with for the `<Html>` that draws it, whose own
+   * autofocus of a control raced the flush and took no target element into
+   * account (`setAutofocusProcessed`).
    */
   private _noteFrameAutofocus(doc: Document, found: Element[]): void {
-    if (this._autofocused || !found.length || this._s.realms.has(doc)) return;
+    if (this._s.realms.has(doc)) return;
     if ((this._s.sandboxes.get(doc) ?? 0) & SB_AUTOMATIC) return;
     const top = this._topOf(doc);
     if (top === doc || this._realmOf(top) !== this) return;
@@ -16115,6 +16119,8 @@ export class DomHost {
     for (let at = this._frameParent(doc); at; at = this._frameParent(at)) {
       if (this._originOfDocument(at) !== origin) return;
     }
+    setAutofocusProcessed(doc);
+    if (this._autofocused || !found.length) return;
     const list = this._autofocusList();
     for (const el of found) {
       const at = list.indexOf(el);
