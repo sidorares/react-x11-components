@@ -99,6 +99,7 @@ import {
   rangeValue,
   selectOf,
   setIndeterminate,
+  selectNone,
   setSelectedness,
   setUserValidity,
   shownText,
@@ -2439,6 +2440,9 @@ function setSelectedOption(el: Element, value: string): HtmlChange[] {
       changes.push(...setSelectedness(option, false, false));
   }
   if (found) changes.push(...setSelectedness(found, true, true));
+  // and with none of the value, none is selected, which a drop-down box
+  // shows as nothing (HTML 4.10.7, `value`'s setter)
+  else selectNone(el);
   return changes;
 }
 

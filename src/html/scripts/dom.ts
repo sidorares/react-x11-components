@@ -16934,12 +16934,14 @@ export function installDom(
   const chosenOptions = (select: Any): Any[] => {
     const options = optionsIn(select);
     const ids = str(call('selectedness', select._id) ?? '');
-    const on = new Set(ids ? ids.split(',').map(Number) : []);
+    // `-` is a select a script left with none selected (`selectNone`)
+    const none = ids === '-';
+    const on = new Set(ids && !none ? ids.split(',').map(Number) : []);
     const marked = options.filter((o) => on.has(o._id));
     if (select.multiple) return marked;
     const chosen =
       marked[marked.length - 1] ??
-      (Number(select.getAttribute('size')) > 1
+      (none || Number(select.getAttribute('size')) > 1
         ? null
         : options.find((o) => !o.disabled));
     return chosen ? [chosen] : [];

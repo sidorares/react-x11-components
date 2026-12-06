@@ -18198,6 +18198,48 @@ test('an option’s text is the text it holds but what a script in it holds, HTM
   );
 });
 
+test('a select a script leaves with no option selected has none, until a reset, a change of its options or an option asks for one', async () => {
+  // HTML 4.10.7, the `value` and `selectedIndex` setters and the
+  // selectedness setting algorithm (WPT's select-value-selectedOption,
+  // select-selectedOptions and selected-index)
+  const doc = await hosted(
+    '<form id="f"><select id="s" name="s"><option>one</option><option>two</option></select></form>' +
+      '<p id="out"></p><script>' +
+      'var s = document.getElementById("s"), r = [];' +
+      'var state = function () { return [s.value, s.selectedIndex, s.selectedOptions.length, s.options[0].selected].join(" "); };' +
+      'var held = s.selectedOptions;' +
+      's.value = "nothing"; r.push(state(), held.length, new FormData(document.getElementById("f")).has("s"));' +
+      's.value = "two"; r.push(state());' +
+      's.value = null; r.push(state());' +
+      // a reset runs the selectedness setting algorithm, which selects the first
+      'document.getElementById("f").reset(); r.push(state(), held.length);' +
+      's.selectedIndex = -1; r.push(state());' +
+      // an option asking for a reset, and one put in, do too
+      's.options[1].selected = false; r.push(state());' +
+      's.selectedIndex = -1; s.append(new Option("three")); r.push(state());' +
+      's.selectedIndex = -1; s.options[2].remove(); r.push(state());' +
+      'document.getElementById("out").textContent = JSON.stringify(r);' +
+      '</script>',
+  );
+  assert.deepEqual(
+    JSON.parse(doc.text('out')),
+    [
+      ' -1 0 false',
+      0,
+      false,
+      'two 1 1 false',
+      ' -1 0 false',
+      'one 0 1 true',
+      1,
+      ' -1 0 false',
+      'one 0 1 true',
+      'one 0 1 true',
+      'one 0 1 true',
+    ],
+    doc.logs.join('\n'),
+  );
+});
+
 test("an option's selectedness is its own, its selected attribute its default once a script or a select set it, and a reset puts the defaults back", async () => {
   // WPT option-selected, select-setter-dirtiness, select-ask-for-reset,
   // option-selectedness-script-mutation, reset-form-2
