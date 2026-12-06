@@ -181,7 +181,7 @@ metric(
   },
 );
 
-test('HTML isolates what has a dir of its own, and a <bdo> overrides', async () => {
+test('HTML isolates what has a dir of its own and a <bdi>, and a <bdo> overrides', async () => {
   const { node } = await render(
     '<p id="a" dir="rtl">x</p><span id="b" dir="ltr">y</span>' +
       '<bdi id="c">z</bdi><bdo id="d" dir="rtl">w</bdo>',
@@ -190,10 +190,12 @@ test('HTML isolates what has a dir of its own, and a <bdo> overrides', async () 
   const of = (id: string) =>
     (boxOf(el, id) as unknown as { style: { unicodeBidi: string } }).style
       .unicodeBidi;
+  // a <bdi> is isolated, its direction its text's (HTML 15.3.5), where it
+  // was plaintext, which comes to the same for a run of one paragraph
   assert.deepStrictEqual(['a', 'b', 'c', 'd'].map(of), [
     'isolate',
     'isolate',
-    'plaintext',
+    'isolate',
     'isolate-override',
   ]);
 });

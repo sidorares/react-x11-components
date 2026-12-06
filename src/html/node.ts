@@ -1546,6 +1546,18 @@ interface RasterPixels {
   data: Uint8Array | Uint8ClampedArray;
 }
 
+/** A details' `::details-content` box where it skips what it holds, shut
+ *  (the UA sheet's `content-visibility: hidden`), or null. */
+function skippingContent(box: Box): Box | null {
+  if (box.el?.name !== 'details') return null;
+  for (const child of box.children) {
+    if (child.pseudo === 'details-content') {
+      return child.style.skipsContents ? child : null;
+    }
+  }
+  return null;
+}
+
 /** How many boxes `_drawsNothing` looks through under one that draws
  *  nothing before it takes it for one that draws something. */
 const DRAWS_NOTHING_WALK = 2000;
@@ -14667,7 +14679,10 @@ export class HtmlViewNode extends Node {
         between.push(at);
         continue;
       }
-      if (!box.style.skipsContents) return null;
+      // a shut details skips what it holds but its summary in its
+      // `::details-content`, a box no element's, which a summary in it has a
+      // box of its own past
+      if (!box.style.skipsContents && !skippingContent(box)) return null;
       holder = at;
       break;
     }
@@ -14682,7 +14697,8 @@ export class HtmlViewNode extends Node {
    *  (`_skippedBoxOf`). */
   private _layOutSkipped(box: Box, holder: Element): BoxTree | null {
     const style = this._styleOf(holder);
-    if (!style || !containmentApplies(box, CONTAIN_SIZE)) return null;
+    const skipping = skippingContent(box) ?? box;
+    if (!style || !containmentApplies(skipping, CONTAIN_SIZE)) return null;
     // a frame's turned sides are no style the cascade gives (`framedStyle`)
     if (this._tree?.vertical) return null;
     const parent = flatParentOf(holder);

@@ -1042,6 +1042,29 @@ test("what content-visibility: hidden skips is laid out for a page's read of it"
   assert.strictEqual(boxOf(el, 'outer').height, 4);
 });
 
+test("what a shut details holds is laid out for a page's read, as its ::details-content skips it", async () => {
+  // WPT's closed-details-layout-apis: the UA sheet's content-visibility:
+  // hidden is the details-content's, a box no element's, and a read of
+  // what it holds stopped at the details, whose box skips nothing, and
+  // answered nothing. Laid out under the summary, at its own size
+  const { node } = await render(
+    '<style>body{margin:0}summary{height:20px}</style>' +
+      '<details id="d"><summary>s</summary>' +
+      '<div id="inner" style="width:100px;height:60px"></div></details>' +
+      '<p id="after" style="margin:0">after</p>',
+  );
+  const el = view(node);
+  const rect = (id: string) => el.elementRect(findById(el.document, id)!);
+  assert.deepStrictEqual(rect('inner'), {
+    x: 0,
+    y: 20,
+    width: 100,
+    height: 60,
+  });
+  // and it moves nothing after the details, which stays shut
+  assert.strictEqual(rect('after')!.y, 20);
+});
+
 test('a scroll container content-visibility: hidden skips scrolls as it would, laid out for the read', async () => {
   // WPT's content-visibility-hidden-scrollTop-left-width-height: a page
   // scrolls it and reads where it came to, and how far it reaches

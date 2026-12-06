@@ -279,6 +279,27 @@ test("a cell's content takes its percentages of the height its rows give it, whe
   assert.strictEqual(boxOf(el, 'c').height, 30, 'no height to take');
 });
 
+test('border-spacing clamps a calculation that comes to less than nothing, and refuses a negative length', async () => {
+  // CSS Values 4, 10.12: a math function out of a property's range is
+  // clamped to it, and a negative length is no value (WPT's
+  // css-tables/parsing/border-spacing-computed)
+  const { node } = await render(
+    '<style>body{margin:0}td{padding:0;width:10px;height:10px}' +
+      'table{font-size:40px}#a{border-spacing:calc(10px + 0.5em) ' +
+      'calc(10px - 0.5em)}#b{border-spacing:4px;border-spacing:-2px 6px}' +
+      '</style>' +
+      '<table id="a"><tr><td id="a1"></td><td id="a2"></td></tr>' +
+      '<tr><td id="a3"></td><td></td></tr></table>' +
+      '<table id="b"><tr><td id="b1"></td><td id="b2"></td></tr></table>',
+  );
+  const el = view(node);
+  assert.strictEqual(boxOf(el, 'a1').x, 30, 'across: 30px');
+  assert.strictEqual(boxOf(el, 'a2').x - boxOf(el, 'a1').x, 40);
+  assert.strictEqual(boxOf(el, 'a3').y - boxOf(el, 'a1').y, 10, 'down: 0');
+  // the second declaration is dropped, and the first stands
+  assert.strictEqual(boxOf(el, 'b2').x - boxOf(el, 'b1').x, 14);
+});
+
 test('a cell of a table with a height of its own sizes a scroll container that takes a percentage of its height to its least height, while that height is not known', async () => {
   // Blink's `IsRestrictedBlockSizeTableCellChild` (WPT's
   // percentage-sizing-of-table-cell-007 and the last case of
