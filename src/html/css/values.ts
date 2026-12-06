@@ -132,7 +132,9 @@ export interface UnitContext {
   remRead?: () => void;
   /** The content box of the element's nearest size container of an axis,
    *  in device pixels, for `cqw`, `cqh` and their kin (CSS Conditional 5,
-   *  3.4) — the viewport's where there is none. Absent, the viewport's. */
+   *  3.4) — the viewport's where there is none. Absent, the viewport's. The
+   *  axis is physical: `inline` is the width and `block` the height, which
+   *  `cqi` and `cqb` take by the element's writing mode. */
   cq?: (axis: 'inline' | 'block') => number;
   /** Device pixels per CSS pixel — the display scale, times the
    *  element's `zoom`s (`zoom`). */
@@ -384,15 +386,18 @@ function unitScale(unit: string, ctx: UnitContext): number {
     case 'vmax':
       ctx.viewport?.('vmax');
       return Math.max(ctx.vw, ctx.vh) / 100;
-    // a hundredth of the nearest size container's content box in an axis,
-    // the width being the inline one, as every document here is laid out
-    // horizontally
+    // a hundredth of the nearest size container's content box in an axis:
+    // `cqw` and `cqh` its width and height, `cqi` and `cqb` the element's
+    // own inline and block axes, which are its height and width in a
+    // vertical writing mode (CSS Conditional 5, 3.4)
     case 'cqw':
-    case 'cqi':
       return containerAxis(ctx, 'inline') / 100;
     case 'cqh':
-    case 'cqb':
       return containerAxis(ctx, 'block') / 100;
+    case 'cqi':
+      return containerAxis(ctx, ctx.vertical?.() ? 'block' : 'inline') / 100;
+    case 'cqb':
+      return containerAxis(ctx, ctx.vertical?.() ? 'inline' : 'block') / 100;
     case 'cqmin':
       return (
         Math.min(containerAxis(ctx, 'inline'), containerAxis(ctx, 'block')) /

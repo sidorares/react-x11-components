@@ -10733,6 +10733,13 @@ size container's content box that has the axis, or the viewport's where none
 has.
 A container unit passes over a container whose box takes no size containment,
 to the next one out.
+`inline-size` and `block-size` in a query are the container's own axes, so in
+a vertical writing mode `inline-size` is its height, and an `inline-size`
+container there answers for its height alone: a query of its `width` goes to
+the next container out.
+`cqw` and `cqh` are a width and a height, from the nearest container that
+answers for that axis, and `cqi` and `cqb` the element's own inline and block
+axes, or the container's in a query's prelude.
 A container's size is layout's, so a query is answered for the size the last
 layout gave its container: the first layout of a document whose queries hold
 is followed by a second, for the elements they answer for, and each level of
