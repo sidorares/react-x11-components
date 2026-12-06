@@ -12135,6 +12135,8 @@ is not loaded, and falls back on the keyword its list ends with, which CSS
 UI 4 requires: a `cursor` with no keyword after its images, or one no list
 names (`cursor: bogus`), is dropped, as a browser drops it, and the cursor
 before it stands.
+`getComputedStyle` writes each of its images as `background-image` writes
+one, a `url()` as a string, `url()` itself as `url("")`.
 
 **What is under the pointer is what was painted there last**, for the
 cursor and the hover. `elementAt` and `hrefAt` lay out first a document
