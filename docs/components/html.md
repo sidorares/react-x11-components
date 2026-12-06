@@ -10698,6 +10698,9 @@ of the screen a page is shown on, which a browser may answer with its
 viewport's, and a document drawn into an element has no screen of its own, so
 a phone sheet under `(max-device-width: 700px)` applies where the element is
 that narrow and not otherwise.
+A frame's document the page's realm holds is answered with the page's, which
+its `screen.width` reads, and not with the frame's: a frame's `device-width`
+is the screen's, as the page's is, and its `device-aspect-ratio` the same.
 A media query list a page reads — `matchMedia(q).media`, a `MediaList`, a
 `@media` rule's `conditionText` — is as CSSOM serializes it (`media-text.ts`):
 a feature `(name: value)`, a ratio `1 / 3`, a range with a space either side

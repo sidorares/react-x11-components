@@ -5902,15 +5902,25 @@ export class DomHost {
    *  worked out (`_frameComputed`), in the look a frame is styled in. */
   private _frameMedia(doc: Document, query: string): boolean {
     const size = this._frameSize(doc);
+    const page = this._seams.viewport();
     return mediaMatches(
       [parseMediaQuery(query)],
       size.width,
       FRAME_LOOK.colorScheme,
       size.height,
-      this._seams.viewport().dpr,
+      page.dpr,
       false,
       true,
+      this._screen(),
     );
+  }
+
+  /** The screen a frame's document's `device-width` and its kin are
+   *  answered from: the page's, which its `screen.width` reads, and which
+   *  is the page's viewport. */
+  private _screen(): { width: number; height: number } {
+    const page = this._seams.viewport();
+    return { width: page.width, height: page.height };
   }
 
   /**
@@ -16752,7 +16762,8 @@ export class DomHost {
     // its viewport is the frame's content box, where the frame is drawn:
     // Acid3's media queries ask a frame of 0 by 0, then of 100 by 100
     const size = this._frameSize(doc);
-    const key = `${size.width}x${size.height}\u0000${styles
+    const screen = this._screen();
+    const key = `${size.width}x${size.height} ${screen.width}x${screen.height}\u0000${styles
       .map(({ text, media }) => `${media}\u0001${text}`)
       .join('\u0000')}`;
     let kept = this._frameStyles.get(doc);
@@ -16790,6 +16801,7 @@ export class DomHost {
         isQuirksDocument(doc),
       );
       cascade.frameElement = this._frameOf.get(doc) ?? null;
+      cascade.screen = screen;
       // and the timeline its animations run on, which outlives a cascade
       // made again for other sheets or another size, as a document's does
       kept = {

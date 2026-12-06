@@ -429,6 +429,17 @@ export interface MediaCondition {
    *  is landscape where the width is the greater. */
   minAspect?: number;
   maxAspect?: number;
+  /** The screen's, as `min`, `max` and the aspect bounds are the
+   *  viewport's: `device-width`, `device-height` and `device-aspect-ratio`,
+   *  the Web-exposed screen area's (Media Queries 4, appendix A), which is
+   *  the viewport where nothing says what the screen is (`mediaMatches`'
+   *  `screen`). A frame's document is answered with the page's. */
+  minDevice?: number;
+  maxDevice?: number;
+  minDeviceHeight?: number;
+  maxDeviceHeight?: number;
+  minDeviceAspect?: number;
+  maxDeviceAspect?: number;
   /** `prefers-color-scheme`, answered from the palette in force. */
   scheme?: 'light' | 'dark';
   /** `prefers-reduced-motion`, answered from the desktop's setting
@@ -635,12 +646,28 @@ export function parseStylesheet(
    *  widths it changes its mind at, and whether it reads the height. */
   const note = (conditions: MediaCondition[]): void => {
     for (const c of conditions) {
-      if (c.min !== undefined) breakpoints.add(c.min);
-      if (c.max !== undefined) breakpoints.add(c.max + MAX_EDGE);
-      if (c.minHeight !== undefined || c.maxHeight !== undefined) {
+      // the screen's, which is the viewport where the document is drawn
+      // at the top, as `device-width` is a page's
+      for (const at of [c.min, c.minDevice]) {
+        if (at !== undefined) breakpoints.add(at);
+      }
+      for (const at of [c.max, c.maxDevice]) {
+        if (at !== undefined) breakpoints.add(at + MAX_EDGE);
+      }
+      if (
+        c.minHeight !== undefined ||
+        c.maxHeight !== undefined ||
+        c.minDeviceHeight !== undefined ||
+        c.maxDeviceHeight !== undefined
+      ) {
         sheet.readsHeight = true;
         (sheet.sized ??= []).push(c);
-      } else if (c.minAspect !== undefined || c.maxAspect !== undefined) {
+      } else if (
+        c.minAspect !== undefined ||
+        c.maxAspect !== undefined ||
+        c.minDeviceAspect !== undefined ||
+        c.maxDeviceAspect !== undefined
+      ) {
         sheet.readsHeight = true;
         sheet.readsWidth = true;
         (sheet.sized ??= []).push(c);
@@ -3341,19 +3368,16 @@ const MAX_EDGE = 1 / 64;
 const RATIO_EDGE = 2 ** -30;
 
 /**
- * The media features that are the viewport's width and its height here.
- * `device-width` and `device-height` are the Web-exposed screen area's
- * (Media Queries 4, appendix A), which a user agent may answer with the
- * viewport's (CSSOM View 2.3), and a document drawn into an element has no
- * screen of its own to answer with. Deprecated, and still what a page from
- * before `width` asks with: DuckDuckGo Lite's phone sheet is
+ * The media features a range is read on: the viewport's width and height,
+ * and the screen's. `device-width` and `device-height` are the Web-exposed
+ * screen area's (Media Queries 4, appendix A), which a user agent may answer
+ * with the viewport's (CSSOM View 2.3), as a page's are here, and a frame's
+ * document with the page's (`mediaMatches`' `screen`). Deprecated, and still
+ * what a page from before `width` asks with: DuckDuckGo Lite's phone sheet is
  * `(max-device-width: 700px)`, and a query that went unread held, so a
  * desktop window got the phone's 12px dropdowns.
  */
-const VIEWPORT_SIDES = {
-  width: new Set(['width', 'device-width']),
-  height: new Set(['height', 'device-height']),
-};
+type RangeSide = 'width' | 'height' | 'device-width' | 'device-height';
 
 /**
  * A width range in Media Queries 4's syntax — `(width >= 48rem)`, `(60rem >
@@ -3363,13 +3387,12 @@ const VIEWPORT_SIDES = {
  */
 function widthRange(
   term: string,
-  feature: 'width' | 'height' = 'width',
+  feature: RangeSide = 'width',
 ): { min?: number; max?: number } | null {
   const inner = /^\(\s*(.*?)\s*\)$/.exec(term)?.[1];
   if (!inner || !/[<>=]/.test(inner)) return null;
   const parts = inner.split(/\s*(<=|>=|<|>|=)\s*/);
-  const isWidth = (part: string) =>
-    VIEWPORT_SIDES[feature].has(part.toLowerCase());
+  const isWidth = (part: string) => part.toLowerCase() === feature;
   const out: { min?: number; max?: number } = {};
   // `width OP value`, with the operator read from the width's side
   const bound = (op: string, value: string): boolean => {
@@ -3456,9 +3479,11 @@ function featureRange(
     return holds;
   }
   const ratio = name.endsWith('aspect-ratio');
-  const [lo, hi]: [Bound, Bound] = ratio
-    ? ['minAspect', 'maxAspect']
-    : ['minResolution', 'maxResolution'];
+  const [lo, hi]: [Bound, Bound] = !ratio
+    ? ['minResolution', 'maxResolution']
+    : name.startsWith('device-')
+      ? ['minDeviceAspect', 'maxDeviceAspect']
+      : ['minAspect', 'maxAspect'];
   let out: MediaCondition = {};
   for (const [op, value] of tests) {
     const n = ratio ? ratioOf(value) : resolutionOf(value, false);
@@ -4974,12 +4999,21 @@ type Bound =
   | 'minResolution'
   | 'maxResolution'
   | 'minAspect'
-  | 'maxAspect';
+  | 'maxAspect'
+  | 'minDevice'
+  | 'maxDevice'
+  | 'minDeviceHeight'
+  | 'maxDeviceHeight'
+  | 'minDeviceAspect'
+  | 'maxDeviceAspect';
 const BOUNDS: [Bound, Bound, number][] = [
   ['min', 'max', MAX_EDGE],
   ['minHeight', 'maxHeight', MAX_EDGE],
   ['minResolution', 'maxResolution', RATIO_EDGE],
   ['minAspect', 'maxAspect', RATIO_EDGE],
+  ['minDevice', 'maxDevice', MAX_EDGE],
+  ['minDeviceHeight', 'maxDeviceHeight', MAX_EDGE],
+  ['minDeviceAspect', 'maxDeviceAspect', RATIO_EDGE],
 ];
 
 /** Two runs of tests as one, or null where nothing passes both. */
@@ -5039,7 +5073,15 @@ function bounded(bound: Bound, value: number): MediaCondition {
 
 /** The size features: the viewport's width and height, bare, `min-` or
  *  `max-`, the device's as well. */
-const SIZE_FEATURES = /^(min-|max-)?(?:device-)?(width|height)$/;
+const SIZE_FEATURES = /^(min-|max-)?(device-)?(width|height)$/;
+
+/** The sides a range is read on besides the viewport's width, each with
+ *  the bounds it sets. */
+const OTHER_SIDES: [RangeSide, Bound, Bound][] = [
+  ['height', 'minHeight', 'maxHeight'],
+  ['device-width', 'minDevice', 'maxDevice'],
+  ['device-height', 'minDeviceHeight', 'maxDeviceHeight'],
+];
 
 /**
  * A feature in parentheses, answered: the bounds it sets, true or false
@@ -5051,11 +5093,12 @@ function featureTest(term: string): MediaCondition | boolean | null {
   // `(width >= 48rem)`, `(40rem <= width < 60rem)`
   const widths = widthRange(term);
   if (widths) return widths;
-  const heights = widthRange(term, 'height');
-  if (heights) {
+  for (const [side, lo, hi] of OTHER_SIDES) {
+    const range = widthRange(term, side);
+    if (!range) continue;
     const out: MediaCondition = {};
-    if (heights.min !== undefined) out.minHeight = heights.min;
-    if (heights.max !== undefined) out.maxHeight = heights.max;
+    if (range.min !== undefined) out[lo] = range.min;
+    if (range.max !== undefined) out[hi] = range.max;
     return out;
   }
   const range = featureRange(term);
@@ -5083,15 +5126,20 @@ function featureTest(term: string): MediaCondition | boolean | null {
   if (size) {
     // The viewport's height is answered live as its width is: a design that
     // sets its heading's size by the window's height took the tallest
-    // step's at every height. `device-` is the viewport's too: the screen
-    // an element is drawn on is the element's box. A size that is no
+    // step's at every height. `device-` is the screen's, which a page's
+    // viewport answers for and a frame's page's does. A size that is no
     // length is a value the feature does not take: `(min-width:0\0)`, the
     // hack that kept a block for Internet Explorer 9 and 10, held here as a
     // query that asked nothing, and its rules applied.
     const px = parseLength(value, ZERO_UNITS);
     if (typeof px !== 'number') return null;
-    const [lo, hi]: [Bound, Bound] =
-      size[2] === 'width' ? ['min', 'max'] : ['minHeight', 'maxHeight'];
+    const [lo, hi]: [Bound, Bound] = size[2]
+      ? size[3] === 'width'
+        ? ['minDevice', 'maxDevice']
+        : ['minDeviceHeight', 'maxDeviceHeight']
+      : size[3] === 'width'
+        ? ['min', 'max']
+        : ['minHeight', 'maxHeight'];
     const out: MediaCondition = {};
     if (size[1] !== 'max-') out[lo] = px;
     if (size[1] !== 'min-') out[hi] = px;
@@ -5143,8 +5191,11 @@ function featureTest(term: string): MediaCondition | boolean | null {
     const ratio = ratioOf(value);
     if (ratio === null) return null;
     const out: MediaCondition = {};
-    if (!key.startsWith('max-')) out.minAspect = ratio;
-    if (!key.startsWith('min-')) out.maxAspect = ratio;
+    const [lo, hi]: [Bound, Bound] = key.includes('device-')
+      ? ['minDeviceAspect', 'maxDeviceAspect']
+      : ['minAspect', 'maxAspect'];
+    if (!key.startsWith('max-')) out[lo] = ratio;
+    if (!key.startsWith('min-')) out[hi] = ratio;
     return out;
   }
   if (RESOLUTION_FEATURES.has(key)) {
@@ -5443,6 +5494,7 @@ const BOOLEAN_TRUE = new Set([
   'device-width',
   'device-height',
   'aspect-ratio',
+  'device-aspect-ratio',
   'orientation',
   'prefers-color-scheme',
 ]);
@@ -5576,8 +5628,13 @@ export function mediaMatches(
   /** Whether the host runs the document's scripts: what `scripting` is
    *  answered from. */
   scripting = false,
+  /** The screen's size in CSS pixels, which the `device-` features are
+   *  answered from; the viewport's where none is given. */
+  screen: { width: number; height: number } | null = null,
 ): boolean {
   if (!media) return true;
+  const deviceWidth = screen ? screen.width : width;
+  const deviceHeight = screen ? screen.height : height;
   for (const block of media) {
     let any = false;
     for (const c of block) {
@@ -5594,6 +5651,16 @@ export function mediaMatches(
         (c.minAspect === undefined || width >= c.minAspect * height) &&
         (c.maxAspect === undefined || width <= c.maxAspect * height) &&
         (c.maxResolution === undefined || resolution <= c.maxResolution) &&
+        (c.minDevice === undefined || deviceWidth >= c.minDevice) &&
+        (c.maxDevice === undefined || deviceWidth <= c.maxDevice) &&
+        (c.minDeviceHeight === undefined ||
+          deviceHeight >= c.minDeviceHeight) &&
+        (c.maxDeviceHeight === undefined ||
+          deviceHeight <= c.maxDeviceHeight) &&
+        (c.minDeviceAspect === undefined ||
+          deviceWidth >= c.minDeviceAspect * deviceHeight) &&
+        (c.maxDeviceAspect === undefined ||
+          deviceWidth <= c.maxDeviceAspect * deviceHeight) &&
         (c.scheme === undefined || c.scheme === scheme) &&
         (c.motion === undefined || (c.motion === 'reduce') === reducedMotion) &&
         (c.scripting === undefined || (c.scripting === 'enabled') === scripting)
