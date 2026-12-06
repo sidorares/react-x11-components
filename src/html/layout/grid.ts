@@ -111,6 +111,63 @@ export function tableGrid(table: Box): TableGrid {
 }
 
 /**
+ * A column's or a column group's box, as CSS Tables 3's bounding box
+ * assignment has it: across its columns, from the left of the cells that
+ * start in its first to the right of those that end in its last, and down
+ * from the top of the first row to the bottom of the last, in the
+ * coordinates the cells were laid out in. Null where no cell starts or ends
+ * there. With no part, the whole grid's. What paints a column's background
+ * and what measures a `<col>` both ask this.
+ */
+export function columnArea(
+  part: Box | null,
+  layer: (Box | null)[] | null,
+  rows: Box[],
+  cells: Cell[],
+): { x: number; y: number; width: number; height: number } | null {
+  let first = 0;
+  let last = 0;
+  if (part && layer) {
+    first = layer.indexOf(part);
+    last = layer.lastIndexOf(part);
+  } else {
+    for (const cell of cells) {
+      last = Math.max(last, cell.column + cell.colSpan - 1);
+    }
+  }
+  let left = Infinity;
+  let right = -Infinity;
+  for (const cell of cells) {
+    if (cell.column === first) left = Math.min(left, cell.box.x);
+    if (cell.column + cell.colSpan - 1 === last) {
+      right = Math.max(right, cell.box.x + cell.box.width);
+    }
+  }
+  if (!(right > left)) return null;
+  const top = rows.length ? rows[0].y : 0;
+  const end = rows.length ? rows[rows.length - 1] : null;
+  const bottom = end ? end.y + end.height : 0;
+  return { x: left, y: top, width: right - left, height: bottom - top };
+}
+
+/** The box a `<col>` or a `<colgroup>` measures as (`columnArea`), or null
+ *  for any other box, or one in no table. */
+export function columnPartArea(
+  box: Box,
+): { x: number; y: number; width: number; height: number } | null {
+  const display = box.style.display;
+  const group = display === 'table-column-group';
+  if (!group && display !== 'table-column') return null;
+  let table = box.parent;
+  if (table?.style.display === 'table-column-group') table = table.parent;
+  if (table?.kind !== 'table') return null;
+  const grid = tableGrid(table);
+  const layer = group ? grid.columnGroups : grid.columnBoxes;
+  if (!layer.includes(box)) return null;
+  return columnArea(box, layer, grid.rows, grid.cells);
+}
+
+/**
  * Assign every cell a row and a column, honouring `colspan` and `rowspan`.
  * The occupancy grid is what makes a `rowspan` in an earlier row push a
  * later row's cells to the right, which is the bug every naive table
