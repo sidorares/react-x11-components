@@ -17887,7 +17887,12 @@ export function installDom(
       at instanceof HTMLAreaElement ||
       at instanceof SVGAElement ||
       at instanceof MathMLAnchorElement) &&
-    at.hasAttribute('href');
+    linkHasHref(at);
+  /** Whether a link names somewhere: its `href`, or a drawing's `<a>`'s SVG
+   *  1.1 `xlink:href` where it has none (SVG 2, 16.1). */
+  const linkHasHref = (at: Any): boolean =>
+    at.hasAttribute('href') ||
+    (at instanceof SVGAElement && at.hasAttribute('xlink:href'));
   /** An element and the elements around it, nearest first: what a click
    *  looks for its activation in, taken before its listeners run. */
   const elementPath = (target: Any): Any[] => {
@@ -50909,7 +50914,7 @@ export function installDom(
   };
 
   const followLink = (anchor: Any, userInitiated: boolean): boolean => {
-    if (!anchor.hasAttribute('href')) return true;
+    if (!linkHasHref(anchor)) return true;
     // a link in a document no longer fully active, one its frame has
     // navigated away from, goes nowhere (HTML 7.4.2.2, "follow the
     // hyperlink", step 1): clicked from the page, it sent the frame there
