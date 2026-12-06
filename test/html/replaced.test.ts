@@ -2553,6 +2553,37 @@ metric(
 );
 
 metric(
+  "a shape's pathLength scales its dash pattern and its offset, in an attribute and a rule",
+  async () => {
+    // SVG 2, 9.4.3: `pathLength` says how long the author takes the outline
+    // to be, and a dash pattern is laid along it in those units; 0 is a
+    // factor of infinity, whose first dash is all of it. `SvgView` reads
+    // nothing of it, so every dash was its length in user units
+    const { result } = await renderWithBytes(
+      '<style>body{margin:0} svg{display:block}' +
+        ' .l{stroke-dasharray:1 1}</style>' +
+        '<svg width="100" height="60">' +
+        '<path d="M0 10 H100" pathLength="10" stroke-dasharray="2 8"' +
+        ' stroke="#00aa00" stroke-width="10"/>' +
+        '<line class="l" x1="0" y1="30" x2="100" y2="30" pathLength="4"' +
+        ' stroke="#0000ff" stroke-width="10"/>' +
+        '<path d="M0 50 H100" pathLength="0" stroke-dasharray="1 9"' +
+        ' stroke="#00aa00" stroke-width="10"/></svg>',
+      {},
+    );
+    const ctx = result.ctx;
+    await expectPixel(ctx, 10, 10, '#00aa00', { message: 'a dash of 2 in 10' });
+    await expectPixel(ctx, 50, 10, '#ffffff', { message: 'and its gap' });
+    await expectPixel(ctx, 10, 30, '#0000ff', {
+      message: "a rule's, of 1 in 4",
+    });
+    await expectPixel(ctx, 35, 30, '#ffffff', { message: 'its gap' });
+    await expectPixel(ctx, 60, 30, '#0000ff', { message: 'its next dash' });
+    await expectPixel(ctx, 90, 50, '#00aa00', { message: 'a pathLength of 0' });
+  },
+);
+
+metric(
   "an ellipse's or a rectangle's radius that is auto, none or negative is its other one, and a style's geometry is drawn",
   async () => {
     // SVG 2, 10.3 and 10.4: `rx` and `ry` are `auto` initially, and a
