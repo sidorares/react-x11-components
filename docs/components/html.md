@@ -7105,6 +7105,9 @@ A length `max-width` holds a length `width` and not a percentage one, in a
 fixed table's first row too, where a `min-width` only raises it.
 The cell is then laid out at the width of the columns it spans, whatever its
 limits say (3.10.2).
+A cell with a height of its own, or one its rows make taller than its content in a table with a height of its own, lays its content out again in the height it comes to, so a child `height: 100%` fills it, as Chrome and Safari have it; with no height anywhere, such a percentage is `auto`.
+A replaced box in a cell takes its percentage of the height the cell sets, whatever its rows make of the cell.
+In a table with a height of its own, a scroll container that takes a percentage of its cell's height is its least height while that height is not known, and adds nothing to its row.
 A column's or a column group's `min-width` is the least it is, and its
 `max-width` does nothing, as in Blink: a column's outer min-content width is
 `max(min-width, width)` already.
