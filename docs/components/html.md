@@ -8884,6 +8884,12 @@ headline, with `-webkit-text-fill-color` read as the glyphs' own fill — as the
 text laid out again with no ink of its own and filled with the gradient, which
 both text engines do natively; an elliptical gradient fills it as a picture of
 itself, drawn once.
+A background with an image among its layers fills it as a picture of all of
+them, colour, images and gradients painted on a surface as the box's own
+background would be, its blending included.
+Not yet: a layer whose own `background-clip` is `text` when another's is not,
+which is painted through the text with the rest: only the first layer's
+`text` is kept.
 The text is the element's and its descendants' in flow and floating, a
 heading's inside a `<div>`, an inline-block's or a flex item's, and not an
 absolutely positioned descendant's, as CSS Backgrounds 4 has it.

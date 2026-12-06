@@ -2254,6 +2254,41 @@ test('a gradient given only a width is as tall as its box', async () => {
   );
 });
 
+metric(
+  'a background image painted through text shows in the glyphs',
+  async () => {
+    // only a gradient and a colour were drawn through text, and a layer
+    // that is an image drew nothing (WPT's
+    // clip-text-multiline-background-image): the background is now a
+    // picture of its layers, which the glyphs are filled with
+    const { result } = await renderWithBytes(
+      '<style>body{margin:0;background:#fff}span{font-size:40px;' +
+        'color:transparent;background:url(g.png);background-clip:text}' +
+        '</style><div style="width:300px;line-height:1"><span>HHHH HHHH</span>' +
+        '</div>',
+      { 'g.png': pixelsPng(4, 4, () => [0, 128, 0]) },
+    );
+    const px = await pixelsIn(result.ctx, {
+      x: 0,
+      y: 0,
+      width: 300,
+      height: 40,
+    });
+    let green = 0;
+    let other = 0;
+    for (let i = 0; i < px.length; i += 4) {
+      const white = px[i] === 255 && px[i + 1] === 255 && px[i + 2] === 255;
+      if (px[i] === 0 && px[i + 1] === 128 && px[i + 2] === 0) green += 1;
+      else if (!white && px[i + 1] < px[i]) other += 1;
+    }
+    assert.ok(green > 500, `${green} pixels of the image in the glyphs`);
+    assert.strictEqual(other, 0, 'and nothing of another colour');
+    // and none of it outside them: the gap between the words is the page
+    const gap = await pixelsIn(result.ctx, { x: 0, y: 0, width: 1, height: 1 });
+    assert.deepStrictEqual([...gap.slice(0, 3)], [255, 255, 255]);
+  },
+);
+
 test('background-clip: text and -webkit-text-fill-color are read', async () => {
   const { node } = await render(
     '<style>.clip{-webkit-background-clip:text}</style>' +

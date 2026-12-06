@@ -21032,7 +21032,15 @@ function paintClippedText(
     let fill: unknown = null;
     // where the fill is a picture of the gradient, the corner it starts at
     let origin: { x: number; y: number } | null = null;
-    if (gradient) {
+    // a background with an image in it is a picture of all its layers,
+    // painted as a box's would be, which the glyphs are filled with
+    const picture = imageLayered(style)
+      ? clipTextPicture(ctx, clip, area, options)
+      : null;
+    if (picture) {
+      fill = ctx.createPattern!(picture.surface, 'no-repeat');
+      origin = { x: picture.left, y: picture.top };
+    } else if (gradient) {
       if (!(area.width > 0 && area.height > 0)) continue;
       // the text it shows through: what the fill is drawn over
       let x0 = Infinity;
@@ -21112,8 +21120,95 @@ function paintClippedText(
       } else inkless.draw(ctx, part.x, part.y);
       ctx.restore();
     }
+    picture?.surface.destroy?.();
   }
 }
+
+/** Whether any of a background's layers is an image, not a gradient. */
+function imageLayered(style: ComputedStyle): boolean {
+  if (style.backgroundImages) {
+    return style.backgroundImages.some((image) => urlImageOf(image) !== null);
+  }
+  return !!style.backgroundImage;
+}
+
+/**
+ * A box's background as `background-clip: text` shows it, where a layer is
+ * an image: its colour and every layer painted as the box's own would be,
+ * on a surface over `area`, the box's padding box or an inline box's runs
+ * and its padding, with the box's own clips but the text. Null where no
+ * surface or pattern is had. Before, a background image painted through
+ * text drew nothing (WPT's clip-text-multiline-background-image).
+ */
+function clipTextPicture(
+  ctx: PaintContext,
+  clip: Box,
+  area: Rect,
+  options: PaintOptions,
+): { surface: Offscreen; left: number; top: number } | null {
+  if (!options.surface || !ctx.createPattern || !ctx.translate) return null;
+  const left = Math.floor(area.x);
+  const top = Math.floor(area.y);
+  const w = Math.ceil(area.x + area.width) - left;
+  const h = Math.ceil(area.y + area.height) - top;
+  if (!(w > 0 && h > 0)) return null;
+  if (w > RASTER_SIDE || h > RASTER_SIDE || w * h > RASTER_LIMIT) return null;
+  const surface = options.surface(w, h);
+  if (!surface) return null;
+  const on = surface.getContext('2d') as PaintContext;
+  const sub = onSurface(options, left, top, w, h);
+  const style = throughNoText(clip.style);
+  const frame: Frame =
+    clip.kind === 'inline'
+      ? {
+          x: area.x - options.originX,
+          y: area.y - options.originY,
+          width: area.width,
+          height: area.height,
+          captionTop: 0,
+          captionBottom: 0,
+          borderTop: 0,
+          borderRight: 0,
+          borderBottom: 0,
+          borderLeft: 0,
+          style,
+          level: clip,
+        }
+      : {
+          x: clip.x,
+          y: clip.y,
+          width: clip.width,
+          height: clip.height,
+          captionTop: clip.captionTop,
+          captionBottom: clip.captionBottom,
+          borderTop: clip.borderTop,
+          borderRight: clip.borderRight,
+          borderBottom: clip.borderBottom,
+          borderLeft: clip.borderLeft,
+          padTop: clip.padTop,
+          padRight: clip.padRight,
+          padBottom: clip.padBottom,
+          padLeft: clip.padLeft,
+          style,
+          level: clip,
+        };
+  paintLayers(on, frame, sub, frameImages(on, frame, sub));
+  return { surface, left, top };
+}
+
+/** A style whose background is painted as a box's, not through its text:
+ *  what `clipTextPicture` paints the layers with. */
+function throughNoText(style: ComputedStyle): ComputedStyle {
+  let out = NO_TEXT_CLIP.get(style);
+  if (!out) {
+    out = Object.create(style) as ComputedStyle;
+    out.backgroundClipText = false;
+    NO_TEXT_CLIP.set(style, out);
+  }
+  return out;
+}
+
+const NO_TEXT_CLIP = new WeakMap<ComputedStyle, ComputedStyle>();
 
 /** The shadows one stretch of a layout's text casts, the colour its
  *  `currentColor` is, and how much the inline boxes around the text fade
