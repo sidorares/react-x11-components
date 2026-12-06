@@ -115,6 +115,7 @@ import {
   isDefinedElement,
   isValueOf,
   isForeign,
+  notePragmaLanguage,
   isStyleOrScript,
   hostPreload,
   preloadKind,
@@ -15504,6 +15505,7 @@ export class DomHost {
         el.name === 'link' ||
         el.name === 'style' ||
         el.name === 'details' ||
+        el.name === 'meta' ||
         FRAME_TAGS.has(el.name),
       nodes as AnyNode[],
     );
@@ -15512,6 +15514,12 @@ export class DomHost {
     if (found.length) this._renderBlocking.connected(found);
     for (const el of found) {
       if (el.name === 'style') continue;
+      // a `content-language` pragma sets the document's language as it
+      // goes in, which its going leaves set (HTML 4.2.5.3)
+      if (el.name === 'meta') {
+        if (!isForeign(el)) notePragmaLanguage(el);
+        continue;
+      }
       if (el.name === 'details') {
         if (namespaceOf(el) === XHTML_NS) this._detailsInserted(el);
         continue;
