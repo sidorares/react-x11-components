@@ -4369,6 +4369,34 @@ metric(
 );
 
 metric(
+  "an inline svg's overflow attribute shows what it draws past its box, and a foreignObject sized by a percentage lays its HTML out across it",
+  async (t) => {
+    withForeignObjects(t);
+    // SVG 2, 6.6: `overflow` is a presentation attribute, over the UA
+    // sheet's `svg:not(:root) { overflow: hidden }`, and an outermost
+    // `<svg>`'s is its box's, which its drawing is cut by. It was no
+    // attribute of the cascade's, and every drawing was cut. A
+    // foreignObject's `width` is a presentation attribute too, and its HTML
+    // still laid out at the percentage of the viewport, not of itself
+    const { result } = await render(
+      ALONE +
+        '<div style="padding:10px">' +
+        '<svg width="40" height="40" overflow="visible">' +
+        '<rect width="80" height="10" fill="#ff0000"/>' +
+        '<foreignObject y="20" width="50%" height="20">' +
+        '<div style="background:#00ff00;height:20px"></div>' +
+        '</foreignObject></svg></div>',
+      200,
+    );
+    const ctx = result.ctx;
+    await expectPixel(ctx, 15, 15, '#ff0000', { message: 'inside the box' });
+    await expectPixel(ctx, 80, 15, '#ff0000', { message: 'past its right' });
+    await expectPixel(ctx, 25, 35, '#00ff00', { message: "the object's HTML" });
+    await expectPixel(ctx, 35, 35, '#ffffff', { message: 'past its half' });
+  },
+);
+
+metric(
   "a foreignObject's HTML has no canvas of its own, in a document of the other scheme",
   async (t) => {
     withForeignObjects(t);
