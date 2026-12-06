@@ -7419,6 +7419,11 @@ read back, run through the list and drawn where it was, its transform, clip,
 mask and opacity after the filter.
 `feImage` of an image file draws nothing yet, and a turned or skewed user
 space is taken by its scale.
+Where react-x11's context runs a filter graph itself (`drawFilterGraph`, Metal
+on macOS), an element of an inline drawing whose list is one `url()` is run on
+the GPU instead, from the element painted on a surface and with nothing read
+back, so nothing lags a frame; a graph with an `feImage`, or one the context
+says it cannot run, is read back as before.
 A filtered element is never lifted onto a layer of its own on macOS, nor is
 anything in it, and a `<video>` in one shows its poster, filtered, rather than
 a player — `backdrop-filter` (and `-webkit-backdrop-filter`) — a list makes a
@@ -8805,6 +8810,10 @@ from its `viewBox`, which is fitted to its box as `preserveAspectRatio` says.
 An SVG image with no `viewBox` is laid out at its own size and stretched to
 its box, along each axis it has a size on, as a raster image is and as Chrome
 draws one.
+An ellipse's `rx` or `ry` that is `auto`, missing or negative is its other
+radius, and so is a rectangle's (SVG 2, 10.3 and 10.4), and a geometry property
+in an element's `style`, `style="rx: 40px"`, is drawn over its attribute and a
+rule's.
 A shape's `pathLength` scales its `stroke-dasharray` and
 `stroke-dashoffset`, in an attribute or a rule, by its outline's length over
 it, and a `pathLength` of 0 draws the stroke whole (SVG 2, 9.4.3).
@@ -8905,6 +8914,9 @@ where most changes are taken in place.
 An image with no size of its own, an SVG's, is sized in that area as CSS
 Images says, and `background-size` sizes any image: `cover`, `contain`, or a
 width and a height, either `auto` and taken from the image's ratio.
+A tile's edges are snapped to the pixels they fall nearest from where it is
+placed, as its box's are, so a tile placed at a fraction of a pixel, under
+`zoom` say, ends where the box does.
 A raster tile under a device pixel along an axis it repeats on is a pixel,
 as browsers draw it, so `background-size: 0.2px` fills its box.
 Not yet: an SVG's tile, which is drawn once where it would be too many tiles.

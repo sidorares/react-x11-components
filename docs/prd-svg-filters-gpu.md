@@ -284,6 +284,9 @@ planes), as Skia does in Chrome, so it differs by a level or two:
      already is).
 1. **The seam in core**, with the JavaScript path behind it on every backend
    (`filterGraph` absent), and `<Html>` asking for it.
+   - `<Html>` asks for it (`filterGraphOf`, `drawGraphed`): a drawing's element
+     filtered by one `url()`, the group and its result kept on two surfaces.
+     Next: a box's `url()`, whose surface is the box's rather than the region's.
 2. **macOS, Metal.** The kernels FreeHand and nnnoise need first:
    `feturbulence`, `fedisplacementmap`, `fespecularlighting`,
    `fediffuselighting`, `fecolormatrix`, `fecomposite`, `feflood`, `feoffset`,

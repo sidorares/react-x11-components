@@ -261,6 +261,7 @@ import {
 import type {
   DrawingCut,
   ForeignBox,
+  DrawingFilter,
   FilterPainter,
   ForeignPainter,
   IntrinsicSize,
@@ -282,8 +283,10 @@ import {
 import type { ColourFilter, FilterFunction, FilterStep } from './css/filter.js';
 import { MATH_GLYPH_DRAWN, MATH_MARKS, mathml } from './layout/math-boxes.js';
 import type { FilterStore, Filtered } from './filters.js';
+import { runsGraph } from './filters.js';
 import {
   compileFilter,
+  filterGraphOf,
   filterSignature,
   shiftedFilter,
 } from './css/svg-filter.js';
@@ -16325,10 +16328,17 @@ function paintBackgroundImage(
   }
   const offset = (len: Len, extent: number, size: number): number =>
     resolve(len, extent - size);
-  const x0 = Math.round(at.x + offset(style.backgroundPositionX, at.width, iw));
-  const y0 = Math.round(
-    at.y + offset(style.backgroundPositionY, at.height, ih),
-  );
+  const exactX = at.x + offset(style.backgroundPositionX, at.width, iw);
+  const exactY = at.y + offset(style.backgroundPositionY, at.height, ih);
+  const x0 = Math.round(exactX);
+  const y0 = Math.round(exactY);
+  // how far the tiles are from where they are placed, which each tile's
+  // far edge is snapped from: snapped from the rounded corner, a cover
+  // image at 80% zoom, 403.2px from x 6.4, ended a column short of the
+  // box it covers, whose edges are snapped from 6.4 and 409.6 (WPT's
+  // background-image-cover-zoomed-1)
+  const fracX = exactX - x0;
+  const fracY = exactY - y0;
   // the tiles that reach the area: from the first at or before its edge
   const across = tileRun(
     repeat[0],
@@ -16436,16 +16446,16 @@ function paintBackgroundImage(
     // one at another size than the image's from a raster kept at it
     // (`drawRaster`), as an `<img>` is: at 2x every tile is
     for (let y = fromY; y < toY; y += stepY) {
-      const top = Math.round(y);
-      const height = Math.round(y + ih) - top;
+      const top = Math.round(y + fracY);
+      const height = Math.round(y + fracY + ih) - top;
       for (let x = fromX; x < toX; x += stepX) {
-        const left = Math.round(x);
+        const left = Math.round(x + fracX);
         drawRaster(
           ctx,
           loaded.image,
           left,
           top,
-          Math.round(x + iw) - left,
+          Math.round(x + fracX + iw) - left,
           height,
           options,
           area,
@@ -19242,6 +19252,26 @@ function drawingFilterPainter(box: Box, options: PaintOptions): FilterPainter {
       graphs.set(f.url, compiled);
       take(compiled.region);
     }
+    // one `url()` and nothing else, which a context runs on the GPU and
+    // draws (`drawFilterGraph`): the element painted on a surface the
+    // region's size, kept with what the graph made of it, and nothing read
+    if (
+      job.list.length === 1 &&
+      graphs.size === 1 &&
+      !job.imageIds.length &&
+      drawGraphed(
+        ctx,
+        box,
+        job,
+        graphs.values().next().value!,
+        store,
+        options,
+        t,
+        source,
+      )
+    ) {
+      return;
+    }
     if (job.list.some((f) => f.fn !== 'url')) {
       const b = bbox ?? {
         x: 0,
@@ -19389,6 +19419,85 @@ function drawingFilterPainter(box: Box, options: PaintOptions): FilterPainter {
     ctx.drawImage(out, 0, 0, r.width, r.height, r.x, r.y, r.width, r.height);
     ctx.restore!();
   };
+}
+
+/**
+ * An element of a drawing filtered by one `<filter>`, run by a context that
+ * runs the graph itself (`drawFilterGraph`, `docs/prd-svg-filters-gpu.md`):
+ * the element painted unfiltered on a surface the filter region's size, kept
+ * while it draws the same (`FilterStore.group`), the graph run over it onto
+ * a second, kept while the group and the graph are what they were
+ * (`FilterStore.throughGraph`), and that drawn where the region is. No read,
+ * so nothing lags and nothing is blank while one is under way. False where
+ * the context runs no such graph, or answered that it cannot run this one:
+ * the caller reads the element back and runs it itself.
+ */
+function drawGraphed(
+  ctx: PaintContext & {
+    setTransform?(
+      a: number,
+      b: number,
+      c: number,
+      d: number,
+      e: number,
+      f: number,
+    ): void;
+  },
+  box: Box,
+  job: DrawingFilter,
+  compiled: CompiledFilter,
+  store: FilterStore,
+  options: PaintOptions,
+  t: { a: number; b: number; c: number; d: number; e: number; f: number },
+  source: (on: unknown) => void,
+): boolean {
+  const graph = filterGraphOf(compiled);
+  if (!graph || !runsGraph(ctx, graph)) return false;
+  const r = compiled.region;
+  const key =
+    `graph ${JSON.stringify(job.list)} ${compiled.key} ` +
+    `${treeGeneration()} ${drawingColor(job.element, box.style.color)}`;
+  const kept = store.at(
+    job.element,
+    'drawing filter graph',
+    box,
+    r.width,
+    r.height,
+    key,
+  );
+  if (!kept.fresh) {
+    const group = store.group(kept);
+    if (!group) return false;
+    const sctx = group.ctx as PaintContext & {
+      setTransform?(
+        a: number,
+        b: number,
+        c: number,
+        d: number,
+        e: number,
+        f: number,
+      ): void;
+    };
+    sctx.save?.();
+    sctx.setTransform?.(t.a, t.b, t.c, t.d, t.e - r.x, t.f - r.y);
+    source(sctx);
+    sctx.restore?.();
+  }
+  const out = store.throughGraph(
+    kept,
+    graph,
+    `${compiled.key} ${JSON.stringify(job.list)}`,
+  );
+  if (!out) {
+    // what is fresh is a group, and no read: one is asked for
+    kept.fresh = false;
+    return false;
+  }
+  ctx.save!();
+  ctx.setTransform!(1, 0, 0, 1, 0, 0);
+  ctx.drawImage!(out, 0, 0, r.width, r.height, r.x, r.y, r.width, r.height);
+  ctx.restore!();
+  return true;
 }
 
 /** The `color` an element of a drawing has, which `currentColor` in its
