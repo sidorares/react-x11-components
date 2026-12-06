@@ -23,7 +23,10 @@ type Node =
   | { t: 'negate'; of: Node }
   | { t: 'invert'; of: Node }
   | { t: 'fn'; name: string; args: Node[]; strategy?: string }
-  | { t: 'opaque'; text: string };
+  | { t: 'opaque'; text: string }
+  /** A tree-counting function (CSS Values 5, 9), a number only the
+   *  element it is applied to says. */
+  | { t: 'tree'; name: 'sibling-index' | 'sibling-count' };
 
 const LENGTH_UNITS = new Set(
   (
@@ -78,7 +81,10 @@ const MATH_NAMES =
 
 /** Whether a value starts with a math function. */
 export const STARTS_WITH_MATH =
-  /^\s*(?:-webkit-)?(?:calc|min|max|clamp|round|mod|rem|sin|cos|tan|asin|acos|atan2|atan|pow|sqrt|hypot|log|exp|abs|sign|progress)\(/i;
+  /^\s*(?:-webkit-)?(?:calc|min|max|clamp|round|mod|rem|sin|cos|tan|asin|acos|atan2|atan|pow|sqrt|hypot|log|exp|abs|sign|progress|sibling-index|sibling-count)\(/i;
+
+/** A tree-counting function's name and its bracket. */
+const TREE_NAMES = /^sibling-(index|count)\($/i;
 
 /** Why a parse gave up: a syntax error, or something it cannot judge. */
 class Unknown extends Error {}
@@ -104,7 +110,9 @@ class Parser {
   math(): Node | null {
     this.space();
     const fn = /^-?[a-z][\w-]*\(/i.exec(this.text.slice(this.at));
-    if (!fn || !MATH_NAMES.test(fn[0])) return null;
+    if (!fn || !(MATH_NAMES.test(fn[0]) || TREE_NAMES.test(fn[0]))) {
+      return null;
+    }
     return this.value();
   }
 
@@ -175,6 +183,19 @@ class Parser {
       return inner;
     }
     const fn = /^-?[a-z][\w-]*\(/i.exec(rest);
+    // `sibling-index()` and `sibling-count()` take no argument
+    const tree = fn && TREE_NAMES.exec(fn[0]);
+    if (tree) {
+      this.at += fn[0].length;
+      this.space();
+      if (this.text[this.at] !== ')') return null;
+      this.at += 1;
+      return {
+        t: 'tree',
+        name:
+          tree[1].toLowerCase() === 'index' ? 'sibling-index' : 'sibling-count',
+      };
+    }
     if (fn) {
       const math = MATH_NAMES.exec(fn[0]);
       if (!math) {
@@ -400,6 +421,8 @@ function typeOf(
     }
     case 'opaque':
       throw new Unknown(node.text);
+    case 'tree':
+      return NUMBER;
     case 'negate':
       return typeOf(node.of, pct, noPercent);
     case 'invert': {
@@ -631,6 +654,7 @@ function simplify(node: Node): Node {
     case 'num':
       return canonical(node);
     case 'opaque':
+    case 'tree':
       return node;
     case 'negate': {
       const of = simplify(node.of);
@@ -727,6 +751,24 @@ function simplify(node: Node): Node {
         };
       }
       if (!rest.length) return { t: 'num', value: factor, unit: '' };
+      // numbers beside one dimension and what only the element says go
+      // into the dimension, as Chrome writes them: `sibling-index() * 2rad
+      // * pi` is `360deg * sibling-index()`
+      const dimensions = rest.filter((n) => n.t === 'num');
+      if (
+        numbers &&
+        dimensions.length === 1 &&
+        rest.some((n) => n.t === 'tree') &&
+        rest.every((n) => n.t === 'num' || n.t === 'tree')
+      ) {
+        const only = dimensions[0] as NumNode;
+        return {
+          t: 'product',
+          of: rest.map((n) =>
+            n === only ? canonical({ ...only, value: only.value * factor }) : n,
+          ),
+        };
+      }
       if (rest.length === 1 && numbers) {
         const only = rest[0];
         if (only.t === 'num') return { ...only, value: only.value * factor };
@@ -808,6 +850,8 @@ function serialize(node: Node, root = false): string {
     }
     case 'opaque':
       return node.text;
+    case 'tree':
+      return `${node.name}()`;
     case 'fn': {
       const args = node.args.map((a) => serialize(a, true));
       // `no-clamp` before a progress's value, with no comma after it
@@ -857,7 +901,7 @@ function serialize(node: Node, root = false): string {
 /** The root of a calculation as it serializes: a numeric value or an
  *  operation in `calc()`, a function as itself. */
 function serializeRoot(node: Node): string {
-  if (node.t === 'fn') return serialize(node);
+  if (node.t === 'fn' || node.t === 'tree') return serialize(node);
   return `calc(${serialize(node, true)})`;
 }
 

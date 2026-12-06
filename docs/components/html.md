@@ -10299,6 +10299,11 @@ restyles its siblings, as for `:nth-child()`.
 They count the DOM's children, as the specification has it, so an element in a
 slot is counted among its host's children, and a `::before` counts as its
 element.
+In a value that is one math function, `el.style` reads each as a number of no
+argument, held to the property's type and simplified around:
+`calc(sibling-index() * 2rad * pi)` is `calc(360deg * sibling-index())` in a
+`rotate`, and `sibling-index(1)` or `calc(1px * sibling-index())` in an angle
+is refused.
 
 **`ident()`** (CSS Values 5, 6.2) makes one name of its arguments, strings,
 integers and names, `ident("--item-" sibling-index())`, wherever a property

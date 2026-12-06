@@ -144,7 +144,11 @@ test('a flex factor that counts siblings is kept as written in its place, and th
     'flex-shrink': 'sibling-index()',
     'flex-basis': '0%',
   });
-  assert.equal(specifiedValue('flex-shrink', 'sibling-index()'), undefined);
+  // a number, judged as a math function is (`math.ts`)
+  assert.equal(
+    specifiedValue('flex-shrink', 'sibling-index()'),
+    'sibling-index()',
+  );
   assert.equal(specifiedValue('align-items', 'sibling-index()'), null);
   assert.equal(specifiedValue('flex', 'var(--x) sibling-index()'), undefined);
 });
