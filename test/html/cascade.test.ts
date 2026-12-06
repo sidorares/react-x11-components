@@ -956,6 +956,48 @@ test('an @property and an @counter-style of a later layer win over an earlier la
   assert.deepStrictEqual(text.replace(/\s/g, ''), 'UsBt');
 });
 
+test("an @import's layer is ranked where the @import stands, and the sheet it brings in is in it", async () => {
+  // CSS Cascade 5, 2.2: WPT's layer-import. An imported sheet's rules were
+  // in no layer, whatever its `layer` said, and so over every layer's
+  const sheets: Record<string, string> = {
+    'red.css': 'p { color: #ff0000 }',
+    'green.css': 'p { color: #00ff00 }',
+    'layered-red.css': '@layer { p { color: #ff0000 } }',
+    'a-red.css': '@layer a { p { color: #ff0000 } }',
+  };
+  const colours: string[] = [];
+  for (const css of [
+    // the import's anonymous layer is ahead of the sheet's own
+    '@import "red.css" layer; @layer { p { color: #00ff00 } }',
+    // a rule in no layer is over a layer an import is in
+    '@import "red.css" layer(x); p { color: #00ff00 }',
+    // two imports' layers, the later over the earlier
+    '@import "red.css" layer(x); @import "green.css" layer(y);',
+    // a layer named after the import's is over it
+    '@import "red.css" layer(x); @layer y { p { color: #00ff00 } }',
+    // the layers an imported sheet names are ranked where it is imported,
+    // ahead of the importing sheet's
+    '@import "layered-red.css"; @import "green.css" layer;',
+    '@import "a-red.css"; @layer b { p { color: #00ff00 } } @layer a {}',
+  ]) {
+    const { node } = await render(`<style>${css}</style><p id="p">p</p>`, 400, {
+      onResource: (r: { kind: string; url: string }) =>
+        r.kind === 'stylesheet'
+          ? { kind: 'stylesheet' as const, text: sheets[r.url] }
+          : null,
+    });
+    colours.push(
+      (boxOf(view(node), 'p') as unknown as { style: { color: string } }).style
+        .color,
+    );
+    cleanup();
+  }
+  assert.deepStrictEqual(
+    colours,
+    colours.map(() => parseColor('#00ff00')),
+  );
+});
+
 // Tailwind 4's rings are `calc(1px + var(--tw-ring-offset-width))`, of one
 // registered at `0`. Every width is Chrome's.
 test('a 0 of a property registered as a length is 0px', async () => {

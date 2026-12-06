@@ -5011,6 +5011,20 @@ test('a computed style reads each shorthand as Chrome does, from its longhands a
   assert.deepStrictEqual(wrong, []);
 });
 
+test('a computed style reads -webkit-border-radius as el.style writes it, two circular corners in three', async () => {
+  const { node } = await render(
+    '<div id="a" style="border-radius: 1px 2px">x</div>' +
+      '<div id="b" style="border-radius: 1px 2px / 3px">x</div>' +
+      '<div id="c" style="border-radius: 4px">x</div>',
+  );
+  const el = view(node);
+  const read = (id: string): string | undefined =>
+    el.computedStyle(findById(el.document, id)!)?.['-webkit-border-radius'];
+  assert.equal(read('a'), '1px 2px 1px');
+  assert.equal(read('b'), '1px 2px / 3px');
+  assert.equal(read('c'), '4px');
+});
+
 /**
  * The longhands of a background, of a border image and of the logical
  * corners, as Chrome 156 reads them, as `SHORTHAND_ROWS` are: a page that

@@ -332,6 +332,12 @@ input, button, select, textarea, meter, progress, ::scroll-button(*) {
 meter, progress { vertical-align: -0.2em; box-sizing: border-box; block-size: 1em; }
 meter { inline-size: 5em; }
 progress { inline-size: 10em; }
+/* \`appearance\` is \`none\` but where this sheet gives a control its own
+   look (CSS UI 4, 7.2), as Chromium's does: to every control with one, and
+   not to a hidden field, a file input or an image button, nor to an element
+   of another namespace of one of these names (WPT's widgets default-styles). */
+html|input:not([type=hidden i], [type=file i], [type=image i]), html|button,
+html|select, html|textarea, html|meter, html|progress { appearance: auto; }
 /* A control's text is a system font's, not its parent's: Chrome gives these
    four \`font: -webkit-small-control\`, Arial at the default size less 2pt
    (13.33px) whatever the text around it is set in, and Gecko \`-moz-field\`

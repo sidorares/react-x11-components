@@ -291,10 +291,21 @@ export function borderSpecified(
       if (!r) return null;
       const h = shortest(r[0]);
       const d = shortest(r[1]);
-      return h === d ? h : `${h} / ${d}`;
+      const text = h === d ? h : `${h} / ${d}`;
+      return name === '-webkit-border-radius' ? webkitRadiusText(text) : text;
     }
   }
   return undefined;
+}
+
+/** `border-radius`'s value as `-webkit-border-radius` says it, as
+ *  Chromium writes it: two values and no slash are one ellipse there, both
+ *  the across and the down of every corner, so two circular pairs are
+ *  written as three. */
+export function webkitRadiusText(text: string): string {
+  if (text.includes('/')) return text;
+  const words = splitValue(text).filter(Boolean);
+  return words.length === 2 ? `${text} ${words[0]}` : text;
 }
 
 /** The border-image longhands `border` sets back to their initial
@@ -306,6 +317,137 @@ const IMAGE_RESET: [string, string][] = [
   ['border-image-outset', '0'],
   ['border-image-repeat', 'stretch'],
 ];
+
+const NUMBER = /^[+-]?(?:\d+\.?\d*|\.\d+)(?:e[+-]?\d+)?$/i;
+const MATH_IN =
+  /(?:^|[\s(,/])(?:-webkit-)?(?:calc|min|max|clamp|round|mod|rem|abs|sign)\(/i;
+const IMAGE_REPEATS = new Set(['stretch', 'repeat', 'round', 'space']);
+
+/** A number not below nought, as kept; null for none. */
+function countText(token: string): string | null {
+  if (!NUMBER.test(token)) return null;
+  const n = Number(token);
+  return n >= 0 ? num(n) : null;
+}
+/** A `border-image-slice` part: a number or a percentage, neither below
+ *  nought. */
+function sliceText(token: string): string | null {
+  const n = countText(token);
+  if (n !== null) return n;
+  const m = DIMENSION.exec(token);
+  return m && m[2] === '%' && Number(m[1]) >= 0
+    ? `${num(Number(m[1]))}%`
+    : null;
+}
+/** A `border-image-width` part: a number, a length, a percentage or
+ *  `auto`. */
+function imageWidthText(token: string): string | null {
+  if (token.toLowerCase() === 'auto') return 'auto';
+  return countText(token) ?? lengthSpecified(token, true);
+}
+/** A `border-image-outset` part: a number or a length. */
+const outsetText = (token: string): string | null =>
+  countText(token) ?? lengthSpecified(token, false);
+
+/** One to four sides of `read`'s, as few as say them. */
+function sidesText(
+  tokens: readonly string[],
+  read: (t: string) => string | null,
+): string | null {
+  if (!tokens.length || tokens.length > 4) return null;
+  const v = tokens.map(read);
+  if (v.some((w) => w === null)) return null;
+  const [t, r = t, b = t, l = r] = v as string[];
+  return shortest([t, r, b, l]);
+}
+
+/**
+ * `border-image` (CSS Backgrounds 3, 6.8) as its five longhands, each in its
+ * canonical form: the image, the slices — with a width after a slash and an
+ * outset after a second — and the repeat, in any order and each at most
+ * once, what it does not say at its initial value. `image` is the
+ * canonical form of `border-image-source`'s, which `el.style` keeps. Null
+ * for a value the shorthand does not take, and for one with a math
+ * function, which is the cascade's to judge.
+ */
+function borderImageLonghands(
+  value: string,
+  image: (token: string) => string | null,
+): [string, string][] | null {
+  if (MATH_IN.test(value)) return null;
+  const parts = splitValue(value.trim())
+    .filter(Boolean)
+    .flatMap((p) =>
+      !p.includes('/') || p.includes('(')
+        ? [p]
+        : p.split(/(\/)/).filter(Boolean),
+    );
+  const out = new Map(IMAGE_RESET);
+  const said = new Set<string>();
+  const once = (name: string): boolean => {
+    if (said.has(name)) return false;
+    said.add(name);
+    return true;
+  };
+  const isSlice = (p: string): boolean =>
+    p.toLowerCase() === 'fill' || sliceText(p) !== null;
+  for (let i = 0; i < parts.length;) {
+    const part = parts[i];
+    const word = part.toLowerCase();
+    if (word === 'none' || /^[a-z-]+\(/i.test(part)) {
+      const source = word === 'none' ? 'none' : image(part);
+      if (source === null || !once('source')) return null;
+      out.set('border-image-source', source);
+      i += 1;
+    } else if (IMAGE_REPEATS.has(word)) {
+      const x = word;
+      const next = parts[i + 1]?.toLowerCase();
+      const y = next && IMAGE_REPEATS.has(next) ? next : x;
+      if (!once('repeat')) return null;
+      out.set('border-image-repeat', x === y ? x : `${x} ${y}`);
+      i += next && IMAGE_REPEATS.has(next) ? 2 : 1;
+    } else if (isSlice(part)) {
+      let end = i;
+      while (end < parts.length && isSlice(parts[end])) end += 1;
+      const words = parts.slice(i, end).map((p) => p.toLowerCase());
+      const at = words.indexOf('fill');
+      if (at > 0 && at !== words.length - 1) return null;
+      if (at >= 0) words.splice(at, 1);
+      const slice = sidesText(words, sliceText);
+      if (slice === null || !once('slice')) return null;
+      out.set('border-image-slice', at >= 0 ? `${slice} fill` : slice);
+      i = end;
+      if (parts[i] !== '/') continue;
+      // `/ width`, `/ width / outset` or `/ / outset`
+      i += 1;
+      end = i;
+      while (end < parts.length && imageWidthText(parts[end]) !== null) {
+        end += 1;
+      }
+      if (end > i) {
+        const width = sidesText(parts.slice(i, end), imageWidthText);
+        if (width === null) return null;
+        out.set('border-image-width', width);
+      }
+      const widened = end > i;
+      i = end;
+      if (parts[i] !== '/') {
+        if (!widened) return null;
+        continue;
+      }
+      i += 1;
+      end = i;
+      while (end < parts.length && outsetText(parts[end]) !== null) end += 1;
+      const outset = sidesText(parts.slice(i, end), outsetText);
+      if (outset === null) return null;
+      out.set('border-image-outset', outset);
+      i = end;
+    } else {
+      return null;
+    }
+  }
+  return said.size ? [...out] : null;
+}
 
 /** A border shorthand's longhands, from its canonical value; null for a
  *  name this does not expand. */
@@ -477,12 +619,27 @@ function composed(
       });
       const h = shortest(pairs.map((p) => p[0]));
       const d = shortest(pairs.map((p) => p[1]));
-      return h === d ? h : `${h} / ${d}`;
+      const text = h === d ? h : `${h} / ${d}`;
+      return name === '-webkit-border-radius' ? webkitRadiusText(text) : text;
     }
     case 'border-image': {
-      // only all of it at its initial values says itself shortly
-      const all = IMAGE_RESET.every(([n, v]) => longhand(n) === v);
-      return all ? 'none' : '';
+      // as short as it goes: what is at its initial value left out, but a
+      // slice before a width or an outset, which only one comes after
+      const [source, slice, width, outset, repeat] = IMAGE_RESET.map(([n]) =>
+        longhand(n),
+      );
+      if ([source, slice, width, outset, repeat].some((v) => v === null))
+        return '';
+      const out: string[] = [];
+      if (source !== 'none') out.push(source!);
+      const widened = width !== '1';
+      const outward = outset !== '0';
+      if (slice !== '100%' || widened || outward) out.push(slice!);
+      if (outward)
+        out.push(widened ? `/ ${width} / ${outset}` : `/ / ${outset}`);
+      else if (widened) out.push(`/ ${width}`);
+      if (repeat !== 'stretch') out.push(repeat!);
+      return out.length ? out.join(' ') : 'none';
     }
   }
   return '';
@@ -548,19 +705,19 @@ export function collapseBorders<
 
 /** A declaration of a border shorthand as the longhands it sets; null for
  *  any other, and for a value the shorthand does not take or that is no
- *  value yet. */
+ *  value yet. `image` reads `border-image`'s image as `el.style` keeps
+ *  `border-image-source`, null for none. */
 export function borderDeclared(
   name: string,
   value: string,
+  image: (token: string) => string | null = () => null,
 ): [string, string][] | null {
   const prop = name.toLowerCase();
   if (!SHORTHANDS.has(prop) && prop !== 'border-image') return null;
   if (/\b(?:var|env|attr)\(/i.test(value)) return null;
   const v = value.trim();
   if (CSS_WIDE.test(v)) return namesOf(prop).map((n) => [n, v.toLowerCase()]);
-  // `border-image` is read as its longhands only where `cssText` wrote it
-  if (prop === 'border-image')
-    return v.toLowerCase() === 'none' ? IMAGE_RESET : null;
+  if (prop === 'border-image') return borderImageLonghands(v, image);
   const canonical = borderSpecified(prop, v);
   return canonical ? borderLonghands(prop, canonical) : null;
 }

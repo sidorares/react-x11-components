@@ -836,6 +836,12 @@ class RuleIndex {
   ownStyleEverywhere = false;
   /** How many rules are in here, so an empty index costs one comparison. */
   size = 0;
+  /** Whether ids and classes are filed and asked for with no regard to
+   *  ASCII case, as a document in quirks mode matches them (HTML's
+   *  "case-sensitivity of selectors"): set by the cascade before anything
+   *  is filed, and asked through `key`, so that what files a rule and what
+   *  looks for it never disagree. */
+  fold = false;
   private _contentAt = -1;
   private _content = false;
 
@@ -865,6 +871,11 @@ class RuleIndex {
    *  one of the containers its `@container` rules may ask — a `::before`
    *  asks the element it is in (CSS Conditional 5, 3.1). */
   constructor(readonly self = false) {}
+
+  /** An id or a class as it is filed and looked for here (`fold`). */
+  key(name: string): string {
+    return this.fold ? asciiLower(name) : name;
+  }
 
   /** Every rule filed here, bucket by bucket. */
   *all(): IterableIterator<IndexedRule> {
@@ -900,13 +911,13 @@ class RuleIndex {
     if (this.rootRules.length && !elementParent(el)) return true;
     if (this.byId.size) {
       const id = attr(el, 'id');
-      if (id && this.byId.has(id)) return true;
+      if (id && this.byId.has(this.key(id))) return true;
     }
     if (this.byClass.size) {
       const className = attr(el, 'class');
       if (className) {
         for (const name of className.split(CLASS_SPACE)) {
-          if (name && this.byClass.has(name)) return true;
+          if (name && this.byClass.has(this.key(name))) return true;
         }
       }
     }
@@ -956,17 +967,21 @@ class RuleIndex {
     // element finds above it, which no sharing key says; and one in an
     // `@scope`, whose root is an element above it
     if (UNSHAREABLE.test(rule.selector) || rule.containers || rule.scope) {
-      if (key.kind === 'id') this.ownStyleIds.add(key.name);
-      else if (key.kind === 'class') this.ownStyleClasses.add(key.name);
-      else if (key.kind === 'tag') this.ownStyleTags.add(key.name);
-      else if (key.kind === 'attr') this.ownStyleAttrs.add(key.name);
+      const { name } = key;
+      if (key.kind === 'id') this.ownStyleIds.add(this.key(name));
+      else if (key.kind === 'class') this.ownStyleClasses.add(this.key(name));
+      else if (key.kind === 'tag') this.ownStyleTags.add(name);
+      else if (key.kind === 'attr') this.ownStyleAttrs.add(name);
       else if (key.kind === 'root') this.ownStyleRoot = true;
       else this.ownStyleEverywhere = true;
     }
     this._bucket(key).push(indexed);
     if (rule.media) this.withMedia.push(indexed);
     if (focus || HOVER.test(probe)) {
-      this.pointer ??= new RuleIndex(this.self);
+      if (!this.pointer) {
+        this.pointer = new RuleIndex(this.self);
+        this.pointer.fold = this.fold;
+      }
       this.pointer.size += 1;
       this.pointer._bucket(key).push(indexed);
     }
@@ -975,9 +990,9 @@ class RuleIndex {
 
   private _bucket(key: SelectorKey): IndexedRule[] {
     return key.kind === 'id'
-      ? mapBucket(this.byId, key.name)
+      ? mapBucket(this.byId, this.key(key.name))
       : key.kind === 'class'
-        ? mapBucket(this.byClass, key.name)
+        ? mapBucket(this.byClass, this.key(key.name))
         : key.kind === 'tag'
           ? mapBucket(this.byTag, key.name)
           : key.kind === 'attr'
@@ -2590,6 +2605,15 @@ export function compileHoisted<Pseudos extends object>(
 }
 
 /**
+ * How a selector's names are matched: as an HTML document has them
+ * (`false`); as an XML document does (`true`: with their case, and an
+ * attribute's value too, Selectors 4, 3.10); or as a document in quirks
+ * mode does (`'quirks'`: an id and a class with no regard to ASCII case,
+ * HTML's "case-sensitivity of selectors").
+ */
+type NameCase = boolean | 'quirks';
+
+/**
  * A selector compiled to a matcher over this adapter. css-select keeps the
  * answers of a `:has()` above the subject, or of the ancestors a
  * descendant combinator tried under one, for as long as the matcher lives
@@ -2619,9 +2643,8 @@ function compileSelector(
   /** Whether what it answers may be kept: not where the adapter's tree
    *  moves under it, as a `<use>`'s copy's does (`Cascade.shapeStyles`). */
   cache = true,
-  /** Whether names are matched as an XML document has them: with their
-   *  case, and an attribute's value too (Selectors 4, 3.10). */
-  xmlMode = false,
+  /** How names are matched (`NameCase`). */
+  names: NameCase = false,
 ): (el: Element) => boolean {
   const keep =
     cache && KEEPS_ANSWERS.test(selector) && !STATE_PSEUDO.test(selector);
@@ -2636,7 +2659,8 @@ function compileSelector(
       (one, own) =>
         compile(one, {
           adapter,
-          xmlMode,
+          xmlMode: names === true,
+          quirksMode: names === 'quirks',
           pseudos: own,
           cacheResults: keep,
         } as unknown as Parameters<typeof compile>[1]) as unknown as (
@@ -2739,12 +2763,12 @@ function compileRule(
   adapter: CssSelectAdapter,
   pseudos: typeof PSEUDOS = PSEUDOS,
   cache = true,
-  xmlMode = false,
+  names: NameCase = false,
   trees?: ScopeTrees,
   asHost = false,
 ): (el: Element) => boolean {
   if (!rule.scope) {
-    return compileSelector(rule.selector, adapter, pseudos, cache, xmlMode);
+    return compileSelector(rule.selector, adapter, pseudos, cache, names);
   }
   const root = pseudos.root as (el: Element) => boolean;
   const own = {
@@ -2783,7 +2807,7 @@ function compileRule(
       }
     : adapter;
   const make = (selector: string) =>
-    compileSelector(scopeRooted(selector), climbing, own, false, xmlMode);
+    compileSelector(scopeRooted(selector), climbing, own, false, names);
   let hostable = false;
   let implicit = false;
   const levels = rule.scope.map((level) => {
@@ -4786,6 +4810,10 @@ class MutationRules {
       }
       const isClass = key[0] === 'c' && key[1] === ':';
       const isId = key[0] === 'i' && key[1] === ':';
+      if ((isClass || isId) && !this._named.has(key)) {
+        this._named.add(key);
+        this._folded = null;
+      }
       // in a `:has()`'s argument, a key reaches the elements whose answer
       // to it changed, and where it is in the argument says nothing
       let bits = wider | (anchor ? 0 : narrow);
@@ -4920,6 +4948,28 @@ class MutationRules {
     return one;
   }
 
+  /** Every class's and id's key noted (`c:`, `i:`), and the same by what
+   *  each is folded to ASCII lower case, made as it is first asked for. */
+  private _named = new Set<string>();
+  private _folded: Map<string, string[]> | null = null;
+
+  /** The class or id keys noted that are `key` as a document in quirks
+   *  mode compares them, folded to ASCII lower case: `c:Foo` and `c:FOO`
+   *  are both `c:foo` there. */
+  folded(key: string): readonly string[] {
+    const fold = (k: string): string => k.slice(0, 2) + asciiLower(k.slice(2));
+    if (!this._folded) {
+      this._folded = new Map();
+      for (const named of this._named) {
+        const at = fold(named);
+        const list = this._folded.get(at);
+        if (list) list.push(named);
+        else this._folded.set(at, [named]);
+      }
+    }
+    return this._folded.get(fold(key)) ?? [];
+  }
+
   /** Where a key is tested, as `CHANGES_*` bits; 0 for nowhere. */
   bits(key: string): number {
     return this._bits.get(key) ?? 0;
@@ -5016,6 +5066,9 @@ export class ChangeAnchors {
     private readonly _compileSubject: (
       subject: string,
     ) => ((el: Element) => boolean) | null,
+    /** Whether an id and a class are keyed folded to ASCII lower case, as
+     *  a document in quirks mode matches them (`RuleIndex.fold`). */
+    private readonly _fold = false,
   ) {
     this.siblings = _anchors.some((a) => a.siblings);
     this.levels = Math.max(..._anchors.map((a) => a.levels ?? Infinity));
@@ -5055,10 +5108,11 @@ export class ChangeAnchors {
         }
       }
     };
+    const fold = this._fold ? asciiLower : (name: string) => name;
     const id = el.attribs.id;
-    if (id) ask(byKey.get(`#${id}`));
+    if (id) ask(byKey.get(`#${fold(id)}`));
     for (const name of classesOf(el.attribs.class ?? null)) {
-      ask(byKey.get(`.${name}`));
+      ask(byKey.get(`.${fold(name)}`));
     }
     ask(this._rest);
     return bits;
@@ -5072,7 +5126,11 @@ export class ChangeAnchors {
         this._byKey = null;
         return;
       }
-      const key = anchorKey(anchor.compound);
+      const written = anchorKey(anchor.compound);
+      const key =
+        this._fold && written
+          ? written[0] + asciiLower(written.slice(1))
+          : written;
       const one = {
         match,
         at: anchor.at,
@@ -5826,6 +5884,8 @@ export class Cascade {
   private _quirksOf: [Element | null, boolean] = [null, false];
   /** The constructor's `xml`. */
   readonly xml: boolean;
+  /** The constructor's `quirks`. */
+  readonly quirks: boolean;
   private _mapFamilies: ((list: string) => string) | undefined;
   /** Whether any declaration has a length in `lh` or `rlh`: only then is
    *  the line height settled ahead of the declarations that read it. */
@@ -5938,12 +5998,29 @@ export class Cascade {
      *  are matched with their case, and only its HTML, SVG and MathML are
      *  what the user agent's sheet says of them. */
     xml = false,
+    /** Whether the document is in quirks mode (`isQuirksDocument`): its ids
+     *  and classes are matched with no regard to ASCII case, in its rules
+     *  and in what files them (`RuleIndex.fold`). */
+    quirks = false,
   ) {
     this.xml = xml;
+    this.quirks = quirks;
+    if (quirks) {
+      for (const index of [
+        this._index,
+        ...Object.values(this._pseudo),
+        this._transitionRules,
+        ...Object.values(this._starting),
+        this._shapes,
+      ]) {
+        index.fold = true;
+      }
+    }
     this._sheets = [...sheets, ...shadows.flatMap((tree) => tree.sheets)];
     const takes =
       before !== null &&
       before.xml === xml &&
+      before.quirks === quirks &&
       before._stillHolds(sheets, shadows);
     // What a rule says it tests is the same in every cascade it is in, and
     // reading that is most of what making one costs: a page that links five
@@ -6385,7 +6462,7 @@ export class Cascade {
       } else if (pseudo?.which === 'highlight') {
         let index = this._highlights.get(pseudo.name!);
         if (!index)
-          this._highlights.set(pseudo.name!, (index = new RuleIndex(true)));
+          this._highlights.set(pseudo.name!, (index = this._newIndex(true)));
         index.add(pseudo.rule, undefined, scope);
         this._restated.push(pseudo.rule, rule);
       } else if (pseudo) {
@@ -6685,6 +6762,12 @@ export class Cascade {
       const anchors = rules.anchors(key);
       if (anchors) found.push(anchors);
     };
+    // a class or an id, as the rules spell it: any case of it in quirks
+    // mode, where they match with no regard to ASCII case
+    const keyed = (key: string): void => {
+      if (!this.quirks) add(key);
+      else for (const named of rules.folded(key)) add(named);
+    };
     add(`a:${name}`);
     // what an `attr()` reads by a name not known until it is read
     add('a:*');
@@ -6711,8 +6794,8 @@ export class Cascade {
       } else {
         const before = new Set(classesOf(was));
         const after = new Set(classesOf(now));
-        for (const c of before) if (!after.has(c)) add(`c:${c}`);
-        for (const c of after) if (!before.has(c)) add(`c:${c}`);
+        for (const c of before) if (!after.has(c)) keyed(`c:${c}`);
+        for (const c of after) if (!before.has(c)) keyed(`c:${c}`);
       }
     } else if (name === 'id') {
       if (was === undefined) {
@@ -6722,8 +6805,8 @@ export class Cascade {
         if (rules.anyIdPseudo > pseudo) pseudo = rules.anyIdPseudo;
         found.push(rules.anyIdAnchors);
       } else {
-        if (was) add(`i:${was}`);
-        if (now) add(`i:${now}`);
+        if (was) keyed(`i:${was}`);
+        if (now) keyed(`i:${now}`);
       }
     }
     if (bits & CHANGES_ANYWHERE) return null;
@@ -6797,6 +6880,7 @@ export class Cascade {
           return match;
         },
         (subject) => this._subjectsMatcher(new Set([subject])),
+        this.quirks,
       );
       this._anchorSets.set(set, anchors);
     }
@@ -7313,7 +7397,7 @@ export class Cascade {
           adapter,
           this._pseudos,
           false,
-          this.xml,
+          this._nameCase,
         );
       } catch {
         match = null;
@@ -7347,6 +7431,24 @@ export class Cascade {
     return out.sort();
   }
 
+  /** How this cascade's selectors match names (`NameCase`). */
+  private get _nameCase(): NameCase {
+    return this.xml || (this.quirks && 'quirks');
+  }
+
+  /** An id or a class as this cascade's names are compared, folded to
+   *  ASCII lower case in quirks mode (`RuleIndex.fold`). */
+  private _fold(name: string): string {
+    return this.quirks ? asciiLower(name) : name;
+  }
+
+  /** An index made after the constructor, filing as its own do. */
+  private _newIndex(self = false): RuleIndex {
+    const index = new RuleIndex(self);
+    index.fold = this.quirks;
+    return index;
+  }
+
   /** A selector compiled as a rule's is, or null where css-select refuses
    *  it, as a rule it refuses drops out of the cascade. */
   private _compile(selector: string): ((el: Element) => boolean) | null {
@@ -7356,7 +7458,7 @@ export class Cascade {
         this._adapter,
         this._pseudos,
         true,
-        this.xml,
+        this._nameCase,
       );
     } catch {
       return null;
@@ -7417,7 +7519,7 @@ export class Cascade {
     }
     const holds = (rule: StyleRule, width: number, height: number): boolean =>
       answers(rule.media, width, height);
-    const turned = new RuleIndex();
+    const turned = this._newIndex();
     for (const index of [this._index, ...Object.values(this._pseudo)]) {
       for (const indexed of index.withMedia) {
         if (
@@ -7493,7 +7595,7 @@ export class Cascade {
       }
     }
     const declarations = new Set(added.map((rule) => rule.declarations));
-    const turned = new RuleIndex();
+    const turned = this._newIndex();
     for (const indexed of this._latest) {
       if (declarations.has(indexed.rule.declarations)) turned.adopt(indexed);
     }
@@ -7848,7 +7950,11 @@ export class Cascade {
    *  worked out once, with each a rule had not asked before noted. */
   private _needsOf(indexed: IndexedRule): readonly string[] {
     if (indexed.needs) return indexed.needs;
-    const needs = (indexed.needs = ancestorKeys(indexed.rule.selector));
+    const written = ancestorKeys(indexed.rule.selector);
+    // which an element's own are folded to as well, in quirks mode
+    const needs = (indexed.needs = this.quirks
+      ? written.map((key) => key[0] + asciiLower(key.slice(1)))
+      : written);
     for (const name of needs) {
       const asked = name[0] === '#' ? this._askedIds : this._askedClasses;
       if (asked.has(name.slice(1))) continue;
@@ -7864,14 +7970,16 @@ export class Cascade {
     let own: string[] | null = null;
     if (this._askedIds.size) {
       const id = attr(el, 'id');
-      if (id && this._askedIds.has(id)) own = [`#${id}`];
+      const key = id && this._fold(id);
+      if (key && this._askedIds.has(key)) own = [`#${key}`];
     }
     if (this._askedClasses.size) {
       const className = attr(el, 'class');
       if (className) {
         for (const name of className.split(CLASS_SPACE)) {
-          if (name && this._askedClasses.has(name)) {
-            (own ??= []).push(`.${name}`);
+          const key = name && this._fold(name);
+          if (key && this._askedClasses.has(key)) {
+            (own ??= []).push(`.${key}`);
           }
         }
       }
@@ -8144,7 +8252,7 @@ export class Cascade {
               this._adapter,
               this._pseudos,
               false,
-              this.xml,
+              this._nameCase,
               this._scopeTrees,
               true,
             );
@@ -8416,7 +8524,7 @@ export class Cascade {
         this._adapter,
         this._pseudos,
         false,
-        this.xml,
+        this._nameCase,
         this._scopeTrees,
       );
     } catch {
@@ -9363,13 +9471,15 @@ export class Cascade {
     }
     if (index.ownStyleIds.size) {
       const id = attr(el, 'id');
-      if (id && index.ownStyleIds.has(id)) return false;
+      if (id && index.ownStyleIds.has(index.key(id))) return false;
     }
     if (index.ownStyleClasses.size) {
       const className = attr(el, 'class');
       if (className) {
         for (const name of className.split(CLASS_SPACE)) {
-          if (name && index.ownStyleClasses.has(name)) return false;
+          if (name && index.ownStyleClasses.has(index.key(name))) {
+            return false;
+          }
         }
       }
     }
@@ -12115,7 +12225,7 @@ export class Cascade {
   private get _geometry(): RuleIndex {
     let index = this._geometryIndex;
     if (!index) {
-      index = this._geometryIndex = new RuleIndex();
+      index = this._geometryIndex = this._newIndex();
       for (const [rule, key, scope, host] of this._geometryQueue) {
         index.add(rule, key, scope, host);
       }
@@ -12207,13 +12317,15 @@ export class Cascade {
     const note = (el: Element): void => {
       if (needs.ids.size) {
         const id = attr(el, 'id');
-        if (id && needs.ids.has(id)) found.add(`#${id}`);
+        const key = id && this._fold(id);
+        if (key && needs.ids.has(key)) found.add(`#${key}`);
       }
       if (needs.classes.size) {
         const className = attr(el, 'class');
         if (className) {
           for (const name of className.split(CLASS_SPACE)) {
-            if (needs.classes.has(name)) found.add(`.${name}`);
+            const key = this._fold(name);
+            if (needs.classes.has(key)) found.add(`.${key}`);
           }
         }
       }
@@ -12799,7 +12911,7 @@ export class Cascade {
                 this._copyAdapter,
                 this._pseudos,
                 false,
-                this.xml,
+                this._nameCase,
                 this._scopeTrees,
               );
             } catch {
@@ -12816,7 +12928,7 @@ export class Cascade {
                 this._adapter,
                 this._pseudos,
                 true,
-                this.xml,
+                this._nameCase,
                 this._scopeTrees,
               );
             } catch {
@@ -12846,11 +12958,11 @@ export class Cascade {
     };
 
     const id = attr(el, 'id');
-    if (id) consider(index.byId.get(id));
+    if (id) consider(index.byId.get(index.key(id)));
     const className = attr(el, 'class');
     if (className) {
       for (const name of className.split(CLASS_SPACE)) {
-        if (name) consider(index.byClass.get(name));
+        if (name) consider(index.byClass.get(index.key(name)));
       }
     }
     consider(index.byTag.get(bucketTag(el)));

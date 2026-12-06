@@ -10167,6 +10167,68 @@ test('an element a script makes in another namespace is of another type to :nth-
   );
 });
 
+test('a document in quirks mode matches an id and a class with no regard to ASCII case, in its rules, a sheet put in later, a change and a query', async () => {
+  // HTML's "case-sensitivity of selectors": WPT's
+  // quirks-mode-stylesheet-dynamic-add-001. Rules were filed under their
+  // names as written and css-select was told nothing of the mode, so
+  // `#FoO` was no rule of `id="foo"`; and what a change reaches, by a
+  // class's key or a :has()'s anchor, has to fold as well
+  const run = async (doctype: string): Promise<string[]> => {
+    const doc = await hosted(
+      doctype +
+        '<style>#FoO{color:rgb(0, 128, 0)}.BaR{width:30px}' +
+        '.DarK .card{height:7px}.ON{color:rgb(1, 2, 3)}' +
+        '.W:has(.Hit) b{color:rgb(9, 9, 9)}</style>' +
+        '<div id="foo"></div><div class="bar" id="b"></div>' +
+        '<div class="DARK"><p class="card" id="k"></p></div>' +
+        '<i id="t"></i><u id="o"></u>' +
+        '<div class="w"><span id="h"></span><b id="bb"></b></div>' +
+        '<p id="out"></p><script>' +
+        'function cs(id, p) { return getComputedStyle(document.getElementById(id))[p]; }' +
+        'var r = [document.compatMode, cs("foo", "color"), cs("b", "width"), cs("k", "height"), cs("o", "color"), cs("bb", "color")];' +
+        'var s = document.createElement("style");' +
+        's.textContent = "#T { width: 11px }"; document.body.appendChild(s);' +
+        'document.getElementById("o").className = "on";' +
+        'document.getElementById("h").className = "hit";' +
+        'r.push(cs("t", "width"), cs("o", "color"), cs("bb", "color"),' +
+        ' document.querySelectorAll(".BAR, #FOO").length,' +
+        ' document.getElementById("b").matches(".bAr"));' +
+        'document.getElementById("out").textContent = r.join("|");' +
+        '</script>',
+    );
+    const out = await settled(doc, 'out', (t) => t !== '');
+    return out.split('|');
+  };
+  const quirks = await run('');
+  assert.deepStrictEqual(quirks.slice(0, 3), [
+    'BackCompat',
+    'rgb(0, 128, 0)',
+    '30px',
+  ]);
+  assert.deepStrictEqual(quirks.slice(3), [
+    '7px',
+    quirks[4],
+    quirks[5],
+    '11px',
+    'rgb(1, 2, 3)',
+    'rgb(9, 9, 9)',
+    '2',
+    'true',
+  ]);
+  assert.notStrictEqual(quirks[4], 'rgb(1, 2, 3)');
+  assert.notStrictEqual(quirks[5], 'rgb(9, 9, 9)');
+  // and in no-quirks mode, with their case
+  const standards = await run('<!doctype html>');
+  assert.strictEqual(standards[0], 'CSS1Compat');
+  assert.notStrictEqual(standards[1], 'rgb(0, 128, 0)');
+  assert.notStrictEqual(standards[2], '30px');
+  assert.notStrictEqual(standards[3], '7px');
+  assert.notStrictEqual(standards[6], '11px');
+  assert.notStrictEqual(standards[7], 'rgb(1, 2, 3)');
+  assert.notStrictEqual(standards[8], 'rgb(9, 9, 9)');
+  assert.deepStrictEqual(standards.slice(9), ['0', 'false']);
+});
+
 test('a custom element’s states are :state(), a rule’s and a query’s, and a :has() follows them', async () => {
   const doc = await hosted(
     '<style>x-on:state(open){color:#ff0000}.w:has(:state(open)) b{color:#ff0000}</style>' +
