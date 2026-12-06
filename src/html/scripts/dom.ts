@@ -41840,6 +41840,14 @@ export function installDom(
       const { data, moved } = cloneMoving(message, list);
       giveUp(transfer);
       if (doomed || this._closed || !other || other._closed) return;
+      // the task is the receiving port's (HTML 9.4.4, "message port post
+      // message steps"): a wire's end hands it across at once, and the
+      // other side queues it there, so a worker's `close()` straight after,
+      // which discards its own tasks, loses nothing it posted
+      if (!(other instanceof MessagePort)) {
+        other._deliver(data, moved);
+        return;
+      }
       setTimer(() => other._deliver(data, moved), 0, [], false);
     }
     /** A message to this port, with what it transferred: the ports of

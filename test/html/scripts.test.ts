@@ -2955,6 +2955,25 @@ test('a shared worker is one thread for a script and a name, which each SharedWo
   );
 });
 
+test("what a shared worker posts on a port before its close() reaches the page, which a worker's close does not take back", async () => {
+  // WPT query-encoding/*?include=workers, "SharedWorker constructor": the
+  // message is queued on the receiving port, which a closing worker's
+  // discarded tasks do not reach (HTML 9.4.4)
+  const doc = await hosted(
+    '<p id="out"></p><script>' +
+      'var src = "onconnect = function (e) { e.source.postMessage(\'hi\'); close(); };";' +
+      'var url = URL.createObjectURL(new Blob([src], { type: "application/javascript" }));' +
+      'var w = new SharedWorker(url);' +
+      'w.port.onmessage = function (e) { document.getElementById("out").textContent = e.data; };' +
+      '</script>',
+  );
+  assert.equal(
+    await settled(doc, 'out', (t) => t !== '', 15000),
+    'hi',
+    doc.logs.join('\n'),
+  );
+});
+
 test('a SharedWorker that names a shared worker with other options connects to nothing and hears error', async () => {
   const doc = await hosted(
     '<p id="out"></p><script>' +
