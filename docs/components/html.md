@@ -3753,6 +3753,8 @@ ratio.
 `<svg>`'s content box through the CSS transforms of the boxes around it and
 its own, as Chromium composes them; one a perspective draws goes from the
 corner of the box around it, as before.
+An `<svg>` a `<foreignObject>` holds is an outermost one, placed so through
+the object's own screen CTM from the object's corner.
 A shape in no document has a length and points too, of its attributes, and
 a rectangle, a circle or an ellipse of no size has no path, so its
 `getPointAtLength` throws `InvalidStateError` as a path's does with no

@@ -798,6 +798,25 @@ test("an SVG element's presentation attributes are the properties SVG 2 names, o
   );
 });
 
+test("an <svg> a foreignObject holds is an outermost one, placed through the object's screen CTM", async () => {
+  // SVG 2, 5.1.2: what a foreignObject holds is HTML, and an <svg> in it
+  // is an outermost one, whose drawing starts inside its padding, through
+  // the matrices down to the object. It was taken for an <svg> nested in
+  // the drawing around the object, at the drawing's corner (WPT's
+  // SVGGraphicsElement-padding)
+  assert.deepEqual(
+    await run(
+      'document.body.style.margin = "0"; svg.style.display = "block";' +
+        'const m = document.getElementById("in").getScreenCTM(), r = document.getElementById("r").getScreenCTM();' +
+        'return [m.a, m.e, m.f, r.e, r.f];',
+      '<g transform="translate(20 0)"><foreignObject x="10" y="5" width="100" height="100">' +
+        '<svg xmlns="http://www.w3.org/2000/svg" id="in" width="50" height="50" style="padding-left: 4px; display: block">' +
+        '<rect id="r" x="3" y="2" width="5" height="5" transform="translate(1 1)"/></svg></foreignObject></g>',
+    ),
+    [1, 34, 5, 35, 6],
+  );
+});
+
 test('a shape in no document has a CTM and a screen CTM of its own transform, each an SVGMatrix', async () => {
   // SVG 2, 8.10: a graphics element's CTM is of the transforms down to
   // it, and one in no document has no viewport above it, so both are its

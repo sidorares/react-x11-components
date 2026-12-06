@@ -10855,6 +10855,7 @@ export class HtmlViewNode extends Node {
       fontSize: size,
       box: (svg) => this.elementRect(svg),
       place: (svg) => this._svgPlace(svg),
+      foreignPlace: (svg) => this._foreignSvgPlace(svg),
       // a path's `d` a rule or its `style` declares, over its attribute:
       // asked of the cascade only where a rule gives a drawing anything
       // (`stylesShapes`) or the path's own `style` may, since a hit test
@@ -11826,49 +11827,28 @@ export class HtmlViewNode extends Node {
   ): { matrix: Matrix; width: number; height: number } | null {
     const found = this._tree && this._measuredBoxOf(this._tree, element);
     if (!found) return null;
-    const box = found.box;
-    const unit = this._scale * box.style.effectiveZoom;
-    let matrix: Matrix = [
-      unit,
-      0,
-      0,
-      unit,
-      box.x + box.borderLeft + box.padLeft,
-      box.y + box.borderTop + box.padTop,
-    ];
-    for (let at: Box | null = box; at; at = at.topLayer ? null : at.parent) {
-      const placed = placedMatrix(at);
-      if (!placed) continue;
-      if (placed.length !== 6) return null;
-      matrix = multiply(placed, matrix);
+    const shift = drawnAtViewport(found.box) ? this._pageShift() : null;
+    return placeIn(found.box, this._scale, shift);
+  }
+
+  /**
+   * Where an outermost `<svg>` a `<foreignObject>` holds draws
+   * (`SvgMeasure.foreignPlace`): as `_svgPlace` has it, in the object's
+   * tree of boxes, laid out at the object's scale, in its user units from
+   * its corner. Null for one in no object, or a perspective draws.
+   */
+  private _foreignSvgPlace(
+    element: Element,
+  ): { matrix: Matrix; width: number; height: number } | null {
+    const objects = this._tree?.foreign;
+    if (!objects) return null;
+    for (let at = elementParent(element); at; at = elementParent(at)) {
+      const object = objects.get(at);
+      if (!object) continue;
+      const box = boxFor(object.tree.root, element);
+      return box ? placeIn(box, object.scale || 1, null) : null;
     }
-    const shift = drawnAtViewport(box) ? this._pageShift() : null;
-    const s = this._scale;
-    const [a, b, c, d, e, f] = matrix;
-    return {
-      matrix: [
-        a / s,
-        b / s,
-        c / s,
-        d / s,
-        (e + (shift?.x ?? 0)) / s,
-        (f + (shift?.y ?? 0)) / s,
-      ],
-      width:
-        (box.width -
-          box.borderLeft -
-          box.padLeft -
-          box.borderRight -
-          box.padRight) /
-        unit,
-      height:
-        (box.height -
-          box.borderTop -
-          box.padTop -
-          box.borderBottom -
-          box.padBottom) /
-        unit,
-    };
+    return null;
   }
 
   private _rectOf(element: Element, first = false): Rect | null {
@@ -25590,6 +25570,61 @@ function throughTransforms(rect: Rect, from: Box | null): Rect {
     if (matrix) rect = mapRect(matrix, rect.x, rect.y, rect.width, rect.height);
   }
   return rect;
+}
+
+/**
+ * Where an outermost `<svg>`'s drawing is, from its box (`_svgPlace`): its
+ * content box's size in user units, and the matrix from its corner to the
+ * tree's coordinates over `scale`, through each CSS transform from the box
+ * up, its own among them, as Chromium's `getScreenCTM` composes them
+ * (`placedMatrix`), moved by `shift` where the viewport draws it. Null
+ * where a perspective draws it, which no matrix of the plane says.
+ */
+function placeIn(
+  box: Box,
+  scale: number,
+  shift: { x: number; y: number } | null,
+): { matrix: Matrix; width: number; height: number } | null {
+  const unit = scale * box.style.effectiveZoom;
+  let matrix: Matrix = [
+    unit,
+    0,
+    0,
+    unit,
+    box.x + box.borderLeft + box.padLeft,
+    box.y + box.borderTop + box.padTop,
+  ];
+  for (let at: Box | null = box; at; at = at.topLayer ? null : at.parent) {
+    const placed = placedMatrix(at);
+    if (!placed) continue;
+    if (placed.length !== 6) return null;
+    matrix = multiply(placed, matrix);
+  }
+  const [a, b, c, d, e, f] = matrix;
+  return {
+    matrix: [
+      a / scale,
+      b / scale,
+      c / scale,
+      d / scale,
+      (e + (shift?.x ?? 0)) / scale,
+      (f + (shift?.y ?? 0)) / scale,
+    ],
+    width:
+      (box.width -
+        box.borderLeft -
+        box.padLeft -
+        box.borderRight -
+        box.padRight) /
+      unit,
+    height:
+      (box.height -
+        box.borderTop -
+        box.padTop -
+        box.borderBottom -
+        box.padBottom) /
+      unit,
+  };
 }
 
 /** Every band a document range covers, in window coordinates. The subtree
