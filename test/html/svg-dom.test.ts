@@ -181,6 +181,31 @@ test('an <svg> lists what a rectangle meets or holds whole, as a pointer could h
   ]);
 });
 
+test("a shape's box is nothing where a negative size makes it no shape, and an ellipse's auto radius is its other one", async () => {
+  // SVG 2, 10.2–10.4: a negative size is an error, so `auto`, which is 0
+  // for a width, a height and a radius, and an ellipse's other radius; a
+  // shape rendered as nothing has a box of nothing (svgwg#1018)
+  const box = (id: string) =>
+    `((b) => [b.x, b.y, b.width, b.height].join(" "))(document.getElementById("${id}").getBBox())`;
+  const out = await run(
+    'make("rect", { id: "w", x: "1", y: "2", width: "-10", height: "20" });' +
+      'make("circle", { id: "c", cx: "1", cy: "2", r: "-10" });' +
+      'make("ellipse", { id: "e", cx: "1", cy: "12", rx: "-5", ry: "10" });' +
+      'make("ellipse", { id: "a", cx: "6", cy: "2", rx: "5", ry: "auto" });' +
+      'make("ellipse", { id: "z", cx: "6", cy: "2", rx: "5", ry: "0" });' +
+      'make("foreignObject", { id: "f", x: "1", y: "2", width: "10", height: "-20" });' +
+      `return [${box('w')}, ${box('c')}, ${box('e')}, ${box('a')}, ${box('z')}, ${box('f')}];`,
+  );
+  assert.deepEqual(out, [
+    '0 0 0 0',
+    '0 0 0 0',
+    '-9 2 20 20',
+    '1 -3 10 10',
+    '0 0 0 0',
+    '0 0 0 0',
+  ]);
+});
+
 test('an SVGLength parses, serializes and converts as the browsers do', async () => {
   assert.deepEqual(
     await run(
