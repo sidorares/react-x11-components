@@ -2520,12 +2520,21 @@ function declarationsIn(block: string | null | undefined) {
     out.length = 0;
     out.push(...kept);
   }
-  if (!out.some((d) => ALIGN_LONGHAND.has(d.prop))) return out;
-  return out.filter(
-    (d, i) =>
-      !ALIGN_LONGHAND.has(d.prop) ||
-      !out.some((e, j) => j > i && e.prop === d.prop),
-  );
+  // a property declared twice is the block's once, by its last
+  // declaration, but that a normal one after an important one is dropped,
+  // as Blink and Gecko parse a block: `color: green; color: var(--x)` is
+  // `color: var(--x)`
+  const stands = new Map<string, number>();
+  for (let i = 0; i < out.length; i += 1) {
+    const was = stands.get(out[i].prop);
+    if (was !== undefined && out[was].important && !out[i].important) {
+      continue;
+    }
+    stands.set(out[i].prop, i);
+  }
+  return stands.size === out.length
+    ? out
+    : out.filter((d, i) => stands.get(d.prop) === i);
 }
 
 const CSS_WIDE_VALUE =
