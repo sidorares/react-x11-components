@@ -2254,6 +2254,41 @@ test('a gradient given only a width is as tall as its box', async () => {
   );
 });
 
+metric(
+  'a background image painted through text shows in the glyphs',
+  async () => {
+    // only a gradient and a colour were drawn through text, and a layer
+    // that is an image drew nothing (WPT's
+    // clip-text-multiline-background-image): the background is now a
+    // picture of its layers, which the glyphs are filled with
+    const { result } = await renderWithBytes(
+      '<style>body{margin:0;background:#fff}span{font-size:40px;' +
+        'color:transparent;background:url(g.png);background-clip:text}' +
+        '</style><div style="width:300px;line-height:1"><span>HHHH HHHH</span>' +
+        '</div>',
+      { 'g.png': pixelsPng(4, 4, () => [0, 128, 0]) },
+    );
+    const px = await pixelsIn(result.ctx, {
+      x: 0,
+      y: 0,
+      width: 300,
+      height: 40,
+    });
+    let green = 0;
+    let other = 0;
+    for (let i = 0; i < px.length; i += 4) {
+      const white = px[i] === 255 && px[i + 1] === 255 && px[i + 2] === 255;
+      if (px[i] === 0 && px[i + 1] === 128 && px[i + 2] === 0) green += 1;
+      else if (!white && px[i + 1] < px[i]) other += 1;
+    }
+    assert.ok(green > 500, `${green} pixels of the image in the glyphs`);
+    assert.strictEqual(other, 0, 'and nothing of another colour');
+    // and none of it outside them: the gap between the words is the page
+    const gap = await pixelsIn(result.ctx, { x: 0, y: 0, width: 1, height: 1 });
+    assert.deepStrictEqual([...gap.slice(0, 3)], [255, 255, 255]);
+  },
+);
+
 test('background-clip: text and -webkit-text-fill-color are read', async () => {
   const { node } = await render(
     '<style>.clip{-webkit-background-clip:text}</style>' +
@@ -2616,6 +2651,29 @@ test("an image is trimmed to its box's corners", async () => {
   // and a square image is drawn with no clip of its own
   assert.strictEqual(drawn(0, 74), null);
 });
+
+metric(
+  "a padding edge's corner wider than the padding box is cut to it",
+  async () => {
+    // CSS Backgrounds 3, 5.2: the padding edge's radius is the border's less
+    // the border's width, 125px here in a padding box 100px across, and what
+    // a background clipped to it covers is the box and inside the curve; the
+    // curve ran on past the box, and the background was drawn in the border
+    // beside it (WPT's background-clip-padding-box-with-border-radius-003)
+    const { result } = await render(
+      '<style>body{margin:0;background:#fff}</style><div style="width:50px;' +
+        'height:50px;padding:25px;border:25px solid transparent;' +
+        'border-radius:100% 0 0 0;background:#000;background-clip:padding-box">' +
+        '</div>',
+    );
+    const at = async (x: number, y: number) =>
+      (await pixelsIn(result.ctx, { x, y, width: 1, height: 1 }))[0];
+    assert.strictEqual(await at(100, 100), 0, 'inside the curve: black');
+    assert.strictEqual(await at(30, 30), 255, 'outside it: the page');
+    assert.strictEqual(await at(135, 25), 255, 'the right border: the page');
+    assert.strictEqual(await at(25, 135), 255, 'the bottom border: the page');
+  },
+);
 
 test('background-clip and background-origin name the boxes a layer takes', async () => {
   // only `text` was read: a background was painted over the border box

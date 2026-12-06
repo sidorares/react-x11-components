@@ -8884,12 +8884,22 @@ width and a height, either `auto` and taken from the image's ratio.
 A background has any number of layers, each with its own image, repeat, size,
 position, attachment, origin and clip, painted bottom first over the colour,
 which is clipped with the bottom layer.
+A padding or a content box's corner is the border's radius less what is
+between (CSS Backgrounds 3, 5.2), which can be wider than the box where the
+corner beside it has none, and a layer clipped to it is cut to the box and
+inside the curve.
 `background-clip: text` paints the background through the element's text
 instead of behind its box — Tailwind's `bg-clip-text text-transparent`
 headline, with `-webkit-text-fill-color` read as the glyphs' own fill — as the
 text laid out again with no ink of its own and filled with the gradient, which
 both text engines do natively; an elliptical gradient fills it as a picture of
 itself, drawn once.
+A background with an image among its layers fills it as a picture of all of
+them, colour, images and gradients painted on a surface as the box's own
+background would be, its blending included.
+Not yet: a layer whose own `background-clip` is `text` when another's is not,
+which is painted through the text with the rest: only the first layer's
+`text` is kept.
 The text is the element's and its descendants' in flow and floating, a
 heading's inside a `<div>`, an inline-block's or a flex item's, and not an
 absolutely positioned descendant's, as CSS Backgrounds 4 has it.
@@ -11054,6 +11064,8 @@ box inside it clips. So a
 row with negative side margins in a padded container, Bootstrap's, scrolls
 nowhere across, and a last child a negative margin draws up scrolls
 nothing below it.
+In a vertical writing mode its children's margin boxes are its own block and inline sides', so a block-end or an inline-end margin past its end scrolls.
+A box that does not scroll, `overflow: visible` or `clip`, has no in-flow bounds: its `scrollWidth` and `scrollHeight` are of its children's border boxes and what they hold, with no margin, no end padding and no grid track past them, as Chromium and WebKit have it, where Firefox adds its end padding.
 What each child overflows with, its border box and all it holds, counts only where it reaches past the side of the scroll origin, on both axes, as Chromium and WebKit have it, where Firefox counts all of it: an absolute box wholly above the top of a container whose origin is at its top widens it no more than it deepens it.
 A child moved by a relative offset or by its `translate` has its margin box where the flow has it, and its border box where it is drawn, cut so.
 Its scrollport is its padding box: no
