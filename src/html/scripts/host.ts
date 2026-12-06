@@ -12318,7 +12318,15 @@ export class DomHost {
       return;
     }
     if ((oldValue !== null) === open) return;
-    const from: 'open' | 'closed' = open ? 'closed' : 'open';
+    this._detailsToggle(el, open ? 'closed' : 'open');
+    if (open) {
+      for (const other of this._openInGroup(el)) this._closeDetails(other);
+    }
+  }
+
+  /** A details' toggle event, told once a task with the state it went from
+   *  (HTML 4.11.1, "queue a details toggle event task"). */
+  private _detailsToggle(el: Element, from: 'open' | 'closed'): void {
     if (!this._detailsToggles.has(el)) {
       this._detailsToggles.set(el, from);
       setTimeout(() => {
@@ -12333,9 +12341,6 @@ export class DomHost {
         } as HtmlDomEvent);
       }, 0);
     }
-    if (open) {
-      for (const other of this._openInGroup(el)) this._closeDetails(other);
-    }
   }
 
   /** The details that have been put in a document, whose opening from
@@ -12344,18 +12349,27 @@ export class DomHost {
 
   /**
    * HTML 4.11.1, the details element's insertion steps: one that comes in
-   * open where its group has another open is closed. And one the markup
-   * made open tells `toggle` as it first comes in, as its attribute's
-   * being set does.
+   * open where its group has another open is closed, and the other is left
+   * open. And one the markup made open tells `toggle` as it first comes in,
+   * as its attribute's being set does, which closes nothing: the steps that
+   * close the rest of a group are an attribute's change, which the markup's
+   * is not here. What one change put in is put in a node at a time, each
+   * one's steps run before the next is in (DOM 4.2.3, "insert"), so the
+   * details after it in that change (`pending`) are none of its group yet:
+   * of two open ones in a fragment, the first stays open.
    */
-  private _detailsInserted(el: Element): void {
+  private _detailsInserted(
+    el: Element,
+    pending: ReadonlySet<Element> = new Set(),
+  ): void {
     if (!this._detailsSeen.has(el)) {
       this._detailsSeen.add(el);
-      if (el.attribs.open !== undefined) {
-        this._detailsChanged(el, 'open', null);
-      }
+      if (el.attribs.open !== undefined) this._detailsToggle(el, 'closed');
     }
-    if (el.attribs.open !== undefined && this._openInGroup(el).length) {
+    if (
+      el.attribs.open !== undefined &&
+      this._openInGroup(el).some((other) => !pending.has(other))
+    ) {
       this._closeDetails(el);
     }
   }
@@ -15678,6 +15692,12 @@ export class DomHost {
     // each blocks the document's rendering where it may still be added to
     // what does (HTML 3.1.6), whatever its preparing does next
     if (found.length) this._renderBlocking.connected(found);
+    // the details put in that have yet to be, as DOM's insert takes each
+    // node in turn and runs its insertion steps before the next is in
+    let pending: Set<Element> | null = null;
+    for (const el of found) {
+      if (el.name === 'details') (pending ??= new Set()).add(el);
+    }
     for (const el of found) {
       if (el.name === 'style') continue;
       // a `content-language` pragma sets the document's language as it
@@ -15687,7 +15707,8 @@ export class DomHost {
         continue;
       }
       if (el.name === 'details') {
-        if (namespaceOf(el) === XHTML_NS) this._detailsInserted(el);
+        pending!.delete(el);
+        if (namespaceOf(el) === XHTML_NS) this._detailsInserted(el, pending!);
         continue;
       }
       if (this._disposed) return;
