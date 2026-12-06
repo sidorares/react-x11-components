@@ -644,7 +644,7 @@ test("getComputedStyle answers SVG's properties for every element, from rules, s
   );
 });
 
-test("getScreenCTM goes through the CSS transforms around an <svg> and its own, from its content box", async () => {
+test('getScreenCTM goes through the CSS transforms around an <svg> and its own, from its content box', async () => {
   // SVG 2, 8.10: the screen CTM is from user units to the document's, so
   // through every CSS transform from the <svg> up, from where its drawing
   // is, inside its padding. It went from the corner of the box around
