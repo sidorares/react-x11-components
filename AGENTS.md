@@ -7309,7 +7309,14 @@ list.
   across a worker's thread carries and a fake server drives
   (`test/fake-transport.ts`). Anything new the page can ask of a session
   either is an event or answers from what the seam has at once; a seam
-  method that blocked on the network could not be proxied. What a page is
+  method that blocked on the network could not be proxied. **What is told
+  comes in no order but its own**: a stream may be told before `ready`,
+  from inside `connect` or after it, and is kept until the session is
+  established (`Session.early`, and the relay's `early` before it has a
+  session), where it was dropped and the page waited for it for good. A
+  datagram told then is dropped, as one may be. Anything new a seam tells
+  that the page must not lose is kept the same way while the session is
+  `connecting`. What a page is
   handed — every rejection, every `WebTransportError`, every stats object
   — is made in its realm, and the escape test reads what a refused
   session's `ready` rejects with. A worker's sessions are the page's seam's
