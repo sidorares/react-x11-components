@@ -9092,6 +9092,9 @@ rounded corners grown along with it — a focus ring, an avatar's ring, and
 Tailwind UI's `-outline-offset-1` hairline over an image's edge.
 An inline box's is drawn round each of its fragments; `invert` is drawn in the
 text's colour.
+`outline-offset` computes as a line width does, its sign kept
+(csswg-drafts#12906): under a device pixel is one, and anything more is the
+whole device pixels in it, as `outline-width` is.
 `auto` is the platform's own ring (CSS UI 4, 5.3), which is the palette's
 here: its `focusRing` colour where the outline's is the text's, its
 `focusRingWidth` whatever width was given, and its `focusRingOffset` outside
