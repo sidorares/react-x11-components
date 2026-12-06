@@ -870,6 +870,10 @@ export interface GridTracks {
    *  is drawn from `mirror - b` to `mirror - a` from its left; none for
    *  one that runs left to right. */
   mirror?: number;
+  /** For a subgrid, the axes it takes from its parent, which have no lines
+   *  past their ends: a line an absolutely positioned box names past one is
+   *  that end (CSS Grid 2, 9). */
+  subgridded?: { cols: boolean; rows: boolean };
   lanes: {
     cols: [number, number][];
     rows: [number, number][];

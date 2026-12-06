@@ -6959,6 +6959,8 @@ It has no tracks past the ones it spans: an item placed past its last line is
 pulled back into the last track.
 One whose area starts before its first line, as a span counted back past it to
 a name does, is cut at the first line.
+An absolutely positioned box in it placed at a line past its ends is at that
+end, where in a grid such a line is `auto`.
 Subgrids nest.
 A subgrid of the rows is aligned by no baseline of its own, and its items, and
 those of the subgrids in it, share the baselines of the parent's rows they are

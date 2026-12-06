@@ -13337,6 +13337,7 @@ function gridArea(
     pad.x,
     pad.width,
     mirror !== undefined,
+    tracks.subgridded?.cols,
   );
   // and rows put back across a `vertical-lr` frame from its bottom
   const down = framed.any ? ROWS_MIRRORED.get(containing) : undefined;
@@ -13351,6 +13352,7 @@ function gridArea(
     pad.y,
     pad.height,
     down !== undefined,
+    tracks.subgridded?.rows,
   );
   return { x, y, width, height };
 }
@@ -13370,6 +13372,9 @@ function areaSpan(
   edge: number,
   size: number,
   rtl = false,
+  /** Whether the axis is a subgrid's, which has no lines past its ends: a
+   *  line past one is that end, where a grid's is `auto` (CSS Grid 2, 9). */
+  clamp = false,
 ): [number, number] {
   const count = tracks.length;
   // the line a placement names, null for auto and a span: one the grid has
@@ -13404,6 +13409,12 @@ function areaSpan(
   // is the first cell, as Chromium has it, where it was the grid's padding
   // box (WPT's grid-items-percentage-paddings-015)
   else if (from !== null && to === from) to = from + 1;
+  // a subgrid's lines past its ends are its ends (WPT's
+  // subgrid/line-names-008: `a-end -1` of an area wider than the subgrid)
+  if (clamp && count > 0) {
+    if (from !== null) from = Math.min(count, Math.max(0, from));
+    if (to !== null) to = Math.min(count, Math.max(0, to));
+  }
   if (!has(from)) from = null;
   if (!has(to)) to = null;
   const startOf = (t: number) => (rtl ? tracks[t][1] : tracks[t][0]);

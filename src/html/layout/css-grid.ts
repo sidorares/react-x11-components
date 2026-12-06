@@ -1018,6 +1018,7 @@ export function layoutGrid(
     last: lastItem(items),
     atNarrowest,
     mirror: rtl ? mirror : undefined,
+    subgridded: sub ? { cols: !!sub.cols, rows: !!sub.rows } : undefined,
     lanes: {
       cols: widths.map((w, i) => [lefts[i], lefts[i] + w]),
       rows: heights.map((h, i) => [tops[i], tops[i] + h]),

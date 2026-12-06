@@ -257,6 +257,23 @@ test('a checkbox, a radio button and a range stretch across a grid area and down
   assert.ok(boxOf(view(node), 'i').width < 400, 'a text field keeps its width');
 });
 
+test('an absolute box in a subgrid placed at a line past its ends is at that end', async () => {
+  // CSS Grid 2, 9: a subgrid has no lines past its ends, and a line its
+  // placement names past one is that end, as an item's is. An absolutely
+  // positioned box took such a line for `auto`, its padding edge: `a-end`
+  // of an area wider than the subgrid is its last line (WPT's
+  // subgrid/line-names-008)
+  const { node } = await render(
+    '<style>body{margin:0}</style>' +
+      '<div style="display:grid;grid:auto/repeat(10,30px);width:300px">' +
+      '<div style="position:relative;display:grid;grid-column:2/span 2;' +
+      "grid:auto/subgrid;grid-template-areas:'. a a a a'\">" +
+      '<div id="i" style="position:absolute;top:0;bottom:0;' +
+      'grid-column:a-end -1 / auto;width:5px"></div></div></div>',
+  );
+  assert.strictEqual(boxOf(view(node), 'i').x, 90);
+});
+
 metric(
   'an absolute box in a grid takes its grid area for its containing block',
   async () => {
