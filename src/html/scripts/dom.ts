@@ -12269,8 +12269,11 @@ export function installDom(
         }
       }
       // the tree keeps no namespace for an attribute with no prefix, so one
-      // of the name is the one a page set with this namespace
-      return held;
+      // of the name is the one a page set with this namespace. One with a
+      // prefix is not: its local name is after the colon, and `xml:lang`
+      // asked for as a local name in the XML namespace is no attribute
+      // (DOM 4.9, WPT's lang-pseudo-class-in-has-xhtml)
+      return held !== null && held.includes(':') ? null : held;
     }
     /** The namespaces `setAttributeNS` gave what the tree keeps none for. */
     declare _attrSpaces: Map<string, string> | undefined;

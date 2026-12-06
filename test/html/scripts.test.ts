@@ -13861,6 +13861,33 @@ test('an attr() reads the attribute in no namespace, and none setAttributeNS put
   );
 });
 
+test('an attribute in a namespace is found by its local name, and a prefixed name given as a local name finds nothing', async () => {
+  // DOM 4.9: WPT's lang-pseudo-class-in-has-xhtml removes
+  // `(XML_NS, 'xml:lang')`, which names no attribute, and expects the
+  // element's xml:lang to stay. One with no prefix is still found by its name
+  const doc = await hosted(
+    '<p id="out"></p><div id="t"></div><script>' +
+      'var X = "http://www.w3.org/XML/1998/namespace";' +
+      'var t = document.getElementById("t"); var r = [];' +
+      't.setAttributeNS(X, "xml:lang", "kr");' +
+      't.setAttributeNS("http://a.test", "data-w", "a");' +
+      'r.push(t.getAttributeNS(X, "xml:lang"), t.hasAttributeNS(X, "xml:lang"),' +
+      ' t.getAttributeNodeNS(X, "xml:lang"));' +
+      't.removeAttributeNS(X, "xml:lang");' +
+      'r.push(t.getAttributeNS(X, "lang"), t.getAttribute("xml:lang"),' +
+      ' t.getAttributeNS("http://a.test", "data-w"));' +
+      't.removeAttributeNS(X, "lang");' +
+      'r.push(t.hasAttribute("xml:lang"));' +
+      "document.getElementById('out').textContent = r.join('|');" +
+      '</script>',
+  );
+  assert.strictEqual(
+    await settled(doc, 'out', (t) => t !== ''),
+    '|false||kr|kr|a|false',
+    doc.logs.join('\n'),
+  );
+});
+
 /** An MP4 of `seconds` and `width` by `height` whose `moov` is first, as
  *  a web video's is, and `data` bytes of media after it. */
 function mp4(seconds: number, width: number, height: number, data: number) {
