@@ -824,6 +824,22 @@ test('a document of the scheme the palette is not is drawn on that scheme’s ca
     ),
     DARK_PAGE,
   );
+  // one in the body, the first in tree order, as in every engine (WPT's
+  // meta-color-scheme-single-value-in-body), and not one in a `<template>`,
+  // whose content is no part of the document
+  assert.deepStrictEqual(
+    await show(
+      '<!doctype html><html><head><style>body{margin:0}</style></head><body>' +
+        '<p id="p">x <a id="a" href="#">y</a></p>' +
+        '<meta name="color-scheme" content="dark"></body></html>',
+      'light',
+    ),
+    DARK_PAGE,
+  );
+  const templated =
+    '<template><meta name="color-scheme" content="dark"></template>' +
+    '<style>body{margin:0}</style><p id="p">x <a id="a" href="#">y</a></p>';
+  assert.deepStrictEqual((await show(templated, 'light')).canvas, []);
   // a rule over it, and a content that is no scheme
   const ruled = await show(meta('dark', ':root{color-scheme:light}'), 'light');
   assert.deepStrictEqual(ruled.canvas, []);
@@ -847,6 +863,28 @@ test('a document of the scheme the palette is not is drawn on that scheme’s ca
     ['#ffffff', '#ff000080'],
     'a translucent one over the scheme’s',
   );
+});
+
+test("color-scheme: normal is the scheme the page's meta gives, on any element, and the palette's where there is none", async () => {
+  // as every engine has it (WPT's meta-color-scheme-normal-descendant-change)
+  const scheme = async (source: string) => {
+    const { node } = await render(
+      source +
+        '<div style="color-scheme: dark"><p id="n" style="color-scheme: normal">x</p></div>',
+    );
+    return (boxOf(view(node), 'n') as unknown as { style: ComputedStyle }).style
+      .colorScheme;
+  };
+  assert.strictEqual(
+    await scheme('<meta name="color-scheme" content="dark">'),
+    'dark',
+  );
+  assert.strictEqual(
+    await scheme('<meta name="color-scheme" content="light">'),
+    'light',
+    'not the dark it is in',
+  );
+  assert.strictEqual(await scheme(''), 'light', "with no meta, the palette's");
 });
 
 test('a document whose canvas is opaque says so to core, and only then', async () => {

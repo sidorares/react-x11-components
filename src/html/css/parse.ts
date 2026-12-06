@@ -2605,7 +2605,11 @@ const HOST_PSEUDOS = new Set(['host', 'host-context']);
 /** The pseudo-classes an `of S` may follow. */
 const NTH_OF_PSEUDOS = new Set(['nth-child', 'nth-last-child']);
 
-/** The specificity of the most specific selector in a list, packed. */
+/** The specificity of the most specific selector in a list, packed. An
+ *  entry naming a pseudo-element counts nothing: it is no selector in such
+ *  a list, which `:is()` forgives and `:not()` and `:has()` refuse
+ *  (Selectors 4, 4.2), so `:is(*, ::before) *` is as specific as `*`
+ *  (WPT's contextually-invalid-selectors-002). */
 function mostSpecific(list: string): number {
   let most = 0;
   let depth = 0;
@@ -2617,7 +2621,10 @@ function mostSpecific(list: string): number {
     else if (c === '"' || c === "'" || c === '\\') {
       i = componentEnd(list, i) - 1;
     } else if ((c === ',' && depth === 0) || i === list.length) {
-      most = Math.max(most, specificityOf(list.slice(start, i)));
+      const entry = list.slice(start, i);
+      if (!namesPseudoElement(entry)) {
+        most = Math.max(most, specificityOf(entry));
+      }
       start = i + 1;
     }
   }

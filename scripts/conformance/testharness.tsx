@@ -96,6 +96,7 @@ import type {
 } from '../../src/html/index.js';
 import './wpt-hosts.js';
 import { fuzzyOf } from './fuzzy.js';
+import { rootWaits } from './reftest-wait.js';
 
 const h = React.createElement;
 
@@ -1497,7 +1498,8 @@ function sameBytes(a: Uint8ClampedArray, b: Uint8ClampedArray): boolean {
  * first rendering listens for, at the root or at the document. Appended as
  * a script that takes itself out as it runs, since the runner has no
  * other way into the page. In an XML document it has to be in the root, and
- * in XHTML's namespace to be a script at all.
+ * in XHTML's namespace to be a script at all. The root's class is read as an
+ * attribute: an SVG root's `className` is an `SVGAnimatedString`.
  */
 function withTestRendered(source: string, type: string): string {
   const wait = /\bclass\s*=\s*["']?[^"'>]*\b((?:ref)?test-wait)\b/i.exec(
@@ -1507,7 +1509,7 @@ function withTestRendered(source: string, type: string): string {
   const script =
     '(function(){var s=document.currentScript;if(s)s.remove();' +
     'function go(){var r=document.documentElement;' +
-    `if(!/\\b${wait}\\b/.test(r.className))return;` +
+    `if(!/\\b${wait}\\b/.test(r.getAttribute('class')||''))return;` +
     'requestAnimationFrame(function(){requestAnimationFrame(function(){' +
     "r.dispatchEvent(new Event('TestRendered',{bubbles:true}));});});}" +
     'function fonts(){var f=document.fonts;' +
@@ -1527,15 +1529,7 @@ function withTestRendered(source: string, type: string): string {
 
 /** Whether the root still says `reftest-wait` or `test-wait`. */
 function stillWaiting(): boolean {
-  const doc = handle?.document as {
-    children: Array<{
-      type: string;
-      name?: string;
-      attribs?: Record<string, string>;
-    }>;
-  } | null;
-  const root = doc?.children.find((c) => c.type === 'tag' && c.name === 'html');
-  return /\b(reftest|test)-wait\b/.test(root?.attribs?.class ?? '');
+  return rootWaits(handle?.document as Parameters<typeof rootWaits>[0]);
 }
 
 /** Load a document, run it until it has loaded and stopped waiting, and

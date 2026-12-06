@@ -314,8 +314,11 @@ function rendersNothing(
     case 'rect':
       return zero('width') || zero('height');
     case 'image':
-      // an absent size is the image's own
-      return zero('width', false) || zero('height', false);
+      // an absent size, or `auto`, is the image's own
+      return (
+        (!autoLength(attribs.width) && zero('width')) ||
+        (!autoLength(attribs.height) && zero('height'))
+      );
     case 'circle':
       return zero('r');
     case 'ellipse':
@@ -465,6 +468,167 @@ function maskImageUrls(shapes: ShapeStyles | null): readonly string[] {
     SHAPES_MASK_IMAGE.set(shapes, known);
   }
   return known;
+}
+
+/**
+ * An SVG `<image>` of a drawing (SVG 2, 12.3), which `SvgView` draws nothing
+ * of: the copy stands a `<foreignObject>` for it with its place, its
+ * transform and what clips and fades it (`IMAGE_STANDS`), and the document
+ * draws the image into that when `SvgView` hands it over (`PicturePainter`).
+ */
+export interface DrawingImage {
+  /** The element, as the document has it: what its image is asked for by. */
+  element: Element;
+  /** Its `preserveAspectRatio`, as written: how the image is fitted into
+   *  its viewport. */
+  fit: string;
+  /** Whether its width or its height is `auto`, which is the image's own
+   *  (SVG 2, 12.3.1): the stand's is a placeholder there. */
+  autoWidth: boolean;
+  autoHeight: boolean;
+}
+
+/** What draws a drawing's `<image>` (`DrawingImage`) on the context its
+ *  stand is drawn on, its matrix the image's user space, into `box`, the
+ *  stand's rectangle there, with its opacity. */
+export type PicturePainter = (
+  image: DrawingImage,
+  ctx: ClipContext,
+  box: ForeignBox,
+) => void;
+
+/** The objects `copyTree` stood in for `<image>`s, by the object. */
+const IMAGE_STANDS = new WeakMap<Element, DrawingImage>();
+
+/** Whether a drawing holds an `<image>` with something to show, which only
+ *  the document can draw (`PicturePainter`). */
+function holdsImages(root: Element): boolean {
+  const walk = (el: Element): boolean => {
+    for (const child of el.children) {
+      if (child.type !== 'tag') continue;
+      const c = child as Element;
+      if (
+        localName(c.name) === 'image' &&
+        (c.attribs.href ?? c.attribs['xlink:href'] ?? '').trim()
+      ) {
+        return true;
+      }
+      if (walk(c)) return true;
+    }
+    return false;
+  };
+  return walk(root);
+}
+
+/** A length of an `<image>` that is its image's own: none, `auto`, or what
+ *  is no length at all (SVG 2, 12.3.1). */
+function autoLength(value: string | undefined): boolean {
+  if (value === undefined) return true;
+  const v = value.trim().toLowerCase();
+  return v === '' || v === 'auto' || !/^[+-]?(?:\d|\.\d)/.test(v);
+}
+
+/**
+ * Where an SVG `<image>`'s picture is drawn in its user space: its viewport
+ * the object's rectangle, an `auto` length taken from the image as CSS's
+ * default sizing has it (SVG 2, 12.3.1), and the picture fitted into that
+ * as its `preserveAspectRatio` says (12.3.2), stretched where it is `none`
+ * or the image has no ratio. `[x, y, w, h, clip, vw, vh]`, `clip` where a
+ * `slice` overflows the viewport, which an image is cut to; null where it
+ * comes to no area.
+ */
+export function svgImagePlace(
+  picture: { fit: string; autoWidth: boolean; autoHeight: boolean },
+  object: { x: number; y: number; width: number; height: number },
+  size: IntrinsicSize,
+): [number, number, number, number, boolean, number, number] | null {
+  const ratio =
+    size.ratio > 0
+      ? size.ratio
+      : size.width && size.height
+        ? size.width / size.height
+        : 0;
+  let vw = object.width;
+  let vh = object.height;
+  if (picture.autoWidth && picture.autoHeight) {
+    vw = size.width ?? (size.height && ratio ? size.height * ratio : 300);
+    vh = size.height ?? (ratio ? vw / ratio : 150);
+  } else if (picture.autoWidth) {
+    vw = ratio ? vh * ratio : (size.width ?? 300);
+  } else if (picture.autoHeight) {
+    vh = ratio ? vw / ratio : (size.height ?? 150);
+  }
+  if (!(vw > 0 && vh > 0)) return null;
+  const words = picture.fit.trim().split(/\s+/);
+  if (words[0] === 'defer') words.shift();
+  const align = /^x(Min|Mid|Max)Y(Min|Mid|Max)$/.exec(words[0] ?? '');
+  if (words[0] === 'none' || !ratio) {
+    return [object.x, object.y, vw, vh, false, vw, vh];
+  }
+  const slice = words[1] === 'slice';
+  const scale = slice ? Math.max(vw / ratio, vh) : Math.min(vw / ratio, vh);
+  const dw = scale * ratio;
+  const dh = scale;
+  const at = { Min: 0, Mid: 0.5, Max: 1 } as const;
+  const ax = at[(align?.[1] ?? 'Mid') as keyof typeof at];
+  const ay = at[(align?.[2] ?? 'Mid') as keyof typeof at];
+  return [
+    object.x + (vw - dw) * ax,
+    object.y + (vh - dh) * ay,
+    dw,
+    dh,
+    slice,
+    vw,
+    vh,
+  ];
+}
+
+/**
+ * The object a drawing's copy stands for an `<image>` (`DrawingImage`), from
+ * the attributes the copy gives it: its place, its transform, and what
+ * clips, masks and fades it, its source and its fit kept aside. An `auto`
+ * length is its image's (SVG 2, 12.3.1), which only the paint knows, so the
+ * object is one user unit there, to be drawn at all. Null for an image that
+ * shows nothing: no source, a length of zero or less (SVG 2, 12.3.1), or a
+ * drawing that hands no object over.
+ */
+function imageStand(
+  el: Element,
+  attribs: Record<string, string>,
+): Element | null {
+  if (!drawsForeignObjects()) return null;
+  if (!(attribs.href ?? attribs['xlink:href'] ?? '').trim()) return null;
+  const autoWidth = autoLength(attribs.width);
+  const autoHeight = autoLength(attribs.height);
+  if (
+    (!autoWidth && !(parseFloat(attribs.width) > 0)) ||
+    (!autoHeight && !(parseFloat(attribs.height) > 0))
+  ) {
+    return null;
+  }
+  const own: Record<string, string> = {};
+  for (const name in attribs) {
+    const lower = name.toLowerCase();
+    if (
+      lower === 'href' ||
+      lower === 'xlink:href' ||
+      lower === 'preserveaspectratio' ||
+      lower === 'crossorigin'
+    ) {
+      continue;
+    }
+    own[name] = attribs[name];
+  }
+  if (autoWidth) own.width = '1';
+  if (autoHeight) own.height = '1';
+  const stand = new Element('foreignObject', own, []);
+  IMAGE_STANDS.set(stand, {
+    element: el,
+    fit: svgAttr(el, 'preserveAspectRatio') ?? '',
+    autoWidth,
+    autoHeight,
+  });
+  return stand;
 }
 
 /** The objects `copyTree` stood in for filtered elements, by the object. */
@@ -877,6 +1041,13 @@ export class SvgDrawing {
    *  asked: a paint asks before the first draw works it out, and a drawing
    *  made again after a page's change was drawn as one with none. */
   private _filters: boolean | null = null;
+  /** Whether it holds an `<image>` (`holdsImages`), which the copy stands an
+   *  object for that the document draws the image into (`DrawingImage`). */
+  private _images = false;
+  /** The `preserveAspectRatio` it is drawn with in place of its root's: an
+   *  `<image>`'s, which an SVG image it shows is fitted by (SVG 2, 12.3.2);
+   *  null for its root's own. */
+  private _fit: string | null = null;
   private _scheme: 'light' | 'dark' = 'light';
   /** The document's last node when a `<use>` was last looked up and its
    *  element not found: a streamed document may bring it yet, and has
@@ -1092,6 +1263,9 @@ export class SvgDrawing {
     /** What draws the image layers of its elements' CSS masks
      *  (`MaskImagePainter`); none leaves them transparent. */
     images: MaskImagePainter | null = null,
+    /** What draws its `<image>`s (`PicturePainter`); none draws nothing of
+     *  them, as `SvgView` draws none. */
+    pictures: PicturePainter | null = null,
   ): void {
     if (this._failed || !(w > 0 && h > 0)) return;
     // the mock backend has no path API, and SvgView draws paths
@@ -1190,7 +1364,7 @@ export class SvgDrawing {
       if (surface) opts.surface = surface;
       if (font) opts.font = font;
       const maskImages = images && shapesMaskImage(shapes) ? images : null;
-      if (foreign || this.filteredWith(shapes) || maskImages) {
+      if (foreign || this.filteredWith(shapes) || maskImages || pictures) {
         // what is handed over is the tree's: a copy, where it was copied;
         // and an object that stands for a filtered element draws it
         const handed = (
@@ -1201,6 +1375,11 @@ export class SvgDrawing {
           const image = MASK_IMAGES.get(node);
           if (image) {
             maskImages?.(image, on);
+            return;
+          }
+          const picture = IMAGE_STANDS.get(node);
+          if (picture) {
+            pictures?.(picture, on, object);
             return;
           }
           const job = FILTER_JOBS.get(node);
@@ -1228,7 +1407,7 @@ export class SvgDrawing {
         view.naturalHeight = vh;
         view.draw(lent.ctx, x, y, vw * scale * kx, vh * scale * ky, opts);
       } else {
-        const fit = (svgAttr(root, 'preserveAspectRatio') ?? '')
+        const fit = (this._fit ?? svgAttr(root, 'preserveAspectRatio') ?? '')
           .trim()
           .split(/\s+/);
         if (fit[0] === 'defer') fit.shift();
@@ -1477,9 +1656,31 @@ export class SvgDrawing {
     scale: number,
     scheme: 'light' | 'dark' = 'light',
     surface: SurfaceMaker | null = null,
+    /** The `preserveAspectRatio` it is fitted by in place of its root's:
+     *  an SVG `<image>`'s (SVG 2, 12.3.2). */
+    fit: string | null = null,
   ): void {
     if (this._failed || !(w > 0 && h > 0)) return;
     const own = this._ownPaint(w, h, scale, scheme);
+    this._fit = fit;
+    try {
+      this._drawOwn(ctx, x, y, w, h, scale, scheme, surface, own);
+    } finally {
+      this._fit = null;
+    }
+  }
+
+  private _drawOwn(
+    ctx: ClipContext,
+    x: number,
+    y: number,
+    w: number,
+    h: number,
+    scale: number,
+    scheme: 'light' | 'dark',
+    surface: SurfaceMaker | null,
+    own: ImagePaint | null,
+  ): void {
     this.draw(
       ctx,
       x,
@@ -1626,6 +1827,7 @@ export class SvgDrawing {
       this._outside = refersOutside(root);
       this._colours = coloursToWorkOut(root);
       this._filters = holdsFilters(root) && drawsForeignObjects();
+      this._images = holdsImages(root) && drawsForeignObjects();
     }
     // a filter's percentages in user space are of the viewport too
     const sized =
@@ -1662,6 +1864,7 @@ export class SvgDrawing {
         shapes ||
         this._outside ||
         this._colours ||
+        this._images ||
         this.filteredWith(shapes) ||
         root.name.includes(':')
           ? copyTree(
@@ -1675,8 +1878,15 @@ export class SvgDrawing {
             )
           : root;
       noteNamed(root, named);
+      const handed =
+        paint || inherited ? withPaint(tree, paint, inherited) : tree;
+      // an inline root's `transform` is its box's (`presentationHints`),
+      // which the document draws it through: drawn again here, it was
+      // twice over
       view.setSvgDom(
-        paint || inherited ? withPaint(tree, paint, inherited) : tree,
+        this._standalone || handed.attribs.transform === undefined
+          ? handed
+          : withoutTransform(handed),
       );
       for (const job of TREE_JOBS.get(tree) ?? []) {
         if (job.solo && (paint || inherited)) {
@@ -1776,7 +1986,9 @@ function drawnFrom(root: Element): DrawnFrom {
   };
   const read = (el: Element): void => {
     const local = localName(el.name);
-    if (local === 'text' || local === 'foreignobject') {
+    // an `<image>` is drawn from what arrives after the paint that asked
+    // for it, which a raster kept would show as it was not
+    if (local === 'text' || local === 'foreignobject' || local === 'image') {
       refused = true;
       return;
     }
@@ -1800,6 +2012,14 @@ function drawnFrom(root: Element): DrawnFrom {
     units: pending.length > 1 || lengthsToWorkOut(root),
     ends,
   };
+}
+
+/** A drawing's root with no `transform` of its own: a copy of the root,
+ *  its children the same ones. */
+function withoutTransform(root: Element): Element {
+  const attribs: Record<string, string> = { ...root.attribs };
+  delete attribs.transform;
+  return new Element(root.name, attribs, root.children);
 }
 
 /**
@@ -3262,9 +3482,14 @@ function copyTree(
     ancestry.push(handedOn(attribs));
     if (!object) copyInto(children, el, here, depth, hidden, styles, size);
     ancestry.pop();
+    // an `<image>` is an object the document draws the image into
+    const picture =
+      localName(el.name) === 'image' ? imageStand(el, attribs) : null;
     if (list) {
       const [own, after] = splitAfterFilter(attribs);
-      const made = new Element(strip(el.name), own, children);
+      const made =
+        (picture && imageStand(el, own)) ??
+        new Element(strip(el.name), own, children);
       const imageIds: string[] = [];
       const dataImages = new Map<string, SvgDrawing | null>();
       for (const prim of [...filters.values()].flatMap((f) => f.children)) {
@@ -3310,6 +3535,7 @@ function copyTree(
       FILTER_JOBS.set(stand, job);
       return new Element('g', after, [stand]);
     }
+    if (picture) return picture;
     const made = new Element(strip(el.name), attribs, children);
     if (object) FOREIGN_COPIES.set(made, el);
     return made;

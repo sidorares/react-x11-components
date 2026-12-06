@@ -184,6 +184,7 @@ import {
   styleIsCss,
   markMove,
   forgetParsedForms,
+  isSvgImage,
 } from '../dom.js';
 import { scrollMarkerState } from '../scroll-target-group.js';
 import {
@@ -1816,7 +1817,10 @@ const asciiLower = (s: string): string =>
  *  state, which fetches its `src` and fires `load` or `error` at itself as
  *  an `<img>` does (HTML 4.10.5.1.20). */
 function isImage(node: AnyNode): node is Element {
-  if (!(node instanceof Element) || node.namespace) return false;
+  if (!(node instanceof Element)) return false;
+  // SVG's `<image>` is one too (SVG 2, 12.3): what its `href` names is
+  // asked for and its `load` or `error` told as an `<img>`'s are
+  if (node.namespace) return isSvgImage(node);
   if (node.name === 'img') return true;
   return (
     node.name === 'input' && asciiLower(node.attribs.type ?? '') === 'image'
@@ -2985,8 +2989,13 @@ export function cssRulesOf(
     } else if (ch === '{' || ch === '(' || ch === '[') {
       open.push(ch === '{' ? '}' : ch === '(' ? ')' : ']');
     } else if (ch === '}' || ch === ')' || ch === ']') {
-      // a closing bracket of another kind inside is only a token
-      if (open[open.length - 1] === ch) open.pop();
+      // a closing bracket of another kind inside is only a token, and so is
+      // a `}` that closes no block: at the top of a sheet it is the next
+      // rule's prelude (CSS Syntax 3, "consume an at-rule" and "consume a
+      // qualified rule" when not nested), so `@scope }{}` is one rule, whose
+      // prelude is none, and `} b {}` drops `b`
+      if (open[open.length - 1] !== ch) continue;
+      open.pop();
       if (!open.length && ch === '}') end(i + 1, false);
     } else if (ch === ';' && !open.length) {
       end(i + 1, true);
@@ -12147,6 +12156,8 @@ export class DomHost {
       if (
         isImage(target) &&
         (IMAGE_ATTRIBUTES.has(name!) ||
+          // an SVG `<image>`'s source is its `href`, or its `xlink:href`
+          ((name === 'href' || name === 'xlink:href') && isSvgImage(target)) ||
           // an `<input>` that comes to be an image button asks for its image
           (name === 'type' && target.name === 'input')) &&
         imageStateMoved(name!, oldValue, target.attribs[name!] ?? null)
@@ -13076,7 +13087,12 @@ export class DomHost {
    *  own, and a copy. */
   private _imagesMade(nodes: readonly AnyNode[]): void {
     for (const el of DomUtils.findAll(isImage, nodes as AnyNode[])) {
-      if (el.attribs.src === undefined && el.attribs.srcset === undefined) {
+      if (
+        isSvgImage(el)
+          ? el.attribs.href === undefined &&
+            el.attribs['xlink:href'] === undefined
+          : el.attribs.src === undefined && el.attribs.srcset === undefined
+      ) {
         continue;
       }
       this._imageDrawn(el)?.askImage?.(el);

@@ -3738,6 +3738,9 @@ are read from `transform`, `viewBox` and each shape's own attributes
 element's font. Each element has its interface, `createSVGMatrix` and
 `createSVGPoint` among what an `<svg>` makes. A CSS transform on a shape does
 not count, since its matrices are read from the attribute.
+Each outermost `<svg>`, an SVG document's root and one in a `<foreignObject>`
+among them, hears its own `load` after the window's, as Chromium dispatches
+it; an inner one hears none.
 `isPointInFill` and `isPointInStroke` go by the same outlines, the fill rule,
 the stroke's width, caps and dashes, and take every join as round. So does what
 a point over an inline drawing is over (`svgElementAt`): `elementFromPoint`,
@@ -6104,9 +6107,8 @@ It asks only for what the parse would, and as it would:
 Each goes by the first `<base href>` before it, and the `<meta name=referrer>`
 and the `<meta http-equiv=Content-Security-Policy>` in the head before it.
 Nothing in a `<template>`'s inert content is asked for, nor in a `<noscript>`,
-nor in raw text, nor after a `<plaintext>`, nor in a drawing or a formula: the
-parse reads a drawing's `<script>` by its `src`, where browsers read `href`,
-and asks for no drawing's `<image>`, so the scan asks for neither.
+nor in raw text, nor after a `<plaintext>`, nor in a drawing or a formula but
+a drawing's `<script>` and `<image>`, each by its `href` or `xlink:href`.
 Nothing is read ahead where the document is under a Content Security Policy
 of its own, from its response or a `<meta>` the parse has met, nor where it
 says `Document-Policy: expect-no-linked-resources`; a `<meta>` policy the scan
@@ -7113,6 +7115,9 @@ A length `max-width` holds a length `width` and not a percentage one, in a
 fixed table's first row too, where a `min-width` only raises it.
 The cell is then laid out at the width of the columns it spans, whatever its
 limits say (3.10.2).
+A cell with a height of its own, or one its rows make taller than its content in a table with a height of its own, lays its content out again in the height it comes to, so a child `height: 100%` fills it, as Chrome and Safari have it; with no height anywhere, such a percentage is `auto`.
+A replaced box in a cell takes its percentage of the height the cell sets, whatever its rows make of the cell.
+In a table with a height of its own, a scroll container that takes a percentage of its cell's height is its least height while that height is not known, and adds nothing to its row.
 A column's or a column group's `min-width` is the least it is, and its
 `max-width` does nothing, as in Blink: a column's outer min-content width is
 `max(min-width, width)` already.
@@ -7447,6 +7452,13 @@ clip or a rounded edge comes out off in those two.
 Where the context has no such mode — ntk's on a server below RENDER 0.11 — the
 box is drawn as `normal`, and so is an inline box, whose text is drawn on its
 block's lines, and a box larger than a surface can be.
+`background-blend-mode` blends each of a box's background layers with the
+layers under it and the background colour, by the same modes, in an isolated
+group of its own (CSS Compositing 1, 6): the layers are painted on a surface
+the size of the border box with nothing under them, which is drawn over the
+page as it is, so no layer blends with what is behind the box.
+Not yet: a background with a border shape, whose area reaches past the border
+box, and one painted through its text, are drawn as `normal`.
 A box that blends is never lifted onto a layer of its own — `will-change` — a
 property named in it makes the box what a value of the property other than its
 initial one would (CSS Will Change 1, 2): a stacking context for `opacity`, a
@@ -8601,6 +8613,12 @@ ntk's `SvgView`, which core's own `<svg>` element draws with, so they draw its
 subset: shapes and paths, groups, `<use>`, gradients, text with its
 `<tspan>`s, masks and clip paths, with presentation attributes and `style`
 attributes — not filters.
+An inline drawing's `<image>`, which `SvgView` draws nothing of, is drawn by
+the document: the picture its `href` or `xlink:href` names, asked for as an
+`<img>`'s is, fitted by its `preserveAspectRatio`, with an `auto` width or
+height the picture's own, and its `load` or `error` told at the element, in
+the document or out of it.
+An SVG image's own `<image>`s are not drawn yet.
 An inline drawing's text is set in its box's font where it names none, as a
 browser sets it, so a family it gives as `var(--font-sans)`, which only the
 page could answer, is the page's.
@@ -8620,6 +8638,9 @@ a circle, and CSS Zen Garden 215's arm reached out of its circle.
 An inline `<svg>`'s `fill` and `stroke` are the document's: properties a style
 sheet's rule sets on the element over its attributes, which inherit into it,
 and from it to the shapes it draws.
+So is an outermost `<svg>`'s `transform` attribute: the `transform` of its CSS
+box, under every rule, read in SVG's grammar, and not applied again inside the
+drawing.
 That is how an icon set paints its icons, `.icon { fill: currentColor }`.
 The rest of a stroke and a fill inherit into it from the document around it as
 well — `stroke-width`, `stroke-dasharray` and `stroke-dashoffset`, worked out
@@ -9186,8 +9207,11 @@ has its header row at the left with the rows under it.
   a formatting context of its own, a `flow-root`, that ends in the room after
   the last line that does is the clamp point, kept with its lines and no
   ellipsis, as any box with no lines that fits after the last line that does
-  is, an empty block that clears a float keeping the float; and `max-lines`,
-  `continue` and `block-ellipsis` are read, a string in `line-clamp` or
+  is, an empty block that clears a float keeping the float; and `max-lines`
+  (a count, `auto` or both), `continue` (`normal` by default) and
+  `block-ellipsis` (`no-ellipsis`, `ellipsis` or a string, inherited) are
+  read, and a computed style reads them back, with `line-clamp` and
+  `-webkit-line-clamp` composed from them, a string in `line-clamp` or
   `block-ellipsis` drawn in place of the `…`, on one line, which
   `text-overflow` cuts where it is wider than the line; a line of the string
   alone keeps none of it where the `…` leaves no room for a character;
@@ -10839,7 +10863,8 @@ The anchor is the first box in tree order wholly in the scrollport less its `scr
 A change to the position, offsets, margins, padding, size or transform of the anchor or of a box around it up to its scroller, or a box beside one going in or out of the flow, moves it on purpose, and the scroll stays.
 Only the block axis is anchored, and a scroller at its start is not.
 A snap container keeps what it shows by snapping again instead.
-Not yet: a document in a vertical writing mode, an anchor inside a scroll container a user scrolls nested in the one anchored, and the suppression an edit in a `contenteditable` or a text field asks for.
+A scroll container nested in the one anchored is looked into as any box is, and is adjusted first, so the outer one is not moved for what the inner one kept in place.
+Not yet: a document in a vertical writing mode, and the suppression an edit in a `contenteditable` or a text field asks for.
 
 **A snap container comes to rest where an area lines up** (CSS Scroll
 Snap 1, `layout/snap.ts`). `scroll-snap-type` makes a scroll container, or
@@ -12612,7 +12637,7 @@ what a drawing costs on a refresh where it is set from its paths. One that
 names an element outside itself, a sprite's symbol or a gradient, is read
 again at any refresh, since a change to that element need not mention it. A
 change to a drawing left off the list is drawn as it was. A drawing that sets text,
-holds a `<foreignObject>`, names an element the document does not have, is
+holds a `<foreignObject>` or an `<image>`, names an element the document does not have, is
 given a `url()` by a rule, or shows what is past its box (`overflow:
 visible`) is set from its paths as before. On a webmail page of sixty icons,
 a drag of the window's edge spent 8 ms a paint on them where it spends 3, and

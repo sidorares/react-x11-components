@@ -4869,6 +4869,38 @@ test('an absolute table, or an aligned box, between insets is as big as its cont
   assert.deepStrictEqual(at('s'), [0, 0, 40, 40], 'stretched');
 });
 
+test('an absolute table shrinks to fit in no more room than its containing block has, a negative offset or static position whatever', async () => {
+  // Chromium's (WPT's css-tables/absolute-tables-008 to -011): where `left`
+  // or `right` is negative, or its static position is before the block's
+  // start, the room CSS 2.1 10.3.7 gives a shrink-to-fit box is wider than
+  // the block, and a table takes no more than the block
+  const cell =
+    '<td style="padding:0">' +
+    '<div style="display:inline-block;width:20px;height:10px"></div> '.repeat(
+      5,
+    ) +
+    '</td>';
+  const table = (id: string, style: string) =>
+    `<table id="${id}" style="position:absolute;border-spacing:0;${style}">` +
+    `<tr>${cell}</tr></table>`;
+  const wrap = (inner: string) =>
+    '<div style="position:relative;width:50px;height:20px;margin-left:60px">' +
+    `${inner}</div>`;
+  const { node } = await render(
+    '<style>body{margin:0}</style>' +
+      wrap(table('l', 'left:-40px')) +
+      wrap(table('lr', 'left:-40px;right:0')) +
+      wrap(table('r', 'right:-40px')) +
+      wrap(`<div style="margin-left:-40px">${table('s', '')}</div>`),
+  );
+  const el = view(node);
+  for (const id of ['l', 'lr', 'r', 's']) {
+    assert.strictEqual(boxOf(el, id).width, 50, id);
+  }
+  assert.strictEqual(boxOf(el, 'l').x, 60 - 40, 'at its offset');
+  assert.strictEqual(boxOf(el, 'r').x, 60 + 50 + 40 - 50, 'and its right');
+});
+
 test('an absolute progress, meter or colour well with both offsets on an axis and no size fills what they leave', async () => {
   // HTML's rendering section sizes them as inline blocks, as it does every
   // form control: with no size of their own, the offsets stretch them, as

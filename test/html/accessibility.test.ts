@@ -105,6 +105,21 @@ test('an element is the role HTML-AAM maps it to, by WebDriver’s names', async
   );
 });
 
+test('what nothing renders is in no accessibility tree and its role is none, a popover not showing among it', async () => {
+  // as Chromium and Firefox answer (WPT's popover-minimum-role): shown, a
+  // popover with no role of its own is a group
+  assert.deepStrictEqual(
+    await mismatches(`
+      <div id="popover" popover data-role="none">x</div>
+      <div id="shown" popover style="display: block" data-role="group">x</div>
+      <button id="gone" style="display: none" data-role="none">x</button>
+      <div style="display: none"><p id="inside" data-role="none">x</p></div>
+      <div id="invisible" style="visibility: hidden" data-role="generic">x</div>
+    `),
+    [],
+  );
+});
+
 test('a role attribute is its first role, and role=none gives way where it would hide something', async () => {
   assert.deepStrictEqual(
     await mismatches(`
