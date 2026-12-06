@@ -62,6 +62,9 @@ import {
 import type { Mat4 } from './transform3d.js';
 import type { Len, Pct } from './values.js';
 import { addPassive, mixPassive } from './passive-mix.js';
+import type { ShapeMix } from './passive-mix.js';
+import { computedShapeOf } from './style.js';
+import { shapeOutsideText } from '../computed.js';
 
 /**
  * The value of the computed style field `key` that is `q` of the way from
@@ -130,6 +133,7 @@ export function interpolateField(
         a as Record<string, string> | undefined,
         b as Record<string, string> | undefined,
         q,
+        mixOffsetShapes,
       );
     // `normal` is an oblique of nought, and runs to an oblique as one, the
     // angle beside it doing the running; `italic` goes over at the half
@@ -220,14 +224,11 @@ export function interpolateField(
       if (!a || !b || typeof a !== 'object' || typeof b !== 'object') {
         return undefined;
       }
-      const x = a as ClipPath;
-      const y = b as ClipPath;
-      const out = interpolateClipPaths(
-        { ...x, atGiven: undefined },
-        { ...y, atGiven: undefined },
-        q,
-      ) as ClipPath | undefined;
-      return out && { ...out, atGiven: !!(x.atGiven || y.atGiven) };
+      // without it, since a field of nothing runs to nothing (`mix`)
+      const { atGiven: givenX, ...x } = a as ClipPath;
+      const { atGiven: givenY, ...y } = b as ClipPath;
+      const out = interpolateClipPaths(x, y, q) as ClipPath | undefined;
+      return out && { ...out, atGiven: !!(givenX || givenY) };
     }
     case 'shapeImageThreshold':
       return typeof a === 'number' && typeof b === 'number'
@@ -585,6 +586,18 @@ function interpolateClipPaths(
   }
   return mix(a, b, q);
 }
+
+/** Two basic shapes of `offset-path` between, as `shape-outside` runs
+ *  them, written as its computed value writes them (`passive-mix.ts`). */
+const mixOffsetShapes: ShapeMix = (a, b, q) => {
+  const x = computedShapeOf(a);
+  const y = computedShapeOf(b);
+  if (!x || !y) return undefined;
+  const out = interpolateField('shapeOutside', x, y, q);
+  return out && typeof out === 'object'
+    ? shapeOutsideText(out as ClipPath, 1)
+    : undefined;
+};
 
 /**
  * A `clip-path` added onto another (CSS Shapes 1, 4.1, "basic shape

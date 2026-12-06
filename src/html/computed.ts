@@ -1031,7 +1031,7 @@ function clipPathText(path: ClipPath | null, scale: number): string {
  * where the value said it, and `rect()` and `xywh()` are the `inset()` they
  * come to, as Chromium writes them.
  */
-function shapeOutsideText(
+export function shapeOutsideText(
   shape: ClipPath | string | null,
   scale: number,
 ): string {
