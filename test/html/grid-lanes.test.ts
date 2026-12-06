@@ -723,3 +723,37 @@ test('an orthogonal item of a row lane wraps to its lane and is as wide along it
     c: [20, 0, 7, 40],
   });
 });
+
+test("a subgrid's item is measured for the column lanes at the height its subgrid's own rows give it", async () => {
+  // CSS Grid 1, 12.1, steps 3 and 4, as a grid's columns are: a vertical
+  // item's width is what its lines come to in the height of its row, which
+  // only the subgrid's layout says. Measured at no height, its four 10 by
+  // 20 pieces were one line, and the lane as narrow as one piece, the item
+  // running out of it (column-subgrid-with-row-standalone-axis-size-006
+  // and -007): in a 25px row each piece is a line of its own
+  const piece =
+    '<span style="display:inline-block;width:10px;height:20px"></span>';
+  const vertical =
+    '<div id="v" style="writing-mode:vertical-lr;font-size:0;line-height:0">' +
+    `${piece} ${piece} ${piece} ${piece}</div>`;
+  const subgrid = 'display:grid;grid-template-columns:subgrid';
+  for (const inner of [
+    `<div id="s" style="${subgrid};height:100px;grid-template-rows:repeat(4,1fr)">${vertical}</div>`,
+    // and a subgrid of a subgrid, whose rows are its own
+    `<div id="s" style="${subgrid};grid-template-rows:100px">` +
+      `<div style="${subgrid};grid-template-rows:repeat(4,1fr)">${vertical}</div></div>`,
+  ]) {
+    const { node } = await render(
+      '<style>body{margin:0}</style>' +
+        `<div id="g" style="display:grid-lanes;width:min-content">${inner}</div>`,
+      400,
+    );
+    const at = (id: string) => {
+      const b = boxOf(view(node), id);
+      return [b.width, b.height].map(Math.round);
+    };
+    assert.deepStrictEqual(at('g'), [40, 100]);
+    assert.deepStrictEqual(at('s'), [40, 100]);
+    assert.deepStrictEqual(at('v'), [40, 25]);
+  }
+});

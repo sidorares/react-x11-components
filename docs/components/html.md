@@ -6932,11 +6932,18 @@ those its own areas give.
 It has no tracks past the ones it spans: an item placed past its last line is
 pulled back into the last track.
 Subgrids nest.
+A subgrid of the rows is aligned by no baseline of its own, and its items, and
+those of the subgrids in it, share the baselines of the parent's rows they are
+in with the parent's items there, the subgrids' margins, borders and paddings
+at their edges as more margin.
+In a vertical grid they are still lined up within their subgrid alone.
 An item of a subgrid of the columns whose width turns on its height, a
 vertical item or one with a ratio, is measured again for the parent's columns
 at the height the subgrid's rows gave it, those the subgrid sizes itself as
 much as those it takes from its parent, once the subgrid has sized them (CSS
-Grid 1, 12.1, steps 3 and 4); grid lanes do not yet.
+Grid 1, 12.1, steps 3 and 4).
+Column lanes do the same once their items are laid out, and place the items
+again where it moves a lane.
 A box with layout or paint containment, and an item of a box that is no grid,
 is no subgrid, and its template on that axis is `none`.
 `getComputedStyle` reads a grid container's `grid-template-columns` and
@@ -10703,15 +10710,21 @@ holds.
 containment, both with style containment, and makes the box a formatting
 context of its own: it holds its floats and keeps its children's margins.
 It is no containing block for what is positioned in it, as in Chrome.
-An inline box takes no size containment, and is no size container; an element
-of no box, `display: contents`, still is one, whose size features are unknown,
-so `(width > 0) or style(--x: 1)` answers by its custom property.
+A container whose box takes no size containment — an inline box, a table or a
+cell, an element of no box, `display: contents` — is still the container a
+query finds, and its size features are unknown, so `(width > 0) or style(--x:
+1)` answers by its custom property and a query of the next container out is
+not asked.
+Whether the box takes it is read from its style first, so a container that
+turns inline answers so for what is under it in the same restyle.
 A name may be a dashed identifier (`--root`).
 A script's change to a container's custom property is what its `style()`
 queries read straight after.
 `cqw`, `cqh`, `cqi`, `cqb`, `cqmin` and `cqmax` are hundredths of the nearest
 size container's content box that has the axis, or the viewport's where none
 has.
+A container unit passes over a container whose box takes no size containment,
+to the next one out.
 A container's size is layout's, so a query is answered for the size the last
 layout gave its container: the first layout of a document whose queries hold
 is followed by a second, for the elements they answer for, and each level of

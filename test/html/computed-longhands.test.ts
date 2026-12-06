@@ -400,3 +400,44 @@ test("a drawing's element resolves its transform and its origin against its fill
     ['60px 35px', 'matrix(1, 0, 0, 1, 60, 35)'],
   ]);
 });
+
+test('the -webkit- names of a transform take a bare number as pixels where WebKit did, and getComputedStyle reads them as the property', async () => {
+  // WPT's webkit-transform-valid, webkit-perspective-valid and -invalid,
+  // and transform-computed under its -webkit- name: Chromium's aliases
+  const page = await scriptedPage(
+    `<div id="a"></div>
+    <script>
+    var a = document.getElementById('a');
+    a.style.setProperty('-webkit-transform', 'perspective(10)');
+    a.style.setProperty('-webkit-perspective', '25');
+    a.style.setProperty('-webkit-transform-origin', '1px 2px');
+    var s = getComputedStyle(a);
+    var b = document.createElement('div');
+    b.style.setProperty('-webkit-perspective', 'calc(25)');
+    var t = document.createElement('div');
+    t.style.setProperty('transform', 'perspective(10)');
+    console.log('out ' + JSON.stringify([
+      a.style.getPropertyValue('-webkit-transform'),
+      a.style.getPropertyValue('-webkit-perspective'),
+      s.getPropertyValue('-webkit-transform'),
+      s.getPropertyValue('-webkit-perspective'),
+      s.getPropertyValue('-webkit-transform-origin'),
+      s.transform,
+      b.style.getPropertyValue('-webkit-perspective'),
+      t.style.getPropertyValue('transform'),
+    ]));
+    </script>`,
+  );
+  const out = JSON.parse(await page.until('out'));
+  page.result.unmount();
+  assert.deepEqual(out, [
+    'perspective(10px)',
+    '25px',
+    'matrix3d(1, 0, 0, 0, 0, 1, 0, 0, 0, 0, 1, -0.1, 0, 0, 0, 1)',
+    '25px',
+    '1px 2px',
+    'matrix3d(1, 0, 0, 0, 0, 1, 0, 0, 0, 0, 1, -0.1, 0, 0, 0, 1)',
+    '',
+    '',
+  ]);
+});

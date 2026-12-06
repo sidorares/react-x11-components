@@ -10146,16 +10146,18 @@ test("a trusted event no listener has is heard by its legacy name, and a script'
     '<style>@keyframes k{from{opacity:0}to{opacity:1}}' +
       ' #a{animation:k 20ms} </style><div id="a">a</div><p id="out"></p><script>' +
       'var a = document.getElementById("a"), r = [];' +
-      'a.addEventListener("webkitAnimationEnd", function (e) { r.push(e.type) });' +
+      // what is written is written as the animation's own end is heard,
+      // whenever that is: it starts at the paint that first shows it
+      'a.addEventListener("webkitAnimationEnd", function (e) {' +
+      '  r.push(e.isTrusted ? e.type : "script");' +
+      '  if (e.isTrusted) document.getElementById("out").textContent =' +
+      '    r.join(",") + "|" + new WheelEvent("wheel", { deltaY: 100 }).wheelDeltaY;' +
+      '});' +
       'a.dispatchEvent(new AnimationEvent("animationend"));' +
-      'setTimeout(function () {' +
-      '  document.getElementById("out").textContent = r.join(",") +' +
-      '    "|" + new WheelEvent("wheel", { deltaY: 100 }).wheelDeltaY;' +
-      '}, 300);' +
       '</script>',
   );
   assert.equal(
-    await settled(doc, 'out', (t) => t !== ''),
+    await settled(doc, 'out', (t) => t !== '', 10_000),
     'webkitAnimationEnd|-120',
   );
 });

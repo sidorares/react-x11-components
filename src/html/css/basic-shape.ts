@@ -240,9 +240,11 @@ function positionOf(
     return [from(x, h === 'right'), from(y, v === 'bottom')];
   }
   if (!parts.length || parts.length > 2) return null;
+  // a keyword is the percentage it stands for, `0%` as much as `100%`,
+  // which a computed value writes as one (CSS Values 4, 9.1)
   const across = (word: string, part: string): Len | null =>
     word === 'left'
-      ? 0
+      ? { pct: 0 }
       : word === 'right'
         ? { pct: 100 }
         : word === 'center'
@@ -250,7 +252,7 @@ function positionOf(
           : length(part);
   const down = (word: string, part: string): Len | null =>
     word === 'top'
-      ? 0
+      ? { pct: 0 }
       : word === 'bottom'
         ? { pct: 100 }
         : word === 'center'
