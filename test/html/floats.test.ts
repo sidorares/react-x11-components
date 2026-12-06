@@ -1,7 +1,7 @@
 // <Html> — floats and clearance, and the boxes and lines beside them.
 import { afterEach, test } from 'node:test';
 import assert from 'node:assert';
-import { cleanup } from 'react-x11/test';
+import { act, cleanup } from 'react-x11/test';
 import { parseColor } from '../../src/html/css/values.js';
 import {
   MOVED,
@@ -1109,4 +1109,59 @@ test('a cleared block whose margin collapses through a fit-content box of nothin
   for (const id of ['past', 'short', 'own']) {
     assert.strictEqual(boxOf(el, id).height, 100, id);
   }
+});
+
+test("a float's box shape is shaped as corner-shape shapes its corners, and a change of it lays out what goes round it", async () => {
+  // CSS Shapes 1, 3.2 and CSS Borders 4, 3.9: as WPT's
+  // `corner-shape-outside-*-box` have them, which Chromium answers
+  const doc = (shapeOutside: string, shape: string) =>
+    '<style>body{margin:0}.c{width:320px;line-height:0}' +
+    '.box{display:inline-block;width:100px}' +
+    '.long{display:inline-block;width:320px;height:20px}</style>' +
+    '<main class="c"><div id="s" style="float:left;border-radius:70px;' +
+    'height:160px;width:160px;padding:10px;border:10px solid;margin:20px;' +
+    `shape-outside:${shapeOutside};corner-shape:${shape}"></div>` +
+    '<div class="long"></div><div id="b" class="box" style="height:44px">' +
+    '</div></main>';
+  const at = async (shapeOutside: string, shape: string) => {
+    const { node } = await render(doc(shapeOutside, shape), 400);
+    const el = view(node);
+    return el.elementRect(findById(el.document, 'b')!)!.x;
+  };
+  // beside the top right corner, with only the band past the corner's
+  // reach in the area: the notch's 70px taken from 20px in, the bevel's
+  // line, and round's circle
+  assert.ok(Math.abs((await at('content-box', 'notch')) - 130) <= 2);
+  assert.ok(Math.abs((await at('content-box', 'bevel')) - 166) <= 2);
+  assert.ok(Math.abs((await at('content-box', 'round')) - 193) <= 2);
+  assert.ok(Math.abs((await at('padding-box', 'notch')) - 140) <= 2);
+  // the margin box's radii grown by the margin, 48% of 120px and 20px, the
+  // notch and the bevel drawn at them
+  const margin = async (shape: string) => {
+    const { node } = await render(
+      '<style>body{margin:0}.c{width:240px;line-height:0}</style>' +
+        '<main class="c"><div style="float:left;border-radius:48%;' +
+        'height:40px;width:40px;padding:20px;border:20px solid;margin:20px;' +
+        `shape-outside:margin-box;corner-shape:${shape}"></div>` +
+        '<div id="b" style="display:inline-block;width:80px;height:24px">' +
+        '</div></main>',
+      400,
+    );
+    const el = view(node);
+    return el.elementRect(findById(el.document, 'b')!)!.x;
+  };
+  assert.ok(Math.abs((await margin('notch')) - 82) <= 2);
+  assert.ok(Math.abs((await margin('bevel')) - 106) <= 2);
+  const { node } = await render(doc('content-box', 'round'), 400);
+  const el = view(node);
+  const s = findById(el.document, 's')!;
+  const was = s.attribs.style;
+  s.attribs.style = was.replace('corner-shape:round', 'corner-shape:notch');
+  el.touchDocument([
+    { type: 'attributes', target: s, attributeName: 'style', oldValue: was },
+  ]);
+  await act();
+  await act();
+  const x = el.elementRect(findById(el.document, 'b')!)!.x;
+  assert.ok(Math.abs(x - 130) <= 2, `beside the notch: ${x}`);
 });
