@@ -211,6 +211,7 @@ import type {
   AnchorSizeField,
   BoxShadow,
   ComputedStyle,
+  Display,
   RootLook,
 } from './style.js';
 import type { FontFamilies } from '../fonts.js';
@@ -482,7 +483,8 @@ export interface KeptStyles {
 
 /** Whether a container query finds in two styles of one element what it
  *  finds (`Cascade._containerFor`): its type, the names it goes by, and
- *  whether it is an inline box, which takes no size containment. */
+ *  whether its box takes size containment, which a query's answer and a
+ *  container unit's container turn on. */
 function sameContainer(a: ComputedStyle, b: ComputedStyle): boolean {
   return (
     a.containerType === b.containerType &&
@@ -490,8 +492,52 @@ function sameContainer(a: ComputedStyle, b: ComputedStyle): boolean {
     a.scrollStateContainer === b.scrollStateContainer &&
     a.anchoredContainer === b.anchoredContainer &&
     (a.containerType === 'normal' ||
-      (a.display === 'inline') === (b.display === 'inline'))
+      takesSizeContainment(a.display) === takesSizeContainment(b.display))
   );
+}
+
+/** Whether an element of this style may have a box that takes size
+ *  containment: as `takesSizeContainment` says, or an inline box that may be
+ *  replaced, which is atomic and takes it where its box is one. */
+function mayTakeSizeContainment(el: Element, style: ComputedStyle): boolean {
+  if (takesSizeContainment(style.display)) return true;
+  return style.display === 'inline' && MAYBE_REPLACED.has(tagOf(el));
+}
+
+/** The elements a box may be replaced for (`replacedKind`, and an
+ *  `<object>`'s image). */
+const MAYBE_REPLACED = new Set([
+  'img',
+  'svg',
+  'iframe',
+  'video',
+  'embed',
+  'canvas',
+  'object',
+  'textarea',
+  'meter',
+  'progress',
+  'select',
+  'input',
+]);
+
+/** Whether a box of this `display` takes size containment (CSS Containment
+ *  2, 3.1), as `containmentApplies` has it of a box: none for no box, an
+ *  inline box, a table or any part of one but its caption. An inline box
+ *  that is replaced takes it, which only its box says (`laidOutSize`); a
+ *  container unit, which goes by this, passes over one. */
+function takesSizeContainment(display: Display): boolean {
+  switch (display) {
+    case 'block':
+    case 'inline-block':
+    case 'list-item':
+    case 'flex':
+    case 'inline-flex':
+    case 'table-caption':
+      return true;
+    default:
+      return false;
+  }
 }
 
 /** A shadow tree's sheets, as the cascade is handed them: every tree whose
@@ -8672,7 +8718,7 @@ export class Cascade {
     axis: 'inline' | 'block',
   ): number {
     const query = axis === 'inline' ? CQ_INLINE : CQ_BLOCK;
-    const found = this._containerFor(query, el, self);
+    const found = this._containerFor(query, el, self, true);
     this._containerUnitRead = true;
     const value = this._unitBasis(query, found ? this._sizeOf(found[0]) : null);
     if (found) {
@@ -8733,7 +8779,12 @@ export class Cascade {
   ): number {
     const inline = axis === 'inline';
     const found = container
-      ? this._containerFor(inline ? CQ_INLINE : CQ_BLOCK, container, false)
+      ? this._containerFor(
+          inline ? CQ_INLINE : CQ_BLOCK,
+          container,
+          false,
+          true,
+        )
       : null;
     const size = found ? this._sizeOf(found[0]) : null;
     const viewport = inline ? this.viewportWidth : this.viewportHeight;
@@ -8808,7 +8859,12 @@ export class Cascade {
     // no container is an unknown, and holds nowhere
     if (!found) return false;
     const [container, style] = found;
-    const size = query.axes ? this._sizeOf(container) : null;
+    // its style says first whether its box takes size containment, since
+    // the last layout's box may be of the style before (`sameContainer`)
+    const size =
+      query.axes && mayTakeSizeContainment(container, style)
+        ? this._sizeOf(container)
+        : null;
     const scroll =
       query.scroll || query.anchored
         ? (this.laidOutScroll?.(container) ??
@@ -8924,14 +8980,18 @@ export class Cascade {
   /** The container a query asks for `el`, and its style: the nearest
    *  ancestor in the flat tree — or `el`, for its pseudo-element — of the
    *  query's name, if it gives one, and that is a size container of the
-   *  axes it reads. An inline box takes no size containment, and is no
-   *  size container; an element of no box — `display: contents` — still
-   *  is one, whose size features are unknown (CSS Conditional 5, 3.1), so
-   *  a style feature beside them in an `or` still answers. */
+   *  axes it reads, whatever its box. One whose box takes no size
+   *  containment — an inline box, a table or a cell, `display: contents`,
+   *  an element of a drawing — is the query's container all the same, and
+   *  its size features are unknown (CSS Conditional 5, 3.1: `_sizeOf` is
+   *  null), so a style feature beside them in an `or` still answers. A
+   *  container unit (`units`) passes over such a container to the next
+   *  that takes it (3.4). */
   private _containerFor(
     query: ContainerQuery,
     el: Element,
     self: boolean,
+    units = false,
   ): [Element, ComputedStyle] | null {
     const stylesOf = this.stylesOf;
     if (!stylesOf) return null;
@@ -8946,7 +9006,8 @@ export class Cascade {
       }
       if (query.axes) {
         const type = style.containerType;
-        if (type === 'normal' || style.display === 'inline') continue;
+        if (type === 'normal') continue;
+        if (units && !takesSizeContainment(style.display)) continue;
         if (query.axes & BLOCK_AXIS && type !== 'size') continue;
       }
       // a scroll-state query, of a scroll-state container, and an anchored
