@@ -10136,9 +10136,24 @@ it to nothing of its own; and one a `var()` makes invalid where it is computed
 is as though `unset`.
 A rule with no `syntax` or no `inherits`, or with no `initial-value` and a
 syntax other than `*`, registers nothing.
-The `syntax` is read and not checked: a value is the one written, not computed
-to its type, but for the `0` of one registered as a length, which is `0px`, as
-`calc(1px + var(--x))` needs.
+A value is what it computes to by its `syntax` (2.4), against the element's own
+font, line height, root and viewport, and that is what its children inherit and
+what a `var()` of it substitutes:
+
+- **a `<length>`** in pixels, `14em` on an element of 10px `140px` to every
+  child whatever its own font, and a `0` `0px`, as `calc(1px + var(--x))` needs;
+- **a `<length-percentage>`** a length, a percentage, or `calc(-2% + 190px)`;
+- **a `<number>` or an `<integer>`** a calculation done, an integer rounded;
+- **an `<angle>`, a `<time>` and a `<resolution>`** in `deg`, `s` and `dppx`;
+- **a `<color>`** `rgb()`, or the form a modern colour keeps;
+- **a transform** each function's arguments so: `scale(calc(2 + 2))` is
+  `scale(4)`;
+- **a list** item by item; and the universal `*` keeps its tokens.
+
+An initial value is computed against the root's font and the viewport.
+Not yet: a `currentcolor` in a `<color>` stays `currentcolor`, a `<url>`'s
+initial value is not made absolute, and a font-relative length a `font-size`
+reads through a `var()` is not the cycle it is in a browser.
 One registered as a `<number>`, an `<integer>`, a `<length>`, a
 `<percentage>`, a `<length-percentage>`, an `<angle>`, a `<time>`, a
 `<resolution>` or a `<color>`, or a list of one of them, is interpolated as

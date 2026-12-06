@@ -1051,6 +1051,65 @@ test('a 0 of a property registered as a length is 0px', async () => {
   );
 });
 
+test("a registered property holds what it computes to by its syntax, against the element's units: what its children inherit and a var() of it substitutes", async () => {
+  // CSS Properties and Values 1, 2.4; WPT css-properties-values-api/
+  // registered-property-computation, -initial, registered-properties-inheritance
+  const registered: [name: string, syntax: string, initial: string][] = [
+    ['--len', '<length>', 'calc(10px + 15px)'],
+    ['--lp', '<length-percentage>', '0px'],
+    ['--n', '<integer>+', '0'],
+    ['--a', '<angle>', '1turn'],
+    ['--t', '<time>', '2000ms'],
+    ['--c', '<color>', 'pink'],
+    ['--tf', '<transform-list>', 'scale(1)'],
+    ['--l', '<length>#', '1in'],
+  ];
+  const { node } = await render(
+    '<style>' +
+      registered
+        .map(
+          ([name, syntax, initial]) =>
+            `@property ${name} { syntax: "${syntax}"; inherits: true;` +
+            ` initial-value: ${initial} }`,
+        )
+        .join('') +
+      '#p { font-size: 10px; --len: 14em; --lp: calc(19em - 2%);' +
+      ' --n: calc(2.4) calc(2.6) 15; --l: 1em, 3em; --u: var(--len);' +
+      ' --tf: translateX(calc(1em + 10%)) scale(calc(2 + 2)) }' +
+      '#q { font-size: 20px }' +
+      // what a var() brings that is no length is as though unset
+      '#r { --bad: red; --len: var(--bad) }' +
+      '</style><div id="p"><div id="q">x</div></div><div id="r">x</div>',
+  );
+  const el = view(node);
+  const of = (id: string, name: string) =>
+    (
+      boxOf(el, id) as unknown as {
+        style: { custom: { get(n: string): string | undefined } | null };
+      }
+    ).style.custom?.get(name);
+  assert.deepStrictEqual(
+    ['--len', '--lp', '--n', '--l', '--u', '--tf'].map((n) => of('p', n)),
+    [
+      '140px',
+      'calc(-2% + 190px)',
+      '2 3 15',
+      '10px, 30px',
+      // an unregistered property's var() of one takes what it computed to
+      '140px',
+      'translateX(calc(10% + 10px)) scale(4)',
+    ],
+  );
+  // a child inherits the pixels, not the ems again at its own size
+  assert.strictEqual(of('q', '--len'), '140px');
+  // and the initial values are computed too, which `#r`'s unset --len
+  // inherits
+  assert.deepStrictEqual(
+    ['--len', '--a', '--t', '--c', '--l'].map((n) => of('r', n)),
+    ['25px', '360deg', '2s', 'rgb(255, 192, 203)', '96px'],
+  );
+});
+
 test("logical properties are the physical ones of the element's direction", async () => {
   // CSS Logical Properties 1 in the horizontal writing mode: Tailwind 4
   // writes its spacing in them, `px-4` as `padding-inline` and `mx-auto`

@@ -140,6 +140,12 @@ export function customProperties(
   /** Which of `own` are attr()-tainted as they stand, with nothing in them
    *  to say so: what a transition run from a tainted value set. */
   tainted: ReadonlySet<string> | null = null,
+  /** A registered property's value as it computes, by its syntax, against
+   *  the element's units (`computeRegistered`); null where it is no value
+   *  of the syntax. Absent, a value is kept as written, but for a `0` that
+   *  is a length: what the cascade's first look, before the element's font
+   *  is known, takes. */
+  compute: ((value: string, syntax: string) => string | null) | null = null,
 ): CustomProps {
   const out = new CustomProps(parent);
   const taint = (name: string): void => {
@@ -154,10 +160,12 @@ export function customProperties(
     const reg = registered?.get(name);
     return reg && !reg.inherits ? reg.initial : inherited(name);
   };
-  /** A value set here, as the property's computed value has it. */
-  const computed = (name: string, value: string): string => {
+  /** A value set here, as the property's computed value has it; null
+   *  where a registered property's is no value of its syntax. */
+  const computed = (name: string, value: string): string | null => {
     const syntax = registered?.get(name)?.syntax;
-    return syntax ? lengthZero(value, syntax) : value;
+    if (!syntax) return value;
+    return compute ? compute(value, syntax) : lengthZero(value, syntax);
   };
   /** Sets `name` as a CSS-wide keyword has it, where `value` is one and
    *  nothing else. */
@@ -183,7 +191,11 @@ export function customProperties(
   };
   for (const [name, value] of own) {
     if (wide(name, value)) continue;
-    out.own.set(name, computed(name, value));
+    // one with a `var()` in it is computed once it is substituted
+    out.own.set(
+      name,
+      hasVar(value) ? value : (computed(name, value) ?? unset(name)),
+    );
     if (tainted?.has(name)) taint(name);
   }
   const state = new Map<string, boolean>();
@@ -225,15 +237,14 @@ export function customProperties(
       // a keyword a fallback left as the whole value is the property's, as
       // one written there is: `--c: var(--none, unset)`
       if (!(made && wide(name, value))) {
+        // and what is no value of a registered property's syntax is as
+        // though it were unset (CSS Properties and Values 1, 2.8)
+        const kept = made ? computed(name, value) : null;
         out.own.set(
           name,
-          made
-            ? computed(name, value)
-            : registered?.has(name)
-              ? unset(name)
-              : null,
+          kept !== null ? kept : registered?.has(name) ? unset(name) : null,
         );
-        if (made && taints !== before) taint(name);
+        if (kept !== null && taints !== before) taint(name);
       }
     }
     stack.pop();
