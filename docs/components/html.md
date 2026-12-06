@@ -10272,6 +10272,10 @@ declaration it is in is read, so it works in shorthands and inside `calc()`
 and colour functions.
 One that names nothing and has no fallback leaves its property `unset`, a
 logical property and `all` among them, and a cycle has no value.
+A `var()` or an `env()` that is no substitution at all, `env()` with no name,
+makes its declaration none as it is parsed, in a sheet and in `el.style`
+alike, so `setProperty('top', 'env()')` leaves the value before it, and
+`CSS.supports()` refuses it.
 An `all` whose `var()` comes to anything but a CSS-wide keyword is `unset`
 too, as in Firefox and WebKit, where Chrome tries the value on each longhand:
 with `--x: 4px`, `all: var(--x)` has margins of 4px there.
