@@ -272,6 +272,7 @@ export function installDom(
       op !== 'parsedForm' &&
       op !== 'selection' &&
       op !== 'fieldText' &&
+      op !== 'optionText' &&
       op !== 'fontFaces' &&
       op !== 'fontMatch' &&
       op !== 'encodeImage' &&
@@ -474,6 +475,7 @@ export function installDom(
     'willValidate',
     'selection',
     'fieldText',
+    'optionText',
     'active',
     'hasFocus',
     'log',
@@ -16871,8 +16873,9 @@ export function installDom(
   class HTMLOptionElement extends HTMLElement {
     // its `value` and `label` are `REFLECTED`'s, read as HTML 4.10.10 has
     declare value: string;
+    // its text, past what a script in it holds (`optionLabel`)
     get text(): string {
-      return this.textContent.replace(/[\t\n\f\r ]+/g, ' ').trim();
+      return str(call('optionText', this._id) ?? '');
     }
     set text(v: Any) {
       this.textContent = v;
