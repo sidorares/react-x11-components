@@ -11317,6 +11317,16 @@ hold. A vertical scroll container's children are in its frame, so
 since a `vertical-lr` frame put its blocks back across after laying them
 out with the margins the other way round. Anything new that counts a
 margin in a frame reads it so.
+And **each child of a scroll container overflows as one rectangle, cut to
+its scroll origin's side** (`reachable`, Blink's
+`AdjustOverflowForScrollOrigin`): `reachOf` holds what it takes for a child
+(`grouped`), and keeps it only where the rectangle around all of it reaches
+past that side with an area, an absolute box positioned against the
+container being a child of its own wherever it is, and a frame's children
+each one (`frameBounds`' `origin`). A child's margin box, the container's
+in-flow bounds, is taken where the flow has it and never cut, so **anything
+new `reachOf` takes of what a child draws is plain or out of the flow**,
+which the group holds, and only its margin box is not.
 
 Three things sit on that. **A sticky box is placed again at every scroll
 of its container and after every layout** (`restickWithin`,
