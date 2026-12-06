@@ -11259,7 +11259,14 @@ export class Cascade {
           style !== settled &&
           style.fontSize !== settled.fontSize &&
           !animated?.has('fontSize');
-        if (custom || sized) {
+        // and a line height in transition, which every `lh` of the
+        // element's measures
+        const lined =
+          style !== settled &&
+          (style.lineHeight !== settled.lineHeight ||
+            style.lineHeightIsLength !== settled.lineHeightIsLength) &&
+          !animated?.has('lineHeight');
+        if (custom || sized || lined) {
           const transitioned = style;
           const declarations: Declaration[] = [];
           for (const [prop, { value, tainted }] of custom ?? []) {
@@ -11281,6 +11288,17 @@ export class Cascade {
               value: '',
               important: false,
               computed: { fontSize: transitioned.fontSize },
+            });
+          }
+          if (lined) {
+            declarations.push({
+              prop: 'line-height',
+              value: '',
+              important: false,
+              computed: {
+                lineHeight: transitioned.lineHeight,
+                lineHeightIsLength: transitioned.lineHeightIsLength,
+              },
             });
           }
           style = this._cascadeStyle(

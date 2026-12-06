@@ -8528,6 +8528,9 @@ change to the value after it (CSS Transitions 1, 3): it holds the value before
 through its delay, is eased by its timing function, and is interpolated field
 by field of the computed style, as an animation's frames are; `all` names
 every property that interpolates.
+A `font-size` and a `line-height` in transition are what the element's other
+lengths measure while they run: an `em` the size drawn, an `lh` the line
+height drawn.
 A property whose values do not interpolate, a keyword, goes over at once, but
 under `transition-behavior: allow-discrete`, which runs it and has it go over
 half way (CSS Transitions 2) — `content-visibility` and `display` being the
