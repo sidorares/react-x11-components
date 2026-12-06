@@ -27,6 +27,13 @@ export interface SvgMeasure {
   fontSize(el: Element): number;
   /** Where an outermost `<svg>` was laid out, in CSS pixels. */
   box(svg: Element): Box | null;
+  /** Where an outermost `<svg>`'s content box, which its drawing is in, is
+   *  drawn: its size as laid out, in CSS pixels, and the matrix from its
+   *  corner to the document's coordinates through the CSS transforms of the
+   *  boxes around it and its own, as `getScreenCTM` reads it. Null where
+   *  none is laid out or a perspective draws it, which no matrix of the
+   *  plane says, and `box` answers. */
+  place?(svg: Element): SvgPlace | null;
   /** Whether a style hides an element, and all it holds, from the drawing. */
   hidden(el: Element): boolean;
   /** What one of a relative unit comes to in an element's style, or the
@@ -42,6 +49,13 @@ export interface SvgMeasure {
     height: number | null;
     ratio: number;
   } | null;
+}
+
+/** Where an outermost `<svg>`'s drawing is (`SvgMeasure.place`). */
+export interface SvgPlace {
+  matrix: Matrix;
+  width: number;
+  height: number;
 }
 
 /** The `<use>`s whose boxes are being worked out, which one that reaches
@@ -206,7 +220,7 @@ function viewportMatrix(svg: Element, measure: SvgMeasure): Matrix {
   const outer = viewportOf(svg);
   const em = measure.fontSize(svg);
   if (!outer) {
-    const box = measure.box(svg);
+    const box = measure.place?.(svg) ?? measure.box(svg);
     return viewBoxFit(svg, box?.width ?? 0, box?.height ?? 0);
   }
   const [pw, ph] = viewportSize(outer, measure);
@@ -223,7 +237,7 @@ function viewportSize(svg: Element, measure: SvgMeasure): [number, number] {
   if (box.length >= 4) return [box[2], box[3]];
   const outer = viewportOf(svg);
   if (!outer) {
-    const laid = measure.box(svg);
+    const laid = measure.place?.(svg) ?? measure.box(svg);
     return [laid?.width ?? 0, laid?.height ?? 0];
   }
   const [pw, ph] = viewportSize(outer, measure);
@@ -261,7 +275,10 @@ export function screenCtmOf(el: Element, measure: SvgMeasure): Matrix | null {
     out = multiply(multiply(viewportMatrix(outer, measure), up), out);
     svg = outer;
   }
-  const box = svg && measure.box(svg);
+  if (!svg) return null;
+  const place = measure.place?.(svg);
+  if (place) return multiply(place.matrix, out);
+  const box = measure.box(svg);
   return box ? multiply([1, 0, 0, 1, box.x, box.y], out) : null;
 }
 
@@ -902,6 +919,7 @@ export function svgElementAt(
   // matrices to the drawing's own corner rather than the document's
   const own: SvgMeasure = {
     ...measure,
+    place: undefined,
     box: (at) =>
       at === svg && outer
         ? { x: 0, y: 0, width: outer.width, height: outer.height }

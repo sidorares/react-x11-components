@@ -3749,6 +3749,10 @@ A negative width, height or radius is `auto`, so a shape with one has a box of
 nothing, an ellipse's `auto` radius is its other one, and an `<image>`'s `auto`
 or negative size is its image's natural size, or of its other side through its
 ratio.
+`getScreenCTM`, and a shape's `getBoundingClientRect`, go from the outermost
+`<svg>`'s content box through the CSS transforms of the boxes around it and
+its own, as Chromium composes them; one a perspective draws goes from the
+corner of the box around it, as before.
 A shape in no document has a length and points too, of its attributes, and
 a rectangle, a circle or an ellipse of no size has no path, so its
 `getPointAtLength` throws `InvalidStateError` as a path's does with no
@@ -11195,6 +11199,7 @@ nothing below it.
 In a vertical writing mode its children's margin boxes are its own block and inline sides', so a block-end or an inline-end margin past its end scrolls.
 An empty child whose margins collapse through it reaches where they, collapsed with those before it, end, as Chromium and Firefox count it: it sits past the margin before it, and its own margin box reached a margin past the end of the content (WebKit ends it where the flow does, so a negative margin after it takes it back).
 A box that does not scroll, `overflow: visible` or `clip`, has no in-flow bounds: its `scrollWidth` and `scrollHeight` are of its children's border boxes and what they hold, with no margin, no end padding and no grid track past them, as Chromium and WebKit have it, where Firefox adds its end padding.
+A child with no area counts by its margin box as one with an area does, as the three engines count it: an empty `overflow: hidden` block with margins scrolls its container as far as they reach.
 What each child overflows with, its border box and all it holds, counts only where it reaches past the side of the scroll origin, on both axes, as Chromium and WebKit have it, where Firefox counts all of it: an absolute box wholly above the top of a container whose origin is at its top widens it no more than it deepens it.
 A child moved by a relative offset or by its `translate` has its margin box where the flow has it, and its border box where it is drawn, cut so.
 Its scrollport is its padding box: no

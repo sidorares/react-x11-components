@@ -150,6 +150,10 @@ export class FakeServer {
   }[] = [];
   /** The session's own secret, which its keying material comes from. */
   readonly secret = randomBytes(32);
+  /** Told as the session is established, in the task that tells the page:
+   *  where a server opens a stream with the session, as WPT's echo handler
+   *  does, with no clock to race the session's own task. */
+  onReady: (() => void) | null = null;
   private _ready = false;
   private _over = false;
   /** What waits for the session to be established, or not to be. */
@@ -175,6 +179,7 @@ export class FakeServer {
         ...(responseHeaders ? { responseHeaders } : {}),
       });
       this._wake(true);
+      this.onReady?.();
     }, 0);
   }
   /** Refuses it, or loses it after. */
