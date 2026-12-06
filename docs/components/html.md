@@ -8797,6 +8797,9 @@ from its `viewBox`, which is fitted to its box as `preserveAspectRatio` says.
 An SVG image with no `viewBox` is laid out at its own size and stretched to
 its box, along each axis it has a size on, as a raster image is and as Chrome
 draws one.
+A `fill` or a `stroke` whose `url()` names no paint server is its fallback,
+`url(#x) green`, or `none` where it has none (SVG 2, 13.2), and a `url()`'s
+fragment is percent-decoded before the element it names is looked up.
 A percentage in its geometry is of its viewport, and so is one in a math
 function there — `width="calc(100% - 1px)"`, `min()`, `max()` and `clamp()` of
 a percentage and absolute lengths, as a geometry property's
