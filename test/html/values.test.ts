@@ -718,7 +718,13 @@ test("a calculation keeps its type: a length's powers, and a length where the va
   assert.strictEqual(parseMathFactor('calc(sign(5px - 10px) * 0.5)'), -0.5);
   assert.strictEqual(parseMathFactor('calc(1 + 10%)'), null);
   assert.strictEqual(
-    parseAngle('calc(180deg * sign(1em - 1px))', true, lengths),
+    parseAngle('calc(180deg * sign(1em - 1px))', true, {
+      em: 20,
+      rem: 16,
+      vw: 1000,
+      vh: 500,
+      scale: 1,
+    }),
     180,
   );
   // a division by nought is an infinity, the largest there is (10.9)

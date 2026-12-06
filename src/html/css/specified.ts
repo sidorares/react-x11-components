@@ -19,7 +19,7 @@ import {
   fontSpecified,
 } from './font-specified.js';
 import { PASSIVE } from './passive-properties.js';
-import { lengthsIn, parseTransform } from './transform.js';
+import { lengthIn, parseTransform } from './transform.js';
 import { parseMathFactor } from './calc.js';
 import { parseFilter } from './filter.js';
 import { borderImageTakes, cascadeTakes, maskShorthandTakes } from './style.js';
@@ -796,7 +796,7 @@ export function specifiedValue(
     // a calculation by its type alone: a length in it is the element's, and
     // whether it comes to less than nought is the computed value's to say
     if (MATH_IN.test(word)) {
-      return parseMathFactor(word, lengthsIn(CHECK)) === null ? null : word;
+      return parseMathFactor(word, lengthIn(CHECK)) === null ? null : word;
     }
     return parseZoom(word) === null ? null : word;
   }

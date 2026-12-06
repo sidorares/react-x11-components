@@ -273,34 +273,21 @@ const DEGREES: Record<string, number> = {
 
 const ANGLE = /^([+-]?(?:\d*\.\d+|\d+)(?:e[+-]?\d+)?)(deg|grad|rad|turn)$/;
 
-/** A length as the element reads one, in a calculation of another type:
- *  `sign(1em - 1px)` in an angle's. */
-export type LengthReader = (token: string) => number | null;
-
-/** The element's lengths (`LengthReader`), as `ctx` reads them. */
-export function lengthsIn(ctx: UnitContext): LengthReader {
-  return (token) => {
-    const len = parseLength(token, ctx);
-    return typeof len === 'number' ? len : null;
-  };
-}
-
 /** An angle in degrees: a number with its unit, or a `calc()` of them —
  *  and a zero without one, where `bare` lets it be, as a transform
- *  function's argument does (CSS Values 4, 7.1). Null for anything else.
- *  A length in a calculation is read by `lengths`, the element's units,
- *  where it is given: `calc(180deg * sign(1em - 1px))`. */
+ *  function's argument does (CSS Values 4, 7.1). Where the element's units
+ *  are given, a length in a math function is read in them, so
+ *  `calc(sign(1em - 1px) * 2deg)` is an angle. Null for anything else. */
 export function parseAngle(
   value: string,
   bare = true,
-  lengths?: LengthReader,
+  ctx?: UnitContext,
 ): number | null {
   const v = value.trim().toLowerCase();
   const m = ANGLE.exec(v);
   if (m) return Number(m[1]) * DEGREES[m[2]];
   if (bare && /^[+-]?0*\.?0+$/.test(v)) return 0;
   if (!v.includes('(')) return null;
-  if (lengths) return parseMathAngleWith(v, lengths);
   const sum = parseMath(
     v,
     (token) => {
@@ -310,15 +297,32 @@ export function parseAngle(
     // a trigonometric function's angle is in degrees, as this reads one
     1,
   );
-  return typeof sum === 'number' ? sum : null;
+  if (typeof sum === 'number') return sum;
+  return ctx ? parseMathAngleWith(v, lengthIn(ctx)) : null;
+}
+
+/** A length token read in an element's units, in CSS pixels, for a math
+ *  function that only asks its sign or its ratio to another (`sign()`,
+ *  `progress()`); null for what is no length. */
+export function lengthIn(ctx: UnitContext): (token: string) => number | null {
+  return (token) => {
+    const len = parseLength(token, ctx);
+    return typeof len === 'number' ? len / ctx.scale : null;
+  };
+}
+
+/** A number, or a math function that comes to one, a length in it read in
+ *  the element's units where they are given. */
+function numberIn(value: string, ctx?: UnitContext): number | null {
+  const n = parseNumber(value);
+  if (n !== null || !ctx || !value.includes('(')) return n;
+  return parseMathNumberWith(value.trim().toLowerCase(), lengthIn(ctx));
 }
 
 /** A scale factor: a number, or a percentage of one (CSS Transforms 2, 5),
- *  or a `calc()` of either, a length in which is read by `lengths`. */
-export function parseFactor(
-  value: string,
-  lengths?: LengthReader,
-): number | null {
+ *  or a `calc()` of either, a length in it read in the element's units
+ *  where they are given. */
+export function parseFactor(value: string, ctx?: UnitContext): number | null {
   const v = value.trim();
   if (!v.includes('(')) {
     if (v.endsWith('%')) {
@@ -327,15 +331,10 @@ export function parseFactor(
     }
     return parseNumber(v);
   }
-  return parseMathFactor(v.toLowerCase(), lengths);
-}
-
-/** A number, or a calculation of one, a length in which is read by
- *  `lengths`. */
-function numberIn(value: string, lengths?: LengthReader): number | null {
-  const v = value.trim();
-  if (!lengths || !v.includes('(')) return parseNumber(v);
-  return parseMathNumberWith(v.toLowerCase(), lengths);
+  // a number and a percentage of one in a calculation, the largest
+  // factor where it comes to an infinity, and a comparison of percentages
+  // a number, since a percentage is no share of anything here
+  return parseMathFactor(v.toLowerCase(), ctx ? lengthIn(ctx) : undefined);
 }
 
 function parseOffset(value: string | undefined, ctx: UnitContext): Len | null {
@@ -379,13 +378,12 @@ function functionOf(
   ctx: UnitContext,
 ): TransformFunction | null | undefined {
   const count = args.length;
-  const lengths = lengthsIn(ctx);
   const angles = (): number[] | null => {
-    const out = args.map((a) => parseAngle(a, true, lengths));
+    const out = args.map((a) => parseAngle(a, true, ctx));
     return out.some((a) => a === null) ? null : (out as number[]);
   };
   const factors = (): number[] | null => {
-    const out = args.map((a) => parseFactor(a, lengths));
+    const out = args.map((a) => parseFactor(a, ctx));
     return out.some((n) => n === null) ? null : (out as number[]);
   };
   switch (name) {
@@ -455,8 +453,8 @@ function functionOf(
     }
     case 'rotate3d': {
       if (count !== 4) return undefined;
-      const axis = args.slice(0, 3).map((a) => numberIn(a, lengths));
-      const angle = parseAngle(args[3], true, lengths);
+      const axis = args.slice(0, 3).map((a) => numberIn(a, ctx));
+      const angle = parseAngle(args[3], true, ctx);
       if (angle === null || axis.some((n) => n === null)) return undefined;
       const [x, y, z] = axis as number[];
       // still a function of the list where it turns nothing, which an
@@ -479,7 +477,7 @@ function functionOf(
     }
     case 'matrix':
     case 'matrix3d': {
-      const n = args.map(parseNumber);
+      const n = args.map((a) => numberIn(a, ctx));
       const flat = name === 'matrix';
       if (n.length !== (flat ? 6 : 16) || n.some((v) => v === null)) {
         return undefined;
@@ -535,24 +533,24 @@ function namedAxis(name: string): number[] | null {
  */
 export function parseRotate(
   value: string,
-  lengths?: LengthReader,
+  ctx?: UnitContext,
 ): Turn | null | undefined {
   const parts = splitValue(value.trim().toLowerCase());
   if (parts.length === 1) {
     if (parts[0] === 'none') return null;
-    const angle = parseAngle(parts[0], false, lengths);
+    const angle = parseAngle(parts[0], false, ctx);
     return angle === null ? undefined : { kind: 'rotate', angle };
   }
   // an axis and an angle, in either order; the axis a letter or a vector
-  const at = parts.findIndex((p) => parseAngle(p, false, lengths) !== null);
-  const angle = at < 0 ? null : parseAngle(parts[at], false, lengths);
+  const at = parts.findIndex((p) => parseAngle(p, false, ctx) !== null);
+  const angle = at < 0 ? null : parseAngle(parts[at], false, ctx);
   if (angle === null || (at !== 0 && at !== parts.length - 1)) return undefined;
   const axis = parts.filter((_, i) => i !== at);
   const vector =
     axis.length === 1
       ? namedAxis(axis[0])
       : axis.length === 3
-        ? axis.map((a) => numberIn(a, lengths))
+        ? axis.map((a) => numberIn(a, ctx))
         : null;
   if (!vector || vector.some((n) => n === null)) return undefined;
   const [x, y, z] = vector as number[];
@@ -564,12 +562,12 @@ export function parseRotate(
  *  two are. Null for `none`. */
 export function parseScale(
   value: string,
-  lengths?: LengthReader,
+  ctx?: UnitContext,
 ): [number, number, number] | null | undefined {
   const parts = splitValue(value.trim());
   if (parts.length === 1 && parts[0].toLowerCase() === 'none') return null;
   if (parts.length < 1 || parts.length > 3) return undefined;
-  const factors = parts.map((p) => parseFactor(p, lengths));
+  const factors = parts.map((p) => parseFactor(p, ctx));
   if (factors.some((f) => f === null)) return undefined;
   const [x, y, z] = factors as number[];
   return [x, y ?? x, z ?? 1];

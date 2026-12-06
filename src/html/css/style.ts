@@ -74,8 +74,8 @@ import {
 } from './content.js';
 import type { ContentItem, CounterChange } from './content.js';
 import {
+  lengthIn,
   parseAngle,
-  lengthsIn,
   parseRotate,
   parseScale,
   parseTransform,
@@ -4398,7 +4398,7 @@ export function applyDeclaration(
       return;
     }
     case 'zoom': {
-      const z = parseZoom(value, lengthsIn(ctx));
+      const z = parseZoom(value, lengthIn(ctx));
       if (z !== null) style.zoom = z;
       return;
     }
@@ -4637,12 +4637,12 @@ export function applyDeclaration(
       return;
     }
     case 'rotate': {
-      const turn = parseRotate(value, lengthsIn(ctx));
+      const turn = parseRotate(value, ctx);
       if (turn !== undefined) style.rotate = turn;
       return;
     }
     case 'scale': {
-      const factors = parseScale(value, lengthsIn(ctx));
+      const factors = parseScale(value, ctx);
       if (factors !== undefined) style.scale = factors;
       return;
     }
