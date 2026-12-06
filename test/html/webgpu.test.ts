@@ -126,9 +126,13 @@ test('a write, a copy and a read come back through the engine', async () => {
       '})().catch(function (e) { out("E " + e.name + " " + e.message + " " + e.stack); });',
     { webgpu: gpu },
   );
+  // a range let go is detached where the runtime can detach one: Node 20 has
+  // no `ArrayBuffer.prototype.transfer`, so the page keeps its 16 bytes there
+  const detaches =
+    typeof (ArrayBuffer.prototype as any).transfer === 'function';
   assert.equal(
     await said(doc),
-    'unmapped pending mapped 1,20,3,4 unmapped 0 OperationError',
+    `unmapped pending mapped 1,20,3,4 unmapped ${detaches ? 0 : 16} OperationError`,
   );
 });
 
