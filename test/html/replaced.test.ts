@@ -2422,6 +2422,50 @@ metric(
 );
 
 metric(
+  "an SVG image's fragment shows the view it names: an svgView() or a <view>",
+  async () => {
+    // SVG 2, 16.1.3: `image.svg#svgView(viewBox(…);preserveAspectRatio(…);
+    // transform(…))`, or the id of a `<view>`, puts its view in place of
+    // the root's, and the image's natural ratio is of it. A sprite of four
+    // quadrants was drawn whole whatever the fragment said
+    const squares = svgBytes(
+      `<svg ${SVG_NS} width="20" height="20" viewBox="0 0 20 20">` +
+        '<rect width="10" height="10" fill="#ff0000"/>' +
+        '<rect x="10" width="10" height="10" fill="#00aa00"/>' +
+        '<rect y="10" width="10" height="10" fill="#0000ff"/>' +
+        '<rect x="10" y="10" width="10" height="10" fill="#ffff00"/>' +
+        '<view id="low" viewBox="0 10 10 10"/>' +
+        '<view id="bad" viewBox="0 0 -1 10"/></svg>',
+    );
+    const views = {
+      top: 'squares.svg#svgView(viewBox(10,0,10,10))',
+      stretched:
+        'squares.svg#svgView(preserveAspectRatio(none)%3BviewBox(10,10,10,10))',
+      scaled: 'squares.svg#svgView(transform(scale(2)))',
+      low: 'squares.svg#low',
+      bad: 'squares.svg#bad',
+    };
+    const { result } = await renderWithBytes(
+      '<style>body{margin:0} img{display:block;width:20px;height:20px}' +
+        ' .wide{width:40px}</style>' +
+        `<img src="${views.top}"><img class="wide" src="${views.stretched}">` +
+        `<img src="${views.scaled}"><img src="${views.low}">` +
+        `<img src="${views.bad}">`,
+      Object.fromEntries(Object.values(views).map((v) => [v, squares])),
+    );
+    const ctx = result.ctx;
+    await expectPixel(ctx, 3, 3, '#00aa00', { message: 'a viewBox()' });
+    await expectPixel(ctx, 16, 16, '#00aa00', { message: 'all of it' });
+    await expectPixel(ctx, 3, 23, '#ffff00', { message: 'stretched' });
+    await expectPixel(ctx, 36, 36, '#ffff00', { message: 'across' });
+    await expectPixel(ctx, 16, 56, '#ff0000', { message: 'a transform()' });
+    await expectPixel(ctx, 10, 70, '#0000ff', { message: 'a <view>' });
+    await expectPixel(ctx, 3, 83, '#ff0000', { message: 'an invalid one' });
+    await expectPixel(ctx, 16, 96, '#ffff00', { message: "is the root's" });
+  },
+);
+
+metric(
   'a drawing is cut to the clipPath its clip-path names, through a use in it as Illustrator writes one, in an image and inline',
   async () => {
     // CSS Zen Garden 215's arm in a circle: an Illustrator drawing whose

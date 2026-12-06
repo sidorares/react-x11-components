@@ -3808,10 +3808,131 @@ export function svgFromBytes(
     const doc = parseDocument(text, { xmlMode: true });
     const root = findRoot(doc.children);
     if (!root) return null;
-    const target = fragment ? elementById(doc, fragment) : null;
+    const view = svgViewSpec(fragment);
+    const target = fragment && !view ? elementById(doc, fragment) : null;
+    // the view a fragment names is the root's, which its natural size is of
+    // (SVG 2, 16.1.3): a `<view>` element's, or an `svgView()`'s
+    const shown =
+      view ??
+      (target && localName(target.name) === 'view'
+        ? viewOfElement(target)
+        : null);
+    if (shown) showView(root, shown);
     return new SvgDrawing(root, svgIntrinsics(root), true, target);
   } catch {
     return null;
+  }
+}
+
+/** What a view of an SVG image puts in place of its root's own: a
+ *  `viewBox` and a `preserveAspectRatio`, and a transform of what the root
+ *  holds (SVG 2, 16.1.3). */
+interface FragmentView {
+  viewBox?: string;
+  preserveAspectRatio?: string;
+  transform?: string;
+}
+
+/**
+ * The view an `svgView(…)` fragment specifies (SVG 2, 16.1.3): its
+ * `viewBox()`, `preserveAspectRatio()` and `transform()`, separated by `;`
+ * in any order, and a time segment after it, `&t=…`, which changes nothing
+ * here. Null for a fragment that is no `svgView()`. A `viewBox()` that is no
+ * four numbers is none, and the root keeps its own.
+ */
+function svgViewSpec(fragment: string): FragmentView | null {
+  const m = /^svgView\((.*)\)(?:&.*)?$/.exec(fragment.trim());
+  if (!m) return null;
+  const view: FragmentView = {};
+  let depth = 0;
+  let start = 0;
+  const body = m[1];
+  const take = (part: string): void => {
+    const call = /^\s*([A-Za-z]+)\((.*)\)\s*$/.exec(part);
+    if (!call) return;
+    const [, name, args] = call;
+    if (name === 'viewBox') {
+      const box = viewBoxText(args);
+      if (box) view.viewBox = box;
+    } else if (name === 'preserveAspectRatio') {
+      view.preserveAspectRatio = args.trim();
+    } else if (name === 'transform') view.transform = args.trim();
+  };
+  for (let i = 0; i < body.length; i += 1) {
+    const c = body[i];
+    if (c === '(') depth += 1;
+    else if (c === ')') depth -= 1;
+    else if (c === ';' && depth === 0) {
+      take(body.slice(start, i));
+      start = i + 1;
+    }
+  }
+  take(body.slice(start));
+  return view;
+}
+
+/** A `viewBox` as four numbers, or null where it is not: a negative width
+ *  or height is an error, as though there were none, and a zero one is a
+ *  view of nothing. */
+function viewBoxText(text: string): string | null {
+  const parts = text
+    .trim()
+    .split(/[\s,]+/)
+    .map(Number);
+  if (parts.length !== 4 || !parts.every(Number.isFinite)) return null;
+  if (parts[2] < 0 || parts[3] < 0) return null;
+  return parts.join(' ');
+}
+
+/** The view a `<view>` element is (SVG 2, 16.1.3): its `viewBox` where it
+ *  is one, and its `preserveAspectRatio`. */
+function viewOfElement(el: Element): FragmentView {
+  const view: FragmentView = {};
+  const box = svgAttr(el, 'viewBox');
+  const valid = box === undefined ? null : viewBoxText(box);
+  if (valid) view.viewBox = valid;
+  const fit = svgAttr(el, 'preserveAspectRatio');
+  if (fit !== undefined) view.preserveAspectRatio = fit;
+  return view;
+}
+
+/** What a root holds that draws nothing where it stands. */
+const UNDRAWN_AT_ROOT = new Set([
+  'style',
+  'defs',
+  'title',
+  'desc',
+  'metadata',
+  'script',
+  'view',
+]);
+
+/** A view put on an image's own root, which is the image's own parse. */
+function showView(root: Element, view: FragmentView): void {
+  if (view.viewBox !== undefined) {
+    delete root.attribs.viewbox;
+    root.attribs.viewBox = view.viewBox;
+  }
+  if (view.preserveAspectRatio !== undefined) {
+    delete root.attribs.preserveaspectratio;
+    root.attribs.preserveAspectRatio = view.preserveAspectRatio;
+  }
+  if (view.transform) {
+    const prefix = root.name.includes(':')
+      ? root.name.slice(0, root.name.indexOf(':') + 1)
+      : '';
+    // what draws goes in a group the transform is on, and what is read
+    // from the root — its sheets, its definitions — stays where it is
+    const kept: ChildNode[] = [];
+    const drawn: ChildNode[] = [];
+    for (const child of root.children) {
+      const name =
+        child.type === 'tag' ? localName((child as Element).name) : '';
+      (UNDRAWN_AT_ROOT.has(name) ? kept : drawn).push(child);
+    }
+    const group = new Element(`${prefix}g`, { transform: view.transform }, []);
+    adopt(group, drawn);
+    adopt(root, [...kept, group]);
   }
 }
 
