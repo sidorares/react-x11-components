@@ -1175,6 +1175,34 @@ metric(
   },
 );
 
+test('what is positioned in a box fixed to the viewport makes the document no taller', async () => {
+  // CSS Overflow 3, 2.2: a box fixed to the viewport is no part of what the
+  // viewport scrolls, and nor is what it holds. journals.sagepub.com keeps
+  // an off-canvas panel fixed a window tall, its tabs positioned down it
+  // some 4,000px, and the article ran on into a page of blank under it
+  const panel = (inside: string): string =>
+    page(
+      'body{margin:0}' +
+        '.panel{position:fixed;top:0;right:0;width:200px;height:100%;' +
+        'transform:translateX(100%)}',
+      '<div id="article" style="height:500px"></div>' +
+        `<div class="panel">${inside}</div>`,
+    );
+  // its tabs a column of flex boxes, each a window tall, each headed by an
+  // `sr-only` heading at its static position
+  const tab =
+    '<div style="display:flex;flex-direction:column;height:900px">' +
+    '<h3 style="position:absolute;width:1px;height:1px;overflow:hidden;' +
+    'clip:rect(0,0,0,0);margin:0">Tab</h3><div style="flex:1"></div></div>';
+  const { el } = await renderScrolled(
+    panel(
+      `<div style="display:flex;flex-direction:column">${tab.repeat(4)}</div>`,
+    ),
+    300,
+  );
+  assert.strictEqual(el.abs.height, 500, 'the article alone');
+});
+
 test('a box fixed to the viewport stays where the viewport has it, whatever a sticky or a relative box around it is moved by', async () => {
   // docs.github.com's search dialog is fixed under the header, inside a
   // header stuck to the top: moved with the header as it stuck and then
