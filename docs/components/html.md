@@ -9062,6 +9062,12 @@ drawing or a gradient: the image cut into nine by its slices and drawn over
 the border, and past it by the outset, in place of the border's style — the
 corners scaled into theirs, the edges along their sides stretched, repeated
 from the middle, rounded to whole tiles or spaced, and the middle for `fill`.
+A width or an outset may be a math function, a multiple or a length, and what
+it comes to below nought is nought, where a value written below nought is
+none; a width may be a length beside a percentage, held to nought where it is
+drawn.
+No outset is the number `0`, so a transition from it to a multiple runs and
+`0px` reads as itself.
 Where the image is not there yet, the border is drawn as its style says.
 A piece is scaled from a copy of its own, so no colour of the image next to it
 bleeds into its edge.

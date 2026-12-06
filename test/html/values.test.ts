@@ -5063,8 +5063,23 @@ const LONGHAND_ROWS: readonly (readonly [string, string, string])[] = [
   ['border-image-slice', 'border-image-slice: 1 2 3 4', '1 2 3 4'],
   ['border-image-width', '', '1'],
   ['border-image-width', 'border-image-width: 2 10px', '2 10px'],
+  // a math function, what it comes to below nought nought, and a length
+  // beside a percentage, as WPT's `border-image-width-computed` has them
+  [
+    'border-image-width',
+    'border-image-width: calc(20% + 10px) calc(-0.5em + 1px)',
+    'calc(20% + 10px) 0px',
+  ],
+  ['border-image-width', 'border-image-width: calc(2 * 3)', '6'],
   ['border-image-outset', '', '0'],
   ['border-image-outset', 'border-image-outset: 1 2px', '1 2px'],
+  ['border-image-outset', 'border-image-outset: 0px', '0px'],
+  [
+    'border-image-outset',
+    'border-image-outset: 0 calc(0.5em + 10px) 3 calc(-0.5em - 10px)',
+    '0 18px 3 0px',
+  ],
+  ['border-image-outset', 'border-image-outset: calc(10 - 5)', '5'],
   ['border-image-repeat', '', 'stretch'],
   ['border-image-repeat', 'border-image-repeat: round space', 'round space'],
   ['border-image-repeat', 'border-image-repeat: repeat', 'repeat'],
