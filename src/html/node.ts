@@ -630,10 +630,11 @@ import {
   isEditable,
   isEditingHost,
   isInert,
+  isPlace,
   isTabbable,
   tabindexStays,
 } from './focus.js';
-import type { FocusStop } from './focus.js';
+import type { FocusPlace, FocusStop } from './focus.js';
 import { inReadingOrder } from './reading.js';
 import type { BareField, ControlRect, CoverAnswer } from './controls.js';
 import { decodesImageType } from './image-types.js';
@@ -1003,7 +1004,9 @@ export interface DocumentInteraction {
   dragOver(drop: HtmlDrop): boolean;
   dragLeave(): void;
   dropHere(drop: HtmlDrop): Promise<boolean>;
-  focus(el: Element): boolean;
+  /** Focus `el` for a script, showing the focus as `visible` says where the
+   *  page said (FocusOptions' `focusVisible`). */
+  focus(el: Element, visible?: boolean): boolean;
   /** Tell the document an element has the focus before its widget or its
    *  stop is there to take it — a control just put in, an element a modal
    *  dialog gave back to as it closed — as a script's `focus()` tells it
@@ -12905,6 +12908,62 @@ export class HtmlViewNode extends Node {
   }
 
   /**
+   * The sequential focus navigation starting point (HTML 6.6.4): the
+   * element the focus last moved to, or where a press last landed since
+   * (`startAt`), and once that is taken out, the place it stood
+   * (`_startMoved`), as a collapsed live range's boundary is. Tab goes on
+   * from it where nothing of the document's has the focus: once what had
+   * it is removed, disabled or blurred, to what follows it there.
+   */
+  private _start: Element | FocusPlace | null = null;
+
+  get startingPoint(): Element | FocusPlace | null {
+    return this._start;
+  }
+
+  /** A press landed on `el`, which Tab goes on from (`Stops`). */
+  startAt(el: Element | null): void {
+    this._start = el;
+  }
+
+  /**
+   * What the changes did to the starting point, in their order: one taken
+   * out, or in what was taken out, is the place it stood, and a place
+   * whose `next` went is before what followed that. A move takes no element
+   * out, and moves a place's `next` on, as a removal does.
+   */
+  private _startMoved(changes: readonly HtmlChange[] | null): void {
+    let start = this._start;
+    if (!start || !changes) return;
+    for (const change of changes) {
+      if (!start) break;
+      if (change.type !== 'childList' || !change.removedNodes.length) continue;
+      const removed = change.removedNodes;
+      if (!isMove(change)) {
+        // what holds the start, up through hosts, as it stands now: what
+        // was taken out with it is still around it
+        let gone = false;
+        const holder = isPlace(start) ? start.parent : start;
+        for (let at: unknown = holder; at && !gone;) {
+          if (removed.includes(at as AnyNode)) gone = true;
+          at =
+            at instanceof ShadowRoot
+              ? at.host
+              : (at as { parent: unknown }).parent;
+        }
+        if (gone) {
+          start = placeOfRemoved(change);
+          continue;
+        }
+      }
+      if (isPlace(start) && start.next && removed.includes(start.next)) {
+        start = placeOfRemoved(change);
+      }
+    }
+    this._start = start;
+  }
+
+  /**
    * The focus moved: `element`'s widget took it, or, given null, no widget
    * of this document holds it now — it went to something else in the
    * window, or nowhere. `visible` is whether it shows, `:focus-visible`,
@@ -12922,6 +12981,7 @@ export class HtmlViewNode extends Node {
     if (was.element === element && (!element || was.visible === visible)) {
       return false;
     }
+    if (element && element !== was.element) this._start = element;
     // and every element around it in the flat tree (Selectors 4, 9.5), up
     // to one in the top layer
     const within = new Set<Element>();
@@ -14419,6 +14479,18 @@ export class HtmlViewNode extends Node {
     if (!tree) return undefined;
     return containerSizer(tree, this._containerBoxesOf(tree))(el);
   };
+
+  /** A size container's content box as the last layout left it, in CSS
+   *  pixels, laid out first: what the cascade a frame's document is styled
+   *  by on the page's side reads a container by (`DomHost._frameComputed`),
+   *  since it has no boxes of its own. */
+  containerSizeOf(element: Element): ContainerSize | null | undefined {
+    this._settle();
+    const size = this._laidOutSize(element);
+    if (!size) return size;
+    const s = this._scale;
+    return { ...size, width: size.width / s, height: size.height / s };
+  }
 
   /** …and a scroll-state container's scroll states, for the same reason
    *  (`Cascade.laidOutScroll`). */
@@ -17375,6 +17447,7 @@ export class HtmlViewNode extends Node {
       forgetDrawings(changes);
     }
     if (changes) this._takenOut(changes);
+    this._startMoved(changes);
     this._focusTakenOut(changes);
     this._updateBase();
     this._sweep();
@@ -29809,4 +29882,33 @@ function boxText(box: Box): string {
   let out = '';
   for (const child of box.children) out += boxText(child);
   return out;
+}
+
+/**
+ * Where the nodes a `childList` change took out stood, in the flat tree
+ * (`HtmlViewNode._startMoved`): before what followed them. A node of a
+ * host's stood in the slot that took it, before what of that slot's
+ * followed it in the host; one no slot took stood nowhere drawn.
+ */
+function placeOfRemoved(
+  change: Extract<HtmlChange, { type: 'childList' }>,
+): FocusPlace | null {
+  const target = change.target;
+  const next = (change.nextSibling ?? null) as ChildNode | null;
+  if (target instanceof ShadowRoot) return { parent: target.host, next };
+  if (!isElement(target)) return null;
+  const shadow = shadowRootOf(target);
+  if (!shadow) return { parent: target, next };
+  const first = change.removedNodes[0];
+  const name = isElement(first) ? (attr(first, 'slot') ?? '') : '';
+  const kids = target.children;
+  const from = next ? kids.indexOf(next) : kids.length;
+  for (const [slot, assigned] of shadow.assignment()) {
+    if ((attr(slot, 'name') ?? '') !== name) continue;
+    return {
+      parent: slot,
+      next: assigned.find((n) => kids.indexOf(n) >= from) ?? null,
+    };
+  }
+  return null;
 }

@@ -1148,8 +1148,10 @@ export interface HtmlHandle {
   showPicker(element: Element): boolean;
   /** Give an element the focus, as Tab gives it: a control's widget, a
    *  link, a button, an element with a `tabindex`. False where it takes
-   *  none. */
-  focus(element: Element): boolean;
+   *  none. `visible`, where given, is whether its focus shows,
+   *  `:focus-visible`, as FocusOptions' `focusVisible` says it, where the
+   *  document decides otherwise. */
+  focus(element: Element, visible?: boolean): boolean;
   /** Take the focus off whatever of the document's has it. */
   blur(): void;
   /** The document's element whose widget or stop has the focus, or null. */
@@ -1908,6 +1910,8 @@ export function makeHtmlHandle(
       },
     clientBox: (element: Element) =>
       nodeRef.current?.clientBoxOf(element) ?? null,
+    containerSize: (element: Element) =>
+      nodeRef.current?.containerSizeOf(element),
     scrollableRegion: (element: Element) =>
       nodeRef.current?.scrollableRegion(element) ?? false,
     checkVisibility: (element, asks) =>
@@ -2157,8 +2161,8 @@ export function makeHtmlHandle(
       nodeRef.current?.interactive?.dropHere(drop) ?? Promise.resolve(false),
     setFiles: (element: Element, files: readonly HtmlFile[]) =>
       nodeRef.current?.interactive?.setFiles(element, files),
-    focus: (element: Element) =>
-      nodeRef.current?.interactive?.focus(element) ?? false,
+    focus: (element: Element, visible?: boolean) =>
+      nodeRef.current?.interactive?.focus(element, visible) ?? false,
     toldFocus: (element: Element) =>
       nodeRef.current?.interactive?.told(element),
     focusOutside: () => nodeRef.current?.interactive?.focusOutside() ?? false,
@@ -2320,11 +2324,18 @@ function documentInteraction(
     dropHere: (drop) => live.current?.drag.drop(drop) ?? Promise.resolve(false),
     pickFiles: (el) => live.current?.forms.pickFiles(el),
     setFiles: (el, files) => live.current?.forms.setFiles(el, files),
-    focus: (el) => {
+    focus: (el, visible) => {
       const now = live.current;
       if (!now) return false;
-      now.forms.scriptFocus(el);
+      const had = view.current?.focusedElement === el;
+      now.forms.scriptFocus(el, visible);
       const took = now.forms.focusControl(el) || now.stops.focus(el);
+      // one that has the focus already is told nothing, and has it
+      // indicated where the page says to all the same (HTML 6.6.3, the
+      // focus() method steps, after the focusing steps)
+      if (had && visible && view.current?.focusedElement === el) {
+        view.current.setFocus(el, true);
+      }
       // one with nothing mounted yet to take it is told it has it next
       // (`told`), and shows as this ask says
       if (!took && !focusableElement(el)) now.forms.scriptFocus(null);

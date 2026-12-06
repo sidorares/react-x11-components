@@ -5681,6 +5681,9 @@ runs its CSS animations on a timeline of its own as `getComputedStyle`
 reads it, each from where it is first styled, since no paint shows it.
 Not yet: one a view draws is read with its animations at rest, a forwards
 fill at its end, where the view's timeline has them.
+Its container queries and container units read its containers as the view
+that draws it laid them out, and one on an axis no container has is the
+frame's viewport's.
 
 ## A page's canvas on the native context
 
@@ -5799,13 +5802,22 @@ had it before or a page's `mousedown` just gave it, as a page that focuses a
 button itself expects of the browsers that focus none on a click.
 Tab after a press goes on from where it landed, as from a
 link pressed or from text between links, which is HTML's sequential focus
-navigation starting point (6.6.4). The element focused is scrolled into
+navigation starting point (6.6.4).
+So does Tab once a script takes the focus away, by `blur()`, by taking out
+what had it, or what held that, or by disabling it: from where it stood, as
+a live range keeps a place when what was at it goes.
+A press inside what has the focus moves the point too: Tab goes on past
+what of it comes before the press, and Shift+Tab back to the last of that,
+never to the focused element itself.
+The element focused is scrolled into
 view, by the box around the document that scrolls. An element a page's
 script focuses is `:focus-visible` only where the user's last input in the
 document was not a press, as Chrome, Firefox and WebKit decide it: a menu a
 click opens, whose script focuses its first link, draws no ring round it,
 where Tab and Enter, or no input yet, draw one. A modifier alone, and a
 chord with Ctrl, Alt or Meta, is no input that changes the answer.
+`focus({ focusVisible })` decides it where the page says, a field's as much
+as a button's (HTML 6.6.3), and the handle's `focus(el, visible)` the same.
 
 **A focus a script asks for is the keyboard's at once.** `focus()` is told
 before it returns, and what takes it for a control or a link may be a render
@@ -7740,6 +7752,11 @@ shorthand where the block declares all its longhands, as CSSOM serializes a
 declaration block, those of more longhands first: `border: 1px solid` with
 `border-top-width` changed after it is
 `border-width: 2px 1px 1px; border-style: solid; border-color: currentcolor; border-image: none`.
+A property a block declares twice is the block's once, by its last
+declaration, but that a normal one after an important one is dropped, as
+Blink and Gecko parse a block: `color: green; color: var(--x)` is
+`color: var(--x)`, and `color: red !important; color: blue` is
+`color: red !important`.
 `-webkit-border-radius` reads as `border-radius` does, in `el.style` and a
 computed style alike, but for two circular corners, which it writes as
 three: two values there are one ellipse, so `border-radius: 1px 2px` reads
@@ -8517,6 +8534,9 @@ change to the value after it (CSS Transitions 1, 3): it holds the value before
 through its delay, is eased by its timing function, and is interpolated field
 by field of the computed style, as an animation's frames are; `all` names
 every property that interpolates.
+A `font-size` and a `line-height` in transition are what the element's other
+lengths measure while they run: an `em` the size drawn, an `lh` the line
+height drawn.
 A property whose values do not interpolate, a keyword, goes over at once, but
 under `transition-behavior: allow-discrete`, which runs it and has it go over
 half way (CSS Transitions 2) — `content-visibility` and `display` being the
@@ -9388,9 +9408,11 @@ has its header row at the left with the rows under it.
   families a document brings with `@font-face` ([Fonts](#fonts)), the
   `font-variant` longhands
 - `font-kerning` and `font-feature-settings` (the font's own OpenType
-  features: small capitals where the font has them, none synthesized)
+  features: small capitals where the font has them, none synthesized; a
+  setting may be a math function, rounded to an integer and held at nought)
 - `text-shadow` (any number, blurred or hard)
 - `line-height`
+- `font-variation-settings`, read back as an animation or a transition runs it
 - `text-align` (with `justify`: a line but a paragraph's last, or one a forced
   break ends, is widened at its spaces to fill its box — by the text engine
   where it says it takes `justify` (`fonts.justifies`, ntk's and react-x11's
@@ -10026,6 +10048,8 @@ much as in a length.
 computed: how far A is from B to C, three values of one type with no more than
 one dimension, held from 0 to 1 but where `no-clamp` before A says, and 0
 where B is C, or with `no-clamp` an infinity the way A lies.
+A zero below nought keeps its sign in any unit, `-0em` as much as `-0`, so
+`sign(-0em)` is -0 and `1 / sign(-0em)` an infinity below nought.
 
 **`zoom`** (CSS Viewport 1, 5) scales every length under the element, a number
 or a percentage, and nested ones multiply.
@@ -10255,8 +10279,12 @@ it, it is its `initial-value`, which `initial` gives it too; one with
 `inherits: false` starts again at its initial value on every element that sets
 it to nothing of its own; and one a `var()` makes invalid where it is computed
 is as though `unset`.
+One under an `@media` block registers only where the block holds, and a
+resize that turns the block over registers again.
 A rule with no `syntax` or no `inherits`, or with no `initial-value` and a
 syntax other than `*`, registers nothing.
+An `initial-value` written with nothing, `initial-value: ;`, is the empty
+value, which `*` takes (csswg-drafts#9078) and no other syntax does.
 A page reads one as a `CSSPropertyRule` (4.2): its `name`, its `syntax` as
 written or `*` where it has none or one that is no syntax, its `inherits` or
 `true`, and its `initialValue` or null, which `cssText` writes in that order.

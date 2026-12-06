@@ -1422,6 +1422,28 @@ test('a registered custom property runs as its syntax, and a property reading it
   assert.strictEqual(doc.clock.pending, false, 'over');
 });
 
+test('an lh measures the line height in transition, as an em measures the font size', async (t) => {
+  // CSS Transitions 1, 3: the transition origin is a cascade origin, so
+  // what reads the line height reads the one drawn; WPT's
+  // line-height-lh-transition, where the width stayed at either end
+  const doc = await holding(
+    t,
+    '<style>#t { width: 20lh; height: 10px; line-height: 10px;' +
+      ' transition: line-height 160ms linear }' +
+      ' #t.on { line-height: 20px }</style><div id="t"></div>',
+  );
+  const el = findById(doc.el.document, 't')!;
+  el.attribs.class = 'on';
+  doc.el.touchDocument([
+    { type: 'attributes', target: el, attributeName: 'class', oldValue: '' },
+  ]);
+  await doc.at(80);
+  const width = doc.style('t').width as number;
+  assert.ok(width > 200 && width < 400, `running: ${width}`);
+  await doc.at(176);
+  assert.strictEqual(doc.style('t').width, 400, 'at its end');
+});
+
 test('a custom property in transition from or to an attr() is attr()-tainted all the way, so an if() it chooses a URL by reaches none', async (t) => {
   // CSS Values 5, 8.7.2; WPT's attr-security-transition and
   // attr-security-transition-interpolated

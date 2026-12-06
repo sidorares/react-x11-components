@@ -123,3 +123,20 @@ test('registerProperty takes an initial value in viewport units, and a sign() of
   );
   assert.equal(await page.until('reg'), 'ok ok SyntaxError');
 });
+
+test('an @property whose initial-value is written empty registers the empty value, under the universal syntax alone', async () => {
+  // csswg-drafts#9078, WPT's at-property-optional-initial-value: read as
+  // no initial value, the property was the guaranteed-invalid value, and
+  // a value made of it fell back
+  const page = await scriptedPage(
+    '<style>@property --e { syntax: "*"; initial-value: ; inherits: false; }' +
+      '@property --l { syntax: "<length>"; initial-value: ; inherits: false; }' +
+      '#t { --bg: var(--e) rgb(0, 128, 0); background-color: var(--bg, red);' +
+      ' --w: var(--l, 7px); width: var(--w) }</style><div id="t"></div>' +
+      '<script>var c = getComputedStyle(document.getElementById("t"));' +
+      'console.log("empty " + [c.backgroundColor, c.width].join(" "));</script>',
+  );
+  // a syntax other than the universal one takes no empty value: the rule
+  // is none, and `--l` no registered property
+  assert.equal(await page.until('empty'), 'rgb(0, 128, 0) 7px');
+});

@@ -53,8 +53,8 @@ import { hx } from './hx.js';
 import { coreRoleOf } from './accessibility.js';
 import { attr, isCheckable } from './dom.js';
 import type { Element } from './dom.js';
-import { stepFrom, tabOrder } from './focus.js';
-import type { FocusStop } from './focus.js';
+import { holds, isPlace, stepFrom, tabOrder } from './focus.js';
+import type { FocusPlace, FocusStop } from './focus.js';
 import { fireDomEvent, modifiersOf } from './dom-events.js';
 import type { DomEventHandler } from './dom-events.js';
 import type { HtmlViewNode } from './node.js';
@@ -116,19 +116,23 @@ export function useFocusStops(options: StopsOptions): Stops {
   const [anchor, setAnchor] = React.useState<Element | null>(null);
   // a stop Tab went to before its box was mounted
   const [pending, setPending] = React.useState<Element | null>(null);
-  // where a press in the document last landed, which Tab goes on from
-  const start = React.useRef<Element | null>(null);
   // what has core's focus while a focus is owed (`keyHolder`)
   const standIn = React.useRef<DrawnNode | null>(null);
   const boxes = React.useMemo(
     () =>
-      new StopBoxes((el) => {
+      new StopBoxes((el, box) => {
         // core forgets a node that unmounts with the focus, and tells no
         // one: the document is told here
         const node = view.current;
         if (node?.focusedElement === el) node.setFocus(null);
+        // and the keys stay the document's, as they go to its body once
+        // what had the focus has gone (HTML 6.6.2, the focus fixup), where
+        // core would send them to the window, whose Tab starts again at
+        // its first: Tab goes on from where the focus was
+        // (`HtmlViewNode.startingPoint`)
+        if (box.focused && root.current) standIn.current?.focus();
       }),
-    [view],
+    [view, root],
   );
 
   // the stops in Tab's order (`tabOrder`), which is the order the boxes
@@ -187,15 +191,31 @@ export function useFocusStops(options: StopsOptions): Stops {
     const current = node.stopsNow();
     if (!current.length) return;
     const target = ev.target as DrawnNode;
-    let from =
+    let from: Element | FocusPlace | null =
       boxes.elementOf(target) ??
       forms.controlOf(target) ??
       (target === standIn.current ? forms.owed() : null);
+    // a press since the focus moved that landed inside what has it, which
+    // Tab goes on from (HTML 6.6.4: the starting point, where the user
+    // moved it after the focus)
+    const start = node.startingPoint;
+    if (
+      from &&
+      start &&
+      !isPlace(start) &&
+      start !== from &&
+      holds(from as Element, start)
+    ) {
+      from = start;
+    }
     if (!from) {
-      // the document itself, focused by a press: on from where it landed
       const surface = target === root.current || target === (node as unknown);
       if (!surface && target !== standIn.current) return;
-      from = start.current;
+      // the document itself, focused by a press: on from where it landed,
+      // or from where the focus was, which went from there to nothing — a
+      // script's blur, or its taking out or disabling what had it
+      // (`HtmlViewNode.startingPoint`)
+      from = node.startingPoint;
     }
     const next = stepFrom(current, from, ev.shiftKey);
     // off the end: the window's order takes it on out of the document
@@ -208,7 +228,7 @@ export function useFocusStops(options: StopsOptions): Stops {
     if (ev.button !== 1) return;
     const node = view.current;
     if (!node || ev.target !== (node as unknown)) return;
-    start.current = node.elementAtPoint(ev.x, ev.y);
+    node.startAt(node.elementAtPoint(ev.x, ev.y));
   };
 
   /** A key on a stop, or on what stands in for one: Enter follows a link,
@@ -526,8 +546,8 @@ class StopBoxes {
   private _elements = new WeakMap<DrawnNode, Element>();
   private _refs = new WeakMap<Element, (node: DrawnNode | null) => void>();
 
-  /** `gone` hears of each element whose box unmounted. */
-  constructor(private readonly _gone: (el: Element) => void) {}
+  /** `gone` hears of each element whose box unmounted, and the box. */
+  constructor(private readonly _gone: (el: Element, box: DrawnNode) => void) {}
 
   idOf(el: Element): number {
     let id = this._ids.get(el);
@@ -542,9 +562,11 @@ class StopBoxes {
         if (node) {
           this._nodes.set(el, node);
           this._elements.set(node, el);
-        } else if (this._nodes.get(el)) {
+        } else {
+          const box = this._nodes.get(el);
+          if (!box) return;
           this._nodes.delete(el);
-          this._gone(el);
+          this._gone(el, box);
         }
       };
       this._refs.set(el, ref);
