@@ -18387,6 +18387,7 @@ export function installDom(
     // its own `Navigator`, whose beacons are its document's
     // (`frameNavigatorOf`)
     'navigator',
+    'clientInformation',
   ]);
   const crossOrigin = (): Any =>
     new DOMException(
@@ -18916,6 +18917,7 @@ export function installDom(
       visualViewport: () => visualOf(view),
       crypto: () => crypto,
       navigator: () => frameNavigatorOf(win, () => current),
+      clientInformation: () => frameNavigatorOf(win, () => current),
       isSecureContext: () => call('secureContext') === true,
       // its document's origin, serialized (HTML 7.2.2): the host's to say,
       // since a sandbox's is none whatever its address
@@ -42402,6 +42404,7 @@ export function installDom(
     'confirm',
     'prompt',
     'print',
+    'clientInformation',
     'captureEvents',
     'releaseEvents',
     'open',
@@ -48441,15 +48444,41 @@ export function installDom(
       SW.workerEvent(type, notification, action),
   });
 
+  // HTML 8.9.1.1's navigator compatibility mode, which the user agent
+  // string says: Chrome's where it names Chrome, WebKit's where it names
+  // WebKit, and Gecko's where it names neither
+  const compatibility = userAgent.includes('Chrome')
+    ? 'chrome'
+    : userAgent.includes('WebKit')
+      ? 'webkit'
+      : 'gecko';
   const navigator = {
     userAgent,
     appCodeName: 'Mozilla',
     appName: 'Netscape',
     product: 'Gecko',
-    productSub: '20030107',
+    productSub: compatibility === 'gecko' ? '20100101' : '20030107',
     appVersion: userAgent.replace(/^Mozilla\//, ''),
     platform,
-    vendor: '',
+    vendor:
+      compatibility === 'chrome'
+        ? 'Google Inc.'
+        : compatibility === 'webkit'
+          ? 'Apple Computer, Inc.'
+          : '',
+    vendorSub: '',
+    // and Gecko's has what Firefox's has besides: the system its user agent
+    // string names, as `oscpu`, and `taintEnabled()`
+    ...(compatibility === 'gecko' && {
+      oscpu:
+        /\(([^)]*)\)/
+          .exec(userAgent)?.[1]
+          .split(';')
+          .slice(1)
+          .join(';')
+          .trim() || platform,
+      taintEnabled: () => false,
+    }),
     language,
     languages: [language],
     onLine: true,
@@ -57370,6 +57399,8 @@ export function installDom(
   readonlyAttribute('history', () => history);
   define('navigation', navigation);
   readonlyAttribute('navigator', () => navigator);
+  // the navigator again, by the name Internet Explorer gave it (HTML 8.9.1)
+  getter('clientInformation', () => navigator);
   // --- navigator.storage and the origin private file system ---------------------
   //
   // `storage-manager.ts`: the Storage Standard's `StorageManager` and the File
@@ -59983,8 +60014,17 @@ export function installDom(
       Object.setPrototypeOf(navigator, WorkerNavigator.prototype);
       define('WorkerNavigator', WorkerNavigator);
       markNative(WorkerNavigator);
-      // `productSub` and `vendor` are a window's navigator's (HTML 8.9.1.1)
-      delete (navigator as Any).productSub;
+      // `productSub`, `vendor` and the rest of HTML 8.9.1.1's are a
+      // window's navigator's
+      for (const name of [
+        'productSub',
+        'vendor',
+        'vendorSub',
+        'oscpu',
+        'taintEnabled',
+      ]) {
+        delete (navigator as Any)[name];
+      }
       placeStorage();
     }
     // `persist()` is a window's (`[Exposed=Window]`), and the sync access
