@@ -211,3 +211,19 @@ test('over what the document draws, the cursor is the computed one, and `auto` i
   assert.strictEqual(at('summary'), 'text');
   assert.strictEqual(at('image'), 'pointer');
 });
+
+test("a cursor's images compute as background-image's do, a url() with nothing in it a string of nothing", async () => {
+  // CSS Values 4, 4.5: a `url()` computes to a string, as an empty one
+  // does too, and a fragment alone is kept as it is (WPT's
+  // css-values/urls/empty and fragment-only)
+  const { node } = await render(
+    '<p id="a" style="cursor: url(), pointer">a</p>' +
+      '<p id="b" style="cursor: url(#foo) 2 3, url(\'x.png\'), auto">b</p>' +
+      '<p id="c" style="background-image: url()">c</p>',
+  );
+  const el = view(node);
+  const style = (id: string) => el.computedStyle(findById(el.document, id)!)!;
+  assert.strictEqual(style('a').cursor, 'url(""), pointer');
+  assert.strictEqual(style('b').cursor, 'url("#foo") 2 3, url("x.png"), auto');
+  assert.strictEqual(style('c')['background-image'], 'url("")');
+});
