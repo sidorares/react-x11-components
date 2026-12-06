@@ -1440,20 +1440,31 @@ pressing(
   async () => {
     type Mounted = { focused?: boolean; props: { placeholder?: string } };
     const { screen } = await import('react-x11/test');
-    const field = async (tokens: string): Promise<Mounted> => {
+    // the focus the page's autofocus gives a frame's field comes at a
+    // rendering step and then as the field's widget takes it, so where one
+    // is to come it is waited for, and where none is, 400ms are
+    const field = async (
+      tokens: string,
+      focuses: boolean,
+    ): Promise<Mounted> => {
       await scene(
         `<iframe sandbox="${tokens}" style="border:0;display:block" srcdoc='<input placeholder="framed" autofocus>'></iframe>`,
       );
-      await settle(400);
-      const found = screen.all(
-        (n) => (n as unknown as Mounted).props?.placeholder === 'framed',
-      )[0] as unknown as Mounted | undefined;
+      const end = Date.now() + (focuses ? 5000 : 400);
+      let found: Mounted | undefined;
+      for (;;) {
+        await settle(focuses ? 50 : 400);
+        found = screen.all(
+          (n) => (n as unknown as Mounted).props?.placeholder === 'framed',
+        )[0] as unknown as Mounted | undefined;
+        if ((found && (!focuses || found.focused)) || Date.now() >= end) break;
+      }
       assert.ok(found, 'the frame drew no field');
       return found;
     };
-    assert.ok(!(await field('allow-same-origin')).focused);
+    assert.ok(!(await field('allow-same-origin', false)).focused);
     cleanup();
-    assert.ok((await field('allow-same-origin allow-scripts')).focused);
+    assert.ok((await field('allow-same-origin allow-scripts', true)).focused);
   },
 );
 
