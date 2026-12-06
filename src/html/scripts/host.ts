@@ -188,6 +188,7 @@ import {
   markMove,
   forgetParsedForms,
   isSvgImage,
+  forgetUnended,
 } from '../dom.js';
 import { scrollMarkerState } from '../scroll-target-group.js';
 import {
@@ -7639,6 +7640,7 @@ export class DomHost {
           kids as AnyNode[],
         )) {
           this.inert.delete(el);
+          forgetUnended(el);
           if (!this._forceAsync.has(el)) this._forceAsync.set(el, false);
         }
         return null;

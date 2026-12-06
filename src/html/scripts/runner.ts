@@ -48,6 +48,7 @@ import {
   scriptTypeOf,
   scriptUrlOf,
   sourcePositionOf,
+  unendedScript,
 } from '../dom.js';
 import { holdAnimationClock, releaseAnimationClock } from '../node.js';
 import type { MediaEventKind } from '../media.js';
@@ -1037,6 +1038,12 @@ export class ScriptRunner {
    *  while the element reads its props, and from inside an op. */
   add(request: ScriptRequest): void {
     if (this._disposed || this.host.inert.has(request.element)) return;
+    // one the parser left with no end tag of its own is already started
+    // (`unendedScript`)
+    if (unendedScript(request.element)) {
+      this.host.inert.add(request.element);
+      return;
+    }
     // the parser prepares a script after a microtask checkpoint (HTML
     // 13.2.6.4.8, "an end tag whose tag name is script"), so the page's
     // mutation observers hear of it first, and what they set is what it

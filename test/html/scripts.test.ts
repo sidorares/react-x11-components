@@ -1079,6 +1079,22 @@ test("a drawing's script runs from its href, the parse waiting for it, and an em
   assert.equal(await settled(doc, 'out', (t) => t !== ''), 'external|after');
 });
 
+test("a script the parser closed with no end tag of its own is already started: a drawing's a breakout or its drawing's end ended, and one the input ended in", async () => {
+  // WPT html/syntax/parsing/unclosed-svg-script; HTML 13.2.6.5, an SVG
+  // script is processed at its own end tag, and 13.2.6.4.8, "text" mode's
+  // end of file
+  const doc = await hosted(
+    '<p id="out"></p><script>var r = [];</script>' +
+      '<svg><script>r.push("ended");</script></svg>' +
+      '<svg><script>r.push("broken");<s></script></svg></s>' +
+      '<svg><script>r.push("drawing");</svg>' +
+      '<script>addEventListener("load", function () {' +
+      '  document.getElementById("out").textContent = r.join("|"); });</script>' +
+      '<script>r.push("input");',
+  );
+  assert.equal(await settled(doc, 'out', (t) => t !== ''), 'ended');
+});
+
 test('what document.write writes is parsed where the script is, before what follows it, and is there when write returns', async () => {
   const doc = await hosted(
     '<!doctype html><html id="root"><head><script>' +
