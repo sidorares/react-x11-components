@@ -2,6 +2,7 @@
 // takes. Shared by the table layout, which sizes the columns, and the
 // collapsing border model, which resolves the borders along every edge of
 // the grid — the two have to agree on where a cell is.
+import { AUTO, isPct } from '../css/values.js';
 import { MATH_ROLES } from './math-boxes.js';
 import type { Box } from './boxes.js';
 
@@ -11,6 +12,10 @@ export interface Cell {
   column: number;
   colSpan: number;
   rowSpan: number;
+  /** That it spanned columns which were merged into one (`mergeColumns`):
+   *  its width is still shared out as a spanning cell's, and sets no
+   *  width for the column it is in. */
+  spans?: boolean;
 }
 
 /** A table's rows in order, with the row group each is in, and its
@@ -89,8 +94,20 @@ export function tableGrid(table: Box): TableGrid {
     // a column a `<col>` or a `<colgroup>` defines is one of the grid's,
     // whether or not a cell starts in it (CSS Tables 3, dimensioning the
     // row/column grid)
-    cells.columnCount = Math.max(cells.columnCount, definedColumns(table));
-    const { column, group } = columnsOf(table, cells.columnCount);
+    const reached = cells.columnCount;
+    // a table with no rows is empty, and has none of them either (CSS
+    // Tables 3, the table layout algorithm's step 3B; css-tables/html5-
+    // table-formatting-1)
+    if (rows.rows.length) {
+      cells.columnCount = Math.max(reached, definedColumns(table));
+    }
+    let { column, group } = columnsOf(table, cells.columnCount);
+    // — but in an auto layout one no cell starts in is merged into the one
+    // before it, unless a column box or group defines it (CSS Tables 3, the
+    // grid's second step), as the engines merge it
+    if (!fixedByStyle(table.style)) {
+      ({ column, group } = mergeColumns(cells, reached, column, group));
+    }
     if (table.style.direction === 'rtl') {
       // A table right to left has its first column at the right (CSS 2.1
       // 17.2). The grid is turned round once, here, so the layout, the
@@ -182,6 +199,68 @@ function rowSpanAttr(box: Box): number {
   if (!raw) return 1;
   const n = parseInt(raw, 10);
   return Number.isFinite(n) && n >= 0 ? Math.min(n, 65534) : 1;
+}
+
+/** Whether a table's style lays it out fixed: `table-layout: fixed` with a
+ *  width other than `auto` and `max-content` (CSS Tables 3, 3.9.3). */
+function fixedByStyle(style: Box['style']): boolean {
+  if (style.tableLayout !== 'fixed') return false;
+  if (style.width !== AUTO || style.widthSize) return true;
+  const keyword = style.widthKeyword;
+  return keyword !== null && keyword !== 'max-content';
+}
+
+/**
+ * The grid with the columns merged that no cell starts in: each goes into
+ * the column kept before it, and a cell that spans it spans one column
+ * fewer, still shared out as a spanning cell (`Cell.spans`). Every cell
+ * starts in a column kept, so none is lost. One a column box or group
+ * defines is kept where a cell reaches it (css-tables/html5-table-
+ * formatting-3), and past every cell only where it sets a width other than
+ * 0 (column-track-merging, html5-table-formatting-2), as the engines have
+ * it. `reached` is how many columns the cells reach.
+ */
+function mergeColumns(
+  grid: { cells: Cell[]; columnCount: number },
+  reached: number,
+  column: (Box | null)[],
+  group: (Box | null)[],
+): { column: (Box | null)[]; group: (Box | null)[] } {
+  const count = grid.columnCount;
+  const kept: boolean[] = new Array<boolean>(count).fill(false);
+  for (const cell of grid.cells) kept[cell.column] = true;
+  for (let c = 0; c < count; c += 1) {
+    if (kept[c]) continue;
+    const part = column[c] ?? group[c];
+    if (!part) continue;
+    if (c < reached) {
+      kept[c] = true;
+      continue;
+    }
+    const width = part.style.width;
+    if (width === AUTO) continue;
+    kept[c] =
+      typeof width === 'number' ? width > 0 : isPct(width) && width.pct > 0;
+  }
+  if (kept.every(Boolean)) return { column, group };
+  // where each column goes: the kept column at or before it
+  const to: number[] = new Array<number>(count);
+  let at = -1;
+  for (let c = 0; c < count; c += 1) {
+    if (kept[c]) at += 1;
+    to[c] = Math.max(0, at);
+  }
+  for (const cell of grid.cells) {
+    const last = Math.min(count - 1, cell.column + cell.colSpan - 1);
+    if (cell.colSpan > 1) cell.spans = true;
+    cell.column = to[cell.column];
+    cell.colSpan = to[last] - cell.column + 1;
+  }
+  grid.columnCount = at + 1;
+  return {
+    column: column.filter((_, c) => kept[c]),
+    group: group.filter((_, c) => kept[c]),
+  };
 }
 
 /** How many columns a table's column boxes and column groups define: each

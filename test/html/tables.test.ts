@@ -43,6 +43,48 @@ test("a column a <col> defines is one of the table's whether or not a cell start
   assert.strictEqual(boxOf(el, 'c').width, 60);
 });
 
+test('an auto table merges a column no cell starts in, unless a <col> defines it; a fixed table merges none', async () => {
+  // CSS Tables 3, the grid's second step, as the engines merge (WPT's
+  // css-tables/column-track-merging and html5-table-formatting-1 and -3):
+  // every table has a 10px border, 20px spacing and 50px cells
+  const table = (id: string, attrs: string, cols: string, first: string) =>
+    `<table id="${id}" ${attrs}>${cols}<tr>${first}<td></td></tr>` +
+    `<tr>${first.replace(' id="w"', '')}<td></td></tr></table>`;
+  const { node } = await render(
+    '<style>body{margin:0}table{border:10px solid;border-spacing:20px}' +
+      'td{width:50px;height:50px;padding:0}</style>' +
+      // a cell over ten columns, nine of which no cell starts in
+      table('a', '', '', '<td colspan="10"></td>') +
+      // and in a table wider than it needs, the spanning cell takes the
+      // room, as a cell over columns no width is set for
+      table('b', 'style="width:400px"', '', '<td colspan="10" id="w"></td>') +
+      // ten columns a <col> with no width defines past every cell
+      table('c', '', '<col span="10">', '<td></td>') +
+      // and with a width, which keeps them
+      table('d', '', '<col span="10" style="width:30px">', '<td></td>') +
+      // a fixed table keeps every one
+      table(
+        'e',
+        'style="table-layout:fixed;width:130px"',
+        '<col span="10">',
+        '<td></td>',
+      ) +
+      // and a table with no rows has no columns
+      '<table id="f" style="min-width:50px;border:0"><col style="width:100px">' +
+      '<col style="width:100px"></table>',
+    800,
+  );
+  const el = view(node);
+  const width = (id: string) => boxOf(el, id).width;
+  assert.strictEqual(width('a'), 180, 'two columns');
+  assert.strictEqual(width('b'), 400);
+  assert.strictEqual(boxOf(el, 'w').width, 270, 'the spanning cell grew');
+  assert.strictEqual(width('c'), 180, 'merged');
+  assert.strictEqual(width('d'), 580, 'kept');
+  assert.strictEqual(width('e'), 340, 'kept');
+  assert.strictEqual(width('f'), 50, 'empty');
+});
+
 test('an image told to be a column is drawn, as one told to be a cell is', async () => {
   // a column is not drawn, and an image that is one is an inline image
   const { node } = await render(
