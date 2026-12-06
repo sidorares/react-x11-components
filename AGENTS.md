@@ -2754,6 +2754,24 @@ down with the content. Anything else that moves what a box holds inside it
 goes through it too, or an absolute box with no offsets is left where the
 flow used to be.
 
+**A cell's content is laid out again in the height its rows give it,
+where that height is definite and something in it takes a percentage of it**
+(`cellsAgain`, from `placeRows`; Blink's `ComputeCellBlockSize`): a cell with
+a height of its own, or one its rows made taller than its content in a table
+with a height of its own. It runs before the cell's content is moved for
+`vertical-align`, since `moveContent` adds to where the content stands and is
+asked once a layout, and only past `percentHeightsIn`, so a table with no
+percentage in it lays nothing out twice. Two things are load-bearing. **A
+replaced box keeps the height a cell sets for its percentages in both
+layouts** (`percentReplacedIn`), as Blink's `CalculateReplacedChildPercentageSize`
+does, so a cell with one is not laid out again. And **a cell of a table with
+a height of its own hands a scroll container that takes a percentage of its
+height a base of nothing while that height is not known** (`sizedToLeast`,
+in `givePercentBase`): it is its least height, and adds nothing to its row,
+as Blink's `IsRestrictedBlockSizeTableCellChild` has it. Anything new that
+gives a cell's children a percentage base goes through `givePercentBase`,
+or that rule is skipped.
+
 **`text-wrap: pretty` is Blink's score line breaker, and asks the engine
 for its breaks with a character.** The scoring is `layout/pretty.ts`, pure:
 the last four lines of a paragraph, only where they end on a short word
@@ -5313,9 +5331,8 @@ so only the scan ever sees them. Five things are load-bearing.
   fetches what the document never will, in words it never would. What would
   wait for the viewport (`loading=lazy`), what a template holds as inert
   content, and what a drawing or a formula holds but a drawing's
-  `<script>`, which goes by its `href` (`scriptUrlOf`), are asked for
-  by nobody here, since the parse asks for no drawing's `<image>`: ntk's
-  `SvgView` draws none.
+  `<script>` and `<image>`, which go by their `href` (`scriptUrlOf`,
+  `imageUrlOf`), are asked for by nobody here.
 - **What the scan keeps of what is open is the tree builder's, in short**:
   the language each element holds (`frameOf`, `BREAKS_OUT` and a `<font>`
   with a `color`, a `face` or a `size`, which `isInForeignContext` tells
@@ -8667,6 +8684,9 @@ was. **Anything new that places a drawing's element by its transform joins
 draws it at its origin. Its `translate`, `rotate` and `scale` are written
 before its `transform` as one list (`staticTransform`), so anything new that
 moves a drawing's element without an animation goes through it.
+An outermost `<svg>`'s `transform` is no drawing's: it is a presentation
+hint for its CSS box's `transform` (`presentationHints`), and the drawing is
+handed a root without it (`withoutTransform`), or it is drawn twice over.
 
 **A basic-shape `clip-path` on a drawing's element is a `<clipPath>` of
 the copy's** (`drawingClipPath` in the cascade, `clipCopies` in `svg.ts`).
@@ -8835,6 +8855,24 @@ its own `overflow` attribute and every rule, where it is in no worse
 place. Both a sheet's rule and a page's query fold the name (`typeNameOf`), as
 d3 finds an object with `select('foreignObject')`, and the rule index's type
 buckets are folded already (`compoundKey`, `bucketTag`).
+
+**An SVG `<image>` is an image of the document's, and is drawn into an
+object the copy stands for it** (`IMAGE_STANDS`, `PicturePainter`, SVG 2,
+12.3). `SvgView` draws no `<image>`, and none was asked for: every one in a
+drawing drew nothing and heard nothing. `imageUrlOf` answers for one, its
+`href` or its `xlink:href`, so the scan asks for it (`facts.resources`), a
+script's change asks again (`isImage` in the host) and `load` and `error`
+are told as an `<img>`'s are: **anything that asks what an image element
+shows asks `imageUrlOf`**, never `src`. The copy stands a `<foreignObject>`
+with the element's place, transform, clip, mask and opacity
+(`imageStand`), and the document draws the picture into it as `SvgView`
+hands it over, fitted by the element's `preserveAspectRatio`
+(`svgImagePlace`), an SVG picture drawn with that in place of its root's
+(`drawImage`'s `fit`). Two things are load-bearing. **An `auto` length is
+the picture's**, which only the paint knows: the stand is a user unit there,
+to be drawn at all, and `svgImagePlace` sizes it. And **a drawing with an
+`<image>` keeps no raster** (`drawnFrom`): the picture lands after the paint
+that asked for it.
 
 **A transform is two halves, and inside one every number is the box's
 own.** Its translation is layout's — `applyRelativeOffsets` moves the box
@@ -10439,6 +10477,16 @@ again on a change of it (`Cascade._noteEdge`); and they are compiled as the
 sheets are read, so the cascade's css-select adapter exists before the
 first sheet does.
 
+**A `:has()` in a `:host` compound asks what the host's shadow tree holds**
+(`_hostHas`, Selectors 4, 3.6): `:host:has(> .c)` is a child at the tree's
+top, and no `:has()` alone matches the featureless host. So the walk up
+from a change for the `:has()`s it answers goes on from a tree's top to its
+host where an edge rule is in force (`spreadAnchors`' `crossing`), and an
+edge rule's `:host-context(X)` is read for its keys as `:is(X *, X)`
+(`hostContextAround`): read as `:is(X)`, its anchor asked the host for an X
+an element around it has. **Anything new that walks up from a change for
+an edge rule goes on to the host the same way.**
+
 **A rule's text stands alone.** A `<style>`'s rules are kept as text and
 written back as the element's text, one after another (`_writeSheets`), and a
 constructed sheet's are joined the same way, where a browser keeps rules parsed
@@ -11237,6 +11285,15 @@ is kept of how far a container reaches (`extentOf`) is forgotten only by a
 layout, so **anything new that changes a transform without one calls
 `forgetExtentsAround`**, as a restyle in place does, or `scrollWidth` reads
 where the box was drawn before.
+And **only a scroll container has in-flow bounds** (`reachOf`'s `inflow`,
+CSS Overflow 3, 2.2, as Blink unites them): its children's margin boxes,
+the end padding past them and a grid's tracks. An `overflow: visible` or a
+`clip` box's `scrollWidth` is its children's border boxes and what they
+hold. A vertical scroll container's children are in its frame, so
+`frameBounds` counts their margin boxes there, through `marginsPutBack`,
+since a `vertical-lr` frame put its blocks back across after laying them
+out with the margins the other way round. Anything new that counts a
+margin in a frame reads it so.
 
 Three things sit on that. **A sticky box is placed again at every scroll
 of its container and after every layout** (`restickWithin`,

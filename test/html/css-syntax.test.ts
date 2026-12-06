@@ -247,6 +247,11 @@ test('a pseudo-class that takes selectors counts them as Selectors 4 has it', ()
   // and the rest a class each
   same('a:hover', 'a.x');
   same(':lang(en)', '.a');
+  // an entry naming a pseudo-element is no selector there, and counts
+  // nothing: WPT's contextually-invalid-selectors-002
+  same(':is(*, ::before) *', '*');
+  same(':is(.a, ::after, p::marker)', '.a');
+  same(':is([data-x="::"], div)', '[x]');
 });
 
 test('a universal selector counts nothing, and does not stop the scan', () => {

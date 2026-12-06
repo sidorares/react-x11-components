@@ -345,6 +345,50 @@ test('transform-box: content-box and fill-box resolve against the content box', 
 });
 
 metric(
+  "an outermost <svg>'s transform attribute is its box's transform, under every rule, drawn once",
+  async () => {
+    // SVG 2, 8.5: `transform` on an outermost <svg> is a presentation
+    // attribute for the `transform` property of its CSS box, read in SVG's
+    // grammar and overridden by any rule. Nothing read it, and the drawing
+    // took it as a transform inside its viewport (WPT's
+    // svg/coordinate-systems/outer-svg-transform-attribute-*)
+    const { result, node } = await render(
+      PAGE +
+        '<svg id="a" width="20" height="20" style="display:block"' +
+        ' transform="translate(20, 0)">' +
+        '<rect width="10" height="10" fill="#0000ff"/></svg>' +
+        '<svg id="b" width="20" height="20" transform="translate(20)"' +
+        ' style="display:block;transform:none">' +
+        '<rect width="10" height="10" fill="#0000ff"/></svg>' +
+        '<svg id="c" width="20" height="20" transform="rotate(45, 10, 20)"' +
+        ' style="display:block"></svg>',
+    );
+    await act();
+    const el = view(node);
+    // about (10, 20), as SVG's three-number rotate has it: a move there, the
+    // turn, and back
+    const fns = (boxOf(el, 'c') as Styled).style.transform as Record<
+      string,
+      unknown
+    >[];
+    assert.deepStrictEqual(
+      fns.map((fn) => Object.keys(fn)[0]),
+      ['by', 'matrix', 'by'],
+    );
+    const turn = fns[1].matrix as Matrix;
+    rotation(45).forEach((v, i) =>
+      assert.ok(Math.abs(v - turn[i]) < 1e-9, `the turn's m${i}`),
+    );
+    await expectPixel(result.ctx, 5, 5, WHITE, { message: 'moved' });
+    await expectPixel(result.ctx, 25, 5, BLUE, { message: 'moved once' });
+    await expectPixel(result.ctx, 45, 5, WHITE, { message: 'and not twice' });
+    await expectPixel(result.ctx, 5, 25, BLUE, {
+      message: "a rule's transform over the attribute",
+    });
+  },
+);
+
+metric(
   'a box turned a quarter is painted on its side, about its centre',
   async () => {
     const { result, node } = await render(

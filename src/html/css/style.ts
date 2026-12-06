@@ -1366,8 +1366,12 @@ export interface ComputedStyle {
    *  `-webkit-line-clamp` counts depends on `display` and
    *  `-webkit-box-orient`. */
   lineClamp: number | null;
-  /** `max-lines`, which `line-clamp` sets: null for `none`. */
+  /** `max-lines`, which `line-clamp` sets: its count, or null for `auto`
+   *  alone. */
   maxLines: number | null;
+  /** Whether `max-lines` has `auto` beside its count (`3 auto`), which a
+   *  computed style writes back and nothing lays out by yet. */
+  maxLinesAuto: boolean;
   /** `continue`: `collapse` hides what is past the clamp point, and
    *  `-webkit-line-clamp`'s `-webkit-legacy` does so only in a vertical
    *  `-webkit-box`; `discard` is read as `collapse`. */
@@ -1379,6 +1383,10 @@ export interface ComputedStyle {
    *  `block-ellipsis` or `line-clamp` names, as `textOverflowMarkOf` reads
    *  it. Inherited with `blockEllipsis`. */
   blockEllipsisMark: string;
+  /** `block-ellipsis` as it computes, its specified value: `no-ellipsis`,
+   *  `ellipsis` or a string, written as CSSOM writes one. Inherited with
+   *  `blockEllipsis`. */
+  blockEllipsisText: string;
   /** `display: -webkit-box` (`block`) or `-webkit-inline-box`, as
    *  specified: the legacy flexible box, a flex box whose direction is
    *  `-webkit-box-orient`'s, or where it clamps its lines vertically, a
@@ -2123,6 +2131,7 @@ export const INHERITED = [
   'textJustify',
   'blockEllipsis',
   'blockEllipsisMark',
+  'blockEllipsisText',
   'alignBlocks',
   'textIndent',
   'textIndentHanging',
@@ -2436,9 +2445,11 @@ export function initialStyle(look: RootLook, scale = 1): ComputedStyle {
     boxDecorationBreak: 'slice',
     lineClamp: null,
     maxLines: null,
+    maxLinesAuto: false,
     clampContinue: 'auto',
     blockEllipsis: false,
     blockEllipsisMark: '\u2026',
+    blockEllipsisText: 'no-ellipsis',
     webkitBox: null,
     webkitBoxOrient: 'horizontal',
     webkitBoxDirection: 'normal',
@@ -2787,6 +2798,7 @@ export function inherit(
   out.textJustify = parent.textJustify;
   out.blockEllipsis = parent.blockEllipsis;
   out.blockEllipsisMark = parent.blockEllipsisMark;
+  out.blockEllipsisText = parent.blockEllipsisText;
   out.alignBlocks = parent.alignBlocks;
   out.textIndent = parent.textIndent;
   out.textIndentHanging = parent.textIndentHanging;
@@ -3613,11 +3625,14 @@ export function applyDeclaration(
 
   switch (name) {
     case 'color-scheme': {
-      // `initial` holds what `normal` gives: the initial value is `normal`
+      // `normal` is the page's supported colour schemes where its `<meta>`
+      // says some, on any element and not the root's alone, as every engine
+      // has it (WPT's meta-color-scheme-normal-descendant-change), and
+      // `initial`'s otherwise: the initial value is `normal`
       const scheme = usedColorScheme(
         value,
         ctx.paletteScheme ?? ctx.initial?.colorScheme,
-        ctx.initial?.colorScheme,
+        ctx.pageScheme ?? ctx.initial?.colorScheme,
       );
       if (scheme) {
         style.colorScheme = scheme;
@@ -3867,84 +3882,80 @@ export function applyDeclaration(
       return;
     }
     case 'line-clamp': {
-      // `none`, or a count of lines, an ellipsis or both, and
-      // `-webkit-legacy` (CSS Overflow 4, 5.1): the ellipsis a string
-      // names is drawn as the one `auto` draws
+      // `none`, or a count of lines, `auto` or both, an ellipsis, and
+      // `-webkit-legacy` (CSS Overflow 4, 5.1): its longhands `max-lines`,
+      // `block-ellipsis` and `continue`, `ellipsis` where it names none
       const parts = splitValue(value);
       if (parts.length === 1 && parts[0].toLowerCase() === 'none') {
-        style.maxLines = null;
-        style.clampContinue = 'auto';
-        style.blockEllipsis = false;
+        clampNone(style);
         return;
       }
       let lines: number | null = null;
-      let ellipsis: boolean | null = null;
-      let mark = '\u2026';
+      let auto = false;
+      let ellipsis: ReturnType<typeof readBlockEllipsis> = null;
       let legacy = false;
       for (const part of parts) {
         const v = part.toLowerCase();
         if (/^\d+$/.test(v) && lines === null) lines = Number(v);
-        else if (v === '-webkit-legacy' && !legacy) legacy = true;
-        else if (ellipsis === null && (v === 'auto' || v === 'no-ellipsis')) {
-          ellipsis = v === 'auto';
-        } else if (ellipsis === null && /^(["']).*\1$/s.test(part)) {
-          const read = textOverflowMarkOf(part);
-          if (read === null) return;
-          ellipsis = read !== '';
-          if (read) mark = read;
+        else if (v === 'auto') {
+          if (auto) return;
+          auto = true;
+        } else if (v === '-webkit-legacy' && !legacy) legacy = true;
+        else if (ellipsis === null && (ellipsis = readBlockEllipsis(part))) {
+          continue;
         } else return;
       }
-      if (lines === 0 || (lines === null && ellipsis === null)) return;
+      if (lines === 0 || (lines === null && !auto && ellipsis === null)) {
+        return;
+      }
       style.maxLines = lines;
+      style.maxLinesAuto = auto && lines !== null;
       style.clampContinue = legacy ? 'legacy' : 'collapse';
-      style.blockEllipsis = ellipsis ?? true;
-      style.blockEllipsisMark = mark;
+      setBlockEllipsis(style, ellipsis ?? readBlockEllipsis('ellipsis')!);
       return;
     }
     case '-webkit-line-clamp': {
       // `line-clamp` as it was, which clamps only a vertical `-webkit-box`
-      // (5.1.1) and always with an ellipsis
+      // (5.1.1) and always with an ellipsis; `none` sets the longhands
+      // `line-clamp: none` does
       const v = value.trim().toLowerCase();
-      if (v === 'none') {
-        style.maxLines = null;
-        style.clampContinue = 'auto';
-        style.blockEllipsis = true;
-        style.blockEllipsisMark = '\u2026';
-      } else if (/^\d+$/.test(v) && Number(v) >= 1) {
+      if (v === 'none') clampNone(style);
+      else if (/^\d+$/.test(v) && Number(v) >= 1) {
         style.maxLines = Number(v);
+        style.maxLinesAuto = false;
         style.clampContinue = 'legacy';
-        style.blockEllipsis = true;
-        style.blockEllipsisMark = '\u2026';
+        setBlockEllipsis(style, readBlockEllipsis('ellipsis')!);
       }
       return;
     }
     case 'max-lines': {
-      const v = value.trim().toLowerCase();
-      if (v === 'none') style.maxLines = null;
-      else if (/^\d+$/.test(v) && Number(v) >= 1) style.maxLines = Number(v);
+      // a count of 1 or more, `auto`, or both (5.3); `none` as it was
+      // written before, as `auto`
+      const words = splitValue(value.trim().toLowerCase());
+      if (words.length === 1 && (words[0] === 'auto' || words[0] === 'none')) {
+        style.maxLines = null;
+        style.maxLinesAuto = false;
+        return;
+      }
+      const counts = words.filter((w) => w !== 'auto');
+      if (counts.length !== 1 || words.length > 2) return;
+      if (!/^\d+$/.test(counts[0]) || Number(counts[0]) < 1) return;
+      style.maxLines = Number(counts[0]);
+      style.maxLinesAuto = words.length === 2;
       return;
     }
     case 'continue': {
+      // `normal`, its initial value, which it named `auto` before
       const v = value.trim().toLowerCase();
-      if (v === 'auto') style.clampContinue = 'auto';
+      if (v === 'normal' || v === 'auto') style.clampContinue = 'auto';
       else if (v === 'collapse') style.clampContinue = 'collapse';
       else if (v === 'discard') style.clampContinue = 'discard';
       else if (v === '-webkit-legacy') style.clampContinue = 'legacy';
       return;
     }
     case 'block-ellipsis': {
-      const v = value.trim();
-      const lower = v.toLowerCase();
-      if (lower === 'auto' || lower === 'no-ellipsis') {
-        style.blockEllipsis = lower === 'auto';
-        style.blockEllipsisMark = '\u2026';
-        return;
-      }
-      const read = textOverflowMarkOf(v);
-      if (read !== null) {
-        style.blockEllipsis = read !== '';
-        style.blockEllipsisMark = read || '\u2026';
-      }
+      const read = readBlockEllipsis(value.trim());
+      if (read) setBlockEllipsis(style, read);
       return;
     }
     case 'text-overflow': {
@@ -10066,6 +10077,48 @@ export function textOverflowMarkOf(value: string): string | null {
   });
 }
 
+/** A `block-ellipsis` (CSS Overflow 4, 5.4): `no-ellipsis`, `ellipsis` or a
+ *  string, what it draws and how it computes, or null for none of them.
+ *  `auto`, its name for `ellipsis` before, is read as it is, since a WPT
+ *  test still writes it (discard-multicol-002). */
+function readBlockEllipsis(
+  value: string,
+): { on: boolean; mark: string; text: string } | null {
+  const lower = value.toLowerCase();
+  if (lower === 'no-ellipsis') {
+    return { on: false, mark: '…', text: 'no-ellipsis' };
+  }
+  if (lower === 'ellipsis' || lower === 'auto') {
+    return { on: true, mark: '…', text: 'ellipsis' };
+  }
+  const read = textOverflowMarkOf(value);
+  if (read === null) return null;
+  const raw = readString(value)!.value;
+  return {
+    on: read !== '',
+    mark: read || '…',
+    text: `"${raw.replace(/[\\"]/g, '\\$&').replace(/\n/g, '\\a ')}"`,
+  };
+}
+
+function setBlockEllipsis(
+  style: ComputedStyle,
+  read: { on: boolean; mark: string; text: string },
+): void {
+  style.blockEllipsis = read.on;
+  style.blockEllipsisMark = read.mark;
+  style.blockEllipsisText = read.text;
+}
+
+/** `line-clamp: none`, or `-webkit-line-clamp: none`: each longhand at its
+ *  initial value (CSS Overflow 4, 5.1). */
+function clampNone(style: ComputedStyle): void {
+  style.maxLines = null;
+  style.maxLinesAuto = false;
+  style.clampContinue = 'auto';
+  setBlockEllipsis(style, readBlockEllipsis('no-ellipsis')!);
+}
+
 function eastAsianFeatures(value: string): string {
   const out: string[] = [];
   for (const word of splitValue(value)) {
@@ -13089,19 +13142,23 @@ const INHERIT_TARGETS: Record<string, readonly (keyof ComputedStyle)[]> = {
   'text-shadow': ['textShadow'],
   'line-clamp': [
     'maxLines',
+    'maxLinesAuto',
     'clampContinue',
     'blockEllipsis',
     'blockEllipsisMark',
+    'blockEllipsisText',
   ],
   '-webkit-line-clamp': [
     'maxLines',
+    'maxLinesAuto',
     'clampContinue',
     'blockEllipsis',
     'blockEllipsisMark',
+    'blockEllipsisText',
   ],
-  'max-lines': ['maxLines'],
+  'max-lines': ['maxLines', 'maxLinesAuto'],
   continue: ['clampContinue'],
-  'block-ellipsis': ['blockEllipsis', 'blockEllipsisMark'],
+  'block-ellipsis': ['blockEllipsis', 'blockEllipsisMark', 'blockEllipsisText'],
   '-webkit-box-orient': ['webkitBoxOrient'],
   '-webkit-box-direction': ['webkitBoxDirection'],
   '-webkit-box-pack': ['webkitBoxPack'],

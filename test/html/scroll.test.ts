@@ -1299,6 +1299,123 @@ test("a scroll container reaches as far as Chrome's scrollHeight and scrollWidth
   }
 });
 
+test("a box that does not scroll reaches by its children's border boxes, and a vertical scroller by their margin boxes", async () => {
+  // Chromium's and WebKit's scrollWidth and scrollHeight, each case, and
+  // Firefox's for the scroll containers: only a
+  // scroll container has in-flow bounds, its children's margin boxes with
+  // its end padding past them (CSS Overflow 3, 2.2, Blink's
+  // ScrollableOverflowCalculator), so an `overflow: visible` or a `clip`
+  // box reaches by its children's border boxes alone, no margin, no padding
+  // and no grid track past them (css-overflow/scrollable-overflow-with-flex-
+  // item-margin-inline-end). And a scroll container a vertical writing mode
+  // turns counts its children's margin boxes in its frame, where it counted
+  // their border boxes (css-overflow/orthogonal-flow-with-inline-end-margin)
+  const plain: [string, string, number, number][] = [
+    [
+      'v1',
+      '<div style="width:300px;height:10px;margin-right:40px"></div>',
+      305,
+      70,
+    ],
+    [
+      'v2" style="overflow:clip',
+      '<div style="width:300px;height:10px;margin-right:40px"></div>',
+      305,
+      70,
+    ],
+    [
+      'v3" style="display:flex',
+      '<div style="width:50px;height:50px;margin-right:950px;flex:none"></div>',
+      112,
+      70,
+    ],
+    [
+      'v4" style="display:grid',
+      '<div style="width:50px;height:50px;margin-right:950px"></div>',
+      112,
+      70,
+    ],
+    ['v5', '<div style="height:300px;margin-bottom:50px"></div>', 112, 310],
+    [
+      'v6" style="overflow-x:clip',
+      '<div style="height:300px;margin-bottom:50px;width:300px"></div>',
+      305,
+      310,
+    ],
+  ];
+  const scrolled: [string, string, number, number][] = [
+    [
+      's1" style="overflow:auto;writing-mode:vertical-lr',
+      '<div style="width:30px;height:20px;margin-bottom:300px"></div>',
+      112,
+      350,
+    ],
+    [
+      's2" style="overflow:auto;writing-mode:vertical-rl',
+      '<div style="width:30px;height:20px;margin-bottom:300px"></div>',
+      112,
+      350,
+    ],
+    [
+      's3" style="overflow:auto;writing-mode:vertical-lr;display:flex',
+      '<div style="width:30px;height:20px;margin-bottom:300px"></div>',
+      112,
+      330,
+    ],
+    [
+      's4" style="overflow:auto;writing-mode:vertical-lr',
+      '<div style="width:30px;height:20px;margin-right:300px"></div>',
+      342,
+      70,
+    ],
+    [
+      's5" style="overflow:auto;writing-mode:vertical-rl',
+      '<div style="width:30px;height:20px;margin-left:300px"></div>',
+      342,
+      70,
+    ],
+    [
+      's6" style="overflow:auto;writing-mode:vertical-lr;direction:rtl;display:flex',
+      '<div style="width:30px;height:20px;margin-top:300px"></div>',
+      112,
+      330,
+    ],
+    [
+      's7" style="overflow:auto;writing-mode:vertical-lr',
+      '<div style="width:30px;height:20px"></div>' +
+        '<div style="width:30px;height:20px;margin-right:300px"></div>',
+      372,
+      70,
+    ],
+  ];
+  const { el: node } = await renderScrolled(
+    '<style>body{margin:0} .b{width:100px;height:40px;' +
+      'padding:10px 7px 20px 5px;border:3px solid;margin-bottom:200px}</style>' +
+      [...plain, ...scrolled]
+        .map(([id, inner]) => `<div class="b" id="${id}">${inner}</div>`)
+        .join(''),
+    300,
+  );
+  for (const [id, , width, height] of plain) {
+    const key = id.split('"')[0];
+    const box = node.clientBoxOf(el(node, key));
+    assert.deepEqual(
+      [box?.scrollWidth, box?.scrollHeight, box?.width, box?.height],
+      [width, height, 112, 70],
+      `#${key}`,
+    );
+  }
+  for (const [id, , width, height] of scrolled) {
+    const key = id.split('"')[0];
+    const state = node.scrollStateOf(el(node, key));
+    assert.deepEqual(
+      [state?.width, state?.height, state?.clientWidth, state?.clientHeight],
+      [width, height, 112, 70],
+      `#${key}`,
+    );
+  }
+});
+
 test('a box drawn through a matrix reaches where the matrix draws it', async () => {
   // A turn, a scale or a skew is paint's, so the boxes stay where layout put
   // them, and what the scroll container reached was the box unturned.

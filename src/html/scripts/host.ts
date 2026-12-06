@@ -184,6 +184,7 @@ import {
   styleIsCss,
   markMove,
   forgetParsedForms,
+  isSvgImage,
 } from '../dom.js';
 import { scrollMarkerState } from '../scroll-target-group.js';
 import {
@@ -1816,7 +1817,10 @@ const asciiLower = (s: string): string =>
  *  state, which fetches its `src` and fires `load` or `error` at itself as
  *  an `<img>` does (HTML 4.10.5.1.20). */
 function isImage(node: AnyNode): node is Element {
-  if (!(node instanceof Element) || node.namespace) return false;
+  if (!(node instanceof Element)) return false;
+  // SVG's `<image>` is one too (SVG 2, 12.3): what its `href` names is
+  // asked for and its `load` or `error` told as an `<img>`'s are
+  if (node.namespace) return isSvgImage(node);
   if (node.name === 'img') return true;
   return (
     node.name === 'input' && asciiLower(node.attribs.type ?? '') === 'image'
@@ -3014,8 +3018,15 @@ export function cssRulesOf(
       if (dropped) dropped.any = true;
       return out;
     }
-    if (inside && inside !== '*/' && /(?<!\\)(?:\\\\)*\\$/.test(rule)) {
-      rule = rule.slice(0, -1);
+    // an escape at the end of the text is nothing in a string, and U+FFFD
+    // anywhere else (CSS Syntax 3, 4.3.7): `--foo: foo\` is `foo\uFFFD`,
+    // where the brace closing the rule after it was what it escaped
+    // (asked of the text, since the rule is trimmed: `foo\ ` escapes a space)
+    if (inside !== '*/' && /(?<!\\)(?:\\\\)*\\$/.test(css)) {
+      rule = rule.slice(0, -1) + (inside ? '' : '\uFFFD');
+    } else if (/(?<!\\)(?:\\\\)*\\$/.test(rule)) {
+      // the white space it escaped, which the trim took
+      rule += ' ';
     }
     rule += inside + open.reverse().join('');
     out.push(atRule && !rule.endsWith('}') ? `${rule};` : rule);
@@ -7950,9 +7961,9 @@ export class DomHost {
         const el = this._element(a);
         if (
           typeof b === 'boolean' &&
-          (!b || this._inDocument(el)) &&
+          (!b || this._inShownDocument(el)) &&
           setModal(el, b) &&
-          this._inDocument(el)
+          this._inShownDocument(el)
         ) {
           this._tell(el, {
             type: 'attributes',
@@ -7990,13 +8001,13 @@ export class DomHost {
         const el = this._element(a);
         if (
           typeof b === 'boolean' &&
-          (!b || this._inDocument(el)) &&
+          (!b || this._inShownDocument(el)) &&
           setPopoverOpen(
             el,
             b,
             b && typeof c === 'number' ? this._element(c) : null,
           ) &&
-          this._inDocument(el)
+          this._inShownDocument(el)
         ) {
           this._tell(el, {
             type: 'attributes',
@@ -12145,6 +12156,8 @@ export class DomHost {
       if (
         isImage(target) &&
         (IMAGE_ATTRIBUTES.has(name!) ||
+          // an SVG `<image>`'s source is its `href`, or its `xlink:href`
+          ((name === 'href' || name === 'xlink:href') && isSvgImage(target)) ||
           // an `<input>` that comes to be an image button asks for its image
           (name === 'type' && target.name === 'input')) &&
         imageStateMoved(name!, oldValue, target.attribs[name!] ?? null)
@@ -13074,7 +13087,12 @@ export class DomHost {
    *  own, and a copy. */
   private _imagesMade(nodes: readonly AnyNode[]): void {
     for (const el of DomUtils.findAll(isImage, nodes as AnyNode[])) {
-      if (el.attribs.src === undefined && el.attribs.srcset === undefined) {
+      if (
+        isSvgImage(el)
+          ? el.attribs.href === undefined &&
+            el.attribs['xlink:href'] === undefined
+          : el.attribs.src === undefined && el.attribs.srcset === undefined
+      ) {
         continue;
       }
       this._imageDrawn(el)?.askImage?.(el);
@@ -16193,6 +16211,23 @@ export class DomHost {
    *  Contentsquare keeps its frame in a closed one. */
   private _inDocument(node: AnyNode): boolean {
     return shadowIncludingRoot(node) === this.document;
+  }
+
+  /**
+   * Whether a node is in a document this realm shows: its own, or that of a
+   * frame it loads (`_loadsFrame`) whose document has no realm of its own,
+   * which the frame's view draws. A page's script shows a popover or a
+   * modal dialog there into that document's top layer, as it would in its
+   * own (WPT's popover-removal-2), where only its own was taken.
+   */
+  private _inShownDocument(node: AnyNode): boolean {
+    const root = shadowIncludingRoot(node);
+    if (root === this.document) return true;
+    if (!(root instanceof Document) || this._s.realms.has(root)) return false;
+    const holder = this._frameOf.get(root);
+    return (
+      !!holder && this._frames.get(holder) === root && this._loadsFrame(holder)
+    );
   }
 
   /**

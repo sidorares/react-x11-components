@@ -227,7 +227,13 @@ import type {
 import type { SelectionStyle } from './css/cascade.js';
 import type { DrawingUnits } from './css/shapes.js';
 import type { Element } from './dom.js';
-import { isRootElement, tagOf, topLayerOrder, treeGeneration } from './dom.js';
+import {
+  imageUrlOf,
+  isRootElement,
+  tagOf,
+  topLayerOrder,
+  treeGeneration,
+} from './dom.js';
 import {
   CLIPPED_TEXT,
   clipBoxOf,
@@ -250,6 +256,7 @@ import {
   inlineDrawing,
   quotedFamilies,
   shapesMaskImage,
+  svgImagePlace,
 } from './svg.js';
 import type {
   DrawingCut,
@@ -258,6 +265,7 @@ import type {
   ForeignPainter,
   IntrinsicSize,
   MaskImagePainter,
+  PicturePainter,
   SurfaceMaker,
 } from './svg.js';
 import { maskImageTiles } from './css/shape-masks.js';
@@ -2469,9 +2477,9 @@ function paintLayers(
   if (style.backgroundClipText && style.backgroundClip !== 'border-area') {
     return;
   }
-  const layers = layersOf(style);
-  if (!layers) {
-    paintLayer(ctx, box, options, style, image);
+  const layers = layersOf(style) ?? [style];
+  const blends = layerBlends(ctx, style, layers.length);
+  if (blends && paintBlendedLayers(ctx, box, options, layers, blends, image)) {
     return;
   }
   for (let i = layers.length - 1; i >= 0; i -= 1) {
@@ -2485,19 +2493,106 @@ function paintLayer(
   options: PaintOptions,
   layer: ComputedStyle,
   image?: (layer: ComputedStyle) => void,
+  blend: string | null = null,
 ): void {
-  if (
-    layer.backgroundAttachment === 'local' &&
-    paintLocalLayer(ctx, box, options, layer, image)
-  ) {
-    return;
+  if (blend !== null) {
+    ctx.save();
+    ctx.globalCompositeOperation = blend;
   }
-  // painted over the border box, inside what the border paints
-  const area = layer.backgroundClip === 'border-area';
-  if (area && !pushBorderArea(ctx, box, options)) return;
-  paintBackground(ctx, box, options, layer);
-  if (image && layer.backgroundImage) image(layer);
-  if (area) ctx.restore();
+  try {
+    if (
+      layer.backgroundAttachment === 'local' &&
+      paintLocalLayer(ctx, box, options, layer, image)
+    ) {
+      return;
+    }
+    // painted over the border box, inside what the border paints
+    const area = layer.backgroundClip === 'border-area';
+    if (area && !pushBorderArea(ctx, box, options)) return;
+    paintBackground(ctx, box, options, layer);
+    if (image && layer.backgroundImage) image(layer);
+    if (area) ctx.restore();
+  } finally {
+    if (blend !== null) ctx.restore();
+  }
+}
+
+/**
+ * The operation each of a box's background layers is drawn with for its
+ * `background-blend-mode` (CSS Compositing 1, 6), top layer first, the
+ * list repeated as a layer's other lists are; null where every one is
+ * `normal`, or the context takes none of them (`compositeOp`).
+ */
+function layerBlends(
+  ctx: PaintContext,
+  style: ComputedStyle,
+  count: number,
+): (string | null)[] | null {
+  const value = style.passive['background-blend-mode'];
+  if (!value || value === 'normal') return null;
+  const modes = value.split(', ');
+  const ops: (string | null)[] = [];
+  let any = false;
+  for (let i = 0; i < count; i += 1) {
+    const op = compositeOp(ctx, modes[i % modes.length]);
+    if (op !== null) any = true;
+    ops.push(op);
+  }
+  return any ? ops : null;
+}
+
+/**
+ * A background whose layers blend (`layerBlends`), painted as CSS
+ * Compositing 1, 6 has it: in an isolated group, a surface of the box's
+ * border box with nothing on it, each layer drawn bottom first with its
+ * mode over the layers under it and the colour, and the surface then drawn
+ * over the page as it is, so that no layer blends with what is behind the
+ * box. The colour is the bottom layer's first draw, and blending with
+ * nothing is itself. False where it cannot be had: no surface, a painter of
+ * images that is not `frameImages`', or a border shape, whose area reaches
+ * past the border box; the layers are then painted with no blending.
+ */
+function paintBlendedLayers(
+  ctx: PaintContext,
+  box: Frame,
+  options: PaintOptions,
+  layers: readonly ComputedStyle[],
+  blends: readonly (string | null)[],
+  image?: (layer: ComputedStyle) => void,
+): boolean {
+  if (!options.surface || !ctx.drawImage || box.style.borderShape) {
+    return false;
+  }
+  if (image && IMAGE_FRAMES.get(image) !== box) return false;
+  let x0 = Math.floor(box.x + options.originX);
+  let y0 = Math.floor(frameY(box) + options.originY);
+  let x1 = Math.ceil(box.x + box.width + options.originX);
+  let y1 = Math.ceil(frameY(box) + frameHeight(box) + options.originY);
+  const damage = options.damage;
+  if (damage) {
+    x0 = Math.max(x0, Math.floor(damage.x));
+    y0 = Math.max(y0, Math.floor(damage.y));
+    x1 = Math.min(x1, Math.ceil(damage.x + damage.width));
+    y1 = Math.min(y1, Math.ceil(damage.y + damage.height));
+  }
+  const w = x1 - x0;
+  const h = y1 - y0;
+  if (!(w > 0 && h > 0)) return true;
+  if (w > RASTER_SIDE || h > RASTER_SIDE || w * h > RASTER_LIMIT) return false;
+  const surface = options.surface(w, h);
+  if (!surface) return false;
+  try {
+    const on = surface.getContext('2d') as PaintContext;
+    const sub = onSurface(options, x0, y0, w, h);
+    const images = image ? frameImages(on, box, sub) : undefined;
+    for (let i = layers.length - 1; i >= 0; i -= 1) {
+      paintLayer(on, box, sub, layers[i], images, blends[i]);
+    }
+    drawThrough(ctx, surface, null, x0, y0, 1);
+    return true;
+  } finally {
+    surface.destroy?.();
+  }
 }
 
 /**
@@ -2892,7 +2987,12 @@ function paintOwnBox(ctx: PaintContext, box: Box, options: PaintOptions): void {
  * on a server below it a `multiply` is drawn as `normal`, as it always was.
  */
 function blendOf(ctx: PaintContext, box: Box): string | null {
-  const mode = box.style.mixBlendMode;
+  return compositeOp(ctx, box.style.mixBlendMode);
+}
+
+/** Canvas's operation for a CSS blend mode, as `blendOf` has it: null for
+ *  `normal`, and where the context does not take the mode. */
+function compositeOp(ctx: PaintContext, mode: string): string | null {
   if (mode === 'normal') return null;
   const was = ctx.globalCompositeOperation;
   if (typeof was !== 'string') return null;
@@ -8338,7 +8438,7 @@ function frameImages(
   frame: Frame,
   options: PaintOptions,
 ): (layer: ComputedStyle) => void {
-  return (layer) => {
+  const paint = (layer: ComputedStyle): void => {
     const area = clipArea(frame, options, layer, true);
     if (!area) return;
     const at = originBox(frame, options, layer);
@@ -8365,7 +8465,13 @@ function frameImages(
     }
     paintBackgroundImage(ctx, layer, area, at, options, area.corners);
   };
+  IMAGE_FRAMES.set(paint, frame);
+  return paint;
 }
+
+/** The frame each painter `frameImages` made is for, which a background
+ *  that blends makes again on its surface (`paintBlendedLayers`). */
+const IMAGE_FRAMES = new WeakMap<(layer: ComputedStyle) => void, Frame>();
 
 /** How far past its shape a shadow's blur shows: three standard deviations,
  *  the blur being two (CSS Backgrounds 3, 7.1.1). */
@@ -12116,6 +12222,16 @@ function roundedRect(
     ctx.closePath!();
     return;
   }
+  // by more than a box's radii fitted to it can come to by rounding
+  if (
+    a + b > w + 0.5 ||
+    e + d > w + 0.5 ||
+    p + t > h + 0.5 ||
+    q + r > h + 0.5
+  ) {
+    pastItsBox(ctx, x, y, w, h, c, reverse);
+    return;
+  }
   if (!reverse) {
     moveTo(x + a, y);
     lineTo(right - b, y);
@@ -12135,6 +12251,55 @@ function roundedRect(
     curveTo(right - d * k, bottom, right, bottom - r * k, right, bottom - r);
     lineTo(right, y + q);
     curveTo(right, y + q * k, right - b * k, y, right - b, y);
+  }
+  ctx.closePath!();
+}
+
+/**
+ * A rounded rectangle whose curves reach past it, as `roundedRect` adds one:
+ * a padding edge's radius is the border's less the border's width (CSS
+ * Backgrounds 3, 5.2), which leaves a corner as wide as the border box where
+ * the corner beside it has none, and the padding box is narrower by the
+ * border across. What is inside is the rectangle and inside each curve,
+ * so each curve is laid down in short lines with every point kept in the
+ * rectangle: a point past a side is on it. As curves, the path ran past the
+ * rectangle, and a background clipped to the padding box was drawn in the
+ * border beside it (WPT's background-clip-padding-box-with-border-radius-003).
+ */
+function pastItsBox(
+  ctx: PaintContext,
+  x: number,
+  y: number,
+  w: number,
+  h: number,
+  c: Corners,
+  reverse: boolean,
+): void {
+  const [a, b, d, e] = c.x;
+  const [p, q, r, t] = c.y;
+  const right = x + w;
+  const bottom = y + h;
+  // each corner's centre, its radii, and the turn its curve starts at,
+  // clockwise from the top-left corner's left end
+  const corners: [number, number, number, number, number][] = [
+    [x + a, y + p, a, p, Math.PI],
+    [right - b, y + q, b, q, Math.PI * 1.5],
+    [right - d, bottom - r, d, r, 0],
+    [x + e, bottom - t, e, t, Math.PI / 2],
+  ];
+  const order = reverse ? [0, 3, 2, 1] : [0, 1, 2, 3];
+  let first = true;
+  for (const i of order) {
+    const [cx, cy, rx, ry, from] = corners[i];
+    const steps = Math.min(64, Math.max(4, Math.ceil(Math.max(rx, ry) / 4)));
+    for (let s = 0; s <= steps; s += 1) {
+      const turn = from + (((reverse ? steps - s : s) / steps) * Math.PI) / 2;
+      const px = Math.min(right, Math.max(x, cx + rx * Math.cos(turn)));
+      const py = Math.min(bottom, Math.max(y, cy + ry * Math.sin(turn)));
+      if (first) ctx.moveTo!(px, py);
+      else ctx.lineTo!(px, py);
+      first = false;
+    }
   }
   ctx.closePath!();
 }
@@ -18856,6 +19021,7 @@ function paintSvg(ctx: PaintContext, box: Box, options: PaintOptions): void {
       style.colorScheme,
       drawing.filteredWith(shapes) ? drawingFilterPainter(box, options) : null,
       shapesMaskImage(shapes) ? maskImagePainter(box, options) : null,
+      drawingImagePainter(box, options),
     );
   // from a raster where the context draws in whole pixels of its own, as an
   // SVG image is (`drawSvg`), and it is cut to the raster: a page's icons
@@ -18948,6 +19114,51 @@ function maskImagePainter(box: Box, options: PaintOptions): MaskImagePainter {
   const failed = options.imageFailed;
   if (failed) painter.failed = (url) => failed(url);
   return painter;
+}
+
+/**
+ * What draws a drawing's `<image>`s (`PicturePainter`): the image its `href`
+ * names, as the store has it, fitted into the object the copy stood for it
+ * as its `preserveAspectRatio` says (SVG 2, 12.3.2), an `auto` length its
+ * image's own (12.3.1). An image not in yet draws nothing, and is asked for,
+ * which paints the drawing again as it lands.
+ */
+function drawingImagePainter(box: Box, options: PaintOptions): PicturePainter {
+  return (picture, on, object) => {
+    const ctx = on as unknown as PaintContext;
+    const url = imageUrlOf(picture.element);
+    if (!url) return;
+    const loaded = options.backgroundImageFor?.(url, box);
+    if (!loaded) {
+      options.askImage?.(url, box);
+      return;
+    }
+    const placed = svgImagePlace(picture, object, loaded);
+    if (!placed) return;
+    const [dx, dy, dw, dh, clip] = placed;
+    ctx.save();
+    if (clip && ctx.beginPath && ctx.rect && ctx.clip) {
+      ctx.beginPath();
+      ctx.rect(object.x, object.y, placed[5], placed[6]);
+      ctx.clip();
+    }
+    if (loaded.image instanceof SvgDrawing) {
+      loaded.image.drawImage(
+        ctx,
+        dx,
+        dy,
+        dw,
+        dh,
+        1,
+        box.style.colorScheme,
+        surfaceMaker(options),
+        'none',
+      );
+    } else if (ctx.drawImage) {
+      drawImageSized(ctx, loaded.image, dx, dy, dw, dh);
+    }
+    ctx.restore();
+  };
 }
 
 /**
@@ -20880,7 +21091,15 @@ function paintClippedText(
     let fill: unknown = null;
     // where the fill is a picture of the gradient, the corner it starts at
     let origin: { x: number; y: number } | null = null;
-    if (gradient) {
+    // a background with an image in it is a picture of all its layers,
+    // painted as a box's would be, which the glyphs are filled with
+    const picture = imageLayered(style)
+      ? clipTextPicture(ctx, clip, area, options)
+      : null;
+    if (picture) {
+      fill = ctx.createPattern!(picture.surface, 'no-repeat');
+      origin = { x: picture.left, y: picture.top };
+    } else if (gradient) {
       if (!(area.width > 0 && area.height > 0)) continue;
       // the text it shows through: what the fill is drawn over
       let x0 = Infinity;
@@ -20960,8 +21179,95 @@ function paintClippedText(
       } else inkless.draw(ctx, part.x, part.y);
       ctx.restore();
     }
+    picture?.surface.destroy?.();
   }
 }
+
+/** Whether any of a background's layers is an image, not a gradient. */
+function imageLayered(style: ComputedStyle): boolean {
+  if (style.backgroundImages) {
+    return style.backgroundImages.some((image) => urlImageOf(image) !== null);
+  }
+  return !!style.backgroundImage;
+}
+
+/**
+ * A box's background as `background-clip: text` shows it, where a layer is
+ * an image: its colour and every layer painted as the box's own would be,
+ * on a surface over `area`, the box's padding box or an inline box's runs
+ * and its padding, with the box's own clips but the text. Null where no
+ * surface or pattern is had. Before, a background image painted through
+ * text drew nothing (WPT's clip-text-multiline-background-image).
+ */
+function clipTextPicture(
+  ctx: PaintContext,
+  clip: Box,
+  area: Rect,
+  options: PaintOptions,
+): { surface: Offscreen; left: number; top: number } | null {
+  if (!options.surface || !ctx.createPattern || !ctx.translate) return null;
+  const left = Math.floor(area.x);
+  const top = Math.floor(area.y);
+  const w = Math.ceil(area.x + area.width) - left;
+  const h = Math.ceil(area.y + area.height) - top;
+  if (!(w > 0 && h > 0)) return null;
+  if (w > RASTER_SIDE || h > RASTER_SIDE || w * h > RASTER_LIMIT) return null;
+  const surface = options.surface(w, h);
+  if (!surface) return null;
+  const on = surface.getContext('2d') as PaintContext;
+  const sub = onSurface(options, left, top, w, h);
+  const style = throughNoText(clip.style);
+  const frame: Frame =
+    clip.kind === 'inline'
+      ? {
+          x: area.x - options.originX,
+          y: area.y - options.originY,
+          width: area.width,
+          height: area.height,
+          captionTop: 0,
+          captionBottom: 0,
+          borderTop: 0,
+          borderRight: 0,
+          borderBottom: 0,
+          borderLeft: 0,
+          style,
+          level: clip,
+        }
+      : {
+          x: clip.x,
+          y: clip.y,
+          width: clip.width,
+          height: clip.height,
+          captionTop: clip.captionTop,
+          captionBottom: clip.captionBottom,
+          borderTop: clip.borderTop,
+          borderRight: clip.borderRight,
+          borderBottom: clip.borderBottom,
+          borderLeft: clip.borderLeft,
+          padTop: clip.padTop,
+          padRight: clip.padRight,
+          padBottom: clip.padBottom,
+          padLeft: clip.padLeft,
+          style,
+          level: clip,
+        };
+  paintLayers(on, frame, sub, frameImages(on, frame, sub));
+  return { surface, left, top };
+}
+
+/** A style whose background is painted as a box's, not through its text:
+ *  what `clipTextPicture` paints the layers with. */
+function throughNoText(style: ComputedStyle): ComputedStyle {
+  let out = NO_TEXT_CLIP.get(style);
+  if (!out) {
+    out = Object.create(style) as ComputedStyle;
+    out.backgroundClipText = false;
+    NO_TEXT_CLIP.set(style, out);
+  }
+  return out;
+}
+
+const NO_TEXT_CLIP = new WeakMap<ComputedStyle, ComputedStyle>();
 
 /** The shadows one stretch of a layout's text casts, the colour its
  *  `currentColor` is, and how much the inline boxes around the text fade

@@ -90,6 +90,7 @@ import {
   flatParentOf,
   HtmlSource,
   imageUrlOf,
+  isSvgImage,
   indicatedElement,
   isElement,
   isForeign,
@@ -3210,6 +3211,12 @@ export class HtmlViewNode extends Node {
       url = imageUrlOf(el);
       kind = 'image';
       destination = 'image';
+    } else if (isSvgImage(el)) {
+      // a drawing's `<image>`, by its `href` (`imageUrlOf`), as the parse
+      // asks for it
+      url = imageUrlOf(el);
+      kind = 'image';
+      destination = 'image';
     } else if (tag === 'link') {
       const rels = relTokens(attr(el, 'rel'));
       const href = attr(el, 'href');
@@ -3611,7 +3618,11 @@ export class HtmlViewNode extends Node {
       }
       // the markup's own, the first time it is seen: what a page's script
       // changes after that it says (`askImage`)
-      if (tag === 'img' && props.onImage && !this._imageKeys.has(el)) {
+      if (
+        (tag === 'img' || isSvgImage(el)) &&
+        props.onImage &&
+        !this._imageKeys.has(el)
+      ) {
         this._watchImage(el);
       }
     }
@@ -4017,7 +4028,12 @@ export class HtmlViewNode extends Node {
     this._imageShown.delete(el);
     if (!url) {
       // nothing to show is news only where something was named
-      if (chooses || attr(el, 'src') !== undefined) {
+      if (
+        chooses ||
+        (isSvgImage(el)
+          ? (el.attribs.href ?? el.attribs['xlink:href']) !== undefined
+          : attr(el, 'src') !== undefined)
+      ) {
         this._tellImage(el, 'error');
       }
       return;
@@ -23377,7 +23393,7 @@ function addedRules(
           : null;
       const frames = tail && keyframesAfter(was.sheets[j], sheet);
       if (tail && frames && !ADDS_REACH.test(text)) {
-        added.push(...tail);
+        for (const rule of tail) added.push(rule);
         for (const rule of frames) keyframes.add(rule.name);
         j += 1;
         continue;
@@ -23395,7 +23411,9 @@ function addedRules(
     ) {
       return null;
     }
-    added.push(...sheet.rules);
+    // a rule at a time: a sheet of 131,072 rules spread into one call
+    // overflows the stack (WPT's tons-of-declarations-crash)
+    for (const rule of sheet.rules) added.push(rule);
     for (const rule of sheet.keyframes ?? []) keyframes.add(rule.name);
   }
   if (j !== was.texts.length) return null;
@@ -26852,12 +26870,19 @@ function spreadAnchors(
     }
     return true;
   };
-  const top = el instanceof ShadowRoot ? null : el;
+  // where a rule at a tree's edge is in force, the host is above the top
+  // of the tree it hosts, as a `:host:has()` asks it: one level above a
+  // child of the shadow root, as `> .child` reads (featureless-005)
+  const up = (node: AnyNode): AnyNode | null =>
+    crossing && node.parent instanceof ShadowRoot
+      ? node.parent.host
+      : node.parent;
+  const top = el instanceof ShadowRoot ? (crossing ? el.host : null) : el;
   let distance = holder ? 1 : 0;
   for (
     let at: AnyNode | null = top;
     at && isElement(at) && distance <= anchors.levels;
-    at = at.parent, distance += 1
+    at = up(at), distance += 1
   ) {
     if (!from(at, distance)) return false;
     if (!anchors.siblings) continue;

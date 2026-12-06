@@ -11770,6 +11770,39 @@ test('a popover or a modal dialog in a document no window shows, or moved to ano
   );
 });
 
+test('a popover or a modal dialog in a frame’s document the page runs shows there, and a popover moved into another frame’s hides and shows there again', async () => {
+  // WPT popover-removal-2: the move runs the removing steps, which hide it,
+  // and showPopover() in its new document shows it; both took only the
+  // page's own document, and showed nothing in a frame's
+  const doc = await hosted(
+    '<iframe id="a" srcdoc="<div popover id=p>P</div><dialog>D</dialog>"></iframe><iframe id="b"></iframe>' +
+      '<p id="out"></p><script>' +
+      'const go = () => {' +
+      '  const fa = document.getElementById("a").contentDocument, fb = document.getElementById("b").contentDocument;' +
+      '  if (!fa || !fa.querySelector("[popover]") || !fb || !fb.body) return setTimeout(go, 10);' +
+      '  const seen = [];' +
+      '  const tried = (f) => { try { f(); return "ok"; } catch (e) { return e.name + ":" + e.message; } };' +
+      '  const a = document.getElementById("a").contentDocument, b = document.getElementById("b").contentDocument;' +
+      '  const d = a.querySelector("dialog");' +
+      '  seen.push(tried(() => d.showModal()), d.matches(":modal"));' +
+      '  d.close(); seen.push(d.matches(":modal"));' +
+      '  const p = a.querySelector("[popover]");' +
+      '  seen.push(!!p, p && p.matches(":popover-open"));' +
+      '  seen.push(tried(() => p.showPopover()), p.matches(":popover-open"));' +
+      '  b.body.appendChild(p); seen.push(p.matches(":popover-open"), p.ownerDocument === b);' +
+      '  seen.push(tried(() => p.showPopover()), p.matches(":popover-open"));' +
+      '  document.getElementById("out").textContent = seen.join(",");' +
+      '};' +
+      'go();' +
+      '</script>',
+  );
+  assert.equal(
+    await settled(doc, 'out', (text) => text !== ''),
+    'ok,true,false,true,false,ok,true,false,true,ok,true',
+    doc.logs.join('\n'),
+  );
+});
+
 test('a showing popover taken out of the document hides, firing nothing, the popovers above it in its stack', async () => {
   // WPT popover-removal-hides: HTML's popover removing steps hide it as
   // "hide popover" does, so a child shown from an invoker in it goes too
@@ -11968,6 +12001,27 @@ test('a button runs its command at what its commandfor names, after a command ev
       'pop:false',
     ].join('|'),
   );
+});
+
+test("a button's popovertarget and commandfor set again let go of the element a script set, the same value or not", async () => {
+  // HTML 2.6.1's attribute change steps, as an ARIA reference's do: the
+  // explicitly set element goes as the content attribute is set by anything
+  // but the reflecting setter (WPT's popovertarget-reflection)
+  const doc = await hosted(
+    '<button id="b">b</button><div id="p" popover>p</div><p id="out"></p><script>' +
+      'const b = document.getElementById("b"); const p = document.getElementById("p");' +
+      'const r = [];' +
+      'b.popoverTargetElement = p; r.push(b.getAttribute("popovertarget"), b.popoverTargetElement === p);' +
+      'b.setAttribute("popovertarget", ""); r.push(b.popoverTargetElement);' +
+      'b.popoverTargetElement = p; b.setAttribute("popovertarget", "p"); r.push(b.popoverTargetElement === p);' +
+      'b.commandForElement = p; r.push(b.commandForElement === p);' +
+      'b.setAttribute("commandfor", ""); r.push(b.commandForElement);' +
+      'b.commandForElement = p; b.removeAttribute("commandfor"); b.setAttribute("commandfor", ""); r.push(b.commandForElement);' +
+      'document.getElementById("out").textContent = r.join(" ");' +
+      '</script>',
+  );
+  await settle();
+  assert.equal(doc.text('out'), ' true  true true  ', doc.logs.join('\n'));
 });
 
 test('a command’s and a toggle’s source is the invoker, read retargeted out of a shadow tree, and a button in one can command its own host', async () => {
@@ -13916,6 +13970,83 @@ test('CSS.registerProperty registers as @property does, checking what it is give
     await settled(doc, 'out', (t) => t !== ''),
     'ok|InvalidModificationError|SyntaxError|SyntaxError|SyntaxError|SyntaxError|SyntaxError|TypeError|' +
       '3px|12px|30px|attr(data-w px)|7px|20px',
+  );
+});
+
+test('a change in a shadow tree restyles the host whose :host:has() reads it', async () => {
+  // WPT's host-has-shadow-tree-element-at-subject-position: the walk up
+  // from a change for the `:has()`s it answers stopped at the tree's top,
+  // and the host is above it
+  const doc = await hosted(
+    '<div id="host"><template shadowrootmode="open"><style>' +
+      ':host:has(.d) { color: rgb(0, 128, 0) }' +
+      ':host:has(> .c) { color: rgb(0, 0, 255) }' +
+      ':host:has(:is(.a .d)) { color: rgb(128, 0, 128) }' +
+      ':host:has(.d):has(> .c) { color: rgb(255, 192, 203) }' +
+      ':host:has(> .c > .g) { color: rgb(255, 255, 240) }' +
+      ':host-context(.x):has(> .c > .g) { color: rgb(135, 206, 235) }' +
+      '</style><div id="child"><div id="grand"></div></div></template>' +
+      '<div class="c"><div class="d"></div></div>' +
+      '</div><p id="out"></p><script>' +
+      'var host = document.getElementById("host"), r = [];' +
+      'var s = host.shadowRoot;' +
+      'function c() { r.push(getComputedStyle(host).color); }' +
+      's.getElementById("grand").classList.add("d"); c();' +
+      's.getElementById("child").classList.add("a"); c();' +
+      's.getElementById("child").classList.remove("a"); c();' +
+      's.getElementById("child").classList.add("c"); c();' +
+      's.getElementById("grand").classList.remove("d"); c();' +
+      's.getElementById("grand").classList.add("g"); c();' +
+      'document.body.classList.add("x"); c();' +
+      's.getElementById("grand").classList.remove("g"); c();' +
+      's.getElementById("grand").classList.add("g"); c();' +
+      's.getElementById("grand").classList.remove("g"); c();' +
+      's.getElementById("child").classList.remove("c"); c();' +
+      's.getElementById("grand").classList.add("c"); c();' +
+      "document.getElementById('out').textContent = r.join('|');" +
+      '</script>',
+  );
+  assert.strictEqual(
+    await settled(doc, 'out', (t) => t !== ''),
+    [
+      'rgb(0, 128, 0)',
+      'rgb(128, 0, 128)',
+      'rgb(0, 128, 0)',
+      'rgb(255, 192, 203)',
+      'rgb(0, 0, 255)',
+      'rgb(255, 255, 240)',
+      'rgb(135, 206, 235)',
+      'rgb(0, 0, 255)',
+      'rgb(135, 206, 235)',
+      'rgb(0, 0, 255)',
+      'rgb(45, 52, 54)',
+      'rgb(45, 52, 54)',
+    ].join('|'),
+    doc.logs.join('\n'),
+  );
+});
+
+test('a sheet of 131,072 rules a script writes styles the document, where it overflowed the stack and left it blank', async () => {
+  // WPT's tons-of-declarations-crash: the rules a sheet adds were spread
+  // into one call (`addedRules`)
+  const doc = await hosted(
+    '<style id="s"></style><p id="out"></p><input id="t"><script>' +
+      'requestAnimationFrame(function () {' +
+      ' document.getElementById("s").textContent =' +
+      ' "input { color: rgb(0, 128, 0) }".repeat(2 << 16);' +
+      ' requestAnimationFrame(function () {' +
+      '  document.getElementById("out").textContent =' +
+      '  getComputedStyle(document.getElementById("t")).color; }); });' +
+      '</script>',
+  );
+  assert.strictEqual(
+    await settled(doc, 'out', (t) => t !== ''),
+    'rgb(0, 128, 0)',
+    doc.logs.join('\n'),
+  );
+  assert.ok(
+    !doc.logs.some((line) => /call stack/.test(line)),
+    doc.logs.join('\n'),
   );
 });
 
