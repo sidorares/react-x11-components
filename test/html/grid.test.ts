@@ -191,6 +191,24 @@ metric('grid-template and grid set the tracks they name', async () => {
   );
 });
 
+test("a subgrid's item whose span runs back past its first line is cut there", async () => {
+  // CSS Grid 2, 9: a subgrid has no tracks before its first line, and an
+  // area that starts before it is cut at it, as one past its last line is
+  // cut at that. `span b 2 / b 2` ends at its second `b` line, its third
+  // line, and has one `b` before it: it was moved along whole, as in a
+  // grid with no tracks before its first line, and ended a track late
+  // (WPT's subgrid/line-names-004)
+  const { node } = await render(
+    '<style>body{margin:0}</style>' +
+      '<div style="display:grid;grid:auto/[a] 50px 50px 50px 50px [b] 50px 50px [a b]">' +
+      '<div style="display:grid;grid-template-columns:subgrid [x] [b] [] [] [b];' +
+      'grid-auto-rows:10px;grid-column:2/span 4">' +
+      '<div id="i" style="grid-row:1;grid-column:span b 2/b 2"></div></div></div>',
+  );
+  const i = boxOf(view(node), 'i');
+  assert.deepStrictEqual([i.x, i.width], [50, 150]);
+});
+
 metric(
   'an absolute box in a grid takes its grid area for its containing block',
   async () => {

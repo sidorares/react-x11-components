@@ -81,6 +81,7 @@ import {
   layoutItem,
   leadingTracks,
   flexibleTrack,
+  fromFirstLine,
   greatestHeight,
   leastHeight,
   leastWidth,
@@ -317,11 +318,13 @@ export function layoutGridLanes(
     for (const child of boxes) {
       const s = child.style;
       let [start, span] = rows
-        ? placement(s.gridRowStart, s.gridRowEnd, lines)
-        : placement(s.gridColumnStart, s.gridColumnEnd, lines);
+        ? placement(s.gridRowStart, s.gridRowEnd, lines, !!sub)
+        : placement(s.gridColumnStart, s.gridColumnEnd, lines, !!sub);
       if (sub) {
         // a subgrid has the tracks it spans and no more, and an item past
-        // them is pulled back into them (CSS Grid 2, 9)
+        // them is pulled back into them (CSS Grid 2, 9), one before its
+        // first line cut there (`fromFirstLine`)
+        if (start !== null) [start, span] = fromFirstLine(start, span);
         span = Math.min(span, Math.max(1, explicit));
         if (start !== null) start = Math.min(start, explicit - span);
       }
