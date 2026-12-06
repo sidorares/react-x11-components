@@ -3104,7 +3104,6 @@ function numericHash(selector: string): boolean {
   return false;
 }
 
-
 /**
  * What `serialize` writes of `node`, each element in it with an `is` value
  * and no `is` attribute written with one first (HTML 13.3, "serializing
