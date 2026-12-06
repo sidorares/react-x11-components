@@ -2423,6 +2423,88 @@ const PERCENT_OF: Record<string, 'x' | 'y' | 'd'> = {
   'stroke-width': 'd',
 };
 
+/** A stroke's lengths a percentage of the viewport's normalized diagonal
+ *  can give (SVG 2, 13.5.6), in a list for `stroke-dasharray`. */
+const STROKE_LENGTHS = new Set([
+  'stroke-width',
+  'stroke-dasharray',
+  'stroke-dashoffset',
+]);
+
+/** Those of `STROKE_LENGTHS` `PERCENT_OF` does not work out. */
+const DASHES = ['stroke-dasharray', 'stroke-dashoffset'] as const;
+
+/** Whether a stroke length, or a list of them, holds what `SvgView` reads
+ *  otherwise than CSS: a percentage, a math function or a unit. */
+function strokeLengthToWorkOut(value: string): boolean {
+  return /%|\(|\d[a-z]/i.test(value);
+}
+
+/** Whether a `style` declares a stroke length to work out. */
+function strokeStyleToWorkOut(style: string): boolean {
+  return /stroke-(?:width|dash(?:array|offset))\s*:[^;]*(?:%|\(|\d[a-z])/i.test(
+    style,
+  );
+}
+
+/** A stroke length, or a dash pattern of them, in user units: each a
+ *  percentage of `of`, a length in a unit or a math function of those
+ *  (`geometryLength`), split at commas and white space outside a function.
+ *  Null where nothing in it changes. */
+function strokeLengths(
+  value: string,
+  of: number,
+  em: number,
+  lengths: Lengths,
+): string | null {
+  const parts: string[] = [];
+  let depth = 0;
+  let start = 0;
+  const v = value.trim();
+  for (let i = 0; i <= v.length; i += 1) {
+    const c = v[i];
+    if (c === '(') depth += 1;
+    else if (c === ')') depth -= 1;
+    else if (i === v.length || (depth === 0 && /[\s,]/.test(c))) {
+      const part = v.slice(start, i);
+      if (part) parts.push(part);
+      start = i + 1;
+    }
+  }
+  let changed = false;
+  const out = parts.map((part) => {
+    const length = geometryLength(part, of, em, lengths);
+    if (length === null) return part;
+    changed = true;
+    return String(length);
+  });
+  return changed ? out.join(' ') : null;
+}
+
+/** A `style`'s stroke lengths worked out as `strokeLengths` works them. */
+function strokeStyle(
+  style: string,
+  of: number,
+  em: number,
+  lengths: Lengths,
+): string {
+  return style
+    .split(';')
+    .map((declaration) => {
+      const colon = declaration.indexOf(':');
+      if (colon < 0) return declaration;
+      const name = declaration.slice(0, colon).trim().toLowerCase();
+      if (!STROKE_LENGTHS.has(name)) return declaration;
+      const raw = declaration.slice(colon + 1);
+      const important = /!\s*important\s*$/i.test(raw);
+      const value = raw.replace(/!\s*important\s*$/i, '');
+      const worked = strokeLengths(value, of, em, lengths);
+      if (worked === null) return declaration;
+      return `${name}:${worked}${important ? ' !important' : ''}`;
+    })
+    .join(';');
+}
+
 /** A math function, which a geometry property takes as its value (SVG 2,
  *  "Geometry Properties": a `<length-percentage>`) and `SvgView` reads as
  *  no number at all: `width="calc(100% - 1px)"` drew nothing. */
@@ -2589,8 +2671,12 @@ function placesByPercent(shapes: ShapeStyles | null): boolean {
   if (!shapes) return false;
   for (const own of shapes.of.values()) {
     for (const prop in own) {
-      if (!GEOMETRY_OF[prop] || prop === 'd') continue;
       const value = own[prop];
+      if (STROKE_LENGTHS.has(prop)) {
+        if (strokeLengthToWorkOut(value)) return true;
+        continue;
+      }
+      if (!GEOMETRY_OF[prop] || prop === 'd') continue;
       if (value.endsWith('%') || MATH_FUNCTION.test(value)) return true;
     }
   }
@@ -2715,9 +2801,14 @@ function lengthsToWorkOut(root: Element): boolean {
       }
       for (const name in tag.attribs) {
         const value = tag.attribs[name].trim();
+        if (name === 'style' && strokeStyleToWorkOut(value)) return true;
         if (name === 'font-size' || name === 'style') {
           const sized = name === 'font-size' || value.includes('font-size');
           if (sized && FOREIGN_SIZE.test(value)) return true;
+          continue;
+        }
+        if (STROKE_LENGTHS.has(name)) {
+          if (strokeLengthToWorkOut(value)) return true;
           continue;
         }
         if (!PERCENT_OF[name]) continue;
@@ -3682,6 +3773,17 @@ function copyTree(
           axis === 'x' ? viewport[0] : axis === 'y' ? viewport[1] : diagonal();
         const length = geometryLength(attribs[name].trim(), of, size, lengths);
         if (length !== null) attribs[name] = String(length);
+      }
+      // a stroke's dashes and its width in a rule's are of the diagonal
+      // too, and `SvgView` reads a percentage in neither
+      for (const name of DASHES) {
+        const value = attribs[name];
+        if (value === undefined) continue;
+        const worked = strokeLengths(value, diagonal(), size, lengths);
+        if (worked !== null) attribs[name] = worked;
+      }
+      if (attribs.style && strokeStyleToWorkOut(attribs.style)) {
+        attribs.style = strokeStyle(attribs.style, diagonal(), size, lengths);
       }
     }
     const children: ChildNode[] = [];

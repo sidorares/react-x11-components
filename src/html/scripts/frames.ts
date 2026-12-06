@@ -147,6 +147,7 @@ export function FrameHolder({
         frame: f.frame,
         document: f.document,
         url: f.url,
+        base: f.base,
         realm: true,
         context,
         undrawn: true,
@@ -201,6 +202,7 @@ function FramePage({
     frame,
     document: shown.document,
     url: shown.url,
+    base: shown.base,
     realm: shown.realm,
     context,
     scheme,
@@ -223,6 +225,7 @@ function FrameDocument({
   frame,
   document,
   url,
+  base,
   realm,
   context,
   scheme,
@@ -231,6 +234,9 @@ function FrameDocument({
   frame: Element;
   document: Document;
   url: string;
+  /** What it resolves against, where that is not `url`: an `about:blank`
+   *  document's creator's base. */
+  base?: string;
   realm: boolean;
   context: FrameContext;
   /** The element's colour scheme, where it is drawn. */
@@ -493,7 +499,7 @@ function FrameDocument({
       source: '',
       document,
       partial: false,
-      baseUrl: url,
+      baseUrl: base ?? url,
       // its own encoding, which a link's query and a form's are written in
       // (URL's "encoding-parse"), where the page's view has the page's
       charset: host.encodingOfDocument(document),

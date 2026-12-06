@@ -87,6 +87,29 @@ async function run(body: string, markup = ''): Promise<unknown> {
   return JSON.parse(logs[0]);
 }
 
+test('an SVG <a> reflects relList and referrerPolicy as an HTML <a> does', async () => {
+  // SVG 2, 16.3.1: SVGAElement has an HTML <a>'s `relList` and
+  // `referrerPolicy`, which it did not have (WPT's
+  // a-referrerpolicy-reflection, a.referrer-invalid-value,
+  // rellist-feature-detection)
+  const out = await run(
+    'const a = make("a"); const r = [];' +
+      'a.setAttribute("referrerpolicy", "NO-REFERRER"); r.push(a.referrerPolicy);' +
+      'a.referrerPolicy = "nonsense"; r.push(a.referrerPolicy, a.getAttribute("referrerpolicy"));' +
+      'a.rel = "noopener whatever"; r.push(a.relList.contains("whatever"), a.relList.supports("noreferrer"), a.relList.supports("stylesheet"));' +
+      'a.relList.add("x"); r.push(a.getAttribute("rel")); return r;',
+  );
+  assert.deepEqual(out, [
+    'no-referrer',
+    '',
+    'nonsense',
+    true,
+    true,
+    false,
+    'noopener whatever x',
+  ]);
+});
+
 test("an outermost <svg> hears its own load after the window's, and an inner one none", async () => {
   // SVG 2, 15.2: Chromium dispatches `load` to each outermost <svg> as the
   // document closes, after the window's. No <svg onload> ran, and every WPT

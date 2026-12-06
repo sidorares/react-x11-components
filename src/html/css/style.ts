@@ -5048,8 +5048,14 @@ export function applyDeclaration(
       return;
     }
     case 'outline-offset': {
+      // snapped as a line width, its sign kept (csswg-drafts#12906), as
+      // `outline-width` is: a 0.5px offset is a device pixel out, and a
+      // 1.5px one is one
       const len = parseLength(value, ctx);
-      if (typeof len === 'number') style.outlineOffset = len;
+      if (typeof len === 'number') {
+        style.outlineOffset =
+          len < 0 ? -snapBorderWidth(-len) : snapBorderWidth(len);
+      }
       return;
     }
     case 'column-rule':
