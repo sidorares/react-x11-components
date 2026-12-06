@@ -362,6 +362,49 @@ test('a scroll container keeps its anchor node where it is in the scrollport whe
   assert.equal(node.scrollStateOf(list)?.y, 0);
 });
 
+test('a scroll container that holds another anchors on what the inner one holds, and the inner one is adjusted first', async () => {
+  // CSS Scroll Anchoring 1, 2.2, as Blink selects (WPT's
+  // nested-overflow-subtree-layout): the inner scroll container is
+  // partly in the outer one's scrollport, so selection goes on into it
+  const page =
+    '<style>body{margin:0}#o{overflow:hidden;width:200px;height:200px}' +
+    '#i{overflow:auto;height:1000px}#i div{height:50px}</style>' +
+    '<div id="o"><div id="i"><div id="a"></div><div id="b"></div>' +
+    '<div id="c"></div></div></div>';
+  const { el: node } = await renderScrolled(page, 300);
+  const outer = el(node, 'o');
+  node.scrollElementTo(outer, { y: 60 });
+  await act();
+  // b, from 50 to 100, is the first box partly in the scrollport from 60
+  el(node, 'a').attribs.style = 'height:100px';
+  node.touchDocument(null);
+  assert.equal(node.scrollStateOf(outer)?.y, 110, 'b kept where it was');
+  assert.equal(boxOf(node, 'b').y, -10, 'where it was in the scrollport');
+
+  // both scrolled, and one anchor in both: the inner one keeps b where it
+  // was, so the outer one finds it moved by nothing, whichever was
+  // scrolled first
+  const nested =
+    '<style>body{margin:0}#o{overflow:hidden;width:200px;height:200px}' +
+    '#pad{height:100px}#i{overflow:auto;height:150px}#tail{height:1000px}' +
+    '#i div{height:50px}</style><div id="o"><div id="pad"></div>' +
+    '<div id="i"><div id="a"></div><div id="b"></div><div id="c"></div>' +
+    '<div id="d"></div><div id="e"></div></div><div id="tail"></div></div>';
+  cleanup();
+  const { el: two } = await renderScrolled(nested, 300);
+  const o = el(two, 'o');
+  const i = el(two, 'i');
+  two.scrollElementTo(o, { y: 120 });
+  two.scrollElementTo(i, { y: 60 });
+  await act();
+  const was = boxOf(two, 'b').y;
+  el(two, 'a').attribs.style = 'height:100px';
+  two.touchDocument(null);
+  assert.equal(two.scrollStateOf(i)?.y, 110, 'the inner one adjusted');
+  assert.equal(two.scrollStateOf(o)?.y, 120, 'and the outer one not again');
+  assert.equal(boxOf(two, 'b').y, was);
+});
+
 test('the viewport keeps its anchor node where it is when a change above it lays the document out, but where a property that moves the anchor changed', async () => {
   const page =
     '<style>body{margin:0}div{height:100px}</style>' +

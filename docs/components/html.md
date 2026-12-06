@@ -10839,7 +10839,8 @@ The anchor is the first box in tree order wholly in the scrollport less its `scr
 A change to the position, offsets, margins, padding, size or transform of the anchor or of a box around it up to its scroller, or a box beside one going in or out of the flow, moves it on purpose, and the scroll stays.
 Only the block axis is anchored, and a scroller at its start is not.
 A snap container keeps what it shows by snapping again instead.
-Not yet: a document in a vertical writing mode, an anchor inside a scroll container a user scrolls nested in the one anchored, and the suppression an edit in a `contenteditable` or a text field asks for.
+A scroll container nested in the one anchored is looked into as any box is, and is adjusted first, so the outer one is not moved for what the inner one kept in place.
+Not yet: a document in a vertical writing mode, and the suppression an edit in a `contenteditable` or a text field asks for.
 
 **A snap container comes to rest where an area lines up** (CSS Scroll
 Snap 1, `layout/snap.ts`). `scroll-snap-type` makes a scroll container, or
