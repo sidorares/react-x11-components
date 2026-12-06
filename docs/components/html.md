@@ -9190,8 +9190,12 @@ has its header row at the left with the rows under it.
   paragraph of text alone, which is laid out a line at a time for it, and as
   `pre-wrap`'s anywhere else, beside an image, an inline box with edges, a
   float, an indent, a clamp or justified text; and tabs go to their stops,
-  every `tab-size` spaces; a line break straight after `<pre>`'s start tag is
-  dropped, as HTML's parser drops it) and CSS Text 4's halves of it
+  every `tab-size` spaces; white space alone beside a block, between two or
+  after the last, is a line of its own under `pre` and `pre-wrap`, and under
+  `pre-line` where it holds a line break, as Chromium, Firefox and WebKit
+  make it, and no item of a flex box whatever its `white-space`; a line
+  break straight after `<pre>`'s start tag is dropped, as HTML's parser
+  drops it) and CSS Text 4's halves of it
 - `white-space-collapse` and `text-wrap-mode`
 - `text-wrap` (Tailwind 4's `text-nowrap`, and `text-balance`: a heading of up
   to six lines broken at the narrowest width that keeps as many of them, and
