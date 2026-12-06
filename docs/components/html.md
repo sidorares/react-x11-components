@@ -6805,6 +6805,8 @@ count or by what fits, an `auto-fit` repetition that no item is in collapsing
 with the gaps beside it — and those past the template from `grid-auto-columns`
 and `grid-auto-rows`, with gaps of lengths or percentages of the grid's size
 along them.
+The names that start a `repeat()` by a count after one by what fits are on the
+line after the repetitions, as a group written there is.
 A `repeat()` by what fits, where the grid has no size of its own along it, is
 counted to fit its `max-width` or `max-height`, or its least size where that is
 more, and with neither to fill its least size (CSS Grid 1, 7.2.3.2); a
