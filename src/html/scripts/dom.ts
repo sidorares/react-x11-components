@@ -1581,6 +1581,19 @@ export function installDom(
    *  `data` what was posted, `undefined` as much as anything, where a page's
    *  `new MessageEvent` reads an `undefined` member as none and makes it
    *  `null` (WebIDL's dictionary, `any data = null`). */
+  /** `postMessage`'s message is a required argument on every interface that
+   *  has one (WebIDL 3.7.6, "overload resolution"): a call with none throws
+   *  as Chrome words it, where taking it for `undefined` posted a message
+   *  whose `data` no listener expects. Cloudflare's Turnstile calls
+   *  `window.postMessage()` bare to see that it throws, and its own
+   *  listener read `event.data.source` off the message that came instead. */
+  const messageRequired = (count: number, owner: string): void => {
+    if (count < 1) {
+      throw new TypeError(
+        `Failed to execute 'postMessage' on '${owner}': 1 argument required, but only 0 present.`,
+      );
+    }
+  };
   const deliveredMessage = (type: string, init: Any): Any => {
     const ev: Any = new MessageEvent(type, init);
     ev.data = init.data;
@@ -19313,7 +19326,9 @@ export function installDom(
    *  takes the port's place here. */
   const deliverInto =
     (global: Any, from: number, name: number) =>
-    (message: Any, options?: Any, transfer?: Any): void => {
+    (...args: Any[]): void => {
+      messageRequired(args.length, 'Window');
+      const [message, options, transfer] = args;
       // the origin a message is meant for is the window's it is posted to
       // (HTML 9.4.3), which another origin's frame is not this one's
       const allowed = originAllowed(options, str(global.__origin()));
@@ -19369,7 +19384,9 @@ export function installDom(
    */
   const postAcross =
     (name: number) =>
-    (message: Any, options?: Any, transfer?: Any): void => {
+    (...args: Any[]): void => {
+      messageRequired(args.length, 'Window');
+      const [message, options, transfer] = args;
       const byOptions = options !== null && typeof options === 'object';
       // an origin that is none is thrown here, as for any window
       originAllowed(options, '');
@@ -42004,6 +42021,7 @@ export function installDom(
     _movedTo: Any = null;
     _waiting: Array<[Any, Any[]]> = [];
     postMessage(message: Any, transfer?: Any): void {
+      messageRequired(arguments.length, 'MessagePort');
       const list = transferListOf(transfer);
       const at = list.indexOf(this);
       if (at >= 0) {
@@ -42689,6 +42707,7 @@ export function installDom(
       workers.set(this._id, this);
     }
     postMessage(message: Any, transfer?: Any): void {
+      messageRequired(arguments.length, 'Worker');
       const moved = channelsTransferred(transfer);
       const later: Array<() => void> = [];
       const data = serializeClone(message, moved, {
@@ -48910,11 +48929,7 @@ export function installDom(
       return this._name;
     }
     postMessage(message: Any): void {
-      if (!arguments.length) {
-        throw new TypeError(
-          "Failed to execute 'postMessage' on 'BroadcastChannel': 1 argument required, but only 0 present.",
-        );
-      }
+      messageRequired(arguments.length, 'BroadcastChannel');
       if (this._closed) {
         throw new DOMException(
           "Failed to execute 'postMessage' on 'BroadcastChannel': Channel is closed",
@@ -58585,8 +58600,12 @@ export function installDom(
       false,
     );
   };
-  define('postMessage', (message: Any, options?: Any, transfer?: Any) =>
-    postTo(windowTarget, message, options, transfer),
+  define(
+    'postMessage',
+    function postMessage(message: Any, options?: Any, transfer?: Any) {
+      messageRequired(arguments.length, 'Window');
+      postTo(windowTarget, message, options, transfer);
+    },
   );
   Object.defineProperty(G, Symbol.toStringTag, {
     value: 'Window',
@@ -60435,6 +60454,7 @@ export function installDom(
       define(
         'postMessage',
         function postMessage(message: Any, transfer?: Any): void {
+          messageRequired(arguments.length, 'DedicatedWorkerGlobalScope');
           const later: Array<() => void> = [];
           const text = serializeClone(message, undefined, {
             across: UP,

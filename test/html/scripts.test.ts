@@ -6827,6 +6827,36 @@ test('a message posted as undefined is heard as undefined, by a port and a windo
   );
 });
 
+test("a postMessage with no message throws as Chrome's does, and posts nothing: Cloudflare's Turnstile calls window.postMessage() bare to see it throw", async () => {
+  const doc = await hosted(
+    '<p id="out"></p><script>' +
+      'var r = []; var out = document.getElementById("out");' +
+      'function t(f) { try { f(); return "posted"; } catch (e) { return e.name + ": " + e.message; } }' +
+      'addEventListener("message", function (e) { r.push("heard " + JSON.stringify(e.data)); });' +
+      'r.push(t(function () { window.postMessage(); }));' +
+      'r.push(t(function () { new MessageChannel().port1.postMessage(); }));' +
+      'r.push(t(function () { new BroadcastChannel("b").postMessage(); }));' +
+      'var w = new Worker(URL.createObjectURL(new Blob(["try { postMessage(); } catch (e) { postMessage(e.name + \\": \\" + e.message); }"], { type: "text/javascript" })));' +
+      'r.push(t(function () { w.postMessage(); }));' +
+      'w.onmessage = function (e) { r.push(e.data); postMessage("last", "*");' +
+      '  setTimeout(function () { out.textContent = JSON.stringify(r); }, 50); };' +
+      '</script>',
+  );
+  const text = await settled(doc, 'out', (t) => t !== '', 15000);
+  assert.ok(text, doc.logs.join('\n'));
+  const required = (owner: string) =>
+    `TypeError: Failed to execute 'postMessage' on '${owner}': 1 argument required, but only 0 present.`;
+  assert.deepEqual(JSON.parse(text), [
+    required('Window'),
+    required('MessagePort'),
+    required('BroadcastChannel'),
+    required('Worker'),
+    required('DedicatedWorkerGlobalScope'),
+    // the one message the window hears is the one posted with a message
+    'heard "last"',
+  ]);
+});
+
 test('messages are tasks of their own, and a clone is a copy of what can be copied', async () => {
   const doc = await hosted(
     '<p id="out"></p><script>' +
