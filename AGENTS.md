@@ -10589,6 +10589,18 @@ template held the first time, and from the second time on Vue moved nothing out
 of the one `<template>` it keeps for its static trees. **Anything new that puts
 a template's children somewhere else takes `content` with it.**
 
+**A node is written as HTML by HTML's own algorithm** (`serializeHtml`,
+`scripts/serialize.ts`, HTML 13.3), for `innerHTML`, `outerHTML` and
+`getHTML()`. dom-serializer, which this was, wrote an empty SVG or MathML
+element `<svg/>`, left `<` and `>` in an attribute's value, wrote a
+`<noscript>`'s text as it is wherever it was and a processing instruction
+as `<data>`. A `<noscript>`'s text is raw only where scripting is on for its
+document (`_htmlWriter`: the realm's own or one a frame shows, and never in
+a template's content), and an SVG or MathML attribute the parser lower-cased
+is written in its case (`ADJUSTED_FOREIGN_ATTRIBUTES`). **Anything new that
+writes a node as HTML for a page goes through `serializeHtml`** with the
+writer `_htmlWriter` makes of the node, never through `DomUtils`' HTML.
+
 **A shadow tree is built where a browser's parser builds it, and drawn
 through the flat tree.** The handler attaches a declarative shadow root as
 the parser meets its template (`Handler._shadowRoot` in `dom.ts`), so the

@@ -10,7 +10,12 @@
 
 import { Element, Text } from 'domhandler';
 import type { AnyNode, ChildNode, ParentNode } from 'domhandler';
-import { attributeName, localNameOf, namespaceOf } from './dom.js';
+import {
+  ADJUSTED_FOREIGN_ATTRIBUTES,
+  attributeName,
+  localNameOf,
+  namespaceOf,
+} from './dom.js';
 
 /** A name in a configuration: an element's or an attribute's. Null is no
  *  namespace. */
@@ -52,13 +57,6 @@ const NAVIGATING: [string, string, string, string | null][] = [
   ['a', SVG_NS, 'href', null],
   ['a', SVG_NS, 'href', XLINK_NS],
 ];
-/** The attribute names HTML's parser adjusts on SVG and MathML elements,
- *  by the lower-case name the tree keeps. */
-const ADJUSTED = new Map(
-  'attributeName attributeType baseFrequency baseProfile calcMode clipPathUnits diffuseConstant edgeMode filterUnits glyphRef gradientTransform gradientUnits kernelMatrix kernelUnitLength keyPoints keySplines keyTimes lengthAdjust limitingConeAngle markerHeight markerUnits markerWidth maskContentUnits maskUnits numOctaves pathLength patternContentUnits patternTransform patternUnits pointsAtX pointsAtY pointsAtZ preserveAlpha preserveAspectRatio primitiveUnits refX refY repeatCount repeatDur requiredExtensions requiredFeatures specularConstant specularExponent spreadMethod startOffset stdDeviation stitchTiles surfaceScale systemLanguage tableValues targetX targetY textLength viewBox viewTarget xChannelSelector yChannelSelector zoomAndPan definitionURL'
-    .split(' ')
-    .map((name) => [name.toLowerCase(), name]),
-);
 /** The built-in animating URL attributes list. */
 const ANIMATING = new Set(['animate', 'animateTransform', 'set']);
 
@@ -96,7 +94,7 @@ export function allowsAttribute(
   // "adjust SVG attributes" and "adjust MathML attributes")
   const adjusted =
     namespace === null && elementNamespace !== HTML_NS
-      ? (ADJUSTED.get(local) ?? local)
+      ? (ADJUSTED_FOREIGN_ATTRIBUTES.get(local) ?? local)
       : local;
   const has = (
     list: readonly SanitizerName[] | undefined,

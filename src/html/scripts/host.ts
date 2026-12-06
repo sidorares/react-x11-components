@@ -289,6 +289,8 @@ import { matchesSyntax, validSyntax } from '../css/syntax.js';
 import { focusableElement, isInert, isTabbable } from '../focus.js';
 import { CONTROL_PSEUDOS } from '../control-state.js';
 import { serializeXml } from './xml.js';
+import { serializeHtml } from './serialize.js';
+import type { HtmlSerializer } from './serialize.js';
 import {
   anySelectedContent,
   holdsSelectedContent,
@@ -3102,13 +3104,6 @@ function numericHash(selector: string): boolean {
   return false;
 }
 
-/** How a fragment is serialized (HTML 8.5.2): an empty attribute's value
- *  written, `disabled=""`, as a browser writes it. */
-/** HTML's fragment serialization (8.5.2): every attribute with its `=""`,
- *  and of the characters only `&`, U+00A0, and `<` and `>` in text or `"`
- *  in an attribute escaped, the rest written as they are, where the default
- *  wrote every letter past ASCII as a numeric reference. */
-const SERIALIZE = { emptyAttrs: true, encodeEntities: 'utf8' } as const;
 
 /**
  * What `serialize` writes of `node`, each element in it with an `is` value
@@ -6609,6 +6604,32 @@ export class DomHost {
     return compiled;
   }
 
+  /** What HTML's serializer needs of where `node` is: whether scripting is
+   *  on for its document (HTML 8.1.3.4), which is the realm's own or one a
+   *  frame shows, outside a template's content, and the doctypes' names. */
+  private _htmlWriter(node: AnyNode): HtmlSerializer {
+    let scripting = true;
+    for (let at = node.parent; at; at = at.parent) {
+      if (
+        CONTENT_FRAGMENTS.has(at) ||
+        (at instanceof Element &&
+          tagOf(at) === 'template' &&
+          namespaceOf(at) === HTML_NAMESPACE)
+      ) {
+        scripting = false;
+        break;
+      }
+    }
+    if (scripting) {
+      const doc = this._ownerOf(node);
+      scripting = doc === this.document || this._frameOf.has(doc);
+    }
+    return {
+      scripting,
+      doctypeName: (doctype) => this._doctypeOf(doctype)[0],
+    };
+  }
+
   /** A doctype's name, public id and system id: those it was made with,
    *  or what the markup it was parsed from says. */
   private _doctypeOf(node: AnyNode): [string, string, string] {
@@ -8148,12 +8169,9 @@ export class DomHost {
                 .map((kid) => serializeXml(kid, writer))
                 .join('');
         }
-        // an attribute with no value written `=""`, as HTML's fragment
-        // serialization writes every one (HTML 8.5.2)
+        // HTML's fragment serialization (HTML 13.3)
         return withIsWritten(node, () =>
-          b
-            ? DomUtils.getOuterHTML(node, SERIALIZE)
-            : DomUtils.getInnerHTML(node, SERIALIZE),
+          serializeHtml(node, b === true, this._htmlWriter(node)),
         );
       }
       // `getHTML()` (HTML 8.5.2): what a node holds, with the shadow trees
@@ -8168,9 +8186,10 @@ export class DomHost {
               .filter(Boolean)
               .map((id) => this._node(Number(id))),
           );
-        return DomUtils.getInnerHTML(
+        return serializeHtml(
           withShadowTemplates(node, b === true, nodes(text(c)), nodes(text(d))),
-          SERIALIZE,
+          false,
+          this._htmlWriter(node),
         );
       }
       case 'setHtml': {
