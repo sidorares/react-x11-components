@@ -11589,6 +11589,15 @@ export class DomHost {
       // (HTML 7.1.?, "sandboxed document.domain browsing context flag")
       case 'sandboxed':
         return this.sandbox !== 0;
+      // whether a document's sandbox takes its scripts away, which disables
+      // scripting for what is in it (HTML 8.1.3, "scripting is disabled")
+      case 'scriptsSandboxed': {
+        const doc = this._node(a);
+        return (
+          doc instanceof Document &&
+          ((this._s.sandboxes.get(doc) ?? 0) & SB_SCRIPTS) !== 0
+        );
+      }
       case 'frameNamed': {
         const frame = navigableFor(this.document, text(a));
         return typeof frame === 'string' ? 0 : this.idOf(frame);

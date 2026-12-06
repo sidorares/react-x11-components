@@ -272,6 +272,7 @@ export function installDom(
       op !== 'customProperty' &&
       op !== 'frameDocument' &&
       op !== 'holdsDocument' &&
+      op !== 'scriptsSandboxed' &&
       op !== 'parsedForm' &&
       op !== 'selection' &&
       op !== 'fieldText' &&
@@ -442,6 +443,7 @@ export function installDom(
     'parsedForm',
     'named',
     'holdsDocument',
+    'scriptsSandboxed',
     'docNames',
     'lastModified',
     'byId',
@@ -2086,6 +2088,11 @@ export function installDom(
     // 8.1.8.1, step 3.1; WPT's event-handler-no-browsing-context)
     const doc = target.ownerDocument;
     if (doc && doc !== document && !windowOfDocument(doc)) return null;
+    // nor in one whose sandbox takes its scripts away, which this realm's
+    // own document's never does (WPT's event-listener-sandboxed-scripts)
+    if (doc && doc !== document && call('scriptsSandboxed', doc._id) === true) {
+      return null;
+    }
     const name = `on${type.toLowerCase()}`;
     const key = `${name}\u0000${text}`;
     // none where the document's policies refuse the attribute (HTML

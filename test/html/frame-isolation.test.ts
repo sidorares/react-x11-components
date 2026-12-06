@@ -2104,3 +2104,27 @@ test('a frame whose sandbox takes its scripts away is parsed with scripting off,
   assert.equal(await until(s, 'off'), '[object HTMLStyleElement]');
   assert.equal(await until(s, 'on'), '[object Text]');
 });
+
+test("an event handler content attribute is not compiled in a document whose sandbox takes its scripts away, and an IDL attribute's handler runs", async () => {
+  // WPT html/webappapis/scripting/events/event-listener-sandboxed-scripts
+  const s = await scene(
+    script(`
+      const f = document.createElement('iframe');
+      f.sandbox = 'allow-same-origin';
+      f.srcdoc = '<div id=target></div>';
+      f.onload = () => {
+        const el = f.contentDocument.getElementById('target');
+        let idl = 0;
+        window.handlerRan = false;
+        el.setAttribute('onclick', 'top.handlerRan = true');
+        const compiled = el.onclick !== null;
+        el.dispatchEvent(new Event('click'));
+        el.onclick = () => idl++;
+        el.dispatchEvent(new Event('click'));
+        console.log('handlers', [compiled, window.handlerRan, idl].join(','));
+      };
+      document.body.append(f);
+    `),
+  );
+  assert.equal(await until(s, 'handlers'), 'false,false,1');
+});
