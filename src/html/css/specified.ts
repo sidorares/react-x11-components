@@ -130,7 +130,7 @@ import {
   listStyleShorthand,
   listStyleSpecified,
 } from './list-specified.js';
-import { closingParen, hasVar } from './vars.js';
+import { closingParen, hasVar, validVars } from './vars.js';
 import {
   canonicalRandoms,
   hasRandom,
@@ -280,6 +280,10 @@ export function declarationTaken(
   prop: string,
   value: string,
 ): boolean | undefined {
+  // a `var()` or an `env()` that is no substitution, `env()` with no name,
+  // makes its declaration invalid as it is parsed, so the one before it
+  // stands, as a sheet's does (CSS Custom Properties 1, 3)
+  if (hasVar(value) && !validVars(value)) return false;
   // `all` takes a CSS-wide keyword and no other value (CSS Cascade 5, 3.2),
   // or one a substitution makes, which is known once it is made
   if (prop.toLowerCase() === 'all') {
