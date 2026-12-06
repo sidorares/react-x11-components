@@ -1816,10 +1816,26 @@ function parseProperty(prelude: string, block: string): PropertyRule | null {
       initial = d.value;
     }
   }
+  // an `initial-value` of nothing at all is the empty value, which the
+  // universal syntax takes (csswg-drafts#9078) and the declarations' parser
+  // reads as no declaration: the last one written says which it is
+  if (initial === null && lastEmptyInitial(block)) initial = '';
   if (syntax === null || !syntax || inherits === null) return null;
   if (initial === null && syntax !== '*') return null;
+  if (initial === '' && syntax !== '*') return null;
   if (initial !== null && hasVar(initial)) return null;
   return { name, syntax, inherits, initial };
+}
+
+/** Whether a `@property` block's last `initial-value` is written with no
+ *  value: `initial-value: ;`. */
+function lastEmptyInitial(block: string): boolean {
+  let last: string | null = null;
+  const text = block.replace(/\/\*[\s\S]*?\*\//g, ' ');
+  for (const m of text.matchAll(/(?:^|;)\s*initial-value\s*:([^;]*)/gi)) {
+    last = m[1];
+  }
+  return last !== null && last.trim() === '';
 }
 
 /**
