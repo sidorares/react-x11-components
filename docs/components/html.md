@@ -10807,6 +10807,8 @@ the plain, `min-` and `max-` forms and Media Queries 4's ranges — under `not`,
 `and` and `or`.
 A `::before` or an `::after` asks its own element first, and the element never
 asks itself.
+A container in a vertical flow is measured on the page, its height its inline
+size in `vertical-rl`, though its frame lays it out across.
 A query's lengths are measured against the container's content box, and its
 `em` is the container's own; its `cqi` and the other container units are those
 of the container's own nearest size container, since no container is its own,

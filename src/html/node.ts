@@ -413,6 +413,7 @@ import {
   pageMargins,
   pageRectOf,
   pageSides,
+  quarterTurnsOf,
   turnsUp,
 } from './layout/writing.js';
 import {
@@ -1444,6 +1445,12 @@ function containerSizer(
     if (!box) return null;
     if (heldBack(tree, box)) return undefined;
     if (!containmentApplies(box, CONTAIN_INLINE_SIZE)) return null;
+    // a box in a vertical flow's frame is laid out in the frame's axes,
+    // which a quarter turn makes the page's other way round: a query's
+    // `height` is the page's, its inline size in `vertical-rl`
+    if (tree.vertical && quarterTurnsOf(box) % 2) {
+      return { width: box.contentHeight, height: box.contentWidth };
+    }
     return { width: box.contentWidth, height: box.contentHeight };
   };
 }
