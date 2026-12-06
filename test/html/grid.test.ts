@@ -2548,6 +2548,24 @@ test("a subgrid's item is measured for its parent's columns at the height its su
   assert.strictEqual(boxOf(el, 'c').width, 100, 'rows from its parent');
 });
 
+test("a subgrid's last line is its far content edge, though its edge is wider than its last track", async () => {
+  // CSS Grid 2, 9: a subgrid's tracks are its parent's less its margin,
+  // border and padding at its edges, the last ending at its far content
+  // edge. One the edge is wider than kept the parent's track's start and
+  // came to nothing there, so the subgrid's last line was past its content
+  // edge by what the edge is wider (WPT's subgrid/abs-pos-002)
+  const { node } = await render(
+    '<style>body{margin:0}</style>' +
+      '<div style="display:grid;grid:auto/repeat(10,30px)">' +
+      '<div style="position:relative;display:grid;grid:auto/subgrid;' +
+      'grid-column:2/span 8;padding-right:33px;border-right:3px solid">' +
+      '<div id="i" style="position:absolute;inset:0;' +
+      'grid-column:3/-1"></div></div></div>',
+  );
+  const i = boxOf(view(node), 'i');
+  assert.deepStrictEqual([i.x, i.x + i.width], [90, 234]);
+});
+
 test("a subgrid's edges are its edge tracks' whatever is in them, and no part of its gap", async () => {
   // CSS Grid 2, 9; every place is Chromium's
   const { node } = await render(
