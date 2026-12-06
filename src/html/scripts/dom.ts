@@ -26368,9 +26368,30 @@ export function installDom(
       own: string;
       items: { declarations: boolean; text: string }[];
     };
+    // in a style rule, a nested style rule whose selectors do not parse is
+    // dropped as it is read, and splits no declarations: `color: var(--x)
+    // { }` is a bad declaration and then no rule, and the declarations
+    // after it are the rule's own still (CSS Syntax 3, "consume a block's
+    // contents"; csswg-drafts#9317, WPT's var-with-blocks)
+    let own = parts.own;
+    const items: { declarations: boolean; text: string }[] = [];
+    for (const item of parts.items) {
+      if (
+        inStyle &&
+        !item.declarations &&
+        item.text[0] !== '@' &&
+        !nestedSelectorValid(preludeOf(item.text))
+      ) {
+        continue;
+      }
+      const last = items[items.length - 1];
+      if (item.declarations && !last) own += item.text;
+      else if (item.declarations && last.declarations) last.text += item.text;
+      else items.push({ ...item });
+    }
     return {
-      own: parts.own,
-      items: parts.items
+      own,
+      items: items
         .filter(
           (item) =>
             !inStyle ||
