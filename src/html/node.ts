@@ -1018,6 +1018,9 @@ export interface DocumentInteraction {
   settleFocus(): void;
   blur(): void;
   activeElement(): Element | null;
+  /** What had the focus and lost what took it for it, which the page has
+   *  focused until the rendering update's fixup (`Forms.lost`). */
+  focusLost(): Element | null;
   /** Whether core's focus is somewhere in the window outside the document:
    *  the application's own, which autofocus does not take. */
   focusOutside(): boolean;

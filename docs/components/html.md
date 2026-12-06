@@ -5816,6 +5816,10 @@ A press inside what has the focus moves the point too: Tab goes on past
 what of it comes before the press, and Shift+Tab back to the last of that,
 never to the focused element itself.
 So does a fragment navigation, to the element it scrolls to (HTML 7.4.6.4).
+A focused element a script disables, hides or makes unfocusable keeps the
+page's focus, as `activeElement`, until the rendering update after its
+animation frame callbacks and resize observers, which blurs it (HTML
+8.1.7.3, the focus fixup); one taken out loses it at once.
 The element focused is scrolled into
 view, by the box around the document that scrolls. An element a page's
 script focuses is `:focus-visible` only where the user's last input in the

@@ -130,7 +130,15 @@ export function useFocusStops(options: StopsOptions): Stops {
         // core would send them to the window, whose Tab starts again at
         // its first: Tab goes on from where the focus was
         // (`HtmlViewNode.startingPoint`)
-        if (box.focused && root.current) standIn.current?.focus();
+        if (box.focused && root.current) {
+          // and an element that is no stop now — disabled, hidden, no
+          // longer focusable — keeps the page's focus until the rendering
+          // update's fixup (HTML 8.1.7.3), as it does in a browser; one
+          // taken out has lost it already, and one whose stop went as Tab
+          // moved on is still a stop
+          if (!stopIndex.current.has(el)) formsNow.current.lose(el);
+          standIn.current?.focus();
+        }
       }),
     [view, root],
   );
@@ -144,6 +152,12 @@ export function useFocusStops(options: StopsOptions): Stops {
     order.forEach((s, i) => map.set(s.element, i));
     return map;
   }, [order]);
+  // the stops as the render that unmounts a box has them, and the forms,
+  // a new object each render (`boxes`)
+  const stopIndex = React.useRef(index);
+  stopIndex.current = index;
+  const formsNow = React.useRef(forms);
+  formsNow.current = forms;
 
   const shown = React.useMemo(
     () => mountedStops(order, skipped, index, anchor, pending),
