@@ -10313,6 +10313,28 @@ test('details of one name close each other, and each tells toggle once a task wi
   );
 });
 
+test('of open details of one name put in by one change, the first stays open and the rest close, as a node at a time would leave them', async () => {
+  // WPT's details-name-exclusivity-fragment-insertion: DOM's insert runs
+  // each node's insertion steps before the next is in, where every details
+  // put in saw the ones after it and all of them closed
+  const doc = await hosted(
+    '<div id="c"><details name="old" open></details></div><p id="out"></p><script>' +
+      'var r = [], make = function (name) { var d = document.createElement("details"); d.setAttribute("name", name); d.setAttribute("open", ""); return d; };' +
+      'var f = document.createDocumentFragment(), d1 = f.appendChild(make("g")), d2 = f.appendChild(make("g")), d3 = f.appendChild(make("g"));' +
+      'var c = document.getElementById("c"); c.appendChild(f); r.push(d1.open, d2.open, d3.open);' +
+      'var e = make("old"); c.append(e); r.push(e.open, c.firstChild.open);' +
+      'var w = document.createElement("div"); w.innerHTML = "<details name=h open></details><details name=h open></details>"; c.append(w);' +
+      'r.push(w.children[0].open, w.children[1].open);' +
+      'document.getElementById("out").textContent = r.join("|");' +
+      '</script>',
+  );
+  assert.equal(
+    doc.text('out'),
+    ['true', 'false', 'false', 'false', 'true', 'true', 'false'].join('|'),
+    doc.logs.join('\n'),
+  );
+});
+
 test('getSelection() is a Selection, which no page makes, and setting it to what it is tells nothing', async () => {
   const doc = await hosted(
     '<p id="t">text</p><p id="out"></p><script>' +
@@ -11480,7 +11502,10 @@ test("a checkbox's and a radio's focus and blur are the page's, by a script's fo
 test("a select's selectedcontent holds a copy of what its selected option holds", async () => {
   // HTML 4.10.17: as the parser closes the option, as a script sets the
   // value, as an option comes in, and a removal's update once the task is
-  // on; nothing of an option's own later changes, nor a script it holds
+  // on; nothing of an option's own later changes, nor a script it holds. An
+  // option that comes in selected takes the selection from the one before
+  // it (HTML 4.10.10's insertion steps), so its removal leaves none, and
+  // the first option is selected (the selectedness setting algorithm)
   const doc = await hosted(
     `<p id="out"></p>
      <select id="s"><button><selectedcontent id="c"></selectedcontent></button>
@@ -11508,7 +11533,7 @@ test("a select's selectedcontent holds a copy of what its selected option holds"
   await settle();
   assert.equal(
     doc.text('out'),
-    '<b>one</b>|true|two|1|true|two|three|changed',
+    '<b>one</b>|true|two|1|true|two|three|one',
     doc.logs.join('\n'),
   );
 });
@@ -18075,6 +18100,36 @@ test('a form is its controls by index and a select its options, which it takes a
   );
 });
 
+test('an option’s text is the text it holds but what a script in it holds, HTML’s or SVG’s, and its label and value default to that', async () => {
+  // WPT's option-text-recurse: HTML 4.10.10's `text`, which a MathML
+  // <script> and one in no namespace are no script to
+  const doc = await hosted(
+    '<p id="out"></p><script>' +
+      'var r = [], o = function (build) { var e = document.createElement("option"); build(e); return e; };' +
+      'var scripted = function (ns) { return o(function (e) { e.append(" before "); var s = ns === undefined ? document.createElement("script") : document.createElementNS(ns, "script"); s.textContent = " script "; e.append(s, " after "); }); };' +
+      'r.push(scripted().text, scripted("http://www.w3.org/2000/svg").text, scripted("http://www.w3.org/1998/Math/MathML").text, scripted(null).text);' +
+      'var held = o(function (e) { var span = e.appendChild(document.createElement("span")); span.append(" Some "); span.appendChild(document.createElement("script")).textContent = " script "; e.append(" Text "); });' +
+      'r.push(held.text, held.label, held.value);' +
+      'var inside = document.createElement("script").appendChild(document.createElement("option")); inside.textContent = "text"; r.push(inside.text);' +
+      'document.getElementById("out").textContent = r.join("|");' +
+      '</script>',
+  );
+  assert.equal(
+    doc.text('out'),
+    [
+      'before after',
+      'before after',
+      'before script after',
+      'before script after',
+      'Some Text',
+      'Some Text',
+      'Some Text',
+      'text',
+    ].join('|'),
+    doc.logs.join('\n'),
+  );
+});
+
 test("an option's selectedness is its own, its selected attribute its default once a script or a select set it, and a reset puts the defaults back", async () => {
   // WPT option-selected, select-setter-dirtiness, select-ask-for-reset,
   // option-selectedness-script-mutation, reset-form-2
@@ -18120,6 +18175,35 @@ test("an option's selectedness is its own, its selected attribute its default on
       'false',
       'true',
     ].join('|'),
+    doc.logs.join('\n'),
+  );
+});
+
+test('an option put into a select selected is what it selects, through a wrapper or an optgroup, the last of what one change put in, and its attribute stays the others\u2019 default', async () => {
+  // WPT option-selectedness-wrapper: HTML 4.10.10's insertion steps, which
+  // Blink's OptionInserted and Gecko have, where the last option marked in
+  // tree order was selected whenever it came
+  const doc = await hosted(
+    '<p id="out"></p><script>' +
+      'var r = [], texts = function (s) { return Array.from(s.selectedOptions, function (o) { return o.textContent; }).join(","); };' +
+      'var make = function (attrs, html) { var d = document.createElement("div"); d.innerHTML = "<select" + attrs + ">" + html + "</select>"; return d.firstChild; };' +
+      'var wrap = function (html) { var d = document.createElement("div"); d.innerHTML = html; return d; };' +
+      'var s = document.body.appendChild(make("", "<option>One</option><option selected>Three</option>"));' +
+      's.prepend(wrap("<span><option selected>Two</option></span>")); r.push(texts(s), s.options[2].hasAttribute("selected"));' +
+      'var b = document.body.appendChild(make(" size=4", "<optgroup></optgroup><option selected>Three</option>"));' +
+      'var two = document.createElement("option"); two.textContent = "Two"; two.selected = true; b.firstChild.append(two); r.push(texts(b));' +
+      'var d = make("", "<option selected>Three</option>"); d.prepend(wrap("<option selected>One</option>"), wrap("<option selected>Two</option>")); r.push(texts(d));' +
+      'var m = document.body.appendChild(make(" multiple", "<option>One</option><option selected>Three</option>"));' +
+      'm.prepend(wrap("<option selected>Two</option>")); r.push(texts(m));' +
+      'var w = document.body.appendChild(wrap("<option selected>Two</option>")); var v = document.body.appendChild(make("", "<option>One</option><option selected>Three</option>"));' +
+      'v.moveBefore(w, v.firstChild); r.push(texts(v));' +
+      'var c = document.body.appendChild(make("", "<option selected>One</option><option>Two</option>")); c.options[1].selected = true; c.append(document.createElement("div")); r.push(texts(c));' +
+      'document.getElementById("out").textContent = r.join("|");' +
+      '</script>',
+  );
+  assert.equal(
+    doc.text('out'),
+    ['Two', 'true', 'Two', 'Two', 'Two,Three', 'Two', 'Two'].join('|'),
     doc.logs.join('\n'),
   );
 });

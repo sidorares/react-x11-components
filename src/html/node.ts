@@ -10853,6 +10853,11 @@ export class HtmlViewNode extends Node {
         const mode = this._styleOf(el)?.writingMode;
         return !!mode && mode !== 'horizontal-tb';
       },
+      imageSize: (el) => {
+        const url = imageUrlOf(el);
+        if (!url || this._resources.state(url) !== 'ready') return null;
+        return this._resources.imageSize(url);
+      },
       hidden: (el) => {
         for (let at: AnyNode | null = el; at; at = at.parent) {
           if (!isElement(at)) break;

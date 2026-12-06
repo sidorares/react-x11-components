@@ -331,7 +331,9 @@ import {
   validated,
   constraintErrors,
   copySelectedness,
+  isMultiple,
   optionElements,
+  optionLabel,
   radioGroup,
   selectOf,
   selectedDefault,
@@ -10749,6 +10751,9 @@ export class DomHost {
         this._selectedChanged(this._element(a));
         return null;
       }
+      // an option's text (HTML 4.10.10, `text`), as `optionLabel` reads it
+      case 'optionText':
+        return optionLabel(this._element(a));
       case 'selectedness': {
         const el = this._element(a);
         if (el.name === 'option') return el.attribs.selected !== undefined;
@@ -12317,7 +12322,15 @@ export class DomHost {
       return;
     }
     if ((oldValue !== null) === open) return;
-    const from: 'open' | 'closed' = open ? 'closed' : 'open';
+    this._detailsToggle(el, open ? 'closed' : 'open');
+    if (open) {
+      for (const other of this._openInGroup(el)) this._closeDetails(other);
+    }
+  }
+
+  /** A details' toggle event, told once a task with the state it went from
+   *  (HTML 4.11.1, "queue a details toggle event task"). */
+  private _detailsToggle(el: Element, from: 'open' | 'closed'): void {
     if (!this._detailsToggles.has(el)) {
       this._detailsToggles.set(el, from);
       setTimeout(() => {
@@ -12332,9 +12345,6 @@ export class DomHost {
         } as HtmlDomEvent);
       }, 0);
     }
-    if (open) {
-      for (const other of this._openInGroup(el)) this._closeDetails(other);
-    }
   }
 
   /** The details that have been put in a document, whose opening from
@@ -12343,18 +12353,27 @@ export class DomHost {
 
   /**
    * HTML 4.11.1, the details element's insertion steps: one that comes in
-   * open where its group has another open is closed. And one the markup
-   * made open tells `toggle` as it first comes in, as its attribute's
-   * being set does.
+   * open where its group has another open is closed, and the other is left
+   * open. And one the markup made open tells `toggle` as it first comes in,
+   * as its attribute's being set does, which closes nothing: the steps that
+   * close the rest of a group are an attribute's change, which the markup's
+   * is not here. What one change put in is put in a node at a time, each
+   * one's steps run before the next is in (DOM 4.2.3, "insert"), so the
+   * details after it in that change (`pending`) are none of its group yet:
+   * of two open ones in a fragment, the first stays open.
    */
-  private _detailsInserted(el: Element): void {
+  private _detailsInserted(
+    el: Element,
+    pending: ReadonlySet<Element> = new Set(),
+  ): void {
     if (!this._detailsSeen.has(el)) {
       this._detailsSeen.add(el);
-      if (el.attribs.open !== undefined) {
-        this._detailsChanged(el, 'open', null);
-      }
+      if (el.attribs.open !== undefined) this._detailsToggle(el, 'closed');
     }
-    if (el.attribs.open !== undefined && this._openInGroup(el).length) {
+    if (
+      el.attribs.open !== undefined &&
+      this._openInGroup(el).some((other) => !pending.has(other))
+    ) {
       this._closeDetails(el);
     }
   }
@@ -12450,6 +12469,33 @@ export class DomHost {
       if (contents.has(select) || selectionMoved(select)) {
         this._selectedUpdate(select);
       }
+    }
+  }
+
+  /**
+   * An option put into a select's list of options with its selectedness
+   * true is what a select that takes one option selects (HTML 4.10.10, the
+   * option's insertion steps; Blink's `OptionInserted`): every other
+   * option's selectedness goes, its `selected` attribute kept as its
+   * default. Of what one change put in, it is the last such option in tree
+   * order, as each one's steps undo the ones before it; through a wrapper or
+   * an optgroup, and by a move, as much as straight into the select. A
+   * selectedcontent updates after (`_selectedTouched`).
+   */
+  private _optionsInserted(added: readonly AnyNode[]): void {
+    let last: Map<Element, Element> | null = null;
+    for (const option of DomUtils.findAll(
+      (el) => el.name === 'option' && el.attribs.selected !== undefined,
+      added as AnyNode[],
+    )) {
+      if (namespaceOf(option) !== XHTML_NS) continue;
+      const select = selectOf(option);
+      if (select && !isMultiple(select))
+        (last ??= new Map()).set(select, option);
+    }
+    if (!last) return;
+    for (const option of last.values()) {
+      this._toldSelectedness(setSelectedness(option, true, false));
     }
   }
 
@@ -12655,6 +12701,7 @@ export class DomHost {
       for (const node of removed) forgetParsedForms(node);
     }
     if (added.length && !this._moving) this._hideNonces(added);
+    if (added.length) this._optionsInserted(added);
     if (anySelectedContent()) this._selectedTouched(parent, added, removed);
     // a policy a `<meta>` brings is the document's once the element is in
     // its head, and stays when it goes (HTML, the `http-equiv` "Content
@@ -15649,6 +15696,12 @@ export class DomHost {
     // each blocks the document's rendering where it may still be added to
     // what does (HTML 3.1.6), whatever its preparing does next
     if (found.length) this._renderBlocking.connected(found);
+    // the details put in that have yet to be, as DOM's insert takes each
+    // node in turn and runs its insertion steps before the next is in
+    let pending: Set<Element> | null = null;
+    for (const el of found) {
+      if (el.name === 'details') (pending ??= new Set()).add(el);
+    }
     for (const el of found) {
       if (el.name === 'style') continue;
       // a `content-language` pragma sets the document's language as it
@@ -15658,7 +15711,8 @@ export class DomHost {
         continue;
       }
       if (el.name === 'details') {
-        if (namespaceOf(el) === XHTML_NS) this._detailsInserted(el);
+        pending!.delete(el);
+        if (namespaceOf(el) === XHTML_NS) this._detailsInserted(el, pending!);
         continue;
       }
       if (this._disposed) return;

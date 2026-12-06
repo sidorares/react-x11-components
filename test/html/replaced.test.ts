@@ -2617,6 +2617,35 @@ metric(
 );
 
 metric(
+  'a paint that names no paint server is its fallback, or none, and a url() names the element its decoded id is',
+  async () => {
+    // SVG 2, 13.2: `fill="url(#x) green"` is green where #x is no paint
+    // server, and nothing where no fallback is given; and a fragment is
+    // percent-decoded before the id is looked up (URL's fragment). `SvgView`
+    // read neither, and drew nothing for both
+    const { result } = await renderWithBytes(
+      '<style>body{margin:0} svg{display:block}' +
+        ' .s{fill:url(#none) #0000ff}</style>' +
+        '<svg width="100" height="20">' +
+        '<linearGradient id="g"><stop stop-color="#00aa00"/></linearGradient>' +
+        '<rect width="20" height="20" fill="url(#missing) #00aa00"/>' +
+        '<rect x="20" width="20" height="20" fill="url(#missing)"/>' +
+        '<rect x="40" width="20" height="20" fill="url(#%67)"/>' +
+        '<rect x="60" width="20" height="20" class="s"/>' +
+        '<rect x="80" width="20" height="20" fill="#ff0000"' +
+        ' style="fill: url(#%67)"/></svg>',
+      {},
+    );
+    const ctx = result.ctx;
+    await expectPixel(ctx, 10, 10, '#00aa00', { message: 'its fallback' });
+    await expectPixel(ctx, 30, 10, '#ffffff', { message: 'none' });
+    await expectPixel(ctx, 50, 10, '#00aa00', { message: 'a decoded id' });
+    await expectPixel(ctx, 70, 10, '#0000ff', { message: "a rule's fallback" });
+    await expectPixel(ctx, 90, 10, '#00aa00', { message: "a style's id" });
+  },
+);
+
+metric(
   "a shape's pathLength scales its dash pattern and its offset, in an attribute and a rule",
   async () => {
     // SVG 2, 9.4.3: `pathLength` says how long the author takes the outline
@@ -4460,6 +4489,34 @@ metric(
     assert.ok(first > 20, `its first line is drawn (${first})`);
     assert.ok(second > 10, `and the words that wrapped (${second})`);
     assert.strictEqual(foreignOf(node)?.size, 1);
+  },
+);
+
+metric(
+  "an inline svg's overflow attribute shows what it draws past its box, and a foreignObject sized by a percentage lays its HTML out across it",
+  async (t) => {
+    withForeignObjects(t);
+    // SVG 2, 6.6: `overflow` is a presentation attribute, over the UA
+    // sheet's `svg:not(:root) { overflow: hidden }`, and an outermost
+    // `<svg>`'s is its box's, which its drawing is cut by. It was no
+    // attribute of the cascade's, and every drawing was cut. A
+    // foreignObject's `width` is a presentation attribute too, and its HTML
+    // still laid out at the percentage of the viewport, not of itself
+    const { result } = await render(
+      ALONE +
+        '<div style="padding:10px">' +
+        '<svg width="40" height="40" overflow="visible">' +
+        '<rect width="80" height="10" fill="#ff0000"/>' +
+        '<foreignObject y="20" width="50%" height="20">' +
+        '<div style="background:#00ff00;height:20px"></div>' +
+        '</foreignObject></svg></div>',
+      200,
+    );
+    const ctx = result.ctx;
+    await expectPixel(ctx, 15, 15, '#ff0000', { message: 'inside the box' });
+    await expectPixel(ctx, 80, 15, '#ff0000', { message: 'past its right' });
+    await expectPixel(ctx, 25, 35, '#00ff00', { message: "the object's HTML" });
+    await expectPixel(ctx, 35, 35, '#ffffff', { message: 'past its half' });
   },
 );
 

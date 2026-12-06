@@ -2768,6 +2768,7 @@ test("border-image's shorthand and longhands are read", async () => {
       .borderImage;
   assert.deepStrictEqual(image('a'), {
     source: 'a.png',
+    sourceText: 'url(a.png)',
     slice: [27, 27, 27, 27],
     fill: true,
     width: [10, { times: 2 }, 10, { times: 2 }],
@@ -3053,4 +3054,36 @@ test('a border-radius takes a calculation, divisions and all, held to the range'
       value,
     );
   });
+});
+
+test("a corner's radius part of the way between two is no less than nothing", () => {
+  // CSS Backgrounds 3, 5.1, as WPT's `border-radius-interpolation` has it:
+  // an easing that overshoots ran 10px to 50px at -0.3 to -2px
+  assert.deepStrictEqual(
+    interpolateField('borderRadius', [10, 10, 0, 0], [50, 50, 20, 20], -0.3),
+    [0, 0, 0, 0],
+  );
+  assert.deepStrictEqual(
+    interpolateField(
+      'borderRadiusY',
+      [{ pct: 10 }, 0, 0, 0],
+      [{ pct: 50 }, 0, 0, 0],
+      -0.3,
+    ),
+    [{ pct: 0 }, 0, 0, 0],
+  );
+  // a length beside a percentage is held to nothing where it is drawn
+  assert.deepStrictEqual(
+    interpolateField(
+      'borderRadius',
+      [10, 0, 0, 0],
+      [{ pct: 100 }, 0, 0, 0],
+      -0.5,
+    ),
+    [{ pct: -50, px: 15 }, 0, 0, 0],
+  );
+  assert.deepStrictEqual(
+    interpolateField('borderRadius', [10, 0, 0, 0], [50, 0, 0, 0], 0.5),
+    [30, 0, 0, 0],
+  );
 });

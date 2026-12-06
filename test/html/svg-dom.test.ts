@@ -181,6 +181,31 @@ test('an <svg> lists what a rectangle meets or holds whole, as a pointer could h
   ]);
 });
 
+test("a shape's box is nothing where a negative size makes it no shape, and an ellipse's auto radius is its other one", async () => {
+  // SVG 2, 10.2–10.4: a negative size is an error, so `auto`, which is 0
+  // for a width, a height and a radius, and an ellipse's other radius; a
+  // shape rendered as nothing has a box of nothing (svgwg#1018)
+  const box = (id: string) =>
+    `((b) => [b.x, b.y, b.width, b.height].join(" "))(document.getElementById("${id}").getBBox())`;
+  const out = await run(
+    'make("rect", { id: "w", x: "1", y: "2", width: "-10", height: "20" });' +
+      'make("circle", { id: "c", cx: "1", cy: "2", r: "-10" });' +
+      'make("ellipse", { id: "e", cx: "1", cy: "12", rx: "-5", ry: "10" });' +
+      'make("ellipse", { id: "a", cx: "6", cy: "2", rx: "5", ry: "auto" });' +
+      'make("ellipse", { id: "z", cx: "6", cy: "2", rx: "5", ry: "0" });' +
+      'make("foreignObject", { id: "f", x: "1", y: "2", width: "10", height: "-20" });' +
+      `return [${box('w')}, ${box('c')}, ${box('e')}, ${box('a')}, ${box('z')}, ${box('f')}];`,
+  );
+  assert.deepEqual(out, [
+    '0 0 0 0',
+    '0 0 0 0',
+    '-9 2 20 20',
+    '1 -3 10 10',
+    '0 0 0 0',
+    '0 0 0 0',
+  ]);
+});
+
 test('an SVGLength parses, serializes and converts as the browsers do', async () => {
   assert.deepEqual(
     await run(
@@ -662,6 +687,54 @@ test('getScreenCTM goes through the CSS transforms around an <svg> and its own, 
         'return [m.a, m.b, m.c, m.d, m.e, m.f, b.x, b.y, b.width, b.height, v.a, v.d, v.e];',
     ),
     [1, 0, 0, 0.5, 10, 0, 30, 10, 10, 5, 0.5, 0.25, 10],
+  );
+});
+
+test("an SVG element's presentation attributes are the properties SVG 2 names, on the elements it names them on", async () => {
+  // SVG 2, 6.6: `filter`, `mask`, `overflow`, `transform-origin`,
+  // `white-space` and the rest are presentation attributes on every SVG
+  // element; `transform` is spelled `gradientTransform` on a gradient and
+  // `patternTransform` on a pattern; `width` and `height` are on a
+  // rectangle, an image and a foreignObject, and an `<svg>` only where it is
+  // the outermost one (svgwg#1057); and an animation element's `fill` is
+  // SMIL's. Each read the computed value of before, and WPT's
+  // presentation-attributes tests found which
+  assert.deepEqual(
+    await run(
+      'const g = (el, p) => getComputedStyle(el).getPropertyValue(p);' +
+        'const a = make("g", { filter: "url(#f)", mask: "url(#m)", transform: "scale(2)", "transform-origin": "1 2", overflow: "scroll", "white-space": "pre" });' +
+        'const t = make("text", { "baseline-shift": "3", "text-overflow": "ellipsis", "font-size-adjust": "0.5", "glyph-orientation-vertical": "90" });' +
+        'const lg = make("linearGradient", { gradientTransform: "scale(2)" }); const wrong = make("linearGradient", { transform: "scale(2)" });' +
+        'const pt = make("pattern", { patternTransform: "translate(3 4)" });' +
+        'const r = make("rect", { width: "7", height: "50%" }); const i = make("svg", { width: "7", height: "8" });' +
+        'const an = make("animate", { fill: "freeze" }); const gf = make("g", { fill: "blue" });' +
+        'return [g(a, "filter"), g(a, "mask"), g(a, "transform"), g(a, "transform-origin"), g(a, "overflow"), g(a, "white-space"),' +
+        ' g(t, "baseline-shift"), g(t, "text-overflow"), g(t, "font-size-adjust"), g(t, "glyph-orientation-vertical"),' +
+        ' g(lg, "transform"), g(wrong, "transform"), g(pt, "transform"), g(r, "width"), g(r, "height"), g(i, "width"), g(i, "height"),' +
+        ' g(an, "fill"), g(gf, "fill"), g(svg, "width")];',
+    ),
+    [
+      'url("#f")',
+      'url("#m")',
+      'scale(2, 2)',
+      '1px 2px',
+      'scroll',
+      'pre',
+      '3px',
+      'ellipsis',
+      '0.5',
+      '90deg',
+      'scale(2, 2)',
+      'none',
+      'translate(3px, 4px)',
+      '7px',
+      '50%',
+      'auto',
+      'auto',
+      'rgb(0, 0, 0)',
+      'rgb(0, 0, 255)',
+      '200px',
+    ],
   );
 });
 
