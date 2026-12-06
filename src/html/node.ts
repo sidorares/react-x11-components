@@ -115,6 +115,7 @@ import {
   isXmlDocument,
   isXmlType,
   namespaceOf,
+  SVG_NS,
   scriptTypeOf,
   scriptUrlOf,
   styleGateOf,
@@ -10484,7 +10485,7 @@ export class HtmlViewNode extends Node {
     const fragments = tree && box ? this._fragmentsOf(tree, box) : null;
     if (!fragments) return null;
     return fragments.each.map((r) =>
-      this._moveToViewport(box!, throughTransforms(r, box)),
+      this._moveToViewport(box!, throughTransforms(r, box, true)),
     );
   }
 
@@ -11143,6 +11144,7 @@ export class HtmlViewNode extends Node {
         null,
         false,
         !!style.transform && this._unrendered(element, style),
+        this._drawingReference(element, read),
       );
     }
     // its computed values, which Typed OM reifies: no box, so its insets,
@@ -11261,6 +11263,52 @@ export class HtmlViewNode extends Node {
    * `content-visibility: hidden` holds and a canvas's fallback have none
    * here, and a browser has one for each.
    */
+  /**
+   * The reference box a drawing's element resolves the percentages of its
+   * `transform` and `transform-origin` against, having no box of its own
+   * (CSS Transforms 1, 4): its fill box, its stroke box, or the viewport
+   * it is in — the nearest `<svg>`'s `viewBox`, else its size, which for
+   * the outermost is where it was laid out. Null for an element in no
+   * inline drawing.
+   */
+  private _drawingReference(
+    element: Element,
+    style: ComputedStyle,
+  ): { width: number; height: number } | null {
+    if (namespaceOf(element) !== SVG_NS) return null;
+    // the outermost `<svg>` is the one in the document's flow, with a box
+    let root: Element | null = null;
+    let viewport: Element | null = null;
+    for (let up = element.parent; up && up.type === 'tag'; up = up.parent) {
+      const at = up as Element;
+      if (namespaceOf(at) !== SVG_NS) break;
+      if (tagOf(at) === 'svg') {
+        root = at;
+        viewport ??= at;
+      }
+    }
+    if (!root || !viewport) return null;
+    const which = style.passive['transform-box'] ?? 'view-box';
+    if (which !== 'view-box') {
+      const box = this._shapeMotion.referenceBox(element, root, which, null);
+      return { width: box.width, height: box.height };
+    }
+    const view = (viewport.attribs.viewBox ?? viewport.attribs.viewbox ?? '')
+      .trim()
+      .split(/[\s,]+/)
+      .map(Number);
+    if (view.length === 4 && view.every(Number.isFinite)) {
+      return { width: view[2], height: view[3] };
+    }
+    if (viewport === root) {
+      const measure = this._svgMeasureNow();
+      const laid = measure.place?.(root) ?? measure.box(root);
+      if (laid) return { width: laid.width, height: laid.height };
+    }
+    const box = this._shapeMotion.referenceBox(element, root, which, null);
+    return { width: box.width, height: box.height };
+  }
+
   private _unrendered(element: Element, style: ComputedStyle): boolean {
     if (style.display === 'none' || style.display === 'contents') return true;
     for (let at = flatParentOf(element); at; at = flatParentOf(at)) {
@@ -11869,7 +11917,11 @@ export class HtmlViewNode extends Node {
   private _drawnRect(tree: BoxTree, box: Box, first: boolean): Rect | null {
     const fragments = this._fragmentsOf(tree, box);
     if (!fragments) return null;
-    return throughTransforms(first ? fragments.first : fragments.all, box);
+    return throughTransforms(
+      first ? fragments.first : fragments.all,
+      box,
+      true,
+    );
   }
 
   /**
@@ -25566,13 +25618,27 @@ function caretAt(
  * (`placedMatrix`). The rectangle itself, in a document that transforms
  * nothing but by moving it.
  */
-function throughTransforms(rect: Rect, from: Box | null): Rect {
+function throughTransforms(rect: Rect, from: Box | null, single = false): Rect {
+  let mapped = false;
   // up to a box in the top layer, which nothing around it moves
   for (let at = from; at; at = at.topLayer ? null : at.parent) {
     const matrix = placedMatrix(at);
-    if (matrix) rect = mapRect(matrix, rect.x, rect.y, rect.width, rect.height);
+    if (!matrix) continue;
+    rect = mapRect(matrix, rect.x, rect.y, rect.width, rect.height);
+    mapped = true;
   }
-  return rect;
+  if (!mapped || !single) return rect;
+  // what a page reads is in single precision, as Chromium maps a quad and
+  // bounds it: a turn and its inverse come back to the box's own width,
+  // where in doubles they came to 200.00000000000003
+  const x = Math.fround(rect.x);
+  const y = Math.fround(rect.y);
+  return {
+    x,
+    y,
+    width: Math.fround(Math.fround(rect.x + rect.width) - x),
+    height: Math.fround(Math.fround(rect.y + rect.height) - y),
+  };
 }
 
 /**

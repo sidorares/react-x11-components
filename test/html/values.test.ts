@@ -4375,11 +4375,15 @@ metric(
       read('hid'),
       'matrix(0.984808, 0.173648, -0.173648, 0.984808, 10, 5)',
     );
-    // each of these has a box in Chrome, which reads its matrix, and none
-    // here: the list it computes to, and never `none`
-    for (const id of ['shape', 'fallback']) {
-      assert.strictEqual(read(id), 'translate(10px, 5px) rotate(10deg)', id);
-    }
+    // a drawing's element reads its matrix, resolved against its fill box,
+    // as Chromium, Firefox and WebKit read it
+    assert.strictEqual(
+      read('shape'),
+      'matrix(0.984808, 0.173648, -0.173648, 0.984808, 10, 5)',
+    );
+    // a canvas's fallback reads the list it computes to here, where Chromium
+    // and WebKit read none and Firefox its matrix
+    assert.strictEqual(read('fallback'), 'translate(10px, 5px) rotate(10deg)');
     assert.strictEqual(
       read('contents-before', 'before'),
       'translate(10px, 5px)',

@@ -773,10 +773,12 @@ test("an SVG element's presentation attributes are the properties SVG 2 names, o
         ' g(lg, "transform"), g(wrong, "transform"), g(pt, "transform"), g(r, "width"), g(r, "height"), g(i, "width"), g(i, "height"),' +
         ' g(an, "fill"), g(gf, "fill"), g(svg, "width")];',
     ),
+    // a transform resolves to the matrix it comes to, as an element of a
+    // drawing has a reference box to resolve against, as in Chrome
     [
       'url("#f")',
       'url("#m")',
-      'scale(2, 2)',
+      'matrix(2, 0, 0, 2, 0, 0)',
       '1px 2px',
       'scroll',
       'pre',
@@ -784,9 +786,9 @@ test("an SVG element's presentation attributes are the properties SVG 2 names, o
       'ellipsis',
       '0.5',
       '90deg',
-      'scale(2, 2)',
+      'matrix(2, 0, 0, 2, 0, 0)',
       'none',
-      'translate(3px, 4px)',
+      'matrix(1, 0, 0, 1, 3, 4)',
       '7px',
       '50%',
       'auto',

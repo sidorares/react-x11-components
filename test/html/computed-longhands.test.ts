@@ -360,6 +360,47 @@ test('appearance computes to none but on a control the UA sheet gives a look, an
   ]);
 });
 
+test("a drawing's element resolves its transform and its origin against its fill box or its viewport", async () => {
+  // WPT's transform-origin-014 and transform-percent-009: an element in an
+  // inline <svg> has no box of its own, and reads its percentages against
+  // the reference box `transform-box` names (CSS Transforms 1, 4)
+  const page = await scriptedPage(
+    `<style>
+      rect { transform-origin: 50% 50%; transform: translate(50%, 50%) }
+      #a { transform-box: fill-box }
+    </style>
+    <svg width="300" height="150">
+      <rect id="a" x="100" y="100" width="100" height="40"/>
+      <rect id="b" width="10" height="10"/>
+      <svg viewBox="0 0 50 30" width="100" height="100">
+        <rect id="c" width="10" height="10"/>
+      </svg>
+      <svg y="100" width="80" height="60">
+        <rect id="d" width="10" height="10"/>
+      </svg>
+    </svg>
+    <svg style="width: 120px; height: 70px">
+      <rect id="e" width="10" height="10"/>
+    </svg>
+    <script>
+    var read = function (id) {
+      var s = getComputedStyle(document.getElementById(id));
+      return [s.transformOrigin, s.transform];
+    };
+    console.log('out ' + JSON.stringify(['a', 'b', 'c', 'd', 'e'].map(read)));
+    </script>`,
+  );
+  const out = JSON.parse(await page.until('out'));
+  page.result.unmount();
+  assert.deepEqual(out, [
+    ['50px 20px', 'matrix(1, 0, 0, 1, 50, 20)'],
+    ['150px 75px', 'matrix(1, 0, 0, 1, 150, 75)'],
+    ['25px 15px', 'matrix(1, 0, 0, 1, 25, 15)'],
+    ['40px 30px', 'matrix(1, 0, 0, 1, 40, 30)'],
+    ['60px 35px', 'matrix(1, 0, 0, 1, 60, 35)'],
+  ]);
+});
+
 test('the -webkit- names of a transform take a bare number as pixels where WebKit did, and getComputedStyle reads them as the property', async () => {
   // WPT's webkit-transform-valid, webkit-perspective-valid and -invalid,
   // and transform-computed under its -webkit- name: Chromium's aliases

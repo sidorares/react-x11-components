@@ -73,16 +73,37 @@ export const NO_SCROLL_STATES: ScrollStates = Object.freeze({
   fallback: null,
 });
 
-/** A size feature of the inline axis: `width`, `inline-size`. */
+/** A size feature of the container's inline axis: `inline-size`. */
 export const INLINE_AXIS = 1;
-/** …of the block axis: `height`, `block-size`; `aspect-ratio` and
- *  `orientation` read both. */
+/** …of its block axis: `block-size`. */
 export const BLOCK_AXIS = 2;
+/** …of its width, whichever axis that is: `width`; `aspect-ratio` and
+ *  `orientation` read both. */
+export const WIDTH_AXIS = 4;
+/** …of its height: `height`. */
+export const HEIGHT_AXIS = 8;
+
+/** The axes a container of a type and a writing mode answers size features
+ *  of (CSS Conditional 5, 3.1): all of them for `size`, and for
+ *  `inline-size` its inline axis, which is its height in a vertical writing
+ *  mode. A query that reads another is not this container's. */
+export function containerAxes(type: string, vertical: boolean): number {
+  if (type === 'size') {
+    return INLINE_AXIS | BLOCK_AXIS | WIDTH_AXIS | HEIGHT_AXIS;
+  }
+  if (type === 'inline-size') {
+    return INLINE_AXIS | (vertical ? HEIGHT_AXIS : WIDTH_AXIS);
+  }
+  return 0;
+}
 
 /** A container's content box, in device pixels. */
 export interface ContainerSize {
   width: number;
   height: number;
+  /** Whether its writing mode is vertical, where `inline-size` is its
+   *  height and `block-size` its width. */
+  vertical?: boolean;
 }
 
 /**
@@ -336,12 +357,12 @@ interface SizeFeature {
 }
 
 const FEATURES: Record<string, number> = {
-  width: INLINE_AXIS,
+  width: WIDTH_AXIS,
   'inline-size': INLINE_AXIS,
-  height: BLOCK_AXIS,
+  height: HEIGHT_AXIS,
   'block-size': BLOCK_AXIS,
-  'aspect-ratio': INLINE_AXIS | BLOCK_AXIS,
-  orientation: INLINE_AXIS | BLOCK_AXIS,
+  'aspect-ratio': WIDTH_AXIS | HEIGHT_AXIS,
+  orientation: WIDTH_AXIS | HEIGHT_AXIS,
 };
 
 const FEATURE_CACHE = new Map<string, SizeFeature | null>();
@@ -430,9 +451,14 @@ function featureHolds(
       ? size.height > 0
         ? size.width / size.height
         : Infinity
-      : feature === 'width' || feature === 'inline-size'
+      : feature === 'width'
         ? size.width
-        : size.height;
+        : feature === 'height'
+          ? size.height
+          : // a logical one by the container's writing mode
+            (feature === 'inline-size') !== !!size.vertical
+            ? size.width
+            : size.height;
   // in a boolean context, whether it is anything but nought
   if (!checks.length) return value !== 0;
   for (const [op, text] of checks) {
