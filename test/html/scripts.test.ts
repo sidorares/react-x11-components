@@ -13629,6 +13629,44 @@ test('an autofocus element in a closed dialog is passed over for the next, which
   assert.strictEqual(await settled(doc, 'out', (t) => t !== ''), 'input#i');
 });
 
+test("what is autofocus in a frame's document of the page's origin takes the focus, but where the frame's address names an element in it", async () => {
+  // HTML 6.6.5: an element put in with `autofocus` is a candidate of the
+  // top-level document whatever document of its origin it went into, and
+  // the flush passes over one in a document that has a target element
+  // (WPT's document-with-fragment-empty, -nonexistent, -top and -valid)
+  const { text, logs } = await hostedFrames(
+    '<iframe id="named" src="framed.html#a"></iframe><iframe id="f" src="framed.html#"></iframe>' +
+      '<p id="out"></p><script>' +
+      // once both frames show their documents and one of them has the
+      // focus, or two seconds have gone by
+      'var tries = 0;' +
+      'function shown(id) { var d = document.getElementById(id).contentDocument; return d && d.getElementById("i"); }' +
+      'function go() {' +
+      '  var ready = shown("named") && shown("f") && document.activeElement.localName === "iframe";' +
+      '  if (!ready && ++tries < 100) return setTimeout(go, 20);' +
+      '  var named = document.getElementById("named").contentDocument;' +
+      '  var f = document.getElementById("f"), d = f.contentDocument;' +
+      '  document.getElementById("out").textContent = [document.activeElement === f,' +
+      '    d.activeElement === d.getElementById("i"), named.activeElement === named.body].join("|");' +
+      '}' +
+      'onload = go;' +
+      '</script>',
+    {
+      'framed.html':
+        '<!DOCTYPE html><div id="a"></div><input id="i" autofocus>',
+    },
+  );
+  assert.equal(
+    await until(
+      () => text('page', 'out'),
+      (t) => t !== '',
+      6000,
+    ),
+    'true|true|true',
+    logs.join('\n'),
+  );
+});
+
 test("the page's autofocus takes nothing from a frame in it that has the focus", async () => {
   // HTML 6.6.5, "flush autofocus candidates": where the top-level
   // document's focused area is not the document itself, its candidates are

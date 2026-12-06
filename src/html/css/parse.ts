@@ -440,6 +440,10 @@ export interface MediaCondition {
   maxDeviceHeight?: number;
   minDeviceAspect?: number;
   maxDeviceAspect?: number;
+  /** Bounds of a size in a viewport unit, `(width: calc(200vh + 5em))`,
+   *  which no number holds before the viewport is known: each measured as
+   *  the query is matched, `shift` past it for a strict bound. */
+  relative?: RelativeBound[];
   /** `prefers-color-scheme`, answered from the palette in force. */
   scheme?: 'light' | 'dark';
   /** `prefers-reduced-motion`, answered from the desktop's setting
@@ -454,6 +458,18 @@ export interface MediaCondition {
    *  viewport or the theme. */
   staticPass?: boolean;
 }
+
+/** A size's bound in a viewport unit: its value as written, and which
+ *  bound it is, a lower one where it starts `min`. */
+export interface RelativeBound {
+  bound: Bound;
+  value: string;
+  shift: number;
+}
+
+/** A length in a viewport unit, which a media query measures as it is
+ *  matched (`RelativeBound`). */
+const VIEWPORT_LENGTH = /(?:\d|\.)[sld]?v(?:w|h|i|b|min|max)(?![\w-])/i;
 
 const IMPORTANT_RE = /!\s*important\s*$/i;
 
@@ -654,7 +670,12 @@ export function parseStylesheet(
       for (const at of [c.max, c.maxDevice]) {
         if (at !== undefined) breakpoints.add(at + MAX_EDGE);
       }
-      if (
+      if (c.relative) {
+        // a length in a viewport unit, which either side moves
+        sheet.readsHeight = true;
+        sheet.readsWidth = true;
+        (sheet.sized ??= []).push(c);
+      } else if (
         c.minHeight !== undefined ||
         c.maxHeight !== undefined ||
         c.minDeviceHeight !== undefined ||
@@ -3388,17 +3409,28 @@ type RangeSide = 'width' | 'height' | 'device-width' | 'device-height';
 function widthRange(
   term: string,
   feature: RangeSide = 'width',
-): { min?: number; max?: number } | null {
+): SizeRange | null {
   const inner = /^\(\s*(.*?)\s*\)$/.exec(term)?.[1];
   if (!inner || !/[<>=]/.test(inner)) return null;
   const parts = inner.split(/\s*(<=|>=|<|>|=)\s*/);
   const isWidth = (part: string) => part.toLowerCase() === feature;
-  const out: { min?: number; max?: number } = {};
+  const out: SizeRange = {};
   // `width OP value`, with the operator read from the width's side
   const bound = (op: string, value: string): boolean => {
     const len = parseLength(value, ZERO_UNITS);
     if (typeof len !== 'number') return false;
     const edge = 1 / 64;
+    if (VIEWPORT_LENGTH.test(value)) {
+      // measured as the query is matched
+      const rel = (out.relative ??= []);
+      if (op[0] === '>' || op === '=') {
+        rel.push({ lo: true, value, shift: op === '>' ? edge : 0 });
+      }
+      if (op[0] === '<' || op === '=') {
+        rel.push({ lo: false, value, shift: op === '<' ? -edge : 0 });
+      }
+      return true;
+    }
     if (op === '>=' || op === '=') out.min = Math.max(out.min ?? 0, len);
     if (op === '>') out.min = Math.max(out.min ?? 0, len + edge);
     if (op === '<=' || op === '=') out.max = Math.min(out.max ?? Infinity, len);
@@ -3424,6 +3456,29 @@ function widthRange(
       : null;
   }
   return null;
+}
+
+/** A range's bounds on one side, as numbers, or as lengths a viewport unit
+ *  makes measured as the query is matched, `lo` for a lower bound. */
+interface SizeRange {
+  min?: number;
+  max?: number;
+  relative?: { lo: boolean; value: string; shift: number }[];
+}
+
+/** The bounds a range read, under the names of the side it was read on. */
+function rangeBounds(range: SizeRange, lo: Bound, hi: Bound): MediaCondition {
+  const out: MediaCondition = {};
+  if (range.min !== undefined) out[lo] = range.min;
+  if (range.max !== undefined) out[hi] = range.max;
+  if (range.relative) {
+    out.relative = range.relative.map((r) => ({
+      bound: r.lo ? lo : hi,
+      value: r.value,
+      shift: r.shift,
+    }));
+  }
+  return out;
 }
 
 /** The operator read from the other side of it. */
@@ -4991,7 +5046,7 @@ function everyOf(lists: MediaCondition[][]): MediaCondition[] {
 
 /** The bounds a condition keeps, lower and upper, and how far past one a
  *  bound beyond it is. */
-type Bound =
+export type Bound =
   | 'min'
   | 'max'
   | 'minHeight'
@@ -5019,6 +5074,7 @@ const BOUNDS: [Bound, Bound, number][] = [
 /** Two runs of tests as one, or null where nothing passes both. */
 function meet(a: MediaCondition, b: MediaCondition): MediaCondition | null {
   const out: MediaCondition = { ...a };
+  if (b.relative) out.relative = [...(a.relative ?? []), ...b.relative];
   for (const [lo, hi] of BOUNDS) {
     const min = b[lo];
     const max = b[hi];
@@ -5052,6 +5108,13 @@ function opposites(test: MediaCondition): MediaCondition[] {
     const max = test[hi];
     if (min !== undefined) out.push(bounded(hi, min - edge));
     if (max !== undefined) out.push(bounded(lo, max + edge));
+    for (const r of test.relative ?? []) {
+      if (r.bound === lo) {
+        out.push({ relative: [{ ...r, bound: hi, shift: r.shift - edge }] });
+      } else if (r.bound === hi) {
+        out.push({ relative: [{ ...r, bound: lo, shift: r.shift + edge }] });
+      }
+    }
   }
   if (test.scheme) {
     out.push({ scheme: test.scheme === 'dark' ? 'light' : 'dark' });
@@ -5092,14 +5155,10 @@ function featureTest(term: string): MediaCondition | boolean | null {
   // Media Queries 4's ranges, which Tailwind 4 writes its breakpoints in:
   // `(width >= 48rem)`, `(40rem <= width < 60rem)`
   const widths = widthRange(term);
-  if (widths) return widths;
+  if (widths) return rangeBounds(widths, 'min', 'max');
   for (const [side, lo, hi] of OTHER_SIDES) {
     const range = widthRange(term, side);
-    if (!range) continue;
-    const out: MediaCondition = {};
-    if (range.min !== undefined) out[lo] = range.min;
-    if (range.max !== undefined) out[hi] = range.max;
-    return out;
+    if (range) return rangeBounds(range, lo, hi);
   }
   const range = featureRange(term);
   if (range !== undefined) return range;
@@ -5110,6 +5169,10 @@ function featureTest(term: string): MediaCondition | boolean | null {
     const flag = /^\(\s*(-?[a-z][a-z0-9-]*)\s*\)$/i.exec(term);
     if (!flag) return null;
     const key = flag[1].toLowerCase();
+    // a size in the boolean context is one that is not nought (Media
+    // Queries 4, 2.4.1), which a frame of no height has
+    const sized = BOOLEAN_SIZES[key];
+    if (sized) return bounded(sized, MAX_EDGE);
     if (BOOLEAN_TRUE.has(key)) return true;
     if (RESOLUTION_FEATURES.has(key)) {
       return key.includes('min-') || key.includes('max-') ? null : true;
@@ -5141,6 +5204,13 @@ function featureTest(term: string): MediaCondition | boolean | null {
         ? ['min', 'max']
         : ['minHeight', 'maxHeight'];
     const out: MediaCondition = {};
+    if (VIEWPORT_LENGTH.test(value)) {
+      // a viewport unit, measured as the query is matched
+      out.relative = [];
+      if (size[1] !== 'max-') out.relative.push({ bound: lo, value, shift: 0 });
+      if (size[1] !== 'min-') out.relative.push({ bound: hi, value, shift: 0 });
+      return out;
+    }
     if (size[1] !== 'max-') out[lo] = px;
     if (size[1] !== 'min-') out[hi] = px;
     return out;
@@ -5486,13 +5556,18 @@ export function resolutionOf(value: string, ratio: boolean): number | null {
   return null;
 }
 
+/** The sizes the boolean context asks are not nought, by the lower bound
+ *  each sets. */
+const BOOLEAN_SIZES: Record<string, Bound> = {
+  width: 'min',
+  height: 'minHeight',
+  'device-width': 'minDevice',
+  'device-height': 'minDeviceHeight',
+};
+
 /** The features true in the boolean context whatever the viewport: a
- *  size, a scheme, an orientation, there is always one. */
+ *  ratio, a scheme, an orientation, there is always one. */
 const BOOLEAN_TRUE = new Set([
-  'width',
-  'height',
-  'device-width',
-  'device-height',
   'aspect-ratio',
   'device-aspect-ratio',
   'orientation',
@@ -5611,6 +5686,33 @@ function mediaFeature(term: string): [string, string, string] | null {
  *  thresholds parse at scale 1 whatever panel the document lands on. */
 const ZERO_UNITS = { em: 16, rem: 16, vw: 0, vh: 0, scale: 1 };
 
+/** Whether a condition's bounds in a viewport unit hold: each measured
+ *  against this viewport, a media query's `em` being the initial font's. */
+function relativeHolds(
+  bounds: readonly RelativeBound[],
+  width: number,
+  height: number,
+  deviceWidth: number,
+  deviceHeight: number,
+): boolean {
+  const units = { em: 16, rem: 16, vw: width, vh: height, scale: 1 };
+  for (const { bound, value, shift } of bounds) {
+    const len = parseLength(value, units);
+    if (typeof len !== 'number') return false;
+    const at = len + shift;
+    const size =
+      bound === 'min' || bound === 'max'
+        ? width
+        : bound === 'minHeight' || bound === 'maxHeight'
+          ? height
+          : bound === 'minDevice' || bound === 'maxDevice'
+            ? deviceWidth
+            : deviceHeight;
+    if (bound.startsWith('min') ? !(size >= at) : !(size <= at)) return false;
+  }
+  return true;
+}
+
 /** Whether a rule's `@media` blocks all hold at this viewport width, under
  *  this colour scheme and this preference for motion. */
 export function mediaMatches(
@@ -5663,7 +5765,10 @@ export function mediaMatches(
           deviceWidth <= c.maxDeviceAspect * deviceHeight) &&
         (c.scheme === undefined || c.scheme === scheme) &&
         (c.motion === undefined || (c.motion === 'reduce') === reducedMotion) &&
-        (c.scripting === undefined || (c.scripting === 'enabled') === scripting)
+        (c.scripting === undefined ||
+          (c.scripting === 'enabled') === scripting) &&
+        (c.relative === undefined ||
+          relativeHolds(c.relative, width, height, deviceWidth, deviceHeight))
       ) {
         any = true;
       }

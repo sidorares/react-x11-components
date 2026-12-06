@@ -15410,6 +15410,17 @@ export class DomHost {
       if (scripted) this._goLive(doc);
       return;
     }
+    // what in it is `autofocus`, the top-level document's candidates, and
+    // none the view that draws it takes for itself
+    this._noteFrameAutofocus(
+      doc,
+      this._autofocused
+        ? []
+        : DomUtils.findAll(
+            (el) => el.attribs.autofocus !== undefined,
+            doc.children,
+          ),
+    );
     // its window and session, before any script reads `contentWindow`, so
     // a parent setting `src` next still pushes onto this document's history
     if (this.entries && this._loadsFrame(frame)) {
@@ -16059,19 +16070,32 @@ export class DomHost {
 
   /** Elements put into the document, the ones with `autofocus` among them
    *  candidates now, at the end — again there, where `moved` says a
-   *  script's insertion may be of one that went in before. */
+   *  script's insertion may be of one that went in before. Those put into
+   *  a frame's document of this realm's are the top-level document's
+   *  (`_noteFrameAutofocus`). */
   private _noteAutofocus(nodes: readonly AnyNode[], moved: boolean): void {
     if (this._autofocused || this.frameParent || this._disposed) return;
     const scanned = this._autofocus !== null;
     const list = this._autofocusList();
-    // a scan made now found them where they are
-    if (!scanned || !nodes.length) return;
+    if (!nodes.length) return;
     let added = false;
+    let framed: Map<Document, Element[]> | null = null;
     for (const el of DomUtils.findAll(
       (e) => e.attribs.autofocus !== undefined,
       nodes as AnyNode[],
     )) {
-      if (documentHolding(el) !== this.document) continue;
+      const holder = documentHolding(el);
+      if (holder !== this.document) {
+        if (holder) {
+          framed ??= new Map();
+          const els = framed.get(holder);
+          if (els) els.push(el);
+          else framed.set(holder, [el]);
+        }
+        continue;
+      }
+      // a scan made now found them where they are
+      if (!scanned) continue;
       const at = list.indexOf(el);
       if (at >= 0) {
         if (!moved) continue;
@@ -16080,7 +16104,64 @@ export class DomHost {
       list.push(el);
       added = true;
     }
+    if (framed) {
+      for (const [doc, els] of framed) this._noteFrameAutofocus(doc, els);
+    }
     if (added) this._wakeForAutofocus();
+  }
+
+  /**
+   * `autofocus` elements that went into `doc`, a frame's document with no
+   * realm of its own, as candidates of the top-level document it is in,
+   * where that document is this realm's (HTML 6.6.5, the insertion steps,
+   * whose target is the top-level document): at the end of its list, after
+   * anything already in it. None where `doc`'s sandbox holds back what
+   * happens by itself, or a document between it and the top-level one is
+   * of another origin. Its autofocus is then the top-level document's
+   * alone, so it is done with for the `<Html>` that draws it, whose own
+   * autofocus of a control raced the flush and took no target element into
+   * account (`setAutofocusProcessed`).
+   */
+  private _noteFrameAutofocus(doc: Document, found: Element[]): void {
+    if (this._s.realms.has(doc)) return;
+    if ((this._s.sandboxes.get(doc) ?? 0) & SB_AUTOMATIC) return;
+    const top = this._topOf(doc);
+    if (top === doc || this._realmOf(top) !== this) return;
+    // an opaque origin is no other's
+    const origin = this._originOfDocument(doc);
+    if (origin === 'null') return;
+    for (let at = this._frameParent(doc); at; at = this._frameParent(at)) {
+      if (this._originOfDocument(at) !== origin) return;
+    }
+    setAutofocusProcessed(doc);
+    if (this._autofocused || !found.length) return;
+    const list = this._autofocusList();
+    for (const el of found) {
+      const at = list.indexOf(el);
+      if (at >= 0) list.splice(at, 1);
+      list.push(el);
+    }
+    this._wakeForAutofocus();
+  }
+
+  /** Whether a candidate in `doc`, a document of this top-level document's
+   *  frames, may take the focus (HTML 6.6.5, "flush autofocus candidates"):
+   *  shown in its frame, and its frame in a document shown, all the way up
+   *  to this one, with no target element in it or in a document between. */
+  private _autofocusIn(doc: Document): boolean {
+    if (this._topOf(doc) !== this.document) return false;
+    for (
+      let at: Document | null = doc;
+      at && at !== this.document;
+      at = this._frameParent(at)
+    ) {
+      let fragment = '';
+      try {
+        fragment = new URL(this._documentUrl(at)).hash.slice(1);
+      } catch {}
+      if (fragment && indicatedElement(at, fragment) !== null) return false;
+    }
+    return true;
   }
 
   /** A rendering step, which flushes the candidates (`autofocusFlush`),
@@ -16171,7 +16252,9 @@ export class DomHost {
     }
     while (list.length) {
       const el = list.shift()!;
-      if (documentHolding(el) !== this.document) continue;
+      const holder = documentHolding(el);
+      if (!holder) continue;
+      if (holder !== this.document && !this._autofocusIn(holder)) continue;
       if (!focusableElement(el) || isInert(el)) continue;
       // and rendered (HTML 6.6.2, a focusable area): one in a closed dialog,
       // or under `display: none`, has no box, and is passed over for the

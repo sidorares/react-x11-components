@@ -1585,6 +1585,32 @@ test("device-width is the screen's, which is the viewport where none is given", 
   assert.strictEqual(narrow.trim(), 'phone', 'a narrow one');
 });
 
+test('a size in a viewport unit is measured as the query is matched, and a size in the boolean context is not nought', () => {
+  // a frame 100 by 10: `200vh + 5em` is its width, as `100vw` is; a number
+  // made of them at parse time was nought
+  const holds = (query: string, width = 100, height = 10) =>
+    mediaMatches([parseMediaQuery(query)], width, 'light', height);
+  assert.strictEqual(holds('(width: 100vw)'), true);
+  assert.strictEqual(holds('(width: 100vw)', 300, 50), true);
+  assert.strictEqual(holds('(width: 99vw)'), false);
+  assert.strictEqual(holds('(width: calc(200vh + 5em))'), true);
+  assert.strictEqual(holds('(width: calc((50vh * 5em) / 4px))'), true);
+  assert.strictEqual(
+    holds('(height: calc(50vw * 10vh / 0.3125em * 10px / 100vh))'),
+    true,
+  );
+  assert.strictEqual(holds('(min-width: 50vh)'), true);
+  assert.strictEqual(holds('(width > 100vw)'), false);
+  assert.strictEqual(holds('(50vw < width <= 100vw)'), true);
+  assert.strictEqual(holds('not (width: 100vw)'), false);
+  assert.strictEqual(holds('(width: 100vw) and (height: 100vh)'), true);
+  // the boolean context: a size of nought is false
+  assert.strictEqual(holds('(height)'), true);
+  assert.strictEqual(holds('(height)', 100, 0), false);
+  assert.strictEqual(holds('not (height)', 100, 0), true);
+  assert.strictEqual(holds('(width) and (height)', 100, 0), false);
+});
+
 test("a media query on the viewport's height is answered from it, and again as it moves", async () => {
   // Media Queries 4's `height` is the viewport's, as `width` is: a query
   // on it was a feature nothing read, so it held at every height, and the
