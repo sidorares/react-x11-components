@@ -285,6 +285,8 @@ export type VideoAnswer = MediaAnswer<'video'>;
 
 interface Entry {
   state: 'pending' | 'ready' | 'failed';
+  /** What it was first asked for as. */
+  asked?: ResourceRequest['kind'];
   /** A stylesheet's own URL, after redirects, as the host said it. */
   url?: string;
   /** A stylesheet's referrer policy, from its response's
@@ -486,6 +488,7 @@ export class ResourceStore {
     }
     const entry: Entry = {
       state: 'pending',
+      asked: request.kind,
       layout: !paintOnly || this._expected.has(url),
       lazily,
       quiet: !!request.speculative,
@@ -697,7 +700,10 @@ export class ResourceStore {
    *  image is still on its way (CSS Masking 1, 7.1). */
   private _fail(url: string, entry: Entry, told = false): void {
     entry.state = 'failed';
-    if (told && entry.paints) this._tell(entry, 'image', false);
+    // and where an `<img>` asked for it, its box is another now: a broken
+    // image's alt text or icon (`brokenAlt` in the builder)
+    const sized = !!entry.layout && entry.asked === 'image';
+    if (told && (entry.paints || sized)) this._tell(entry, 'image', sized);
     if (entry.quiet && this._entries.get(url) === entry) {
       this._entries.delete(url);
     }

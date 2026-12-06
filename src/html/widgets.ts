@@ -101,6 +101,7 @@ import {
   setIndeterminate,
   setSelectedness,
   setUserValidity,
+  shownText,
 } from './form.js';
 import type { FieldSelection, FormSubmission, SubmittedEntry } from './form.js';
 import { isEditingHost, isSummaryOf, tabIndexOf } from './focus.js';
@@ -1066,21 +1067,26 @@ export function useForms(options: FormsOptions): Forms {
       const was = answers(el);
       const before = forms.value(el);
       forms.setTyped(el, text, true);
+      // what a script sets is what the field shows once its value
+      // sanitization has run (HTML 4.10.5.4, `value`'s setter): an email's
+      // white space at its ends, a number's bad input, a line break
+      const shown = forms.value(el);
+      if (shown !== text) forms.setTyped(el, shown, true);
       // a value that changes moves the caret to its end, unselected (HTML
       // 4.10.5.4, `value`'s setter); one set again leaves it where it was
-      const moves = forms.value(el) !== before;
+      const moves = shown !== before;
       if (moves) {
-        const end = forms.value(el).length;
+        const end = shown.length;
         forms.keepSelection(el, { start: end, end, direction: 'none' });
         SELECTED_IN.add(el);
       }
       // a value set is no change the user made: what the field held when
       // it took the focus is this now, as a browser's is
-      if (values.current.has(el)) values.current.set(el, text);
+      if (values.current.has(el)) values.current.set(el, shown);
       const field = widgets.fieldOf(el);
-      if (field) field.value = text;
+      if (field) field.value = shown;
       if (moves) {
-        const end = forms.value(el).length;
+        const end = shown.length;
         selectingField(field)?.setSelectionRange(end, end, 'none');
       }
       const moved = answersMoved(el, was);
@@ -1095,13 +1101,14 @@ export function useForms(options: FormsOptions): Forms {
       if (!SELECTED_IN.has(el)) return AT_START;
       const field = selectingField(widgets.fieldOf(el));
       if (field) return selectionOf(field);
-      const end = forms.value(el).length;
+      const end = shownText(el).length;
       return forms.selection(el) ?? { start: end, end, direction: 'none' };
     },
     setSelection: (el, selection) => {
       if (!isTextField(el)) return false;
       SELECTED_IN.add(el);
-      const length = forms.value(el).length;
+      // offsets into what its widget shows, an email's white space and all
+      const length = shownText(el).length;
       const end = clampOffset(selection.end, length);
       const kept: FieldSelection = {
         start: clampOffset(selection.start, end),

@@ -1469,6 +1469,54 @@ test("a flex box's wrap-reverse moves its scroll origin to the end of its cross 
   }
 });
 
+test('a scroll container whose last block collapses its margins through it ends where its flow does, those margins collapsed', async () => {
+  // css-overflow/scrollable-overflow-self-collapsing, as all three engines
+  // have it: the empty block sits past the margin before it, and its own
+  // margin box reached past where the margins it collapses with end. Its
+  // margin box ends there in Chromium and Firefox wherever it is, so a
+  // block after it with a negative margin leaves it reaching further
+  // (WebKit: 115)
+  const cases: [string, number][] = [
+    ['<div style="height:100px;margin-bottom:10px"></div><div></div>', 110],
+    [
+      '<div style="height:100px;margin-bottom:10px"></div>' +
+        '<div style="margin-bottom:50px"></div>',
+      150,
+    ],
+    [
+      '<div style="height:100px;margin-bottom:30px"></div>' +
+        '<div style="margin-bottom:100px"><div style="margin-top:-20px">' +
+        '</div></div>',
+      180,
+    ],
+    [
+      '<div style="height:100px;margin-bottom:10px"></div>' +
+        '<div style="margin-top:30px"></div>',
+      130,
+    ],
+    [
+      '<div style="height:100px;margin-bottom:10px"></div>' +
+        '<div style="margin-bottom:50px"></div>' +
+        '<div style="height:5px;margin-top:-40px"></div>',
+      150,
+    ],
+  ];
+  const page =
+    '<style>body{margin:0}.t{width:100px;height:100px;overflow:scroll}' +
+    '</style>' +
+    cases
+      .map(([held], i) => `<div class="t" id="t${i}">${held}</div>`)
+      .join('');
+  const { el: node } = await renderScrolled(page, 400);
+  cases.forEach(([, height], i) => {
+    assert.equal(node.scrollStateOf(el(node, `t${i}`))?.height, height, `${i}`);
+  });
+  // and as far, scrolled
+  node.scrollElementTo(el(node, 't1'), { y: 30 });
+  await act();
+  assert.equal(node.scrollStateOf(el(node, 't1'))?.height, 150);
+});
+
 test("a box that does not scroll reaches by its children's border boxes, and a vertical scroller by their margin boxes", async () => {
   // Chromium's and WebKit's scrollWidth and scrollHeight, each case, and
   // Firefox's for the scroll containers: only a
