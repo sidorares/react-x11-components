@@ -10009,6 +10009,11 @@ browser refuses it.
 What this cannot judge — a function it does not know, an `anchor()`, a value
 of more than the one function, a property whose type it does not know — is
 kept as it was written.
+But a property that takes one value takes nothing after the function, so
+`calc(10px) bla` in a `letter-spacing` is refused, whatever the function reads,
+where it had taken the place of the value before it.
+A `tab-size` is a number of spaces or a length, and one a math function comes
+to is held at nought; an `opacity`'s may be a percentage, `calc(90%)` 0.9.
 A `clamp()`'s bound may be `none` (CSS Values 5): `clamp(none, A, B)` is
 `min(A, B)` and `clamp(A, B, none)` is `max(A, B)`, in a colour's channel as
 much as in a length.
