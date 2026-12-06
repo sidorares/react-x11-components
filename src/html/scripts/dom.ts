@@ -55981,6 +55981,16 @@ export function installDom(
   for (const name of ['rel', 'download', 'ping', 'hreflang', 'type']) {
     Object.defineProperty(SVGAElement.prototype, name, TEXT(name));
   }
+  // and its `relList` and `referrerPolicy`, an HTML `<a>`'s (SVG 2, 16.3.1):
+  // the link types a hyperlink supports, and an enumerated attribute that
+  // reflects what is none of its keywords as ''
+  for (const name of ['relList', 'referrerPolicy']) {
+    const d = Object.getOwnPropertyDescriptor(
+      HTMLAnchorElement.prototype,
+      name,
+    );
+    if (d) Object.defineProperty(SVGAElement.prototype, name, d);
+  }
 
   // MathML's `<a>` has an HTML `<a>`'s hyperlink members, each its own
   for (const name of [
