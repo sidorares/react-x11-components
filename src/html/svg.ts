@@ -3669,11 +3669,11 @@ function copyTree(
       for (const name of DASHES) {
         const value = attribs[name];
         if (value === undefined) continue;
-        const worked = strokeLengths(value, diagonal, size, lengths);
+        const worked = strokeLengths(value, diagonal(), size, lengths);
         if (worked !== null) attribs[name] = worked;
       }
       if (attribs.style && strokeStyleToWorkOut(attribs.style)) {
-        attribs.style = strokeStyle(attribs.style, diagonal, size, lengths);
+        attribs.style = strokeStyle(attribs.style, diagonal(), size, lengths);
       }
     }
     const children: ChildNode[] = [];
