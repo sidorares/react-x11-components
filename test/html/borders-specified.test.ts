@@ -86,6 +86,20 @@ test('a radius is up to four across and four down, the second left out where it 
   assert.equal(kept('border-radius', 'calc(10% + 1px)'), 'calc(10% + 1px)');
   assert.equal(kept('border-top-left-radius', '1px 1px'), '1px');
   assert.equal(kept('-webkit-border-radius', '1px 2px'), '1px / 2px');
+  // and two circular corners in three, since two there are one ellipse, so
+  // what it reads sets the same corners again (WPT's
+  // `webkit-border-radius-valid`)
+  assert.equal(kept('-webkit-border-radius', '1px 2px 1px'), '1px 2px 1px');
+  const circles = new Map(borderDeclared('border-radius', '1px 2px'));
+  const read = composeShorthand(
+    '-webkit-border-radius',
+    (n) => circles.get(n) ?? null,
+  )!;
+  assert.equal(read, '1px 2px 1px');
+  assert.deepEqual(
+    new Map(borderDeclared('-webkit-border-radius', read)),
+    circles,
+  );
   for (const bad of [
     '1px /',
     '/ 1px',

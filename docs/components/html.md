@@ -7569,6 +7569,10 @@ shorthand where the block declares all its longhands, as CSSOM serializes a
 declaration block, those of more longhands first: `border: 1px solid` with
 `border-top-width` changed after it is
 `border-width: 2px 1px 1px; border-style: solid; border-color: currentcolor; border-image: none`.
+`-webkit-border-radius` reads as `border-radius` does, in `el.style` and a
+computed style alike, but for two circular corners, which it writes as
+three: two values there are one ellipse, so `border-radius: 1px 2px` reads
+`1px 2px 1px`, which sets the same corners again.
 `background-color` is a colour as a border's is.
 
 The background layers' properties are kept a layer at a time
