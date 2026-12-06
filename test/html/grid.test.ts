@@ -210,6 +210,31 @@ test("a vertical grid item's percentage height is `auto` while its row is sized,
   assert.deepStrictEqual([i.width, i.height], [30, 30]);
 });
 
+test('an absolute box of a vertical grid nothing positions is at its static position, and not in its grid area', async () => {
+  // CSS Grid 1, 9.1 and 9.2: a grid that is not its containing block puts
+  // it where it would be as its one item, at the start of its padding box:
+  // the top right in a vertical-rl grid. A vertical grid is laid out in a
+  // frame its writing mode turns, and the turn made the frame its
+  // containing block, so it went into the area its `grid-area` names
+  // (WPT's grid-abspos-staticpos-*-vertWM-003 and -004). Where the grid is
+  // positioned, it is in its area
+  const grid = (style: string) =>
+    `<div style="display:grid;writing-mode:vertical-rl;width:40px;height:40px;` +
+    `grid:10px 20px 10px/10px 20px 10px;${style}">` +
+    '<div id="a" style="position:absolute;grid-area:2/2/3/3;width:6px;height:8px"></div></div>';
+  for (const [style, at] of [
+    ['', [34, 0]],
+    ['position:relative', [24, 10]],
+  ] as const) {
+    const { node } = await render(
+      '<style>body{margin:0;position:relative}</style>' + grid(style),
+    );
+    const el = view(node);
+    const r = el.offsetRect(findById(el.document, 'a')!)!;
+    assert.deepStrictEqual([r.x, r.y], at, style || 'nothing positions it');
+  }
+});
+
 metric(
   'an absolute box in a grid takes its grid area for its containing block',
   async () => {
@@ -415,6 +440,35 @@ test('vertical items aligned by their baselines across a column meet at their ce
   assert.ok(
     Math.abs(a.x + 5 - (b.x + 10)) < 1,
     `middles of the lines: ${a.x + 5} and ${b.x + 10}`,
+  );
+});
+
+test("a subgrid's items share the baselines of their parent's rows with the parent's items, at any depth", async () => {
+  // CSS Grid 2, 9: a subgrid of the rows is aligned by none of its own,
+  // and its items, a subgrid's in it among them, join the baseline groups
+  // of the parent's rows they are in, the subgrids' paddings as more
+  // margin at their edges. They were lined up within their subgrid alone,
+  // and the parent's item stood at its row's top (WPT's
+  // subgrid-baseline-001 and -005)
+  const piece = (h: number) =>
+    `<span style="display:inline-block;width:10px;height:${h}px"></span>`;
+  const { node } = await render(
+    '<style>body{margin:0}</style>' +
+      '<div style="display:grid;grid-template-columns:50px 100px;' +
+      'align-items:baseline;font-size:0;line-height:0">' +
+      `<div id="a">${piece(10)}</div>` +
+      '<div style="display:grid;grid-template-rows:subgrid;' +
+      'grid-template-columns:50px 50px;align-items:baseline;padding-top:7px">' +
+      `<div id="b">${piece(40)}</div>` +
+      '<div style="display:grid;grid-template-rows:subgrid;' +
+      'align-items:baseline;padding-top:3px">' +
+      `<div id="c">${piece(60)}</div></div></div></div>`,
+  );
+  const el = view(node);
+  // the furthest baseline is c's, 7 + 3 + 60 down the row
+  assert.deepStrictEqual(
+    ['a', 'b', 'c'].map((id) => boxOf(el, id).y),
+    [60, 30, 10],
   );
 });
 

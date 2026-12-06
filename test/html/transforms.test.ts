@@ -1085,6 +1085,11 @@ function around(
   };
 }
 
+// a transformed box's rectangle reads in single precision, as Chromium maps
+// a quad, so it is a few float32 ulps from what is worked out here in double
+const nearSingle = (got: number, want: number) =>
+  Math.abs(got - want) <= Math.max(1, Math.abs(want)) * 2 ** -20;
+
 const closeRect = (
   got: { x: number; y: number; width: number; height: number } | null,
   want: { x: number; y: number; width: number; height: number },
@@ -1092,10 +1097,10 @@ const closeRect = (
 ) =>
   assert.ok(
     got &&
-      Math.abs(got.x - want.x) < 1e-6 &&
-      Math.abs(got.y - want.y) < 1e-6 &&
-      Math.abs(got.width - want.width) < 1e-6 &&
-      Math.abs(got.height - want.height) < 1e-6,
+      nearSingle(got.x, want.x) &&
+      nearSingle(got.y, want.y) &&
+      nearSingle(got.width, want.width) &&
+      nearSingle(got.height, want.height),
     `${message}: ${JSON.stringify(got)} for ${JSON.stringify(want)}`,
   );
 
@@ -1692,6 +1697,44 @@ test('what preserve-3d holds is turned through its parent in space, not flattene
       0.01,
     'opacity flattens',
   );
+});
+
+test('a transformed box reads in single precision, so turns that undo each other in 3D come back to its size', async () => {
+  // Chromium maps a quad in float, and a turn of -45 degrees about y with
+  // one of 45 inside it comes to 200 wide wherever it stands, and to 100
+  // flattened through a box between them, where in double each is a hair
+  // over or under (3d-rendering-context-behavior)
+  const pair = (id: string, child: string, between = false) =>
+    '<div class="p">' +
+    (between ? '<div>' : '') +
+    `<div id="${id}" class="c" style="${child}"></div>` +
+    (between ? '</div>' : '') +
+    '</div>';
+  const { node } = await render(
+    '<style>div{width:200px;height:200px}' +
+      '.p{transform:rotateY(-45deg);transform-style:preserve-3d}' +
+      '.c{transform:rotateY(45deg)}</style>' +
+      pair('a', '') +
+      pair('b', 'position:absolute') +
+      pair('c', 'position:fixed') +
+      pair('d', '', true) +
+      pair('e', 'position:absolute', true) +
+      pair('f', 'position:fixed', true),
+  );
+  const el = view(node);
+  for (const [id, width] of [
+    ['a', 200],
+    ['b', 200],
+    ['c', 200],
+    ['d', 100],
+    ['e', 100],
+    ['f', 100],
+  ] as const) {
+    const r = el.elementRect(findById(el.document, id)!)!;
+    assert.strictEqual(r.width, width, id);
+    for (const v of [r.x, r.y, r.width, r.height])
+      assert.strictEqual(v, Math.fround(v), `${id} in single precision`);
+  }
 });
 
 metric(

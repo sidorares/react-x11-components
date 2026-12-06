@@ -207,6 +207,25 @@ export function setScriptText(el: Element, text: string): void {
   else SCRIPT_TEXTS.delete(el);
 }
 
+/**
+ * The `<script>`s HTML's parser popped with no end tag of their own: one
+ * the input ended in (13.2.6.4.8, "text" mode's end of file), and in a
+ * drawing one that a breakout or the end tag of what holds it closed,
+ * since an SVG script is processed at its own end tag alone (13.2.6.5).
+ * Each is already started, and never runs.
+ */
+const UNENDED_SCRIPTS = new WeakSet<Element>();
+/** Whether the parser left a script with no end tag (`UNENDED_SCRIPTS`). */
+export function unendedScript(el: Element): boolean {
+  return UNENDED_SCRIPTS.has(el);
+}
+/** A script `createContextualFragment` parsed, which is started by none of
+ *  that (DOM's Range, "unmark all scripts in fragment as already
+ *  started"). */
+export function forgetUnended(el: Element): void {
+  UNENDED_SCRIPTS.delete(el);
+}
+
 /** Whether a classic script's `for` and `event` say it is for something
  *  other than the window's `load`, which it then is not run for (HTML
  *  4.12.1.1, "prepare the script element", step 14): both attributes, and
@@ -3430,6 +3449,9 @@ class TreeHandler extends DomHandler {
  */
 class Handler extends TreeHandler {
   private _afterPre = false;
+  /** Set by the parser as it acts on a `</script>`: the script it pops
+   *  first is the one the end tag closed (`UNENDED_SCRIPTS`). */
+  endingScript = false;
   /** Whether a `<template shadowrootmode>` attaches a shadow root, as it
    *  does in a document a browser's parser builds, and not in a fragment
    *  parsed for `innerHTML` (HTML 13.2.6.4.4). */
@@ -3671,7 +3693,12 @@ class Handler extends TreeHandler {
       this.openFormatting.delete(closing as Element);
     }
     if (closing instanceof Element && closing.name === 'script') {
-      this.closedScript = closing;
+      if (this.endingScript) {
+        this.endingScript = false;
+        this.closedScript = closing;
+      } else {
+        UNENDED_SCRIPTS.add(closing);
+      }
       setScriptText(closing, childTextOf(closing));
     }
     this._optionParsed(closing);
@@ -5100,7 +5127,18 @@ class DocumentParser extends Parser {
   }
 
   override onattribend(quote: number, endIndex: number): void {
-    const self = this as unknown as ParserInternals & { attribname: string };
+    const self = this as unknown as ParserInternals & {
+      attribname: string;
+      attribvalue: string;
+    };
+    // a NULL in an attribute's name or its value is U+FFFD (HTML 13.2.5.33
+    // to 13.2.5.38), after a `&` as anywhere else
+    if (self.attribname.includes('\0')) {
+      self.attribname = self.attribname.replace(/\0/g, '\ufffd');
+    }
+    if (self.attribvalue.includes('\0')) {
+      self.attribvalue = self.attribvalue.replace(/\0/g, '\ufffd');
+    }
     if (self.attribs && Object.hasOwn(self.attribs, self.attribname)) {
       this._duplicated = true;
     }
@@ -5150,7 +5188,11 @@ class DocumentParser extends Parser {
     self.tagname = '';
     if (this._mode === IN_TABLE_TEXT) this._flushTableText();
     this._made = '';
+    // a drawing's `<script/>` is acted on as though its end tag came, so
+    // it is one the parser ended (13.2.6.5)
+    self.cbs.endingScript = selfClosing && name === 'script';
     this._startTag(name, attribs, selfClosing);
+    self.cbs.endingScript = false;
     const tokenizer = self.tokenizer;
     if (
       tokenizer.isSpecial &&
@@ -5187,6 +5229,8 @@ class DocumentParser extends Parser {
     const name = self.readTagName(start, endIndex);
     self.endIndex = endIndex;
     if (this._mode === IN_TABLE_TEXT) this._flushTableText();
+    // the script this pops first, if any, is the one it ends
+    self.cbs.endingScript = name === 'script';
     // what nearly every end tag is: the current node's, in a mode with
     // nothing to say of it, or the end of raw text, which HTML's "text"
     // mode closes whatever the mode it came from (13.2.6.4.8); and a
@@ -5215,6 +5259,7 @@ class DocumentParser extends Parser {
     } else {
       this._endTag(name);
     }
+    self.cbs.endingScript = false;
     self.startIndex = endIndex + 1;
   }
 

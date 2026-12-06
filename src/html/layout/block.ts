@@ -13306,6 +13306,15 @@ function alignedIn(
  * of the grid, or is only a `span`. Null for a box whose containing block
  * is no grid.
  */
+/** Whether a box contains a positioned box in it only by the turn its
+ *  frame is: a grid laid out in the frame its vertical writing mode makes,
+ *  whose root, the block around the frame, would not contain the box. */
+function byTurnAlone(containing: Box, box: Box): boolean {
+  const root = containing.parent;
+  if (!root || FRAMES.get(root) !== containing) return false;
+  return !containsOutOfFlow(root, box.style.position === 'fixed');
+}
+
 function gridArea(
   box: Box,
   containing: Box,
@@ -13313,6 +13322,12 @@ function gridArea(
 ): CbRect | null {
   const tracks = GRID_TRACKS.get(containing);
   if (!tracks) return null;
+  // A vertical grid is laid out in a frame its writing mode turns, and the
+  // turn makes the frame what contains a positioned box in it. The grid's
+  // own style does not, so the box is no grid's, and goes where it would be
+  // as the grid's one item, its static position (CSS Grid 1, 9.1, 9.2): it
+  // was placed in its `grid-area` (WPT's grid-abspos-staticpos-*-vertWM)
+  if (framed.any && byTurnAlone(containing, box)) return null;
   const style = box.style;
   const pad = containingRect(containing, ctx);
   // columns that run right to left are from the grid's right, their lines

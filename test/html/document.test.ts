@@ -1900,6 +1900,19 @@ test("a select's list of options goes on down what it holds, and stops where HTM
   );
 });
 
+test("a NULL in an attribute's name or its value is U+FFFD, after a `&` as anywhere else", () => {
+  // WPT html/syntax/parsing/zero
+  const titles = ['&\0auml;', '&au\0ml;', '&auml\0;', 'a\0b'].map(
+    (value) =>
+      (parseFragment(`<span title='${value}' x\0y>`)[0] as Element).attribs,
+  );
+  assert.deepStrictEqual(
+    titles.map((a) => a.title),
+    ['&\ufffdauml;', '&au\ufffdml;', '\u00e4\ufffd;', 'a\ufffdb'],
+  );
+  assert.ok(Object.hasOwn(titles[0], 'x\ufffdy'));
+});
+
 test('innerHTML on an <html> keeps a comment after its body', () => {
   const html = createElement('html');
   const kids = parseFragment(

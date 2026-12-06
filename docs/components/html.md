@@ -6883,6 +6883,9 @@ A grid is as wide as its tracks, whatever runs past them.
 An absolutely positioned box takes the grid area its lines name for its
 containing block, one track along where it names one line twice, as a grid
 item's placement drops an end line that is its start (CSS Grid 1, 8.3.1).
+Only where the grid is that containing block: in a vertical grid nothing
+positions, it is at its static position, though the frame the grid is laid
+out in is what holds it.
 A grid's or a flex box's child is where it would be as
 the box's one item: in a grid, the sole item of an area whose edges are the
 grid's content edges (CSS Grid 2, 10.1), aligned by its `justify-self` and
@@ -6935,6 +6938,11 @@ those its own areas give.
 It has no tracks past the ones it spans: an item placed past its last line is
 pulled back into the last track.
 Subgrids nest.
+A subgrid of the rows is aligned by no baseline of its own, and its items, and
+those of the subgrids in it, share the baselines of the parent's rows they are
+in with the parent's items there, the subgrids' margins, borders and paddings
+at their edges as more margin.
+In a vertical grid they are still lined up within their subgrid alone.
 An item of a subgrid of the columns whose width turns on its height, a
 vertical item or one with a ratio, is measured again for the parent's columns
 at the height the subgrid's rows gave it, those the subgrid sizes itself as
@@ -9922,6 +9930,8 @@ every `rex`, `rcap`, `rch` and `ric` with it the same way.
 A math function comes down to pixels and a percentage, which layout resolves
 as it does any percentage; `min(100%, 600px)`, a comparison with a percentage
 in it, is resolved against each width it meets.
+`getComputedStyle` writes such a comparison as it is kept, its lengths in
+pixels: `text-indent: min(5em, 10%)` reads `min(50px, 10%)`.
 A percentage that cannot resolve makes the whole value `auto` where a plain
 percentage would be, so `calc(40px + 10%)` against a height nothing sets is no
 height.
@@ -9972,6 +9982,9 @@ are its zoom times the size they are unzoomed.
 A frame's document is laid out at its CSS size and drawn zoomed, at the
 product of the zooms where frames nest, and laid out again when a zoom around
 it moves — a frame's script zooming the `<iframe>` it holds.
+Its window's `innerWidth`, its root's `clientWidth` and its media queries
+answer that CSS size too, the frame's content box as layout used it, whatever
+a zoom or a transform draws the frame at.
 `getComputedStyle` answers as an unzoomed element's, as Chrome does, while
 `getBoundingClientRect` answers what is drawn; and a container query reads its
 container in the container's CSS pixels.
@@ -10708,15 +10721,21 @@ holds.
 containment, both with style containment, and makes the box a formatting
 context of its own: it holds its floats and keeps its children's margins.
 It is no containing block for what is positioned in it, as in Chrome.
-An inline box takes no size containment, and is no size container; an element
-of no box, `display: contents`, still is one, whose size features are unknown,
-so `(width > 0) or style(--x: 1)` answers by its custom property.
+A container whose box takes no size containment — an inline box, a table or a
+cell, an element of no box, `display: contents` — is still the container a
+query finds, and its size features are unknown, so `(width > 0) or style(--x:
+1)` answers by its custom property and a query of the next container out is
+not asked.
+Whether the box takes it is read from its style first, so a container that
+turns inline answers so for what is under it in the same restyle.
 A name may be a dashed identifier (`--root`).
 A script's change to a container's custom property is what its `style()`
 queries read straight after.
 `cqw`, `cqh`, `cqi`, `cqb`, `cqmin` and `cqmax` are hundredths of the nearest
 size container's content box that has the axis, or the viewport's where none
 has.
+A container unit passes over a container whose box takes no size containment,
+to the next one out.
 A container's size is layout's, so a query is answered for the size the last
 layout gave its container: the first layout of a document whose queries hold
 is followed by a second, for the elements they answer for, and each level of

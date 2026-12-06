@@ -1,0 +1,34 @@
+// A frame's viewport, as its window and its document read it: the frame's
+// content box in the frame's own CSS pixels. A `zoom` on the frame, or a
+// transform, scales how it is drawn and not the size its document is laid
+// out at (CSS Viewport 1, 5). WPT's css-viewport/zoom/iframe-zoom-* hold it.
+import { afterEach, test as nodeTest } from 'node:test';
+import assert from 'node:assert/strict';
+import { cleanup } from 'react-x11/test';
+
+import { preloadHtmlScripts } from '../../src/html/scripts/hook.js';
+import { SCRIPTS_CONTAINED } from '../../src/html/scripts/engine.js';
+import { scriptedPage } from './harness.js';
+
+afterEach(cleanup);
+await preloadHtmlScripts();
+
+const test = SCRIPTS_CONTAINED ? nodeTest : nodeTest.skip;
+
+test("a frame's viewport is its CSS size, whatever its zoom or a transform draws it at", async () => {
+  const page = await scriptedPage(
+    '<iframe id="z" srcdoc="<p>z</p>"' +
+      ' style="border:0;width:80px;height:40px;zoom:0.5"></iframe>' +
+      '<iframe id="t" srcdoc="<p>t</p>" style="border:0;padding:3px;' +
+      'width:60px;height:30px;transform:scale(2)"></iframe>' +
+      '<script>onload = function () {' +
+      '  var z = document.getElementById("z").contentWindow;' +
+      '  var t = document.getElementById("t").contentWindow;' +
+      '  console.log("sizes " + [z.innerWidth, z.innerHeight,' +
+      '    z.document.documentElement.clientWidth,' +
+      '    z.matchMedia("(width: 80px)").matches,' +
+      '    t.innerWidth, t.innerHeight].join(" "));' +
+      '};</script>',
+  );
+  assert.equal(await page.until('sizes'), '80 40 80 true 60 30');
+});
