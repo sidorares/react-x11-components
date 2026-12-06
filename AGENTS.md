@@ -5330,6 +5330,13 @@ each styled all of the page again. Six things are load-bearing:
   script it runs none of: a script the parse waits at that nothing runs is
   a document whose rest is never drawn. A change to which scripts the scan
   hands over changes `blocksParser` with it.
+- **Only a script the parser ended runs** (`unendedScript`): one it popped
+  with no end tag of its own — the input ended in it, or, in a drawing, a
+  breakout or its `<svg>`'s end closed it — is already started, as HTML has
+  it, and the runner's `add` passes it over. The parser says which pop an
+  end tag is for (`Handler.endingScript`, set around a `</script>` and a
+  drawing's `<script/>`), so **anything new that acts on a script's end tag
+  in the parser sets it**, or the script it ends never runs.
 - **The input stream is what was written ahead of the source, then the
   source** (`_ahead`, `_input`), with the insertion point in the first
   (`_insertion`), so a write copies only what was written. A script the
