@@ -19329,7 +19329,9 @@ metric(
       heard: [],
       bad: ['error', 'SyntaxError'],
       worse: 'SyntaxError',
-      junk: 'NetworkError',
+      // bytes that are no font are a `SyntaxError`, a URL's a `NetworkError`
+      // (CSS Font Loading 3, 2.1.1; WPT's fontface-invalid-arraybuffer)
+      junk: 'SyntaxError',
       deleted: [false, 1, false],
     });
     await settle(40);
@@ -19340,6 +19342,81 @@ metric(
     );
   },
 );
+
+test("a FontFace's descriptors are read by their grammar and written as a browser writes them", async () => {
+  // CSS Font Loading 3, 2.1: each is parsed as its `@font-face` descriptor,
+  // and one that is none is a `SyntaxError`; `width` is `stretch`'s other
+  // name; a family that is no family name is that string, quoted; and a
+  // face of a rule reads each descriptor the rule wrote (WPT's
+  // fontface-width, fontface-override-descriptor-getter-setter,
+  // fontface-invalid-family, fontface-css-connected-descriptors)
+  const doc = await hosted(
+    `<p id=out></p>
+     <style>@font-face { font-family: Rule; src: url(rule.ttf);
+       font-display: fallback; font-feature-settings: "smcp" off;
+       font-variation-settings: 'wght' 500; ascent-override: 50%;
+       size-adjust: 80%; font-width: ultra-expanded }</style>
+     <script>
+       window.go = async () => {
+         const out = {};
+         const f = new FontFace('A, B', 'url(a.ttf)', {
+           stretch: '50%',
+           width: '200%',
+           variationSettings: "'wght' 850",
+           featureSettings: "'liga' on, 'smcp' off",
+           sizeAdjust: '50%',
+         });
+         out.made = [f.status, f.family, f.width, f.stretch,
+           f.variationSettings, f.featureSettings, f.sizeAdjust];
+         try { f.width = 'invalid'; } catch (e) { out.invalid = [e.name, f.width]; }
+         f.width = 'condensed';
+         f.ascentOverride = '10%';
+         out.set = [f.stretch, f.ascentOverride];
+         try { f.ascentOverride = '10px'; } catch (e) { out.px = [e.name, f.ascentOverride]; }
+         out.families = ['Brand', 'sans-serif', 'a  b', 'inherit'].map(
+           (name) => new FontFace(name, 'url(a.ttf)').family);
+         const bad = new FontFace('Bad', 'url(a.ttf)', { ascentOverride: '-50%' });
+         out.bad = [bad.status, await bad.loaded.catch((e) => e.name)];
+         out.construct = (() => {
+           try { new FontFaceSet([]); } catch (e) { return e.name; }
+         })();
+         const rule = [...document.fonts].find((face) => face.family === 'Rule');
+         out.rule = [rule.display, rule.featureSettings, rule.variationSettings,
+           rule.ascentOverride, rule.descentOverride, rule.sizeAdjust, rule.width];
+         document.getElementById('out').textContent = JSON.stringify(out);
+       };
+     </script>`,
+  );
+  await settle();
+  doc.run('go()');
+  await waitFor(() => assert.notEqual(doc.text('out'), ''), { timeout: 3000 });
+  assert.deepEqual(JSON.parse(doc.text('out')), {
+    made: [
+      'unloaded',
+      '"A, B"',
+      '200%',
+      '200%',
+      '"wght" 850',
+      '"liga", "smcp" 0',
+      '50%',
+    ],
+    invalid: ['SyntaxError', '200%'],
+    set: ['condensed', '10%'],
+    px: ['SyntaxError', '10%'],
+    families: ['Brand', '"sans-serif"', '"a  b"', '"inherit"'],
+    bad: ['error', 'SyntaxError'],
+    construct: 'TypeError',
+    rule: [
+      'fallback',
+      '"smcp" 0',
+      '"wght" 500',
+      '50%',
+      'normal',
+      '80%',
+      'ultra-expanded',
+    ],
+  });
+});
 
 test('a page that asks document.fonts about each face it adds styles nothing for it', async () => {
   // Excalidraw, on its way up: `has` and `add` for each of its 230 faces in

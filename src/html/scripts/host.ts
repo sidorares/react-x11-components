@@ -2383,6 +2383,23 @@ function listOf(value: string | null, fold = true): Set<string> {
   return out;
 }
 
+/** The `@font-face` descriptor each of `FontFace`'s attributes is (CSS
+ *  Font Loading 3, 2.1), `width` and `stretch` one. */
+const FONT_FACE_ATTRIBUTES: Readonly<Record<string, string>> = {
+  style: 'font-style',
+  weight: 'font-weight',
+  stretch: 'font-stretch',
+  width: 'font-stretch',
+  unicodeRange: 'unicode-range',
+  display: 'font-display',
+  featureSettings: 'font-feature-settings',
+  variationSettings: 'font-variation-settings',
+  sizeAdjust: 'size-adjust',
+  ascentOverride: 'ascent-override',
+  descentOverride: 'descent-override',
+  lineGapOverride: 'line-gap-override',
+};
+
 /** The ops whose first argument is a node, whose layout the view that
  *  draws its document answers (`DomHost._op`). */
 const NODE_READS = new Set([
@@ -10542,6 +10559,13 @@ export class DomHost {
         if (loading) loading.then(tell, () => tell(keys.map(() => false)));
         else tell(keys.map(() => false));
         return null;
+      }
+      // a `FontFace` attribute's value, by its descriptor's grammar, in the
+      // form a browser serializes it; null where it is none (CSS Font
+      // Loading 3, 2.1: a `SyntaxError`)
+      case 'fontDescriptor': {
+        const name = FONT_FACE_ATTRIBUTES[text(a)];
+        return name ? (faceDescriptor(name, text(b)) ?? null) : null;
       }
       // a face `new FontFace` made, from what a script handed over: whether
       // its family, its descriptors and its source can be read

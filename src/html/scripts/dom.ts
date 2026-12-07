@@ -279,6 +279,7 @@ export function installDom(
       op !== 'optionText' &&
       op !== 'styleBlock' &&
       op !== 'fontFaces' &&
+      op !== 'fontDescriptor' &&
       op !== 'fontMatch' &&
       op !== 'encodeImage' &&
       op !== 'image' &&
@@ -517,6 +518,7 @@ export function installDom(
     'cssEvents',
     'intersections',
     'fontFaces',
+    'fontDescriptor',
     'fontMatch',
     'sheets',
     'importedCss',
@@ -30541,21 +30543,36 @@ export function installDom(
     _realm = false;
     _bytes: Uint8Array | null = null;
     _src: string | null = null;
+    /** Whether its font was handed over as bytes, which fail to load as a
+     *  `SyntaxError` where a URL's is a `NetworkError` (2.1.1). */
+    _fromBytes = false;
     constructor(family: Any, source: Any, descriptors: Any = {}) {
       if (arguments.length < 2) {
         throw new TypeError(
           `Failed to construct 'FontFace': 2 arguments required, but only ${arguments.length} present.`,
         );
       }
+      // each descriptor read by its grammar (2.1.1), `width` over
+      // `stretch`, which it is another name of; one that is none leaves its
+      // attribute empty and the face in error, and a family that is no
+      // family name is the family as written, quoted (csswg-drafts#8919)
       const desc: Record<string, string> = { ...FACE_DEFAULTS };
       const init: Record<string, string> = {};
+      let unread = false;
       for (const key of Object.keys(FACE_DEFAULTS)) {
-        const value = descriptors?.[key];
+        const value =
+          key === 'stretch'
+            ? (descriptors?.width ?? descriptors?.stretch)
+            : descriptors?.[key];
         if (value === undefined) continue;
-        desc[key] = str(value);
-        init[key] = desc[key];
+        const read = faceDescriptor(key, value);
+        if (read === null) {
+          unread = true;
+          desc[key] = '';
+        } else desc[key] = init[key] = read;
       }
-      desc.family = str(family);
+      const name = str(family);
+      desc.family = familyText(name);
       this._desc = desc;
       this._script = fontSeq += 1;
       this._doc = document;
@@ -30570,6 +30587,18 @@ export function installDom(
         : source instanceof ArrayBuffer
           ? new Uint8Array(source)
           : null;
+      this._fromBytes = !!bytes;
+      if (unread) {
+        this._status = 'error';
+        this._settle?.[1](
+          new DOMException(
+            "Failed to construct 'FontFace': A descriptor could not be parsed.",
+            'SyntaxError',
+          ),
+        );
+        this._settle = null;
+        return;
+      }
       if (workerGlobal) {
         this._doc = null;
         this._realm = true;
@@ -30583,7 +30612,7 @@ export function installDom(
         this._doc._id,
         this._script,
         JSON.stringify({
-          family: desc.family,
+          family: name,
           src: bytes ? null : str(source),
           init,
         }),
@@ -30638,27 +30667,47 @@ export function installDom(
       return this._desc.family;
     }
     set family(v: Any) {
-      this._desc.family = str(v);
+      this._desc.family = familyText(str(v));
+    }
+    /** A descriptor set by its grammar, or a `SyntaxError` that leaves it
+     *  as it was (2.1). */
+    _setDescriptor(key: string, attribute: string, v: Any): void {
+      const read = faceDescriptor(attribute, v);
+      if (read === null) {
+        throw new DOMException(
+          `Failed to set the '${attribute}' property on 'FontFace': Failed to set '${str(v)}' as a property value.`,
+          'SyntaxError',
+        );
+      }
+      this._desc[key] = read;
     }
     get style(): string {
       return this._desc.style;
     }
     set style(v: Any) {
-      this._desc.style = str(v);
+      this._setDescriptor('style', 'style', v);
       this._matchedBy();
     }
     get weight(): string {
       return this._desc.weight;
     }
     set weight(v: Any) {
-      this._desc.weight = str(v);
+      this._setDescriptor('weight', 'weight', v);
       this._matchedBy();
     }
     get stretch(): string {
       return this._desc.stretch;
     }
     set stretch(v: Any) {
-      this._desc.stretch = str(v);
+      this._setDescriptor('stretch', 'stretch', v);
+      this._matchedBy();
+    }
+    /** `stretch`'s CSS Fonts 4 name, the one descriptor. */
+    get width(): string {
+      return this._desc.stretch;
+    }
+    set width(v: Any) {
+      this._setDescriptor('stretch', 'width', v);
       this._matchedBy();
     }
     /** What it is matched by is the host's, which went by what it was made
@@ -30677,43 +30726,49 @@ export function installDom(
       return this._desc.unicodeRange;
     }
     set unicodeRange(v: Any) {
-      this._desc.unicodeRange = str(v);
+      this._setDescriptor('unicodeRange', 'unicodeRange', v);
     }
     get display(): string {
       return this._desc.display;
     }
     set display(v: Any) {
-      this._desc.display = str(v);
+      this._setDescriptor('display', 'display', v);
     }
     get featureSettings(): string {
       return this._desc.featureSettings;
     }
     set featureSettings(v: Any) {
-      this._desc.featureSettings = str(v);
+      this._setDescriptor('featureSettings', 'featureSettings', v);
     }
     get variationSettings(): string {
       return this._desc.variationSettings;
     }
     set variationSettings(v: Any) {
-      this._desc.variationSettings = str(v);
+      this._setDescriptor('variationSettings', 'variationSettings', v);
     }
     get ascentOverride(): string {
       return this._desc.ascentOverride;
     }
     set ascentOverride(v: Any) {
-      this._desc.ascentOverride = str(v);
+      this._setDescriptor('ascentOverride', 'ascentOverride', v);
     }
     get descentOverride(): string {
       return this._desc.descentOverride;
     }
     set descentOverride(v: Any) {
-      this._desc.descentOverride = str(v);
+      this._setDescriptor('descentOverride', 'descentOverride', v);
     }
     get lineGapOverride(): string {
       return this._desc.lineGapOverride;
     }
     set lineGapOverride(v: Any) {
-      this._desc.lineGapOverride = str(v);
+      this._setDescriptor('lineGapOverride', 'lineGapOverride', v);
+    }
+    get sizeAdjust(): string {
+      return this._desc.sizeAdjust;
+    }
+    set sizeAdjust(v: Any) {
+      this._setDescriptor('sizeAdjust', 'sizeAdjust', v);
     }
     get status(): string {
       return this._script
@@ -30753,7 +30808,14 @@ export function installDom(
       this._settle = null;
       if (this._script) this._status = ok ? 'loaded' : 'error';
       if (ok) settle[0](this);
-      else settle[1](NETWORK_ERROR());
+      else if (this._fromBytes) {
+        settle[1](
+          new DOMException(
+            'The font data could not be read as a font.',
+            'SyntaxError',
+          ),
+        );
+      } else settle[1](NETWORK_ERROR());
       if (this._script) this._set?._faceDone(this, ok);
     }
   }
@@ -30768,6 +30830,45 @@ export function installDom(
     ascentOverride: 'normal',
     descentOverride: 'normal',
     lineGapOverride: 'normal',
+    sizeAdjust: '100%',
+  };
+  /** A `FontFace` attribute's value read by its descriptor's grammar, as
+   *  it serializes; null where it is none. The grammar is the host's
+   *  (`font-face-descriptors.ts`), which a rule's `style` reads by too. */
+  const faceDescriptor = (attribute: string, value: Any): string | null => {
+    const read = call('fontDescriptor', attribute, str(value));
+    return typeof read === 'string' ? read : null;
+  };
+  /** A face's family as `FontFace.family` reads it: a family name as it
+   *  was written, and anything else — a generic, a list, a CSS-wide
+   *  keyword, white space that is not one space between identifiers —
+   *  quoted, as Blink, Gecko and WebKit have it. */
+  const familyText = (name: string): string => {
+    const words = name.split(' ');
+    const ident =
+      /^(?:--|-?(?:[_a-zA-Z]|[^\x00-\x7f]|\\[\s\S]))(?:[-_a-zA-Z0-9]|[^\x00-\x7f]|\\[\s\S])*$/;
+    const named =
+      words.every((w) => ident.test(w)) &&
+      !words.some((w) =>
+        /^(?:inherit|initial|unset|default|revert|revert-layer|revert-rule)$/i.test(
+          w,
+        ),
+      ) &&
+      !(
+        words.length === 1 &&
+        /^(?:serif|sans-serif|cursive|fantasy|monospace|system-ui|emoji|math|fangsong|ui-serif|ui-sans-serif|ui-monospace|ui-rounded)$/i.test(
+          name,
+        )
+      );
+    if (named) return name;
+    let out = '"';
+    for (const ch of name) {
+      const code = ch.codePointAt(0)!;
+      if (ch === '"' || ch === '\\') out += `\\${ch}`;
+      else if (code < 0x20 || code === 0x7f) out += `\\${code.toString(16)} `;
+      else out += ch;
+    }
+    return `${out}"`;
   };
   /** A face of the document's own rules, for as long as it declares it. */
   const ruleFace = (
@@ -30794,6 +30895,8 @@ export function installDom(
     }
   }
 
+  /** What a `FontFaceSet` this realm makes is made with. */
+  const FONT_SET = {};
   /** `document.fonts` (CSS Font Loading 3, 2.5): the document's faces. */
   class FontFaceSet extends EventTarget {
     _doc: Any;
@@ -30810,9 +30913,13 @@ export function installDom(
     _afterLoad: (() => void)[] = [];
     _ready: Any = null;
     _readyDone = false;
-    constructor(doc: Any) {
+    /** Made for a document or a worker alone: a page's `new FontFaceSet()`
+     *  is a `TypeError`, its constructor gone from the spec (WPT's
+     *  css-font-loading/historical). */
+    constructor(...args: Any[]) {
+      if (args[0] !== FONT_SET) throw new TypeError('Illegal constructor');
       super();
-      this._doc = doc;
+      this._doc = args[1];
     }
     /** Each face's status, by key, as `<Html>` has it now. */
     _statuses(): Map<string, string> {
@@ -31076,6 +31183,14 @@ export function installDom(
    * a face here that has loaded is handed to it, bytes and all, before the
    * set is ready (`_tell`), and is what the worker's text is set in.
    */
+  // an attribute and an operation are enumerable (Web IDL 3.7.6, 3.7.7)
+  for (const proto of [FontFace.prototype, FontFaceSet.prototype]) {
+    for (const key of Object.getOwnPropertyNames(proto)) {
+      if (key === 'constructor' || key.startsWith('_')) continue;
+      const d = Object.getOwnPropertyDescriptor(proto, key)!;
+      Object.defineProperty(proto, key, { ...d, enumerable: true });
+    }
+  }
   class WorkerFontFaceSet extends FontFaceSet {
     _faceSet = new Set<Any>();
     /** The faces the page's engine has, by their `FontFace`. */
@@ -31100,7 +31215,7 @@ export function installDom(
     _readyPromise: Any = Promise.resolve(this);
     _readyResolve: (() => void) | null = null;
     constructor() {
-      super(null);
+      super(FONT_SET, null);
     }
     override _all(): Any[] {
       return [...this._faceSet];
@@ -31590,7 +31705,7 @@ export function installDom(
       return implementationOf(this);
     }
     get fonts(): Any {
-      return (this._fontSet ??= new FontFaceSet(this));
+      return (this._fontSet ??= new FontFaceSet(FONT_SET, this));
     }
     _fontSet: Any;
     hasFocus(): boolean {

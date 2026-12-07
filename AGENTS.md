@@ -8003,6 +8003,10 @@ document up to date is worth it where a page asks once; the ceiling counts ops,
 because the runtime's watchdog cannot be paused, so a loop of them is what it
 finds.
 
+**A `FontFace` attribute is its `@font-face` descriptor's grammar, and that grammar is the host's** (`fontDescriptor`, over `faceDescriptor` in `font-face-descriptors.ts`).
+The constructor and every setter ask it, so a value is written as a rule's `style` writes it, and one that is none is a `SyntaxError`; a face of a rule reads what the rule wrote (`WebFonts.faces`, `FontFaceRule.written`).
+So **anything new a `FontFace` attribute takes joins `FONT_FACE_ATTRIBUTES` and the descriptor's grammar**, or the page reads back what it set, as it did a `'wght' 850` in single quotes.
+
 **A document's fonts are registered under names nothing else has.**
 `@font-face` faces go through `onResource` as `kind: 'font'` and into
 react-x11's font manager with `loadFont` — the application's manager, so
