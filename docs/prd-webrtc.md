@@ -372,6 +372,24 @@ The bridge is synchronous within the process, so a getter like
 the seam's events keep current. The facade does not wait on the host for
 it.
 
+**A task the facade queues is numbered as it is queued** (`setTimer` in
+`webrtc.ts`), since a stack's answer can come before a task queued ahead of
+the operation, where the specification has the operation's success queued
+behind it.
+So `createOffer` and `createAnswer` resolve only once every task queued
+before they began has run (`afterQueued`), which is what puts a DTMF tone
+ahead of an offer started after it.
+A description waits so only while a sender holds what its `getParameters`
+returned (`holdsParameters`): the stack tells a description's candidates and
+transports right after its answer, and a success put later in general came
+after them, which WPT's gathering tests found at once.
+What `getParameters` returned is a `setParameters`' in its own task, or in a
+task queued before the call (`lastReturnedOf`), until a description's success
+task takes it.
+**Anything new that answers a page's operation from the host and may race a
+task the facade queued goes through `afterQueued`**, where the events after
+it are no description's.
+
 ### The seam
 
 `HtmlScripts.webRTC` is an `HtmlWebRTC` (`src/html/rtc.ts`), and
