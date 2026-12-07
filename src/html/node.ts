@@ -71,7 +71,11 @@ import { drawnTextOf, renderedText } from './inner-text.js';
 import { accessibleElement } from './accessibility.js';
 import type { AccessibilitySeams, AccessibleElement } from './accessibility.js';
 import type { HighlightRanges } from './scripts/host.js';
-import type { ConsoleProperty, ConsoleResult } from './scripts/scripted.js';
+import type {
+  ConsoleProperty,
+  ConsoleResult,
+  RemoteAsk,
+} from './scripts/scripted.js';
 import {
   findTextDirective,
   parseTextDirectives,
@@ -1629,6 +1633,9 @@ export class HtmlViewNode extends Node {
    *  `inspectValue` and `releaseValues`. */
   inspectValue: ((id: number) => ConsoleProperty[] | null) | null = null;
   releaseValues: (() => void) | null = null;
+  /** What a remote debugging client asks the document's scripts: the
+   *  handle's `evaluateScript`. */
+  evaluateScript: ((ask: RemoteAsk) => Promise<string | null>) | null = null;
   private _source = new HtmlSource();
   /** Where the document's relative URLs resolve: its `<base href>` against
    *  the `baseUrl` prop, or the prop, or nowhere (`url.ts`). */

@@ -520,6 +520,15 @@ export interface HtmlScripts {
    */
   webgpu?: HtmlWebGPU;
   /**
+   * Scripts the host runs in each document's realm as it is made, before
+   * any of the document's own, at its global scope, in order — as a
+   * browser's `Page.addScriptToEvaluateOnNewDocument` runs them: what a
+   * test harness or an automation client installs before the page can see
+   * anything. A top-level document's, and not its frames'. Read as each
+   * document starts, so a change reaches the next one. Default none.
+   */
+  preludes?: readonly string[];
+  /**
    * What keeps a page's service workers (`navigator.serviceWorker`, Service
    * Workers 1), where the page is a secure context: an `HtmlServiceWorkers`,
    * the one the host's `HtmlNetwork` was made with, so that a worker hears the
@@ -590,6 +599,33 @@ export interface ConsoleValue {
   id?: number;
 }
 
+/**
+ * What a remote debugging client asks a document's realm
+ * (`HtmlHandle.evaluateScript`), in the Chrome DevTools Protocol's words:
+ * `Runtime.evaluate`'s expression, `Runtime.callFunctionOn`'s function and
+ * arguments, `Runtime.getProperties`' object, or `Runtime.releaseObject`'s —
+ * all of them, with no `objectId`.
+ */
+export type RemoteAsk =
+  | {
+      kind: 'eval';
+      expression: string;
+      awaitPromise?: boolean;
+      returnByValue?: boolean;
+    }
+  | {
+      kind: 'call';
+      functionDeclaration: string;
+      objectId?: string;
+      /** `CallArgument`s: `{ value }`, `{ unserializableValue }` or
+       *  `{ objectId }`. */
+      arguments?: unknown[];
+      awaitPromise?: boolean;
+      returnByValue?: boolean;
+    }
+  | { kind: 'properties'; objectId: string }
+  | { kind: 'release'; objectId?: string };
+
 /** One of an object's properties, as `inspectValue` hands them: a getter
  *  is not read, and is an `accessor`. */
 export interface ConsoleProperty {
@@ -641,6 +677,8 @@ export interface InternalHtmlProps extends HtmlProps {
    *  `inspectValue` and `releaseValues`. */
   _inspectValue?: (id: number) => ConsoleProperty[] | null;
   _releaseValues?: () => void;
+  /** And what a remote debugging client asks (`evaluateScript`). */
+  _evaluateScript?: (ask: RemoteAsk) => Promise<string | null>;
   /** The parse waits at a script that blocks it, which the engine runs
    *  (`HtmlViewProps.onParserBlocked`): given, the parse yields to the
    *  page's scripts. */
@@ -896,6 +934,7 @@ export function useScriptedHtml(
     mediaDevices: config.mediaDevices ?? NO_MEDIA_DEVICES,
     webgl: config.webgl,
     webgpu: config.webgpu,
+    preludes: config.preludes,
     cookies: config.cookies,
     storage: config.storage,
     drawsFrames: frames,
@@ -983,6 +1022,11 @@ export function useScriptedHtml(
   const inspectValue = useCallback(
     (id: number) => scripts.runner?.()?.inspectValue(id) ?? null,
     [scripts.runner],
+  );
+  const evaluateScript = useCallback(
+    (ask: RemoteAsk) =>
+      scripts.runner?.()?.evaluateScript(ask) ?? Promise.resolve(null),
+    [scripts],
   );
   const releaseValues = useCallback(
     () => scripts.runner?.()?.releaseValues(),
@@ -1257,6 +1301,7 @@ export function useScriptedHtml(
     _evaluate: evaluate,
     _inspectValue: inspectValue,
     _releaseValues: releaseValues,
+    _evaluateScript: evaluateScript,
     _onParserBlocked: scripts._onParserBlocked,
     _framed: scripts.framed,
     _movesHeard: movesHeard,

@@ -149,6 +149,11 @@ parts.
   after RFC 6265bis, `localStorage`, `sessionStorage` and IndexedDB in one
   SQLite database every tab's process shares, and the tabs back after a
   restart.
+- [Remote debugging the example browser](browser-remote-debugging.md) —
+  implemented: the Chrome DevTools Protocol's part a test needs — targets,
+  script, input, screenshots, emulated media, network interception — split
+  between the browser's endpoint and each tab's agent, and the three seams
+  `<Html>` grew for it.
 - [Developer tools for the example browser](prd-browser-devtools.md) —
   Elements, Console, Network and Storage panels docked beside a tab's
   page: why they live in the page's process, the seams they read `<Html>`

@@ -128,6 +128,7 @@ import type {
   ConsoleResult,
   HtmlScripts,
   InternalHtmlProps,
+  RemoteAsk,
 } from './scripts/scripted.js';
 import type { HandleInternals } from './scripts/host.js';
 import type { MarginLength } from './paint.js';
@@ -190,6 +191,7 @@ export type {
   ConsoleResult,
   ConsoleValue,
   HtmlScripts,
+  RemoteAsk,
   ScriptViewport,
 } from './scripts/scripted.js';
 export type {
@@ -546,6 +548,16 @@ export interface HtmlProps {
    * takes, which are the reader's preference.
    */
   defaultColorScheme?: 'light' | 'dark';
+  /**
+   * The colour scheme the reader prefers, which `@media
+   * (prefers-color-scheme)`, `matchMedia` and a `light dark` scheme are
+   * answered from. Default: the palette's — the application's own scheme.
+   * A host that emulates a reader sets it: a browser's
+   * `Emulation.setEmulatedMedia` (the example browser's remote debugging),
+   * or a capture that has to come out the same on every machine. A frame's
+   * document is told its element's scheme, whatever this says.
+   */
+  preferredColorScheme?: 'light' | 'dark';
   /** Extra author stylesheets, applied after the document's own. */
   stylesheet?: string | string[];
   /**
@@ -1062,6 +1074,19 @@ export interface HtmlHandle {
    *  console cleared. */
   releaseValues(): void;
   /**
+   * What a remote debugging client asks the document's realm, answered in
+   * the Chrome DevTools Protocol's shape, as JSON: `{ result }`, a
+   * `RemoteObject`, or `{ exceptionDetails }` — run as the page's own code
+   * at its global scope, as `evaluate` runs a console's. An object comes
+   * back by value where `returnByValue` asks, and otherwise by an
+   * `objectId` the realm keeps until a `release` lets it go; a promise
+   * `awaitPromise` asks for is what it settles to. Null where the document
+   * runs no scripts, or the realm went before a promise settled. This is
+   * the seam the example browser's remote debugging stands on
+   * (`examples/browser/remote/`).
+   */
+  evaluateScript(ask: RemoteAsk): Promise<string | null>;
+  /**
    * The classes, or the ids, that would bring one more of the document's
    * rules onto an element were it to carry them, besides those it has: a
    * name a rule's subject asks for, where the rule's whole selector matches
@@ -1203,8 +1228,11 @@ function deriveLook(
     background: String(theme.background ?? 'white'),
     colorScheme: theme.scheme === 'dark' ? 'dark' : 'light',
     ...(props.defaultColorScheme && { normalScheme: props.defaultColorScheme }),
-    ...((props as InternalHtmlProps)._preferredScheme && {
-      preferredScheme: (props as InternalHtmlProps)._preferredScheme,
+    ...(((props as InternalHtmlProps)._preferredScheme ??
+      props.preferredColorScheme) && {
+      preferredScheme:
+        (props as InternalHtmlProps)._preferredScheme ??
+        props.preferredColorScheme,
     }),
     surface: String(theme.surface ?? theme.background ?? 'white'),
     controlPadY: Number(theme.paddingY ?? 6),
@@ -1430,6 +1458,8 @@ function HtmlDocument(props: InternalHtmlProps): ReactElement {
   inspectValue.current = props._inspectValue;
   const releaseValues = React.useRef(props._releaseValues);
   releaseValues.current = props._releaseValues;
+  const evaluateScript = React.useRef(props._evaluateScript);
+  evaluateScript.current = props._evaluateScript;
   const viewRef = React.useCallback(
     (node: HtmlViewNode | null) => {
       viewNode.current = node;
@@ -1439,6 +1469,8 @@ function HtmlDocument(props: InternalHtmlProps): ReactElement {
         node.evaluate = (code) => evaluate.current?.(code) ?? null;
         node.inspectValue = (id) => inspectValue.current?.(id) ?? null;
         node.releaseValues = () => releaseValues.current?.();
+        node.evaluateScript = (ask) =>
+          evaluateScript.current?.(ask) ?? Promise.resolve(null);
       }
       if (typeof outerRef === 'function') outerRef(node);
       else if (outerRef) (outerRef as React.RefObject<unknown>).current = node;
@@ -1455,6 +1487,7 @@ function HtmlDocument(props: InternalHtmlProps): ReactElement {
       props.monoFamily,
       props.defaultColorScheme,
       (props as InternalHtmlProps)._preferredScheme,
+      props.preferredColorScheme,
     ],
   );
   // a document with code in it sets that code in the mono family, and its
@@ -2120,6 +2153,8 @@ export function makeHtmlHandle(
     evaluate: (code: string) => nodeRef.current?.evaluate?.(code) ?? null,
     inspectValue: (id: number) => nodeRef.current?.inspectValue?.(id) ?? null,
     releaseValues: () => nodeRef.current?.releaseValues?.(),
+    evaluateScript: (ask: RemoteAsk) =>
+      nodeRef.current?.evaluateScript?.(ask) ?? Promise.resolve(null),
     namesThatStyle: (element: Element, attribute: 'class' | 'id') =>
       nodeRef.current?.namesThatStyle(element, attribute) ?? [],
     matchedRules: (element: Element) =>

@@ -173,6 +173,9 @@ import { Dock, Highlight } from './devtools/dock.js';
 import { ConsoleLog, Inspection, levelOf } from './devtools/model.js';
 import { NetworkLog } from './devtools/network-log.js';
 import type { DevtoolsPanel, DockSide } from './devtools/model.js';
+import { PageAgent } from './remote/agent.js';
+import type { AgentPage, Emulation } from './remote/agent.js';
+import { NetworkTap } from './remote/network.js';
 import {
   BLANK,
   HOME,
@@ -246,7 +249,7 @@ const OPENS = /^(?:https?|file|data|about|view-source):/i;
  * to join a waitlist for Linux. `navigator.platform` is the one this names
  * (`<Html scripts>`).
  */
-const DEFAULT_USER_AGENT = `Mozilla/5.0 (${
+export const DEFAULT_USER_AGENT = `Mozilla/5.0 (${
   process.platform === 'darwin'
     ? 'Macintosh; Intel Mac OS X 10_15_7'
     : process.platform === 'win32'
@@ -286,6 +289,10 @@ const serviceWorkers = new HtmlServiceWorkers({
   store: profile?.serviceWorkers ?? undefined,
 });
 
+/** What a remote debugging client watches of this process's requests, and
+ *  holds (`remote/network.ts`): nothing, and a check, until one does. */
+const networkTap = new NetworkTap();
+
 /** One process's network: a tab's own memory, where each tab is a process,
  *  over the profile's HTTP cache, which every tab shares and the next run
  *  finds, and the profile's cookies. `BROWSER_DEBUG=1` logs every request
@@ -302,7 +309,7 @@ const network = new HtmlNetwork({
   // out and running its scripts holds back no download — the 2.3 MB
   // script a playground's frame on joshwcomeau.com waits for came in
   // 2.5 s here and 0.27 s there
-  fetch: threadTransport(),
+  fetch: networkTap.wrap(threadTransport()),
   log: process.env.BROWSER_DEBUG
     ? (...parts) => console.error('[browser]', ...parts)
     : undefined,
@@ -472,9 +479,18 @@ export interface PageProps {
   /** The window a page opened that this page is, in a `<popup>` of the
    *  process of the tab that opened it (`popup-window.tsx`). */
   popup?: HtmlPopup;
+  /** The tab's id as a remote debugging target, where the browser was
+   *  started with `--remote-debugging-port`: the page then runs an agent
+   *  (`remote/agent.ts`) and says where it listens with `onDebugPort`. */
+  remoteDebugging?: string | null;
+  onDebugPort?(port: number): void;
   /** And the windows of that tab, which a page in one of them adds to. */
   windows?: PopupWindows;
 }
+
+/** What a page is drawn with where no remote debugging client emulates
+ *  anything. */
+const NO_EMULATION: Emulation = { preludes: [] };
 
 /** The navigation number of the `about:blank` a window opened with, which no
  *  load made. */
@@ -881,6 +897,17 @@ export default function Page(props: PageProps): ReactElement {
   // process they are stubs that may be new ones with every update.
   const live = useRef(props);
   live.current = props;
+  // What a remote debugging client emulates (`remote/agent.ts`): the
+  // reader's colour scheme and motion, scripts off, another user agent and
+  // scripts to run in each new document. The scripts' switch and the agent
+  // take on the next document, as the Develop menu's do.
+  const [emulation, setEmulation] = useState<Emulation>(NO_EMULATION);
+  const emulationNow = useRef(emulation);
+  emulationNow.current = emulation;
+  /** Whether a document loaded now runs its scripts. */
+  const scriptsOn = () =>
+    live.current.scripts && !emulationNow.current.scriptsDisabled;
+  const agent = useRef<PageAgent | null>(null);
 
   // A pane that is a window of its own is sent the keys typed while the
   // pointer is over it, past the browser's handlers: the browser's chords
@@ -936,7 +963,7 @@ export default function Page(props: PageProps): ReactElement {
     const n = ++shows.current;
     // the browser's own pages run nothing, and a document whose scripts
     // turn out not to run here is shown to the history as one with none
-    const runs = live.current.scripts && doc.baseUrl !== null;
+    const runs = scriptsOn() && doc.baseUrl !== null;
     if (runs) void askEngine();
     const view: View = {
       n,
@@ -993,15 +1020,18 @@ export default function Page(props: PageProps): ReactElement {
   // commit (the reload the browser dispatches when the agent changes) goes
   // out with the new agent. `navigator.userAgent` follows through
   // `scriptsOf`, so the wire and the script agree.
+  const userAgent =
+    emulation.userAgent ?? props.userAgent ?? DEFAULT_USER_AGENT;
   useEffect(() => {
-    network.userAgent = props.userAgent ?? DEFAULT_USER_AGENT;
-  }, [props.userAgent]);
+    network.userAgent = userAgent;
+  }, [userAgent]);
 
   // The navigation in progress, loaded; a new one, or none, aborts it. A
   // document cut off mid-stream stays as far as it got — the stop button's
   // meaning — rather than waiting for the rest forever.
   useEffect(() => {
     if (!loadSeq) return;
+    agent.current?.started(props.loadUrl);
     const seq = loadSeq;
     const { loadHow: how, loadKey: key } = props;
     const controller = new AbortController();
@@ -1011,7 +1041,7 @@ export default function Page(props: PageProps): ReactElement {
         seq,
         url: props.loadUrl,
         fresh: props.loadFresh,
-        scripts: props.scripts,
+        scripts: scriptsOn(),
         reload: how === 'reload' || how === 'pageReload',
         post: props.loadPost,
         // a link or a script's navigation is the document's, whose site
@@ -1223,6 +1253,8 @@ export default function Page(props: PageProps): ReactElement {
       fragment: current.url.includes('#'),
     });
   };
+  const goByNow = useRef(goBy);
+  goByNow.current = goBy;
 
   /** A fragment of the document shown, as an entry of its own, scrolled
    *  to. Where its scripts run their engine keeps its fragments, and one
@@ -1636,7 +1668,8 @@ export default function Page(props: PageProps): ReactElement {
       headers: view.headers,
       redirects: view.redirects,
       prefetched: view.prefetched,
-      userAgent: props.userAgent ?? DEFAULT_USER_AGENT,
+      userAgent,
+      ...(emulation.preludes.length && { preludes: emulation.preludes }),
       language: (process.env.LANG ?? 'en-US').split('.')[0].replace('_', '-'),
       // what the platform's player opens, where there is one: a stream's
       // playlist among it, which a page with no `MediaSource` hands it
@@ -1677,6 +1710,7 @@ export default function Page(props: PageProps): ReactElement {
       go: (delta) => goBy(delta),
       log: (level, text) => {
         consoleLog.write(levelOf(level), text);
+        if (view.n === shownNow.current?.n) agent.current?.console(level, text);
         if (process.env.BROWSER_DEBUG) console.error(`[page ${level}]`, text);
       },
       title: (title) => live.current.onMeta(view.seq, title, undefined),
@@ -1847,7 +1881,49 @@ export default function Page(props: PageProps): ReactElement {
     inspection.selected.set(null);
     inspection.hovered.set(null);
     if (url) consoleLog.write('navigation', `Navigated to ${url}`);
+    if (shown) agent.current?.committed();
   }, [shownN]);
+
+  // The tab's remote debugging agent, where the browser opened a port for
+  // it: started once, on a port of its own, which the browser hears of.
+  const debugTarget = props.popup ? null : (props.remoteDebugging ?? null);
+  useEffect(() => {
+    if (!debugTarget) return;
+    const target: AgentPage = {
+      targetId: debugTarget,
+      handle: () => handle,
+      viewport: () => scroller.current,
+      zoom: () => live.current.zoom,
+      url: () => session.current?.url ?? shownNow.current?.url ?? '',
+      title: () => handle.title ?? '',
+      scripted: () => !!shownNow.current?.scripted,
+      navigate: (to) => live.current.onLink(to, 'here', null),
+      reload: (fresh) =>
+        live.current.onCommand(fresh ? 'reloadFresh' : 'reload'),
+      go: (delta) => goByNow.current(delta),
+      history: () => ({
+        entries: session.entries.map((e) => ({ url: e.url, title: '' })),
+        index: session.index,
+      }),
+      emulate: (next) => setEmulation(next),
+      bringToFront: () => live.current.onBringForward(),
+      network: networkTap,
+    };
+    const made = new PageAgent(target);
+    agent.current = made;
+    let gone = false;
+    made.listen().then(
+      (port) => {
+        if (!gone) live.current.onDebugPort?.(port);
+      },
+      (error) => console.error('[browser] remote debugging:', error),
+    );
+    return () => {
+      gone = true;
+      made.close();
+      if (agent.current === made) agent.current = null;
+    };
+  }, [debugTarget]);
   // the browser asked to choose an element in the page; and tools closed
   // choose nothing
   const { devtools, devtoolsAsk } = props;
@@ -2047,6 +2123,16 @@ export default function Page(props: PageProps): ReactElement {
                   // the reader's own preference is still what its
                   // `prefers-color-scheme` rules are asked
                   defaultColorScheme="light"
+                  // what a remote debugging client emulates of the reader,
+                  // where one does (`Emulation.setEmulatedMedia`)
+                  preferredColorScheme={emulation.colorScheme}
+                  reducedMotion={emulation.reducedMotion}
+                  onParsed={
+                    visible
+                      ? () => agent.current?.domContentLoaded()
+                      : undefined
+                  }
+                  onLoaded={visible ? () => agent.current?.loaded() : undefined}
                   source={source.source}
                   contentType={source.contentType}
                   partial={source.partial}
