@@ -56815,6 +56815,52 @@ export function installDom(
     field._intoView('nearest', 'nearest', true);
     return true;
   };
+  /**
+   * An arrow up or down in a number field steps its value, as `stepUp()` and
+   * `stepDown()` would (HTML 4.10.5.1.12, the user agent's stepping): told
+   * as a `beforeinput` a listener may cancel, then the value set, then an
+   * `input` and a `change`, as Chromium tells them, and none of those where
+   * the `beforeinput` took the document out of being fully active. Whether
+   * the key was one, so the widget's own does nothing.
+   */
+  const numberStepKey = (field: Any, e: Any): boolean => {
+    if (!(field instanceof HTMLInputElement) || field.type !== 'number') {
+      return false;
+    }
+    const key = String(e.key ?? '');
+    if (key !== 'ArrowUp' && key !== 'ArrowDown') return false;
+    if (e.ctrlKey || e.metaKey || e.altKey) return false;
+    if (field.disabled || (field as Any).readOnly) return true;
+    const old = field.value;
+    try {
+      if (key === 'ArrowUp') field.stepUp();
+      else field.stepDown();
+    } catch {
+      return true;
+    }
+    const next = field.value;
+    field.value = old;
+    if (next === old) return true;
+    const init = {
+      bubbles: true,
+      cancelable: true,
+      composed: true,
+      view: G,
+      inputType: 'insertReplacementText',
+      data: next,
+    };
+    if (!dispatch(field, trusted(new InputEvent('beforeinput', init)))) {
+      return true;
+    }
+    if (!documentFullyActive(field.ownerDocument)) return true;
+    field.value = next;
+    dispatch(
+      field,
+      trusted(new InputEvent('input', { ...init, cancelable: false })),
+    );
+    dispatch(field, trusted(new Event('change', { bubbles: true })));
+    return true;
+  };
   const editForKey = (target: Any, e: Any): boolean => {
     const key = String(e.key ?? '');
     const chord = e.ctrlKey || e.metaKey;
@@ -60249,6 +60295,8 @@ export function installDom(
         if (!go) return false;
         // a key typed in an editing host is an edit of it, and its own
         if (editForKey(target, e)) return false;
+        // an arrow up or down steps a number field
+        if (numberStepKey(target, e)) return false;
         // and in a field the widget's, once the page has been told of it
         return fieldKey(target, e);
       }

@@ -462,6 +462,31 @@ test('a key in a field is a keydown, a keypress, a beforeinput, a textInput and 
   assert.ok(p.log.includes('input,deleteContentBackward,,,,,,,true'));
 });
 
+test('an arrow up or down in a number field steps it, told as a beforeinput, an input and a change, none but the first where that is cancelled', async () => {
+  // WPT's input-events/input-events-arrow-key-on-number-input and its
+  // -prevent-default and -delete-document twins: the keys did nothing
+  const p = await page(
+    `<input id="n" type="number" step="5" value="10"><script>
+    const n = document.getElementById('n');
+    for (const t of ['beforeinput', 'input', 'change'])
+      n.addEventListener(t, (e) => console.log([t, e.inputType, e.data, n.value].join()));
+    n.addEventListener('beforeinput', (e) => { if (window.cancel) e.preventDefault(); window.cancel = true; });
+    window.addEventListener('load', () => n.focus());
+  </script>`,
+  );
+  await p.step();
+  await p.step();
+  await p.key(0xff52);
+  assert.deepEqual(p.log, [
+    'beforeinput,insertReplacementText,15,10',
+    'input,insertReplacementText,15,15',
+    'change,,,15',
+  ]);
+  p.log.length = 0;
+  await p.key(0xff54);
+  assert.deepEqual(p.log, ['beforeinput,insertReplacementText,10,15']);
+});
+
 test('a cancelled beforeinput keeps what it was for out of the field', async () => {
   const p = await page(
     `<input id="f"><script>
