@@ -10994,6 +10994,20 @@ box is written at (`_frameViewportAbove`), never the window's: the root of a
 quirks-mode frame fills its viewport, so its first layout was the window
 tall, and its pane drew a scroll bar for it.
 
+**A frame's document is told the reader prefers its element's colour
+scheme** (`RootLook.preferredScheme`, `frameSchemeOf`, CSS Color Adjust 1,
+2.3): the `<iframe>`'s used scheme where its `color-scheme` or the page's
+`<meta>` names one, and the page's own preference where neither does, all
+the way down. `look.colorScheme` is the palette's, which the UA sheet's
+colours are made from, and stays so in the frame. So **anything new that
+answers `prefers-color-scheme`, or picks between `light` and `dark` by the
+reader, reads `preferredSchemeOf` or the cascade's `preferredScheme`**,
+never `look.colorScheme`, or a dark widget in a light page takes its light
+branch. The page's own reads of a frame's document with no realm
+(`_frameComputed`, `_frameMedia`) ask the view that draws the element, at
+once, since a page sets the element's scheme and reads the frame straight
+after.
+
 **Only what draws something covers a mount,
 or a player** (`drawsNothing`, `inkMeets`): a box faded to nothing or
 hidden all through — Docusaurus's menu backdrop, fixed over the viewport —

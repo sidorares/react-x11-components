@@ -100,6 +100,7 @@ export function embeddedMounts(
       frame: rect.element,
       context: known,
       scheme: rect.colorScheme,
+      preferred: rect.preferredScheme,
     });
   };
 }
@@ -176,10 +177,12 @@ function FramePage({
   frame,
   context,
   scheme,
+  preferred,
 }: {
   frame: Element;
   context: FrameContext;
   scheme: 'light' | 'dark';
+  preferred: 'light' | 'dark';
 }): ReactElement | null {
   const host = context.parent.host;
   const find = () => host.frames().find((f) => f.frame === frame) ?? null;
@@ -206,6 +209,7 @@ function FramePage({
     realm: shown.realm,
     context,
     scheme,
+    preferred,
   });
 }
 
@@ -229,6 +233,7 @@ function FrameDocument({
   realm,
   context,
   scheme,
+  preferred,
   undrawn = false,
 }: {
   frame: Element;
@@ -241,6 +246,9 @@ function FrameDocument({
   context: FrameContext;
   /** The element's colour scheme, where it is drawn. */
   scheme?: 'light' | 'dark';
+  /** The scheme its document is told the reader prefers, where it is
+   *  drawn (`EmbeddedRect.preferredScheme`). */
+  preferred?: 'light' | 'dark';
   undrawn?: boolean;
 }): ReactElement {
   const handle = useHtmlHandle();
@@ -576,6 +584,7 @@ function FrameDocument({
       ...({
         _sandbox: sandbox,
         _embedderScheme: scheme,
+        _preferredScheme: preferred,
         _frameElement: frame,
         // and what the page's observers measure through the frame may
         // have moved with its paint, which the page's runner is told of
