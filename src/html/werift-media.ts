@@ -78,6 +78,9 @@ export interface WMediaCodec {
   mimeType: string;
   clockRate: number;
   channels?: number;
+  /** Its fmtp line, which for H.264 names its profile and packetization
+   *  mode. */
+  parameters?: string;
 }
 
 export interface WRtpHeader {
@@ -137,6 +140,12 @@ interface WPacketizer {
   packetize(data: Uint8Array, rtpTimestamp: number): WRtpPacket[];
 }
 type WPacketizerClass = new (options: { payloadType?: number }) => WPacketizer;
+/** werift's H.264 packetizer: packetization mode 1, a NAL unit a packet,
+ *  STAP-A for parameter sets in front and FU-A for what does not fit. */
+type WH264PacketizerClass = new (options: {
+  payloadType?: number;
+  inputFormat?: 'annexb';
+}) => WPacketizer;
 
 /** What of werift the pipeline uses: its packetizers, its depacketizer and
  *  the audio level extension's encoding. */
@@ -146,6 +155,9 @@ export interface WeriftMediaModule {
   OpusPacketizer: WPacketizerClass;
   PcmuPacketizer: WPacketizerClass;
   PcmaPacketizer: WPacketizerClass;
+  /** From werift 0.29: what an H.264 track is sent with, where there is
+   *  one, and nothing sends H.264 where there is not. */
+  H264Packetizer?: WH264PacketizerClass;
   dePacketizeRtpPackets(
     codec: string,
     packets: WRtpPacket[],
@@ -166,6 +178,16 @@ export function hasMedia(w: unknown): w is WeriftMediaModule {
 }
 
 // --- shared -------------------------------------------------------------------
+
+/** What tells one packetizer from another: the codec, its payload type
+ *  and its fmtp. */
+const packetizerKeyOf = (codec: WMediaCodec): string =>
+  `${codec.mimeType}/${codec.payloadType}/${codec.parameters ?? ''}`;
+
+/** What werift's depacketizer calls a codec: H.264 by the name an MP4's
+ *  sample entry gives it, which no SDP does. */
+const depacketizerName = (codec: string): string =>
+  codec === 'H264' ? 'MPEG4/ISO/AVC' : codec;
 
 const AUDIO_LEVEL = 'urn:ietf:params:rtp-hdrext:ssrc-audio-level';
 const ABS_CAPTURE_TIME =
@@ -360,7 +382,13 @@ interface VideoLayer {
   ssrc: number | null;
   seq: number;
   codec: VideoCodecName | null;
+  /** The negotiated format the encoder was made for: its codec and fmtp,
+   *  which for H.264 says the profile and the packetization mode. */
+  format: string;
   encoder: Promise<VideoEncoderLike | null> | null;
+  /** What the encoder said codes it, once it is made. */
+  implementation: string | null;
+  powerEfficient: boolean;
   packetizer: WPacketizer | null;
   packetizerKey: string;
   wantKey: boolean;
@@ -394,7 +422,10 @@ const newLayer = (encoding: SendEncoding): VideoLayer => ({
   ssrc: null,
   seq: randomStart() & 0xffff,
   codec: null,
+  format: '',
   encoder: null,
+  implementation: null,
+  powerEfficient: false,
   packetizer: null,
   packetizerKey: '',
   wantKey: true,
@@ -875,8 +906,8 @@ export class MediaSender {
       hugeFramesSent: 0,
       totalEncodeTime: c.totalEncodeTime,
       totalPacketSendDelay: 0,
-      encoderImplementation: 'libvpx',
-      powerEfficientEncoder: false,
+      encoderImplementation: l.implementation ?? 'libvpx',
+      powerEfficientEncoder: l.powerEfficient,
       ...(c.psnrMeasurements
         ? { psnrSum: { ...c.psnr }, psnrMeasurements: c.psnrMeasurements }
         : {}),
@@ -926,13 +957,16 @@ export class MediaSender {
   }
 
   private _encoder(layer: VideoLayer): Promise<VideoEncoderLike | null> | null {
-    const mime = this._t.sender.codec?.mimeType ?? '';
-    const codec = videoCodecOf(mime);
+    const sent = this._t.sender.codec;
+    const codec = videoCodecOf(sent?.mimeType ?? '');
     if (!codec) return null;
-    if (codec !== layer.codec || !layer.encoder) {
+    const format = `${codec};${sent?.parameters ?? ''}`;
+    if (format !== layer.format || !layer.encoder) {
       void layer.encoder?.then((e) => e?.close());
       layer.codec = codec;
-      layer.encoder = videoEncoder(codec);
+      layer.format = format;
+      layer.encoder = videoEncoder(codec, sent?.parameters);
+      layer.implementation = null;
       layer.wantKey = true;
     }
     return layer.encoder;
@@ -1006,6 +1040,8 @@ export class MediaSender {
     const key = layer.wantKey;
     const encoder = await making;
     if (!encoder || !this._sendable() || !this._layers.includes(layer)) return;
+    layer.implementation = encoder.implementation ?? 'libvpx';
+    layer.powerEfficient = !!encoder.powerEfficient;
     const began = performance.now();
     const chunks = await encoder.encode(frame, key, ticks);
     const c = layer.count;
@@ -1127,38 +1163,49 @@ export class MediaSender {
     layer: VideoLayer,
     codec: WMediaCodec,
   ): WPacketizer | null {
-    const key = `${codec.mimeType}/${codec.payloadType}`;
+    const key = packetizerKeyOf(codec);
     if (layer.packetizer && layer.packetizerKey === key)
       return layer.packetizer;
-    const make = this._packetizerClass(codec);
-    if (!make) return null;
-    layer.packetizer = new make({ payloadType: codec.payloadType ?? 96 });
+    const made = this._makePacketizer(codec);
+    if (!made) return null;
+    layer.packetizer = made;
     layer.packetizerKey = key;
     return layer.packetizer;
   }
 
-  private _packetizerClass(codec: WMediaCodec): WPacketizerClass | undefined {
+  /** A packetizer for a negotiated codec, or null for one this sends none
+   *  of. */
+  private _makePacketizer(codec: WMediaCodec): WPacketizer | null {
+    const payloadType = codec.payloadType ?? 96;
     const name = codec.mimeType.split('/')[1]?.toUpperCase();
-    return name === 'VP8'
-      ? this._w.Vp8Packetizer
-      : name === 'VP9'
-        ? this._w.Vp9Packetizer
-        : name === 'OPUS'
-          ? this._w.OpusPacketizer
-          : name === 'PCMU'
-            ? this._w.PcmuPacketizer
-            : name === 'PCMA'
-              ? this._w.PcmaPacketizer
-              : undefined;
+    if (name === 'H264') {
+      // packetization mode 1, which is all an offer here lists
+      // (`h264Formats`)
+      const H264 = this._w.H264Packetizer;
+      return H264 ? new H264({ payloadType, inputFormat: 'annexb' }) : null;
+    }
+    const make =
+      name === 'VP8'
+        ? this._w.Vp8Packetizer
+        : name === 'VP9'
+          ? this._w.Vp9Packetizer
+          : name === 'OPUS'
+            ? this._w.OpusPacketizer
+            : name === 'PCMU'
+              ? this._w.PcmuPacketizer
+              : name === 'PCMA'
+                ? this._w.PcmaPacketizer
+                : undefined;
+    return make ? new make({ payloadType }) : null;
   }
 
   private _packetizerFor(codec: WMediaCodec): WPacketizer | null {
-    const key = `${codec.mimeType}/${codec.payloadType}`;
+    const key = packetizerKeyOf(codec);
     if (this._packetizer && this._packetizerKey === key)
       return this._packetizer;
-    const make = this._packetizerClass(codec);
-    if (!make) return null;
-    this._packetizer = new make({ payloadType: codec.payloadType ?? 96 });
+    const made = this._makePacketizer(codec);
+    if (!made) return null;
+    this._packetizer = made;
     this._packetizerKey = key;
     return this._packetizer;
   }
@@ -1297,6 +1344,9 @@ export class MediaReceiver implements MediaSourceLike {
   private _lastAsked = 0;
   private _videoCodec: VideoCodecName | null = null;
   private _videoDecoder: Promise<VideoDecoderLike | null> | null = null;
+  /** What the decoder said decodes, once it is made. */
+  private _decoderImplementation: string | null = null;
+  private _decoderPowerEfficient = false;
   private _decoding: Promise<void> = Promise.resolve();
   private _queued = 0;
   private _size = { width: 0, height: 0 };
@@ -1435,8 +1485,8 @@ export class MediaReceiver implements MediaSourceLike {
       totalPausesDuration: 0,
       freezeCount: 0,
       totalFreezesDuration: 0,
-      decoderImplementation: 'libvpx',
-      powerEfficientDecoder: false,
+      decoderImplementation: this._decoderImplementation ?? 'libvpx',
+      powerEfficientDecoder: this._decoderPowerEfficient,
       ...(this._size.width
         ? { frameWidth: this._size.width, frameHeight: this._size.height }
         : {}),
@@ -1804,7 +1854,7 @@ export class MediaReceiver implements MediaSourceLike {
     const { packets } = frame;
     let whole: { isKeyframe: boolean; data: Uint8Array };
     try {
-      whole = this._w.dePacketizeRtpPackets(codec, packets);
+      whole = this._w.dePacketizeRtpPackets(depacketizerName(codec), packets);
     } catch {
       this._lost();
       return;
@@ -1883,6 +1933,8 @@ export class MediaReceiver implements MediaSourceLike {
       .then(async () => {
         const decoder = await making;
         if (!decoder || this._ended) return;
+        this._decoderImplementation = decoder.implementation ?? 'libvpx';
+        this._decoderPowerEfficient = !!decoder.powerEfficient;
         const c = this._count;
         const began = performance.now();
         const frames = await decoder.decode(copy);
@@ -1919,7 +1971,11 @@ export class MediaReceiver implements MediaSourceLike {
           }
         });
       })
-      .catch(() => {})
+      // a frame that did not decode — a platform decoder says so, where
+      // libvpx answers no picture — waits for a key frame and asks for one
+      .catch(() => {
+        if (!this._ended) this._lost();
+      })
       .finally(() => {
         this._queued -= 1;
       });
