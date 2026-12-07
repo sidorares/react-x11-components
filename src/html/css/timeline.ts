@@ -19,11 +19,12 @@
 import {
   ease,
   overTiming,
+  parseEasing,
   progressAt,
   timingAt,
   tracksOf,
 } from './animation.js';
-import type { TimingOverride } from './animation.js';
+import type { TimingOverride, TrackFrame } from './animation.js';
 import type { Animations, Easing, Timing, Transitions } from './animation.js';
 import {
   discreteField,
@@ -48,10 +49,12 @@ import {
   mirrorPositions,
   copyStyle,
   isInherited,
+  isLogicalProperty,
+  physicalNames,
   transitionableFields,
   willChangeOf,
 } from './style.js';
-import type { ComputedStyle, TimelineRef } from './style.js';
+import type { ComputedStyle, TimelineRef, WritingMode } from './style.js';
 import { mixRegistered, mixesRegistered } from './registered-mix.js';
 import { colorEnd, colorFieldsOf } from './values.js';
 import { CustomProps } from './vars.js';
@@ -1224,7 +1227,7 @@ export class AnimationTimeline {
      *  Properties and Values 1, 2.6). */
     registered: (name: string) => Registration | null = () => null,
   ): ComputedStyle {
-    const fields = transitionFields(after.transitions);
+    const fields = transitionFields(after.transitions, after);
     let states = this._transitions.get(el);
     let state = states?.get(pseudo);
     if (!state && !fields.size) return after;
@@ -2402,15 +2405,26 @@ function item<T>(list: readonly T[], index: number): T {
  * has no length — no duration and a delay that is none or negative — is
  * none. Kept by the list.
  */
-function transitionFields(list: Transitions): ReadonlyMap<string, number> {
+function transitionFields(
+  list: Transitions,
+  /** The element's, which a logical property's fields are found by (CSS
+   *  Logical Properties 1, 4); horizontal and left to right where none is
+   *  given, as for `display`, which no logical property is. */
+  writing?: ComputedStyle,
+): ReadonlyMap<string, number> {
   let fields = TRANSITION_FIELDS.get(list);
   if (fields) return fields;
+  // a list that names a logical property runs on other fields in another
+  // writing mode, so it is kept by that as well, and never by the list
+  const logical = list.properties.some(isLogicalProperty);
+  const rtl = writing?.direction === 'rtl';
+  const mode = writing?.writingMode ?? 'horizontal-tb';
   // and by what the lists say, for the longhands each element's cascade
   // puts together again
-  const key = `${list.properties.join(',')}|${list.durations.join(',')}|${list.delays.join(',')}`;
+  const key = `${logical ? `${rtl ? 'rtl' : 'ltr'} ${mode}|` : ''}${list.properties.join(',')}|${list.durations.join(',')}|${list.delays.join(',')}`;
   fields = FIELDS_BY_KEY.get(key);
   if (fields) {
-    TRANSITION_FIELDS.set(list, fields);
+    if (!logical) TRANSITION_FIELDS.set(list, fields);
     return fields;
   }
   const out = new Map<string, number>();
@@ -2422,15 +2436,19 @@ function transitionFields(list: Transitions): ReadonlyMap<string, number> {
         ? transitionableFields()
         : isCustom(name)
           ? [name]
-          : (animatedFields(name) ?? []).filter(
-              (f) => !SPACING_PARTS.has(f) && !POSITION_MIRRORS.has(f),
-            );
+          : (
+              physicalNames(name, rtl, mode)?.flatMap(
+                (physical) => animatedFields(physical) ?? [],
+              ) ??
+              animatedFields(name) ??
+              []
+            ).filter((f) => !SPACING_PARTS.has(f) && !POSITION_MIRRORS.has(f));
     for (const field of names) {
       if (length > 0) out.set(field, index);
       else out.delete(field);
     }
   });
-  TRANSITION_FIELDS.set(list, out);
+  if (!logical) TRANSITION_FIELDS.set(list, out);
   if (FIELDS_BY_KEY.size >= 256) FIELDS_BY_KEY.clear();
   FIELDS_BY_KEY.set(key, out);
   return out;
@@ -2512,20 +2530,101 @@ export function animatedWillChange(rule: KeyframesRule): number {
 const WILL_CHANGES = new WeakMap<KeyframesRule, number>();
 
 /** The fields of the computed style the properties a `@keyframes` sets
- *  decide. Kept by the rule. */
-function fieldsOf(rule: KeyframesRule): ReadonlySet<string> {
-  let fields = FIELDS_OF.get(rule);
+ *  decide, for an element of a writing mode and a direction (`tracksFor`).
+ *  Kept by the rule, and by those where it names a logical property. */
+function fieldsOf(
+  rule: KeyframesRule,
+  rtl: boolean,
+  mode: WritingMode,
+): ReadonlySet<string> {
+  const logical = namesLogical(rule);
+  const key = logical ? `${rtl ? 'rtl' : 'ltr'} ${mode}` : '';
+  let kept = FIELDS_OF.get(rule);
+  let fields = kept?.get(key);
   if (!fields) {
     const out = new Set<string>();
-    for (const prop of tracksOf(rule).keys()) {
+    for (const prop of tracksFor(rule, rtl, mode).keys()) {
       for (const field of animatedFields(prop) ?? []) out.add(field);
     }
-    FIELDS_OF.set(rule, (fields = out));
+    if (!kept) FIELDS_OF.set(rule, (kept = new Map()));
+    kept.set(key, (fields = out));
   }
   return fields;
 }
 
-const FIELDS_OF = new WeakMap<KeyframesRule, ReadonlySet<string>>();
+const FIELDS_OF = new WeakMap<
+  KeyframesRule,
+  Map<string, ReadonlySet<string>>
+>();
+
+/** Whether a `@keyframes` sets a logical property. Kept by the rule. */
+function namesLogical(rule: KeyframesRule): boolean {
+  let logical = NAMES_LOGICAL.get(rule);
+  if (logical === undefined) {
+    logical = false;
+    for (const prop of tracksOf(rule).keys()) {
+      if (isLogicalProperty(prop)) logical = true;
+    }
+    NAMES_LOGICAL.set(rule, logical);
+  }
+  return logical;
+}
+
+const NAMES_LOGICAL = new WeakMap<KeyframesRule, boolean>();
+
+/**
+ * A `@keyframes` by the physical properties its frames set, for an element
+ * of this writing mode and direction: a logical property's frames are the
+ * frames of the physical ones it stands for there (CSS Logical Properties
+ * 1, 4; Web Animations 1, 5.3.4), so `block-size` at 0 and `height` at 1
+ * are one track of `height` between them, and a later declaration at an
+ * offset over an earlier one, of either kind. A frame's values are its
+ * style's, which its declarations come to in their order: the logical ones
+ * among them resolved as the element's own are (`applyLogical`). A rule
+ * that names no logical property is its own tracks (`tracksOf`). Kept by
+ * the rule and the writing mode.
+ */
+export function tracksFor(
+  rule: KeyframesRule,
+  rtl: boolean,
+  mode: WritingMode,
+): ReadonlyMap<string, readonly TrackFrame[]> {
+  if (!namesLogical(rule)) return tracksOf(rule);
+  const key = `${rtl ? 'rtl' : 'ltr'} ${mode}`;
+  let kept = WRITTEN_TRACKS.get(rule);
+  const known = kept?.get(key);
+  if (known) return known;
+  const byProp = new Map<string, Map<number, TrackFrame>>();
+  for (const frame of rule.frames) {
+    const easing = frame.easing === null ? null : parseEasing(frame.easing);
+    for (const offset of frame.offsets) {
+      for (const declaration of frame.declarations) {
+        for (const prop of physicalNames(declaration.prop, rtl, mode) ?? [
+          declaration.prop,
+        ]) {
+          let at = byProp.get(prop);
+          if (!at) byProp.set(prop, (at = new Map()));
+          at.set(offset, { offset, declaration, frame, easing });
+        }
+      }
+    }
+  }
+  const tracks = new Map<string, readonly TrackFrame[]>();
+  for (const [prop, at] of byProp) {
+    tracks.set(
+      prop,
+      [...at.values()].sort((a, b) => a.offset - b.offset),
+    );
+  }
+  if (!kept) WRITTEN_TRACKS.set(rule, (kept = new Map()));
+  kept.set(key, tracks);
+  return tracks;
+}
+
+const WRITTEN_TRACKS = new WeakMap<
+  KeyframesRule,
+  Map<string, ReadonlyMap<string, readonly TrackFrame[]>>
+>();
 
 /** Whether a keyframes rule can make what draws nothing draw: it sets
  *  `visibility`, or a custom property a `visibility: var()` may read. */
@@ -2547,11 +2646,17 @@ const SHOWS_THROUGH = new WeakMap<KeyframesRule, boolean>();
  *  the timeline's time — or null where there are none. */
 export function fieldsAnimatedBy(
   samples: readonly Sample[] | null,
+  /** The element's, which a logical property's fields are found by. */
+  style: ComputedStyle,
 ): ReadonlySet<string> | null {
   if (!samples?.length) return null;
-  if (samples.length === 1) return fieldsOf(samples[0].rule);
+  const rtl = style.direction === 'rtl';
+  const mode = style.writingMode;
+  if (samples.length === 1) return fieldsOf(samples[0].rule, rtl, mode);
   const out = new Set<string>();
-  for (const { rule } of samples) for (const f of fieldsOf(rule)) out.add(f);
+  for (const { rule } of samples) {
+    for (const f of fieldsOf(rule, rtl, mode)) out.add(f);
+  }
   return out;
 }
 
