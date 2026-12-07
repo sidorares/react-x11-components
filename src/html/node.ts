@@ -11166,7 +11166,12 @@ export class HtmlViewNode extends Node {
         );
       // and one no rule styles has the style it would be made with all
       // the same, its element's inherited, as a browser answers for it
-      const read = own ?? inherit(style, cascade.initial);
+      const made = own ?? inherit(style, cascade.initial);
+      // whose `normal` computes to `none` (CSS Generated Content 3, 2)
+      const read =
+        made.content === 'normal'
+          ? Object.assign(copyStyle(made), { content: 'none' as const })
+          : made;
       // the box of a `display: contents` one only sets its content, and is
       // none of its own (`contentsStyle`), and a box a drag set aside is a
       // width ago, where its rules are now

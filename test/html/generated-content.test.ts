@@ -2483,6 +2483,21 @@ test('a ::before of display: contents reads as it was written', async () => {
   assert.strictEqual(read('c').float, 'left');
 });
 
+test("a ::before's and an ::after's content of normal computes to none, and an element's stays normal", async () => {
+  // CSS Generated Content 3, 2 (WPT's css-content/computed-value)
+  const { node } = await render(
+    '<style>#s::after{color:red}#t::before{content:"x"}</style>' +
+      '<p id="p">a</p><p id="s">b</p><p id="t">c</p>',
+  );
+  const el = view(node);
+  const read = (id: string, which: 'before' | 'after' | null) =>
+    el.computedStyle(findById(el.document, id)!, which)!;
+  assert.strictEqual(read('p', 'before').content, 'none');
+  assert.strictEqual(read('s', 'after').content, 'none');
+  assert.strictEqual(read('t', 'before').content, '"x"');
+  assert.strictEqual(read('p', null).content, 'normal');
+});
+
 test("a ::first-line's and a ::first-letter's computed style are what their rules give them, as getComputedStyle reads them", async () => {
   // WPT's css3-modsel-38 and 39: read as the element's own, the letter's
   // lime was its paragraph's black
