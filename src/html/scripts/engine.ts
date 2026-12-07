@@ -60,6 +60,7 @@ import { installMediaStreams } from './mediastream.js';
 import { installWebAudio } from './webaudio.js';
 import { installMse } from './mse.js';
 import { installRaster } from './raster.js';
+import { installBase64 } from './base64.js';
 import { installMath } from './math.js';
 import { installStreams } from './streams.js';
 import { installWebRTC } from './webrtc.js';
@@ -417,6 +418,7 @@ const INSTALL = `(function () {
   };
   const stackNatives = (${lockStacks.toString()})(${JSON.stringify(FACADE)});
   (${installMath.toString()})();
+  (${installBase64.toString()})();
   const install = (${installDom.toString()});
   const webgl = (${installWebGL.toString()});
   const raster = (${installRaster.toString()});

@@ -5150,6 +5150,26 @@ test('Math.sumPrecise is the exact sum rounded once, in a page and in a worker',
   assert.strictEqual(doc.text('thread'), answers);
 });
 
+test("Uint8Array's base64 and hex are there, in a page and in a worker", async () => {
+  // WPT's WebRTC tests read a certificate's DER with them
+  const asks = `
+    var a = Uint8Array.fromBase64('Zm9v');
+    return [a.toHex(), Uint8Array.fromHex('666f6f').toBase64(), a.toBase64.length,
+      String(Uint8Array.fromBase64).indexOf('[native code]') > 0].join(' ');
+  `;
+  const doc = await hosted(
+    '<p id="out"></p><p id="thread"></p><script>' +
+      `document.getElementById("out").textContent = (function () {${asks}})();` +
+      `var src = ${JSON.stringify(`postMessage((function () {${asks}})());`)};` +
+      'var w = new Worker(URL.createObjectURL(new Blob([src], { type: "application/javascript" })));' +
+      'w.onmessage = function (e) { document.getElementById("thread").textContent = e.data; };' +
+      '</script>',
+  );
+  await settled(doc, 'thread', (t) => t !== '', 15000);
+  assert.strictEqual(doc.text('out'), '666f6f Zm9v 0 true');
+  assert.strictEqual(doc.text('thread'), '666f6f Zm9v 0 true');
+});
+
 test('Math.sumPrecise takes back what it added, at any size', async () => {
   // a sum rounded along the way loses what is small beside what is large,
   // and comes back other than it was

@@ -1543,6 +1543,14 @@ on the way and comes back is still a number. What a page sets on `Math`, `Number
 or `BigInt` afterwards does not change its answer. pdf.js's worker adds up the
 tables of each font it rebuilds with it.
 
+**`Uint8Array`'s base64 and hex are the realm's where the runtime has none**
+(`fromBase64`, `fromHex`, `toBase64`, `toHex`, `setFromBase64`, `setFromHex`),
+in a page, a frame's realm and a worker, as `Math.sumPrecise` is: Node 24 has none
+and Bun has its own.
+Each step is the proposal's in its order, so a page's options object is read and
+refused where a browser's is, and `setFromBase64` writes what it decoded before
+the error it throws.
+
 **`URLPattern` is the runtime's, asked across the bridge**, in a page, a frame's
 realm and every kind of worker. Node and Bun both have one, and where the runtime
 has none, a page has no `URLPattern` either. A pattern crosses as what it was made
