@@ -27703,6 +27703,48 @@ test("a page reads the layout of a scriptless frame's document from the frame's 
   assert.equal(page, '108|b2|50|scroll|end|50|b2|null|#|true', logs.join('\n'));
 });
 
+test("a scriptless frame's document is laid out by the frame's view when its load is told, however soon the view says it loaded", async () => {
+  // A frame's `load` waits for the view the page mounts over it to have its
+  // document in (`frameViewLoaded`), and that view can say so from inside
+  // the commit that mounts it. The page reads the document through the view
+  // registered for it (`DomShared.drawn`), which a passive effect registered
+  // after that commit: a `load` heard before it read a document no view
+  // answered for, every box of it at 0 and no offsetParent. WPT's
+  // css-scroll-snap/snap-after-relayout/multiple-aligned-targets/
+  // prefer-targeted-element loads nine such frames one after another, and
+  // which of them read nothing went by how busy the thread was.
+  const { text, logs } = await hostedFrames(
+    '<p id="out"></p><script>' +
+      'var r = [];' +
+      'function one(n) { return new Promise(function (done) {' +
+      '  var f = document.createElement("iframe");' +
+      '  f.style.width = "300px"; f.style.height = "200px";' +
+      '  f.onload = function () {' +
+      '    var b = f.contentDocument.getElementById("b");' +
+      '    r.push(b.offsetWidth + "," + b.offsetTop + "," + (b.offsetParent && b.offsetParent.id));' +
+      '    f.remove(); done();' +
+      '  };' +
+      '  f.src = "frame.html#n" + n; document.body.appendChild(f);' +
+      '}); }' +
+      '(async function () { for (var n = 1; n <= 8; n += 1) await one(n);' +
+      '  document.getElementById("out").textContent = r.join("|"); })();' +
+      '</script>',
+    {
+      'frame.html':
+        '<div id="g" style="position: relative">' +
+        '<div style="height: 50px"></div>' +
+        '<div id="b" style="width: 100px; height: 30px"></div></div>',
+    },
+    true,
+  );
+  const page = await until(
+    () => text('page', 'out'),
+    (t) => t !== '',
+    15000,
+  );
+  assert.equal(page, Array(8).fill('100,50,g').join('|'), logs.join('\n'));
+});
+
 test("a scriptless frame's scroll containers are told their scroll in the rendering update's scroll steps, what a scroll listener scrolls at the next, and its transitions' events before the animation frame callbacks", async () => {
   // HTML 8.1.7.3, as WPT's new-scroll-event-dispatched-at-next-updating-
   // rendering-time has it: the resize steps, the scroll steps, the media
