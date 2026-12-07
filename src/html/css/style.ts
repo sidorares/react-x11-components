@@ -173,6 +173,8 @@ import {
 import type { RangeEdge, TimelineTriggers, TriggerScope } from './triggers.js';
 import { absoluteImageText } from './image-text.js';
 import {
+  serializeIdent,
+  unescapeIdent,
   viewTransitionClass,
   viewTransitionGroup,
   viewTransitionName,
@@ -926,15 +928,38 @@ export type BackgroundImage = string | ImageSource | Gradient | null;
  *  alone, as `url()` writes it. */
 export type UrlImage = string | ImageSource;
 
+/** A gradient `list-style-image` names: what is drawn, and its text with
+ *  its relative lengths resolved, which `getComputedStyle` reads. */
+export interface GradientImage {
+  gradient: Gradient;
+  text: string;
+}
+
+/** A `list-style-image`'s gradient, where it is one. */
+export function listGradientOf(
+  image: UrlImage | GradientImage | null,
+): GradientImage | null {
+  return image !== null && typeof image === 'object' && 'gradient' in image
+    ? image
+    : null;
+}
+
+/** A gradient `list-style-image` names, as the style keeps it; null for an
+ *  image function this draws no marker as. */
+function listGradient(text: string, ctx: UnitContext): GradientImage | null {
+  const gradient = parseGradient(text, ctx);
+  return gradient && { gradient, text: absoluteImageText(text, ctx) };
+}
+
 /** A layer image's url, where it names one. */
-export function urlOf(image: BackgroundImage): string | null {
+export function urlOf(image: BackgroundImage | GradientImage): string | null {
   if (typeof image === 'string') return image;
   return image !== null && 'url' in image ? image.url : null;
 }
 
 /** A layer image's pixel density: the resolution of the `image-set()`
  *  option it was chosen from, and 1 for anything else. */
-export function densityOf(image: BackgroundImage): number {
+export function densityOf(image: BackgroundImage | GradientImage): number {
   return image !== null && typeof image !== 'string' && 'url' in image
     ? image.density
     : 1;
@@ -1192,7 +1217,7 @@ export interface ComputedStyle {
   listStylePosition: 'inside' | 'outside';
   /** `list-style-image`: an image a list item's marker is, where it loads,
    *  in place of its `list-style-type`'s; null for `none`. */
-  listStyleImage: UrlImage | null;
+  listStyleImage: UrlImage | GradientImage | null;
   cursor: string | null;
   /** `pointer-events`: `none` for an element the pointer passes through,
    *  to what is under it (CSS UI 4, 5.2). Its SVG values are `auto`. */
@@ -6193,7 +6218,7 @@ export function applyDeclaration(
       // nothing and makes the declaration invalid
       let type: string | null = null;
       let position: ComputedStyle['listStylePosition'] | null = null;
-      let image: UrlImage | null | undefined;
+      let image: UrlImage | GradientImage | null | undefined;
       let nones = 0;
       for (const part of splitValue(value)) {
         const v = part.toLowerCase();
@@ -6209,7 +6234,9 @@ export function applyDeclaration(
           image = urlImageOf(set);
         } else if (v.startsWith('url(') || IMAGE_FUNCTION.test(v)) {
           if (image !== undefined) return;
-          image = v.startsWith('url(') ? (parseUrl(part) ?? null) : null;
+          image = v.startsWith('url(')
+            ? (parseUrl(part) ?? null)
+            : listGradient(part, ctx);
         } else {
           if (type !== null) return;
           type = parseListStyleType(part);
@@ -6239,8 +6266,9 @@ export function applyDeclaration(
         const set = imageSetOf(v, ctx);
         if (set !== undefined) style.listStyleImage = urlImageOf(set);
       } else if (IMAGE_FUNCTION.test(v.toLowerCase())) {
-        // a gradient is an image this draws no marker as
-        style.listStyleImage = null;
+        // a gradient, drawn as an image of no size of its own (CSS Lists 3,
+        // 3.1); any other image function, none this draws a marker as
+        style.listStyleImage = listGradient(v, ctx);
       } else if (/^url\(/i.test(v)) {
         const url = parseUrl(v);
         if (url !== undefined) style.listStyleImage = url;
@@ -9935,10 +9963,16 @@ const EAST_ASIAN: UnsaidFont = {
     ),
 };
 
+/** An identifier, its escapes and its letters past ASCII among them (CSS
+ *  Syntax 3, 4.3.10), as a value in lower case writes one. */
+const ESCAPE = String.raw`\\(?:[0-9a-f]{1,6}[ \t\n\r\f]?|[^\n\r\f0-9a-f])`;
+const IDENT = String.raw`(?:--|-?(?:[a-z_]|[^\x00-\x7f]|${ESCAPE}))(?:[-\w]|[^\x00-\x7f]|${ESCAPE})*`;
+
 /** One word of a `font-variant-alternates` (CSS Fonts 4, 6.8): only two of
- *  its functions take a list. */
-const ALTERNATE =
-  /^(?:historical-forms|(?:stylistic|swash|ornaments|annotation)\(\s*-?[a-z_][-\w]*\s*\)|(?:styleset|character-variant)\(\s*-?[a-z_][-\w]*(?:\s*,\s*-?[a-z_][-\w]*)*\s*\))$/;
+ *  its functions take a list, and a name is any identifier. */
+const ALTERNATE = new RegExp(
+  String.raw`^(?:historical-forms|(?:stylistic|swash|ornaments|annotation)\(\s*${IDENT}\s*\)|(?:styleset|character-variant)\(\s*${IDENT}(?:\s*,\s*${IDENT})*\s*\))$`,
+);
 
 const ALTERNATES: UnsaidFont = {
   bit: 2,
@@ -10346,15 +10380,20 @@ function eastAsianFeatures(value: string): string {
 }
 
 /** A `font-variant-alternates` value with its functions' names in lower
- *  case and the names in them as written, which a `@font-feature-values`
- *  rule's are matched to. */
+ *  case and the names in them in their case, their escapes read and
+ *  written as an identifier is serialized: what a `@font-feature-values`
+ *  rule's are matched to. Taken out with the white space around them, an
+ *  escape's terminating space made `\41 bc` U+41BC. */
 function alternatesText(value: string): string {
   return splitValue(value.trim())
     .map((word) => {
       const at = word.indexOf('(');
-      return at < 0
-        ? word.toLowerCase()
-        : word.slice(0, at).toLowerCase() + word.slice(at).replace(/\s+/g, '');
+      if (at < 0) return word.toLowerCase();
+      const names = word
+        .slice(at + 1, word.lastIndexOf(')'))
+        .split(',')
+        .map((name) => serializeIdent(unescapeIdent(name.trim())));
+      return `${word.slice(0, at).toLowerCase()}(${names.join(',')})`;
     })
     .join(' ');
 }
@@ -10403,7 +10442,7 @@ export function settleAlternates(
     const m = /^([a-z-]+)\((.*)\)$/.exec(word);
     if (!m) continue;
     const [, fn, args] = m;
-    const names = args.split(',');
+    const names = args.split(',').map(unescapeIdent);
     if (fn === 'styleset') {
       for (const name of names) {
         for (const n of find('styleset', name) ?? []) {

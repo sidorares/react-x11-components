@@ -5131,6 +5131,9 @@ would do to a field, as `beforeinput`'s `inputType` and `data`, and leaves the
 edit to core; the `input` the widget's change raises takes them. A composition
 is core's own three events, told through the root's capture phase, which is a
 key's route.
+An arrow up or down in a number field is the realm's alone (`numberStepKey`),
+since core's field steps nothing: the value `stepUp()` or `stepDown()` comes to,
+told as a `beforeinput`, then set, then an `input` and a `change`.
 
 **`execCommand` is the editing specification's reference implementation,
 ported, and it asks the page nothing the page could see** (`scripts/editing.ts`,
@@ -5201,6 +5204,19 @@ before. A line is only compared with lines laid out in the same
 coordinates, those of the nearest box drawn through a matrix: a vertical
 frame's lines are across the page from where their numbers say, and a
 `vertical-lr` frame's run up its numbers (`reflectFrame`).
+
+**A selection keeps a composed range beside its range** (`_composedLive`,
+`LiveRange.composed` in `ranges.ts`): `setBaseAndExtent` across trees — a
+shadow tree and the document, or two shadow trees — collapses the range at
+the later point and keeps both points there, which `getComposedRanges`,
+`direction` and the drawn selection read. It is a live range of the host's
+that a removal of a shadow-including ancestor of a point moves, which a
+range in a shadow tree never hears of, and it follows what the page's
+`Range` methods do to the selection's range (`leader`, `follower`). So
+**anything new that sets a selection goes through `_set`**, which keeps it.
+And **a DOM point is placed in the document's text by a walk of the flat
+tree** (`following` in `dom-text.ts`): the text is drawn in that order, and a
+walk of the light tree went past a host's shadow tree.
 
 **A `<link>`'s `load` and `error` are told after the fact, by the element**
 (`_tellSheets`, through `onSheet`): `load` once the restyle that reads the
@@ -5768,6 +5784,25 @@ closes a way out a DOM binding opens by accident:
   (`_connected`): one `innerHTML` put in after the parse loaded only if a
   page read its `contentWindow`, so a player written in by a press on its
   poster, an `<iframe>` of YouTube's embed, was an empty box.
+- **An insert's steps run in DOM's order, and what runs inside it waits
+  for it** (DOM 4.2.3, "insert", steps 7 to 12). `_connected` runs a
+  script parent's children changed steps first, a parser's empty script
+  among them (whatwg/html#10188), then each thing put in in shadow-including
+  tree order, a shadow tree's scripts with its host's. A frame holds no
+  navigable until its own turn comes (`_framesPending`, which
+  `holdsNavigable` and a window's `length` ask), and a referrer `<meta>`
+  sets the document's policy at its turn, so a script put in before either
+  does not see it. A `<source>` starts its media
+  element's resource selection before the op (`bringsSource`). A tree op
+  is a `[CEReactions]` method: what the host notes of custom elements while
+  it runs goes in its element queue, run as it returns (`opReactions`), so
+  a script put in with a custom element runs before the element hears it
+  was connected. And the runtime drains the context's microtasks as each
+  entry ends, `__exec` among them, so the observers are told only once a
+  script run inside another's op ends (`notifyAfterScript`), or that
+  script would find the record its own insertion made already handed on.
+  **Anything new that runs at an insertion runs in `_connected`'s loop, at
+  its place in tree order.**
 - **The page's time is its own code's, counted at the bridge.** The
   runtime's watchdog counts all of an entry and nothing pauses it, so it is
   only the ceiling, five times the page's time; the engine counts the
@@ -7188,6 +7223,14 @@ closes a way out a DOM binding opens by accident:
   past five came after the next one, and a shared worker's test results
   reached the page before its tests had started. **Anything new the facade
   queues for itself leaves `page` off.**
+- **An idle callback waits for an idle period** (`requestIdle`,
+  `idlePeriod`): one starts once no timer the page set is due within
+  `IDLE_GAP_MS`, so a page running timer after timer has none, and a
+  callback waits for it or for its timeout (requestidlecallback). Each
+  timer keeps when it is next due for this (`due`), and only the page's
+  count: a task the user agent queues makes no page busy. A deadline is
+  worked out as it is asked (`idleDeadlineOf`), so a timer or a frame the
+  callback asks for shortens it.
 - **A kept document's timers stop where they are** (`pauseTimers`,
   `resumeTimers`): HTML's timer steps wait until the document has been fully
   active for the timeout, so a timer waits, once shown, what it had left as it
@@ -7775,7 +7818,11 @@ connection meets that first.
   the read comes (`_clipboardOp`), since a page can talk its realm round. **A read that a host
   has not said yes to is refused, whatever gesture is behind it**: with
   `scripts.permissions` absent, `request` answers `denied`, so a host that hands
-  a page its clipboard does not hand it the clipboard's contents.
+  a page its clipboard does not hand it the clipboard's contents. **What a
+  `copy` or a `cut` leaves is written to the host's clipboard too**, beside
+  core's own copy, since a paste reads the host's where it has one; that write
+  carries no promise (`id` 0) and is the user agent's, so a gesture the host saw
+  is all it takes, whatever `clipboard-write` is.
 - **A document's drag is a layer over core's, on one root** (`drag.ts`). The
   root is core's one draggable and its one drop target; `onDragStart` cancels
   every press that is on nothing a drag starts from, which leaves it ordinary
@@ -8130,6 +8177,8 @@ A rule's `style` reads, sets and serializes them through it (`faceDeclarations` 
 `unicode-range` is read over the tokens a tokenizer makes of it (`urangesOf`, CSS Syntax 3, 7.1), never over its text: `u+0a` is an identifier and a dimension, `u+1e-20` a number in scientific notation, and a comment may stand between any two.
 The cascade loads faces by `parseFontFace`, which takes more than the grammar does.
 So **anything new a face is matched or loaded by is read in `parseFontFace`, and anything new a page reads of a rule goes through the grammar**, or the two come apart in what a page is told.
+`@font-feature-values` is the same pair: the cascade sets text by `parseFeatureValues`, and `CSSFontFeatureValuesRule` reads, serializes and writes the rule by `css/feature-values-rule.ts`, which merges a type's blocks, a name keeping its first place and its last value, and writes the types in the CSSOM's order after `font-display`.
+A map's `set`, `delete` and `clear` write the rule again in its sheet (`replaceRule`), so the cascade reads what a page set.
 
 **`font` reads what the shorthand can say, and nothing where it cannot.**
 `fontText` (`computed.ts`) writes it from what `font-family` and `font-size`
@@ -8245,12 +8294,14 @@ per width, and the same layer hands a run the list with its width's name
 first. The slant is the same story: to an engine a face is upright or
 slanted, and CSS tells an italic face from an oblique one, trying an
 oblique face for an italic only where `font-synthesis-style` is not
-`oblique-only` (`SLANT_ORDER`, `slantOf`). So a family with an oblique face
+`oblique-only` (`slantDistance`, `slantOf`). So a family with an oblique face
 is registered a name per width and slant, and a run whose slant its `style`
 cannot say carries it as `slant`, in `RUN_FIELDS` as `stretch` is. **Anything
 that matches a face of the document's asks `bestFace` with a `Slant`**, or an
 italic under `oblique-only` is set in the oblique face, and an oblique in the
 italic one.
+Among oblique faces the angle decides, an upright face being one of 0deg, so an oblique falls back through the smaller angles to the upright before an italic, and an upright to the obliques before an italic (csswg-drafts#9389).
+So **anything that matches a face hands `bestFace` the angle too**, as `setting`, `note` and `arrivals` do, or the face a style is set in is not the one that was loaded for it; and an upright that fell to an oblique face sets its `slnt` at the angle of its rule nearest 0deg (`slantAxes`).
 A page's `font-variation-settings` is the run's own `variations` from the start (`runFor`), in any family, since it is what the page asked of whatever font sets the text, and one object a value (`variationSettingsOf`).
 Where a face of the document's has a point of its own, the page's axes go over it (`overSetting`), as CSS Fonts 4, 7.7 applies them last, and the pair is one object too.
 So **anything new that sets a run's `variations` keeps it an object a value**, as both of these do, or a paragraph is set a run a word.
@@ -8271,6 +8322,9 @@ answered with a guess (see `local()` above), and it reaches a widget's
 `fontFamily` as written.
 And a rule's `font-feature-settings` is the face's features (`FontFaceRule.features`, `FaceSetting.features`), handed over in the same layer with the run's own over them (`overFeatures`), since what the text's style asks for wins (CSS Fonts 4, 7.2).
 The pair is one object, as the engine tells runs apart by theirs: **anything new that sets a run's `features` below the cache keeps them an object a value.**
+Letters spaced apart take no optional ligature, which comes between the two (CSS Fonts 4, 6.12: default, `@font-face`, `font-variant`, letter spacing, `font-feature-settings`).
+ntk turns `liga`, `clig`, `dlig` and `hlig` off under whatever features it is handed, so what it is handed says so: `featuresOf` writes 0 for each `font-variant-ligatures` turned on, and `unligated` for each a face's rule did, and only the style's `font-feature-settings` puts one back.
+**Anything new that hands a letter-spaced run features asks `OPTIONAL_LIGATURES` first.**
 
 **An element's `font-size-adjust` sets its text at a size of its own, and
 nothing an `em` reads** (CSS Fonts 5, 2.5; `ComputedStyle.textSize`).
@@ -8281,6 +8335,8 @@ A style that is no cascade's copies it with the rest (`inherit`, `zoomedBy`), an
 And the value holds every face the text is set in, not the first alone, as all three engines have it: a run carries the metric (`DocumentRun.adjustBy`), and below the layout cache `adjustedByFace` cuts it where a later family of the list draws a character, the first whose file has it, and sets that piece at the size that makes its face's metric the first available font's at `textSize`.
 A face is measured as `match` measures one, its rule's `size-adjust` in it, so the descriptor is undone where the property is said (CSS Fonts 5, 4.11).
 So **anything new that makes a run of the document's text outside `runFor` carries `adjustBy` too**, or its fallback characters come out at the first face's aspect.
+A run is shaped in an OpenType language system too (`DocumentRun.language`, CSS Fonts 4, 6.13): the one `font-language-override` names, else that of the element's language (`openTypeLanguage`, HarfBuzz's table, which a canvas's text asks as well), and ntk hands it to fontkit, whose `locl` forms go by it: Turkish keeps its dotted i out of an `fi` ligature.
+A `lang` changed builds the boxes (`STYLE_ONLY_ATTRIBUTE` leaves it out), so a run is made again in its new language; **anything new that makes a run outside `runFor` carries `language` as well.**
 
 **Whether a face has a feature is what its file lists, not what the engine set** (`hasSmallCaps`, `gsubLists`).
 Blink and Gecko make small capitals up only for a primary font whose GSUB has no `smcp`, whatever it substitutes for a letter, and `font-synthesis-small-caps: none` makes none at all.
@@ -9313,7 +9369,11 @@ scales by their factors and moves by their lengths, as
 turns the box reaches (`reach`); a list it interpolates as matrices is a
 frame from now. And **only an animation in its active phase is paced**: one
 paused, in its delay or filling holds its value, and the delay's end is
-the timeline's own to wake for.
+the timeline's own to wake for. **Its events come of its frames**, so the
+end of the iteration it is in is due whatever it draws (`iterationEdge`),
+and one that started at a paint with no frame due has one at once
+(`startPending`): an animation of empty keyframes, which `pace` answers no
+frame for, told no `animationstart` or `animationend` at all.
 
 **An animation in what draws nothing runs no frame** (`_drawsNothing`,
 through `_skipLifted`): one whose box and every box in it are `visibility`
@@ -10258,6 +10318,25 @@ the read path takes for a read under way. **Anything new the element's
 drawing reads that its tree does not say joins `DRAWS_LATE`**, or a change
 to it is drawn from the graph's last run. And **anything new `runFilter`
 learns about taint, `filterGraphOf` learns too.**
+
+**A drawing's element that blends is a filter job with no list**
+(`DrawingFilter`'s `blend`, `drawnAlone`, CSS Compositing 1, 3.3).
+`SvgView` draws every element over what is under it, whatever its
+`mix-blend-mode`, so the copy stands an object for it as for a filter, and
+the document draws it alone on a surface around its box and lays the surface
+over what the drawing drew under it with the mode, at the opacity of the
+group around the object.
+A `<g>` with `isolation: isolate` and something in it that blends is a job
+too, drawn alone over nothing, so what blends in it meets only the group.
+The drawing's root isolates nothing of its own, and blends meet the page
+under it, as a non-isolated group does, unless the root's box is grouped.
+Two things are load-bearing.
+**Where no painter is handed, a job with no list draws its element as it
+is** (`handed` in `draw`): an SVG image hands none, and is a group over
+nothing already, where a filter job without one draws nothing.
+And **`blendsUnder` asks the rules as well as the `style`**, since
+`.layer { mix-blend-mode: plus-lighter }` is written into the copy's
+`style` only as each element is copied, after its group was asked.
 
 **A box drawn through a matrix takes the window's backdrop under it**
 (`turnOf`): made for the window's rectangle around the turned border box,

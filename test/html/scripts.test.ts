@@ -2310,6 +2310,57 @@ test('a @counter-style rule is a CSSCounterStyleRule, whose descriptors a page r
   ]);
 });
 
+test('a @font-feature-values rule is a CSSFontFeatureValuesRule, whose maps a page reads and sets, written back in the order the CSSOM serializes', async () => {
+  // CSS Fonts 4, 11.2 (WPT's test_font_feature_values_parsing,
+  // font-feature-values-serialization-order and -map-order): a rule that
+  // names a generic family is none; blocks of a type merge, a name keeping
+  // its first place and its last value, and they serialize in a fixed order
+  // after `font-display`; a declaration a type does not take is dropped, and
+  // so is a qualified rule in the block, without what comes after it
+  const doc = await hosted(
+    '<style>@font-feature-values serif { @styleset { a: 1 } }' +
+      '@font-feature-values Foo, "serif" { @styleset { z: 1; \\61 : 2; z: 3 }' +
+      ' oops { b: 1 } @swash { s: 1 2; t: 4 } font-display: swap;' +
+      ' @character-variant { c: 5 1 } @styleset { m: 7 } @blah { x: 1 } }' +
+      '</style><p id="out">-</p><script>' +
+      'var r = [], sheet = document.styleSheets[0], rule = sheet.cssRules[0];' +
+      'var idl = function (f) { try { f(); return "none"; } catch (e) { return e.name; } };' +
+      'r.push(sheet.cssRules.length, rule instanceof CSSFontFeatureValuesRule, rule.type,' +
+      '  rule.fontFamily, rule.cssText, rule.styleset === rule.styleset, rule.styleset.size,' +
+      '  [...rule.styleset.keys()].join(), rule.styleset.get("z"), rule.characterVariant.get("c"),' +
+      '  rule.swash.has("s"), rule.swash.get("t"));' +
+      'rule.styleset.set("a", [9, 8]); rule.swash.set("u", 2); rule.styleset.delete("z");' +
+      'r.push(rule.cssText, sheet.cssRules[0] === rule,' +
+      '  idl(function () { rule.swash.set("v", [1, 2]); }),' +
+      '  idl(function () { new CSSFontFeatureValuesMap(); }));' +
+      'rule.fontFamily = "serif"; r.push(rule.fontFamily);' +
+      'rule.fontFamily = "Qux"; r.push(rule.fontFamily);' +
+      'rule.styleset.clear(); r.push(rule.cssText);' +
+      'document.getElementById("out").textContent = JSON.stringify(r);</script>',
+  );
+  assert.deepEqual(JSON.parse(doc.text('out')), [
+    1,
+    true,
+    14,
+    'Foo, "serif"',
+    '@font-feature-values Foo, "serif" { font-display: swap; @swash { t: 4; } @character-variant { c: 5 1; } @styleset { z: 3; a: 2; m: 7; } }',
+    true,
+    3,
+    'z,a,m',
+    [3],
+    [5, 1],
+    false,
+    [4],
+    '@font-feature-values Foo, "serif" { font-display: swap; @swash { t: 4; u: 2; } @character-variant { c: 5 1; } @styleset { a: 9 8; m: 7; } }',
+    true,
+    'InvalidAccessError',
+    'TypeError',
+    'Foo, "serif"',
+    'Qux',
+    '@font-feature-values Qux { font-display: swap; @swash { t: 4; u: 2; } @character-variant { c: 5 1; } }',
+  ]);
+});
+
 test('a @keyframes rule is a CSSKeyframesRule of CSSKeyframeRules, with a name it took and what a keyframe takes, which a page edits and the document animates by', async () => {
   // WPT css-animations/parsing: a name that is no identifier, or a
   // reserved one, drops the rule; a selector outside 0% to 100% drops its
@@ -2586,6 +2637,47 @@ test('an inline script a script puts in runs as it goes in, as a script of its o
     text,
     'inner|number|number|outer|template|in|a|true|b|Uncaught Error: x|after',
   );
+});
+
+test('what an insert puts in takes its post-connection steps in tree order once all of it is in, after the children changed steps, and before what custom elements hear', async () => {
+  // DOM 4.2.3, "insert", steps 7 to 12; WPT dom/nodes/insertion-removing-steps
+  // and post-connection-steps-shadow-tree
+  const doc = await hosted(
+    '<p id="out"></p><script id="s1"></script><main></main><video id="v"></video><script>' +
+      'var r = [];' +
+      // the empty script a fragment is put in runs before the script in it,
+      // which finds it started
+      'var s1 = document.getElementById("s1"); var s2 = document.createElement("script");' +
+      "s2.text = \"r.push('s2'); s1.appendChild(new Text('r.push(1)'))\";" +
+      'var f = document.createDocumentFragment(); f.append(new Text("r.push(\'s1\')"), s2);' +
+      's1.appendChild(f);' +
+      // a shadow tree's script runs as its host goes in, and not before
+      'var host = document.createElement("div"); var root = host.attachShadow({ mode: "closed" });' +
+      'var inTree = document.createElement("script"); inTree.text = "r.push(\'tree\')"; root.append(inTree);' +
+      'r.push("out"); document.body.append(host);' +
+      // a script before a frame finds no window in it, nor counts it
+      'var g = document.createDocumentFragment(); var look = document.createElement("script");' +
+      'look.text = "r.push(String(frame.contentWindow), window.length)";' +
+      'var frame = document.createElement("iframe"); g.append(look, frame);' +
+      'document.body.append(g); r.push(window.length, !!frame.contentWindow);' +
+      // a `<source>` starts its media element's resource selection as it goes in
+      'var v = document.getElementById("v"); var h = document.createDocumentFragment();' +
+      'var probe = document.createElement("script"); probe.text = "r.push(v.networkState)";' +
+      'h.append(probe, document.createElement("source")); v.append(h);' +
+      // a script reads the record its own insertion made
+      'var mo = new MutationObserver(function () { r.push("observer"); });' +
+      'var main = document.querySelector("main"); mo.observe(main, { childList: true });' +
+      'var own = document.createElement("script"); own.text = "r.push(mo.takeRecords().length)"; main.appendChild(own);' +
+      // a custom element hears it was connected after the scripts put in with it
+      'customElements.define("x-c", class extends HTMLElement { connectedCallback() { r.push("connected"); } });' +
+      'var after = document.createElement("script"); after.text = "r.push(\'script\')";' +
+      'document.body.append(document.createElement("x-c"), after);' +
+      'document.getElementById("out").textContent = r.join("|");' +
+      '</script>',
+    { network: true },
+  );
+  const text = await settled(doc, 'out', (t) => t !== '');
+  assert.equal(text, 's1|s2|out|tree|null|0|1|true|3|1|script|connected');
 });
 
 test("a global's onerror is handed the error's message, file, line, column and error, and true cancels it", async () => {
@@ -10641,8 +10733,11 @@ test('a selection takes a range in a shadow tree of its document, and none of an
       'r.push(s.rangeCount, s.getRangeAt(0) === range, s.anchorNode === span.firstChild, s.toString());' +
       's.collapse(span.firstChild, 3); r.push(s.rangeCount, s.anchorOffset, s.isCollapsed);' +
       's.setBaseAndExtent(span.firstChild, 2, span.firstChild, 0); r.push(s.direction, s.toString());' +
-      // a base and an extent in two trees are one range of neither
-      's.setBaseAndExtent(span.firstChild, 0, document.getElementById("t").firstChild, 2); r.push(s.toString());' +
+      // a base and an extent in two trees: the range collapses at the
+      // second, and the composed range keeps both (Selection API)
+      's.setBaseAndExtent(span.firstChild, 0, document.getElementById("t").firstChild, 2);' +
+      'var c = s.getComposedRanges({ shadowRoots: [root] })[0];' +
+      'r.push(s.isCollapsed, c.startContainer === span.firstChild, c.endOffset);' +
       's.removeAllRanges();' +
       'var other = document.implementation.createHTMLDocument("");' +
       'var far = other.createRange(); far.selectNodeContents(other.body);' +
@@ -10653,7 +10748,7 @@ test('a selection takes a range in a shadow tree of its document, and none of an
   );
   assert.equal(
     await settled(doc, 'out', (t) => t !== ''),
-    '1|true|true|b|1|3|true|backward|ab|ab|0|TypeError',
+    '1|true|true|b|1|3|true|backward|ab|true|true|2|0|TypeError',
   );
 });
 
@@ -23627,6 +23722,28 @@ test('a page with nothing listening for CSS events is not taken for one that hea
   );
   await settled(marked, 'out', (text) => text === 'done');
   assert.strictEqual(marked.runner()?.host.cssEventsHeard, true);
+});
+
+test('an animation that changes nothing anyone sees still starts, goes round and ends, and tells the page so', async () => {
+  // WPT's dom/events/webkit-animation-*-event: empty keyframes on an empty
+  // div, which nothing asked the animations of, told no event at all
+  const doc = await hosted(
+    '<p id="out"></p><script>' +
+      'var log = [], s = document.createElement("style"); document.head.appendChild(s);' +
+      's.sheet.insertRule("@keyframes empty {}");' +
+      'var d = document.createElement("div"); document.body.appendChild(d);' +
+      '["start", "iteration", "end"].forEach(function (w) {' +
+      '  d["onwebkitanimation" + w] = function (e) { log.push(e.type); }; });' +
+      'addEventListener("animationend", function (e) { log.push("window:" + e.type);' +
+      '  document.getElementById("out").textContent = log.join(" "); });' +
+      'd.style.animation = "empty 20ms 2";' +
+      '</script>',
+  );
+  await settled(doc, 'out', (t) => t !== '');
+  assert.equal(
+    doc.text('out'),
+    'webkitAnimationStart webkitAnimationIteration webkitAnimationEnd window:animationend',
+  );
 });
 
 test('a CSS animation tells the page as it starts, goes round, ends and is cancelled, and follows what a page does to it', async () => {

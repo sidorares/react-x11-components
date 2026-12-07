@@ -858,7 +858,10 @@ export function installWebRTC(deps: WebRTCDeps): Record<string, unknown> {
     }
     get transport(): Any {
       const s = slotOf(this, 'sender');
-      return s.tx.transport === null || s.tx.stopped
+      // a closed connection keeps its transports where they were
+      // (WebRTC 1.0, 4.4.1.1: close stops each transceiver and closes
+      // its transports, and takes none away)
+      return s.tx.transport === null || (s.tx.stopped && !s.tx.pc.closed)
         ? null
         : transportOf(s.tx.pc, s.tx.transport).dtls;
     }
@@ -1286,7 +1289,10 @@ export function installWebRTC(deps: WebRTCDeps): Record<string, unknown> {
     }
     get transport(): Any {
       const s = slotOf(this, 'receiver');
-      return s.tx.transport === null || s.tx.stopped
+      // a closed connection keeps its transports where they were
+      // (WebRTC 1.0, 4.4.1.1: close stops each transceiver and closes
+      // its transports, and takes none away)
+      return s.tx.transport === null || (s.tx.stopped && !s.tx.pc.closed)
         ? null
         : transportOf(s.tx.pc, s.tx.transport).dtls;
     }
@@ -2326,6 +2332,7 @@ export function installWebRTC(deps: WebRTCDeps): Record<string, unknown> {
       } else if (!receiving && t.receiving) {
         for (const old of t.remoteStreams) removed.push([old, r.track]);
         t.remoteStreams = [];
+        if (remote) media.mute(r.track);
       }
       t.receiving = receiving;
     }
@@ -2501,6 +2508,11 @@ export function installWebRTC(deps: WebRTCDeps): Record<string, unknown> {
         }
         if (remote && type !== 'rollback') {
           s.canTrickle = /^a=ice-options:.*\btrickle\b/m.test(sdp);
+        }
+        // the first answer, provisional or not, decides the ICE role: the
+        // offerer's is controlling (RFC 8445, 6.1.1)
+        if (!s.iceRole && (type === 'answer' || type === 'pranswer')) {
+          s.iceRole = remote ? 'controlling' : 'controlled';
         }
         // the credentials to replace go once an answer, local or remote,
         // leaves a current local description that holds none of them, and

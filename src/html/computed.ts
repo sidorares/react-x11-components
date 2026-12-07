@@ -45,6 +45,7 @@ import {
   fontVariantText,
   physicalSide,
   positionCountsOf,
+  listGradientOf,
   urlOf,
   variationSettingsText,
 } from './css/style.js';
@@ -2830,6 +2831,15 @@ function radiusText(style: ComputedStyle, scale: number): string {
   return `${shortest(across)} / ${shortest(down)}`;
 }
 
+/** `list-style-image` as it computes: a url's, or a gradient as
+ *  `background-image` writes one. */
+function listImageText(style: ComputedStyle): string {
+  const gradient = listGradientOf(style.listStyleImage);
+  if (gradient) return backgroundImageText(gradient.text);
+  const url = style.listStyleImage ? urlOf(style.listStyleImage) : null;
+  return url === null ? 'none' : urlText(url);
+}
+
 const SHORTHANDS: Record<string, Composer> = {
   // CSS Overflow 4's line clamp and flow-relative overflow, which no box
   // reads from here and few pages ask for, composed as they are read
@@ -3060,11 +3070,8 @@ const SHORTHANDS: Record<string, Composer> = {
       (all, style) => all[physicalCorner(style, i)],
     ]),
   ),
-  'list-style': (all, style) => {
-    const url = style.listStyleImage ? urlOf(style.listStyleImage) : null;
-    const image = url === null ? 'none' : urlText(url);
-    return `${style.listStylePosition} ${image} ${all['list-style-type']}`;
-  },
+  'list-style': (all, style) =>
+    `${style.listStylePosition} ${listImageText(style)} ${all['list-style-type']}`,
   gap: (all) => pair(all['row-gap'], all['column-gap']),
   'contain-intrinsic-size': (all) =>
     pair(all['contain-intrinsic-width'], all['contain-intrinsic-height']),
@@ -3153,10 +3160,7 @@ const SHORTHANDS: Record<string, Composer> = {
     style.fontUnsaidText['font-optical-sizing'] ?? 'auto',
   'font-language-override': (_, style) =>
     style.fontUnsaidText['font-language-override'] ?? 'normal',
-  'list-style-image': (_, style) => {
-    const url = style.listStyleImage ? urlOf(style.listStyleImage) : null;
-    return url === null ? 'none' : urlText(url);
-  },
+  'list-style-image': (_, style) => listImageText(style),
   'touch-action': (_, style) => style.touchActionText,
   appearance: (_, style) => style.appearanceText,
   'scrollbar-color': (_, style) =>

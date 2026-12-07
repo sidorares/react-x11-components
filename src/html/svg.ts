@@ -363,6 +363,13 @@ export interface DrawingFilter {
    *  with the `feImage`'s `preserveAspectRatio` its root's: drawn into its
    *  subregion, and read with the source as an element's is. */
   dataImages: Map<string, SvgDrawing | null>;
+  /** Its `mix-blend-mode` where it is not `normal`: what it is drawn alone
+   *  and filtered as is drawn over what is under it with the mode
+   *  (CSS Compositing 1, 3.3). */
+  blend: string | null;
+  /** Whether it is a group that keeps what blends in it to itself, which
+   *  is drawn alone, on nothing, and over what is under it as it comes. */
+  isolate: boolean;
 }
 
 /** The drawing a `data:image/svg+xml` URL holds, its root fitted by
@@ -743,8 +750,8 @@ function filterListOf(
   return list && list.length ? list : null;
 }
 
-/** Whether a drawing has a `filter` on one of its elements. */
-/** Whether the rules give an element of a drawing a `filter`. */
+/** Whether the rules give an element of a drawing a `filter`, or a
+ *  `mix-blend-mode`: either is drawn through the document. */
 const SHAPES_FILTER = new WeakMap<ShapeStyles, boolean>();
 
 function shapesFilter(shapes: ShapeStyles | null): boolean {
@@ -762,6 +769,8 @@ function anyShapeFilter(shapes: ShapeStyles): boolean {
     for (const style of of.values()) {
       const f = style.filter;
       if (f && f.trim() !== 'none') return true;
+      const blend = style['mix-blend-mode'];
+      if (blend && blend !== 'normal') return true;
     }
     return false;
   };
@@ -770,6 +779,8 @@ function anyShapeFilter(shapes: ShapeStyles): boolean {
   return false;
 }
 
+/** Whether a drawing has a `filter` on one of its elements, or a
+ *  `mix-blend-mode`. */
 function holdsFilters(root: Element): boolean {
   const stack: AnyNode[] = [...root.children];
   for (let at = stack.pop(); at; at = stack.pop()) {
@@ -777,7 +788,56 @@ function holdsFilters(root: Element): boolean {
     const el = at as Element;
     if (el.attribs.filter && el.attribs.filter.trim() !== 'none') return true;
     if (el.attribs.style && /filter\s*:/i.test(el.attribs.style)) return true;
+    if (blendDeclared(el.attribs)) return true;
     stack.push(...el.children);
+  }
+  return false;
+}
+
+/** A declaration of an element's `style`, the last of its name, in lower
+ *  case; undefined where it has none. `mix-blend-mode` and `isolation` are
+ *  no presentation attributes (CSS Compositing 1, 3.3), and a rule's is
+ *  written there (`restyle`). */
+function declared(
+  attribs: Record<string, string>,
+  prop: string,
+): string | undefined {
+  const style = attribs.style;
+  if (!style || !style.includes(prop)) return undefined;
+  let value: string | undefined;
+  for (const d of style.split(';')) {
+    const colon = d.indexOf(':');
+    if (colon < 0 || d.slice(0, colon).trim().toLowerCase() !== prop) continue;
+    value = d
+      .slice(colon + 1)
+      .replace(/!\s*important\s*$/i, '')
+      .trim()
+      .toLowerCase();
+  }
+  return value;
+}
+
+/** An element's `mix-blend-mode`, where it is not `normal`. */
+function blendDeclared(attribs: Record<string, string>): string | null {
+  const mode = declared(attribs, 'mix-blend-mode');
+  return mode && mode !== 'normal' ? mode : null;
+}
+
+/** Whether something under an element blends, by its `style` or by what
+ *  the rules give it. */
+function blendsUnder(
+  el: Element,
+  styles: ReadonlyMap<Element, ShapeStyle> | null,
+): boolean {
+  const stack: AnyNode[] = [...el.children];
+  for (let at = stack.pop(); at; at = stack.pop()) {
+    if (at.type !== 'tag') continue;
+    const child = at as Element;
+    const ruled = styles?.get(child)?.['mix-blend-mode'];
+    if ((ruled && ruled !== 'normal') || blendDeclared(child.attribs)) {
+      return true;
+    }
+    stack.push(...child.children);
   }
   return false;
 }
@@ -1471,6 +1531,10 @@ export class SvgDrawing {
                 (to) => this._drawSolo(job, to, opts),
                 (id, to) => this._drawSolo(job, to, opts, id),
               );
+            } else if (!job.list.length) {
+              // one that only blends, where nothing composites it: an SVG
+              // image's, which is a group of its own over nothing
+              this._drawSolo(job, on, opts);
             }
             return;
           }
@@ -4162,6 +4226,20 @@ function copyTree(
     // a shape of no geometry is not rendered, and nor is its filter's
     // result (SVG 2, 9.1: a rect's zero width disables rendering)
     if (list && rendersNothing(localName(el.name), attribs)) list = null;
+    // and one that blends, or a group that keeps what blends in it to
+    // itself, the same way, its mode the group's draw (CSS Compositing 1,
+    // 3.3): `SvgView` composites each thing as it draws it, over everything
+    let blend = el !== root ? blendDeclared(attribs) : null;
+    let isolate =
+      el !== root &&
+      !blend &&
+      declared(attribs, 'isolation') === 'isolate' &&
+      blendsUnder(el, styles);
+    if ((blend || isolate) && !(filtering ??= drawsForeignObjects())) {
+      blend = null;
+      isolate = false;
+    }
+    if (blend && rendersNothing(localName(el.name), attribs)) blend = null;
     const filters = new Map<string, Element>();
     for (const f of list ?? []) {
       if (f.fn !== 'url') continue;
@@ -4202,7 +4280,7 @@ function copyTree(
     // an `<image>` is an object the document draws the image into
     const picture =
       localName(el.name) === 'image' ? imageStand(el, attribs) : null;
-    if (list) {
+    if (list || blend || isolate) {
       const [own, after] = splitAfterFilter(attribs);
       const made =
         (picture && imageStand(el, own)) ??
@@ -4235,13 +4313,15 @@ function copyTree(
       }
       const job: DrawingFilter = {
         element: el,
-        list,
+        list: list ?? [],
         filters,
         solo: null,
         viewport: viewport ?? [300, 150],
         imageIds,
         images: new Map(),
         dataImages,
+        blend,
+        isolate,
       };
       jobs.push({ job, made, chain: ancestry.slice() });
       const stand = new Element(

@@ -406,13 +406,20 @@ test('two connections connect: the aggregate states follow their transports', as
     log('states', states.join(','), ice.join(','));
     log('transport', t.sender.transport === t.receiver.transport, t.sender.transport.state, t.sender.transport.iceTransport.state, t.sender.transport.iceTransport.role, pc1.canTrickleIceCandidates);
     pc1.close(); pc2.close();
-    log('closed', pc1.connectionState, t.sender.transport, t.currentDirection);
+    var ice = t.sender.transport.iceTransport, heard = 0;
+    ice.onstatechange = function () { heard++; };
+    pc1.close(); pc2.close();
+    // close keeps the transports and closes them, telling nothing
+    log('closed', pc1.connectionState, t.sender.transport === t.receiver.transport && t.sender.transport.iceTransport === ice, ice.state, t.currentDirection);
+    await wait(20);
+    log('heard', heard);
   `);
   for (const line of [
     'directions|sendonly|recvonly|0|0',
     'states|connecting,connected',
     'transport|true|connected|connected|controlling|true',
-    'closed|closed||stopped',
+    'closed|closed|true|closed|stopped',
+    'heard|0',
   ]) {
     assert.ok(
       logs.some((l) => l === line || l.startsWith(`${line}|`)),
@@ -1430,4 +1437,67 @@ test("a DTMF playout task queued before createOffer runs before the offer's prom
     { webRTC: new FakeWebRTC(), mediaDevices: fakeMediaDevices() },
   );
   assert.ok(logs.includes('first|tonechange'), logs.join('\n'));
+});
+
+test("an ICE transport's role is unknown until an answer, provisional or final, decides it, and stays through a restart the answerer starts", async () => {
+  const logs = await run(`
+    ${NEGOTIATE}
+    var pc1 = new RTCPeerConnection(), pc2 = new RTCPeerConnection();
+    pc1.addTransceiver('audio');
+    await pc1.setLocalDescription();
+    var ice1 = pc1.getTransceivers()[0].sender.transport.iceTransport;
+    log('offered', ice1.role);
+    await pc2.setRemoteDescription(pc1.localDescription);
+    var answer = await pc2.createAnswer();
+    await pc2.setLocalDescription({ type: 'pranswer', sdp: answer.sdp });
+    var ice2 = pc2.getTransceivers()[0].sender.transport.iceTransport;
+    log('provisional', ice1.role, ice2.role);
+    await pc1.setRemoteDescription({ type: 'pranswer', sdp: answer.sdp });
+    log('heard', ice1.role);
+    await pc2.setLocalDescription({ type: 'answer', sdp: answer.sdp });
+    await pc1.setRemoteDescription({ type: 'answer', sdp: answer.sdp });
+    pc2.restartIce();
+    await negotiate(pc2, pc1);
+    log('restarted', ice1.role, ice2.role);
+    pc1.close(); pc2.close();
+  `);
+  for (const line of [
+    'offered|unknown',
+    'provisional|unknown|controlled',
+    'heard|controlling',
+    'restarted|controlling|controlled',
+  ]) {
+    assert.ok(logs.includes(line), `missing ${line}:\n${logs.join('\n')}`);
+  }
+});
+
+test('a remote description that takes a track away mutes it before its promise resolves', async () => {
+  const logs = await run(
+    `
+    ${NEGOTIATE}
+    var canvas = document.createElement('canvas');
+    canvas.width = 64; canvas.height = 48;
+    var g = canvas.getContext('2d');
+    var timer = setInterval(function () { g.fillRect(0, 0, 64, 48); }, 20);
+    var stream = canvas.captureStream();
+    var a = new RTCPeerConnection(), b = new RTCPeerConnection();
+    a.onicecandidate = function (e) { b.addIceCandidate(e.candidate); };
+    b.onicecandidate = function (e) { a.addIceCandidate(e.candidate); };
+    var sender = a.addTrack(stream.getVideoTracks()[0], stream);
+    var remote = null, events = [];
+    b.ontrack = function (e) { remote = e.track; };
+    await negotiate(a, b);
+    await until(function () { return remote && !remote.muted; });
+    remote.onmute = function () { events.push('mute'); };
+    a.removeTrack(sender);
+    await a.setLocalDescription();
+    await b.setRemoteDescription(a.localDescription);
+    events.push('resolved');
+    log('order', events.join(','), remote.muted);
+    clearInterval(timer);
+    a.close(); b.close();
+  `,
+    { webRTC: new FakeWebRTC({ media: true }) },
+  );
+  assert.ok(logs.includes('order|mute,resolved|true'), logs.join('\n'));
 });

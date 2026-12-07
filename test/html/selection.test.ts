@@ -916,6 +916,113 @@ metric(
 );
 
 metric(
+  'a selection a page makes in the task it attaches a shadow root is drawn over what the shadow tree holds',
+  async () => {
+    // the points are made the document's text where they are drawn, and
+    // the shadow tree's was not in it until the page's changes went in:
+    // the selection's end fell short by the shadow text, and the text
+    // after the host was drawn unselected (selection/shadow-dom/
+    // cross-shadow-boundary-2)
+    const page = await scriptedPage(
+      'Before<div id="host"></div>After<script>' +
+        'document.getElementById("host").attachShadow({ mode: "open" }).innerHTML = "Inner";' +
+        'getSelection().selectAllChildren(document.body);' +
+        'console.log("selected");' +
+        '</script>',
+    );
+    await page.until('selected');
+    const find = (n: unknown): DrawnNode | null => {
+      const node = n as { kind?: string; children?: unknown[] };
+      if (node?.kind === 'htmlview') return node as unknown as DrawnNode;
+      for (const c of node?.children ?? []) {
+        const f = find(c);
+        if (f) return f;
+      }
+      return null;
+    };
+    const surface = (
+      find(page.result.windowNode) as unknown as {
+        parent: DrawnNode;
+      }
+    ).parent;
+    assert.strictEqual(
+      surface.selectedText().replace(/\s+/g, ''),
+      'BeforeInnerAfter',
+    );
+  },
+);
+
+metric(
+  'a selection from one tree into another keeps its two points in its composed range, and its range collapses at the second',
+  async () => {
+    // Selection API's composed range: setBaseAndExtent across shadow
+    // trees, which was refused, collapses the range at the later point
+    // and keeps both for getComposedRanges, which takes a point in a
+    // shadow tree not handed in to its host's tree; a removal of a host
+    // moves a point in its shadow tree to where the host was
+    // (selection/shadow-dom/tentative/Selection-getComposedRanges-*)
+    const page = await scriptedPage(
+      '<div id="c">a<div id="h1"></div>b<div id="h2"></div>e</div><script>' +
+        'var c = document.getElementById("c"), s = getSelection(), r = [];' +
+        'var one = document.getElementById("h1").attachShadow({ mode: "closed" });' +
+        'one.innerHTML = "first";' +
+        'var two = document.getElementById("h2").attachShadow({ mode: "open" });' +
+        'two.innerHTML = "second";' +
+        'function at(n, o) { return (n === c ? "c" : n.nodeType === 3 ? n.data : n === one ? "one" : "?") + ":" + o; }' +
+        's.setBaseAndExtent(two.firstChild, 3, one.firstChild, 2);' +
+        'var live = s.getRangeAt(0);' +
+        'r.push(s.isCollapsed, s.direction, at(live.startContainer, live.startOffset));' +
+        'var all = s.getComposedRanges()[0];' +
+        'r.push(at(all.startContainer, all.startOffset), at(all.endContainer, all.endOffset));' +
+        'var some = s.getComposedRanges({ shadowRoots: [one, two] })[0];' +
+        'r.push(at(some.startContainer, some.startOffset), at(some.endContainer, some.endOffset));' +
+        'try { s.getComposedRanges({ shadowRoots: [c] }); } catch (e) { r.push(e.name); }' +
+        'document.getElementById("h1").remove();' +
+        'var after = s.getComposedRanges({ shadowRoots: [two] })[0];' +
+        'r.push(at(after.startContainer, after.startOffset), at(after.endContainer, after.endOffset));' +
+        'console.log("composed " + r.join(" "));' +
+        '</script>',
+    );
+    assert.strictEqual(
+      await page.until('composed'),
+      'true backward second:3 c:1 c:4 first:2 second:3 TypeError c:1 second:3',
+    );
+  },
+);
+
+metric(
+  'a selection from the document into a shadow tree is drawn over the text the flat tree has between them',
+  async () => {
+    // a DOM point is placed in the drawn text by a walk of the flat tree:
+    // into a host's shadow tree, where the light tree's walk went past it
+    // (selection/shadow-dom/cross-shadow-boundary-select-document)
+    const page = await scriptedPage(
+      '<div id="h"><template shadowrootmode="open">CONTENT</template></div><script>' +
+        'var root = document.getElementById("h").shadowRoot;' +
+        'getSelection().setBaseAndExtent(document, 0, root.firstChild, 2);' +
+        'console.log("selected");' +
+        '</script>',
+    );
+    await page.until('selected');
+    const find = (n: unknown): DrawnNode | null => {
+      const node = n as { kind?: string; children?: unknown[] };
+      if (node?.kind === 'htmlview') return node as unknown as DrawnNode;
+      for (const c of node?.children ?? []) {
+        const f = find(c);
+        if (f) return f;
+      }
+      return null;
+    };
+    const surface = (
+      find(page.result.windowNode) as unknown as {
+        parent: DrawnNode;
+      }
+    ).parent;
+    assert.strictEqual(surface.selectedText(), 'CO');
+  },
+);
+
+metric(
   'Selection.modify by a line goes down and up through a table, a flex column and a grid, to the same place across',
   async () => {
     // a line goes to the nearest line below or above whatever box holds

@@ -7274,7 +7274,13 @@ function paintContent(
   // its marker under its clip with the rest, an outside one among it, as
   // all three browsers cut it
   if (visible && box.marker) {
-    paintMarker(ctx, box.marker, options, box.style.colorScheme);
+    paintMarker(
+      ctx,
+      box.marker,
+      options,
+      box.style.colorScheme,
+      box.style.color,
+    );
   }
   paintFlow(ctx, box, options, table ? GRID : ALL_PARTS);
   // the bars of the scroll containers in its flow that no layer of its
@@ -9787,7 +9793,13 @@ function paintFlowLines(
         const was = painting;
         painting = child;
         try {
-          paintMarker(ctx, child.marker, options, child.style.colorScheme);
+          paintMarker(
+            ctx,
+            child.marker,
+            options,
+            child.style.colorScheme,
+            child.style.color,
+          );
         } finally {
           painting = was;
         }
@@ -19112,12 +19124,21 @@ function paintMarker(
   options: PaintOptions,
   /** The item's colour scheme, which an SVG image in it is drawn in. */
   scheme: 'light' | 'dark',
+  /** The item's colour, a gradient's `currentcolor`. */
+  color: string,
 ): void {
   const x = marker.x + options.originX;
   const y = marker.y + options.originY;
   if (marker.image) {
     // `list-style-image`'s, at its own size
-    const { url, width, height } = marker.image;
+    const { url, width, height, gradient } = marker.image;
+    if (gradient) {
+      // a gradient across the square it is given (CSS Lists 3, 3.1)
+      if (!(width > 0 && height > 0)) return;
+      const fill = gradientFill(ctx, gradient, x, y, width, height, color);
+      if (fill) fillGradient(ctx, fill, { x, y, w: width, h: height });
+      return;
+    }
     const loaded = options.backgroundImageFor?.(url, painting);
     if (!loaded || !(width > 0 && height > 0)) return;
     if (loaded.image instanceof SvgDrawing) {
@@ -19836,6 +19857,11 @@ function drawingFilterPainter(box: Box, options: PaintOptions): FilterPainter {
     };
     const store = options.filters;
     const t = ctx.getTransform?.();
+    if (!job.list.length) {
+      if (t && ctx.setTransform) drawnAlone(ctx, job, t, options, source);
+      else source(on);
+      return;
+    }
     if (!store || !options.surface || !ctx.drawImage || !t || !ctx.setTransform)
       return;
     const matrix: Matrix = [t.a, t.b, t.c, t.d, t.e, t.f];
@@ -19886,6 +19912,7 @@ function drawingFilterPainter(box: Box, options: PaintOptions): FilterPainter {
     if (
       job.list.length === 1 &&
       graphs.size === 1 &&
+      !job.blend &&
       !job.imageIds.length &&
       drawGraphed(
         ctx,
@@ -20044,9 +20071,105 @@ function drawingFilterPainter(box: Box, options: PaintOptions): FilterPainter {
     if (colour.alpha < 1 && typeof ctx.globalAlpha === 'number') {
       ctx.globalAlpha *= colour.alpha;
     }
+    const op = job.blend ? compositeOp(ctx, job.blend) : null;
+    if (op) ctx.globalCompositeOperation = op;
     ctx.drawImage(out, 0, 0, r.width, r.height, r.x, r.y, r.width, r.height);
     ctx.restore!();
   };
+}
+
+/**
+ * An element of a drawing that blends, unfiltered, or a group that keeps
+ * what blends in it to itself (`DrawingFilter`'s `blend` and `isolate`):
+ * drawn alone on a surface around its box, in the device pixels its user
+ * space is drawn at, and the surface drawn over what is under it with its
+ * mode, at the opacity the group around its object has. What blends in a
+ * group drawn so is drawn on the group's surface, and meets what the group
+ * drew before it and nothing behind the group (CSS Compositing 1, 3.3). A
+ * surface is the box a tenth wider each way, as a filter's region is where
+ * it says none, and some pixels more for a stroke, which no box holds.
+ * Drawn as it is where the context takes no such mode, or no surface is to
+ * be had: the headless mock.
+ */
+function drawnAlone(
+  ctx: PaintContext & {
+    setTransform?(
+      a: number,
+      b: number,
+      c: number,
+      d: number,
+      e: number,
+      f: number,
+    ): void;
+  },
+  job: DrawingFilter,
+  t: { a: number; b: number; c: number; d: number; e: number; f: number },
+  options: PaintOptions,
+  source: (on: unknown) => void,
+): void {
+  const op = job.blend ? compositeOp(ctx, job.blend) : null;
+  if ((job.blend && !op) || !options.surface || !ctx.drawImage) {
+    source(ctx);
+    return;
+  }
+  const b = drawingBox(job, options) ?? {
+    x: 0,
+    y: 0,
+    width: job.viewport[0],
+    height: job.viewport[1],
+  };
+  const m = mapRect(
+    [t.a, t.b, t.c, t.d, t.e, t.f],
+    b.x - b.width * 0.1,
+    b.y - b.height * 0.1,
+    b.width * 1.2,
+    b.height * 1.2,
+  );
+  const STROKE_PX = 16;
+  let x0 = Math.floor(m.x) - STROKE_PX;
+  let y0 = Math.floor(m.y) - STROKE_PX;
+  let x1 = Math.ceil(m.x + m.width) + STROKE_PX;
+  let y1 = Math.ceil(m.y + m.height) + STROKE_PX;
+  const damage = options.damage;
+  if (damage) {
+    x0 = Math.max(x0, Math.floor(damage.x));
+    y0 = Math.max(y0, Math.floor(damage.y));
+    x1 = Math.min(x1, Math.ceil(damage.x + damage.width));
+    y1 = Math.min(y1, Math.ceil(damage.y + damage.height));
+  }
+  const w = x1 - x0;
+  const h = y1 - y0;
+  if (!(w > 0 && h > 0)) return;
+  if (w > RASTER_SIDE || h > RASTER_SIDE || w * h > RASTER_LIMIT) {
+    source(ctx);
+    return;
+  }
+  const surface = options.surface(w, h);
+  if (!surface) {
+    source(ctx);
+    return;
+  }
+  try {
+    const sctx = surface.getContext('2d') as PaintContext & {
+      setTransform?(
+        a: number,
+        b: number,
+        c: number,
+        d: number,
+        e: number,
+        f: number,
+      ): void;
+    };
+    sctx.setTransform?.(t.a, t.b, t.c, t.d, t.e - x0, t.f - y0);
+    source(sctx);
+    ctx.save!();
+    ctx.setTransform!(1, 0, 0, 1, 0, 0);
+    if (op) ctx.globalCompositeOperation = op;
+    ctx.drawImage(surface, 0, 0, w, h, x0, y0, w, h);
+    ctx.restore!();
+  } finally {
+    surface.destroy?.();
+  }
 }
 
 /**
