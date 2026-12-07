@@ -6822,13 +6822,23 @@ closes a way out a DOM binding opens by accident:
   sets nothing, so two such documents of a site never link. Anything new that
   only an agent cluster may share asks the key the same way.
 - **Cross-origin isolation is "logical" at most, and that is a decision**
-  (`isolationModeOf`, HTML 7.1.2.1). Every realm here shares one process, which
-  holds other sites' frames and the cookie jar besides, so no realm is given
-  the capability: `crossOriginIsolated` is false, and a `SharedArrayBuffer` is
-  no message's, whatever the headers. Claiming it would hand a page a
-  shared-memory timer in a process with nothing between it and other origins,
-  so WPT's twelve SharedArrayBuffer cloning tests stay failing until a realm can
-  be given a process of its own. What the mode does decide is the constructor: a
+  (`isolationModeOf`, HTML 7.1.2.1). A realm is a `node:vm` context in the
+  host's isolate, so only a process counts, and no process here qualifies yet:
+  inline `<Html>` shares the application's, and a browser tab's pane outlives
+  its documents, loads every site's cookies (`CookieJar`) and the shared HTTP
+  cache, and enforces no COEP. So `crossOriginIsolated` is false, and a
+  `SharedArrayBuffer` is no message's, whatever the headers: claiming it would
+  hand a page a shared-memory timer in a process holding other sites' secrets.
+  **`'concrete'` is a host's grant, never a page's and never a default**
+  (`HostSeams.crossOriginIsolation`, `docs/prd-cross-origin-isolation.md`,
+  designed and not built): a host says its process holds nothing of a site
+  that did not consent, and a realm is isolated only where that grant and its
+  group's COOP and COEP meet. The conformance runner, whose process holds only
+  WPT's, may grant it; the example browser only in a pane made fresh for the
+  group, with its cookies, cache and key secret narrowed; inline hosts never.
+  **`crossOriginIsolated` and shared memory crossing a thread or a realm are
+  one decision**: either alone changes nothing a page can time, or nothing it
+  can use. What the mode does decide today is the constructor: a
   group whose top-level document sent COOP `same-origin` and COEP over a secure
   context is `logical` and keeps it, and any other realm is `none` and has no
   `SharedArrayBuffer` global (the facade deletes it as it installs). A dedicated
