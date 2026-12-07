@@ -173,7 +173,10 @@ if (FALLBACK_FONT) FONTS['Arial Unicode MS'] = FALLBACK_FONT;
  *  without (WPT's standard-font-family-*, test-synthetic-italic). The four
  *  of each are registered with `loadFont` under the generic's own name: a
  *  name registered so is matched among its registered faces, ahead of the
- *  alias `renderX11` made, so the regular is registered again with them. */
+ *  alias `renderX11` made, so the regular is registered again with them.
+ *  And `system-ui`, a browser's user interface font, is the sans-serif's
+ *  faces: with none, a list that named it went on to the next family, as
+ *  though it were not there (WPT's system-ui, system-ui-ar, -ur). */
 type Face = [family: string, file: string, weight: number, style: string];
 const facesOf = (
   family: string,
@@ -193,11 +196,13 @@ const FACES: Face[] = existsSync(LIBERATION)
       ...facesOf('serif', (f) => `${LIBERATION}/LiberationSerif-${f}.ttf`),
       ...facesOf('sans-serif', (f) => `${LIBERATION}/LiberationSans-${f}.ttf`),
       ...facesOf('monospace', (f) => `${LIBERATION}/LiberationMono-${f}.ttf`),
+      ...facesOf('system-ui', (f) => `${LIBERATION}/LiberationSans-${f}.ttf`),
     ]
   : [
       ...facesOf('serif', macFile('Times New Roman')),
       ...facesOf('sans-serif', macFile('Arial')),
       ...facesOf('monospace', macFile('Courier New')),
+      ...facesOf('system-ui', macFile('Arial')),
     ];
 
 const PALETTE = {
