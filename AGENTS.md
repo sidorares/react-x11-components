@@ -5131,6 +5131,9 @@ would do to a field, as `beforeinput`'s `inputType` and `data`, and leaves the
 edit to core; the `input` the widget's change raises takes them. A composition
 is core's own three events, told through the root's capture phase, which is a
 key's route.
+An arrow up or down in a number field is the realm's alone (`numberStepKey`),
+since core's field steps nothing: the value `stepUp()` or `stepDown()` comes to,
+told as a `beforeinput`, then set, then an `input` and a `change`.
 
 **`execCommand` is the editing specification's reference implementation,
 ported, and it asks the page nothing the page could see** (`scripts/editing.ts`,
