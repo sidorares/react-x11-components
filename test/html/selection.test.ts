@@ -916,6 +916,43 @@ metric(
 );
 
 metric(
+  'a selection a page makes in the task it attaches a shadow root is drawn over what the shadow tree holds',
+  async () => {
+    // the points are made the document's text where they are drawn, and
+    // the shadow tree's was not in it until the page's changes went in:
+    // the selection's end fell short by the shadow text, and the text
+    // after the host was drawn unselected (selection/shadow-dom/
+    // cross-shadow-boundary-2)
+    const page = await scriptedPage(
+      'Before<div id="host"></div>After<script>' +
+        'document.getElementById("host").attachShadow({ mode: "open" }).innerHTML = "Inner";' +
+        'getSelection().selectAllChildren(document.body);' +
+        'console.log("selected");' +
+        '</script>',
+    );
+    await page.until('selected');
+    const find = (n: unknown): DrawnNode | null => {
+      const node = n as { kind?: string; children?: unknown[] };
+      if (node?.kind === 'htmlview') return node as unknown as DrawnNode;
+      for (const c of node?.children ?? []) {
+        const f = find(c);
+        if (f) return f;
+      }
+      return null;
+    };
+    const surface = (
+      find(page.result.windowNode) as unknown as {
+        parent: DrawnNode;
+      }
+    ).parent;
+    assert.strictEqual(
+      surface.selectedText().replace(/\s+/g, ''),
+      'BeforeInnerAfter',
+    );
+  },
+);
+
+metric(
   'a selection from one tree into another keeps its two points in its composed range, and its range collapses at the second',
   async () => {
     // Selection API's composed range: setBaseAndExtent across shadow

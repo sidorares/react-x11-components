@@ -9453,6 +9453,10 @@ export class DomHost {
         return this._handle.selectedText?.() ?? null;
       // the page's selection, drawn as the reader's is
       case 'setDocumentSelection': {
+        // the page's changes first: a selection is made of the text the
+        // document has, and a shadow tree attached in the same task holds
+        // some of it
+        this.flush();
         const points = text(a)
           ? (JSON.parse(text(a)) as [number, number, number, number])
           : null;
