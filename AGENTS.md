@@ -9302,7 +9302,11 @@ scales by their factors and moves by their lengths, as
 turns the box reaches (`reach`); a list it interpolates as matrices is a
 frame from now. And **only an animation in its active phase is paced**: one
 paused, in its delay or filling holds its value, and the delay's end is
-the timeline's own to wake for.
+the timeline's own to wake for. **Its events come of its frames**, so the
+end of the iteration it is in is due whatever it draws (`iterationEdge`),
+and one that started at a paint with no frame due has one at once
+(`startPending`): an animation of empty keyframes, which `pace` answers no
+frame for, told no `animationstart` or `animationend` at all.
 
 **An animation in what draws nothing runs no frame** (`_drawsNothing`,
 through `_skipLifted`): one whose box and every box in it are `visibility`
