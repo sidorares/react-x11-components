@@ -10203,6 +10203,16 @@ large draw on macOS is clipped by whole-pixel rectangles where it can be**
 a glass card's backdrop cost a quarter of a frame. Anything new that
 gives a box a filtered surface of what is under it starts from here.
 
+**A backdrop is read from the nearest backdrop root around the box**
+(`backdropRootOf`, Filter Effects 2, 3.1): an opacity under 1, a filter, a
+mask, a clip path, a backdrop filter, a blend, a view transition name, or
+a `will-change` naming one. Where there is one, only what it holds is
+painted (`paintBackdropRoot`), as its group has it and without its own
+effects, which apply to the backdrop with the rest; the whole document,
+canvas and all, is the root element's. So **anything new that makes a box
+an isolated group of what is under it joins `backdropRootOf`**, or a card
+under a fade inverts the page around the fade.
+
 **What blends meets the stacking context it is in, and nothing behind it**
 (`isolatesBlending`, CSS Compositing 1, 3.2). Every stacking context is an
 isolated group, not only one with `isolation: isolate`, so one that holds a
