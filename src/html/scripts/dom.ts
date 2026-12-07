@@ -1019,6 +1019,8 @@ export function installDom(
       if (arguments.length === 0) {
         throw new TypeError("Failed to construct 'Event': 1 argument required");
       }
+      // a dictionary that is null is an empty one (Web IDL 3.2.18)
+      if (init === null) init = {};
       Object.defineProperty(this, 'isTrusted', TRUSTED_ACCESSOR);
       keptBy(this, '_trusted', false);
       keptBy(this, '_type', String(type));
@@ -1128,13 +1130,35 @@ export function installDom(
       }
       return out;
     }
+    /** DOM 2.5, "initialize": what an event a page made is set up as,
+     *  its flags and its target cleared, as `createEvent`'s takes its
+     *  type. An event being dispatched is left as it is. */
     initEvent(type: string, bubbles = false, cancelable = false): void {
+      if (arguments.length === 0) {
+        throw new TypeError(
+          "Failed to execute 'initEvent' on 'Event': 1 argument required, but only 0 present.",
+        );
+      }
       if (this._phase !== NONE) return;
+      UNINITIALIZED.delete(this);
+      this._stop = false;
+      this._stopNow = false;
+      this._canceled = false;
+      this._trusted = false;
+      this._target = null;
       this._type = String(type);
       this._bubbles = !!bubbles;
       this._cancelable = !!cancelable;
     }
   }
+  /** The events `createEvent` made that no `init…Event()` has set up
+   *  since: DOM's initialized flag, unset, which `dispatchEvent` refuses
+   *  them for. Every other event is initialized as it is constructed. */
+  const UNINITIALIZED = new WeakSet<object>();
+  const uninitialized = <T extends object>(event: T): T => {
+    UNINITIALIZED.add(event);
+    return event;
+  };
   // an interface's constants are its prototype's as well (Web IDL 3.7.3):
   // `event.AT_TARGET` is how a listener asks where it is
   for (const on of [Event, Event.prototype]) {
@@ -1360,7 +1384,18 @@ export function installDom(
       super(type, init);
       this.detail = init.detail ?? null;
     }
-    initCustomEvent(type: string, b: boolean, c: boolean, detail: Any): void {
+    initCustomEvent(
+      type: string,
+      b = false,
+      c = false,
+      detail: Any = null,
+    ): void {
+      if (arguments.length === 0) {
+        throw new TypeError(
+          "Failed to execute 'initCustomEvent' on 'CustomEvent': 1 argument required, but only 0 present.",
+        );
+      }
+      if (this._phase !== NONE) return;
       this.initEvent(type, b, c);
       (this as Any).detail = detail;
     }
@@ -1474,6 +1509,7 @@ export function installDom(
       url: Any = '',
       storageArea: Any = null,
     ): void {
+      if ((this as Any)._phase !== NONE) return;
       (this as Any).initEvent(type, bubbles, cancelable);
       this._key = key === null ? null : str(key);
       this._oldValue = oldValue === null ? null : str(oldValue);
@@ -1858,31 +1894,79 @@ export function installDom(
     }
     return active(windowTarget);
   };
+  /**
+   * `(AddEventListenerOptions or boolean)` as Web IDL reads it, or only
+   * `EventListenerOptions`' `capture` where not `more` (DOM 2.7, "flatten"
+   * and "flatten more"): anything but an object is the capture flag as a
+   * boolean, and an object's members are read in their order, each once,
+   * `passive` left undefined where it is absent. A `signal` that is no
+   * `AbortSignal`, `null` among them, is a `TypeError`.
+   */
+  const listenerOptions = (
+    options: Any,
+    more: boolean,
+  ): {
+    capture: boolean;
+    once: boolean;
+    passive: boolean | undefined;
+    signal: Any;
+  } => {
+    if (options === undefined || options === null) {
+      return { capture: false, once: false, passive: undefined, signal: null };
+    }
+    if (typeof options !== 'object' && typeof options !== 'function') {
+      return {
+        capture: !!options,
+        once: false,
+        passive: undefined,
+        signal: null,
+      };
+    }
+    const capture = !!options.capture;
+    if (!more) {
+      return { capture, once: false, passive: undefined, signal: null };
+    }
+    const once = !!options.once;
+    const passive = options.passive;
+    const signal = options.signal;
+    if (
+      signal !== undefined &&
+      (signal === null || typeof signal !== 'object' || !('aborted' in signal))
+    ) {
+      throw new TypeError(
+        "Failed to execute 'addEventListener' on 'EventTarget': Failed to read the 'signal' property from 'AddEventListenerOptions': Failed to convert value to 'AbortSignal'.",
+      );
+    }
+    return {
+      capture,
+      once,
+      passive: passive === undefined ? undefined : !!passive,
+      signal: signal ?? null,
+    };
+  };
   class EventTarget {
     _listeners: Record<string, Listener[]> = Object.create(null);
     _handlers: Record<string, Any> = Object.create(null);
     addEventListener(type: string, fn: Any, options: Any = {}): void {
       const win = windowCalled(this);
       if (win) return win.addEventListener(type, fn, options);
+      // the options are read before anything else, a null callback's too
+      // (DOM 2.7, "flatten more")
+      const opts = listenerOptions(options, true);
       if (!fn) return;
-      const opts =
-        typeof options === 'boolean' ? { capture: options } : options || {};
       noteHeard(String(type));
       const list = (this._listeners[type] ??= []);
-      const capture = !!opts.capture;
+      const capture = opts.capture;
       if (list.some((l) => l.fn === fn && l.capture === capture)) return;
       const signal = opts.signal;
       if (signal?.aborted) return;
       const listener: Listener = {
         fn,
         capture,
-        once: !!opts.once,
+        once: opts.once,
         // a listener for what scrolls, on what is the whole page, is
         // passive unless it says (DOM 2.7, "default passive value")
-        passive:
-          opts.passive === undefined || opts.passive === null
-            ? defaultPassive(this, String(type))
-            : !!opts.passive,
+        passive: opts.passive ?? defaultPassive(this, String(type)),
         signal,
       };
       list.push(listener);
@@ -1893,8 +1977,7 @@ export function installDom(
     removeEventListener(type: string, fn: Any, options: Any = {}): void {
       const win = windowCalled(this);
       if (win) return win.removeEventListener(type, fn, options);
-      const capture =
-        typeof options === 'boolean' ? options : !!options?.capture;
+      const { capture } = listenerOptions(options, false);
       const list = this._listeners[type];
       if (!list) return;
       const at = list.findIndex(
@@ -1908,6 +1991,14 @@ export function installDom(
       if (!(event instanceof Event) && !eventOfAnotherRealm(event)) {
         throw new TypeError(
           "Failed to execute 'dispatchEvent': parameter 1 is not of type 'Event'.",
+        );
+      }
+      // DOM 2.9: an event being dispatched, or one `createEvent` made that
+      // nothing has set up, is no event to dispatch
+      if (event._phase !== NONE || UNINITIALIZED.has(event)) {
+        throw new DOMException(
+          "Failed to execute 'dispatchEvent' on 'EventTarget': The event is already being dispatched or has not been initialized.",
+          'InvalidStateError',
         );
       }
       event.isTrusted = false;
@@ -31895,8 +31986,10 @@ export function installDom(
     // DOM 4.5: the names it has for each interface, and nothing else
     createEvent(kind: Any): Any {
       const k = str(kind).toLowerCase();
-      if (k === 'beforeunloadevent') return new BeforeUnloadEvent(UNLOADING);
-      if (k === 'textevent') return UI_EVENTS.textEvent('');
+      if (k === 'beforeunloadevent') {
+        return uninitialized(new BeforeUnloadEvent(UNLOADING));
+      }
+      if (k === 'textevent') return uninitialized(UI_EVENTS.textEvent(''));
       const Kind = CREATED_EVENTS[k]?.();
       if (!Kind) {
         throw new DOMException(
@@ -31904,7 +31997,7 @@ export function installDom(
           'NotSupportedError',
         );
       }
-      return new Kind('');
+      return uninitialized(new Kind(''));
     }
     createRange(): Any {
       return rangeIn(this);

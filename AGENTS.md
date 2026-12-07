@@ -6223,6 +6223,17 @@ closes a way out a DOM binding opens by accident:
   made. **Anything new that sets a handler goes through `setHandler`**,
   never `_handlers` itself: written there, the handler has no slot and
   runs before every listener, as it used to.
+- **An event a page made is set up before it is dispatched, and is
+  dispatched once at a time** (`initEvent`, `UNINITIALIZED`, DOM 2.5 and
+  2.9). `createEvent`'s is uninitialized until an `init…Event()` sets it
+  up, which clears its stop and canceled flags as well, and does nothing
+  while it is dispatched; `dispatchEvent` refuses one being dispatched or
+  never set up with an `InvalidStateError`, before it touches `isTrusted`:
+  a listener that dispatched the event it heard had made the user's
+  `DOMContentLoaded` untrusted. **Anything new that makes an event for
+  `createEvent` goes through `uninitialized`**, and anything that reads a
+  listener's options reads them through `listenerOptions`, as Web IDL
+  reads them, whatever the callback is.
 - **What HTML gates on the user's gesture reads the realm's activation.**
   `__event` notes an activation-triggering press or key (`lastActivation`),
   `hasTransientActivation` holds for five seconds after, and
