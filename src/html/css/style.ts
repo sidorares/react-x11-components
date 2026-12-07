@@ -1405,6 +1405,17 @@ export interface ComputedStyle {
   position: 'static' | 'relative' | 'absolute' | 'fixed' | 'sticky';
   float: 'none' | 'left' | 'right';
   clear: 'none' | 'left' | 'right' | 'both';
+  /** `float` and `clear` as they computed where they were written by the
+   *  flow (CSS Logical Properties 1, 2.1), `''` where they were not: what
+   *  `getComputedStyle` reads, `float` and `clear` holding the side they
+   *  come to by the direction of the block they are placed in. */
+  floatLogical: '' | 'inline-start' | 'inline-end';
+  clearLogical: '' | 'inline-start' | 'inline-end';
+  /** The direction of the block container the element is in, which a
+   *  float's `inline-start` and `inline-end` are the sides of: its
+   *  parent's, or past an inline or a `display: contents` parent that
+   *  one's. Worked out from the parent's style alone (`inherit`). */
+  blockDirection: 'ltr' | 'rtl';
   boxSizing: 'content-box' | 'border-box';
   /** `box-decoration-break` (CSS Fragmentation 3, 5.4): how an inline box
    *  that goes on to another line places its background images and
@@ -2512,6 +2523,9 @@ export function initialStyle(look: RootLook, scale = 1): ComputedStyle {
     position: 'static',
     float: 'none',
     clear: 'none',
+    floatLogical: '',
+    clearLogical: '',
+    blockDirection: 'ltr',
     boxSizing: 'content-box',
     boxDecorationBreak: 'slice',
     lineClamp: null,
@@ -2910,6 +2924,10 @@ export function inherit(
   out.lineBreak = parent.lineBreak;
   out.textWrapStyle = parent.textWrapStyle;
   out.direction = parent.direction;
+  out.blockDirection =
+    parent.display === 'inline' || parent.display === 'contents'
+      ? parent.blockDirection
+      : parent.direction;
   out.writingMode = parent.writingMode;
   out.textOrientation = parent.textOrientation;
   out.textCombineUpright = parent.textCombineUpright;
@@ -3953,24 +3971,33 @@ export function applyDeclaration(
       return;
     }
     case 'float': {
+      // `inline-start` and `inline-end` are the sides of the block the box
+      // is placed in, whatever direction its parent or it itself has
       const v = value.toLowerCase();
-      if (v === 'left' || v === 'right' || v === 'none') style.float = v;
-      // `inline-start`/`inline-end` are the logical spellings; the box tree
-      // has the direction, so resolve them there rather than losing them.
-      else if (v === 'inline-start')
-        style.float = style.direction === 'rtl' ? 'right' : 'left';
-      else if (v === 'inline-end')
-        style.float = style.direction === 'rtl' ? 'left' : 'right';
+      if (v === 'left' || v === 'right' || v === 'none') {
+        style.float = v;
+        style.floatLogical = '';
+      } else if (v === 'inline-start' || v === 'inline-end') {
+        style.float =
+          (v === 'inline-start') === (style.blockDirection === 'rtl')
+            ? 'right'
+            : 'left';
+        style.floatLogical = v;
+      }
       return;
     }
     case 'clear': {
       const v = value.toLowerCase();
-      if (v === 'left' || v === 'right' || v === 'both' || v === 'none')
+      if (v === 'left' || v === 'right' || v === 'both' || v === 'none') {
         style.clear = v;
-      else if (v === 'inline-start')
-        style.clear = style.direction === 'rtl' ? 'right' : 'left';
-      else if (v === 'inline-end')
-        style.clear = style.direction === 'rtl' ? 'left' : 'right';
+        style.clearLogical = '';
+      } else if (v === 'inline-start' || v === 'inline-end') {
+        style.clear =
+          (v === 'inline-start') === (style.blockDirection === 'rtl')
+            ? 'right'
+            : 'left';
+        style.clearLogical = v;
+      }
       return;
     }
     case 'line-clamp': {
@@ -12166,6 +12193,125 @@ export function physicalSide(
 }
 
 /**
+ * Whether a property is a shorthand: one that sets all some other property
+ * sets and more — `margin` of `margin-left`, `border-left` of
+ * `border-left-width` — by the fields of the computed style each sets
+ * (`animatedFields`); a logical one is what the physical ones it stands for
+ * are, and one of an axis is. What a script's keyframe orders its
+ * properties by, a longhand over a shorthand (Web Animations 1, 5.3.4).
+ */
+export function isShorthandProperty(name: string): boolean {
+  if (Object.hasOwn(LOGICAL, name)) {
+    return (
+      LOGICAL[name].kind === 'axis' ||
+      physicalNames(name, false, 'horizontal-tb')!.some(isShorthandProperty)
+    );
+  }
+  SHORTHAND_NAMES ??= shorthandNames();
+  return SHORTHAND_NAMES.has(PREFIXED_ALIASES[name] ?? name);
+}
+
+let SHORTHAND_NAMES: ReadonlySet<string> | null = null;
+
+function shorthandNames(): ReadonlySet<string> {
+  const sets: [string, ReadonlySet<string>][] = [];
+  for (const name of [
+    ...Object.keys(INHERIT_TARGETS),
+    ...Object.keys(COLOR_PROPS),
+  ]) {
+    const fields = animatedFields(name);
+    if (fields?.length) sets.push([name, new Set(fields)]);
+  }
+  const out = new Set<string>();
+  for (const [name, fields] of sets) {
+    if (fields.size < 2) continue;
+    for (const [other, inner] of sets) {
+      if (
+        other !== name &&
+        inner.size < fields.size &&
+        [...inner].every((f) => fields.has(f))
+      ) {
+        out.add(name);
+        break;
+      }
+    }
+  }
+  return out;
+}
+
+/** Whether a property is a logical one (CSS Logical Properties 1), which
+ *  stands for physical ones by the element's writing mode and direction. */
+export function isLogicalProperty(name: string): boolean {
+  return Object.hasOwn(LOGICAL, name);
+}
+
+/**
+ * The physical properties a logical property stands for in a writing mode
+ * and a direction (CSS Logical Properties 1): `margin-block` is
+ * `margin-top` and `margin-bottom` across the page, `block-size` is
+ * `height`. Null for a name that is no logical property's. What a
+ * transition on a logical property runs on, by the element's own writing
+ * mode and direction (CSS Logical Properties 1, 4).
+ */
+export function physicalNames(
+  name: string,
+  rtl: boolean,
+  mode: WritingMode,
+): string[] | null {
+  const logical = LOGICAL[name];
+  if (!logical) return null;
+  switch (logical.kind) {
+    case 'side':
+      return [logical.physical(physicalSide(logical.side, rtl, mode))];
+    case 'size':
+      return [mode === 'horizontal-tb' ? logical.physical : logical.vertical];
+    case 'corner': {
+      const block = physicalSide(`block-${logical.block}`, rtl, mode);
+      const inline = physicalSide(`inline-${logical.inline}`, rtl, mode);
+      const across = block === 'top' || block === 'bottom';
+      return [
+        logical.physical(across ? `${block}-${inline}` : `${inline}-${block}`),
+      ];
+    }
+    default:
+      return [
+        logical.physical(physicalSide(`${logical.axis}-start`, rtl, mode)),
+        logical.physical(physicalSide(`${logical.axis}-end`, rtl, mode)),
+      ];
+  }
+}
+
+/**
+ * A logical declaration as the physical ones it stands for in a writing
+ * mode and a direction, each with its part of the value: what a CSS
+ * animation's `getKeyframes()` lists for a frame that sets one. Null for a
+ * name that is no logical property's; a two-value shorthand's value that
+ * is not one or two parts is given to both sides as it is.
+ */
+export function physicalDeclarations(
+  name: string,
+  value: string,
+  rtl: boolean,
+  mode: WritingMode,
+): [string, string][] | null {
+  const logical = LOGICAL[name];
+  const names = physicalNames(name, rtl, mode);
+  if (!logical || !names) return null;
+  if (names.length === 1) return [[names[0], value]];
+  const parts =
+    logical.kind === 'axis' &&
+    !logical.same &&
+    !CSS_WIDE.has(value.toLowerCase())
+      ? splitValue(value)
+      : [value];
+  const [start, end] = parts.length === 2 ? parts : [value, value];
+  return [
+    [names[0], start],
+    [names[1], end],
+  ];
+}
+
+/**
  * A logical declaration, as the physical ones it stands for. The direction
  * is the element's as far as the cascade has got: its parent's, or one it
  * set itself earlier in cascade order, which is where HTML's `dir` puts it.
@@ -13650,8 +13796,8 @@ const INHERIT_TARGETS: Record<string, readonly (keyof ComputedStyle)[]> = {
   right: ['right'],
   bottom: ['bottom'],
   left: ['left'],
-  float: ['float'],
-  clear: ['clear'],
+  float: ['float', 'floatLogical'],
+  clear: ['clear', 'clearLogical'],
   overflow: ['overflowX', 'overflowY'],
   clip: ['clip'],
   'clip-path': ['clipPath'],
@@ -13916,7 +14062,6 @@ const UNASKED = new Set([
   'box-shadow-position',
   'box-shadow-spread',
   'caret-color',
-  'column-rule-inset',
   'content',
   'continue',
   'counter-increment',
@@ -13932,9 +14077,7 @@ const UNASKED = new Set([
   'outline-color',
   'outline-offset',
   'quotes',
-  'row-rule-inset',
   'ruby-merge',
-  'rule-inset',
   'text-align',
   'text-align-all',
   'text-decoration',

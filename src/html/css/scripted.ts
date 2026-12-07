@@ -30,6 +30,7 @@ import type {
 } from './animation.js';
 import { keyframeDeclaration } from './parse.js';
 import type { Declaration, Keyframe, KeyframesRule } from './parse.js';
+import { isLogicalProperty, isShorthandProperty } from './style.js';
 import { animatedWillChange, animatesInherited } from './timeline.js';
 import type { Sample } from './timeline.js';
 
@@ -229,6 +230,11 @@ export function readEffect(
       const d = keyframeDeclaration(name, value);
       if (d) declarations.push(d);
     }
+    // the realm lists them in code-point order of their names, and where
+    // two set one thing the one that wins comes last in the frame's cascade
+    if (declarations.length > 1) {
+      declarations.sort((a, b) => precedence(a.prop) - precedence(b.prop));
+    }
     // the easing to the next frame, linear where it says none (Web
     // Animations 1, 6.6.1): an easing that is not one is linear too
     // and how it composites: its own where it says, else the effect's
@@ -250,6 +256,21 @@ export function readEffect(
     rule: { name: '', prefixed: false, frames, media: null, layer: null },
     timing,
   };
+}
+
+/**
+ * Where a frame's declaration goes among the others, the lowest first:
+ * where two of a keyframe's properties set one thing, a longhand wins over
+ * a shorthand and a physical property over a logical one (Web Animations
+ * 1, 5.3.4, "calculating computed keyframes"), so `margin` wins over
+ * `margin-inline`, `margin-inline-start` over `margin` and `height` over
+ * `block-size`. Of two alike, the order the realm gives, which is their
+ * names' code-point order.
+ */
+function precedence(prop: string): number {
+  return (
+    (isShorthandProperty(prop) ? 0 : 2) + (isLogicalProperty(prop) ? 0 : 1)
+  );
 }
 
 const FILLS = new Set(['none', 'forwards', 'backwards', 'both', 'auto']);

@@ -1493,8 +1493,8 @@ function cssomAt(
     float:
       style.position === 'absolute' || style.position === 'fixed'
         ? 'none'
-        : style.float,
-    clear: style.clear,
+        : style.floatLogical || style.float,
+    clear: style.clearLogical || style.clear,
     visibility: style.visibility,
     opacity: float6(style.opacity),
     zoom: num(style.zoom),

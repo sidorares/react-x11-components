@@ -106,6 +106,7 @@ import {
 } from '../svg.js';
 import type { IntrinsicSize } from '../svg.js';
 import type { BoxShadow, ComputedStyle, Gradient } from '../css/style.js';
+import type { FilterFunction } from '../css/filter.js';
 import type { GridLines } from './grid-lines.js';
 
 export type BoxKind =
@@ -7789,6 +7790,13 @@ function breakInlines(box: Box): void {
   let next: Box[] | null = null;
   for (let i = 0; i < box.children.length; i += 1) {
     const child = box.children[i];
+    if (child.kind === 'inline') {
+      const lent: [Box, FilterFunction[]][] = [];
+      filterFloats(child, null, lent);
+      if (lent.length && !placesOutside(child)) {
+        for (const [float, filter] of lent) lendFilter(float, filter);
+      }
+    }
     const pieces =
       child.kind === 'inline' && holdsBlock(child) ? breakAround(child) : null;
     if (!pieces) {
@@ -7879,7 +7887,69 @@ function breakAround(inline: Box): Box[] | null {
       FADED_BLOCKS.set(block, (FADED_BLOCKS.get(block) ?? 1) * fade);
     }
   }
+  const filter = inline.style.filter;
+  if (
+    filter !== null &&
+    !blocks.some(placesOutside) &&
+    !pieces.some(placesOutside)
+  ) {
+    for (const block of blocks) lendFilter(block, filter);
+  }
   return out;
+}
+
+/**
+ * A filter on an inline box applies to all it holds (Filter Effects 1, 2),
+ * which is drawn on its block's lines but for what stands outside them: a
+ * block that broke it (`breakAround`) and a float in it, each painted by
+ * its own box. Each is drawn under the filters of the inline boxes around
+ * it after its own, innermost first, as a style of its own with the list
+ * at its end: in a filtered link, a block was drawn sharp.
+ */
+function lendFilter(box: Box, filter: FilterFunction[]): void {
+  const style = copyStyle(box.style);
+  style.filter = box.style.filter ? [...box.style.filter, ...filter] : filter;
+  box.style = style;
+}
+
+/** The floats an inline box holds, at any depth of inline box, each with
+ *  the filters of the inline boxes around it, to be lent them
+ *  (`lendFilter`). */
+function filterFloats(
+  inline: Box,
+  around: FilterFunction[] | null,
+  lent: [Box, FilterFunction[]][],
+): void {
+  const own = inline.style.filter;
+  const here = own ? (around ? [...own, ...around] : own) : around;
+  for (const child of inline.children) {
+    if (child.kind === 'inline') filterFloats(child, here, lent);
+    else if (here && child.isFloat) lent.push([child, here]);
+  }
+}
+
+/**
+ * Whether a box holds something positioned that a box outside it places:
+ * an absolute box with nothing positioned between, or a fixed one, taken
+ * for placed outside whatever is between. What an inline box with a filter
+ * places is its own layer, painted with it (CSS 2.1 10.1, item 4), and a
+ * block or a float lent the filter is a layer of what is around the inline
+ * box, painted after it and over what it places: so where the inline box
+ * places something, nothing it holds is lent the filter, and all of it is
+ * drawn as it was.
+ */
+function placesOutside(box: Box): boolean {
+  const stack: [Box, boolean][] = [[box, false]];
+  for (let at = stack.pop(); at; at = stack.pop()) {
+    const [holder, positioned] = at;
+    for (const child of holder.children) {
+      const position = child.style.position;
+      if (position === 'fixed') return true;
+      if (position === 'absolute' && !positioned) return true;
+      stack.push([child, positioned || position !== 'static']);
+    }
+  }
+  return false;
 }
 
 /** Whether a style names an image for its box to be drawn with: a

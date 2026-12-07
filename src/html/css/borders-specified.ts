@@ -251,7 +251,35 @@ function colorLonghand(value: string): string | null | undefined {
     : c;
 }
 
-const LONGHAND = /^border-(top|right|bottom|left)-(width|style|color)$/;
+const LONGHAND =
+  /^border-(top|right|bottom|left|block-start|block-end|inline-start|inline-end)-(width|style|color)$/;
+/** A flow-relative axis's border, or one of its kinds: `border-block`,
+ *  `border-inline-width` (CSS Logical Properties 1, 4.4), each its start's
+ *  and its end's. */
+const AXIS = /^border-(block|inline)(?:-(width|style|color))?$/;
+/** A flow-relative side's border: `border-block-start`. */
+const LOGICAL_SIDE = /^border-(?:block|inline)-(?:start|end)$/;
+/** How a kind of border is read. */
+const READ = {
+  width: (t: string) => widthSpecified(t),
+  style: (t: string) => styleSpecified(t),
+  color: (t: string) => colorSpecified(t),
+} as const;
+type Kind = keyof typeof READ;
+/** An axis's two values, the end the start where it is left out. */
+function pairOf(
+  value: string,
+  read: (t: string) => string | null,
+): [string, string] | null {
+  const words = splitValue(value.trim()).filter(Boolean);
+  if (!words.length || words.length > 2) return null;
+  const v = words.map(read);
+  if (v.some((w) => w === null)) return null;
+  return [v[0]!, v[1] ?? v[0]!];
+}
+/** Two sides as few as say them. */
+const pairText = ([a, b]: readonly string[]): string =>
+  a === b ? a : `${a} ${b}`;
 const CORNER = /^border-(top|bottom)-(left|right)-radius$/;
 
 /** A border property as `el.style` keeps it; undefined for a name this is
@@ -275,6 +303,15 @@ export function borderSpecified(
   if (CORNER.test(name)) {
     const c = cornerOf(v);
     return c && cornerText(c);
+  }
+  const axis = AXIS.exec(name);
+  if (axis && axis[2]) {
+    const p = pairOf(v, READ[axis[2] as Kind]);
+    return p && pairText(p);
+  }
+  if (axis || LOGICAL_SIDE.test(name)) {
+    const l = lineOf(v);
+    return l && lineText(l);
   }
   // a border image's longhands as its shorthand sets them; a math function,
   // and what this does not read, kept as written for the cascade to judge
@@ -538,6 +575,14 @@ function namesOf(name: string): string[] {
     case 'border-image':
       return IMAGE_RESET.map(([n]) => n);
   }
+  const axis = AXIS.exec(name);
+  if (axis) {
+    const ends = (kind: string) =>
+      ['start', 'end'].map((end) => `border-${axis[1]}-${end}-${kind}`);
+    return axis[2]
+      ? ends(axis[2])
+      : [...ends('width'), ...ends('style'), ...ends('color')];
+  }
   return ['width', 'style', 'color'].map((k) => `${name}-${k}`);
 }
 const SHORTHANDS = new Set([
@@ -551,6 +596,14 @@ const SHORTHANDS = new Set([
   'border-color',
   'border-radius',
   '-webkit-border-radius',
+  ...['block', 'inline'].flatMap((axis) => [
+    `border-${axis}`,
+    `border-${axis}-start`,
+    `border-${axis}-end`,
+    `border-${axis}-width`,
+    `border-${axis}-style`,
+    `border-${axis}-color`,
+  ]),
 ]);
 function longhandsOf(name: string, value: string): [string, string][] | null {
   const four = (
@@ -586,6 +639,42 @@ function longhandsOf(name: string, value: string): [string, string][] | null {
           [`${name}-width`, l[0]],
           [`${name}-style`, l[1]],
           [`${name}-color`, l[2]],
+        ]
+      );
+    }
+    case 'border-block':
+    case 'border-inline': {
+      const l = lineOf(value);
+      if (!l) return null;
+      const names = namesOf(name);
+      return names.map((n, i) => [n, l[Math.floor(i / 2)]]);
+    }
+    case 'border-block-start':
+    case 'border-block-end':
+    case 'border-inline-start':
+    case 'border-inline-end': {
+      const l = lineOf(value);
+      return (
+        l && [
+          [`${name}-width`, l[0]],
+          [`${name}-style`, l[1]],
+          [`${name}-color`, l[2]],
+        ]
+      );
+    }
+    case 'border-block-width':
+    case 'border-block-style':
+    case 'border-block-color':
+    case 'border-inline-width':
+    case 'border-inline-style':
+    case 'border-inline-color': {
+      const kind = name.slice(name.lastIndexOf('-') + 1) as Kind;
+      const p = pairOf(value, READ[kind]);
+      const [start, end] = namesOf(name);
+      return (
+        p && [
+          [start, p[0]],
+          [end, p[1]],
         ]
       );
     }
@@ -650,11 +739,34 @@ function composed(
     case 'border-top':
     case 'border-right':
     case 'border-bottom':
-    case 'border-left': {
+    case 'border-left':
+    case 'border-block-start':
+    case 'border-block-end':
+    case 'border-inline-start':
+    case 'border-inline-end': {
       const v = ['width', 'style', 'color'].map((k) =>
         longhand(`${name}-${k}`),
       );
       return v.some((x) => x === null) ? '' : lineText(v as string[]);
+    }
+    case 'border-block-width':
+    case 'border-block-style':
+    case 'border-block-color':
+    case 'border-inline-width':
+    case 'border-inline-style':
+    case 'border-inline-color': {
+      const v = namesOf(name).map(longhand);
+      return v.some((x) => x === null) ? '' : pairText(v as string[]);
+    }
+    case 'border-block':
+    case 'border-inline': {
+      // one line for both ends, or none
+      const v = namesOf(name).map(longhand);
+      if (v.some((x) => x === null)) return '';
+      for (let i = 0; i < v.length; i += 2) {
+        if (v[i] !== v[i + 1]) return '';
+      }
+      return lineText([v[0]!, v[2]!, v[4]!]);
     }
     case 'border': {
       const sides = ['width', 'style', 'color'].map((k) => four(k));

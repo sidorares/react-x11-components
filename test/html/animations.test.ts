@@ -18,6 +18,7 @@ import {
 } from '../../src/html/css/animation.js';
 import type { Timing } from '../../src/html/css/animation.js';
 import { blend } from '../../src/html/css/color.js';
+import { readEffect } from '../../src/html/css/scripted.js';
 import {
   addField,
   interpolateField,
@@ -459,6 +460,73 @@ test('an animation runs its frames as time passes, and is over at its end', asyn
   // filling nothing, it leaves the element's own value
   assert.strictEqual(doc.style('a').opacity, 0.8);
   assert.strictEqual(doc.clock.pending, false, 'no frame is asked for');
+});
+
+test('a logical property in a @keyframes runs on the physical ones it stands for by the element’s writing mode and direction, and meets them in one track', async (t) => {
+  const doc = await running(
+    t,
+    '<style>@keyframes grow { from { block-size: 0; margin-inline-start: 0 }' +
+      ' to { block-size: 100px; margin-inline-start: 100px } }' +
+      '@keyframes mixed { from { block-size: 200px } to { height: 300px } }' +
+      'div { width: 0; height: 0; animation: grow 160ms linear }' +
+      '#b { direction: rtl; writing-mode: vertical-rl }' +
+      '#c { animation-name: mixed }</style>' +
+      '<div id="a"></div><div id="b"></div><div id="c"></div>',
+  );
+  await doc.at(80);
+  const a = doc.style('a');
+  assert.deepStrictEqual(
+    [a.height, a.width, a.marginLeft, a.marginRight],
+    [50, 0, 50, 0],
+    'down the page, from the left',
+  );
+  // in vertical-rl the block axis runs across, and a right-to-left line
+  // starts at the bottom
+  const b = doc.style('b');
+  assert.deepStrictEqual(
+    [b.width, b.height, b.marginBottom, b.marginTop],
+    [50, 0, 50, 0],
+    'across, from the bottom',
+  );
+  // block-size at 0 and height at 1 are one track of height between them
+  assert.strictEqual(doc.style('c').height, 250);
+});
+
+test('a script’s keyframe puts a longhand over a shorthand and a physical property over a logical one, whatever order their names come in', () => {
+  const effect = readEffect(
+    JSON.stringify([
+      '',
+      [
+        [
+          0,
+          'linear',
+          [
+            ['bottom', '1px'],
+            ['height', '2px'],
+            ['inset', '3px'],
+            ['margin', '4px'],
+            ['margin-inline', '5px'],
+            ['margin-inline-start', '6px'],
+            ['block-size', '7px'],
+          ],
+        ],
+      ],
+      [0, 0, 'none', 0, 1, 1000, 'normal', 'linear', 'replace', 'replace'],
+    ]),
+  )!;
+  assert.deepStrictEqual(
+    effect.rule.frames[0].declarations.map((d) => d.prop),
+    [
+      // logical shorthands, then physical, then the longhands so
+      'margin-inline',
+      'inset',
+      'margin',
+      'margin-inline-start',
+      'block-size',
+      'bottom',
+      'height',
+    ],
+  );
 });
 
 test('an animation starts at the paint that first shows it, however long before that its style was worked out', async (t) => {

@@ -973,6 +973,36 @@ metric(
 );
 
 metric(
+  "an outside marker stands before the line a float beside its item shortens, an empty item's and an image's as much as one with text",
+  async () => {
+    // CSS 2.1 12.5.1, as Chrome sets it: the line box starts past the
+    // float, and the marker is outside the line box (WPT's CSS2
+    // list-style-*-applies-to-017)
+    const { node } = await render(
+      '<style>body{margin:0}li{margin:0}.f{width:96px;height:40px}</style>' +
+        '<div class="f" style="float:left"></div>' +
+        '<ul style="margin:0;padding:0"><li id="a"></li><li id="b">x</li>' +
+        '<li id="c" style="list-style-image:linear-gradient(red,red)"></li>' +
+        '</ul><ul style="margin:0;padding:0;clear:both"><li id="d"></li></ul>' +
+        '<div class="f" style="float:right"></div>' +
+        '<ul dir="rtl" style="margin:0;padding:0"><li id="e"></li></ul>' +
+        '<ul dir="rtl" style="margin:0;padding:0;clear:both"><li id="f"></li></ul>',
+      400,
+    );
+    const el = view(node);
+    type Marked = LaidBox & { marker: { x: number } | null };
+    const x = (id: string) => (boxOf(el, id) as Marked).marker!.x;
+    // where nothing floats beside it, off the item's border box
+    assert.ok(x('d') < 0, `${x('d')}`);
+    for (const id of ['a', 'b']) {
+      assert.ok(Math.abs(x(id) - (x('d') + 96)) < 0.5, `${id}: ${x(id)}`);
+    }
+    assert.ok(x('c') > 80 && x('c') < 96, `an image: ${x('c')}`);
+    assert.ok(Math.abs(x('e') - (x('f') - 96)) < 0.5, `rtl: ${x('e')}`);
+  },
+);
+
+metric(
   'a relatively positioned ::before moves, in a document where nothing else does',
   async () => {
     // the pass that moves relative boxes runs only where the build found
