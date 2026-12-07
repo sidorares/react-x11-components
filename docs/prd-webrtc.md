@@ -620,14 +620,12 @@ PRs. This is five to ten times as much work. Most of it is in 1 and 4.
 
 ## Open questions
 
-- **H.264.** No published libav.js build encodes it. RFC 7742 asks a
-  browser for VP8 and H.264 both, and one test needs H.264 simulcast.
-  - A custom libav.js build with OpenH264 is possible. Cisco's patent
-    coverage applies only to Cisco's own binaries, though, so building it
-    ourselves is a licensing question, not a technical one.
-  - Until it is settled, H.264 is negotiated in SDP only where that is
-    honest (receive-only nowhere, since nothing decodes it), and its tests
-    are left.
+- **H.264.** No published libav.js build encodes it, and a build of our
+  own with OpenH264 would not be covered by Cisco's royalties, which are for
+  Cisco's binaries alone. It is designed in
+  [H.264, H.265 and AV1 through the platform's codecs](prd-platform-codecs.md):
+  VideoToolbox and Media Foundation as core's rungs, Cisco's OpenH264 binary
+  through a host seam on Linux, and why node-av, a GPL build, is not one.
 - **werift's semantics, case by case.** Listed in "Where werift differs,
   case by case" above, with which side corrects each. The ones left for
   werift are upstream issues to file.
