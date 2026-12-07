@@ -8241,6 +8241,9 @@ answered with a guess (see `local()` above), and it reaches a widget's
 `fontFamily` as written.
 And a rule's `font-feature-settings` is the face's features (`FontFaceRule.features`, `FaceSetting.features`), handed over in the same layer with the run's own over them (`overFeatures`), since what the text's style asks for wins (CSS Fonts 4, 7.2).
 The pair is one object, as the engine tells runs apart by theirs: **anything new that sets a run's `features` below the cache keeps them an object a value.**
+Letters spaced apart take no optional ligature, which comes between the two (CSS Fonts 4, 6.12: default, `@font-face`, `font-variant`, letter spacing, `font-feature-settings`).
+ntk turns `liga`, `clig`, `dlig` and `hlig` off under whatever features it is handed, so what it is handed says so: `featuresOf` writes 0 for each `font-variant-ligatures` turned on, and `unligated` for each a face's rule did, and only the style's `font-feature-settings` puts one back.
+**Anything new that hands a letter-spaced run features asks `OPTIONAL_LIGATURES` first.**
 
 **An element's `font-size-adjust` sets its text at a size of its own, and
 nothing an `em` reads** (CSS Fonts 5, 2.5; `ComputedStyle.textSize`).

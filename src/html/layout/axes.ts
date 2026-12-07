@@ -39,6 +39,7 @@ import type {
   Slant,
   TextPiece,
 } from '../fonts.js';
+import { OPTIONAL_LIGATURES } from './inline.js';
 import type { DocumentRun, FaceMetrics, FontsLike } from './inline.js';
 import { withLayout } from './shaping.js';
 
@@ -164,9 +165,16 @@ export function fontAxes(engine: FontsLike, faces: FaceSettings): FontsLike {
             // the face's features, and over them the run's own, which its
             // style asked for (CSS Fonts 4, 7.2)
             if (setting.features) {
+              // and letters spaced apart take none of its optional
+              // ligatures, which only the style's own settings put back
+              // (CSS Fonts 4, 6.12)
+              const face =
+                (run.letterSpacing ?? style.letterSpacing)
+                  ? unligated(setting.features)
+                  : setting.features;
               set.features = run.features
-                ? overFeatures(setting.features, run.features)
-                : setting.features;
+                ? overFeatures(face, run.features)
+                : face;
             }
             const scale = metrics?.scale ?? 1;
             if (scale !== 1 && typeof size === 'number') {
@@ -230,6 +238,27 @@ type Features = Readonly<Record<string, number>>;
 /** What a face's features and a run's come to, one object for the pair:
  *  the engine tells runs apart by their objects. */
 const FEATURES = new WeakMap<Features, WeakMap<Features, Features>>();
+
+/** A face's features with its optional ligatures off, one object a face's
+ *  (`overFeatures`' reason): what letter spacing leaves of them. */
+const UNLIGATED = new WeakMap<Features, Features>();
+
+function unligated(face: Features): Features {
+  let off = UNLIGATED.get(face);
+  if (!off) {
+    let changed = false;
+    const out: Record<string, number> = { ...face };
+    for (const tag in out) {
+      if (OPTIONAL_LIGATURES.has(tag) && out[tag] !== 0) {
+        out[tag] = 0;
+        changed = true;
+      }
+    }
+    off = changed ? Object.freeze(out) : face;
+    UNLIGATED.set(face, off);
+  }
+  return off;
+}
 
 function overFeatures(face: Features, run: Features): Features {
   let byRun = FEATURES.get(face);
