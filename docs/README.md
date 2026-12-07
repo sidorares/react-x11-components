@@ -113,7 +113,9 @@ parts.
   `noopener` and names, blocking, and what is left out.
 - [Cross-origin isolation](prd-cross-origin-isolation.md) — design: when
   `crossOriginIsolated` and shared memory across threads can be true, what
-  a tab's process holds that rules it out today, and the order of work.
+  a tab's process holds that rules it out today, the conformance runner as
+  the one host that may grant it now, the WPT tests it would unlock, and the
+  order of work.
 - [Scripts in the browser example](prd-html-scripts.md) — investigation:
   a page's JavaScript in a hardened `node:vm` context in the tab's pane,
   with a DOM facade bridged by id to `<Html>`'s own tree. It covers what
@@ -128,6 +130,11 @@ parts.
   and libav.js's VP8, VP9 and Opus as optional peers behind a seam that
   connects nothing by default, with the spikes' timings; why native
   libwebrtc is not the plan; and the work split into five loops.
+- [H.264, H.265 and AV1 through the platform's codecs](prd-platform-codecs.md)
+  — design: the codecs WPT asks for and what each test needs, a codec
+  provider per rung (VideoToolbox, Media Foundation, Cisco's OpenH264,
+  libav.js), RFC 6184's negotiation and level fitting, and the issues to
+  file upstream.
 - [WebGPU in `<Html scripts>`](prd-webgpu.md) — investigation: what each
   backend has to stand WebGPU on (no core GL has compute), Dawn's `webgpu`
   and the wgpu packages as engines and what they cost, the WGSL compilers on

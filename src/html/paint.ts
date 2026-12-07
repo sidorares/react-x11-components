@@ -123,8 +123,10 @@ import {
   drawnThrough,
   invert,
   mapRect,
+  matrixOf,
   multiply,
   outOfPlane,
+  parseTransform,
   transformed,
 } from './css/transform.js';
 import type { Matrix, Placed } from './css/transform.js';
@@ -11783,6 +11785,53 @@ function documentIds(box: Box): Map<string, Element> | null {
  * by its own `clip-rule`, the first one's taken for all. Null for an id
  * that names no `<clipPath>`.
  */
+/** What a length in a `<clipPath>`'s `style` is read against: its user
+ *  units, with nothing around it to say more. */
+const CLIP_UNITS = {
+  em: 16,
+  rem: 16,
+  vw: 3,
+  vh: 1.5,
+  scale: 1,
+  effectiveZoom: 1,
+} as Parameters<typeof parseTransform>[1];
+
+/**
+ * A `<clipPath>`'s own transform: the `transform` property in its `style`,
+ * which a page's script sets (`clip.style.transform`), over its attribute,
+ * which is the property's presentation hint (CSS Masking 1, 8.2; CSS
+ * Transforms 1, 7). Read from the attribute alone, a clip a script scaled
+ * cut the box to the square it was before. Null for none.
+ */
+function clipTransformOf(source: Element): Matrix | null {
+  const style = source.attribs.style;
+  const m = style?.includes('transform')
+    ? /(?:^|;)\s*transform\s*:\s*([^;]*)/i.exec(style)
+    : null;
+  if (m) {
+    const list = parseTransform(
+      m[1].replace(/!\s*important\s*$/i, ''),
+      CLIP_UNITS,
+    );
+    if (list === null) return null;
+    if (list) {
+      return matrixOf(
+        {
+          transform: list,
+          translate: null,
+          rotate: null,
+          scale: null,
+          perspective: null,
+          motion: null,
+        } as Parameters<typeof matrixOf>[0],
+        0,
+        0,
+      );
+    }
+  }
+  return svgTransformMatrix(source.attribs.transform ?? '');
+}
+
 function clipSourceOf(
   box: Box,
   url: { id: string; scale: number },
@@ -11803,7 +11852,7 @@ function clipSourceOf(
   // the `<clipPath>`'s own transform, and each shape's within it, in its
   // user units (CSS Masking 1, 8.2): a polygon of a hundred units scaled by
   // `scale(0.01)` into a box's fractions was a hundred boxes wide
-  const own = svgTransformMatrix(source.attribs.transform ?? '');
+  const own = clipTransformOf(source);
   for (const child of source.children) {
     if (!(child as Element).attribs) continue;
     const el = child as Element;
@@ -19787,6 +19836,11 @@ function drawingFilterPainter(box: Box, options: PaintOptions): FilterPainter {
     };
     const store = options.filters;
     const t = ctx.getTransform?.();
+    if (!job.list.length) {
+      if (t && ctx.setTransform) drawnAlone(ctx, job, t, options, source);
+      else source(on);
+      return;
+    }
     if (!store || !options.surface || !ctx.drawImage || !t || !ctx.setTransform)
       return;
     const matrix: Matrix = [t.a, t.b, t.c, t.d, t.e, t.f];
@@ -19837,6 +19891,7 @@ function drawingFilterPainter(box: Box, options: PaintOptions): FilterPainter {
     if (
       job.list.length === 1 &&
       graphs.size === 1 &&
+      !job.blend &&
       !job.imageIds.length &&
       drawGraphed(
         ctx,
@@ -19995,9 +20050,105 @@ function drawingFilterPainter(box: Box, options: PaintOptions): FilterPainter {
     if (colour.alpha < 1 && typeof ctx.globalAlpha === 'number') {
       ctx.globalAlpha *= colour.alpha;
     }
+    const op = job.blend ? compositeOp(ctx, job.blend) : null;
+    if (op) ctx.globalCompositeOperation = op;
     ctx.drawImage(out, 0, 0, r.width, r.height, r.x, r.y, r.width, r.height);
     ctx.restore!();
   };
+}
+
+/**
+ * An element of a drawing that blends, unfiltered, or a group that keeps
+ * what blends in it to itself (`DrawingFilter`'s `blend` and `isolate`):
+ * drawn alone on a surface around its box, in the device pixels its user
+ * space is drawn at, and the surface drawn over what is under it with its
+ * mode, at the opacity the group around its object has. What blends in a
+ * group drawn so is drawn on the group's surface, and meets what the group
+ * drew before it and nothing behind the group (CSS Compositing 1, 3.3). A
+ * surface is the box a tenth wider each way, as a filter's region is where
+ * it says none, and some pixels more for a stroke, which no box holds.
+ * Drawn as it is where the context takes no such mode, or no surface is to
+ * be had: the headless mock.
+ */
+function drawnAlone(
+  ctx: PaintContext & {
+    setTransform?(
+      a: number,
+      b: number,
+      c: number,
+      d: number,
+      e: number,
+      f: number,
+    ): void;
+  },
+  job: DrawingFilter,
+  t: { a: number; b: number; c: number; d: number; e: number; f: number },
+  options: PaintOptions,
+  source: (on: unknown) => void,
+): void {
+  const op = job.blend ? compositeOp(ctx, job.blend) : null;
+  if ((job.blend && !op) || !options.surface || !ctx.drawImage) {
+    source(ctx);
+    return;
+  }
+  const b = drawingBox(job, options) ?? {
+    x: 0,
+    y: 0,
+    width: job.viewport[0],
+    height: job.viewport[1],
+  };
+  const m = mapRect(
+    [t.a, t.b, t.c, t.d, t.e, t.f],
+    b.x - b.width * 0.1,
+    b.y - b.height * 0.1,
+    b.width * 1.2,
+    b.height * 1.2,
+  );
+  const STROKE_PX = 16;
+  let x0 = Math.floor(m.x) - STROKE_PX;
+  let y0 = Math.floor(m.y) - STROKE_PX;
+  let x1 = Math.ceil(m.x + m.width) + STROKE_PX;
+  let y1 = Math.ceil(m.y + m.height) + STROKE_PX;
+  const damage = options.damage;
+  if (damage) {
+    x0 = Math.max(x0, Math.floor(damage.x));
+    y0 = Math.max(y0, Math.floor(damage.y));
+    x1 = Math.min(x1, Math.ceil(damage.x + damage.width));
+    y1 = Math.min(y1, Math.ceil(damage.y + damage.height));
+  }
+  const w = x1 - x0;
+  const h = y1 - y0;
+  if (!(w > 0 && h > 0)) return;
+  if (w > RASTER_SIDE || h > RASTER_SIDE || w * h > RASTER_LIMIT) {
+    source(ctx);
+    return;
+  }
+  const surface = options.surface(w, h);
+  if (!surface) {
+    source(ctx);
+    return;
+  }
+  try {
+    const sctx = surface.getContext('2d') as PaintContext & {
+      setTransform?(
+        a: number,
+        b: number,
+        c: number,
+        d: number,
+        e: number,
+        f: number,
+      ): void;
+    };
+    sctx.setTransform?.(t.a, t.b, t.c, t.d, t.e - x0, t.f - y0);
+    source(sctx);
+    ctx.save!();
+    ctx.setTransform!(1, 0, 0, 1, 0, 0);
+    if (op) ctx.globalCompositeOperation = op;
+    ctx.drawImage(surface, 0, 0, w, h, x0, y0, w, h);
+    ctx.restore!();
+  } finally {
+    surface.destroy?.();
+  }
 }
 
 /**

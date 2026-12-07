@@ -2875,6 +2875,139 @@ function withFaceDescriptor(
   return serializeDeclarations(kept);
 }
 
+/** The page sizes `size` names (CSS Paged Media 3, 7.2.1). */
+const PAGE_SIZES = new Set([
+  'a5',
+  'a4',
+  'a3',
+  'b5',
+  'b4',
+  'jis-b5',
+  'jis-b4',
+  'letter',
+  'legal',
+  'ledger',
+]);
+
+/** A length an `@page`'s `size` takes: no percentage, and none below 0. */
+const PAGE_LENGTH =
+  /^(?:0|\+?(?:\d+\.?\d*|\.\d+)(?:e[+-]?\d+)?(?:px|cm|mm|q|in|pt|pc|em|rem|ex|rex|ch|rch|ic|ric|cap|rcap|lh|rlh|vw|vh|vi|vb|vmin|vmax))$/i;
+
+/**
+ * An `@page` descriptor's value as it serializes, or null where its grammar
+ * does not take it (CSS Paged Media 3, 7.2 and 8.2): `size` is `auto`, one
+ * or two lengths, or a page size and an orientation in either order, the
+ * size first and `portrait`, which it is anyway, left out; and
+ * `page-orientation` one of its three keywords. Neither takes a keyword
+ * every property does.
+ */
+function pageDescriptor(name: string, value: string): string | null {
+  const words = value.trim().toLowerCase().split(/\s+/).filter(Boolean);
+  if (name === 'page-orientation') {
+    return words.length === 1 &&
+      /^(?:upright|rotate-left|rotate-right)$/.test(words[0])
+      ? words[0]
+      : null;
+  }
+  if (!words.length || words.length > 2) return null;
+  if (words.length === 1 && words[0] === 'auto') return 'auto';
+  if (words.every((w) => PAGE_LENGTH.test(w))) return words.join(' ');
+  const sizes = words.filter((w) => PAGE_SIZES.has(w));
+  const turns = words.filter((w) => w === 'portrait' || w === 'landscape');
+  if (sizes.length + turns.length !== words.length) return null;
+  if (sizes.length > 1 || turns.length > 1) return null;
+  if (!sizes.length) return turns[0];
+  return turns[0] === 'landscape' ? `${sizes[0]} landscape` : sizes[0];
+}
+
+/** The properties an `@page` rule declares beside its descriptors: those
+ *  of the page context (CSS Paged Media 3, 8), its margins, its box's
+ *  padding, border and background, and the text it is drawn in. */
+const PAGE_CONTEXT =
+  /^(?:margin(?:-.+)?|padding(?:-.+)?|border(?!-(?:collapse|spacing)$)(?:-.+)?|background(?:-.+)?|outline(?:-.+)?|box-shadow|color|font(?:-.+)?|line-height|direction|counter-(?:increment|reset|set)|quotes|visibility)$/;
+
+/** An `@page` block's declarations, in order: its descriptors by their
+ *  grammars (`pageDescriptor`), and the properties of the page context as
+ *  any block takes them, a shorthand as its longhands; what is none of
+ *  either dropped, and the last of each name standing. */
+function pageDeclarations(
+  block: string | null | undefined,
+): { prop: string; value: string; important: boolean }[] {
+  const out: { prop: string; value: string; important: boolean }[] = [];
+  const put = (d: { prop: string; value: string; important: boolean }) => {
+    const at = out.findIndex((x) => x.prop === d.prop);
+    if (at >= 0) out.splice(at, 1);
+    out.push(d);
+  };
+  for (const d of block ? parseDeclarations(block) : []) {
+    const prop = d.prop.toLowerCase();
+    if (prop === 'size' || prop === 'page-orientation') {
+      const value = pageDescriptor(prop, d.value);
+      if (value !== null) put({ prop, value, important: d.important });
+      continue;
+    }
+    if (!PAGE_CONTEXT.test(prop)) continue;
+    const one = `${prop}: ${d.value}${d.important ? ' !important' : ''}`;
+    for (const x of declarationsIn(one)) put(x);
+  }
+  return out;
+}
+
+/** `getPropertyValue` of an `@page` block: a shorthand composed from the
+ *  longhands it keeps. */
+function pageDeclarationValue(
+  block: string | null | undefined,
+  name: string,
+): string {
+  const prop = name.toLowerCase();
+  const decls = pageDeclarations(block);
+  const found = decls.find((d) => d.prop === prop);
+  if (found) return found.value;
+  return (
+    composeShorthand(
+      prop,
+      (longhand) => decls.find((d) => d.prop === longhand)?.value ?? null,
+    ) ?? ''
+  );
+}
+
+/** An `@page` block with a descriptor or a property set as `setProperty`
+ *  sets it, or null where it does not take the value; an empty value
+ *  removes it. A shorthand sets its longhands, where it declared them. */
+function withPageDeclaration(
+  block: string | null | undefined,
+  name: string,
+  value: string,
+  priority: Primitive,
+): string | null {
+  const prop = name.toLowerCase();
+  const raw = value.trim();
+  const important = priority === 'important';
+  let set: { prop: string; value: string; important: boolean }[];
+  let names: Set<string>;
+  if (prop === 'size' || prop === 'page-orientation') {
+    names = new Set([prop]);
+    const said = raw ? pageDescriptor(prop, raw) : '';
+    if (said === null) return null;
+    set = said ? [{ prop, value: said, important }] : [];
+  } else {
+    if (!PAGE_CONTEXT.test(prop)) return null;
+    // as a block of it alone takes it
+    const alone = withDeclaration('', prop, value, priority);
+    if (alone === null) return null;
+    set = declarationsIn(alone);
+    names = new Set([
+      prop,
+      ...(expandShorthand(prop, 'none') ?? []).map(([n]) => n),
+    ]);
+  }
+  const decls = pageDeclarations(block);
+  const at = decls.findIndex((d) => names.has(d.prop));
+  const kept = decls.filter((d) => !names.has(d.prop));
+  kept.splice(at < 0 ? kept.length : at, 0, ...set);
+  return serializeDeclarations(kept);
+}
+
 /** The properties a block declares, in order, joined by commas. */
 function declarationNames(block: string | null | undefined): string {
   return declarationsIn(block)
@@ -7918,12 +8051,22 @@ export class DomHost {
       case 'blockValue':
         return c === 'font-face'
           ? faceDeclarationValue(text(a), text(b))
-          : declarationValue(text(a), text(b));
+          : c === 'page'
+            ? pageDeclarationValue(text(a), text(b))
+            : declarationValue(text(a), text(b));
       case 'blockPriority':
-        return c === 'font-face' ? '' : declarationPriority(text(a), text(b));
+        return c === 'font-face'
+          ? ''
+          : c === 'page'
+            ? pageDeclarations(text(a)).find(
+                (d) => d.prop === text(b).toLowerCase(),
+              )?.important
+              ? 'important'
+              : ''
+            : declarationPriority(text(a), text(b));
       case 'blockNames':
-        return b === 'font-face'
-          ? faceDeclarations(text(a))
+        return b === 'font-face' || b === 'page'
+          ? (b === 'page' ? pageDeclarations : faceDeclarations)(text(a))
               .map((d) => d.prop)
               .join(',')
           : declarationNames(text(a));
@@ -7932,9 +8075,13 @@ export class DomHost {
       case 'longhands':
         return fieldsOfProperty(text(a)).join(',');
       case 'blockText':
-        return b === 'font-face'
-          ? serializeDeclarations(faceDeclarations(text(a)))
+        return b === 'font-face' || b === 'page'
+          ? serializeDeclarations(
+              (b === 'page' ? pageDeclarations : faceDeclarations)(text(a)),
+            )
           : declarationText(text(a));
+      case 'pageBlockSet':
+        return withPageDeclaration(text(a), text(b), text(c), d);
       case 'faceBlockSet':
         return withFaceDescriptor(text(a), text(b), text(c));
       case 'blockSet':

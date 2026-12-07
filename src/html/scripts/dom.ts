@@ -1027,6 +1027,8 @@ export function installDom(
       if (arguments.length === 0) {
         throw new TypeError("Failed to construct 'Event': 1 argument required");
       }
+      // a dictionary that is null is an empty one (Web IDL 3.2.18)
+      if (init === null) init = {};
       Object.defineProperty(this, 'isTrusted', TRUSTED_ACCESSOR);
       keptBy(this, '_trusted', false);
       keptBy(this, '_type', String(type));
@@ -1136,13 +1138,35 @@ export function installDom(
       }
       return out;
     }
+    /** DOM 2.5, "initialize": what an event a page made is set up as,
+     *  its flags and its target cleared, as `createEvent`'s takes its
+     *  type. An event being dispatched is left as it is. */
     initEvent(type: string, bubbles = false, cancelable = false): void {
+      if (arguments.length === 0) {
+        throw new TypeError(
+          "Failed to execute 'initEvent' on 'Event': 1 argument required, but only 0 present.",
+        );
+      }
       if (this._phase !== NONE) return;
+      UNINITIALIZED.delete(this);
+      this._stop = false;
+      this._stopNow = false;
+      this._canceled = false;
+      this._trusted = false;
+      this._target = null;
       this._type = String(type);
       this._bubbles = !!bubbles;
       this._cancelable = !!cancelable;
     }
   }
+  /** The events `createEvent` made that no `init…Event()` has set up
+   *  since: DOM's initialized flag, unset, which `dispatchEvent` refuses
+   *  them for. Every other event is initialized as it is constructed. */
+  const UNINITIALIZED = new WeakSet<object>();
+  const uninitialized = <T extends object>(event: T): T => {
+    UNINITIALIZED.add(event);
+    return event;
+  };
   // an interface's constants are its prototype's as well (Web IDL 3.7.3):
   // `event.AT_TARGET` is how a listener asks where it is
   for (const on of [Event, Event.prototype]) {
@@ -1368,7 +1392,18 @@ export function installDom(
       super(type, init);
       this.detail = init.detail ?? null;
     }
-    initCustomEvent(type: string, b: boolean, c: boolean, detail: Any): void {
+    initCustomEvent(
+      type: string,
+      b = false,
+      c = false,
+      detail: Any = null,
+    ): void {
+      if (arguments.length === 0) {
+        throw new TypeError(
+          "Failed to execute 'initCustomEvent' on 'CustomEvent': 1 argument required, but only 0 present.",
+        );
+      }
+      if (this._phase !== NONE) return;
       this.initEvent(type, b, c);
       (this as Any).detail = detail;
     }
@@ -1482,6 +1517,7 @@ export function installDom(
       url: Any = '',
       storageArea: Any = null,
     ): void {
+      if ((this as Any)._phase !== NONE) return;
       (this as Any).initEvent(type, bubbles, cancelable);
       this._key = key === null ? null : str(key);
       this._oldValue = oldValue === null ? null : str(oldValue);
@@ -1866,31 +1902,79 @@ export function installDom(
     }
     return active(windowTarget);
   };
+  /**
+   * `(AddEventListenerOptions or boolean)` as Web IDL reads it, or only
+   * `EventListenerOptions`' `capture` where not `more` (DOM 2.7, "flatten"
+   * and "flatten more"): anything but an object is the capture flag as a
+   * boolean, and an object's members are read in their order, each once,
+   * `passive` left undefined where it is absent. A `signal` that is no
+   * `AbortSignal`, `null` among them, is a `TypeError`.
+   */
+  const listenerOptions = (
+    options: Any,
+    more: boolean,
+  ): {
+    capture: boolean;
+    once: boolean;
+    passive: boolean | undefined;
+    signal: Any;
+  } => {
+    if (options === undefined || options === null) {
+      return { capture: false, once: false, passive: undefined, signal: null };
+    }
+    if (typeof options !== 'object' && typeof options !== 'function') {
+      return {
+        capture: !!options,
+        once: false,
+        passive: undefined,
+        signal: null,
+      };
+    }
+    const capture = !!options.capture;
+    if (!more) {
+      return { capture, once: false, passive: undefined, signal: null };
+    }
+    const once = !!options.once;
+    const passive = options.passive;
+    const signal = options.signal;
+    if (
+      signal !== undefined &&
+      (signal === null || typeof signal !== 'object' || !('aborted' in signal))
+    ) {
+      throw new TypeError(
+        "Failed to execute 'addEventListener' on 'EventTarget': Failed to read the 'signal' property from 'AddEventListenerOptions': Failed to convert value to 'AbortSignal'.",
+      );
+    }
+    return {
+      capture,
+      once,
+      passive: passive === undefined ? undefined : !!passive,
+      signal: signal ?? null,
+    };
+  };
   class EventTarget {
     _listeners: Record<string, Listener[]> = Object.create(null);
     _handlers: Record<string, Any> = Object.create(null);
     addEventListener(type: string, fn: Any, options: Any = {}): void {
       const win = windowCalled(this);
       if (win) return win.addEventListener(type, fn, options);
+      // the options are read before anything else, a null callback's too
+      // (DOM 2.7, "flatten more")
+      const opts = listenerOptions(options, true);
       if (!fn) return;
-      const opts =
-        typeof options === 'boolean' ? { capture: options } : options || {};
       noteHeard(String(type));
       const list = (this._listeners[type] ??= []);
-      const capture = !!opts.capture;
+      const capture = opts.capture;
       if (list.some((l) => l.fn === fn && l.capture === capture)) return;
       const signal = opts.signal;
       if (signal?.aborted) return;
       const listener: Listener = {
         fn,
         capture,
-        once: !!opts.once,
+        once: opts.once,
         // a listener for what scrolls, on what is the whole page, is
         // passive unless it says (DOM 2.7, "default passive value")
-        passive:
-          opts.passive === undefined || opts.passive === null
-            ? defaultPassive(this, String(type))
-            : !!opts.passive,
+        passive: opts.passive ?? defaultPassive(this, String(type)),
         signal,
       };
       list.push(listener);
@@ -1901,8 +1985,7 @@ export function installDom(
     removeEventListener(type: string, fn: Any, options: Any = {}): void {
       const win = windowCalled(this);
       if (win) return win.removeEventListener(type, fn, options);
-      const capture =
-        typeof options === 'boolean' ? options : !!options?.capture;
+      const { capture } = listenerOptions(options, false);
       const list = this._listeners[type];
       if (!list) return;
       const at = list.findIndex(
@@ -1916,6 +1999,14 @@ export function installDom(
       if (!(event instanceof Event) && !eventOfAnotherRealm(event)) {
         throw new TypeError(
           "Failed to execute 'dispatchEvent': parameter 1 is not of type 'Event'.",
+        );
+      }
+      // DOM 2.9: an event being dispatched, or one `createEvent` made that
+      // nothing has set up, is no event to dispatch
+      if (event._phase !== NONE || UNINITIALIZED.has(event)) {
+        throw new DOMException(
+          "Failed to execute 'dispatchEvent' on 'EventTarget': The event is already being dispatched or has not been initialized.",
+          'InvalidStateError',
         );
       }
       event.isTrusted = false;
@@ -19219,6 +19310,14 @@ export function installDom(
         frameTimer(fn, ms, args, false, 'setTimeout'),
       setInterval: (fn: Any, ms?: Any, ...args: Any[]) =>
         frameTimer(fn, ms, args, true, 'setInterval'),
+      // and its idle callbacks are its document's, which a removed frame's
+      // window asks for and never hears
+      requestIdleCallback: function requestIdleCallback(fn: Any) {
+        return requestIdle(fn, arguments[1], owner);
+      },
+      cancelIdleCallback: function cancelIdleCallback(handle: Any) {
+        cancelIdle(handle);
+      },
       // its `scrollTo`, `scroll` and `scrollBy` scroll its own view (below)
       matchMedia: (query: Any) => mediaListIn(view, query),
       requestAnimationFrame: (fn: Any) => {
@@ -28231,92 +28330,41 @@ export function installDom(
     'page-orientation',
     'size',
   ];
-  const PAGE_TAKES = new Set(PAGE_DESCRIPTORS);
-  const PAGE_SIZES = '(?:a5|a4|a3|b5|b4|jis-b5|jis-b4|letter|legal|ledger)';
-  const PAGE_LENGTH =
-    '(?:0|[+-]?(?:\\d+\\.?\\d*|\\.\\d+)(?:px|cm|mm|q|in|pt|pc|em|rem|ex|ch|vw|vh|vmin|vmax))';
-  const PAGE_SIZE = new RegExp(
-    `^(?:auto|${PAGE_LENGTH}(?:\\s+${PAGE_LENGTH})?|${PAGE_SIZES}(?:\\s+(?:portrait|landscape))?|(?:portrait|landscape)(?:\\s+${PAGE_SIZES})?)$`,
-    'i',
-  );
-  /** Whether a descriptor takes a value: `size` and `page-orientation` by
-   *  their grammars, a margin as a style's would. */
-  const pageValueTakes = (name: string, value: string): boolean => {
-    if (name === 'size') return PAGE_SIZE.test(value);
-    if (name === 'page-orientation') {
-      return /^(?:upright|rotate-left|rotate-right)$/i.test(value);
-    }
-    return call('blockSet', '', name, value, '') !== null;
-  };
-  /** An `@page` rule's declarations of its descriptors, in order. */
-  const pageDeclarations = (
-    block: string,
-  ): { name: string; value: string; important: boolean }[] => {
-    const out: { name: string; value: string; important: boolean }[] = [];
-    // its declarations, past the at-rules among them: its margin rules, and
-    // one it knows nothing of, `@at {}`, which is dropped as it is read
-    // (CSS Syntax 3, "consume a block's contents"; WPT's
-    // at-rule-in-declaration-list)
-    const parts = JSON.parse(String(call('blockParts', block))) as {
-      own: string;
-      items: { declarations: boolean; text: string }[];
-    };
-    const declarations = [
-      parts.own,
-      ...parts.items.filter((item) => item.declarations).map((i) => i.text),
-    ].join(';');
-    for (const part of declarations.split(/;(?![^(]*\))/)) {
-      const colon = part.indexOf(':');
-      if (colon < 0) continue;
-      const name = part.slice(0, colon).trim().toLowerCase();
-      if (!PAGE_TAKES.has(name)) continue;
-      let value = part.slice(colon + 1).trim();
-      const important = /!\s*important$/i.test(value);
-      if (important) value = value.replace(/!\s*important$/i, '').trim();
-      if (!value) continue;
-      const at = out.findIndex((d) => d.name === name);
-      if (at >= 0) out.splice(at, 1);
-      out.push({ name, value, important });
-    }
-    return out;
-  };
-  /** A margin side as the `margin` declared before it gives it, where it
-   *  is not declared itself: one to four values, as a box's edges are. */
-  const pageMargin = (
-    decls: { name: string; value: string }[],
-    name: string,
-  ): string => {
-    const own = decls.find((d) => d.name === name);
-    if (own) return own.value;
-    const side = ['top', 'right', 'bottom', 'left'].indexOf(
-      name.slice('margin-'.length),
-    );
-    const all = decls.find((d) => d.name === 'margin');
-    if (side < 0 || !all) return '';
-    const v = all.value.split(/\s+(?![^(]*\))/);
-    const edges = [v[0], v[1] ?? v[0], v[2] ?? v[0], v[3] ?? v[1] ?? v[0]];
-    return edges[side] ?? '';
-  };
-  /** A page rule's selector as it serializes: its page's name, and its
-   *  pseudo-pages lower-cased; null for one that is none. */
+  /**
+   * A page rule's selector list as it serializes (CSS Paged Media 3, 4.1):
+   * each a page's name, an identifier written as it was, then its
+   * pseudo-pages lower-cased, with nothing between them, joined by `, `;
+   * the empty one is none at all. Null for one that is no list of them: an
+   * empty item, a name that is no identifier (`1`, `-3`, `--a`), a pseudo-page
+   * that is none (`:visited`), white space inside an item.
+   */
+  const PAGE_NAME =
+    /^-?(?:[a-z_\u0080-￿]|\\[^\n\r\f0-9a-f]|\\[0-9a-f]{1,6}[ \t\n\r\f]?)(?:[\w\-\u0080-￿]|\\[^\n\r\f0-9a-f]|\\[0-9a-f]{1,6}[ \t\n\r\f]?)*$/i;
   const pageSelector = (given: string): string | null => {
     const v = given.trim();
-    const m = /^([a-z_-][\w-]*)?((?::[a-z-]+)*)$/i.exec(v);
-    if (!m) return null;
-    const pseudos = m[2].toLowerCase();
-    if (pseudos && !/^(?::(?:first|left|right|blank))+$/.test(pseudos)) {
-      return null;
+    if (!v) return '';
+    const out: string[] = [];
+    for (const item of v.split(',')) {
+      const one = item.trim();
+      const m = /^([^:]*)((?::[a-z-]+)*)$/i.exec(one);
+      if (!one || !m) return null;
+      const name = m[1];
+      if (name && (!PAGE_NAME.test(name) || /^--/.test(name))) return null;
+      const pseudos = m[2].toLowerCase();
+      if (pseudos && !/^(?::(?:first|left|right|blank))+$/.test(pseudos)) {
+        return null;
+      }
+      out.push(name + pseudos);
     }
-    return (m[1] ?? '') + pseudos;
+    return out.join(', ');
   };
   /** A `@page` rule as CSSOM serializes it. */
-  const pageText = (
-    selector: string,
-    decls: readonly { name: string; value: string; important: boolean }[],
-  ): string => {
-    const body = declarationsText(decls);
-    return `@page ${selector ? `${selector} ` : ''}{ ${body ? `${body} ` : ''}}`;
-  };
+  const pageText = (selector: string, body: string): string =>
+    `@page ${selector ? `${selector} ` : ''}{ ${body ? `${body} ` : ''}}`;
+  /** An `@page` rule's declarations as the host serializes them (its
+   *  `page` blocks), its margin rules aside. */
+  const pageBody = (rule: Any): string =>
+    String(call('blockText', blockOf(rule._text), 'page') ?? '');
   /** An `@page` rule's declarations (CSSOM 6.4.6): a style of what the rule
    *  declares, each descriptor an attribute, by its name and in camel case,
    *  and any other property none. */
@@ -28349,41 +28397,24 @@ export function installDom(
   }
   idlAttributes(CSSPageDescriptors);
   const pageStyle = (rule: Any): Any => {
-    const decls = () => pageDeclarations(blockOf(rule._text));
-    const write = (
-      list: { name: string; value: string; important: boolean }[],
-    ): void => replaceRule(rule, pageText(rule.selectorText, list));
+    const block = (): string => blockOf(rule._text);
+    const write = (body: string): void =>
+      replaceRule(rule, pageText(rule.selectorText, body));
     const style = Object.create(CSSPageDescriptors.prototype);
     declarationBlocks.set(style, {
-      value: (name) =>
-        name.startsWith('margin-')
-          ? pageMargin(decls(), name)
-          : (decls().find((d) => d.name === name)?.value ?? ''),
+      value: (name) => String(call('blockValue', block(), name, 'page') ?? ''),
       priority: (name) =>
-        decls().find((d) => d.name === name)?.important ? 'important' : '',
+        String(call('blockPriority', block(), name, 'page') ?? ''),
       set: (name, value, priority) => {
-        if (!PAGE_TAKES.has(name)) return;
-        const v = value.trim();
-        const list = decls();
-        const at = list.findIndex((d) => d.name === name);
-        if (!v) {
-          if (at < 0) return;
-          list.splice(at, 1);
-        } else {
-          if (!pageValueTakes(name, v)) return;
-          const decl = {
-            name,
-            value: v,
-            important: priority.toLowerCase() === 'important',
-          };
-          if (at >= 0) list[at] = decl;
-          else list.push(decl);
-        }
-        write(list);
+        const next = call('pageBlockSet', block(), name, value, priority);
+        if (typeof next === 'string') write(next);
       },
-      names: () => decls().map((d) => d.name),
-      text: () => declarationsText(decls()),
-      setText: (text) => write(pageDeclarations(text)),
+      names: () =>
+        String(call('blockNames', block(), 'page') ?? '')
+          .split(',')
+          .filter(Boolean),
+      text: () => pageBody(rule),
+      setText: (text) => write(String(call('blockText', text, 'page') ?? '')),
       rule,
     });
     return style;
@@ -28399,10 +28430,7 @@ export function installDom(
     set selectorText(v: Any) {
       const selector = pageSelector(str(v));
       if (selector === null) return;
-      replaceRule(
-        this,
-        pageText(selector, pageDeclarations(blockOf(this._text))),
-      );
+      replaceRule(this, pageText(selector, pageBody(this)));
     }
     get style(): Any {
       return (this._style ??= pageStyle(this));
@@ -28411,7 +28439,7 @@ export function installDom(
       this.style.cssText = v;
     }
     override get cssText(): string {
-      return pageText(this.selectorText, pageDeclarations(blockOf(this._text)));
+      return pageText(this.selectorText, pageBody(this));
     }
     override set cssText(_v: Any) {}
   }
@@ -29203,6 +29231,9 @@ export function installDom(
     }
     return false;
   };
+  /** The page-margin at-rules (CSS Paged Media 3, 5.1). */
+  const PAGE_MARGIN_RULE =
+    /^@(?:(?:top|bottom)-(?:left-corner|left|center|right-corner|right)|(?:left|right)-(?:top|middle|bottom))(?![\w-])/i;
   /** Whether CSS drops a rule as it parses it: an `@view-transition` with
    *  a prelude (CSS View Transitions 2, 2.1). */
   const droppedRule = (text: string): boolean =>
@@ -29225,6 +29256,13 @@ export function installDom(
         !/\}\s*$/.test(text))) ||
     (/^@view-transition(?![\w-])/i.test(text) &&
       preludeOf(text).slice('@view-transition'.length).trim() !== '') ||
+    // an `@page`'s prelude is a list of page selectors (CSS Paged Media 3,
+    // 4.1), or it is no rule: `@page :visited {}`, `@page a, {}`
+    (/^@page(?![\w-])/i.test(text) &&
+      pageSelector(conditionOf(text)) === null) ||
+    // a page-margin rule stands only in an `@page` (CSS Paged Media 3, 5.1),
+    // and its boxes are drawn nowhere here: none is in a list of rules
+    PAGE_MARGIN_RULE.test(text) ||
     // a `@position-try` names one dashed ident (CSS Anchor Positioning 1,
     // 4.2), or is no rule
     (/^@position-try(?![\w-])/i.test(text) &&
@@ -29803,9 +29841,10 @@ export function installDom(
       }
       // a rule the host would keep and CSS drops (`droppedRule`)
       if (
-        /^\s*@(?:view-transition|position-try|charset|import|namespace|layer|container|property|(?:-[a-z]+-)?keyframes)/i.test(
+        /^\s*@(?:view-transition|position-try|charset|import|namespace|layer|container|property|page|(?:-[a-z]+-)?keyframes)/i.test(
           text,
         ) ||
+        PAGE_MARGIN_RULE.test(text.trim()) ||
         (!/^\s*@/.test(text) && strayClose(preludeOf(text.trim())))
       ) {
         oneRule(text);
@@ -32179,8 +32218,10 @@ export function installDom(
     // DOM 4.5: the names it has for each interface, and nothing else
     createEvent(kind: Any): Any {
       const k = str(kind).toLowerCase();
-      if (k === 'beforeunloadevent') return new BeforeUnloadEvent(UNLOADING);
-      if (k === 'textevent') return UI_EVENTS.textEvent('');
+      if (k === 'beforeunloadevent') {
+        return uninitialized(new BeforeUnloadEvent(UNLOADING));
+      }
+      if (k === 'textevent') return uninitialized(UI_EVENTS.textEvent(''));
       const Kind = CREATED_EVENTS[k]?.();
       if (!Kind) {
         throw new DOMException(
@@ -32188,7 +32229,7 @@ export function installDom(
           'NotSupportedError',
         );
       }
-      return new Kind('');
+      return uninitialized(new Kind(''));
     }
     createRange(): Any {
       return rangeIn(this);
@@ -35860,6 +35901,10 @@ export function installDom(
       level: number;
       page: boolean;
       owner: TimerOwner | null;
+      /** Its timeout, and when it is next due on the page's clock, which
+       *  an idle period ends before (`idlePeriod`). */
+      ms: number;
+      due: number;
     }
   >();
   /**
@@ -35886,13 +35931,194 @@ export function installDom(
     const level = page ? timerLevel + 1 : 0;
     let timeout = Math.max(0, Number(ms) || 0);
     if (level > 5 && timeout < 4) timeout = 4;
-    timers.set(id, { fn, args, repeat, level, page, owner });
+    timers.set(id, {
+      fn,
+      args,
+      repeat,
+      level,
+      page,
+      owner,
+      ms: timeout,
+      due: now() + timeout,
+    });
     call('timer', id, timeout, repeat);
     return id;
   };
   const clearTimer = (id: Any): void => {
     if (!timers.delete(Number(id))) return;
     call('clearTimer', Number(id));
+  };
+
+  // --- idle callbacks (`requestIdleCallback`; HTML 8.1.7.3, "start an idle
+  // period") ------------------------------------------------------------
+  //
+  // An idle period starts once no timer of the page's is due within
+  // `IDLE_GAP_MS`: a page running task after task has none, and a callback
+  // waits for it, or for its timeout. The period's deadline is at most
+  // `IDLE_MAX_MS` away, and no later than the page's next timer or, where a
+  // frame is wanted, the next frame. A period runs the callbacks asked for
+  // before it began, in order, while there is time left; those asked for
+  // during it wait for the next ("run the idle callbacks"). A callback whose
+  // timeout passed while the page was busy runs as its timeout's task would
+  // have, though the period got to it first.
+  const IDLE_MAX_MS = 50;
+  const IDLE_GAP_MS = 5;
+  const IDLE_FRAME_MS = 16;
+  interface IdleRequest {
+    fn: Any;
+    owner: TimerOwner | null;
+    /** When its timeout runs it, on the page's clock; Infinity for none. */
+    timeoutAt: number;
+    /** The task that runs it at its timeout, or 0. */
+    timer: number;
+  }
+  const idleRequests = new Map<number, IdleRequest>();
+  let idleSeq = 0;
+  /** The task that starts the next idle period, or 0. */
+  let idleTask = 0;
+  /** A deadline's: when its period started, or, for a callback its
+   *  timeout ran, when that was, which is its deadline. */
+  const idleDeadlines = new WeakMap<
+    object,
+    { start: number; didTimeout: boolean }
+  >();
+  /** The deadline of an idle period that started at `start`, worked out as
+   *  it is asked (requestidlecallback, 5.3, "get deadline"): its end, the
+   *  page's next timer and, where a frame is wanted, the next frame, so a
+   *  timer or a frame the callback asks for shortens it. */
+  const idleDeadlineOf = (start: number): number => {
+    let deadline = start + IDLE_MAX_MS;
+    for (const timer of timers.values()) {
+      if (timer.page && timer.due < deadline) deadline = timer.due;
+    }
+    if (frameCallbacks.size)
+      deadline = Math.min(deadline, now() + IDLE_FRAME_MS);
+    return deadline;
+  };
+  /** `IdleDeadline` (requestidlecallback, 4): a callback's argument. */
+  class IdleDeadline {
+    timeRemaining(): number {
+      const state = idleDeadlines.get(this);
+      if (!state) {
+        throw new TypeError(
+          "Failed to execute 'timeRemaining' on 'IdleDeadline': Illegal invocation",
+        );
+      }
+      if (state.didTimeout) return Math.max(0, state.start - now());
+      return Math.max(0, idleDeadlineOf(state.start) - now());
+    }
+    get didTimeout(): boolean {
+      const state = idleDeadlines.get(this);
+      if (!state) {
+        throw new TypeError(
+          "Failed to read the 'didTimeout' property from 'IdleDeadline': Illegal invocation",
+        );
+      }
+      return state.didTimeout;
+    }
+  }
+  /** Run one callback, out of the list, with its deadline: not where its
+   *  window's document is no longer fully active (HTML 8.6), as a removed
+   *  frame's window is not. */
+  const runIdle = (
+    handle: number,
+    request: IdleRequest,
+    start: number,
+    didTimeout: boolean,
+  ): void => {
+    idleRequests.delete(handle);
+    if (request.timer) clearTimer(request.timer);
+    if (request.owner && !request.owner.live()) return;
+    const argument = Object.create(IdleDeadline.prototype);
+    idleDeadlines.set(argument, { start, didTimeout });
+    // with no this, as Web IDL invokes a callback function
+    try {
+      reflectApply(request.fn, undefined, [argument]);
+    } catch (error) {
+      report(error);
+    }
+  };
+  /** When the next idle period starts: a task soon, which looks again. */
+  const wantIdle = (): void => {
+    if (idleTask || !idleRequests.size) return;
+    idleTask = setTimer(idlePeriod, 1, [], false);
+  };
+  const idlePeriod = (): void => {
+    idleTask = 0;
+    if (!idleRequests.size) return;
+    const start = now();
+    // the page's next timer, and the next frame where one is wanted
+    let next = Infinity;
+    for (const timer of timers.values()) {
+      if (timer.page && timer.due < next) next = timer.due;
+    }
+    if (next - start < IDLE_GAP_MS) {
+      // busy: a callback whose timeout has passed runs now all the same,
+      // as its timeout's task would have; the rest wait
+      for (const [handle, request] of [...idleRequests]) {
+        if (request.timeoutAt <= start) runIdle(handle, request, now(), true);
+      }
+      idleTask = setTimer(
+        idlePeriod,
+        Math.max(1, Math.min(IDLE_MAX_MS, next - start + 1)),
+        [],
+        false,
+      );
+      return;
+    }
+    // the callbacks asked for before the period began, while it lasts
+    for (const [handle, request] of [...idleRequests]) {
+      if (!idleRequests.has(handle)) continue;
+      const at = now();
+      if (request.timeoutAt <= at) runIdle(handle, request, at, true);
+      else if (at < idleDeadlineOf(start)) {
+        runIdle(handle, request, start, false);
+      } else break;
+    }
+    wantIdle();
+  };
+  /** `requestIdleCallback`, for the window `owner` stands for or the
+   *  realm's own. */
+  const requestIdle = (
+    fn: Any,
+    options: Any,
+    owner: TimerOwner | null,
+  ): number => {
+    if (typeof fn !== 'function') {
+      throw new TypeError(
+        "Failed to execute 'requestIdleCallback' on 'Window': The callback provided as parameter 1 is not a function.",
+      );
+    }
+    const handle = ++idleSeq;
+    const timeout = Math.max(0, Number(options?.timeout) || 0);
+    const request: IdleRequest = {
+      fn,
+      owner,
+      timeoutAt: timeout > 0 ? now() + timeout : Infinity,
+      timer: 0,
+    };
+    if (timeout > 0) {
+      request.timer = setTimer(
+        () => {
+          request.timer = 0;
+          if (idleRequests.get(handle) === request) {
+            runIdle(handle, request, now(), true);
+          }
+        },
+        timeout,
+        [],
+        false,
+      );
+    }
+    idleRequests.set(handle, request);
+    wantIdle();
+    return handle;
+  };
+  const cancelIdle = (handle: Any): void => {
+    const request = idleRequests.get(Number(handle));
+    if (!request) return;
+    idleRequests.delete(Number(handle));
+    if (request.timer) clearTimer(request.timer);
   };
 
   // The page's `FinalizationRegistry`: its cleanup runs through a timer
@@ -58722,15 +58948,44 @@ export function installDom(
   define('clearInterval', clearTimer);
   define('requestAnimationFrame', requestFrame);
   define('cancelAnimationFrame', cancelFrame);
-  define('requestIdleCallback', (fn: Any) =>
-    setTimer(
-      () => fn({ didTimeout: false, timeRemaining: () => 10 }),
-      1,
-      [],
-      false,
-    ),
-  );
-  define('cancelIdleCallback', clearTimer);
+  // one argument counted, as WebIDL counts an operation's: the options
+  // are optional
+  define('requestIdleCallback', function requestIdleCallback(fn: Any) {
+    return requestIdle(fn, arguments[1], null);
+  });
+  define('cancelIdleCallback', function cancelIdleCallback(handle: Any) {
+    cancelIdle(handle);
+  });
+  // `IdleDeadline` as WebIDL has an interface: not a page's to make, its
+  // tag its name, its members on its prototype and enumerable, each
+  // asking what it is called on
+  {
+    const proto = IdleDeadline.prototype as Any;
+    const time = Object.getOwnPropertyDescriptor(proto, 'timeRemaining')!;
+    const timed = Object.getOwnPropertyDescriptor(proto, 'didTimeout')!;
+    Object.defineProperty(proto, 'timeRemaining', {
+      ...time,
+      enumerable: true,
+    });
+    Object.defineProperty(proto, 'didTimeout', { ...timed, enumerable: true });
+    Object.defineProperty(proto, Symbol.toStringTag, {
+      value: 'IdleDeadline',
+      configurable: true,
+    });
+    const IdleDeadlineInterface = function IdleDeadline(): never {
+      throw new TypeError('Illegal constructor');
+    } as Any;
+    Object.defineProperty(IdleDeadlineInterface, 'prototype', {
+      value: proto,
+      writable: false,
+    });
+    Object.defineProperty(proto, 'constructor', {
+      value: IdleDeadlineInterface,
+      writable: true,
+      configurable: true,
+    });
+    define('IdleDeadline', IdleDeadlineInterface);
+  }
   define('queueMicrotask', (fn: Any) => {
     if (typeof fn !== 'function') {
       throw new TypeError(
@@ -60297,6 +60552,7 @@ export function installDom(
     const timer = timers.get(id);
     if (!timer) return false;
     if (!timer.repeat) timers.delete(id);
+    else timer.due = now() + timer.ms;
     // a task of a document that is not fully active is not run (HTML 8.1.7.3),
     // and a frame's document taken out of the page never is again, so its
     // interval goes too

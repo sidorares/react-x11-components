@@ -39,6 +39,7 @@ import type {
   Slant,
   TextPiece,
 } from '../fonts.js';
+import { OPTIONAL_LIGATURES } from './inline.js';
 import type { DocumentRun, FaceMetrics, FontsLike } from './inline.js';
 import { withLayout } from './shaping.js';
 
@@ -62,6 +63,10 @@ export interface FaceSettings {
    *  its pieces where they are set in different ones (`WebFonts.forText`). */
   readonly ranged: boolean;
   forText(list: string, text: string): string | TextPiece[];
+  /** A list's families, each as the list from it on, a name that only
+   *  marks the one before it left out (`WebFonts.fallbacks`). Where a
+   *  settings object has none, each name of the list. */
+  fallbacks?(list: string): readonly string[];
 }
 
 const NUMERIC: Record<string, number> = { normal: 400, bold: 700 };
@@ -91,13 +96,257 @@ function angleOfRun(
   return style.angle ?? null;
 }
 
+/** What a run asks a face of its list at: its weight, slant, width and
+ *  angle, as the layout asks `setting`, and as a key. */
+interface FaceAsked {
+  weight: number;
+  slant: Slant;
+  style: 'normal' | 'italic';
+  stretch: number;
+  angle: number | null;
+  key: string;
+}
+
+function faceAsked(
+  run: Partial<DocumentRun>,
+  style: Partial<DocumentRun>,
+): FaceAsked {
+  const weight = numeric(run.weight ?? style.weight ?? 400);
+  const slant = slantOfRun(run, style);
+  const stretch = run.stretch ?? style.stretch ?? 100;
+  const angle = angleOfRun(run, style);
+  const width = typeof stretch === 'number' ? stretch : 100;
+  return {
+    weight,
+    slant,
+    style: (run.style ?? style.style) === 'italic' ? 'italic' : 'normal',
+    stretch: width,
+    angle,
+    key: `${weight}|${slant}|${width}|${angle}`,
+  };
+}
+
+type AdjustMetric = NonNullable<DocumentRun['adjustBy']>;
+
+/**
+ * One of `font-size-adjust`'s metrics of the face a family list sets text
+ * in, over the size it is set at: as `match` measures a face — its rule's
+ * `size-adjust` in it, so a face its rule scales is set at the size that
+ * makes its scaled metric the one asked for, which is how
+ * `font-size-adjust` overrides `size-adjust` (CSS Fonts 5, 4.11) — and,
+ * where the face states none, what the cascade takes for one
+ * (`Cascade._metricOf`): half an em of x-height, its ascent or seven
+ * tenths of an em for the capitals, half an em for a "0" and an em for a
+ * "水".
+ */
+function aspectOf(
+  engine: FontsLike,
+  faces: FaceSettings,
+  list: string,
+  metric: AdjustMetric,
+  at: FaceAsked,
+): number {
+  const fallback =
+    metric === 'cap-height' ? 0.7 : metric === 'ic-width' ? 1 : 0.5;
+  const setting = faces.active
+    ? faces.setting(list, at.weight, at.slant, at.stretch, at.angle)
+    : null;
+  const family = setting?.family ?? list;
+  const size = 100;
+  try {
+    if (metric === 'ch-width' || metric === 'ic-width') {
+      const face: Record<string, unknown> = {
+        family,
+        size: size * (setting?.metrics?.scale ?? 1),
+        weight: at.weight,
+        style: at.style,
+        stretch: at.stretch,
+      };
+      if (setting?.variations) face.variations = setting.variations;
+      const text = metric === 'ch-width' ? '0' : '\u6c34';
+      const run = { ...face, text } as DocumentRun;
+      const { width } = engine.layout([run], face, {});
+      return width > 0 ? width / size : fallback;
+    }
+    const face = engine.match(family, {
+      size,
+      weight: at.weight,
+      style: at.style,
+    });
+    const measured = setting?.metrics
+      ? withMetrics(face, setting.metrics)
+      : face;
+    const metrics = measured.metrics(size) as FaceMetrics & {
+      xHeight?: number | null;
+      capHeight?: number | null;
+    };
+    if (metric === 'cap-height') {
+      const cap = metrics.capHeight;
+      if (typeof cap === 'number' && cap > 0) return cap / size;
+      return metrics.ascent > 0 ? metrics.ascent / size : fallback;
+    }
+    const x = metrics.xHeight;
+    return typeof x === 'number' && x > 0 ? x / size : fallback;
+  } catch {
+    return fallback;
+  }
+}
+
+/** A list from each of its names on. */
+function suffixes(list: string): string[] {
+  const names = list
+    .split(',')
+    .map((n) => n.trim())
+    .filter(Boolean);
+  return names.map((_, i) => names.slice(i).join(', '));
+}
+
+/** A mark, a joiner or a format character, which goes with the character
+ *  before it (`WebFonts.forText`). */
+function isFollower(point: number): boolean {
+  return (
+    (point === 0xad || point >= 0x300) &&
+    /[\p{M}\p{Cf}]/u.test(String.fromCodePoint(point))
+  );
+}
+
+/**
+ * Runs whose `font-size-adjust` holds every face to its metric (CSS Fonts 5,
+ * 2.5, which applies the value to each face used), cut where another face of
+ * the list draws their characters — the first whose file has the
+ * character, as an engine picks one — each piece in the list from that face
+ * on and at the size that makes that face's metric the one the first
+ * available font has at the run's size. The run's size is already the one
+ * that sets the first available font's metric at the value
+ * (`Cascade._settleAdjust`), so text in that face keeps it, and a run with
+ * no character in another face is handed on as it is. A character no face
+ * of the list has is left in the list at the run's size: the engine's own
+ * fallback is no face this can measure. And a family whose `unicode-range`
+ * leaves a character out is no face for it (`forText`), whose pieces this
+ * cuts further.
+ */
+function adjustedByFace(
+  engine: FontsLike,
+  faces: FaceSettings,
+  content: DocumentRun[],
+  style: Record<string, unknown>,
+): DocumentRun[] {
+  const out: DocumentRun[] = [];
+  // what a face comes to, asked once a layout
+  const aspects = new Map<string, number>();
+  const glyphs = new Map<string, Face | null>();
+  for (const run of content) {
+    const metric = run.adjustBy;
+    const asked = run.family ?? style.family;
+    const size = run.size ?? style.size;
+    const text = run.text;
+    if (
+      metric === undefined ||
+      typeof asked !== 'string' ||
+      typeof size !== 'number' ||
+      !(size > 0) ||
+      !text
+    ) {
+      out.push(run);
+      continue;
+    }
+    const at = faceAsked(run, style as Partial<DocumentRun>);
+    const aspect = (list: string): number => {
+      const key = `${metric}|${list}|${at.key}`;
+      let found = aspects.get(key);
+      if (found === undefined) {
+        found = aspectOf(engine, faces, list, metric, at);
+        aspects.set(key, found);
+      }
+      return found;
+    };
+    const face = (list: string): Face | null => {
+      const key = `${list}|${at.key}`;
+      let found = glyphs.get(key);
+      if (found === undefined) {
+        const setting = faces.active
+          ? faces.setting(list, at.weight, at.slant, at.stretch, at.angle)
+          : null;
+        try {
+          found = engine.match(setting?.family ?? list, {
+            weight: at.weight,
+            style: at.style,
+          });
+        } catch {
+          found = null;
+        }
+        glyphs.set(key, found);
+      }
+      return found;
+    };
+    const primary = faces.primary(asked);
+    const target = size * aspect(primary);
+    const fit = faces.ranged ? faces.forText(asked, text) : asked;
+    const pieces: readonly TextPiece[] =
+      typeof fit === 'string' ? [{ end: text.length, family: fit }] : fit;
+    const parts: DocumentRun[] = [];
+    let from = 0;
+    for (const piece of pieces) {
+      const lists = faces.fallbacks?.(piece.family) ?? suffixes(piece.family);
+      // the face a character is set in: the first of the list's that has
+      // it, -1 for none, and the first where the engine cannot say
+      const which = (point: number): number => {
+        for (let k = 0; k < lists.length; k += 1) {
+          const found = face(lists[k]) as {
+            hasGlyph?(point: number): boolean;
+          } | null;
+          if (typeof found?.hasGlyph !== 'function') return k;
+          if (found.hasGlyph(point)) return k;
+        }
+        return -1;
+      };
+      let start = from;
+      let current: number | null = null;
+      const close = (end: number): void => {
+        if (end <= start) return;
+        const k = current ?? 0;
+        const family = k >= 0 ? lists[k] : piece.family;
+        const set =
+          k < 0 || family === primary ? size : target / aspect(family);
+        parts.push({ ...run, text: text.slice(start, end), family, size: set });
+        start = end;
+      };
+      let i = from;
+      while (i < piece.end) {
+        const point = text.codePointAt(i)!;
+        const width = point > 0xffff ? 2 : 1;
+        if (!isFollower(point)) {
+          const k = which(point);
+          if (current !== null && k !== current) close(i);
+          current = k;
+        }
+        i += width;
+      }
+      close(piece.end);
+      from = piece.end;
+    }
+    const only = parts.length === 1 ? parts[0] : null;
+    if (only && only.family === asked && only.size === size) out.push(run);
+    else out.push(...parts);
+  }
+  return out;
+}
+
 /** `engine`, laying each run out in the family list, at the axis values
  *  and at the size `faces` gives its family list, weight, slant and width,
  *  and answering a face's metrics as its rule has them. */
 export function fontAxes(engine: FontsLike, faces: FaceSettings): FontsLike {
-  const laid = withLayout(engine, (content, style, options) => {
+  const laid = withLayout(engine, (given, style, options) => {
+    if (!Array.isArray(given)) return engine.layout(given, style, options);
     const ranged = faces.ranged;
-    if ((!faces.active && !ranged) || !Array.isArray(content)) {
+    let content = given;
+    for (const run of given) {
+      if (run.adjustBy !== undefined) {
+        content = adjustedByFace(engine, faces, given, style);
+        break;
+      }
+    }
+    if (!faces.active && !ranged) {
       return engine.layout(content, style, options);
     }
     const active = faces.active;
@@ -164,9 +413,16 @@ export function fontAxes(engine: FontsLike, faces: FaceSettings): FontsLike {
             // the face's features, and over them the run's own, which its
             // style asked for (CSS Fonts 4, 7.2)
             if (setting.features) {
+              // and letters spaced apart take none of its optional
+              // ligatures, which only the style's own settings put back
+              // (CSS Fonts 4, 6.12)
+              const face =
+                (run.letterSpacing ?? style.letterSpacing)
+                  ? unligated(setting.features)
+                  : setting.features;
               set.features = run.features
-                ? overFeatures(setting.features, run.features)
-                : setting.features;
+                ? overFeatures(face, run.features)
+                : face;
             }
             const scale = metrics?.scale ?? 1;
             if (scale !== 1 && typeof size === 'number') {
@@ -230,6 +486,27 @@ type Features = Readonly<Record<string, number>>;
 /** What a face's features and a run's come to, one object for the pair:
  *  the engine tells runs apart by their objects. */
 const FEATURES = new WeakMap<Features, WeakMap<Features, Features>>();
+
+/** A face's features with its optional ligatures off, one object a face's
+ *  (`overFeatures`' reason): what letter spacing leaves of them. */
+const UNLIGATED = new WeakMap<Features, Features>();
+
+function unligated(face: Features): Features {
+  let off = UNLIGATED.get(face);
+  if (!off) {
+    let changed = false;
+    const out: Record<string, number> = { ...face };
+    for (const tag in out) {
+      if (OPTIONAL_LIGATURES.has(tag) && out[tag] !== 0) {
+        out[tag] = 0;
+        changed = true;
+      }
+    }
+    off = changed ? Object.freeze(out) : face;
+    UNLIGATED.set(face, off);
+  }
+  return off;
+}
 
 function overFeatures(face: Features, run: Features): Features {
   let byRun = FEATURES.get(face);
