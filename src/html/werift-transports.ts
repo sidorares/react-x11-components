@@ -239,10 +239,16 @@ class WeriftChannel implements RTCDataChannelLike {
     if (!events) return;
     this.tellId();
     if (state === this._told) return;
-    // a channel that was open and closed with no closing was closed by its
-    // association going, not by either side's close: an error, then the
-    // end (WebRTC 1.0, 6.2, "the transport closed with an error")
-    if (state === 'closed' && this._told === 'open' && !this._closing) {
+    // a channel that closed with no closing was closed by its association
+    // going, not by either side's close: an error, then the end (WebRTC
+    // 1.0, 6.1.4, "the transport closed with an error"), whether it was
+    // open yet or not — a negotiated channel made as the association came
+    // up is still connecting when the far side goes away
+    if (
+      state === 'closed' &&
+      (this._told === 'open' || this._told === 'connecting') &&
+      !this._closing
+    ) {
       events.error({
         errorDetail: 'sctp-failure',
         sctpCauseCode: null,

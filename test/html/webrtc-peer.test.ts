@@ -1391,6 +1391,37 @@ test('an operation’s length, an event handler’s brand check and a required a
   );
 });
 
+test('a scalability mode outside the registry is refused, and one in it is kept', async () => {
+  const logs = await run(`
+    function threw(f) { try { f(); return 'none'; } catch (e) { return e.name; } }
+    var a = new RTCPeerConnection();
+    log('refused',
+      threw(function () { a.addTransceiver('video', { sendEncodings: [{ scalabilityMode: 'TotalNonsense' }] }); }),
+      threw(function () { a.addTransceiver('video', { sendEncodings: [{ scalabilityMode: 'L1T4' }] }); }),
+      a.addTransceiver('video', { sendEncodings: [{ scalabilityMode: 'L3T3_KEY' }] }).sender.getParameters().encodings[0].scalabilityMode);
+    a.close();
+  `);
+  assert.ok(
+    logs.includes('refused|OperationError|OperationError|L3T3_KEY'),
+    logs.join('\n'),
+  );
+});
+
+test("an end of candidates naming a ufrag none of the remote description's m-sections has is refused", async () => {
+  const logs = await run(`
+    ${NEGOTIATE}
+    var a = new RTCPeerConnection(), b = new RTCPeerConnection();
+    a.addTransceiver('audio');
+    await negotiate(a, b);
+    var ufrag = /a=ice-ufrag:(\\S+)/.exec(a.remoteDescription.sdp)[1];
+    function outcome(p) { return p.then(function () { return 'ok'; }, function (e) { return e.name; }); }
+    log('ends', await outcome(a.addIceCandidate({ usernameFragment: 'no such ufrag' })),
+      await outcome(a.addIceCandidate({ usernameFragment: ufrag })));
+    a.close(); b.close();
+  `);
+  assert.ok(logs.includes('ends|OperationError|ok'), logs.join('\n'));
+});
+
 test("what getParameters returned stays a setParameters' in a task queued before it, and a description waits for that task", async () => {
   // WPT's simulcast/setParameters-encodings: a task queued before the call
   // runs before what clears it, and a description applied in the meantime
