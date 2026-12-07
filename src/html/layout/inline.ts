@@ -102,6 +102,7 @@ import {
   movesBreaks,
 } from './word-break.js';
 import { languageOf } from '../css/cascade.js';
+import { openTypeLanguage } from './opentype-language.js';
 import {
   spacesItself,
   TrimClass,
@@ -166,6 +167,12 @@ export interface DocumentRun extends TextRun {
    *  `hyphenate-character` says: a string, or none for an empty one. Left
    *  out, the engine picks a hyphen its font has. */
   hyphen?: string;
+  /** The OpenType language system the run is shaped in, four characters,
+   *  which a font's `locl` forms go by (CSS Fonts 4, 6.13): what
+   *  `font-language-override` names, else the system of the element's
+   *  language (`openTypeLanguage`). ntk hands it to fontkit; absent for a
+   *  language with none, which the script's default shapes. */
+  language?: string;
   /** The metric `font-size-adjust` holds each face of the run to (CSS
    *  Fonts 5, 2.5): `size` sets the first available font's at the value
    *  it says, and a character another face of the list draws is set at
@@ -9299,6 +9306,21 @@ export function featuresOf(
 
 const FEATURES = new Map<string, Readonly<Record<string, number>>>();
 
+/** The OpenType language system a style's text is shaped in (CSS Fonts 4,
+ *  6.13): the tag `font-language-override` names, padded to four as a font
+ *  writes its tags, else the system of the language of the element it is
+ *  in, or null for none. */
+function languageSystemOf(
+  style: ComputedStyle,
+  el: Element | null,
+): string | null {
+  const override = style.fontUnsaidText['font-language-override'];
+  if (override !== undefined) {
+    return (JSON.parse(override) as string).padEnd(4, ' ');
+  }
+  return el ? openTypeLanguage(languageOf(el)) : null;
+}
+
 /** A run of `text` in `style`: its face, its ink and its rules. Every
  *  paint field of a run of the document's text is this function's, which
  *  is what lets a pointer move re-ink a paragraph without laying it out
@@ -9359,6 +9381,9 @@ export function runFor(
   if (style.fontUnsaidText['font-optical-sizing'] === 'none') {
     run.opticalSizing = 'none';
   }
+  // and the language system the font shapes it in
+  const language = languageSystemOf(style, el);
+  if (language) run.language = language;
   // and the metric `font-size-adjust` holds every face of the list to,
   // where it says one an em is not in each (`axes.ts`)
   const adjust = style.fontSizeAdjust;

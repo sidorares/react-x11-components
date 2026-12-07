@@ -8260,6 +8260,8 @@ A style that is no cascade's copies it with the rest (`inherit`, `zoomedBy`), an
 And the value holds every face the text is set in, not the first alone, as all three engines have it: a run carries the metric (`DocumentRun.adjustBy`), and below the layout cache `adjustedByFace` cuts it where a later family of the list draws a character, the first whose file has it, and sets that piece at the size that makes its face's metric the first available font's at `textSize`.
 A face is measured as `match` measures one, its rule's `size-adjust` in it, so the descriptor is undone where the property is said (CSS Fonts 5, 4.11).
 So **anything new that makes a run of the document's text outside `runFor` carries `adjustBy` too**, or its fallback characters come out at the first face's aspect.
+A run is shaped in an OpenType language system too (`DocumentRun.language`, CSS Fonts 4, 6.13): the one `font-language-override` names, else that of the element's language (`openTypeLanguage`, HarfBuzz's table, which a canvas's text asks as well), and ntk hands it to fontkit, whose `locl` forms go by it: Turkish keeps its dotted i out of an `fi` ligature.
+A `lang` changed builds the boxes (`STYLE_ONLY_ATTRIBUTE` leaves it out), so a run is made again in its new language; **anything new that makes a run outside `runFor` carries `language` as well.**
 
 **Whether a face has a feature is what its file lists, not what the engine set** (`hasSmallCaps`, `gsubLists`).
 Blink and Gecko make small capitals up only for a primary font whose GSUB has no `smcp`, whatever it substitutes for a letter, and `font-synthesis-small-caps: none` makes none at all.

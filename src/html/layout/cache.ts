@@ -314,6 +314,7 @@ export const RUN_FIELDS = [
   'emphasis',
   'hyphen',
   'variations',
+  'language',
   'adjustBy',
 ] as const satisfies readonly (keyof DocumentRun)[];
 
@@ -366,6 +367,7 @@ function sameRun(a: DocumentRun, b: DocumentRun): boolean {
     a.emphasis === b.emphasis &&
     a.hyphen === b.hyphen &&
     a.variations === b.variations &&
+    a.language === b.language &&
     a.adjustBy === b.adjustBy
   );
 }
@@ -409,6 +411,7 @@ function sameStyle(
     a.emphasis === b.emphasis &&
     a.hyphen === b.hyphen &&
     a.variations === b.variations &&
+    a.language === b.language &&
     a.adjustBy === b.adjustBy
   );
 }
