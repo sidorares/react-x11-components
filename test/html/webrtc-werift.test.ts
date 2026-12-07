@@ -2015,3 +2015,33 @@ test('a stopped transceiver keeps its RTP streams’ stats until the description
     assert.ok(logs.includes(line), `missing ${line}:\n${logs.join('\n')}`);
   }
 });
+
+test('a negotiated channel still connecting when the peer goes away hears an sctp-failure, then its close', async () => {
+  // WPT's RTCDataChannel-close: channels made at once after the offer and
+  // answer, and the peer closed a moment later
+  const logs = await run(`
+    function wait(ms) { return new Promise(function (r) { setTimeout(r, ms || 0); }); }
+    var pc1 = new RTCPeerConnection(), pc2 = new RTCPeerConnection();
+    pc1.onicecandidate = function (e) { if (e.candidate) pc2.addIceCandidate(e.candidate); };
+    pc2.onicecandidate = function (e) { if (e.candidate) pc1.addIceCandidate(e.candidate); };
+    pc1.createDataChannel('not-counted', { negotiated: true, id: 0 });
+    await pc1.setLocalDescription();
+    await pc2.setRemoteDescription(pc1.localDescription);
+    await pc2.setLocalDescription();
+    await pc1.setRemoteDescription(pc2.localDescription);
+    var events = [];
+    for (var i = 1; i <= 3; i++) {
+      pc1.createDataChannel('dc' + i, { negotiated: true, id: i });
+      var c = pc2.createDataChannel('dc' + i, { negotiated: true, id: i });
+      c.onerror = function () { events.push('error'); };
+      c.onclose = function () { events.push('close'); };
+    }
+    await wait(100);
+    pc1.close();
+    for (var end = Date.now() + 10000; events.length < 6 && Date.now() < end; ) await wait(10);
+    log('ended', events.filter(function (e) { return e === 'error'; }).length, events.filter(function (e) { return e === 'close'; }).length);
+    pc2.close();
+    log('done');
+  `);
+  assert.ok(logs.includes('ended|3|3'), logs.join('\n'));
+});

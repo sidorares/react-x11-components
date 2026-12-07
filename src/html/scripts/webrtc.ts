@@ -573,6 +573,11 @@ export function installWebRTC(deps: WebRTCDeps): Record<string, unknown> {
   ];
   /** What a transceiver negotiates both ways whatever a page says. */
   const MANDATORY_EXTENSIONS = ['urn:ietf:params:rtp-hdrext:sdes:mid'];
+  /** The scalability modes WebRTC SVC's registry names (5.3): spatial and
+   *  temporal layers, an `h` for 1.5:1 spatial steps, and the `_KEY` and
+   *  `_KEY_SHIFT` structures of the L modes that have them. */
+  const SCALABILITY_MODE =
+    /^(?:L1T[123]|[LS][23]T[123]h?|L2T[23]_KEY(?:_SHIFT)?|L3T[123]_KEY|L3T[23]_KEY_SHIFT)$/;
   const PRIORITIES = ['very-low', 'low', 'medium', 'high'];
 
   const capabilitiesOf = (kind: string, side: string): Any => {
@@ -690,8 +695,17 @@ export function installWebRTC(deps: WebRTCDeps): Record<string, unknown> {
       // a single encoding is no simulcast, and keeps no rid
       if (e.rid !== undefined && given.length > 1) enc.rid = String(e.rid);
       if (e.maxBitrate !== undefined) enc.maxBitrate = Number(e.maxBitrate);
-      if (e.scalabilityMode !== undefined)
-        enc.scalabilityMode = String(e.scalabilityMode);
+      if (e.scalabilityMode !== undefined) {
+        const mode = String(e.scalabilityMode);
+        // a mode no codec has: none of the registry's (WebRTC SVC, 5.2)
+        if (!SCALABILITY_MODE.test(mode)) {
+          throw domError(
+            `${mode} is not a scalability mode this sender has.`,
+            'OperationError',
+          );
+        }
+        enc.scalabilityMode = mode;
+      }
       if (e.codec !== undefined) enc.codec = { ...e.codec };
       if (kind === 'video') {
         const to = restrictionOf(e.scaleResolutionDownTo);
@@ -3028,11 +3042,15 @@ export function installWebRTC(deps: WebRTCDeps): Record<string, unknown> {
             );
           }
         }
+        // a ufrag names the media description it is for, or, with no mid
+        // and no index, any of the remote description's (WebRTC 1.0,
+        // 4.4.1.6, addIceCandidate)
+        const ufrags = section
+          ? [section.ufrag]
+          : sections.map((m: SdpSection) => m.ufrag);
         if (
           ufrag !== null &&
-          section &&
-          section.ufrag !== null &&
-          section.ufrag !== ufrag
+          ufrags.every((u: string | null) => u !== null && u !== ufrag)
         ) {
           return rejected(
             domError(
