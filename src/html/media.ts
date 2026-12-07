@@ -449,6 +449,10 @@ export interface EmbeddedRect {
   /** The used colour scheme of the element: a frame's document that is in
    *  another is on an opaque canvas of its own (CSS Color Adjust 1, 2.2). */
   colorScheme: 'light' | 'dark';
+  /** The scheme a frame's document in it is told the reader prefers:
+   *  `@media (prefers-color-scheme)` and a `color-scheme` naming both are
+   *  answered by it (`HtmlViewNode.frameSchemeOf`). */
+  preferredScheme: 'light' | 'dark';
   /** Its content box, which what is mounted fills. */
   x: number;
   y: number;
@@ -498,6 +502,9 @@ export function embeddedRectsOf(
   /** Filled with what the document paints over each mount (`coversOf`), by
    *  its element. */
   covers: Map<Element, Cover[]>,
+  /** The scheme the document in an element of that style is told the
+   *  reader prefers (`EmbeddedRect.preferredScheme`). */
+  preferred: (style: ComputedStyle) => 'light' | 'dark',
 ): EmbeddedRect[] {
   const out: EmbeddedRect[] = [];
   for (const box of tree.embedded) {
@@ -511,6 +518,7 @@ export function embeddedRectsOf(
       ...at,
       ...(over.length && { over: around(over.map((c) => c.rect)) }),
       kind: tagOf(placed.element) as EmbeddedKind,
+      preferredScheme: preferred(box.style),
     };
     FIXED_OVER.set(rect, fixedOver(tree, box));
     HELD_OVER.set(rect, heldOver(tree, box));
