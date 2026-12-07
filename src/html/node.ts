@@ -13517,6 +13517,7 @@ export class HtmlViewNode extends Node {
     /** The elements whose opacity changed, which an inline box's cannot
      *  here where blocks broke it: they took it (`FADED_BLOCKS`). */
     const fading = new Set<Element>();
+    const lending = new Set<Element>();
     /** The elements whose change their box has to say it can take where
      *  it is (`takesInPlace`), with what changed. */
     const asked = new Map<Element, HoverChange>();
@@ -13592,6 +13593,7 @@ export class HtmlViewNode extends Node {
           if (diff.order) reorders = true;
           if (diff.move) moving.add(el);
           if (diff.fade) fading.add(el);
+          if (diff.lends) lending.add(el);
           if (diff.wills || diff.stacks) asked.set(el, diff);
         }
       }
@@ -13804,7 +13806,7 @@ export class HtmlViewNode extends Node {
         }
         if (diff.move && !movable(tree, box, box.style, made)) return false;
         if (!takesInPlace(tree, box, box.style, made, diff)) return false;
-        if (diff.fade && brokenAround(box)) return false;
+        if (tookFrom(box, diff.fade, diff.lends)) return false;
         // how far it reaches, the order its layer paints in and where it
         // is are worked out again as they are for an element's box
         if (diff.reach) reaches = true;
@@ -13828,7 +13830,7 @@ export class HtmlViewNode extends Node {
         if (!diff) continue;
         if (diff.move && !movable(tree, box, box.style, made)) return false;
         if (!takesInPlace(tree, box, box.style, made, diff)) return false;
-        if (diff.fade && brokenAround(box)) return false;
+        if (tookFrom(box, diff.fade, diff.lends)) return false;
         if (diff.reach) reaches = true;
         if (diff.order) reorders = true;
         if (diff.move) movingBoxes.add(box);
@@ -13908,7 +13910,7 @@ export class HtmlViewNode extends Node {
           widgets = true;
         }
         if (moving.has(el) && !movable(tree, box, kept, style)) return false;
-        if (fading.has(el) && brokenAround(box)) return false;
+        if (tookFrom(box, fading.has(el), lending.has(el))) return false;
         const asks = asked.get(el);
         if (asks) {
           if (!takesInPlace(tree, box, kept, style, asks)) return false;
@@ -28381,6 +28383,9 @@ interface HoverChange {
   /** Whether the opacity changed, and the box stays a group to fade or
    *  stays none (`stacksLayers`). */
   fade: boolean;
+  /** Whether the filter changed, which the blocks that broke an inline box
+   *  and the floats in it took when the boxes were built (`lendFilter`). */
+  lends: boolean;
   /** Which lengths changed besides, of those it was told to take
    *  (`BOX_LENGTHS`, `FONT_LENGTHS`), which the layout that follows lays
    *  out. */
@@ -28402,6 +28407,7 @@ const NO_HOVER_CHANGE: HoverChange = {
   order: false,
   move: false,
   fade: false,
+  lends: false,
   lengths: 0,
   wills: false,
   stacks: false,
@@ -28808,6 +28814,7 @@ function hoverChange(
       ) {
         return false;
       }
+      if (key === 'filter') change.lends = true;
       continue;
     }
     // drawn or not, and under the pointer or not, where it was laid out —
@@ -29595,6 +29602,26 @@ function sameGeometry(a: Box, b: Box, at: Rect = a): boolean {
  */
 function brokenAround(box: Box): boolean {
   return box.kind === 'inline' && box.cut !== 0;
+}
+
+/**
+ * Whether what changed of an inline box was taken by boxes that are not its
+ * own when the boxes were built: its opacity by the blocks that broke it
+ * (`brokenAround`), and its filter by them and by the floats in it
+ * (`lendFilter`), which no restyle of it reaches.
+ */
+function tookFrom(box: Box, fade: boolean, lends: boolean): boolean {
+  if ((fade || lends) && brokenAround(box)) return true;
+  return lends && box.kind === 'inline' && holdsFloat(box);
+}
+
+/** Whether an inline box holds a float, at any depth of inline box. */
+function holdsFloat(inline: Box): boolean {
+  for (const child of inline.children) {
+    if (child.isFloat) return true;
+    if (child.kind === 'inline' && holdsFloat(child)) return true;
+  }
+  return false;
 }
 
 /** An element's `::before` or `::after` box: a child of the element's first

@@ -6223,6 +6223,17 @@ closes a way out a DOM binding opens by accident:
   made. **Anything new that sets a handler goes through `setHandler`**,
   never `_handlers` itself: written there, the handler has no slot and
   runs before every listener, as it used to.
+- **An event a page made is set up before it is dispatched, and is
+  dispatched once at a time** (`initEvent`, `UNINITIALIZED`, DOM 2.5 and
+  2.9). `createEvent`'s is uninitialized until an `init…Event()` sets it
+  up, which clears its stop and canceled flags as well, and does nothing
+  while it is dispatched; `dispatchEvent` refuses one being dispatched or
+  never set up with an `InvalidStateError`, before it touches `isTrusted`:
+  a listener that dispatched the event it heard had made the user's
+  `DOMContentLoaded` untrusted. **Anything new that makes an event for
+  `createEvent` goes through `uninitialized`**, and anything that reads a
+  listener's options reads them through `listenerOptions`, as Web IDL
+  reads them, whatever the callback is.
 - **What HTML gates on the user's gesture reads the realm's activation.**
   `__event` notes an activation-triggering press or key (`lastActivation`),
   `hasTransientActivation` holds for five seconds after, and
@@ -6831,13 +6842,23 @@ closes a way out a DOM binding opens by accident:
   sets nothing, so two such documents of a site never link. Anything new that
   only an agent cluster may share asks the key the same way.
 - **Cross-origin isolation is "logical" at most, and that is a decision**
-  (`isolationModeOf`, HTML 7.1.2.1). Every realm here shares one process, which
-  holds other sites' frames and the cookie jar besides, so no realm is given
-  the capability: `crossOriginIsolated` is false, and a `SharedArrayBuffer` is
-  no message's, whatever the headers. Claiming it would hand a page a
-  shared-memory timer in a process with nothing between it and other origins,
-  so WPT's twelve SharedArrayBuffer cloning tests stay failing until a realm can
-  be given a process of its own. What the mode does decide is the constructor: a
+  (`isolationModeOf`, HTML 7.1.2.1). A realm is a `node:vm` context in the
+  host's isolate, so only a process counts, and no process here qualifies yet:
+  inline `<Html>` shares the application's, and a browser tab's pane outlives
+  its documents, loads every site's cookies (`CookieJar`) and the shared HTTP
+  cache, and enforces no COEP. So `crossOriginIsolated` is false, and a
+  `SharedArrayBuffer` is no message's, whatever the headers: claiming it would
+  hand a page a shared-memory timer in a process holding other sites' secrets.
+  **`'concrete'` is a host's grant, never a page's and never a default**
+  (`HostSeams.crossOriginIsolation`, `docs/prd-cross-origin-isolation.md`,
+  designed and not built): a host says its process holds nothing of a site
+  that did not consent, and a realm is isolated only where that grant and its
+  group's COOP and COEP meet. The conformance runner, whose process holds only
+  WPT's, may grant it; the example browser only in a pane made fresh for the
+  group, with its cookies, cache and key secret narrowed; inline hosts never.
+  **`crossOriginIsolated` and shared memory crossing a thread or a realm are
+  one decision**: either alone changes nothing a page can time, or nothing it
+  can use. What the mode does decide today is the constructor: a
   group whose top-level document sent COOP `same-origin` and COEP over a secure
   context is `logical` and keeps it, and any other realm is `none` and has no
   `SharedArrayBuffer` global (the facade deletes it as it installs). A dedicated
@@ -7167,6 +7188,14 @@ closes a way out a DOM binding opens by accident:
   past five came after the next one, and a shared worker's test results
   reached the page before its tests had started. **Anything new the facade
   queues for itself leaves `page` off.**
+- **An idle callback waits for an idle period** (`requestIdle`,
+  `idlePeriod`): one starts once no timer the page set is due within
+  `IDLE_GAP_MS`, so a page running timer after timer has none, and a
+  callback waits for it or for its timeout (requestidlecallback). Each
+  timer keeps when it is next due for this (`due`), and only the page's
+  count: a task the user agent queues makes no page busy. A deadline is
+  worked out as it is asked (`idleDeadlineOf`), so a timer or a frame the
+  callback asks for shortens it.
 - **A kept document's timers stop where they are** (`pauseTimers`,
   `resumeTimers`): HTML's timer steps wait until the document has been fully
   active for the timeout, so a timer waits, once shown, what it had left as it
@@ -8937,6 +8966,14 @@ among them, is `SvgView`'s; `<Html>`'s part is to keep them: `svgPaint`
 takes them from a rule, and nothing between the cascade and the copy turns
 one into a colour.
 
+**A `url()` into a `data:image/svg+xml` document is one of the copy's own**
+(`dataRefs`, `dataElement`): the document is parsed once, the element its
+fragment names is brought into the copy's `<defs>` under an id no page
+writes (`-rx-data-`), and the reference rewritten to it, since `SvgView`
+looks a reference up in the tree it is given alone. A drawing that holds
+one is copied (`refersOutside`). One into a document that has to be fetched
+names nothing yet.
+
 **A percentage in the copy is of the viewport it is drawn in** (`viewport`
 in `copyTree`): `SvgView` reads one in a shape as the number before it, so
 the copy works each out, and a nested `<svg>`, and a symbol's or an
@@ -10232,6 +10269,25 @@ drawing reads that its tree does not say joins `DRAWS_LATE`**, or a change
 to it is drawn from the graph's last run. And **anything new `runFilter`
 learns about taint, `filterGraphOf` learns too.**
 
+**A drawing's element that blends is a filter job with no list**
+(`DrawingFilter`'s `blend`, `drawnAlone`, CSS Compositing 1, 3.3).
+`SvgView` draws every element over what is under it, whatever its
+`mix-blend-mode`, so the copy stands an object for it as for a filter, and
+the document draws it alone on a surface around its box and lays the surface
+over what the drawing drew under it with the mode, at the opacity of the
+group around the object.
+A `<g>` with `isolation: isolate` and something in it that blends is a job
+too, drawn alone over nothing, so what blends in it meets only the group.
+The drawing's root isolates nothing of its own, and blends meet the page
+under it, as a non-isolated group does, unless the root's box is grouped.
+Two things are load-bearing.
+**Where no painter is handed, a job with no list draws its element as it
+is** (`handed` in `draw`): an SVG image hands none, and is a group over
+nothing already, where a filter job without one draws nothing.
+And **`blendsUnder` asks the rules as well as the `style`**, since
+`.layer { mix-blend-mode: plus-lighter }` is written into the copy's
+`style` only as each element is copied, after its group was asked.
+
 **A box drawn through a matrix takes the window's backdrop under it**
 (`turnOf`): made for the window's rectangle around the turned border box,
 blurred by the box's blur times its scale, since the filter runs in the
@@ -10676,6 +10732,22 @@ and all, and re-inks every run under an inline box whose opacity changed
 is on the lines is faded where it is painted (`inlineFade`), and none of
 it may be text faded through the context's alpha, which ntk's glyphs do
 not take (`fadesGlyphs`).
+
+**An inline element's filter is lent to what stands outside its lines**
+(`lendFilter`): a block that broke it and a float in it are painted by
+their own boxes, so each takes a style of its own with the filters of the
+inline boxes around it at the end of its list, as the boxes are built, the
+way a broken block takes the opacity (`FADED_BLOCKS`). No restyle of the
+inline box reaches them, so **a restyle in place that changes the filter
+of an inline box that lent it builds the boxes** (`tookFrom`), as one that
+changes the opacity of one a block broke does.
+And **where the inline box places something positioned, nothing it holds is
+lent its filter** (`placesOutside`): what it places is its own layer, and a
+block or a float lent the filter is a stacking context of its own, a layer
+of what is around the inline box, painted after it and over what it
+places. A block lent one drew its red over the green fixed box the inline
+box placed (WPT's css-break/out-of-flow-in-multicolumn-089), and was the
+fixed box's containing block, where the inline box's first piece is.
 
 **`reinked` compares each run with what its style makes, and refuses where
 it is not**, which builds the boxes, so three runs are read for what they

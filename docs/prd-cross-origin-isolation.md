@@ -204,6 +204,26 @@ such a pane, and three things follow:
   process the same way. Nothing else changes, and only `'concrete'` turns
   this on. **This is the fix for the third wall**, and it is safe exactly
   where this section's conditions hold.
+- **And within one process, between realms and inside one.** A copy is a new
+  `SharedArrayBuffer` object over the same memory, never the same object
+  (WPT's `identity-not-preserved`). JavaScript cannot make one, and the host
+  can: Node's `structuredClone` of a `SharedArrayBuffer` is a second object
+  over the same data block, and setting its prototype to the receiving
+  realm's `SharedArrayBuffer.prototype` makes it that realm's to
+  `instanceof` and to `constructor`, its tag unchanged. Both were checked
+  on Node 24.22, beside a `worker_threads` post that wrote back through the
+  memory. So a copy in one realm (`structuredCopy`), and a message to a
+  frame's or a popup's realm (`postAcross`), go through one op that hands
+  the host an object, which "only primitives cross" forbids. It is one named
+  exception: the host takes the value only where
+  `util.types.isSharedArrayBuffer` says it is one, which a `Proxy` is not,
+  and reads nothing off it. The agent cluster key goes with it, as a
+  `WebAssembly.Module`'s does (`J`), and a realm whose key differs hears
+  `messageerror`, which is what the `*-failure` tests ask for.
+- `crossOriginIsolated` is on `WorkerGlobalScope` too, which today has no
+  such attribute at all (`html/dom/idlharness.any.worker.html`). A dedicated
+  worker's mode is its owner's, so `WorkerInit.isolated` becomes the mode
+  rather than a boolean.
 - An agent cluster is per origin, as it already is.
 
 Same-thread SharedArrayBuffer, the `'logical'` mode, stays as it is
@@ -217,6 +237,71 @@ everywhere else.
   mode, and only a host that can say otherwise sets `'concrete'`.
 - **Bun.** Its worker messaging is a different implementation; check it
   carries shared memory before turning `'concrete'` on there.
+
+### The conformance runner may grant it as it is
+
+`scripts/conformance/testharness.tsx` runs every test inline, in one
+process, with jars and caches it makes for the run. That process holds no
+user's data: everything in it is WPT's, and every page it shows is a test.
+So the runner is a host that can truthfully say its process qualifies, and
+it may set `'concrete'` once the realm side (step 5's three items) is
+built, without any of steps 1 to 4. That is where the WPT tests below are
+won, long before the example browser can grant anything. It is a
+statement about the runner's process alone, which is why the seam is the
+host's: no other inline host may copy it.
+
+## What it would unlock in WPT
+
+Counted from the full run of 2026-12-06 (`~/wpt-full/full11`, WPT
+4b26db8978). Each test here fails today on `crossOriginIsolated` being
+false, or on a `SharedArrayBuffer` or a shared `WebAssembly.Memory` that
+does not clone. Chrome's column is the share it passes.
+
+| test                                                                                                        |     ours | Chrome |
+| ----------------------------------------------------------------------------------------------------------- | -------: | -----: |
+| `hr-time/clamped-time-origin-isolated.https.html`                                                           |       0% |   100% |
+| `hr-time/cross-origin-isolated-timing-attack.https.html`                                                    |       0% |   100% |
+| `html/infrastructure/safe-passing-of-structured-data/shared-array-buffers/window-simple-success.https.html` |  0% (16) |   100% |
+| `…/shared-array-buffers/identity-not-preserved.https.html`                                                  |       0% |   100% |
+| `…/shared-array-buffers/nested-worker-success.https.html`                                                   |       0% |   100% |
+| `…/shared-array-buffers/window-messagechannel-success.https.html`                                           |       0% |   100% |
+| `…/shared-array-buffers/window-failure.https.html`                                                          |       0% |   100% |
+| `…/shared-array-buffers/window-serviceworker-failure.https.html`                                            |       0% |   100% |
+| `…/shared-array-buffers/window-iframe-messagechannel.https.html`                                            |       0% |    75% |
+| `…/shared-array-buffers/blob-data.https.html`                                                               |      50% |    78% |
+| `…/shared-array-buffers/window-iframe-not-cross-origin-isolated.https.html`                                 |       0% |    50% |
+| `IndexedDB/serialize-sharedarraybuffer-throws.https.html`                                                   |       0% |   100% |
+| `IndexedDB/sharedarraybuffer-key.https.html`                                                                |       0% |   100% |
+| `html/cross-origin-opener-policy/coep-with-{cross-origin,same-origin,same-site}.https.html`                 | 80% each |   100% |
+| `html/cross-origin-opener-policy/noopener-popup-cross-origin-isolation.https.html`                          |       0% |   100% |
+| `html/cross-origin-embedder-policy/cross-origin-isolated-permission-iframe.https.window.html`               |      63% |   100% |
+| `html/cross-origin-embedder-policy/cross-origin-isolated-permission-worker.https.window.html`               |      40% |    93% |
+| `html/cross-origin-embedder-policy/credentialless/cross-origin-isolated.window.html`                        |      60% |   100% |
+| `wasm/serialization/memory/window-success.tentative.https.html`                                             |       0% |   100% |
+| `wasm/serialization/memory/messageport-via-sharedworker-success.tentative.https.html`                       |       0% |   100% |
+| `wasm/serialization/module/window-cross-origin-isolated.https.sub.html`                                     |      67% |   100% |
+| `webrtc-encoded-transform/RTCEncodedFrame-shared-buffer.https.html`                                         |       0% |   100% |
+| `html/webappapis/…/atomics-wait-async.https.any.html`                                                       |      50% |   100% |
+| `html/dom/idlharness.any.worker.html` (its two `crossOriginIsolated` subtests)                              |      63% |    99% |
+
+The same change reaches tests Chrome fails too, which score for whoever
+passes them: `shared-array-buffers/{broadcastchannel-success,
+broadcastchannel-success-and-failure, nested-sharedworker-success,
+window-noopener-failure, window-opener-success, window-sharedworker-failure}`,
+`wasm/serialization/memory/window-{sharedworker,nested-dedicated-worker}-failure`,
+`workers/postMessage_block.https.html` and
+`workers/Worker-creation-happens-in-parallel.https.html`.
+
+Some failing tests name isolation and need more than it:
+
+- `html/document-isolation-policy/*`, 14 tentative tests: isolation earned
+  by one document's `Document-Isolation-Policy` header rather than its
+  group's. The same seam would carry it once the header is read.
+- `webcodecs/*.crossOriginIsolated.https.any.*`, `webnn/*`,
+  `webauthn/*-sharedarraybuffer` and `encrypted-media/clearkey-sharedarraybuffer`:
+  the API comes first.
+- `streams/transferable/*` and the encoded-transform worker tests: they fail
+  on transferable streams, which is a separate change.
 
 ## The cheaper alternative, and why it is not the plan
 
@@ -252,7 +337,10 @@ browser for development, off by default, never as a prompt.
 4. Narrow what an isolated pane loads: cookies (option a), a pane-only key
    secret, its own HTTP cache.
 5. `'concrete'`: `crossOriginIsolated`, then shared memory and shared
-   `WebAssembly.Memory` across `worker_threads`.
+   `WebAssembly.Memory` across `worker_threads` and between realms. With
+   nothing granting it, nothing changes, so this can land beside step 2 and
+   before the browser's steps. The conformance runner grants it as soon as
+   it lands; the example browser only once steps 3 and 4 hold.
 6. Then undroid again. What it needs past here is not known: the probe
    never got its kernel to print a line. WebGL 2 presentation by readback
    at 540 × 960 is the likely next cost.
