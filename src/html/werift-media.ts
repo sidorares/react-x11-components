@@ -1709,6 +1709,13 @@ export class MediaReceiver implements MediaSourceLike {
     return last.offset !== undefined ? { ntp, offset: last.offset } : { ntp };
   }
 
+  mutedByPage(): void {
+    if (this._ended || this._muted) return;
+    this._muted = true;
+    if (this._timer !== null) clearInterval(this._timer);
+    this._timer = null;
+  }
+
   /** Muted once no packet has come for a while. */
   private _quiet(): void {
     if (this._ended || this._muted) return;

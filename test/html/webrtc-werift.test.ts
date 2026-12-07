@@ -2015,3 +2015,36 @@ test('a stopped transceiver keeps its RTP streams’ stats until the description
     assert.ok(logs.includes(line), `missing ${line}:\n${logs.join('\n')}`);
   }
 });
+
+test('a remote track a description muted unmutes again with the first packet once a description sends it again', async () => {
+  // WPT's RTCPeerConnection-remote-track-mute: a direction taken away and
+  // given back, in less time than packets take to stop
+  const logs = await run(`
+    ${CALL}
+    var ctx = new AudioContext();
+    var osc = ctx.createOscillator();
+    var dst = ctx.createMediaStreamDestination();
+    osc.connect(dst); osc.start();
+    var pc1 = new RTCPeerConnection(), pc2 = new RTCPeerConnection();
+    var t1 = pc1.addTransceiver(dst.stream.getAudioTracks()[0], { direction: 'sendrecv' });
+    var remote = null, events = [];
+    pc2.ontrack = function (e) {
+      remote = e.track;
+      e.track.onunmute = function () { events.push('unmute'); };
+      e.track.onmute = function () { events.push('mute'); };
+    };
+    await call(pc1, pc2);
+    await wait('unmute', function () { return events.length === 1; });
+    t1.direction = 'inactive';
+    await call(pc1, pc2);
+    log('inactive', events.join(','), remote.muted);
+    t1.direction = 'sendrecv';
+    await call(pc1, pc2);
+    await wait('unmute again', function () { return events.length === 3; });
+    log('again', events.join(','), remote.muted);
+    pc1.close(); pc2.close();
+    log('done');
+  `);
+  assert.ok(logs.includes('inactive|unmute,mute|true'), logs.join('\n'));
+  assert.ok(logs.includes('again|unmute,mute,unmute|false'), logs.join('\n'));
+});

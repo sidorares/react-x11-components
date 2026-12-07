@@ -410,6 +410,12 @@ export interface MediaSourceLike {
    *  it. */
   stop(): void;
   /**
+   * Takes it as muted with nothing told, where the page's realm muted its
+   * track itself: a remote description took a receiver's receiving away
+   * (WebRTC 1.0, 4.4.1.6), and the next packet unmutes it again.
+   */
+  mutedByPage?(): void;
+  /**
    * A core `MediaStream` that shows it, where the source is one of core's
    * (`coreMediaDevices`): `<Html>` mounts core's `<video srcObject>` and
    * `<audio srcObject>` with it, so a camera goes onto a layer of its own
