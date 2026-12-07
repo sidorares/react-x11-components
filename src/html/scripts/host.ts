@@ -4099,6 +4099,10 @@ export class DomHost {
     }
   };
 
+  /** Told what a promise a remote debugging client awaited came to, by
+   *  the id it asked with (`ScriptRunner.evaluateScript`). */
+  remoteSettled: ((id: number, json: string) => void) | null = null;
+
   /** A node's id, made the first time it is asked for. */
   idOf(node: AnyNode | null | undefined): number {
     if (!node) return 0;
@@ -11587,6 +11591,10 @@ export class DomHost {
       // --- the window
       case 'log':
         this._seams.log(text(a), text(b));
+        return null;
+      // what a remote debugging client awaited came to (`__remoteEval`)
+      case 'remoteSettled':
+        this.remoteSettled?.(Number(a), text(b));
         return null;
       case 'now':
         return performance.now();

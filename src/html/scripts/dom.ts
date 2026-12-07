@@ -60424,6 +60424,230 @@ export function installDom(
     return `=${stringify(previewOf(value))}`;
   });
 
+  // What a remote debugging client asks the realm (`HtmlHandle.evaluateScript`,
+  // `callFunctionOn`): a script run as the console's is, or a function
+  // called on an object it was handed, and what came of it described as the
+  // Chrome DevTools Protocol's `RemoteObject` — by value where asked, and
+  // otherwise by an id the realm keeps it under (`remoteObjects`) until the
+  // client lets it go. Only JSON crosses. A promise awaited settles a turn
+  // later, through the `remoteSettled` op, under the id the host asked with.
+  const remoteObjects = new Map<string, Any>();
+  let remoteNext = 0;
+  const PromiseOf = Promise;
+  const promiseResolve = Promise.resolve.bind(Promise);
+  const subtypeOf = (v: Any): string | undefined => {
+    if (v === null) return 'null';
+    try {
+      if (Array.isArray(v)) return 'array';
+      if (v instanceof Node) return 'node';
+      if (v instanceof Error) return 'error';
+      if (v instanceof RegExp) return 'regexp';
+      if (v instanceof Date) return 'date';
+      if (v instanceof NativeMap) return 'map';
+      if (v instanceof Set) return 'set';
+      if (v instanceof PromiseOf) return 'promise';
+    } catch {
+      // a proxy that throws is an object and no more
+    }
+    return undefined;
+  };
+  const remoteOf = (v: Any, byValue: boolean): Any => {
+    const type = typeof v;
+    if (type === 'undefined') return { type };
+    if (type === 'number') {
+      if (Number.isNaN(v) || !Number.isFinite(v) || Object.is(v, -0)) {
+        return {
+          type,
+          unserializableValue: Object.is(v, -0) ? '-0' : String(v),
+          description: String(v),
+        };
+      }
+      return { type, value: v, description: String(v) };
+    }
+    if (type === 'bigint') {
+      return { type, unserializableValue: `${v}n`, description: `${v}n` };
+    }
+    if (type === 'string' || type === 'boolean') return { type, value: v };
+    if (v === null) return { type: 'object', subtype: 'null', value: null };
+    const subtype = type === 'object' ? subtypeOf(v) : undefined;
+    let description = '';
+    try {
+      description =
+        subtype === 'error'
+          ? String(v.stack || v)
+          : subtype === 'node'
+            ? String(v.nodeName).toLowerCase()
+            : type === 'function'
+              ? Function.prototype.toString.call(v)
+              : Array.isArray(v)
+                ? `Array(${v.length})`
+                : String(
+                    Object.getPrototypeOf(v)?.constructor?.name || 'Object',
+                  );
+    } catch {
+      description = type === 'function' ? 'function' : 'Object';
+    }
+    const className =
+      type === 'symbol'
+        ? undefined
+        : (() => {
+            try {
+              return String(
+                Object.getPrototypeOf(v)?.constructor?.name || 'Object',
+              );
+            } catch {
+              return 'Object';
+            }
+          })();
+    if (type === 'symbol') return { type, description: String(v) };
+    if (byValue && type === 'object' && subtype !== 'node') {
+      // as JSON makes it: what does not survive JSON is not there
+      let value: Any;
+      try {
+        const text = stringify(v);
+        value = text === undefined ? undefined : JSON.parse(text);
+      } catch {
+        throw new TypeError('Object reference chain is too long');
+      }
+      return { type, ...(subtype && { subtype }), className, value };
+    }
+    const objectId = `rx:${++remoteNext}`;
+    remoteObjects.set(objectId, v);
+    return {
+      type,
+      ...(subtype && { subtype }),
+      className,
+      description,
+      objectId,
+    };
+  };
+  const thrownOf = (error: Any): Any => {
+    let exception: Any;
+    try {
+      exception = remoteOf(error, false);
+    } catch {
+      exception = { type: 'object', description: show(error) };
+    }
+    return {
+      exceptionDetails: {
+        exceptionId: ++remoteNext,
+        text: 'Uncaught',
+        lineNumber: 0,
+        columnNumber: 0,
+        exception,
+      },
+    };
+  };
+  /** What came of a run: described now, or — a promise awaited — a turn
+   *  later through `remoteSettled`, and `…` now. */
+  const remoteAnswer = (
+    id: number,
+    value: Any,
+    awaited: boolean,
+    byValue: boolean,
+  ): string => {
+    const describe = (v: Any): string => {
+      try {
+        return stringify({ result: remoteOf(v, byValue) });
+      } catch (error) {
+        return stringify(thrownOf(error));
+      }
+    };
+    if (
+      !awaited ||
+      value === null ||
+      (typeof value !== 'object' && typeof value !== 'function') ||
+      typeof value.then !== 'function'
+    ) {
+      return describe(value);
+    }
+    promiseThen.call(
+      promiseResolve(value),
+      (done: Any) => bridge('remoteSettled', id, describe(done)),
+      (error: Any) => bridge('remoteSettled', id, stringify(thrownOf(error))),
+    );
+    return '…';
+  };
+  const remoteArgument = (arg: Any): Any => {
+    if (!arg || typeof arg !== 'object') return undefined;
+    if (typeof arg.objectId === 'string') {
+      if (!remoteObjects.has(arg.objectId)) {
+        throw new Error('Could not find object with given id');
+      }
+      return remoteObjects.get(arg.objectId);
+    }
+    if (typeof arg.unserializableValue === 'string') {
+      const u = arg.unserializableValue;
+      if (u === '-0') return -0;
+      if (u === 'NaN') return NaN;
+      if (u === 'Infinity') return Infinity;
+      if (u === '-Infinity') return -Infinity;
+      if (/^-?\d+n$/.test(u)) return BigInt(u.slice(0, -1));
+      return undefined;
+    }
+    return arg.value;
+  };
+  entry('__remoteEval', () => {
+    const [id, code, awaited, byValue] = input();
+    let value: Any;
+    try {
+      value = realmEval(String(code ?? ''));
+    } catch (error) {
+      return stringify(thrownOf(error));
+    }
+    return remoteAnswer(Number(id), value, !!awaited, !!byValue);
+  });
+  entry('__remoteCall', () => {
+    const [id, source, objectId, args, awaited, byValue] = input();
+    let value: Any;
+    try {
+      const fn = realmEval(`(${String(source ?? '')}\n)`);
+      if (typeof fn !== 'function') {
+        throw new TypeError('Given expression does not evaluate to a function');
+      }
+      const self =
+        typeof objectId === 'string' ? remoteArgument({ objectId }) : undefined;
+      const list = Array.isArray(args) ? args.map(remoteArgument) : [];
+      value = fn.apply(self, list);
+    } catch (error) {
+      return stringify(thrownOf(error));
+    }
+    return remoteAnswer(Number(id), value, !!awaited, !!byValue);
+  });
+  entry('__remoteProps', () => {
+    const v = remoteObjects.get(String(input()));
+    if (v === undefined) return '';
+    const out: Any[] = [];
+    try {
+      for (const name of Object.getOwnPropertyNames(v)) {
+        const d = Object.getOwnPropertyDescriptor(v, name);
+        if (!d) continue;
+        out.push({
+          name,
+          enumerable: !!d.enumerable,
+          configurable: !!d.configurable,
+          writable: !!d.writable,
+          isOwn: true,
+          ...('value' in d
+            ? { value: remoteOf(d.value, false) }
+            : {
+                ...(d.get && { get: remoteOf(d.get, false) }),
+                ...(d.set && { set: remoteOf(d.set, false) }),
+              }),
+        });
+      }
+    } catch {
+      // what a proxy throws leaves the properties read so far
+    }
+    return stringify(out);
+  });
+  entry('__remoteRelease', () => {
+    const which = input();
+    if (typeof which === 'string') remoteObjects.delete(which);
+    else remoteObjects.clear();
+    return true;
+  });
+
   /** The windows of these documents of this realm's activated by a user's
    *  press or key (HTML 6.4.2, "activation notification"), 0 for its own:
    *  its activation set, and each one's close watcher manager told. */

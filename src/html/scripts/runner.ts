@@ -31,6 +31,7 @@ import type {
   ConsoleProperty,
   ConsoleResult,
   ConsoleValue,
+  RemoteAsk,
 } from './scripted.js';
 import type { Element } from 'domhandler';
 
@@ -165,6 +166,9 @@ export interface ScriptsOptions extends Omit<
    *  (`HtmlScripts`' `session`): a page's tab, or a frame's own across
    *  the documents that frame shows. */
   session?: HtmlSessionHistory | null;
+  /** Scripts run in the document's realm as it is made, before any of its
+   *  own (`HtmlScripts.preludes`). */
+  preludes?: readonly string[];
 }
 
 /** The document shown in a document's place, as it hears it go
@@ -622,6 +626,13 @@ export class ScriptRunner {
     this._attachService();
     if (_link) {
       _link.parent.engine.link(this.engine, this._frameId(), foreign);
+    }
+    // what the host runs in every document before its own scripts
+    // (`HtmlScripts.preludes`): a top-level document's, not a frame's
+    if (!_link) {
+      for (const [i, code] of (_options.preludes ?? []).entries()) {
+        this.engine.exec(code, `prelude:${i + 1}`, 0);
+      }
     }
   }
 
@@ -1596,6 +1607,57 @@ export class ScriptRunner {
       : { text: out.slice(1), threw: false };
   }
 
+  /**
+   * Run a remote debugging client's script, or call its function, in the
+   * document's realm (`HtmlHandle.evaluateScript`): what came of it as JSON
+   * in the Chrome DevTools Protocol's shape — `{ result }` or
+   * `{ exceptionDetails }` — or null where the document runs nothing.
+   */
+  evaluateScript(ask: RemoteAsk): Promise<string | null> {
+    if (this._disposed) return Promise.resolve(null);
+    const id = ++this._remoteNext;
+    const settled = new Promise<string | null>((resolve) => {
+      this._remotePending.set(id, resolve);
+    });
+    if (!this.host.remoteSettled) {
+      this.host.remoteSettled = (at, json) => {
+        const resolve = this._remotePending.get(at);
+        this._remotePending.delete(at);
+        resolve?.(json);
+      };
+    }
+    const out =
+      ask.kind === 'eval'
+        ? this.engine.call('__remoteEval', [
+            id,
+            ask.expression,
+            !!ask.awaitPromise,
+            !!ask.returnByValue,
+          ])
+        : ask.kind === 'call'
+          ? this.engine.call('__remoteCall', [
+              id,
+              ask.functionDeclaration,
+              ask.objectId ?? null,
+              ask.arguments ?? [],
+              !!ask.awaitPromise,
+              !!ask.returnByValue,
+            ])
+          : ask.kind === 'properties'
+            ? this.engine.call('__remoteProps', ask.objectId)
+            : this.engine.call('__remoteRelease', ask.objectId ?? null);
+    if (out === '…') return settled;
+    this._remotePending.delete(id);
+    if (ask.kind === 'release') return Promise.resolve('{}');
+    return Promise.resolve(typeof out === 'string' && out ? out : null);
+  }
+
+  private _remoteNext = 0;
+  private readonly _remotePending = new Map<
+    number,
+    (json: string | null) => void
+  >();
+
   /** A level of an object the console kept (`ConsoleValue.id`): its own
    *  properties, described as its result was. Null where it is no longer
    *  kept, or the document runs nothing. */
@@ -1739,6 +1801,9 @@ export class ScriptRunner {
    */
   dispose(swap: PageSwap | null = null, quiet = false): void {
     if (this._disposed) return;
+    // what a remote client awaits of a realm that goes comes to nothing
+    for (const resolve of this._remotePending.values()) resolve(null);
+    this._remotePending.clear();
     this.slot?.left(this);
     this._unlive?.();
     this._unwatchVisibility?.();

@@ -107,7 +107,7 @@ import {
 import { displayUrl, urlFromInput } from './address.js';
 import { presetFor, userAgentPresets } from './useragents.js';
 import type { TabIcon } from './favicon.js';
-import Page from './page.js';
+import Page, { DEFAULT_USER_AGENT } from './page.js';
 import type {
   History,
   HistoryEntry,
@@ -120,6 +120,7 @@ import type { PostData } from '../../src/html/index.js';
 import { DEVELOP, developShortcuts, shortcuts } from './keys.js';
 import type { Command } from './keys.js';
 import { DOCK_SIDES } from './devtools/model.js';
+import { RemoteDebuggingEndpoint } from './remote/endpoint.js';
 import type { DevtoolsPanel, DockSide } from './devtools/model.js';
 import { DownloadShelf } from './shelf.js';
 import { PermissionBar, QUESTIONS } from './permissions.js';
@@ -1048,8 +1049,12 @@ interface TabPageProps {
   inline: boolean;
   transport?: PaneTransport;
   dispatch: (action: Action) => void;
-  open: (url: string, background: boolean, post?: PostData | null) => void;
+  open: (url: string, background: boolean, post?: PostData | null) => string;
   onCommand: (command: Command) => void;
+  /** Whether the browser's remote debugging is on, and where the tab's
+   *  page says its agent listens. */
+  remoteDebugging: boolean;
+  onDebugPort: (tab: string, port: number) => void;
 }
 
 /**
@@ -1077,8 +1082,14 @@ function TabPage({
   permissionAnswer,
   permissionsMoved,
   onForgetPermissions,
+  remoteDebugging,
+  onDebugPort,
 }: TabPageProps): ReactElement {
   const id = tab.id;
+  const onTabDebugPort = useCallback(
+    (port: number) => onDebugPort(id, port),
+    [id, onDebugPort],
+  );
   const latest = useRef(tab);
   latest.current = tab;
 
@@ -1226,6 +1237,8 @@ function TabPage({
     onBringForward,
     onLoad,
     onCommand,
+    remoteDebugging: remoteDebugging ? id : null,
+    onDebugPort: onTabDebugPort,
   };
 
   if (inline) return <Page {...props} />;
@@ -1425,6 +1438,10 @@ export interface BrowserProps {
   devtoolsDock?: DockSide;
   /** Told when they move to another side. */
   onDevtoolsDock?: (side: DockSide) => void;
+  /** Open the Chrome DevTools Protocol on this port of the loopback
+   *  interface, 0 for any (`--remote-debugging-port`): `remote/`. Null or
+   *  absent, none. */
+  remoteDebuggingPort?: number | null;
 }
 
 /**
@@ -1485,6 +1502,7 @@ export function Browser({
   onScriptsByDefault,
   devtoolsDock: keptDock = 'bottom',
   onDevtoolsDock,
+  remoteDebuggingPort = null,
 }: BrowserProps): ReactElement {
   const [state, dispatch] = useReducer(reducer, start, (url) => {
     if (restore?.tabs.length) {
@@ -1695,12 +1713,14 @@ export function Browser({
 
   const open = useCallback(
     (url: string, background: boolean, post: PostData | null = null) => {
+      const id = `tab-${nextId()}`;
       dispatch({
         type: 'open',
-        id: `tab-${nextId()}`,
+        id,
         nav: navigation(url, 'push', false, post),
         background,
       });
+      return id;
     },
     [],
   );
@@ -1725,6 +1745,63 @@ export function Browser({
   };
   const zoom = (to: number) =>
     dispatch({ type: 'zoom', id: active.id, zoom: to });
+
+  // The Chrome DevTools Protocol, where the browser was started with a
+  // port for it (`remote/endpoint.ts`): the tabs listed as targets, and
+  // each tab's page an agent of its own, which says where it listens.
+  const [debugPorts, setDebugPorts] = useState<ReadonlyMap<string, number>>(
+    () => new Map(),
+  );
+  const onDebugPort = useCallback(
+    (tab: string, port: number) =>
+      setDebugPorts((all) => new Map(all).set(tab, port)),
+    [],
+  );
+  const debugging = useRef({ open, close, state, userAgentValue });
+  debugging.current = { open, close, state, userAgentValue };
+  const [endpoint] = useState(() =>
+    remoteDebuggingPort === null
+      ? null
+      : new RemoteDebuggingEndpoint({
+          openTab: (url, background) =>
+            debugging.current.open(urlFromInput(url) ?? url, background),
+          closeTab: (id) => debugging.current.close(id),
+          activateTab: (id) => dispatch({ type: 'select', id }),
+          userAgent: () =>
+            debugging.current.userAgentValue ?? DEFAULT_USER_AGENT,
+          quit: () => process.exit(0),
+        }),
+  );
+  useEffect(() => {
+    if (!endpoint || remoteDebuggingPort === null) return;
+    endpoint.listen(remoteDebuggingPort).then(
+      // what Chrome prints, which a client that started the browser reads
+      // the browser's socket from
+      () =>
+        console.error(
+          `\nDevTools listening on ${endpoint.webSocketDebuggerUrl}`,
+        ),
+      (error) => console.error('[browser] remote debugging:', error),
+    );
+    return () => endpoint.close();
+  }, [endpoint]);
+  useEffect(() => {
+    endpoint?.update(
+      state.tabs.map((tab) => ({
+        id: tab.id,
+        url: tab.entries[tab.index]?.url ?? tab.loading?.url ?? '',
+        title: titleOf(tab) ?? '',
+        port: debugPorts.get(tab.id) ?? null,
+      })),
+    );
+  }, [endpoint, state.tabs, debugPorts]);
+  // a tab closed takes its agent's port with it
+  useEffect(() => {
+    const ids = new Set(state.tabs.map((tab) => tab.id));
+    if ([...debugPorts.keys()].some((id) => !ids.has(id))) {
+      setDebugPorts((all) => new Map([...all].filter(([id]) => ids.has(id))));
+    }
+  }, [state.tabs]);
 
   const run = (command: Command) => {
     switch (command) {
@@ -2035,6 +2112,8 @@ export function Browser({
                 permissionAnswer={answers.get(tab.id)}
                 permissionsMoved={permissionsMoved}
                 onForgetPermissions={onForget}
+                remoteDebugging={!!endpoint}
+                onDebugPort={onDebugPort}
               />
             </box>
           ))}
@@ -2052,6 +2131,20 @@ export function Browser({
 }
 
 export default Browser;
+
+/** `--remote-debugging-port=<n>`, as Chrome takes it, or
+ *  `BROWSER_REMOTE_DEBUGGING_PORT`: the port, or null for none. */
+function remoteDebuggingPort(): number | null {
+  const flag = process.argv
+    .slice(2)
+    .find((a) => a.startsWith('--remote-debugging-port='));
+  const value =
+    flag?.slice('--remote-debugging-port='.length) ??
+    process.env.BROWSER_REMOTE_DEBUGGING_PORT;
+  if (value === undefined || value === '') return null;
+  const port = Number(value);
+  return Number.isInteger(port) && port >= 0 && port < 65536 ? port : null;
+}
 
 if (!process.env.REACT_X11_NO_AUTORUN) {
   const arg = process.argv.slice(2).find((a) => !a.startsWith('--'));
@@ -2101,6 +2194,7 @@ if (!process.env.REACT_X11_NO_AUTORUN) {
       onUserAgent={(userAgent) => keep({ userAgent })}
       devtoolsDock={kept?.devtoolsDock}
       onDevtoolsDock={(devtoolsDock) => keep({ devtoolsDock })}
+      remoteDebuggingPort={remoteDebuggingPort()}
     />,
   );
 }
