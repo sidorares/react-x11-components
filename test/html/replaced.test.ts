@@ -2234,6 +2234,27 @@ metric(
 );
 
 metric(
+  "a box is cut to its clipPath through the transform a script sets in the clipPath's style",
+  async () => {
+    // CSS Masking 1, 8.2: the `transform` property in the clipPath's
+    // `style` is over its attribute, its presentation hint. Read from the
+    // attribute alone, a unit square scaled to the box cut it to a pixel
+    // (WPT's clip-path-transform-mutated-001)
+    const { result } = await renderWithBytes(
+      '<style>body{margin:0}div{width:40px;height:20px;background:#00ff00;' +
+        'clip-path:url(#c)}</style><div></div>' +
+        '<svg width="0" height="0"><clipPath id="c" transform="scale(5)"' +
+        ' style="transform: scale(20, 20)">' +
+        '<rect width="1" height="1"/></clipPath></svg>',
+      {},
+    );
+    const ctx = result.ctx;
+    await expectPixel(ctx, 10, 10, '#00ff00', { message: 'inside the clip' });
+    await expectPixel(ctx, 30, 10, '#ffffff', { message: 'cut past it' });
+  },
+);
+
+metric(
   "an <svg>'s clip-path attribute cuts it, as its property does",
   async () => {
     // SVG 2, 6.6: `clip-path` is a presentation attribute, and `SvgView`
