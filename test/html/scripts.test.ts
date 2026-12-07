@@ -2588,6 +2588,47 @@ test('an inline script a script puts in runs as it goes in, as a script of its o
   );
 });
 
+test('what an insert puts in takes its post-connection steps in tree order once all of it is in, after the children changed steps, and before what custom elements hear', async () => {
+  // DOM 4.2.3, "insert", steps 7 to 12; WPT dom/nodes/insertion-removing-steps
+  // and post-connection-steps-shadow-tree
+  const doc = await hosted(
+    '<p id="out"></p><script id="s1"></script><main></main><video id="v"></video><script>' +
+      'var r = [];' +
+      // the empty script a fragment is put in runs before the script in it,
+      // which finds it started
+      'var s1 = document.getElementById("s1"); var s2 = document.createElement("script");' +
+      "s2.text = \"r.push('s2'); s1.appendChild(new Text('r.push(1)'))\";" +
+      'var f = document.createDocumentFragment(); f.append(new Text("r.push(\'s1\')"), s2);' +
+      's1.appendChild(f);' +
+      // a shadow tree's script runs as its host goes in, and not before
+      'var host = document.createElement("div"); var root = host.attachShadow({ mode: "closed" });' +
+      'var inTree = document.createElement("script"); inTree.text = "r.push(\'tree\')"; root.append(inTree);' +
+      'r.push("out"); document.body.append(host);' +
+      // a script before a frame finds no window in it, nor counts it
+      'var g = document.createDocumentFragment(); var look = document.createElement("script");' +
+      'look.text = "r.push(String(frame.contentWindow), window.length)";' +
+      'var frame = document.createElement("iframe"); g.append(look, frame);' +
+      'document.body.append(g); r.push(window.length, !!frame.contentWindow);' +
+      // a `<source>` starts its media element's resource selection as it goes in
+      'var v = document.getElementById("v"); var h = document.createDocumentFragment();' +
+      'var probe = document.createElement("script"); probe.text = "r.push(v.networkState)";' +
+      'h.append(probe, document.createElement("source")); v.append(h);' +
+      // a script reads the record its own insertion made
+      'var mo = new MutationObserver(function () { r.push("observer"); });' +
+      'var main = document.querySelector("main"); mo.observe(main, { childList: true });' +
+      'var own = document.createElement("script"); own.text = "r.push(mo.takeRecords().length)"; main.appendChild(own);' +
+      // a custom element hears it was connected after the scripts put in with it
+      'customElements.define("x-c", class extends HTMLElement { connectedCallback() { r.push("connected"); } });' +
+      'var after = document.createElement("script"); after.text = "r.push(\'script\')";' +
+      'document.body.append(document.createElement("x-c"), after);' +
+      'document.getElementById("out").textContent = r.join("|");' +
+      '</script>',
+    { network: true },
+  );
+  const text = await settled(doc, 'out', (t) => t !== '');
+  assert.equal(text, 's1|s2|out|tree|null|0|1|true|3|1|script|connected');
+});
+
 test("a global's onerror is handed the error's message, file, line, column and error, and true cancels it", async () => {
   // Closure's handler reads its first argument as the message's string
   const doc = await hosted(
