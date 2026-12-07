@@ -15,7 +15,11 @@ const SEEDS = Number(process.env.BASE64_SEEDS ?? 2000);
 const INSTALL = `const __name = (target) => target; (${installBase64.toString()})();`;
 
 function realm(): vm.Context {
-  const context = vm.createContext({});
+  // `ArrayBuffer.prototype.transfer` is Node 21's, so a buffer is detached
+  // by the host's structured clone, which takes any realm's
+  const context = vm.createContext({
+    detach: (b: ArrayBuffer) => void structuredClone(b, { transfer: [b] }),
+  });
   vm.runInContext(
     `for (const n of ['fromBase64', 'fromHex']) delete Uint8Array[n];
      for (const n of ['toBase64', 'toHex', 'setFromBase64', 'setFromHex'])
@@ -80,7 +84,7 @@ test('toBase64 and toHex', () => {
     [`new Uint8Array([0, 16, 171, 255]).toHex()`, '"0010abff"'],
     [`Uint8Array.prototype.toHex.call(new Uint8ClampedArray(1))`, 'TypeError'],
     [
-      `(() => { const b = new ArrayBuffer(4); const a = new Uint8Array(b); b.transfer(); return a.toHex(); })()`,
+      `(() => { const b = new ArrayBuffer(4); const a = new Uint8Array(b); detach(b); return a.toHex(); })()`,
       'TypeError',
     ],
     [
@@ -98,7 +102,7 @@ test('toBase64 and toHex', () => {
   // the options are read before the view is checked, as the proposal orders
   assert.equal(
     run(`(() => { const log = []; const b = new ArrayBuffer(1); const a = new Uint8Array(b);
-      b.transfer();
+      detach(b);
       try { a.toBase64({ get alphabet() { log.push('alphabet'); }, get omitPadding() { log.push('omitPadding'); } }); }
       catch (e) { log.push(e.name); }
       return log.join(); })()`),
