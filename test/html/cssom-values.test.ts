@@ -165,6 +165,58 @@ test('an @page rule is a CSSPageRule, its style the descriptors it declares and 
   ]);
 });
 
+test('an @page rule takes a list of page selectors, the page context and its descriptors by their grammars', async () => {
+  // CSS Paged Media 3, 4.1, 7.2 and 8: WPT's css-page/parsing/size-*,
+  // page-rules-001 and page-rule-declarations-*
+  const out = await inPage(
+    '<style id="s">@page :visited { color: red }' +
+      '@page -3 { size: 1in }' +
+      '@page a, B { margin: 10px 20px; size: portrait A4; color: green;' +
+      ' float: left; page-orientation: hotpink }' +
+      '@page n,-XYZ:First { size: landscape jis-b4; size: 50%;' +
+      ' page-orientation: rotate-left }' +
+      'h5 { page-orientation: rotate-right; display: block }</style>',
+    `var sheet = document.getElementById('s').sheet;
+     var rules = sheet.cssRules, a = rules[0], n = rules[1];
+     var count = rules.length, h5 = rules[2].style.cssText;
+     var thrown = [];
+     ['@page , { }', '@page a, { }', '@page ,a { }', '@top-left { }']
+       .forEach(function (text) {
+         try { sheet.insertRule(text); thrown.push(''); }
+         catch (e) { thrown.push(e.name); }
+       });
+     var added = sheet.insertRule('@page name1\\\\{\\\\}name2 { }', 0);
+     var escaped = sheet.cssRules[added].selectorText;
+     a.selectorText = '--a';
+     var kept = a.selectorText;
+     a.style.setProperty('margin', 'auto');
+     var div = document.createElement('div');
+     div.style.setProperty('page-orientation', 'upright');
+     return [
+       count, a.selectorText, n.selectorText,
+       kept, escaped, thrown.join(),
+       n.style.cssText, h5,
+       a.style.length, a.style.marginLeft, a.style.size,
+       a.style.cssText, div.style.getPropertyValue('page-orientation'),
+     ];`,
+  );
+  assert.deepEqual(out, [
+    3,
+    'a, B',
+    'n, -XYZ:first',
+    'a, B',
+    'name1\\{\\}name2',
+    'SyntaxError,SyntaxError,SyntaxError,SyntaxError',
+    'size: jis-b4 landscape; page-orientation: rotate-left;',
+    'display: block;',
+    6,
+    'auto',
+    'a4',
+    'margin: auto; size: a4; color: green;',
+    '',
+  ]);
+});
+
 test('a selector reads back as CSSOM serializes it, its namespaces and its arguments canonical', async () => {
   const cases = [
     '*|e',

@@ -413,6 +413,13 @@ export function specifiedValue(
     return contentSpecified(value.trim(), specifiedValue, declarationTaken);
   }
   const name = prop.toLowerCase();
+  // `page-orientation` is an `@page` descriptor and no property (CSS Paged
+  // Media 3, 8.2): an element's style and a style rule take none of its
+  // values, only a keyword every property takes (WPT's css-page/parsing/
+  // page-orientation-invalid)
+  if (name === 'page-orientation') {
+    return CSS_WIDE.test(value.trim().toLowerCase()) ? undefined : null;
+  }
   // a value that is only known once it is substituted, or a keyword
   // every property takes, is kept as written; and box alignment's and flex
   // layout's grammars read one that counts the element's siblings

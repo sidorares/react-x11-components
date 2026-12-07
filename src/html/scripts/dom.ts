@@ -28221,92 +28221,41 @@ export function installDom(
     'page-orientation',
     'size',
   ];
-  const PAGE_TAKES = new Set(PAGE_DESCRIPTORS);
-  const PAGE_SIZES = '(?:a5|a4|a3|b5|b4|jis-b5|jis-b4|letter|legal|ledger)';
-  const PAGE_LENGTH =
-    '(?:0|[+-]?(?:\\d+\\.?\\d*|\\.\\d+)(?:px|cm|mm|q|in|pt|pc|em|rem|ex|ch|vw|vh|vmin|vmax))';
-  const PAGE_SIZE = new RegExp(
-    `^(?:auto|${PAGE_LENGTH}(?:\\s+${PAGE_LENGTH})?|${PAGE_SIZES}(?:\\s+(?:portrait|landscape))?|(?:portrait|landscape)(?:\\s+${PAGE_SIZES})?)$`,
-    'i',
-  );
-  /** Whether a descriptor takes a value: `size` and `page-orientation` by
-   *  their grammars, a margin as a style's would. */
-  const pageValueTakes = (name: string, value: string): boolean => {
-    if (name === 'size') return PAGE_SIZE.test(value);
-    if (name === 'page-orientation') {
-      return /^(?:upright|rotate-left|rotate-right)$/i.test(value);
-    }
-    return call('blockSet', '', name, value, '') !== null;
-  };
-  /** An `@page` rule's declarations of its descriptors, in order. */
-  const pageDeclarations = (
-    block: string,
-  ): { name: string; value: string; important: boolean }[] => {
-    const out: { name: string; value: string; important: boolean }[] = [];
-    // its declarations, past the at-rules among them: its margin rules, and
-    // one it knows nothing of, `@at {}`, which is dropped as it is read
-    // (CSS Syntax 3, "consume a block's contents"; WPT's
-    // at-rule-in-declaration-list)
-    const parts = JSON.parse(String(call('blockParts', block))) as {
-      own: string;
-      items: { declarations: boolean; text: string }[];
-    };
-    const declarations = [
-      parts.own,
-      ...parts.items.filter((item) => item.declarations).map((i) => i.text),
-    ].join(';');
-    for (const part of declarations.split(/;(?![^(]*\))/)) {
-      const colon = part.indexOf(':');
-      if (colon < 0) continue;
-      const name = part.slice(0, colon).trim().toLowerCase();
-      if (!PAGE_TAKES.has(name)) continue;
-      let value = part.slice(colon + 1).trim();
-      const important = /!\s*important$/i.test(value);
-      if (important) value = value.replace(/!\s*important$/i, '').trim();
-      if (!value) continue;
-      const at = out.findIndex((d) => d.name === name);
-      if (at >= 0) out.splice(at, 1);
-      out.push({ name, value, important });
-    }
-    return out;
-  };
-  /** A margin side as the `margin` declared before it gives it, where it
-   *  is not declared itself: one to four values, as a box's edges are. */
-  const pageMargin = (
-    decls: { name: string; value: string }[],
-    name: string,
-  ): string => {
-    const own = decls.find((d) => d.name === name);
-    if (own) return own.value;
-    const side = ['top', 'right', 'bottom', 'left'].indexOf(
-      name.slice('margin-'.length),
-    );
-    const all = decls.find((d) => d.name === 'margin');
-    if (side < 0 || !all) return '';
-    const v = all.value.split(/\s+(?![^(]*\))/);
-    const edges = [v[0], v[1] ?? v[0], v[2] ?? v[0], v[3] ?? v[1] ?? v[0]];
-    return edges[side] ?? '';
-  };
-  /** A page rule's selector as it serializes: its page's name, and its
-   *  pseudo-pages lower-cased; null for one that is none. */
+  /**
+   * A page rule's selector list as it serializes (CSS Paged Media 3, 4.1):
+   * each a page's name, an identifier written as it was, then its
+   * pseudo-pages lower-cased, with nothing between them, joined by `, `;
+   * the empty one is none at all. Null for one that is no list of them: an
+   * empty item, a name that is no identifier (`1`, `-3`, `--a`), a pseudo-page
+   * that is none (`:visited`), white space inside an item.
+   */
+  const PAGE_NAME =
+    /^-?(?:[a-z_\u0080-￿]|\\[^\n\r\f0-9a-f]|\\[0-9a-f]{1,6}[ \t\n\r\f]?)(?:[\w\-\u0080-￿]|\\[^\n\r\f0-9a-f]|\\[0-9a-f]{1,6}[ \t\n\r\f]?)*$/i;
   const pageSelector = (given: string): string | null => {
     const v = given.trim();
-    const m = /^([a-z_-][\w-]*)?((?::[a-z-]+)*)$/i.exec(v);
-    if (!m) return null;
-    const pseudos = m[2].toLowerCase();
-    if (pseudos && !/^(?::(?:first|left|right|blank))+$/.test(pseudos)) {
-      return null;
+    if (!v) return '';
+    const out: string[] = [];
+    for (const item of v.split(',')) {
+      const one = item.trim();
+      const m = /^([^:]*)((?::[a-z-]+)*)$/i.exec(one);
+      if (!one || !m) return null;
+      const name = m[1];
+      if (name && (!PAGE_NAME.test(name) || /^--/.test(name))) return null;
+      const pseudos = m[2].toLowerCase();
+      if (pseudos && !/^(?::(?:first|left|right|blank))+$/.test(pseudos)) {
+        return null;
+      }
+      out.push(name + pseudos);
     }
-    return (m[1] ?? '') + pseudos;
+    return out.join(', ');
   };
   /** A `@page` rule as CSSOM serializes it. */
-  const pageText = (
-    selector: string,
-    decls: readonly { name: string; value: string; important: boolean }[],
-  ): string => {
-    const body = declarationsText(decls);
-    return `@page ${selector ? `${selector} ` : ''}{ ${body ? `${body} ` : ''}}`;
-  };
+  const pageText = (selector: string, body: string): string =>
+    `@page ${selector ? `${selector} ` : ''}{ ${body ? `${body} ` : ''}}`;
+  /** An `@page` rule's declarations as the host serializes them (its
+   *  `page` blocks), its margin rules aside. */
+  const pageBody = (rule: Any): string =>
+    String(call('blockText', blockOf(rule._text), 'page') ?? '');
   /** An `@page` rule's declarations (CSSOM 6.4.6): a style of what the rule
    *  declares, each descriptor an attribute, by its name and in camel case,
    *  and any other property none. */
@@ -28339,41 +28288,24 @@ export function installDom(
   }
   idlAttributes(CSSPageDescriptors);
   const pageStyle = (rule: Any): Any => {
-    const decls = () => pageDeclarations(blockOf(rule._text));
-    const write = (
-      list: { name: string; value: string; important: boolean }[],
-    ): void => replaceRule(rule, pageText(rule.selectorText, list));
+    const block = (): string => blockOf(rule._text);
+    const write = (body: string): void =>
+      replaceRule(rule, pageText(rule.selectorText, body));
     const style = Object.create(CSSPageDescriptors.prototype);
     declarationBlocks.set(style, {
-      value: (name) =>
-        name.startsWith('margin-')
-          ? pageMargin(decls(), name)
-          : (decls().find((d) => d.name === name)?.value ?? ''),
+      value: (name) => String(call('blockValue', block(), name, 'page') ?? ''),
       priority: (name) =>
-        decls().find((d) => d.name === name)?.important ? 'important' : '',
+        String(call('blockPriority', block(), name, 'page') ?? ''),
       set: (name, value, priority) => {
-        if (!PAGE_TAKES.has(name)) return;
-        const v = value.trim();
-        const list = decls();
-        const at = list.findIndex((d) => d.name === name);
-        if (!v) {
-          if (at < 0) return;
-          list.splice(at, 1);
-        } else {
-          if (!pageValueTakes(name, v)) return;
-          const decl = {
-            name,
-            value: v,
-            important: priority.toLowerCase() === 'important',
-          };
-          if (at >= 0) list[at] = decl;
-          else list.push(decl);
-        }
-        write(list);
+        const next = call('pageBlockSet', block(), name, value, priority);
+        if (typeof next === 'string') write(next);
       },
-      names: () => decls().map((d) => d.name),
-      text: () => declarationsText(decls()),
-      setText: (text) => write(pageDeclarations(text)),
+      names: () =>
+        String(call('blockNames', block(), 'page') ?? '')
+          .split(',')
+          .filter(Boolean),
+      text: () => pageBody(rule),
+      setText: (text) => write(String(call('blockText', text, 'page') ?? '')),
       rule,
     });
     return style;
@@ -28389,10 +28321,7 @@ export function installDom(
     set selectorText(v: Any) {
       const selector = pageSelector(str(v));
       if (selector === null) return;
-      replaceRule(
-        this,
-        pageText(selector, pageDeclarations(blockOf(this._text))),
-      );
+      replaceRule(this, pageText(selector, pageBody(this)));
     }
     get style(): Any {
       return (this._style ??= pageStyle(this));
@@ -28401,7 +28330,7 @@ export function installDom(
       this.style.cssText = v;
     }
     override get cssText(): string {
-      return pageText(this.selectorText, pageDeclarations(blockOf(this._text)));
+      return pageText(this.selectorText, pageBody(this));
     }
     override set cssText(_v: Any) {}
   }
@@ -28982,6 +28911,9 @@ export function installDom(
     }
     return false;
   };
+  /** The page-margin at-rules (CSS Paged Media 3, 5.1). */
+  const PAGE_MARGIN_RULE =
+    /^@(?:(?:top|bottom)-(?:left-corner|left|center|right-corner|right)|(?:left|right)-(?:top|middle|bottom))(?![\w-])/i;
   /** Whether CSS drops a rule as it parses it: an `@view-transition` with
    *  a prelude (CSS View Transitions 2, 2.1). */
   const droppedRule = (text: string): boolean =>
@@ -29004,6 +28936,13 @@ export function installDom(
         !/\}\s*$/.test(text))) ||
     (/^@view-transition(?![\w-])/i.test(text) &&
       preludeOf(text).slice('@view-transition'.length).trim() !== '') ||
+    // an `@page`'s prelude is a list of page selectors (CSS Paged Media 3,
+    // 4.1), or it is no rule: `@page :visited {}`, `@page a, {}`
+    (/^@page(?![\w-])/i.test(text) &&
+      pageSelector(conditionOf(text)) === null) ||
+    // a page-margin rule stands only in an `@page` (CSS Paged Media 3, 5.1),
+    // and its boxes are drawn nowhere here: none is in a list of rules
+    PAGE_MARGIN_RULE.test(text) ||
     // a `@position-try` names one dashed ident (CSS Anchor Positioning 1,
     // 4.2), or is no rule
     (/^@position-try(?![\w-])/i.test(text) &&
@@ -29577,9 +29516,10 @@ export function installDom(
       }
       // a rule the host would keep and CSS drops (`droppedRule`)
       if (
-        /^\s*@(?:view-transition|position-try|charset|import|namespace|layer|container|property|(?:-[a-z]+-)?keyframes)/i.test(
+        /^\s*@(?:view-transition|position-try|charset|import|namespace|layer|container|property|page|(?:-[a-z]+-)?keyframes)/i.test(
           text,
         ) ||
+        PAGE_MARGIN_RULE.test(text.trim()) ||
         (!/^\s*@/.test(text) && strayClose(preludeOf(text.trim())))
       ) {
         oneRule(text);
