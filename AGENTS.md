@@ -10158,7 +10158,11 @@ nothing. **A region is ink**: a box's bounds take its filters' regions in
 (`filterGraphsOf` in `boundsOf`), or a flood past the box is cut at it.
 **What an `feImage` names is read with the source**, drawn below it a
 region's height apart on the one surface (`CompiledFilter.stacked`), since
-a second read would land a round trip apart from the first. And **a drawing
+a second read would land a round trip apart from the first; one that names
+an image file is no element, and its pixels are fitted into its subregion as
+the graph is compiled for a box (`namedImages`, `feImagePixels`), asked for
+late where they are not in (`askImage`), with whether they are in the step's
+key, or a filter run before the image came is the one kept. And **a drawing
 with a filter in it keeps no raster, and is asked so before it is drawn**
 (`filteredWith`): what it shows arrives after the paint that asked for it, and
 a paint asks before the first draw has read the tree. Worked out in that draw,

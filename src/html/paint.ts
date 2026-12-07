@@ -288,11 +288,12 @@ import type { FilterStore, Filtered } from './filters.js';
 import { runsGraph } from './filters.js';
 import {
   compileFilter,
+  feImagePixels,
   filterGraphOf,
   filterSignature,
   shiftedFilter,
 } from './css/svg-filter.js';
-import type { CompiledFilter } from './css/svg-filter.js';
+import type { CompiledFilter, StraightPixels } from './css/svg-filter.js';
 
 export interface Rect {
   x: number;
@@ -4465,6 +4466,7 @@ function filteredFor(
       box,
       box.x + options.originX - x0,
       box.y + options.originY - y0,
+      options,
     );
     if (made === null) return null;
     if (made === 'none') return undefined;
@@ -4691,6 +4693,7 @@ function graphStepsFor(
   box: Box,
   ex: number,
   ey: number,
+  options: PaintOptions,
 ): FilterStep[] | null | 'none' {
   const out: FilterStep[] = [];
   for (const step of steps) {
@@ -4702,13 +4705,61 @@ function graphStepsFor(
     if (made === null) return null;
     if (made === 'none') return 'none';
     const version = filterVersion(box, filterElementOf(box, step.url)!);
+    const named = namedImages(made, box, options);
     out.push({
       kind: 'graph',
-      filter: made,
-      key: `${step.url} ${made.key} ${version} ${box.style.color}`,
+      filter: named ? { ...made, images: named.images } : made,
+      key:
+        `${step.url} ${made.key} ${version} ${box.style.color}` +
+        (named?.key ?? ''),
     });
   }
   return out;
+}
+
+/**
+ * The images a filter's `feImage`s name by a URL, each fitted into its
+ * subregion (`feImagePixels`), and what that says of them for a key: asked
+ * for where they are not in yet (`askImage`), whose arrival paints the box
+ * again, and nothing drawn for them till then. An image whose pixels are
+ * not ours to read — a native one's — is nothing, as it was. Null where
+ * the filter names none.
+ */
+function namedImages(
+  filter: CompiledFilter,
+  box: Box,
+  options: PaintOptions,
+): { images: Map<string, StraightPixels>; key: string } | null {
+  let images: Map<string, StraightPixels> | null = null;
+  let key = '';
+  for (const prim of filter.primitives) {
+    if (prim.kind !== 'feimage') continue;
+    const href = String(prim.params.href ?? '');
+    if (!href || href.startsWith('#') || /^data:image\/svg\+xml/i.test(href)) {
+      continue;
+    }
+    images ??= new Map();
+    const got = options.backgroundImageFor?.(href, box) ?? null;
+    if (!got) {
+      options.askImage?.(href, box);
+      key += ` ${href}:-`;
+      continue;
+    }
+    const raster = got.image as Partial<StraightPixels> | null;
+    const data = raster?.data;
+    const width = raster?.width ?? 0;
+    const height = raster?.height ?? 0;
+    if (!data || data.length !== width * height * 4) {
+      key += ` ${href}:?`;
+      continue;
+    }
+    images.set(
+      href,
+      feImagePixels(prim, filter.region, { width, height, data }),
+    );
+    key += ` ${href}:${width}x${height}`;
+  }
+  return images ? { images, key } : null;
 }
 
 /** A number for each highlight's styler, which stands for the style it
