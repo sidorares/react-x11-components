@@ -9,6 +9,7 @@ import {
   renderX11,
   screen,
   waitFor,
+  waitForPixel,
 } from 'react-x11/test';
 import type { DrawnNode } from 'react-x11';
 import * as ntk from 'react-x11/ntk';
@@ -2249,6 +2250,41 @@ metric(
     const ctx = result.ctx;
     await expectPixel(ctx, 20, 20, '#00ff00', { message: 'inside the clip' });
     await expectPixel(ctx, 5, 5, '#ffffff', { message: 'cut outside it' });
+  },
+);
+
+metric(
+  "a drawing's url() into a data: SVG document names the element there",
+  async () => {
+    // CSS Masking 1, 5.1 and Filter Effects 1, 4: a reference may be into
+    // another document, and one written out in the URL needs no fetch. The
+    // copy brings the element in, since SvgView looks only in its tree, and
+    // the circle and the flood were nothing (WPT's
+    // clip-path-url-reference-data-uri-svg-element, svg-data-uri-filter-resource)
+    const data = (svg: string) =>
+      'data:image/svg+xml;base64,' +
+      Buffer.from(
+        `<svg xmlns="http://www.w3.org/2000/svg">${svg}</svg>`,
+      ).toString('base64');
+    const clip = data(
+      '<clipPath id="c" clipPathUnits="objectBoundingBox">' +
+        '<rect width="0.5" height="1"/></clipPath>',
+    );
+    const flood = data(
+      '<filter id="f"><feFlood flood-color="#0000ff"/></filter>',
+    );
+    const { result } = await renderWithBytes(
+      '<style>body{margin:0}svg{display:block}</style>' +
+        '<svg width="40" height="20">' +
+        `<rect width="40" height="20" fill="#00ff00" clip-path="url(${clip}#c)"/></svg>` +
+        '<svg width="40" height="20">' +
+        `<rect width="40" height="20" fill="#00ff00" filter="url(${flood}#f)"/></svg>`,
+      {},
+    );
+    const ctx = result.ctx;
+    await expectPixel(ctx, 10, 10, '#00ff00', { message: 'inside the clip' });
+    await expectPixel(ctx, 30, 10, '#ffffff', { message: 'cut past it' });
+    await waitForPixel(ctx, 20, 30, '#0000ff', { message: 'flooded' });
   },
 );
 

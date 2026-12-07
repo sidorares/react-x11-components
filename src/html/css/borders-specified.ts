@@ -39,7 +39,9 @@ const num = (n: number): string => {
 /** A colour in sRGB's legacy form, as Chrome keeps a hex and an `rgb()`
  *  or an `hsl()` of either syntax: its alpha to the eighth bit. */
 export function legacyText(rgba: readonly number[]): string {
-  const [r, g, b] = rgba.slice(0, 3).map((c) => Math.round(c * 255));
+  // a byte half way between two is the one above, whatever a conversion's
+  // last bit says: `hwb(120 30% 50%)` is 127.49999… green
+  const [r, g, b] = rgba.slice(0, 3).map((c) => Math.round(c * 255 + 1e-9));
   const a = rgba[3];
   if (a >= 1) return `rgb(${r}, ${g}, ${b})`;
   const byte = Math.round(a * 255);
@@ -61,6 +63,8 @@ const COLOR_FUNCTIONS = new Set([
   'device-cmyk',
 ]);
 const LEGACY = /^(?:rgba?|hsla?)\(/i;
+const HWB = /^hwb\(/i;
+const NONE = /(?<![\w-])none(?![\w-])/i;
 const RELATIVE = /^[a-z]+\(\s*from\s/i;
 
 /** A colour as `el.style` keeps it: a keyword in lower case, a hex as the
@@ -80,7 +84,12 @@ export function colorSpecified(value: string): string | null {
   // its origin may be one only the cascade works out, `currentColor` or a
   // `contrast-color()`, and it is kept as written, as `color`'s is
   const relative = RELATIVE.test(v);
-  if (v[0] === '#' || (LEGACY.test(v) && !relative)) {
+  // an `hwb()` is an sRGB colour of the legacy form too (CSS Color 4,
+  // 15.2), and one with a `none` in it keeps it: an `rgb()`'s in the
+  // `color(srgb …)` it reads as, an `hsl()`'s and an `hwb()`'s in its own
+  if (v[0] === '#' || ((LEGACY.test(v) || HWB.test(v)) && !relative)) {
+    const kept = v[0] !== '#' && NONE.test(v) ? specifiedColorText(v) : null;
+    if (kept) return kept;
     const rgba = rgbaOf(v);
     if (!rgba) return null;
     return legacyText(rgba);
@@ -93,6 +102,15 @@ export function colorSpecified(value: string): string | null {
   const fn = /^([a-z-]+)\(/i.exec(v)?.[1].toLowerCase();
   if (relative && fn && LEGACY.test(v)) return v;
   return fn && COLOR_FUNCTIONS.has(fn) ? v : null;
+}
+
+/** A colour property's value as `el.style` keeps it (`colorSpecified`),
+ *  where it is one this reads a canonical form of; undefined — kept as
+ *  written — for one it has none for, which its grammar has already taken
+ *  (`colorValid`): a mix, a relative colour, `light-dark()`. */
+export function colorPropertySpecified(value: string): string | undefined {
+  const c = colorLonghand(value.trim());
+  return c ?? undefined;
 }
 
 /** A length not below nought, as kept: `0` is `0px`; null for none. With
@@ -233,7 +251,35 @@ function colorLonghand(value: string): string | null | undefined {
     : c;
 }
 
-const LONGHAND = /^border-(top|right|bottom|left)-(width|style|color)$/;
+const LONGHAND =
+  /^border-(top|right|bottom|left|block-start|block-end|inline-start|inline-end)-(width|style|color)$/;
+/** A flow-relative axis's border, or one of its kinds: `border-block`,
+ *  `border-inline-width` (CSS Logical Properties 1, 4.4), each its start's
+ *  and its end's. */
+const AXIS = /^border-(block|inline)(?:-(width|style|color))?$/;
+/** A flow-relative side's border: `border-block-start`. */
+const LOGICAL_SIDE = /^border-(?:block|inline)-(?:start|end)$/;
+/** How a kind of border is read. */
+const READ = {
+  width: (t: string) => widthSpecified(t),
+  style: (t: string) => styleSpecified(t),
+  color: (t: string) => colorSpecified(t),
+} as const;
+type Kind = keyof typeof READ;
+/** An axis's two values, the end the start where it is left out. */
+function pairOf(
+  value: string,
+  read: (t: string) => string | null,
+): [string, string] | null {
+  const words = splitValue(value.trim()).filter(Boolean);
+  if (!words.length || words.length > 2) return null;
+  const v = words.map(read);
+  if (v.some((w) => w === null)) return null;
+  return [v[0]!, v[1] ?? v[0]!];
+}
+/** Two sides as few as say them. */
+const pairText = ([a, b]: readonly string[]): string =>
+  a === b ? a : `${a} ${b}`;
 const CORNER = /^border-(top|bottom)-(left|right)-radius$/;
 
 /** A border property as `el.style` keeps it; undefined for a name this is
@@ -257,6 +303,15 @@ export function borderSpecified(
   if (CORNER.test(name)) {
     const c = cornerOf(v);
     return c && cornerText(c);
+  }
+  const axis = AXIS.exec(name);
+  if (axis && axis[2]) {
+    const p = pairOf(v, READ[axis[2] as Kind]);
+    return p && pairText(p);
+  }
+  if (axis || LOGICAL_SIDE.test(name)) {
+    const l = lineOf(v);
+    return l && lineText(l);
   }
   // a border image's longhands as its shorthand sets them; a math function,
   // and what this does not read, kept as written for the cascade to judge
@@ -520,6 +575,14 @@ function namesOf(name: string): string[] {
     case 'border-image':
       return IMAGE_RESET.map(([n]) => n);
   }
+  const axis = AXIS.exec(name);
+  if (axis) {
+    const ends = (kind: string) =>
+      ['start', 'end'].map((end) => `border-${axis[1]}-${end}-${kind}`);
+    return axis[2]
+      ? ends(axis[2])
+      : [...ends('width'), ...ends('style'), ...ends('color')];
+  }
   return ['width', 'style', 'color'].map((k) => `${name}-${k}`);
 }
 const SHORTHANDS = new Set([
@@ -533,6 +596,14 @@ const SHORTHANDS = new Set([
   'border-color',
   'border-radius',
   '-webkit-border-radius',
+  ...['block', 'inline'].flatMap((axis) => [
+    `border-${axis}`,
+    `border-${axis}-start`,
+    `border-${axis}-end`,
+    `border-${axis}-width`,
+    `border-${axis}-style`,
+    `border-${axis}-color`,
+  ]),
 ]);
 function longhandsOf(name: string, value: string): [string, string][] | null {
   const four = (
@@ -568,6 +639,42 @@ function longhandsOf(name: string, value: string): [string, string][] | null {
           [`${name}-width`, l[0]],
           [`${name}-style`, l[1]],
           [`${name}-color`, l[2]],
+        ]
+      );
+    }
+    case 'border-block':
+    case 'border-inline': {
+      const l = lineOf(value);
+      if (!l) return null;
+      const names = namesOf(name);
+      return names.map((n, i) => [n, l[Math.floor(i / 2)]]);
+    }
+    case 'border-block-start':
+    case 'border-block-end':
+    case 'border-inline-start':
+    case 'border-inline-end': {
+      const l = lineOf(value);
+      return (
+        l && [
+          [`${name}-width`, l[0]],
+          [`${name}-style`, l[1]],
+          [`${name}-color`, l[2]],
+        ]
+      );
+    }
+    case 'border-block-width':
+    case 'border-block-style':
+    case 'border-block-color':
+    case 'border-inline-width':
+    case 'border-inline-style':
+    case 'border-inline-color': {
+      const kind = name.slice(name.lastIndexOf('-') + 1) as Kind;
+      const p = pairOf(value, READ[kind]);
+      const [start, end] = namesOf(name);
+      return (
+        p && [
+          [start, p[0]],
+          [end, p[1]],
         ]
       );
     }
@@ -632,11 +739,34 @@ function composed(
     case 'border-top':
     case 'border-right':
     case 'border-bottom':
-    case 'border-left': {
+    case 'border-left':
+    case 'border-block-start':
+    case 'border-block-end':
+    case 'border-inline-start':
+    case 'border-inline-end': {
       const v = ['width', 'style', 'color'].map((k) =>
         longhand(`${name}-${k}`),
       );
       return v.some((x) => x === null) ? '' : lineText(v as string[]);
+    }
+    case 'border-block-width':
+    case 'border-block-style':
+    case 'border-block-color':
+    case 'border-inline-width':
+    case 'border-inline-style':
+    case 'border-inline-color': {
+      const v = namesOf(name).map(longhand);
+      return v.some((x) => x === null) ? '' : pairText(v as string[]);
+    }
+    case 'border-block':
+    case 'border-inline': {
+      // one line for both ends, or none
+      const v = namesOf(name).map(longhand);
+      if (v.some((x) => x === null)) return '';
+      for (let i = 0; i < v.length; i += 2) {
+        if (v[i] !== v[i + 1]) return '';
+      }
+      return lineText([v[0]!, v[2]!, v[4]!]);
     }
     case 'border': {
       const sides = ['width', 'style', 'color'].map((k) => four(k));

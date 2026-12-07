@@ -3,6 +3,8 @@ import { afterEach, test } from 'node:test';
 import assert from 'node:assert';
 import { act, cleanup } from 'react-x11/test';
 import { parseColor } from '../../src/html/css/values.js';
+import { cssomStyle } from '../../src/html/computed.js';
+import type { ComputedStyle } from '../../src/html/css/style.js';
 import {
   MOVED,
   boxOf,
@@ -83,6 +85,42 @@ metric(
     );
   },
 );
+
+test('float and clear of inline-start and inline-end compute as written, and are the sides of the block the box is placed in, whatever direction its parent or it itself has', async () => {
+  // CSS Logical Properties 1, 2.1
+  const { node } = await render(
+    '<style>.c { width: 200px; overflow: hidden }' +
+      '.f { width: 40px; height: 10px; direction: ltr }</style>' +
+      '<div class="c" style="direction: rtl">' +
+      '<span style="direction: ltr">' +
+      '<div class="f" id="s" style="float: inline-start"></div>' +
+      '<div class="f" id="e" style="float: inline-end"></div>' +
+      '<div id="k" style="clear: inline-end; direction: ltr"></div>' +
+      '</span></div>',
+    300,
+  );
+  const el = view(node);
+  const start = boxOf(el, 's');
+  const end = boxOf(el, 'e');
+  assert.ok(
+    start.x > end.x,
+    `inline-start is the right of an rtl block: ${start.x}, ${end.x}`,
+  );
+  const style = (id: string) =>
+    (boxOf(el, id) as unknown as { style: ComputedStyle }).style;
+  assert.deepStrictEqual(
+    [style('s').float, style('e').float, style('k').clear],
+    ['right', 'left', 'left'],
+  );
+  assert.deepStrictEqual(
+    [
+      cssomStyle(style('s'), 1, null).float,
+      cssomStyle(style('e'), 1, null).float,
+      cssomStyle(style('k'), 1, null).clear,
+    ],
+    ['inline-start', 'inline-end', 'inline-end'],
+  );
+});
 
 test('a float fits beside what a line holds, and not the white space it would remove at its end', async () => {
   // CSS Text 3, 4.1.2: a space a line ends on is removed, so a float met

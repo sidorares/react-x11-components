@@ -4824,6 +4824,15 @@ function names it (`colorSpecified`): read as the legacy colour an `rgb()`
 or an `hsl()` came to, a background's `rgb(from contrast-color(blue) r g
 b)` was `rgb(255, 255, 255)` in the style, and so computed as one, and one
 from `currentcolor` was refused.
+Every other colour a colour property is set to is kept in its canonical form
+(`colorPropertySpecified`, CSS Color 4, 15.2), as Chromium and WebKit keep
+it: a hex, an `hsl()` and an `hwb()` as the `rgb()` they are, a keyword in
+lower case, an absolute function's plain components as the numbers they come
+to and its calculations simplified, a legacy colour with a `none` in it in
+its own form, `rgb()`'s being `color(srgb …)`'s. **A function it reads no
+canonical form of stays as written** (undefined from `colorLonghand`): a
+mix, a relative colour, `light-dark()`, a calculation only the cascade works
+out (`sign(1em - 10px)`).
 
 **A file input holds what a host gave it, and its bytes stay the host's
 until a page asks** (`files.ts`, `CHOSEN` in `form.ts`, `hostFile` in
@@ -8248,6 +8257,9 @@ The cascade works it out as a style is finished (`_settleAdjust`): the first ava
 `ex`, `ch`, `cap` and `ic` are scaled by the same factor (`_adjustFactor`), and an `em`, a number's line height and `fontSize` itself are not, as all three engines have it.
 So **anything new that makes a run of the document's text from a style takes `textSize`, never `fontSize`** — `runFor`, `fontOf`, a paragraph's base, a marker's face — or that text is set at the size the page asked to be adjusted.
 A style that is no cascade's copies it with the rest (`inherit`, `zoomedBy`), and a restyle in place that moves it lays the text out again (`FONT_FIELDS`).
+And the value holds every face the text is set in, not the first alone, as all three engines have it: a run carries the metric (`DocumentRun.adjustBy`), and below the layout cache `adjustedByFace` cuts it where a later family of the list draws a character, the first whose file has it, and sets that piece at the size that makes its face's metric the first available font's at `textSize`.
+A face is measured as `match` measures one, its rule's `size-adjust` in it, so the descriptor is undone where the property is said (CSS Fonts 5, 4.11).
+So **anything new that makes a run of the document's text outside `runFor` carries `adjustBy` too**, or its fallback characters come out at the first face's aspect.
 
 **Whether a face has a feature is what its file lists, not what the engine set** (`hasSmallCaps`, `gsubLists`).
 Blink and Gecko make small capitals up only for a primary font whose GSUB has no `smcp`, whatever it substitutes for a letter, and `font-synthesis-small-caps: none` makes none at all.
@@ -8923,6 +8935,14 @@ among them, is `SvgView`'s; `<Html>`'s part is to keep them: `svgPaint`
 takes them from a rule, and nothing between the cascade and the copy turns
 one into a colour.
 
+**A `url()` into a `data:image/svg+xml` document is one of the copy's own**
+(`dataRefs`, `dataElement`): the document is parsed once, the element its
+fragment names is brought into the copy's `<defs>` under an id no page
+writes (`-rx-data-`), and the reference rewritten to it, since `SvgView`
+looks a reference up in the tree it is given alone. A drawing that holds
+one is copied (`refersOutside`). One into a document that has to be fetched
+names nothing yet.
+
 **A percentage in the copy is of the viewport it is drawn in** (`viewport`
 in `copyTree`): `SvgView` reads one in a shape as the number before it, so
 the copy works each out, and a nested `<svg>`, and a symbol's or an
@@ -9395,6 +9415,19 @@ back, and one under way on them runs on beneath. A transition on what a
 layer carries goes on one as an animation does (`liftOf`): one iteration
 from where it starts to where it ends, held at its start through its
 delay.
+
+**A logical property runs on the physical ones it stands for, by the
+element's writing mode and direction** (CSS Logical Properties 1, 4). A
+`@keyframes` and a script's effect are tracked by physical name for the
+element (`tracksFor`), so `block-size` at 0 and `height` at 1 are one track
+of `height`, and a transition's list is read for its fields the same way
+(`transitionFields`, kept by the writing mode only where the list names a
+logical property). A frame's values are its style's, which its
+declarations come to in order, so in a script's keyframe a longhand goes
+after a shorthand and a physical property after a logical one
+(`precedence`, Web Animations 1, 5.3.4): `margin` wins over
+`margin-inline`. **Anything new that reads a rule's tracks for an element
+reads `tracksFor`**, never `tracksOf`, which keeps the names as written.
 
 **A colour runs in Oklab where either end is no legacy sRGB colour, and
 comes to an `oklab()`** (CSS Color 4, 12.4; `mixInOklab`, `inOklab`). A
@@ -10205,6 +10238,15 @@ drawing reads that its tree does not say joins `DRAWS_LATE`**, or a change
 to it is drawn from the graph's last run. And **anything new `runFilter`
 learns about taint, `filterGraphOf` learns too.**
 
+**A box drawn through a matrix takes the window's backdrop under it**
+(`turnOf`): made for the window's rectangle around the turned border box,
+blurred by the box's blur times its scale, since the filter runs in the
+box's coordinates, and drawn back through the matrix's inverse inside the
+border box's outline. A turned box is painted from `paintTurned` and never
+reaches `paintOwnBox`, so **anything that paints a box by another door
+stops at `BackdropPaint.until` there too**, or the paint of its own
+backdrop paints the box again and makes it again without end.
+
 **A backdrop is painted again, not read** (`paintBackdrop`,
 `makeBackdrop`): `backdrop-filter` draws the document behind a box — from
 its canvas up to the box, over the box's border box, at a scale that keeps
@@ -10641,6 +10683,22 @@ is on the lines is faded where it is painted (`inlineFade`), and none of
 it may be text faded through the context's alpha, which ntk's glyphs do
 not take (`fadesGlyphs`).
 
+**An inline element's filter is lent to what stands outside its lines**
+(`lendFilter`): a block that broke it and a float in it are painted by
+their own boxes, so each takes a style of its own with the filters of the
+inline boxes around it at the end of its list, as the boxes are built, the
+way a broken block takes the opacity (`FADED_BLOCKS`). No restyle of the
+inline box reaches them, so **a restyle in place that changes the filter
+of an inline box that lent it builds the boxes** (`tookFrom`), as one that
+changes the opacity of one a block broke does.
+And **where the inline box places something positioned, nothing it holds is
+lent its filter** (`placesOutside`): what it places is its own layer, and a
+block or a float lent the filter is a stacking context of its own, a layer
+of what is around the inline box, painted after it and over what it
+places. A block lent one drew its red over the green fixed box the inline
+box placed (WPT's css-break/out-of-flow-in-multicolumn-089), and was the
+fixed box's containing block, where the inline box's first piece is.
+
 **`reinked` compares each run with what its style makes, and refuses where
 it is not**, which builds the boxes, so three runs are read for what they
 are. A layout is made again once a layout and span map (`relaid`), never a
@@ -10774,6 +10832,13 @@ browser has it (`knownPseudo`: `VENDOR_ELEMENTS`, `VENDOR_CLASSES`), but for a
 `::-webkit-` pseudo-element, which is one whatever it names and matches nothing
 (the Compat Standard), so a list with one in it stands and a page's query of one
 answers nothing; `:-khtml-drag` takes its list with it.
+**An `@page` block is read by the host's `page` kind** (`pageDeclarations`,
+`withPageDeclaration`), never by `declarationsIn`: `size` is a property as well
+as a descriptor, and as a property it takes no page size, so a block read as a
+style rule's drops `size: a4`. An insert the sheet's `insertRule` hands to the
+host checks its rule first (`oneRule`) only for the at-rules it names, `@page`
+and the page-margin rules among them: **an at-rule `droppedRule` refuses joins
+that list**, or `insertRule` takes what `cssRules` will not list.
 
 **A rule list is kept, and its rules with it** (`syncRules`, `detachRule`).
 Rules are their texts, made into objects as a page reads them, and a list
@@ -11684,6 +11749,16 @@ new that moves what a group's targets are scrolled to without one of those
 calls `_noteScrollMarkers`**, or a link stays lit for a section that has
 gone. It is gated on a rule that tests one of the three
 (`Cascade.markerSensitive`), so a page with none walks nothing.
+
+**`float` and `clear` of `inline-start` and `inline-end` keep the keyword
+for a page and the side for layout** (CSS Logical Properties 1, 2.1):
+`floatLogical` and `clearLogical` are what `getComputedStyle` reads, and
+`float` and `clear` the side they come to by `blockDirection`, the
+direction of the block container the box is in, which `inherit` works out
+from the parent past an inline or a `display: contents` one. Neither the
+box's own direction nor an inline parent's decides it. **Anything new that
+sets `float` or `clear` sets its `Logical` too**, or a page reads a keyword
+the box is not placed by.
 
 **A vertical writing mode is a frame turned a quarter, and the layout in
 it is the horizontal one** (`layout/writing.ts`). A block container whose
