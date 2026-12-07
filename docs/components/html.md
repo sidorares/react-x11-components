@@ -1543,6 +1543,14 @@ on the way and comes back is still a number. What a page sets on `Math`, `Number
 or `BigInt` afterwards does not change its answer. pdf.js's worker adds up the
 tables of each font it rebuilds with it.
 
+**`Uint8Array`'s base64 and hex are the realm's where the runtime has none**
+(`fromBase64`, `fromHex`, `toBase64`, `toHex`, `setFromBase64`, `setFromHex`),
+in a page, a frame's realm and a worker, as `Math.sumPrecise` is: Node 24 has none
+and Bun has its own.
+Each step is the proposal's in its order, so a page's options object is read and
+refused where a browser's is, and `setFromBase64` writes what it decoded before
+the error it throws.
+
 **`URLPattern` is the runtime's, asked across the bridge**, in a page, a frame's
 realm and every kind of worker. Node and Bun both have one, and where the runtime
 has none, a page has no `URLPattern` either. A pattern crosses as what it was made
@@ -2230,7 +2238,17 @@ first codec and ended with the last, which holds no process open
 page's thread 6 to 10 ms a frame, the I420 its BGRA is made into and the
 encode, and costs it a third of a millisecond, a copy and a post. Where
 no worker can be made — a bundle that left that file behind — they run
-on the page's thread. Nothing here encodes H.264.
+on the page's thread.
+H.264 is the platform's: core's `videoCodecs(app)`, which is VideoToolbox on a
+Mac, coding on its own threads (`src/html/platform-codecs.ts`). A connection
+offers each profile the platform has, Constrained Baseline, Baseline, Main
+and High, at Chrome's payload types, each with an rtx, and werift's
+packetizer sends it. A sender's capabilities are what the platform encodes
+and a receiver's what it decodes.
+Packetization mode 0 is not offered: it sends each NAL unit as one packet,
+and VideoToolbox's hardware encoder makes slices of any size whatever its
+`MaxH264SliceBytes` says, so nothing here can hold them under a packet.
+X11, Wayland and the mock have no platform codecs, and offer no H.264.
 A stream whose description names no SSRC and whose packets carry no rid
 is not received, since werift routes RTP by nothing else.
 
@@ -2249,7 +2267,10 @@ the codec its sender sends while the negotiated codecs have it, and
 `getParameters` is one transaction for a task: called twice in it, with
 microtasks or a `setParameters` between, it answers the same
 `transactionId`, and a `setParameters` after the task is refused.
-Nothing offers H.264, RED or ULPFEC, so the tests of them fail here.
+A preference for one H.264 format keeps that format and its rtx alone:
+werift takes the first configured codec of a preferred MIME type, so the
+adapter narrows the configured codecs itself (`keepPreferredCodecs`).
+Nothing offers RED or ULPFEC, so the tests of them fail here.
 Two of WebRTC Extensions' members are held and change nothing: a
 connection's `targetLatency`, `lowest` unless the page made it `none` and
 fixed for the connection's life, and an encoding's `adaptivePtime`, false

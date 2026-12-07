@@ -372,6 +372,24 @@ The bridge is synchronous within the process, so a getter like
 the seam's events keep current. The facade does not wait on the host for
 it.
 
+**A task the facade queues is numbered as it is queued** (`setTimer` in
+`webrtc.ts`), since a stack's answer can come before a task queued ahead of
+the operation, where the specification has the operation's success queued
+behind it.
+So `createOffer` and `createAnswer` resolve only once every task queued
+before they began has run (`afterQueued`), which is what puts a DTMF tone
+ahead of an offer started after it.
+A description waits so only while a sender holds what its `getParameters`
+returned (`holdsParameters`): the stack tells a description's candidates and
+transports right after its answer, and a success put later in general came
+after them, which WPT's gathering tests found at once.
+What `getParameters` returned is a `setParameters`' in its own task, or in a
+task queued before the call (`lastReturnedOf`), until a description's success
+task takes it.
+**Anything new that answers a page's operation from the host and may race a
+task the facade queued goes through `afterQueued`**, where the events after
+it are no description's.
+
 ### The seam
 
 `HtmlScripts.webRTC` is an `HtmlWebRTC` (`src/html/rtc.ts`), and
@@ -622,7 +640,8 @@ PRs. This is five to ten times as much work. Most of it is in 1 and 4.
 
 - **H.264.** No published libav.js build encodes it, and a build of our
   own with OpenH264 would not be covered by Cisco's royalties, which are for
-  Cisco's binaries alone. It is designed in
+  Cisco's binaries alone. Steps 0 to 2 of the plan are done: the platform's
+  codecs on a Mac, offered, negotiated and packetized. It is designed in
   [H.264, H.265 and AV1 through the platform's codecs](prd-platform-codecs.md):
   VideoToolbox and Media Foundation as core's rungs, Cisco's OpenH264 binary
   through a host seam on Linux, and why node-av, a GPL build, is not one.

@@ -25,6 +25,8 @@ export interface WCodecLike {
 /** What of a werift transceiver its codecs are resolved on. */
 interface ResolvedTransceiver {
   codecs: WCodecLike[];
+  kind?: string;
+  direction?: string;
 }
 
 const nameOf = (c: { mimeType: string }): string =>
@@ -56,13 +58,54 @@ function carries(c: WCodecLike): number[] {
   return [];
 }
 
-/** Whether two codecs are the same media format, payload type apart. */
-function sameFormat(a: RTCCodecLike | WCodecLike, b: WCodecLike): boolean {
-  return (
-    a.mimeType.toLowerCase() === b.mimeType.toLowerCase() &&
-    a.clockRate === b.clockRate &&
-    (a.channels ?? 1) === (b.channels ?? 1)
+/** The fmtp parameters that tell formats of one MIME type apart, as
+ *  werift's own pairing has them: H.264's profile and packetization mode
+ *  (RFC 6184), VP9's and AV1's profile. */
+const FORMAT_PARAMETERS: Record<string, string[]> = {
+  h264: ['profile-level-id', 'packetization-mode'],
+  vp9: ['profile-id'],
+  av1: ['profile'],
+};
+
+/** A codec's format parameters, as text, lower-cased; an absent one is
+ *  its default, which for H.264's mode is 0 and for the rest none. */
+function formatOf(c: RTCCodecLike | WCodecLike): string[] {
+  const line =
+    'sdpFmtpLine' in c ? c.sdpFmtpLine : (c as WCodecLike).parameters;
+  const params = new Map<string, string>();
+  for (const part of (line ?? '').split(';')) {
+    const at = part.indexOf('=');
+    if (at > 0) {
+      params.set(
+        part.slice(0, at).trim().toLowerCase(),
+        part
+          .slice(at + 1)
+          .trim()
+          .toLowerCase(),
+      );
+    }
+  }
+  const name = nameOf(c);
+  return (FORMAT_PARAMETERS[name] ?? []).map(
+    (p) =>
+      params.get(p) ??
+      (name === 'h264' && p === 'packetization-mode' ? '0' : ''),
   );
+}
+
+/** Whether two codecs are the same media format, payload type apart: the
+ *  same MIME type, clock rate and channels, and for H.264 the same profile
+ *  and mode, which are other formats of one name. */
+function sameFormat(a: RTCCodecLike | WCodecLike, b: WCodecLike): boolean {
+  if (
+    a.mimeType.toLowerCase() !== b.mimeType.toLowerCase() ||
+    a.clockRate !== b.clockRate ||
+    (a.channels ?? 1) !== (b.channels ?? 1)
+  )
+    return false;
+  const x = formatOf(a);
+  const y = formatOf(b);
+  return x.every((v, i) => !v || !y[i] || v === y[i]);
 }
 
 /** Each werift transceiver's codec preferences, as the page set them: what
@@ -109,11 +152,35 @@ export function narrowToPreferences(
   });
 }
 
+/** Codecs in the order of the first preference each answers to — a media
+ *  codec's of its format, an rtx's or a red's of its kind — the rest after,
+ *  as they were. */
+function inPreferenceOrder(
+  codecs: WCodecLike[],
+  preferences: RTCCodecLike[],
+): WCodecLike[] {
+  const rank = (c: WCodecLike): number => {
+    const at = preferences.findIndex((p) =>
+      AUXILIARY.has(nameOf(c))
+        ? nameOf(p) === nameOf(c)
+        : !AUXILIARY.has(nameOf(p)) && sameFormat(p, c),
+    );
+    return at < 0 ? preferences.length : at;
+  };
+  return codecs
+    .map((c, i) => ({ c, i, r: rank(c) }))
+    .sort((a, b) => a.r - b.r || a.i - b.i)
+    .map((x) => x.c);
+}
+
 /** werift's transceiver manager, the methods that resolve a transceiver's
  *  codecs: for an offer, for an answer, and for a remote offer as it is
  *  set, which an answer is made from where nothing changed since. */
 interface WTransceiverManager {
   assignTransceiverCodecs(t: ResolvedTransceiver): void;
+  /** The configured codecs of a kind for a direction: what werift resolves
+   *  a first offer's codecs from. */
+  filterCodecsByDirection?(kind: string, direction: string): WCodecLike[];
   refreshAnswerCodecs(t: ResolvedTransceiver, remote: unknown): void;
   planRemoteRtpCodecs(
     remote: { type?: string },
@@ -159,7 +226,24 @@ export function keepPreferredCodecs(pc: unknown): void {
   };
   tm.assignTransceiverCodecs = function (t) {
     assign.call(this, t);
-    t.codecs = narrowToPreferences(t.codecs, PREFERRED.get(t));
+    const preferences = PREFERRED.get(t);
+    if (!preferences) return;
+    // werift takes, for each preference, the first configured codec of its
+    // MIME type, so a preference of Constrained Baseline H.264 was Baseline,
+    // configured first: narrowed from what werift took, the right format was
+    // never there. So the configured codecs are narrowed instead, in the
+    // preferences' order, as werift orders what it takes
+    const configured =
+      typeof this.filterCodecsByDirection === 'function' &&
+      t.kind !== undefined &&
+      t.direction !== undefined
+        ? this.filterCodecsByDirection(t.kind, t.direction)
+        : t.codecs;
+    const kept = narrowToPreferences(configured, preferences);
+    t.codecs =
+      kept === configured
+        ? narrowToPreferences(t.codecs, preferences)
+        : inPreferenceOrder(kept, preferences);
   };
   tm.refreshAnswerCodecs = function (t, remote) {
     refresh.call(this, t, remote);

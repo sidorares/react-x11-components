@@ -88,8 +88,44 @@ export function installWebRTC(deps: WebRTCDeps): Record<string, unknown> {
   const setHandler: Any = D.setHandler;
   const Event: Any = D.Event;
   const fire: Any = D.fire;
-  const setTimer: Any = D.setTimer;
   const taskNow: Any = D.task;
+  /** Each task this facade queues is numbered as it is queued, and the one
+   *  running says its number (`runningQueued`, in the task `runningTask`):
+   *  what a task queued before a `getParameters` may still hand back to
+   *  `setParameters` (WebRTC 1.0, 5.2), and one queued after may not. */
+  let queuedSeq = 0;
+  let runningQueued = 0;
+  let runningTask: Any = null;
+  const pendingSeqs = new Set<number>();
+  const setTimer: Any = (fn: () => void, ms: number): Any => {
+    const seq = ++queuedSeq;
+    pendingSeqs.add(seq);
+    return D.setTimer(() => {
+      pendingSeqs.delete(seq);
+      runningQueued = seq;
+      runningTask = taskNow();
+      fn();
+    }, ms);
+  };
+  /** `value`, once every task this facade queued by `seq` has run: a
+   *  success task is queued after the work in parallel, so what was queued
+   *  before the operation began runs first (WebRTC 1.0, 4.4.1.6), where the
+   *  host's answer can come sooner. Only a description a sender's
+   *  `getParameters` is held across waits so (`holdsParameters`): that is
+   *  where a page can tell, and the stack tells a description's candidates
+   *  and transports right after its answer, which a success task put later
+   *  would come after. */
+  const holdsParameters = (pc: Any): boolean =>
+    pc.transceivers.some(
+      (tx: Any) =>
+        apply(wmGet, slots, [apply(wmGet, slots, [tx]).sender])?.lastReturned,
+    );
+  const afterQueued = (seq: number, value: Any): Any => {
+    for (const p of pendingSeqs) {
+      if (p <= seq) return new P((r: Any) => setTimer(() => r(value), 0));
+    }
+    return value;
+  };
   const URLClass: Any = D.URL;
   const bytesOfBase64: Any = D.bytesOfBase64;
   const media: Any = D.media;
@@ -128,6 +164,19 @@ export function installWebRTC(deps: WebRTCDeps): Record<string, unknown> {
   const isA = (v: Any, tag: string): boolean => {
     const s = v && typeof v === 'object' ? apply(wmGet, slots, [v]) : null;
     return !!s?.[tag];
+  };
+  /** What a sender's `getParameters` last returned, while a
+   *  `setParameters` may still hand it back: in the task that returned it,
+   *  or in a task this facade queued before then, until a description's
+   *  success task takes it (WebRTC 1.0, 5.2 and 4.4.1.6). */
+  const lastReturnedOf = (s: Any): Any => {
+    if (!s.lastReturned) return null;
+    const task = taskNow();
+    if (task === s.lastTask) return s.lastReturned;
+    if (task === runningTask && runningQueued <= s.lastQueued) {
+      return s.lastReturned;
+    }
+    return null;
   };
   /** An event handler IDL attribute, its accessors named as Web IDL
    *  names them. */
@@ -853,12 +902,12 @@ export function installWebRTC(deps: WebRTCDeps): Record<string, unknown> {
     getParameters(): Any {
       const s = slotOf(this, 'sender');
       const p = s.parameters ?? NO_PARAMETERS();
-      // what a later `setParameters` is checked against lasts this task
-      // (WebRTC 1.0, 5.2: a task queued clears it), and a second call in
-      // the same task, microtasks and a `setParameters` between them, is
-      // the same transaction, as every browser has it
-      const task = taskNow();
-      const held = s.lastReturned && s.lastTask === task;
+      // what a later `setParameters` is checked against lasts until a task
+      // queued now clears it, or a description's success task does (WebRTC
+      // 1.0, 5.2 and 4.4.1.6), so a `setParameters` in a task queued before
+      // this call still takes it. A second call before then is the same
+      // transaction, as every browser has it
+      const held = lastReturnedOf(s);
       const out = {
         transactionId: held
           ? s.lastReturned.transactionId
@@ -873,7 +922,10 @@ export function installWebRTC(deps: WebRTCDeps): Record<string, unknown> {
         codecs: p.codecs.map((c: Any) => ({ ...c })),
       };
       s.lastReturned = parse(stringify(out));
-      s.lastTask = task;
+      if (!held) {
+        s.lastTask = taskNow();
+        s.lastQueued = queuedSeq;
+      }
       return out;
     }
     setParameters(parameters: Any, _options?: Any): Promise<void> {
@@ -885,7 +937,7 @@ export function installWebRTC(deps: WebRTCDeps): Record<string, unknown> {
       }
       const pc = s.tx.pc;
       if (pc.closed || s.tx.stopping) return rejected(invalidState());
-      const last = s.lastTask === taskNow() ? s.lastReturned : null;
+      const last = lastReturnedOf(s);
       if (!last) {
         return rejected(
           invalidState(
@@ -2422,19 +2474,32 @@ export function installWebRTC(deps: WebRTCDeps): Record<string, unknown> {
         ),
       );
     }
+    const begun = queuedSeq;
     return then(
-      ask((req) =>
-        call(
-          remote ? 'rtcSetRemote' : 'rtcSetLocal',
-          s.id,
-          req,
-          stringify({ type, sdp }),
+      then(
+        ask((req) =>
+          call(
+            remote ? 'rtcSetRemote' : 'rtcSetLocal',
+            s.id,
+            req,
+            stringify({ type, sdp }),
+          ),
         ),
+        (state: Any) =>
+          holdsParameters(s) ? afterQueued(begun, state) : state,
       ),
       (state: Any) => {
         if (s.closed) return;
         s.changes++;
         if (!remote) s.everSetLocal = true;
+        // what a sender's `getParameters` last returned is no longer what
+        // a `setParameters` may hand back (WebRTC 1.0, 4.4.1.6)
+        for (const tx of s.transceivers) {
+          const sender = apply(wmGet, slots, [
+            apply(wmGet, slots, [tx]).sender,
+          ]);
+          if (sender) sender.lastReturned = null;
+        }
         // which descriptions are current and which pending, and of what type
         const ty = s.types;
         if (type === 'rollback') {
@@ -2812,14 +2877,18 @@ export function installWebRTC(deps: WebRTCDeps): Record<string, unknown> {
         }
         legacyOfferOptions(s, options);
         const at = s.changes;
+        const begun = queuedSeq;
         return then(
-          ask((req) =>
-            call(
-              'rtcOffer',
-              s.id,
-              req,
-              options.iceRestart === true || s.iceRestart,
+          then(
+            ask((req) =>
+              call(
+                'rtcOffer',
+                s.id,
+                req,
+                options.iceRestart === true || s.iceRestart,
+              ),
             ),
+            (sdp: string) => afterQueued(begun, sdp),
           ),
           (sdp: string) => {
             s.lastOffer = sdp;
@@ -2849,8 +2918,12 @@ export function installWebRTC(deps: WebRTCDeps): Record<string, unknown> {
           );
         }
         const at = s.changes;
+        const begun = queuedSeq;
         return then(
-          ask((req) => call('rtcAnswer', s.id, req)),
+          then(
+            ask((req) => call('rtcAnswer', s.id, req)),
+            (sdp: string) => afterQueued(begun, sdp),
+          ),
           (sdp: string) => {
             s.lastAnswer = sdp;
             s.lastAnswerAt = at;

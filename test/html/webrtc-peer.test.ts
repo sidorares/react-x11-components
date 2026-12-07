@@ -1422,6 +1422,54 @@ test("an end of candidates naming a ufrag none of the remote description's m-sec
   assert.ok(logs.includes('ends|OperationError|ok'), logs.join('\n'));
 });
 
+test("what getParameters returned stays a setParameters' in a task queued before it, and a description waits for that task", async () => {
+  // WPT's simulcast/setParameters-encodings: a task queued before the call
+  // runs before what clears it, and a description applied in the meantime
+  // succeeds only after it, however soon the stack answers
+  const logs = await run(`
+    function aTask() {
+      var pc = new RTCPeerConnection();
+      pc.addTransceiver('audio');
+      return new Promise(function (r) { pc.onnegotiationneeded = r; });
+    }
+    function outcome(p) { return p.then(function () { return 'ok'; }, function (e) { return e.name; }); }
+    var pc = new RTCPeerConnection();
+    var sender = pc.addTransceiver('audio').sender;
+    var task = aTask();
+    var params = sender.getParameters();
+    var described = pc.setLocalDescription();
+    await task;
+    log('interrupted', await outcome(sender.setParameters(params)));
+    await described;
+    log('after', await outcome(sender.setParameters(params)));
+    pc.close();
+  `);
+  assert.ok(logs.includes('interrupted|ok'), logs.join('\n'));
+  assert.ok(logs.includes('after|InvalidStateError'), logs.join('\n'));
+});
+
+test("a DTMF playout task queued before createOffer runs before the offer's promise resolves", async () => {
+  // WPT's RTCDTMFSender-ontonechange: the stack's answer may come before a
+  // task queued ahead of the operation, and the promise waits for it
+  const logs = await run(
+    `
+    ${NEGOTIATE}
+    var stream = await navigator.mediaDevices.getUserMedia({ audio: true });
+    var a = new RTCPeerConnection(), b = new RTCPeerConnection();
+    var sender = a.addTrack(stream.getTracks()[0], stream);
+    await negotiate(a, b);
+    await until(function () { return sender.dtmf.canInsertDTMF; });
+    sender.dtmf.insertDTMF('A');
+    var tone = new Promise(function (r) { sender.dtmf.addEventListener('tonechange', function () { r('tonechange'); }, { once: true }); });
+    var offer = a.createOffer().then(function () { return 'offer'; });
+    log('first', await Promise.race([tone, offer]));
+    a.close(); b.close();
+  `,
+    { webRTC: new FakeWebRTC(), mediaDevices: fakeMediaDevices() },
+  );
+  assert.ok(logs.includes('first|tonechange'), logs.join('\n'));
+});
+
 test("an ICE transport's role is unknown until an answer, provisional or final, decides it, and stays through a restart the answerer starts", async () => {
   const logs = await run(`
     ${NEGOTIATE}

@@ -29,9 +29,23 @@
 // bundle that left the entry behind — the codecs run on the page's thread,
 // as they did, behind the same asynchronous interfaces (`VideoEncoderLike`
 // and its kin), so where they run changes no caller.
+//
+// H.264 is the platform's, never libav.js's: core's `videoCodecs(app)`,
+// VideoToolbox on a Mac (`./platform-codecs.ts`, docs/prd-platform-codecs.md).
+// The platform's licence covers what it codes, and it codes in hardware, on
+// threads of its own, answering by callback, so its codecs run on the page's
+// thread, where the codecs' thread would only cost a copy. Where the platform
+// has no H.264, nothing makes one, and an H.264 track is muted, as a VP8 one
+// is with no libav.js.
 
 import { toI420 } from './media-devices.js';
 import type { MediaVideoFrame } from './media-devices.js';
+import { h264Profile, platform, platformRow } from './platform-codecs.js';
+import type {
+  PlatformDecoder,
+  PlatformEncoder,
+  PlatformVideoCodecs,
+} from './platform-codecs.js';
 import { nodeModule, threadEntry } from './scripts/platform.js';
 import type { WorkerLike, WorkerThreadsModule } from './scripts/platform.js';
 
@@ -143,7 +157,7 @@ function serial<T>(run: () => Promise<T>): Promise<T> {
 // --- what the pipeline asks for ---------------------------------------------
 
 /** A video codec this encodes and decodes, as werift names it. */
-export type VideoCodecName = 'VP8' | 'VP9';
+export type VideoCodecName = 'VP8' | 'VP9' | 'H264';
 /** An audio codec this encodes and decodes, as werift names it. */
 export type AudioCodecName = 'OPUS' | 'PCMU' | 'PCMA';
 
@@ -159,6 +173,10 @@ export interface EncodedFrame {
 }
 
 export interface VideoEncoderLike {
+  /** What codes it, as a sender's stats name it (`encoderImplementation`),
+   *  and whether that is hardware (`powerEfficientEncoder`). */
+  readonly implementation?: string;
+  readonly powerEfficient?: boolean;
   /** Encodes one frame, a key frame where `key` asks for one, at a time on
    *  a 90 kHz clock: what it came to, nothing where the codec held it. */
   encode(
@@ -170,7 +188,13 @@ export interface VideoEncoderLike {
 }
 
 export interface VideoDecoderLike {
-  /** Decodes one frame's bytes: the pictures it came to, I420. */
+  /** What decodes, as a receiver's stats name it, and whether that is
+   *  hardware. */
+  readonly implementation?: string;
+  readonly powerEfficient?: boolean;
+  /** Decodes one frame's bytes: the pictures it came to, I420. A rejection
+   *  is a frame that did not decode, which asks the sender for a key
+   *  frame. */
   decode(data: Uint8Array): Promise<MediaVideoFrame[]>;
   close(): void;
 }
@@ -194,16 +218,16 @@ export interface AudioDecoderLike {
 /** The codec of a werift `mimeType` this handles, or null. */
 export function videoCodecOf(mimeType: string): VideoCodecName | null {
   const name = mimeType.split('/')[1]?.toUpperCase();
-  return name === 'VP8' || name === 'VP9' ? name : null;
+  return name === 'VP8' || name === 'VP9' || name === 'H264' ? name : null;
 }
 export function audioCodecOf(mimeType: string): AudioCodecName | null {
   const name = mimeType.split('/')[1]?.toUpperCase();
   return name === 'OPUS' || name === 'PCMU' || name === 'PCMA' ? name : null;
 }
 
-/** Whether a codec needs libav.js: G.711 does not. */
+/** Whether a codec needs libav.js: G.711 and H.264 do not. */
 export const needsLibAV = (codec: VideoCodecName | AudioCodecName): boolean =>
-  codec !== 'PCMU' && codec !== 'PCMA';
+  codec !== 'PCMU' && codec !== 'PCMA' && codec !== 'H264';
 
 // --- video ------------------------------------------------------------------
 
@@ -284,6 +308,8 @@ function packed(frame: MediaVideoFrame): LibAVFrame & { data: Uint8Array } {
 }
 
 class LibAVVideoEncoder implements VideoEncoderLike {
+  readonly implementation = 'libvpx';
+  readonly powerEfficient = false;
   private _open: Promise<[number, number, number] | null> | null = null;
   private _size = '';
   private _closed = false;
@@ -362,6 +388,8 @@ class LibAVVideoEncoder implements VideoEncoderLike {
 }
 
 class LibAVVideoDecoder implements VideoDecoderLike {
+  readonly implementation = 'libvpx';
+  readonly powerEfficient = false;
   private readonly _open: Promise<[number, number, number] | null>;
   private _closed = false;
 
@@ -425,6 +453,156 @@ class LibAVVideoDecoder implements VideoDecoderLike {
     void this._open.then((o) => {
       if (o) void serial(() => this._libav.ff_free_decoder(o[0], o[1], o[2]));
     });
+  }
+}
+
+// --- the platform's -------------------------------------------------------
+
+/**
+ * H.264 encoded by the platform's codec. Core's encoder is of one size, so
+ * a frame of another makes a new one, which begins with a key frame, as a
+ * libvpx encoder made again does. What the negotiated format says — its
+ * profile — is the encoder's for its life; another
+ * format is another encoder (`videoEncoder`).
+ */
+class PlatformVideoEncoder implements VideoEncoderLike {
+  readonly implementation: string;
+  readonly powerEfficient: boolean;
+  private _encoder: PlatformEncoder | null = null;
+  private _size = '';
+  private _closed = false;
+
+  constructor(
+    private readonly _codecs: PlatformVideoCodecs,
+    private readonly _config: Record<string, unknown>,
+    hardware: boolean,
+  ) {
+    this.implementation = _codecs.name;
+    this.powerEfficient = hardware;
+  }
+
+  async encode(
+    frame: MediaVideoFrame,
+    key: boolean,
+    time: number,
+  ): Promise<EncodedFrame[]> {
+    if (this._closed) return [];
+    const f = toI420(frame);
+    const size = `${f.width}x${f.height}`;
+    if (!this._encoder || this._size !== size) {
+      this._encoder?.close();
+      this._encoder = null;
+      try {
+        this._encoder = this._codecs.encoder({
+          ...this._config,
+          width: f.width,
+          height: f.height,
+          frameRate: 30,
+          bitRate: bitRateFor(f.width, f.height),
+          realTime: true,
+        });
+      } catch {
+        return [];
+      }
+      this._size = size;
+      key = true;
+    }
+    const out = await this._encoder
+      .encode(
+        {
+          format: 'I420',
+          width: f.width,
+          height: f.height,
+          planes: f.planes,
+          strides: f.strides,
+        },
+        time,
+        { key },
+      )
+      .catch(() => null);
+    return out && !this._closed ? [{ data: out.data, key: out.key }] : [];
+  }
+
+  close(): void {
+    if (this._closed) return;
+    this._closed = true;
+    this._encoder?.close();
+    this._encoder = null;
+  }
+}
+
+/** H.264 decoded by the platform's codec: a picture a frame, I420, and a
+ *  rejection for one that did not decode. */
+class PlatformVideoDecoder implements VideoDecoderLike {
+  readonly implementation: string;
+  readonly powerEfficient: boolean;
+  private _count = 0;
+  private _closed = false;
+
+  constructor(
+    codecs: PlatformVideoCodecs,
+    private readonly _decoder: PlatformDecoder,
+    hardware: boolean,
+  ) {
+    this.implementation = codecs.name;
+    this.powerEfficient = hardware;
+  }
+
+  async decode(data: Uint8Array): Promise<MediaVideoFrame[]> {
+    if (this._closed) return [];
+    const pic = await this._decoder.decode(data, this._count++);
+    if (!pic || this._closed || pic.format !== 'I420') return [];
+    return [
+      {
+        format: 'I420',
+        width: pic.width,
+        height: pic.height,
+        planes: pic.planes,
+        strides: pic.strides,
+        timestamp: 0,
+      },
+    ];
+  }
+
+  close(): void {
+    if (this._closed) return;
+    this._closed = true;
+    this._decoder.close();
+  }
+}
+
+/** The platform's H.264 encoder for a negotiated format — its fmtp line —
+ *  or null where the platform does not encode that profile. */
+function platformH264Encoder(fmtp?: string): VideoEncoderLike | null {
+  const codecs = platform();
+  const row = platformRow('h264', 'encode');
+  if (!codecs || !row) return null;
+  // a format that names no profile is RFC 6184's default, 42000a, which
+  // Constrained Baseline encodes; one that names a profile core has no name
+  // for is none it makes
+  const named = /profile-level-id=([^;]*)/i.exec(fmtp ?? '')?.[1]?.trim();
+  const profile =
+    named === undefined ? 'constrained-baseline' : h264Profile(named);
+  if (!profile || !row.profiles.includes(profile)) return null;
+  return new PlatformVideoEncoder(
+    codecs,
+    { codec: 'h264', profile },
+    row.hardware,
+  );
+}
+
+function platformH264Decoder(): VideoDecoderLike | null {
+  const codecs = platform();
+  const row = platformRow('h264', 'decode');
+  if (!codecs || !row) return null;
+  try {
+    return new PlatformVideoDecoder(
+      codecs,
+      codecs.decoder({ codec: 'h264' }),
+      row.hardware,
+    );
+  } catch {
+    return null;
   }
 }
 
@@ -999,7 +1177,9 @@ async function onThread<T>(
  *  installed, would have made. */
 export async function videoEncoder(
   codec: VideoCodecName,
+  fmtp?: string,
 ): Promise<VideoEncoderLike | null> {
+  if (codec === 'H264') return platformH264Encoder(fmtp);
   const there = await onThread(
     'video-encoder',
     codec,
@@ -1012,6 +1192,7 @@ export async function videoEncoder(
 export async function videoDecoder(
   codec: VideoCodecName,
 ): Promise<VideoDecoderLike | null> {
+  if (codec === 'H264') return platformH264Decoder();
   const there = await onThread(
     'video-decoder',
     codec,

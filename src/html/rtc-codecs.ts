@@ -6,11 +6,16 @@
 //
 // What is here is what the stack can carry and the media pipeline will
 // encode (docs/prd-webrtc.md): Opus, G.711 and DTMF's `telephone-event`;
-// VP8 and VP9. No H.264, which nothing here encodes or decodes.
+// VP8 and VP9; and H.264 in each profile the platform's codecs have, at
+// Chrome's payload types (`./platform-codecs.ts`), which X11, Wayland and
+// the mock have none of. A sender's capabilities are what the platform
+// encodes and a receiver's what it decodes, and an offer lists both.
 //
 // Light on purpose: `<Html>` reaches it whether or not a document runs
 // scripts.
 
+import { h264Formats } from './platform-codecs.js';
+import type { H264Format } from './platform-codecs.js';
 import type { RTCCapabilitiesLike, RTCCodecLike } from './rtc.js';
 
 /** A codec this offers, with the payload type it is offered at. */
@@ -127,13 +132,69 @@ export const OFFERED_EXTENSIONS: Record<'audio' | 'video', OfferedExtension[]> =
     ],
   };
 
+/** The H.264 formats as codecs, each followed by none: its rtx goes with
+ *  the other rtx, after every media codec, as `OFFERED_CODECS` has them. */
+function h264Codecs(formats: H264Format[]): {
+  media: OfferedCodec[];
+  rtx: OfferedCodec[];
+} {
+  return {
+    media: formats.map((f) => ({
+      mimeType: 'video/H264',
+      clockRate: 90000,
+      sdpFmtpLine: f.fmtp,
+      payloadType: f.payloadType,
+      rtcpFeedback: VIDEO_FEEDBACK,
+    })),
+    rtx: formats.map((f) => ({
+      mimeType: 'video/rtx',
+      clockRate: 90000,
+      sdpFmtpLine: `apt=${f.payloadType}`,
+      payloadType: f.rtxPayloadType,
+    })),
+  };
+}
+
+/**
+ * The codecs a connection is configured with, for a kind: `OFFERED_CODECS`,
+ * and for video the H.264 formats the platform encodes or decodes, after
+ * VP8 and VP9 and before their rtx. Worked out as it is asked, since the
+ * platform's codecs are the app's, which a test changes.
+ */
+export function offeredCodecs(kind: 'audio' | 'video'): OfferedCodec[] {
+  const base = OFFERED_CODECS[kind];
+  if (kind !== 'video') return base;
+  const formats = h264Formats();
+  if (!formats.length) return base;
+  const { media, rtx } = h264Codecs(formats);
+  const isRtx = (c: OfferedCodec) => c.mimeType === 'video/rtx';
+  return [
+    ...base.filter((c) => !isRtx(c)),
+    ...media,
+    ...base.filter(isRtx),
+    ...rtx,
+  ];
+}
+
 /** What `RTCRtpSender.getCapabilities` and `RTCRtpReceiver.getCapabilities`
- *  answer for a kind: the same for either side. */
+ *  answer for a kind: the same for either side but for H.264, which a
+ *  sender has where the platform encodes it and a receiver where it
+ *  decodes it. */
 export function offeredCapabilities(
   kind: 'audio' | 'video',
+  side?: 'sender' | 'receiver',
 ): RTCCapabilitiesLike {
+  let codecs = offeredCodecs(kind);
+  if (side && kind === 'video') {
+    const left = new Set(
+      h264Formats()
+        .filter((f) => (side === 'sender' ? !f.encode : !f.decode))
+        .flatMap((f) => [f.payloadType, f.rtxPayloadType]),
+    );
+    if (left.size) codecs = codecs.filter((c) => !left.has(c.payloadType));
+  }
   return {
-    codecs: OFFERED_CODECS[kind].map((c) => ({
+    codecs: codecs.map((c) => ({
       mimeType: c.mimeType,
       clockRate: c.clockRate,
       ...(c.channels !== undefined ? { channels: c.channels } : {}),

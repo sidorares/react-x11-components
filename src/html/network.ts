@@ -913,7 +913,7 @@ export class HtmlNetwork {
       },
       generateCertificate: (keygen, expires) =>
         adapter().then((s) => s.generateCertificate(keygen, expires)),
-      capabilities: (kind) => offeredCapabilities(kind),
+      capabilities: (kind, side) => offeredCapabilities(kind, side),
     };
     return this._peers;
   }
