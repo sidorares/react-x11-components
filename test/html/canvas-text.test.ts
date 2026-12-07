@@ -8,7 +8,8 @@ import assert from 'node:assert/strict';
 import { afterEach, test as nodeTest } from 'node:test';
 import { cleanup } from 'react-x11/test';
 
-import { CanvasText, openTypeLanguage } from '../../src/html/canvas-text.js';
+import { CanvasText } from '../../src/html/canvas-text.js';
+import { openTypeLanguage } from '../../src/html/layout/opentype-language.js';
 import type { ComputedStyle } from '../../src/html/css/style.js';
 import { preloadHtmlScripts } from '../../src/html/index.js';
 import { SCRIPTS_CONTAINED } from '../../src/html/scripts/engine.js';

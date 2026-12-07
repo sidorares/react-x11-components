@@ -89,6 +89,7 @@ import {
   densityOf,
   firstLineParent,
   inherit,
+  listGradientOf,
   masked,
   urlOf,
   verticalMode,
@@ -104,7 +105,7 @@ import {
   svgIntrinsics,
 } from '../svg.js';
 import type { IntrinsicSize } from '../svg.js';
-import type { BoxShadow, ComputedStyle } from '../css/style.js';
+import type { BoxShadow, ComputedStyle, Gradient } from '../css/style.js';
 import type { FilterFunction } from '../css/filter.js';
 import type { GridLines } from './grid-lines.js';
 
@@ -142,7 +143,15 @@ export interface Marker {
    *  is given (`Builder._markerImageSize`); its text is then not drawn.
    *  `gap` is the room between it and the content, in device pixels
    *  (`MARKER_IMAGE_GAP`). */
-  image?: { url: string; width: number; height: number; gap: number };
+  image?: {
+    url: string;
+    width: number;
+    height: number;
+    gap: number;
+    /** A gradient `list-style-image` names, drawn across the image's
+     *  square in place of a url's pixels. */
+    gradient?: Gradient;
+  };
   /** Its text is its own — a string `list-style-type`, a `::marker`'s
    *  `content` — and ends at the content's edge, with no gap a number
    *  or a bullet is set apart by. */
@@ -4982,7 +4991,11 @@ class Builder {
     let insideMarker: string | null = null;
     let markerStyle: ComputedStyle | null = null;
     let ownMarker = false;
-    let markerImage: { url: string; size: IntrinsicSize } | null = null;
+    let markerImage: {
+      url: string;
+      size: IntrinsicSize;
+      gradient?: Gradient;
+    } | null = null;
     let insideImage: NonNullable<Marker['image']> | null = null;
     const listImage =
       style.display === 'list-item' ? urlOf(style.listStyleImage) : null;
@@ -4998,6 +5011,20 @@ class Builder {
         const density = densityOf(style.listStyleImage);
         markerImage = { url, size: atDensity(size, density) };
       }
+    }
+    // a gradient, an image of no size of its own, which is ready at once;
+    // an outside marker's, since an inside one is an image of the line,
+    // which draws a url's pixels and no gradient
+    const listGradient =
+      style.display === 'list-item' && style.listStylePosition !== 'inside'
+        ? listGradientOf(style.listStyleImage)
+        : null;
+    if (listGradient) {
+      markerImage = {
+        url: '',
+        size: { width: null, height: null, ratio: 0 },
+        gradient: listGradient.gradient,
+      };
     }
     if (style.display === 'list-item') {
       // the item's number, the `list-item` counter it has just counted
@@ -5053,7 +5080,15 @@ class Builder {
         const gap = contentImage
           ? 0
           : MARKER_IMAGE_GAP * (this._options.scale ?? 1);
-        const image = { url: markerImage.url, width, height, gap };
+        const image = markerImage.gradient
+          ? {
+              url: markerImage.url,
+              width,
+              height,
+              gap,
+              gradient: markerImage.gradient,
+            }
+          : { url: markerImage.url, width, height, gap };
         if (style.listStylePosition === 'inside') insideImage = image;
         else {
           box.marker = {

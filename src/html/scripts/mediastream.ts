@@ -60,6 +60,8 @@ export interface MediaStreamsInternals {
   ): unknown;
   /** The host source a track is over, or -1 for what is not a track. */
   sourceOf(track: unknown): number;
+  /** Mutes a remote track at once, and fires its `mute`. */
+  mute(track: unknown): void;
   /** What a track gives a sink such as a peer connection's sender (Media
    *  Capture 4.3.1): its source's media while it is live and enabled,
    *  black frames or silence while it is disabled, nothing once it ended. */
@@ -1284,6 +1286,17 @@ export function installMediaStreams(deps: MediaStreamsDeps): {
         const stream = new MediaStream(TOKEN);
         apply(wmGet, slots, [stream]).id = String(id);
         return stream;
+      },
+      /** Mutes a remote track at once, where a description took its
+       *  receiving away (WebRTC 1.0, 4.4.1.6: the removal of a remote
+       *  track sets its muted state, before the description's promise
+       *  resolves), rather than when its packets stop. */
+      mute: (track: Any) => {
+        const s: TrackSlot | undefined = apply(wmGet, slots, [track]);
+        if (!s || s.state === 'ended' || s.muted) return;
+        tellTrack(track, 'muted');
+        // and its source, so that the next packet unmutes it again
+        call('mdMutedByPage', s.source);
       },
       addTrack: (stream: Any, track: Any) => {
         const s: StreamSlot = apply(wmGet, slots, [stream]);

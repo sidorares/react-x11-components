@@ -670,8 +670,21 @@ export class AnimationTimeline {
         visibility ||= showsThrough(rule);
       }
       if (!held) {
-        if (phase === 'active') active = true;
-        else if (phase === 'before') {
+        if (phase === 'active') {
+          active = true;
+          // its events come of its frames, so the end of the iteration it
+          // is in is a time a frame is due whatever it draws by then (`pace`
+          // answers no frame at all for one that changes nothing anyone
+          // sees, empty keyframes among them, whose `animationend` never
+          // came), and no sooner than a frame from now
+          const edge = iterationEdge(timing, time, rate, at.left);
+          if (edge !== null && !run.pending) {
+            timed = Math.min(
+              timed,
+              Math.max(now + FRAME_MS, run.start + edge / rate),
+            );
+          }
+        } else if (phase === 'before') {
           // backwards through its delay, it finishes at its start; and
           // waiting for its paint, its delay is counted from now
           timed = Math.min(
@@ -1830,6 +1843,10 @@ export class AnimationTimeline {
           run.hold = null;
           run.pending = false;
           any = true;
+          // one that changes nothing anyone sees had no frame to come while
+          // it waited (`pace`): its first is due now, which tells its
+          // `animationstart` and works out when the next is
+          if (target.next === Infinity) target.next = now;
         }
       }
     }
@@ -2751,4 +2768,27 @@ function filledForwards(timing: Timing): Timing {
 function beginAt(run: Transit, at: number): void {
   run.start = at + (run.start - run.created);
   run.created = at;
+}
+
+/**
+ * The time on an animation's own clock its current iteration ends at, the
+ * way it plays (`rate`), no further than its active phase goes (`left`, from
+ * `time`, as `progressAt` has it): where its next `animationiteration` or
+ * its `animationend` is due. Null where it has no length.
+ */
+function iterationEdge(
+  timing: Timing,
+  time: number,
+  rate: number,
+  left: number,
+): number | null {
+  const { duration, delay, iterations } = timing;
+  if (!(duration > 0) || !(iterations > 0)) return null;
+  const active = time - delay;
+  if (rate > 0) {
+    const k = Math.floor(active / duration) + 1;
+    return Math.min(delay + k * duration, time + left);
+  }
+  const k = Math.ceil(active / duration) - 1;
+  return delay + Math.max(k * duration, 0);
 }

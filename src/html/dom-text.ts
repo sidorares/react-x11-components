@@ -4,9 +4,15 @@
 // `text-transform` applied (`Builder._textNode`), so a text node's offset
 // and the text's are walked side by side, a run of collapsed white space
 // being the one space, or none, it came to.
-import type { AnyNode, Element, Text } from 'domhandler';
+import type { AnyNode, ChildNode, Element, Text } from 'domhandler';
 import { isTag, isText } from 'domhandler';
 import type { BoxTree, TextSource } from './layout/boxes.js';
+import {
+  ShadowRoot,
+  flatChildrenOf,
+  flatParentOf,
+  shadowRootOf,
+} from './dom.js';
 
 const isSpace = (c: number): boolean =>
   c === 32 || c === 9 || c === 10 || c === 13 || c === 12;
@@ -89,13 +95,52 @@ function textOf(tree: BoxTree, s: TextSource): string {
 
 /** The next node after `node` in tree order, past what it holds where
  *  `skip`. */
+/**
+ * The node after `node` in the flat tree, the order the document's text is
+ * drawn in: into a host's shadow tree, a slot's assigned nodes, and out of
+ * a shadow tree after its host. Past what `node` holds where `skip`. A
+ * light child of a host is where its slot is, and one no slot takes is in
+ * no flat tree, and has nothing after it.
+ */
 function following(node: AnyNode, skip: boolean): AnyNode | null {
-  const kids = (node as Element).children;
-  if (!skip && kids?.length) return kids[0];
-  for (let at: AnyNode | null = node; at; at = at.parent) {
-    if (at.next) return at.next;
+  // past a shadow tree is past what its host draws
+  if (skip && node instanceof ShadowRoot) return following(node.host, true);
+  if (!skip) {
+    const kids = flatChildrenOf(node);
+    if (kids.length) return kids[0];
+  }
+  for (let at: AnyNode | null = node; at; at = flatUp(at)) {
+    const next = flatNext(at);
+    if (next) return next;
   }
   return null;
+}
+
+/** Whether a node is a light child of a shadow host: in the flat tree only
+ *  where a slot takes it, among what that slot is assigned. */
+function slotted(node: AnyNode): boolean {
+  const parent = node.parent;
+  return !!parent && isTag(parent) && shadowRootOf(parent as Element) !== null;
+}
+
+/** The node after `node` among its flat tree siblings. */
+function flatNext(node: AnyNode): AnyNode | null {
+  if (!slotted(node)) return node.next;
+  const slot = flatParentOf(node as ChildNode);
+  if (!slot) return null;
+  const sibs = flatChildrenOf(slot);
+  return sibs[sibs.indexOf(node as ChildNode) + 1] ?? null;
+}
+
+/** The node whose flat tree siblings come after `node`'s, at its end: its
+ *  slot, a shadow tree's host, or its parent — a host for a light child
+ *  no slot takes, which is at no place of its own. */
+function flatUp(node: AnyNode): AnyNode | null {
+  const parent = node.parent;
+  if (!parent) return null;
+  if (parent instanceof ShadowRoot) return parent.host;
+  if (slotted(node)) return flatParentOf(node as ChildNode) ?? parent;
+  return parent;
 }
 
 /**

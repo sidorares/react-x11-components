@@ -647,6 +647,9 @@ function forwardingSource(kind: 'audio' | 'video'): MediaSourceLike & {
       stopped = true;
       real?.stop();
     },
+    mutedByPage() {
+      real?.mutedByPage?.();
+    },
     attach(source) {
       real = source;
       if (stopped) source.stop();

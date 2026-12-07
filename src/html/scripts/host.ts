@@ -266,6 +266,13 @@ import {
   counterStyleNameAllowed,
   counterStyleRuleParts,
 } from '../css/counter-styles.js';
+import {
+  featureValuesCount,
+  featureValuesFamilies,
+  featureValuesParts,
+  featureValuesText,
+} from '../css/feature-values-rule.js';
+import type { FeatureValuesParts } from '../css/feature-values-rule.js';
 import { forgivenSelector, TWO_HAS } from '../css/forgiving.js';
 import {
   absoluteUrls,
@@ -372,6 +379,7 @@ import {
   LiveRange,
   NodeIterators,
   Ranges,
+  composedCompare,
   indexOf,
   isDoctype,
 } from './ranges.js';
@@ -7765,6 +7773,32 @@ export class DomHost {
           d === true,
         );
         return null;
+      // a selection's composed range (Selection API): made as a range is,
+      // and set by its two points, which may be in different trees
+      case 'rangeComposed':
+        this._ranges.get(Number(a)).composed = true;
+        return null;
+      case 'rangeSetComposed': {
+        const [sc, so, ec, eo, leader] = JSON.parse(text(b)) as number[];
+        this._ranges.setComposed(
+          this._ranges.get(Number(a)),
+          this._node(sc),
+          so,
+          this._node(ec),
+          eo,
+          leader ? this._ranges.get(leader) : null,
+        );
+        return null;
+      }
+      // where one boundary point is from another in shadow-including tree
+      // order, in any trees of a document: -1, 0 or 1
+      case 'pointOrder':
+        return composedCompare(
+          this._node(a),
+          Number(b) || 0,
+          this._node(c),
+          Number(d) || 0,
+        );
       case 'rangeBeside': {
         const how = text(c);
         this._ranges.setBeside(
@@ -8082,6 +8116,21 @@ export class DomHost {
       // an `@counter-style` rule's text read as its `CSSCounterStyleRule`
       // reads it (CSS Counter Styles 3, 9): its name and its descriptors,
       // each serialized, or null where its name is no counter style's
+      // an `@font-feature-values` rule's parts, as JSON, or null where it
+      // is no rule (`feature-values-rule.ts`)
+      case 'featureValues': {
+        const parts = featureValuesParts(text(a));
+        return parts === null ? null : JSON.stringify(parts);
+      }
+      // a rule's text from its parts, as the CSSOM serializes it
+      case 'featureValuesText':
+        return featureValuesText(JSON.parse(text(a)) as FeatureValuesParts);
+      // a prelude's families as a list serializes them, or null
+      case 'featureValuesFamilies':
+        return featureValuesFamilies(text(a));
+      // whether a feature type takes as many numbers
+      case 'featureValuesCount':
+        return featureValuesCount(text(a), Number(b));
       case 'counterStyle': {
         const rule = text(a);
         const open = rule.indexOf('{');
@@ -9404,6 +9453,10 @@ export class DomHost {
         return this._handle.selectedText?.() ?? null;
       // the page's selection, drawn as the reader's is
       case 'setDocumentSelection': {
+        // the page's changes first: a selection is made of the text the
+        // document has, and a shadow tree attached in the same task holds
+        // some of it
+        this.flush();
         const points = text(a)
           ? (JSON.parse(text(a)) as [number, number, number, number])
           : null;
@@ -9645,6 +9698,13 @@ export class DomHost {
       // whether an `<object>` or an `<embed>` holds a document it loaded,
       // as a child navigable, asked without loading one: an image it shows
       // is no navigable's (HTML 4.8.6, 4.8.7)
+      // a frame put in whose post-connection steps have yet to run, which
+      // holds no navigable until they do (`_connected`)
+      // (0: whether any is)
+      case 'framePending':
+        return Number(a) === 0
+          ? this._framesPending.size > 0
+          : this._framesPending.has(this._element(a));
       case 'holdsDocument': {
         const doc = this._frames.get(this._element(a));
         return !!doc && !this._s.mediaTypes.get(doc)?.startsWith('image/');
@@ -13278,17 +13338,6 @@ export class DomHost {
     if (added.length && parent instanceof Element && parent.name === 'head') {
       for (const node of added) this._noteCsp(node);
     }
-    // and a referrer policy one brings wherever it is in the document, the
-    // last one put in or changed saying it (HTML 4.2.5.1, `referrer`)
-    if (added.length && shadowIncludingRoot(parent) instanceof Document) {
-      for (const node of added) {
-        for (const meta of node instanceof Element
-          ? DomUtils.findAll((e) => e.name === 'meta', [node])
-          : []) {
-          this._noteReferrer(meta, true);
-        }
-      }
-    }
     // a modal dialog taken out of the document is no longer modal, nor in
     // the top layer (HTML 4.11.4, the dialog's removing steps)
     if (removed.length && !this._moving) {
@@ -15900,14 +15949,29 @@ export class DomHost {
 
   /**
    * A script a page's script put into a frame's document that a script
-   * opened and wrote: run as one of its own, in the page's realm with the
+   * opened and wrote, or into a shown frame's initial `about:blank`: run as
+   * one of its own, in the page's realm with the
    * frame's window for its globals (`__frameScript`) — an inline one now,
    * one with a source once it is here, its element told `load` or `error`.
    */
   private _prepareFrameScript(el: Element): void {
     if (this._frameParserMade.has(el)) return;
     const root = shadowIncludingRoot(el);
-    if (!(root instanceof Document) || !this._scriptOpened.has(root)) return;
+    if (!(root instanceof Document)) return;
+    // or in the initial `about:blank` of a frame this realm shows, which
+    // has no realm of its own and the page's policies, and whose window is
+    // a frame's window of this realm's (WPT's frame-post-connection-steps);
+    // never where the document's sandbox runs no scripts
+    if (
+      !this._scriptOpened.has(root) &&
+      (!this._initialBlank.has(root) ||
+        root === this._fillingLive ||
+        this._s.realms.has(root) ||
+        !this._inShownDocument(el))
+    ) {
+      return;
+    }
+    if (((this._s.sandboxes.get(root) ?? 0) & SB_SCRIPTS) !== 0) return;
     if (!isClassicScriptType(scriptTypeOf(el))) return;
     if (el.attribs.nomodule !== undefined) return;
     const raw = scriptUrlOf(el);
@@ -16077,6 +16141,9 @@ export class DomHost {
    * draws no frames, is sandboxed out of scripts, already shows a document
    * of a realm, or the markup has no script, which is filled as before.
    */
+  /** The frame's document `_writtenLive` is filling, whose scripts wait
+   *  for the realm it takes. */
+  private _fillingLive: Document | null = null;
   private _writtenLive(doc: Document, markup: string): boolean {
     const frame = this._frameOf.get(doc);
     if (!frame || !this._takesRealmWritten(doc)) return false;
@@ -16093,7 +16160,14 @@ export class DomHost {
         this.inert.add(el);
       }
     }
-    this._replaceAll(doc, kids);
+    // its scripts are its realm's to run, not this one's as an initial
+    // `about:blank`'s are (`_prepareFrameScript`)
+    this._fillingLive = doc;
+    try {
+      this._replaceAll(doc, kids);
+    } finally {
+      this._fillingLive = null;
+    }
     if (!scripted) {
       this._wroteFrame(doc);
       return true;
@@ -16296,42 +16370,93 @@ export class DomHost {
     // each blocks the document's rendering where it may still be added to
     // what does (HTML 3.1.6), whatever its preparing does next
     if (found.length) this._renderBlocking.connected(found);
+    // a script a node was put in, connected and not started, is prepared
+    // by its children changed steps, which run before the post-connection
+    // steps of what was put in (DOM 4.2.3, "insert", steps 9 and 12;
+    // whatwg/html#10188): one a script made, or one the parser made with
+    // no source, which its parse left empty and so not started
+    if (
+      parent instanceof Element &&
+      parent.name === 'script' &&
+      nodes.length &&
+      !this._disposed &&
+      (this._forceAsync.has(parent) || scriptUrlOf(parent) === null)
+    ) {
+      this._prepareScript(parent);
+    }
+    // what a shadow tree in what was put in holds is put in with it, in
+    // shadow-including tree order (DOM 4.2.3, "insert", step 11): its
+    // scripts, which `findAll` does not reach
+    const inTrees = this._shadowScripts(nodes);
+    const steps = inTrees ? inTreeOrder(found, inTrees, nodes) : found;
+    // the frames put in hold no navigable until their own steps run, so a
+    // script put in before one finds no window in it
+    for (const el of found) {
+      if (FRAME_TAGS.has(el.name)) this._framesPending.add(el);
+    }
     // the details put in that have yet to be, as DOM's insert takes each
     // node in turn and runs its insertion steps before the next is in
     let pending: Set<Element> | null = null;
     for (const el of found) {
       if (el.name === 'details') (pending ??= new Set()).add(el);
     }
-    for (const el of found) {
-      if (el.name === 'style') continue;
-      // a `content-language` pragma sets the document's language as it
-      // goes in, which its going leaves set (HTML 4.2.5.3)
-      if (el.name === 'meta') {
-        if (!isForeign(el)) notePragmaLanguage(el);
-        continue;
+    try {
+      for (const el of steps) {
+        if (el.name === 'style') continue;
+        // a `content-language` pragma sets the document's language as it
+        // goes in, which its going leaves set (HTML 4.2.5.3), and a
+        // referrer policy is the document's from here, the last one put in
+        // or changed saying it (HTML 4.2.5.1, `referrer`): a script put in
+        // before it fetches under the policy before
+        if (el.name === 'meta') {
+          if (!isForeign(el)) notePragmaLanguage(el);
+          if (shadowIncludingRoot(el) instanceof Document) {
+            this._noteReferrer(el, true);
+          }
+          continue;
+        }
+        if (el.name === 'details') {
+          pending!.delete(el);
+          if (namespaceOf(el) === XHTML_NS) {
+            this._detailsInserted(el, pending!);
+          }
+          continue;
+        }
+        if (this._disposed) return;
+        if (el.name === 'script') this._prepareScript(el);
+        else if (el.name === 'link') this._preloadLink(el);
+        else {
+          this._framesPending.delete(el);
+          this._frameIn(el, true);
+        }
       }
-      if (el.name === 'details') {
-        pending!.delete(el);
-        if (namespaceOf(el) === XHTML_NS) this._detailsInserted(el, pending!);
-        continue;
+    } finally {
+      for (const el of found) this._framesPending.delete(el);
+    }
+  }
+
+  /** The frames put in whose post-connection steps have yet to run
+   *  (`_connected`), which hold no navigable until they do. */
+  private readonly _framesPending = new Set<Element>();
+
+  /** The scripts in the shadow trees of what was put in, at any depth, or
+   *  null where there are none: a shadow tree goes into the document with
+   *  its host, and its scripts are prepared as the host's light tree's
+   *  are. Only scripts: a frame or a sheet in a shadow tree is loaded the
+   *  way it was. */
+  private _shadowScripts(nodes: readonly AnyNode[]): Element[] | null {
+    let out: Element[] | null = null;
+    const visit = (list: readonly AnyNode[], inTree: boolean): void => {
+      for (const node of list) {
+        if (!(node instanceof Element)) continue;
+        if (inTree && node.name === 'script') (out ??= []).push(node);
+        const root = shadowRootOf(node);
+        if (root) visit(root.children, true);
+        visit(node.children, inTree);
       }
-      if (this._disposed) return;
-      if (el.name === 'script') this._prepareScript(el);
-      else if (el.name === 'link') this._preloadLink(el);
-      else this._frameIn(el, true);
-    }
-    // a script a node was put in, connected and not started, is prepared
-    // after the scripts put in with it (HTML 4.12.1, "a node or document
-    // fragment is inserted into el")
-    if (
-      parent instanceof Element &&
-      parent.name === 'script' &&
-      nodes.length &&
-      !this._disposed &&
-      this._forceAsync.has(parent)
-    ) {
-      this._prepareScript(parent);
-    }
+    };
+    visit(nodes, false);
+    return out;
   }
 
   /** The elements with `autofocus` put into the document, in the order
@@ -18349,12 +18474,18 @@ export class DomHost {
     // key the host saw
     const writes =
       what === 'read' ? null : this._permissionState('clipboard-write');
+    // a write with no promise (`id` 0) is what a `copy` or a `cut` left, the
+    // user agent's own action at the user's chord or command, which no
+    // permission of the Clipboard API's gates: a press or a key the host
+    // saw is all it takes
     const refused =
       writes === null
         ? !this._clipboardGranted &&
           this._permissionState('clipboard-read') !== 'granted'
-        : writes === 'denied' ||
-          (writes !== 'granted' && !this._transientlyActive());
+        : !id
+          ? !this._transientlyActive()
+          : writes === 'denied' ||
+            (writes !== 'granted' && !this._transientlyActive());
     if (refused) {
       tell(
         false,
@@ -20423,6 +20554,29 @@ export class DomHost {
 }
 
 /** A URL's parts, as JSON, or '' where it is none. */
+/** What `found` and `inTrees` hold, in shadow-including tree order over
+ *  `nodes` (DOM 4.2.3, "insert", step 11): a host's shadow tree before
+ *  its light children. */
+function inTreeOrder(
+  found: readonly Element[],
+  inTrees: readonly Element[],
+  nodes: readonly AnyNode[],
+): Element[] {
+  const wanted = new Set<Element>([...found, ...inTrees]);
+  const out: Element[] = [];
+  const visit = (list: readonly AnyNode[]): void => {
+    for (const node of list) {
+      if (!(node instanceof Element)) continue;
+      if (wanted.has(node)) out.push(node);
+      const root = shadowRootOf(node);
+      if (root) visit(root.children);
+      visit(node.children);
+    }
+  };
+  visit(nodes);
+  return out;
+}
+
 function urlJson(href: string, base: string): string {
   try {
     const u = base ? new URL(href, base) : new URL(href);

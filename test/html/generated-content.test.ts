@@ -915,6 +915,36 @@ metric(
   },
 );
 
+test('a gradient list-style-image is the marker, a square an image of no size of its own is given, and computes as background-image writes one', async () => {
+  // CSS Lists 3, 3.1 (WPT's list-style-image-gradients and
+  // list-style-image-computed)
+  const { node } = await render(
+    '<ul><li id="a" style="list-style-image:linear-gradient(blue, blue)">x</li>' +
+      '<li id="b" style="list-style:inside radial-gradient(10px at 20px 30px, red, blue) square">x</li>' +
+      '</ul>',
+  );
+  const el = view(node);
+  type Marked = LaidBox & {
+    marker: {
+      text: string;
+      image?: { width: number; height: number; gradient?: unknown };
+    } | null;
+  };
+  const marker = (id: string) => (boxOf(el, id) as Marked).marker;
+  const a = marker('a')!.image!;
+  assert.ok(a.gradient, 'a gradient');
+  assert.ok(a.width > 0 && a.width === a.height, `${a.width} by ${a.height}`);
+  const read = (id: string) => el.computedStyle(findById(el.document, id)!)!;
+  assert.strictEqual(
+    read('a')['list-style-image'],
+    'linear-gradient(rgb(0, 0, 255), rgb(0, 0, 255))',
+  );
+  assert.strictEqual(
+    read('b')['list-style'],
+    'inside radial-gradient(10px at 20px 30px, rgb(255, 0, 0), rgb(0, 0, 255)) square',
+  );
+});
+
 metric(
   "an outside marker hangs off its item's border box, whatever its padding, border or indent",
   async () => {
@@ -2453,12 +2483,27 @@ test('a ::before of display: contents reads as it was written', async () => {
   assert.strictEqual(read('c').float, 'left');
 });
 
+test("a ::before's and an ::after's content of normal computes to none, and an element's stays normal", async () => {
+  // CSS Generated Content 3, 2 (WPT's css-content/computed-value)
+  const { node } = await render(
+    '<style>#s::after{color:red}#t::before{content:"x"}</style>' +
+      '<p id="p">a</p><p id="s">b</p><p id="t">c</p>',
+  );
+  const el = view(node);
+  const read = (id: string, which: 'before' | 'after' | null) =>
+    el.computedStyle(findById(el.document, id)!, which)!;
+  assert.strictEqual(read('p', 'before').content, 'none');
+  assert.strictEqual(read('s', 'after').content, 'none');
+  assert.strictEqual(read('t', 'before').content, '"x"');
+  assert.strictEqual(read('p', null).content, 'normal');
+});
+
 test("a ::first-line's and a ::first-letter's computed style are what their rules give them, as getComputedStyle reads them", async () => {
   // WPT's css3-modsel-38 and 39: read as the element's own, the letter's
   // lime was its paragraph's black
   const { node } = await render(
     '<style>p{color:#000}' +
-      '#l::first-line{background-color:#00ff00}' +
+      '#l::first-line{background-color:#00ff00;display:flex;float:left;position:absolute}' +
       '#t::first-letter{color:#00ff00;font-size:xx-large;display:block;position:absolute}' +
       '#t::before{content:"T";color:#ff0000}</style>' +
       '<p id="l">a line</p><p id="t">his paragraph</p><p id="n">none</p>',
@@ -2469,6 +2514,13 @@ test("a ::first-line's and a ::first-letter's computed style are what their rule
   assert.strictEqual(
     read('l', 'first-line')['background-color'],
     'rgb(0, 255, 0)',
+  );
+  // an inline box whatever its rules say, none of which applies to it
+  // (CSS Pseudo 4, 2.1.1)
+  const line = read('l', 'first-line');
+  assert.deepStrictEqual(
+    [line.display, line.float, line.position],
+    ['inline', 'none', 'static'],
   );
   assert.strictEqual(read('l', 'first-letter').color, 'rgb(0, 0, 0)');
   const letter = read('t', 'first-letter');

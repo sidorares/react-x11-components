@@ -229,6 +229,10 @@ export function installDom(
   /** What a change to the tree does to the media elements choosing a
    *  source (`mediaTreeOp`, in "loading"), once that code has run: asked
    *  before the op, it hands back what to do after it, or null. */
+  /** While above 0, an op that changes the tree is running, and what the
+   *  host notes of custom elements joins its element queue rather than
+   *  running at once (`takeReactions`). */
+  let opReactions = 0;
   let mediaTreeOp:
     ((op: string, a: Primitive, b: Primitive) => (() => void) | null) | null =
     null;
@@ -272,6 +276,7 @@ export function installDom(
       op !== 'customProperty' &&
       op !== 'frameDocument' &&
       op !== 'holdsDocument' &&
+      op !== 'framePending' &&
       op !== 'scriptsSandboxed' &&
       op !== 'parsedForm' &&
       op !== 'selection' &&
@@ -280,6 +285,10 @@ export function installDom(
       op !== 'styleBlock' &&
       op !== 'fontFaces' &&
       op !== 'fontDescriptor' &&
+      op !== 'featureValues' &&
+      op !== 'featureValuesText' &&
+      op !== 'featureValuesFamilies' &&
+      op !== 'featureValuesCount' &&
       op !== 'fontMatch' &&
       op !== 'encodeImage' &&
       op !== 'image' &&
@@ -309,8 +318,26 @@ export function installDom(
       mutatesHas.call(MUTATES, op)
         ? mediaTreeOp(op, a, b)
         : null;
-    const r = bridge(op, a, b, c, d);
+    // an op that changes the tree is a `[CEReactions]` method: what the
+    // host notes of custom elements while it runs, a script it runs among
+    // them, goes in an element queue of its own, run as it returns (HTML
+    // 4.13.6), so a script put in with a custom element runs before the
+    // element hears it was connected
+    const opQueue: Any[] | null =
+      takesNotes && mutatesHas.call(MUTATES, op) ? [] : null;
+    let r: Any;
+    if (opQueue) {
+      reactionStack.push(opQueue);
+      opReactions += 1;
+      try {
+        r = bridge(op, a, b, c, d);
+      } finally {
+        opReactions -= 1;
+        reactionStack.pop();
+      }
+    } else r = bridge(op, a, b, c, d);
     if (typeof r === 'string' && r.charCodeAt(0) === 1) {
+      if (opQueue?.length) invokeReactions(opQueue);
       const parts = r.split('\u0001');
       throw parts[1] === 'QuotaExceededError'
         ? new QuotaExceededError(parts[2] ?? '')
@@ -322,7 +349,16 @@ export function installDom(
       mutated();
       // a scroll timeline's time is measured again at the next frame
       if (heldTimelines.size) wantFrame();
-      if (takesNotes) takeReactions();
+      if (opQueue) {
+        reactionStack.push(opQueue);
+        opReactions += 1;
+        try {
+          takeReactions();
+        } finally {
+          opReactions -= 1;
+          invokeReactions(reactionStack.pop()!);
+        }
+      } else if (takesNotes) takeReactions();
       // a frame that went with the op takes its navigation with it
       afterMutation?.();
       if (
@@ -428,6 +464,10 @@ export function installDom(
     'counterStyleValue',
     'counterStyleName',
     'counterStyleWorks',
+    'featureValues',
+    'featureValuesText',
+    'featureValuesFamilies',
+    'featureValuesCount',
     'shadowRoot',
     'shadowHost',
     'shadowFlags',
@@ -444,6 +484,7 @@ export function installDom(
     'parsedForm',
     'named',
     'holdsDocument',
+    'framePending',
     'scriptsSandboxed',
     'docNames',
     'lastModified',
@@ -18886,9 +18927,13 @@ export function installDom(
     }
     return false;
   };
-  /** Whether a frame holds a navigable: in a document that is shown. */
+  /** Whether a frame holds a navigable: in a document that is shown, and
+   *  past its post-connection steps, which a script put in before it in
+   *  the same insert runs ahead of (HTML 4.8.5). */
   const holdsNavigable = (frame: Any): boolean =>
-    frame.isConnected && documentShown(frame.ownerDocument);
+    frame.isConnected &&
+    call('framePending', frame._id) !== true &&
+    documentShown(frame.ownerDocument);
   const windowOfDocument = (doc: Any): Any => {
     if (doc === document) return G;
     const frame = wrap(Number(call('frameElement', doc._id)));
@@ -19302,6 +19347,14 @@ export function installDom(
         frameTimer(fn, ms, args, false, 'setTimeout'),
       setInterval: (fn: Any, ms?: Any, ...args: Any[]) =>
         frameTimer(fn, ms, args, true, 'setInterval'),
+      // and its idle callbacks are its document's, which a removed frame's
+      // window asks for and never hears
+      requestIdleCallback: function requestIdleCallback(fn: Any) {
+        return requestIdle(fn, arguments[1], owner);
+      },
+      cancelIdleCallback: function cancelIdleCallback(handle: Any) {
+        cancelIdle(handle);
+      },
       // its `scrollTo`, `scroll` and `scrollBy` scroll its own view (below)
       matchMedia: (query: Any) => mediaListIn(view, query),
       requestAnimationFrame: (fn: Any) => {
@@ -25515,6 +25568,21 @@ export function installDom(
       return removals;
     }
     if (!mediaLoads()) return removals;
+    // a `<source>` put in a media element with no `src` and an empty
+    // `networkState` invokes its resource selection as it goes in (HTML
+    // 4.8.11.5), whose first steps run before the insert's post-connection
+    // steps: a script put in with it reads NETWORK_NO_SOURCE
+    if (
+      op === 'insert' &&
+      parent instanceof HTMLMediaElement &&
+      typeof b === 'number' &&
+      bringsSource(wrappers.get(b))
+    ) {
+      const ask = askOf(parent);
+      if (ask.network === 0 && !parent.hasAttribute('src')) {
+        mediaSelect(parent);
+      }
+    }
     // the node before each pointer, which it falls back to where the node
     // before it goes (HTML 4.8.11.5, "if the node before pointer is
     // removed")
@@ -25549,6 +25617,15 @@ export function installDom(
       }
       removals?.();
     };
+  };
+  /** Whether a node put in is a `<source>`, or a fragment holding one. */
+  const bringsSource = (node: Any): boolean => {
+    if (isSource(node)) return true;
+    if (!(node instanceof DocumentFragment)) return false;
+    for (let n = node.firstChild; n; n = n.nextSibling) {
+      if (isSource(n)) return true;
+    }
+    return false;
   };
   /** The ops that put nodes into the element their first argument names
    *  (or, for `adjacent`, beside it). */
@@ -28619,6 +28696,217 @@ export function installDom(
     }
   }
   idlAttributes(CSSCounterStyleRule);
+  /** What a `CSSFontFeatureValuesRule` keeps of its text: its families as
+   *  a list serializes them, its `font-display`, and each type's names in
+   *  order with their numbers (`feature-values-rule.ts`). */
+  type FeatureValuesParts = {
+    families: string;
+    display: string | null;
+    blocks: [string, [string, number[]][]][];
+  };
+  /**
+   * An `@font-feature-values` rule (CSS Fonts 4, 11.2): its families, and a
+   * map for each feature type of the names its blocks give numbers to,
+   * read from its text as the host's grammar takes it. What a map or
+   * `fontFamily` changes writes the rule again in its sheet, which the
+   * cascade reads its values from.
+   */
+  class CSSFontFeatureValuesRule extends CSSRule {
+    override _type = 14;
+    _read?: { text: string; parts: FeatureValuesParts };
+    _maps?: Record<string, Any>;
+    // made by a sheet alone (Web IDL: no constructor)
+    constructor(...args: Any[]) {
+      if (typeof args[0] !== 'string') {
+        throw new TypeError('Illegal constructor');
+      }
+      super(args[0], args[1]);
+    }
+    _parts(): FeatureValuesParts {
+      if (this._read?.text !== this._text) {
+        const json = call('featureValues', this._text);
+        this._read = {
+          text: this._text,
+          parts:
+            typeof json === 'string'
+              ? (JSON.parse(json) as FeatureValuesParts)
+              : { families: '', display: null, blocks: [] },
+        };
+      }
+      return this._read.parts;
+    }
+    _write(parts: FeatureValuesParts): void {
+      replaceRule(
+        this,
+        String(call('featureValuesText', JSON.stringify(parts))),
+      );
+    }
+    _map(type: string): Any {
+      const maps = (this._maps ??= {});
+      return (maps[type] ??= new CSSFontFeatureValuesMap(
+        FEATURE_VALUES_MAP,
+        this,
+        type,
+      ));
+    }
+    override get cssText(): string {
+      return String(call('featureValuesText', JSON.stringify(this._parts())));
+    }
+    override set cssText(_v: Any) {}
+    get fontFamily(): string {
+      return this._parts().families;
+    }
+    set fontFamily(v: Any) {
+      const families = call('featureValuesFamilies', str(v));
+      if (typeof families !== 'string') return;
+      this._write({ ...this._parts(), families });
+    }
+    get annotation(): Any {
+      return this._map('annotation');
+    }
+    get ornaments(): Any {
+      return this._map('ornaments');
+    }
+    get stylistic(): Any {
+      return this._map('stylistic');
+    }
+    get swash(): Any {
+      return this._map('swash');
+    }
+    get characterVariant(): Any {
+      return this._map('character-variant');
+    }
+    get styleset(): Any {
+      return this._map('styleset');
+    }
+  }
+  idlAttributes(CSSFontFeatureValuesRule);
+  /** What only a rule may hand `CSSFontFeatureValuesMap`'s constructor. */
+  const FEATURE_VALUES_MAP = {};
+  /**
+   * The names one feature type of an `@font-feature-values` rule gives
+   * numbers to (CSS Fonts 4, 11.2): `maplike<CSSOMString,
+   * sequence<unsigned long>>`, read from the rule at each call, and written
+   * to it by `set`, `delete` and `clear`. A number of values the type does
+   * not take is an `InvalidAccessError`.
+   */
+  class CSSFontFeatureValuesMap {
+    declare _rule: Any;
+    declare _kind: string;
+    constructor(token: Any, rule: Any, type: string) {
+      if (token !== FEATURE_VALUES_MAP) {
+        throw new TypeError('Illegal constructor');
+      }
+      // no key of the map's own (Web IDL has none)
+      Object.defineProperty(this, '_rule', { value: rule });
+      Object.defineProperty(this, '_kind', { value: type });
+    }
+    _values(): [string, number[]][] {
+      const block = this._rule
+        ._parts()
+        .blocks.find(([type]: [string]) => type === this._kind);
+      return block ? block[1] : [];
+    }
+    _put(values: [string, number[]][]): void {
+      const parts = this._rule._parts();
+      const blocks = parts.blocks.filter(
+        ([type]: [string]) => type !== this._kind,
+      );
+      if (values.length) blocks.push([this._kind, values]);
+      this._rule._write({ ...parts, blocks });
+    }
+    get size(): number {
+      return this._values().length;
+    }
+    get(name: Any): Any {
+      const key = str(name);
+      const found = this._values().find(([n]) => n === key);
+      return found ? [...found[1]] : undefined;
+    }
+    has(name: Any): boolean {
+      const key = str(name);
+      return this._values().some(([n]) => n === key);
+    }
+    set(name: Any, values: Any): Any {
+      const key = str(name);
+      const list: number[] =
+        values !== null &&
+        typeof values === 'object' &&
+        typeof values[Symbol.iterator] === 'function'
+          ? Array.from(values as Iterable<Any>, unsignedLong)
+          : [unsignedLong(values)];
+      if (call('featureValuesCount', this._kind, list.length) !== true) {
+        throw new DOMException(
+          `Failed to execute 'set' on 'CSSFontFeatureValuesMap': ${list.length} values are not valid for @${this._kind}.`,
+          'InvalidAccessError',
+        );
+      }
+      const values2 = this._values().map(
+        ([n, v]) => [n, n === key ? list : v] as [string, number[]],
+      );
+      if (!values2.some(([n]) => n === key)) values2.push([key, list]);
+      this._put(values2);
+      return this;
+    }
+    delete(name: Any): boolean {
+      const key = str(name);
+      const values = this._values();
+      const left = values.filter(([n]) => n !== key);
+      if (left.length === values.length) return false;
+      this._put(left);
+      return true;
+    }
+    clear(): void {
+      if (this._values().length) this._put([]);
+    }
+    forEach(fn: Any, thisArg: Any = undefined): void {
+      if (typeof fn !== 'function') {
+        throw new TypeError(
+          "Failed to execute 'forEach' on 'CSSFontFeatureValuesMap': The callback provided as parameter 1 is not a function.",
+        );
+      }
+      for (const [name, numbers] of this._values()) {
+        fn.call(thisArg, [...numbers], name, this);
+      }
+    }
+    keys(): Any {
+      return this._values()
+        .map(([n]) => n)
+        [Symbol.iterator]();
+    }
+    values(): Any {
+      return this._values()
+        .map(([, v]) => [...v])
+        [Symbol.iterator]();
+    }
+    entries(): Any {
+      return this._values()
+        .map(([n, v]) => [n, [...v]])
+        [Symbol.iterator]();
+    }
+  }
+  for (const name of [
+    'get',
+    'has',
+    'set',
+    'delete',
+    'clear',
+    'forEach',
+    'keys',
+    'values',
+    'entries',
+  ]) {
+    Object.defineProperty(CSSFontFeatureValuesMap.prototype, name, {
+      enumerable: true,
+    });
+  }
+  Object.defineProperty(CSSFontFeatureValuesMap.prototype, Symbol.iterator, {
+    value: CSSFontFeatureValuesMap.prototype.entries,
+    writable: true,
+    enumerable: false,
+    configurable: true,
+  });
+  idlAttributes(CSSFontFeatureValuesMap);
   /** A container condition's parts at its top level: a group in
    *  parentheses, a function, or a word, each as written. */
   const conditionParts = (
@@ -29046,6 +29334,10 @@ export function installDom(
     // a `@counter-style` names a counter style (CSS Counter Styles 3, 3)
     (/^@counter-style(?![\w-])/i.test(text) &&
       call('counterStyleName', conditionOf(text)) !== true) ||
+    // an `@font-feature-values` names families and has a block (CSS Fonts
+    // 4, 6.9)
+    (/^@font-feature-values(?![\w-])/i.test(text) &&
+      call('featureValues', text) === null) ||
     // an `@property` names a custom property, and an initial value it has
     // stands for itself under its syntax (CSS Properties and Values 1, 3)
     (/^@property(?![\w-])/i.test(text) && call('propertyRule', text) === '') ||
@@ -29191,6 +29483,7 @@ export function installDom(
     keyframes: CSSKeyframesRule,
     'position-try': CSSPositionTryRule,
     'counter-style': CSSCounterStyleRule,
+    'font-feature-values': CSSFontFeatureValuesRule,
     property: CSSPropertyRule,
     page: CSSPageRule,
     namespace: CSSNamespaceRule,
@@ -34607,8 +34900,19 @@ export function installDom(
    *  not fully active, a removed frame's. */
   const childFramesOf = (doc: Any): Any[] =>
     doc && activeToTheTop(doc)
-      ? Array.from(doc.querySelectorAll('iframe, frame'))
+      ? navigableFrames(doc.querySelectorAll('iframe, frame'))
       : [];
+  /** The frames of a list that hold a navigable: all of them, but those
+   *  whose post-connection steps have yet to run (`holdsNavigable`). */
+  const navigableFrames = (list: Any): Any[] => {
+    const all: Any[] = Array.from(list);
+    if (call('framePending', 0) !== true) return all;
+    const out: Any[] = [];
+    for (const frame of all) {
+      if (call('framePending', frame._id) !== true) out.push(frame);
+    }
+    return out;
+  };
   /** The window of a document's child navigable a key names: by its index,
    *  else by its name. */
   const childWindowOf = (doc: Any, key: string): Any => {
@@ -35669,6 +35973,10 @@ export function installDom(
       level: number;
       page: boolean;
       owner: TimerOwner | null;
+      /** Its timeout, and when it is next due on the page's clock, which
+       *  an idle period ends before (`idlePeriod`). */
+      ms: number;
+      due: number;
     }
   >();
   /**
@@ -35695,13 +36003,194 @@ export function installDom(
     const level = page ? timerLevel + 1 : 0;
     let timeout = Math.max(0, Number(ms) || 0);
     if (level > 5 && timeout < 4) timeout = 4;
-    timers.set(id, { fn, args, repeat, level, page, owner });
+    timers.set(id, {
+      fn,
+      args,
+      repeat,
+      level,
+      page,
+      owner,
+      ms: timeout,
+      due: now() + timeout,
+    });
     call('timer', id, timeout, repeat);
     return id;
   };
   const clearTimer = (id: Any): void => {
     if (!timers.delete(Number(id))) return;
     call('clearTimer', Number(id));
+  };
+
+  // --- idle callbacks (`requestIdleCallback`; HTML 8.1.7.3, "start an idle
+  // period") ------------------------------------------------------------
+  //
+  // An idle period starts once no timer of the page's is due within
+  // `IDLE_GAP_MS`: a page running task after task has none, and a callback
+  // waits for it, or for its timeout. The period's deadline is at most
+  // `IDLE_MAX_MS` away, and no later than the page's next timer or, where a
+  // frame is wanted, the next frame. A period runs the callbacks asked for
+  // before it began, in order, while there is time left; those asked for
+  // during it wait for the next ("run the idle callbacks"). A callback whose
+  // timeout passed while the page was busy runs as its timeout's task would
+  // have, though the period got to it first.
+  const IDLE_MAX_MS = 50;
+  const IDLE_GAP_MS = 5;
+  const IDLE_FRAME_MS = 16;
+  interface IdleRequest {
+    fn: Any;
+    owner: TimerOwner | null;
+    /** When its timeout runs it, on the page's clock; Infinity for none. */
+    timeoutAt: number;
+    /** The task that runs it at its timeout, or 0. */
+    timer: number;
+  }
+  const idleRequests = new Map<number, IdleRequest>();
+  let idleSeq = 0;
+  /** The task that starts the next idle period, or 0. */
+  let idleTask = 0;
+  /** A deadline's: when its period started, or, for a callback its
+   *  timeout ran, when that was, which is its deadline. */
+  const idleDeadlines = new WeakMap<
+    object,
+    { start: number; didTimeout: boolean }
+  >();
+  /** The deadline of an idle period that started at `start`, worked out as
+   *  it is asked (requestidlecallback, 5.3, "get deadline"): its end, the
+   *  page's next timer and, where a frame is wanted, the next frame, so a
+   *  timer or a frame the callback asks for shortens it. */
+  const idleDeadlineOf = (start: number): number => {
+    let deadline = start + IDLE_MAX_MS;
+    for (const timer of timers.values()) {
+      if (timer.page && timer.due < deadline) deadline = timer.due;
+    }
+    if (frameCallbacks.size)
+      deadline = Math.min(deadline, now() + IDLE_FRAME_MS);
+    return deadline;
+  };
+  /** `IdleDeadline` (requestidlecallback, 4): a callback's argument. */
+  class IdleDeadline {
+    timeRemaining(): number {
+      const state = idleDeadlines.get(this);
+      if (!state) {
+        throw new TypeError(
+          "Failed to execute 'timeRemaining' on 'IdleDeadline': Illegal invocation",
+        );
+      }
+      if (state.didTimeout) return Math.max(0, state.start - now());
+      return Math.max(0, idleDeadlineOf(state.start) - now());
+    }
+    get didTimeout(): boolean {
+      const state = idleDeadlines.get(this);
+      if (!state) {
+        throw new TypeError(
+          "Failed to read the 'didTimeout' property from 'IdleDeadline': Illegal invocation",
+        );
+      }
+      return state.didTimeout;
+    }
+  }
+  /** Run one callback, out of the list, with its deadline: not where its
+   *  window's document is no longer fully active (HTML 8.6), as a removed
+   *  frame's window is not. */
+  const runIdle = (
+    handle: number,
+    request: IdleRequest,
+    start: number,
+    didTimeout: boolean,
+  ): void => {
+    idleRequests.delete(handle);
+    if (request.timer) clearTimer(request.timer);
+    if (request.owner && !request.owner.live()) return;
+    const argument = Object.create(IdleDeadline.prototype);
+    idleDeadlines.set(argument, { start, didTimeout });
+    // with no this, as Web IDL invokes a callback function
+    try {
+      reflectApply(request.fn, undefined, [argument]);
+    } catch (error) {
+      report(error);
+    }
+  };
+  /** When the next idle period starts: a task soon, which looks again. */
+  const wantIdle = (): void => {
+    if (idleTask || !idleRequests.size) return;
+    idleTask = setTimer(idlePeriod, 1, [], false);
+  };
+  const idlePeriod = (): void => {
+    idleTask = 0;
+    if (!idleRequests.size) return;
+    const start = now();
+    // the page's next timer, and the next frame where one is wanted
+    let next = Infinity;
+    for (const timer of timers.values()) {
+      if (timer.page && timer.due < next) next = timer.due;
+    }
+    if (next - start < IDLE_GAP_MS) {
+      // busy: a callback whose timeout has passed runs now all the same,
+      // as its timeout's task would have; the rest wait
+      for (const [handle, request] of [...idleRequests]) {
+        if (request.timeoutAt <= start) runIdle(handle, request, now(), true);
+      }
+      idleTask = setTimer(
+        idlePeriod,
+        Math.max(1, Math.min(IDLE_MAX_MS, next - start + 1)),
+        [],
+        false,
+      );
+      return;
+    }
+    // the callbacks asked for before the period began, while it lasts
+    for (const [handle, request] of [...idleRequests]) {
+      if (!idleRequests.has(handle)) continue;
+      const at = now();
+      if (request.timeoutAt <= at) runIdle(handle, request, at, true);
+      else if (at < idleDeadlineOf(start)) {
+        runIdle(handle, request, start, false);
+      } else break;
+    }
+    wantIdle();
+  };
+  /** `requestIdleCallback`, for the window `owner` stands for or the
+   *  realm's own. */
+  const requestIdle = (
+    fn: Any,
+    options: Any,
+    owner: TimerOwner | null,
+  ): number => {
+    if (typeof fn !== 'function') {
+      throw new TypeError(
+        "Failed to execute 'requestIdleCallback' on 'Window': The callback provided as parameter 1 is not a function.",
+      );
+    }
+    const handle = ++idleSeq;
+    const timeout = Math.max(0, Number(options?.timeout) || 0);
+    const request: IdleRequest = {
+      fn,
+      owner,
+      timeoutAt: timeout > 0 ? now() + timeout : Infinity,
+      timer: 0,
+    };
+    if (timeout > 0) {
+      request.timer = setTimer(
+        () => {
+          request.timer = 0;
+          if (idleRequests.get(handle) === request) {
+            runIdle(handle, request, now(), true);
+          }
+        },
+        timeout,
+        [],
+        false,
+      );
+    }
+    idleRequests.set(handle, request);
+    wantIdle();
+    return handle;
+  };
+  const cancelIdle = (handle: Any): void => {
+    const request = idleRequests.get(Number(handle));
+    if (!request) return;
+    idleRequests.delete(Number(handle));
+    if (request.timer) clearTimer(request.timer);
   };
 
   // The page's `FinalizationRegistry`: its cleanup runs through a timer
@@ -48465,6 +48954,16 @@ export function installDom(
     notifying = true;
     Promise.resolve().then(() => {
       notifying = false;
+      // a script run inside another's op is still inside that one, whose
+      // microtasks wait for it (HTML 8.1.4.6, "clean up after running
+      // script"); the runtime drains them as each entry ends, the one that
+      // starts the inner script among them, so the observers wait for the
+      // inner script to end (`__ran`), or it would find the record its own
+      // insertion made already handed to their callbacks
+      if (outerScripts.length) {
+        notifyAfterScript = true;
+        return;
+      }
       // the slots signalled up to now, taken before any callback runs
       // (DOM 4.3, "notify mutation observers", steps 2 and 3)
       const slots = slotsHeard ? idList(call('signalSlots')) : [];
@@ -51226,7 +51725,7 @@ export function installDom(
    */
   /** The frames a window's `length` and its indices count, in tree order. */
   const windowFrames = (): Any[] =>
-    Array.from(document.querySelectorAll('iframe, frame'));
+    navigableFrames(document.querySelectorAll('iframe, frame'));
   const namedFrame = (name: string): { frame: Any; session: Any } | null => {
     if (!name || name.startsWith('_')) return null;
     for (const frame of Array.from(
@@ -53472,43 +53971,47 @@ export function installDom(
     const raw = bridge('ceTake');
     if (typeof raw !== 'string' || !raw) return;
     const log: Any[][] = JSON.parse(raw);
-    withReactions(() => {
-      for (const [kind, id, a, b, c] of log) {
-        if (kind === 's') {
-          associateConnected(id, wrap(a));
-          continue;
-        }
-        const el = wrap(id);
-        if (!el) continue;
-        const custom = customOf.get(el);
-        if (custom?.state === 'custom') {
-          if (kind === 'c') enqueueCallback(el, 'connectedCallback', []);
-          else if (kind === 'm') {
-            // HTML 4.13.6: a moved custom element hears its move, or, where
-            // its definition has no callback for one, a disconnection and a
-            // connection
-            if (custom.def!.callbacks.connectedMoveCallback) {
-              enqueueCallback(el, 'connectedMoveCallback', []);
-            } else {
-              enqueueCallback(el, 'disconnectedCallback', []);
-              enqueueCallback(el, 'connectedCallback', []);
-            }
-          } else if (kind === 'd') {
-            enqueueCallback(el, 'disconnectedCallback', []);
-          } else if (kind === 'a') {
-            enqueueCallback(el, 'adoptedCallback', [wrap(a), wrap(b)]);
-          } else if (kind === 't') {
-            enqueueCallback(el, 'attributeChangedCallback', [a, b, c, null]);
-          }
-        } else if (
-          (kind === 'c' || kind === 'u') &&
-          (!custom || custom.state === 'undefined')
-        ) {
-          const def = definitionFor(el);
-          if (def) enqueueUpgrade(el, def);
-        }
+    // in an op that changes the tree, into its element queue, which runs
+    // as the op returns (`call`)
+    if (opReactions > 0) noteReactions(log);
+    else withReactions(() => noteReactions(log));
+  };
+  const noteReactions = (log: Any[][]): void => {
+    for (const [kind, id, a, b, c] of log) {
+      if (kind === 's') {
+        associateConnected(id, wrap(a));
+        continue;
       }
-    });
+      const el = wrap(id);
+      if (!el) continue;
+      const custom = customOf.get(el);
+      if (custom?.state === 'custom') {
+        if (kind === 'c') enqueueCallback(el, 'connectedCallback', []);
+        else if (kind === 'm') {
+          // HTML 4.13.6: a moved custom element hears its move, or, where
+          // its definition has no callback for one, a disconnection and a
+          // connection
+          if (custom.def!.callbacks.connectedMoveCallback) {
+            enqueueCallback(el, 'connectedMoveCallback', []);
+          } else {
+            enqueueCallback(el, 'disconnectedCallback', []);
+            enqueueCallback(el, 'connectedCallback', []);
+          }
+        } else if (kind === 'd') {
+          enqueueCallback(el, 'disconnectedCallback', []);
+        } else if (kind === 'a') {
+          enqueueCallback(el, 'adoptedCallback', [wrap(a), wrap(b)]);
+        } else if (kind === 't') {
+          enqueueCallback(el, 'attributeChangedCallback', [a, b, c, null]);
+        }
+      } else if (
+        (kind === 'c' || kind === 'u') &&
+        (!custom || custom.state === 'undefined')
+      ) {
+        const def = definitionFor(el);
+        if (def) enqueueUpgrade(el, def);
+      }
+    }
   };
 
   /** The elements a fragment's parse made in `root`, upgraded where a
@@ -54355,8 +54858,38 @@ export function installDom(
     _kept: Any = null;
     _backward = false;
     _told = false;
+    /** The composed range (Selection API, `getComposedRanges`): the two
+     *  points as they were set, which a range of one tree cannot hold where
+     *  they are in two — a shadow tree and its host's, or two shadow trees
+     *  — and the range collapses at the second. A live range of the host's,
+     *  which a removal of a shadow-including ancestor of a point moves, and
+     *  which follows what the page's `Range` methods do to the range
+     *  (`ranges.ts`). */
+    _composedLive: Any = null;
     constructor(doc: Any) {
       this._doc = doc;
+    }
+    /** The composed range's points, as the host has them now. */
+    _composedPoints(): [Any, number, Any, number] | null {
+      return this._composedLive ? this._composedLive._points() : null;
+    }
+    /** Set the composed range, linked to the range that follows it. */
+    _setComposed(range: Any, points: [Any, number, Any, number]): void {
+      if (!this._composedLive) {
+        this._composedLive = rangeIn(this._doc);
+        call('rangeComposed', this._composedLive._id);
+      }
+      call(
+        'rangeSetComposed',
+        this._composedLive._id,
+        JSON.stringify([
+          idOf(points[0]),
+          points[1],
+          idOf(points[2]),
+          points[3],
+          range._id,
+        ]),
+      );
     }
     /** Whether a node is in the document, or in a shadow tree of it
      *  (Selection API 2: "It could be in a shadow tree of the same
@@ -54369,6 +54902,21 @@ export function installDom(
      *  press and a drag in the document select, and the page's selection
      *  is that one (Selection API 2). */
     get _range(): Any {
+      // a range the page's `Range` methods took out of the document is no
+      // longer the selection's, which is empty (Selection API): asked of
+      // the composed range, which a removal of a host keeps in the
+      // document where the range stays in the shadow tree that went
+      const kept = this._kept;
+      const points = kept ? this._composedPoints() : null;
+      if (
+        kept &&
+        !(points
+          ? this._holds(points[0]) && this._holds(points[2])
+          : this._holds(kept.startContainer))
+      ) {
+        this._kept = null;
+        this._changed();
+      }
       if (this._doc !== document) return this._kept;
       const told = call('documentSelection');
       // none is no news: core lets its highlight go at a press or a key,
@@ -54383,6 +54931,8 @@ export function installDom(
         return this._kept;
       }
       this._kept = range;
+      // what the reader selected may run from one tree into another
+      this._setComposed(range, [wrap(sc), so, wrap(ec), eo]);
       this._backward = false;
       this._changed();
       call('documentCaret', range._id);
@@ -54403,10 +54953,25 @@ export function installDom(
         false,
       );
     }
-    _set(range: Any, backward: boolean): void {
+    _set(
+      range: Any,
+      backward: boolean,
+      /** The composed range's points, where they are not the range's:
+       *  `setBaseAndExtent`'s across trees. */
+      composed: [Any, number, Any, number] | null = null,
+    ): void {
+      const points: [Any, number, Any, number] | null = range
+        ? (composed ?? [
+            range.startContainer,
+            range.startOffset,
+            range.endContainer,
+            range.endOffset,
+          ])
+        : null;
       // a selection set to what it is already is no change, and tells no
       // `selectionchange` (Selection API 4.1)
       const was = this._kept;
+      const wasComposed = was ? this._composedPoints() : null;
       const same =
         backward === this._backward &&
         (was === range ||
@@ -54415,26 +54980,36 @@ export function installDom(
             was.startContainer === range.startContainer &&
             was.startOffset === range.startOffset &&
             was.endContainer === range.endContainer &&
-            was.endOffset === range.endOffset));
+            was.endOffset === range.endOffset)) &&
+        (!points ||
+          (!!wasComposed &&
+            wasComposed[0] === points[0] &&
+            wasComposed[1] === points[1] &&
+            wasComposed[2] === points[2] &&
+            wasComposed[3] === points[3]));
       this._kept = range;
       this._backward = backward;
+      if (range && points) this._setComposed(range, points);
       if (!same) this._changed();
       // a frame's document's is the realm's to keep, and no host's to draw
       if (this._doc !== document) return;
-      // and drawn as the reader's is, where it is the document's; a caret
-      // is no selection of the reader's, and leaves theirs none
+      // and drawn as the reader's is, from the composed range, where both
+      // its points are in the document or a shadow tree of it, from one
+      // tree into another as much as in one; a caret is no selection of the
+      // reader's, and leaves theirs none
       const drawn =
-        range &&
-        !range.collapsed &&
-        range.startContainer.getRootNode() === document;
+        !!points &&
+        !(points[0] === points[2] && points[1] === points[3]) &&
+        this._holds(points[0]) &&
+        this._holds(points[2]);
       call(
         'setDocumentSelection',
         drawn
           ? JSON.stringify([
-              range.startContainer._id,
-              range.startOffset,
-              range.endContainer._id,
-              range.endOffset,
+              idOf(points![0]),
+              points![1],
+              idOf(points![2]),
+              points![3],
             ])
           : '',
       );
@@ -54468,11 +55043,14 @@ export function installDom(
       return !this._range ? 'None' : this._range.collapsed ? 'Caret' : 'Range';
     }
     get direction(): string {
-      return !this._range || this._range.collapsed
-        ? 'none'
-        : this._backward
-          ? 'backward'
-          : 'forward';
+      // the composed range's, which is not collapsed where the range,
+      // across trees, is
+      const range = this._range;
+      const points = range ? this._composedPoints() : null;
+      const collapsed = points
+        ? points[0] === points[2] && points[1] === points[3]
+        : !range || range.collapsed;
+      return collapsed ? 'none' : this._backward ? 'backward' : 'forward';
     }
     getRangeAt(index: Any): Any {
       if (Number(index) !== 0 || !this._range) {
@@ -54483,10 +55061,68 @@ export function installDom(
       }
       return this._range;
     }
-    getComposedRanges(): Any[] {
-      const r = this._range;
-      if (!r) return [];
-      return [r.cloneRange()];
+    /** The composed range as a static range, each point in a shadow tree
+     *  the page did not hand in taken to its host's tree: the start before
+     *  the host, the end after it (Selection API, `getComposedRanges`).
+     *  The shadow roots come in a dictionary's `shadowRoots`, or, as an
+     *  earlier draft had them, one an argument. */
+    getComposedRanges(...args: Any[]): Any[] {
+      const first = args[0];
+      let roots: Any[] = [];
+      if (first instanceof ShadowRoot) roots = args;
+      else if (first !== undefined && first !== null) {
+        if (typeof first !== 'object' && typeof first !== 'function') {
+          throw new TypeError(
+            "Failed to execute 'getComposedRanges' on 'Selection': The provided value is not of type 'GetComposedRangesOptions'.",
+          );
+        }
+        const given = first.shadowRoots;
+        if (given !== undefined) roots = Array.from(given);
+      }
+      for (const root of roots) {
+        if (!(root instanceof ShadowRoot)) {
+          throw new TypeError(
+            "Failed to execute 'getComposedRanges' on 'Selection': Failed to convert value to 'ShadowRoot'.",
+          );
+        }
+      }
+      const range = this._range;
+      if (!range) return [];
+      const points = this._composedPoints() ?? [
+        range.startContainer,
+        range.startOffset,
+        range.endContainer,
+        range.endOffset,
+      ];
+      const rescope = (node: Any, offset: number, after: boolean): Any[] => {
+        for (;;) {
+          const root = node.getRootNode();
+          if (!(root instanceof ShadowRoot) || roots.includes(root)) {
+            return [node, offset];
+          }
+          const host = root.host;
+          const parent = host.parentNode;
+          if (!parent) return [node, offset];
+          offset =
+            Array.prototype.indexOf.call(parent.childNodes, host) +
+            (after ? 1 : 0);
+          node = parent;
+        }
+      };
+      const [startContainer, startOffset] = rescope(
+        points[0],
+        points[1],
+        false,
+      );
+      const [endContainer, endOffset] = rescope(points[2], points[3], true);
+      return [
+        new StaticRange({
+          startContainer,
+          startOffset,
+          endContainer,
+          endOffset,
+        }),
+      ];
     }
     addRange(range: Any): void {
       const here = rangeHere(range);
@@ -54556,24 +55192,21 @@ export function installDom(
       const fo = Number(focusOffset) >>> 0;
       checkPoint(anchor, ao);
       checkPoint(focus, fo);
-      // both in the document or a shadow tree of it, and in one tree: a
-      // range has one root, and which point is first is asked of it
-      if (
-        !this._holds(anchor) ||
-        anchor.getRootNode() !== focus.getRootNode()
-      ) {
-        return;
-      }
+      // both in the document or a shadow tree of it, in any trees of it:
+      // which is first is asked in shadow-including tree order, the range
+      // runs between them where they are in one tree and collapses at the
+      // second where not, and the composed range keeps the two (Selection
+      // API, `setBaseAndExtent`)
+      if (!this._holds(anchor) || !this._holds(focus)) return;
+      const backward =
+        Number(call('pointOrder', idOf(anchor), ao, idOf(focus), fo)) > 0;
+      const points: [Any, number, Any, number] = backward
+        ? [focus, fo, anchor, ao]
+        : [anchor, ao, focus, fo];
       const range = document.createRange();
-      const backward = comparePoints(anchor, ao, focus, fo) > 0;
-      if (backward) {
-        range.setStart(focus, fo);
-        range.setEnd(anchor, ao);
-      } else {
-        range.setStart(anchor, ao);
-        range.setEnd(focus, fo);
-      }
-      this._set(range, backward);
+      range.setStart(points[0], points[1]);
+      range.setEnd(points[2], points[3]);
+      this._set(range, backward, points);
     }
     selectAllChildren(node: Any): void {
       if (node?.nodeType === 10) {
@@ -56109,8 +56742,11 @@ export function installDom(
    *  drawn, white space collapsed and lines broken, since that is what a
    *  user selected and what a copy of it is (5.3.1). */
   const selectedTextIn = (at: Any): string => {
-    const field = at?.localName === 'textarea' || at?.localName === 'input';
-    if (field && selects(at)) {
+    // a text area's, which has no `type` `selects` knows, as an input's
+    if (
+      at?.localName === 'textarea' ||
+      (at?.localName === 'input' && selects(at))
+    ) {
       return at.value.slice(at.selectionStart ?? 0, at.selectionEnd ?? 0);
     }
     // `_range` first: it tells the host of a selection this realm made
@@ -56225,6 +56861,14 @@ export function installDom(
       const text = selectedTextIn(at);
       if (text) CLIP.write([{ t: 'text/plain', s: text }]);
       return false;
+    }
+    // core's own copy, and its cut from a field, put what is selected on
+    // core's clipboard, and a paste reads the host's where it has one
+    // (`offered`): what is selected goes there too, or a copy and a paste
+    // in the page moved nothing
+    if (hasClipboard()) {
+      const text = selectedTextIn(at);
+      if (text) CLIP.write([{ t: 'text/plain', s: text }]);
     }
     return true;
   };
@@ -56490,6 +57134,52 @@ export function installDom(
     // around the field, as little as shows it inside their scroll-padding,
     // as a browser reveals the selection it edits
     field._intoView('nearest', 'nearest', true);
+    return true;
+  };
+  /**
+   * An arrow up or down in a number field steps its value, as `stepUp()` and
+   * `stepDown()` would (HTML 4.10.5.1.12, the user agent's stepping): told
+   * as a `beforeinput` a listener may cancel, then the value set, then an
+   * `input` and a `change`, as Chromium tells them, and none of those where
+   * the `beforeinput` took the document out of being fully active. Whether
+   * the key was one, so the widget's own does nothing.
+   */
+  const numberStepKey = (field: Any, e: Any): boolean => {
+    if (!(field instanceof HTMLInputElement) || field.type !== 'number') {
+      return false;
+    }
+    const key = String(e.key ?? '');
+    if (key !== 'ArrowUp' && key !== 'ArrowDown') return false;
+    if (e.ctrlKey || e.metaKey || e.altKey) return false;
+    if (field.disabled || (field as Any).readOnly) return true;
+    const old = field.value;
+    try {
+      if (key === 'ArrowUp') field.stepUp();
+      else field.stepDown();
+    } catch {
+      return true;
+    }
+    const next = field.value;
+    field.value = old;
+    if (next === old) return true;
+    const init = {
+      bubbles: true,
+      cancelable: true,
+      composed: true,
+      view: G,
+      inputType: 'insertReplacementText',
+      data: next,
+    };
+    if (!dispatch(field, trusted(new InputEvent('beforeinput', init)))) {
+      return true;
+    }
+    if (!documentFullyActive(field.ownerDocument)) return true;
+    field.value = next;
+    dispatch(
+      field,
+      trusted(new InputEvent('input', { ...init, cancelable: false })),
+    );
+    dispatch(field, trusted(new Event('change', { bubbles: true })));
     return true;
   };
   const editForKey = (target: Any, e: Any): boolean => {
@@ -57463,6 +58153,8 @@ export function installDom(
     CSSViewTransitionRule,
     CSSPositionTryRule,
     CSSCounterStyleRule,
+    CSSFontFeatureValuesRule,
+    CSSFontFeatureValuesMap,
     CSSPositionTryDescriptors,
     CSSPageRule,
     CSSPageDescriptors,
@@ -58529,15 +59221,44 @@ export function installDom(
   define('clearInterval', clearTimer);
   define('requestAnimationFrame', requestFrame);
   define('cancelAnimationFrame', cancelFrame);
-  define('requestIdleCallback', (fn: Any) =>
-    setTimer(
-      () => fn({ didTimeout: false, timeRemaining: () => 10 }),
-      1,
-      [],
-      false,
-    ),
-  );
-  define('cancelIdleCallback', clearTimer);
+  // one argument counted, as WebIDL counts an operation's: the options
+  // are optional
+  define('requestIdleCallback', function requestIdleCallback(fn: Any) {
+    return requestIdle(fn, arguments[1], null);
+  });
+  define('cancelIdleCallback', function cancelIdleCallback(handle: Any) {
+    cancelIdle(handle);
+  });
+  // `IdleDeadline` as WebIDL has an interface: not a page's to make, its
+  // tag its name, its members on its prototype and enumerable, each
+  // asking what it is called on
+  {
+    const proto = IdleDeadline.prototype as Any;
+    const time = Object.getOwnPropertyDescriptor(proto, 'timeRemaining')!;
+    const timed = Object.getOwnPropertyDescriptor(proto, 'didTimeout')!;
+    Object.defineProperty(proto, 'timeRemaining', {
+      ...time,
+      enumerable: true,
+    });
+    Object.defineProperty(proto, 'didTimeout', { ...timed, enumerable: true });
+    Object.defineProperty(proto, Symbol.toStringTag, {
+      value: 'IdleDeadline',
+      configurable: true,
+    });
+    const IdleDeadlineInterface = function IdleDeadline(): never {
+      throw new TypeError('Illegal constructor');
+    } as Any;
+    Object.defineProperty(IdleDeadlineInterface, 'prototype', {
+      value: proto,
+      writable: false,
+    });
+    Object.defineProperty(proto, 'constructor', {
+      value: IdleDeadlineInterface,
+      writable: true,
+      configurable: true,
+    });
+    define('IdleDeadline', IdleDeadlineInterface);
+  }
   define('queueMicrotask', (fn: Any) => {
     if (typeof fn !== 'function') {
       throw new TypeError(
@@ -59498,6 +60219,9 @@ export function installDom(
   // as it goes in — puts the other's back as it ends; one that runs on
   // its own starts the list again, so what a cut left in it goes.
   const outerScripts: Any[] = [];
+  /** Whether the observers were to be told while a script ran inside
+   *  another's op, which they are as it ends (`mutated`). */
+  let notifyAfterScript = false;
   /** Whether each script running under this one muted (`namesUnheard`). */
   const outerMuted: boolean[] = [];
   entry('__exec', () => {
@@ -59516,6 +60240,10 @@ export function installDom(
   entry('__ran', () => {
     document._current = outerScripts.length ? outerScripts.pop() : null;
     namesUnheard = outerMuted.pop() ?? false;
+    if (!outerScripts.length && notifyAfterScript) {
+      notifyAfterScript = false;
+      mutated();
+    }
     return true;
   });
   // a module is about to run, which a task is: it enters through nothing else
@@ -59897,6 +60625,8 @@ export function installDom(
         if (!go) return false;
         // a key typed in an editing host is an edit of it, and its own
         if (editForKey(target, e)) return false;
+        // an arrow up or down steps a number field
+        if (numberStepKey(target, e)) return false;
         // and in a field the widget's, once the page has been told of it
         return fieldKey(target, e);
       }
@@ -60104,6 +60834,7 @@ export function installDom(
     const timer = timers.get(id);
     if (!timer) return false;
     if (!timer.repeat) timers.delete(id);
+    else timer.due = now() + timer.ms;
     // a task of a document that is not fully active is not run (HTML 8.1.7.3),
     // and a frame's document taken out of the page never is again, so its
     // interval goes too

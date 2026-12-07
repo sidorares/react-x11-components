@@ -102,6 +102,7 @@ import {
   movesBreaks,
 } from './word-break.js';
 import { languageOf } from '../css/cascade.js';
+import { openTypeLanguage } from './opentype-language.js';
 import {
   spacesItself,
   TrimClass,
@@ -166,6 +167,12 @@ export interface DocumentRun extends TextRun {
    *  `hyphenate-character` says: a string, or none for an empty one. Left
    *  out, the engine picks a hyphen its font has. */
   hyphen?: string;
+  /** The OpenType language system the run is shaped in, four characters,
+   *  which a font's `locl` forms go by (CSS Fonts 4, 6.13): what
+   *  `font-language-override` names, else the system of the element's
+   *  language (`openTypeLanguage`). ntk hands it to fontkit; absent for a
+   *  language with none, which the script's default shapes. */
+  language?: string;
   /** The metric `font-size-adjust` holds each face of the run to (CSS
    *  Fonts 5, 2.5): `size` sets the first available font's at the value
    *  it says, and a character another face of the list draws is set at
@@ -8550,7 +8557,10 @@ function reachOfFonts(
   let seen: ComputedStyle | null = null;
   for (const run of natural.runs) {
     const at = text.spans.boxAt?.(run.start);
-    if (!at) return null;
+    if (!at) {
+      if (controlsAlone(run)) continue;
+      return null;
+    }
     const style = boxed.styleOf(at);
     if (style === seen) continue;
     seen = style;
@@ -8559,6 +8569,23 @@ function reachOfFonts(
   return seen
     ? { ascent: natural.ascent as number, descent: natural.descent as number }
     : null;
+}
+
+/**
+ * Whether a run of a line is the bidi controls alone that an inline box's
+ * `unicode-bidi` opens and closes it with, which are no box's text: they
+ * take no room on the line, and say nothing of how tall a box's text is.
+ * Taken for a run no box could be found for, a `::marker`'s isolate (its
+ * UA style) around a bullet set in a fallback face made its line as tall
+ * as that face (WPT's counter-style-at-rule).
+ */
+function controlsAlone(run: { span?: unknown }): boolean {
+  const text = (run.span as { text?: unknown } | undefined)?.text;
+  if (typeof text !== 'string' || !text) return false;
+  for (let i = 0; i < text.length; i += 1) {
+    if (!isControl(text.charCodeAt(i))) return false;
+  }
+  return true;
 }
 
 /** What says how tall a text's boxes are on a line: the fonts, and a box's
@@ -8592,7 +8619,10 @@ function boxRoom(
   let seen: ComputedStyle | null = null;
   for (const run of natural.runs) {
     const at = text.spans.boxAt?.(run.start);
-    if (!at) return null;
+    if (!at) {
+      if (controlsAlone(run)) continue;
+      return null;
+    }
     const style = boxed.styleOf(at);
     if (style === seen) continue;
     seen = style;
@@ -9271,11 +9301,15 @@ export function featuresOf(
   ) {
     return null;
   }
-  const key = `${kerning}|${ligatures}|${numeric}|${caps}|${position}|${eastAsian}|${alternates}|${settings}`;
+  // letters spaced apart take no optional ligature, over what
+  // `font-variant-ligatures` asks and under `font-feature-settings` (CSS
+  // Fonts 4, 6.12; CSS Text 3, 8.2)
+  const spaced = !!ligatures && !!style.letterSpacing;
+  const key = `${kerning}|${ligatures}|${numeric}|${caps}|${position}|${eastAsian}|${alternates}|${settings}|${spaced}`;
   let features = FEATURES.get(key);
   if (!features) {
     const out: Record<string, number> = {};
-    for (const part of [
+    const parts = [
       kerning,
       ligatures,
       numeric,
@@ -9284,11 +9318,18 @@ export function featuresOf(
       eastAsian,
       alternates,
       settings,
-    ]) {
+    ];
+    for (let i = 0; i < parts.length; i += 1) {
+      const part = parts[i];
       if (!part) continue;
       for (const pair of part.split(',')) {
         const at = pair.indexOf('=');
-        out[pair.slice(0, at)] = Number(pair.slice(at + 1));
+        const tag = pair.slice(0, at);
+        // `ligatures` is the second part
+        out[tag] =
+          spaced && i === 1 && OPTIONAL_LIGATURES.has(tag)
+            ? 0
+            : Number(pair.slice(at + 1));
       }
     }
     features = Object.freeze(out);
@@ -9298,6 +9339,30 @@ export function featuresOf(
 }
 
 const FEATURES = new Map<string, Readonly<Record<string, number>>>();
+
+/** The ligatures a reader can do without, which letter spacing turns off
+ *  (CSS Text 3, 8.2): `rlig` and the joining forms stay. */
+export const OPTIONAL_LIGATURES: ReadonlySet<string> = new Set([
+  'liga',
+  'clig',
+  'dlig',
+  'hlig',
+]);
+
+/** The OpenType language system a style's text is shaped in (CSS Fonts 4,
+ *  6.13): the tag `font-language-override` names, padded to four as a font
+ *  writes its tags, else the system of the language of the element it is
+ *  in, or null for none. */
+function languageSystemOf(
+  style: ComputedStyle,
+  el: Element | null,
+): string | null {
+  const override = style.fontUnsaidText['font-language-override'];
+  if (override !== undefined) {
+    return (JSON.parse(override) as string).padEnd(4, ' ');
+  }
+  return el ? openTypeLanguage(languageOf(el)) : null;
+}
 
 /** A run of `text` in `style`: its face, its ink and its rules. Every
  *  paint field of a run of the document's text is this function's, which
@@ -9359,6 +9424,9 @@ export function runFor(
   if (style.fontUnsaidText['font-optical-sizing'] === 'none') {
     run.opticalSizing = 'none';
   }
+  // and the language system the font shapes it in
+  const language = languageSystemOf(style, el);
+  if (language) run.language = language;
   // and the metric `font-size-adjust` holds every face of the list to,
   // where it says one an em is not in each (`axes.ts`)
   const adjust = style.fontSizeAdjust;

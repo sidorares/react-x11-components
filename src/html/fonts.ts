@@ -576,7 +576,8 @@ export class WebFonts implements FontFamilies {
       const list = style.familyWritten;
       if (!list) return false;
       const slant = slantOf(style);
-      const key = `${style.fontWeight}|${slant}|${style.fontStretch}|${list}`;
+      const angle = slant === 'oblique' ? style.fontStyleAngle : null;
+      const key = `${style.fontWeight}|${slant}|${style.fontStretch}|${angle}|${list}`;
       let answer = known.get(key);
       if (answer === undefined) {
         answer = this._nearest(
@@ -585,6 +586,7 @@ export class WebFonts implements FontFamilies {
           style.fontWeight,
           slant,
           style.fontStretch,
+          angle,
         );
         known.set(key, answer);
       }
@@ -600,6 +602,7 @@ export class WebFonts implements FontFamilies {
     weight: number,
     italic: Slant,
     stretch: number,
+    angle: number | null,
   ): boolean {
     for (const raw of list.split(',')) {
       const family = this._families.get(raw.trim().toLowerCase());
@@ -607,7 +610,9 @@ export class WebFonts implements FontFamilies {
       for (const face of faces) {
         if (face.family !== family) continue;
         const ready = face.group.faces.filter((f) => f.state === 'ready');
-        if (bestFace(ready, weight, italic, stretch) === face) return true;
+        if (bestFace(ready, weight, italic, stretch, angle) === face) {
+          return true;
+        }
       }
     }
     return false;
@@ -616,7 +621,10 @@ export class WebFonts implements FontFamilies {
   note(style: ComputedStyle): void {
     const families = this._sources.get(style.fontFamily);
     if (!families) return;
-    const want = `${style.fontWeight}|${slantOf(style)}|${style.fontStretch}`;
+    const slant = slantOf(style);
+    // and the angle an oblique asks, which picks among oblique faces
+    const angle = slant === 'oblique' ? (style.fontStyleAngle ?? '') : '';
+    const want = `${style.fontWeight}|${slant}|${style.fontStretch}|${angle}`;
     for (const family of families) family.wants.add(want);
   }
 
@@ -938,6 +946,7 @@ export class WebFonts implements FontFamilies {
         weight,
         italic,
         stretch,
+        angle,
       );
       if (face) {
         const family = face.name === first ? list : leading(face.name, list);
@@ -958,6 +967,7 @@ export class WebFonts implements FontFamilies {
           weight,
           italic,
           stretch,
+          angle,
         );
         const metrics = local && metricsOf(local.rule);
         if (metrics || local?.group.ranges) {
@@ -988,11 +998,17 @@ export class WebFonts implements FontFamilies {
       for (const want of family.wants) {
         if (family.asked.has(want)) continue;
         family.asked.add(want);
-        const [weight, italic, stretch] = want.split('|');
+        const [weight, italic, stretch, angle] = want.split('|');
         for (const group of family.groups) {
           if (group.coverage <= 0) continue;
           if (
-            this._pick(group, Number(weight), italic as Slant, Number(stretch))
+            this._pick(
+              group,
+              Number(weight),
+              italic as Slant,
+              Number(stretch),
+              angle ? Number(angle) : null,
+            )
           ) {
             stale = true;
           }
@@ -1290,6 +1306,7 @@ export class WebFonts implements FontFamilies {
     weight: number,
     italic: Slant,
     stretch: number,
+    angle: number | null = null,
   ): boolean {
     for (;;) {
       const face = bestFace(
@@ -1297,6 +1314,7 @@ export class WebFonts implements FontFamilies {
         weight,
         italic,
         stretch,
+        angle,
       );
       if (!face || face.state !== 'idle') return false;
       const outcome = this._load(face);
@@ -1797,8 +1815,12 @@ const OBLIQUE = 14;
  * 7.2): an italic sets `ital` at 1 where the file has the axis, and is
  * otherwise an oblique of 14deg; an oblique's angle is held to what the
  * face's rule declares, then to the file's axis, and `slnt` is its
- * negation, since the axis runs the other way. Nothing for an upright,
- * which the file's defaults draw.
+ * negation, since the axis runs the other way. An upright is an oblique
+ * of 0deg: nothing where the face's rule declares it, which the file's
+ * defaults draw, and the nearest angle it declares where an upright fell
+ * to an oblique face (`slantDistance`), as an engine holds the slope it
+ * asks for to the face's range (WPT's matching/fixed-stretch-style-over-
+ * weight).
  */
 function slantAxes(
   face: Face,
@@ -1810,7 +1832,13 @@ function slantAxes(
     italic === 'italic' ||
     italic === 'italic-only' ||
     italic === 'oblique';
-  if (!slanted) return {};
+  if (!slanted) {
+    const range = face.slnt ? obliqueRange(face.rule.written?.style) : null;
+    if (!range || (range[0] <= 0 && 0 <= range[1])) return {};
+    const held = range[0] > 0 ? range[0] : range[1];
+    const [least, most] = face.slnt!;
+    return { slnt: Math.max(least, Math.min(-held, most)) };
+  }
   const oblique = italic === 'oblique';
   if (!oblique && face.ital) return { ital: 1 };
   if (!face.slnt) return {};
@@ -2252,25 +2280,30 @@ export function bestFace<T extends { rule: FontFaceRule }>(
   weight: number,
   italic: boolean | Slant,
   stretch = 100,
+  /** An oblique's angle, in degrees, where the slant is one: 14 where it
+   *  says none. */
+  angle: number | null = null,
 ): T | null {
-  const order =
-    SLANT_ORDER[
-      italic === true ? 'italic' : italic === false ? 'normal' : italic
-    ];
+  const slant: Slant =
+    italic === true ? 'italic' : italic === false ? 'normal' : italic;
   let best: T | null = null;
   let bestWidth: [number, number] = [Infinity, Infinity];
-  let bestScore = Infinity;
+  let bestSlant: [number, number] = [Infinity, Infinity];
+  let bestWeight = Infinity;
   for (const face of faces) {
     const width = widthDistance(stretch, face.rule.stretch ?? NORMAL);
     const nearer = width[0] - bestWidth[0] || width[1] - bestWidth[1];
     if (nearer > 0) continue;
-    const score =
-      weightDistance(weight, face.rule.weight) +
-      order[slantKind(face.rule)] * 10000;
-    if (nearer < 0 || score < bestScore) {
+    const slanted = slantDistance(face.rule, slant, angle);
+    const closer =
+      nearer || slanted[0] - bestSlant[0] || slanted[1] - bestSlant[1];
+    if (closer > 0) continue;
+    const heavier = weightDistance(weight, face.rule.weight);
+    if (closer < 0 || heavier < bestWeight) {
       best = face;
       bestWidth = width;
-      bestScore = score;
+      bestSlant = slanted;
+      bestWeight = heavier;
     }
   }
   return best;
@@ -2304,20 +2337,69 @@ function slantKind(rule: FontFaceRule): 'normal' | 'italic' | 'oblique' {
       : 'italic';
 }
 
-/** The order CSS tries a face's slant in for each slant asked (CSS Fonts 4,
- *  5.2): an italic its italic faces, then its oblique ones, then the
- *  upright; an oblique the other way round; upright text upright faces
- *  first, then oblique ones. An italic that takes no oblique face tries
- *  the upright before them. */
-const SLANT_ORDER: Record<
-  Slant,
-  Record<'normal' | 'italic' | 'oblique', number>
-> = {
-  normal: { normal: 0, oblique: 1, italic: 2 },
-  italic: { italic: 0, oblique: 1, normal: 2 },
-  oblique: { oblique: 0, italic: 1, normal: 2 },
-  'italic-only': { italic: 0, normal: 1, oblique: 2 },
-};
+/**
+ * Where a face's slant comes in the order CSS tries slants in for the one
+ * asked (CSS Fonts 4, 5.2): a tier, and within it how far the face's angles
+ * are from the one asked, the nearest first. An upright face is an oblique
+ * of 0deg, so an oblique falls back through the smaller angles to the
+ * upright before any italic face (csswg-drafts#9389, WPT's
+ * italic-oblique-fallback), and an upright through the oblique faces
+ * before the italic ones.
+ *
+ * An oblique of 11deg or more tries the faces whose angles hold it, then
+ * the steeper ones, the least steep first, then the shallower down to
+ * 0deg; one of less than 11deg the shallower first, then the steeper;
+ * either then the italic faces, and last the obliques the other way. A
+ * negative angle is the same with the angles negated. An italic tries the
+ * italic faces, then the obliques as an oblique of 14deg would, which every
+ * engine sets an italic at where it has none, its italics left out; an
+ * italic under `font-synthesis-style: oblique-only` the upright faces
+ * before any oblique (csswg-drafts#9390), whose weight still chooses among
+ * those that hold 14deg (WPT's oblique-last-resort-weight-selection).
+ */
+function slantDistance(
+  rule: FontFaceRule,
+  slant: Slant,
+  angle: number | null,
+): [number, number] {
+  const kind = slantKind(rule);
+  if (slant === 'italic-only') {
+    if (kind === 'italic') return [0, 0];
+    if (kind === 'normal') return [1, 0];
+    return [2, obliqueDistance(angleRange(rule), OBLIQUE)[1]];
+  }
+  if (slant === 'italic') {
+    if (kind === 'italic') return [0, 0];
+    const [tier, by] = obliqueDistance(angleRange(rule), OBLIQUE);
+    return [tier + 1, by];
+  }
+  if (kind === 'italic') return [3, 0];
+  const asked = slant === 'oblique' ? (angle ?? OBLIQUE) : 0;
+  return obliqueDistance(angleRange(rule), asked);
+}
+
+/** The angles a face that is no italic is for: an upright one 0deg, an
+ *  oblique one the range its rule declares, or 14deg where it says none. */
+function angleRange(rule: FontFaceRule): [number, number] {
+  if (rule.style === 'normal') return [0, 0];
+  return obliqueRange(rule.written?.style) ?? [OBLIQUE, OBLIQUE];
+}
+
+/** An oblique face's tier and distance for an angle asked (`slantDistance`):
+ *  0 for the angles holding it, 1 and 2 for those on its side of 0deg,
+ *  steeper and shallower in the order its steepness puts them, and 4 for
+ *  the other side, nearest 0deg first. The italic faces are 3. */
+function obliqueDistance(
+  [lo, hi]: [number, number],
+  asked: number,
+): [number, number] {
+  if (asked < 0) return obliqueDistance([-hi, -lo], -asked);
+  if (lo <= asked && asked <= hi) return [0, 0];
+  if (hi < 0) return [4, -hi];
+  const steeper = lo > asked;
+  const by = steeper ? lo - asked : asked - hi;
+  return [asked >= 11 === steeper ? 1 : 2, by];
+}
 
 /** How far a width is from a face's range, as the order CSS tries widths
  *  in: inside it, then the preferred direction by distance, then the other

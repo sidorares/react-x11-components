@@ -751,6 +751,61 @@ metric(
 );
 
 metric(
+  "text is shaped in its element's language's OpenType system, or the one font-language-override names",
+  async () => {
+    // CSS Fonts 4, 6.13 (WPT's lang-attribute-affects-rendering-001 and
+    // font-language-override-01): a font's `locl` forms go by the language
+    // system, so Turkish keeps its dotted i out of an `fi` ligature
+    const { node } = await render(
+      '<div lang="tr"><p id="a">fi <span id="b" lang="en">fi</span></p>' +
+        '<p id="c" style="font-language-override: \'NLD\'">fi</p></div>' +
+        '<p id="d" lang="x-none">fi</p>',
+    );
+    const el = view(node);
+    type Spans = { lines: { runs: { span?: { language?: unknown } }[] }[] };
+    const languages = (id: string) => {
+      const [line] = linesOf(el, id);
+      const layout = line.texts[0].layout as unknown as Spans;
+      return layout.lines[line.texts[0].layoutLine].runs.map(
+        (run) => run.span?.language,
+      );
+    };
+    assert.deepStrictEqual(languages('a'), ['TRK ', 'ENG ']);
+    assert.deepStrictEqual(languages('c'), ['NLD ']);
+    assert.deepStrictEqual(languages('d'), [undefined]);
+  },
+);
+
+metric(
+  "an alternate's name is an identifier, read with its escapes on both sides and matched in its case",
+  async () => {
+    // CSS Fonts 4, 6.9 (WPT's alternates-order): `\41 lTw` is `AlTw`, whose
+    // escape ends at a space the value's white space is not, and an
+    // identifier past ASCII is one too; `ALTW` is no `AlTw`
+    const { node } = await render(
+      '<style>@font-feature-values f { @styleset { AlTw: 5; \\62 eta: 6; \u00e9t\u00e9: 7 } }' +
+        ' p { font-family: f, sans-serif }</style>' +
+        '<p id="a" style="font-variant-alternates: styleset(\\41 lTw)">1</p>' +
+        '<p id="b" style="font-variant-alternates: styleset(beta, \u00e9t\u00e9)">1</p>' +
+        '<p id="c" style="font-variant-alternates: styleset(ALTW)">1</p>',
+    );
+    const el = view(node);
+    type Spans = { lines: { runs: { span?: { features?: unknown } }[] }[] };
+    const features = (id: string) => {
+      const [line] = linesOf(el, id);
+      const layout = line.texts[0].layout as unknown as Spans;
+      return layout.lines[line.texts[0].layoutLine].runs[0].span?.features;
+    };
+    assert.deepStrictEqual(features('a'), { ss05: 1 });
+    assert.deepStrictEqual(features('b'), { ss06: 1, ss07: 1 });
+    assert.strictEqual(features('c'), undefined);
+    const style = (id: string) =>
+      (boxOf(el, id) as unknown as { style: ComputedStyle }).style;
+    assert.strictEqual(style('a').fontVariantAlternates, 'styleset(AlTw)');
+  },
+);
+
+metric(
   "a document's faces are asked for before its layout sets text in them",
   async () => {
     // a `th` at 600 is none of the four faces a family is warmed in, and its
@@ -924,6 +979,70 @@ test("a face's font-feature-settings sets its text, under the features the text'
   assert.strictEqual(seen[1], seen[2]);
 });
 
+test('letters spaced apart take no optional ligature a face or a variant asks for, and the settings still give one', () => {
+  // CSS Fonts 4, 6.12: default < @font-face < font-variant < letter-spacing
+  // < font-feature-settings (WPT's font-feature-resolution-001 and -002);
+  // the engine turns them off under the features it is handed, so what it
+  // is handed has to say so
+  const style = (fields: Partial<ComputedStyle>) =>
+    ({
+      fontVariantNumeric: '',
+      fontVariantCaps: '',
+      fontVariantLigatures: 'liga=1,clig=1,dlig=1',
+      fontVariantPosition: '',
+      fontKerning: '',
+      fontFeatureSettings: '',
+      ...fields,
+    }) as ComputedStyle;
+  assert.deepStrictEqual(featuresOf(style({})), {
+    liga: 1,
+    clig: 1,
+    dlig: 1,
+  });
+  assert.deepStrictEqual(featuresOf(style({ letterSpacing: 2 })), {
+    liga: 0,
+    clig: 0,
+    dlig: 0,
+  });
+  assert.deepStrictEqual(
+    featuresOf(style({ letterSpacing: 2, fontFeatureSettings: 'dlig=1' })),
+    { liga: 0, clig: 0, dlig: 1 },
+  );
+  const seen: unknown[] = [];
+  const engine = {
+    layout(content: { features?: unknown }[]) {
+      seen.push(...content.map((r) => r.features));
+      return { lines: [], width: 0, height: 0 };
+    },
+    match() {
+      throw new Error('unasked');
+    },
+  } as unknown as FontsLike;
+  const face = Object.freeze({ liga: 1, ss01: 1 });
+  const laid = fontAxes(engine, {
+    active: true,
+    ranged: false,
+    setting: () => ({ family: 'a', variations: null, features: face }),
+    primary: (list: string) => list,
+    forText: (list: string) => list,
+  });
+  const settings = Object.freeze({ liga: 1 });
+  laid.layout(
+    [
+      { text: 'fi', family: 'a' },
+      { text: 'fi', family: 'a', letterSpacing: 2 },
+      { text: 'fi', family: 'a', letterSpacing: 2 },
+      { text: 'fi', family: 'a', letterSpacing: 2, features: settings },
+    ],
+    {},
+    {},
+  );
+  assert.strictEqual(seen[0], face);
+  assert.deepStrictEqual(seen[1], { liga: 0, ss01: 1 });
+  assert.strictEqual(seen[1], seen[2], 'one object a face');
+  assert.deepStrictEqual(seen[3], { liga: 1, ss01: 1 });
+});
+
 test("an oblique sets a face's slnt axis at its angle held to the rule, an italic its ital axis, and the rule's font-variation-settings goes over both", async () => {
   // css-fonts/variations/slnt-variable, font-slant-1, ital-variable and
   // font-face-style-*-variable, font-variation-settings-descriptor-*: since
@@ -958,6 +1077,28 @@ test("an oblique sets a face's slnt axis at its angle held to the rule, an itali
     'and so is an italic, with no ital axis',
   );
   assert.strictEqual(variationsOf(slanted, 400, 100, 'normal', null), null);
+  assert.deepStrictEqual(
+    variationsOf(
+      face('font-style: oblique 5deg 10deg', { slnt: true }),
+      400,
+      100,
+      'normal',
+      null,
+    ),
+    { slnt: -5 },
+    "an upright on an oblique face is the angle of its rule's nearest 0deg",
+  );
+  assert.strictEqual(
+    variationsOf(
+      face('font-style: oblique -5deg 10deg', { slnt: true }),
+      400,
+      100,
+      'normal',
+      null,
+    ),
+    null,
+    'and its own where the rule holds 0deg',
+  );
   assert.deepStrictEqual(
     variationsOf(
       face('font-style: oblique 0deg 10deg', { slnt: true }),

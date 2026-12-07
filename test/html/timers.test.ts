@@ -199,3 +199,58 @@ test("a timer's timeout is a Web IDL long, taken modulo 2^32", async (t) => {
   }
   assert.deepEqual(logs, ['2^32,2^31,2^32+5,late']);
 });
+
+test('an idle callback waits for an idle period, which a page running timer after timer has none of, or for its timeout', async (t) => {
+  // requestidlecallback: a callback ran a millisecond after it was asked
+  // for whatever the page was doing, with a plain object for its deadline
+  // (callback-timeout-when-busy, basic). A period starts once no timer of
+  // the page's is due soon, and its deadline is an `IdleDeadline`; a
+  // callback with a timeout the page's timers outlast runs at its timeout
+  // with `didTimeout` and no time left, and with no `this`, as Web IDL
+  // invokes a callback
+  const held = holdClock(t, timerClock);
+  const logs: string[] = [];
+  await renderX11(
+    React.createElement(Html, {
+      source:
+        '<!doctype html><body><script>' +
+        'var order = [];' +
+        'requestIdleCallback(function (d) {' +
+        '  "use strict";' +
+        '  order.push("idle " + Object.prototype.toString.call(d) + " " + d.didTimeout + " " + (d.timeRemaining() <= 50) + " " + (this === undefined));' +
+        '  console.log(order.join());' +
+        '});' +
+        'requestIdleCallback(function (d) {' +
+        '  order.push("timeout " + d.didTimeout + " " + d.timeRemaining());' +
+        '}, { timeout: 30 });' +
+        'var left = 6;' +
+        'function busy() { order.push("task"); if (--left) setTimeout(busy, 0); }' +
+        'setTimeout(busy, 0);' +
+        'try { new IdleDeadline(); } catch (e) { order.push(e.name); }' +
+        '</script>',
+      partial: false,
+      baseUrl: 'https://example.test/page.html',
+      scripts: {
+        log: (level: string, text: string) =>
+          void logs.push(level === 'log' ? text : `${level}: ${text}`),
+      },
+    }),
+    { backend: 'mock' },
+  );
+  for (let i = 0; i < 200 && !logs.length; i += 1) {
+    await held.frame();
+    await act(() => new Promise((r) => setTimeout(r, 0)));
+  }
+  assert.equal(logs.length, 1, logs.join('\n'));
+  const order = logs[0].split(',');
+  // the timeout's while the page is still busy, and the idle period's
+  // once it is not
+  assert.equal(order[0], 'TypeError');
+  const timedOut = order.indexOf('timeout true 0');
+  assert.ok(timedOut > 0 && timedOut < order.lastIndexOf('task'), logs[0]);
+  assert.equal(order.filter((step) => step === 'task').length, 6, logs[0]);
+  assert.equal(
+    order[order.length - 1],
+    'idle [object IdleDeadline] false true true',
+  );
+});
