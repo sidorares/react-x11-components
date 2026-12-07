@@ -2181,6 +2181,42 @@ test("a drawing's empty shape is not rendered, and nor is the result of the filt
   });
 });
 
+test("a drawing's element blends with what the drawing drew under it, and in a group that isolates with what the group drew alone", async (t) => {
+  if (!FONTS) return t.skip('no font files for the in-process server');
+  // css/compositing/svg/mix-blend-mode-svg-rectangle and
+  // mix-blend-mode/mix-blend-mode-plus-lighter-svg-basic: `SvgView` drew
+  // each element over what was under it, whatever its mode
+  const result = await drawn(
+    '<style>.add { mix-blend-mode: plus-lighter; opacity: 0.6 }</style>' +
+      '<svg width="200" height="80" style="display:block">' +
+      '<rect width="40" height="40" fill="#00ffff"/>' +
+      '<rect width="40" height="40" fill="#ff0000" style="mix-blend-mode: multiply"/>' +
+      '<g style="isolation: isolate">' +
+      '<rect class="add" x="100" width="40" height="40" fill="#000064"/>' +
+      '<rect class="add" x="120" y="20" width="40" height="40" fill="#000064"/>' +
+      '</g>' +
+      '</svg>',
+  );
+  // aqua times red
+  await waitForPixel(result.ctx, 20, 20, '#000000', {
+    message: 'multiplied',
+    tolerance: 2,
+  });
+  // each rect alone is its blue at 0.6 over the page's white, as the group
+  // was drawn over nothing and then over the page
+  await expectPixel(result.ctx, 105, 5, '#6666a2', {
+    message: 'one rect, the group over white',
+    tolerance: 3,
+  });
+  // where they meet, the two added in the group: 0.6 + 0.6 of the blue,
+  // opaque, and none of the page's white, which an element added straight
+  // onto the page would have kept
+  await expectPixel(result.ctx, 130, 30, '#000078', {
+    message: 'the two added, in the group',
+    tolerance: 3,
+  });
+});
+
 test("an feTurbulence's plane is made once and kept, and a run that cuts it to its subregion leaves what is kept whole", () => {
   // a page's hand-drawn strokes are a group under feTurbulence whose paths a
   // script moves at every frame of a scroll: the noise is the same at every

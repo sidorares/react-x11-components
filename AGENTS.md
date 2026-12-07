@@ -10267,6 +10267,25 @@ drawing reads that its tree does not say joins `DRAWS_LATE`**, or a change
 to it is drawn from the graph's last run. And **anything new `runFilter`
 learns about taint, `filterGraphOf` learns too.**
 
+**A drawing's element that blends is a filter job with no list**
+(`DrawingFilter`'s `blend`, `drawnAlone`, CSS Compositing 1, 3.3).
+`SvgView` draws every element over what is under it, whatever its
+`mix-blend-mode`, so the copy stands an object for it as for a filter, and
+the document draws it alone on a surface around its box and lays the surface
+over what the drawing drew under it with the mode, at the opacity of the
+group around the object.
+A `<g>` with `isolation: isolate` and something in it that blends is a job
+too, drawn alone over nothing, so what blends in it meets only the group.
+The drawing's root isolates nothing of its own, and blends meet the page
+under it, as a non-isolated group does, unless the root's box is grouped.
+Two things are load-bearing.
+**Where no painter is handed, a job with no list draws its element as it
+is** (`handed` in `draw`): an SVG image hands none, and is a group over
+nothing already, where a filter job without one draws nothing.
+And **`blendsUnder` asks the rules as well as the `style`**, since
+`.layer { mix-blend-mode: plus-lighter }` is written into the copy's
+`style` only as each element is copied, after its group was asked.
+
 **A box drawn through a matrix takes the window's backdrop under it**
 (`turnOf`): made for the window's rectangle around the turned border box,
 blurred by the box's blur times its scale, since the filter runs in the

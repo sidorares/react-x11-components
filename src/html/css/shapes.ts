@@ -174,7 +174,34 @@ const PROPS: Record<string, boolean> = {
   // what a `<mask>` is composited by, where a mask layer's `mask-mode`
   // leaves it to the mask (CSS Masking 1, 7.3.1)
   'mask-type': false,
+  // how an element meets what is drawn under it, and whether a group keeps
+  // what blends in it to itself (CSS Compositing 1, 3.3), which the
+  // drawing's copy draws through the document (`DrawingFilter`)
+  'mix-blend-mode': false,
+  isolation: false,
 };
+
+/** `mix-blend-mode`'s keywords (CSS Compositing 1, 3.2; 2, 3.1). */
+const BLEND_MODES = new Set([
+  'normal',
+  'multiply',
+  'screen',
+  'overlay',
+  'darken',
+  'lighten',
+  'color-dodge',
+  'color-burn',
+  'hard-light',
+  'soft-light',
+  'difference',
+  'exclusion',
+  'hue',
+  'saturation',
+  'color',
+  'luminosity',
+  'plus-darker',
+  'plus-lighter',
+]);
 
 /** The elements each geometry property applies to (SVG 2, 10 and 9.2–9.4;
  *  a `<foreignObject>`'s is the attribute, since its HTML is laid out from
@@ -225,6 +252,8 @@ export const ROOT_BOX_PROPS: ReadonlySet<string> = new Set([
   'opacity',
   'clip-path',
   'filter',
+  'mix-blend-mode',
+  'isolation',
   // and where it is and how large, which its box is laid out by
   'x',
   'y',
@@ -511,6 +540,14 @@ export function shapeValue(
     case 'mask-type': {
       const v = value.toLowerCase();
       return v === 'alpha' || v === 'luminance' ? v : null;
+    }
+    case 'mix-blend-mode': {
+      const v = value.toLowerCase();
+      return BLEND_MODES.has(v) ? v : null;
+    }
+    case 'isolation': {
+      const v = value.toLowerCase();
+      return v === 'auto' || v === 'isolate' ? v : null;
     }
     case 'fill-rule':
     case 'clip-rule': {
