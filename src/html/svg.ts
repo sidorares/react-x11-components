@@ -387,6 +387,50 @@ function dataDrawing(url: string, fit: string | undefined): SvgDrawing | null {
   }
 }
 
+/** The elements of each `data:image/svg+xml` document a drawing names
+ *  into, by their ids, by the document's URL: parsed once, a few kept. */
+const DATA_DOCUMENTS = new Map<string, Map<string, Element> | null>();
+
+/**
+ * The element a `url()` of a `data:image/svg+xml` document names by its
+ * fragment (CSS Masking 1, 5.1; Filter Effects 1, 4: a reference may be
+ * into another document, and one written out in the URL needs no fetch).
+ * Null where it names nothing, or the URL is no such document.
+ */
+function dataElement(url: string): Element | null {
+  const hash = url.lastIndexOf('#');
+  if (hash < 0) return null;
+  const doc = url.slice(0, hash);
+  let ids = DATA_DOCUMENTS.get(doc);
+  if (ids === undefined) {
+    ids = null;
+    const m = /^data:image\/svg\+xml([^,]*),(.*)$/is.exec(doc);
+    if (m) {
+      let text = m[2];
+      try {
+        text = /;base64/i.test(m[1])
+          ? fromBase64(text)
+          : decodeURIComponent(text);
+      } catch {
+        // as written
+      }
+      try {
+        const root = findRoot(parseDocument(text, { xmlMode: true }).children);
+        if (root) ids = idsUnder(root);
+      } catch {
+        ids = null;
+      }
+    }
+    if (DATA_DOCUMENTS.size >= 16) DATA_DOCUMENTS.clear();
+    DATA_DOCUMENTS.set(doc, ids);
+  }
+  return ids?.get(url.slice(hash + 1)) ?? null;
+}
+
+/** A `url()` of a `data:image/svg+xml` document, its URL in the second
+ *  group. */
+const DATA_URL_REF = /url\(\s*(['"]?)(data:image\/svg\+xml[^'")]*)\1\s*\)/gi;
+
 /** Base64 as Latin-1 text, which a drawing's ASCII is. */
 function fromBase64(b64: string): string {
   const digits =
@@ -3260,6 +3304,14 @@ function refersOutside(root: Element): boolean {
   const stack: Element[] = [root];
   for (let el = stack.pop(); el && !outside; el = stack.pop()) {
     urlIds(el.name, el.attribs, name);
+    // and a `url()` into a `data:` document, which the copy brings in
+    // (`dataRefs`)
+    for (const key in el.attribs) {
+      const value = el.attribs[key];
+      if (value.includes('url(') && value.includes('data:image/svg+xml')) {
+        outside = true;
+      }
+    }
     // what a `<foreignObject>` holds is HTML, and not the drawing's
     if (localName(el.name) === 'foreignobject') continue;
     for (const child of el.children) {
@@ -3912,6 +3964,33 @@ function copyTree(
    *  at its end. One a `url(#…)` names is styled as the rules have it
    *  where it stands (`ShapeStyles.of`); a `<use>`'s, as it is written. */
   const brought = new Map<string, Element | null>();
+  /** What a `url()` of a `data:image/svg+xml` document names, by the id
+   *  the copy names it by instead (`dataRefs`), and that id by the element,
+   *  so that two references to one element are one copy of it. */
+  const fromData = new Map<string, Element>();
+  const dataIds = new Map<Element, string>();
+  /** `attribs` with each `url()` into a `data:image/svg+xml` document that
+   *  names an element written as one of the copy's own, which `bring`
+   *  brings in under that id: `SvgView` looks a reference up in the tree it
+   *  is given alone (WPT's clip-path-url-reference-data-uri-svg-element,
+   *  svg-data-uri-filter-resource). */
+  const dataRefs = (attribs: Record<string, string>): void => {
+    for (const name in attribs) {
+      const value = attribs[name];
+      if (!value.includes('data:image/svg+xml')) continue;
+      attribs[name] = value.replace(DATA_URL_REF, (whole, _q, url: string) => {
+        const target = dataElement(url);
+        if (!target) return whole;
+        let id = dataIds.get(target);
+        if (!id) {
+          id = `-rx-data-${dataIds.size}`;
+          dataIds.set(target, id);
+          fromData.set(id, target);
+        }
+        return `url(#${id})`;
+      });
+    }
+  };
   const bring = (
     id: string | null,
     resolve: boolean,
@@ -3923,12 +4002,22 @@ function copyTree(
     ids ??= idsUnder(root);
     if (ids.has(id) || root.attribs.id === id) return;
     brought.set(id, null);
-    const target = elementById(documentOf(root), id);
-    named.set(id, target);
+    const data = fromData.get(id);
+    const target = data ?? elementById(documentOf(root), id);
+    if (!data) named.set(id, target);
     if (!target) return;
     // a marker's lengths are of the viewport it makes, not the root's
     const own = resolve && localName(target.name) !== 'marker';
-    brought.set(id, copy(target, own, depth + 1, false, styles, size));
+    const made = copy(
+      target,
+      own,
+      depth + 1,
+      false,
+      data ? null : styles,
+      size,
+    );
+    if (data) made.attribs = { ...made.attribs, id };
+    brought.set(id, made);
   };
   /** Whether an element is drawn at all, in a group that is hidden or
    *  not: one no rule gives `display: none`, and no shape a rule hides. */
@@ -3978,6 +4067,7 @@ function copyTree(
     const own = styles?.get(el);
     hidden = hiddenIn(own, hidden);
     const attribs = { ...el.attribs };
+    dataRefs(attribs);
     if (scheme) workOutColours(attribs, scheme);
     if (own) {
       restyle(
@@ -4081,7 +4171,11 @@ function copyTree(
       const id = hash < 0 ? null : f.url.slice(hash + 1);
       ids ??= idsUnder(root);
       const found =
-        id === null ? null : (ids.get(id) ?? elementById(documentOf(root), id));
+        id === null
+          ? null
+          : (ids.get(id) ??
+            fromData.get(id) ??
+            elementById(documentOf(root), id));
       if (!found || localName(found.name) !== 'filter') {
         list = null;
         break;
