@@ -2310,6 +2310,57 @@ test('a @counter-style rule is a CSSCounterStyleRule, whose descriptors a page r
   ]);
 });
 
+test('a @font-feature-values rule is a CSSFontFeatureValuesRule, whose maps a page reads and sets, written back in the order the CSSOM serializes', async () => {
+  // CSS Fonts 4, 11.2 (WPT's test_font_feature_values_parsing,
+  // font-feature-values-serialization-order and -map-order): a rule that
+  // names a generic family is none; blocks of a type merge, a name keeping
+  // its first place and its last value, and they serialize in a fixed order
+  // after `font-display`; a declaration a type does not take is dropped, and
+  // so is a qualified rule in the block, without what comes after it
+  const doc = await hosted(
+    '<style>@font-feature-values serif { @styleset { a: 1 } }' +
+      '@font-feature-values Foo, "serif" { @styleset { z: 1; \\61 : 2; z: 3 }' +
+      ' oops { b: 1 } @swash { s: 1 2; t: 4 } font-display: swap;' +
+      ' @character-variant { c: 5 1 } @styleset { m: 7 } @blah { x: 1 } }' +
+      '</style><p id="out">-</p><script>' +
+      'var r = [], sheet = document.styleSheets[0], rule = sheet.cssRules[0];' +
+      'var idl = function (f) { try { f(); return "none"; } catch (e) { return e.name; } };' +
+      'r.push(sheet.cssRules.length, rule instanceof CSSFontFeatureValuesRule, rule.type,' +
+      '  rule.fontFamily, rule.cssText, rule.styleset === rule.styleset, rule.styleset.size,' +
+      '  [...rule.styleset.keys()].join(), rule.styleset.get("z"), rule.characterVariant.get("c"),' +
+      '  rule.swash.has("s"), rule.swash.get("t"));' +
+      'rule.styleset.set("a", [9, 8]); rule.swash.set("u", 2); rule.styleset.delete("z");' +
+      'r.push(rule.cssText, sheet.cssRules[0] === rule,' +
+      '  idl(function () { rule.swash.set("v", [1, 2]); }),' +
+      '  idl(function () { new CSSFontFeatureValuesMap(); }));' +
+      'rule.fontFamily = "serif"; r.push(rule.fontFamily);' +
+      'rule.fontFamily = "Qux"; r.push(rule.fontFamily);' +
+      'rule.styleset.clear(); r.push(rule.cssText);' +
+      'document.getElementById("out").textContent = JSON.stringify(r);</script>',
+  );
+  assert.deepEqual(JSON.parse(doc.text('out')), [
+    1,
+    true,
+    14,
+    'Foo, "serif"',
+    '@font-feature-values Foo, "serif" { font-display: swap; @swash { t: 4; } @character-variant { c: 5 1; } @styleset { z: 3; a: 2; m: 7; } }',
+    true,
+    3,
+    'z,a,m',
+    [3],
+    [5, 1],
+    false,
+    [4],
+    '@font-feature-values Foo, "serif" { font-display: swap; @swash { t: 4; u: 2; } @character-variant { c: 5 1; } @styleset { a: 9 8; m: 7; } }',
+    true,
+    'InvalidAccessError',
+    'TypeError',
+    'Foo, "serif"',
+    'Qux',
+    '@font-feature-values Qux { font-display: swap; @swash { t: 4; u: 2; } @character-variant { c: 5 1; } }',
+  ]);
+});
+
 test('a @keyframes rule is a CSSKeyframesRule of CSSKeyframeRules, with a name it took and what a keyframe takes, which a page edits and the document animates by', async () => {
   // WPT css-animations/parsing: a name that is no identifier, or a
   // reserved one, drops the rule; a selector outside 0% to 100% drops its

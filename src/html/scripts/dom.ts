@@ -280,6 +280,10 @@ export function installDom(
       op !== 'styleBlock' &&
       op !== 'fontFaces' &&
       op !== 'fontDescriptor' &&
+      op !== 'featureValues' &&
+      op !== 'featureValuesText' &&
+      op !== 'featureValuesFamilies' &&
+      op !== 'featureValuesCount' &&
       op !== 'fontMatch' &&
       op !== 'encodeImage' &&
       op !== 'image' &&
@@ -428,6 +432,10 @@ export function installDom(
     'counterStyleValue',
     'counterStyleName',
     'counterStyleWorks',
+    'featureValues',
+    'featureValuesText',
+    'featureValuesFamilies',
+    'featureValuesCount',
     'shadowRoot',
     'shadowHost',
     'shadowFlags',
@@ -28599,6 +28607,217 @@ export function installDom(
     }
   }
   idlAttributes(CSSCounterStyleRule);
+  /** What a `CSSFontFeatureValuesRule` keeps of its text: its families as
+   *  a list serializes them, its `font-display`, and each type's names in
+   *  order with their numbers (`feature-values-rule.ts`). */
+  type FeatureValuesParts = {
+    families: string;
+    display: string | null;
+    blocks: [string, [string, number[]][]][];
+  };
+  /**
+   * An `@font-feature-values` rule (CSS Fonts 4, 11.2): its families, and a
+   * map for each feature type of the names its blocks give numbers to,
+   * read from its text as the host's grammar takes it. What a map or
+   * `fontFamily` changes writes the rule again in its sheet, which the
+   * cascade reads its values from.
+   */
+  class CSSFontFeatureValuesRule extends CSSRule {
+    override _type = 14;
+    _read?: { text: string; parts: FeatureValuesParts };
+    _maps?: Record<string, Any>;
+    // made by a sheet alone (Web IDL: no constructor)
+    constructor(...args: Any[]) {
+      if (typeof args[0] !== 'string') {
+        throw new TypeError('Illegal constructor');
+      }
+      super(args[0], args[1]);
+    }
+    _parts(): FeatureValuesParts {
+      if (this._read?.text !== this._text) {
+        const json = call('featureValues', this._text);
+        this._read = {
+          text: this._text,
+          parts:
+            typeof json === 'string'
+              ? (JSON.parse(json) as FeatureValuesParts)
+              : { families: '', display: null, blocks: [] },
+        };
+      }
+      return this._read.parts;
+    }
+    _write(parts: FeatureValuesParts): void {
+      replaceRule(
+        this,
+        String(call('featureValuesText', JSON.stringify(parts))),
+      );
+    }
+    _map(type: string): Any {
+      const maps = (this._maps ??= {});
+      return (maps[type] ??= new CSSFontFeatureValuesMap(
+        FEATURE_VALUES_MAP,
+        this,
+        type,
+      ));
+    }
+    override get cssText(): string {
+      return String(call('featureValuesText', JSON.stringify(this._parts())));
+    }
+    override set cssText(_v: Any) {}
+    get fontFamily(): string {
+      return this._parts().families;
+    }
+    set fontFamily(v: Any) {
+      const families = call('featureValuesFamilies', str(v));
+      if (typeof families !== 'string') return;
+      this._write({ ...this._parts(), families });
+    }
+    get annotation(): Any {
+      return this._map('annotation');
+    }
+    get ornaments(): Any {
+      return this._map('ornaments');
+    }
+    get stylistic(): Any {
+      return this._map('stylistic');
+    }
+    get swash(): Any {
+      return this._map('swash');
+    }
+    get characterVariant(): Any {
+      return this._map('character-variant');
+    }
+    get styleset(): Any {
+      return this._map('styleset');
+    }
+  }
+  idlAttributes(CSSFontFeatureValuesRule);
+  /** What only a rule may hand `CSSFontFeatureValuesMap`'s constructor. */
+  const FEATURE_VALUES_MAP = {};
+  /**
+   * The names one feature type of an `@font-feature-values` rule gives
+   * numbers to (CSS Fonts 4, 11.2): `maplike<CSSOMString,
+   * sequence<unsigned long>>`, read from the rule at each call, and written
+   * to it by `set`, `delete` and `clear`. A number of values the type does
+   * not take is an `InvalidAccessError`.
+   */
+  class CSSFontFeatureValuesMap {
+    declare _rule: Any;
+    declare _kind: string;
+    constructor(token: Any, rule: Any, type: string) {
+      if (token !== FEATURE_VALUES_MAP) {
+        throw new TypeError('Illegal constructor');
+      }
+      // no key of the map's own (Web IDL has none)
+      Object.defineProperty(this, '_rule', { value: rule });
+      Object.defineProperty(this, '_kind', { value: type });
+    }
+    _values(): [string, number[]][] {
+      const block = this._rule
+        ._parts()
+        .blocks.find(([type]: [string]) => type === this._kind);
+      return block ? block[1] : [];
+    }
+    _put(values: [string, number[]][]): void {
+      const parts = this._rule._parts();
+      const blocks = parts.blocks.filter(
+        ([type]: [string]) => type !== this._kind,
+      );
+      if (values.length) blocks.push([this._kind, values]);
+      this._rule._write({ ...parts, blocks });
+    }
+    get size(): number {
+      return this._values().length;
+    }
+    get(name: Any): Any {
+      const key = str(name);
+      const found = this._values().find(([n]) => n === key);
+      return found ? [...found[1]] : undefined;
+    }
+    has(name: Any): boolean {
+      const key = str(name);
+      return this._values().some(([n]) => n === key);
+    }
+    set(name: Any, values: Any): Any {
+      const key = str(name);
+      const list: number[] =
+        values !== null &&
+        typeof values === 'object' &&
+        typeof values[Symbol.iterator] === 'function'
+          ? Array.from(values as Iterable<Any>, unsignedLong)
+          : [unsignedLong(values)];
+      if (call('featureValuesCount', this._kind, list.length) !== true) {
+        throw new DOMException(
+          `Failed to execute 'set' on 'CSSFontFeatureValuesMap': ${list.length} values are not valid for @${this._kind}.`,
+          'InvalidAccessError',
+        );
+      }
+      const values2 = this._values().map(
+        ([n, v]) => [n, n === key ? list : v] as [string, number[]],
+      );
+      if (!values2.some(([n]) => n === key)) values2.push([key, list]);
+      this._put(values2);
+      return this;
+    }
+    delete(name: Any): boolean {
+      const key = str(name);
+      const values = this._values();
+      const left = values.filter(([n]) => n !== key);
+      if (left.length === values.length) return false;
+      this._put(left);
+      return true;
+    }
+    clear(): void {
+      if (this._values().length) this._put([]);
+    }
+    forEach(fn: Any, thisArg: Any = undefined): void {
+      if (typeof fn !== 'function') {
+        throw new TypeError(
+          "Failed to execute 'forEach' on 'CSSFontFeatureValuesMap': The callback provided as parameter 1 is not a function.",
+        );
+      }
+      for (const [name, numbers] of this._values()) {
+        fn.call(thisArg, [...numbers], name, this);
+      }
+    }
+    keys(): Any {
+      return this._values()
+        .map(([n]) => n)
+        [Symbol.iterator]();
+    }
+    values(): Any {
+      return this._values()
+        .map(([, v]) => [...v])
+        [Symbol.iterator]();
+    }
+    entries(): Any {
+      return this._values()
+        .map(([n, v]) => [n, [...v]])
+        [Symbol.iterator]();
+    }
+  }
+  for (const name of [
+    'get',
+    'has',
+    'set',
+    'delete',
+    'clear',
+    'forEach',
+    'keys',
+    'values',
+    'entries',
+  ]) {
+    Object.defineProperty(CSSFontFeatureValuesMap.prototype, name, {
+      enumerable: true,
+    });
+  }
+  Object.defineProperty(CSSFontFeatureValuesMap.prototype, Symbol.iterator, {
+    value: CSSFontFeatureValuesMap.prototype.entries,
+    writable: true,
+    enumerable: false,
+    configurable: true,
+  });
+  idlAttributes(CSSFontFeatureValuesMap);
   /** A container condition's parts at its top level: a group in
    *  parentheses, a function, or a word, each as written. */
   const conditionParts = (
@@ -29016,6 +29235,10 @@ export function installDom(
     // a `@counter-style` names a counter style (CSS Counter Styles 3, 3)
     (/^@counter-style(?![\w-])/i.test(text) &&
       call('counterStyleName', conditionOf(text)) !== true) ||
+    // an `@font-feature-values` names families and has a block (CSS Fonts
+    // 4, 6.9)
+    (/^@font-feature-values(?![\w-])/i.test(text) &&
+      call('featureValues', text) === null) ||
     // an `@property` names a custom property, and an initial value it has
     // stands for itself under its syntax (CSS Properties and Values 1, 3)
     (/^@property(?![\w-])/i.test(text) && call('propertyRule', text) === '') ||
@@ -29161,6 +29384,7 @@ export function installDom(
     keyframes: CSSKeyframesRule,
     'position-try': CSSPositionTryRule,
     'counter-style': CSSCounterStyleRule,
+    'font-feature-values': CSSFontFeatureValuesRule,
     property: CSSPropertyRule,
     page: CSSPageRule,
     namespace: CSSNamespaceRule,
@@ -57430,6 +57654,8 @@ export function installDom(
     CSSViewTransitionRule,
     CSSPositionTryRule,
     CSSCounterStyleRule,
+    CSSFontFeatureValuesRule,
+    CSSFontFeatureValuesMap,
     CSSPositionTryDescriptors,
     CSSPageRule,
     CSSPageDescriptors,
