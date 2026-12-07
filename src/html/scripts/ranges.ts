@@ -39,6 +39,17 @@ export type CharacterData = Text | Comment | ProcessingInstruction;
 
 /** A range: its two boundary points. */
 export class LiveRange {
+  /** A selection's composed range (Selection API, `getComposedRanges`):
+   *  its two points may be in different trees, one in a shadow tree, and a
+   *  removal moves a point it takes out of the document from any tree under
+   *  the node removed, a shadow tree's as much as its own (`removing`). */
+  composed = false;
+  /** A composed range's range: the selection's, whose changes by the
+   *  page's `Range` methods the composed range takes (`follower`). */
+  leader: LiveRange | null = null;
+  /** A range's composed range, which takes what the page's `Range` methods
+   *  make of it. */
+  follower: LiveRange | null = null;
   constructor(
     public sc: AnyNode,
     public so: number,
@@ -82,6 +93,68 @@ export function inclusiveAncestor(a: AnyNode, b: AnyNode): boolean {
   for (let at: AnyNode | null = b; at; at = at.parent)
     if (at === a) return true;
   return false;
+}
+
+/** A node's parent, or a shadow root's host (DOM 4.8, the shadow-including
+ *  tree order's parent). */
+function hostOrParent(node: AnyNode): AnyNode | null {
+  return node.parent ?? (node as { host?: AnyNode }).host ?? null;
+}
+
+/** Whether `a` is `b` or one of its shadow-including ancestors. */
+function shadowIncludingAncestor(a: AnyNode, b: AnyNode): boolean {
+  for (let at: AnyNode | null = b; at; at = hostOrParent(at))
+    if (at === a) return true;
+  return false;
+}
+
+/**
+ * Where one boundary point is from another in shadow-including tree order,
+ * the two in any trees of one document: -1 before, 0 the same, 1 after. A
+ * point in a shadow tree is taken to its host's tree, as the place just
+ * inside the host, until the two are in one tree: after the place before
+ * the host and before the host's own children, as a shadow tree's nodes
+ * come between the host and them in that order (DOM 4.8).
+ */
+export function composedCompare(
+  an: AnyNode,
+  ao: number,
+  bn: AnyNode,
+  bo: number,
+): number {
+  // the trees each is in, from its own up to the document's
+  const trees = (n: AnyNode): AnyNode[] => {
+    const out: AnyNode[] = [];
+    for (let root = rootOf(n); ;) {
+      out.push(root);
+      const host = (root as { host?: AnyNode }).host;
+      if (!host) return out;
+      root = rootOf(host);
+    }
+  };
+  const ta = trees(an);
+  const tb = trees(bn);
+  const common = ta.find((t) => tb.includes(t));
+  if (!common) return 0;
+  // a point taken up to the common tree: the host it is inside, or itself
+  const lift = (n: AnyNode, o: number): [AnyNode, number, boolean] => {
+    let node = n;
+    let offset = o;
+    let inside = false;
+    while (rootOf(node) !== common) {
+      const host = (rootOf(node) as { host?: AnyNode }).host!;
+      node = host;
+      offset = 0;
+      inside = true;
+    }
+    return [node, offset, inside];
+  };
+  const [na, oa, ia] = lift(an, ao);
+  const [nb, ob, ib] = lift(bn, bo);
+  const order = compareBoundaryPoints(na, oa, nb, ob);
+  if (order !== 0 || ia === ib) return order;
+  // at a host's start: what is inside its shadow tree comes first
+  return ia ? -1 : 1;
 }
 
 /** Where `a` is from `b` in tree order, in one tree: -1 before, 1 after. */
@@ -167,11 +240,12 @@ export class Ranges {
     if (!parent || !this._live.size) return;
     const index = indexOf(node);
     for (const r of this._live.values()) {
-      if (inclusiveAncestor(node, r.sc)) {
+      const holds = r.composed ? shadowIncludingAncestor : inclusiveAncestor;
+      if (holds(node, r.sc)) {
         r.sc = parent;
         r.so = index;
       }
-      if (inclusiveAncestor(node, r.ec)) {
+      if (holds(node, r.ec)) {
         r.ec = parent;
         r.eo = index;
       }
@@ -252,6 +326,75 @@ export class Ranges {
       r.ec = node;
       r.eo = offset;
     }
+    // the composed range takes the same point, and collapses only where
+    // it would be after its end or before its start in shadow-including
+    // tree order, not where it is in another tree (Selection API)
+    const f = r.follower;
+    if (!f) return;
+    if (start) {
+      if (composedCompare(node, offset, f.ec, f.eo) > 0) {
+        f.ec = node;
+        f.eo = offset;
+      }
+      f.sc = node;
+      f.so = offset;
+    } else {
+      if (composedCompare(node, offset, f.sc, f.so) < 0) {
+        f.sc = node;
+        f.so = offset;
+      }
+      f.ec = node;
+      f.eo = offset;
+    }
+  }
+
+  /** A composed range's two points, as a selection's `setBaseAndExtent`
+   *  sets them, the first not after the second: in any trees, and checked
+   *  as `setStart` checks one. */
+  setComposed(
+    r: LiveRange,
+    sc: AnyNode,
+    so: number,
+    ec: AnyNode,
+    eo: number,
+    /** The selection's range, whose changes by a page it then takes. */
+    leader: LiveRange | null = null,
+  ): void {
+    for (const [node, offset] of [
+      [sc, so],
+      [ec, eo],
+    ] as const) {
+      if (isDoctype(node)) {
+        throw this._host.error(
+          'InvalidNodeTypeError',
+          'A doctype holds no boundary point.',
+        );
+      }
+      if (offset > nodeLength(node)) {
+        throw this._host.error(
+          'IndexSizeError',
+          `There is no child at offset ${offset}.`,
+        );
+      }
+    }
+    r.sc = sc;
+    r.so = so;
+    r.ec = ec;
+    r.eo = eo;
+    if (r.leader && r.leader !== leader) r.leader.follower = null;
+    r.leader = leader;
+    if (leader) leader.follower = r;
+  }
+
+  /** A range the page's `Range` methods moved: its composed range, where
+   *  it has one, takes the same points. */
+  private _moved(r: LiveRange): void {
+    const f = r.follower;
+    if (!f) return;
+    f.sc = r.sc;
+    f.so = r.so;
+    f.ec = r.ec;
+    f.eo = r.eo;
   }
 
   /** `setStartBefore` and its kin: a boundary point beside a node. */
@@ -273,6 +416,7 @@ export class Ranges {
     r.so = index;
     r.ec = parent;
     r.eo = index + 1;
+    this._moved(r);
   }
 
   selectNodeContents(r: LiveRange, node: AnyNode): void {
@@ -286,6 +430,7 @@ export class Ranges {
     r.so = 0;
     r.ec = node;
     r.eo = nodeLength(node);
+    this._moved(r);
   }
 
   collapse(r: LiveRange, toStart: boolean): void {
@@ -296,6 +441,7 @@ export class Ranges {
       r.sc = r.ec;
       r.so = r.eo;
     }
+    this._moved(r);
   }
 
   /** `compareBoundaryPoints` (DOM 5.5). */

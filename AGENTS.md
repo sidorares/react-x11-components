@@ -5171,6 +5171,19 @@ copied from another realm is not the object handed in**, so `getRangeAt(0)`
 answers this realm's copy, where a browser, whose nodes are one object
 whatever realm reads them, answers the same range.
 
+**A selection keeps a composed range beside its range** (`_composedLive`,
+`LiveRange.composed` in `ranges.ts`): `setBaseAndExtent` across trees — a
+shadow tree and the document, or two shadow trees — collapses the range at
+the later point and keeps both points there, which `getComposedRanges`,
+`direction` and the drawn selection read. It is a live range of the host's
+that a removal of a shadow-including ancestor of a point moves, which a
+range in a shadow tree never hears of, and it follows what the page's
+`Range` methods do to the selection's range (`leader`, `follower`). So
+**anything new that sets a selection goes through `_set`**, which keeps it.
+And **a DOM point is placed in the document's text by a walk of the flat
+tree** (`following` in `dom-text.ts`): the text is drawn in that order, and a
+walk of the light tree went past a host's shadow tree.
+
 **A `<link>`'s `load` and `error` are told after the fact, by the element**
 (`_tellSheets`, through `onSheet`): `load` once the restyle that reads the
 sheet, and everything it imports, has run (`_sheetsInForce`), not when the
