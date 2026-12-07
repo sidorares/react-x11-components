@@ -1,5 +1,6 @@
 import * as ntk from 'react-x11/ntk';
-import { parseMathChannel } from './calc.js';
+import { LARGEST, parseMathChannel } from './calc.js';
+import { serializeMath } from './calc-tree.js';
 import { closingParen, topLevelComma } from './vars.js';
 
 // CSS Color 4's functional colours: read here, and written back in the one
@@ -523,6 +524,9 @@ function amount(c: Component, pct: number): number | null {
 }
 
 function hue(c: Component): number | null {
+  // an infinite angle is no hue, and is 0 (CSS Color 4, 4.1): a
+  // calculation's infinity comes here as the largest value one holds
+  if (Math.abs(c.value) >= LARGEST) return 0;
   switch (c.unit) {
     case '':
     case 'deg':
@@ -592,7 +596,9 @@ function toSrgb(name: string, space: string, v: Triple): Triple | null {
     case 'hsla':
       return hslToRgb(v[0], clamp01(v[1] / 100), clamp01(v[2] / 100));
     case 'hwb':
-      return hwbToRgb(v[0], clamp01(v[1] / 100), clamp01(v[2] / 100));
+      // a whiteness or a blackness past 100% is not cut there: what the
+      // two come to is grey, `white / (white + black)` (CSS Color 4, 8)
+      return hwbToRgb(v[0], Math.max(0, v[1] / 100), Math.max(0, v[2] / 100));
     case 'lab':
     case 'lch': {
       const l = v[0];
@@ -675,10 +681,13 @@ function absoluteForm(
   switch (name) {
     case 'rgb':
     case 'rgba':
+      // an `rgb()` with a `none` in it is no legacy colour, whose channels
+      // are bytes, and reads as the `color(srgb …)` it is (CSS Color 4,
+      // 15.2), as all three engines write it
       if (!none) return undefined;
       return {
-        space: 'rgb',
-        c: [finite(v[0]), finite(v[1]), finite(v[2])],
+        space: 'srgb',
+        c: [finite(v[0]) / 255, finite(v[1]) / 255, finite(v[2]) / 255],
         a,
         none,
       };
@@ -844,8 +853,9 @@ function serializeForm(f: ColorForm): string {
  *  with nothing left of a rounding error below a millionth, and an
  *  infinity as the calculation it can only be written as. */
 function formNumber(x: number): string {
-  if (x === Infinity) return 'calc(infinity)';
-  if (x === -Infinity) return 'calc(-infinity)';
+  // and the largest value a calculation holds is the infinity it came to
+  if (x >= LARGEST) return 'calc(infinity)';
+  if (x <= -LARGEST) return 'calc(-infinity)';
   const r = Number(finite(x).toPrecision(6));
   return Math.abs(r) < 1e-6 ? '0' : String(r);
 }
@@ -940,12 +950,49 @@ export function specifiedColorText(value: string): string | null {
   const name = v.slice(0, open).toLowerCase();
   if (!SPECIFIED_FUNCTIONS.has(name)) return null;
   const body = v.slice(open + 1, -1).trim();
-  if (RELATIVE.test(body) || !readRgbaFunction(v)) return null;
+  if (RELATIVE.test(body)) return null;
+  const read = readRgbaFunction(v);
+  if (!read) return null;
+  // a component written plainly is the number it comes to, as its computed
+  // value has it — a percentage of its range, a lightness within its own,
+  // an alpha of 1 left out — and one written as math is the calculation
+  // it simplifies to, which only the computed value works out (CSS Color 4,
+  // 15.2): `lab(calc(50%) 50% 0.5)` is `lab(calc(50%) 62.5 0.5)`
+  const form = read.form;
+  // and an `rgb()` with a `none` in it is the `color(srgb …)` it reads as
+  if (form && (name === 'rgb' || name === 'rgba')) return serializeForm(form);
+  const plain = (token: string, i: number): string | null => {
+    if (!form || token.includes('(')) return null;
+    const pct = (form.space === 'hsl' || form.space === 'hwb') && i > 0;
+    return i === 3
+      ? formNumber(form.a)
+      : `${formNumber(form.c[i])}${pct ? '%' : ''}`;
+  };
+  let at = 0;
   const piece = (token: string): string | null => {
+    const i = at++;
     if (token.toLowerCase() === 'none') return 'none';
+    const resolved = plain(token, i);
+    if (resolved !== null) return resolved;
+    // a calculation simplified as CSSOM writes one: its infinities and
+    // NaN as themselves, and its terms in their canonical order
+    if (token.includes('(')) {
+      const math = serializeMath(token);
+      if (math) {
+        // and NaN as CSSOM writes it
+        const text = math.replace(/(?<![\w-])nan(?![\w-])/g, 'NaN');
+        return text.startsWith('calc(') ? text : `calc(${text})`;
+      }
+    }
+    // NaN, which a calculation's value is 0 for, as written
+    if (/^calc\(\s*nan\s*\)$/i.test(token)) return 'calc(NaN)';
     const c = channel(token);
     if (!c) return null;
-    const n = `${formNumber(c.value)}${c.unit}`;
+    const value =
+      Math.abs(c.value) >= LARGEST
+        ? `${c.value < 0 ? '-' : ''}infinity`
+        : formNumber(c.value);
+    const n = `${value}${c.unit}`;
     return token.includes('(') ? `calc(${n})` : n;
   };
   const pieces = (tokens: string[]): string[] | null => {
@@ -967,8 +1014,13 @@ export function specifiedColorText(value: string): string | null {
   const out = pieces(tokens);
   const alpha = slash.length === 2 ? pieces(words(slash[1])) : [];
   if (!out || !alpha) return null;
-  const tail = alpha.length ? ` / ${alpha[0]}` : '';
-  return `${name}(${space}${out.join(' ')}${tail})`;
+  // an alpha written plainly as 1 is no alpha
+  const opaque =
+    form && alpha.length === 1 && !slash[1].includes('(') && alpha[0] === '1';
+  const tail = alpha.length && !opaque ? ` / ${alpha[0]}` : '';
+  // `hsla()` and `rgba()` are the names of `hsl()` and `rgb()` they are
+  const fn = name === 'hsla' ? 'hsl' : name === 'rgba' ? 'rgb' : name;
+  return `${fn}(${space}${out.join(' ')}${tail})`;
 }
 
 const SPECIFIED_FUNCTIONS = new Set([
@@ -1299,7 +1351,9 @@ function srgbToHsl([r, g, b]: Triple): Triple {
 }
 
 function serialize(rgb: Triple, a: number): string {
-  const [r, g, b] = rgb.map((x) => Math.round(clamp01(x) * 255));
+  // a level half way between two is the one above, whatever a
+  // conversion's last bit says: `hwb(120 30% 50%)` is 127.49999… green
+  const [r, g, b] = rgb.map((x) => Math.round(clamp01(x) * 255 + 1e-9));
   if (a === 1) return `#${hex2(r)}${hex2(g)}${hex2(b)}`;
   return `rgba(${r}, ${g}, ${b}, ${Math.round(a * 1000) / 1000})`;
 }
