@@ -123,8 +123,10 @@ import {
   drawnThrough,
   invert,
   mapRect,
+  matrixOf,
   multiply,
   outOfPlane,
+  parseTransform,
   transformed,
 } from './css/transform.js';
 import type { Matrix, Placed } from './css/transform.js';
@@ -11783,6 +11785,53 @@ function documentIds(box: Box): Map<string, Element> | null {
  * by its own `clip-rule`, the first one's taken for all. Null for an id
  * that names no `<clipPath>`.
  */
+/** What a length in a `<clipPath>`'s `style` is read against: its user
+ *  units, with nothing around it to say more. */
+const CLIP_UNITS = {
+  em: 16,
+  rem: 16,
+  vw: 3,
+  vh: 1.5,
+  scale: 1,
+  effectiveZoom: 1,
+} as Parameters<typeof parseTransform>[1];
+
+/**
+ * A `<clipPath>`'s own transform: the `transform` property in its `style`,
+ * which a page's script sets (`clip.style.transform`), over its attribute,
+ * which is the property's presentation hint (CSS Masking 1, 8.2; CSS
+ * Transforms 1, 7). Read from the attribute alone, a clip a script scaled
+ * cut the box to the square it was before. Null for none.
+ */
+function clipTransformOf(source: Element): Matrix | null {
+  const style = source.attribs.style;
+  const m = style?.includes('transform')
+    ? /(?:^|;)\s*transform\s*:\s*([^;]*)/i.exec(style)
+    : null;
+  if (m) {
+    const list = parseTransform(
+      m[1].replace(/!\s*important\s*$/i, ''),
+      CLIP_UNITS,
+    );
+    if (list === null) return null;
+    if (list) {
+      return matrixOf(
+        {
+          transform: list,
+          translate: null,
+          rotate: null,
+          scale: null,
+          perspective: null,
+          motion: null,
+        } as Parameters<typeof matrixOf>[0],
+        0,
+        0,
+      );
+    }
+  }
+  return svgTransformMatrix(source.attribs.transform ?? '');
+}
+
 function clipSourceOf(
   box: Box,
   url: { id: string; scale: number },
@@ -11803,7 +11852,7 @@ function clipSourceOf(
   // the `<clipPath>`'s own transform, and each shape's within it, in its
   // user units (CSS Masking 1, 8.2): a polygon of a hundred units scaled by
   // `scale(0.01)` into a box's fractions was a hundred boxes wide
-  const own = svgTransformMatrix(source.attribs.transform ?? '');
+  const own = clipTransformOf(source);
   for (const child of source.children) {
     if (!(child as Element).attribs) continue;
     const el = child as Element;
