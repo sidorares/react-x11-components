@@ -4188,9 +4188,7 @@ export function forgetColumns(box: Box): void {
 function constrained(box: Box): boolean {
   const style = box.style;
   return (
-    style.height !== AUTO ||
-    !!style.heightSize ||
-    style.maxHeight !== 'none'
+    style.height !== AUTO || !!style.heightSize || style.maxHeight !== 'none'
   );
 }
 
