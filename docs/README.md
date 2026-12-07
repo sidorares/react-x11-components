@@ -113,7 +113,9 @@ parts.
   `noopener` and names, blocking, and what is left out.
 - [Cross-origin isolation](prd-cross-origin-isolation.md) — design: when
   `crossOriginIsolated` and shared memory across threads can be true, what
-  a tab's process holds that rules it out today, and the order of work.
+  a tab's process holds that rules it out today, the conformance runner as
+  the one host that may grant it now, the WPT tests it would unlock, and the
+  order of work.
 - [Scripts in the browser example](prd-html-scripts.md) — investigation:
   a page's JavaScript in a hardened `node:vm` context in the tab's pane,
   with a DOM facade bridged by id to `<Html>`'s own tree. It covers what
