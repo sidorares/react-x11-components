@@ -11534,6 +11534,32 @@ test('a focused element that is disabled or hidden keeps the focus until the ren
   );
 });
 
+test('the focus fixup blurs what an animation frame callback hid in that same rendering update, without waiting for the document to be drawn again (HTML 8.1.7.3)', async () => {
+  // the stop that has the focus goes with a render of the document, which a
+  // frame does not wait for: the fixup asks the element itself, so the blur
+  // is told in the task the callback ran in, before any later one
+  const doc = await hosted(
+    `<button id="b">b</button><p id="out"></p><script>
+       var inFrame = false;
+       b.addEventListener('blur', function () {
+         out.textContent = (inFrame ? 'in its frame' : 'later') + ' ' +
+           (document.activeElement.id || document.activeElement.localName);
+       });
+       window.hide = function () {
+         b.focus();
+         requestAnimationFrame(function () {
+           inFrame = true;
+           setTimeout(function () { inFrame = false; });
+           b.hidden = true;
+         });
+       };
+     </script>`,
+  );
+  await settle();
+  await act(() => doc.run('hide()'));
+  assert.equal(await settled(doc, 'out', (t) => t !== ''), 'in its frame body');
+});
+
 test('Tab goes on from the element a fragment navigation scrolled to (HTML 7.4.6.4)', async () => {
   // scrolling to the fragment moves the sequential focus navigation
   // starting point to its target, whatever was pressed to get there: WPT's

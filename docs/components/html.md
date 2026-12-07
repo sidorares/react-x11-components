@@ -5820,6 +5820,8 @@ A focused element a script disables, hides or makes unfocusable keeps the
 page's focus, as `activeElement`, until the rendering update after its
 animation frame callbacks and resize observers, which blurs it (HTML
 8.1.7.3, the focus fixup); one taken out loses it at once.
+That update asks the element itself, as the change left it, so the first
+frame after the change blurs it however late the document is redrawn.
 The element focused is scrolled into
 view, by the box around the document that scrolls. An element a page's
 script focuses is `:focus-visible` only where the user's last input in the
