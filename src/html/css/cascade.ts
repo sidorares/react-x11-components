@@ -10728,7 +10728,14 @@ export class Cascade {
     this._matchInto(index, el, candidates);
     if (!candidates.length) return null;
     candidates.sort(byCascade);
-    return this._computeStyle(el, style, false, candidates);
+    const line = this._computeStyle(el, style, false, candidates);
+    // an inline box, whatever the rules say of its `display`, its `float`
+    // or its `position`, none of which applies to it (CSS Pseudo 4,
+    // 2.1.1): `getComputedStyle` reads it so, as Chrome does
+    line.display = 'inline';
+    line.float = 'none';
+    line.position = 'static';
+    return line;
   }
 
   /**

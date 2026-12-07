@@ -2488,7 +2488,7 @@ test("a ::first-line's and a ::first-letter's computed style are what their rule
   // lime was its paragraph's black
   const { node } = await render(
     '<style>p{color:#000}' +
-      '#l::first-line{background-color:#00ff00}' +
+      '#l::first-line{background-color:#00ff00;display:flex;float:left;position:absolute}' +
       '#t::first-letter{color:#00ff00;font-size:xx-large;display:block;position:absolute}' +
       '#t::before{content:"T";color:#ff0000}</style>' +
       '<p id="l">a line</p><p id="t">his paragraph</p><p id="n">none</p>',
@@ -2499,6 +2499,13 @@ test("a ::first-line's and a ::first-letter's computed style are what their rule
   assert.strictEqual(
     read('l', 'first-line')['background-color'],
     'rgb(0, 255, 0)',
+  );
+  // an inline box whatever its rules say, none of which applies to it
+  // (CSS Pseudo 4, 2.1.1)
+  const line = read('l', 'first-line');
+  assert.deepStrictEqual(
+    [line.display, line.float, line.position],
+    ['inline', 'none', 'static'],
   );
   assert.strictEqual(read('l', 'first-letter').color, 'rgb(0, 0, 0)');
   const letter = read('t', 'first-letter');
