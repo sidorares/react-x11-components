@@ -915,6 +915,36 @@ metric(
   },
 );
 
+test('a gradient list-style-image is the marker, a square an image of no size of its own is given, and computes as background-image writes one', async () => {
+  // CSS Lists 3, 3.1 (WPT's list-style-image-gradients and
+  // list-style-image-computed)
+  const { node } = await render(
+    '<ul><li id="a" style="list-style-image:linear-gradient(blue, blue)">x</li>' +
+      '<li id="b" style="list-style:inside radial-gradient(10px at 20px 30px, red, blue) square">x</li>' +
+      '</ul>',
+  );
+  const el = view(node);
+  type Marked = LaidBox & {
+    marker: {
+      text: string;
+      image?: { width: number; height: number; gradient?: unknown };
+    } | null;
+  };
+  const marker = (id: string) => (boxOf(el, id) as Marked).marker;
+  const a = marker('a')!.image!;
+  assert.ok(a.gradient, 'a gradient');
+  assert.ok(a.width > 0 && a.width === a.height, `${a.width} by ${a.height}`);
+  const read = (id: string) => el.computedStyle(findById(el.document, id)!)!;
+  assert.strictEqual(
+    read('a')['list-style-image'],
+    'linear-gradient(rgb(0, 0, 255), rgb(0, 0, 255))',
+  );
+  assert.strictEqual(
+    read('b')['list-style'],
+    'inside radial-gradient(10px at 20px 30px, rgb(255, 0, 0), rgb(0, 0, 255)) square',
+  );
+});
+
 metric(
   "an outside marker hangs off its item's border box, whatever its padding, border or indent",
   async () => {

@@ -926,15 +926,38 @@ export type BackgroundImage = string | ImageSource | Gradient | null;
  *  alone, as `url()` writes it. */
 export type UrlImage = string | ImageSource;
 
+/** A gradient `list-style-image` names: what is drawn, and its text with
+ *  its relative lengths resolved, which `getComputedStyle` reads. */
+export interface GradientImage {
+  gradient: Gradient;
+  text: string;
+}
+
+/** A `list-style-image`'s gradient, where it is one. */
+export function listGradientOf(
+  image: UrlImage | GradientImage | null,
+): GradientImage | null {
+  return image !== null && typeof image === 'object' && 'gradient' in image
+    ? image
+    : null;
+}
+
+/** A gradient `list-style-image` names, as the style keeps it; null for an
+ *  image function this draws no marker as. */
+function listGradient(text: string, ctx: UnitContext): GradientImage | null {
+  const gradient = parseGradient(text, ctx);
+  return gradient && { gradient, text: absoluteImageText(text, ctx) };
+}
+
 /** A layer image's url, where it names one. */
-export function urlOf(image: BackgroundImage): string | null {
+export function urlOf(image: BackgroundImage | GradientImage): string | null {
   if (typeof image === 'string') return image;
   return image !== null && 'url' in image ? image.url : null;
 }
 
 /** A layer image's pixel density: the resolution of the `image-set()`
  *  option it was chosen from, and 1 for anything else. */
-export function densityOf(image: BackgroundImage): number {
+export function densityOf(image: BackgroundImage | GradientImage): number {
   return image !== null && typeof image !== 'string' && 'url' in image
     ? image.density
     : 1;
@@ -1192,7 +1215,7 @@ export interface ComputedStyle {
   listStylePosition: 'inside' | 'outside';
   /** `list-style-image`: an image a list item's marker is, where it loads,
    *  in place of its `list-style-type`'s; null for `none`. */
-  listStyleImage: UrlImage | null;
+  listStyleImage: UrlImage | GradientImage | null;
   cursor: string | null;
   /** `pointer-events`: `none` for an element the pointer passes through,
    *  to what is under it (CSS UI 4, 5.2). Its SVG values are `auto`. */
@@ -6166,7 +6189,7 @@ export function applyDeclaration(
       // nothing and makes the declaration invalid
       let type: string | null = null;
       let position: ComputedStyle['listStylePosition'] | null = null;
-      let image: UrlImage | null | undefined;
+      let image: UrlImage | GradientImage | null | undefined;
       let nones = 0;
       for (const part of splitValue(value)) {
         const v = part.toLowerCase();
@@ -6182,7 +6205,9 @@ export function applyDeclaration(
           image = urlImageOf(set);
         } else if (v.startsWith('url(') || IMAGE_FUNCTION.test(v)) {
           if (image !== undefined) return;
-          image = v.startsWith('url(') ? (parseUrl(part) ?? null) : null;
+          image = v.startsWith('url(')
+            ? (parseUrl(part) ?? null)
+            : listGradient(part, ctx);
         } else {
           if (type !== null) return;
           type = parseListStyleType(part);
@@ -6212,8 +6237,9 @@ export function applyDeclaration(
         const set = imageSetOf(v, ctx);
         if (set !== undefined) style.listStyleImage = urlImageOf(set);
       } else if (IMAGE_FUNCTION.test(v.toLowerCase())) {
-        // a gradient is an image this draws no marker as
-        style.listStyleImage = null;
+        // a gradient, drawn as an image of no size of its own (CSS Lists 3,
+        // 3.1); any other image function, none this draws a marker as
+        style.listStyleImage = listGradient(v, ctx);
       } else if (/^url\(/i.test(v)) {
         const url = parseUrl(v);
         if (url !== undefined) style.listStyleImage = url;
