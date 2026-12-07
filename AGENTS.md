@@ -7783,7 +7783,11 @@ connection meets that first.
   the read comes (`_clipboardOp`), since a page can talk its realm round. **A read that a host
   has not said yes to is refused, whatever gesture is behind it**: with
   `scripts.permissions` absent, `request` answers `denied`, so a host that hands
-  a page its clipboard does not hand it the clipboard's contents.
+  a page its clipboard does not hand it the clipboard's contents. **What a
+  `copy` or a `cut` leaves is written to the host's clipboard too**, beside
+  core's own copy, since a paste reads the host's where it has one; that write
+  carries no promise (`id` 0) and is the user agent's, so a gesture the host saw
+  is all it takes, whatever `clipboard-write` is.
 - **A document's drag is a layer over core's, on one root** (`drag.ts`). The
   root is core's one draggable and its one drop target; `onDragStart` cancels
   every press that is on nothing a drag starts from, which leaves it ordinary
