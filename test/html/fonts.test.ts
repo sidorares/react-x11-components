@@ -751,6 +751,35 @@ metric(
 );
 
 metric(
+  "an alternate's name is an identifier, read with its escapes on both sides and matched in its case",
+  async () => {
+    // CSS Fonts 4, 6.9 (WPT's alternates-order): `\41 lTw` is `AlTw`, whose
+    // escape ends at a space the value's white space is not, and an
+    // identifier past ASCII is one too; `ALTW` is no `AlTw`
+    const { node } = await render(
+      '<style>@font-feature-values f { @styleset { AlTw: 5; \\62 eta: 6; \u00e9t\u00e9: 7 } }' +
+        ' p { font-family: f, sans-serif }</style>' +
+        '<p id="a" style="font-variant-alternates: styleset(\\41 lTw)">1</p>' +
+        '<p id="b" style="font-variant-alternates: styleset(beta, \u00e9t\u00e9)">1</p>' +
+        '<p id="c" style="font-variant-alternates: styleset(ALTW)">1</p>',
+    );
+    const el = view(node);
+    type Spans = { lines: { runs: { span?: { features?: unknown } }[] }[] };
+    const features = (id: string) => {
+      const [line] = linesOf(el, id);
+      const layout = line.texts[0].layout as unknown as Spans;
+      return layout.lines[line.texts[0].layoutLine].runs[0].span?.features;
+    };
+    assert.deepStrictEqual(features('a'), { ss05: 1 });
+    assert.deepStrictEqual(features('b'), { ss06: 1, ss07: 1 });
+    assert.strictEqual(features('c'), undefined);
+    const style = (id: string) =>
+      (boxOf(el, id) as unknown as { style: ComputedStyle }).style;
+    assert.strictEqual(style('a').fontVariantAlternates, 'styleset(AlTw)');
+  },
+);
+
+metric(
   "a document's faces are asked for before its layout sets text in them",
   async () => {
     // a `th` at 600 is none of the four faces a family is warmed in, and its

@@ -18,7 +18,7 @@ import type { Element } from 'domhandler';
 
 import { parseMath, parseMathNumberWith } from './calc.js';
 import { hasRandom, validRandoms } from './random.js';
-import { specifiedValue } from './specified.js';
+import { specifiedValue, unescapeIdent } from './specified.js';
 import { resolveUrl } from '../url.js';
 import { parseContainerPrelude } from './containers.js';
 import type { ContainerQuery } from './containers.js';
@@ -293,7 +293,7 @@ function parseFeatureValues(
     for (const declaration of m[2].split(';')) {
       const at = declaration.indexOf(':');
       if (at < 0) continue;
-      const name = declaration.slice(0, at).trim();
+      const name = unescapeIdent(declaration.slice(0, at).trim());
       const words = declaration
         .slice(at + 1)
         .trim()

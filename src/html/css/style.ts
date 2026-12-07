@@ -173,6 +173,8 @@ import {
 import type { RangeEdge, TimelineTriggers, TriggerScope } from './triggers.js';
 import { absoluteImageText } from './image-text.js';
 import {
+  serializeIdent,
+  unescapeIdent,
   viewTransitionClass,
   viewTransitionGroup,
   viewTransitionName,
@@ -9935,10 +9937,16 @@ const EAST_ASIAN: UnsaidFont = {
     ),
 };
 
+/** An identifier, its escapes and its letters past ASCII among them (CSS
+ *  Syntax 3, 4.3.10), as a value in lower case writes one. */
+const ESCAPE = String.raw`\\(?:[0-9a-f]{1,6}[ \t\n\r\f]?|[^\n\r\f0-9a-f])`;
+const IDENT = String.raw`(?:--|-?(?:[a-z_]|[^\x00-\x7f]|${ESCAPE}))(?:[-\w]|[^\x00-\x7f]|${ESCAPE})*`;
+
 /** One word of a `font-variant-alternates` (CSS Fonts 4, 6.8): only two of
- *  its functions take a list. */
-const ALTERNATE =
-  /^(?:historical-forms|(?:stylistic|swash|ornaments|annotation)\(\s*-?[a-z_][-\w]*\s*\)|(?:styleset|character-variant)\(\s*-?[a-z_][-\w]*(?:\s*,\s*-?[a-z_][-\w]*)*\s*\))$/;
+ *  its functions take a list, and a name is any identifier. */
+const ALTERNATE = new RegExp(
+  String.raw`^(?:historical-forms|(?:stylistic|swash|ornaments|annotation)\(\s*${IDENT}\s*\)|(?:styleset|character-variant)\(\s*${IDENT}(?:\s*,\s*${IDENT})*\s*\))$`,
+);
 
 const ALTERNATES: UnsaidFont = {
   bit: 2,
@@ -10346,15 +10354,20 @@ function eastAsianFeatures(value: string): string {
 }
 
 /** A `font-variant-alternates` value with its functions' names in lower
- *  case and the names in them as written, which a `@font-feature-values`
- *  rule's are matched to. */
+ *  case and the names in them in their case, their escapes read and
+ *  written as an identifier is serialized: what a `@font-feature-values`
+ *  rule's are matched to. Taken out with the white space around them, an
+ *  escape's terminating space made `\41 bc` U+41BC. */
 function alternatesText(value: string): string {
   return splitValue(value.trim())
     .map((word) => {
       const at = word.indexOf('(');
-      return at < 0
-        ? word.toLowerCase()
-        : word.slice(0, at).toLowerCase() + word.slice(at).replace(/\s+/g, '');
+      if (at < 0) return word.toLowerCase();
+      const names = word
+        .slice(at + 1, word.lastIndexOf(')'))
+        .split(',')
+        .map((name) => serializeIdent(unescapeIdent(name.trim())));
+      return `${word.slice(0, at).toLowerCase()}(${names.join(',')})`;
     })
     .join(' ');
 }
@@ -10403,7 +10416,7 @@ export function settleAlternates(
     const m = /^([a-z-]+)\((.*)\)$/.exec(word);
     if (!m) continue;
     const [, fn, args] = m;
-    const names = args.split(',');
+    const names = args.split(',').map(unescapeIdent);
     if (fn === 'styleset') {
       for (const name of names) {
         for (const n of find('styleset', name) ?? []) {
