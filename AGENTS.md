@@ -8177,6 +8177,8 @@ A rule's `style` reads, sets and serializes them through it (`faceDeclarations` 
 `unicode-range` is read over the tokens a tokenizer makes of it (`urangesOf`, CSS Syntax 3, 7.1), never over its text: `u+0a` is an identifier and a dimension, `u+1e-20` a number in scientific notation, and a comment may stand between any two.
 The cascade loads faces by `parseFontFace`, which takes more than the grammar does.
 So **anything new a face is matched or loaded by is read in `parseFontFace`, and anything new a page reads of a rule goes through the grammar**, or the two come apart in what a page is told.
+`@font-feature-values` is the same pair: the cascade sets text by `parseFeatureValues`, and `CSSFontFeatureValuesRule` reads, serializes and writes the rule by `css/feature-values-rule.ts`, which merges a type's blocks, a name keeping its first place and its last value, and writes the types in the CSSOM's order after `font-display`.
+A map's `set`, `delete` and `clear` write the rule again in its sheet (`replaceRule`), so the cascade reads what a page set.
 
 **`font` reads what the shorthand can say, and nothing where it cannot.**
 `fontText` (`computed.ts`) writes it from what `font-family` and `font-size`

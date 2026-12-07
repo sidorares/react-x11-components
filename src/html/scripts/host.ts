@@ -266,6 +266,13 @@ import {
   counterStyleNameAllowed,
   counterStyleRuleParts,
 } from '../css/counter-styles.js';
+import {
+  featureValuesCount,
+  featureValuesFamilies,
+  featureValuesParts,
+  featureValuesText,
+} from '../css/feature-values-rule.js';
+import type { FeatureValuesParts } from '../css/feature-values-rule.js';
 import { forgivenSelector, TWO_HAS } from '../css/forgiving.js';
 import {
   absoluteUrls,
@@ -8109,6 +8116,21 @@ export class DomHost {
       // an `@counter-style` rule's text read as its `CSSCounterStyleRule`
       // reads it (CSS Counter Styles 3, 9): its name and its descriptors,
       // each serialized, or null where its name is no counter style's
+      // an `@font-feature-values` rule's parts, as JSON, or null where it
+      // is no rule (`feature-values-rule.ts`)
+      case 'featureValues': {
+        const parts = featureValuesParts(text(a));
+        return parts === null ? null : JSON.stringify(parts);
+      }
+      // a rule's text from its parts, as the CSSOM serializes it
+      case 'featureValuesText':
+        return featureValuesText(JSON.parse(text(a)) as FeatureValuesParts);
+      // a prelude's families as a list serializes them, or null
+      case 'featureValuesFamilies':
+        return featureValuesFamilies(text(a));
+      // whether a feature type takes as many numbers
+      case 'featureValuesCount':
+        return featureValuesCount(text(a), Number(b));
       case 'counterStyle': {
         const rule = text(a);
         const open = rule.indexOf('{');
