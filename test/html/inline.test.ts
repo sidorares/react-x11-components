@@ -111,6 +111,31 @@ metric('line-height: 0 lays lines on top of each other', async () => {
   );
 });
 
+metric(
+  'a box an embedding or an isolate opens is as tall as its line height says, whatever face its text falls back to',
+  async () => {
+    // the controls `unicode-bidi` opens a box's text with are no box's
+    // text, and its line is its boxes' height, as one with none is: a
+    // `::marker`'s isolate around a bullet in a fallback face made its
+    // line that face's height (WPT's counter-style-at-rule)
+    const p = (inner: string) =>
+      `<p id="p" style="line-height:21px;font-size:14px;margin:0">${inner}</p>`;
+    for (const [label, source] of [
+      ['plain', p('\u2023')],
+      ['isolate', p('<span style="unicode-bidi:isolate">\u2023</span>')],
+      ['embed', p('<span style="unicode-bidi:embed">\u2023</span>')],
+      [
+        'an inside marker',
+        '<ol style="list-style:inside;line-height:21px;font-size:14px;' +
+          'margin:0;padding:0;list-style-type:\'\u2023\'"><li id="p"></li></ol>',
+      ],
+    ]) {
+      const { node } = await render(source);
+      assert.strictEqual(boxOf(view(node), 'p').height, 21, label);
+    }
+  },
+);
+
 test('white space collapses across elements, and not at a line start', async () => {
   const text = async (source: string) =>
     (
