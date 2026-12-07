@@ -255,6 +255,62 @@ test('a page that cancels a copy and writes nothing leaves the clipboard as it w
   assert.deepEqual(clipboard.data, { 'text/plain': 'before' });
 });
 
+test("a copy no listener takes puts a text area's selection on the clipboard, whatever the Clipboard API is allowed, and a paste puts it back", async () => {
+  // WPT's input-events/textarea-insertfrompaste-type-inputevent-data: the
+  // copy was core's alone, onto core's clipboard, and read no text area's
+  // selection, so the paste from the host's clipboard put nothing in
+  const clipboard = memoryClipboard();
+  const shown = await page(
+    `<textarea id=t>Copying and pasting</textarea><script>
+      const t = document.getElementById('t');
+      t.addEventListener('input', (e) => console.log('input', e.inputType, JSON.stringify(e.data), JSON.stringify(t.value)));
+      t.focus(); t.setSelectionRange(0, 7);
+    </script>`,
+    { clipboard, permissions: permissions({ 'clipboard-write': 'denied' }) },
+  );
+  await shown.settle();
+  await shown.chord('c');
+  await shown.settle();
+  assert.deepEqual(clipboard.data, { 'text/plain': 'Copying' });
+  shown.handle.evaluate?.(`t.setSelectionRange(19, 19)`);
+  await shown.settle();
+  await shown.chord('v');
+  assert.equal(
+    await shown.until('input'),
+    'insertFromPaste "Copying" "Copying and pastingCopying"',
+  );
+});
+
+test("a page's own copy writes nothing: a copy it dispatches, under a gesture or not, and execCommand with no gesture", async () => {
+  // what a copy leaves goes to the clipboard only as the user agent's
+  // action, at a chord the host told or a command under a gesture: the
+  // write that takes no clipboard-write permission (`id` 0) is reached
+  // from nothing a page dispatches
+  const clipboard = memoryClipboard({ 'text/plain': 'before' });
+  const shown = await page(
+    `<textarea id=t>Copying</textarea><script>
+      const t = document.getElementById('t');
+      t.focus(); t.select();
+      document.addEventListener('copy', (e) => {
+        if (e.clipboardData) e.clipboardData.setData('text/plain', 'from the page');
+        e.preventDefault();
+      });
+      const own = () => document.dispatchEvent(new ClipboardEvent('copy', {
+        bubbles: true, cancelable: true, clipboardData: new DataTransfer(),
+      }));
+      own();
+      console.log('command', document.execCommand('copy'));
+      document.addEventListener('mouseup', () => { own(); console.log('dispatched'); });
+    </script>`,
+    { clipboard, permissions: permissions({ 'clipboard-write': 'denied' }) },
+  );
+  assert.equal(await shown.until('command'), 'false');
+  await shown.press();
+  await shown.until('dispatched');
+  await shown.settle();
+  assert.deepEqual(clipboard.data, { 'text/plain': 'before' });
+});
+
 test('a paste no listener takes goes into the field at its selection, with beforeinput and input', async () => {
   const clipboard = memoryClipboard({ 'text/plain': 'pasted\nnext' });
   const shown = await page(

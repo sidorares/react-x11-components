@@ -18448,12 +18448,18 @@ export class DomHost {
     // key the host saw
     const writes =
       what === 'read' ? null : this._permissionState('clipboard-write');
+    // a write with no promise (`id` 0) is what a `copy` or a `cut` left, the
+    // user agent's own action at the user's chord or command, which no
+    // permission of the Clipboard API's gates: a press or a key the host
+    // saw is all it takes
     const refused =
       writes === null
         ? !this._clipboardGranted &&
           this._permissionState('clipboard-read') !== 'granted'
-        : writes === 'denied' ||
-          (writes !== 'granted' && !this._transientlyActive());
+        : !id
+          ? !this._transientlyActive()
+          : writes === 'denied' ||
+            (writes !== 'granted' && !this._transientlyActive());
     if (refused) {
       tell(
         false,

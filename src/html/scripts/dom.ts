@@ -56518,8 +56518,11 @@ export function installDom(
    *  drawn, white space collapsed and lines broken, since that is what a
    *  user selected and what a copy of it is (5.3.1). */
   const selectedTextIn = (at: Any): string => {
-    const field = at?.localName === 'textarea' || at?.localName === 'input';
-    if (field && selects(at)) {
+    // a text area's, which has no `type` `selects` knows, as an input's
+    if (
+      at?.localName === 'textarea' ||
+      (at?.localName === 'input' && selects(at))
+    ) {
       return at.value.slice(at.selectionStart ?? 0, at.selectionEnd ?? 0);
     }
     // `_range` first: it tells the host of a selection this realm made
@@ -56634,6 +56637,14 @@ export function installDom(
       const text = selectedTextIn(at);
       if (text) CLIP.write([{ t: 'text/plain', s: text }]);
       return false;
+    }
+    // core's own copy, and its cut from a field, put what is selected on
+    // core's clipboard, and a paste reads the host's where it has one
+    // (`offered`): what is selected goes there too, or a copy and a paste
+    // in the page moved nothing
+    if (hasClipboard()) {
+      const text = selectedTextIn(at);
+      if (text) CLIP.write([{ t: 'text/plain', s: text }]);
     }
     return true;
   };
