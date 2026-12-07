@@ -953,6 +953,70 @@ test("a face's font-feature-settings sets its text, under the features the text'
   assert.strictEqual(seen[1], seen[2]);
 });
 
+test('letters spaced apart take no optional ligature a face or a variant asks for, and the settings still give one', () => {
+  // CSS Fonts 4, 6.12: default < @font-face < font-variant < letter-spacing
+  // < font-feature-settings (WPT's font-feature-resolution-001 and -002);
+  // the engine turns them off under the features it is handed, so what it
+  // is handed has to say so
+  const style = (fields: Partial<ComputedStyle>) =>
+    ({
+      fontVariantNumeric: '',
+      fontVariantCaps: '',
+      fontVariantLigatures: 'liga=1,clig=1,dlig=1',
+      fontVariantPosition: '',
+      fontKerning: '',
+      fontFeatureSettings: '',
+      ...fields,
+    }) as ComputedStyle;
+  assert.deepStrictEqual(featuresOf(style({})), {
+    liga: 1,
+    clig: 1,
+    dlig: 1,
+  });
+  assert.deepStrictEqual(featuresOf(style({ letterSpacing: 2 })), {
+    liga: 0,
+    clig: 0,
+    dlig: 0,
+  });
+  assert.deepStrictEqual(
+    featuresOf(style({ letterSpacing: 2, fontFeatureSettings: 'dlig=1' })),
+    { liga: 0, clig: 0, dlig: 1 },
+  );
+  const seen: unknown[] = [];
+  const engine = {
+    layout(content: { features?: unknown }[]) {
+      seen.push(...content.map((r) => r.features));
+      return { lines: [], width: 0, height: 0 };
+    },
+    match() {
+      throw new Error('unasked');
+    },
+  } as unknown as FontsLike;
+  const face = Object.freeze({ liga: 1, ss01: 1 });
+  const laid = fontAxes(engine, {
+    active: true,
+    ranged: false,
+    setting: () => ({ family: 'a', variations: null, features: face }),
+    primary: (list: string) => list,
+    forText: (list: string) => list,
+  });
+  const settings = Object.freeze({ liga: 1 });
+  laid.layout(
+    [
+      { text: 'fi', family: 'a' },
+      { text: 'fi', family: 'a', letterSpacing: 2 },
+      { text: 'fi', family: 'a', letterSpacing: 2 },
+      { text: 'fi', family: 'a', letterSpacing: 2, features: settings },
+    ],
+    {},
+    {},
+  );
+  assert.strictEqual(seen[0], face);
+  assert.deepStrictEqual(seen[1], { liga: 0, ss01: 1 });
+  assert.strictEqual(seen[1], seen[2], 'one object a face');
+  assert.deepStrictEqual(seen[3], { liga: 1, ss01: 1 });
+});
+
 test("an oblique sets a face's slnt axis at its angle held to the rule, an italic its ital axis, and the rule's font-variation-settings goes over both", async () => {
   // css-fonts/variations/slnt-variable, font-slant-1, ital-variable and
   // font-face-style-*-variable, font-variation-settings-descriptor-*: since

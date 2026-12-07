@@ -9271,11 +9271,15 @@ export function featuresOf(
   ) {
     return null;
   }
-  const key = `${kerning}|${ligatures}|${numeric}|${caps}|${position}|${eastAsian}|${alternates}|${settings}`;
+  // letters spaced apart take no optional ligature, over what
+  // `font-variant-ligatures` asks and under `font-feature-settings` (CSS
+  // Fonts 4, 6.12; CSS Text 3, 8.2)
+  const spaced = !!ligatures && !!style.letterSpacing;
+  const key = `${kerning}|${ligatures}|${numeric}|${caps}|${position}|${eastAsian}|${alternates}|${settings}|${spaced}`;
   let features = FEATURES.get(key);
   if (!features) {
     const out: Record<string, number> = {};
-    for (const part of [
+    const parts = [
       kerning,
       ligatures,
       numeric,
@@ -9284,11 +9288,18 @@ export function featuresOf(
       eastAsian,
       alternates,
       settings,
-    ]) {
+    ];
+    for (let i = 0; i < parts.length; i += 1) {
+      const part = parts[i];
       if (!part) continue;
       for (const pair of part.split(',')) {
         const at = pair.indexOf('=');
-        out[pair.slice(0, at)] = Number(pair.slice(at + 1));
+        const tag = pair.slice(0, at);
+        // `ligatures` is the second part
+        out[tag] =
+          spaced && i === 1 && OPTIONAL_LIGATURES.has(tag)
+            ? 0
+            : Number(pair.slice(at + 1));
       }
     }
     features = Object.freeze(out);
@@ -9298,6 +9309,15 @@ export function featuresOf(
 }
 
 const FEATURES = new Map<string, Readonly<Record<string, number>>>();
+
+/** The ligatures a reader can do without, which letter spacing turns off
+ *  (CSS Text 3, 8.2): `rlig` and the joining forms stay. */
+export const OPTIONAL_LIGATURES: ReadonlySet<string> = new Set([
+  'liga',
+  'clig',
+  'dlig',
+  'hlig',
+]);
 
 /** A run of `text` in `style`: its face, its ink and its rules. Every
  *  paint field of a run of the document's text is this function's, which
