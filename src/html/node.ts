@@ -275,6 +275,7 @@ import {
   NO_SNAP_ALIGN,
   copyStyle,
   inherit,
+  physicalDeclarations,
   preferredSchemeOf,
   sameComputedOverflow,
   sameValue,
@@ -20059,6 +20060,18 @@ export class HtmlViewNode extends Node {
             ? f.computed
             : f.offset.pct / 100;
     const animated = new Set<string>();
+    // a logical property is listed as the physical ones it stands for in
+    // the element's writing mode and direction, as a shorthand would be as
+    // its longhands (CSS Logical Properties 1, 4)
+    const writing = this._styleOf(element);
+    const declared = (d: Declaration): [string, string][] =>
+      (writing &&
+        physicalDeclarations(
+          d.prop,
+          d.value,
+          writing.direction === 'rtl',
+          writing.writingMode,
+        )) || [[d.prop, d.value]];
     for (const frame of rule.frames) {
       const easing = frame.easing ?? animationEasing;
       for (const offset of frame.offsets) {
@@ -20076,8 +20089,10 @@ export class HtmlViewNode extends Node {
           frames.push(into);
         }
         for (const d of frame.declarations) {
-          into.values[d.prop] = d.value;
-          animated.add(d.prop);
+          for (const [prop, value] of declared(d)) {
+            into.values[prop] = value;
+            animated.add(prop);
+          }
         }
       }
       // a timeline offset's frame merged into an earlier one of the same
@@ -20100,8 +20115,10 @@ export class HtmlViewNode extends Node {
           values: { ...was?.values },
         };
         for (const d of frame.declarations) {
-          into.values[d.prop] = d.value;
-          if (progress) animated.add(d.prop);
+          for (const [prop, value] of declared(d)) {
+            into.values[prop] = value;
+            if (progress) animated.add(prop);
+          }
         }
         placed.push(into);
       }

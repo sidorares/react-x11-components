@@ -9405,6 +9405,19 @@ layer carries goes on one as an animation does (`liftOf`): one iteration
 from where it starts to where it ends, held at its start through its
 delay.
 
+**A logical property runs on the physical ones it stands for, by the
+element's writing mode and direction** (CSS Logical Properties 1, 4). A
+`@keyframes` and a script's effect are tracked by physical name for the
+element (`tracksFor`), so `block-size` at 0 and `height` at 1 are one track
+of `height`, and a transition's list is read for its fields the same way
+(`transitionFields`, kept by the writing mode only where the list names a
+logical property). A frame's values are its style's, which its
+declarations come to in order, so in a script's keyframe a longhand goes
+after a shorthand and a physical property after a logical one
+(`precedence`, Web Animations 1, 5.3.4): `margin` wins over
+`margin-inline`. **Anything new that reads a rule's tracks for an element
+reads `tracksFor`**, never `tracksOf`, which keeps the names as written.
+
 **A colour runs in Oklab where either end is no legacy sRGB colour, and
 comes to an `oklab()`** (CSS Color 4, 12.4; `mixInOklab`, `inOklab`). A
 colour field holds sRGB and keeps the colour as written beside it

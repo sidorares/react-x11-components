@@ -551,6 +551,36 @@ test('under a parent whose inherited property is in transition, a child’s tran
   assert.strictEqual(doc.style('c').color, doc.style('p').color);
 });
 
+test('a transition of a logical property runs on the physical ones it stands for, by the element’s writing mode and direction', async (t) => {
+  // CSS Logical Properties 1, 4
+  const doc = await holding(
+    t,
+    '<style>div { width: 0; height: 0; margin: 0;' +
+      ' transition: margin-inline-start 160ms linear, block-size 160ms linear }' +
+      '.on { margin-inline-start: 100px; block-size: 100px }' +
+      '#b { direction: rtl; writing-mode: vertical-rl }</style>' +
+      '<div id="a"></div><div id="b"></div>',
+  );
+  for (const id of ['a', 'b']) {
+    findById(doc.el.document, id)!.attribs.class = 'on';
+  }
+  doc.el.touchDocument();
+  await act();
+  await doc.at(animationClock.now() + 80);
+  const a = doc.style('a');
+  assert.deepStrictEqual(
+    [a.height, a.width, a.marginLeft, a.marginRight],
+    [50, 0, 50, 0],
+    'down the page, from the left',
+  );
+  const b = doc.style('b');
+  assert.deepStrictEqual(
+    [b.width, b.height, b.marginBottom, b.marginTop],
+    [50, 0, 50, 0],
+    'across, from the bottom',
+  );
+});
+
 test('a starting style is what an element not drawn before transitions from: at the first style, and shown from display: none, but not where it comes to none, nor what no starting rule reaches', async (t) => {
   // CSS Transitions 2, 3.1
   const doc = await holding(

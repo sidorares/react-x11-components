@@ -136,7 +136,6 @@ import {
   restingFrames,
   spanAt,
   steepest as steepestOf,
-  tracksOf,
 } from './animation.js';
 import type { Animations } from './animation.js';
 import type { Keyframe } from './parse.js';
@@ -169,6 +168,7 @@ import {
   noteAnimated,
   noteSettled,
   settledOf,
+  tracksFor,
   transferTransitioned,
   transitionedCustom,
   transitionsDisplay,
@@ -11170,7 +11170,7 @@ export class Cascade {
         style.animationRangeStart,
         style.animationRangeEnd,
       );
-      animated = fieldsAnimatedBy(samples);
+      animated = fieldsAnimatedBy(samples, style);
       if (samples) {
         layers = this._animatedDeclarations(
           el,
@@ -11226,7 +11226,7 @@ export class Cascade {
         );
         unchanged = this._unchangedFor;
         layers = layers ? [...layers, ...declarations] : declarations;
-        const fields = fieldsAnimatedBy(sampling.samples)!;
+        const fields = fieldsAnimatedBy(sampling.samples, under)!;
         animated = animated ? new Set([...animated, ...fields]) : fields;
       }
       timeline?.noteScripts(el, target!, sampling, timeline.now + unchanged);
@@ -11531,7 +11531,11 @@ export class Cascade {
       const { rule, progress, easing } = sample;
       const declarations: Declaration[] = [];
       const lastFrame = rule.frames[rule.frames.length - 1] ?? null;
-      for (const [prop, frames] of tracksOf(rule)) {
+      for (const [prop, frames] of tracksFor(
+        rule,
+        base.direction === 'rtl',
+        base.writingMode,
+      )) {
         const span = spanAt(frames, progress, easing);
         const { from, to, q } = span;
         // a registered custom property of a type that interpolates runs
