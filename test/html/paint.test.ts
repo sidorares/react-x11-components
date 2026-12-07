@@ -2001,6 +2001,34 @@ metric(
 );
 
 metric(
+  "a layer's mask-mode is over the mask-type a rule gives the <mask>",
+  async () => {
+    // CSS Masking 1, 7.3: `luminance` and `alpha` are the layer's whatever
+    // the mask's type; the rule's type was laid over the mode the copy was
+    // made with, and a black opaque mask under `luminance` showed the box
+    // (WPT mask-mode-to-mask-type)
+    const { result } = await renderWithBytes(
+      '<style>body{margin:0;background:#ffffff}div{width:40px;height:20px;' +
+        'background:#ff0000}#l{mask-image:url(#a);mask-mode:luminance}' +
+        '#a{mask-type:alpha}#k{mask-image:url(#b);mask-mode:alpha}' +
+        '#b{mask-type:luminance}</style><div id="l"></div><div id="k"></div>' +
+        `<svg ${SVG_NS} width="0" height="0">` +
+        '<mask id="a"><rect width="40" height="20" fill="#000000"/></mask>' +
+        '<mask id="b"><rect width="40" height="20" fill="#000000"/></mask>' +
+        '</svg>',
+      {},
+    );
+    const ctx = result.ctx;
+    await expectPixel(ctx, 20, 10, '#ffffff', {
+      message: 'luminance over an alpha mask: black hides the box',
+    });
+    await expectPixel(ctx, 20, 30, '#ff0000', {
+      message: 'alpha over a luminance mask: opaque shows it',
+    });
+  },
+);
+
+metric(
   "a mask layer of mask-mode luminance is its image's luminance",
   async () => {
     // CSS Masking 1, 7.3: luminance times alpha, where every layer was taken
