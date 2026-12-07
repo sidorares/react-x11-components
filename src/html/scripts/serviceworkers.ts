@@ -177,6 +177,11 @@ export function installServiceWorkers(
       return this._state;
     }
     postMessage(message: Any, transfer?: Any): void {
+      if (!arguments.length) {
+        throw new TypeError(
+          "Failed to execute 'postMessage' on 'ServiceWorker': 1 argument required, but only 0 present.",
+        );
+      }
       if (this._state === 'redundant') {
         throw new DOMException(
           "Failed to execute 'postMessage' on 'ServiceWorker': ServiceWorker is in redundant state.",
@@ -1093,6 +1098,11 @@ export function installServiceWorkers(
       return this._view.frameType;
     }
     postMessage(message: Any, transfer?: Any): void {
+      if (!arguments.length) {
+        throw new TypeError(
+          "Failed to execute 'postMessage' on 'Client': 1 argument required, but only 0 present.",
+        );
+      }
       const later: Array<() => void> = [];
       const across = acrossTo(`c${this._view.id}`);
       const text = D.serializeClone(message, undefined, {

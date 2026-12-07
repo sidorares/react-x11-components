@@ -225,8 +225,15 @@ export function installWindows(deps: WindowDeps): WindowInternals {
       call('windowFocus', id);
     },
     blur() {},
-    // nothing to hear it, as a window that has gone has nothing
-    postMessage() {},
+    // nothing to hear it, as a window that has gone has nothing; but its
+    // message is required all the same (WebIDL)
+    postMessage(...args: unknown[]) {
+      if (!args.length) {
+        throw new TypeError(
+          "Failed to execute 'postMessage' on 'Window': 1 argument required, but only 0 present.",
+        );
+      }
+    },
   });
 
   const proxyOf = (id: number): Any => {
