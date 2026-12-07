@@ -14,6 +14,7 @@ import {
   renderX11,
   screen,
   waitFor,
+  waitForPixel,
 } from 'react-x11/test';
 import type { DrawnNode } from 'react-x11';
 import type { Context2D } from 'react-x11/node';
@@ -1105,6 +1106,59 @@ metric(
       tolerance: 3,
       message: 'the block, at a quarter',
     });
+  },
+);
+
+metric(
+  "an inline element's filter is drawn over a block that broke it and a float in it",
+  async () => {
+    // Filter Effects 1, 2: the filter is of all the element holds, which is
+    // on its lines but for these, each painted by its own box: both were
+    // drawn as they are (WPT's filtered-inline-applies-to-block, -to-float)
+    const { result } = await render(
+      '<style>body{margin:0;background:#ffffff}span{filter:invert(1)}' +
+        'div{width:20px;height:20px;background:#ff0000}</style>' +
+        '<span><div id="b"></div></span>' +
+        '<span><div id="f" style="float:left"></div></span>',
+    );
+    await waitForPixel(result.ctx, 10, 10, '#00ffff', {
+      message: 'the block, inverted',
+    });
+    await waitForPixel(result.ctx, 10, 30, '#00ffff', {
+      message: 'the float, inverted',
+    });
+  },
+);
+
+metric(
+  'a hover that changes the filter of an inline element builds what took it again',
+  async () => {
+    // the block and the float took the filter when the boxes were built
+    // (`lendFilter`), and are no boxes a restyle of the element reaches
+    const { result, node } = await render(
+      '<style>body{margin:0;background:#ffffff}span{filter:invert(1)}' +
+        'span:hover{filter:grayscale(1)}div{width:20px;height:20px;' +
+        'background:#ff0000}</style>' +
+        '<span><div id="b"></div></span>' +
+        '<span><div id="f" style="float:left"></div></span>',
+    );
+    const el = view(node);
+    for (const [id, y] of [
+      ['b', 10],
+      ['f', 30],
+    ] as const) {
+      el.setHover(...pointIn(el, id));
+      const hovered = await snapshot(result, el);
+      assert.strictEqual(
+        bytesApart(hovered, await rebuilt(result, el)),
+        0,
+        `#${id}: not the pixels a build draws`,
+      );
+      await expectPixel(result.ctx, 10, y, '#363636', {
+        tolerance: 3,
+        message: `#${id}: red, greyed`,
+      });
+    }
   },
 );
 
