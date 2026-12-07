@@ -1551,6 +1551,59 @@ test('no backdrop is made where the box hides it, or no surface runs the filter'
   );
 });
 
+test("an opaque colour hides a box's backdrop only where it is painted in the whole border box", async () => {
+  // Filter Effects 2, 3: the backdrop is cut to the border box whatever the
+  // background's clip, so a colour in the padding or the content box leaves
+  // it to be seen round that (WPT's backdrop-filter-with-background-clip-*)
+  for (const [clip, makes] of [
+    ['border-box', false],
+    ['padding-box', true],
+    ['content-box', true],
+    ['content-box, border-box', false],
+    ['border-box, content-box', true],
+  ] as const) {
+    const layers = clip.includes(',') ? 'url(none.png), #ffffff' : '#ffffff';
+    const { node } = await render(
+      GLASS.replace(
+        'background: rgba(255, 255, 255, 0.5)',
+        `background: ${layers}; background-clip: ${clip};` +
+          ' border: 10px solid transparent; padding: 10px',
+      ),
+    );
+    const made: Recorded[] = [];
+    await fillsOf(view(node), undefined, { surface: recordingSurfaces(made) });
+    assert.strictEqual(made.length > 0, makes, `under ${clip}`);
+    cleanup();
+  }
+});
+
+test("a box's backdrop is cut to its border box on whole pixels, as its background is", async () => {
+  // a box half a pixel down drew half a row of its backdrop over what was
+  // above it, where its background starts a row lower (WPT's
+  // backdrop-filter-plus-will-change-opacity)
+  const { node } = await render(
+    GLASS.replace('left: 20px; top: 10px;', 'left: 20.4px; top: 10.6px;')
+      .replace('border-radius: 20px;', '')
+      .replace('rgba(255, 255, 255, 0.5)', 'none'),
+  );
+  const ops: PaintOp[] = [];
+  await fillsOf(view(node), ops, { surface: recordingSurfaces([]) });
+  const clips = ops.filter((o) => o.op === 'clip');
+  const images = ops.filter((o) => o.op === 'image');
+  assert.ok(images.length > 0, 'the backdrop is drawn');
+  assert.ok(
+    clips.some(
+      (o) =>
+        o.op === 'clip' &&
+        o.x === 20 &&
+        o.y === 11 &&
+        o.w === 200 &&
+        o.h === 100,
+    ),
+    'cut to the pixels its edges fall nearest',
+  );
+});
+
 test("a box's backdrop holds the backdrop of a box with one painted before it, made once a paint", async () => {
   const { node } = await render(
     GLASS.replace(
