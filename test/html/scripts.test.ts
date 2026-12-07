@@ -10641,8 +10641,11 @@ test('a selection takes a range in a shadow tree of its document, and none of an
       'r.push(s.rangeCount, s.getRangeAt(0) === range, s.anchorNode === span.firstChild, s.toString());' +
       's.collapse(span.firstChild, 3); r.push(s.rangeCount, s.anchorOffset, s.isCollapsed);' +
       's.setBaseAndExtent(span.firstChild, 2, span.firstChild, 0); r.push(s.direction, s.toString());' +
-      // a base and an extent in two trees are one range of neither
-      's.setBaseAndExtent(span.firstChild, 0, document.getElementById("t").firstChild, 2); r.push(s.toString());' +
+      // a base and an extent in two trees: the range collapses at the
+      // second, and the composed range keeps both (Selection API)
+      's.setBaseAndExtent(span.firstChild, 0, document.getElementById("t").firstChild, 2);' +
+      'var c = s.getComposedRanges({ shadowRoots: [root] })[0];' +
+      'r.push(s.isCollapsed, c.startContainer === span.firstChild, c.endOffset);' +
       's.removeAllRanges();' +
       'var other = document.implementation.createHTMLDocument("");' +
       'var far = other.createRange(); far.selectNodeContents(other.body);' +
@@ -10653,7 +10656,7 @@ test('a selection takes a range in a shadow tree of its document, and none of an
   );
   assert.equal(
     await settled(doc, 'out', (t) => t !== ''),
-    '1|true|true|b|1|3|true|backward|ab|ab|0|TypeError',
+    '1|true|true|b|1|3|true|backward|ab|true|true|2|0|TypeError',
   );
 });
 
