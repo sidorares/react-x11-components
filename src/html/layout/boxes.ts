@@ -7705,7 +7705,13 @@ function breakInlines(box: Box): void {
   let next: Box[] | null = null;
   for (let i = 0; i < box.children.length; i += 1) {
     const child = box.children[i];
-    if (child.kind === 'inline') filterFloats(child, null);
+    if (child.kind === 'inline') {
+      const lent: [Box, FilterFunction[]][] = [];
+      filterFloats(child, null, lent);
+      if (lent.length && !placesOutside(child)) {
+        for (const [float, filter] of lent) lendFilter(float, filter);
+      }
+    }
     const pieces =
       child.kind === 'inline' && holdsBlock(child) ? breakAround(child) : null;
     if (!pieces) {
@@ -7797,7 +7803,13 @@ function breakAround(inline: Box): Box[] | null {
     }
   }
   const filter = inline.style.filter;
-  if (filter !== null) for (const block of blocks) lendFilter(block, filter);
+  if (
+    filter !== null &&
+    !blocks.some(placesOutside) &&
+    !pieces.some(placesOutside)
+  ) {
+    for (const block of blocks) lendFilter(block, filter);
+  }
   return out;
 }
 
@@ -7815,15 +7827,44 @@ function lendFilter(box: Box, filter: FilterFunction[]): void {
   box.style = style;
 }
 
-/** The floats an inline box holds, at any depth of inline box, each lent
- *  the filters of the inline boxes around it (`lendFilter`). */
-function filterFloats(inline: Box, around: FilterFunction[] | null): void {
+/** The floats an inline box holds, at any depth of inline box, each with
+ *  the filters of the inline boxes around it, to be lent them
+ *  (`lendFilter`). */
+function filterFloats(
+  inline: Box,
+  around: FilterFunction[] | null,
+  lent: [Box, FilterFunction[]][],
+): void {
   const own = inline.style.filter;
   const here = own ? (around ? [...own, ...around] : own) : around;
   for (const child of inline.children) {
-    if (child.kind === 'inline') filterFloats(child, here);
-    else if (here && child.isFloat) lendFilter(child, here);
+    if (child.kind === 'inline') filterFloats(child, here, lent);
+    else if (here && child.isFloat) lent.push([child, here]);
   }
+}
+
+/**
+ * Whether a box holds something positioned that a box outside it places:
+ * an absolute box with nothing positioned between, or a fixed one, taken
+ * for placed outside whatever is between. What an inline box with a filter
+ * places is its own layer, painted with it (CSS 2.1 10.1, item 4), and a
+ * block or a float lent the filter is a layer of what is around the inline
+ * box, painted after it and over what it places: so where the inline box
+ * places something, nothing it holds is lent the filter, and all of it is
+ * drawn as it was.
+ */
+function placesOutside(box: Box): boolean {
+  const stack: [Box, boolean][] = [[box, false]];
+  for (let at = stack.pop(); at; at = stack.pop()) {
+    const [holder, positioned] = at;
+    for (const child of holder.children) {
+      const position = child.style.position;
+      if (position === 'fixed') return true;
+      if (position === 'absolute' && !positioned) return true;
+      stack.push([child, positioned || position !== 'static']);
+    }
+  }
+  return false;
 }
 
 /** Whether a style names an image for its box to be drawn with: a

@@ -1131,6 +1131,31 @@ metric(
 );
 
 metric(
+  'a filtered inline element that places something positioned lends its filter to nothing it holds',
+  async () => {
+    // WPT's css-break/out-of-flow-in-multicolumn-089: the fixed box is the
+    // inline box's layer, and the block lent the filter was a layer around
+    // the inline box, painted after it and over the fixed box
+    const { result } = await render(
+      '<style>body{margin:0;background:#ffffff}</style>' +
+        '<div style="column-count:2;column-fill:auto;column-gap:0;height:100px;width:100px;margin-left:-100px">' +
+        '<div style="height:200px"></div>' +
+        '<span style="filter:blur(0px)">' +
+        '<div style="height:200px;background:#ff0000"></div>' +
+        '<div style="height:800px"></div>' +
+        '<div style="position:absolute"><div style="height:400px"></div>' +
+        '<div style="position:fixed;top:0;left:0;width:50px;height:200px;background:#008000"></div>' +
+        '</div></span></div>',
+    );
+    for (const x of [25, 75]) {
+      await waitForPixel(result.ctx, x, 50, '#008000', {
+        message: `the fixed box, over the block, at ${x}`,
+      });
+    }
+  },
+);
+
+metric(
   'a hover that changes the filter of an inline element builds what took it again',
   async () => {
     // the block and the float took the filter when the boxes were built
