@@ -4861,6 +4861,20 @@ class Builder {
     ) {
       this._awaitingKind.push(el);
     }
+    // An element whose `content` is one image is replaced by it (CSS
+    // Content 3, 1): its picture is the image's and what it holds makes no
+    // boxes, an `<img>`'s own image as much as a `<div>`'s text. A control,
+    // a frame and a drawing keep what they are, as Blink's do.
+    const replacing =
+      Array.isArray(style.content) &&
+      (replaced === 'none' || tag === 'img') &&
+      !isMathMLElement(el)
+        ? replacingImage(style.content)
+        : null;
+    if (replacing) {
+      this._replaced(el, tag, 'image', style, into, replacing);
+      return;
+    }
     // A control the page draws is a box like any (`drawnControl`), and not
     // the palette's widget, whose look and size would be the window's.
     const drawn = replaced !== 'none' && drawnControl(el, style);
@@ -5165,6 +5179,9 @@ class Builder {
     replaced: ReplacedKind,
     style: ComputedStyle,
     into: Box,
+    /** The image its `content` replaces it with (`replacingImage`), which
+     *  it shows in place of any of its own. */
+    content: { url: string; density: number } | null = null,
   ): void {
     const box = new Box('replaced', el, style);
     box.replaced = replaced;
@@ -5183,6 +5200,27 @@ class Builder {
     this._lettered = letteredAfterFlow(flow, this._lettered, this._lettered);
     if (flow === 'atomic') this._abandonLetter();
 
+    if (content) {
+      // asked for, and built again as it arrives, as generated content's
+      // image is (`contentImages`); one that never comes takes no room, as
+      // a generated one does, its size its own once it is here
+      CONTENT_IMAGES.set(box, content.url);
+      const size = this._options.urlSize?.(content.url, style) ?? null;
+      this._contentImages.push({
+        url: content.url,
+        element: el,
+        sized: !!size,
+        box,
+      });
+      if (size) {
+        setIntrinsics(
+          box,
+          atDensity(size, content.density),
+          (this._options.scale ?? 1) * style.effectiveZoom,
+        );
+      } else box.intrinsic = { width: 0, height: 0, missing: 0, ratio: 0 };
+      return;
+    }
     if (replaced === 'image') {
       // Both sources are CSS pixels — an image pixel is one, and so is an
       // attribute — and the box is device, and zoomed as its lengths are
@@ -7421,6 +7459,18 @@ function inSelect(option: Element): boolean {
   let up = option.parent;
   if (up && isElement(up) && tagOf(up) === 'optgroup') up = up.parent;
   return !!up && isElement(up) && tagOf(up) === 'select';
+}
+
+/** The image an element's `content` replaces it with: one image and
+ *  nothing else (CSS Content 3, 1). */
+function replacingImage(
+  content: ContentItem[],
+): { url: string; density: number } | null {
+  if (content.length !== 1) return null;
+  const only = content[0];
+  return only.kind === 'url'
+    ? { url: only.url, density: only.density ?? 1 }
+    : null;
 }
 
 function replacedKind(el: Element, tag: string): ReplacedKind {

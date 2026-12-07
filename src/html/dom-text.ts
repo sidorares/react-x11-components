@@ -16,7 +16,15 @@ const isSpace = (c: number): boolean =>
  * in one of them: `inData` where the offset is the node's, else the
  * text's. Answers the offset in the other.
  */
-function walk(data: string, text: string, offset: number, inData: boolean) {
+function walk(
+  data: string,
+  text: string,
+  offset: number,
+  inData: boolean,
+  /** Past the white space collapsed away where the walk stops, to the
+   *  letter it is drawn before. */
+  pastCollapsed = false,
+) {
   let i = 0;
   let j = 0;
   while (inData ? i < offset : j < offset) {
@@ -48,6 +56,15 @@ function walk(data: string, text: string, offset: number, inData: boolean) {
     // a letter `text-transform` changed
     i += 1;
     j += 1;
+  }
+  while (
+    pastCollapsed &&
+    !inData &&
+    i < data.length &&
+    isSpace(data.charCodeAt(i)) &&
+    !(j < text.length && isSpace(text.charCodeAt(j)))
+  ) {
+    i += 1;
   }
   return inData ? Math.min(j, text.length) : Math.min(i, data.length);
 }
@@ -137,6 +154,9 @@ export function pointOfUnit(
   /** Where the place is a range's end: at the end of the text before it,
    *  where it is one text's end and the next's start. */
   end = false,
+  /** Where white space collapsed away is before the place, after it: a
+   *  line's start is at its first letter, as a caret moved there is. */
+  pastCollapsed = false,
 ): { node: Text; offset: number } | null {
   const list = tree.textNodes ?? [];
   // the last source that starts at or before the unit — before it, for an
@@ -153,5 +173,8 @@ export function pointOfUnit(
   if (!s) return list[0] ? { node: list[0].node, offset: 0 } : null;
   const text = textOf(tree, s);
   const into = Math.min(unit - s.start, text.length);
-  return { node: s.node, offset: walk(s.node.data, text, into, false) };
+  return {
+    node: s.node,
+    offset: walk(s.node.data, text, into, false, pastCollapsed && !end),
+  };
 }

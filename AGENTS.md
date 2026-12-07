@@ -2774,6 +2774,15 @@ browser. **Anything that looks for an element's generated box goes through
 not have: a read, `getAnimations()`, a lift and a frame's comparison each found
 none, and a frame that moved one repainted nothing.
 
+**An element whose `content` is one image is a replaced box of that image**
+(`replacingImage`, CSS Content 3, 1), an `<img>` as much as a `<div>`, and
+what it holds makes no boxes; a control, a frame and a drawing keep what they
+are, as Blink's do. Its image is in `CONTENT_IMAGES`, as a generated one's
+is, and is asked for and built again as it arrives through `contentImages`.
+So **anything that finds what a replaced image box shows asks
+`CONTENT_IMAGES` before the element's own source**, or an `<img>` replaced by
+its content draws its `src`.
+
 **`margin-trim` trims at the edges the flow already collapses at** (CSS
 Box 4, 3.3; `marginTrimOf`, read from the style's passive record). A block
 container that trims its start drops the collapsed top margin of each child
@@ -5170,6 +5179,19 @@ node asks `_holds`**, never `getRootNode() === document`. And **a range
 copied from another realm is not the object handed in**, so `getRangeAt(0)`
 answers this realm's copy, where a browser, whose nodes are one object
 whatever realm reads them, answers the same range.
+
+**`Selection.modify` by a line walks the lines the boxes hold, and a point is
+told which line it is on** (`lineAt`, `lineStep`, in `node.ts`). Two blocks'
+texts meet at one unit of the document's text, with nothing between them,
+so the end of one paragraph and the start of the next are one number:
+`movedPoint` works out from the DOM point whether it is a text's drawn end
+(`atEnd`), and `lineAt` prefers the line it ends or starts accordingly.
+**Anything new that finds a line from a unit says which side of a boundary
+it means**, or a caret at a paragraph's start moves from the paragraph
+before. A line is only compared with lines laid out in the same
+coordinates, those of the nearest box drawn through a matrix: a vertical
+frame's lines are across the page from where their numbers say, and a
+`vertical-lr` frame's run up its numbers (`reflectFrame`).
 
 **A `<link>`'s `load` and `error` are told after the fact, by the element**
 (`_tellSheets`, through `onSheet`): `load` once the restyle that reads the
@@ -11358,6 +11380,13 @@ edges whole (`edgedSlices`), and a box with something in it has its start
 edges go with its first unit and its end edges with its last. So
 **anything new that makes a unit of a box's own room leaves its edges
 out of it**, or a border is cut at a column's foot.
+The first unit of a box of a block size of its own is pinned to it
+(`Unit.pinned`), and where that box fits in the column the unit stays
+there, hanging out, as Gecko and Blink keep it (w3c/csswg-drafts#6056).
+**A group that takes in more than that unit is pinned by nothing**
+(`groupsOf`): a box after the pinned one that starts beside its content
+went with it, and `break-before: avoid` there broke nowhere (WPT's
+break-between-avoid-011).
 A table is broken so too, and a caption with nothing in it is cut as a
 block is (`sliceable`). Its background and borders are its grid's in each
 piece, inside the whole box's captions (`captionTop`), and its parts'

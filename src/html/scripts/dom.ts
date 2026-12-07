@@ -54457,16 +54457,35 @@ export function installDom(
         r.comparePoint(parent, index + 1) === 0
       );
     }
-    /** A move of the focus by a letter or a word through the text the
-     *  document draws, from one text node on into the next; a coarser one
-     *  moves nothing here. */
+    /** A move of the focus by a letter, a word, a line, a paragraph or to
+     *  a line's boundary through the text the document draws, from one
+     *  text node on into the next, and never out of the editing host it is
+     *  in; a sentence, or a paragraph's or the document's boundary, moves
+     *  nothing here. */
     modify(alter: Any, direction: Any, granularity: Any): void {
       const node = this.focusNode;
       const unit = String(granularity).toLowerCase();
-      if (!node || (unit !== 'character' && unit !== 'word')) return;
-      const back = direction === 'backward' || direction === 'left';
+      if (
+        !node ||
+        (unit !== 'character' &&
+          unit !== 'word' &&
+          unit !== 'line' &&
+          unit !== 'lineboundary' &&
+          unit !== 'paragraph')
+      ) {
+        return;
+      }
+      const way = String(direction).toLowerCase();
+      const back = way === 'backward' || way === 'left';
       const extend = String(alter).toLowerCase() === 'extend';
-      const moved = call('movePoint', idOf(node), this.focusOffset, unit, back);
+      const host = editingHostOf(node);
+      const moved = call(
+        'movePoint',
+        idOf(node),
+        this.focusOffset,
+        unit,
+        JSON.stringify([way, host ? idOf(host) : 0]),
+      );
       if (moved) {
         const [id, offset] = JSON.parse(str(moved));
         const to = wrap(id);

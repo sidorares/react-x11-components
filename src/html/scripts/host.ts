@@ -93,6 +93,8 @@ import type {
   CssTransitionInfo,
   CssEventInfo,
   ElementIntersections,
+  MoveDirection,
+  MoveGranularity,
   ScriptRequest,
 } from '../node.js';
 import { animationClock } from '../node.js';
@@ -1401,13 +1403,15 @@ export interface HandleInternals {
    *  at, which the document draws in an editing host that has the focus;
    *  null for none (`HtmlViewNode.setCaret`). */
   setCaret(point: { node: AnyNode; offset: number } | null): void;
-  /** A boundary point moved by a character or a word through the text
-   *  the document draws (`HtmlViewNode.movedPoint`). */
+  /** A boundary point moved by a character, a word or a line through the
+   *  text the document draws, kept in an editing host where one is given
+   *  (`HtmlViewNode.movedPoint`). */
   movedPoint(
     node: AnyNode,
     offset: number,
-    granularity: 'character' | 'word',
-    back: boolean,
+    granularity: MoveGranularity,
+    direction: MoveDirection,
+    within?: AnyNode | null,
   ): { node: AnyNode; offset: number } | null;
 }
 
@@ -9261,11 +9265,27 @@ export class DomHost {
       // a boundary point moved through the drawn text, as `modify` moves
       // the selection's focus
       case 'movePoint': {
+        // the page's changes first: a `dir` it set turns a line's boundary
+        this.flush();
+        const unit = text(c);
+        // which way it goes, and the editing host it stays in, or 0
+        const [way, host] = JSON.parse(text(d) || '["forward",0]') as [
+          string,
+          number,
+        ];
         const moved = this._handle.movedPoint?.(
           this._node(a),
           Number(b) || 0,
-          text(c) === 'word' ? 'word' : 'character',
-          !!d,
+          unit === 'word' ||
+            unit === 'line' ||
+            unit === 'lineboundary' ||
+            unit === 'paragraph'
+            ? unit
+            : 'character',
+          way === 'backward' || way === 'left' || way === 'right'
+            ? way
+            : 'forward',
+          host ? this._node(host) : null,
         );
         return moved
           ? JSON.stringify([this.idOf(moved.node), moved.offset])
