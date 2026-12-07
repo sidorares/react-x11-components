@@ -18,6 +18,7 @@ import type { ComputedStyle } from './css/style.js';
 import { Element } from './dom.js';
 import type { WebFonts } from './fonts.js';
 import { SMALL_CAPS_SCALE, fontOf, hasSmallCaps } from './layout/inline.js';
+import { openTypeLanguage } from './layout/opentype-language.js';
 import type { FontsLike } from './layout/inline.js';
 import { SDF_CUTOFF, distanceField } from '../internal/sdf.js';
 
@@ -582,124 +583,6 @@ function onOneLine(text: string): string[] {
 
 const MANDATORY = /[\v\x85\u2028\u2029]/;
 const AFTER_MANDATORY = /(?<=[\v\x85\u2028\u2029])/;
-
-/**
- * The OpenType language system a BCP 47 tag is set in, which a font's
- * `locl` forms go by — Turkish keeps its dotted i out of an `fi` ligature —
- * or null for a language no font is likely to have a system of its own
- * for, which is set as the script's default. The common ones of
- * HarfBuzz's table (`hb-ot-tag-table.hh`), by the tag's language subtag,
- * and Chinese by its script or region too.
- */
-export function openTypeLanguage(tag: string | undefined): string | null {
-  if (!tag) return null;
-  const parts = tag.toLowerCase().split(/[-_]/);
-  const lang = parts[0];
-  if (lang === 'zh') {
-    if (parts.includes('hant') || parts.includes('tw')) return 'ZHT ';
-    if (parts.includes('hk') || parts.includes('mo')) return 'ZHH ';
-    return 'ZHS ';
-  }
-  return OPENTYPE_LANGUAGES[lang] ?? null;
-}
-
-const OPENTYPE_LANGUAGES: Record<string, string> = {
-  af: 'AFK ',
-  am: 'AMH ',
-  ar: 'ARA ',
-  az: 'AZE ',
-  ba: 'BSH ',
-  be: 'BEL ',
-  bg: 'BGR ',
-  bn: 'BEN ',
-  bo: 'TIB ',
-  bs: 'BOS ',
-  ca: 'CAT ',
-  crh: 'CRT ',
-  cs: 'CSY ',
-  cv: 'CHU ',
-  cy: 'WEL ',
-  da: 'DAN ',
-  de: 'DEU ',
-  dz: 'DZN ',
-  el: 'ELL ',
-  en: 'ENG ',
-  eo: 'NTO ',
-  es: 'ESP ',
-  et: 'ETI ',
-  eu: 'EUQ ',
-  fa: 'FAR ',
-  fi: 'FIN ',
-  fo: 'FOS ',
-  fr: 'FRA ',
-  ga: 'IRI ',
-  gd: 'GAE ',
-  gl: 'GAL ',
-  gu: 'GUJ ',
-  ha: 'HAU ',
-  he: 'IWR ',
-  hi: 'HIN ',
-  hr: 'HRV ',
-  hu: 'HUN ',
-  hy: 'HYE ',
-  id: 'IND ',
-  is: 'ISL ',
-  it: 'ITA ',
-  ja: 'JAN ',
-  ka: 'KAT ',
-  kk: 'KAZ ',
-  km: 'KHM ',
-  kn: 'KAN ',
-  ko: 'KOR ',
-  ku: 'KUR ',
-  ky: 'KIR ',
-  la: 'LAT ',
-  lo: 'LAO ',
-  lt: 'LTH ',
-  lv: 'LVI ',
-  mk: 'MKD ',
-  ml: 'MAL ',
-  mn: 'MNG ',
-  mo: 'MOL ',
-  mr: 'MAR ',
-  ms: 'MLY ',
-  mt: 'MTS ',
-  my: 'BRM ',
-  nb: 'NOR ',
-  ne: 'NEP ',
-  nl: 'NLD ',
-  nn: 'NYN ',
-  no: 'NOR ',
-  pa: 'PAN ',
-  pl: 'PLK ',
-  ps: 'PAS ',
-  pt: 'PTG ',
-  ro: 'ROM ',
-  ru: 'RUS ',
-  sa: 'SAN ',
-  sah: 'YAK ',
-  sd: 'SND ',
-  si: 'SNH ',
-  sk: 'SKY ',
-  sl: 'SLV ',
-  sq: 'SQI ',
-  sr: 'SRB ',
-  sv: 'SVE ',
-  sw: 'SWK ',
-  ta: 'TAM ',
-  te: 'TEL ',
-  tg: 'TAJ ',
-  th: 'THA ',
-  tr: 'TRK ',
-  tt: 'TAT ',
-  uk: 'UKR ',
-  ur: 'URD ',
-  uz: 'UZB ',
-  vi: 'VIT ',
-  xh: 'XHS ',
-  yo: 'YBA ',
-  zu: 'ZUL ',
-};
 
 /** Whether any of a coverage's edge pixels is covered. */
 function touchesEdge(data: Uint8Array, width: number, height: number): boolean {
