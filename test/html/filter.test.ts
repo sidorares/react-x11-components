@@ -1553,6 +1553,53 @@ test('no backdrop is made where the box hides it, or no surface runs the filter'
   );
 });
 
+test("a turned or scaled box's backdrop is what is behind it in the window, cut to its border box as it is drawn", async (t: TestContext) => {
+  if (!FONTS) return t.skip('no font files for the in-process server');
+  // Filter Effects 2, 3: a box drawn through a matrix had no backdrop at
+  // all (WPT's backdrop-filter-transform, -scale-transform)
+  const result = await drawn(
+    '<style>body { margin: 0 } div { position: absolute }' +
+      ' #under { left: 0; top: 0; width: 140px; height: 60px; background: #00ff00 }' +
+      ' #scaled { left: 10px; top: 10px; width: 20px; height: 20px;' +
+      ' transform: scale(2); transform-origin: 0 0; backdrop-filter: invert(1) }' +
+      ' #turned { left: 80px; top: 10px; width: 40px; height: 40px;' +
+      ' transform: rotate(45deg); backdrop-filter: invert(1) }</style>' +
+      '<div id="under"></div><div id="scaled"></div><div id="turned"></div>',
+  );
+  const ctx = result.ctx;
+  await waitForPixel(ctx, 45, 45, '#ff00ff', {
+    message: 'green inverted where the scale draws the box',
+  });
+  await expectPixel(ctx, 55, 30, '#00ff00', { message: 'and not past it' });
+  await waitForPixel(ctx, 100, 30, '#ff00ff', {
+    message: 'under the middle of the turned box',
+  });
+  await expectPixel(ctx, 81, 11, '#00ff00', {
+    message: 'and not in the corner the turn leaves',
+  });
+});
+
+test("a scaled box's backdrop is blurred in the box's own coordinates", async () => {
+  // Filter Effects 2, 3: blur(5px) under scale(2) is ten of the window's
+  // pixels (WPT's backdrop-filter-on-transformed-layer)
+  const { node } = await render(
+    GLASS.replace(
+      'border-radius: 20px; backdrop-filter: blur(10px) saturate(2);',
+      'transform: scale(2); transform-origin: 0 0; backdrop-filter: blur(5px);',
+    ),
+  );
+  const made: Recorded[] = [];
+  await fillsOf(view(node), undefined, { surface: recordingSurfaces(made) });
+  const [inner, out] = made;
+  assert.ok(inner && out, 'a backdrop is made');
+  assert.deepStrictEqual(
+    [inner.width, inner.height],
+    [80, 40],
+    'of the window under the box, at the scale its blur keeps',
+  );
+  assert.strictEqual(out.ops[0], 'filter blur(2px)', 'blurred ten pixels');
+});
+
 test("an opaque colour hides a box's backdrop only where it is painted in the whole border box", async () => {
   // Filter Effects 2, 3: the backdrop is cut to the border box whatever the
   // background's clip, so a colour in the padding or the content box leaves
