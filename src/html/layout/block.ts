@@ -14542,13 +14542,20 @@ export function holdsOutOfFlow(box: Box, fixed: boolean): boolean {
   // a scroll container's marker group holds its markers, positioned or
   // fixed (CSS Overflow 5, 3.1; WPT's scroll-marker-group-017 and -018)
   if (box.pseudo === 'scroll-marker-group') return true;
-  // a backdrop filter as a filter does (Filter Effects 2, 2)
-  if (box.style.filter !== null || box.style.backdropFilter !== null) {
+  const bits = box.style.willChange;
+  // a backdrop filter as a filter does (Filter Effects 2, 2), and either
+  // named in `will-change`: but not on the root element, whose fixed boxes
+  // stay fixed to the viewport and whose absolute ones are placed in the
+  // initial containing block (Filter Effects 1, 2)
+  if (
+    (box.style.filter !== null ||
+      box.style.backdropFilter !== null ||
+      bits & WILL_HOLD_FIXED) &&
+    !rootElementBox(box)
+  ) {
     return true;
   }
-  const bits = box.style.willChange;
   if (!bits) return false;
-  if (bits & WILL_HOLD_FIXED) return true;
   if (bits & WILL_HOLD_FIXED_BOX && box.kind !== 'inline') return true;
   if (
     bits & WILL_CONTAIN &&
@@ -14557,6 +14564,17 @@ export function holdsOutOfFlow(box: Box, fixed: boolean): boolean {
     return true;
   }
   return !fixed && !!(bits & WILL_HOLD_ABSOLUTE);
+}
+
+/** Whether a box is the root element's own, at the top of the tree. */
+function rootElementBox(box: Box): boolean {
+  const el = box.el;
+  return (
+    el !== null &&
+    !box.pseudo &&
+    (box.parent === null || box.parent.parent === null) &&
+    isRootElement(el)
+  );
 }
 
 /** Move a box and everything under it, keeping the subtree's shape. */
