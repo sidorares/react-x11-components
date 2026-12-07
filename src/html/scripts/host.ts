@@ -1246,6 +1246,9 @@ export interface HandleInternals {
   containerSize?(
     element: Element,
   ): { width: number; height: number; vertical?: boolean } | null | undefined;
+  /** The scheme the document in an embedded element is told the reader
+   *  prefers (`HtmlViewNode.frameSchemeOf`). Null where nothing styles it. */
+  frameScheme?(element: Element): 'light' | 'dark' | null;
   /** Whether an element is drawn, as `checkVisibility` asks, faded to
    *  nothing or invisible where `asks` says to look
    *  (`HtmlViewNode.checkVisibility`). */
@@ -1667,6 +1670,16 @@ const FRAME_LOOK: RootLook = {
   controlBorder: 2,
   controlRadius: 0,
 };
+
+/** `FRAME_LOOK`, telling a frame's document the reader prefers `scheme`. */
+const FRAME_LOOKS = {
+  light: { ...FRAME_LOOK, preferredScheme: 'light' },
+  dark: { ...FRAME_LOOK, preferredScheme: 'dark' },
+} satisfies Record<'light' | 'dark', RootLook>;
+
+function frameLook(scheme: 'light' | 'dark'): RootLook {
+  return FRAME_LOOKS[scheme];
+}
 
 /** A frame's viewport where it says nothing of its own: HTML's 300 by 150. */
 const FRAME_SIZE = { width: 300, height: 150 };
@@ -5947,7 +5960,7 @@ export class DomHost {
     const doc = this._nodes.get(id);
     if (!(doc instanceof Document) || !this._frameOf.has(doc)) return '0 0';
     const size = this._frameSize(doc);
-    return `${size.width} ${size.height} ${v.dpr}`;
+    return `${size.width} ${size.height} ${v.dpr} ${this._frameScheme(doc)}`;
   }
 
   /** Whether a media query holds for a frame's document that runs in this
@@ -5959,7 +5972,7 @@ export class DomHost {
     return mediaMatches(
       [parseMediaQuery(query)],
       size.width,
-      FRAME_LOOK.colorScheme,
+      this._frameScheme(doc),
       size.height,
       page.dpr,
       false,
@@ -17043,12 +17056,13 @@ export class DomHost {
     // Acid3's media queries ask a frame of 0 by 0, then of 100 by 100
     const size = this._frameSize(doc);
     const screen = this._screen();
-    const key = `${size.width}x${size.height} ${screen.width}x${screen.height}\u0000${styles
+    const look = frameLook(this._frameScheme(doc));
+    const key = `${size.width}x${size.height} ${screen.width}x${screen.height} ${look.preferredScheme}\u0000${styles
       .map(({ text, media }) => `${media}\u0001${text}`)
       .join('\u0000')}`;
     let kept = this._frameStyles.get(doc);
     if (!kept || kept.key !== key) {
-      const sheets: Stylesheet[] = [uaStylesheet(FRAME_LOOK)];
+      const sheets: Stylesheet[] = [uaStylesheet(look)];
       const layers = new Map<string, number>();
       let order = 0;
       for (const { text, under } of styles) {
@@ -17065,7 +17079,7 @@ export class DomHost {
       }
       const cascade = new Cascade(
         sheets,
-        FRAME_LOOK,
+        look,
         size.width,
         size.height,
         1,
@@ -17148,6 +17162,19 @@ export class DomHost {
       );
     }
     return found?.style ?? null;
+  }
+
+  /** The scheme a frame's document is told the reader prefers: its
+   *  element's, as the view that draws the element answers it
+   *  (`HtmlViewNode.frameSchemeOf`), and the light one where nothing draws
+   *  it. */
+  private _frameScheme(doc: Document): 'light' | 'dark' {
+    const frame = this._frameOf.get(doc);
+    if (!frame || !this._inShownDocument(frame)) return 'light';
+    this.flush();
+    const view = (this._drawing(frame) ?? this._seams.handle) as HtmlHandle &
+      Partial<HandleInternals>;
+    return view.frameScheme?.(frame) ?? 'light';
   }
 
   /** The size of a frame's viewport: its element's content box as layout

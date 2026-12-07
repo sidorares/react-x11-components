@@ -2242,6 +2242,11 @@ export const INHERITED = [
 /** What the document's root inherits from — the host's own text look, so an
  *  unstyled document reads as part of the application rather than as a
  *  white rectangle from 1994. */
+/** The scheme a document is told the reader prefers (`RootLook.preferredScheme`). */
+export function preferredSchemeOf(look: RootLook): 'light' | 'dark' {
+  return look.preferredScheme ?? look.colorScheme;
+}
+
 export interface RootLook {
   color: string;
   fontFamily: string;
@@ -2258,6 +2263,16 @@ export interface RootLook {
    *  default (`HtmlProps.defaultColorScheme`): the palette's, where it is
    *  missing. */
   normalScheme?: 'light' | 'dark';
+  /**
+   * The scheme the reader prefers, as this document is told it: what
+   * `@media (prefers-color-scheme)` answers and what `color-scheme: light
+   * dark` picks by. The palette's (`colorScheme`) where it is missing. A
+   * frame's document is told its `<iframe>`'s used colour scheme, or the
+   * page's preference where the `<iframe>` says `normal` and the page names
+   * none (CSS Color Adjust 1, 2.3), whatever the palette is: `colorScheme`
+   * stays the palette's, which the UA sheet's colours are made from.
+   */
+  preferredScheme?: 'light' | 'dark';
   /**
    * The palette's own control chrome, carried here because the **box in the
    * flow has to be the size the widget will be** and layout runs long before

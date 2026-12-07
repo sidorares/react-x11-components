@@ -10198,6 +10198,16 @@ large draw on macOS is clipped by whole-pixel rectangles where it can be**
 a glass card's backdrop cost a quarter of a frame. Anything new that
 gives a box a filtered surface of what is under it starts from here.
 
+**A backdrop is read from the nearest backdrop root around the box**
+(`backdropRootOf`, Filter Effects 2, 3.1): an opacity under 1, a filter, a
+mask, a clip path, a backdrop filter, a blend, a view transition name, or
+a `will-change` naming one. Where there is one, only what it holds is
+painted (`paintBackdropRoot`), as its group has it and without its own
+effects, which apply to the backdrop with the rest; the whole document,
+canvas and all, is the root element's. So **anything new that makes a box
+an isolated group of what is under it joins `backdropRootOf`**, or a card
+under a fade inverts the page around the fade.
+
 **What blends meets the stacking context it is in, and nothing behind it**
 (`isolatesBlending`, CSS Compositing 1, 3.2). Every stacking context is an
 isolated group, not only one with `isolation: isolate`, so one that holds a
@@ -10997,6 +11007,20 @@ scrolls in, the pane is no height, and the viewport is the height the frame's
 box is written at (`_frameViewportAbove`), never the window's: the root of a
 quirks-mode frame fills its viewport, so its first layout was the window
 tall, and its pane drew a scroll bar for it.
+
+**A frame's document is told the reader prefers its element's colour
+scheme** (`RootLook.preferredScheme`, `frameSchemeOf`, CSS Color Adjust 1,
+2.3): the `<iframe>`'s used scheme where its `color-scheme` or the page's
+`<meta>` names one, and the page's own preference where neither does, all
+the way down. `look.colorScheme` is the palette's, which the UA sheet's
+colours are made from, and stays so in the frame. So **anything new that
+answers `prefers-color-scheme`, or picks between `light` and `dark` by the
+reader, reads `preferredSchemeOf` or the cascade's `preferredScheme`**,
+never `look.colorScheme`, or a dark widget in a light page takes its light
+branch. The page's own reads of a frame's document with no realm
+(`_frameComputed`, `_frameMedia`) ask the view that draws the element, at
+once, since a page sets the element's scheme and reads the frame straight
+after.
 
 **Only what draws something covers a mount,
 or a player** (`drawsNothing`, `inkMeets`): a box faded to nothing or

@@ -1551,6 +1551,59 @@ test('no backdrop is made where the box hides it, or no surface runs the filter'
   );
 });
 
+test("an opaque colour hides a box's backdrop only where it is painted in the whole border box", async () => {
+  // Filter Effects 2, 3: the backdrop is cut to the border box whatever the
+  // background's clip, so a colour in the padding or the content box leaves
+  // it to be seen round that (WPT's backdrop-filter-with-background-clip-*)
+  for (const [clip, makes] of [
+    ['border-box', false],
+    ['padding-box', true],
+    ['content-box', true],
+    ['content-box, border-box', false],
+    ['border-box, content-box', true],
+  ] as const) {
+    const layers = clip.includes(',') ? 'url(none.png), #ffffff' : '#ffffff';
+    const { node } = await render(
+      GLASS.replace(
+        'background: rgba(255, 255, 255, 0.5)',
+        `background: ${layers}; background-clip: ${clip};` +
+          ' border: 10px solid transparent; padding: 10px',
+      ),
+    );
+    const made: Recorded[] = [];
+    await fillsOf(view(node), undefined, { surface: recordingSurfaces(made) });
+    assert.strictEqual(made.length > 0, makes, `under ${clip}`);
+    cleanup();
+  }
+});
+
+test("a box's backdrop is cut to its border box on whole pixels, as its background is", async () => {
+  // a box half a pixel down drew half a row of its backdrop over what was
+  // above it, where its background starts a row lower (WPT's
+  // backdrop-filter-plus-will-change-opacity)
+  const { node } = await render(
+    GLASS.replace('left: 20px; top: 10px;', 'left: 20.4px; top: 10.6px;')
+      .replace('border-radius: 20px;', '')
+      .replace('rgba(255, 255, 255, 0.5)', 'none'),
+  );
+  const ops: PaintOp[] = [];
+  await fillsOf(view(node), ops, { surface: recordingSurfaces([]) });
+  const clips = ops.filter((o) => o.op === 'clip');
+  const images = ops.filter((o) => o.op === 'image');
+  assert.ok(images.length > 0, 'the backdrop is drawn');
+  assert.ok(
+    clips.some(
+      (o) =>
+        o.op === 'clip' &&
+        o.x === 20 &&
+        o.y === 11 &&
+        o.w === 200 &&
+        o.h === 100,
+    ),
+    'cut to the pixels its edges fall nearest',
+  );
+});
+
 test("a box's backdrop holds the backdrop of a box with one painted before it, made once a paint", async () => {
   const { node } = await render(
     GLASS.replace(
@@ -1569,6 +1622,46 @@ test("a box's backdrop holds the backdrop of a box with one painted before it, m
     secondInner.ops.some((o) => o.startsWith(`drawImage ${firstOut.name}`)),
     "the first box's filtered backdrop drawn into the second's",
   );
+});
+
+test("a box's backdrop is read from the nearest backdrop root around it, and nothing painted outside that", async (t: TestContext) => {
+  if (!FONTS) return t.skip('no font files for the in-process server');
+  // Filter Effects 2, 3.1: an opacity under 1, a filter, a clip path, a
+  // blend or a will-change naming one makes a backdrop root, and what the
+  // box's filter reads is what the root's group has drawn up to the box.
+  // Read from the whole document, the cyan around each root came out red
+  // (WPT's backdrop-filter-backdrop-root-*)
+  const cell = (style: string, top: number) =>
+    `<div style="position:absolute;left:0;top:${top}px;width:20px;` +
+    `height:20px;background:#008000;${style}">` +
+    '<div style="position:absolute;left:20px;top:0;width:20px;' +
+    'height:20px;backdrop-filter:invert(1)"></div></div>';
+  const result = await drawn(
+    '<style>body { margin: 0 } #c { position: relative; width: 60px;' +
+      ' height: 140px; background: #00ffff }</style><div id="c">' +
+      cell('', 0) +
+      cell('opacity:0.8', 20) +
+      cell('will-change:opacity', 40) +
+      cell('filter:invert(0)', 60) +
+      cell('clip-path:inset(-100px)', 80) +
+      cell('mix-blend-mode:multiply', 100) +
+      '</div>',
+  );
+  const ctx = result.ctx;
+  await waitForPixel(ctx, 30, 10, '#ff0000', {
+    message: 'no root but the document: its cyan, inverted',
+  });
+  for (const [y, what] of [
+    [30, 'an opacity'],
+    [50, 'a will-change'],
+    [70, 'a filter'],
+    [90, 'a clip path'],
+    [110, 'a blend'],
+  ] as const) {
+    await waitForPixel(ctx, 30, y, '#00ffff', {
+      message: `under ${what}, nothing the root drew there to invert`,
+    });
+  }
 });
 
 test('a share of the effect is no more than all of it, and a math function below nought is nought', () => {

@@ -614,6 +614,9 @@ export interface InternalHtmlProps extends HtmlProps {
   _onPaint?: () => void;
   /** The colour scheme of the `<iframe>` a frame's document is drawn in. */
   _embedderScheme?: 'light' | 'dark';
+  /** The scheme a frame's document is told the reader prefers, its
+   *  `<iframe>`'s (`RootLook.preferredScheme`). */
+  _preferredScheme?: 'light' | 'dark';
   /** The `<iframe>` a frame's document is drawn in (`Cascade.frameElement`). */
   _frameElement?: Element;
   /** The document owes CSS events (`HtmlViewProps.onCssEventsOwed`). */
