@@ -62,7 +62,7 @@ import { join } from 'node:path';
 import { PNG } from 'pngjs';
 import React, { useEffect, useLayoutEffect, useRef, useState } from 'react';
 import { ThemeProvider, loadFont } from 'react-x11';
-import { act, renderX11 } from 'react-x11/test';
+import { act, fakeVideoCodecs, renderX11 } from 'react-x11/test';
 import type { RenderX11Result } from 'react-x11/test';
 import type { Element } from 'domhandler';
 
@@ -1176,6 +1176,15 @@ async function show(element: React.ReactElement | null): Promise<void> {
           height: HEIGHT,
           fonts: FONTS,
         });
+    // the in-process server has no platform codecs, so a page's peer
+    // connections would offer no H.264, which WPT's WebRTC tests and Interop
+    // 2026 count: react-x11/test's codecs stand in for VideoToolbox, Annex-B
+    // shaped, so negotiation, packetization and key frames run as on a Mac.
+    // An app with codecs of its own (the native backend) keeps them.
+    const app = harness.app as { videoCodecs?: unknown } | undefined;
+    if (app && !app.videoCodecs) {
+      fakeVideoCodecs(app as Parameters<typeof fakeVideoCodecs>[0]);
+    }
     if (!process.env.WPT_NATIVE) {
       // all four or none, or the regular alone is the family
       const faces = FACES.filter(([, file]) => existsSync(file));
