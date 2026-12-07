@@ -5784,6 +5784,25 @@ closes a way out a DOM binding opens by accident:
   (`_connected`): one `innerHTML` put in after the parse loaded only if a
   page read its `contentWindow`, so a player written in by a press on its
   poster, an `<iframe>` of YouTube's embed, was an empty box.
+- **An insert's steps run in DOM's order, and what runs inside it waits
+  for it** (DOM 4.2.3, "insert", steps 7 to 12). `_connected` runs a
+  script parent's children changed steps first, a parser's empty script
+  among them (whatwg/html#10188), then each thing put in in shadow-including
+  tree order, a shadow tree's scripts with its host's. A frame holds no
+  navigable until its own turn comes (`_framesPending`, which
+  `holdsNavigable` and a window's `length` ask), and a referrer `<meta>`
+  sets the document's policy at its turn, so a script put in before either
+  does not see it. A `<source>` starts its media
+  element's resource selection before the op (`bringsSource`). A tree op
+  is a `[CEReactions]` method: what the host notes of custom elements while
+  it runs goes in its element queue, run as it returns (`opReactions`), so
+  a script put in with a custom element runs before the element hears it
+  was connected. And the runtime drains the context's microtasks as each
+  entry ends, `__exec` among them, so the observers are told only once a
+  script run inside another's op ends (`notifyAfterScript`), or that
+  script would find the record its own insertion made already handed on.
+  **Anything new that runs at an insertion runs in `_connected`'s loop, at
+  its place in tree order.**
 - **The page's time is its own code's, counted at the bridge.** The
   runtime's watchdog counts all of an entry and nothing pauses it, so it is
   only the ceiling, five times the page's time; the engine counts the

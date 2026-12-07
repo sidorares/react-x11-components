@@ -229,6 +229,10 @@ export function installDom(
   /** What a change to the tree does to the media elements choosing a
    *  source (`mediaTreeOp`, in "loading"), once that code has run: asked
    *  before the op, it hands back what to do after it, or null. */
+  /** While above 0, an op that changes the tree is running, and what the
+   *  host notes of custom elements joins its element queue rather than
+   *  running at once (`takeReactions`). */
+  let opReactions = 0;
   let mediaTreeOp:
     ((op: string, a: Primitive, b: Primitive) => (() => void) | null) | null =
     null;
@@ -272,6 +276,7 @@ export function installDom(
       op !== 'customProperty' &&
       op !== 'frameDocument' &&
       op !== 'holdsDocument' &&
+      op !== 'framePending' &&
       op !== 'scriptsSandboxed' &&
       op !== 'parsedForm' &&
       op !== 'selection' &&
@@ -309,8 +314,26 @@ export function installDom(
       mutatesHas.call(MUTATES, op)
         ? mediaTreeOp(op, a, b)
         : null;
-    const r = bridge(op, a, b, c, d);
+    // an op that changes the tree is a `[CEReactions]` method: what the
+    // host notes of custom elements while it runs, a script it runs among
+    // them, goes in an element queue of its own, run as it returns (HTML
+    // 4.13.6), so a script put in with a custom element runs before the
+    // element hears it was connected
+    const opQueue: Any[] | null =
+      takesNotes && mutatesHas.call(MUTATES, op) ? [] : null;
+    let r: Any;
+    if (opQueue) {
+      reactionStack.push(opQueue);
+      opReactions += 1;
+      try {
+        r = bridge(op, a, b, c, d);
+      } finally {
+        opReactions -= 1;
+        reactionStack.pop();
+      }
+    } else r = bridge(op, a, b, c, d);
     if (typeof r === 'string' && r.charCodeAt(0) === 1) {
+      if (opQueue?.length) invokeReactions(opQueue);
       const parts = r.split('\u0001');
       throw parts[1] === 'QuotaExceededError'
         ? new QuotaExceededError(parts[2] ?? '')
@@ -322,7 +345,16 @@ export function installDom(
       mutated();
       // a scroll timeline's time is measured again at the next frame
       if (heldTimelines.size) wantFrame();
-      if (takesNotes) takeReactions();
+      if (opQueue) {
+        reactionStack.push(opQueue);
+        opReactions += 1;
+        try {
+          takeReactions();
+        } finally {
+          opReactions -= 1;
+          invokeReactions(reactionStack.pop()!);
+        }
+      } else if (takesNotes) takeReactions();
       // a frame that went with the op takes its navigation with it
       afterMutation?.();
       if (
@@ -444,6 +476,7 @@ export function installDom(
     'parsedForm',
     'named',
     'holdsDocument',
+    'framePending',
     'scriptsSandboxed',
     'docNames',
     'lastModified',
@@ -18886,9 +18919,13 @@ export function installDom(
     }
     return false;
   };
-  /** Whether a frame holds a navigable: in a document that is shown. */
+  /** Whether a frame holds a navigable: in a document that is shown, and
+   *  past its post-connection steps, which a script put in before it in
+   *  the same insert runs ahead of (HTML 4.8.5). */
   const holdsNavigable = (frame: Any): boolean =>
-    frame.isConnected && documentShown(frame.ownerDocument);
+    frame.isConnected &&
+    call('framePending', frame._id) !== true &&
+    documentShown(frame.ownerDocument);
   const windowOfDocument = (doc: Any): Any => {
     if (doc === document) return G;
     const frame = wrap(Number(call('frameElement', doc._id)));
@@ -25523,6 +25560,21 @@ export function installDom(
       return removals;
     }
     if (!mediaLoads()) return removals;
+    // a `<source>` put in a media element with no `src` and an empty
+    // `networkState` invokes its resource selection as it goes in (HTML
+    // 4.8.11.5), whose first steps run before the insert's post-connection
+    // steps: a script put in with it reads NETWORK_NO_SOURCE
+    if (
+      op === 'insert' &&
+      parent instanceof HTMLMediaElement &&
+      typeof b === 'number' &&
+      bringsSource(wrappers.get(b))
+    ) {
+      const ask = askOf(parent);
+      if (ask.network === 0 && !parent.hasAttribute('src')) {
+        mediaSelect(parent);
+      }
+    }
     // the node before each pointer, which it falls back to where the node
     // before it goes (HTML 4.8.11.5, "if the node before pointer is
     // removed")
@@ -25557,6 +25609,15 @@ export function installDom(
       }
       removals?.();
     };
+  };
+  /** Whether a node put in is a `<source>`, or a fragment holding one. */
+  const bringsSource = (node: Any): boolean => {
+    if (isSource(node)) return true;
+    if (!(node instanceof DocumentFragment)) return false;
+    for (let n = node.firstChild; n; n = n.nextSibling) {
+      if (isSource(n)) return true;
+    }
+    return false;
   };
   /** The ops that put nodes into the element their first argument names
    *  (or, for `adjacent`, beside it). */
@@ -34615,8 +34676,19 @@ export function installDom(
    *  not fully active, a removed frame's. */
   const childFramesOf = (doc: Any): Any[] =>
     doc && activeToTheTop(doc)
-      ? Array.from(doc.querySelectorAll('iframe, frame'))
+      ? navigableFrames(doc.querySelectorAll('iframe, frame'))
       : [];
+  /** The frames of a list that hold a navigable: all of them, but those
+   *  whose post-connection steps have yet to run (`holdsNavigable`). */
+  const navigableFrames = (list: Any): Any[] => {
+    const all: Any[] = Array.from(list);
+    if (call('framePending', 0) !== true) return all;
+    const out: Any[] = [];
+    for (const frame of all) {
+      if (call('framePending', frame._id) !== true) out.push(frame);
+    }
+    return out;
+  };
   /** The window of a document's child navigable a key names: by its index,
    *  else by its name. */
   const childWindowOf = (doc: Any, key: string): Any => {
@@ -48658,6 +48730,16 @@ export function installDom(
     notifying = true;
     Promise.resolve().then(() => {
       notifying = false;
+      // a script run inside another's op is still inside that one, whose
+      // microtasks wait for it (HTML 8.1.4.6, "clean up after running
+      // script"); the runtime drains them as each entry ends, the one that
+      // starts the inner script among them, so the observers wait for the
+      // inner script to end (`__ran`), or it would find the record its own
+      // insertion made already handed to their callbacks
+      if (outerScripts.length) {
+        notifyAfterScript = true;
+        return;
+      }
       // the slots signalled up to now, taken before any callback runs
       // (DOM 4.3, "notify mutation observers", steps 2 and 3)
       const slots = slotsHeard ? idList(call('signalSlots')) : [];
@@ -51419,7 +51501,7 @@ export function installDom(
    */
   /** The frames a window's `length` and its indices count, in tree order. */
   const windowFrames = (): Any[] =>
-    Array.from(document.querySelectorAll('iframe, frame'));
+    navigableFrames(document.querySelectorAll('iframe, frame'));
   const namedFrame = (name: string): { frame: Any; session: Any } | null => {
     if (!name || name.startsWith('_')) return null;
     for (const frame of Array.from(
@@ -53665,43 +53747,47 @@ export function installDom(
     const raw = bridge('ceTake');
     if (typeof raw !== 'string' || !raw) return;
     const log: Any[][] = JSON.parse(raw);
-    withReactions(() => {
-      for (const [kind, id, a, b, c] of log) {
-        if (kind === 's') {
-          associateConnected(id, wrap(a));
-          continue;
-        }
-        const el = wrap(id);
-        if (!el) continue;
-        const custom = customOf.get(el);
-        if (custom?.state === 'custom') {
-          if (kind === 'c') enqueueCallback(el, 'connectedCallback', []);
-          else if (kind === 'm') {
-            // HTML 4.13.6: a moved custom element hears its move, or, where
-            // its definition has no callback for one, a disconnection and a
-            // connection
-            if (custom.def!.callbacks.connectedMoveCallback) {
-              enqueueCallback(el, 'connectedMoveCallback', []);
-            } else {
-              enqueueCallback(el, 'disconnectedCallback', []);
-              enqueueCallback(el, 'connectedCallback', []);
-            }
-          } else if (kind === 'd') {
-            enqueueCallback(el, 'disconnectedCallback', []);
-          } else if (kind === 'a') {
-            enqueueCallback(el, 'adoptedCallback', [wrap(a), wrap(b)]);
-          } else if (kind === 't') {
-            enqueueCallback(el, 'attributeChangedCallback', [a, b, c, null]);
-          }
-        } else if (
-          (kind === 'c' || kind === 'u') &&
-          (!custom || custom.state === 'undefined')
-        ) {
-          const def = definitionFor(el);
-          if (def) enqueueUpgrade(el, def);
-        }
+    // in an op that changes the tree, into its element queue, which runs
+    // as the op returns (`call`)
+    if (opReactions > 0) noteReactions(log);
+    else withReactions(() => noteReactions(log));
+  };
+  const noteReactions = (log: Any[][]): void => {
+    for (const [kind, id, a, b, c] of log) {
+      if (kind === 's') {
+        associateConnected(id, wrap(a));
+        continue;
       }
-    });
+      const el = wrap(id);
+      if (!el) continue;
+      const custom = customOf.get(el);
+      if (custom?.state === 'custom') {
+        if (kind === 'c') enqueueCallback(el, 'connectedCallback', []);
+        else if (kind === 'm') {
+          // HTML 4.13.6: a moved custom element hears its move, or, where
+          // its definition has no callback for one, a disconnection and a
+          // connection
+          if (custom.def!.callbacks.connectedMoveCallback) {
+            enqueueCallback(el, 'connectedMoveCallback', []);
+          } else {
+            enqueueCallback(el, 'disconnectedCallback', []);
+            enqueueCallback(el, 'connectedCallback', []);
+          }
+        } else if (kind === 'd') {
+          enqueueCallback(el, 'disconnectedCallback', []);
+        } else if (kind === 'a') {
+          enqueueCallback(el, 'adoptedCallback', [wrap(a), wrap(b)]);
+        } else if (kind === 't') {
+          enqueueCallback(el, 'attributeChangedCallback', [a, b, c, null]);
+        }
+      } else if (
+        (kind === 'c' || kind === 'u') &&
+        (!custom || custom.state === 'undefined')
+      ) {
+        const def = definitionFor(el);
+        if (def) enqueueUpgrade(el, def);
+      }
+    }
   };
 
   /** The elements a fragment's parse made in `root`, upgraded where a
@@ -59896,6 +59982,9 @@ export function installDom(
   // as it goes in — puts the other's back as it ends; one that runs on
   // its own starts the list again, so what a cut left in it goes.
   const outerScripts: Any[] = [];
+  /** Whether the observers were to be told while a script ran inside
+   *  another's op, which they are as it ends (`mutated`). */
+  let notifyAfterScript = false;
   /** Whether each script running under this one muted (`namesUnheard`). */
   const outerMuted: boolean[] = [];
   entry('__exec', () => {
@@ -59914,6 +60003,10 @@ export function installDom(
   entry('__ran', () => {
     document._current = outerScripts.length ? outerScripts.pop() : null;
     namesUnheard = outerMuted.pop() ?? false;
+    if (!outerScripts.length && notifyAfterScript) {
+      notifyAfterScript = false;
+      mutated();
+    }
     return true;
   });
   // a module is about to run, which a task is: it enters through nothing else
