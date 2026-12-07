@@ -10683,6 +10683,22 @@ is on the lines is faded where it is painted (`inlineFade`), and none of
 it may be text faded through the context's alpha, which ntk's glyphs do
 not take (`fadesGlyphs`).
 
+**An inline element's filter is lent to what stands outside its lines**
+(`lendFilter`): a block that broke it and a float in it are painted by
+their own boxes, so each takes a style of its own with the filters of the
+inline boxes around it at the end of its list, as the boxes are built, the
+way a broken block takes the opacity (`FADED_BLOCKS`). No restyle of the
+inline box reaches them, so **a restyle in place that changes the filter
+of an inline box that lent it builds the boxes** (`tookFrom`), as one that
+changes the opacity of one a block broke does.
+And **where the inline box places something positioned, nothing it holds is
+lent its filter** (`placesOutside`): what it places is its own layer, and a
+block or a float lent the filter is a stacking context of its own, a layer
+of what is around the inline box, painted after it and over what it
+places. A block lent one drew its red over the green fixed box the inline
+box placed (WPT's css-break/out-of-flow-in-multicolumn-089), and was the
+fixed box's containing block, where the inline box's first piece is.
+
 **`reinked` compares each run with what its style makes, and refuses where
 it is not**, which builds the boxes, so three runs are read for what they
 are. A layout is made again once a layout and span map (`relaid`), never a
