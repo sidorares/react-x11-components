@@ -421,8 +421,16 @@ export function installRtcTransports(
       super();
       if (token !== TOKEN) throw illegalConstructor();
     }
+    /** Unknown until a description of type `answer` or `pranswer` is
+     *  applied, which decides it (WebRTC 1.0, 5.6), and kept from then on:
+     *  a restart the answerer starts changes no role. The stack's own role
+     *  is what the agent does, where it says one; it may say none until a
+     *  transport moves, long after the answer. */
     get role(): string {
-      return slotOf(this, 'iceTransport').state.role;
+      const i = slotOf(this, 'iceTransport');
+      const decided = i.pc.iceRole;
+      if (!decided) return 'unknown';
+      return i.state.role === 'unknown' ? decided : i.state.role;
     }
     get component(): string {
       slotOf(this, 'iceTransport');

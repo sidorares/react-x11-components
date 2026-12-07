@@ -617,6 +617,13 @@ export class PageSources {
   op(op: string, a: Primitive, b: Primitive): Primitive {
     const text = (v: Primitive): string => (typeof v === 'string' ? v : '');
     switch (op) {
+      case 'mdMutedByPage': {
+        const held = this._held.get(Number(a));
+        if (!held || held.ended) return null;
+        held.muted = true;
+        held.source.mutedByPage?.();
+        return null;
+      }
       case 'mdClone': {
         const held = this._held.get(Number(a));
         if (held) held.tracks += 1;
