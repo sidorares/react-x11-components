@@ -7274,7 +7274,13 @@ function paintContent(
   // its marker under its clip with the rest, an outside one among it, as
   // all three browsers cut it
   if (visible && box.marker) {
-    paintMarker(ctx, box.marker, options, box.style.colorScheme);
+    paintMarker(
+      ctx,
+      box.marker,
+      options,
+      box.style.colorScheme,
+      box.style.color,
+    );
   }
   paintFlow(ctx, box, options, table ? GRID : ALL_PARTS);
   // the bars of the scroll containers in its flow that no layer of its
@@ -9787,7 +9793,13 @@ function paintFlowLines(
         const was = painting;
         painting = child;
         try {
-          paintMarker(ctx, child.marker, options, child.style.colorScheme);
+          paintMarker(
+            ctx,
+            child.marker,
+            options,
+            child.style.colorScheme,
+            child.style.color,
+          );
         } finally {
           painting = was;
         }
@@ -19112,12 +19124,21 @@ function paintMarker(
   options: PaintOptions,
   /** The item's colour scheme, which an SVG image in it is drawn in. */
   scheme: 'light' | 'dark',
+  /** The item's colour, a gradient's `currentcolor`. */
+  color: string,
 ): void {
   const x = marker.x + options.originX;
   const y = marker.y + options.originY;
   if (marker.image) {
     // `list-style-image`'s, at its own size
-    const { url, width, height } = marker.image;
+    const { url, width, height, gradient } = marker.image;
+    if (gradient) {
+      // a gradient across the square it is given (CSS Lists 3, 3.1)
+      if (!(width > 0 && height > 0)) return;
+      const fill = gradientFill(ctx, gradient, x, y, width, height, color);
+      if (fill) fillGradient(ctx, fill, { x, y, w: width, h: height });
+      return;
+    }
     const loaded = options.backgroundImageFor?.(url, painting);
     if (!loaded || !(width > 0 && height > 0)) return;
     if (loaded.image instanceof SvgDrawing) {
