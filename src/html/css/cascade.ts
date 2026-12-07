@@ -136,7 +136,6 @@ import {
   restingFrames,
   spanAt,
   steepest as steepestOf,
-  tracksOf,
 } from './animation.js';
 import type { Animations } from './animation.js';
 import type { Keyframe } from './parse.js';
@@ -169,6 +168,7 @@ import {
   noteAnimated,
   noteSettled,
   settledOf,
+  tracksFor,
   transferTransitioned,
   transitionedCustom,
   transitionsDisplay,
@@ -5570,6 +5570,12 @@ export class Cascade {
   private _target: Element | null = null;
   readonly initial: ComputedStyle;
   readonly look: RootLook;
+  /** The scheme the document is told the reader prefers, which its media
+   *  queries and a `color-scheme` naming both are answered by
+   *  (`RootLook.preferredScheme`). */
+  get preferredScheme(): 'light' | 'dark' {
+    return this.look.preferredScheme ?? this.look.colorScheme;
+  }
   /** Viewport width the media queries were evaluated at, in device pixels
    *  like every other length here. A move of either moves
    *  `highlightGeneration`: a custom highlight's style is worked out as it
@@ -5936,7 +5942,7 @@ export class Cascade {
       return mediaMatches(
         [conditions],
         this.viewportWidth / this.scale,
-        this.look.colorScheme,
+        this.preferredScheme,
         this.viewportHeight / this.scale,
         this.scale,
         this.reducedMotion,
@@ -6338,7 +6344,7 @@ export class Cascade {
     return mediaMatches(
       media,
       this.viewportWidth / this.scale,
-      this.look.colorScheme,
+      this.preferredScheme,
       this.viewportHeight / this.scale,
       this.scale,
       this.reducedMotion,
@@ -7575,7 +7581,7 @@ export class Cascade {
           !mediaMatches(
             rule.media,
             width,
-            this.look.colorScheme,
+            this.preferredScheme,
             height,
             this.scale,
             this.reducedMotion,
@@ -7667,7 +7673,7 @@ export class Cascade {
       mediaMatches(
         media,
         width / this.scale,
-        this.look.colorScheme,
+        this.preferredScheme,
         height / this.scale,
         this.scale,
         this.reducedMotion,
@@ -7828,7 +7834,7 @@ export class Cascade {
       key += mediaMatches(
         [[c]],
         cssWidth,
-        this.look.colorScheme,
+        this.preferredScheme,
         height / this.scale,
         this.scale,
         this.reducedMotion,
@@ -7898,7 +7904,7 @@ export class Cascade {
         !mediaMatches(
           rule.media,
           width,
-          this.look.colorScheme,
+          this.preferredScheme,
           height,
           this.scale,
           this.reducedMotion,
@@ -7937,7 +7943,7 @@ export class Cascade {
           !mediaMatches(
             rule.media,
             this.viewportWidth / this.scale,
-            this.look.colorScheme,
+            this.preferredScheme,
             this.viewportHeight / this.scale,
             this.scale,
             this.reducedMotion,
@@ -8716,7 +8722,7 @@ export class Cascade {
       mediaMatches(
         rule.media,
         this.viewportWidth / this.scale,
-        this.look.colorScheme,
+        this.preferredScheme,
         this.viewportHeight / this.scale,
         this.scale,
         this.reducedMotion,
@@ -10794,13 +10800,17 @@ export class Cascade {
   /** The scheme the page's supported colour schemes come to, which
    *  `color-scheme: normal` uses where the page says some, or undefined
    *  (`ApplyContext.pageScheme`). */
+  pageScheme(): 'light' | 'dark' | undefined {
+    return this._pageScheme();
+  }
+
   private _pageScheme(): 'light' | 'dark' | undefined {
     const of = this.pageColorScheme;
     if (!of) return undefined;
     const kept = this._pageSchemeKept;
     if (kept?.of === of) return kept.scheme;
     const scheme =
-      usedColorScheme(of, this.look.colorScheme, this.initial.colorScheme) ??
+      usedColorScheme(of, this.preferredScheme, this.initial.colorScheme) ??
       undefined;
     this._pageSchemeKept = { of, scheme };
     return scheme;
@@ -11160,7 +11170,7 @@ export class Cascade {
         style.animationRangeStart,
         style.animationRangeEnd,
       );
-      animated = fieldsAnimatedBy(samples);
+      animated = fieldsAnimatedBy(samples, style);
       if (samples) {
         layers = this._animatedDeclarations(
           el,
@@ -11216,7 +11226,7 @@ export class Cascade {
         );
         unchanged = this._unchangedFor;
         layers = layers ? [...layers, ...declarations] : declarations;
-        const fields = fieldsAnimatedBy(sampling.samples)!;
+        const fields = fieldsAnimatedBy(sampling.samples, under)!;
         animated = animated ? new Set([...animated, ...fields]) : fields;
       }
       timeline?.noteScripts(el, target!, sampling, timeline.now + unchanged);
@@ -11521,7 +11531,11 @@ export class Cascade {
       const { rule, progress, easing } = sample;
       const declarations: Declaration[] = [];
       const lastFrame = rule.frames[rule.frames.length - 1] ?? null;
-      for (const [prop, frames] of tracksOf(rule)) {
+      for (const [prop, frames] of tracksFor(
+        rule,
+        base.direction === 'rtl',
+        base.writingMode,
+      )) {
         const span = spanAt(frames, progress, easing);
         const { from, to, q } = span;
         // a registered custom property of a type that interpolates runs
@@ -11844,7 +11858,7 @@ export class Cascade {
       rch: () => this._rootFace(this._chIn(rootStyle, rootStyle) * rootZoom),
       ric: () => this._rootFace(this._icIn(rootStyle, rootStyle) * rootZoom),
       focusRing: this.look.focusRing,
-      paletteScheme: this.look.colorScheme,
+      paletteScheme: this.preferredScheme,
       pageScheme: this._pageScheme(),
       systemColors: this._systemColors,
     };
@@ -13416,7 +13430,7 @@ export class Cascade {
           !mediaMatches(
             rule.media,
             width,
-            this.look.colorScheme,
+            this.preferredScheme,
             height,
             this.scale,
             this.reducedMotion,
@@ -13604,7 +13618,7 @@ export class Cascade {
     ) {
       const scheme = usedColorScheme(
         this.pageColorScheme,
-        this.look.colorScheme,
+        this.preferredScheme,
         this.initial.colorScheme,
       );
       hints.push({

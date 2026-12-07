@@ -78,6 +78,55 @@ test('four sides are kept as few as say them', () => {
   }
 });
 
+test('a flow-relative border is kept as its physical one is: an axis as its two ends as few as say them, a side as a line, a longhand in canonical form', () => {
+  // CSS Logical Properties 1, 4.4
+  assert.equal(
+    kept('border-block-start', 'green double thin'),
+    'thin double green',
+  );
+  assert.equal(
+    kept('border-inline-end', 'calc(10px - 0.5em) dotted red'),
+    'calc(-0.5em + 10px) dotted red',
+  );
+  assert.equal(kept('border-block', 'solid'), 'solid');
+  assert.equal(kept('border-block-width', '10px 10px'), '10px');
+  assert.equal(kept('border-inline-width', 'medium 0'), 'medium 0px');
+  assert.equal(kept('border-block-style', 'hidden hidden'), 'hidden');
+  assert.equal(
+    kept('border-inline-color', 'rgb(2, 3, 4) rgb(2, 3, 4)'),
+    'rgb(2, 3, 4)',
+  );
+  assert.equal(kept('border-block-color', '#234'), 'rgb(34, 51, 68)');
+  assert.equal(specifiedValue('border-block-end-width', '0'), '0px');
+  assert.equal(
+    specifiedValue('border-inline-start-color', '#234'),
+    'rgb(34, 51, 68)',
+  );
+  for (const [prop, bad] of [
+    ['border-block-width', '1px 2px 3px'],
+    ['border-inline-style', 'solid red'],
+    ['border-block', 'solid solid'],
+  ]) {
+    assert.equal(kept(prop, bad), '', `${prop}: ${bad}`);
+  }
+  assert.deepEqual(expandShorthand('border-inline-color', 'rgb(1, 1, 1) red'), [
+    ['border-inline-start-color', 'rgb(1, 1, 1)'],
+    ['border-inline-end-color', 'red'],
+  ]);
+  const longhands = new Map(expandShorthand('border-block', '1px solid red'));
+  assert.equal(longhands.get('border-block-end-style'), 'solid');
+  assert.equal(
+    composeShorthand('border-block-start', (n) => longhands.get(n) ?? null),
+    '1px solid red',
+  );
+  // two ends that differ are no one line
+  longhands.set('border-block-end-style', 'dashed');
+  assert.equal(
+    composeShorthand('border-block', (n) => longhands.get(n) ?? null),
+    '',
+  );
+});
+
 test('a radius is up to four across and four down, the second left out where it is the first', () => {
   assert.equal(kept('border-radius', '1px 2px / 3px'), '1px 2px / 3px');
   assert.equal(kept('border-radius', '1px 2px / 1px 2px'), '1px 2px');
@@ -287,4 +336,60 @@ test('what the border-image shorthand sets, the cascade takes, and it reads back
     assert.deepEqual(imageSet(read), set, `${value} reads as ${read}`);
   }
   assert.ok(expanded > 400, `only ${expanded} values were taken`);
+});
+
+test("a colour property's value is kept as the colour it is, as Chromium keeps it", () => {
+  // `color` was kept as written: a hex, an `hsl()` and a percentage `rgb()`
+  // as themselves, a system colour in its case (WPT's css-color/parsing/
+  // color-valid*, CSS2/syntax/colors-007)
+  for (const [value, want] of [
+    ['#234', 'rgb(34, 51, 68)'],
+    ['#FEDCBA', 'rgb(254, 220, 186)'],
+    ['rgb(100%, 0%, 0%)', 'rgb(255, 0, 0)'],
+    ['rgba(2, 3, 4, 50%)', 'rgba(2, 3, 4, 0.5)'],
+    ['rgb(+40%, +40%, +40%)', 'rgb(102, 102, 102)'],
+    ['rgb(-2, 3, 4)', 'rgb(0, 3, 4)'],
+    ['hsl(120 30% 50%)', 'rgb(89, 166, 89)'],
+    // an hwb() is legacy sRGB too, a byte half way between two is the one
+    // above, and a whiteness and a blackness past 100% come to a grey
+    ['hwb(120 30% 50%)', 'rgb(77, 128, 77)'],
+    ['hwb(0 200% 100%)', 'rgb(170, 170, 170)'],
+    ['hsl(calc(-infinity) 100% 50%)', 'rgb(255, 0, 0)'],
+    ['ActiveText', 'activetext'],
+    ['RED', 'red'],
+    ['currentColor', 'currentcolor'],
+    // a `none` keeps it: an rgb()'s in color(srgb …), an hwb()'s in hwb()
+    ['rgb(none none none)', 'color(srgb none none none)'],
+    ['rgb(none none none / .5)', 'color(srgb none none none / 0.5)'],
+    ['hsla(none none none)', 'hsl(none none none)'],
+    ['hwb(120 none 50%)', 'hwb(120 none 50%)'],
+    // a component written plainly is the number it comes to, and one
+    // written as math the calculation, simplified
+    ['color(srgb 0% 10% .2)', 'color(srgb 0 0.1 0.2)'],
+    ['color(srgb 0 0 0 / 1)', 'color(srgb 0 0 0)'],
+    ['lab(20 0 10/50%)', 'lab(20 0 10 / 0.5)'],
+    ['lab(400 0 10/50%)', 'lab(100 0 10 / 0.5)'],
+    ['lab(0 0 0 / -10%)', 'lab(0 0 0 / 0)'],
+    ['lab(calc(50%) 50% 0.5)', 'lab(calc(50%) 62.5 0.5)'],
+    [
+      'color(srgb calc(0.5 + 1) calc(0.5 - 1) calc(0.5) / calc(-0.5 + 1))',
+      'color(srgb calc(1.5) calc(-0.5) calc(0.5) / calc(0.5))',
+    ],
+    ['color(srgb 0 calc(infinity) 0)', 'color(srgb 0 calc(infinity) 0)'],
+    ['color(srgb calc(0 / 0) 0 0)', 'color(srgb calc(NaN) 0 0)'],
+    ['color(srgb calc(NaN) 0 0)', 'color(srgb calc(NaN) 0 0)'],
+  ]) {
+    for (const prop of ['color', 'outline-color', 'border-block-end-color']) {
+      assert.equal(specifiedValue(prop, value), want, `${prop}: ${value}`);
+    }
+  }
+  // what this reads no canonical form of is kept as written
+  assert.equal(
+    specifiedValue('color', 'color-mix(in srgb, red, blue)'),
+    undefined,
+  );
+  assert.equal(
+    specifiedValue('color', 'rgb(from red r g b)'),
+    'rgb(from red r g b)',
+  );
 });

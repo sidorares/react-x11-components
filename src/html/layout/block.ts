@@ -5369,7 +5369,7 @@ function layoutBoxAt(
     box.bottomStrut = bottom;
     box.marginBottom = marginOf(bottom);
   } else box.bottomStrut = null;
-  if (box.marker) layoutMarker(box, box.marker, ctx);
+  if (box.marker) layoutMarker(box, box.marker, ctx, floats);
   if (isButtonBlock(box) || contentAlignment(box)) {
     BUTTON_CONTENT.set(box, { height: withFloats, down: 0 });
     centreButton(box);
@@ -6568,7 +6568,13 @@ function markerGap(fonts: FontsLike, face: Omit<TextRun, 'text'>): number {
   return gap;
 }
 
-function layoutMarker(box: Box, marker: Marker, ctx: LayoutContext): void {
+function layoutMarker(
+  box: Box,
+  marker: Marker,
+  ctx: LayoutContext,
+  /** The floats beside the item, whose line its marker is set before. */
+  floats: FloatContext | null = null,
+): void {
   const fonts = ctx.fonts;
   if (!fonts) return;
   const style = box.style;
@@ -6582,9 +6588,10 @@ function layoutMarker(box: Box, marker: Marker, ctx: LayoutContext): void {
     const { gap } = marker.image;
     // at the start of the line, which is its right in a right-to-left item
     marker.x =
-      style.direction === 'rtl'
+      (style.direction === 'rtl'
         ? box.x + box.width + gap
-        : box.x - gap - marker.image.width;
+        : box.x - gap - marker.image.width) +
+      markerPastFloats(box, first, marker.image.height, floats);
     return;
   }
   // in its own style where a `::marker` rule gives it one — the colour and
@@ -6685,6 +6692,42 @@ function layoutMarker(box: Box, marker: Marker, ctx: LayoutContext): void {
       : style.direction === 'rtl'
         ? box.x + box.width + gap
         : box.x - gap - along;
+  if (style.listStylePosition !== 'inside' && !combined) {
+    marker.x += markerPastFloats(
+      box,
+      first,
+      own?.height ?? style.fontSize,
+      floats,
+    );
+  }
+}
+
+/**
+ * How far an outside marker moves for the floats beside its item's first
+ * line, an empty item's as much as one with text: the line box starts past
+ * a float, and the marker is outside the line box (CSS 2.1 12.5.1), as
+ * Chrome sets it. Toward the content's end, which is the left of a
+ * right-to-left item.
+ */
+function markerPastFloats(
+  box: Box,
+  first: LineBox | null,
+  /** How tall the marker's line is where the item has none. */
+  tall: number,
+  floats: FloatContext | null,
+): number {
+  if (!floats) return 0;
+  const top = first ? first.y : box.contentY;
+  const right = box.contentX + box.contentWidth;
+  const band = floats.bandAt(
+    top,
+    first ? first.height : tall,
+    box.contentX,
+    right,
+  );
+  return box.style.direction === 'rtl'
+    ? band.right - right
+    : band.left - box.contentX;
 }
 
 /**

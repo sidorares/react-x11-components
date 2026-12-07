@@ -319,6 +319,8 @@ export class WebFonts implements FontFamilies {
   private _spaceless: boolean | null = null;
   /** Lists → the list from its first available font on (`primary`). */
   private _primaries = new Map<string, string>();
+  /** A list's families, each as the list from it on (`fallbacks`). */
+  private _fallbacks = new Map<string, readonly string[]>();
   /** Whether any loaded group has a `unicode-range` (`forText`); null for
    *  not yet asked since the faces changed. */
   private _ranged: boolean | null = null;
@@ -698,6 +700,30 @@ export class WebFonts implements FontFamilies {
     return from;
   }
 
+  /**
+   * A family list — one `map` made — from each of its families on: where a
+   * character is set where the families before it have no glyph for it,
+   * which `font-size-adjust` measures a face of (`layout/axes.ts`). A name
+   * that only marks the one before it as a `local()` face's is no family
+   * of its own, and goes with that one.
+   */
+  fallbacks(list: string): readonly string[] {
+    let known = this._fallbacks.get(list);
+    if (known === undefined) {
+      const names = list
+        .split(',')
+        .map((n) => n.trim())
+        .filter(Boolean);
+      const lists: string[] = [];
+      for (let i = 0; i < names.length; i += 1) {
+        if (i > 0 && this._rangedAt(names, i)?.alias) continue;
+        lists.push(names.slice(i).join(', '));
+      }
+      this._fallbacks.set(list, (known = lists));
+    }
+    return known;
+  }
+
   /** Whether any loaded family's faces are for a `unicode-range`: whether
    *  `forText` has anything to leave out. */
   get ranged(): boolean {
@@ -1001,6 +1027,26 @@ export class WebFonts implements FontFamilies {
         unicodeRange: rule.unicodeRange
           ? rule.unicodeRange.map(([lo, hi]) => rangeText(lo, hi)).join(', ')
           : 'U+0-10FFFF',
+        display: writtenAs('font-display', rule.written?.display) ?? 'auto',
+        featureSettings:
+          writtenAs('font-feature-settings', rule.written?.featureSettings) ??
+          'normal',
+        variationSettings:
+          writtenAs(
+            'font-variation-settings',
+            rule.written?.variationSettings,
+          ) ?? 'normal',
+        sizeAdjust:
+          writtenAs('size-adjust', rule.written?.sizeAdjust) ?? '100%',
+        ascentOverride:
+          writtenAs('ascent-override', rule.written?.ascentOverride) ??
+          'normal',
+        descentOverride:
+          writtenAs('descent-override', rule.written?.descentOverride) ??
+          'normal',
+        lineGapOverride:
+          writtenAs('line-gap-override', rule.written?.lineGapOverride) ??
+          'normal',
         status: STATUS[face.state],
         ...(face.script === undefined ? null : { script: face.script }),
       });
@@ -1228,6 +1274,7 @@ export class WebFonts implements FontFamilies {
     this._active = null;
     this._spaceless = null;
     this._primaries.clear();
+    this._fallbacks.clear();
     this._ranged = null;
     this._rangedIn.clear();
     this._fileHas.clear();
@@ -1559,6 +1606,15 @@ export interface DocumentFontFace {
   weight: string;
   stretch: string;
   unicodeRange: string;
+  /** The rule's other descriptors, as `FontFace`'s attributes serialize
+   *  them, their initial values where it says none. */
+  display: string;
+  featureSettings: string;
+  variationSettings: string;
+  sizeAdjust: string;
+  ascentOverride: string;
+  descentOverride: string;
+  lineGapOverride: string;
   status: 'unloaded' | 'loading' | 'loaded' | 'error';
   /** The `FontFace` a page's script made it with, by the number it has. */
   script?: number;

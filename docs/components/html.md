@@ -3211,8 +3211,13 @@ A selection from one tree into another — a shadow tree and the document, or tw
 `modify()` moves or extends the focus by a
 character or a word through the text the document draws, past white space
 it collapses and on from one element's text into the next's, as an arrow
-key moves a caret; a line or a coarser step moves nothing yet. A text
-field's selection is its own widget's, as below.
+key moves a caret.
+By a line it goes to the nearest line below or above, wherever its box is, into a table's caption or cell and out again, and onto a flex or grid item's, at the same place across.
+A line in a vertical block is one across the page, the way the block stacks them.
+By a paragraph it goes a line at a time until it is in another paragraph, past a `<br>` or out of its block, and by a line's boundary to where its line begins or ends: to the left is the end in a block that runs right to left.
+A move never leaves the editing host the focus is in.
+A sentence, and a paragraph's or the document's boundary, move nothing yet.
+A text field's selection is its own widget's, as below.
 
 **A view transition draws its tree of pseudo-elements** (CSS View
 Transitions 1). `document.startViewTransition()` captures the old state
@@ -6772,6 +6777,13 @@ What a block is taller than its content — a height its content does not fill,
 its padding and border at the end — is room a column break falls in, as in a
 box with nothing in it, so a box that goes whole before it stays in the column
 it fits in, and the room goes on into the next.
+The first content of a box with a height of its own, or a least or greatest
+one, that fits in what is left of the column stays there where it does not fit
+and no break may fall inside it, hanging out of the column, and only what
+follows goes on, as Gecko and Blink set it (w3c/csswg-drafts#6056, still
+open): it is not taken on to the next column with the box left behind.
+What is out of the flow is cut as before, so the same content in an absolutely
+positioned box is still cut where the column ends.
 A transform makes no box monolithic, so a containing block made by one is
 broken as any block is, and an empty block with a height as well, though its
 pieces are drawn through the matrix of the whole.
@@ -6833,6 +6845,14 @@ taller, and so do lines `orphans` keeps together, but where they are the first
 of a container that avoids a break before it.
 Such a container is cut at the foot of each column as a box that holds nothing
 is, and what it holds moved to the column it is in.
+One with a height of its own that reaches past the foot of the column it starts
+in is cut so too, whatever its content fills: its rows end where its height
+does, columns past that go on in its last row beyond its edge, and a row with
+the height going on under it has column boxes, and rules, as tall as the row,
+however short its columns are balanced.
+Where the column it starts in has no room for its first content, and its height
+fits a column, it goes whole to the next one, as a break before its first
+content is one before it.
 It still goes whole as a float, an item or out of the flow, and in columns
 that are balanced, which have no height until its content is set, and where it
 holds a box that spans its columns.
@@ -11204,6 +11224,23 @@ document is styled by.
 The descriptors are a `CSSStyleDeclaration`, its members inherited, and
 neither interface can be constructed by a page: each attribute is named,
 enumerable and refuses what is not an instance, as Web IDL has it.
+
+An `@page` rule is a `CSSPageRule`, though nothing here is printed.
+Its prelude is a list of page selectors (CSS Paged Media 3, 4.1), each a name
+written as it was and its pseudo-pages, `:first`, `:left`, `:right` and
+`:blank`, lower-cased, joined by `, `.
+One that is no such list — `@page :visited`, `@page -3`, `@page a,` — is no
+rule in `cssRules`, `insertRule` refuses it, and `selectorText` keeps what it
+was where it is set to one.
+Its `style`, a `CSSPageDescriptors`, holds `size` and `page-orientation` by
+their own grammars, `size` written with its page size first and a `portrait`
+left out, and the properties of the page context — its margins, padding,
+border, background and outline, the colour and font it is drawn in — as any
+block holds them, a shorthand as its longhands.
+`page-orientation` is a descriptor and no property: an element's style and a
+style rule take no value of it but a keyword every property takes.
+A page-margin rule, `@top-left` and its kin, is in no list of rules, in an
+`@page` or anywhere else, and `insertRule` refuses one.
 
 `@import` goes through the resource seam, its media queries kept as the
 conditions of what it imports, and a `<link>`'s or a `<style>`'s `media`

@@ -93,6 +93,8 @@ import type {
   CssTransitionInfo,
   CssEventInfo,
   ElementIntersections,
+  MoveDirection,
+  MoveGranularity,
   ScriptRequest,
 } from '../node.js';
 import { animationClock } from '../node.js';
@@ -1247,6 +1249,9 @@ export interface HandleInternals {
   containerSize?(
     element: Element,
   ): { width: number; height: number; vertical?: boolean } | null | undefined;
+  /** The scheme the document in an embedded element is told the reader
+   *  prefers (`HtmlViewNode.frameSchemeOf`). Null where nothing styles it. */
+  frameScheme?(element: Element): 'light' | 'dark' | null;
   /** Whether an element is drawn, as `checkVisibility` asks, faded to
    *  nothing or invisible where `asks` says to look
    *  (`HtmlViewNode.checkVisibility`). */
@@ -1399,13 +1404,15 @@ export interface HandleInternals {
    *  at, which the document draws in an editing host that has the focus;
    *  null for none (`HtmlViewNode.setCaret`). */
   setCaret(point: { node: AnyNode; offset: number } | null): void;
-  /** A boundary point moved by a character or a word through the text
-   *  the document draws (`HtmlViewNode.movedPoint`). */
+  /** A boundary point moved by a character, a word or a line through the
+   *  text the document draws, kept in an editing host where one is given
+   *  (`HtmlViewNode.movedPoint`). */
   movedPoint(
     node: AnyNode,
     offset: number,
-    granularity: 'character' | 'word',
-    back: boolean,
+    granularity: MoveGranularity,
+    direction: MoveDirection,
+    within?: AnyNode | null,
   ): { node: AnyNode; offset: number } | null;
 }
 
@@ -1668,6 +1675,16 @@ const FRAME_LOOK: RootLook = {
   controlBorder: 2,
   controlRadius: 0,
 };
+
+/** `FRAME_LOOK`, telling a frame's document the reader prefers `scheme`. */
+const FRAME_LOOKS = {
+  light: { ...FRAME_LOOK, preferredScheme: 'light' },
+  dark: { ...FRAME_LOOK, preferredScheme: 'dark' },
+} satisfies Record<'light' | 'dark', RootLook>;
+
+function frameLook(scheme: 'light' | 'dark'): RootLook {
+  return FRAME_LOOKS[scheme];
+}
 
 /** A frame's viewport where it says nothing of its own: HTML's 300 by 150. */
 const FRAME_SIZE = { width: 300, height: 150 };
@@ -2384,6 +2401,23 @@ function listOf(value: string | null, fold = true): Set<string> {
   return out;
 }
 
+/** The `@font-face` descriptor each of `FontFace`'s attributes is (CSS
+ *  Font Loading 3, 2.1), `width` and `stretch` one. */
+const FONT_FACE_ATTRIBUTES: Readonly<Record<string, string>> = {
+  style: 'font-style',
+  weight: 'font-weight',
+  stretch: 'font-stretch',
+  width: 'font-stretch',
+  unicodeRange: 'unicode-range',
+  display: 'font-display',
+  featureSettings: 'font-feature-settings',
+  variationSettings: 'font-variation-settings',
+  sizeAdjust: 'size-adjust',
+  ascentOverride: 'ascent-override',
+  descentOverride: 'descent-override',
+  lineGapOverride: 'line-gap-override',
+};
+
 /** The ops whose first argument is a node, whose layout the view that
  *  draws its document answers (`DomHost._op`). */
 const NODE_READS = new Set([
@@ -2832,6 +2866,139 @@ function withFaceDescriptor(
       important: false,
     });
   }
+  return serializeDeclarations(kept);
+}
+
+/** The page sizes `size` names (CSS Paged Media 3, 7.2.1). */
+const PAGE_SIZES = new Set([
+  'a5',
+  'a4',
+  'a3',
+  'b5',
+  'b4',
+  'jis-b5',
+  'jis-b4',
+  'letter',
+  'legal',
+  'ledger',
+]);
+
+/** A length an `@page`'s `size` takes: no percentage, and none below 0. */
+const PAGE_LENGTH =
+  /^(?:0|\+?(?:\d+\.?\d*|\.\d+)(?:e[+-]?\d+)?(?:px|cm|mm|q|in|pt|pc|em|rem|ex|rex|ch|rch|ic|ric|cap|rcap|lh|rlh|vw|vh|vi|vb|vmin|vmax))$/i;
+
+/**
+ * An `@page` descriptor's value as it serializes, or null where its grammar
+ * does not take it (CSS Paged Media 3, 7.2 and 8.2): `size` is `auto`, one
+ * or two lengths, or a page size and an orientation in either order, the
+ * size first and `portrait`, which it is anyway, left out; and
+ * `page-orientation` one of its three keywords. Neither takes a keyword
+ * every property does.
+ */
+function pageDescriptor(name: string, value: string): string | null {
+  const words = value.trim().toLowerCase().split(/\s+/).filter(Boolean);
+  if (name === 'page-orientation') {
+    return words.length === 1 &&
+      /^(?:upright|rotate-left|rotate-right)$/.test(words[0])
+      ? words[0]
+      : null;
+  }
+  if (!words.length || words.length > 2) return null;
+  if (words.length === 1 && words[0] === 'auto') return 'auto';
+  if (words.every((w) => PAGE_LENGTH.test(w))) return words.join(' ');
+  const sizes = words.filter((w) => PAGE_SIZES.has(w));
+  const turns = words.filter((w) => w === 'portrait' || w === 'landscape');
+  if (sizes.length + turns.length !== words.length) return null;
+  if (sizes.length > 1 || turns.length > 1) return null;
+  if (!sizes.length) return turns[0];
+  return turns[0] === 'landscape' ? `${sizes[0]} landscape` : sizes[0];
+}
+
+/** The properties an `@page` rule declares beside its descriptors: those
+ *  of the page context (CSS Paged Media 3, 8), its margins, its box's
+ *  padding, border and background, and the text it is drawn in. */
+const PAGE_CONTEXT =
+  /^(?:margin(?:-.+)?|padding(?:-.+)?|border(?!-(?:collapse|spacing)$)(?:-.+)?|background(?:-.+)?|outline(?:-.+)?|box-shadow|color|font(?:-.+)?|line-height|direction|counter-(?:increment|reset|set)|quotes|visibility)$/;
+
+/** An `@page` block's declarations, in order: its descriptors by their
+ *  grammars (`pageDescriptor`), and the properties of the page context as
+ *  any block takes them, a shorthand as its longhands; what is none of
+ *  either dropped, and the last of each name standing. */
+function pageDeclarations(
+  block: string | null | undefined,
+): { prop: string; value: string; important: boolean }[] {
+  const out: { prop: string; value: string; important: boolean }[] = [];
+  const put = (d: { prop: string; value: string; important: boolean }) => {
+    const at = out.findIndex((x) => x.prop === d.prop);
+    if (at >= 0) out.splice(at, 1);
+    out.push(d);
+  };
+  for (const d of block ? parseDeclarations(block) : []) {
+    const prop = d.prop.toLowerCase();
+    if (prop === 'size' || prop === 'page-orientation') {
+      const value = pageDescriptor(prop, d.value);
+      if (value !== null) put({ prop, value, important: d.important });
+      continue;
+    }
+    if (!PAGE_CONTEXT.test(prop)) continue;
+    const one = `${prop}: ${d.value}${d.important ? ' !important' : ''}`;
+    for (const x of declarationsIn(one)) put(x);
+  }
+  return out;
+}
+
+/** `getPropertyValue` of an `@page` block: a shorthand composed from the
+ *  longhands it keeps. */
+function pageDeclarationValue(
+  block: string | null | undefined,
+  name: string,
+): string {
+  const prop = name.toLowerCase();
+  const decls = pageDeclarations(block);
+  const found = decls.find((d) => d.prop === prop);
+  if (found) return found.value;
+  return (
+    composeShorthand(
+      prop,
+      (longhand) => decls.find((d) => d.prop === longhand)?.value ?? null,
+    ) ?? ''
+  );
+}
+
+/** An `@page` block with a descriptor or a property set as `setProperty`
+ *  sets it, or null where it does not take the value; an empty value
+ *  removes it. A shorthand sets its longhands, where it declared them. */
+function withPageDeclaration(
+  block: string | null | undefined,
+  name: string,
+  value: string,
+  priority: Primitive,
+): string | null {
+  const prop = name.toLowerCase();
+  const raw = value.trim();
+  const important = priority === 'important';
+  let set: { prop: string; value: string; important: boolean }[];
+  let names: Set<string>;
+  if (prop === 'size' || prop === 'page-orientation') {
+    names = new Set([prop]);
+    const said = raw ? pageDescriptor(prop, raw) : '';
+    if (said === null) return null;
+    set = said ? [{ prop, value: said, important }] : [];
+  } else {
+    if (!PAGE_CONTEXT.test(prop)) return null;
+    // as a block of it alone takes it
+    const alone = withDeclaration('', prop, value, priority);
+    if (alone === null) return null;
+    set = declarationsIn(alone);
+    names = new Set([
+      prop,
+      ...(expandShorthand(prop, 'none') ?? []).map(([n]) => n),
+    ]);
+  }
+  const decls = pageDeclarations(block);
+  const at = decls.findIndex((d) => names.has(d.prop));
+  const kept = decls.filter((d) => !names.has(d.prop));
+  kept.splice(at < 0 ? kept.length : at, 0, ...set);
   return serializeDeclarations(kept);
 }
 
@@ -5931,7 +6098,7 @@ export class DomHost {
     const doc = this._nodes.get(id);
     if (!(doc instanceof Document) || !this._frameOf.has(doc)) return '0 0';
     const size = this._frameSize(doc);
-    return `${size.width} ${size.height} ${v.dpr}`;
+    return `${size.width} ${size.height} ${v.dpr} ${this._frameScheme(doc)}`;
   }
 
   /** Whether a media query holds for a frame's document that runs in this
@@ -5943,7 +6110,7 @@ export class DomHost {
     return mediaMatches(
       [parseMediaQuery(query)],
       size.width,
-      FRAME_LOOK.colorScheme,
+      this._frameScheme(doc),
       size.height,
       page.dpr,
       false,
@@ -7904,12 +8071,22 @@ export class DomHost {
       case 'blockValue':
         return c === 'font-face'
           ? faceDeclarationValue(text(a), text(b))
-          : declarationValue(text(a), text(b));
+          : c === 'page'
+            ? pageDeclarationValue(text(a), text(b))
+            : declarationValue(text(a), text(b));
       case 'blockPriority':
-        return c === 'font-face' ? '' : declarationPriority(text(a), text(b));
+        return c === 'font-face'
+          ? ''
+          : c === 'page'
+            ? pageDeclarations(text(a)).find(
+                (d) => d.prop === text(b).toLowerCase(),
+              )?.important
+              ? 'important'
+              : ''
+            : declarationPriority(text(a), text(b));
       case 'blockNames':
-        return b === 'font-face'
-          ? faceDeclarations(text(a))
+        return b === 'font-face' || b === 'page'
+          ? (b === 'page' ? pageDeclarations : faceDeclarations)(text(a))
               .map((d) => d.prop)
               .join(',')
           : declarationNames(text(a));
@@ -7918,9 +8095,13 @@ export class DomHost {
       case 'longhands':
         return fieldsOfProperty(text(a)).join(',');
       case 'blockText':
-        return b === 'font-face'
-          ? serializeDeclarations(faceDeclarations(text(a)))
+        return b === 'font-face' || b === 'page'
+          ? serializeDeclarations(
+              (b === 'page' ? pageDeclarations : faceDeclarations)(text(a)),
+            )
           : declarationText(text(a));
+      case 'pageBlockSet':
+        return withPageDeclaration(text(a), text(b), text(c), d);
       case 'faceBlockSet':
         return withFaceDescriptor(text(a), text(b), text(c));
       case 'blockSet':
@@ -9275,11 +9456,27 @@ export class DomHost {
       // a boundary point moved through the drawn text, as `modify` moves
       // the selection's focus
       case 'movePoint': {
+        // the page's changes first: a `dir` it set turns a line's boundary
+        this.flush();
+        const unit = text(c);
+        // which way it goes, and the editing host it stays in, or 0
+        const [way, host] = JSON.parse(text(d) || '["forward",0]') as [
+          string,
+          number,
+        ];
         const moved = this._handle.movedPoint?.(
           this._node(a),
           Number(b) || 0,
-          text(c) === 'word' ? 'word' : 'character',
-          !!d,
+          unit === 'word' ||
+            unit === 'line' ||
+            unit === 'lineboundary' ||
+            unit === 'paragraph'
+            ? unit
+            : 'character',
+          way === 'backward' || way === 'left' || way === 'right'
+            ? way
+            : 'forward',
+          host ? this._node(host) : null,
         );
         return moved
           ? JSON.stringify([this.idOf(moved.node), moved.offset])
@@ -10569,6 +10766,13 @@ export class DomHost {
         if (loading) loading.then(tell, () => tell(keys.map(() => false)));
         else tell(keys.map(() => false));
         return null;
+      }
+      // a `FontFace` attribute's value, by its descriptor's grammar, in the
+      // form a browser serializes it; null where it is none (CSS Font
+      // Loading 3, 2.1: a `SyntaxError`)
+      case 'fontDescriptor': {
+        const name = FONT_FACE_ATTRIBUTES[text(a)];
+        return name ? (faceDescriptor(name, text(b)) ?? null) : null;
       }
       // a face `new FontFace` made, from what a script handed over: whether
       // its family, its descriptors and its source can be read
@@ -17046,12 +17250,13 @@ export class DomHost {
     // Acid3's media queries ask a frame of 0 by 0, then of 100 by 100
     const size = this._frameSize(doc);
     const screen = this._screen();
-    const key = `${size.width}x${size.height} ${screen.width}x${screen.height}\u0000${styles
+    const look = frameLook(this._frameScheme(doc));
+    const key = `${size.width}x${size.height} ${screen.width}x${screen.height} ${look.preferredScheme}\u0000${styles
       .map(({ text, media }) => `${media}\u0001${text}`)
       .join('\u0000')}`;
     let kept = this._frameStyles.get(doc);
     if (!kept || kept.key !== key) {
-      const sheets: Stylesheet[] = [uaStylesheet(FRAME_LOOK)];
+      const sheets: Stylesheet[] = [uaStylesheet(look)];
       const layers = new Map<string, number>();
       let order = 0;
       for (const { text, under } of styles) {
@@ -17068,7 +17273,7 @@ export class DomHost {
       }
       const cascade = new Cascade(
         sheets,
-        FRAME_LOOK,
+        look,
         size.width,
         size.height,
         1,
@@ -17151,6 +17356,19 @@ export class DomHost {
       );
     }
     return found?.style ?? null;
+  }
+
+  /** The scheme a frame's document is told the reader prefers: its
+   *  element's, as the view that draws the element answers it
+   *  (`HtmlViewNode.frameSchemeOf`), and the light one where nothing draws
+   *  it. */
+  private _frameScheme(doc: Document): 'light' | 'dark' {
+    const frame = this._frameOf.get(doc);
+    if (!frame || !this._inShownDocument(frame)) return 'light';
+    this.flush();
+    const view = (this._drawing(frame) ?? this._seams.handle) as HtmlHandle &
+      Partial<HandleInternals>;
+    return view.frameScheme?.(frame) ?? 'light';
   }
 
   /** The size of a frame's viewport: its element's content box as layout

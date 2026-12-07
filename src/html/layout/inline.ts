@@ -166,6 +166,13 @@ export interface DocumentRun extends TextRun {
    *  `hyphenate-character` says: a string, or none for an empty one. Left
    *  out, the engine picks a hyphen its font has. */
   hyphen?: string;
+  /** The metric `font-size-adjust` holds each face of the run to (CSS
+   *  Fonts 5, 2.5): `size` sets the first available font's at the value
+   *  it says, and a character another face of the list draws is set at
+   *  the size that makes that face's the same, below the layout cache
+   *  (`axes.ts`). Absent where the run's style says none, and for
+   *  `ic-height`, which is an em in every face. */
+  adjustBy?: 'ex-height' | 'cap-height' | 'ch-width' | 'ic-width';
 }
 
 /** A run with `text-autospace` room in its letter spacing, in ems of its
@@ -8667,7 +8674,8 @@ export const SMALL_CAPS_SCALE = 0.7;
  * the rest of the text too. Under `small-caps` what has no case — a space,
  * a digit, a mark of punctuation — keeps its size, as Blink keeps it. Only
  * a letter whose capital is one character is made one, so every offset
- * holds.
+ * holds. Under `font-synthesis-small-caps: none` nothing is made, and the
+ * text is set as the face has it, lower case and all (CSS Fonts 4, 7.6).
  */
 function synthesizeSmallCaps(items: Item[], fonts: FontsLike): void {
   for (let i = 0; i < items.length; i++) {
@@ -8678,6 +8686,11 @@ function synthesizeSmallCaps(items: Item[], fonts: FontsLike): void {
     const caps = item.box.style.fontVariantCaps;
     const features = item.run.features;
     if (!caps.includes('smcp') || !features?.smcp) continue;
+    if (
+      item.box.style.passiveInherited['font-synthesis-small-caps'] === 'none'
+    ) {
+      continue;
+    }
     const all = caps.includes('c2sc');
     if (hasSmallCaps(fonts, item.run, all)) continue;
     const pieces = smallCapsPieces(item, all, withoutCaps(features));
@@ -9155,10 +9168,18 @@ const WITHOUT_CAPS = new WeakMap<
 
 /**
  * Whether a run's face has small capitals of its own — and capitals to
- * small capitals, for `all-small-caps`: the alphabet set with the feature
- * and without it comes out another width where it does. Asked of the
- * engine's layout rather than of the font's tables, which a CoreText face
- * does not hand over. Kept per face.
+ * small capitals, for `all-small-caps`. Where the engine hands over the
+ * file of the list's first available face (ntk's), its GSUB table is asked
+ * whether it lists the feature at all, as Blink and Gecko ask the primary
+ * font (`OpenTypeCapsSupport`): a face that has the feature is never made
+ * small capitals for, whatever it substitutes for a given letter.
+ * FontWithFancyFeatures maps no lower-case letter under its `smcp`, a face
+ * whose small capitals are as wide as its lower case comes out the same
+ * width either way, and fontkit applies no `smcp` of Exo's, and each had
+ * small capitals made up from its capitals over its own. Where the engine
+ * hands over no file — CoreText's and DirectWrite's faces — the alphabet set
+ * with the feature and without it is compared, which comes out another
+ * width where it has them. Kept per face.
  */
 export function hasSmallCaps(
   fonts: FontsLike,
@@ -9176,24 +9197,45 @@ export function hasSmallCaps(
       style: run.style,
       size: 16,
     };
-    const width = (text: string, features: Record<string, number> | null) =>
+    const set = (text: string, features: Record<string, number> | null) =>
       fonts.layout(
         [{ text, ...face, ...(features ? { features } : null) }],
         face,
         {},
-      ).width;
-    const lower = 'abcdefghijklmnopqrstuvwxyz';
-    has = Math.abs(width(lower, { smcp: 1 }) - width(lower, null)) > 0.01;
-    if (has && all) {
-      const upper = lower.toUpperCase();
-      has = Math.abs(width(upper, { c2sc: 1 }) - width(upper, null)) > 0.01;
+      );
+    // the first available font's: a face that covers no lower case
+    // (gsubtest-lookup3) sets the alphabet in a fallback face
+    let primary: unknown = null;
+    try {
+      primary = fonts.match(run.family ?? '', face);
+    } catch {
+      primary = null;
     }
+    const differs = (text: string, tag: string): boolean =>
+      gsubLists(primary, tag) ??
+      Math.abs(set(text, { [tag]: 1 }).width - set(text, null).width) > 0.01;
+    const lower = 'abcdefghijklmnopqrstuvwxyz';
+    has = differs(lower, 'smcp');
+    if (has && all) has = differs(lower.toUpperCase(), 'c2sc');
     known.set(key, has);
   }
   return has;
 }
 
 const SMALL_CAPS = new WeakMap<FontsLike, Map<string, boolean>>();
+
+/** Whether a face's file lists an OpenType substitution feature in its
+ *  GSUB table, under any script; null where the engine hands over no file
+ *  to read, as CoreText's and DirectWrite's faces hand over none. */
+function gsubLists(face: unknown, tag: string): boolean | null {
+  const file = (face as { fk?: unknown } | null | undefined)?.fk as
+    | { GSUB?: { featureList?: readonly { tag?: unknown }[] } | null }
+    | undefined;
+  if (!file) return null;
+  const list = file.GSUB?.featureList;
+  if (!Array.isArray(list)) return false;
+  return list.some((feature) => feature?.tag === tag);
+}
 
 /**
  * The OpenType features a style's text is shaped with: the `font-variant`
@@ -9229,11 +9271,15 @@ export function featuresOf(
   ) {
     return null;
   }
-  const key = `${kerning}|${ligatures}|${numeric}|${caps}|${position}|${eastAsian}|${alternates}|${settings}`;
+  // letters spaced apart take no optional ligature, over what
+  // `font-variant-ligatures` asks and under `font-feature-settings` (CSS
+  // Fonts 4, 6.12; CSS Text 3, 8.2)
+  const spaced = !!ligatures && !!style.letterSpacing;
+  const key = `${kerning}|${ligatures}|${numeric}|${caps}|${position}|${eastAsian}|${alternates}|${settings}|${spaced}`;
   let features = FEATURES.get(key);
   if (!features) {
     const out: Record<string, number> = {};
-    for (const part of [
+    const parts = [
       kerning,
       ligatures,
       numeric,
@@ -9242,11 +9288,18 @@ export function featuresOf(
       eastAsian,
       alternates,
       settings,
-    ]) {
+    ];
+    for (let i = 0; i < parts.length; i += 1) {
+      const part = parts[i];
       if (!part) continue;
       for (const pair of part.split(',')) {
         const at = pair.indexOf('=');
-        out[pair.slice(0, at)] = Number(pair.slice(at + 1));
+        const tag = pair.slice(0, at);
+        // `ligatures` is the second part
+        out[tag] =
+          spaced && i === 1 && OPTIONAL_LIGATURES.has(tag)
+            ? 0
+            : Number(pair.slice(at + 1));
       }
     }
     features = Object.freeze(out);
@@ -9256,6 +9309,15 @@ export function featuresOf(
 }
 
 const FEATURES = new Map<string, Readonly<Record<string, number>>>();
+
+/** The ligatures a reader can do without, which letter spacing turns off
+ *  (CSS Text 3, 8.2): `rlig` and the joining forms stay. */
+export const OPTIONAL_LIGATURES: ReadonlySet<string> = new Set([
+  'liga',
+  'clig',
+  'dlig',
+  'hlig',
+]);
 
 /** A run of `text` in `style`: its face, its ink and its rules. Every
  *  paint field of a run of the document's text is this function's, which
@@ -9317,6 +9379,10 @@ export function runFor(
   if (style.fontUnsaidText['font-optical-sizing'] === 'none') {
     run.opticalSizing = 'none';
   }
+  // and the metric `font-size-adjust` holds every face of the list to,
+  // where it says one an em is not in each (`axes.ts`)
+  const adjust = style.fontSizeAdjust;
+  if (adjust && adjust.metric !== 'ic-height') run.adjustBy = adjust.metric;
   // Hidden text keeps its place on the line and draws nothing, rules
   // included, and the text of a visible element inside it is its own run
   // (CSS 2.1 11.2): drawn in no ink, it is laid out as it was

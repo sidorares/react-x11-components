@@ -18,7 +18,7 @@ import type { Element } from 'domhandler';
 
 import { parseMath, parseMathNumberWith } from './calc.js';
 import { hasRandom, validRandoms } from './random.js';
-import { specifiedValue } from './specified.js';
+import { specifiedValue, unescapeIdent } from './specified.js';
 import { resolveUrl } from '../url.js';
 import { parseContainerPrelude } from './containers.js';
 import type { ContainerQuery } from './containers.js';
@@ -293,7 +293,7 @@ function parseFeatureValues(
     for (const declaration of m[2].split(';')) {
       const at = declaration.indexOf(':');
       if (at < 0) continue;
-      const name = declaration.slice(0, at).trim();
+      const name = unescapeIdent(declaration.slice(0, at).trim());
       const words = declaration
         .slice(at + 1)
         .trim()
@@ -391,7 +391,18 @@ export interface FontFaceRule {
    *  was read: what `FontFace`'s attributes serialize, as they were
    *  specified (CSS Font Loading 3, 2.1), where the fields above are what
    *  matching reads, a range in order and an oblique an italic. */
-  written?: { style?: string; weight?: string; stretch?: string };
+  written?: {
+    style?: string;
+    weight?: string;
+    stretch?: string;
+    display?: string;
+    featureSettings?: string;
+    variationSettings?: string;
+    sizeAdjust?: string;
+    ascentOverride?: string;
+    descentOverride?: string;
+    lineGapOverride?: string;
+  };
   /** `font-feature-settings` (CSS Fonts 4, 4.8): the features text in the
    *  face is set with, under what the text's own style asks for (CSS Fonts
    *  4, 7.2's precedence); absent for `normal`. */
@@ -4372,12 +4383,15 @@ function parseFontFace(
   for (const d of parseDeclarations(block)) {
     const metric = FACE_METRICS[d.prop];
     if (metric) {
-      const v = d.value.trim().toLowerCase();
-      // a percentage of no less than nought, or for an override `normal`
-      const pct = /^(\d*\.?\d+(?:e[+-]?\d+)?)%$/.exec(v);
-      if (pct) metrics[metric] = Number(pct[1]) / 100;
-      else if (v === 'normal' && metric !== 'sizeAdjust')
-        delete metrics[metric];
+      const read = faceMetric(metric, d.value);
+      if (read === undefined) continue;
+      if (read === null) delete metrics[metric];
+      else metrics[metric] = read;
+      written[metric] = d.value;
+      continue;
+    }
+    if (d.prop === 'font-display') {
+      if (FACE_DISPLAY.test(d.value.trim())) written.display = d.value;
       continue;
     }
     if (d.prop === 'font-family') {
@@ -4407,10 +4421,16 @@ function parseFontFace(
       unicodeRange = unicodeRanges(d.value) ?? unicodeRange;
     } else if (d.prop === 'font-feature-settings') {
       const read = faceFeatures(d.value);
-      if (read !== undefined) features = read;
+      if (read !== undefined) {
+        features = read;
+        written.featureSettings = d.value;
+      }
     } else if (d.prop === 'font-variation-settings') {
       const read = faceVariations(d.value);
-      if (read !== undefined) variations = read;
+      if (read !== undefined) {
+        variations = read;
+        written.variationSettings = d.value;
+      }
     }
   }
   if (!family || src === null) return null;
@@ -4440,6 +4460,22 @@ function parseFontFace(
     ...(features && { features }),
     ...(variations && { variations }),
   };
+}
+
+/** `font-display`'s words. */
+const FACE_DISPLAY = /^(?:auto|block|swap|fallback|optional)$/i;
+
+/** A metric descriptor's value, a fraction: a percentage of no less than
+ *  nought, or for an override `normal`, null, the face's own; undefined
+ *  for what is none. */
+function faceMetric(
+  metric: (typeof FACE_METRICS)[string],
+  value: string,
+): number | null | undefined {
+  const v = value.trim().toLowerCase();
+  const pct = /^\+?(\d*\.?\d+(?:e[+-]?\d+)?)%$/.exec(v);
+  if (pct) return Number(pct[1]) / 100;
+  return v === 'normal' && metric !== 'sizeAdjust' ? null : undefined;
 }
 
 /** A face's `font-feature-settings`: each tag's value, `on` 1 and `off`
@@ -4517,6 +4553,12 @@ export interface FontFaceInit {
   weight?: string;
   stretch?: string;
   unicodeRange?: string;
+  featureSettings?: string;
+  variationSettings?: string;
+  sizeAdjust?: string;
+  ascentOverride?: string;
+  descentOverride?: string;
+  lineGapOverride?: string;
 }
 
 /**
@@ -4532,8 +4574,9 @@ export function scriptFontFace(
   init: FontFaceInit,
   base: string | null,
 ): FontFaceRule | null {
-  const family = faceFamily(name);
-  if (!family) return null;
+  // a name that is no family name is the family all the same, as the
+  // page wrote it (csswg-drafts#8919): `FontFace.family` reads it quoted
+  const family = faceFamily(name) ?? name;
   const sources: FontFaceSource[] = bytes
     ? [{ bytes }]
     : faceSources(src ?? '', base);
@@ -4543,7 +4586,34 @@ export function scriptFontFace(
   const unicodeRange =
     init.unicodeRange === undefined ? null : unicodeRanges(init.unicodeRange);
   if (init.unicodeRange !== undefined && !unicodeRange) return null;
-  return { family, sources, ...matching, unicodeRange, media: null };
+  const rule: FontFaceRule = {
+    family,
+    sources,
+    ...matching,
+    unicodeRange,
+    media: null,
+  };
+  // and what it is set at, as a rule's descriptors say it
+  for (const metric of Object.values(FACE_METRICS)) {
+    const said = init[metric];
+    if (said === undefined) continue;
+    const read = faceMetric(metric, said);
+    if (read === undefined) return null;
+    if (read !== null && !(metric === 'sizeAdjust' && read === 1)) {
+      rule[metric] = read;
+    }
+  }
+  if (init.featureSettings !== undefined) {
+    const read = faceFeatures(init.featureSettings);
+    if (read === undefined) return null;
+    if (read) rule.features = read;
+  }
+  if (init.variationSettings !== undefined) {
+    const read = faceVariations(init.variationSettings);
+    if (read === undefined) return null;
+    if (read) rule.variations = read;
+  }
+  return rule;
 }
 
 /** What a face is matched by, of what a script gave it: null where one of

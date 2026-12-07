@@ -105,6 +105,7 @@ import {
 } from '../svg.js';
 import type { IntrinsicSize } from '../svg.js';
 import type { BoxShadow, ComputedStyle } from '../css/style.js';
+import type { FilterFunction } from '../css/filter.js';
 import type { GridLines } from './grid-lines.js';
 
 export type BoxKind =
@@ -4861,6 +4862,20 @@ class Builder {
     ) {
       this._awaitingKind.push(el);
     }
+    // An element whose `content` is one image is replaced by it (CSS
+    // Content 3, 1): its picture is the image's and what it holds makes no
+    // boxes, an `<img>`'s own image as much as a `<div>`'s text. A control,
+    // a frame and a drawing keep what they are, as Blink's do.
+    const replacing =
+      Array.isArray(style.content) &&
+      (replaced === 'none' || tag === 'img') &&
+      !isMathMLElement(el)
+        ? replacingImage(style.content)
+        : null;
+    if (replacing) {
+      this._replaced(el, tag, 'image', style, into, replacing);
+      return;
+    }
     // A control the page draws is a box like any (`drawnControl`), and not
     // the palette's widget, whose look and size would be the window's.
     const drawn = replaced !== 'none' && drawnControl(el, style);
@@ -5165,6 +5180,9 @@ class Builder {
     replaced: ReplacedKind,
     style: ComputedStyle,
     into: Box,
+    /** The image its `content` replaces it with (`replacingImage`), which
+     *  it shows in place of any of its own. */
+    content: { url: string; density: number } | null = null,
   ): void {
     const box = new Box('replaced', el, style);
     box.replaced = replaced;
@@ -5183,6 +5201,27 @@ class Builder {
     this._lettered = letteredAfterFlow(flow, this._lettered, this._lettered);
     if (flow === 'atomic') this._abandonLetter();
 
+    if (content) {
+      // asked for, and built again as it arrives, as generated content's
+      // image is (`contentImages`); one that never comes takes no room, as
+      // a generated one does, its size its own once it is here
+      CONTENT_IMAGES.set(box, content.url);
+      const size = this._options.urlSize?.(content.url, style) ?? null;
+      this._contentImages.push({
+        url: content.url,
+        element: el,
+        sized: !!size,
+        box,
+      });
+      if (size) {
+        setIntrinsics(
+          box,
+          atDensity(size, content.density),
+          (this._options.scale ?? 1) * style.effectiveZoom,
+        );
+      } else box.intrinsic = { width: 0, height: 0, missing: 0, ratio: 0 };
+      return;
+    }
     if (replaced === 'image') {
       // Both sources are CSS pixels — an image pixel is one, and so is an
       // attribute — and the box is device, and zoomed as its lengths are
@@ -7423,6 +7462,18 @@ function inSelect(option: Element): boolean {
   return !!up && isElement(up) && tagOf(up) === 'select';
 }
 
+/** The image an element's `content` replaces it with: one image and
+ *  nothing else (CSS Content 3, 1). */
+function replacingImage(
+  content: ContentItem[],
+): { url: string; density: number } | null {
+  if (content.length !== 1) return null;
+  const only = content[0];
+  return only.kind === 'url'
+    ? { url: only.url, density: only.density ?? 1 }
+    : null;
+}
+
 function replacedKind(el: Element, tag: string): ReplacedKind {
   switch (tag) {
     case 'img':
@@ -7704,6 +7755,13 @@ function breakInlines(box: Box): void {
   let next: Box[] | null = null;
   for (let i = 0; i < box.children.length; i += 1) {
     const child = box.children[i];
+    if (child.kind === 'inline') {
+      const lent: [Box, FilterFunction[]][] = [];
+      filterFloats(child, null, lent);
+      if (lent.length && !placesOutside(child)) {
+        for (const [float, filter] of lent) lendFilter(float, filter);
+      }
+    }
     const pieces =
       child.kind === 'inline' && holdsBlock(child) ? breakAround(child) : null;
     if (!pieces) {
@@ -7794,7 +7852,69 @@ function breakAround(inline: Box): Box[] | null {
       FADED_BLOCKS.set(block, (FADED_BLOCKS.get(block) ?? 1) * fade);
     }
   }
+  const filter = inline.style.filter;
+  if (
+    filter !== null &&
+    !blocks.some(placesOutside) &&
+    !pieces.some(placesOutside)
+  ) {
+    for (const block of blocks) lendFilter(block, filter);
+  }
   return out;
+}
+
+/**
+ * A filter on an inline box applies to all it holds (Filter Effects 1, 2),
+ * which is drawn on its block's lines but for what stands outside them: a
+ * block that broke it (`breakAround`) and a float in it, each painted by
+ * its own box. Each is drawn under the filters of the inline boxes around
+ * it after its own, innermost first, as a style of its own with the list
+ * at its end: in a filtered link, a block was drawn sharp.
+ */
+function lendFilter(box: Box, filter: FilterFunction[]): void {
+  const style = copyStyle(box.style);
+  style.filter = box.style.filter ? [...box.style.filter, ...filter] : filter;
+  box.style = style;
+}
+
+/** The floats an inline box holds, at any depth of inline box, each with
+ *  the filters of the inline boxes around it, to be lent them
+ *  (`lendFilter`). */
+function filterFloats(
+  inline: Box,
+  around: FilterFunction[] | null,
+  lent: [Box, FilterFunction[]][],
+): void {
+  const own = inline.style.filter;
+  const here = own ? (around ? [...own, ...around] : own) : around;
+  for (const child of inline.children) {
+    if (child.kind === 'inline') filterFloats(child, here, lent);
+    else if (here && child.isFloat) lent.push([child, here]);
+  }
+}
+
+/**
+ * Whether a box holds something positioned that a box outside it places:
+ * an absolute box with nothing positioned between, or a fixed one, taken
+ * for placed outside whatever is between. What an inline box with a filter
+ * places is its own layer, painted with it (CSS 2.1 10.1, item 4), and a
+ * block or a float lent the filter is a layer of what is around the inline
+ * box, painted after it and over what it places: so where the inline box
+ * places something, nothing it holds is lent the filter, and all of it is
+ * drawn as it was.
+ */
+function placesOutside(box: Box): boolean {
+  const stack: [Box, boolean][] = [[box, false]];
+  for (let at = stack.pop(); at; at = stack.pop()) {
+    const [holder, positioned] = at;
+    for (const child of holder.children) {
+      const position = child.style.position;
+      if (position === 'fixed') return true;
+      if (position === 'absolute' && !positioned) return true;
+      stack.push([child, positioned || position !== 'static']);
+    }
+  }
+  return false;
 }
 
 /** Whether a style names an image for its box to be drawn with: a

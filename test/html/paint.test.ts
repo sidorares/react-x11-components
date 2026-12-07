@@ -14,6 +14,7 @@ import {
   renderX11,
   screen,
   waitFor,
+  waitForPixel,
 } from 'react-x11/test';
 import type { DrawnNode } from 'react-x11';
 import type { Context2D } from 'react-x11/node';
@@ -1108,6 +1109,84 @@ metric(
   },
 );
 
+metric(
+  "an inline element's filter is drawn over a block that broke it and a float in it",
+  async () => {
+    // Filter Effects 1, 2: the filter is of all the element holds, which is
+    // on its lines but for these, each painted by its own box: both were
+    // drawn as they are (WPT's filtered-inline-applies-to-block, -to-float)
+    const { result } = await render(
+      '<style>body{margin:0;background:#ffffff}span{filter:invert(1)}' +
+        'div{width:20px;height:20px;background:#ff0000}</style>' +
+        '<span><div id="b"></div></span>' +
+        '<span><div id="f" style="float:left"></div></span>',
+    );
+    await waitForPixel(result.ctx, 10, 10, '#00ffff', {
+      message: 'the block, inverted',
+    });
+    await waitForPixel(result.ctx, 10, 30, '#00ffff', {
+      message: 'the float, inverted',
+    });
+  },
+);
+
+metric(
+  'a filtered inline element that places something positioned lends its filter to nothing it holds',
+  async () => {
+    // WPT's css-break/out-of-flow-in-multicolumn-089: the fixed box is the
+    // inline box's layer, and the block lent the filter was a layer around
+    // the inline box, painted after it and over the fixed box
+    const { result } = await render(
+      '<style>body{margin:0;background:#ffffff}</style>' +
+        '<div style="column-count:2;column-fill:auto;column-gap:0;height:100px;width:100px;margin-left:-100px">' +
+        '<div style="height:200px"></div>' +
+        '<span style="filter:blur(0px)">' +
+        '<div style="height:200px;background:#ff0000"></div>' +
+        '<div style="height:800px"></div>' +
+        '<div style="position:absolute"><div style="height:400px"></div>' +
+        '<div style="position:fixed;top:0;left:0;width:50px;height:200px;background:#008000"></div>' +
+        '</div></span></div>',
+    );
+    for (const x of [25, 75]) {
+      await waitForPixel(result.ctx, x, 50, '#008000', {
+        message: `the fixed box, over the block, at ${x}`,
+      });
+    }
+  },
+);
+
+metric(
+  'a hover that changes the filter of an inline element builds what took it again',
+  async () => {
+    // the block and the float took the filter when the boxes were built
+    // (`lendFilter`), and are no boxes a restyle of the element reaches
+    const { result, node } = await render(
+      '<style>body{margin:0;background:#ffffff}span{filter:invert(1)}' +
+        'span:hover{filter:grayscale(1)}div{width:20px;height:20px;' +
+        'background:#ff0000}</style>' +
+        '<span><div id="b"></div></span>' +
+        '<span><div id="f" style="float:left"></div></span>',
+    );
+    const el = view(node);
+    for (const [id, y] of [
+      ['b', 10],
+      ['f', 30],
+    ] as const) {
+      el.setHover(...pointIn(el, id));
+      const hovered = await snapshot(result, el);
+      assert.strictEqual(
+        bytesApart(hovered, await rebuilt(result, el)),
+        0,
+        `#${id}: not the pixels a build draws`,
+      );
+      await expectPixel(result.ctx, 10, y, '#363636', {
+        tolerance: 3,
+        message: `#${id}: red, greyed`,
+      });
+    }
+  },
+);
+
 /** The surfaces a document draws on for a paint of all of it: the ones it
  *  keeps, and the ones it makes for that paint alone. */
 async function surfacesOfRepaint(
@@ -1917,6 +1996,34 @@ metric(
     });
     await expectPixel(ctx, 20, 30, '#ff0000', {
       message: 'a shape masked by alpha',
+    });
+  },
+);
+
+metric(
+  "a layer's mask-mode is over the mask-type a rule gives the <mask>",
+  async () => {
+    // CSS Masking 1, 7.3: `luminance` and `alpha` are the layer's whatever
+    // the mask's type; the rule's type was laid over the mode the copy was
+    // made with, and a black opaque mask under `luminance` showed the box
+    // (WPT mask-mode-to-mask-type)
+    const { result } = await renderWithBytes(
+      '<style>body{margin:0;background:#ffffff}div{width:40px;height:20px;' +
+        'background:#ff0000}#l{mask-image:url(#a);mask-mode:luminance}' +
+        '#a{mask-type:alpha}#k{mask-image:url(#b);mask-mode:alpha}' +
+        '#b{mask-type:luminance}</style><div id="l"></div><div id="k"></div>' +
+        `<svg ${SVG_NS} width="0" height="0">` +
+        '<mask id="a"><rect width="40" height="20" fill="#000000"/></mask>' +
+        '<mask id="b"><rect width="40" height="20" fill="#000000"/></mask>' +
+        '</svg>',
+      {},
+    );
+    const ctx = result.ctx;
+    await expectPixel(ctx, 20, 10, '#ffffff', {
+      message: 'luminance over an alpha mask: black hides the box',
+    });
+    await expectPixel(ctx, 20, 30, '#ff0000', {
+      message: 'alpha over a luminance mask: opaque shows it',
     });
   },
 );

@@ -829,6 +829,8 @@ function runGraph(
     {
       image: (prim) => {
         const href = String(prim.params.href ?? '');
+        const named = filter.images?.get(href);
+        if (named) return named;
         return image(href.startsWith('#') ? href.slice(1) : href);
       },
     },
@@ -870,7 +872,7 @@ export function runGraphRows(
   r0: number,
   r1: number,
 ): boolean {
-  if (filter.stacked?.length) return false;
+  if (filter.stacked?.length || filter.images?.size) return false;
   const { x: rx, y: ry, width: rw, height: rh } = filter.region;
   const o0 = Math.max(0, r0 - ry);
   const o1 = Math.min(rh, r1 - ry);

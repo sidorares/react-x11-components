@@ -9,6 +9,7 @@ import {
   renderX11,
   screen,
   waitFor,
+  waitForPixel,
 } from 'react-x11/test';
 import type { DrawnNode } from 'react-x11';
 import * as ntk from 'react-x11/ntk';
@@ -2234,6 +2235,27 @@ metric(
 );
 
 metric(
+  "a box is cut to its clipPath through the transform a script sets in the clipPath's style",
+  async () => {
+    // CSS Masking 1, 8.2: the `transform` property in the clipPath's
+    // `style` is over its attribute, its presentation hint. Read from the
+    // attribute alone, a unit square scaled to the box cut it to a pixel
+    // (WPT's clip-path-transform-mutated-001)
+    const { result } = await renderWithBytes(
+      '<style>body{margin:0}div{width:40px;height:20px;background:#00ff00;' +
+        'clip-path:url(#c)}</style><div></div>' +
+        '<svg width="0" height="0"><clipPath id="c" transform="scale(5)"' +
+        ' style="transform: scale(20, 20)">' +
+        '<rect width="1" height="1"/></clipPath></svg>',
+      {},
+    );
+    const ctx = result.ctx;
+    await expectPixel(ctx, 10, 10, '#00ff00', { message: 'inside the clip' });
+    await expectPixel(ctx, 30, 10, '#ffffff', { message: 'cut past it' });
+  },
+);
+
+metric(
   "an <svg>'s clip-path attribute cuts it, as its property does",
   async () => {
     // SVG 2, 6.6: `clip-path` is a presentation attribute, and `SvgView`
@@ -2249,6 +2271,41 @@ metric(
     const ctx = result.ctx;
     await expectPixel(ctx, 20, 20, '#00ff00', { message: 'inside the clip' });
     await expectPixel(ctx, 5, 5, '#ffffff', { message: 'cut outside it' });
+  },
+);
+
+metric(
+  "a drawing's url() into a data: SVG document names the element there",
+  async () => {
+    // CSS Masking 1, 5.1 and Filter Effects 1, 4: a reference may be into
+    // another document, and one written out in the URL needs no fetch. The
+    // copy brings the element in, since SvgView looks only in its tree, and
+    // the circle and the flood were nothing (WPT's
+    // clip-path-url-reference-data-uri-svg-element, svg-data-uri-filter-resource)
+    const data = (svg: string) =>
+      'data:image/svg+xml;base64,' +
+      Buffer.from(
+        `<svg xmlns="http://www.w3.org/2000/svg">${svg}</svg>`,
+      ).toString('base64');
+    const clip = data(
+      '<clipPath id="c" clipPathUnits="objectBoundingBox">' +
+        '<rect width="0.5" height="1"/></clipPath>',
+    );
+    const flood = data(
+      '<filter id="f"><feFlood flood-color="#0000ff"/></filter>',
+    );
+    const { result } = await renderWithBytes(
+      '<style>body{margin:0}svg{display:block}</style>' +
+        '<svg width="40" height="20">' +
+        `<rect width="40" height="20" fill="#00ff00" clip-path="url(${clip}#c)"/></svg>` +
+        '<svg width="40" height="20">' +
+        `<rect width="40" height="20" fill="#00ff00" filter="url(${flood}#f)"/></svg>`,
+      {},
+    );
+    const ctx = result.ctx;
+    await expectPixel(ctx, 10, 10, '#00ff00', { message: 'inside the clip' });
+    await expectPixel(ctx, 30, 10, '#ffffff', { message: 'cut past it' });
+    await waitForPixel(ctx, 20, 30, '#0000ff', { message: 'flooded' });
   },
 );
 

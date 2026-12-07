@@ -1292,9 +1292,16 @@ test('a computed colour keeps the space it was written or mixed in, as CSS Color
       'color(srgb 1.5 -0.5 0.5 / 0)',
     ],
     ['color(srgb 10% none none / none)', 'color(srgb 0.1 none none / none)'],
-    // a legacy function with a none in it says so in its own form
+    // a legacy function with a none in it says so in its own form, but
+    // for an rgb(), whose bytes are color(srgb …)'s, as all three write it
     ['hsl(120 80% none)', 'hsl(120 80% none)'],
     ['hsla(none none none / none)', 'hsl(none none none / none)'],
+    ['rgb(none none none / .5)', 'color(srgb none none none / 0.5)'],
+    ['rgba(51 none none)', 'color(srgb 0.2 none none)'],
+    // and a calculation's infinity, held as the largest value there is,
+    // as the infinity it was
+    ['lch(50 calc(infinity) 0)', 'lch(50 calc(infinity) 0)'],
+    ['lch(50 10 calc(infinity))', 'lch(50 10 0)'],
     // and any other legacy colour is rgb()'s, which says what it is
     ['hsl(120 100% 50%)', null],
     ['rgb(10 20 30 / 50%)', null],
