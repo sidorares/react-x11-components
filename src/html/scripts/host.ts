@@ -1013,6 +1013,9 @@ export interface HandleInternals {
   /** What had the focus and lost what took it for it, focused until the
    *  rendering update's fixup (`DocumentInteraction.focusLost`). */
   focusLost?(): Element | null;
+  /** The element whose stop has the focus (`DocumentInteraction.focusHeld`),
+   *  which the fixup asks about whether or not its stop is still there. */
+  focusHeld?(): Element | null;
   /** What is selected in the document, as it is drawn: what a copy of it
    *  puts on the clipboard. */
   selectedText(): string;
@@ -6375,6 +6378,33 @@ export class DomHost {
     return node === this.document || this._documents.has(node as Document);
   }
 
+  /**
+   * Whether an element is a focusable area of itself (HTML 6.6.2), drawn as
+   * the page left it: 2 for one Tab reaches, 1 for one it does not, 0 for
+   * none. `reveal` is a focus's: what a `content-visibility: auto` element
+   * skips is focusable, and focusing it makes the element relevant to the
+   * user (CSS Containment 2, 4.1.1), so it skips nothing from there. The
+   * fixup asks of what has the focus already, and reveals nothing.
+   */
+  private _focusableArea(el: Element, reveal: boolean): number {
+    if (isInert(el)) return 0;
+    // a scrollable region, by script alone (HTML 6.6.2): focusable, and no
+    // stop Tab reaches
+    if (!focusableElement(el)) {
+      this.flush();
+      return this._handle.scrollableRegion?.(el) ? 1 : 0;
+    }
+    this.flush();
+    if (reveal) this._handle.revealSkipped?.(el);
+    const shown =
+      this._handle.checkVisibility?.(el, {
+        opacity: false,
+        visibility: true,
+      }) ?? !!this._handle.elementRect(el);
+    if (!shown) return 0;
+    return isTabbable(el) ? 2 : 1;
+  }
+
   /** The document a node is in (DOM 4.4, "node document"): a shadow
    *  root's is its host's. */
   private _ownerOf(node: AnyNode): Document {
@@ -8013,35 +8043,18 @@ export class DomHost {
       // HTML 8.1.7.3, the focus fixup: what had the focus and lost what
       // took it for it, where it is no focusable area now — one disabled,
       // hidden or no longer focusable — to be blurred
+      // — or one whose stop still has it, since what the report of stops
+      // says comes with a render of `<Html>`, which a frame does not wait
+      // for: asked of the stop's element now, a frame finds it as the change
+      // left it, wherever the render is
       case 'focusFixup': {
-        const el = this._handle.focusLost?.();
+        const el =
+          this._handle.focusLost?.() ?? this._handle.focusHeld?.() ?? null;
         if (!el || this._ownerOf(el) !== this.document) return 0;
-        return this._opIn('focusable', this.idOf(el), b, c, d) === 0
-          ? this.idOf(el)
-          : 0;
+        return this._focusableArea(el, false) === 0 ? this.idOf(el) : 0;
       }
-      case 'focusable': {
-        const el = this._element(a);
-        if (isInert(el)) return 0;
-        // a scrollable region, by script alone (HTML 6.6.2): focusable,
-        // and no stop Tab reaches
-        if (!focusableElement(el)) {
-          this.flush();
-          return this._handle.scrollableRegion?.(el) ? 1 : 0;
-        }
-        this.flush();
-        // what a `content-visibility: auto` element skips is focusable, and
-        // focusing it makes the element relevant to the user (CSS
-        // Containment 2, 4.1.1): it skips nothing from here
-        this._handle.revealSkipped?.(el);
-        const shown =
-          this._handle.checkVisibility?.(el, {
-            opacity: false,
-            visibility: true,
-          }) ?? !!this._handle.elementRect(el);
-        if (!shown) return 0;
-        return isTabbable(el) ? 2 : 1;
-      }
+      case 'focusable':
+        return this._focusableArea(this._element(a), true);
       // a dialog's focusing steps put an end to autofocus in the top-level
       // document of their own origin (HTML 4.11.4.2): its candidates go,
       // and its autofocus processed flag is set

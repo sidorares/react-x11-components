@@ -2169,6 +2169,7 @@ export function makeHtmlHandle(
       nodeRef.current?.interactive?.told(element),
     focusOutside: () => nodeRef.current?.interactive?.focusOutside() ?? false,
     focusLost: () => nodeRef.current?.interactive?.focusLost() ?? null,
+    focusHeld: () => nodeRef.current?.interactive?.focusHeld() ?? null,
     blur: () => nodeRef.current?.interactive?.blur(),
     get activeElement() {
       return nodeRef.current?.interactive?.activeElement() ?? null;
@@ -2411,6 +2412,16 @@ function documentInteraction(
     activeElement: () =>
       live.current?.forms.owed() ?? owner(focusedNode(view.current)),
     focusLost: () => live.current?.forms.lost() ?? null,
+    // a stop's element, where the page's focus is the stop's: not the
+    // stand-in's, whose element is a focus owed, nor a widget's
+    focusHeld: () => {
+      const now = live.current;
+      const node = focusedNode(view.current);
+      if (!now || !node || now.forms.owed() || now.stops.holds(node)) {
+        return null;
+      }
+      return now.stops.elementOf(node);
+    },
     focusOutside: () => {
       const inside = root.current;
       let at: DrawnNode | null = focusedNode(view.current);
