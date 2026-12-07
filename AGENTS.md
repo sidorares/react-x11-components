@@ -7188,6 +7188,14 @@ closes a way out a DOM binding opens by accident:
   past five came after the next one, and a shared worker's test results
   reached the page before its tests had started. **Anything new the facade
   queues for itself leaves `page` off.**
+- **An idle callback waits for an idle period** (`requestIdle`,
+  `idlePeriod`): one starts once no timer the page set is due within
+  `IDLE_GAP_MS`, so a page running timer after timer has none, and a
+  callback waits for it or for its timeout (requestidlecallback). Each
+  timer keeps when it is next due for this (`due`), and only the page's
+  count: a task the user agent queues makes no page busy. A deadline is
+  worked out as it is asked (`idleDeadlineOf`), so a timer or a frame the
+  callback asks for shortens it.
 - **A kept document's timers stop where they are** (`pauseTimers`,
   `resumeTimers`): HTML's timer steps wait until the document has been fully
   active for the timeout, so a timer waits, once shown, what it had left as it
