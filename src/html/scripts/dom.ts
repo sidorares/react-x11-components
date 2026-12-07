@@ -1666,6 +1666,20 @@ export function installDom(
    *  whose `data` no listener expects. Cloudflare's Turnstile calls
    *  `window.postMessage()` bare to see that it throws, and its own
    *  listener read `event.data.source` off the message that came instead. */
+  /** WebIDL's checks of `dispatchEvent`'s argument, in Chrome's words, as
+   *  a page that reads them back compares them. */
+  const notAnEvent = (count: number, event: Any): void => {
+    if (count < 1) {
+      throw new TypeError(
+        "Failed to execute 'dispatchEvent' on 'EventTarget': 1 argument required, but only 0 present.",
+      );
+    }
+    if (!(event instanceof Event) && !eventOfAnotherRealm(event)) {
+      throw new TypeError(
+        "Failed to execute 'dispatchEvent' on 'EventTarget': parameter 1 is not of type 'Event'.",
+      );
+    }
+  };
   const messageRequired = (count: number, owner: string): void => {
     if (count < 1) {
       throw new TypeError(
@@ -2028,12 +2042,8 @@ export function installDom(
     }
     dispatchEvent(event: Any): boolean {
       const win = windowCalled(this);
-      if (win) return win.dispatchEvent(event);
-      if (!(event instanceof Event) && !eventOfAnotherRealm(event)) {
-        throw new TypeError(
-          "Failed to execute 'dispatchEvent': parameter 1 is not of type 'Event'.",
-        );
-      }
+      if (win) return win.dispatchEvent(...arguments);
+      notAnEvent(arguments.length, event);
       // DOM 2.9: an event being dispatched, or one `createEvent` made that
       // nothing has set up, is no event to dispatch
       if (event._phase !== NONE || UNINITIALIZED.has(event)) {
@@ -19314,13 +19324,15 @@ export function installDom(
       },
       removeEventListener: (type: Any, fn: Any, options?: Any) =>
         unlisten.call(target, type, fn, options),
-      dispatchEvent: (event: Any) => {
-        if (!(event instanceof Event)) throw new TypeError('not an Event');
+      dispatchEvent(event: Any) {
+        notAnEvent(arguments.length, event);
         event.isTrusted = false;
         return dispatch(target, event);
       },
-      postMessage: (message: Any, options?: Any, transfer?: Any) =>
-        postTo(target, message, options, transfer),
+      postMessage(message: Any, options?: Any, transfer?: Any) {
+        messageRequired(arguments.length, 'Window');
+        postTo(target, message, options, transfer);
+      },
       // nothing of a frame's is the page's to close (HTML 7.2.2.3), and what
       // it opens the page opens
       close() {},
@@ -19447,7 +19459,9 @@ export function installDom(
     },
     blur() {},
     // nothing of another origin's runs here, so nothing hears it
-    postMessage() {},
+    postMessage() {
+      messageRequired(arguments.length, 'Window');
+    },
   });
   /** A frame's WindowProxy: the window of the document it holds now where
    *  that is the page's origin's, and else what may be reached across
@@ -59511,8 +59525,8 @@ export function installDom(
       listen.call(windowTarget, type, fn, options),
     removeEventListener: (type: Any, fn: Any, options?: Any) =>
       unlisten.call(windowTarget, type, fn, options),
-    dispatchEvent: (event: Any) => {
-      if (!(event instanceof Event)) throw new TypeError('not an Event');
+    dispatchEvent(event: Any) {
+      notAnEvent(arguments.length, event);
       event.isTrusted = false;
       return dispatch(windowTarget, event);
     },

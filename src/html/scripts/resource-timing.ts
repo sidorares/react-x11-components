@@ -292,7 +292,7 @@ export function installResourceTiming(D: ResourceTimingDeps): {
   const required = (call: string, count: number, needed: number): void => {
     if (count < needed) {
       throw new TypeError(
-        `Failed to execute '${call}': ${needed} argument${needed > 1 ? 's' : ''} required, but only ${count} present.`,
+        `${call}: ${needed} argument${needed > 1 ? 's' : ''} required, but only ${count} present.`,
       );
     }
   };
@@ -350,7 +350,7 @@ export function installResourceTiming(D: ResourceTimingDeps): {
     constructor(markName?: Any, markOptions?: Any) {
       super(KEY);
       if (markName === KEY) return;
-      required("'constructor' on 'PerformanceMark'", arguments.length, 1);
+      required("Failed to construct 'PerformanceMark'", arguments.length, 1);
       slots.set(this, markSlot(markName, markOptions));
     }
     get detail(): Any {
@@ -572,7 +572,11 @@ export function installResourceTiming(D: ResourceTimingDeps): {
       if (canAdd()) copySecondary();
     }
     mark(markName?: Any, markOptions?: Any): Any {
-      required("'mark' on 'Performance'", arguments.length, 1);
+      required(
+        "Failed to execute 'mark' on 'Performance'",
+        arguments.length,
+        1,
+      );
       const entry = new PerformanceMark(KEY);
       slots.set(entry, markSlot(markName, markOptions));
       return add(entry);
@@ -581,7 +585,11 @@ export function installResourceTiming(D: ResourceTimingDeps): {
       clearOf('mark', markName);
     }
     measure(measureName?: Any, startOrOptions?: Any, endMark?: Any): Any {
-      required("'measure' on 'Performance'", arguments.length, 1);
+      required(
+        "Failed to execute 'measure' on 'Performance'",
+        arguments.length,
+        1,
+      );
       const name = String(measureName);
       // `(DOMString or PerformanceMeasureOptions)`, a dictionary where
       // it is nothing or an object

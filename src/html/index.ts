@@ -3041,6 +3041,8 @@ function useDocumentEvents(
         CLICKS_ITSELF.has(inputType(target)) &&
         forms.controlOf(ev.target as DrawnNode)
       ) {
+        // where the pointer was, which that click carries
+        forms.pointedClick(target, mouse(ev));
         return true;
       }
       const init = mouse(ev);

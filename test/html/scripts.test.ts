@@ -6950,6 +6950,10 @@ test("a postMessage with no message throws as Chrome's does, and posts nothing: 
       'r.push(t(function () { new BroadcastChannel("b").postMessage(); }));' +
       'var w = new Worker(URL.createObjectURL(new Blob(["try { postMessage(); } catch (e) { postMessage(e.name + \\": \\" + e.message); }"], { type: "text/javascript" })));' +
       'r.push(t(function () { w.postMessage(); }));' +
+      'var f = document.createElement("iframe"); document.body.appendChild(f);' +
+      'r.push(t(function () { f.contentWindow.postMessage(); }));' +
+      'r.push(t(function () { dispatchEvent(); }), t(function () { f.contentWindow.dispatchEvent({}); }));' +
+      'r.push(t(function () { document.body.dispatchEvent(); }), t(function () { performance.mark(); }));' +
       'w.onmessage = function (e) { r.push(e.data); postMessage("last", "*");' +
       '  setTimeout(function () { out.textContent = JSON.stringify(r); }, 50); };' +
       '</script>',
@@ -6963,6 +6967,12 @@ test("a postMessage with no message throws as Chrome's does, and posts nothing: 
     required('MessagePort'),
     required('BroadcastChannel'),
     required('Worker'),
+    // a blank frame's window, and the other probes Turnstile reads back
+    required('Window'),
+    "TypeError: Failed to execute 'dispatchEvent' on 'EventTarget': 1 argument required, but only 0 present.",
+    "TypeError: Failed to execute 'dispatchEvent' on 'EventTarget': parameter 1 is not of type 'Event'.",
+    "TypeError: Failed to execute 'dispatchEvent' on 'EventTarget': 1 argument required, but only 0 present.",
+    "TypeError: Failed to execute 'mark' on 'Performance': 1 argument required, but only 0 present.",
     required('DedicatedWorkerGlobalScope'),
     // the one message the window hears is the one posted with a message
     'heard "last"',
