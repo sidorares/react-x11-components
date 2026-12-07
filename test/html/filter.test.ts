@@ -41,6 +41,7 @@ import {
   fillsOf,
   h,
   render,
+  pixelsPng,
   render2x,
   renderWithBytes,
   solidPng,
@@ -52,6 +53,7 @@ import { parseDocument } from 'htmlparser2';
 import type { Element as DomElement } from 'domhandler';
 import {
   compileFilter,
+  feImagePixels,
   filterGraphOf,
   runFilter,
   turbulence,
@@ -2311,6 +2313,56 @@ test('a plane read twice by one primitive is not converted under the other read,
 });
 
 // --- a filter graph run by the context (docs/prd-svg-filters-gpu.md) ---------
+
+test('an feImage that names an image fills its subregion with it, as its preserveAspectRatio places it', () => {
+  // Filter Effects 1, 9.15: a two pixel image, red then green, into a 100
+  // by 100 subregion
+  const image = {
+    width: 2,
+    height: 1,
+    data: new Uint8ClampedArray([255, 0, 0, 255, 0, 128, 0, 255]),
+  };
+  const pixels = (fit: string) => {
+    const { el, lookup } = filterIn(
+      `<filter id="f" x="0" y="0" width="1" height="1">` +
+        `<feImage href="a.png" preserveAspectRatio="${fit}"/></filter>`,
+    );
+    const compiled = compileFilter(el, SPACE, lookup);
+    assert.ok(compiled && compiled !== 'none');
+    const out = feImagePixels(compiled.primitives[0], compiled.region, image);
+    return (x: number, y: number) => {
+      const i = (y * out.width + x) * 4;
+      return [...out.data.slice(i, i + 4)];
+    };
+  };
+  const none = pixels('none');
+  assert.deepStrictEqual(none(10, 5), [255, 0, 0, 255], 'stretched: red');
+  assert.deepStrictEqual(none(90, 95), [0, 128, 0, 255], 'and green');
+  const meet = pixels('xMidYMid meet');
+  assert.deepStrictEqual(meet(10, 10), [0, 0, 0, 0], 'met: nothing above');
+  assert.deepStrictEqual(meet(10, 50), [255, 0, 0, 255], 'and it, centred');
+  const start = pixels('xMinYMin meet');
+  assert.deepStrictEqual(start(10, 10), [255, 0, 0, 255], 'at the top');
+  assert.deepStrictEqual(start(10, 60), [0, 0, 0, 0], 'and nothing below');
+});
+
+test("a box's filter shows the image an feImage names, once it is in", async (t: TestContext) => {
+  if (!FONTS) return t.skip('no font files for the in-process server');
+  // it drew nothing at all: the image was never asked for (WPT's
+  // effect-reference-feimage-001 to -004)
+  const png = pixelsPng(2, 1, (x) => (x ? [0, 128, 0] : [255, 0, 0]));
+  const { result } = await renderWithBytes(
+    '<style>body { margin: 0 } #f { width: 40px; height: 20px;' +
+      ' filter: url(#r) }</style><div id="f"></div>' +
+      '<svg width="0" height="0"><filter id="r" x="0" y="0" width="100%"' +
+      ' height="100%"><feImage href="pic.png" preserveAspectRatio="none"/>' +
+      '</filter></svg>',
+    { 'pic.png': png },
+  );
+  const ctx = result.ctx;
+  await waitForPixel(ctx, 5, 10, '#ff0000', { message: 'its red half' });
+  await waitForPixel(ctx, 35, 10, '#008000', { message: 'its green half' });
+});
 
 test('a <filter> handed to a context is its primitives as numbers: lengths in region pixels, colours premultiplied, a tainted map moving nothing, and no feImage', () => {
   const graphOf = (markup: string, space: FilterSpace = SPACE) => {
