@@ -78,6 +78,55 @@ test('four sides are kept as few as say them', () => {
   }
 });
 
+test('a flow-relative border is kept as its physical one is: an axis as its two ends as few as say them, a side as a line, a longhand in canonical form', () => {
+  // CSS Logical Properties 1, 4.4
+  assert.equal(
+    kept('border-block-start', 'green double thin'),
+    'thin double green',
+  );
+  assert.equal(
+    kept('border-inline-end', 'calc(10px - 0.5em) dotted red'),
+    'calc(-0.5em + 10px) dotted red',
+  );
+  assert.equal(kept('border-block', 'solid'), 'solid');
+  assert.equal(kept('border-block-width', '10px 10px'), '10px');
+  assert.equal(kept('border-inline-width', 'medium 0'), 'medium 0px');
+  assert.equal(kept('border-block-style', 'hidden hidden'), 'hidden');
+  assert.equal(
+    kept('border-inline-color', 'rgb(2, 3, 4) rgb(2, 3, 4)'),
+    'rgb(2, 3, 4)',
+  );
+  assert.equal(kept('border-block-color', '#234'), 'rgb(34, 51, 68)');
+  assert.equal(specifiedValue('border-block-end-width', '0'), '0px');
+  assert.equal(
+    specifiedValue('border-inline-start-color', '#234'),
+    'rgb(34, 51, 68)',
+  );
+  for (const [prop, bad] of [
+    ['border-block-width', '1px 2px 3px'],
+    ['border-inline-style', 'solid red'],
+    ['border-block', 'solid solid'],
+  ]) {
+    assert.equal(kept(prop, bad), '', `${prop}: ${bad}`);
+  }
+  assert.deepEqual(expandShorthand('border-inline-color', 'rgb(1, 1, 1) red'), [
+    ['border-inline-start-color', 'rgb(1, 1, 1)'],
+    ['border-inline-end-color', 'red'],
+  ]);
+  const longhands = new Map(expandShorthand('border-block', '1px solid red'));
+  assert.equal(longhands.get('border-block-end-style'), 'solid');
+  assert.equal(
+    composeShorthand('border-block-start', (n) => longhands.get(n) ?? null),
+    '1px solid red',
+  );
+  // two ends that differ are no one line
+  longhands.set('border-block-end-style', 'dashed');
+  assert.equal(
+    composeShorthand('border-block', (n) => longhands.get(n) ?? null),
+    '',
+  );
+});
+
 test('a radius is up to four across and four down, the second left out where it is the first', () => {
   assert.equal(kept('border-radius', '1px 2px / 3px'), '1px 2px / 3px');
   assert.equal(kept('border-radius', '1px 2px / 1px 2px'), '1px 2px');
