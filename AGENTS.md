@@ -10170,6 +10170,15 @@ drawing reads that its tree does not say joins `DRAWS_LATE`**, or a change
 to it is drawn from the graph's last run. And **anything new `runFilter`
 learns about taint, `filterGraphOf` learns too.**
 
+**A box drawn through a matrix takes the window's backdrop under it**
+(`turnOf`): made for the window's rectangle around the turned border box,
+blurred by the box's blur times its scale, since the filter runs in the
+box's coordinates, and drawn back through the matrix's inverse inside the
+border box's outline. A turned box is painted from `paintTurned` and never
+reaches `paintOwnBox`, so **anything that paints a box by another door
+stops at `BackdropPaint.until` there too**, or the paint of its own
+backdrop paints the box again and makes it again without end.
+
 **A backdrop is painted again, not read** (`paintBackdrop`,
 `makeBackdrop`): `backdrop-filter` draws the document behind a box — from
 its canvas up to the box, over the box's border box, at a scale that keeps
