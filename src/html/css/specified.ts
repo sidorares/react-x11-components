@@ -54,6 +54,7 @@ import {
   borderComposed,
   borderLonghands,
   borderSpecified,
+  colorPropertySpecified,
 } from './borders-specified.js';
 import { positionAreaText } from './anchor.js';
 import { serializeMath } from './calc-tree.js';
@@ -413,6 +414,13 @@ export function specifiedValue(
     return contentSpecified(value.trim(), specifiedValue, declarationTaken);
   }
   const name = prop.toLowerCase();
+  // `page-orientation` is an `@page` descriptor and no property (CSS Paged
+  // Media 3, 8.2): an element's style and a style rule take none of its
+  // values, only a keyword every property takes (WPT's css-page/parsing/
+  // page-orientation-invalid)
+  if (name === 'page-orientation') {
+    return CSS_WIDE.test(value.trim().toLowerCase()) ? undefined : null;
+  }
   // a value that is only known once it is substituted, or a keyword
   // every property takes, is kept as written; and box alignment's and flex
   // layout's grammars read one that counts the element's siblings
@@ -477,6 +485,11 @@ export function specifiedValue(
       if (colorValid(word) === false) return null;
       const layers = colorLayersText(word);
       if (layers) return layers;
+      // in its canonical form where it has one: a hex as the `rgb()` it
+      // is, a keyword in lower case, a function's numbers as they come to
+      // (`colorSpecified`), where `color` was kept as written
+      const canonical = colorPropertySpecified(word);
+      if (canonical !== undefined) return canonical;
     }
   }
   // the grid's, refused and kept as the cascade reads them

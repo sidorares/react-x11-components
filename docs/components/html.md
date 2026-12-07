@@ -11223,6 +11223,23 @@ The descriptors are a `CSSStyleDeclaration`, its members inherited, and
 neither interface can be constructed by a page: each attribute is named,
 enumerable and refuses what is not an instance, as Web IDL has it.
 
+An `@page` rule is a `CSSPageRule`, though nothing here is printed.
+Its prelude is a list of page selectors (CSS Paged Media 3, 4.1), each a name
+written as it was and its pseudo-pages, `:first`, `:left`, `:right` and
+`:blank`, lower-cased, joined by `, `.
+One that is no such list — `@page :visited`, `@page -3`, `@page a,` — is no
+rule in `cssRules`, `insertRule` refuses it, and `selectorText` keeps what it
+was where it is set to one.
+Its `style`, a `CSSPageDescriptors`, holds `size` and `page-orientation` by
+their own grammars, `size` written with its page size first and a `portrait`
+left out, and the properties of the page context — its margins, padding,
+border, background and outline, the colour and font it is drawn in — as any
+block holds them, a shorthand as its longhands.
+`page-orientation` is a descriptor and no property: an element's style and a
+style rule take no value of it but a keyword every property takes.
+A page-margin rule, `@top-left` and its kin, is in no list of rules, in an
+`@page` or anywhere else, and `insertRule` refuses one.
+
 `@import` goes through the resource seam, its media queries kept as the
 conditions of what it imports, and a `<link>`'s or a `<style>`'s `media`
 attribute as the conditions of its sheet.

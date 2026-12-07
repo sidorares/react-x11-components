@@ -4824,6 +4824,15 @@ function names it (`colorSpecified`): read as the legacy colour an `rgb()`
 or an `hsl()` came to, a background's `rgb(from contrast-color(blue) r g
 b)` was `rgb(255, 255, 255)` in the style, and so computed as one, and one
 from `currentcolor` was refused.
+Every other colour a colour property is set to is kept in its canonical form
+(`colorPropertySpecified`, CSS Color 4, 15.2), as Chromium and WebKit keep
+it: a hex, an `hsl()` and an `hwb()` as the `rgb()` they are, a keyword in
+lower case, an absolute function's plain components as the numbers they come
+to and its calculations simplified, a legacy colour with a `none` in it in
+its own form, `rgb()`'s being `color(srgb …)`'s. **A function it reads no
+canonical form of stays as written** (undefined from `colorLonghand`): a
+mix, a relative colour, `light-dark()`, a calculation only the cascade works
+out (`sign(1em - 10px)`).
 
 **A file input holds what a host gave it, and its bytes stay the host's
 until a page asks** (`files.ts`, `CHOSEN` in `form.ts`, `hostFile` in
@@ -10224,6 +10233,15 @@ And **`blendsUnder` asks the rules as well as the `style`**, since
 `.layer { mix-blend-mode: plus-lighter }` is written into the copy's
 `style` only as each element is copied, after its group was asked.
 
+**A box drawn through a matrix takes the window's backdrop under it**
+(`turnOf`): made for the window's rectangle around the turned border box,
+blurred by the box's blur times its scale, since the filter runs in the
+box's coordinates, and drawn back through the matrix's inverse inside the
+border box's outline. A turned box is painted from `paintTurned` and never
+reaches `paintOwnBox`, so **anything that paints a box by another door
+stops at `BackdropPaint.until` there too**, or the paint of its own
+backdrop paints the box again and makes it again without end.
+
 **A backdrop is painted again, not read** (`paintBackdrop`,
 `makeBackdrop`): `backdrop-filter` draws the document behind a box — from
 its canvas up to the box, over the box's border box, at a scale that keeps
@@ -10793,6 +10811,13 @@ browser has it (`knownPseudo`: `VENDOR_ELEMENTS`, `VENDOR_CLASSES`), but for a
 `::-webkit-` pseudo-element, which is one whatever it names and matches nothing
 (the Compat Standard), so a list with one in it stands and a page's query of one
 answers nothing; `:-khtml-drag` takes its list with it.
+**An `@page` block is read by the host's `page` kind** (`pageDeclarations`,
+`withPageDeclaration`), never by `declarationsIn`: `size` is a property as well
+as a descriptor, and as a property it takes no page size, so a block read as a
+style rule's drops `size: a4`. An insert the sheet's `insertRule` hands to the
+host checks its rule first (`oneRule`) only for the at-rules it names, `@page`
+and the page-margin rules among them: **an at-rule `droppedRule` refuses joins
+that list**, or `insertRule` takes what `cssRules` will not list.
 
 **A rule list is kept, and its rules with it** (`syncRules`, `detachRule`).
 Rules are their texts, made into objects as a page reads them, and a list

@@ -3142,6 +3142,16 @@ function paintTurned(ctx: PaintContext, box: Box, options: PaintOptions): void {
     paintBox(ctx, box, options);
     return;
   }
+  // a paint of what is behind a box with a backdrop filter ends at the box,
+  // which is painted from here and not through `paintOwnBox` when it turns
+  const until = options.backdrop?.until;
+  if (until) {
+    if (until.reached) return;
+    if (box === until.box) {
+      until.reached = true;
+      return;
+    }
+  }
   if (
     options.lifted?.has(box) ||
     options.captured?.has(box) ||
@@ -5142,13 +5152,16 @@ function paintBackdrop(
     !ctx.drawImage ||
     !canClip(ctx) ||
     box.kind === 'inline' ||
-    options.matrix !== bp.matrix ||
     hidesBackdrop(box.style)
   ) {
     return;
   }
-  const filter = backdropFilter(box.style.backdropFilter!);
-  if (!filter) return;
+  // where a transform is between the box and the window, what takes its
+  // coordinates to the window's (`turnOf`)
+  const turn = options.matrix === bp.matrix ? null : turnOf(options, bp.matrix);
+  if (turn === undefined) return;
+  const own = backdropFilter(box.style.backdropFilter!);
+  if (!own) return;
   // the border box with each edge on the pixel it falls nearest, as its
   // background's is (`clipArea`), or a box half a pixel down drew half a
   // row of its backdrop over what is above it
@@ -5164,12 +5177,56 @@ function paintBackdrop(
   const sy = options.surfaceY ?? 0;
   let made = bp.made.get(box);
   if (made === undefined) {
-    made = makeBackdrop(box, bp, x + sx, y + sy, w, h, filter, options);
+    if (turn) {
+      // what is behind all the window's pixels the box is drawn over, and
+      // blurred as far there as the box's own blur is in the box: the
+      // filter runs in its coordinates, which a scale makes larger
+      const r = mapRect(turn, x, y, w, h);
+      const wx = Math.floor(r.x);
+      const wy = Math.floor(r.y);
+      const scale = Math.sqrt(Math.abs(turn[0] * turn[3] - turn[1] * turn[2]));
+      made = makeBackdrop(
+        box,
+        bp,
+        wx,
+        wy,
+        Math.ceil(r.x + r.width) - wx,
+        Math.ceil(r.y + r.height) - wy,
+        { colours: own.colours, blur: own.blur * scale },
+        options,
+      );
+    } else made = makeBackdrop(box, bp, x + sx, y + sy, w, h, own, options);
     bp.made.set(box, made);
   }
   if (!made) return;
   const backdrop = made;
-  inBorderBox(ctx, x, y, w, h, cornersOf(box.style, w, h), () =>
+  const corners = cornersOf(box.style, w, h);
+  if (turn) {
+    const back = invert(turn);
+    if (!back || !ctx.transform) return;
+    // cut to the border box as the box is drawn, and drawn from the
+    // window's coordinates back through its matrix
+    ctx.save();
+    ctx.beginPath!();
+    if (corners && ctx.roundRect) roundedRect(ctx, x, y, w, h, corners);
+    else ctx.rect!(x, y, w, h);
+    ctx.clip!();
+    ctx.transform(...back);
+    ctx.drawImage(
+      backdrop.surface,
+      0,
+      0,
+      backdrop.across,
+      backdrop.down,
+      backdrop.x,
+      backdrop.y,
+      backdrop.width,
+      backdrop.height,
+    );
+    ctx.restore();
+    return;
+  }
+  inBorderBox(ctx, x, y, w, h, corners, () =>
     ctx.drawImage!(
       backdrop.surface,
       0,
@@ -5182,6 +5239,24 @@ function paintBackdrop(
       backdrop.height,
     ),
   );
+}
+
+/**
+ * What takes a box's coordinates to the window's where a transform is
+ * between them: the matrix the box is painted through after the one the
+ * document is (`BackdropPaint.matrix`). Undefined where there is none to
+ * be had — a box on a surface of its own, which is in no window's
+ * coordinates, or the document's matrix with no inverse.
+ */
+function turnOf(
+  options: PaintOptions,
+  outer: Matrix | undefined,
+): Matrix | undefined {
+  const matrix = options.matrix;
+  if (!matrix || options.surfaceX !== undefined) return undefined;
+  if (!outer) return matrix;
+  const back = invert(outer);
+  return back ? multiply(back, matrix) : undefined;
 }
 
 /**
@@ -5411,7 +5486,18 @@ function makeBackdrop(
     kept = store!.at(box.el ?? box, 'backdrop', box, outW, outH, key);
     if (kept.fresh || kept.reading) {
       for (const s of surfaces) s.destroy?.();
-      return readBackdrop(store!, kept, box, x, y, k, pad, outW, outH);
+      return readBackdrop(
+        store!,
+        kept,
+        box,
+        x,
+        y,
+        k,
+        pad,
+        outW,
+        outH,
+        filter.blur,
+      );
     }
   }
   const matrix: Matrix = [1 / k, 0, 0, 1 / k, -x / k, -y / k];
@@ -5474,7 +5560,18 @@ function makeBackdrop(
     // the store destroys what it reads
     for (const s of surfaces) if (s !== padded) s.destroy?.();
     if (!store!.read(kept, padded, padded.getContext('2d'))) return null;
-    return readBackdrop(store!, kept, box, x, y, k, pad, outW, outH);
+    return readBackdrop(
+      store!,
+      kept,
+      box,
+      x,
+      y,
+      k,
+      pad,
+      outW,
+      outH,
+      filter.blur,
+    );
   }
   to.drawImage(padded, -pad, -pad);
   for (const s of surfaces) if (s !== out) s.destroy?.();
@@ -5507,17 +5604,15 @@ function readBackdrop(
   pad: number,
   outW: number,
   outH: number,
+  /** The blur's deviation in the window's pixels (`makeBackdrop`'s). */
+  deviation: number,
 ): Backdrop | null {
   if (!kept.raw) return null;
   const list = box.style.backdropFilter!.filter(
     (f) => f.fn !== 'blur' && f.fn !== 'drop-shadow' && f.fn !== 'opacity',
   );
   const colour = colourOf(list);
-  let blur2 = 0;
-  for (const f of box.style.backdropFilter!) {
-    if (f.fn === 'blur') blur2 += f.radius * f.radius;
-  }
-  const blur = Math.sqrt(blur2) / k;
+  const blur = deviation / k;
   const matrices = colour?.matrices ?? [];
   const surface = store.filtered(
     kept,
