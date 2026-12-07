@@ -1001,6 +1001,26 @@ export class WebFonts implements FontFamilies {
         unicodeRange: rule.unicodeRange
           ? rule.unicodeRange.map(([lo, hi]) => rangeText(lo, hi)).join(', ')
           : 'U+0-10FFFF',
+        display: writtenAs('font-display', rule.written?.display) ?? 'auto',
+        featureSettings:
+          writtenAs('font-feature-settings', rule.written?.featureSettings) ??
+          'normal',
+        variationSettings:
+          writtenAs(
+            'font-variation-settings',
+            rule.written?.variationSettings,
+          ) ?? 'normal',
+        sizeAdjust:
+          writtenAs('size-adjust', rule.written?.sizeAdjust) ?? '100%',
+        ascentOverride:
+          writtenAs('ascent-override', rule.written?.ascentOverride) ??
+          'normal',
+        descentOverride:
+          writtenAs('descent-override', rule.written?.descentOverride) ??
+          'normal',
+        lineGapOverride:
+          writtenAs('line-gap-override', rule.written?.lineGapOverride) ??
+          'normal',
         status: STATUS[face.state],
         ...(face.script === undefined ? null : { script: face.script }),
       });
@@ -1559,6 +1579,15 @@ export interface DocumentFontFace {
   weight: string;
   stretch: string;
   unicodeRange: string;
+  /** The rule's other descriptors, as `FontFace`'s attributes serialize
+   *  them, their initial values where it says none. */
+  display: string;
+  featureSettings: string;
+  variationSettings: string;
+  sizeAdjust: string;
+  ascentOverride: string;
+  descentOverride: string;
+  lineGapOverride: string;
   status: 'unloaded' | 'loading' | 'loaded' | 'error';
   /** The `FontFace` a page's script made it with, by the number it has. */
   script?: number;
