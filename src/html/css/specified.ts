@@ -54,6 +54,7 @@ import {
   borderComposed,
   borderLonghands,
   borderSpecified,
+  colorPropertySpecified,
 } from './borders-specified.js';
 import { positionAreaText } from './anchor.js';
 import { serializeMath } from './calc-tree.js';
@@ -484,6 +485,11 @@ export function specifiedValue(
       if (colorValid(word) === false) return null;
       const layers = colorLayersText(word);
       if (layers) return layers;
+      // in its canonical form where it has one: a hex as the `rgb()` it
+      // is, a keyword in lower case, a function's numbers as they come to
+      // (`colorSpecified`), where `color` was kept as written
+      const canonical = colorPropertySpecified(word);
+      if (canonical !== undefined) return canonical;
     }
   }
   // the grid's, refused and kept as the cascade reads them

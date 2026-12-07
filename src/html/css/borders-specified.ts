@@ -39,7 +39,9 @@ const num = (n: number): string => {
 /** A colour in sRGB's legacy form, as Chrome keeps a hex and an `rgb()`
  *  or an `hsl()` of either syntax: its alpha to the eighth bit. */
 export function legacyText(rgba: readonly number[]): string {
-  const [r, g, b] = rgba.slice(0, 3).map((c) => Math.round(c * 255));
+  // a byte half way between two is the one above, whatever a conversion's
+  // last bit says: `hwb(120 30% 50%)` is 127.49999… green
+  const [r, g, b] = rgba.slice(0, 3).map((c) => Math.round(c * 255 + 1e-9));
   const a = rgba[3];
   if (a >= 1) return `rgb(${r}, ${g}, ${b})`;
   const byte = Math.round(a * 255);
@@ -61,6 +63,8 @@ const COLOR_FUNCTIONS = new Set([
   'device-cmyk',
 ]);
 const LEGACY = /^(?:rgba?|hsla?)\(/i;
+const HWB = /^hwb\(/i;
+const NONE = /(?<![\w-])none(?![\w-])/i;
 const RELATIVE = /^[a-z]+\(\s*from\s/i;
 
 /** A colour as `el.style` keeps it: a keyword in lower case, a hex as the
@@ -80,7 +84,12 @@ export function colorSpecified(value: string): string | null {
   // its origin may be one only the cascade works out, `currentColor` or a
   // `contrast-color()`, and it is kept as written, as `color`'s is
   const relative = RELATIVE.test(v);
-  if (v[0] === '#' || (LEGACY.test(v) && !relative)) {
+  // an `hwb()` is an sRGB colour of the legacy form too (CSS Color 4,
+  // 15.2), and one with a `none` in it keeps it: an `rgb()`'s in the
+  // `color(srgb …)` it reads as, an `hsl()`'s and an `hwb()`'s in its own
+  if (v[0] === '#' || ((LEGACY.test(v) || HWB.test(v)) && !relative)) {
+    const kept = v[0] !== '#' && NONE.test(v) ? specifiedColorText(v) : null;
+    if (kept) return kept;
     const rgba = rgbaOf(v);
     if (!rgba) return null;
     return legacyText(rgba);
@@ -93,6 +102,15 @@ export function colorSpecified(value: string): string | null {
   const fn = /^([a-z-]+)\(/i.exec(v)?.[1].toLowerCase();
   if (relative && fn && LEGACY.test(v)) return v;
   return fn && COLOR_FUNCTIONS.has(fn) ? v : null;
+}
+
+/** A colour property's value as `el.style` keeps it (`colorSpecified`),
+ *  where it is one this reads a canonical form of; undefined — kept as
+ *  written — for one it has none for, which its grammar has already taken
+ *  (`colorValid`): a mix, a relative colour, `light-dark()`. */
+export function colorPropertySpecified(value: string): string | undefined {
+  const c = colorLonghand(value.trim());
+  return c ?? undefined;
 }
 
 /** A length not below nought, as kept: `0` is `0px`; null for none. With

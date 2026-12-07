@@ -4824,6 +4824,15 @@ function names it (`colorSpecified`): read as the legacy colour an `rgb()`
 or an `hsl()` came to, a background's `rgb(from contrast-color(blue) r g
 b)` was `rgb(255, 255, 255)` in the style, and so computed as one, and one
 from `currentcolor` was refused.
+Every other colour a colour property is set to is kept in its canonical form
+(`colorPropertySpecified`, CSS Color 4, 15.2), as Chromium and WebKit keep
+it: a hex, an `hsl()` and an `hwb()` as the `rgb()` they are, a keyword in
+lower case, an absolute function's plain components as the numbers they come
+to and its calculations simplified, a legacy colour with a `none` in it in
+its own form, `rgb()`'s being `color(srgb …)`'s. **A function it reads no
+canonical form of stays as written** (undefined from `colorLonghand`): a
+mix, a relative colour, `light-dark()`, a calculation only the cascade works
+out (`sign(1em - 10px)`).
 
 **A file input holds what a host gave it, and its bytes stay the host's
 until a page asks** (`files.ts`, `CHOSEN` in `form.ts`, `hostFile` in
