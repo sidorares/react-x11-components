@@ -1382,6 +1382,17 @@ export interface ComputedStyle {
   position: 'static' | 'relative' | 'absolute' | 'fixed' | 'sticky';
   float: 'none' | 'left' | 'right';
   clear: 'none' | 'left' | 'right' | 'both';
+  /** `float` and `clear` as they computed where they were written by the
+   *  flow (CSS Logical Properties 1, 2.1), `''` where they were not: what
+   *  `getComputedStyle` reads, `float` and `clear` holding the side they
+   *  come to by the direction of the block they are placed in. */
+  floatLogical: '' | 'inline-start' | 'inline-end';
+  clearLogical: '' | 'inline-start' | 'inline-end';
+  /** The direction of the block container the element is in, which a
+   *  float's `inline-start` and `inline-end` are the sides of: its
+   *  parent's, or past an inline or a `display: contents` parent that
+   *  one's. Worked out from the parent's style alone (`inherit`). */
+  blockDirection: 'ltr' | 'rtl';
   boxSizing: 'content-box' | 'border-box';
   /** `box-decoration-break` (CSS Fragmentation 3, 5.4): how an inline box
    *  that goes on to another line places its background images and
@@ -2489,6 +2500,9 @@ export function initialStyle(look: RootLook, scale = 1): ComputedStyle {
     position: 'static',
     float: 'none',
     clear: 'none',
+    floatLogical: '',
+    clearLogical: '',
+    blockDirection: 'ltr',
     boxSizing: 'content-box',
     boxDecorationBreak: 'slice',
     lineClamp: null,
@@ -2887,6 +2901,10 @@ export function inherit(
   out.lineBreak = parent.lineBreak;
   out.textWrapStyle = parent.textWrapStyle;
   out.direction = parent.direction;
+  out.blockDirection =
+    parent.display === 'inline' || parent.display === 'contents'
+      ? parent.blockDirection
+      : parent.direction;
   out.writingMode = parent.writingMode;
   out.textOrientation = parent.textOrientation;
   out.textCombineUpright = parent.textCombineUpright;
@@ -3930,24 +3948,33 @@ export function applyDeclaration(
       return;
     }
     case 'float': {
+      // `inline-start` and `inline-end` are the sides of the block the box
+      // is placed in, whatever direction its parent or it itself has
       const v = value.toLowerCase();
-      if (v === 'left' || v === 'right' || v === 'none') style.float = v;
-      // `inline-start`/`inline-end` are the logical spellings; the box tree
-      // has the direction, so resolve them there rather than losing them.
-      else if (v === 'inline-start')
-        style.float = style.direction === 'rtl' ? 'right' : 'left';
-      else if (v === 'inline-end')
-        style.float = style.direction === 'rtl' ? 'left' : 'right';
+      if (v === 'left' || v === 'right' || v === 'none') {
+        style.float = v;
+        style.floatLogical = '';
+      } else if (v === 'inline-start' || v === 'inline-end') {
+        style.float =
+          (v === 'inline-start') === (style.blockDirection === 'rtl')
+            ? 'right'
+            : 'left';
+        style.floatLogical = v;
+      }
       return;
     }
     case 'clear': {
       const v = value.toLowerCase();
-      if (v === 'left' || v === 'right' || v === 'both' || v === 'none')
+      if (v === 'left' || v === 'right' || v === 'both' || v === 'none') {
         style.clear = v;
-      else if (v === 'inline-start')
-        style.clear = style.direction === 'rtl' ? 'right' : 'left';
-      else if (v === 'inline-end')
-        style.clear = style.direction === 'rtl' ? 'left' : 'right';
+        style.clearLogical = '';
+      } else if (v === 'inline-start' || v === 'inline-end') {
+        style.clear =
+          (v === 'inline-start') === (style.blockDirection === 'rtl')
+            ? 'right'
+            : 'left';
+        style.clearLogical = v;
+      }
       return;
     }
     case 'line-clamp': {
@@ -13624,8 +13651,8 @@ const INHERIT_TARGETS: Record<string, readonly (keyof ComputedStyle)[]> = {
   right: ['right'],
   bottom: ['bottom'],
   left: ['left'],
-  float: ['float'],
-  clear: ['clear'],
+  float: ['float', 'floatLogical'],
+  clear: ['clear', 'clearLogical'],
   overflow: ['overflowX', 'overflowY'],
   clip: ['clip'],
   'clip-path': ['clipPath'],

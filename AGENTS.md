@@ -11670,6 +11670,16 @@ calls `_noteScrollMarkers`**, or a link stays lit for a section that has
 gone. It is gated on a rule that tests one of the three
 (`Cascade.markerSensitive`), so a page with none walks nothing.
 
+**`float` and `clear` of `inline-start` and `inline-end` keep the keyword
+for a page and the side for layout** (CSS Logical Properties 1, 2.1):
+`floatLogical` and `clearLogical` are what `getComputedStyle` reads, and
+`float` and `clear` the side they come to by `blockDirection`, the
+direction of the block container the box is in, which `inherit` works out
+from the parent past an inline or a `display: contents` one. Neither the
+box's own direction nor an inline parent's decides it. **Anything new that
+sets `float` or `clear` sets its `Logical` too**, or a page reads a keyword
+the box is not placed by.
+
 **A vertical writing mode is a frame turned a quarter, and the layout in
 it is the horizontal one** (`layout/writing.ts`). A block container whose
 writing mode is vertical in a horizontal parent is an orthogonal flow's root
