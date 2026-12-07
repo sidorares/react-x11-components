@@ -1923,6 +1923,21 @@ function tallestOf(groups: Group[]): number {
 }
 
 /**
+ * How far down the strip from `from` the content's first piece no break may
+ * fall inside reaches: a box that goes whole, a line, or the lines of a
+ * block `orphans` keeps together at its start. Nothing where the first
+ * thing may be cut anywhere.
+ */
+function leadingPiece(groups: Group[], from: number): number {
+  const first = groups[0];
+  if (!first || first.sliced) return 0;
+  if (!first.block || first.parallel) return first.bottom - from;
+  const run = linesAbout(groups, 0);
+  const keep = Math.min(first.block.style.orphans, run.length);
+  return groups[run[Math.max(1, keep) - 1]].bottom - from;
+}
+
+/**
  * Set a multicol container's content, laid out as one strip at its content
  * box's top, in its columns, and answer their height — the container's
  * content height, where it has none of its own.
@@ -2001,10 +2016,19 @@ export function layoutColumns(
   // a multicol container in another's columns of a known height has its
   // rows cut where those columns end, and starts a row at each one's top
   // (CSS Multi-column 1, 8.1; WPT's multicol-nested-013 and
-  // column-height-027): only one with no height of its own to fill, or
-  // whose columns wrap, and outside rows a spanner makes
+  // column-height-027): one whose columns wrap, or with no height of its
+  // own to fill, or one whose own height reaches past the foot of the
+  // column it starts in, whose rows end where that height does (WPT's
+  // multicol-breaking-000), and outside rows a spanner makes
   const outer = columnsAround.current;
-  const nested =
+  /** Where the outer column a point down the strip is in ends. */
+  const outerEnd = (y: number): number =>
+    outer
+      ? outer.base +
+        (Math.floor((y - outer.base + EPS) / outer.height) + 1) * outer.height
+      : Infinity;
+  const ownBottom = !grid && Number.isFinite(limit) ? top + limit : Infinity;
+  let nested =
     outer !== null &&
     !row &&
     // a block in the flow: a float, an item and what is out of the flow
@@ -2013,16 +2037,34 @@ export function layoutColumns(
     !box.isFloat &&
     !box.outOfFlow &&
     !wholeBetween(box, outer.box) &&
-    (grid ? Number.isFinite(grid.height) : !Number.isFinite(limit));
+    (grid
+      ? Number.isFinite(grid.height)
+      : !Number.isFinite(limit) || ownBottom > outerEnd(top) + EPS);
   // the rows of boxes side by side are set a lane at a time (`Parallel`),
   // but where a break clones edges or repeats a table's header, or the
   // columns are in rows of their own heights: those set a row as one
-  const laned =
+  const lanedIf = (cut: boolean): boolean =>
     !gathered.cloned.length &&
     !gathered.repeats?.size &&
-    !nested &&
+    !cut &&
     !(grid && Number.isFinite(grid.height));
-  const groups = groupsOf(gathered.units, laned ? gathered.sets : undefined);
+  let laned = lanedIf(nested);
+  let groups = groupsOf(gathered.units, laned ? gathered.sets : undefined);
+  // a container of its own height that the column it starts in has no room
+  // left for the first of its content in goes on whole to the next column,
+  // where it fits, as a break before its first content is one before it
+  // (WPT's multicol-nested-007 to -010)
+  if (
+    nested &&
+    outer &&
+    Number.isFinite(ownBottom) &&
+    limit <= outer.height + EPS &&
+    leadingPiece(groups, from) > outerEnd(top) - top + EPS
+  ) {
+    nested = false;
+    laned = lanedIf(false);
+    groups = groupsOf(gathered.units, laned ? gathered.sets : undefined);
+  }
   for (const [unit, room] of gathered.rooms ?? []) {
     const group = unit.group;
     if (!group.sliced || group.top < unit.top - EPS) continue;
@@ -2098,12 +2140,6 @@ export function layoutColumns(
     const H = grid ? grid.height : Infinity;
     const gap = grid ? grid.gap : 0;
     ownRows = Number.isFinite(H);
-    /** Where the outer column a point down the strip is in ends. */
-    const outerEnd = (y: number): number =>
-      nested
-        ? outer.base +
-          (Math.floor((y - outer.base + EPS) / outer.height) + 1) * outer.height
-        : Infinity;
     // a row the content starts part way down, where the spanner before it
     // ended, or the next row, where that was in a gap
     let firstTop = top;
@@ -2120,8 +2156,15 @@ export function layoutColumns(
     }
     const tops: number[] = [];
     const sizes: number[] = [];
+    /** Where the outer column a point down the strip is in ends, for a
+     *  container the columns about it cut. */
+    const rowEnd = (y: number): number => (nested ? outerEnd(y) : Infinity);
+    // the last row there is: the one the container's own height ends in,
+    // past which its columns go on in that row beyond its edge, as they
+    // do in one that is not cut (8.2)
+    let lastRow = Infinity;
     const make = (j: number): void => {
-      while (tops.length <= j) {
+      while (tops.length <= j && tops.length <= lastRow) {
         let y: number;
         let h: number;
         if (!tops.length) {
@@ -2130,13 +2173,13 @@ export function layoutColumns(
         } else {
           const k = tops.length - 1;
           const foot = tops[k] + sizes[k];
-          const end = outerEnd(tops[k]);
+          const end = rowEnd(tops[k]);
           // the next row a gap down, or at the next outer column's top
           // where what is left of this one is no more than the gap
           y = foot + gap < end - EPS ? foot + gap : Math.max(foot, end);
           h = H;
         }
-        let end = outerEnd(y);
+        let end = rowEnd(y);
         // a row of its own height starts only where it fits in what is
         // left of the outer column, and else at the next one's top, where
         // it is cut to the column (WPT's column-height-028 and -025)
@@ -2145,14 +2188,17 @@ export function layoutColumns(
           (tops.length && Number.isFinite(h) && h - (end - y) > EPS)
         ) {
           y = end;
-          end = outerEnd(y);
+          end = rowEnd(y);
         }
+        const size = Math.min(h, end - y, ownBottom - y);
         tops.push(y);
-        sizes.push(Math.min(h, end - y));
+        sizes.push(Math.max(0, size));
+        if (y + size >= ownBottom - EPS) lastRow = tops.length - 1;
       }
     };
-    rowTop = (j) => (make(j), tops[j]);
-    rowHeight = (j) => (make(j), sizes[j]);
+    const rowAt = (j: number): number => (make(j), Math.min(j, lastRow));
+    rowTop = (j) => tops[rowAt(j)];
+    rowHeight = (j) => sizes[rowAt(j)];
     // what does not fit in a row the columns about the container cut short
     // goes to the next row, where it is taller
     jump = nested
@@ -2170,11 +2216,12 @@ export function layoutColumns(
           }
           const j = Math.floor(c / count);
           if (need <= rowHeight(j) + EPS) return 0;
+          if (rowAt(j + 1) === rowAt(j)) return 0;
           if (!(rowHeight(j + 1) > rowHeight(j) + EPS)) return 0;
           return (j + 1) * count - c;
         }
       : undefined;
-    rowOf = (c) => Math.floor(c / count);
+    rowOf = (c) => rowAt(Math.floor(c / count));
     // a column of no height still takes a pixel of what can be cut, as
     // Blink moves on (WPT's column-height-022)
     const room = (j: number) => Math.max(rowHeight(j), 1);
@@ -2258,8 +2305,11 @@ export function layoutColumns(
       foot = Math.min(foot, rowHeight(end));
     }
     reach = groups.length ? rowTop(end) + foot - top : 0;
-    if (nested && end > 0) NESTED_ROWS.add(box);
-    else NESTED_ROWS.delete(box);
+    // cut where the outer columns end wherever its rows reach past the first
+    // one's foot, or its own height does, whatever its content fills
+    if (nested && (end > 0 || ownBottom > outerEnd(top) + EPS)) {
+      NESTED_ROWS.add(box);
+    } else NESTED_ROWS.delete(box);
     if (nested) ROWS_CUT.add(box);
     else ROWS_CUT.delete(box);
   } else if (grid) {
@@ -2353,7 +2403,7 @@ export function layoutColumns(
   const used = groups.length ? done.starts.length : 0;
   /** Where a column is across, and the top of its row, and how tall it
    *  is: in one row of `top`, or in the rows `column-wrap` makes. */
-  const slot = (c: number): number => (rowOf ? c % count : c);
+  const slot = (c: number): number => (rowOf ? c - rowOf(c) * count : c);
   const topOf = (c: number): number => (rowOf ? rowTop(rowOf(c)) : top);
   const heightOf = (c: number): number => (heights ? heights(c) : height);
   const left = (c: number): number => origin + across(slot(c));
@@ -2367,13 +2417,22 @@ export function layoutColumns(
     const wrap = grid ? {} : undefined;
     for (let j = 0; j <= last; j += 1) {
       const first = j * count;
-      const holding = Math.max(0, Math.min(count, used - first));
+      // the last row holds the columns past the container's own height too
+      const holding = Math.max(
+        0,
+        j === last ? used - first : Math.min(count, used - first),
+      );
       rows.push({
         top: rowTop(j) - box.contentY,
         // as tall as its columns: a row balanced shorter than it is, before
         // a spanner, has the spanner under its columns, which the rules
-        // between them stop at
-        height: heights ? Math.min(rowHeight(j), heights(first)) : rowHeight(j),
+        // between them stop at — but where the container's own height goes
+        // on past the row, its column boxes are the row's whole height, as
+        // Blink's are (WPT's multicol-breaking-001)
+        height:
+          heights && !(nested && Number.isFinite(ownBottom) && !beforeSpanner)
+            ? Math.min(rowHeight(j), heights(first))
+            : rowHeight(j),
         lefts: Array.from({ length: holding }, (_, k) => left(first + k)),
         width: columns.width,
         every: { count, left: origin, step: rtl ? -step : step },

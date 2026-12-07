@@ -11267,7 +11267,12 @@ moves by the column it starts in (`moveNested`). A row of columns a foot
 falls in is not cut yet, and nor is a spanner's overflow carried on into
 the columns after, so **anything that cuts what `layoutRows` laid out
 calls `cutRowsNested` after the last row**, which drops what a layout
-before cut. A block a spanner breaks that has a height of its own takes in each
+before cut. A nested container with a height of its own is cut wherever
+that height reaches past the foot of the column it starts in
+(`ownBottom`), whatever its content fills, and its rows stop where the
+height does: a column past its last row goes on in that row, beyond its
+edge, so **anything that maps a nested container's column to its row asks
+`rowOf`**, never `c / count`. A block a spanner breaks that has a height of its own takes in each
 row only as much of it as what it holds there needs, and in its last row
 what is left (`ROW_HEIGHT`, read by `finishHeight`), as Blink consumes a
 broken box's height: **anything that lays a box a spanner breaks out a row

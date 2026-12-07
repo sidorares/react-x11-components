@@ -2894,6 +2894,110 @@ test('a multicol container in another’s columns starts a row of its columns at
   assert.deepStrictEqual([a.x, a.y], [100, 90], 'what follows');
 });
 
+test('a multicol container of its own height in another’s columns is cut where they end, and its rows end where its height does', async () => {
+  // Outer columns 100px tall: the inner container is 300px tall, so it is
+  // cut into three of them, whatever its content fills, and its content is
+  // balanced in the first, where it all fits; what follows it starts the
+  // fourth (WPT's css-multicol/multicol-breaking-000).
+  const blocks = (n: number) =>
+    Array.from(
+      { length: n },
+      (_, i) => `<div id="b${i}" style="contain:size;height:20px"></div>`,
+    ).join('');
+  const { node } = await render(
+    '<style>body{margin:0}</style>' +
+      '<div style="columns:4;gap:0;column-fill:auto;width:400px;height:100px">' +
+      `<div id="i" style="columns:2;gap:0;height:300px">${blocks(5)}</div>` +
+      '<div id="z" style="height:10px"></div></div>',
+    300,
+  );
+  const el = view(node);
+  const pieces = (id: string) =>
+    COLUMN_PIECES.get(boxOf(el, id) as never)?.map((p) => [
+      p.x,
+      p.y,
+      p.width,
+      p.height,
+    ]);
+  assert.deepStrictEqual(pieces('i'), [
+    [0, 0, 100, 100],
+    [100, 0, 100, 100],
+    [200, 0, 100, 100],
+  ]);
+  const xy = (id: string) => {
+    const b = boxOf(el, id);
+    return [b.x, b.y];
+  };
+  assert.deepStrictEqual(
+    [xy('b0'), xy('b2'), xy('b3'), xy('b4')],
+    [
+      [0, 0],
+      [0, 40],
+      [50, 0],
+      [50, 20],
+    ],
+    'balanced in the first piece',
+  );
+  assert.deepStrictEqual(xy('z'), [300, 0], 'what follows');
+
+  // Content of 340px fills a row of two columns in each of the first two
+  // pieces, the last of them balanced, and the rules between the columns
+  // there run the row's whole height, past the balanced columns, since
+  // the container goes on under them (WPT's multicol-breaking-001).
+  const tall = await render(
+    '<style>body{margin:0}</style>' +
+      '<div style="columns:4;gap:0;column-fill:auto;width:400px;height:100px">' +
+      `<div id="i" style="columns:2;gap:0;height:300px">${blocks(17)}</div>` +
+      '</div>',
+    300,
+  );
+  const el2 = view(tall.node);
+  const at2 = (id: string) => {
+    const b = boxOf(el2, id);
+    return [b.x, b.y];
+  };
+  assert.deepStrictEqual(
+    [at2('b9'), at2('b10'), at2('b13'), at2('b14'), at2('b16')],
+    [
+      [50, 80],
+      [100, 0],
+      [100, 60],
+      [150, 0],
+      [150, 40],
+    ],
+  );
+  const rows = COLUMN_BOXES.get(boxOf(el2, 'i') as never) ?? [];
+  assert.deepStrictEqual(
+    rows.map((r) => [r.top, r.height, r.lefts.length]),
+    [
+      [0, 100, 2],
+      [100, 100, 2],
+    ],
+  );
+});
+
+test('a multicol container of its own height goes whole to the next column where its first content has no room in what is left of this one', async () => {
+  // 20px are left of the outer column, and the inner container's first
+  // content, a box no break falls in, is 100px: a break before it is one
+  // before the container, which goes on whole to the next column, where
+  // it fits (WPT's css-multicol/multicol-nested-009 and -010).
+  const { node } = await render(
+    '<style>body{margin:0}</style>' +
+      '<div style="columns:2;gap:0;column-fill:auto;width:100px;height:120px">' +
+      '<div style="height:100px"></div>' +
+      '<div id="i" style="columns:2;gap:0;height:100px">' +
+      '<div id="c" style="contain:size;width:200%;height:100px"></div>' +
+      '</div></div>',
+    300,
+  );
+  const el = view(node);
+  const i = boxOf(el, 'i');
+  assert.deepStrictEqual([i.x, i.y, i.height], [50, 0, 100]);
+  assert.strictEqual(COLUMN_PIECES.get(i as never), undefined, 'not cut');
+  const c = boxOf(el, 'c');
+  assert.deepStrictEqual([c.x, c.y], [50, 0]);
+});
+
 test('a box positioned in a multicol container whose rows the columns about it cut is set on in those columns', async () => {
   const { node } = await render(
     '<!doctype html><html><head><style>body{margin:0}' +
