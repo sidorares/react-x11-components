@@ -1275,3 +1275,20 @@ test('a vertical tab after a selector makes it none, for selectorText and a quer
   );
   assert.deepEqual(out, ['p', 'SyntaxError', 'q']);
 });
+
+test("a gap rule's inset is held to its grammar as el.style sets it", async () => {
+  const out = await inPage(
+    '<div id="t"></div>',
+    `const read = [];
+    for (const p of ['column-rule-inset', 'row-rule-inset', 'rule-inset']) {
+      for (const v of ['auto', '10', '10px 10px 20px', '10px 20px / 30px -10px']) {
+        t.style.removeProperty(p);
+        t.style.setProperty(p, v);
+        read.push(t.style.getPropertyValue(p));
+      }
+    }
+    return read;`,
+  );
+  const each = ['', '', '', '10px 20px / 30px -10px'];
+  assert.deepEqual(out, [...each, ...each, ...each]);
+});
