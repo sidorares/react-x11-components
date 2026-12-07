@@ -33,3 +33,18 @@ test("the runner's generic families have bold and italic faces of their own", as
     tests.map((name) => `${name} PASS`),
   );
 });
+
+test("the runner's system-ui is a face, where a list that names it went on to the next", async () => {
+  // WPT's system-ui, system-ui-ar and -ur: `system-ui, Ahem` was Ahem
+  const pages = {
+    'mono.html': `<!doctype html>${text('40px monospace')}`,
+    'system-ui.html':
+      '<!doctype html><link rel="mismatch" href="mono.html">' +
+      text('40px system-ui, monospace'),
+  };
+  const outcomes = await runTests(['system-ui.html'], pages, 120000);
+  assert.deepEqual(
+    outcomes.map((o) => `${o.test} ${o.status}`),
+    ['system-ui.html PASS'],
+  );
+});
