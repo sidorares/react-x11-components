@@ -2774,6 +2774,15 @@ browser. **Anything that looks for an element's generated box goes through
 not have: a read, `getAnimations()`, a lift and a frame's comparison each found
 none, and a frame that moved one repainted nothing.
 
+**An element whose `content` is one image is a replaced box of that image**
+(`replacingImage`, CSS Content 3, 1), an `<img>` as much as a `<div>`, and
+what it holds makes no boxes; a control, a frame and a drawing keep what they
+are, as Blink's do. Its image is in `CONTENT_IMAGES`, as a generated one's
+is, and is asked for and built again as it arrives through `contentImages`.
+So **anything that finds what a replaced image box shows asks
+`CONTENT_IMAGES` before the element's own source**, or an `<img>` replaced by
+its content draws its `src`.
+
 **`margin-trim` trims at the edges the flow already collapses at** (CSS
 Box 4, 3.3; `marginTrimOf`, read from the style's passive record). A block
 container that trims its start drops the collapsed top margin of each child

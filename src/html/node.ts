@@ -23650,7 +23650,11 @@ export class HtmlViewNode extends Node {
             ? this._streamPicture(box.el)
             : null;
         if (streamed) return streamed;
-        const url = box.el ? this._imageUrl(box.el) : CONTENT_IMAGES.get(box);
+        // what its `content` replaces it with first, an element's or a
+        // generated box's (`CONTENT_IMAGES`)
+        const url =
+          CONTENT_IMAGES.get(box) ??
+          (box.el ? this._imageUrl(box.el) : undefined);
         if (url === undefined) return null;
         const animation = this._resources.animation(url);
         return animation
