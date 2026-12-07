@@ -8550,7 +8550,10 @@ function reachOfFonts(
   let seen: ComputedStyle | null = null;
   for (const run of natural.runs) {
     const at = text.spans.boxAt?.(run.start);
-    if (!at) return null;
+    if (!at) {
+      if (controlsAlone(run)) continue;
+      return null;
+    }
     const style = boxed.styleOf(at);
     if (style === seen) continue;
     seen = style;
@@ -8559,6 +8562,23 @@ function reachOfFonts(
   return seen
     ? { ascent: natural.ascent as number, descent: natural.descent as number }
     : null;
+}
+
+/**
+ * Whether a run of a line is the bidi controls alone that an inline box's
+ * `unicode-bidi` opens and closes it with, which are no box's text: they
+ * take no room on the line, and say nothing of how tall a box's text is.
+ * Taken for a run no box could be found for, a `::marker`'s isolate (its
+ * UA style) around a bullet set in a fallback face made its line as tall
+ * as that face (WPT's counter-style-at-rule).
+ */
+function controlsAlone(run: { span?: unknown }): boolean {
+  const text = (run.span as { text?: unknown } | undefined)?.text;
+  if (typeof text !== 'string' || !text) return false;
+  for (let i = 0; i < text.length; i += 1) {
+    if (!isControl(text.charCodeAt(i))) return false;
+  }
+  return true;
 }
 
 /** What says how tall a text's boxes are on a line: the fonts, and a box's
@@ -8592,7 +8612,10 @@ function boxRoom(
   let seen: ComputedStyle | null = null;
   for (const run of natural.runs) {
     const at = text.spans.boxAt?.(run.start);
-    if (!at) return null;
+    if (!at) {
+      if (controlsAlone(run)) continue;
+      return null;
+    }
     const style = boxed.styleOf(at);
     if (style === seen) continue;
     seen = style;
