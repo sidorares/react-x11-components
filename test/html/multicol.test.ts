@@ -2940,6 +2940,31 @@ test('lines orphans keeps together go to the next row where a row is cut short',
   assert.deepStrictEqual([a.x, a.y, b.x, b.y], [50, 0, 50, 50]);
 });
 
+test('the first content of a box of its own height that fits in the column stays there, however far it hangs out', async () => {
+  // Columns 75px tall: a box 25px tall fits under the first 50px, and its
+  // first content, 50px no break falls in, stays in the column and hangs
+  // out of it; only what follows goes on (w3c/csswg-drafts#6056; WPT's
+  // css-break/tall-content-inside-constrained-block-000). Where what is
+  // after the box starts beside that content, they go together, and the
+  // break falls before them as it did (break-between-avoid-011).
+  const { node } = await render(
+    '<style>body{margin:0}</style>' +
+      '<div style="columns:2;gap:0;column-fill:auto;width:100px;height:75px">' +
+      '<div style="height:50px"></div><div id="p" style="height:25px">' +
+      '<div id="a" style="contain:size;height:50px"></div>' +
+      '<div id="b" style="contain:size;height:100px"></div></div></div>',
+    300,
+  );
+  const el = view(node);
+  const xy = (id: string) => {
+    const b = boxOf(el, id);
+    return [b.x, b.y, b.height];
+  };
+  assert.deepStrictEqual(xy('p'), [0, 50, 25], 'the box, whole');
+  assert.deepStrictEqual(xy('a'), [0, 50, 50], 'its first content, hanging');
+  assert.deepStrictEqual(xy('b'), [50, 0, 100], 'what follows');
+});
+
 test('a box break-inside: avoid keeps whole is broken where it is taller than a column', async () => {
   // Columns 100px tall: a box of 200px under `break-inside: avoid` cannot
   // go whole, so it starts the next column, past the 15px left of this one,

@@ -148,6 +148,10 @@ interface Unit {
   /** Whether it is room nothing stands in (`space`): what clearance left,
    *  or what a box is taller than its content. */
   room?: true;
+  /** The box of a block size of its own it is the first content of, where
+   *  it is: where that box fits in the column it starts in, this stays in
+   *  it however far it hangs out (`fill`). */
+  pinned?: Box;
 }
 
 /** The units that overlap down the strip, which go together: one alone, or
@@ -203,6 +207,9 @@ interface Group {
   rooms?: Room[];
   /** Whether a break before it is to be avoided, where another will do. */
   avoid?: boolean;
+  /** The box of a block size of its own it is the first content of
+   *  (`Unit.pinned`). */
+  pinned?: Box;
 }
 
 /**
@@ -743,6 +750,17 @@ function gather(
     // a subgrid's rows are a laned grid's own, and are laned with them
     into.subgrid = laning && rowSubgrid(child) ? child : undefined;
     const span = gather(child, into, itemClip, stay);
+    // the first piece of content of a box of a block size of its own, where
+    // nothing of the box's comes before it (`fill`)
+    if (
+      span &&
+      !span[0].sliced &&
+      !span[0].pinned &&
+      constrained(child) &&
+      span[0].top <= child.contentY + EPS
+    ) {
+      span[0].pinned = child;
+    }
     into.beside = outside;
     into.subgrid = sub;
     // a box `break-inside: avoid` cannot keep whole starts a column, where
@@ -1218,6 +1236,7 @@ function groupsOf(units: Unit[], sets?: Parallel[]): Group[] {
         ? unit.forced
         : undefined,
     avoid: unit.avoid === true && top <= unit.top + EPS,
+    pinned: top <= unit.top + EPS ? unit.pinned : undefined,
   });
   // what no break may fall inside: what overlaps goes together
   let group: Group | null = null;
@@ -1231,6 +1250,8 @@ function groupsOf(units: Unit[], sets?: Parallel[]): Group[] {
       group.bottom = Math.max(group.bottom, unit.bottom);
       group.block = null;
       group.sliced = false;
+      // more than the first content of the box it was pinned by
+      group.pinned = undefined;
       group.empty &&= unit.size <= EPS;
       group.end = Math.max(group.end, unit.end);
       if (unit.forced !== undefined && unit.top <= group.top + EPS) {
@@ -1754,6 +1775,22 @@ function fill(
       const foot = bottom - drop(i, true, bottom);
       if (foot - from > EPS) next(i, foot, true, bottom);
       else next(shunned(i), groups[shunned(i)].top, false);
+      continue;
+    }
+    // the first piece of content of a box of a block size of its own that
+    // fits in what is left of the column stays there, however far it hangs
+    // out, and only what follows it goes on, as Gecko and Blink set it
+    // (w3c/csswg-drafts#6056; WPT's css-break/
+    // tall-content-inside-constrained-block-000)
+    const pin = group.pinned;
+    if (
+      pin &&
+      pin.y >= columnTop - EPS &&
+      pin.y + pin.height <= columnTop + height + EPS
+    ) {
+      over = true;
+      i += 1;
+      goesOn = false;
       continue;
     }
     if (jumpFrom && (i === head || bare(i, true))) {
@@ -4144,6 +4181,17 @@ export function forgetColumns(box: Box): void {
     }
     if (COLUMN_PIECES.delete(child) || !whole(child)) forgetColumns(child);
   }
+}
+
+/** Whether a box has a block size of its own, whatever its content: a
+ *  height, or a least or greatest one. */
+function constrained(box: Box): boolean {
+  const style = box.style;
+  return (
+    style.height !== AUTO ||
+    !!style.heightSize ||
+    style.maxHeight !== 'none'
+  );
 }
 
 /** How far down a box reaches with what it holds in its flow: its own
