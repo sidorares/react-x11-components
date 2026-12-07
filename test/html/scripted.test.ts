@@ -1001,8 +1001,12 @@ test('a page held in one drag is held from the first slow frame of the next, tho
   // a drag the document keeps up with tells it every width, as ever — once
   // what the page wrote as it heard is painted, at the drag's own cost: a
   // slow runner painted it in the drag's first frame, at the slow drag's,
-  // and the frame came out slow
-  drag.work.value = 1;
+  // and the frame came out slow. And a read moves the clock far less than a
+  // frame could reach, as in the test of a drag the document keeps up with:
+  // the frame here reads it four or five times, and at a millisecond a read
+  // a runner that fit a few more of the page's ticks into it ran past the
+  // budget, and the page was held from 380
+  drag.work.value = 0.01;
   await drag.rests();
   drag.live(true);
   await drag.step(380);
