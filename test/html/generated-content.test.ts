@@ -1390,6 +1390,55 @@ test('content: url() is an item of the value, and a bad url is no value', async 
 const SMALL = solidPng(20, 10, [255, 0, 0]);
 const LARGE = solidPng(40, 20, [0, 0, 255]);
 
+test('an element whose content is one image is replaced by it, and what it holds makes no boxes', async () => {
+  // CSS Content 3, 1: `content: <image>` on an element, not only on a
+  // ::before. It was a style no box read, so the element drew its text and
+  // an <img> its own src (WPT's css-content/element-replacement*)
+  const source =
+    '<style>body{margin:0}.r{content:url(small.png)}</style>' +
+    '<div id="a" class="r">text<span id="in">x</span></div>' +
+    '<img id="b" class="r" src="large.png" alt="Alt">' +
+    '<div id="c" style="content:url(small.png) \'x\'">two items</div>' +
+    '<input id="d" class="r">';
+  const { asked, el } = await renderAsking(source, {
+    'small.png': SMALL,
+    'large.png': LARGE,
+  });
+  const a = boxOf(el, 'a') as LaidBox & { kind: string; replaced: string };
+  assert.strictEqual(a.kind, 'replaced');
+  assert.strictEqual(a.replaced, 'image');
+  assert.deepStrictEqual([a.width, a.height], [20, 10], "the image's size");
+  assert.deepStrictEqual(a.children, [], 'nothing of what it holds');
+  // an <img> shows its content, at the content's size, and not its src
+  const b = boxOf(el, 'b');
+  assert.deepStrictEqual([b.width, b.height], [20, 10]);
+  assert.ok(asked.includes('small.png'), 'the content image is asked for');
+  // more than an image is no replacement, nor is a control's content
+  assert.strictEqual(
+    (boxOf(el, 'c') as LaidBox & { kind: string }).kind,
+    'block',
+  );
+  assert.notStrictEqual(
+    (boxOf(el, 'd') as LaidBox & { replaced: string }).replaced,
+    'image',
+  );
+});
+
+metric(
+  'an element replaced by its content draws the image, and the root as much',
+  async () => {
+    const { result } = await renderWithBytes(
+      '<!doctype html><style>:root{content:url(small.png);background:#00ff00}</style>' +
+        '<p>This text should not be visible</p>',
+      { 'small.png': SMALL },
+    );
+    await expectPixel(result.ctx, 5, 5, '#ff0000', { message: 'the image' });
+    await expectPixel(result.ctx, 30, 5, '#00ff00', {
+      message: "and the root's background is the canvas's still",
+    });
+  },
+);
+
 test("generated content's image-set() is the option the scale chooses, as large as its density makes it", async () => {
   // `content: image-set(…)` dropped the declaration, and the ::before had
   // no image (CSS Images 4, 2.4)
