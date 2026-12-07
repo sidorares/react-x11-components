@@ -367,6 +367,21 @@ metric(
   },
 );
 
+metric(
+  "a press on a box tells its click where the pointer was, as the press's own events are: Turnstile's checkbox failed a click told at (0, 0)",
+  async () => {
+    const doc = await hosted('<input id="c" type="checkbox">');
+    await userEvent.click(screen.getByRole('checkbox') as DrawnNode);
+    const down = doc.events.find((e) => e.type === 'mousedown')!;
+    const click = doc.events.find((e) => e.type === 'click')!;
+    assert.ok(down && click, doc.told(['mousedown', 'click']).join());
+    assert.ok(down.x! > 0 && down.screenX! > 0, 'the press has a point');
+    for (const k of ['x', 'y', 'screenX', 'screenY'] as const) {
+      assert.strictEqual(click[k], down[k], k);
+    }
+  },
+);
+
 metric('a click on a label is a click on its control', async () => {
   const doc = await hosted(
     '<label id="l"><input id="c" type="checkbox"> agree</label>',

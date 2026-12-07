@@ -154,6 +154,10 @@ export interface Forms {
    *  anything its own defaults change — a popover a light dismiss hides
    *  — which `onMouseUp` presses. */
   noteRelease: (ev: X11MouseEvent<DrawnNode>) => void;
+  /** The click a press made on a control whose widget tells its own
+   *  (`CLICKS_ITSELF`), noted as the press ends and before the widget
+   *  hears it: where the pointer was, which that click carries. */
+  pointedClick: (el: Element, init: DomEventInit) => void;
   /** The widgets for the rectangles layout reported, each at its rect's
    *  index — null where a rect has none — and the message of a form that
    *  would not submit. */
@@ -287,11 +291,26 @@ export function useForms(options: FormsOptions): Forms {
     topLayer = null,
   } = options;
   /** Tell the host what happened; whether the default goes on. */
+  // The pointer's click on a control a widget tells, which carries where
+  // the pointer was, as a browser's does: told with no point, a box ticked
+  // by a press was a trusted click at (0, 0), and Turnstile's checkbox
+  // failed its challenge for it (600010). Taken once, by its element's
+  // click alone, and let go at the next press.
+  const pointed = React.useRef<{ el: Element; init: DomEventInit } | null>(
+    null,
+  );
   const fire = (
     type: HtmlDomEventType,
     target: Element,
     init?: DomEventInit,
-  ): boolean => fireDomEvent(onDomEvent, type, target, init);
+  ): boolean => {
+    const at = pointed.current;
+    if (type === 'click' && at?.el === target) {
+      pointed.current = null;
+      init = { ...at.init, ...init };
+    }
+    return fireDomEvent(onDomEvent, type, target, init);
+  };
 
   // What the controls hold that the markup does not, for the widgets'
   // next mount, a submission and a reset.
@@ -889,6 +908,7 @@ export function useForms(options: FormsOptions): Forms {
   );
   const onMouseDown = (ev: X11MouseEvent<DrawnNode>) => {
     pressed.current = null;
+    pointed.current = null;
     if (ev.button !== 1) return;
     const at = pressableAt(ev);
     // a list box takes its option as the button goes down, as Blink's
@@ -1014,6 +1034,9 @@ export function useForms(options: FormsOptions): Forms {
     onMouseDown,
     onMouseUp,
     noteRelease,
+    pointedClick: (el, init) => {
+      pointed.current = { el, init };
+    },
     render: (rects, look) => {
       rendered.current = rects;
       return {
