@@ -275,6 +275,8 @@ import {
   NO_SNAP_ALIGN,
   copyStyle,
   inherit,
+  physicalDeclarations,
+  preferredSchemeOf,
   sameComputedOverflow,
   sameValue,
   scrolls,
@@ -415,6 +417,7 @@ import {
   pageRectOf,
   pageSides,
   quarterTurnsOf,
+  reflects,
   turnsUp,
 } from './layout/writing.js';
 import {
@@ -909,6 +912,14 @@ export interface HtmlViewProps {
   onSheet?: (element: Element, outcome: 'load' | 'error') => void;
   style?: Style | Style[];
 }
+
+/** How far `Selection.modify` moves a boundary point through the text
+ *  the document draws (`HtmlViewNode.movedPoint`). */
+export type MoveGranularity =
+  'character' | 'word' | 'line' | 'lineboundary' | 'paragraph';
+/** Which way `Selection.modify` moves: `left` and `right` as the text runs
+ *  (`HtmlViewNode.movedPoint`). */
+export type MoveDirection = 'forward' | 'backward' | 'left' | 'right';
 
 /** Where an element is as `offsetParent`, `offsetLeft`, `offsetTop`,
  *  `offsetWidth` and `offsetHeight` measure it (`offsetRect`): from its
@@ -5150,7 +5161,7 @@ export class HtmlViewNode extends Node {
         mediaMatches(
           f.rule.media,
           cssWidth,
-          look.colorScheme,
+          preferredSchemeOf(look),
           cssHeight,
           this._scale,
           reducedMotion,
@@ -8102,7 +8113,7 @@ export class HtmlViewNode extends Node {
     if (!facts.pictures.length) return null;
     const s = this._scale;
     const props = this._props();
-    const scheme = props.look.colorScheme;
+    const scheme = preferredSchemeOf(props.look);
     const reducedMotion = props.reducedMotion ?? false;
     const scripting = props.scripting ?? false;
     const key = `${target}|${viewport}|${s}|${scheme}|${reducedMotion}|${scripting}|${this._source.revision}`;
@@ -8123,7 +8134,7 @@ export class HtmlViewNode extends Node {
       width: target / s,
       height: viewport / s,
       scale: s,
-      scheme: props.look.colorScheme,
+      scheme: preferredSchemeOf(props.look),
       reducedMotion: props.reducedMotion ?? false,
       scripting: props.scripting ?? false,
       decodes: decodesImageType,
@@ -8636,7 +8647,9 @@ export class HtmlViewNode extends Node {
     if (!tree || !this._props().onEmbedded) return;
     this._embeddedCovers = new Map();
     this._embeddedLaid = tree.embedded.length
-      ? embeddedRectsOf(tree, this._scale, this._embeddedCovers)
+      ? embeddedRectsOf(tree, this._scale, this._embeddedCovers, (style) =>
+          this._frameScheme(style),
+        )
       : [];
     this._publishEmbedded();
   }
@@ -10010,20 +10023,63 @@ export class HtmlViewNode extends Node {
    * `modify`): in the drawn text, so it steps over white space the
    * document collapses and on from one text node into the next, wherever
    * the elements around them begin and end. A word forwards ends where the
-   * next one does, and backwards starts where the one before does. Null
-   * where the document has no text.
+   * next one does, and backwards starts where the one before does. A line
+   * goes to the nearest line below or above, wherever its box is
+   * (`lineStep`), a paragraph a line at a time into the next paragraph
+   * (`paragraphStep`), and a line's boundary to where the line the point is
+   * on begins or ends (`lineEdge`). Where the point is in an editing host it
+   * stays in it (`within`), as no engine moves a selection's focus out of
+   * one. Null where the document has no text.
    */
   movedPoint(
     node: AnyNode,
     offset: number,
-    granularity: 'character' | 'word',
-    back: boolean,
+    granularity: MoveGranularity,
+    direction: MoveDirection,
+    within: AnyNode | null = null,
   ): { node: AnyNode; offset: number } | null {
     this._prepare(this.abs.width || 1);
     const tree = this._tree;
     if (!tree?.textNodes?.length) return null;
     const text = tree.text;
+    const back = direction === 'backward' || direction === 'left';
     let at = unitOfPoint(tree, node, offset);
+    let end = !back;
+    const keepIn = (): void => {
+      if (!within) return;
+      const lo = unitOfPoint(tree, within, 0);
+      const kids = (within as Element).children?.length ?? 0;
+      const hi = unitOfPoint(tree, within, kids);
+      if (at <= lo) {
+        at = lo;
+        end = false;
+      } else if (at >= hi) {
+        at = hi;
+        end = true;
+      }
+    };
+    if (granularity !== 'character' && granularity !== 'word') {
+      // the end of a text, or of an element's children, is the end of the
+      // line it is on, where it is also where the next line starts: past
+      // all of it that is drawn, white space collapsed away after it or not
+      const length = isText(node)
+        ? node.data.length
+        : ((node as Element).children?.length ?? 0);
+      const atEnd =
+        at > unitOfPoint(tree, node, 0) &&
+        at >= unitOfPoint(tree, node, length);
+      const moved =
+        granularity === 'line'
+          ? lineStep(tree, at, back, atEnd)
+          : granularity === 'paragraph'
+            ? paragraphStep(tree, at, back, atEnd)
+            : lineEdge(tree, at, direction, atEnd);
+      if (!moved) return null;
+      at = moved.units;
+      end = moved.end;
+      keepIn();
+      return pointOfUnit(tree, at, end, true);
+    }
     const high = (i: number) => /[\uD800-\uDBFF]/.test(text[i] ?? '');
     const low = (i: number) => /[\uDC00-\uDFFF]/.test(text[i] ?? '');
     const step = (): boolean => {
@@ -10039,7 +10095,8 @@ export class HtmlViewNode extends Node {
       while (!word(next()) && step());
       while (word(next()) && step());
     }
-    return pointOfUnit(tree, at, !back);
+    keepIn();
+    return pointOfUnit(tree, at, end);
   }
 
   // --- the caret ------------------------------------------------------------
@@ -11011,7 +11068,7 @@ export class HtmlViewNode extends Node {
       Math.max(1, Math.floor(width)),
       this._viewportHeight(),
       this._scale,
-      props.look.colorScheme,
+      preferredSchemeOf(props.look),
       props.reducedMotion ?? false,
       props.scripting ?? false,
     ].join(' ');
@@ -11026,7 +11083,7 @@ export class HtmlViewNode extends Node {
     return mediaMatches(
       conditions,
       Math.max(1, Math.floor(width)) / s,
-      props.look.colorScheme,
+      preferredSchemeOf(props.look),
       this._viewportHeight() / s,
       s,
       props.reducedMotion ?? false,
@@ -13460,6 +13517,7 @@ export class HtmlViewNode extends Node {
     /** The elements whose opacity changed, which an inline box's cannot
      *  here where blocks broke it: they took it (`FADED_BLOCKS`). */
     const fading = new Set<Element>();
+    const lending = new Set<Element>();
     /** The elements whose change their box has to say it can take where
      *  it is (`takesInPlace`), with what changed. */
     const asked = new Map<Element, HoverChange>();
@@ -13535,6 +13593,7 @@ export class HtmlViewNode extends Node {
           if (diff.order) reorders = true;
           if (diff.move) moving.add(el);
           if (diff.fade) fading.add(el);
+          if (diff.lends) lending.add(el);
           if (diff.wills || diff.stacks) asked.set(el, diff);
         }
       }
@@ -13747,7 +13806,7 @@ export class HtmlViewNode extends Node {
         }
         if (diff.move && !movable(tree, box, box.style, made)) return false;
         if (!takesInPlace(tree, box, box.style, made, diff)) return false;
-        if (diff.fade && brokenAround(box)) return false;
+        if (tookFrom(box, diff.fade, diff.lends)) return false;
         // how far it reaches, the order its layer paints in and where it
         // is are worked out again as they are for an element's box
         if (diff.reach) reaches = true;
@@ -13771,7 +13830,7 @@ export class HtmlViewNode extends Node {
         if (!diff) continue;
         if (diff.move && !movable(tree, box, box.style, made)) return false;
         if (!takesInPlace(tree, box, box.style, made, diff)) return false;
-        if (diff.fade && brokenAround(box)) return false;
+        if (tookFrom(box, diff.fade, diff.lends)) return false;
         if (diff.reach) reaches = true;
         if (diff.order) reorders = true;
         if (diff.move) movingBoxes.add(box);
@@ -13851,7 +13910,7 @@ export class HtmlViewNode extends Node {
           widgets = true;
         }
         if (moving.has(el) && !movable(tree, box, kept, style)) return false;
-        if (fading.has(el) && brokenAround(box)) return false;
+        if (tookFrom(box, fading.has(el), lending.has(el))) return false;
         const asks = asked.get(el);
         if (asks) {
           if (!takesInPlace(tree, box, kept, style, asks)) return false;
@@ -14545,6 +14604,30 @@ export class HtmlViewNode extends Node {
     if (!tree) return undefined;
     return containerSizer(tree, this._containerBoxesOf(tree))(el);
   };
+
+  /**
+   * The scheme the document in an embedded element is told the reader
+   * prefers (CSS Color Adjust 1, 2.3): the element's used colour scheme,
+   * where its `color-scheme` or the page's `<meta>` names one, and this
+   * document's own preference where neither does — so `normal` all the way
+   * down a chain of frames is the reader's, and one `dark` reaches every
+   * frame under it that says nothing. The element is styled first, as a
+   * page that sets it and reads the frame at once finds it. Null for one
+   * nothing styles.
+   */
+  frameSchemeOf(element: Element): 'light' | 'dark' | null {
+    this._prepare(this.abs.width || 1);
+    const style = this._styleOf(element);
+    return style ? this._frameScheme(style) : null;
+  }
+
+  /** `frameSchemeOf`, of an embedded element's style. */
+  private _frameScheme(style: ComputedStyle): 'light' | 'dark' {
+    return NAMES_SCHEME.test(style.colorSchemeKeywords) ||
+      this._cascade?.pageScheme() !== undefined
+      ? style.colorScheme
+      : preferredSchemeOf(this._props().look);
+  }
 
   /** A size container's content box as the last layout left it, in CSS
    *  pixels, laid out first: what the cascade a frame's document is styled
@@ -19979,6 +20062,18 @@ export class HtmlViewNode extends Node {
             ? f.computed
             : f.offset.pct / 100;
     const animated = new Set<string>();
+    // a logical property is listed as the physical ones it stands for in
+    // the element's writing mode and direction, as a shorthand would be as
+    // its longhands (CSS Logical Properties 1, 4)
+    const writing = this._styleOf(element);
+    const declared = (d: Declaration): [string, string][] =>
+      (writing &&
+        physicalDeclarations(
+          d.prop,
+          d.value,
+          writing.direction === 'rtl',
+          writing.writingMode,
+        )) || [[d.prop, d.value]];
     for (const frame of rule.frames) {
       const easing = frame.easing ?? animationEasing;
       for (const offset of frame.offsets) {
@@ -19996,8 +20091,10 @@ export class HtmlViewNode extends Node {
           frames.push(into);
         }
         for (const d of frame.declarations) {
-          into.values[d.prop] = d.value;
-          animated.add(d.prop);
+          for (const [prop, value] of declared(d)) {
+            into.values[prop] = value;
+            animated.add(prop);
+          }
         }
       }
       // a timeline offset's frame merged into an earlier one of the same
@@ -20020,8 +20117,10 @@ export class HtmlViewNode extends Node {
           values: { ...was?.values },
         };
         for (const d of frame.declarations) {
-          into.values[d.prop] = d.value;
-          if (progress) animated.add(d.prop);
+          for (const [prop, value] of declared(d)) {
+            into.values[prop] = value;
+            if (progress) animated.add(prop);
+          }
         }
         placed.push(into);
       }
@@ -23650,7 +23749,11 @@ export class HtmlViewNode extends Node {
             ? this._streamPicture(box.el)
             : null;
         if (streamed) return streamed;
-        const url = box.el ? this._imageUrl(box.el) : CONTENT_IMAGES.get(box);
+        // what its `content` replaces it with first, an element's or a
+        // generated box's (`CONTENT_IMAGES`)
+        const url =
+          CONTENT_IMAGES.get(box) ??
+          (box.el ? this._imageUrl(box.el) : undefined);
         if (url === undefined) return null;
         const animation = this._resources.animation(url);
         return animation
@@ -25406,6 +25509,10 @@ function sameMedia(a: MediaRect[], b: MediaRect[]): boolean {
 
 const NO_COVERS: readonly Cover[] = [];
 
+/** A computed `color-scheme` that names a scheme this renderer knows, so
+ *  is no `normal` (`usedColorScheme`). */
+const NAMES_SCHEME = /(?:^| )(?:light|dark)(?: |$)/;
+
 function sameEmbedded(a: EmbeddedRect[], b: EmbeddedRect[]): boolean {
   if (a.length !== b.length) return false;
   for (let i = 0; i < a.length; i += 1) {
@@ -25414,6 +25521,7 @@ function sameEmbedded(a: EmbeddedRect[], b: EmbeddedRect[]): boolean {
     if (
       p.element !== q.element ||
       p.colorScheme !== q.colorScheme ||
+      p.preferredScheme !== q.preferredScheme ||
       p.x !== q.x ||
       p.y !== q.y ||
       p.width !== q.width ||
@@ -25782,6 +25890,264 @@ function caretAt(
   };
   visit(box);
   return found;
+}
+
+/** The line a code-unit offset of the document's text is on, as
+ *  `caretAt` finds it — the line of the innermost box whose text holds
+ *  it — and the caret's x there, in the coordinates the box was laid out
+ *  in. */
+function lineAt(
+  root: Box,
+  units: number,
+  /** Where the offset is both the end of one text and the start of the
+   *  next — a paragraph's end and the next one's start — whether it is
+   *  the end: the line before. */
+  atEnd = false,
+): {
+  line: LineBox;
+  x: number;
+  frame: Box | null;
+  box: Box;
+} | null {
+  let found: {
+    line: LineBox;
+    x: number;
+    frame: Box | null;
+    box: Box;
+  } | null = null;
+  // a text that holds the offset other than at the edge it is not on,
+  // then one that holds it at either edge
+  let strict = true;
+  const holds = (text: LineText): boolean =>
+    units >= text.textStart &&
+    units <= text.textEnd &&
+    (!strict ||
+      text.textStart === text.textEnd ||
+      (atEnd ? units > text.textStart : units < text.textEnd));
+  const visit = (node: Box, frame: Box | null): void => {
+    if (found) return;
+    if (placedMatrix(node)) frame = node;
+    if (node.subtreeTextEnd <= node.subtreeTextStart) return;
+    if (units < node.subtreeTextStart || units > node.subtreeTextEnd) return;
+    const lines = node.lines;
+    if (lines?.length) {
+      let lo = 0;
+      let hi = lines.length;
+      while (lo < hi) {
+        const mid = (lo + hi) >> 1;
+        if (lines[mid].textStart > units) hi = mid;
+        else lo = mid + 1;
+      }
+      for (let i = Math.max(0, lo - 1); i < lines.length; i += 1) {
+        const line = lines[i];
+        if (line.textStart > units) break;
+        for (const text of line.texts) {
+          if (!holds(text)) continue;
+          const offsets = layoutOffsetsOf(text.layout);
+          const caret = text.layout.caretPosition(
+            codePointAtOffset(offsets, layoutOffsetOf(text, units)),
+          );
+          found = { line, x: text.drawX + caret.x, frame, box: node };
+          return;
+        }
+      }
+    }
+    for (const child of node.children) {
+      if (child.kind === 'text' || child.kind === 'break') continue;
+      visit(child, frame);
+      if (found) return;
+    }
+  };
+  visit(root, null);
+  if (found) return found;
+  strict = false;
+  visit(root, null);
+  return found;
+}
+
+/** A line a caret can go to (`lineStep`): its texts someone can see, and
+ *  where they are across and the line down, in the coordinates its box
+ *  was laid out in, which are those of the nearest box around it drawn
+ *  through a matrix (`frame`) — a transformed box, a vertical writing
+ *  mode's frame — or the document's. */
+interface CaretLine {
+  frame: Box | null;
+  /** The box whose lines it is one of. */
+  box: Box;
+  texts: LineText[];
+  top: number;
+  bottom: number;
+  left: number;
+  right: number;
+}
+
+/** Every line of the document that holds text someone can see, wherever
+ *  its box is: a table's caption or cell, a flex or grid item. */
+function caretLines(tree: BoxTree): CaretLine[] {
+  const out: CaretLine[] = [];
+  const boxes = tree.textBoxes;
+  const visit = (node: Box, frame: Box | null): void => {
+    if (node.subtreeTextEnd <= node.subtreeTextStart) return;
+    if (placedMatrix(node)) frame = node;
+    for (const line of node.lines ?? []) {
+      let left = Infinity;
+      let right = -Infinity;
+      const texts: LineText[] = [];
+      for (const text of line.texts) {
+        const natural = text.layout.lines[text.layoutLine];
+        if (!natural || !seenText(text, boxes)) continue;
+        texts.push(text);
+        left = Math.min(left, text.drawX + natural.x);
+        right = Math.max(right, text.drawX + natural.x + natural.width);
+      }
+      if (texts.length) {
+        out.push({
+          frame,
+          box: node,
+          texts,
+          top: line.y,
+          bottom: line.y + line.height,
+          left,
+          right,
+        });
+      }
+    }
+    for (const child of node.children) {
+      if (child.kind === 'text' || child.kind === 'break') continue;
+      visit(child, frame);
+    }
+  };
+  visit(tree.root, null);
+  return out;
+}
+
+/**
+ * Where a caret goes a line down or up (Selection API's `modify` by a
+ * line, as an arrow key moves one): onto the nearest line below the one
+ * it is on — or above — whatever box holds that line, so it goes into a
+ * table and out of it as into a paragraph; of lines side by side, the one
+ * nearest it across; and on that line to the place nearest across to
+ * where it was. Only among the lines laid out in the coordinates its own
+ * is, which a matrix draws alike: a line in a turned frame is across the
+ * page from where its numbers say. Null where it is on no line, or there
+ * is none to go to.
+ */
+function lineStep(
+  tree: BoxTree,
+  units: number,
+  back: boolean,
+  atEnd: boolean,
+): { units: number; end: boolean; box: Box } | null {
+  const from = lineAt(tree.root, units, atEnd);
+  if (!from) return null;
+  // a `vertical-lr` frame is laid out as `vertical-rl` is and put back
+  // across (`reflectFrame`), its lines from the bottom up
+  if (
+    from.frame &&
+    FRAME_ROOTS.has(from.frame) &&
+    reflects(frameTurn(from.frame))
+  ) {
+    back = !back;
+  }
+  const top = from.line.y;
+  const bottom = from.line.y + from.line.height;
+  const x = from.x;
+  // half a pixel each way, for lines that share an edge as they round
+  const SLACK = 0.5;
+  let best: CaretLine | null = null;
+  let bestGap = Infinity;
+  let bestAcross = Infinity;
+  for (const line of caretLines(tree)) {
+    if (line.frame !== from.frame) continue;
+    const gap = back ? top - line.bottom : line.top - bottom;
+    if (gap < -SLACK) continue;
+    const across = axisDistance(x, line.left, line.right - line.left);
+    if (
+      gap < bestGap - SLACK ||
+      (gap <= bestGap + SLACK && across < bestAcross)
+    ) {
+      best = line;
+      bestGap = Math.min(gap, bestGap);
+      bestAcross = across;
+    }
+  }
+  if (!best) return null;
+  // the text on it nearest across, and the place in it nearest across
+  let text = best.texts[0];
+  let near = Infinity;
+  for (const t of best.texts) {
+    const natural = t.layout.lines[t.layoutLine]!;
+    const d = axisDistance(x, t.drawX + natural.x, natural.width);
+    if (d < near) {
+      near = d;
+      text = t;
+    }
+  }
+  const natural = text.layout.lines[text.layoutLine]!;
+  const to = textOffsetAt(text, x, text.drawY + natural.y + natural.height / 2);
+  return {
+    units: to,
+    end: to >= text.textEnd && to > text.textStart,
+    box: best.box,
+  };
+}
+
+/**
+ * Where a caret goes a paragraph down or up (Selection API's `modify` by a
+ * paragraph), as Blink's `NextParagraphPosition` takes it: a line at a
+ * time (`lineStep`) until it is in another paragraph than the one it set
+ * out from — another box's lines, or past a forced break, which the
+ * document's text has as a line feed — or there is no line further.
+ */
+function paragraphStep(
+  tree: BoxTree,
+  units: number,
+  back: boolean,
+  atEnd: boolean,
+): { units: number; end: boolean } | null {
+  const from = lineAt(tree.root, units, atEnd);
+  if (!from) return null;
+  let at: { units: number; end: boolean } | null = null;
+  // a line a step, and never more steps than the document has lines
+  for (let steps = 0; steps < 100_000; steps += 1) {
+    const next = lineStep(
+      tree,
+      at ? at.units : units,
+      back,
+      at ? at.end : atEnd,
+    );
+    if (!next || next.units === (at ? at.units : units)) break;
+    at = next;
+    const lo = Math.min(units, next.units);
+    const hi = Math.max(units, next.units);
+    if (next.box !== from.box || tree.text.slice(lo, hi).includes('\n')) {
+      break;
+    }
+  }
+  return at;
+}
+
+/** Where the line a caret is on begins, or ends (Selection API's
+ *  `modify` by a line's boundary, as Home and End move one): to the left
+ *  is its start in a block that runs left to right and its end in one
+ *  that runs right to left, as Blink and Gecko have it. */
+function lineEdge(
+  tree: BoxTree,
+  units: number,
+  direction: MoveDirection,
+  atEnd: boolean,
+): { units: number; end: boolean } | null {
+  const at = lineAt(tree.root, units, atEnd);
+  if (!at?.line.texts.length) return null;
+  const texts = at.line.texts;
+  const rtl = at.box.style.direction === 'rtl';
+  const back =
+    direction === 'backward' ||
+    (direction === 'left' && !rtl) ||
+    (direction === 'right' && rtl);
+  return back
+    ? { units: Math.min(...texts.map((t) => t.textStart)), end: false }
+    : { units: Math.max(...texts.map((t) => t.textEnd)), end: true };
 }
 
 /**
@@ -28017,6 +28383,9 @@ interface HoverChange {
   /** Whether the opacity changed, and the box stays a group to fade or
    *  stays none (`stacksLayers`). */
   fade: boolean;
+  /** Whether the filter changed, which the blocks that broke an inline box
+   *  and the floats in it took when the boxes were built (`lendFilter`). */
+  lends: boolean;
   /** Which lengths changed besides, of those it was told to take
    *  (`BOX_LENGTHS`, `FONT_LENGTHS`), which the layout that follows lays
    *  out. */
@@ -28038,6 +28407,7 @@ const NO_HOVER_CHANGE: HoverChange = {
   order: false,
   move: false,
   fade: false,
+  lends: false,
   lengths: 0,
   wills: false,
   stacks: false,
@@ -28444,6 +28814,7 @@ function hoverChange(
       ) {
         return false;
       }
+      if (key === 'filter') change.lends = true;
       continue;
     }
     // drawn or not, and under the pointer or not, where it was laid out —
@@ -29231,6 +29602,26 @@ function sameGeometry(a: Box, b: Box, at: Rect = a): boolean {
  */
 function brokenAround(box: Box): boolean {
   return box.kind === 'inline' && box.cut !== 0;
+}
+
+/**
+ * Whether what changed of an inline box was taken by boxes that are not its
+ * own when the boxes were built: its opacity by the blocks that broke it
+ * (`brokenAround`), and its filter by them and by the floats in it
+ * (`lendFilter`), which no restyle of it reaches.
+ */
+function tookFrom(box: Box, fade: boolean, lends: boolean): boolean {
+  if ((fade || lends) && brokenAround(box)) return true;
+  return lends && box.kind === 'inline' && holdsFloat(box);
+}
+
+/** Whether an inline box holds a float, at any depth of inline box. */
+function holdsFloat(inline: Box): boolean {
+  for (const child of inline.children) {
+    if (child.isFloat) return true;
+    if (child.kind === 'inline' && holdsFloat(child)) return true;
+  }
+  return false;
 }
 
 /** An element's `::before` or `::after` box: a child of the element's first

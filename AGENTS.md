@@ -2774,6 +2774,15 @@ browser. **Anything that looks for an element's generated box goes through
 not have: a read, `getAnimations()`, a lift and a frame's comparison each found
 none, and a frame that moved one repainted nothing.
 
+**An element whose `content` is one image is a replaced box of that image**
+(`replacingImage`, CSS Content 3, 1), an `<img>` as much as a `<div>`, and
+what it holds makes no boxes; a control, a frame and a drawing keep what they
+are, as Blink's do. Its image is in `CONTENT_IMAGES`, as a generated one's
+is, and is asked for and built again as it arrives through `contentImages`.
+So **anything that finds what a replaced image box shows asks
+`CONTENT_IMAGES` before the element's own source**, or an `<img>` replaced by
+its content draws its `src`.
+
 **`margin-trim` trims at the edges the flow already collapses at** (CSS
 Box 4, 3.3; `marginTrimOf`, read from the style's passive record). A block
 container that trims its start drops the collapsed top margin of each child
@@ -4815,6 +4824,15 @@ function names it (`colorSpecified`): read as the legacy colour an `rgb()`
 or an `hsl()` came to, a background's `rgb(from contrast-color(blue) r g
 b)` was `rgb(255, 255, 255)` in the style, and so computed as one, and one
 from `currentcolor` was refused.
+Every other colour a colour property is set to is kept in its canonical form
+(`colorPropertySpecified`, CSS Color 4, 15.2), as Chromium and WebKit keep
+it: a hex, an `hsl()` and an `hwb()` as the `rgb()` they are, a keyword in
+lower case, an absolute function's plain components as the numbers they come
+to and its calculations simplified, a legacy colour with a `none` in it in
+its own form, `rgb()`'s being `color(srgb …)`'s. **A function it reads no
+canonical form of stays as written** (undefined from `colorLonghand`): a
+mix, a relative colour, `light-dark()`, a calculation only the cascade works
+out (`sign(1em - 10px)`).
 
 **A file input holds what a host gave it, and its bytes stay the host's
 until a page asks** (`files.ts`, `CHOSEN` in `form.ts`, `hostFile` in
@@ -5170,6 +5188,19 @@ node asks `_holds`**, never `getRootNode() === document`. And **a range
 copied from another realm is not the object handed in**, so `getRangeAt(0)`
 answers this realm's copy, where a browser, whose nodes are one object
 whatever realm reads them, answers the same range.
+
+**`Selection.modify` by a line walks the lines the boxes hold, and a point is
+told which line it is on** (`lineAt`, `lineStep`, in `node.ts`). Two blocks'
+texts meet at one unit of the document's text, with nothing between them,
+so the end of one paragraph and the start of the next are one number:
+`movedPoint` works out from the DOM point whether it is a text's drawn end
+(`atEnd`), and `lineAt` prefers the line it ends or starts accordingly.
+**Anything new that finds a line from a unit says which side of a boundary
+it means**, or a caret at a paragraph's start moves from the paragraph
+before. A line is only compared with lines laid out in the same
+coordinates, those of the nearest box drawn through a matrix: a vertical
+frame's lines are across the page from where their numbers say, and a
+`vertical-lr` frame's run up its numbers (`reflectFrame`).
 
 **A `<link>`'s `load` and `error` are told after the fact, by the element**
 (`_tellSheets`, through `onSheet`): `load` once the restyle that reads the
@@ -6192,6 +6223,17 @@ closes a way out a DOM binding opens by accident:
   made. **Anything new that sets a handler goes through `setHandler`**,
   never `_handlers` itself: written there, the handler has no slot and
   runs before every listener, as it used to.
+- **An event a page made is set up before it is dispatched, and is
+  dispatched once at a time** (`initEvent`, `UNINITIALIZED`, DOM 2.5 and
+  2.9). `createEvent`'s is uninitialized until an `init…Event()` sets it
+  up, which clears its stop and canceled flags as well, and does nothing
+  while it is dispatched; `dispatchEvent` refuses one being dispatched or
+  never set up with an `InvalidStateError`, before it touches `isTrusted`:
+  a listener that dispatched the event it heard had made the user's
+  `DOMContentLoaded` untrusted. **Anything new that makes an event for
+  `createEvent` goes through `uninitialized`**, and anything that reads a
+  listener's options reads them through `listenerOptions`, as Web IDL
+  reads them, whatever the callback is.
 - **What HTML gates on the user's gesture reads the realm's activation.**
   `__event` notes an activation-triggering press or key (`lastActivation`),
   `hasTransientActivation` holds for five seconds after, and
@@ -6800,13 +6842,23 @@ closes a way out a DOM binding opens by accident:
   sets nothing, so two such documents of a site never link. Anything new that
   only an agent cluster may share asks the key the same way.
 - **Cross-origin isolation is "logical" at most, and that is a decision**
-  (`isolationModeOf`, HTML 7.1.2.1). Every realm here shares one process, which
-  holds other sites' frames and the cookie jar besides, so no realm is given
-  the capability: `crossOriginIsolated` is false, and a `SharedArrayBuffer` is
-  no message's, whatever the headers. Claiming it would hand a page a
-  shared-memory timer in a process with nothing between it and other origins,
-  so WPT's twelve SharedArrayBuffer cloning tests stay failing until a realm can
-  be given a process of its own. What the mode does decide is the constructor: a
+  (`isolationModeOf`, HTML 7.1.2.1). A realm is a `node:vm` context in the
+  host's isolate, so only a process counts, and no process here qualifies yet:
+  inline `<Html>` shares the application's, and a browser tab's pane outlives
+  its documents, loads every site's cookies (`CookieJar`) and the shared HTTP
+  cache, and enforces no COEP. So `crossOriginIsolated` is false, and a
+  `SharedArrayBuffer` is no message's, whatever the headers: claiming it would
+  hand a page a shared-memory timer in a process holding other sites' secrets.
+  **`'concrete'` is a host's grant, never a page's and never a default**
+  (`HostSeams.crossOriginIsolation`, `docs/prd-cross-origin-isolation.md`,
+  designed and not built): a host says its process holds nothing of a site
+  that did not consent, and a realm is isolated only where that grant and its
+  group's COOP and COEP meet. The conformance runner, whose process holds only
+  WPT's, may grant it; the example browser only in a pane made fresh for the
+  group, with its cookies, cache and key secret narrowed; inline hosts never.
+  **`crossOriginIsolated` and shared memory crossing a thread or a realm are
+  one decision**: either alone changes nothing a page can time, or nothing it
+  can use. What the mode does decide today is the constructor: a
   group whose top-level document sent COOP `same-origin` and COEP over a secure
   context is `logical` and keeps it, and any other realm is `none` and has no
   `SharedArrayBuffer` global (the facade deletes it as it installs). A dedicated
@@ -7136,6 +7188,14 @@ closes a way out a DOM binding opens by accident:
   past five came after the next one, and a shared worker's test results
   reached the page before its tests had started. **Anything new the facade
   queues for itself leaves `page` off.**
+- **An idle callback waits for an idle period** (`requestIdle`,
+  `idlePeriod`): one starts once no timer the page set is due within
+  `IDLE_GAP_MS`, so a page running timer after timer has none, and a
+  callback waits for it or for its timeout (requestidlecallback). Each
+  timer keeps when it is next due for this (`due`), and only the page's
+  count: a task the user agent queues makes no page busy. A deadline is
+  worked out as it is asked (`idleDeadlineOf`), so a timer or a frame the
+  callback asks for shortens it.
 - **A kept document's timers stop where they are** (`pauseTimers`,
   `resumeTimers`): HTML's timer steps wait until the document has been fully
   active for the timeout, so a timer waits, once shown, what it had left as it
@@ -8003,6 +8063,10 @@ document up to date is worth it where a page asks once; the ceiling counts ops,
 because the runtime's watchdog cannot be paused, so a loop of them is what it
 finds.
 
+**A `FontFace` attribute is its `@font-face` descriptor's grammar, and that grammar is the host's** (`fontDescriptor`, over `faceDescriptor` in `font-face-descriptors.ts`).
+The constructor and every setter ask it, so a value is written as a rule's `style` writes it, and one that is none is a `SyntaxError`; a face of a rule reads what the rule wrote (`WebFonts.faces`, `FontFaceRule.written`).
+So **anything new a `FontFace` attribute takes joins `FONT_FACE_ATTRIBUTES` and the descriptor's grammar**, or the page reads back what it set, as it did a `'wght' 850` in single quotes.
+
 **A document's fonts are registered under names nothing else has.**
 `@font-face` faces go through `onResource` as `kind: 'font'` and into
 react-x11's font manager with `loadFont` — the application's manager, so
@@ -8215,6 +8279,9 @@ answered with a guess (see `local()` above), and it reaches a widget's
 `fontFamily` as written.
 And a rule's `font-feature-settings` is the face's features (`FontFaceRule.features`, `FaceSetting.features`), handed over in the same layer with the run's own over them (`overFeatures`), since what the text's style asks for wins (CSS Fonts 4, 7.2).
 The pair is one object, as the engine tells runs apart by theirs: **anything new that sets a run's `features` below the cache keeps them an object a value.**
+Letters spaced apart take no optional ligature, which comes between the two (CSS Fonts 4, 6.12: default, `@font-face`, `font-variant`, letter spacing, `font-feature-settings`).
+ntk turns `liga`, `clig`, `dlig` and `hlig` off under whatever features it is handed, so what it is handed says so: `featuresOf` writes 0 for each `font-variant-ligatures` turned on, and `unligated` for each a face's rule did, and only the style's `font-feature-settings` puts one back.
+**Anything new that hands a letter-spaced run features asks `OPTIONAL_LIGATURES` first.**
 
 **An element's `font-size-adjust` sets its text at a size of its own, and
 nothing an `em` reads** (CSS Fonts 5, 2.5; `ComputedStyle.textSize`).
@@ -8222,6 +8289,14 @@ The cascade works it out as a style is finished (`_settleAdjust`): the first ava
 `ex`, `ch`, `cap` and `ic` are scaled by the same factor (`_adjustFactor`), and an `em`, a number's line height and `fontSize` itself are not, as all three engines have it.
 So **anything new that makes a run of the document's text from a style takes `textSize`, never `fontSize`** — `runFor`, `fontOf`, a paragraph's base, a marker's face — or that text is set at the size the page asked to be adjusted.
 A style that is no cascade's copies it with the rest (`inherit`, `zoomedBy`), and a restyle in place that moves it lays the text out again (`FONT_FIELDS`).
+And the value holds every face the text is set in, not the first alone, as all three engines have it: a run carries the metric (`DocumentRun.adjustBy`), and below the layout cache `adjustedByFace` cuts it where a later family of the list draws a character, the first whose file has it, and sets that piece at the size that makes its face's metric the first available font's at `textSize`.
+A face is measured as `match` measures one, its rule's `size-adjust` in it, so the descriptor is undone where the property is said (CSS Fonts 5, 4.11).
+So **anything new that makes a run of the document's text outside `runFor` carries `adjustBy` too**, or its fallback characters come out at the first face's aspect.
+
+**Whether a face has a feature is what its file lists, not what the engine set** (`hasSmallCaps`, `gsubLists`).
+Blink and Gecko make small capitals up only for a primary font whose GSUB has no `smcp`, whatever it substitutes for a letter, and `font-synthesis-small-caps: none` makes none at all.
+Asked of the engine's result, a face whose small capitals are as wide as its lower case, one whose `smcp` maps no lower-case letter, and one whose `smcp` fontkit does not apply (Exo's) each had them made up over its own.
+So **anything new that decides from a feature whether to synthesize asks the primary face's file first**, and the engine's widths only where it hands over no file, as CoreText and DirectWrite hand over none.
 
 **A probe of an unbounded width places nothing at infinity.** A
 shrink-to-fit probe lays a subtree out in infinite room, where sharing room
@@ -8892,6 +8967,14 @@ among them, is `SvgView`'s; `<Html>`'s part is to keep them: `svgPaint`
 takes them from a rule, and nothing between the cascade and the copy turns
 one into a colour.
 
+**A `url()` into a `data:image/svg+xml` document is one of the copy's own**
+(`dataRefs`, `dataElement`): the document is parsed once, the element its
+fragment names is brought into the copy's `<defs>` under an id no page
+writes (`-rx-data-`), and the reference rewritten to it, since `SvgView`
+looks a reference up in the tree it is given alone. A drawing that holds
+one is copied (`refersOutside`). One into a document that has to be fetched
+names nothing yet.
+
 **A percentage in the copy is of the viewport it is drawn in** (`viewport`
 in `copyTree`): `SvgView` reads one in a shape as the number before it, so
 the copy works each out, and a nested `<svg>`, and a symbol's or an
@@ -9364,6 +9447,19 @@ back, and one under way on them runs on beneath. A transition on what a
 layer carries goes on one as an animation does (`liftOf`): one iteration
 from where it starts to where it ends, held at its start through its
 delay.
+
+**A logical property runs on the physical ones it stands for, by the
+element's writing mode and direction** (CSS Logical Properties 1, 4). A
+`@keyframes` and a script's effect are tracked by physical name for the
+element (`tracksFor`), so `block-size` at 0 and `height` at 1 are one track
+of `height`, and a transition's list is read for its fields the same way
+(`transitionFields`, kept by the writing mode only where the list names a
+logical property). A frame's values are its style's, which its
+declarations come to in order, so in a script's keyframe a longhand goes
+after a shorthand and a physical property after a logical one
+(`precedence`, Web Animations 1, 5.3.4): `margin` wins over
+`margin-inline`. **Anything new that reads a rule's tracks for an element
+reads `tracksFor`**, never `tracksOf`, which keeps the names as written.
 
 **A colour runs in Oklab where either end is no legacy sRGB colour, and
 comes to an `oklab()`** (CSS Color 4, 12.4; `mixInOklab`, `inOklab`). A
@@ -10127,7 +10223,11 @@ nothing. **A region is ink**: a box's bounds take its filters' regions in
 (`filterGraphsOf` in `boundsOf`), or a flood past the box is cut at it.
 **What an `feImage` names is read with the source**, drawn below it a
 region's height apart on the one surface (`CompiledFilter.stacked`), since
-a second read would land a round trip apart from the first. And **a drawing
+a second read would land a round trip apart from the first; one that names
+an image file is no element, and its pixels are fitted into its subregion as
+the graph is compiled for a box (`namedImages`, `feImagePixels`), asked for
+late where they are not in (`askImage`), with whether they are in the step's
+key, or a filter run before the image came is the one kept. And **a drawing
 with a filter in it keeps no raster, and is asked so before it is drawn**
 (`filteredWith`): what it shows arrives after the paint that asked for it, and
 a paint asks before the first draw has read the tree. Worked out in that draw,
@@ -10170,6 +10270,34 @@ drawing reads that its tree does not say joins `DRAWS_LATE`**, or a change
 to it is drawn from the graph's last run. And **anything new `runFilter`
 learns about taint, `filterGraphOf` learns too.**
 
+**A drawing's element that blends is a filter job with no list**
+(`DrawingFilter`'s `blend`, `drawnAlone`, CSS Compositing 1, 3.3).
+`SvgView` draws every element over what is under it, whatever its
+`mix-blend-mode`, so the copy stands an object for it as for a filter, and
+the document draws it alone on a surface around its box and lays the surface
+over what the drawing drew under it with the mode, at the opacity of the
+group around the object.
+A `<g>` with `isolation: isolate` and something in it that blends is a job
+too, drawn alone over nothing, so what blends in it meets only the group.
+The drawing's root isolates nothing of its own, and blends meet the page
+under it, as a non-isolated group does, unless the root's box is grouped.
+Two things are load-bearing.
+**Where no painter is handed, a job with no list draws its element as it
+is** (`handed` in `draw`): an SVG image hands none, and is a group over
+nothing already, where a filter job without one draws nothing.
+And **`blendsUnder` asks the rules as well as the `style`**, since
+`.layer { mix-blend-mode: plus-lighter }` is written into the copy's
+`style` only as each element is copied, after its group was asked.
+
+**A box drawn through a matrix takes the window's backdrop under it**
+(`turnOf`): made for the window's rectangle around the turned border box,
+blurred by the box's blur times its scale, since the filter runs in the
+box's coordinates, and drawn back through the matrix's inverse inside the
+border box's outline. A turned box is painted from `paintTurned` and never
+reaches `paintOwnBox`, so **anything that paints a box by another door
+stops at `BackdropPaint.until` there too**, or the paint of its own
+backdrop paints the box again and makes it again without end.
+
 **A backdrop is painted again, not read** (`paintBackdrop`,
 `makeBackdrop`): `backdrop-filter` draws the document behind a box — from
 its canvas up to the box, over the box's border box, at a scale that keeps
@@ -10193,6 +10321,16 @@ large draw on macOS is clipped by whole-pixel rectangles where it can be**
 (`inBorderBox`, `castOutside`'s rule): through its rounded outline alone,
 a glass card's backdrop cost a quarter of a frame. Anything new that
 gives a box a filtered surface of what is under it starts from here.
+
+**A backdrop is read from the nearest backdrop root around the box**
+(`backdropRootOf`, Filter Effects 2, 3.1): an opacity under 1, a filter, a
+mask, a clip path, a backdrop filter, a blend, a view transition name, or
+a `will-change` naming one. Where there is one, only what it holds is
+painted (`paintBackdropRoot`), as its group has it and without its own
+effects, which apply to the backdrop with the rest; the whole document,
+canvas and all, is the root element's. So **anything new that makes a box
+an isolated group of what is under it joins `backdropRootOf`**, or a card
+under a fade inverts the page around the fade.
 
 **What blends meets the stacking context it is in, and nothing behind it**
 (`isolatesBlending`, CSS Compositing 1, 3.2). Every stacking context is an
@@ -10596,6 +10734,22 @@ is on the lines is faded where it is painted (`inlineFade`), and none of
 it may be text faded through the context's alpha, which ntk's glyphs do
 not take (`fadesGlyphs`).
 
+**An inline element's filter is lent to what stands outside its lines**
+(`lendFilter`): a block that broke it and a float in it are painted by
+their own boxes, so each takes a style of its own with the filters of the
+inline boxes around it at the end of its list, as the boxes are built, the
+way a broken block takes the opacity (`FADED_BLOCKS`). No restyle of the
+inline box reaches them, so **a restyle in place that changes the filter
+of an inline box that lent it builds the boxes** (`tookFrom`), as one that
+changes the opacity of one a block broke does.
+And **where the inline box places something positioned, nothing it holds is
+lent its filter** (`placesOutside`): what it places is its own layer, and a
+block or a float lent the filter is a stacking context of its own, a layer
+of what is around the inline box, painted after it and over what it
+places. A block lent one drew its red over the green fixed box the inline
+box placed (WPT's css-break/out-of-flow-in-multicolumn-089), and was the
+fixed box's containing block, where the inline box's first piece is.
+
 **`reinked` compares each run with what its style makes, and refuses where
 it is not**, which builds the boxes, so three runs are read for what they
 are. A layout is made again once a layout and span map (`relaid`), never a
@@ -10729,6 +10883,13 @@ browser has it (`knownPseudo`: `VENDOR_ELEMENTS`, `VENDOR_CLASSES`), but for a
 `::-webkit-` pseudo-element, which is one whatever it names and matches nothing
 (the Compat Standard), so a list with one in it stands and a page's query of one
 answers nothing; `:-khtml-drag` takes its list with it.
+**An `@page` block is read by the host's `page` kind** (`pageDeclarations`,
+`withPageDeclaration`), never by `declarationsIn`: `size` is a property as well
+as a descriptor, and as a property it takes no page size, so a block read as a
+style rule's drops `size: a4`. An insert the sheet's `insertRule` hands to the
+host checks its rule first (`oneRule`) only for the at-rules it names, `@page`
+and the page-margin rules among them: **an at-rule `droppedRule` refuses joins
+that list**, or `insertRule` takes what `cssRules` will not list.
 
 **A rule list is kept, and its rules with it** (`syncRules`, `detachRule`).
 Rules are their texts, made into objects as a page reads them, and a list
@@ -10994,6 +11155,20 @@ box is written at (`_frameViewportAbove`), never the window's: the root of a
 quirks-mode frame fills its viewport, so its first layout was the window
 tall, and its pane drew a scroll bar for it.
 
+**A frame's document is told the reader prefers its element's colour
+scheme** (`RootLook.preferredScheme`, `frameSchemeOf`, CSS Color Adjust 1,
+2.3): the `<iframe>`'s used scheme where its `color-scheme` or the page's
+`<meta>` names one, and the page's own preference where neither does, all
+the way down. `look.colorScheme` is the palette's, which the UA sheet's
+colours are made from, and stays so in the frame. So **anything new that
+answers `prefers-color-scheme`, or picks between `light` and `dark` by the
+reader, reads `preferredSchemeOf` or the cascade's `preferredScheme`**,
+never `look.colorScheme`, or a dark widget in a light page takes its light
+branch. The page's own reads of a frame's document with no realm
+(`_frameComputed`, `_frameMedia`) ask the view that draws the element, at
+once, since a page sets the element's scheme and reads the frame straight
+after.
+
 **Only what draws something covers a mount,
 or a player** (`drawsNothing`, `inkMeets`): a box faded to nothing or
 hidden all through — Docusaurus's menu backdrop, fixed over the viewport —
@@ -11238,7 +11413,12 @@ moves by the column it starts in (`moveNested`). A row of columns a foot
 falls in is not cut yet, and nor is a spanner's overflow carried on into
 the columns after, so **anything that cuts what `layoutRows` laid out
 calls `cutRowsNested` after the last row**, which drops what a layout
-before cut. A block a spanner breaks that has a height of its own takes in each
+before cut. A nested container with a height of its own is cut wherever
+that height reaches past the foot of the column it starts in
+(`ownBottom`), whatever its content fills, and its rows stop where the
+height does: a column past its last row goes on in that row, beyond its
+edge, so **anything that maps a nested container's column to its row asks
+`rowOf`**, never `c / count`. A block a spanner breaks that has a height of its own takes in each
 row only as much of it as what it holds there needs, and in its last row
 what is left (`ROW_HEIGHT`, read by `finishHeight`), as Blink consumes a
 broken box's height: **anything that lays a box a spanner breaks out a row
@@ -11316,6 +11496,13 @@ edges whole (`edgedSlices`), and a box with something in it has its start
 edges go with its first unit and its end edges with its last. So
 **anything new that makes a unit of a box's own room leaves its edges
 out of it**, or a border is cut at a column's foot.
+The first unit of a box of a block size of its own is pinned to it
+(`Unit.pinned`), and where that box fits in the column the unit stays
+there, hanging out, as Gecko and Blink keep it (w3c/csswg-drafts#6056).
+**A group that takes in more than that unit is pinned by nothing**
+(`groupsOf`): a box after the pinned one that starts beside its content
+went with it, and `break-before: avoid` there broke nowhere (WPT's
+break-between-avoid-011).
 A table is broken so too, and a caption with nothing in it is cut as a
 block is (`sliceable`). Its background and borders are its grid's in each
 piece, inside the whole box's captions (`captionTop`), and its parts'
@@ -11613,6 +11800,16 @@ new that moves what a group's targets are scrolled to without one of those
 calls `_noteScrollMarkers`**, or a link stays lit for a section that has
 gone. It is gated on a rule that tests one of the three
 (`Cascade.markerSensitive`), so a page with none walks nothing.
+
+**`float` and `clear` of `inline-start` and `inline-end` keep the keyword
+for a page and the side for layout** (CSS Logical Properties 1, 2.1):
+`floatLogical` and `clearLogical` are what `getComputedStyle` reads, and
+`float` and `clear` the side they come to by `blockDirection`, the
+direction of the block container the box is in, which `inherit` works out
+from the parent past an inline or a `display: contents` one. Neither the
+box's own direction nor an inline parent's decides it. **Anything new that
+sets `float` or `clear` sets its `Logical` too**, or a page reads a keyword
+the box is not placed by.
 
 **A vertical writing mode is a frame turned a quarter, and the layout in
 it is the horizontal one** (`layout/writing.ts`). A block container whose

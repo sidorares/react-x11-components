@@ -5,7 +5,11 @@ import assert from 'node:assert';
 import { act, cleanup, renderX11, screen } from 'react-x11/test';
 import type { DrawnNode } from 'react-x11';
 import { Html } from '../../src/index.js';
-import { featuresOf, runFor } from '../../src/html/layout/inline.js';
+import {
+  featuresOf,
+  hasSmallCaps,
+  runFor,
+} from '../../src/html/layout/inline.js';
 import { fontAxes } from '../../src/html/layout/axes.js';
 import { parseStylesheet } from '../../src/html/css/parse.js';
 import type { FontsLike } from '../../src/html/layout/inline.js';
@@ -233,6 +237,84 @@ test("a from-font aspect is the element's own font's, which its children inherit
   assert.deepStrictEqual(adjust('c'), own);
 });
 
+test('font-size-adjust holds each face a list sets text in to its own metric', () => {
+  // CSS Fonts 5, 2.5 applies the value to each face used: a character only
+  // a later family has is set at the size that makes that face's x-height
+  // the first's (WPT's font-size-adjust-012), and a face its rule's
+  // `size-adjust` scales is measured scaled, so the two do not add up
+  // (size-adjust-02)
+  const seen: { text: string; family: unknown; size: unknown }[][] = [];
+  const xHeights: Record<string, number> = {
+    'a, b, c': 0.5,
+    'b, c': 0.25,
+    c: 0.4,
+  };
+  const holds: Record<string, string> = {
+    'a, b, c': 'x ',
+    'b, c': 'xA',
+    c: 'xAZ',
+  };
+  const engine = {
+    layout(content: { text: string; family?: unknown; size?: unknown }[]) {
+      seen.push(
+        content.map((r) => ({ text: r.text, family: r.family, size: r.size })),
+      );
+      return { lines: [], width: 0, height: 0 };
+    },
+    match(family: string) {
+      return {
+        hasGlyph: (point: number) =>
+          holds[family].includes(String.fromCodePoint(point)),
+        metrics: (size: number) => ({
+          ascent: size,
+          descent: 0,
+          xHeight: xHeights[family] * size,
+        }),
+      };
+    },
+  } as unknown as FontsLike;
+  const faces = {
+    active: false,
+    ranged: false,
+    setting: () => null,
+    primary: (list: string) => list,
+    forText: (list: string) => list,
+  };
+  const adjusted = {
+    text: 'x ÁxZ?',
+    family: 'a, b, c',
+    size: 100,
+    adjustBy: 'ex-height' as const,
+  };
+  const plain = { text: 'A', family: 'a, b, c', size: 100 };
+  fontAxes(engine, faces).layout([adjusted, plain], {}, {});
+  assert.deepStrictEqual(seen[0], [
+    { text: 'x ', family: 'a, b, c', size: 100 },
+    // the mark goes with its letter
+    { text: 'Á', family: 'b, c', size: 200 },
+    { text: 'x', family: 'a, b, c', size: 100 },
+    { text: 'Z', family: 'c', size: 125 },
+    // in no face of the list: the engine's own fallback, unmeasured
+    { text: '?', family: 'a, b, c', size: 100 },
+    // and a run with no font-size-adjust is set as it was
+    { text: 'A', family: 'a, b, c', size: 100 },
+  ]);
+  const scaled = {
+    family: 'b, c',
+    variations: null,
+    metrics: { scale: 1.5, ascent: null, descent: null, lineGap: null },
+  };
+  fontAxes(engine, {
+    ...faces,
+    active: true,
+    setting: ((list: string) => (list === 'b, c' ? scaled : null)) as never,
+  }).layout([{ ...adjusted, text: 'xA' }], {}, {});
+  const [x, a] = seen[1];
+  assert.strictEqual(x.size, 100);
+  assert.strictEqual(a.family, 'b, c');
+  assert.ok(Math.abs((a.size as number) - 200) < 1e-9, `${a.size}`);
+});
+
 test('font-stretch is a percentage, inherited, and the font shorthand sets its keywords', async () => {
   // CSS Fonts 4, 2.3 and 2.7: a keyword or a percentage not below 0%,
   // computed as the percentage; `font` takes the keywords alone, and sets
@@ -452,6 +534,82 @@ metric(
   },
 );
 
+metric(
+  'font-synthesis-small-caps: none sets the lower case as the face has it',
+  async (t) => {
+    // CSS Fonts 4, 7.6: with the synthesis off, a face with no small
+    // capitals of its own sets the text as it is, where they were made of
+    // its capitals all the same (WPT's font-synthesis-small-caps and
+    // font-synthesis-07, `font-synthesis: none`)
+    const { el } = await renderWithBytes(
+      '<style>body{margin:0;font:16px sans-serif}span{white-space:pre}</style>' +
+        '<p><span id="native" style="font-feature-settings:\'smcp\'">' +
+        'abcdef</span> <span id="plain">abcdef</span></p>' +
+        '<p><span id="sc" style="font-variant:small-caps">Abc def</span></p>' +
+        '<p><span id="off" style="font-variant:small-caps;' +
+        'font-synthesis-small-caps:none">Abc def</span></p>' +
+        '<p><span id="none" style="font-variant:small-caps;' +
+        'font-synthesis:none">Abc def</span></p>' +
+        '<div style="font-variant:small-caps;font-synthesis:weight">' +
+        '<span id="inherited">Abc def</span></div>' +
+        '<p><span id="as-is">Abc def</span></p>',
+      {},
+    );
+    const w = (id: string) => el.elementRect(findById(el.document, id)!)!.width;
+    if (Math.abs(w('native') - w('plain')) > 0.01) {
+      t.skip('the face has small capitals of its own');
+      return;
+    }
+    assert.ok(
+      Math.abs(w('sc') - w('as-is')) > 1,
+      `synthesized: ${w('sc')} beside ${w('as-is')}`,
+    );
+    for (const id of ['off', 'none', 'inherited']) {
+      assert.ok(
+        Math.abs(w(id) - w('as-is')) < 0.01,
+        `${id}: ${w(id)}, the text as it is ${w('as-is')}`,
+      );
+    }
+  },
+);
+
+test('a face has small capitals where its file lists them, whatever it sets', () => {
+  // Blink and Gecko ask the face's GSUB table whether it has `smcp` at
+  // all: WPT's FontWithFancyFeatures maps no lower-case letter under its
+  // `smcp`, and every letter is as wide as every other, and small capitals
+  // made up from its capitals drew over its own (font-variant-01, -02,
+  // font-variant-caps-03). An engine that hands over no file is asked the
+  // width the feature sets the alphabet at, as before.
+  const fake = (listed: string[] | null, wider = false) => ({
+    layout(content: { text: string; features?: Record<string, number> }[]) {
+      const run = content[0];
+      const featured = !!(run.features?.smcp || run.features?.c2sc);
+      return {
+        width: run.text.length * 10 + (featured && wider ? 5 : 0),
+        height: 10,
+        lines: [],
+      };
+    },
+    match: () =>
+      listed
+        ? { fk: { GSUB: { featureList: listed.map((tag) => ({ tag })) } } }
+        : {},
+  });
+  const face = { family: 'f', weight: 400, style: 'normal' } as const;
+  const asks = (fonts: unknown, all = false) =>
+    hasSmallCaps(fonts as FontsLike, face, all);
+  assert.strictEqual(asks(fake(['liga', 'smcp'])), true, 'listed, as wide');
+  assert.strictEqual(asks(fake(['smcp', 'c2sc']), true), true, 'and c2sc');
+  assert.strictEqual(asks(fake(['smcp']), true), false, 'no c2sc');
+  assert.strictEqual(
+    asks(fake(['liga'], true)),
+    false,
+    'not listed: the file says',
+  );
+  assert.strictEqual(asks(fake(null)), false, 'no file, as wide');
+  assert.strictEqual(asks(fake(null, true)), true, 'no file, wider');
+});
+
 test('a font feature setting a math function comes to is an integer, rounded and held at nought', async () => {
   // CSS Values 4, 10.12; WPT's calc-in-font-feature-settings: read as a
   // bare integer alone, the declaration was none
@@ -589,6 +747,35 @@ metric(
     });
     assert.strictEqual(features('c'), undefined);
     assert.deepStrictEqual(features('d'), { jp04: 1, hist: 1 });
+  },
+);
+
+metric(
+  "an alternate's name is an identifier, read with its escapes on both sides and matched in its case",
+  async () => {
+    // CSS Fonts 4, 6.9 (WPT's alternates-order): `\41 lTw` is `AlTw`, whose
+    // escape ends at a space the value's white space is not, and an
+    // identifier past ASCII is one too; `ALTW` is no `AlTw`
+    const { node } = await render(
+      '<style>@font-feature-values f { @styleset { AlTw: 5; \\62 eta: 6; \u00e9t\u00e9: 7 } }' +
+        ' p { font-family: f, sans-serif }</style>' +
+        '<p id="a" style="font-variant-alternates: styleset(\\41 lTw)">1</p>' +
+        '<p id="b" style="font-variant-alternates: styleset(beta, \u00e9t\u00e9)">1</p>' +
+        '<p id="c" style="font-variant-alternates: styleset(ALTW)">1</p>',
+    );
+    const el = view(node);
+    type Spans = { lines: { runs: { span?: { features?: unknown } }[] }[] };
+    const features = (id: string) => {
+      const [line] = linesOf(el, id);
+      const layout = line.texts[0].layout as unknown as Spans;
+      return layout.lines[line.texts[0].layoutLine].runs[0].span?.features;
+    };
+    assert.deepStrictEqual(features('a'), { ss05: 1 });
+    assert.deepStrictEqual(features('b'), { ss06: 1, ss07: 1 });
+    assert.strictEqual(features('c'), undefined);
+    const style = (id: string) =>
+      (boxOf(el, id) as unknown as { style: ComputedStyle }).style;
+    assert.strictEqual(style('a').fontVariantAlternates, 'styleset(AlTw)');
   },
 );
 
@@ -764,6 +951,70 @@ test("a face's font-feature-settings sets its text, under the features the text'
   assert.deepStrictEqual(seen[1], { liga: 1, smcp: 0, salt: 2 });
   // one object for the pair, as the engine compares runs' features
   assert.strictEqual(seen[1], seen[2]);
+});
+
+test('letters spaced apart take no optional ligature a face or a variant asks for, and the settings still give one', () => {
+  // CSS Fonts 4, 6.12: default < @font-face < font-variant < letter-spacing
+  // < font-feature-settings (WPT's font-feature-resolution-001 and -002);
+  // the engine turns them off under the features it is handed, so what it
+  // is handed has to say so
+  const style = (fields: Partial<ComputedStyle>) =>
+    ({
+      fontVariantNumeric: '',
+      fontVariantCaps: '',
+      fontVariantLigatures: 'liga=1,clig=1,dlig=1',
+      fontVariantPosition: '',
+      fontKerning: '',
+      fontFeatureSettings: '',
+      ...fields,
+    }) as ComputedStyle;
+  assert.deepStrictEqual(featuresOf(style({})), {
+    liga: 1,
+    clig: 1,
+    dlig: 1,
+  });
+  assert.deepStrictEqual(featuresOf(style({ letterSpacing: 2 })), {
+    liga: 0,
+    clig: 0,
+    dlig: 0,
+  });
+  assert.deepStrictEqual(
+    featuresOf(style({ letterSpacing: 2, fontFeatureSettings: 'dlig=1' })),
+    { liga: 0, clig: 0, dlig: 1 },
+  );
+  const seen: unknown[] = [];
+  const engine = {
+    layout(content: { features?: unknown }[]) {
+      seen.push(...content.map((r) => r.features));
+      return { lines: [], width: 0, height: 0 };
+    },
+    match() {
+      throw new Error('unasked');
+    },
+  } as unknown as FontsLike;
+  const face = Object.freeze({ liga: 1, ss01: 1 });
+  const laid = fontAxes(engine, {
+    active: true,
+    ranged: false,
+    setting: () => ({ family: 'a', variations: null, features: face }),
+    primary: (list: string) => list,
+    forText: (list: string) => list,
+  });
+  const settings = Object.freeze({ liga: 1 });
+  laid.layout(
+    [
+      { text: 'fi', family: 'a' },
+      { text: 'fi', family: 'a', letterSpacing: 2 },
+      { text: 'fi', family: 'a', letterSpacing: 2 },
+      { text: 'fi', family: 'a', letterSpacing: 2, features: settings },
+    ],
+    {},
+    {},
+  );
+  assert.strictEqual(seen[0], face);
+  assert.deepStrictEqual(seen[1], { liga: 0, ss01: 1 });
+  assert.strictEqual(seen[1], seen[2], 'one object a face');
+  assert.deepStrictEqual(seen[3], { liga: 1, ss01: 1 });
 });
 
 test("an oblique sets a face's slnt axis at its angle held to the rule, an italic its ital axis, and the rule's font-variation-settings goes over both", async () => {

@@ -879,3 +879,68 @@ test('atob takes off one or two = only where the length is a multiple of four, a
     'InvalidCharacterError',
   ]);
 });
+
+test('an event is set up by initEvent and refused by dispatchEvent while it is dispatched or never was', async () => {
+  // DOM 2.5, 2.7 and 2.9; WPT dom/events/Event-initEvent, CustomEvent,
+  // EventTarget-dispatchEvent, Event-init-while-dispatching,
+  // EventListenerOptions-capture and AddEventListenerOptions-signal
+  const out = await inPage(
+    `var r = [];
+     var made = document.createEvent('Event');
+     r.push(${name('document.dispatchEvent(made)')});
+     made.initEvent('one', true, true);
+     made.stopPropagation(); made.preventDefault();
+     made.initEvent('two', false, false);
+     r.push(made.type, made.cancelBubble, made.defaultPrevented);
+     r.push(${name('made.initEvent()')});
+     var custom = document.createEvent('CustomEvent');
+     r.push(${name('custom.initCustomEvent()')});
+     custom.initCustomEvent('three');
+     r.push(custom.detail, custom.bubbles);
+     var div = document.createElement('div');
+     div.addEventListener('three', function (e) {
+       r.push(${name('div.dispatchEvent(e)')});
+       e.initCustomEvent('four', true, true, 1);
+       r.push(e.type, e.detail);
+     });
+     r.push(div.dispatchEvent(custom));
+     // a capture that is no boolean and no object is one as a boolean
+     var phases = [];
+     var outer = document.createElement('p'); outer.appendChild(div);
+     outer.addEventListener('five', function (e) { phases.push(e.eventPhase); }, 2.3);
+     div.dispatchEvent(new Event('five', null));
+     r.push(phases.join(' '));
+     // the options are read whatever the callback is
+     var read = [];
+     div.addEventListener('six', null, {
+       get capture() { read.push('capture'); },
+       get once() { read.push('once'); },
+       get passive() { read.push('passive'); },
+       get signal() { read.push('signal'); },
+     });
+     div.removeEventListener('six', null, {
+       get capture() { read.push('capture'); },
+       get passive() { read.push('passive'); },
+     });
+     r.push(read.join(' '));
+     r.push(${name("div.addEventListener('seven', function () {}, { signal: null })")});
+     return r;`,
+  );
+  assert.deepEqual(out, [
+    'InvalidStateError',
+    'two',
+    false,
+    false,
+    'TypeError',
+    'TypeError',
+    null,
+    false,
+    'InvalidStateError',
+    'three',
+    null,
+    true,
+    '1',
+    'capture once passive signal capture',
+    'TypeError',
+  ]);
+});

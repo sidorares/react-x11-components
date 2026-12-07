@@ -41,6 +41,7 @@ import {
   fillsOf,
   h,
   render,
+  pixelsPng,
   render2x,
   renderWithBytes,
   solidPng,
@@ -52,6 +53,7 @@ import { parseDocument } from 'htmlparser2';
 import type { Element as DomElement } from 'domhandler';
 import {
   compileFilter,
+  feImagePixels,
   filterGraphOf,
   runFilter,
   turbulence,
@@ -1551,6 +1553,106 @@ test('no backdrop is made where the box hides it, or no surface runs the filter'
   );
 });
 
+test("a turned or scaled box's backdrop is what is behind it in the window, cut to its border box as it is drawn", async (t: TestContext) => {
+  if (!FONTS) return t.skip('no font files for the in-process server');
+  // Filter Effects 2, 3: a box drawn through a matrix had no backdrop at
+  // all (WPT's backdrop-filter-transform, -scale-transform)
+  const result = await drawn(
+    '<style>body { margin: 0 } div { position: absolute }' +
+      ' #under { left: 0; top: 0; width: 140px; height: 60px; background: #00ff00 }' +
+      ' #scaled { left: 10px; top: 10px; width: 20px; height: 20px;' +
+      ' transform: scale(2); transform-origin: 0 0; backdrop-filter: invert(1) }' +
+      ' #turned { left: 80px; top: 10px; width: 40px; height: 40px;' +
+      ' transform: rotate(45deg); backdrop-filter: invert(1) }</style>' +
+      '<div id="under"></div><div id="scaled"></div><div id="turned"></div>',
+  );
+  const ctx = result.ctx;
+  await waitForPixel(ctx, 45, 45, '#ff00ff', {
+    message: 'green inverted where the scale draws the box',
+  });
+  await expectPixel(ctx, 55, 30, '#00ff00', { message: 'and not past it' });
+  await waitForPixel(ctx, 100, 30, '#ff00ff', {
+    message: 'under the middle of the turned box',
+  });
+  await expectPixel(ctx, 81, 11, '#00ff00', {
+    message: 'and not in the corner the turn leaves',
+  });
+});
+
+test("a scaled box's backdrop is blurred in the box's own coordinates", async () => {
+  // Filter Effects 2, 3: blur(5px) under scale(2) is ten of the window's
+  // pixels (WPT's backdrop-filter-on-transformed-layer)
+  const { node } = await render(
+    GLASS.replace(
+      'border-radius: 20px; backdrop-filter: blur(10px) saturate(2);',
+      'transform: scale(2); transform-origin: 0 0; backdrop-filter: blur(5px);',
+    ),
+  );
+  const made: Recorded[] = [];
+  await fillsOf(view(node), undefined, { surface: recordingSurfaces(made) });
+  const [inner, out] = made;
+  assert.ok(inner && out, 'a backdrop is made');
+  assert.deepStrictEqual(
+    [inner.width, inner.height],
+    [80, 40],
+    'of the window under the box, at the scale its blur keeps',
+  );
+  assert.strictEqual(out.ops[0], 'filter blur(2px)', 'blurred ten pixels');
+});
+
+test("an opaque colour hides a box's backdrop only where it is painted in the whole border box", async () => {
+  // Filter Effects 2, 3: the backdrop is cut to the border box whatever the
+  // background's clip, so a colour in the padding or the content box leaves
+  // it to be seen round that (WPT's backdrop-filter-with-background-clip-*)
+  for (const [clip, makes] of [
+    ['border-box', false],
+    ['padding-box', true],
+    ['content-box', true],
+    ['content-box, border-box', false],
+    ['border-box, content-box', true],
+  ] as const) {
+    const layers = clip.includes(',') ? 'url(none.png), #ffffff' : '#ffffff';
+    const { node } = await render(
+      GLASS.replace(
+        'background: rgba(255, 255, 255, 0.5)',
+        `background: ${layers}; background-clip: ${clip};` +
+          ' border: 10px solid transparent; padding: 10px',
+      ),
+    );
+    const made: Recorded[] = [];
+    await fillsOf(view(node), undefined, { surface: recordingSurfaces(made) });
+    assert.strictEqual(made.length > 0, makes, `under ${clip}`);
+    cleanup();
+  }
+});
+
+test("a box's backdrop is cut to its border box on whole pixels, as its background is", async () => {
+  // a box half a pixel down drew half a row of its backdrop over what was
+  // above it, where its background starts a row lower (WPT's
+  // backdrop-filter-plus-will-change-opacity)
+  const { node } = await render(
+    GLASS.replace('left: 20px; top: 10px;', 'left: 20.4px; top: 10.6px;')
+      .replace('border-radius: 20px;', '')
+      .replace('rgba(255, 255, 255, 0.5)', 'none'),
+  );
+  const ops: PaintOp[] = [];
+  await fillsOf(view(node), ops, { surface: recordingSurfaces([]) });
+  const clips = ops.filter((o) => o.op === 'clip');
+  const images = ops.filter((o) => o.op === 'image');
+  assert.ok(images.length > 0, 'the backdrop is drawn');
+  assert.ok(
+    clips.some(
+      (o) =>
+        o.op === 'clip' &&
+        o.x === 20 &&
+        o.y === 11 &&
+        o.w === 200 &&
+        o.h === 100,
+    ),
+    'cut to the pixels its edges fall nearest',
+  );
+});
+
 test("a box's backdrop holds the backdrop of a box with one painted before it, made once a paint", async () => {
   const { node } = await render(
     GLASS.replace(
@@ -1569,6 +1671,46 @@ test("a box's backdrop holds the backdrop of a box with one painted before it, m
     secondInner.ops.some((o) => o.startsWith(`drawImage ${firstOut.name}`)),
     "the first box's filtered backdrop drawn into the second's",
   );
+});
+
+test("a box's backdrop is read from the nearest backdrop root around it, and nothing painted outside that", async (t: TestContext) => {
+  if (!FONTS) return t.skip('no font files for the in-process server');
+  // Filter Effects 2, 3.1: an opacity under 1, a filter, a clip path, a
+  // blend or a will-change naming one makes a backdrop root, and what the
+  // box's filter reads is what the root's group has drawn up to the box.
+  // Read from the whole document, the cyan around each root came out red
+  // (WPT's backdrop-filter-backdrop-root-*)
+  const cell = (style: string, top: number) =>
+    `<div style="position:absolute;left:0;top:${top}px;width:20px;` +
+    `height:20px;background:#008000;${style}">` +
+    '<div style="position:absolute;left:20px;top:0;width:20px;' +
+    'height:20px;backdrop-filter:invert(1)"></div></div>';
+  const result = await drawn(
+    '<style>body { margin: 0 } #c { position: relative; width: 60px;' +
+      ' height: 140px; background: #00ffff }</style><div id="c">' +
+      cell('', 0) +
+      cell('opacity:0.8', 20) +
+      cell('will-change:opacity', 40) +
+      cell('filter:invert(0)', 60) +
+      cell('clip-path:inset(-100px)', 80) +
+      cell('mix-blend-mode:multiply', 100) +
+      '</div>',
+  );
+  const ctx = result.ctx;
+  await waitForPixel(ctx, 30, 10, '#ff0000', {
+    message: 'no root but the document: its cyan, inverted',
+  });
+  for (const [y, what] of [
+    [30, 'an opacity'],
+    [50, 'a will-change'],
+    [70, 'a filter'],
+    [90, 'a clip path'],
+    [110, 'a blend'],
+  ] as const) {
+    await waitForPixel(ctx, 30, y, '#00ffff', {
+      message: `under ${what}, nothing the root drew there to invert`,
+    });
+  }
 });
 
 test('a share of the effect is no more than all of it, and a math function below nought is nought', () => {
@@ -2039,6 +2181,42 @@ test("a drawing's empty shape is not rendered, and nor is the result of the filt
   });
 });
 
+test("a drawing's element blends with what the drawing drew under it, and in a group that isolates with what the group drew alone", async (t) => {
+  if (!FONTS) return t.skip('no font files for the in-process server');
+  // css/compositing/svg/mix-blend-mode-svg-rectangle and
+  // mix-blend-mode/mix-blend-mode-plus-lighter-svg-basic: `SvgView` drew
+  // each element over what was under it, whatever its mode
+  const result = await drawn(
+    '<style>.add { mix-blend-mode: plus-lighter; opacity: 0.6 }</style>' +
+      '<svg width="200" height="80" style="display:block">' +
+      '<rect width="40" height="40" fill="#00ffff"/>' +
+      '<rect width="40" height="40" fill="#ff0000" style="mix-blend-mode: multiply"/>' +
+      '<g style="isolation: isolate">' +
+      '<rect class="add" x="100" width="40" height="40" fill="#000064"/>' +
+      '<rect class="add" x="120" y="20" width="40" height="40" fill="#000064"/>' +
+      '</g>' +
+      '</svg>',
+  );
+  // aqua times red
+  await waitForPixel(result.ctx, 20, 20, '#000000', {
+    message: 'multiplied',
+    tolerance: 2,
+  });
+  // each rect alone is its blue at 0.6 over the page's white, as the group
+  // was drawn over nothing and then over the page
+  await expectPixel(result.ctx, 105, 5, '#6666a2', {
+    message: 'one rect, the group over white',
+    tolerance: 3,
+  });
+  // where they meet, the two added in the group: 0.6 + 0.6 of the blue,
+  // opaque, and none of the page's white, which an element added straight
+  // onto the page would have kept
+  await expectPixel(result.ctx, 130, 30, '#000078', {
+    message: 'the two added, in the group',
+    tolerance: 3,
+  });
+});
+
 test("an feTurbulence's plane is made once and kept, and a run that cuts it to its subregion leaves what is kept whole", () => {
   // a page's hand-drawn strokes are a group under feTurbulence whose paths a
   // script moves at every frame of a scroll: the noise is the same at every
@@ -2271,6 +2449,56 @@ test('a plane read twice by one primitive is not converted under the other read,
 });
 
 // --- a filter graph run by the context (docs/prd-svg-filters-gpu.md) ---------
+
+test('an feImage that names an image fills its subregion with it, as its preserveAspectRatio places it', () => {
+  // Filter Effects 1, 9.15: a two pixel image, red then green, into a 100
+  // by 100 subregion
+  const image = {
+    width: 2,
+    height: 1,
+    data: new Uint8ClampedArray([255, 0, 0, 255, 0, 128, 0, 255]),
+  };
+  const pixels = (fit: string) => {
+    const { el, lookup } = filterIn(
+      `<filter id="f" x="0" y="0" width="1" height="1">` +
+        `<feImage href="a.png" preserveAspectRatio="${fit}"/></filter>`,
+    );
+    const compiled = compileFilter(el, SPACE, lookup);
+    assert.ok(compiled && compiled !== 'none');
+    const out = feImagePixels(compiled.primitives[0], compiled.region, image);
+    return (x: number, y: number) => {
+      const i = (y * out.width + x) * 4;
+      return [...out.data.slice(i, i + 4)];
+    };
+  };
+  const none = pixels('none');
+  assert.deepStrictEqual(none(10, 5), [255, 0, 0, 255], 'stretched: red');
+  assert.deepStrictEqual(none(90, 95), [0, 128, 0, 255], 'and green');
+  const meet = pixels('xMidYMid meet');
+  assert.deepStrictEqual(meet(10, 10), [0, 0, 0, 0], 'met: nothing above');
+  assert.deepStrictEqual(meet(10, 50), [255, 0, 0, 255], 'and it, centred');
+  const start = pixels('xMinYMin meet');
+  assert.deepStrictEqual(start(10, 10), [255, 0, 0, 255], 'at the top');
+  assert.deepStrictEqual(start(10, 60), [0, 0, 0, 0], 'and nothing below');
+});
+
+test("a box's filter shows the image an feImage names, once it is in", async (t: TestContext) => {
+  if (!FONTS) return t.skip('no font files for the in-process server');
+  // it drew nothing at all: the image was never asked for (WPT's
+  // effect-reference-feimage-001 to -004)
+  const png = pixelsPng(2, 1, (x) => (x ? [0, 128, 0] : [255, 0, 0]));
+  const { result } = await renderWithBytes(
+    '<style>body { margin: 0 } #f { width: 40px; height: 20px;' +
+      ' filter: url(#r) }</style><div id="f"></div>' +
+      '<svg width="0" height="0"><filter id="r" x="0" y="0" width="100%"' +
+      ' height="100%"><feImage href="pic.png" preserveAspectRatio="none"/>' +
+      '</filter></svg>',
+    { 'pic.png': png },
+  );
+  const ctx = result.ctx;
+  await waitForPixel(ctx, 5, 10, '#ff0000', { message: 'its red half' });
+  await waitForPixel(ctx, 35, 10, '#008000', { message: 'its green half' });
+});
 
 test('a <filter> handed to a context is its primitives as numbers: lengths in region pixels, colours premultiplied, a tainted map moving nothing, and no feImage', () => {
   const graphOf = (markup: string, space: FilterSpace = SPACE) => {

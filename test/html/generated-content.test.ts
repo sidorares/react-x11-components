@@ -943,6 +943,36 @@ metric(
 );
 
 metric(
+  "an outside marker stands before the line a float beside its item shortens, an empty item's and an image's as much as one with text",
+  async () => {
+    // CSS 2.1 12.5.1, as Chrome sets it: the line box starts past the
+    // float, and the marker is outside the line box (WPT's CSS2
+    // list-style-*-applies-to-017)
+    const { node } = await render(
+      '<style>body{margin:0}li{margin:0}.f{width:96px;height:40px}</style>' +
+        '<div class="f" style="float:left"></div>' +
+        '<ul style="margin:0;padding:0"><li id="a"></li><li id="b">x</li>' +
+        '<li id="c" style="list-style-image:linear-gradient(red,red)"></li>' +
+        '</ul><ul style="margin:0;padding:0;clear:both"><li id="d"></li></ul>' +
+        '<div class="f" style="float:right"></div>' +
+        '<ul dir="rtl" style="margin:0;padding:0"><li id="e"></li></ul>' +
+        '<ul dir="rtl" style="margin:0;padding:0;clear:both"><li id="f"></li></ul>',
+      400,
+    );
+    const el = view(node);
+    type Marked = LaidBox & { marker: { x: number } | null };
+    const x = (id: string) => (boxOf(el, id) as Marked).marker!.x;
+    // where nothing floats beside it, off the item's border box
+    assert.ok(x('d') < 0, `${x('d')}`);
+    for (const id of ['a', 'b']) {
+      assert.ok(Math.abs(x(id) - (x('d') + 96)) < 0.5, `${id}: ${x(id)}`);
+    }
+    assert.ok(x('c') > 80 && x('c') < 96, `an image: ${x('c')}`);
+    assert.ok(Math.abs(x('e') - (x('f') - 96)) < 0.5, `rtl: ${x('e')}`);
+  },
+);
+
+metric(
   'a relatively positioned ::before moves, in a document where nothing else does',
   async () => {
     // the pass that moves relative boxes runs only where the build found
@@ -1389,6 +1419,55 @@ test('content: url() is an item of the value, and a bad url is no value', async 
 
 const SMALL = solidPng(20, 10, [255, 0, 0]);
 const LARGE = solidPng(40, 20, [0, 0, 255]);
+
+test('an element whose content is one image is replaced by it, and what it holds makes no boxes', async () => {
+  // CSS Content 3, 1: `content: <image>` on an element, not only on a
+  // ::before. It was a style no box read, so the element drew its text and
+  // an <img> its own src (WPT's css-content/element-replacement*)
+  const source =
+    '<style>body{margin:0}.r{content:url(small.png)}</style>' +
+    '<div id="a" class="r">text<span id="in">x</span></div>' +
+    '<img id="b" class="r" src="large.png" alt="Alt">' +
+    '<div id="c" style="content:url(small.png) \'x\'">two items</div>' +
+    '<input id="d" class="r">';
+  const { asked, el } = await renderAsking(source, {
+    'small.png': SMALL,
+    'large.png': LARGE,
+  });
+  const a = boxOf(el, 'a') as LaidBox & { kind: string; replaced: string };
+  assert.strictEqual(a.kind, 'replaced');
+  assert.strictEqual(a.replaced, 'image');
+  assert.deepStrictEqual([a.width, a.height], [20, 10], "the image's size");
+  assert.deepStrictEqual(a.children, [], 'nothing of what it holds');
+  // an <img> shows its content, at the content's size, and not its src
+  const b = boxOf(el, 'b');
+  assert.deepStrictEqual([b.width, b.height], [20, 10]);
+  assert.ok(asked.includes('small.png'), 'the content image is asked for');
+  // more than an image is no replacement, nor is a control's content
+  assert.strictEqual(
+    (boxOf(el, 'c') as LaidBox & { kind: string }).kind,
+    'block',
+  );
+  assert.notStrictEqual(
+    (boxOf(el, 'd') as LaidBox & { replaced: string }).replaced,
+    'image',
+  );
+});
+
+metric(
+  'an element replaced by its content draws the image, and the root as much',
+  async () => {
+    const { result } = await renderWithBytes(
+      '<!doctype html><style>:root{content:url(small.png);background:#00ff00}</style>' +
+        '<p>This text should not be visible</p>',
+      { 'small.png': SMALL },
+    );
+    await expectPixel(result.ctx, 5, 5, '#ff0000', { message: 'the image' });
+    await expectPixel(result.ctx, 30, 5, '#00ff00', {
+      message: "and the root's background is the canvas's still",
+    });
+  },
+);
 
 test("generated content's image-set() is the option the scale chooses, as large as its density makes it", async () => {
   // `content: image-set(…)` dropped the declaration, and the ::before had

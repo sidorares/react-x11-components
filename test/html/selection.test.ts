@@ -951,3 +951,109 @@ metric(
     );
   },
 );
+
+metric(
+  'Selection.modify by a line goes down and up through a table, a flex column and a grid, to the same place across',
+  async () => {
+    // a line goes to the nearest line below or above whatever box holds
+    // it, a caption and a cell as much as a paragraph, as an arrow key
+    // moves a caret (selection-modify-across-*-table, modify-line-*):
+    // `modify` moved nothing by a line, and never left the paragraph
+    const page = await scriptedPage(
+      '<style>caption{text-align:left}</style>' +
+        '<div style="font: 16px/20px monospace">' +
+        '<p id="a">alpha</p>' +
+        '<table><caption>caption</caption><tr><td>cell</td></tr></table>' +
+        '<div style="display:flex;flex-direction:column">' +
+        '<p id="f1">One</p><p id="f2">Two</p></div>' +
+        '<div style="display:grid"><p id="g1">Six</p><p id="g2">Ten</p></div>' +
+        '</div><script>' +
+        'var s = getSelection(), r = [];' +
+        'function at() { var n = s.focusNode; return (n.nodeType === 3 ? n.data : n.id) + ":" + s.focusOffset; }' +
+        's.collapse(document.getElementById("a").firstChild, 2);' +
+        'for (var i = 0; i < 4; i++) { s.modify("move", "forward", "line"); r.push(at()); }' +
+        's.modify("extend", "forward", "line"); r.push(at(), s.isCollapsed);' +
+        's.modify("move", "backward", "line"); r.push(at());' +
+        's.collapse(document.getElementById("g2").firstChild, 1);' +
+        's.modify("move", "backward", "line"); r.push(at());' +
+        'console.log("moves " + r.join(" "));' +
+        '</script>',
+    );
+    assert.strictEqual(
+      await page.until('moves'),
+      'caption:2 cell:2 One:2 Two:2 Six:2 false Two:2 Six:1',
+    );
+  },
+);
+
+metric(
+  "Selection.modify by a line's boundary goes to where the line begins or ends, and never out of the editing host the focus is in",
+  async () => {
+    // an inline editing host on a line of other text stops a move at its
+    // edges, by a word as by a line's boundary (contenteditable/modify):
+    // a word went on into the next block's text, out of the host
+    const page = await scriptedPage(
+      '<div style="font: 16px/20px monospace">' +
+        '<div contenteditable id="host">Editable</div><div>Next</div>' +
+        '<p id="p">Before: <span contenteditable id="i">inside</span>: after</p>' +
+        '<p id="q">one two three</p>' +
+        '</div><script>' +
+        'var s = getSelection(), r = [];' +
+        'function at() { var n = s.focusNode; return (n.nodeType === 3 ? n.data : n.id) + ":" + s.focusOffset; }' +
+        'var host = document.getElementById("host");' +
+        's.collapse(host, 0);' +
+        's.modify("extend", "forward", "word"); s.modify("extend", "forward", "word"); r.push(at());' +
+        'var i = document.getElementById("i").firstChild;' +
+        's.collapse(i, 2); s.modify("move", "forward", "lineboundary"); r.push(at());' +
+        's.collapse(i, 2); s.modify("move", "backward", "lineboundary"); r.push(at());' +
+        'var q = document.getElementById("q").firstChild;' +
+        's.collapse(q, 5); s.modify("move", "forward", "lineboundary"); r.push(at());' +
+        's.collapse(q, 5); s.modify("move", "backward", "lineboundary"); r.push(at());' +
+        // to the left is the end of a line in a block that runs right to
+        // left, its `dir` set in the same task (bidi/modify)
+        'var p = document.getElementById("q"); p.dir = "rtl";' +
+        's.collapse(q, 5); s.modify("move", "left", "lineboundary"); r.push(at());' +
+        'console.log("edges " + r.join(" "));' +
+        '</script>',
+    );
+    assert.strictEqual(
+      await page.until('edges'),
+      'Editable:8 inside:6 inside:0 one two three:13 one two three:0 one two three:13',
+    );
+  },
+);
+
+metric(
+  'Selection.modify by a line goes the way a vertical block stacks its lines, and by a paragraph past a break or out of a block',
+  async () => {
+    // a `vertical-lr` frame is laid out from the bottom up and put back,
+    // so a line on is a line up in its numbers; and a line's start is its
+    // first letter, past the white space collapsed before it, as Blink
+    // and Gecko answer (caret-position-should-be-correct-while-moveup-
+    // movedown); a paragraph goes a line at a time until it is in another
+    // (move-paragraph-cross-editing-boundary)
+    const page = await scriptedPage(
+      '<div style="font: 16px/20px monospace">' +
+        '<div id="v" style="writing-mode:vertical-lr;height:100px">\n  one<br>\n  two\n</div>' +
+        '<p id="p1">P1</p><p id="p2" style="width:4ch">aaa bbb<br>ccc ddd</p>' +
+        '</div><script>' +
+        'var s = getSelection(), r = [];' +
+        'function at() { var n = s.focusNode; return n.data.trim() + ":" + s.focusOffset; }' +
+        'var v = document.getElementById("v");' +
+        's.collapse(v.childNodes[0], 4); s.modify("move", "forward", "line"); r.push(at());' +
+        's.modify("move", "backward", "line"); r.push(at());' +
+        'var p2 = document.getElementById("p2");' +
+        's.collapse(p2.lastChild, 7); s.modify("move", "backward", "paragraph"); r.push(at());' +
+        's.modify("move", "backward", "paragraph"); r.push(at());' +
+        's.collapse(document.getElementById("p1").firstChild, 0);' +
+        's.modify("move", "forward", "paragraph"); r.push(at());' +
+        'console.log("ways " + r.join(" "));' +
+        '</script>',
+    );
+    assert.strictEqual(
+      await page.until('ways'),
+      // after the first letter of "\n  one" is 4 into it, and of `two`
+      'two:4 one:4 aaa bbb:7 P1:2 aaa bbb:0',
+    );
+  },
+);

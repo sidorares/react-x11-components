@@ -110,3 +110,30 @@ test("a frame's container units and queries read its containers as its view laid
   // viewport's
   assert.equal(await page.until('units'), '7px 4px 7px rgb(0, 128, 0)');
 });
+
+test("a frame's prefers-color-scheme is its element's colour scheme, read at once as the page sets it", async () => {
+  // CSS Color Adjust 1, 2.3; WPT's color-scheme-iframe-dynamic and
+  // color-scheme-iframe-preferred-change-same-origin
+  const page = await scriptedPage(
+    '<meta id="m" name="color-scheme">' +
+      '<iframe id="f" style="border:0;width:120px;height:60px"></iframe>' +
+      '<script>var f = document.getElementById("f");' +
+      'var doc = f.contentDocument, win = f.contentWindow;' +
+      'doc.body.innerHTML = "<style>p { color: rgb(255, 0, 0) }' +
+      '@media (prefers-color-scheme: dark) { p { color: rgb(0, 128, 0) } }' +
+      '</style><p>x</p>";' +
+      'var p = doc.querySelector("p");' +
+      'function read() { return win.getComputedStyle(p).color + " " +' +
+      ' win.matchMedia("(prefers-color-scheme: dark)").matches; }' +
+      'var was = read();' +
+      'f.style.colorScheme = "dark"; var dark = read();' +
+      'f.style.colorScheme = "light"; var light = read();' +
+      'f.style.colorScheme = ""; var m = document.getElementById("m");' +
+      'm.content = "dark"; var meta = read();' +
+      'console.log("scheme " + [was, dark, light, meta].join(" / "));</script>',
+  );
+  assert.equal(
+    await page.until('scheme'),
+    'rgb(255, 0, 0) false / rgb(0, 128, 0) true / rgb(255, 0, 0) false / rgb(0, 128, 0) true',
+  );
+});

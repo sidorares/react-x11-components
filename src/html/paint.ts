@@ -123,8 +123,10 @@ import {
   drawnThrough,
   invert,
   mapRect,
+  matrixOf,
   multiply,
   outOfPlane,
+  parseTransform,
   transformed,
 } from './css/transform.js';
 import type { Matrix, Placed } from './css/transform.js';
@@ -288,11 +290,12 @@ import type { FilterStore, Filtered } from './filters.js';
 import { runsGraph } from './filters.js';
 import {
   compileFilter,
+  feImagePixels,
   filterGraphOf,
   filterSignature,
   shiftedFilter,
 } from './css/svg-filter.js';
-import type { CompiledFilter } from './css/svg-filter.js';
+import type { CompiledFilter, StraightPixels } from './css/svg-filter.js';
 
 export interface Rect {
   x: number;
@@ -3141,6 +3144,16 @@ function paintTurned(ctx: PaintContext, box: Box, options: PaintOptions): void {
     paintBox(ctx, box, options);
     return;
   }
+  // a paint of what is behind a box with a backdrop filter ends at the box,
+  // which is painted from here and not through `paintOwnBox` when it turns
+  const until = options.backdrop?.until;
+  if (until) {
+    if (until.reached) return;
+    if (box === until.box) {
+      until.reached = true;
+      return;
+    }
+  }
   if (
     options.lifted?.has(box) ||
     options.captured?.has(box) ||
@@ -4465,6 +4478,7 @@ function filteredFor(
       box,
       box.x + options.originX - x0,
       box.y + options.originY - y0,
+      options,
     );
     if (made === null) return null;
     if (made === 'none') return undefined;
@@ -4691,6 +4705,7 @@ function graphStepsFor(
   box: Box,
   ex: number,
   ey: number,
+  options: PaintOptions,
 ): FilterStep[] | null | 'none' {
   const out: FilterStep[] = [];
   for (const step of steps) {
@@ -4702,13 +4717,61 @@ function graphStepsFor(
     if (made === null) return null;
     if (made === 'none') return 'none';
     const version = filterVersion(box, filterElementOf(box, step.url)!);
+    const named = namedImages(made, box, options);
     out.push({
       kind: 'graph',
-      filter: made,
-      key: `${step.url} ${made.key} ${version} ${box.style.color}`,
+      filter: named ? { ...made, images: named.images } : made,
+      key:
+        `${step.url} ${made.key} ${version} ${box.style.color}` +
+        (named?.key ?? ''),
     });
   }
   return out;
+}
+
+/**
+ * The images a filter's `feImage`s name by a URL, each fitted into its
+ * subregion (`feImagePixels`), and what that says of them for a key: asked
+ * for where they are not in yet (`askImage`), whose arrival paints the box
+ * again, and nothing drawn for them till then. An image whose pixels are
+ * not ours to read — a native one's — is nothing, as it was. Null where
+ * the filter names none.
+ */
+function namedImages(
+  filter: CompiledFilter,
+  box: Box,
+  options: PaintOptions,
+): { images: Map<string, StraightPixels>; key: string } | null {
+  let images: Map<string, StraightPixels> | null = null;
+  let key = '';
+  for (const prim of filter.primitives) {
+    if (prim.kind !== 'feimage') continue;
+    const href = String(prim.params.href ?? '');
+    if (!href || href.startsWith('#') || /^data:image\/svg\+xml/i.test(href)) {
+      continue;
+    }
+    images ??= new Map();
+    const got = options.backgroundImageFor?.(href, box) ?? null;
+    if (!got) {
+      options.askImage?.(href, box);
+      key += ` ${href}:-`;
+      continue;
+    }
+    const raster = got.image as Partial<StraightPixels> | null;
+    const data = raster?.data;
+    const width = raster?.width ?? 0;
+    const height = raster?.height ?? 0;
+    if (!data || data.length !== width * height * 4) {
+      key += ` ${href}:?`;
+      continue;
+    }
+    images.set(
+      href,
+      feImagePixels(prim, filter.region, { width, height, data }),
+    );
+    key += ` ${href}:${width}x${height}`;
+  }
+  return images ? { images, key } : null;
 }
 
 /** A number for each highlight's styler, which stands for the style it
@@ -5091,29 +5154,81 @@ function paintBackdrop(
     !ctx.drawImage ||
     !canClip(ctx) ||
     box.kind === 'inline' ||
-    options.matrix !== bp.matrix ||
     hidesBackdrop(box.style)
   ) {
     return;
   }
-  const filter = backdropFilter(box.style.backdropFilter!);
-  if (!filter) return;
-  const x = box.x + options.originX;
-  const y = box.y + options.originY;
-  const w = box.width;
-  const h = box.height;
+  // where a transform is between the box and the window, what takes its
+  // coordinates to the window's (`turnOf`)
+  const turn = options.matrix === bp.matrix ? null : turnOf(options, bp.matrix);
+  if (turn === undefined) return;
+  const own = backdropFilter(box.style.backdropFilter!);
+  if (!own) return;
+  // the border box with each edge on the pixel it falls nearest, as its
+  // background's is (`clipArea`), or a box half a pixel down drew half a
+  // row of its backdrop over what is above it
+  const left = box.x + options.originX;
+  const top = box.y + options.originY;
+  const x = Math.round(left);
+  const y = Math.round(top);
+  const w = Math.round(left + box.width) - x;
+  const h = Math.round(top + box.height) - y;
   if (!(w > 0 && h > 0)) return;
   // where the box is in the window, which the document is painted in
   const sx = options.surfaceX ?? 0;
   const sy = options.surfaceY ?? 0;
   let made = bp.made.get(box);
   if (made === undefined) {
-    made = makeBackdrop(box, bp, x + sx, y + sy, w, h, filter);
+    if (turn) {
+      // what is behind all the window's pixels the box is drawn over, and
+      // blurred as far there as the box's own blur is in the box: the
+      // filter runs in its coordinates, which a scale makes larger
+      const r = mapRect(turn, x, y, w, h);
+      const wx = Math.floor(r.x);
+      const wy = Math.floor(r.y);
+      const scale = Math.sqrt(Math.abs(turn[0] * turn[3] - turn[1] * turn[2]));
+      made = makeBackdrop(
+        box,
+        bp,
+        wx,
+        wy,
+        Math.ceil(r.x + r.width) - wx,
+        Math.ceil(r.y + r.height) - wy,
+        { colours: own.colours, blur: own.blur * scale },
+        options,
+      );
+    } else made = makeBackdrop(box, bp, x + sx, y + sy, w, h, own, options);
     bp.made.set(box, made);
   }
   if (!made) return;
   const backdrop = made;
-  inBorderBox(ctx, x, y, w, h, cornersOf(box.style, w, h), () =>
+  const corners = cornersOf(box.style, w, h);
+  if (turn) {
+    const back = invert(turn);
+    if (!back || !ctx.transform) return;
+    // cut to the border box as the box is drawn, and drawn from the
+    // window's coordinates back through its matrix
+    ctx.save();
+    ctx.beginPath!();
+    if (corners && ctx.roundRect) roundedRect(ctx, x, y, w, h, corners);
+    else ctx.rect!(x, y, w, h);
+    ctx.clip!();
+    ctx.transform(...back);
+    ctx.drawImage(
+      backdrop.surface,
+      0,
+      0,
+      backdrop.across,
+      backdrop.down,
+      backdrop.x,
+      backdrop.y,
+      backdrop.width,
+      backdrop.height,
+    );
+    ctx.restore();
+    return;
+  }
+  inBorderBox(ctx, x, y, w, h, corners, () =>
     ctx.drawImage!(
       backdrop.surface,
       0,
@@ -5126,6 +5241,24 @@ function paintBackdrop(
       backdrop.height,
     ),
   );
+}
+
+/**
+ * What takes a box's coordinates to the window's where a transform is
+ * between them: the matrix the box is painted through after the one the
+ * document is (`BackdropPaint.matrix`). Undefined where there is none to
+ * be had — a box on a surface of its own, which is in no window's
+ * coordinates, or the document's matrix with no inverse.
+ */
+function turnOf(
+  options: PaintOptions,
+  outer: Matrix | undefined,
+): Matrix | undefined {
+  const matrix = options.matrix;
+  if (!matrix || options.surfaceX !== undefined) return undefined;
+  if (!outer) return matrix;
+  const back = invert(outer);
+  return back ? multiply(back, matrix) : undefined;
 }
 
 /**
@@ -5191,15 +5324,100 @@ function inBorderBox(
   part(right, top, x + w - right, bottom - top, true);
 }
 
-/** Whether a box's own background is a colour nothing shows through. */
+/**
+ * Whether a box's own background is a colour nothing shows through, over
+ * all of its border box: the colour is painted in the bottom layer's
+ * `background-clip`, and the backdrop is cut to the border box whatever
+ * that is (Filter Effects 2, 3), so a padding or a content box's colour
+ * leaves the backdrop under the border or the padding to be seen.
+ */
 function hidesBackdrop(style: ComputedStyle): boolean {
   const color = style.backgroundColor;
   if (isTransparent(color)) return false;
+  const clips = style.backgroundClips;
+  const clip = clips ? clips[clips.length - 1] : style.backgroundClip;
+  if (clip !== 'border-box' || (!clips && style.backgroundClipText)) {
+    return false;
+  }
   return alphaOf(inkColor(color as string, style.color)) === 1;
 }
 
+/** What `will-change` names that makes a backdrop root of its element, as a
+ *  value other than its initial one would (`backdropRootOf`). */
+const BACKDROP_ROOT_NAMES = new Set([
+  'filter',
+  '-webkit-filter',
+  'opacity',
+  'mask',
+  'mask-image',
+  'mask-border',
+  '-webkit-mask',
+  '-webkit-mask-image',
+  '-webkit-mask-box-image',
+  'clip-path',
+  '-webkit-clip-path',
+  'backdrop-filter',
+  '-webkit-backdrop-filter',
+  'mix-blend-mode',
+  'view-transition-name',
+]);
+
 /**
- * What is behind a box, filtered: the document painted from its canvas up
+ * The nearest box around `box` that is a backdrop root (Filter Effects 2,
+ * 3.1): one with a filter, an opacity under 1, a mask, a clip path, a
+ * backdrop filter of its own, a blend, a view transition name, or a
+ * `will-change` naming any of them. Its group is what the box's backdrop
+ * is read from, and nothing painted around it (`paintBackdropRoot`). Null
+ * where that is the root element, whose backdrop is the whole document,
+ * the canvas with it.
+ */
+function backdropRootOf(box: Box): Box | null {
+  for (let at = box.parent; at && at.parent; at = at.parent) {
+    if (at.el && isRootElement(at.el)) return null;
+    const style = at.style;
+    if (
+      style.opacity < 1 ||
+      style.filter !== null ||
+      style.backdropFilter !== null ||
+      style.clipPath !== null ||
+      style.mixBlendMode !== 'normal' ||
+      masked(style) ||
+      (style.viewTransitionName !== 'none' && style.viewTransitionName !== '')
+    ) {
+      return at;
+    }
+    if (style.willChange !== 0 && style.willChangeNames !== 'auto') {
+      for (const name of style.willChangeNames.split(',')) {
+        if (BACKDROP_ROOT_NAMES.has(name.trim())) return at;
+      }
+    }
+  }
+  return null;
+}
+
+/**
+ * What a backdrop root holds as its group is painted (`paintOwnBox`), and
+ * not the group's own effects — its opacity, filter, clip, mask and blend,
+ * which are the root's to apply to all of it, the backdrop among it.
+ */
+function paintBackdropRoot(
+  ctx: PaintContext,
+  root: Box,
+  options: PaintOptions,
+): void {
+  const was = painting;
+  painting = root;
+  try {
+    if (root.kind === 'inline') paintApart(ctx, root, options);
+    paintContent(ctx, root, options);
+  } finally {
+    painting = was;
+  }
+}
+
+/**
+ * What is behind a box, filtered: the document painted from its canvas —
+ * or what the backdrop root around the box holds (`backdropRootOf`) — up
  * to the box and no further (`BackdropPaint.until`, and `stoppingAt` for
  * what a later box draws from inside an earlier one's paint) over the
  * box's border box at (`x`, `y`) in the window, `w` by `h`, at a scale
@@ -5218,6 +5436,7 @@ function makeBackdrop(
   w: number,
   h: number,
   filter: { colours: string; blur: number },
+  at: PaintOptions,
 ): Backdrop | null {
   const root = bp.root;
   const k = Math.max(1, Math.floor(filter.blur / BACKDROP_PX));
@@ -5269,7 +5488,18 @@ function makeBackdrop(
     kept = store!.at(box.el ?? box, 'backdrop', box, outW, outH, key);
     if (kept.fresh || kept.reading) {
       for (const s of surfaces) s.destroy?.();
-      return readBackdrop(store!, kept, box, x, y, k, pad, outW, outH);
+      return readBackdrop(
+        store!,
+        kept,
+        box,
+        x,
+        y,
+        k,
+        pad,
+        outW,
+        outH,
+        filter.blur,
+      );
     }
   }
   const matrix: Matrix = [1 / k, 0, 0, 1 / k, -x / k, -y / k];
@@ -5279,20 +5509,45 @@ function makeBackdrop(
   // a draw that reaches past the surface is drawn where it is on it, which
   // is all a scaled image costs for
   const cropped = croppedTo(on, { x: 0, y: 0, width: across, height: down });
-  paintDocument(stoppingAt(cropped, until), bp.tree, {
-    ...root,
-    damage: { x, y, width: w, height: h },
-    matrix: root.matrix ? multiply(matrix, root.matrix) : matrix,
-    // what is kept from paint to paint is kept for the window's paint
-    sprites: null,
-    filters: null,
-    drawingKept: undefined,
-    // the canvas is behind the root's boxes, so it is behind the box: a
-    // page's white under `brightness(50%)` is grey (the window's ground
-    // is under the document and in no surface of it)
-    groundCanvas: true,
-    backdrop: { ...bp, until, matrix },
-  });
+  const through = root.matrix ? multiply(matrix, root.matrix) : matrix;
+  const holder = backdropRootOf(box);
+  if (holder) {
+    // what the backdrop root holds, painted as it is in its own group, and
+    // nothing of what is around it: the box is where the paint left it,
+    // in the window's coordinates
+    paintBackdropRoot(stoppingAt(cropped, until), holder, {
+      ...at,
+      originX: at.originX + (at.surfaceX ?? 0),
+      originY: at.originY + (at.surfaceY ?? 0),
+      surfaceX: undefined,
+      surfaceY: undefined,
+      damage: { x, y, width: w, height: h },
+      matrix: through,
+      clips: undefined,
+      skip: null,
+      hold: null,
+      ownPainted: undefined,
+      sprites: null,
+      filters: null,
+      drawingKept: undefined,
+      backdrop: { ...bp, until, matrix },
+    });
+  } else {
+    paintDocument(stoppingAt(cropped, until), bp.tree, {
+      ...root,
+      damage: { x, y, width: w, height: h },
+      matrix: through,
+      // what is kept from paint to paint is kept for the window's paint
+      sprites: null,
+      filters: null,
+      drawingKept: undefined,
+      // the canvas is behind the root's boxes, so it is behind the box: a
+      // page's white under `brightness(50%)` is grey (the window's ground
+      // is under the document and in no surface of it)
+      groundCanvas: true,
+      backdrop: { ...bp, until, matrix },
+    });
+  }
   on.restore();
   if (pad) {
     mirrorEdges(
@@ -5307,7 +5562,18 @@ function makeBackdrop(
     // the store destroys what it reads
     for (const s of surfaces) if (s !== padded) s.destroy?.();
     if (!store!.read(kept, padded, padded.getContext('2d'))) return null;
-    return readBackdrop(store!, kept, box, x, y, k, pad, outW, outH);
+    return readBackdrop(
+      store!,
+      kept,
+      box,
+      x,
+      y,
+      k,
+      pad,
+      outW,
+      outH,
+      filter.blur,
+    );
   }
   to.drawImage(padded, -pad, -pad);
   for (const s of surfaces) if (s !== out) s.destroy?.();
@@ -5340,17 +5606,15 @@ function readBackdrop(
   pad: number,
   outW: number,
   outH: number,
+  /** The blur's deviation in the window's pixels (`makeBackdrop`'s). */
+  deviation: number,
 ): Backdrop | null {
   if (!kept.raw) return null;
   const list = box.style.backdropFilter!.filter(
     (f) => f.fn !== 'blur' && f.fn !== 'drop-shadow' && f.fn !== 'opacity',
   );
   const colour = colourOf(list);
-  let blur2 = 0;
-  for (const f of box.style.backdropFilter!) {
-    if (f.fn === 'blur') blur2 += f.radius * f.radius;
-  }
-  const blur = Math.sqrt(blur2) / k;
+  const blur = deviation / k;
   const matrices = colour?.matrices ?? [];
   const surface = store.filtered(
     kept,
@@ -11521,6 +11785,53 @@ function documentIds(box: Box): Map<string, Element> | null {
  * by its own `clip-rule`, the first one's taken for all. Null for an id
  * that names no `<clipPath>`.
  */
+/** What a length in a `<clipPath>`'s `style` is read against: its user
+ *  units, with nothing around it to say more. */
+const CLIP_UNITS = {
+  em: 16,
+  rem: 16,
+  vw: 3,
+  vh: 1.5,
+  scale: 1,
+  effectiveZoom: 1,
+} as Parameters<typeof parseTransform>[1];
+
+/**
+ * A `<clipPath>`'s own transform: the `transform` property in its `style`,
+ * which a page's script sets (`clip.style.transform`), over its attribute,
+ * which is the property's presentation hint (CSS Masking 1, 8.2; CSS
+ * Transforms 1, 7). Read from the attribute alone, a clip a script scaled
+ * cut the box to the square it was before. Null for none.
+ */
+function clipTransformOf(source: Element): Matrix | null {
+  const style = source.attribs.style;
+  const m = style?.includes('transform')
+    ? /(?:^|;)\s*transform\s*:\s*([^;]*)/i.exec(style)
+    : null;
+  if (m) {
+    const list = parseTransform(
+      m[1].replace(/!\s*important\s*$/i, ''),
+      CLIP_UNITS,
+    );
+    if (list === null) return null;
+    if (list) {
+      return matrixOf(
+        {
+          transform: list,
+          translate: null,
+          rotate: null,
+          scale: null,
+          perspective: null,
+          motion: null,
+        } as Parameters<typeof matrixOf>[0],
+        0,
+        0,
+      );
+    }
+  }
+  return svgTransformMatrix(source.attribs.transform ?? '');
+}
+
 function clipSourceOf(
   box: Box,
   url: { id: string; scale: number },
@@ -11541,7 +11852,7 @@ function clipSourceOf(
   // the `<clipPath>`'s own transform, and each shape's within it, in its
   // user units (CSS Masking 1, 8.2): a polygon of a hundred units scaled by
   // `scale(0.01)` into a box's fractions was a hundred boxes wide
-  const own = svgTransformMatrix(source.attribs.transform ?? '');
+  const own = clipTransformOf(source);
   for (const child of source.children) {
     if (!(child as Element).attribs) continue;
     const el = child as Element;
@@ -19525,6 +19836,11 @@ function drawingFilterPainter(box: Box, options: PaintOptions): FilterPainter {
     };
     const store = options.filters;
     const t = ctx.getTransform?.();
+    if (!job.list.length) {
+      if (t && ctx.setTransform) drawnAlone(ctx, job, t, options, source);
+      else source(on);
+      return;
+    }
     if (!store || !options.surface || !ctx.drawImage || !t || !ctx.setTransform)
       return;
     const matrix: Matrix = [t.a, t.b, t.c, t.d, t.e, t.f];
@@ -19575,6 +19891,7 @@ function drawingFilterPainter(box: Box, options: PaintOptions): FilterPainter {
     if (
       job.list.length === 1 &&
       graphs.size === 1 &&
+      !job.blend &&
       !job.imageIds.length &&
       drawGraphed(
         ctx,
@@ -19733,9 +20050,105 @@ function drawingFilterPainter(box: Box, options: PaintOptions): FilterPainter {
     if (colour.alpha < 1 && typeof ctx.globalAlpha === 'number') {
       ctx.globalAlpha *= colour.alpha;
     }
+    const op = job.blend ? compositeOp(ctx, job.blend) : null;
+    if (op) ctx.globalCompositeOperation = op;
     ctx.drawImage(out, 0, 0, r.width, r.height, r.x, r.y, r.width, r.height);
     ctx.restore!();
   };
+}
+
+/**
+ * An element of a drawing that blends, unfiltered, or a group that keeps
+ * what blends in it to itself (`DrawingFilter`'s `blend` and `isolate`):
+ * drawn alone on a surface around its box, in the device pixels its user
+ * space is drawn at, and the surface drawn over what is under it with its
+ * mode, at the opacity the group around its object has. What blends in a
+ * group drawn so is drawn on the group's surface, and meets what the group
+ * drew before it and nothing behind the group (CSS Compositing 1, 3.3). A
+ * surface is the box a tenth wider each way, as a filter's region is where
+ * it says none, and some pixels more for a stroke, which no box holds.
+ * Drawn as it is where the context takes no such mode, or no surface is to
+ * be had: the headless mock.
+ */
+function drawnAlone(
+  ctx: PaintContext & {
+    setTransform?(
+      a: number,
+      b: number,
+      c: number,
+      d: number,
+      e: number,
+      f: number,
+    ): void;
+  },
+  job: DrawingFilter,
+  t: { a: number; b: number; c: number; d: number; e: number; f: number },
+  options: PaintOptions,
+  source: (on: unknown) => void,
+): void {
+  const op = job.blend ? compositeOp(ctx, job.blend) : null;
+  if ((job.blend && !op) || !options.surface || !ctx.drawImage) {
+    source(ctx);
+    return;
+  }
+  const b = drawingBox(job, options) ?? {
+    x: 0,
+    y: 0,
+    width: job.viewport[0],
+    height: job.viewport[1],
+  };
+  const m = mapRect(
+    [t.a, t.b, t.c, t.d, t.e, t.f],
+    b.x - b.width * 0.1,
+    b.y - b.height * 0.1,
+    b.width * 1.2,
+    b.height * 1.2,
+  );
+  const STROKE_PX = 16;
+  let x0 = Math.floor(m.x) - STROKE_PX;
+  let y0 = Math.floor(m.y) - STROKE_PX;
+  let x1 = Math.ceil(m.x + m.width) + STROKE_PX;
+  let y1 = Math.ceil(m.y + m.height) + STROKE_PX;
+  const damage = options.damage;
+  if (damage) {
+    x0 = Math.max(x0, Math.floor(damage.x));
+    y0 = Math.max(y0, Math.floor(damage.y));
+    x1 = Math.min(x1, Math.ceil(damage.x + damage.width));
+    y1 = Math.min(y1, Math.ceil(damage.y + damage.height));
+  }
+  const w = x1 - x0;
+  const h = y1 - y0;
+  if (!(w > 0 && h > 0)) return;
+  if (w > RASTER_SIDE || h > RASTER_SIDE || w * h > RASTER_LIMIT) {
+    source(ctx);
+    return;
+  }
+  const surface = options.surface(w, h);
+  if (!surface) {
+    source(ctx);
+    return;
+  }
+  try {
+    const sctx = surface.getContext('2d') as PaintContext & {
+      setTransform?(
+        a: number,
+        b: number,
+        c: number,
+        d: number,
+        e: number,
+        f: number,
+      ): void;
+    };
+    sctx.setTransform?.(t.a, t.b, t.c, t.d, t.e - x0, t.f - y0);
+    source(sctx);
+    ctx.save!();
+    ctx.setTransform!(1, 0, 0, 1, 0, 0);
+    if (op) ctx.globalCompositeOperation = op;
+    ctx.drawImage(surface, 0, 0, w, h, x0, y0, w, h);
+    ctx.restore!();
+  } finally {
+    surface.destroy?.();
+  }
 }
 
 /**

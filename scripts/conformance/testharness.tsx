@@ -61,7 +61,7 @@ import {
 import { join } from 'node:path';
 import { PNG } from 'pngjs';
 import React, { useEffect, useLayoutEffect, useRef, useState } from 'react';
-import { ThemeProvider } from 'react-x11';
+import { ThemeProvider, loadFont } from 'react-x11';
 import { act, renderX11 } from 'react-x11/test';
 import type { RenderX11Result } from 'react-x11/test';
 import type { Element } from 'domhandler';
@@ -166,6 +166,44 @@ const FALLBACK_FONT = [
   '/usr/share/fonts/opentype/noto/NotoSansCJK-Regular.ttc',
 ].find((file) => existsSync(file));
 if (FALLBACK_FONT) FONTS['Arial Unicode MS'] = FALLBACK_FONT;
+/** The generic families' bold, italic and bold italic faces, which a
+ *  browser's standard fonts have: with the regular face alone, text set
+ *  bold was the regular, and italic the upright, so a page that asks for
+ *  either under `font-synthesis: none` drew what it would have drawn
+ *  without (WPT's standard-font-family-*, test-synthetic-italic). The four
+ *  of each are registered with `loadFont` under the generic's own name: a
+ *  name registered so is matched among its registered faces, ahead of the
+ *  alias `renderX11` made, so the regular is registered again with them.
+ *  And `system-ui`, a browser's user interface font, is the sans-serif's
+ *  faces: with none, a list that named it went on to the next family, as
+ *  though it were not there (WPT's system-ui, system-ui-ar, -ur). */
+type Face = [family: string, file: string, weight: number, style: string];
+const facesOf = (
+  family: string,
+  file: (face: 'Regular' | 'Bold' | 'Italic' | 'BoldItalic') => string,
+): Face[] => [
+  [family, file('Regular'), 400, 'normal'],
+  [family, file('Bold'), 700, 'normal'],
+  [family, file('Italic'), 400, 'italic'],
+  [family, file('BoldItalic'), 700, 'italic'],
+];
+/** Times New Roman Bold Italic.ttf, and Times New Roman.ttf for the
+ *  regular. */
+const macFile = (stem: string) => (face: string) =>
+  `${MAC}/${stem}${face === 'Regular' ? '' : ` ${face.replace('BoldItalic', 'Bold Italic')}`}.ttf`;
+const FACES: Face[] = existsSync(LIBERATION)
+  ? [
+      ...facesOf('serif', (f) => `${LIBERATION}/LiberationSerif-${f}.ttf`),
+      ...facesOf('sans-serif', (f) => `${LIBERATION}/LiberationSans-${f}.ttf`),
+      ...facesOf('monospace', (f) => `${LIBERATION}/LiberationMono-${f}.ttf`),
+      ...facesOf('system-ui', (f) => `${LIBERATION}/LiberationSans-${f}.ttf`),
+    ]
+  : [
+      ...facesOf('serif', macFile('Times New Roman')),
+      ...facesOf('sans-serif', macFile('Arial')),
+      ...facesOf('monospace', macFile('Courier New')),
+      ...facesOf('system-ui', macFile('Arial')),
+    ];
 
 const PALETTE = {
   text: '#000000',
@@ -1138,6 +1176,18 @@ async function show(element: React.ReactElement | null): Promise<void> {
           height: HEIGHT,
           fonts: FONTS,
         });
+    if (!process.env.WPT_NATIVE) {
+      // all four or none, or the regular alone is the family
+      const faces = FACES.filter(([, file]) => existsSync(file));
+      for (const [family, file, weight, style] of faces) {
+        if (faces.filter(([f]) => f === family).length < 4) continue;
+        loadFont(harness.app as Parameters<typeof loadFont>[0], file, {
+          family,
+          weight,
+          style,
+        });
+      }
+    }
   }
   const rendered = harness;
   if (restless) {

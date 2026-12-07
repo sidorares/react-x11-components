@@ -116,6 +116,10 @@ export interface CompiledFilter {
    *  source, a region's height apart, in this order (`runGraph`): the ids
    *  they name. */
   stacked?: string[];
+  /** What each `feImage` that names an image shows, by its `href`: the
+   *  image fitted into its subregion, the filter region's size
+   *  (`feImagePixels`). */
+  images?: ReadonlyMap<string, StraightPixels>;
 }
 
 const STANDARD = new Set([
@@ -2658,4 +2662,97 @@ export function filterGraphOf(compiled: CompiledFilter): FilterGraph | null {
     // later primitive makes opaque, which lighting makes (appkit#143)
     ...(lit ? { precision: 'float' as const } : {}),
   };
+}
+
+/**
+ * An image an `feImage` names, drawn into its subregion as its
+ * `preserveAspectRatio` places it (Filter Effects 1, 9.15; SVG 2, 8.6): a
+ * plane the filter region's size, straight RGBA, transparent outside the
+ * subregion and outside the image. Sampled at each pixel's centre between
+ * the four pixels nearest it.
+ */
+export function feImagePixels(
+  prim: CompiledPrimitive,
+  region: DeviceRect,
+  image: StraightPixels,
+): StraightPixels {
+  const W = region.width;
+  const H = region.height;
+  const data = new Uint8ClampedArray(W * H * 4);
+  const out = { width: W, height: H, data };
+  const iw = image.width;
+  const ih = image.height;
+  const sub = prim.sub;
+  if (!(iw > 0 && ih > 0 && sub.width > 0 && sub.height > 0)) return out;
+  // where the image's corner and its scale along each axis put it
+  const words = String(prim.params.fit ?? 'xMidYMid meet')
+    .trim()
+    .split(/\s+/)
+    .filter((w) => w !== 'defer');
+  const align = words[0] ?? 'xMidYMid';
+  let sx = sub.width / iw;
+  let sy = sub.height / ih;
+  let ox = sub.x;
+  let oy = sub.y;
+  if (align !== 'none') {
+    const s = words[1] === 'slice' ? Math.max(sx, sy) : Math.min(sx, sy);
+    sx = sy = s;
+    const spareX = sub.width - iw * s;
+    const spareY = sub.height - ih * s;
+    ox += align.includes('xMid')
+      ? spareX / 2
+      : align.includes('xMax')
+        ? spareX
+        : 0;
+    oy += align.includes('YMid')
+      ? spareY / 2
+      : align.includes('YMax')
+        ? spareY
+        : 0;
+  }
+  const from = image.data;
+  const x0 = Math.max(sub.x, region.x);
+  const x1 = Math.min(sub.x + sub.width, region.x + W);
+  const y0 = Math.max(sub.y, region.y);
+  const y1 = Math.min(sub.y + sub.height, region.y + H);
+  for (let y = y0; y < y1; y += 1) {
+    const v = (y + 0.5 - oy) / sy;
+    if (v < 0 || v >= ih) continue;
+    const fy = Math.max(0, Math.min(ih - 1, v - 0.5));
+    const ya = Math.floor(fy);
+    const yb = Math.min(ih - 1, ya + 1);
+    const ty = fy - ya;
+    for (let x = x0; x < x1; x += 1) {
+      const u = (x + 0.5 - ox) / sx;
+      if (u < 0 || u >= iw) continue;
+      const fx = Math.max(0, Math.min(iw - 1, u - 0.5));
+      const xa = Math.floor(fx);
+      const xb = Math.min(iw - 1, xa + 1);
+      const tx = fx - xa;
+      // the four pixels' weights, and their colours premultiplied between
+      // them, as an image is resampled
+      const ia = (ya * iw + xa) * 4;
+      const ib = (ya * iw + xb) * 4;
+      const ic = (yb * iw + xa) * 4;
+      const id = (yb * iw + xb) * 4;
+      const wa = (1 - tx) * (1 - ty) * from[ia + 3];
+      const wb = tx * (1 - ty) * from[ib + 3];
+      const wc = (1 - tx) * ty * from[ic + 3];
+      const wd = tx * ty * from[id + 3];
+      const a = wa + wb + wc + wd;
+      const o = ((y - region.y) * W + (x - region.x)) * 4;
+      data[o + 3] = Math.round(a);
+      if (a <= 0) continue;
+      for (let ch = 0; ch < 3; ch += 1) {
+        data[o + ch] = Math.round(
+          (from[ia + ch] * wa +
+            from[ib + ch] * wb +
+            from[ic + ch] * wc +
+            from[id + ch] * wd) /
+            a,
+        );
+      }
+    }
+  }
+  return out;
 }
