@@ -10783,6 +10783,13 @@ browser has it (`knownPseudo`: `VENDOR_ELEMENTS`, `VENDOR_CLASSES`), but for a
 `::-webkit-` pseudo-element, which is one whatever it names and matches nothing
 (the Compat Standard), so a list with one in it stands and a page's query of one
 answers nothing; `:-khtml-drag` takes its list with it.
+**An `@page` block is read by the host's `page` kind** (`pageDeclarations`,
+`withPageDeclaration`), never by `declarationsIn`: `size` is a property as well
+as a descriptor, and as a property it takes no page size, so a block read as a
+style rule's drops `size: a4`. An insert the sheet's `insertRule` hands to the
+host checks its rule first (`oneRule`) only for the at-rules it names, `@page`
+and the page-margin rules among them: **an at-rule `droppedRule` refuses joins
+that list**, or `insertRule` takes what `cssRules` will not list.
 
 **A rule list is kept, and its rules with it** (`syncRules`, `detachRule`).
 Rules are their texts, made into objects as a page reads them, and a list
