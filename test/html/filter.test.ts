@@ -1571,6 +1571,46 @@ test("a box's backdrop holds the backdrop of a box with one painted before it, m
   );
 });
 
+test("a box's backdrop is read from the nearest backdrop root around it, and nothing painted outside that", async (t: TestContext) => {
+  if (!FONTS) return t.skip('no font files for the in-process server');
+  // Filter Effects 2, 3.1: an opacity under 1, a filter, a clip path, a
+  // blend or a will-change naming one makes a backdrop root, and what the
+  // box's filter reads is what the root's group has drawn up to the box.
+  // Read from the whole document, the cyan around each root came out red
+  // (WPT's backdrop-filter-backdrop-root-*)
+  const cell = (style: string, top: number) =>
+    `<div style="position:absolute;left:0;top:${top}px;width:20px;` +
+    `height:20px;background:#008000;${style}">` +
+    '<div style="position:absolute;left:20px;top:0;width:20px;' +
+    'height:20px;backdrop-filter:invert(1)"></div></div>';
+  const result = await drawn(
+    '<style>body { margin: 0 } #c { position: relative; width: 60px;' +
+      ' height: 140px; background: #00ffff }</style><div id="c">' +
+      cell('', 0) +
+      cell('opacity:0.8', 20) +
+      cell('will-change:opacity', 40) +
+      cell('filter:invert(0)', 60) +
+      cell('clip-path:inset(-100px)', 80) +
+      cell('mix-blend-mode:multiply', 100) +
+      '</div>',
+  );
+  const ctx = result.ctx;
+  await waitForPixel(ctx, 30, 10, '#ff0000', {
+    message: 'no root but the document: its cyan, inverted',
+  });
+  for (const [y, what] of [
+    [30, 'an opacity'],
+    [50, 'a will-change'],
+    [70, 'a filter'],
+    [90, 'a clip path'],
+    [110, 'a blend'],
+  ] as const) {
+    await waitForPixel(ctx, 30, y, '#00ffff', {
+      message: `under ${what}, nothing the root drew there to invert`,
+    });
+  }
+});
+
 test('a share of the effect is no more than all of it, and a math function below nought is nought', () => {
   // Filter Effects 1, 13.1, and CSS Values 4, 10.12
   const ctx = { em: 16, rem: 16, vw: 1, vh: 1, scale: 1 };

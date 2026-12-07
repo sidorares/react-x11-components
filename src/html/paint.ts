@@ -5108,7 +5108,7 @@ function paintBackdrop(
   const sy = options.surfaceY ?? 0;
   let made = bp.made.get(box);
   if (made === undefined) {
-    made = makeBackdrop(box, bp, x + sx, y + sy, w, h, filter);
+    made = makeBackdrop(box, bp, x + sx, y + sy, w, h, filter, options);
     bp.made.set(box, made);
   }
   if (!made) return;
@@ -5198,8 +5198,82 @@ function hidesBackdrop(style: ComputedStyle): boolean {
   return alphaOf(inkColor(color as string, style.color)) === 1;
 }
 
+/** What `will-change` names that makes a backdrop root of its element, as a
+ *  value other than its initial one would (`backdropRootOf`). */
+const BACKDROP_ROOT_NAMES = new Set([
+  'filter',
+  '-webkit-filter',
+  'opacity',
+  'mask',
+  'mask-image',
+  'mask-border',
+  '-webkit-mask',
+  '-webkit-mask-image',
+  '-webkit-mask-box-image',
+  'clip-path',
+  '-webkit-clip-path',
+  'backdrop-filter',
+  '-webkit-backdrop-filter',
+  'mix-blend-mode',
+  'view-transition-name',
+]);
+
 /**
- * What is behind a box, filtered: the document painted from its canvas up
+ * The nearest box around `box` that is a backdrop root (Filter Effects 2,
+ * 3.1): one with a filter, an opacity under 1, a mask, a clip path, a
+ * backdrop filter of its own, a blend, a view transition name, or a
+ * `will-change` naming any of them. Its group is what the box's backdrop
+ * is read from, and nothing painted around it (`paintBackdropRoot`). Null
+ * where that is the root element, whose backdrop is the whole document,
+ * the canvas with it.
+ */
+function backdropRootOf(box: Box): Box | null {
+  for (let at = box.parent; at && at.parent; at = at.parent) {
+    if (at.el && isRootElement(at.el)) return null;
+    const style = at.style;
+    if (
+      style.opacity < 1 ||
+      style.filter !== null ||
+      style.backdropFilter !== null ||
+      style.clipPath !== null ||
+      style.mixBlendMode !== 'normal' ||
+      masked(style) ||
+      (style.viewTransitionName !== 'none' && style.viewTransitionName !== '')
+    ) {
+      return at;
+    }
+    if (style.willChange !== 0 && style.willChangeNames !== 'auto') {
+      for (const name of style.willChangeNames.split(',')) {
+        if (BACKDROP_ROOT_NAMES.has(name.trim())) return at;
+      }
+    }
+  }
+  return null;
+}
+
+/**
+ * What a backdrop root holds as its group is painted (`paintOwnBox`), and
+ * not the group's own effects — its opacity, filter, clip, mask and blend,
+ * which are the root's to apply to all of it, the backdrop among it.
+ */
+function paintBackdropRoot(
+  ctx: PaintContext,
+  root: Box,
+  options: PaintOptions,
+): void {
+  const was = painting;
+  painting = root;
+  try {
+    if (root.kind === 'inline') paintApart(ctx, root, options);
+    paintContent(ctx, root, options);
+  } finally {
+    painting = was;
+  }
+}
+
+/**
+ * What is behind a box, filtered: the document painted from its canvas —
+ * or what the backdrop root around the box holds (`backdropRootOf`) — up
  * to the box and no further (`BackdropPaint.until`, and `stoppingAt` for
  * what a later box draws from inside an earlier one's paint) over the
  * box's border box at (`x`, `y`) in the window, `w` by `h`, at a scale
@@ -5218,6 +5292,7 @@ function makeBackdrop(
   w: number,
   h: number,
   filter: { colours: string; blur: number },
+  at: PaintOptions,
 ): Backdrop | null {
   const root = bp.root;
   const k = Math.max(1, Math.floor(filter.blur / BACKDROP_PX));
@@ -5279,20 +5354,45 @@ function makeBackdrop(
   // a draw that reaches past the surface is drawn where it is on it, which
   // is all a scaled image costs for
   const cropped = croppedTo(on, { x: 0, y: 0, width: across, height: down });
-  paintDocument(stoppingAt(cropped, until), bp.tree, {
-    ...root,
-    damage: { x, y, width: w, height: h },
-    matrix: root.matrix ? multiply(matrix, root.matrix) : matrix,
-    // what is kept from paint to paint is kept for the window's paint
-    sprites: null,
-    filters: null,
-    drawingKept: undefined,
-    // the canvas is behind the root's boxes, so it is behind the box: a
-    // page's white under `brightness(50%)` is grey (the window's ground
-    // is under the document and in no surface of it)
-    groundCanvas: true,
-    backdrop: { ...bp, until, matrix },
-  });
+  const through = root.matrix ? multiply(matrix, root.matrix) : matrix;
+  const holder = backdropRootOf(box);
+  if (holder) {
+    // what the backdrop root holds, painted as it is in its own group, and
+    // nothing of what is around it: the box is where the paint left it,
+    // in the window's coordinates
+    paintBackdropRoot(stoppingAt(cropped, until), holder, {
+      ...at,
+      originX: at.originX + (at.surfaceX ?? 0),
+      originY: at.originY + (at.surfaceY ?? 0),
+      surfaceX: undefined,
+      surfaceY: undefined,
+      damage: { x, y, width: w, height: h },
+      matrix: through,
+      clips: undefined,
+      skip: null,
+      hold: null,
+      ownPainted: undefined,
+      sprites: null,
+      filters: null,
+      drawingKept: undefined,
+      backdrop: { ...bp, until, matrix },
+    });
+  } else {
+    paintDocument(stoppingAt(cropped, until), bp.tree, {
+      ...root,
+      damage: { x, y, width: w, height: h },
+      matrix: through,
+      // what is kept from paint to paint is kept for the window's paint
+      sprites: null,
+      filters: null,
+      drawingKept: undefined,
+      // the canvas is behind the root's boxes, so it is behind the box: a
+      // page's white under `brightness(50%)` is grey (the window's ground
+      // is under the document and in no surface of it)
+      groundCanvas: true,
+      backdrop: { ...bp, until, matrix },
+    });
+  }
   on.restore();
   if (pad) {
     mirrorEdges(
