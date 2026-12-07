@@ -2323,19 +2323,27 @@ function layoutDocumentPass(
   // positioned against something outside that box
   let positionedRight = -Infinity;
   let fixed: Box[] | null = null;
+  for (const { box } of ctx.positioned) {
+    if (box.style.position === 'fixed' && fixedToViewport(box))
+      (fixed ??= []).push(box);
+  }
+  // and not one in a box fixed to the viewport, which goes with that box
+  // wherever the viewport is scrolled to (CSS Overflow 3, 2.2): Sage's
+  // journals keep an off-canvas panel fixed a window tall, its tabs a
+  // window tall each and headed by `sr-only` headings, absolute, 4,000px
+  // down it, and every article ran on into a page of blank for them
+  const atViewport = (box: Box): boolean =>
+    fixed !== null && drawnAtViewport(box);
   // and the ones in the blocks it kept, which no box fixed to the viewport
   // is among (`reuseBlockers`)
   for (const box of ctx.keptPositioned ?? []) {
     if (box.style.position === 'fixed' || clipsFor(box, root).length) continue;
-    if (inkOnly(box)) continue;
+    if (inkOnly(box) || atViewport(box)) continue;
     bottom = Math.max(bottom, OUT_OF_FLOW_REACH.get(box) ?? box.y + box.height);
   }
   for (const { box } of ctx.positioned) {
-    if (box.style.position === 'fixed') {
-      if (fixedToViewport(box)) (fixed ??= []).push(box);
-      continue;
-    }
-    if (clipsFor(box, root).length || inkOnly(box)) continue;
+    if (box.style.position === 'fixed') continue;
+    if (clipsFor(box, root).length || inkOnly(box) || atViewport(box)) continue;
     positionedRight = Math.max(positionedRight, box.x + box.width);
     // and what it holds, where it does not clip it: a page set in an
     // absolute wrapper 497px tall runs on below it, and the document with

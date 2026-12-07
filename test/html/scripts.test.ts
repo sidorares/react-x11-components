@@ -11564,6 +11564,32 @@ test('a focused element that is disabled or hidden keeps the focus until the ren
   );
 });
 
+test('the focus fixup blurs what an animation frame callback hid in that same rendering update, without waiting for the document to be drawn again (HTML 8.1.7.3)', async () => {
+  // the stop that has the focus goes with a render of the document, which a
+  // frame does not wait for: the fixup asks the element itself, so the blur
+  // is told in the task the callback ran in, before any later one
+  const doc = await hosted(
+    `<button id="b">b</button><p id="out"></p><script>
+       var inFrame = false;
+       b.addEventListener('blur', function () {
+         out.textContent = (inFrame ? 'in its frame' : 'later') + ' ' +
+           (document.activeElement.id || document.activeElement.localName);
+       });
+       window.hide = function () {
+         b.focus();
+         requestAnimationFrame(function () {
+           inFrame = true;
+           setTimeout(function () { inFrame = false; });
+           b.hidden = true;
+         });
+       };
+     </script>`,
+  );
+  await settle();
+  await act(() => doc.run('hide()'));
+  assert.equal(await settled(doc, 'out', (t) => t !== ''), 'in its frame body');
+});
+
 test('Tab goes on from the element a fragment navigation scrolled to (HTML 7.4.6.4)', async () => {
   // scrolling to the fragment moves the sequential focus navigation
   // starting point to its target, whatever was pressed to get there: WPT's
@@ -17674,6 +17700,39 @@ test("a <link>'s sheet lists the rules it brought in, and a rule inserted into i
   );
   for (let i = 0; i < 20 && !doc.text('out'); i += 1) await settle(20);
   assert.equal(doc.text('out'), '2 | p | 0px | 3 | i');
+});
+
+test("a rule inserted into a <link>'s sheet styles the document, and one deleted from it stops, until a new href brings another sheet", async () => {
+  // bom.gov.au's MetEye timeline sizes its days with `insertRule` into
+  // `document.styleSheets[0]`, which is the page's first `<link>`: with the
+  // rule kept in the CSSOM alone, each day was a float as wide as its label
+  const doc = await hosted(
+    '<html><head><link id="l" rel="stylesheet" href="a.css"></head>' +
+      '<body><ul><li id="day" class="day"><span>Mon</span></li></ul>' +
+      '<p id="p">x</p><p id="out"></p><script>' +
+      'var $ = function (id) { return document.getElementById(id) }, r = [];' +
+      "var read = function () { r.push(Math.round($('day').getBoundingClientRect().width), getComputedStyle($('p')).color) };" +
+      "onload = function () { var s = $('l').sheet;" +
+      "  s.insertRule('li.day { width: 50% }', s.cssRules.length);" +
+      '  s.deleteRule(0);' +
+      '  setTimeout(function () { read();' +
+      "    $('l').onload = function () { read(); $('out').textContent = r.join(' ') };" +
+      "    $('l').href = 'b.css' }, 0) };" +
+      '</script></body></html>',
+    {
+      sheets: {
+        'a.css':
+          'p { color: red }\nul { width: 200px; margin: 0; padding: 0 } li { float: left }',
+        'b.css':
+          'ul { width: 200px; margin: 0; padding: 0 } li { float: left; width: 30px }',
+      },
+    },
+  );
+  assert.equal(
+    await settled(doc, 'out', (t) => t !== ''),
+    '100 rgb(45, 52, 54) 30 rgb(45, 52, 54)',
+    doc.logs.join('\n'),
+  );
 });
 
 test('an empty <style>, and a <link> to an empty sheet, tell their load as any sheet does', async () => {
