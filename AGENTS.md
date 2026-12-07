@@ -8253,12 +8253,14 @@ per width, and the same layer hands a run the list with its width's name
 first. The slant is the same story: to an engine a face is upright or
 slanted, and CSS tells an italic face from an oblique one, trying an
 oblique face for an italic only where `font-synthesis-style` is not
-`oblique-only` (`SLANT_ORDER`, `slantOf`). So a family with an oblique face
+`oblique-only` (`slantDistance`, `slantOf`). So a family with an oblique face
 is registered a name per width and slant, and a run whose slant its `style`
 cannot say carries it as `slant`, in `RUN_FIELDS` as `stretch` is. **Anything
 that matches a face of the document's asks `bestFace` with a `Slant`**, or an
 italic under `oblique-only` is set in the oblique face, and an oblique in the
 italic one.
+Among oblique faces the angle decides, an upright face being one of 0deg, so an oblique falls back through the smaller angles to the upright before an italic, and an upright to the obliques before an italic (csswg-drafts#9389).
+So **anything that matches a face hands `bestFace` the angle too**, as `setting`, `note` and `arrivals` do, or the face a style is set in is not the one that was loaded for it; and an upright that fell to an oblique face sets its `slnt` at the angle of its rule nearest 0deg (`slantAxes`).
 A page's `font-variation-settings` is the run's own `variations` from the start (`runFor`), in any family, since it is what the page asked of whatever font sets the text, and one object a value (`variationSettingsOf`).
 Where a face of the document's has a point of its own, the page's axes go over it (`overSetting`), as CSS Fonts 4, 7.7 applies them last, and the pair is one object too.
 So **anything new that sets a run's `variations` keeps it an object a value**, as both of these do, or a paragraph is set a run a word.
