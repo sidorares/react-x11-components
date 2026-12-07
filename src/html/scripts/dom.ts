@@ -19209,6 +19209,14 @@ export function installDom(
         frameTimer(fn, ms, args, false, 'setTimeout'),
       setInterval: (fn: Any, ms?: Any, ...args: Any[]) =>
         frameTimer(fn, ms, args, true, 'setInterval'),
+      // and its idle callbacks are its document's, which a removed frame's
+      // window asks for and never hears
+      requestIdleCallback: function requestIdleCallback(fn: Any) {
+        return requestIdle(fn, arguments[1], owner);
+      },
+      cancelIdleCallback: function cancelIdleCallback(handle: Any) {
+        cancelIdle(handle);
+      },
       // its `scrollTo`, `scroll` and `scrollBy` scroll its own view (below)
       matchMedia: (query: Any) => mediaListIn(view, query),
       requestAnimationFrame: (fn: Any) => {
@@ -35521,6 +35529,10 @@ export function installDom(
       level: number;
       page: boolean;
       owner: TimerOwner | null;
+      /** Its timeout, and when it is next due on the page's clock, which
+       *  an idle period ends before (`idlePeriod`). */
+      ms: number;
+      due: number;
     }
   >();
   /**
@@ -35547,13 +35559,194 @@ export function installDom(
     const level = page ? timerLevel + 1 : 0;
     let timeout = Math.max(0, Number(ms) || 0);
     if (level > 5 && timeout < 4) timeout = 4;
-    timers.set(id, { fn, args, repeat, level, page, owner });
+    timers.set(id, {
+      fn,
+      args,
+      repeat,
+      level,
+      page,
+      owner,
+      ms: timeout,
+      due: now() + timeout,
+    });
     call('timer', id, timeout, repeat);
     return id;
   };
   const clearTimer = (id: Any): void => {
     if (!timers.delete(Number(id))) return;
     call('clearTimer', Number(id));
+  };
+
+  // --- idle callbacks (`requestIdleCallback`; HTML 8.1.7.3, "start an idle
+  // period") ------------------------------------------------------------
+  //
+  // An idle period starts once no timer of the page's is due within
+  // `IDLE_GAP_MS`: a page running task after task has none, and a callback
+  // waits for it, or for its timeout. The period's deadline is at most
+  // `IDLE_MAX_MS` away, and no later than the page's next timer or, where a
+  // frame is wanted, the next frame. A period runs the callbacks asked for
+  // before it began, in order, while there is time left; those asked for
+  // during it wait for the next ("run the idle callbacks"). A callback whose
+  // timeout passed while the page was busy runs as its timeout's task would
+  // have, though the period got to it first.
+  const IDLE_MAX_MS = 50;
+  const IDLE_GAP_MS = 5;
+  const IDLE_FRAME_MS = 16;
+  interface IdleRequest {
+    fn: Any;
+    owner: TimerOwner | null;
+    /** When its timeout runs it, on the page's clock; Infinity for none. */
+    timeoutAt: number;
+    /** The task that runs it at its timeout, or 0. */
+    timer: number;
+  }
+  const idleRequests = new Map<number, IdleRequest>();
+  let idleSeq = 0;
+  /** The task that starts the next idle period, or 0. */
+  let idleTask = 0;
+  /** A deadline's: when its period started, or, for a callback its
+   *  timeout ran, when that was, which is its deadline. */
+  const idleDeadlines = new WeakMap<
+    object,
+    { start: number; didTimeout: boolean }
+  >();
+  /** The deadline of an idle period that started at `start`, worked out as
+   *  it is asked (requestidlecallback, 5.3, "get deadline"): its end, the
+   *  page's next timer and, where a frame is wanted, the next frame, so a
+   *  timer or a frame the callback asks for shortens it. */
+  const idleDeadlineOf = (start: number): number => {
+    let deadline = start + IDLE_MAX_MS;
+    for (const timer of timers.values()) {
+      if (timer.page && timer.due < deadline) deadline = timer.due;
+    }
+    if (frameCallbacks.size)
+      deadline = Math.min(deadline, now() + IDLE_FRAME_MS);
+    return deadline;
+  };
+  /** `IdleDeadline` (requestidlecallback, 4): a callback's argument. */
+  class IdleDeadline {
+    timeRemaining(): number {
+      const state = idleDeadlines.get(this);
+      if (!state) {
+        throw new TypeError(
+          "Failed to execute 'timeRemaining' on 'IdleDeadline': Illegal invocation",
+        );
+      }
+      if (state.didTimeout) return Math.max(0, state.start - now());
+      return Math.max(0, idleDeadlineOf(state.start) - now());
+    }
+    get didTimeout(): boolean {
+      const state = idleDeadlines.get(this);
+      if (!state) {
+        throw new TypeError(
+          "Failed to read the 'didTimeout' property from 'IdleDeadline': Illegal invocation",
+        );
+      }
+      return state.didTimeout;
+    }
+  }
+  /** Run one callback, out of the list, with its deadline: not where its
+   *  window's document is no longer fully active (HTML 8.6), as a removed
+   *  frame's window is not. */
+  const runIdle = (
+    handle: number,
+    request: IdleRequest,
+    start: number,
+    didTimeout: boolean,
+  ): void => {
+    idleRequests.delete(handle);
+    if (request.timer) clearTimer(request.timer);
+    if (request.owner && !request.owner.live()) return;
+    const argument = Object.create(IdleDeadline.prototype);
+    idleDeadlines.set(argument, { start, didTimeout });
+    // with no this, as Web IDL invokes a callback function
+    try {
+      reflectApply(request.fn, undefined, [argument]);
+    } catch (error) {
+      report(error);
+    }
+  };
+  /** When the next idle period starts: a task soon, which looks again. */
+  const wantIdle = (): void => {
+    if (idleTask || !idleRequests.size) return;
+    idleTask = setTimer(idlePeriod, 1, [], false);
+  };
+  const idlePeriod = (): void => {
+    idleTask = 0;
+    if (!idleRequests.size) return;
+    const start = now();
+    // the page's next timer, and the next frame where one is wanted
+    let next = Infinity;
+    for (const timer of timers.values()) {
+      if (timer.page && timer.due < next) next = timer.due;
+    }
+    if (next - start < IDLE_GAP_MS) {
+      // busy: a callback whose timeout has passed runs now all the same,
+      // as its timeout's task would have; the rest wait
+      for (const [handle, request] of [...idleRequests]) {
+        if (request.timeoutAt <= start) runIdle(handle, request, now(), true);
+      }
+      idleTask = setTimer(
+        idlePeriod,
+        Math.max(1, Math.min(IDLE_MAX_MS, next - start + 1)),
+        [],
+        false,
+      );
+      return;
+    }
+    // the callbacks asked for before the period began, while it lasts
+    for (const [handle, request] of [...idleRequests]) {
+      if (!idleRequests.has(handle)) continue;
+      const at = now();
+      if (request.timeoutAt <= at) runIdle(handle, request, at, true);
+      else if (at < idleDeadlineOf(start)) {
+        runIdle(handle, request, start, false);
+      } else break;
+    }
+    wantIdle();
+  };
+  /** `requestIdleCallback`, for the window `owner` stands for or the
+   *  realm's own. */
+  const requestIdle = (
+    fn: Any,
+    options: Any,
+    owner: TimerOwner | null,
+  ): number => {
+    if (typeof fn !== 'function') {
+      throw new TypeError(
+        "Failed to execute 'requestIdleCallback' on 'Window': The callback provided as parameter 1 is not a function.",
+      );
+    }
+    const handle = ++idleSeq;
+    const timeout = Math.max(0, Number(options?.timeout) || 0);
+    const request: IdleRequest = {
+      fn,
+      owner,
+      timeoutAt: timeout > 0 ? now() + timeout : Infinity,
+      timer: 0,
+    };
+    if (timeout > 0) {
+      request.timer = setTimer(
+        () => {
+          request.timer = 0;
+          if (idleRequests.get(handle) === request) {
+            runIdle(handle, request, now(), true);
+          }
+        },
+        timeout,
+        [],
+        false,
+      );
+    }
+    idleRequests.set(handle, request);
+    wantIdle();
+    return handle;
+  };
+  const cancelIdle = (handle: Any): void => {
+    const request = idleRequests.get(Number(handle));
+    if (!request) return;
+    idleRequests.delete(Number(handle));
+    if (request.timer) clearTimer(request.timer);
   };
 
   // The page's `FinalizationRegistry`: its cleanup runs through a timer
@@ -58381,15 +58574,44 @@ export function installDom(
   define('clearInterval', clearTimer);
   define('requestAnimationFrame', requestFrame);
   define('cancelAnimationFrame', cancelFrame);
-  define('requestIdleCallback', (fn: Any) =>
-    setTimer(
-      () => fn({ didTimeout: false, timeRemaining: () => 10 }),
-      1,
-      [],
-      false,
-    ),
-  );
-  define('cancelIdleCallback', clearTimer);
+  // one argument counted, as WebIDL counts an operation's: the options
+  // are optional
+  define('requestIdleCallback', function requestIdleCallback(fn: Any) {
+    return requestIdle(fn, arguments[1], null);
+  });
+  define('cancelIdleCallback', function cancelIdleCallback(handle: Any) {
+    cancelIdle(handle);
+  });
+  // `IdleDeadline` as WebIDL has an interface: not a page's to make, its
+  // tag its name, its members on its prototype and enumerable, each
+  // asking what it is called on
+  {
+    const proto = IdleDeadline.prototype as Any;
+    const time = Object.getOwnPropertyDescriptor(proto, 'timeRemaining')!;
+    const timed = Object.getOwnPropertyDescriptor(proto, 'didTimeout')!;
+    Object.defineProperty(proto, 'timeRemaining', {
+      ...time,
+      enumerable: true,
+    });
+    Object.defineProperty(proto, 'didTimeout', { ...timed, enumerable: true });
+    Object.defineProperty(proto, Symbol.toStringTag, {
+      value: 'IdleDeadline',
+      configurable: true,
+    });
+    const IdleDeadlineInterface = function IdleDeadline(): never {
+      throw new TypeError('Illegal constructor');
+    } as Any;
+    Object.defineProperty(IdleDeadlineInterface, 'prototype', {
+      value: proto,
+      writable: false,
+    });
+    Object.defineProperty(proto, 'constructor', {
+      value: IdleDeadlineInterface,
+      writable: true,
+      configurable: true,
+    });
+    define('IdleDeadline', IdleDeadlineInterface);
+  }
   define('queueMicrotask', (fn: Any) => {
     if (typeof fn !== 'function') {
       throw new TypeError(
@@ -59956,6 +60178,7 @@ export function installDom(
     const timer = timers.get(id);
     if (!timer) return false;
     if (!timer.repeat) timers.delete(id);
+    else timer.due = now() + timer.ms;
     // a task of a document that is not fully active is not run (HTML 8.1.7.3),
     // and a frame's document taken out of the page never is again, so its
     // interval goes too
