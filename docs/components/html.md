@@ -6775,6 +6775,13 @@ What a block is taller than its content — a height its content does not fill,
 its padding and border at the end — is room a column break falls in, as in a
 box with nothing in it, so a box that goes whole before it stays in the column
 it fits in, and the room goes on into the next.
+The first content of a box with a height of its own, or a least or greatest
+one, that fits in what is left of the column stays there where it does not fit
+and no break may fall inside it, hanging out of the column, and only what
+follows goes on, as Gecko and Blink set it (w3c/csswg-drafts#6056, still
+open): it is not taken on to the next column with the box left behind.
+What is out of the flow is cut as before, so the same content in an absolutely
+positioned box is still cut where the column ends.
 A transform makes no box monolithic, so a containing block made by one is
 broken as any block is, and an empty block with a height as well, though its
 pieces are drawn through the matrix of the whole.

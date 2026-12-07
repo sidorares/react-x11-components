@@ -4469,8 +4469,18 @@ export function maskDrawing(
       pair(a[i], copy.children[i]);
     }
     brought.forEach((el, i) => pair(el, defs.children[i]));
+    // a layer's `mask-mode` over the `mask-type` a rule gives the mask: it
+    // is set on the copy, and what the rules give it is laid over that
+    // (WPT's mask-mode-to-mask-type)
     const own = shapes.of.get(mask);
-    if (own) of.set(copy, own);
+    if (own) {
+      of.set(
+        copy,
+        type && own['mask-type'] !== undefined
+          ? { ...own, 'mask-type': type }
+          : own,
+      );
+    }
     if (of.size) drawing.given = { of, used: null, key: shapes.key };
   }
   return drawing;

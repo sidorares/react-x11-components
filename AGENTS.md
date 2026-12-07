@@ -8025,6 +8025,10 @@ document up to date is worth it where a page asks once; the ceiling counts ops,
 because the runtime's watchdog cannot be paused, so a loop of them is what it
 finds.
 
+**A `FontFace` attribute is its `@font-face` descriptor's grammar, and that grammar is the host's** (`fontDescriptor`, over `faceDescriptor` in `font-face-descriptors.ts`).
+The constructor and every setter ask it, so a value is written as a rule's `style` writes it, and one that is none is a `SyntaxError`; a face of a rule reads what the rule wrote (`WebFonts.faces`, `FontFaceRule.written`).
+So **anything new a `FontFace` attribute takes joins `FONT_FACE_ATTRIBUTES` and the descriptor's grammar**, or the page reads back what it set, as it did a `'wght' 850` in single quotes.
+
 **A document's fonts are registered under names nothing else has.**
 `@font-face` faces go through `onResource` as `kind: 'font'` and into
 react-x11's font manager with `loadFont` — the application's manager, so
@@ -10154,7 +10158,11 @@ nothing. **A region is ink**: a box's bounds take its filters' regions in
 (`filterGraphsOf` in `boundsOf`), or a flood past the box is cut at it.
 **What an `feImage` names is read with the source**, drawn below it a
 region's height apart on the one surface (`CompiledFilter.stacked`), since
-a second read would land a round trip apart from the first. And **a drawing
+a second read would land a round trip apart from the first; one that names
+an image file is no element, and its pixels are fitted into its subregion as
+the graph is compiled for a box (`namedImages`, `feImagePixels`), asked for
+late where they are not in (`askImage`), with whether they are in the step's
+key, or a filter run before the image came is the one kept. And **a drawing
 with a filter in it keeps no raster, and is asked so before it is drawn**
 (`filteredWith`): what it shows arrives after the paint that asked for it, and
 a paint asks before the first draw has read the tree. Worked out in that draw,
@@ -11391,6 +11399,13 @@ edges whole (`edgedSlices`), and a box with something in it has its start
 edges go with its first unit and its end edges with its last. So
 **anything new that makes a unit of a box's own room leaves its edges
 out of it**, or a border is cut at a column's foot.
+The first unit of a box of a block size of its own is pinned to it
+(`Unit.pinned`), and where that box fits in the column the unit stays
+there, hanging out, as Gecko and Blink keep it (w3c/csswg-drafts#6056).
+**A group that takes in more than that unit is pinned by nothing**
+(`groupsOf`): a box after the pinned one that starts beside its content
+went with it, and `break-before: avoid` there broke nowhere (WPT's
+break-between-avoid-011).
 A table is broken so too, and a caption with nothing in it is cut as a
 block is (`sliceable`). Its background and borders are its grid's in each
 piece, inside the whole box's captions (`captionTop`), and its parts'

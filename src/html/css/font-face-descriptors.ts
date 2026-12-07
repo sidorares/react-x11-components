@@ -56,6 +56,10 @@ export function faceDescriptor(
       const word = v.toLowerCase();
       return /^(?:auto|block|swap|fallback|optional)$/.test(word) ? word : null;
     }
+    case 'font-feature-settings':
+      return settingsOf(v, featureOf);
+    case 'font-variation-settings':
+      return settingsOf(v, variationOf);
     default:
       return undefined;
   }
@@ -192,6 +196,49 @@ function percentageOf(value: string): string | null {
   }
   const m = /^(\+?(?:\d*\.\d+|\d+)(?:e[+-]?\d+)?)%$/i.exec(value);
   return m ? value.toLowerCase() : null;
+}
+
+/** `font-feature-settings` and `font-variation-settings` (CSS Fonts 4,
+ *  4.8 and 4.9): `normal`, or a list of a tag of four printable ASCII
+ *  characters each, a string, and the value that goes with it, written
+ *  with double quotes whichever the rule wrote. */
+function settingsOf(
+  value: string,
+  item: (tag: string, rest: string) => string | null,
+): string | null {
+  if (value.toLowerCase() === 'normal') return 'normal';
+  const out: string[] = [];
+  for (const part of splitCommas(value)) {
+    const m = /^(["'])((?:\\[\s\S]|(?!\1)[^\\])*)\1\s*([\s\S]*)$/.exec(
+      part.trim(),
+    );
+    if (!m) return null;
+    const tag = unescapeText(m[2]);
+    if (!/^[\x20-\x7e]{4}$/.test(tag)) return null;
+    const said = item(tag, m[3].trim());
+    if (said === null) return null;
+    out.push(said);
+  }
+  return out.length ? out.join(', ') : null;
+}
+
+/** A feature and its value: `on` or none is 1, written as the tag alone,
+ *  and `off` is 0. */
+function featureOf(tag: string, rest: string): string | null {
+  const lower = rest.toLowerCase();
+  let n: number | null;
+  if (!rest || lower === 'on') n = 1;
+  else if (lower === 'off') n = 0;
+  else if (isMathFunction(rest)) n = parseMathNumber(rest);
+  else n = /^\+?\d+$/.test(rest) ? Number(rest) : null;
+  if (n === null || n < 0 || !Number.isInteger(n)) return null;
+  return n === 1 ? stringText(tag) : `${stringText(tag)} ${numberText(n)}`;
+}
+
+/** An axis and the number it is set at. */
+function variationOf(tag: string, rest: string): string | null {
+  const n = isMathFunction(rest) ? parseMathNumber(rest) : parseNumber(rest);
+  return n === null ? null : `${stringText(tag)} ${numberText(n)}`;
 }
 
 /** A face's family: one name, as `font-family` writes a name it has to
