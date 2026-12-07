@@ -23629,6 +23629,28 @@ test('a page with nothing listening for CSS events is not taken for one that hea
   assert.strictEqual(marked.runner()?.host.cssEventsHeard, true);
 });
 
+test('an animation that changes nothing anyone sees still starts, goes round and ends, and tells the page so', async () => {
+  // WPT's dom/events/webkit-animation-*-event: empty keyframes on an empty
+  // div, which nothing asked the animations of, told no event at all
+  const doc = await hosted(
+    '<p id="out"></p><script>' +
+      'var log = [], s = document.createElement("style"); document.head.appendChild(s);' +
+      's.sheet.insertRule("@keyframes empty {}");' +
+      'var d = document.createElement("div"); document.body.appendChild(d);' +
+      '["start", "iteration", "end"].forEach(function (w) {' +
+      '  d["onwebkitanimation" + w] = function (e) { log.push(e.type); }; });' +
+      'addEventListener("animationend", function (e) { log.push("window:" + e.type);' +
+      '  document.getElementById("out").textContent = log.join(" "); });' +
+      'd.style.animation = "empty 20ms 2";' +
+      '</script>',
+  );
+  await settled(doc, 'out', (t) => t !== '');
+  assert.equal(
+    doc.text('out'),
+    'webkitAnimationStart webkitAnimationIteration webkitAnimationEnd window:animationend',
+  );
+});
+
 test('a CSS animation tells the page as it starts, goes round, ends and is cancelled, and follows what a page does to it', async () => {
   const doc = await hosted(
     '<style>@keyframes k { to { opacity: 0 } }</style>' +
