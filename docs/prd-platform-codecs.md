@@ -449,8 +449,30 @@ runner runs the H.264 tests there, which is where the score is counted.
 | 6   | **Media Foundation** in @windowkit/win32 and core's Windows rung                                                                                                                             | 2     | none that is scored; H.264 on Windows                           |
 | 7   | **AV1**: measure a libav.js variant; encode and decode if it keeps up                                                                                                                        | 0     | `simulcast/av1`, `av1-profile-asymmetry`                        |
 
-Steps 0 and 1 can start now, against the fake, while 2 waits on two
-releases upstream.
+**Where it stands.** Step 2 is done: windowkit/appkit#147 in 0.36.0, and
+react-x11#1113 in core 3.11.0. Steps 0 and 1 are done in part, held by
+`test/html/webrtc-h264.test.ts` over core's `fakeVideoCodecs`:
+
+- The provider is the platform's for H.264 and libav.js's for VP8 and VP9,
+  chosen by codec in `videoEncoder` and `videoDecoder`
+  (`src/html/platform-codecs.ts` and `media-codecs.ts`). There is no ladder
+  yet: there is one platform rung, and OpenH264 is the second.
+- The H.264 rows, every profile the platform names, at Chrome's payload
+  types, each with an rtx, and a sender's and a receiver's capabilities
+  apart.
+- werift's own pairing, which tells H.264 formats apart by profile and mode
+  (`pairCodecs`). It compares `profile-level-id` whole, level and all, so two
+  levels of one profile pair only by MIME type, in its last pass.
+- werift's packetizer and depacketizer in the pipeline, and the
+  depacketizer's name.
+- Not mode 0, which is offered nowhere: VideoToolbox's hardware encoder
+  ignores `MaxH264SliceBytes`, and a noisy 640×480 key frame was one slice of
+  155 KB at every setting; with `hardware: 'deny'` the session was refused
+  (-12902). A slice limit the encoder holds to is appkit's to find first.
+- A decode that fails asks for a key frame, and the stats name the codec.
+
+Left of step 1: RFC 6184's level asymmetry, and whether werift's sender
+raises anything for a FIR.
 
 ## Open questions
 

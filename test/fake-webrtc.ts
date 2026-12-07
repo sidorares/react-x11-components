@@ -695,7 +695,7 @@ export class FakeWebRTC implements HtmlWebRTC {
       fingerprints: [{ algorithm: 'sha-256', value: 'AB:CD:EF' }],
     };
   }
-  capabilities(kind: 'audio' | 'video') {
-    return offeredCapabilities(kind);
+  capabilities(kind: 'audio' | 'video', side?: 'sender' | 'receiver') {
+    return offeredCapabilities(kind, side);
   }
 }

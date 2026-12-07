@@ -981,6 +981,15 @@ it up. **The floor is a running one and moves often** — every move since
   run time, so an older core still reads the element back and runs the filter
   in JavaScript; the floor moves for what a Mac draws FreeHand's strokes with.
 
+- `^3.11.0` — `videoCodecs(app)` (react-x11#1113), H.264 and HEVC coded a
+  frame at a time by the platform, over @windowkit/appkit 0.36.0's
+  VideoToolbox verbs (windowkit/appkit#147), and `fakeVideoCodecs` in
+  `react-x11/test`. A page's peer connections offer H.264 in each profile the
+  platform has and send and receive it through those codecs
+  (`src/html/platform-codecs.ts`, `docs/prd-platform-codecs.md`); a core
+  without the export has nothing to import, so the floor moves with the
+  feature.
+
 Do not reach back for a `github:` spec to get at unreleased core — cut a core
 release instead.
 

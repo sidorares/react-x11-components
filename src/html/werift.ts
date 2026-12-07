@@ -25,10 +25,11 @@
 import { idleSource } from './media-devices.js';
 import type { MediaSourceLike } from './media-devices.js';
 import {
-  OFFERED_CODECS,
   OFFERED_EXTENSIONS,
   offeredCapabilities,
+  offeredCodecs,
 } from './rtc-codecs.js';
+import type { OfferedCodec } from './rtc-codecs.js';
 import { unreachableServers } from './ice-servers.js';
 import { rtcError } from './rtc.js';
 import { MediaReceiver, MediaSender, hasMedia } from './werift-media.js';
@@ -1165,8 +1166,8 @@ function configOf(
     // pool is a hint (WebRTC 1.0, 4.2.5), so none is asked for
     iceCandidatePoolSize: 0,
     codecs: {
-      audio: OFFERED_CODECS.audio.map((c) => codecFor(w, c)),
-      video: OFFERED_CODECS.video.map((c) => codecFor(w, c)),
+      audio: offeredCodecs('audio').map((c) => codecFor(w, c)),
+      video: offeredCodecs('video').map((c) => codecFor(w, c)),
     },
     headerExtensions: {
       audio: OFFERED_EXTENSIONS.audio.map(
@@ -1580,10 +1581,7 @@ function restartsWithIceChars(w: WeriftModule): void {
   };
 }
 
-function codecFor(
-  w: WeriftModule,
-  c: (typeof OFFERED_CODECS)['audio'][number],
-): WCodec {
+function codecFor(w: WeriftModule, c: OfferedCodec): WCodec {
   return new w.RTCRtpCodecParameters({
     mimeType: c.mimeType,
     clockRate: c.clockRate,
@@ -2430,6 +2428,6 @@ export async function weriftWebRTC(): Promise<HtmlWebRTC> {
           .map((f) => ({ algorithm: f.algorithm, value: f.value })),
       };
     },
-    capabilities: (kind) => offeredCapabilities(kind),
+    capabilities: (kind, side) => offeredCapabilities(kind, side),
   };
 }
