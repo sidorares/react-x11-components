@@ -8244,6 +8244,9 @@ The cascade works it out as a style is finished (`_settleAdjust`): the first ava
 `ex`, `ch`, `cap` and `ic` are scaled by the same factor (`_adjustFactor`), and an `em`, a number's line height and `fontSize` itself are not, as all three engines have it.
 So **anything new that makes a run of the document's text from a style takes `textSize`, never `fontSize`** — `runFor`, `fontOf`, a paragraph's base, a marker's face — or that text is set at the size the page asked to be adjusted.
 A style that is no cascade's copies it with the rest (`inherit`, `zoomedBy`), and a restyle in place that moves it lays the text out again (`FONT_FIELDS`).
+And the value holds every face the text is set in, not the first alone, as all three engines have it: a run carries the metric (`DocumentRun.adjustBy`), and below the layout cache `adjustedByFace` cuts it where a later family of the list draws a character, the first whose file has it, and sets that piece at the size that makes its face's metric the first available font's at `textSize`.
+A face is measured as `match` measures one, its rule's `size-adjust` in it, so the descriptor is undone where the property is said (CSS Fonts 5, 4.11).
+So **anything new that makes a run of the document's text outside `runFor` carries `adjustBy` too**, or its fallback characters come out at the first face's aspect.
 
 **Whether a face has a feature is what its file lists, not what the engine set** (`hasSmallCaps`, `gsubLists`).
 Blink and Gecko make small capitals up only for a primary font whose GSUB has no `smcp`, whatever it substitutes for a letter, and `font-synthesis-small-caps: none` makes none at all.

@@ -314,6 +314,7 @@ export const RUN_FIELDS = [
   'emphasis',
   'hyphen',
   'variations',
+  'adjustBy',
 ] as const satisfies readonly (keyof DocumentRun)[];
 
 /** A field of `DocumentRun` missing from `RUN_FIELDS` names itself here. */
@@ -364,7 +365,8 @@ function sameRun(a: DocumentRun, b: DocumentRun): boolean {
     a.opticalSizing === b.opticalSizing &&
     a.emphasis === b.emphasis &&
     a.hyphen === b.hyphen &&
-    a.variations === b.variations
+    a.variations === b.variations &&
+    a.adjustBy === b.adjustBy
   );
 }
 
@@ -406,7 +408,8 @@ function sameStyle(
     a.opticalSizing === b.opticalSizing &&
     a.emphasis === b.emphasis &&
     a.hyphen === b.hyphen &&
-    a.variations === b.variations
+    a.variations === b.variations &&
+    a.adjustBy === b.adjustBy
   );
 }
 
