@@ -5171,6 +5171,19 @@ copied from another realm is not the object handed in**, so `getRangeAt(0)`
 answers this realm's copy, where a browser, whose nodes are one object
 whatever realm reads them, answers the same range.
 
+**`Selection.modify` by a line walks the lines the boxes hold, and a point is
+told which line it is on** (`lineAt`, `lineStep`, in `node.ts`). Two blocks'
+texts meet at one unit of the document's text, with nothing between them,
+so the end of one paragraph and the start of the next are one number:
+`movedPoint` works out from the DOM point whether it is a text's drawn end
+(`atEnd`), and `lineAt` prefers the line it ends or starts accordingly.
+**Anything new that finds a line from a unit says which side of a boundary
+it means**, or a caret at a paragraph's start moves from the paragraph
+before. A line is only compared with lines laid out in the same
+coordinates, those of the nearest box drawn through a matrix: a vertical
+frame's lines are across the page from where their numbers say, and a
+`vertical-lr` frame's run up its numbers (`reflectFrame`).
+
 **A `<link>`'s `load` and `error` are told after the fact, by the element**
 (`_tellSheets`, through `onSheet`): `load` once the restyle that reads the
 sheet, and everything it imports, has run (`_sheetsInForce`), not when the

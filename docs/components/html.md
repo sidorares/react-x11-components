@@ -3209,8 +3209,13 @@ does not cover it. A selection's direction is not the reader's to
 tell: one read back is forward. `modify()` moves or extends the focus by a
 character or a word through the text the document draws, past white space
 it collapses and on from one element's text into the next's, as an arrow
-key moves a caret; a line or a coarser step moves nothing yet. A text
-field's selection is its own widget's, as below.
+key moves a caret.
+By a line it goes to the nearest line below or above, wherever its box is, into a table's caption or cell and out again, and onto a flex or grid item's, at the same place across.
+A line in a vertical block is one across the page, the way the block stacks them.
+By a paragraph it goes a line at a time until it is in another paragraph, past a `<br>` or out of its block, and by a line's boundary to where its line begins or ends: to the left is the end in a block that runs right to left.
+A move never leaves the editing host the focus is in.
+A sentence, and a paragraph's or the document's boundary, move nothing yet.
+A text field's selection is its own widget's, as below.
 
 **A view transition draws its tree of pseudo-elements** (CSS View
 Transitions 1). `document.startViewTransition()` captures the old state

@@ -2048,8 +2048,9 @@ export function makeHtmlHandle(
     selectedText: () => nodeRef.current?.parent?.selectedText?.() ?? '',
     selectPoints: (points) => nodeRef.current?.selectPoints(points),
     setCaret: (point) => nodeRef.current?.setCaret(point),
-    movedPoint: (node, offset, granularity, back) =>
-      nodeRef.current?.movedPoint(node, offset, granularity, back) ?? null,
+    movedPoint: (node, offset, granularity, back, within) =>
+      nodeRef.current?.movedPoint(node, offset, granularity, back, within) ??
+      null,
     scrollState: (element: Element) =>
       nodeRef.current?.scrollStateOf(element) ?? null,
     canvasChanged: (
