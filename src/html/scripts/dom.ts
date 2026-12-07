@@ -54548,8 +54548,38 @@ export function installDom(
     _kept: Any = null;
     _backward = false;
     _told = false;
+    /** The composed range (Selection API, `getComposedRanges`): the two
+     *  points as they were set, which a range of one tree cannot hold where
+     *  they are in two — a shadow tree and its host's, or two shadow trees
+     *  — and the range collapses at the second. A live range of the host's,
+     *  which a removal of a shadow-including ancestor of a point moves, and
+     *  which follows what the page's `Range` methods do to the range
+     *  (`ranges.ts`). */
+    _composedLive: Any = null;
     constructor(doc: Any) {
       this._doc = doc;
+    }
+    /** The composed range's points, as the host has them now. */
+    _composedPoints(): [Any, number, Any, number] | null {
+      return this._composedLive ? this._composedLive._points() : null;
+    }
+    /** Set the composed range, linked to the range that follows it. */
+    _setComposed(range: Any, points: [Any, number, Any, number]): void {
+      if (!this._composedLive) {
+        this._composedLive = rangeIn(this._doc);
+        call('rangeComposed', this._composedLive._id);
+      }
+      call(
+        'rangeSetComposed',
+        this._composedLive._id,
+        JSON.stringify([
+          idOf(points[0]),
+          points[1],
+          idOf(points[2]),
+          points[3],
+          range._id,
+        ]),
+      );
     }
     /** Whether a node is in the document, or in a shadow tree of it
      *  (Selection API 2: "It could be in a shadow tree of the same
@@ -54562,6 +54592,21 @@ export function installDom(
      *  press and a drag in the document select, and the page's selection
      *  is that one (Selection API 2). */
     get _range(): Any {
+      // a range the page's `Range` methods took out of the document is no
+      // longer the selection's, which is empty (Selection API): asked of
+      // the composed range, which a removal of a host keeps in the
+      // document where the range stays in the shadow tree that went
+      const kept = this._kept;
+      const points = kept ? this._composedPoints() : null;
+      if (
+        kept &&
+        !(points
+          ? this._holds(points[0]) && this._holds(points[2])
+          : this._holds(kept.startContainer))
+      ) {
+        this._kept = null;
+        this._changed();
+      }
       if (this._doc !== document) return this._kept;
       const told = call('documentSelection');
       // none is no news: core lets its highlight go at a press or a key,
@@ -54576,6 +54621,8 @@ export function installDom(
         return this._kept;
       }
       this._kept = range;
+      // what the reader selected may run from one tree into another
+      this._setComposed(range, [wrap(sc), so, wrap(ec), eo]);
       this._backward = false;
       this._changed();
       call('documentCaret', range._id);
@@ -54596,10 +54643,25 @@ export function installDom(
         false,
       );
     }
-    _set(range: Any, backward: boolean): void {
+    _set(
+      range: Any,
+      backward: boolean,
+      /** The composed range's points, where they are not the range's:
+       *  `setBaseAndExtent`'s across trees. */
+      composed: [Any, number, Any, number] | null = null,
+    ): void {
+      const points: [Any, number, Any, number] | null = range
+        ? (composed ?? [
+            range.startContainer,
+            range.startOffset,
+            range.endContainer,
+            range.endOffset,
+          ])
+        : null;
       // a selection set to what it is already is no change, and tells no
       // `selectionchange` (Selection API 4.1)
       const was = this._kept;
+      const wasComposed = was ? this._composedPoints() : null;
       const same =
         backward === this._backward &&
         (was === range ||
@@ -54608,26 +54670,36 @@ export function installDom(
             was.startContainer === range.startContainer &&
             was.startOffset === range.startOffset &&
             was.endContainer === range.endContainer &&
-            was.endOffset === range.endOffset));
+            was.endOffset === range.endOffset)) &&
+        (!points ||
+          (!!wasComposed &&
+            wasComposed[0] === points[0] &&
+            wasComposed[1] === points[1] &&
+            wasComposed[2] === points[2] &&
+            wasComposed[3] === points[3]));
       this._kept = range;
       this._backward = backward;
+      if (range && points) this._setComposed(range, points);
       if (!same) this._changed();
       // a frame's document's is the realm's to keep, and no host's to draw
       if (this._doc !== document) return;
-      // and drawn as the reader's is, where it is the document's; a caret
-      // is no selection of the reader's, and leaves theirs none
+      // and drawn as the reader's is, from the composed range, where both
+      // its points are in the document or a shadow tree of it, from one
+      // tree into another as much as in one; a caret is no selection of the
+      // reader's, and leaves theirs none
       const drawn =
-        range &&
-        !range.collapsed &&
-        range.startContainer.getRootNode() === document;
+        !!points &&
+        !(points[0] === points[2] && points[1] === points[3]) &&
+        this._holds(points[0]) &&
+        this._holds(points[2]);
       call(
         'setDocumentSelection',
         drawn
           ? JSON.stringify([
-              range.startContainer._id,
-              range.startOffset,
-              range.endContainer._id,
-              range.endOffset,
+              idOf(points![0]),
+              points![1],
+              idOf(points![2]),
+              points![3],
             ])
           : '',
       );
@@ -54661,11 +54733,14 @@ export function installDom(
       return !this._range ? 'None' : this._range.collapsed ? 'Caret' : 'Range';
     }
     get direction(): string {
-      return !this._range || this._range.collapsed
-        ? 'none'
-        : this._backward
-          ? 'backward'
-          : 'forward';
+      // the composed range's, which is not collapsed where the range,
+      // across trees, is
+      const range = this._range;
+      const points = range ? this._composedPoints() : null;
+      const collapsed = points
+        ? points[0] === points[2] && points[1] === points[3]
+        : !range || range.collapsed;
+      return collapsed ? 'none' : this._backward ? 'backward' : 'forward';
     }
     getRangeAt(index: Any): Any {
       if (Number(index) !== 0 || !this._range) {
@@ -54676,10 +54751,68 @@ export function installDom(
       }
       return this._range;
     }
-    getComposedRanges(): Any[] {
-      const r = this._range;
-      if (!r) return [];
-      return [r.cloneRange()];
+    /** The composed range as a static range, each point in a shadow tree
+     *  the page did not hand in taken to its host's tree: the start before
+     *  the host, the end after it (Selection API, `getComposedRanges`).
+     *  The shadow roots come in a dictionary's `shadowRoots`, or, as an
+     *  earlier draft had them, one an argument. */
+    getComposedRanges(...args: Any[]): Any[] {
+      const first = args[0];
+      let roots: Any[] = [];
+      if (first instanceof ShadowRoot) roots = args;
+      else if (first !== undefined && first !== null) {
+        if (typeof first !== 'object' && typeof first !== 'function') {
+          throw new TypeError(
+            "Failed to execute 'getComposedRanges' on 'Selection': The provided value is not of type 'GetComposedRangesOptions'.",
+          );
+        }
+        const given = first.shadowRoots;
+        if (given !== undefined) roots = Array.from(given);
+      }
+      for (const root of roots) {
+        if (!(root instanceof ShadowRoot)) {
+          throw new TypeError(
+            "Failed to execute 'getComposedRanges' on 'Selection': Failed to convert value to 'ShadowRoot'.",
+          );
+        }
+      }
+      const range = this._range;
+      if (!range) return [];
+      const points = this._composedPoints() ?? [
+        range.startContainer,
+        range.startOffset,
+        range.endContainer,
+        range.endOffset,
+      ];
+      const rescope = (node: Any, offset: number, after: boolean): Any[] => {
+        for (;;) {
+          const root = node.getRootNode();
+          if (!(root instanceof ShadowRoot) || roots.includes(root)) {
+            return [node, offset];
+          }
+          const host = root.host;
+          const parent = host.parentNode;
+          if (!parent) return [node, offset];
+          offset =
+            Array.prototype.indexOf.call(parent.childNodes, host) +
+            (after ? 1 : 0);
+          node = parent;
+        }
+      };
+      const [startContainer, startOffset] = rescope(
+        points[0],
+        points[1],
+        false,
+      );
+      const [endContainer, endOffset] = rescope(points[2], points[3], true);
+      return [
+        new StaticRange({
+          startContainer,
+          startOffset,
+          endContainer,
+          endOffset,
+        }),
+      ];
     }
     addRange(range: Any): void {
       const here = rangeHere(range);
@@ -54749,24 +54882,21 @@ export function installDom(
       const fo = Number(focusOffset) >>> 0;
       checkPoint(anchor, ao);
       checkPoint(focus, fo);
-      // both in the document or a shadow tree of it, and in one tree: a
-      // range has one root, and which point is first is asked of it
-      if (
-        !this._holds(anchor) ||
-        anchor.getRootNode() !== focus.getRootNode()
-      ) {
-        return;
-      }
+      // both in the document or a shadow tree of it, in any trees of it:
+      // which is first is asked in shadow-including tree order, the range
+      // runs between them where they are in one tree and collapses at the
+      // second where not, and the composed range keeps the two (Selection
+      // API, `setBaseAndExtent`)
+      if (!this._holds(anchor) || !this._holds(focus)) return;
+      const backward =
+        Number(call('pointOrder', idOf(anchor), ao, idOf(focus), fo)) > 0;
+      const points: [Any, number, Any, number] = backward
+        ? [focus, fo, anchor, ao]
+        : [anchor, ao, focus, fo];
       const range = document.createRange();
-      const backward = comparePoints(anchor, ao, focus, fo) > 0;
-      if (backward) {
-        range.setStart(focus, fo);
-        range.setEnd(anchor, ao);
-      } else {
-        range.setStart(anchor, ao);
-        range.setEnd(focus, fo);
-      }
-      this._set(range, backward);
+      range.setStart(points[0], points[1]);
+      range.setEnd(points[2], points[3]);
+      this._set(range, backward, points);
     }
     selectAllChildren(node: Any): void {
       if (node?.nodeType === 10) {

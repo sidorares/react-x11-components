@@ -372,6 +372,7 @@ import {
   LiveRange,
   NodeIterators,
   Ranges,
+  composedCompare,
   indexOf,
   isDoctype,
 } from './ranges.js';
@@ -7765,6 +7766,32 @@ export class DomHost {
           d === true,
         );
         return null;
+      // a selection's composed range (Selection API): made as a range is,
+      // and set by its two points, which may be in different trees
+      case 'rangeComposed':
+        this._ranges.get(Number(a)).composed = true;
+        return null;
+      case 'rangeSetComposed': {
+        const [sc, so, ec, eo, leader] = JSON.parse(text(b)) as number[];
+        this._ranges.setComposed(
+          this._ranges.get(Number(a)),
+          this._node(sc),
+          so,
+          this._node(ec),
+          eo,
+          leader ? this._ranges.get(leader) : null,
+        );
+        return null;
+      }
+      // where one boundary point is from another in shadow-including tree
+      // order, in any trees of a document: -1, 0 or 1
+      case 'pointOrder':
+        return composedCompare(
+          this._node(a),
+          Number(b) || 0,
+          this._node(c),
+          Number(d) || 0,
+        );
       case 'rangeBeside': {
         const how = text(c);
         this._ranges.setBeside(

@@ -15,6 +15,7 @@ import { scrollBarsOf, thumbRect } from '../../src/html/layout/scroll.js';
 import { onPage } from '../../src/html/layout/writing.js';
 import type { Box, BoxTree } from '../../src/html/layout/boxes.js';
 import { layered, layersWalked, stackingOf } from '../../src/html/paint.js';
+import { containsOutOfFlow } from '../../src/html/layout/block.js';
 import {
   areaTracks,
   parsePositionArea,
@@ -3718,6 +3719,36 @@ async function paned(source: string) {
   };
   return { el, rect, scrolled, styled };
 }
+
+test('a filter on the root element, a backdrop filter or either named in will-change, holds no box out of the flow, where on any other box it holds them all', async () => {
+  // Filter Effects 1, 2: "unless the element it applies to is document
+  // root element" (WPT's will-change-fixedpos-cb-003 and -006, whose fixed
+  // box scrolled with the page)
+  for (const rule of [
+    'filter:blur(0px)',
+    'backdrop-filter:blur(0px)',
+    'will-change:filter',
+    'will-change:backdrop-filter',
+  ]) {
+    const { node } = await render(
+      `<!doctype html><style>html, #d {${rule}}</style><div id="d"></div>`,
+    );
+    const el = view(node);
+    const div = boxOf(el, 'd') as unknown as Box;
+    let root = div;
+    while (root.parent && root.el?.name !== 'html') root = root.parent;
+    assert.strictEqual(root.el?.name, 'html', 'the root element');
+    for (const fixed of [true, false]) {
+      assert.strictEqual(containsOutOfFlow(root, fixed), false, rule);
+      assert.strictEqual(
+        containsOutOfFlow(div, fixed),
+        true,
+        `${rule} on a div`,
+      );
+    }
+    cleanup();
+  }
+});
 
 metric(
   'a box fixed to the viewport follows an anchor the pane scrolls, and a box in the document a fixed anchor',

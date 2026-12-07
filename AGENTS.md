@@ -5202,6 +5202,19 @@ coordinates, those of the nearest box drawn through a matrix: a vertical
 frame's lines are across the page from where their numbers say, and a
 `vertical-lr` frame's run up its numbers (`reflectFrame`).
 
+**A selection keeps a composed range beside its range** (`_composedLive`,
+`LiveRange.composed` in `ranges.ts`): `setBaseAndExtent` across trees — a
+shadow tree and the document, or two shadow trees — collapses the range at
+the later point and keeps both points there, which `getComposedRanges`,
+`direction` and the drawn selection read. It is a live range of the host's
+that a removal of a shadow-including ancestor of a point moves, which a
+range in a shadow tree never hears of, and it follows what the page's
+`Range` methods do to the selection's range (`leader`, `follower`). So
+**anything new that sets a selection goes through `_set`**, which keeps it.
+And **a DOM point is placed in the document's text by a walk of the flat
+tree** (`following` in `dom-text.ts`): the text is drawn in that order, and a
+walk of the light tree went past a host's shadow tree.
+
 **A `<link>`'s `load` and `error` are told after the fact, by the element**
 (`_tellSheets`, through `onSheet`): `load` once the restyle that reads the
 sheet, and everything it imports, has run (`_sheetsInForce`), not when the
@@ -8253,12 +8266,14 @@ per width, and the same layer hands a run the list with its width's name
 first. The slant is the same story: to an engine a face is upright or
 slanted, and CSS tells an italic face from an oblique one, trying an
 oblique face for an italic only where `font-synthesis-style` is not
-`oblique-only` (`SLANT_ORDER`, `slantOf`). So a family with an oblique face
+`oblique-only` (`slantDistance`, `slantOf`). So a family with an oblique face
 is registered a name per width and slant, and a run whose slant its `style`
 cannot say carries it as `slant`, in `RUN_FIELDS` as `stretch` is. **Anything
 that matches a face of the document's asks `bestFace` with a `Slant`**, or an
 italic under `oblique-only` is set in the oblique face, and an oblique in the
 italic one.
+Among oblique faces the angle decides, an upright face being one of 0deg, so an oblique falls back through the smaller angles to the upright before an italic, and an upright to the obliques before an italic (csswg-drafts#9389).
+So **anything that matches a face hands `bestFace` the angle too**, as `setting`, `note` and `arrivals` do, or the face a style is set in is not the one that was loaded for it; and an upright that fell to an oblique face sets its `slnt` at the angle of its rule nearest 0deg (`slantAxes`).
 A page's `font-variation-settings` is the run's own `variations` from the start (`runFor`), in any family, since it is what the page asked of whatever font sets the text, and one object a value (`variationSettingsOf`).
 Where a face of the document's has a point of its own, the page's axes go over it (`overSetting`), as CSS Fonts 4, 7.7 applies them last, and the pair is one object too.
 So **anything new that sets a run's `variations` keeps it an object a value**, as both of these do, or a paragraph is set a run a word.
@@ -9324,7 +9339,11 @@ scales by their factors and moves by their lengths, as
 turns the box reaches (`reach`); a list it interpolates as matrices is a
 frame from now. And **only an animation in its active phase is paced**: one
 paused, in its delay or filling holds its value, and the delay's end is
-the timeline's own to wake for.
+the timeline's own to wake for. **Its events come of its frames**, so the
+end of the iteration it is in is due whatever it draws (`iterationEdge`),
+and one that started at a paint with no frame due has one at once
+(`startPending`): an animation of empty keyframes, which `pace` answers no
+frame for, told no `animationstart` or `animationend` at all.
 
 **An animation in what draws nothing runs no frame** (`_drawsNothing`,
 through `_skipLifted`): one whose box and every box in it are `visibility`

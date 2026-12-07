@@ -663,9 +663,11 @@ test('a face is matched as CSS Fonts 4 matches one', () => {
 
 test('an oblique face is matched apart from an italic one, and oblique-only keeps an italic off it', () => {
   // CSS Fonts 4 (5.2): an italic tries the italic faces, then the oblique
-  // ones, then the upright; an oblique the other way round; and an italic
-  // under `font-synthesis-style: oblique-only` takes no oblique face, but
-  // the upright (csswg-drafts#9390)
+  // ones, then the upright; an oblique the oblique faces, then the upright,
+  // which is an oblique of 0deg, then the italic (csswg-drafts#9389, WPT's
+  // italic-oblique-fallback); and an italic under `font-synthesis-style:
+  // oblique-only` takes no oblique face, but the upright
+  // (csswg-drafts#9390)
   const face = (style: 'normal' | 'italic' | 'oblique') => ({
     rule: {
       family: 'F',
@@ -690,10 +692,70 @@ test('an oblique face is matched apart from an italic one, and oblique-only keep
   assert.strictEqual(pick([upright, oblique], 'normal'), 'normal');
   assert.strictEqual(pick([upright, italic, oblique], 'italic'), 'italic');
   assert.strictEqual(pick([upright, italic, oblique], 'oblique'), 'oblique');
-  assert.strictEqual(pick([upright, italic], 'oblique'), 'italic');
+  assert.strictEqual(pick([upright, italic], 'oblique'), 'normal');
+  assert.strictEqual(pick([italic], 'oblique'), 'italic');
   assert.strictEqual(pick([italic, oblique], 'normal'), 'oblique');
   assert.strictEqual(pick([upright, italic], 'italic-only'), 'italic');
   assert.strictEqual(bestFace([upright, oblique], 400, true)?.style, 'oblique');
+});
+
+test('an oblique is matched by its angle: the faces that hold it, then the steeper or the shallower by how steep it is, then the italic, then the other side', () => {
+  // CSS Fonts 4 (5.2) and WPT's matching/*-over-weight* tests: the slant is
+  // matched before the weight, an upright is an oblique of 0deg, and a
+  // negative angle is matched as its negation
+  const face = (style: string, weight = 400) => ({
+    rule: {
+      family: 'F',
+      sources: [],
+      weight: [weight, weight] as [number, number],
+      style: style === 'normal' ? ('normal' as const) : ('italic' as const),
+      ...(style.startsWith('oblique') && { oblique: true as const }),
+      stretch: null,
+      unicodeRange: null,
+      media: null,
+      written: { style },
+    },
+    style,
+  });
+  const steep = face('oblique 45deg 60deg');
+  const shallow = face('oblique 5deg 8deg', 700);
+  const back = face('oblique -30deg -20deg');
+  const italic = face('italic');
+  const upright = face('normal');
+  const all = [steep, shallow, back, italic, upright];
+  const pick = (faces: typeof all, slant: Slant, angle: number | null) =>
+    bestFace(faces, 400, slant, 100, angle)?.style;
+  assert.strictEqual(pick(all, 'oblique', 50), 'oblique 45deg 60deg');
+  // 20deg is past 11deg: the steeper first, whatever the weight
+  assert.strictEqual(pick(all, 'oblique', 20), 'oblique 45deg 60deg');
+  // 3deg is not: the shallower down to 0deg first
+  assert.strictEqual(pick([steep, shallow, upright], 'oblique', 3), 'normal');
+  // and with none below it, the steeper nearest it
+  assert.strictEqual(pick([steep, shallow], 'oblique', 3), 'oblique 5deg 8deg');
+  assert.strictEqual(pick([steep, shallow], 'oblique', 9), 'oblique 5deg 8deg');
+  // with nothing on its side, the italic before the other side
+  assert.strictEqual(pick([back, italic], 'oblique', 20), 'italic');
+  assert.strictEqual(pick([back, upright], 'oblique', 20), 'normal');
+  // the negative side mirrors it
+  assert.strictEqual(pick(all, 'oblique', -25), 'oblique -30deg -20deg');
+  assert.strictEqual(
+    pick([steep, back], 'oblique', -10),
+    'oblique -30deg -20deg',
+  );
+  // an upright takes the faces nearest 0deg on the positive side first
+  assert.strictEqual(
+    pick([steep, shallow, back], 'normal', null),
+    'oblique 5deg 8deg',
+  );
+  // an italic falls to the obliques as one of 14deg, weight choosing among
+  // those that hold it (WPT's oblique-last-resort-weight-selection)
+  const wide = face('oblique 14deg 30deg');
+  const bold = face('oblique 5deg 14deg', 700);
+  assert.strictEqual(
+    pick([bold, wide], 'italic-only', null),
+    'oblique 14deg 30deg',
+  );
+  assert.strictEqual(pick([bold, wide], 'italic', null), 'oblique 14deg 30deg');
 });
 
 // --- GIF ----------------------------------------------------------------------
