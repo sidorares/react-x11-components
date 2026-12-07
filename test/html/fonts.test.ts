@@ -882,6 +882,28 @@ test("an oblique sets a face's slnt axis at its angle held to the rule, an itali
   assert.strictEqual(variationsOf(slanted, 400, 100, 'normal', null), null);
   assert.deepStrictEqual(
     variationsOf(
+      face('font-style: oblique 5deg 10deg', { slnt: true }),
+      400,
+      100,
+      'normal',
+      null,
+    ),
+    { slnt: -5 },
+    "an upright on an oblique face is the angle of its rule's nearest 0deg",
+  );
+  assert.strictEqual(
+    variationsOf(
+      face('font-style: oblique -5deg 10deg', { slnt: true }),
+      400,
+      100,
+      'normal',
+      null,
+    ),
+    null,
+    'and its own where the rule holds 0deg',
+  );
+  assert.deepStrictEqual(
+    variationsOf(
       face('font-style: oblique 0deg 10deg', { slnt: true }),
       400,
       100,
