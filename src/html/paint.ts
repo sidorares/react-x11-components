@@ -5111,10 +5111,15 @@ function paintBackdrop(
   if (turn === undefined) return;
   const own = backdropFilter(box.style.backdropFilter!);
   if (!own) return;
-  const x = box.x + options.originX;
-  const y = box.y + options.originY;
-  const w = box.width;
-  const h = box.height;
+  // the border box with each edge on the pixel it falls nearest, as its
+  // background's is (`clipArea`), or a box half a pixel down drew half a
+  // row of its backdrop over what is above it
+  const left = box.x + options.originX;
+  const top = box.y + options.originY;
+  const x = Math.round(left);
+  const y = Math.round(top);
+  const w = Math.round(left + box.width) - x;
+  const h = Math.round(top + box.height) - y;
   if (!(w > 0 && h > 0)) return;
   // where the box is in the window, which the document is painted in
   const sx = options.surfaceX ?? 0;
@@ -5126,16 +5131,16 @@ function paintBackdrop(
       // blurred as far there as the box's own blur is in the box: the
       // filter runs in its coordinates, which a scale makes larger
       const r = mapRect(turn, x, y, w, h);
-      const left = Math.floor(r.x);
-      const top = Math.floor(r.y);
+      const wx = Math.floor(r.x);
+      const wy = Math.floor(r.y);
       const scale = Math.sqrt(Math.abs(turn[0] * turn[3] - turn[1] * turn[2]));
       made = makeBackdrop(
         box,
         bp,
-        left,
-        top,
-        Math.ceil(r.x + r.width) - left,
-        Math.ceil(r.y + r.height) - top,
+        wx,
+        wy,
+        Math.ceil(r.x + r.width) - wx,
+        Math.ceil(r.y + r.height) - wy,
         { colours: own.colours, blur: own.blur * scale },
         options,
       );
@@ -5266,10 +5271,21 @@ function inBorderBox(
   part(right, top, x + w - right, bottom - top, true);
 }
 
-/** Whether a box's own background is a colour nothing shows through. */
+/**
+ * Whether a box's own background is a colour nothing shows through, over
+ * all of its border box: the colour is painted in the bottom layer's
+ * `background-clip`, and the backdrop is cut to the border box whatever
+ * that is (Filter Effects 2, 3), so a padding or a content box's colour
+ * leaves the backdrop under the border or the padding to be seen.
+ */
 function hidesBackdrop(style: ComputedStyle): boolean {
   const color = style.backgroundColor;
   if (isTransparent(color)) return false;
+  const clips = style.backgroundClips;
+  const clip = clips ? clips[clips.length - 1] : style.backgroundClip;
+  if (clip !== 'border-box' || (!clips && style.backgroundClipText)) {
+    return false;
+  }
   return alphaOf(inkColor(color as string, style.color)) === 1;
 }
 

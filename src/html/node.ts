@@ -275,6 +275,7 @@ import {
   NO_SNAP_ALIGN,
   copyStyle,
   inherit,
+  preferredSchemeOf,
   sameComputedOverflow,
   sameValue,
   scrolls,
@@ -5150,7 +5151,7 @@ export class HtmlViewNode extends Node {
         mediaMatches(
           f.rule.media,
           cssWidth,
-          look.colorScheme,
+          preferredSchemeOf(look),
           cssHeight,
           this._scale,
           reducedMotion,
@@ -8102,7 +8103,7 @@ export class HtmlViewNode extends Node {
     if (!facts.pictures.length) return null;
     const s = this._scale;
     const props = this._props();
-    const scheme = props.look.colorScheme;
+    const scheme = preferredSchemeOf(props.look);
     const reducedMotion = props.reducedMotion ?? false;
     const scripting = props.scripting ?? false;
     const key = `${target}|${viewport}|${s}|${scheme}|${reducedMotion}|${scripting}|${this._source.revision}`;
@@ -8123,7 +8124,7 @@ export class HtmlViewNode extends Node {
       width: target / s,
       height: viewport / s,
       scale: s,
-      scheme: props.look.colorScheme,
+      scheme: preferredSchemeOf(props.look),
       reducedMotion: props.reducedMotion ?? false,
       scripting: props.scripting ?? false,
       decodes: decodesImageType,
@@ -8636,7 +8637,9 @@ export class HtmlViewNode extends Node {
     if (!tree || !this._props().onEmbedded) return;
     this._embeddedCovers = new Map();
     this._embeddedLaid = tree.embedded.length
-      ? embeddedRectsOf(tree, this._scale, this._embeddedCovers)
+      ? embeddedRectsOf(tree, this._scale, this._embeddedCovers, (style) =>
+          this._frameScheme(style),
+        )
       : [];
     this._publishEmbedded();
   }
@@ -11011,7 +11014,7 @@ export class HtmlViewNode extends Node {
       Math.max(1, Math.floor(width)),
       this._viewportHeight(),
       this._scale,
-      props.look.colorScheme,
+      preferredSchemeOf(props.look),
       props.reducedMotion ?? false,
       props.scripting ?? false,
     ].join(' ');
@@ -11026,7 +11029,7 @@ export class HtmlViewNode extends Node {
     return mediaMatches(
       conditions,
       Math.max(1, Math.floor(width)) / s,
-      props.look.colorScheme,
+      preferredSchemeOf(props.look),
       this._viewportHeight() / s,
       s,
       props.reducedMotion ?? false,
@@ -14545,6 +14548,30 @@ export class HtmlViewNode extends Node {
     if (!tree) return undefined;
     return containerSizer(tree, this._containerBoxesOf(tree))(el);
   };
+
+  /**
+   * The scheme the document in an embedded element is told the reader
+   * prefers (CSS Color Adjust 1, 2.3): the element's used colour scheme,
+   * where its `color-scheme` or the page's `<meta>` names one, and this
+   * document's own preference where neither does — so `normal` all the way
+   * down a chain of frames is the reader's, and one `dark` reaches every
+   * frame under it that says nothing. The element is styled first, as a
+   * page that sets it and reads the frame at once finds it. Null for one
+   * nothing styles.
+   */
+  frameSchemeOf(element: Element): 'light' | 'dark' | null {
+    this._prepare(this.abs.width || 1);
+    const style = this._styleOf(element);
+    return style ? this._frameScheme(style) : null;
+  }
+
+  /** `frameSchemeOf`, of an embedded element's style. */
+  private _frameScheme(style: ComputedStyle): 'light' | 'dark' {
+    return NAMES_SCHEME.test(style.colorSchemeKeywords) ||
+      this._cascade?.pageScheme() !== undefined
+      ? style.colorScheme
+      : preferredSchemeOf(this._props().look);
+  }
 
   /** A size container's content box as the last layout left it, in CSS
    *  pixels, laid out first: what the cascade a frame's document is styled
@@ -25406,6 +25433,10 @@ function sameMedia(a: MediaRect[], b: MediaRect[]): boolean {
 
 const NO_COVERS: readonly Cover[] = [];
 
+/** A computed `color-scheme` that names a scheme this renderer knows, so
+ *  is no `normal` (`usedColorScheme`). */
+const NAMES_SCHEME = /(?:^| )(?:light|dark)(?: |$)/;
+
 function sameEmbedded(a: EmbeddedRect[], b: EmbeddedRect[]): boolean {
   if (a.length !== b.length) return false;
   for (let i = 0; i < a.length; i += 1) {
@@ -25414,6 +25445,7 @@ function sameEmbedded(a: EmbeddedRect[], b: EmbeddedRect[]): boolean {
     if (
       p.element !== q.element ||
       p.colorScheme !== q.colorScheme ||
+      p.preferredScheme !== q.preferredScheme ||
       p.x !== q.x ||
       p.y !== q.y ||
       p.width !== q.width ||

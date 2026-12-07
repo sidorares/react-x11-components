@@ -1203,6 +1203,9 @@ function deriveLook(
     background: String(theme.background ?? 'white'),
     colorScheme: theme.scheme === 'dark' ? 'dark' : 'light',
     ...(props.defaultColorScheme && { normalScheme: props.defaultColorScheme }),
+    ...((props as InternalHtmlProps)._preferredScheme && {
+      preferredScheme: (props as InternalHtmlProps)._preferredScheme,
+    }),
     surface: String(theme.surface ?? theme.background ?? 'white'),
     controlPadY: Number(theme.paddingY ?? 6),
     controlBorder: Number(theme.borderWidth ?? 1),
@@ -1451,6 +1454,7 @@ function HtmlDocument(props: InternalHtmlProps): ReactElement {
       props.fontFamily,
       props.monoFamily,
       props.defaultColorScheme,
+      (props as InternalHtmlProps)._preferredScheme,
     ],
   );
   // a document with code in it sets that code in the mono family, and its
@@ -1912,6 +1916,8 @@ export function makeHtmlHandle(
       nodeRef.current?.clientBoxOf(element) ?? null,
     containerSize: (element: Element) =>
       nodeRef.current?.containerSizeOf(element),
+    frameScheme: (element: Element) =>
+      nodeRef.current?.frameSchemeOf(element) ?? null,
     scrollableRegion: (element: Element) =>
       nodeRef.current?.scrollableRegion(element) ?? false,
     checkVisibility: (element, asks) =>

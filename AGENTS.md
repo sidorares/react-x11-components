@@ -8223,6 +8223,11 @@ The cascade works it out as a style is finished (`_settleAdjust`): the first ava
 So **anything new that makes a run of the document's text from a style takes `textSize`, never `fontSize`** — `runFor`, `fontOf`, a paragraph's base, a marker's face — or that text is set at the size the page asked to be adjusted.
 A style that is no cascade's copies it with the rest (`inherit`, `zoomedBy`), and a restyle in place that moves it lays the text out again (`FONT_FIELDS`).
 
+**Whether a face has a feature is what its file lists, not what the engine set** (`hasSmallCaps`, `gsubLists`).
+Blink and Gecko make small capitals up only for a primary font whose GSUB has no `smcp`, whatever it substitutes for a letter, and `font-synthesis-small-caps: none` makes none at all.
+Asked of the engine's result, a face whose small capitals are as wide as its lower case, one whose `smcp` maps no lower-case letter, and one whose `smcp` fontkit does not apply (Exo's) each had them made up over its own.
+So **anything new that decides from a feature whether to synthesize asks the primary face's file first**, and the engine's widths only where it hands over no file, as CoreText and DirectWrite hand over none.
+
 **A probe of an unbounded width places nothing at infinity.** A
 shrink-to-fit probe lays a subtree out in infinite room, where sharing room
 out — auto margins, a table's columns — comes to `Infinity`; the pass after
@@ -11013,6 +11018,20 @@ box is written at (`_frameViewportAbove`), never the window's: the root of a
 quirks-mode frame fills its viewport, so its first layout was the window
 tall, and its pane drew a scroll bar for it.
 
+**A frame's document is told the reader prefers its element's colour
+scheme** (`RootLook.preferredScheme`, `frameSchemeOf`, CSS Color Adjust 1,
+2.3): the `<iframe>`'s used scheme where its `color-scheme` or the page's
+`<meta>` names one, and the page's own preference where neither does, all
+the way down. `look.colorScheme` is the palette's, which the UA sheet's
+colours are made from, and stays so in the frame. So **anything new that
+answers `prefers-color-scheme`, or picks between `light` and `dark` by the
+reader, reads `preferredSchemeOf` or the cascade's `preferredScheme`**,
+never `look.colorScheme`, or a dark widget in a light page takes its light
+branch. The page's own reads of a frame's document with no realm
+(`_frameComputed`, `_frameMedia`) ask the view that draws the element, at
+once, since a page sets the element's scheme and reads the frame straight
+after.
+
 **Only what draws something covers a mount,
 or a player** (`drawsNothing`, `inkMeets`): a box faded to nothing or
 hidden all through — Docusaurus's menu backdrop, fixed over the viewport —
@@ -11257,7 +11276,12 @@ moves by the column it starts in (`moveNested`). A row of columns a foot
 falls in is not cut yet, and nor is a spanner's overflow carried on into
 the columns after, so **anything that cuts what `layoutRows` laid out
 calls `cutRowsNested` after the last row**, which drops what a layout
-before cut. A block a spanner breaks that has a height of its own takes in each
+before cut. A nested container with a height of its own is cut wherever
+that height reaches past the foot of the column it starts in
+(`ownBottom`), whatever its content fills, and its rows stop where the
+height does: a column past its last row goes on in that row, beyond its
+edge, so **anything that maps a nested container's column to its row asks
+`rowOf`**, never `c / count`. A block a spanner breaks that has a height of its own takes in each
 row only as much of it as what it holds there needs, and in its last row
 what is left (`ROW_HEIGHT`, read by `finishHeight`), as Blink consumes a
 broken box's height: **anything that lays a box a spanner breaks out a row

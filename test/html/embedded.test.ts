@@ -776,6 +776,90 @@ test('a frame says the colour scheme of its element, and a document in another i
   });
 });
 
+test("a frame's document prefers its element's colour scheme, and the page's where the element names none", async () => {
+  // CSS Color Adjust 1, 2.3: an iframe's `color-scheme` is what its
+  // document's `prefers-color-scheme` answers, so a dark widget embedded
+  // in a light page takes its dark branch (WPT's color-scheme-iframe-*)
+  const frame = (style: string, head = '') =>
+    `${head}<style>body{margin:0}iframe{border:0;display:block;${style}}</style>` +
+    '<iframe id="f" width="50" height="50"></iframe>';
+  const preferred = async (source: string) => {
+    const { asked } = await renderEmbedded(source);
+    cleanup();
+    return asked.at(-1)?.preferredScheme;
+  };
+  assert.strictEqual(await preferred(frame('color-scheme:dark')), 'dark');
+  assert.strictEqual(await preferred(frame('color-scheme:light')), 'light');
+  assert.strictEqual(
+    await preferred(frame('')),
+    'light',
+    "normal is the page's own preference, the palette's",
+  );
+  assert.strictEqual(
+    await preferred(frame('', '<meta name="color-scheme" content="dark">')),
+    'dark',
+    "and the page's <meta> where it names one",
+  );
+  assert.strictEqual(
+    await preferred(frame('color-scheme:only light')),
+    'light',
+  );
+  // a frame in a frame that says nothing is told what its own document was
+  const asked: EmbeddedRect[] = [];
+  await renderX11(
+    h(Html, {
+      source: frame(''),
+      partial: false,
+      style: { width: 100, height: 100 },
+      renderEmbedded: (rect: EmbeddedRect) => {
+        asked.push(rect);
+        return null;
+      },
+      ...({ _preferredScheme: 'dark' } as object),
+    }),
+    { width: 120, height: 120, ...(FONTS && { fonts: FONTS }) },
+  );
+  await act();
+  assert.strictEqual(asked.at(-1)?.preferredScheme, 'dark');
+});
+
+test('a document told the reader prefers dark takes its dark branch and draws what says nothing light', async () => {
+  const inner = (preferred?: 'light' | 'dark') =>
+    h(
+      'box',
+      { style: { width: 60, height: 60, flexDirection: 'column' } },
+      h(Html, {
+        source:
+          '<style>body{margin:0}' +
+          '@media (prefers-color-scheme: dark){#a{background:#00ff00}}' +
+          '@media (prefers-color-scheme: light){#a{background:#ff0000}}' +
+          '#a,#b,#c{height:20px}' +
+          '#b{color-scheme:light dark;background:light-dark(#ff0000,#0000ff)}' +
+          '#c{background:light-dark(#00ffff,#ff00ff)}' +
+          '</style><div id="a"></div><div id="b"></div><div id="c"></div>',
+        partial: false,
+        style: { flexGrow: 1 },
+        ...(preferred && { ...({ _preferredScheme: preferred } as object) }),
+      }),
+    );
+  const sizes = { width: 100, height: 100, ...(FONTS && { fonts: FONTS }) };
+  const dark = await renderX11(inner('dark'), sizes);
+  await expectPixel(dark.ctx, 10, 10, '#00ff00', {
+    message: 'prefers-color-scheme: dark holds',
+  });
+  await expectPixel(dark.ctx, 10, 30, '#0000ff', {
+    message: 'light dark picks the dark one',
+  });
+  await expectPixel(dark.ctx, 10, 50, '#00ffff', {
+    message: 'and what names no scheme is drawn light, as the page is',
+  });
+  cleanup();
+  const light = await renderX11(inner(), sizes);
+  await expectPixel(light.ctx, 10, 10, '#ff0000', {
+    message: "with nothing told, the palette's is the preference",
+  });
+});
+
 test('a box over the viewport that draws nothing of its own keeps no frame from being mounted under it', async () => {
   // up.com.au's menu overlay: fixed over the whole viewport, transparent
   // until the menu opens, with the menu's button inside it at its foot

@@ -6831,6 +6831,14 @@ taller, and so do lines `orphans` keeps together, but where they are the first
 of a container that avoids a break before it.
 Such a container is cut at the foot of each column as a box that holds nothing
 is, and what it holds moved to the column it is in.
+One with a height of its own that reaches past the foot of the column it starts
+in is cut so too, whatever its content fills: its rows end where its height
+does, columns past that go on in its last row beyond its edge, and a row with
+the height going on under it has column boxes, and rules, as tall as the row,
+however short its columns are balanced.
+Where the column it starts in has no room for its first content, and its height
+fits a column, it goes whole to the next one, as a break before its first
+content is one before it.
 It still goes whole as a float, an item or out of the flow, and in columns
 that are balanced, which have no height until its content is set, and where it
 holds a box that spans its columns.
