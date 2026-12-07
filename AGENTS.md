@@ -8935,6 +8935,14 @@ among them, is `SvgView`'s; `<Html>`'s part is to keep them: `svgPaint`
 takes them from a rule, and nothing between the cascade and the copy turns
 one into a colour.
 
+**A `url()` into a `data:image/svg+xml` document is one of the copy's own**
+(`dataRefs`, `dataElement`): the document is parsed once, the element its
+fragment names is brought into the copy's `<defs>` under an id no page
+writes (`-rx-data-`), and the reference rewritten to it, since `SvgView`
+looks a reference up in the tree it is given alone. A drawing that holds
+one is copied (`refersOutside`). One into a document that has to be fetched
+names nothing yet.
+
 **A percentage in the copy is of the viewport it is drawn in** (`viewport`
 in `copyTree`): `SvgView` reads one in a shape as the number before it, so
 the copy works each out, and a nested `<svg>`, and a symbol's or an
