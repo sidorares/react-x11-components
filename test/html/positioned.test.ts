@@ -4743,6 +4743,32 @@ test('an absolute box in an absolute box is not cut by a box that clips which th
   assert.deepStrictEqual(green, []);
 });
 
+test('a positioned box that escapes a clip is painted in its place in the order, not after the layers after it', async () => {
+  // CSS 2.1 Appendix E: the fixed mask and the absolute picture are both
+  // `z-index: auto` layers of the viewer, in tree order, so the picture is
+  // over the mask. The mask escapes the viewer's `overflow: hidden`, and was
+  // put off until the clip ended, over the picture: TDesign's image viewer,
+  // a lightbox on hy.tencent.ai, showed its image under the grey mask
+  const { node } = await render(
+    '<style>body{margin:0}</style><p>text</p>' +
+      '<div style="position:fixed;inset:0;z-index:3000;overflow:hidden">' +
+      '<div style="position:fixed;inset:0;background:#00ff00"></div>' +
+      '<div style="position:absolute;left:20px;top:20px;width:40px;height:40px;' +
+      'background:#ff0000"></div>' +
+      '<div style="position:absolute;left:300px;width:10px;height:10px;' +
+      'background:#0000ff"></div></div>',
+  );
+  const ops: PaintOp[] = [];
+  await fillsOf(view(node), ops);
+  const at = (color: string) =>
+    ops.findIndex((op) => op.op === 'fill' && op.style === parseColor(color));
+  assert.ok(at('#00ff00') >= 0 && at('#00ff00') < at('#ff0000'));
+  assert.ok(at('#ff0000') < at('#0000ff'));
+  // the clip is lifted for the mask alone: what the viewer holds is still cut
+  assert.deepStrictEqual(clipsAround(ops, '#00ff00'), [[]]);
+  assert.notDeepStrictEqual(clipsAround(ops, '#0000ff'), [[]]);
+});
+
 test('a positioned box too big for all it can be in starts at the inline start, which is the right in a right-to-left containing block', async () => {
   // CSS Box Alignment 3, 4.4.1.2; WPT css-anchor-position/anchor-center-overflow-003
   const page = (dir: string) =>

@@ -7235,6 +7235,7 @@ function paintContent(
   // clipped but a positioned box whose containing block is outside: that
   // is painted once this clip is gone (`paintPositioned`).
   let level: ClipLevel | null = null;
+  let pushedEdge: ClipEdge | null = null;
   const clips = clipsOverflow(box);
   // a table's captions are outside the table box that clips, and painted
   // before it does
@@ -7262,13 +7263,35 @@ function paintContent(
       }
       return;
     }
-    if (pushEdgeClip(ctx, squaredFor(edge, box, options))) {
+    const squared = squaredFor(edge, box, options);
+    if (pushEdgeClip(ctx, squared)) {
       level = { box, deferred: [] };
+      pushedEdge = squared;
       (options.clips ??= []).push(level);
     }
   }
+  // A layer of this context that escapes this box's clip — positioned
+  // against something outside it, a fixed box — is painted where it stands
+  // in the order, with the clip lifted for it and put back after
+  // (`escapesClip`). Put off until the clip ended, it was painted over every
+  // layer after it: an image viewer's `position: fixed` mask, first in an
+  // `overflow: hidden` viewer, covered the picture after it.
+  const layer = (child: Box) => {
+    if (level && pushedEdge && escapesClip(child, level, options)) {
+      ctx.restore();
+      options.clips!.pop();
+      try {
+        paintStacked(ctx, child, options);
+      } finally {
+        pushEdgeClip(ctx, pushedEdge);
+        options.clips!.push(level);
+      }
+      return;
+    }
+    paintStacked(ctx, child, options);
+  };
   if (below && !table) {
-    for (const child of below) paintStacked(ctx, child, options);
+    for (const child of below) layer(child);
   }
 
   // its marker under its clip with the rest, an outside one among it, as
@@ -7290,7 +7313,7 @@ function paintContent(
 
   // `z-index: auto` and 0 in document order, then the positive ones
   const stacked = STACKED.get(box);
-  if (stacked) for (const child of stacked) paintStacked(ctx, child, options);
+  if (stacked) for (const child of stacked) layer(child);
   if (level) {
     ctx.restore();
     options.clips!.pop();
@@ -10352,6 +10375,21 @@ const NO_INSETS = [0, 0, 0, 0] as const;
 interface ClipLevel {
   box: Box;
   deferred: Box[];
+}
+
+/** Whether a layer `paintContent` reaches, with `level`'s clip the last
+ *  pushed, escapes that clip (`paintPositioned`'s test): only then may the
+ *  clip be lifted for it in place. Under a clip between it and the context
+ *  (`CLIPS_BETWEEN`) it is left to `paintStackedBox`, as before. */
+function escapesClip(
+  box: Box,
+  level: ClipLevel,
+  options: PaintOptions,
+): boolean {
+  if (!box.outOfFlow || options.clips?.at(-1) !== level) return false;
+  if (CLIPS_BETWEEN.has(box)) return false;
+  const containing = containingBlockOf(box);
+  return !containing || !holds(level.box, containing);
 }
 
 /**
