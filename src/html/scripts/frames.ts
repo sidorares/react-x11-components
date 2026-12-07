@@ -18,7 +18,7 @@
 // Part of the engine's chunk (`./runtime.ts`): nothing here is reached
 // before a page's scripts run.
 import { documentReferrerPolicy, linkReferrerPolicy } from '../referrer.js';
-import React, { useEffect, useRef, useState } from 'react';
+import React, { useEffect, useLayoutEffect, useRef, useState } from 'react';
 import type { ReactElement } from 'react';
 import type { ScrollableNode } from 'react-x11';
 
@@ -370,8 +370,10 @@ function FrameDocument({
     frame,
   });
   // a document of the page realm's is drawn here, and told here of what
-  // the page's scripts change in it
-  useEffect(() => {
+  // the page's scripts change in it. In the commit that mounts the view:
+  // the view can say its document is loaded before a passive effect runs,
+  // and the frame's `load` it lets go reads the document through this
+  useLayoutEffect(() => {
     if (realm) return undefined;
     const { drawn } = host.shared;
     drawn.set(document, handle);
