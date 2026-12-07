@@ -11372,6 +11372,13 @@ edges whole (`edgedSlices`), and a box with something in it has its start
 edges go with its first unit and its end edges with its last. So
 **anything new that makes a unit of a box's own room leaves its edges
 out of it**, or a border is cut at a column's foot.
+The first unit of a box of a block size of its own is pinned to it
+(`Unit.pinned`), and where that box fits in the column the unit stays
+there, hanging out, as Gecko and Blink keep it (w3c/csswg-drafts#6056).
+**A group that takes in more than that unit is pinned by nothing**
+(`groupsOf`): a box after the pinned one that starts beside its content
+went with it, and `break-before: avoid` there broke nowhere (WPT's
+break-between-avoid-011).
 A table is broken so too, and a caption with nothing in it is cut as a
 block is (`sliceable`). Its background and borders are its grid's in each
 piece, inside the whole box's captions (`captionTop`), and its parts'
