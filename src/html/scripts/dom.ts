@@ -14729,6 +14729,18 @@ export function installDom(
     get: (this: Any) => Any,
     set: ((this: Any, v: Any) => void) | undefined,
   ): PropertyDescriptor => ({ get, set, enumerable: true, configurable: true });
+  /**
+   * What a reflected attribute's setter hands `_setAttr`: a value a Trusted
+   * Types policy made as itself, and anything else converted. A content
+   * attribute that is a sink — a script's `src`, a frame's `srcdoc` — takes
+   * `(TrustedScriptURL or USVString)` or `(TrustedHTML or DOMString)`, and
+   * `_setAttr` holds what it is handed to Trusted Types: converted first, a
+   * trusted value was a string by then, and was refused where the document
+   * requires them, which stopped every Closure app at its first script
+   * loaded (youtube.com).
+   */
+  const orTrusted = (v: Any, convert: (v: Any) => string): Any =>
+    v !== null && typeof v === 'object' && ttOf?.isTrusted(v) ? v : convert(v);
   /** What an IDL attribute is given the content attribute it reflects. */
   type Reflection = (attr: string) => PropertyDescriptor;
   /** A `DOMString`, as it is written; a `USVString`, its lone surrogates
@@ -14739,7 +14751,7 @@ export function installDom(
         return attrValue(this, attr) ?? '';
       },
       function (v) {
-        this._setAttr(attr, str(v));
+        this._setAttr(attr, orTrusted(v, str));
       },
     );
   /** The autofill field names by category (HTML 4.10.18.7.1, "autofill
@@ -14865,7 +14877,7 @@ export function installDom(
         return raw === null ? '' : String(call('resolve', raw, this._id));
       },
       function (v) {
-        this._setAttr(attr, usv(v));
+        this._setAttr(attr, orTrusted(v, usv));
       },
     );
   /** A form's `action` and a button's `formAction`: the document's URL

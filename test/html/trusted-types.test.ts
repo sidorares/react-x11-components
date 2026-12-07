@@ -141,6 +141,39 @@ scripted(
 );
 
 scripted(
+  "require-trusted-types-for: a script's src and a frame's srcdoc take a value a policy made through their IDL attributes, and refuse a string",
+  async () => {
+    const page = await policed(
+      `<meta http-equiv="Content-Security-Policy" content="require-trusted-types-for 'script'">`,
+      `<script nonce="n">
+      var out = [];
+      var p = trustedTypes.createPolicy('p', {
+        createScriptURL: function (s) { return s; },
+        createHTML: function (s) { return s; } });
+      var s = document.createElement('script');
+      s.src = p.createScriptURL('/a.js');
+      out.push(s.getAttribute('src'));
+      try { s.src = '/b.js'; } catch (e) { out.push(e.name); }
+      out.push(s.getAttribute('src'));
+      var f = document.createElement('iframe');
+      f.srcdoc = p.createHTML('<b>x</b>');
+      out.push(f.getAttribute('srcdoc'));
+      try { f.srcdoc = '<i>y</i>'; } catch (e) { out.push(e.name); }
+      // a trusted value is its string wherever no sink takes it
+      f.title = p.createHTML('t');
+      out.push(f.title);
+      console.log('out ' + out.join('|'));
+    </script>`,
+    );
+    assert.equal(
+      await page.until('out'),
+      '/a.js|TypeError|/a.js|<b>x</b>|TypeError|t',
+    );
+    page.unmount();
+  },
+);
+
+scripted(
   'require-trusted-types-for: eval runs a TrustedScript, and a string only as the default policy makes it, unchanged',
   async () => {
     const page = await policed(

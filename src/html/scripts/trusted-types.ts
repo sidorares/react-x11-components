@@ -449,6 +449,8 @@ export function installTrustedTypes(deps: TrustedTypesDeps) {
     javascriptUrl,
     sinkOfAttribute,
     isHTML: (value: Any): boolean => DATA.get(value)?.kind === 'html',
+    /** Whether a value is one a policy made, of any of the three types. */
+    isTrusted: (value: Any): boolean => DATA.has(value),
     /** A TrustedScript's string, or undefined for anything else. */
     scriptData: (value: Any): string | undefined => {
       const held = DATA.get(value);
