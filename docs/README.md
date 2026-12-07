@@ -128,6 +128,11 @@ parts.
   and libav.js's VP8, VP9 and Opus as optional peers behind a seam that
   connects nothing by default, with the spikes' timings; why native
   libwebrtc is not the plan; and the work split into five loops.
+- [H.264, H.265 and AV1 through the platform's codecs](prd-platform-codecs.md)
+  — design: the codecs WPT asks for and what each test needs, a codec
+  provider per rung (VideoToolbox, Media Foundation, Cisco's OpenH264,
+  libav.js), RFC 6184's negotiation and level fitting, and the issues to
+  file upstream.
 - [WebGPU in `<Html scripts>`](prd-webgpu.md) — investigation: what each
   backend has to stand WebGPU on (no core GL has compute), Dawn's `webgpu`
   and the wgpu packages as engines and what they cost, the WGSL compilers on
