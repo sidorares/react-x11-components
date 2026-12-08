@@ -105,6 +105,7 @@ import {
   NetworkError,
   canPlayMedia,
   coreMediaDevices,
+  fakeMediaDevices,
   decodeText as decode,
   dispositionOf,
   downloadName,
@@ -265,11 +266,24 @@ const profile = await openProfile();
 /** What a user said with no profile to keep it in: this tab's alone. */
 const unkeptPermissions = new Map<string, HtmlPermissionState>();
 
+/** What a remote debugging client set (`Browser.setPermission`), over what
+ *  the profile says: a test's, for this tab's process alone. */
+const remotePermissions = new Map<string, HtmlPermissionState>();
+
+/** The browser's `--use-fake-device-for-media-stream` and
+ *  `--use-fake-ui-for-media-stream`, as Chrome takes them: a camera drawing
+ *  a test pattern, a microphone playing a tone and a screen in place of the
+ *  machine's, and their permission prompts answered yes without a bar. */
+const FAKE_MEDIA = process.env.BROWSER_FAKE_MEDIA === '1';
+const FAKE_MEDIA_UI = process.env.BROWSER_FAKE_MEDIA_UI === '1';
+const MEDIA_PERMISSIONS = new Set(['camera', 'microphone', 'display-capture']);
+
 /** Where a permission stands for an origin, for a page's `navigator.permissions`
  *  and for what guards a feature: asked often, and read from the profile, where
  *  another tab's process may have just kept an answer. */
 function sitePermission(name: string, origin: string): HtmlPermissionState {
   return (
+    remotePermissions.get(`${origin} ${name}`) ??
     profile?.permissions.get(origin, name) ??
     unkeptPermissions.get(`${origin} ${name}`) ??
     unanswered(name, origin)
@@ -391,6 +405,9 @@ export interface PageProps {
    *  started before its tab was known — the browser's spare — can be any
    *  tab's. */
   tabKey: string;
+  /** Whether the tab is out of sight: behind another tab, so its documents
+   *  are hidden (`document.visibilityState`, `visibilitychange`). */
+  hidden?: boolean;
   zoom: number;
   /** Whether the page's scripts run: the browser's switch, for the site
    *  the page is from. Read as a document is made; the browser reloads the
@@ -1030,6 +1047,17 @@ export default function Page(props: PageProps): ReactElement {
       how === 'traverse'
         ? session.entries.findIndex((e) => e.key === key)
         : session.index;
+    // a tab's first document, `about:blank`, is its initial one, which a
+    // navigation replaces (HTML 7.4.2.2): kept, `history.length` counted it
+    // and a page's `history.back()` went back to it
+    if (
+      (how === 'push' || how === 'page') &&
+      session.entries.length === 1 &&
+      session.current?.url === 'about:blank'
+    ) {
+      session.replace();
+      return { entry: null };
+    }
     if (how === 'push' || (how === 'traverse' && at < 0)) {
       session.push();
       return { entry: null };
@@ -1568,6 +1596,13 @@ export default function Page(props: PageProps): ReactElement {
     state: sitePermission,
     request: (name, origin) =>
       new Promise((resolve) => {
+        if (FAKE_MEDIA_UI && MEDIA_PERMISSIONS.has(name)) {
+          if (sitePermission(name, origin) === 'prompt') {
+            unkeptPermissions.set(`${origin} ${name}`, 'granted');
+          }
+          resolve(sitePermission(name, origin));
+          return;
+        }
         asked.current += 1;
         const id = asked.current;
         asking.current.set(id, (state) => {
@@ -1588,8 +1623,10 @@ export default function Page(props: PageProps): ReactElement {
   // page first wants it, and the screen every time: the bar is the picker
   // where the display has none (X11)
   const app = useApp();
+  const [fakeMedia] = useState(() => (FAKE_MEDIA ? fakeMediaDevices() : null));
   const pageMedia = useMemo(
     () =>
+      fakeMedia ??
       coreMediaDevices(app, {
         permission: (name, origin) => sitePermission(name, origin),
         request: async (ask) => {
@@ -1611,8 +1648,41 @@ export default function Page(props: PageProps): ReactElement {
           return true;
         },
       }),
-    [app, pagePermissions],
+    [app, pagePermissions, fakeMedia],
   );
+  // whether the tab is out of sight, which every document of it reads
+  // through one object, told as the browser says it moved
+  const hiddenNow = useRef(!!props.hidden);
+  const visibilityHeard = useRef(new Set<() => void>());
+  const pageVisibility = useRef({
+    hidden: () => hiddenNow.current,
+    watch: (listener: () => void) => {
+      visibilityHeard.current.add(listener);
+      return () => void visibilityHeard.current.delete(listener);
+    },
+  }).current;
+  useEffect(() => {
+    if (hiddenNow.current === !!props.hidden) return;
+    hiddenNow.current = !!props.hidden;
+    for (const heard of [...visibilityHeard.current]) heard();
+  }, [props.hidden]);
+  // a remote debugging client's word on a permission (`Browser.
+  // setPermission`), told to the page as a user's answer is, and to the
+  // fake devices, which answer for their own
+  const setRemotePermission = useRef(
+    (name: string, origin: string, state: HtmlPermissionState | null) => {
+      if (state) remotePermissions.set(`${origin} ${name}`, state);
+      else remotePermissions.delete(`${origin} ${name}`);
+      const kind =
+        name === 'display-capture'
+          ? 'display'
+          : name === 'camera' || name === 'microphone'
+            ? name
+            : null;
+      if (kind) fakeMedia?.setPermission(kind, state ?? 'prompt');
+      for (const heard of permissionsHeard.current) heard(name);
+    },
+  ).current;
   const pageNotifications = useMemo<HtmlNotifications>(
     () => ({ ...notifier, focus: () => live.current.onBringForward() }),
     [notifier],
@@ -1771,6 +1841,8 @@ export default function Page(props: PageProps): ReactElement {
       // what a page asks for goes to the bar above it, and what it is told
       // stays in the profile; its notifications go to the desktop
       permissions: pagePermissions,
+      // whether the tab is behind another, which its documents are told
+      visibility: pageVisibility,
       notifications: pageNotifications,
       // and its peer connections, over werift where it is installed
       webRTC: network.webRTC,
@@ -1944,6 +2016,7 @@ export default function Page(props: PageProps): ReactElement {
       bringToFront: () => live.current.onBringForward(),
       network: networkTap,
       clearCache: () => network.clear(),
+      setPermission: setRemotePermission,
     };
     const made = new PageAgent(target);
     agent.current = made;

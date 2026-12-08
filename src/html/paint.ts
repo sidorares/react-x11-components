@@ -654,7 +654,9 @@ export interface PaintOptions {
   /** Set while the window's edge is dragged (`liveResizing`). */
   drag?: DragPaint | null;
   /** Leave the canvas unpainted: a view transition has captured the root
-   *  element, whose image its tree draws it in. */
+   *  element, whose image its tree draws it in. With `groundCanvas`, the
+   *  `Canvas` colour is still filled under it all, where the root's image
+   *  need not reach. */
   noCanvas?: boolean;
   /** Fill the canvas in its scheme's `Canvas` colour under all of it: the
    *  root element's image in a view transition, which is opaque as a
@@ -1729,11 +1731,16 @@ export function paintDocument(
   const scheme = rootScheme(tree);
   // under a canvas of a colour of its own with no transparency, which
   // covers all of it, the scheme's is a fill nobody sees
+  // — and under a view transition that captured the root, whose images
+  // need not cover the viewport (a group moved, faded or clipped), the
+  // canvas a browser's opaque window shows there (`groundCanvas`): left
+  // unpainted, a window that keeps its pixels showed its last frame
   if (
-    (scheme !== groundScheme(tree, options.embedderScheme) ||
-      options.groundCanvas) &&
-    !(coloursCanvas(canvas) && rootOpacity(tree) === 1) &&
-    !options.noCanvas
+    options.noCanvas
+      ? !!options.groundCanvas
+      : (scheme !== groundScheme(tree, options.embedderScheme) ||
+          options.groundCanvas) &&
+        !(coloursCanvas(canvas) && rootOpacity(tree) === 1)
   ) {
     // A document is drawn on the window's own ground, the palette's, as an
     // embedded one is on a transparent canvas. Where its root's colour

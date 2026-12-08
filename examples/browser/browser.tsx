@@ -1213,6 +1213,7 @@ function TabPage({
     stepUrl: tab.step?.url ?? '',
     history: tab.history,
     tabKey: tab.key,
+    hidden: !active,
     zoom: tab.zoom,
     scripts,
     userAgent,
@@ -2214,6 +2215,15 @@ if (!process.env.REACT_X11_NO_AUTORUN) {
   // with no press or key behind it is opened, in every tab's process
   if (process.argv.includes('--disable-popup-blocking')) {
     process.env.BROWSER_POPUP_BLOCKING = '0';
+  }
+  // `--use-fake-device-for-media-stream` and `--use-fake-ui-for-media-stream`:
+  // fake cameras, microphones and screens, and their prompts answered yes
+  // (`page.tsx`), as a test harness starts Chrome
+  if (process.argv.includes('--use-fake-device-for-media-stream')) {
+    process.env.BROWSER_FAKE_MEDIA = '1';
+  }
+  if (process.argv.includes('--use-fake-ui-for-media-stream')) {
+    process.env.BROWSER_FAKE_MEDIA_UI = '1';
   }
   const arg = process.argv.slice(2).find((a) => !a.startsWith('--'));
   const start = arg ? (urlFromInput(arg) ?? HOME) : HOME;
