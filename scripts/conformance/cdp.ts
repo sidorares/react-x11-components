@@ -125,6 +125,8 @@ class Cdp {
     }
   >();
   private readonly _listeners = new Set<(m: Message) => void>();
+  /** Whether the browser's socket has gone. */
+  closed = false;
 
   private constructor(private readonly _socket: WebSocket) {
     _socket.addEventListener('message', (event) => {
@@ -140,6 +142,7 @@ class Cdp {
       for (const listener of [...this._listeners]) listener(message);
     });
     _socket.addEventListener('close', () => {
+      this.closed = true;
       for (const wait of this._waiting.values()) {
         wait.reject(new Error('the browser went away'));
       }
@@ -874,6 +877,12 @@ for (const test of tests) {
       message: String((error as Error)?.stack ?? error).slice(0, 400),
       ms: 0,
     };
+  }
+  // a browser that went away under a test crashed in it: the run says so
+  // as `interop.ts` says a child's death is, and takes the rest again
+  if (cdp.closed || child.exitCode !== null || child.signalCode !== null) {
+    console.error(`the browser went away running ${test}`);
+    process.exit(4);
   }
   const passed = outcome.subtests
     ? `${outcome.subtests.filter((s) => s.status === 'PASS').length}/${outcome.subtests.length}`
