@@ -1621,6 +1621,16 @@ function skippingContent(box: Box): Box | null {
  *  nothing before it takes it for one that draws something. */
 const DRAWS_NOTHING_WALK = 2000;
 
+/** What the animated-image timer asks of an image whose picture moves on
+ *  as time passes: an animated GIF's (`AnimatedImage`), or an SVG image's
+ *  SMIL (`SmilImage`). */
+interface FrameClock {
+  /** The frame showing at `now`; a different number once it moves on. */
+  indexAt(now: number): number;
+  /** When to look again, or null once it shows what it will for good. */
+  nextChange(now: number): number | null;
+}
+
 export class HtmlViewNode extends Node {
   /** What `<Html>` holds, for the handle (`DocumentInteraction`). */
   interactive: DocumentInteraction | null = null;
@@ -2122,7 +2132,7 @@ export class HtmlViewNode extends Node {
    * again until one does.
    */
   private _gifs = new Map<
-    AnimatedImage,
+    FrameClock,
     { index: number; tree: BoxTree | null; boxes: Set<Box | null> }
   >();
   /** The timer for the next frame of an animated image, and when it is due. */
@@ -16370,6 +16380,25 @@ export class HtmlViewNode extends Node {
    */
   private _frameOf(animation: AnimatedImage, box: Box | null): unknown {
     if (!this._animating()) return animation.image(0);
+    return animation.image(this._frameShownBy(animation, box));
+  }
+
+  /**
+   * An SVG image as it is to be drawn now, for `box`: where it animates
+   * (`SmilImage`), its clock moved on to now and what it sets written where
+   * its drawing reads it, with a note that the box drew it, as an animated
+   * GIF's frame is noted (`_frameOf`). At rest, as it is written.
+   */
+  private _svgFrameOf(image: unknown, box: Box | null): unknown {
+    if (!(image instanceof SvgDrawing) || !this._animating()) return image;
+    const animation = image.animation;
+    if (animation) this._frameShownBy(animation, box);
+    return image;
+  }
+
+  /** The frame `animation` shows now, noted as drawn by `box`, with a
+   *  timer for when it moves on. */
+  private _frameShownBy(animation: FrameClock, box: Box | null): number {
     const now = animationClock.now();
     const index = animation.indexAt(now);
     if (this._gifs.get(animation)?.index !== index) this._gifPainted = true;
@@ -16383,7 +16412,7 @@ export class HtmlViewNode extends Node {
       drawn.boxes.add(box);
       this._armGif(next);
     }
-    return animation.image(index);
+    return index;
   }
 
   /** A timer for `at`, where none is due sooner. None while a drag is drawn
@@ -23874,7 +23903,10 @@ export class HtmlViewNode extends Node {
         const animation = this._resources.animation(url);
         return animation
           ? this._frameOf(animation, box)
-          : this._resources.image(url, storedAsWritten(box.style));
+          : this._svgFrameOf(
+              this._resources.image(url, storedAsWritten(box.style)),
+              box,
+            );
       },
       mounted: this._mounted,
       backgroundImageFor: (url, box) => {
@@ -23883,7 +23915,7 @@ export class HtmlViewNode extends Node {
         const stored = !!box && storedAsWritten(box.style);
         const image = animation
           ? this._frameOf(animation, box)
-          : this._resources.image(url, stored);
+          : this._svgFrameOf(this._resources.image(url, stored), box);
         const size = image ? this._resources.imageSize(url, stored) : null;
         return image && size ? { image, ...size } : null;
       },

@@ -1128,6 +1128,14 @@ test('color-mix() mixes in the space it names, premultiplied and weighted', () =
     ['color-mix(in srgb, red 0%, blue 0%)', null],
     ['color-mix(in srgb, red 150%, blue)', null],
     ['color-mix(in srgb, red, nope)', null],
+    // a percentage a math function comes to, clamped as it is computed: a
+    // table of contents fades each link by `calc(var(--focus) * 100%)`, and
+    // read as no percentage every link was the page's text colour
+    ['color-mix(in srgb, red calc(0.25 * 100%), blue)', '#4000bf'],
+    ['color-mix(in srgb, red calc(0 * 100%), blue)', '#0000ff'],
+    ['color-mix(in srgb, red clamp(0%, 150%, 100%), blue)', '#ff0000'],
+    ['color-mix(in srgb, red calc(200% - 50%), blue)', '#ff0000'],
+    ['color-mix(in srgb, red calc(2 * 3), blue)', null],
   ];
   for (const [value, want] of cases) {
     assert.strictEqual(parseColor(value), want, value);
