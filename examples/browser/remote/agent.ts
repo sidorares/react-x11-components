@@ -1017,7 +1017,41 @@ export class PageAgent {
         INVALID_PARAMS,
       );
     }
+    this._focusPage();
     this._emitAll(events);
+  }
+
+  /**
+   * Chrome hands a key to the page's focused frame whatever has the
+   * window's focus, so a key a client presses reaches the document: where
+   * the window's focus is not in the page — a tab the client opened and
+   * navigated, which nothing has pressed — the box the document is drawn
+   * in takes it, as a press on the page gives it, and the key goes to the
+   * document's body (WPT's dialog-closedby-start-open, whose Escape went
+   * to the window and closed nothing).
+   */
+  private _focusPage(): void {
+    const viewport = this._page.viewport() as
+      | (ScrollableNode & {
+          focusWithin?: boolean;
+          children?: unknown[];
+        })
+      | null;
+    if (!viewport || viewport.focusWithin) return;
+    type Walked = {
+      kind?: string;
+      parent?: { focus?: () => void } | null;
+      children?: Walked[];
+    };
+    const stack = [...((viewport.children ?? []) as Walked[])];
+    while (stack.length) {
+      const node = stack.shift()!;
+      if (node.kind === 'htmlview') {
+        node.parent?.focus?.();
+        return;
+      }
+      stack.push(...(node.children ?? []));
+    }
   }
 
   private _layoutMetrics(): Record<string, unknown> {
