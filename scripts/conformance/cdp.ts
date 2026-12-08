@@ -226,6 +226,14 @@ async function startBrowser(): Promise<{ cdp: Cdp; child: ChildProcess }> {
         BROWSER_PROFILE: 'temp',
         BROWSER_RESTORE: '0',
         BROWSER_SCRIPTS: '1',
+        // A tab's process ends itself past its caps, which are a browser's
+        // for the web; a test is the machine's own, and a few of WPT's make
+        // a worker each, every one with an engine of its own:
+        // webrtc/transfer-datachannel.html is past 2 GB resident. What the
+        // environment says wins.
+        BROWSER_PANE_RSS_MB: process.env.BROWSER_PANE_RSS_MB || '8192',
+        BROWSER_PANE_HEAP_MB: process.env.BROWSER_PANE_HEAP_MB || '4096',
+        BROWSER_PANE_WASM_MB: process.env.BROWSER_PANE_WASM_MB || '4096',
         NODE_EXTRA_CA_CERTS: join(wpt, 'tools/certs/cacert.pem'),
       },
     },
