@@ -3931,10 +3931,24 @@ tells only what began or ended across it, and nothing it passed over. Nothing
 is kept but the instance times events and `beginElement()` add: each read
 works the intervals out again from the attributes, once for a time and a
 change to the tree, so an attribute a script changes is in the next read.
-Two things are not done: what animation sets is not drawn, so a drawing
-shows its attributes as written, and an animated `color` does not reach a
-`fill` of `currentColor` under it, nor an animated `class` the rules it
-selects.
+Two things are not done: what animation sets in a page's own drawing is not
+drawn, so an inline drawing shows its attributes as written, and an animated
+`color` does not reach a `fill` of `currentColor` under it, nor an animated
+`class` the rules it selects.
+
+**An SVG image's SMIL runs, and is drawn.** An `<img>`, a background or a
+marker that is an SVG with `<animate>`, `<set>`, `<animateTransform>` or
+`<animateMotion>` in it plays them on the image's own clock, which starts as
+the image is first drawn, through the same engine (`src/html/svg-smil.ts`,
+over `scripts/smil.ts`); the engine is loaded the first time such an image
+is drawn.
+What they set is written over the attributes and the image's own rules, and
+`<animateMotion>`'s matrix goes before the element's `transform`.
+An image runs no script, so its begin and end lists come to their offsets
+alone, and an event names nothing that happens.
+A frame repaints the boxes that drew the image, as an animated GIF's does,
+and nothing ticks for an image no paint reaches; `animate={false}` draws it
+as written.
 
 ### Windows
 
@@ -8919,6 +8933,11 @@ ntk's `SvgView`, which core's own `<svg>` element draws with, so they draw its
 subset: shapes and paths, groups, `<use>`, gradients, text with its
 `<tspan>`s, masks and clip paths, with presentation attributes and `style`
 attributes — not filters.
+An element a `<filter>` reaches is drawn through it by the document, in an
+inline drawing and in an SVG image alike, and a filter primitive's
+`flood-color`, `flood-opacity` and `lighting-color` are what the drawing's
+rules give it as well as its attributes: an image's sheet that tones its drop
+shadow down with `.shadow { flood-opacity: 0.07 }` draws it so.
 An inline drawing's `<image>`, which `SvgView` draws nothing of, is drawn by
 the document: the picture its `href` or `xlink:href` names, asked for as an
 `<img>`'s is, fitted by its `preserveAspectRatio`, with an `auto` width or
@@ -10641,6 +10660,8 @@ white or the black.
 `color-mix()` mixes in any of the spaces above, premultiplied, so a colour
 mixed with `transparent` keeps its hue: Tailwind 4's `bg-blue-500/50` is
 written that way; with no space named it mixes in `oklab`.
+A percentage may be a math function that comes to one, clamped to 0% to 100%:
+`calc(var(--focus) * 100%)`.
 A component that is `none` on one side takes the other's, and on both stays
 `none` (CSS Color 4, 12.2), as a grey's hue does.
 `contrast-color()` (CSS Color 5) is white or black, whichever has the greater

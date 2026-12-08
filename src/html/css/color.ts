@@ -1175,6 +1175,10 @@ const HUE: Record<string, number> = { hsl: 0, hwb: 0, lch: 2, oklch: 2 };
 
 const HUE_METHODS = new Set(['shorter', 'longer', 'increasing', 'decreasing']);
 
+/** The math functions a mix's percentage may be. */
+const MIX_MATH =
+  /^(?:calc|min|max|clamp|round|mod|rem|abs|sign|sin|cos|tan|asin|acos|atan|atan2|pow|sqrt|hypot|log|exp)\(/i;
+
 /** A colour and the percentage beside it, either way round. */
 function weighted(text: string): { colour: Rgba; pct: number | null } | null {
   const tokens = topLevelParts(text.trim(), ' ').filter(Boolean);
@@ -1182,10 +1186,20 @@ function weighted(text: string): { colour: Rgba; pct: number | null } | null {
   let colour: string | null = null;
   for (const token of tokens) {
     const m = /^((?:\d*\.\d+|\d+)(?:e[+-]?\d+)?)%$/i.exec(token);
+    // a math function that comes to a percentage, clamped to 0% to 100%
+    // as it is computed (CSS Color 5, 3.1): `calc(var(--focus) * 100%)`
+    const math = m
+      ? null
+      : MIX_MATH.test(token)
+        ? parseMathChannel(token)
+        : null;
     if (m) {
       if (pct !== null) return null;
       pct = Number(m[1]);
       if (pct > 100) return null;
+    } else if (math) {
+      if (pct !== null || math.unit !== '%') return null;
+      pct = Math.min(100, Math.max(0, math.value));
     } else {
       if (colour !== null) return null;
       colour = token;

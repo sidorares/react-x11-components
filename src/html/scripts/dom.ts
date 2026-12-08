@@ -168,6 +168,29 @@ export function installDom(
    *  holds it hands the page the holder, and `fn.call` and a spread are
    *  the page's to replace. */
   const reflectApply: Any = Reflect.apply;
+  /** The runtime's own `Uint8Array.fromBase64` and `toBase64`, or null
+   *  where it has none, taken before any page code runs: what the bridge's
+   *  bytes are decoded and encoded with (`bytesOfBase64`, `base64OfBytes`).
+   *  `installBase64` puts the proposal's in every realm whose runtime lacks
+   *  them (Node 24 and before), step by step and a byte at a time into a
+   *  `number[]`, and taken for the runtime's, that decoded a cached 2 MB
+   *  body with some 60 MB of a worker's heap: a service worker reading what
+   *  its `addAll` kept died of its heap limit. A builtin is told from that
+   *  by its source, read here, before the walk below marks every function
+   *  of this realm's as native. */
+  const nativeOnly = (fn: unknown): Any => {
+    if (typeof fn !== 'function') return null;
+    try {
+      const source: string = Reflect.apply(Function.prototype.toString, fn, []);
+      return /\{\s*\[native code\]\s*\}\s*$/.test(source) ? fn : null;
+    } catch {
+      return null;
+    }
+  };
+  const nativeFromBase64: Any = nativeOnly((Uint8Array as Any).fromBase64);
+  const nativeToBase64: Any = nativeOnly(
+    (Uint8Array.prototype as Any).toBase64,
+  );
 
   // The context's own `FinalizationRegistry`, kept for this facade's own
   // registries (whose cleanup only calls the bridge) and wrapped for the
@@ -20986,8 +21009,7 @@ export function installDom(
   function base64OfBytes(bytes: Uint8Array): string {
     // the runtime's own where it has one (Node 26, Bun): native, and a
     // canvas's or a worker's megabytes are many
-    const native = (bytes as Any).toBase64;
-    if (typeof native === 'function') return native.call(bytes);
+    if (nativeToBase64) return reflectApply(nativeToBase64, bytes, []);
     const letters =
       'ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789+/';
     const parts: string[] = [];
@@ -37189,10 +37211,9 @@ export function installDom(
     ] = i;
   }
   function bytesOfBase64(text: string): Uint8Array {
-    const native = (Uint8Array as Any).fromBase64;
-    if (typeof native === 'function') {
+    if (nativeFromBase64) {
       try {
-        return native.call(Uint8Array, text);
+        return reflectApply(nativeFromBase64, Uint8Array, [text]);
       } catch {
         // not padded as the runtime's wants: the loop takes it
       }

@@ -361,3 +361,40 @@ test("a frame's view transition lets what is under the frame show where its docu
   assert.equal(await colourAt(page, 50, 50), '#0000ff');
   page.result.unmount();
 });
+
+test("what the root's images leave of the viewport is the canvas, as an opaque window shows it", async () => {
+  // the old root moved off the viewport's left, the new one not drawn and
+  // #far's group not drawn either, #keep holding the transition open: the
+  // strip the old root uncovers was painted by nothing, and showed whatever
+  // the window held — its own ground here, and in a browser's pane, whose
+  // surface keeps its pixels, #far as it was drawn before the transition
+  const page = await scriptedPage(
+    `<style>
+       :root { color-scheme: dark }
+       #box { width: 40px; height: 40px; background: #00ff00 }
+       #far { position: absolute; left: 50px; top: 0; width: 40px; height: 40px;
+              background: #00ff00; view-transition-name: far }
+       ::view-transition-group(*), ::view-transition-old(*),
+       ::view-transition-new(*) { animation: unset }
+       ::view-transition-group(far) { display: none }
+       #keep { position: absolute; left: 150px; top: 80px; width: 4px; height: 4px;
+               view-transition-name: keep }
+       @keyframes hold { from { opacity: 1 } to { opacity: 1 } }
+       ::view-transition-group(keep) { animation: hold 300s }
+       ::view-transition-old(root) { left: 100px }
+       ::view-transition-new(root) { opacity: 0 }
+     </style>
+     <div id="box"></div><div id="far"></div><div id="keep"></div>
+     <script>
+       onload = function () {
+         document.startViewTransition().ready.then(function () {
+           requestAnimationFrame(function () { console.log('ready'); });
+         });
+       };
+     </script>`,
+  );
+  await page.until('ready');
+  // the dark scheme's Canvas, as an opaque window's
+  assert.equal(await colourAt(page, 60, 20), '#121212');
+  page.result.unmount();
+});

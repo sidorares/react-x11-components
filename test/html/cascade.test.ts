@@ -48,6 +48,8 @@ import {
   view,
 } from './harness.js';
 import type { LaidBox } from './harness.js';
+import { placedStyleOf } from '../../src/html/layout/block.js';
+import type { Box } from '../../src/html/layout/boxes.js';
 
 afterEach(cleanup);
 
@@ -2973,6 +2975,27 @@ test("an author's revert rolls a property back to what the user agent's rules gi
   const a = boxOf(el, 'a');
   const cb = boxOf(el, 'cb');
   assert.deepStrictEqual([a.x - cb.x, a.width], [0, 30]);
+});
+
+test('a @position-try option sets its text at the size its font-size computes to', async () => {
+  // the option's style is cascaded apart from the element's, and kept the
+  // parent's text size, so a 20px/1 line under a 16px body came out at the
+  // body's size; WPT css-anchor-position/position-anchor-001
+  const { node } = await render(
+    '<style>body{margin:0;font-size:16px}' +
+      ' #an{anchor-name:--a;width:100px;height:100px;margin-left:100px}' +
+      ' #t{position:fixed;position-anchor:--a;left:999999px;' +
+      'position-try-fallbacks:--f;font-size:20px;line-height:1}' +
+      ' @position-try --f{top:anchor(bottom,0px);left:anchor(left,0px)}</style>' +
+      '<div id="an"></div><div id="t">a<br>b<br>c</div>',
+  );
+  const el = view(node);
+  const t = boxOf(el, 't');
+  // placed by the option, and three lines of 20px
+  assert.deepStrictEqual([t.x, t.y, t.height], [100, 100, 60]);
+  const tried = placedStyleOf(t as unknown as Box)!;
+  assert.ok(tried, 'placed by the option');
+  assert.strictEqual(tried.textSize, tried.fontSize);
 });
 
 test("an author's revert-layer rolls a property back to what the layers under its own make of it", async () => {

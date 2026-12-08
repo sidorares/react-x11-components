@@ -32,9 +32,15 @@
 //   `testharness.tsx`'s too: each command is a POST the runner holds
 //   (`Fetch.requestPaused`), does, and answers. Actions are
 //   `Input.dispatchMouseEvent` and `Input.dispatchKeyEvent`, which the
-//   browser emits on the window as its backend would; what else the vendor
-//   script sends — permissions, the accessibility tree, the window's state —
-//   the protocol has nothing for here, and is answered as unsupported.
+//   browser emits on the window as its backend would; `set_permission` is
+//   `Browser.setPermission` on the tab's session; a minimized window is the
+//   test's tab behind the browser's first one, and restored, in front again.
+//   The accessibility tree the protocol has nothing for here, and is
+//   answered as unsupported.
+// - **Media devices are fake** (`--use-fake-device-for-media-stream` and
+//   `--use-fake-ui-for-media-stream`, as wptrunner starts Chrome): a camera
+//   drawing a test pattern, a microphone and a screen, their prompts
+//   answered yes, where on a Mac the machine's camera would be asked.
 // - **The HTTP cache is off** (`Network.setCacheDisabled`): the profile's
 //   cache is every tab's, and an earlier test's `testharnessreport.js`
 //   would be answered from it, never reaching the runner.
@@ -43,9 +49,8 @@
 //   then two screenshots in a row that agree.
 //
 // What it does not do yet: run tests side by side (a screenshot reads the
-// window, so it would be a browser each), the fake media devices
-// `testharness.tsx` hands a page (a camera here is the machine's), and the
-// timeout multiplier's slack for a busy machine.
+// window, so it would be a browser each), and the timeout multiplier's slack
+// for a busy machine.
 import { spawn } from 'node:child_process';
 import type { ChildProcess } from 'node:child_process';
 import {
@@ -213,8 +218,11 @@ async function startBrowser(): Promise<{ cdp: Cdp; child: ChildProcess }> {
       join(ROOT, 'examples/browser/browser.tsx'),
       '--remote-debugging-port=0',
       `--host-resolver-rules=${HOST_RULES}`,
-      // as wptrunner runs a browser: a test opens windows from its scripts
+      // as wptrunner runs a browser: a test opens windows from its scripts,
+      // and its cameras and microphones are fake, their prompts answered
       '--disable-popup-blocking',
+      '--use-fake-device-for-media-stream',
+      '--use-fake-ui-for-media-stream',
       'about:blank',
     ],
     {
@@ -226,6 +234,14 @@ async function startBrowser(): Promise<{ cdp: Cdp; child: ChildProcess }> {
         BROWSER_PROFILE: 'temp',
         BROWSER_RESTORE: '0',
         BROWSER_SCRIPTS: '1',
+        // A tab's process ends itself past its caps, which are a browser's
+        // for the web; a test is the machine's own, and a few of WPT's make
+        // a worker each, every one with an engine of its own:
+        // webrtc/transfer-datachannel.html is past 2 GB resident. What the
+        // environment says wins.
+        BROWSER_PANE_RSS_MB: process.env.BROWSER_PANE_RSS_MB || '8192',
+        BROWSER_PANE_HEAP_MB: process.env.BROWSER_PANE_HEAP_MB || '4096',
+        BROWSER_PANE_WASM_MB: process.env.BROWSER_PANE_WASM_MB || '4096',
         NODE_EXTRA_CA_CERTS: join(wpt, 'tools/certs/cacert.pem'),
       },
     },
@@ -280,6 +296,9 @@ const HARNESS = ['OK', 'ERROR', 'TIMEOUT', 'PRECONDITION_FAILED'];
 const SUBTEST = ['PASS', 'FAIL', 'TIMEOUT', 'NOTRUN', 'PRECONDITION_FAILED'];
 
 const wait = (ms: number) => new Promise((r) => setTimeout(r, ms));
+
+/** The browser's first tab, which the run keeps behind the test's. */
+let BEHIND: string | undefined;
 
 /** A tab the runner made, attached, with the runner's answers in it. */
 class Tab {
@@ -474,7 +493,11 @@ class Tab {
       const what = path.slice('/__testdriver__/'.length);
       let answer: string;
       try {
-        answer = await this._driver(what, request.postData ?? '{}');
+        answer = await this._driver(
+          what,
+          request.postData ?? '{}',
+          new URL(request.url).origin,
+        );
       } catch (error) {
         answer = JSON.stringify({ error: String((error as Error).message) });
       }
@@ -485,7 +508,39 @@ class Tab {
 
   // --- test_driver -----------------------------------------------------------
 
-  private async _driver(what: string, body: string): Promise<string> {
+  private async _driver(
+    what: string,
+    body: string,
+    origin: string,
+  ): Promise<string> {
+    if (what === 'permission') {
+      // the page's process keeps a permission, for the document's origin
+      const { name, state } = JSON.parse(body) as {
+        name?: string;
+        state?: string;
+      };
+      await this.send('Browser.setPermission', {
+        permission: { name },
+        setting: state,
+        origin,
+      });
+      return '{}';
+    }
+    if (what === 'minimize' || what === 'restore') {
+      // a window out of sight is a tab behind another: the browser's first,
+      // which the run keeps, in front of the test's, and the test's back
+      await this._cdp.send('Target.activateTarget', {
+        targetId: what === 'minimize' ? BEHIND : this.targetId,
+      });
+      // and answered once the page says so, as WebDriver's minimize is: the
+      // browser tells the tab's process a render later
+      const hidden = what === 'minimize';
+      for (let i = 0; i < 100; i++) {
+        if ((await this.evaluate('document.hidden')) === hidden) break;
+        await wait(10);
+      }
+      return '{}';
+    }
     if (what !== 'actions') {
       // what test_driver says where its vendor script has none
       throw new Error(`${what} is not implemented by testdriver-vendor.js`);
@@ -853,6 +908,13 @@ await cdp.send('Browser.setWindowBounds', {
   windowId: 1,
   bounds: { width: WIDTH + 200, height: HEIGHT + 200 },
 });
+// the tab the browser opened with, kept behind every test's: what a test
+// that minimizes its window brings forward
+BEHIND = (
+  (await cdp.send('Target.getTargets')) as {
+    targetInfos: { targetId: string }[];
+  }
+).targetInfos[0]?.targetId;
 
 for (const test of tests) {
   let outcome: Outcome;

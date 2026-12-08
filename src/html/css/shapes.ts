@@ -158,6 +158,11 @@ const PROPS: Record<string, boolean> = {
   filter: false,
   'stop-color': false,
   'stop-opacity': false,
+  // what a filter primitive floods or lights with, which the copy writes
+  // into the `<filter>` the element names (`styledFilter` in svg.ts)
+  'flood-color': false,
+  'flood-opacity': false,
+  'lighting-color': false,
   // the geometry properties (SVG 2, 6.1), each of the elements
   // `GEOMETRY_OF` says, which the drawing's copy writes as the attribute
   // `SvgView` reads, a rule over the attribute that is its hint
@@ -288,6 +293,9 @@ const INITIAL: Record<string, string> = {
   filter: 'none',
   'stop-color': '#000000',
   'stop-opacity': '1',
+  'flood-color': '#000000',
+  'flood-opacity': '1',
+  'lighting-color': '#ffffff',
   x: '0',
   y: '0',
   width: 'auto',
@@ -393,7 +401,14 @@ const LINE_JOINS: Record<string, string> = {
 };
 
 /** The properties of a shape that a colour is written in. */
-const SHAPE_COLORS = new Set(['fill', 'stroke', 'color', 'stop-color']);
+const SHAPE_COLORS = new Set([
+  'fill',
+  'stroke',
+  'color',
+  'stop-color',
+  'flood-color',
+  'lighting-color',
+]);
 
 /**
  * One declaration's value as a drawing reads it, or null for a value the
@@ -451,7 +466,9 @@ export function shapeValue(
       return inkColor(paint, ctx.color);
     }
     case 'color':
-    case 'stop-color': {
+    case 'stop-color':
+    case 'flood-color':
+    case 'lighting-color': {
       const color = parseColor(value);
       return color === null ? null : inkColor(color, ctx.color);
     }
@@ -497,6 +514,7 @@ export function shapeValue(
     case 'fill-opacity':
     case 'stroke-opacity':
     case 'stop-opacity':
+    case 'flood-opacity':
     case 'opacity': {
       const a = parseAlpha(value);
       return a === null ? null : String(a);

@@ -6531,6 +6531,15 @@ closes a way out a DOM binding opens by accident:
   `installDom` names `Map` above that line, and a map handed to a page is
   a `NativeMap`**, read and written through `Map.prototype`'s copies, as a
   clone's is.
+  A builtin a realm may lack is the same, and worse: `installBase64` puts
+  the proposal's `Uint8Array.fromBase64` and `toBase64` in every realm
+  whose runtime has none, a byte at a time into a `number[]`, and the
+  bridge's bytes went through it, so a service worker that read a 2 MB
+  body back from its cache spent 60 MB of its heap and died of the limit.
+  **What the facade takes for the runtime's own it takes at the top of
+  `installDom`, by its source** (`nativeOnly`), before the walk that marks
+  every function of the realm's native, and never off the global as it
+  runs.
 - **Nothing the runtime settles from a task of its own may be a page's
   promise.** The context runs its microtasks only when the engine enters
   it (`afterEvaluate`), so a promise V8 resolves from a platform task —
@@ -10096,6 +10105,14 @@ wrong box, a frame repaints the parent's whole ink. And **nothing ticks for
 what no paint reached**: a frame is waited for only by a box a paint drew,
 so an image scrolled out of view stops until a paint draws it again, where
 it shows the frame its clock has come to.
+**An SVG image's SMIL plays on the same timer** (`SmilImage` in
+`svg-smil.ts`, through `_svgFrameOf` and the `FrameClock` it shares with a
+GIF): `scripts/smil.ts`, which closes over nothing, runs over a stand-in of
+the image's tree, and what it sets goes in `ANIMATED`, which the image's copy
+writes over its attributes (`animatedAttribs`). An inline drawing's SMIL is
+the page's scripts', and is still drawn at rest. **Anything new that hands
+an SVG image to paint passes it through `_svgFrameOf`**, or it is drawn as
+written; and a drawing that animates keeps no raster.
 
 **On macOS a clip that is not a rectangle of whole pixels is a mask**, and
 CoreGraphics draws through one at some four times the cost of a
@@ -10367,8 +10384,15 @@ The drawing's root isolates nothing of its own, and blends meet the page
 under it, as a non-isolated group does, unless the root's box is grouped.
 Two things are load-bearing.
 **Where no painter is handed, a job with no list draws its element as it
-is** (`handed` in `draw`): an SVG image hands none, and is a group over
-nothing already, where a filter job without one draws nothing.
+is** (`handed` in `draw`), where a filter job without one draws nothing. An
+SVG image is handed a filter painter of its own document's
+(`drawingFilterPainter`'s `ownDocument`), which lands a paint later, so an
+image a filter reaches keeps no raster (`filteredAsImage`): handed none, its
+every filtered element was a hole the page showed through. And **what a
+`<filter>`'s primitives take from the drawing's rules is written into a copy
+of it** (`styledFilter`), since `compileFilter` reads attributes and a
+`style`: anything new a primitive reads that a rule can set joins
+`PRIMITIVE_PROPERTIES` and the shape cascade's `PROPS`.
 And **`blendsUnder` asks the rules as well as the `style`**, since
 `.layer { mix-blend-mode: plus-lighter }` is written into the copy's
 `style` only as each element is copied, after its group was asked.

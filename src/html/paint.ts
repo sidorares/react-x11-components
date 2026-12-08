@@ -654,7 +654,9 @@ export interface PaintOptions {
   /** Set while the window's edge is dragged (`liveResizing`). */
   drag?: DragPaint | null;
   /** Leave the canvas unpainted: a view transition has captured the root
-   *  element, whose image its tree draws it in. */
+   *  element, whose image its tree draws it in. With `groundCanvas`, the
+   *  `Canvas` colour is still filled under it all, where the root's image
+   *  need not reach. */
   noCanvas?: boolean;
   /** Fill the canvas in its scheme's `Canvas` colour under all of it: the
    *  root element's image in a view transition, which is opaque as a
@@ -727,6 +729,16 @@ export interface PaintOptions {
    *  a context takes in the window's coordinates, are carried out through
    *  (`aside`). Absent, the two are one. */
   matrix?: Matrix;
+  /** A layout laid out again from what it was made from, with each
+   *  stretch of its text in a colour (`recolouredLayout`); null where it
+   *  cannot be, or comes out another shape. What a highlight's colour is
+   *  drawn with on an engine whose layout is no ntk's (`drawRecolored`). */
+  recolour?:
+    | ((
+        layout: LineText['layout'],
+        stretches: readonly { from: number; to: number; color: string }[],
+      ) => LineText['layout'] | null)
+    | null;
 }
 
 /**
@@ -1729,11 +1741,16 @@ export function paintDocument(
   const scheme = rootScheme(tree);
   // under a canvas of a colour of its own with no transparency, which
   // covers all of it, the scheme's is a fill nobody sees
+  // — and under a view transition that captured the root, whose images
+  // need not cover the viewport (a group moved, faded or clipped), the
+  // canvas a browser's opaque window shows there (`groundCanvas`): left
+  // unpainted, a window that keeps its pixels showed its last frame
   if (
-    (scheme !== groundScheme(tree, options.embedderScheme) ||
-      options.groundCanvas) &&
-    !(coloursCanvas(canvas) && rootOpacity(tree) === 1) &&
-    !options.noCanvas
+    options.noCanvas
+      ? !!options.groundCanvas
+      : (scheme !== groundScheme(tree, options.embedderScheme) ||
+          options.groundCanvas) &&
+        !(coloursCanvas(canvas) && rootOpacity(tree) === 1)
   ) {
     // A document is drawn on the window's own ground, the palette's, as an
     // embedded one is on a transparent canvas. Where its root's colour
@@ -11803,8 +11820,13 @@ const CLIP_IDS = new WeakMap<
 /** The elements of the document a box is in, by id, as of a tree
  *  generation; null for a box of no element. */
 function documentIds(box: Box): Map<string, Element> | null {
-  let node: { parent?: unknown } | null =
-    box.el ?? GENERATED_FROM.get(box) ?? null;
+  return treeIds(box.el ?? GENERATED_FROM.get(box) ?? null);
+}
+
+/** The elements of the tree a node is in, by id, as of a tree generation:
+ *  a document's, or an SVG image's own. */
+function treeIds(at: { parent?: unknown } | null): Map<string, Element> | null {
+  let node = at;
   if (!node) return null;
   while (node.parent) node = node.parent as { parent?: unknown };
   const generation = treeGeneration();
@@ -19873,7 +19895,13 @@ function drawingImagePainter(box: Box, options: PaintOptions): PicturePainter {
  * drawing's box again. Nothing where no surface is to be had, or no read: the
  * headless mock.
  */
-function drawingFilterPainter(box: Box, options: PaintOptions): FilterPainter {
+function drawingFilterPainter(
+  box: Box,
+  options: PaintOptions,
+  /** An SVG image's: its ids are its own document's, and its `color` its
+   *  own, black where it says none. */
+  ownDocument = false,
+): FilterPainter {
   return (job, on, source, image) => {
     const ctx = on as unknown as PaintContext & {
       getTransform?(): {
@@ -19904,9 +19932,12 @@ function drawingFilterPainter(box: Box, options: PaintOptions): FilterPainter {
       return;
     const matrix: Matrix = [t.a, t.b, t.c, t.d, t.e, t.f];
     const scale = Math.sqrt(Math.abs(t.a * t.d - t.b * t.c)) || 1;
-    const ids = documentIds(box);
+    const ids = ownDocument ? treeIds(job.element) : documentIds(box);
     const bbox = drawingBox(job, options);
-    const color = drawingColor(job.element, box.style.color);
+    const color = drawingColor(
+      job.element,
+      ownDocument ? '#000000' : box.style.color,
+    );
     // the list's lengths are user units: in device pixels here
     const list = job.list.map((f) => scaledFunction(f, scale));
     // the surface: the element's box a tenth wider each way, as far as its
@@ -20761,7 +20792,17 @@ function drawSvg(
   ) {
     return;
   }
+  // an element a `filter` reaches is drawn through what reads it back and
+  // lands a paint later, as an inline drawing's is: no raster is kept of
+  // what that first paint left out
+  const filtered =
+    painting && svg.filteredAsImage(w, h, scale, scheme)
+      ? drawingFilterPainter(painting, options, true)
+      : null;
   if (
+    !filtered &&
+    // one whose animations move draws what they set at each paint
+    !svg.animation &&
     !options.matrix &&
     options.drawingKept &&
     ctx.drawImage &&
@@ -20782,7 +20823,18 @@ function drawSvg(
       return;
     }
   }
-  svg.drawImage(ctx, x, y, w, h, scale, scheme, surfaceMaker(options));
+  svg.drawImage(
+    ctx,
+    x,
+    y,
+    w,
+    h,
+    scale,
+    scheme,
+    surfaceMaker(options),
+    null,
+    filtered,
+  );
 }
 
 /**
@@ -23435,6 +23487,15 @@ function paintHighlightShadows(
           castShadows(ctx, options, only, left, top, cast, null);
           continue;
         }
+        // any other engine's laid out again with the text it does not light
+        // transparent, which casts nothing (`recolour`): clipped to bands,
+        // a glyph hanging past one cast half a shadow
+        const unlit = options.recolour?.(layout, outsidePieces(pieces));
+        if (unlit) {
+          const only = { ...text, layout: unlit };
+          castShadows(ctx, options, only, left, top, cast, null);
+          continue;
+        }
         for (const piece of pieces) {
           const natural = piece.natural;
           const offsets = layoutOffsets(layout);
@@ -23465,6 +23526,23 @@ function paintHighlightShadows(
       }
     }
   }
+}
+
+/** The text around some stretches of a layout's, transparent: what a
+ *  layout laid out again in it (`recolour`) casts the stretches' shadows
+ *  alone from. */
+function outsidePieces(
+  pieces: readonly { from: number; to: number }[],
+): { from: number; to: number; color: string }[] {
+  const sorted = [...pieces].sort((a, b) => a.from - b.from);
+  const out: { from: number; to: number; color: string }[] = [];
+  let at = 0;
+  for (const p of sorted) {
+    if (p.from > at) out.push({ from: at, to: p.from, color: 'transparent' });
+    at = Math.max(at, p.to);
+  }
+  out.push({ from: at, to: Number.MAX_SAFE_INTEGER, color: 'transparent' });
+  return out;
 }
 
 /** What a highlight's shadows are, as a key: two styles of the same
@@ -24666,6 +24744,25 @@ function drawRecolored(
     inColours(layout, bands).draw(ctx, left, top);
     return;
   }
+  // Any other engine's is laid out again with the lit text cut into runs
+  // of their colours, as the page lays out a `<span>` of another colour:
+  // a glyph is drawn whole in the colour of the band over where it starts,
+  // and a transparent one draws nothing. Cast from the glyphs as a shadow
+  // clipped to the bands, CoreText's came out other than the same text in
+  // a span — its edges, a glyph hanging past a band cut, and
+  // `color: transparent` casting nothing at all
+  const again = options.recolour?.(
+    layout,
+    bands.map((b) => ({
+      from: b.from,
+      to: b.to,
+      color: fadeColor(b.style!.color!, b.fade),
+    })),
+  );
+  if (again) {
+    again.draw(ctx, left, top);
+    return;
+  }
   if (
     !ctx.save ||
     !ctx.restore ||
@@ -24719,6 +24816,51 @@ function drawRecolored(
     layout.draw(ctx, left + move.x, top + move.y);
     ctx.restore();
   }
+}
+
+/**
+ * The runs a layout was made from with each stretch of its text — in its
+ * own code units, the last over a unit the one it takes — in that
+ * stretch's colour, the runs cut at the stretches' edges: what a highlight
+ * recolours on an engine that draws runs it was handed and no others
+ * (`drawRecolored`). Null where nothing changes.
+ */
+export function recolouredRuns<R extends { text: string; color?: unknown }>(
+  content: readonly R[],
+  stretches: readonly { from: number; to: number; color: string }[],
+): R[] | null {
+  const out: R[] = [];
+  let changed = false;
+  let offset = 0;
+  for (const run of content) {
+    const length = run.text.length;
+    const end = offset + length;
+    // where the colour over the run changes
+    const cuts = new Set<number>([offset, end]);
+    for (const s of stretches) {
+      if (s.from > offset && s.from < end) cuts.add(s.from);
+      if (s.to > offset && s.to < end) cuts.add(s.to);
+    }
+    const at = [...cuts].sort((a, b) => a - b);
+    for (let i = 0; i + 1 < at.length; i += 1) {
+      const from = at[i];
+      const to = at[i + 1];
+      const over = lastOver(
+        stretches.filter((s) => s.from < s.to),
+        from,
+      );
+      const piece =
+        at.length === 2
+          ? run
+          : { ...run, text: run.text.slice(from - offset, to - offset) };
+      if (over && over.color !== run.color) {
+        out.push({ ...piece, color: over.color });
+        changed = true;
+      } else out.push(piece);
+    }
+    offset = end;
+  }
+  return changed ? out : null;
 }
 
 /** ntk's text layout, which draws each run in its span's colour from the

@@ -127,8 +127,15 @@ export function PopupWindow(props: {
 
   const left = popup.features.left ?? LEFT;
   const top = popup.features.top ?? TOP;
-  const width = popup.features.width ?? WIDTH;
-  const height = popup.features.height ?? HEIGHT;
+  // the features' size as opened, and the one a script's `resizeTo` asks
+  // for after it: kept, the window stayed the size it opened at, and a page
+  // that waits for its `outerWidth` to move waited for good
+  const [size, setSize] = useState(() => ({
+    width: popup.width || popup.features.width || WIDTH,
+    height: popup.height || popup.features.height || HEIGHT,
+  }));
+  useEffect(() => popup.onResize((next) => setSize(next)), []);
+  const { width, height } = size;
   return (
     <popup
       ref={(node: unknown) => {

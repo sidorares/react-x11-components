@@ -2141,6 +2141,11 @@ function layoutDocumentPass(
     if (!child.el || !isRootElement(child.el)) continue;
     child.percentHeightBase = viewportHeight;
     if (readsPercentHeight(child.style)) readsViewportHeight = true;
+    // and a vertical root element, whose frame is as wide as the viewport
+    // is tall (`frameInlineSize`): read from `percentHeightBase`, it was
+    // laid out at the height the pane had before it had one, and kept it
+    const frame = framed.any ? FRAMES.get(child) : undefined;
+    if (frame && !frameRunsAcross(frame)) readsViewportHeight = true;
     // and a quirks-mode root element that fills it (`quirkFill`)
     if (quirkHeights.any && quirkFill(child) !== null) {
       readsViewportHeight = true;
@@ -2314,10 +2319,6 @@ function layoutDocumentPass(
   // an `overflow: hidden` card made a page a browser shows 400px tall run
   // on to 980, blank
   let bottom = Math.max(flowBottom + Math.max(0, spillDown), reach);
-  // and what the frame a vertical root element turns holds past its foot,
-  // which the root, filling the viewport's height, does not reach
-  if (tree.vertical && !root.el)
-    bottom = Math.max(bottom, viewportReach(root).bottom);
   // and how far across a positioned box no box clips reaches, which the
   // ink of a box that clips what it holds leaves out where it is
   // positioned against something outside that box
@@ -2336,14 +2337,23 @@ function layoutDocumentPass(
     fixed !== null && drawnAtViewport(box);
   // and the ones in the blocks it kept, which no box fixed to the viewport
   // is among (`reuseBlockers`)
+  // A box in a frame is laid out in the frame's axes, which are not the
+  // page's: `viewportReach` measures it, through the turn, for a tree with
+  // a vertical writing mode in it (`turned`). Read as the page's, a 100px
+  // box at the corner of a `vertical-lr` root reached a viewport's width
+  // past its right and its foot, and the pane drew a scroll bar for it.
+  let turned = tree.vertical && !root.el;
+  const inTurn = (box: Box): boolean =>
+    framed.any && inFrame(box) && (turned = true);
   for (const box of ctx.keptPositioned ?? []) {
     if (box.style.position === 'fixed' || clipsFor(box, root).length) continue;
-    if (inkOnly(box) || atViewport(box)) continue;
+    if (inkOnly(box) || atViewport(box) || inTurn(box)) continue;
     bottom = Math.max(bottom, OUT_OF_FLOW_REACH.get(box) ?? box.y + box.height);
   }
   for (const { box } of ctx.positioned) {
     if (box.style.position === 'fixed') continue;
     if (clipsFor(box, root).length || inkOnly(box) || atViewport(box)) continue;
+    if (inTurn(box)) continue;
     positionedRight = Math.max(positionedRight, box.x + box.width);
     // and what it holds, where it does not clip it: a page set in an
     // absolute wrapper 497px tall runs on below it, and the document with
@@ -2351,6 +2361,12 @@ function layoutDocumentPass(
     // end of the scroll
     bottom = Math.max(bottom, OUT_OF_FLOW_REACH.get(box) ?? box.y + box.height);
   }
+  // and what a frame holds past its foot: what the frame a vertical root
+  // element turns holds, which the root, filling the viewport's height,
+  // does not reach, and a positioned box in a frame, by where it is on the
+  // page
+  const pageReach = turned ? viewportReach(root) : null;
+  if (pageReach) bottom = Math.max(bottom, pageReach.bottom);
   if (fixed) FIXED_BOXES.set(tree, fixed);
   else FIXED_BOXES.delete(tree);
   if (tree.foreign) layoutForeign(tree.foreign, fonts, scale);
@@ -2367,7 +2383,11 @@ function layoutDocumentPass(
   const width = viewportStartsRight(root)
     ? viewportWidth + spill
     : inkRight > viewportWidth + 0.5 || positionedRight > viewportWidth + 0.5
-      ? Math.max(viewportWidth, viewportReach(root).right, positionedRight)
+      ? Math.max(
+          viewportWidth,
+          (pageReach ?? viewportReach(root)).right,
+          positionedRight,
+        )
       : viewportWidth;
   return {
     width,

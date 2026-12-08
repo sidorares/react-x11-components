@@ -14,7 +14,8 @@
 // as `preserveAspectRatio` says, and clipped to it.
 import { parseDocument } from 'htmlparser2';
 import { Element, Text, cloneNode } from 'domhandler';
-import { pathLines, totalLength } from './scripts/svg-geometry.js';
+import { ANIMATED, pathLines, totalLength } from './scripts/svg-geometry.js';
+import { SmilImage, holdsAnimations } from './svg-smil.js';
 import type { AnyNode, ChildNode, ParentNode } from 'domhandler';
 import * as ntk from 'react-x11/ntk';
 import {
@@ -232,6 +233,95 @@ interface SvgViewLike {
     h: number,
     opts?: ViewOptions,
   ): void;
+}
+
+/**
+ * What SMIL sets on `el` now (`ANIMATED`), written into its copy's
+ * `attribs`: an attribute as the value, over the attribute and over a
+ * property its `style` sets, which an animation is over (SVG Animations 2,
+ * 3.3), and `<animateMotion>`'s matrix before its `transform`, which is
+ * where the motion goes (SVG Animations 2, 3.6.2).
+ */
+function animatedAttribs(attribs: Record<string, string>, el: Element): void {
+  const set = ANIMATED.get(el);
+  if (!set) return;
+  for (const [name, value] of set) {
+    if (name === MOTION) {
+      const own = attribs.transform?.trim();
+      attribs.transform = own ? `${value} ${own}` : value;
+      continue;
+    }
+    attribs[name] = value;
+    const style = attribs.style;
+    if (style && new RegExp(`(?:^|;)\\s*${name}\\s*:`, 'i').test(style)) {
+      attribs.style = `${style};${name}:${value}`;
+    }
+  }
+}
+
+/** `<animateMotion>`'s matrix, by the name `ANIMATED` keeps it under. */
+const MOTION = '\u0000motion';
+
+/** The properties of a filter primitive a rule may give it, which the
+ *  filter is compiled from (`compileFilter`). */
+const PRIMITIVE_PROPERTIES = [
+  'flood-color',
+  'flood-opacity',
+  'lighting-color',
+] as const;
+
+/** Each `<filter>` written with what the rules gave its primitives, by
+ *  what they were given. */
+const STYLED_FILTERS = new WeakMap<
+  Element,
+  { styles: ReadonlyMap<Element, ShapeStyle>; made: Element }
+>();
+
+/**
+ * A `<filter>` as the drawing's rules leave it: where they give a primitive
+ * a `flood-color`, a `flood-opacity` or a `lighting-color`, a copy of it
+ * with each primitive's `style` saying so after its own, which a rule
+ * loses to and a presentation attribute is under. `.shadow { flood-opacity:
+ * 0.07 }` on an `feDropShadow` is how a drawing's sheet tones its shadow
+ * down, and read from the attributes alone it was an opaque black one.
+ */
+function styledFilter(
+  filter: Element,
+  styles: ReadonlyMap<Element, ShapeStyle> | null,
+): Element {
+  if (!styles) return filter;
+  const kept = STYLED_FILTERS.get(filter);
+  if (kept?.styles === styles) return kept.made;
+  let any = false;
+  const children = filter.children.map((child) => {
+    if (child.type !== 'tag') return child;
+    const own = styles.get(child as Element);
+    let more = '';
+    for (const name of PRIMITIVE_PROPERTIES) {
+      const v = own?.[name];
+      if (v !== undefined) more += `;${name}:${v}`;
+    }
+    if (!more) return child;
+    any = true;
+    const el = child as Element;
+    const style = el.attribs.style;
+    return new Element(
+      el.name,
+      { ...el.attribs, style: style ? `${style}${more}` : more.slice(1) },
+      el.children,
+    );
+  });
+  if (!any) return filter;
+  const made = new Element(filter.name, filter.attribs, children);
+  // what is read up from a primitive made here, the filter's own
+  // attributes and what it inherits, is read as from the filter; the
+  // primitives kept are the original's still, whose filter reads alike
+  for (const child of children) {
+    if (!filter.children.includes(child)) child.parent = made;
+  }
+  made.parent = filter.parent;
+  STYLED_FILTERS.set(filter, { styles, made });
+  return made;
 }
 
 /** What `SvgView.draw` is handed besides the rectangle (`SvgDrawing.draw`). */
@@ -1589,6 +1679,21 @@ export class SvgDrawing {
     }
   }
 
+  private _smil: SmilImage | null | undefined;
+
+  /** An SVG image's animations (`SmilImage`), which its own clock runs as
+   *  it is drawn: null for an image with none, and for a drawing in the
+   *  document, whose SMIL is the page's scripts' and drawn at rest. */
+  get animation(): SmilImage | null {
+    if (this._smil === undefined) {
+      this._smil =
+        this._standalone && holdsAnimations(this._root)
+          ? new SmilImage(this._root)
+          : null;
+    }
+    return this._smil;
+  }
+
   /** Whether it names a `<filter>` for one of its elements, which is drawn
    *  from pixels read back: no raster can be kept of it. */
   get hasFilters(): boolean {
@@ -1803,15 +1908,33 @@ export class SvgDrawing {
     /** The `preserveAspectRatio` it is fitted by in place of its root's:
      *  an SVG `<image>`'s (SVG 2, 12.3.2). */
     fit: string | null = null,
+    /** What draws its filtered elements (`FilterPainter`), as an inline
+     *  drawing's are drawn; none draws nothing of them. */
+    filtered: FilterPainter | null = null,
   ): void {
     if (this._failed || !(w > 0 && h > 0)) return;
     const own = this._ownPaint(w, h, scale, scheme);
     this._fit = fit;
     try {
-      this._drawOwn(ctx, x, y, w, h, scale, scheme, surface, own);
+      this._drawOwn(ctx, x, y, w, h, scale, scheme, surface, own, filtered);
     } finally {
       this._fit = null;
     }
+  }
+
+  /** Whether, drawn as an image `w` by `h` at `scale` in `scheme`, it has
+   *  an element a `filter` reaches, its attributes' or its own sheets'.
+   *  Such an image is drawn through a `FilterPainter`, which lands what it
+   *  filters a paint later, so no raster of it can be kept. */
+  filteredAsImage(
+    w: number,
+    h: number,
+    scale: number,
+    scheme: 'light' | 'dark',
+  ): boolean {
+    if (this.hasFilters) return true;
+    const own = this._ownPaint(w, h, scale, scheme);
+    return this.filteredWith(this.given ?? own?.shapes ?? null);
   }
 
   private _drawOwn(
@@ -1824,6 +1947,7 @@ export class SvgDrawing {
     scheme: 'light' | 'dark',
     surface: SurfaceMaker | null,
     own: ImagePaint | null,
+    filtered: FilterPainter | null = null,
   ): void {
     this.draw(
       ctx,
@@ -1845,7 +1969,7 @@ export class SvgDrawing {
       null,
       CUT_BOTH,
       scheme,
-      null,
+      filtered,
       null,
       this.nested.size ? this._nestedPainter : null,
     );
@@ -2037,7 +2161,9 @@ export class SvgDrawing {
         ? `${width}x${height}|${lengths.em}|${lengths.rem}|${lengths.vw}x${lengths.vh}`
         : `${width}x${height}`;
     const scheme = this._colours ? this._scheme : null;
-    const painted = `${paint}|${inherited}|${scheme}|${shapes?.key ?? ''}|${failed.join(' ')}`;
+    // what its animations set now, where an image's run (`SmilImage`)
+    const smil = this._smil ?? null;
+    const painted = `${paint}|${inherited}|${scheme}|${shapes?.key ?? ''}|${failed.join(' ')}|${smil?.version ?? ''}`;
     if (
       this._view &&
       !grown &&
@@ -2061,6 +2187,7 @@ export class SvgDrawing {
         this._colours ||
         this._images ||
         this.filteredWith(shapes) ||
+        smil ||
         root.name.includes(':')
           ? copyTree(
               root,
@@ -2070,6 +2197,7 @@ export class SvgDrawing {
               lengths,
               scheme,
               failed.length ? new Set(failed) : null,
+              !!smil,
             )
           : root;
       noteNamed(root, named);
@@ -3622,6 +3750,9 @@ function copyTree(
   /** The images of its masks' layers that came to nothing
    *  (`MaskImagePainter.failed`), which `maskCopied` leaves out. */
   failedImages: ReadonlySet<string> | null = null,
+  /** Whether what SMIL sets on its elements is drawn (`ANIMATED`): an SVG
+   *  image's, whose animations its own clock runs (`SmilImage`). */
+  animated = false,
 ): Element {
   const colon = root.name.indexOf(':');
   const prefix = colon < 0 ? null : `${root.name.slice(0, colon)}:`;
@@ -4140,6 +4271,8 @@ function copyTree(
       );
       placeBy(attribs, own, localName(el.name), el === root);
     }
+    // what its animations set now, over its attributes and its rules
+    if (animated) animatedAttribs(attribs, el);
     // a geometry property in its `style`, which beats a rule's and which
     // `SvgView` reads only as an attribute
     if (el !== root && attribs.style && GEOMETRY_IN_STYLE.test(attribs.style)) {
@@ -4258,7 +4391,7 @@ function copyTree(
         list = null;
         break;
       }
-      filters.set(f.url, found);
+      filters.set(f.url, styledFilter(found, styles));
     }
     // a dash pattern of a shape with a `pathLength` is of that length
     if (attribs.pathLength !== undefined || attribs.pathlength !== undefined) {

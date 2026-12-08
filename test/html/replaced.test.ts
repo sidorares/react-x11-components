@@ -260,6 +260,82 @@ metric(
 );
 
 metric(
+  "an SVG image draws an element a filter reaches, its filter's primitives as the image's own sheet styles them",
+  async () => {
+    // docs.unkernel.dev's diagram: each card is filtered by a drop shadow
+    // its sheet tones down with `.shadow { flood-opacity: var(--shadow) }`,
+    // and an image drew no filtered element at all, so the page showed
+    // through where every card was
+    const svg = svgBytes(
+      `<svg ${SVG_NS} width="40" height="40">` +
+        '<style>svg { --shadow: 0 } .s { flood-opacity: var(--shadow) }</style>' +
+        '<filter id="f" x="0" y="0" width="1" height="2">' +
+        '<feDropShadow class="s" dx="0" dy="10" stdDeviation="0" flood-color="#000000"/>' +
+        '</filter>' +
+        '<rect width="40" height="20" fill="#00ff00" filter="url(#f)"/></svg>',
+    );
+    const { result, el } = await renderWithBytes(
+      '<style>body{margin:0;background:#ff0000}img{display:block}</style>' +
+        '<img src="a.svg">',
+      { 'a.svg': svg },
+    );
+    const { ctx } = result;
+    const abs = (el as unknown as DrawnNode).abs;
+    await waitForPixel(ctx, abs.x + 20, abs.y + 10, '#00ff00', {
+      message: 'the filtered element is drawn',
+    });
+    await expectPixel(ctx, abs.x + 20, abs.y + 25, '#ff0000', {
+      message: "its shadow at the sheet's flood-opacity, which is none",
+    });
+  },
+);
+
+metric(
+  'an SVG image runs its SMIL animations on its own clock, and draws what they set',
+  async (t) => {
+    // docs.unkernel.dev's diagram sends a dot along each arrow, an
+    // `<animateMotion>` and an `<animate>` of its opacity a dot
+    await import('../../src/html/scripts/smil.js');
+    const clock = holdClock(t, animationClock);
+    const svg = svgBytes(
+      `<svg ${SVG_NS} width="40" height="40">` +
+        '<rect width="20" height="20" fill="#00ff00" opacity="0">' +
+        '<set attributeName="opacity" to="1" begin="0.1s" fill="freeze"/>' +
+        '</rect>' +
+        '<rect y="20" width="10" height="10" fill="#0000ff">' +
+        '<animateMotion path="M0,0 L30,0" dur="0.2s" fill="freeze"/>' +
+        '</rect></svg>',
+    );
+    const { result, el } = await renderWithBytes(
+      '<style>body{margin:0;background:#ff0000}img{display:block}</style>' +
+        '<img src="a.svg">',
+      { 'a.svg': svg },
+    );
+    const { ctx } = result;
+    const abs = (el as unknown as DrawnNode).abs;
+    await act();
+    await expectPixel(ctx, abs.x + 10, abs.y + 10, '#ff0000', {
+      message: 'before it begins, at its opacity of 0',
+    });
+    await expectPixel(ctx, abs.x + 5, abs.y + 25, '#0000ff', {
+      message: 'the motion at its start',
+    });
+    assert.ok(clock.pending, 'a frame is waited for');
+    while (clock.time < 250) await clock.frame();
+    await act();
+    await expectPixel(ctx, abs.x + 10, abs.y + 10, '#00ff00', {
+      message: 'set to 1 once it began',
+    });
+    await expectPixel(ctx, abs.x + 35, abs.y + 25, '#0000ff', {
+      message: 'moved to the end of its path, and frozen there',
+    });
+    await expectPixel(ctx, abs.x + 5, abs.y + 25, '#ff0000', {
+      message: 'and gone from its start',
+    });
+  },
+);
+
+metric(
   'an animated GIF plays, in an <img> and in a background, repainting only where it is drawn',
   async (t) => {
     const clock = holdClock(t, animationClock);

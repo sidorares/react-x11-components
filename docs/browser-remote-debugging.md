@@ -148,6 +148,17 @@ Two of Chrome's flags, which a test harness starts a browser with:
 - `--disable-popup-blocking`: a window a page opens with no press or key
   behind it is opened (`HtmlPopups.unblocked`), as wptrunner's browsers open
   them.
+- `--use-fake-device-for-media-stream` and `--use-fake-ui-for-media-stream`:
+  a page's cameras, microphones and screen are `fakeMediaDevices`' — a test
+  pattern, a tone, a screen — in place of the machine's, and their
+  permission prompts are answered yes with no bar.
+
+A tab's page is told whether it is behind another tab, so its documents are
+`hidden` there and hear `visibilitychange` as it comes to the front. A
+permission a client sets with `Browser.setPermission`, or grants with
+`Browser.grantPermissions`, goes on the page's session — the page's process
+is where a document asks it — for the origin it names, else the page's, and
+over what the profile keeps.
 
 `scripts/conformance/cdp.ts` is such a harness: web-platform-tests through
 the browser over this protocol, on whichever backend it runs on.
