@@ -162,7 +162,7 @@ const PAGE = new URL('./page.tsx', import.meta.url);
  *    page could hold a half-gigabyte of wasm memory under a small heap
  *    cap. `BROWSER_PANE_WASM_MB` sets it, in megabytes. (ArrayBuffers are
  *    out of every flag; the pane watches its own resident size for those,
- *    `page.tsx`.)
+ *    `page.tsx`, past a cap these two bounds are part of.)
  *  - `--experimental-vm-modules`: what makes Node call the host for a
  *    page's `import()`, which fails there with the page's own error, and
  *    `vm.SourceTextModule`, which its module scripts run on; without it

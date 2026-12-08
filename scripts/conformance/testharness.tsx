@@ -49,6 +49,11 @@
 //   `noopener` has none. WPT's remote contexts (`/common/dispatcher/`) open
 //   their pages so.
 //
+// - **Storage is each document's memory**, as a private window's is, but
+//   with `WPT_PROFILE=<dir>`: a profile made fresh in it for the process,
+//   which keeps IndexedDB in its SQLite store and lets a test's databases
+//   outlast its document.
+//
 // The server's hosts are `web-platform.test` and its subdomains, which this
 // process resolves to the loopback itself, so nothing on the machine has to
 // change; `interop.ts` hands Node WPT's CA for the https ones.
@@ -70,6 +75,7 @@ import {
   CookieJar,
   Html,
   HtmlNetwork,
+  HtmlProfile,
   HtmlServiceWorkers,
   HtmlSessionHistory,
   canPlayMedia,
@@ -95,6 +101,7 @@ import type {
   ResourceRequest,
 } from '../../src/html/index.js';
 import './wpt-hosts.js';
+import { mkdtempSync } from 'node:fs';
 import { fuzzyOf } from './fuzzy.js';
 import { rootWaits } from './reftest-wait.js';
 import {
@@ -109,6 +116,15 @@ import {
   urlFor,
 } from './wpt-page.js';
 
+/**
+ * `WPT_PROFILE=<dir>` runs every test with a profile's storage, made fresh
+ * for this process in the directory: IndexedDB in its SQLite store, which a
+ * run with none keeps in each document's memory. A test's databases outlast
+ * its document there, as a browser's do.
+ */
+const PROFILE = process.env.WPT_PROFILE
+  ? await HtmlProfile.open(mkdtempSync(`${process.env.WPT_PROFILE}/run-`))
+  : null;
 const h = React.createElement;
 
 const WIDTH = 800;
@@ -730,6 +746,8 @@ function Tab(props: {
       },
       // `document.cookie` is the jar the network sends with, a jar a test
       cookies: network.cookies ?? undefined,
+      // `WPT_PROFILE`: the page's storage a profile's, IndexedDB in SQLite
+      ...(PROFILE && { storage: PROFILE.storage }),
       // WPT's WebTransport server, `./wpt serve --webtransport-h3`, over quico
       webTransport: network.webTransport,
       // WPT's pywebsocket handlers, on the ports the server chose, over the

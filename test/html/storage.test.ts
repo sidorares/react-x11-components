@@ -19,10 +19,12 @@ import {
 } from '../../src/html/index.js';
 import type {
   HtmlHandle,
+  HtmlIdbCommit,
   HtmlScripts,
   HtmlStorageChange,
 } from '../../src/html/index.js';
 import { preloadHtmlScripts } from '../../src/html/scripts/hook.js';
+import { installIdbKeys } from '../../src/html/scripts/idb-codec.js';
 import { SCRIPTS_CONTAINED } from '../../src/html/scripts/engine.js';
 import { FONTS, findById, h } from './harness.js';
 
@@ -52,6 +54,20 @@ function profileDir(t: { after(fn: () => void): void }): string {
 }
 
 const ORIGIN = 'https://example.test';
+/** Keys as the stores keep them (`idb-codec.ts`). */
+const keys = installIdbKeys();
+/** A commit that changes nothing but what a test hands it. */
+const NOTHING: Pick<
+  HtmlIdbCommit,
+  'dropStores' | 'dropIndexes' | 'clear' | 'delete' | 'put' | 'entries'
+> = {
+  dropStores: [],
+  dropIndexes: [],
+  clear: [],
+  delete: [],
+  put: [],
+  entries: [],
+};
 
 nodeTest(
   'an area in memory holds an origin to its quota, and lets it shrink past it',
@@ -269,7 +285,7 @@ withSqlite(
 );
 
 withSqlite(
-  'IndexedDB in a profile: a commit is a stamp, read back whole, gone with its store',
+  'IndexedDB in a profile: a commit is a stamp, its records read back in order, gone with its store',
   async (t) => {
     const dir = profileDir(t);
     const a = (await HtmlProfile.open(dir))!;
@@ -279,23 +295,27 @@ withSqlite(
       b.close();
     });
     const idb = a.storage.indexedDB!;
-    const store = (name: string) => ({
+    const store = (id: number, name: string) => ({
+      id,
       name,
       keyPath: 'id',
       autoIncrement: false,
       current: 1,
       indexes: [],
     });
+    const k = (n: number): string => keys.encode(n);
     assert.equal(idb.stamp(ORIGIN, 'db'), 0);
     assert.equal(
       idb.commit(ORIGIN, 'db', {
+        ...NOTHING,
         version: 1,
-        stores: [store('notes'), store('drafts')],
+        stores: [store(1, 'notes'), store(2, 'drafts')],
+        next: 3,
         put: [
-          ['notes', 'k1', 'v1'],
-          ['drafts', 'k2', 'v2'],
+          [1, k(2), 'v2', []],
+          [1, k(1), 'v1', []],
+          [2, k(1), 'd1', []],
         ],
-        delete: [],
       }),
       1,
     );
@@ -306,31 +326,40 @@ withSqlite(
     );
     assert.equal(
       idb.commit(ORIGIN, 'db', {
+        ...NOTHING,
         version: 2,
-        stores: [store('notes')],
-        put: [['notes', 'k3', 'v3']],
-        delete: [['notes', 'k1']],
+        stores: [store(1, 'notes')],
+        next: 3,
+        dropStores: [2],
+        put: [[1, k(3), 'v3', []]],
+        delete: [[1, k(1)]],
       }),
       2,
     );
-    const read = b.storage.indexedDB!.load(ORIGIN, 'db')!;
-    assert.equal(read.version, 2);
-    assert.equal(read.stamp, 2);
+    const other = b.storage.indexedDB!;
+    const meta = other.meta(ORIGIN, 'db')!;
+    assert.equal(meta.version, 2);
+    assert.equal(meta.stamp, 2);
     assert.deepEqual(
-      read.stores.map((s) => s.name),
+      meta.stores.map((s) => s.name),
       ['notes'],
     );
     assert.deepEqual(
-      read.records,
-      [['notes', 'k3', 'v3']],
+      other.records(ORIGIN, 'db', 1, {}, false, undefined, false, 10, true),
+      [
+        [k(2), 'v2'],
+        [k(3), 'v3'],
+      ],
+    );
+    assert.deepEqual(
+      other.records(ORIGIN, 'db', 2, {}, false, undefined, false, 10, true),
+      [],
       'the store gone took its records',
     );
-    assert.deepEqual(b.storage.indexedDB!.list(ORIGIN), [
-      { name: 'db', version: 2 },
-    ]);
-    assert.deepEqual(b.storage.indexedDB!.list('https://other.test'), []);
-    b.storage.indexedDB!.delete(ORIGIN, 'db');
-    assert.equal(idb.load(ORIGIN, 'db'), null);
+    assert.deepEqual(other.list(ORIGIN), [{ name: 'db', version: 2 }]);
+    assert.deepEqual(other.list('https://other.test'), []);
+    other.delete(ORIGIN, 'db');
+    assert.equal(idb.meta(ORIGIN, 'db'), null);
     assert.equal(idb.stamp(ORIGIN, 'db'), 0);
   },
 );
@@ -585,10 +614,10 @@ both(
 
     // the record holds the blob's id, and not its bytes
     const idb = first.storage.indexedDB!;
-    const snapshot = idb.load(ORIGIN, 'content')!;
-    const big = snapshot.records.find(([, key]) => key.includes('big'))!;
-    assert.ok(big[2].length < 1000, `a record of ${big[2].length}`);
-    const id = /"h":"([0-9a-f]+)"/.exec(big[2])![1];
+    const files = idb.meta(ORIGIN, 'content')!.stores[0].id;
+    const big = idb.get(ORIGIN, 'content', files, keys.encode('big'))!;
+    assert.ok(big.length < 1000, `a record of ${big.length}`);
+    const id = /"h":"([0-9a-f]+)"/.exec(big)![1];
     assert.equal(idb.blobs!.read(ORIGIN, id, 0, 3).join(','), '0,7,14');
     assert.equal(idb.blobs!.read('https://other.test', id, 0, 3).length, 0);
 
@@ -661,10 +690,13 @@ both(
     });
     assert.equal(await until(page, 'out', (t) => t.length > 0), 'done');
     cleanup();
-    const ids = (): string[] =>
-      profile.storage
-        .indexedDB!.load(ORIGIN, 'd')!
-        .records.map(([, , value]) => /"h":"([0-9a-f]+)"/.exec(value)![1]);
+    const ids = (): string[] => {
+      const idb = profile.storage.indexedDB!;
+      const store = idb.meta(ORIGIN, 'd')!.stores[0].id;
+      return idb
+        .records(ORIGIN, 'd', store, {}, false, undefined, false, 10, true)
+        .map(([, value]) => /"h":"([0-9a-f]+)"/.exec(value!)![1]);
+    };
     const [now] = ids();
     const blobs = profile.storage.indexedDB!.blobs!;
     profile.endSession();
@@ -688,11 +720,63 @@ both(
   },
 );
 
+/** A profile as one of `version` kept IndexedDB, in its own file's
+ *  tables: one database of one store, each record's key as that profile
+ *  wrote it (`["s","k"]`). */
+async function oldProfile(
+  dir: string,
+  version: number,
+  store: {
+    name: string;
+    keyPath: string | null;
+    indexes: {
+      name: string;
+      keyPath: string;
+      unique: boolean;
+      multiEntry: boolean;
+    }[];
+  },
+  records: [key: string, value: string][],
+): Promise<void> {
+  // a profile of this version made, then taken back to the older one
+  (await HtmlProfile.open(dir))!.close();
+  const { DatabaseSync } = await import('node:sqlite');
+  const raw = new DatabaseSync(join(dir, 'profile.sqlite'));
+  raw.exec(`
+    CREATE TABLE idb_databases (origin TEXT NOT NULL, name TEXT NOT NULL,
+      version INTEGER NOT NULL, schema TEXT NOT NULL, stamp INTEGER NOT NULL,
+      PRIMARY KEY (origin, name)) WITHOUT ROWID;
+    CREATE TABLE idb_records (origin TEXT NOT NULL, db TEXT NOT NULL,
+      store TEXT NOT NULL, key TEXT NOT NULL, value TEXT NOT NULL,
+      PRIMARY KEY (origin, db, store, key)) WITHOUT ROWID;
+    CREATE TABLE idb_blob_refs (origin TEXT NOT NULL, db TEXT NOT NULL,
+      store TEXT NOT NULL, key TEXT NOT NULL, id TEXT NOT NULL,
+      PRIMARY KEY (origin, db, store, key, id)) WITHOUT ROWID;
+  `);
+  raw
+    .prepare(
+      'INSERT INTO idb_databases (origin, name, version, schema, stamp) VALUES (?, ?, 1, ?, 1)',
+    )
+    .run(
+      ORIGIN,
+      'd',
+      JSON.stringify([{ ...store, autoIncrement: false, current: 1 }]),
+    );
+  for (const [key, value] of records) {
+    raw
+      .prepare(
+        'INSERT INTO idb_records (origin, db, store, key, value) VALUES (?, ?, ?, ?, ?)',
+      )
+      .run(ORIGIN, 'd', store.name, key, value);
+  }
+  raw.exec(`PRAGMA user_version = ${version}`);
+  raw.close();
+}
+
 both(
   'a profile of before the blob store has its blobs taken out of their records',
   async (t) => {
     const dir = profileDir(t);
-    const old = (await HtmlProfile.open(dir))!;
     // a record as such a profile wrote it: the blob's bytes in its value
     const bytes = new Uint8Array(200_000).map((_, i) => i & 255);
     const b64 = Buffer.from(bytes).toString('base64');
@@ -701,39 +785,96 @@ both(
       t: 'O',
       e: [['blob', { i: 1, t: 'L', b: b64, y: 'x/y' }]],
     });
-    old.storage.indexedDB!.commit(ORIGIN, 'd', {
-      version: 1,
-      stores: [
-        {
-          name: 's',
-          keyPath: null,
-          autoIncrement: false,
-          current: 1,
-          indexes: [],
-        },
-      ],
-      put: [['s', '["s","k"]', value]],
-      delete: [],
-    });
-    old.close();
-    const { DatabaseSync } = await import('node:sqlite');
-    const raw = new DatabaseSync(join(dir, 'profile.sqlite'));
-    raw.exec('PRAGMA user_version = 3');
-    raw.close();
+    await oldProfile(dir, 3, { name: 's', keyPath: null, indexes: [] }, [
+      ['["s","k"]', value],
+    ]);
 
     const profile = (await HtmlProfile.open(dir))!;
     t.after(() => profile.close());
-    const [, , kept] = profile.storage.indexedDB!.load(ORIGIN, 'd')!.records[0];
+    const idb = profile.storage.indexedDB!;
+    const kept = idb.get(ORIGIN, 'd', 1, keys.encode('k'))!;
     assert.ok(kept.length < 200, kept);
     const id = /"h":"([0-9a-f]+)"/.exec(kept)![1];
     assert.match(kept, /"s":200000/);
-    const back = profile.storage.indexedDB!.blobs!.read(ORIGIN, id, 0, 200_000);
+    const back = idb.blobs!.read(ORIGIN, id, 0, 200_000);
     assert.deepEqual(back, bytes);
     // and the record names it, so the next session keeps it
     profile.endSession();
-    assert.equal(
-      profile.storage.indexedDB!.blobs!.read(ORIGIN, id, 0, 4).length,
+    assert.equal(idb.blobs!.read(ORIGIN, id, 0, 4).length, 4);
+  },
+);
+
+both(
+  'a profile of before IndexedDB had a file of its own is moved there, and its indexes made again as it is opened',
+  async (t) => {
+    const dir = profileDir(t);
+    const note = (text: string, tags: string[]): string =>
+      JSON.stringify({
+        i: 0,
+        t: 'O',
+        e: [
+          ['text', text],
+          [
+            'tags',
+            {
+              i: 1,
+              t: 'A',
+              l: tags.length,
+              e: tags.map((x, i) => [String(i), x]),
+            },
+          ],
+        ],
+      });
+    await oldProfile(
+      dir,
       4,
+      {
+        name: 'notes',
+        keyPath: null,
+        indexes: [
+          { name: 'tag', keyPath: 'tags', unique: false, multiEntry: true },
+        ],
+      },
+      [
+        ['["n",1]', note('one', ['a', 'b'])],
+        ['["n",2]', note('two', ['b'])],
+        ['["a",[["s","x"],["n",3]]]', note('three', ['c'])],
+      ],
+    );
+    const profile = (await HtmlProfile.open(dir))!;
+    t.after(() => profile.close());
+    const idb = profile.storage.indexedDB!;
+    assert.deepEqual(idb.meta(ORIGIN, 'd')!.rebuild, [[1, 2]]);
+    const [page] = await pages({
+      url: `${ORIGIN}/`,
+      scripts: { storage: profile.storage },
+      source:
+        '<p id="out"></p><script>' +
+        "var open = indexedDB.open('d');" +
+        'open.onsuccess = function () { var db = open.result; var r = [];' +
+        "  var s = db.transaction('notes').objectStore('notes');" +
+        '  s.getAllKeys().onsuccess = function (e) { r.push(JSON.stringify(e.target.result)); };' +
+        "  s.index('tag').getAllKeys('b').onsuccess = function (e) { r.push(JSON.stringify(e.target.result)); };" +
+        "  s.index('tag').count().onsuccess = function (e) { r.push(e.target.result);" +
+        "    document.getElementById('out').textContent = r.join(' | '); }; };" +
+        '</script>',
+    });
+    assert.equal(
+      await until(page, 'out', (t) => t.length > 0),
+      '[1,2,["x",3]] | [1,2] | 4',
+    );
+    assert.equal(idb.meta(ORIGIN, 'd')!.rebuild, undefined);
+    // the old tables went with the move
+    const { DatabaseSync } = await import('node:sqlite');
+    const raw = new DatabaseSync(join(dir, 'profile.sqlite'));
+    t.after(() => raw.close());
+    assert.equal(
+      raw
+        .prepare(
+          "SELECT count(*) AS n FROM sqlite_master WHERE name LIKE 'idb_%'",
+        )
+        .get()!.n,
+      0,
     );
   },
 );
@@ -797,12 +938,15 @@ both(
     // it has open, reads it
     const other = (await HtmlProfile.open(dir))!;
     t.after(() => other.close());
-    const snapshot = other.storage.indexedDB!.load(ORIGIN, 'notes')!;
+    const meta = other.storage.indexedDB!.meta(ORIGIN, 'notes')!;
     other.storage.indexedDB!.commit(ORIGIN, 'notes', {
-      version: snapshot.version,
-      stores: snapshot.stores,
-      put: [],
-      delete: [['notes', '["n",3]']],
+      ...NOTHING,
+      version: meta.version,
+      stores: meta.stores,
+      next: meta.next,
+      delete: [
+        [meta.stores.find((s) => s.name === 'notes')!.id, keys.encode(3)],
+      ],
     });
     assert.equal(
       await until(reader, 'count', (t) => t === 'count 1'),

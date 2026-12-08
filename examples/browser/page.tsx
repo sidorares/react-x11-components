@@ -799,12 +799,36 @@ function restored(json: string): {
  * counts ArrayBuffers, which a script can hold without end (`new
  * Uint8Array(128 << 20)` in a loop). Past the cap the pane ends itself and
  * the tab shows the crash-and-reload a page whose process died shows.
- * `BROWSER_PANE_RSS_MB` sets it. Only in a real pane: under `BROWSER_INLINE`
- * the page shares the browser's process, where exiting would take the whole
- * browser, so `isFramed()` gates it.
+ *
+ * The cap is those two bounds and `PANE_RSS_OVER_MB` past them, for the
+ * ArrayBuffers and what the process is with no page at all — some 450 MB of
+ * it on a Mac, a pane's libraries and the renderer — since resident memory
+ * counts all of it. A fixed 2048 left a page some 100 MB past a full heap
+ * and a full wasm memory, and unkernel.dev, a Linux kernel whose 512 MB of
+ * guest memory the wasm bound holds, was ended loading.
+ * `BROWSER_PANE_RSS_MB` sets the cap itself. Only in a real pane: under
+ * `BROWSER_INLINE` the page shares the browser's process, where exiting
+ * would take the whole browser, so `isFramed()` gates it.
  */
+const PANE_RSS_OVER_MB = 2048;
+
+/** The pane's cap: its heap's bound, its wasm memory's, and the rest. */
+function paneRssLimitMb(): number {
+  const set = Number(process.env.BROWSER_PANE_RSS_MB);
+  if (set) return set;
+  const flag = (name: string): number => {
+    const arg = process.execArgv.find((a) => a.startsWith(`--${name}=`));
+    return arg ? Number(arg.slice(name.length + 3)) || 0 : 0;
+  };
+  // the flags `browser.tsx` starts a pane with; a pane started with none of
+  // them gets the old default's room
+  const heap = flag('max-old-space-size') || 1024;
+  const wasm = flag('wasm-max-mem-pages') / 16 || 512;
+  return heap + wasm + PANE_RSS_OVER_MB;
+}
+
 if (isFramed()) {
-  const limit = (Number(process.env.BROWSER_PANE_RSS_MB) || 2048) * 1024 * 1024;
+  const limit = paneRssLimitMb() * 1024 * 1024;
   const watch = setInterval(() => {
     if (process.memoryUsage().rss > limit) {
       process.stderr.write(

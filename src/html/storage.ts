@@ -50,12 +50,16 @@ export interface HtmlStorageChange {
 
 /** An object store's shape, as IndexedDB keeps it across transactions. */
 export interface HtmlIdbStoreSchema {
+  /** What its records and index entries are kept by: a number the
+   *  database gives each store and index it makes, never another's. */
+  id: number;
   name: string;
   keyPath: string | string[] | null;
   autoIncrement: boolean;
   /** The key generator's next number. */
   current: number;
   indexes: {
+    id: number;
     name: string;
     keyPath: string | string[];
     unique: boolean;
@@ -63,30 +67,70 @@ export interface HtmlIdbStoreSchema {
   }[];
 }
 
-/** A database as it was last committed. Keys and values are the realm's
- *  encodings, kept as text. */
-export interface HtmlIdbSnapshot {
+/** A database's schema as it was last committed. */
+export interface HtmlIdbMeta {
   version: number;
   /** How many commits it has had: what tells a document that another one
-   *  committed since it read it. */
+   *  committed since it read the schema. */
   stamp: number;
   stores: HtmlIdbStoreSchema[];
-  /** Each record: its store, its key, its value. */
-  records: [store: string, key: string, value: string][];
+  /** The next id a new store or index takes. */
+  next: number;
+  /** Indexes whose entries are to be made again from their records before
+   *  anything reads them, by store id: a profile from before index entries
+   *  were kept has records and no entries. */
+  rebuild?: [store: number, index: number][];
 }
 
-/** What a transaction changed, committed whole. */
+/**
+ * A range of keys, each bound a key's encoding (`idb-codec.ts`), which
+ * sorts as the keys do; a bound left out is open-ended.
+ */
+export interface HtmlIdbRange {
+  lower?: string;
+  upper?: string;
+  lowerOpen?: boolean;
+  upperOpen?: boolean;
+}
+
+/** What a transaction changed, committed whole, in this order: the stores
+ *  and indexes dropped, the ranges cleared, the records deleted and
+ *  written, and the entries added to records it did not write. */
 export interface HtmlIdbCommit {
   version: number;
-  /** Every store the database has after it: a store no longer named here
-   *  is gone with its records. */
+  /** Every store the database has after it. */
   stores: HtmlIdbStoreSchema[];
-  /** Each record written: its store, its key, its value, and the blobs
-   *  of `HtmlIndexedDB.blobs` its value names, which it holds from then on
-   *  in place of whatever the record held before. */
-  put: [store: string, key: string, value: string, blobs?: string[]][];
-  delete: [store: string, key: string][];
+  next: number;
+  /** Stores gone, with their records and entries. */
+  dropStores: number[];
+  /** Indexes gone, with their entries: store, index. */
+  dropIndexes: [store: number, index: number][];
+  /** Ranges of a store's records deleted, with their entries. */
+  clear: [store: number, range: HtmlIdbRange][];
+  delete: [store: number, key: string][];
+  /** Each record written, in place of whatever it was, with its index
+   *  entries (index, index key) in place of its old ones, and the blobs of
+   *  `HtmlIndexedDB.blobs` its value names. */
+  put: [
+    store: number,
+    key: string,
+    value: string,
+    entries: [index: number, key: string][],
+    blobs?: string[],
+  ][];
+  /** Entries a new index has for records the transaction did not write:
+   *  store, index, index key, record key. */
+  entries: [store: number, index: number, key: string, primary: string][];
+  /** Indexes made again (`HtmlIdbMeta.rebuild`) that need it no more. */
+  rebuilt?: [store: number, index: number][];
 }
+
+/** A record as a store hands it out: its key, and its value where it was
+ *  asked for. */
+export type HtmlIdbRecord = [key: string, value?: string];
+/** An index entry: its key, its record's key, and the record's value where
+ *  it was asked for. */
+export type HtmlIdbEntry = [key: string, primary: string, value?: string];
 
 /**
  * Where the bytes of the blobs a database's records hold are kept, apart
@@ -110,23 +154,90 @@ export interface HtmlIdbBlobs {
 }
 
 /**
- * Where an origin's IndexedDB databases are kept, where a host keeps them
- * past the document (`HtmlStorage.indexedDB`). The page's realm still holds
- * each database it opened, orders its keys and runs its transactions; this
- * is what it reads a database from as it opens it and writes each
- * committed transaction to.
+ * Where an origin's IndexedDB databases are kept (`HtmlStorage.indexedDB`):
+ * the store of record, which the page's realm reads as it asks and writes
+ * each committed transaction to. Keys cross as their encodings
+ * (`idb-codec.ts`) and values as the realm's text (a structured clone,
+ * `serializeClone`), neither of which a store reads: it orders keys as
+ * strings, which is their order. What a transaction wrote before it
+ * commits is the host's (`idb-engine.ts`), and none of it is here.
+ *
+ * A store and an index are told apart by their ids (`HtmlIdbStoreSchema`),
+ * so a rename is a change to the schema alone.
  */
 export interface HtmlIndexedDB {
   /** The origin's databases, by name, and their versions. */
   list(origin: string): { name: string; version: number }[];
-  /** A database as it was last committed, or null for none. */
-  load(origin: string, name: string): HtmlIdbSnapshot | null;
-  /** Its stamp, or 0 for none: a document reads the database again where
+  /** A database's schema, or null for none. */
+  meta(origin: string, name: string): HtmlIdbMeta | null;
+  /** Its stamp, or 0 for none: a document reads the schema again where
    *  another committed since. */
   stamp(origin: string, name: string): number;
-  /** A transaction's changes: the stamp the database has after them. */
+  /** A record's value, or undefined where there is none. */
+  get(
+    origin: string,
+    name: string,
+    store: number,
+    key: string,
+  ): string | undefined;
+  /**
+   * Up to `limit` of a store's records in the range, in key order or its
+   * reverse, from `start` on in that direction where it is given (past it
+   * where `open`), each with its value where `values` asks.
+   */
+  records(
+    origin: string,
+    name: string,
+    store: number,
+    range: HtmlIdbRange,
+    reverse: boolean,
+    start: string | undefined,
+    open: boolean,
+    limit: number,
+    values: boolean,
+  ): HtmlIdbRecord[];
+  /** How many of a store's records are in the range. */
+  count(
+    origin: string,
+    name: string,
+    store: number,
+    range: HtmlIdbRange,
+  ): number;
+  /**
+   * Up to `limit` of an index's entries whose keys are in the range, by
+   * key and then by record key, or the reverse, from `start` on (a key and
+   * a record key, the pair compared as one; past it where `open`), each
+   * with its record's value where `values` asks. A record key of `''` is
+   * before every record's, and `'\u00ff'` past every one.
+   */
+  entries(
+    origin: string,
+    name: string,
+    store: number,
+    index: number,
+    range: HtmlIdbRange,
+    reverse: boolean,
+    start: [key: string, primary: string] | undefined,
+    open: boolean,
+    limit: number,
+    values: boolean,
+  ): HtmlIdbEntry[];
+  /** How many of an index's entries have keys in the range. */
+  countEntries(
+    origin: string,
+    name: string,
+    store: number,
+    index: number,
+    range: HtmlIdbRange,
+  ): number;
+  /** A transaction's changes, all or none: the stamp the database has
+   *  after them. A store's key generator goes no lower than another
+   *  document took it since. */
   commit(origin: string, name: string, commit: HtmlIdbCommit): number;
   delete(origin: string, name: string): void;
+  /** About how many bytes the origin's databases hold, for
+   *  `navigator.storage.estimate()`. */
+  usage?(origin: string): number;
   /** Where the blobs records hold are kept. Absent, a blob is written into
    *  its record's value, all its bytes, and read back with it. */
   blobs?: HtmlIdbBlobs;
@@ -156,7 +267,7 @@ export interface HtmlStorage {
    *  shares the storage, until the function it answers is called. */
   watch?(listener: (change: HtmlStorageChange) => void): () => void;
   /** Where IndexedDB is kept past the document. Absent, a database lives
-   *  as long as the document that opened it. */
+   *  as long as the document that opened it, in the host's memory. */
   indexedDB?: HtmlIndexedDB;
   /** What a page's `caches` keep. Absent, the process's memory. */
   caches?: HtmlCacheStore;

@@ -207,26 +207,37 @@ process.
 
 ### IndexedDB
 
-The page's realm keeps running IndexedDB as it did — every database it
-opened in memory, its keys ordered, its transactions run there — so the
-Interop area that is at 100% is not touched where the host keeps nothing.
-Where it does (`HtmlStorage.indexedDB`):
+The page's realm runs IndexedDB's API — the transactions' order, their
+requests and events, key paths and the schema — and the host keeps its
+records (`idb-engine.ts`), in memory for a document with no store, and where
+the host keeps databases (`HtmlStorage.indexedDB`) in `indexeddb.sqlite`, a
+file of its own, for the reason the HTTP cache has one: a page that writes
+all the time would otherwise go through the log every cookie write does, and
+move the `data_version` every reader of a cookie watches.
 
-- A database is read from the host as the realm first opens it: its schema,
-  and each record's key (a tagged JSON form, one text for one key) and value
-  (the structured clone the realm already serializes for a worker).
-- A committed `readwrite` or `versionchange` transaction writes its
-  difference — the records written and the keys gone, found against the
-  copy of each store it already kept to undo itself — and the schema, in one
-  SQLite transaction, before `complete` fires. Each commit moves the
-  database's **stamp**.
+- A key is kept as an encoding that sorts as IndexedDB orders keys
+  (`idb-codec.ts`), a `BLOB` SQLite compares with `memcmp`: `records` by
+  database, store and key, `entries` by index, index key and record key, and
+  a request is a query. A value is the structured clone the realm already
+  serializes for a worker. A store and an index are numbered in the schema,
+  so a rename touches no record.
+- A transaction that writes keeps its writes on the host until it commits
+  (the engine's overlay), and its reads see them over the store's. Its
+  commit is one SQLite transaction, before `complete` fires, and moves the
+  database's **stamp**; an abort drops the writes. Nothing of a transaction
+  is in the page's heap, and nothing is copied to undo it.
 - A transaction that starts where another document committed since — its
-  stamp moved — reads the database again first, unless one of this realm's
-  is under way on it. So two tabs see each other's commits at their next
-  transaction. What is not done is holding a transaction in one tab back for
-  another's, as a browser does: a read-modify-write across tabs is the later
-  commit's, record by record. An upgrade in another tab is seen by the next
-  `open`, not by connections already open, which hear no `versionchange`.
+  stamp moved — reads the schema again first, unless one of this realm's is
+  under way on it; its records are read as they are asked for. What is not
+  done is holding a transaction in one tab back for another's, as a browser
+  does: a read-modify-write across tabs is the later commit's, record by
+  record. An upgrade in another tab is seen by the next `open`, not by
+  connections already open, which hear no `versionchange`.
+- A profile from before `indexeddb.sqlite` had its records in
+  `profile.sqlite` (`idb_records`, keyed by a tagged JSON form of the key)
+  and no index entries. Its upgrade moves the records, numbers the stores and
+  indexes, and marks each index to be made again (`HtmlIdbMeta.rebuild`),
+  which the first document to open the database does from the records.
 - A `CryptoKey` in a record is the sealed string a key always is
   (docs/prd-webcrypto.md), and `key_secret`, one row made by the first process
   to ask, is what opens it, here and after a restart. A profile is as readable
@@ -234,7 +245,7 @@ Where it does (`HtmlStorage.indexedDB`):
 - A `Blob` a record holds is kept apart from it (`HtmlIndexedDB.blobs`), its
   bytes in `indexeddb-blobs.sqlite`, a megabyte a row: the record names it by
   id, written after its bytes, and the realm reads a range of it as the page
-  asks, holding none. `idb_blob_refs` beside the records says which records
+  asks, holding none. `blob_refs` beside the records says which records
   name which blobs, and a blob none names is let go of at `endSession`, when
   no document can still hold one. A file of its own for the reason the HTTP
   cache has one. Written into its record as base64, a database of 2 GB of

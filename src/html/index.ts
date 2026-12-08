@@ -401,7 +401,10 @@ export {
 export type {
   HtmlIdbBlobs,
   HtmlIdbCommit,
-  HtmlIdbSnapshot,
+  HtmlIdbEntry,
+  HtmlIdbMeta,
+  HtmlIdbRange,
+  HtmlIdbRecord,
   HtmlIdbStoreSchema,
   HtmlIndexedDB,
   HtmlStorage,
