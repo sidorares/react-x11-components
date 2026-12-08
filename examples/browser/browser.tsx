@@ -120,6 +120,7 @@ import type { PostData } from '../../src/html/index.js';
 import { DEVELOP, developShortcuts, shortcuts } from './keys.js';
 import type { Command } from './keys.js';
 import { DOCK_SIDES } from './devtools/model.js';
+import './host-rules.js';
 import { RemoteDebuggingEndpoint } from './remote/endpoint.js';
 import type { DevtoolsPanel, DockSide } from './devtools/model.js';
 import { DownloadShelf } from './shelf.js';
@@ -1055,6 +1056,9 @@ interface TabPageProps {
    *  page says its agent listens. */
   remoteDebugging: boolean;
   onDebugPort: (tab: string, port: number) => void;
+  /** The size a client set the page to, in CSS pixels, or null for the
+   *  page area's. */
+  viewport: { width: number; height: number } | null;
 }
 
 /**
@@ -1084,6 +1088,7 @@ function TabPage({
   onForgetPermissions,
   remoteDebugging,
   onDebugPort,
+  viewport,
 }: TabPageProps): ReactElement {
   const id = tab.id;
   const onTabDebugPort = useCallback(
@@ -1241,7 +1246,24 @@ function TabPage({
     onDebugPort: onTabDebugPort,
   };
 
-  if (inline) return <Page {...props} />;
+  // a size a client set is the page's from the page area's corner, the
+  // rest of the area left empty, whatever size the window is
+  const sized = viewport && {
+    width: viewport.width,
+    height: viewport.height,
+    flexGrow: 0,
+    flexShrink: 0,
+    alignSelf: 'flex-start' as const,
+  };
+  if (inline) {
+    return sized ? (
+      <box style={{ ...sized, flexDirection: 'column' }}>
+        <Page {...props} />
+      </box>
+    ) : (
+      <Page {...props} />
+    );
+  }
   return (
     <box
       style={{ flexGrow: 1, flexDirection: 'column' }}
@@ -1285,7 +1307,7 @@ function TabPage({
         // the window's order, between the page showing and the tab strip:
         // Tab off the end of a page went on into the next tab's, off screen.
         focusable={active}
-        style={{ flexGrow: 1, backgroundColor: '$background' }}
+        style={{ flexGrow: 1, backgroundColor: '$background', ...sized }}
         // A backend with no way to show a pane says so before anything is
         // spawned, as an `embed` failure: the page runs here instead. Any
         // other failure is the page's process ending under it.
@@ -1757,8 +1779,15 @@ export function Browser({
       setDebugPorts((all) => new Map(all).set(tab, port)),
     [],
   );
-  const debugging = useRef({ open, close, state, userAgentValue });
-  debugging.current = { open, close, state, userAgentValue };
+  // what a client sized each tab's page to (`Emulation.
+  // setDeviceMetricsOverride`), and the window's size (`Browser.
+  // setWindowBounds`), which nothing else changes but the window manager
+  const [viewports, setViewports] = useState<
+    ReadonlyMap<string, { width: number; height: number }>
+  >(() => new Map());
+  const [windowSize, setWindowSize] = useState({ width: 1180, height: 820 });
+  const debugging = useRef({ open, close, state, userAgentValue, windowSize });
+  debugging.current = { open, close, state, userAgentValue, windowSize };
   const [endpoint] = useState(() =>
     remoteDebuggingPort === null
       ? null
@@ -1769,6 +1798,36 @@ export function Browser({
           activateTab: (id) => dispatch({ type: 'select', id }),
           userAgent: () =>
             debugging.current.userAgentValue ?? DEFAULT_USER_AGENT,
+          setViewport: (id, size) =>
+            setViewports((all) => {
+              const next = new Map(all);
+              if (size) next.set(id, size);
+              else next.delete(id);
+              return next;
+            }),
+          scale: () =>
+            (windowRef.current as { scale?: number } | null)?.scale ?? 1,
+          windowBounds: () => {
+            const wnd = windowRef.current as {
+              width?: number;
+              height?: number;
+              scale?: number;
+            } | null;
+            // the window as it is, which the window manager may have
+            // resized, where it says, in logical pixels
+            const scale = wnd?.scale ?? 1;
+            return wnd?.width && wnd.height
+              ? {
+                  width: Math.round(wnd.width / scale),
+                  height: Math.round(wnd.height / scale),
+                }
+              : debugging.current.windowSize;
+          },
+          setWindowBounds: (bounds) =>
+            setWindowSize((was) => ({
+              width: Math.round(bounds.width ?? was.width),
+              height: Math.round(bounds.height ?? was.height),
+            })),
           quit: () => process.exit(0),
         }),
   );
@@ -1795,11 +1854,14 @@ export function Browser({
       })),
     );
   }, [endpoint, state.tabs, debugPorts]);
-  // a tab closed takes its agent's port with it
+  // a tab closed takes its agent's port with it, and its page's size
   useEffect(() => {
     const ids = new Set(state.tabs.map((tab) => tab.id));
     if ([...debugPorts.keys()].some((id) => !ids.has(id))) {
       setDebugPorts((all) => new Map([...all].filter(([id]) => ids.has(id))));
+    }
+    if ([...viewports.keys()].some((id) => !ids.has(id))) {
+      setViewports((all) => new Map([...all].filter(([id]) => ids.has(id))));
     }
   }, [state.tabs]);
 
@@ -1987,8 +2049,8 @@ export function Browser({
     <window
       ref={windowRef}
       title={`${title} — react-x11 browser`}
-      width={1180}
-      height={820}
+      width={windowSize.width}
+      height={windowSize.height}
       onKeyDown={onKeyDown}
     >
       <ThemeProvider
@@ -2114,6 +2176,7 @@ export function Browser({
                 onForgetPermissions={onForget}
                 remoteDebugging={!!endpoint}
                 onDebugPort={onDebugPort}
+                viewport={viewports.get(tab.id) ?? null}
               />
             </box>
           ))}
@@ -2147,6 +2210,11 @@ function remoteDebuggingPort(): number | null {
 }
 
 if (!process.env.REACT_X11_NO_AUTORUN) {
+  // `--disable-popup-blocking`, as Chrome takes it: a window a page opens
+  // with no press or key behind it is opened, in every tab's process
+  if (process.argv.includes('--disable-popup-blocking')) {
+    process.env.BROWSER_POPUP_BLOCKING = '0';
+  }
   const arg = process.argv.slice(2).find((a) => !a.startsWith('--'));
   const start = arg ? (urlFromInput(arg) ?? HOME) : HOME;
   // The profile is opened before any tab's process is started: what the

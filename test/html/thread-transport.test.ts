@@ -181,3 +181,23 @@ test('an abort fails the request, and a body nobody wants is no longer read', as
   await new Promise((resolve) => setTimeout(resolve, 50));
   assert.equal(sent, at, 'nothing more is sent');
 });
+
+test('the thread imports its setup before it makes a request', async (t) => {
+  const origin = await serve(t, (_req, res) => {
+    res.writeHead(200, { 'content-type': 'text/plain' });
+    res.end('server');
+  });
+  // a setup that answers every request itself, as one that changes the
+  // thread's resolver changes where every request goes
+  const setup = `data:text/javascript,${encodeURIComponent(
+    "globalThis.fetch = async () => new Response('from the setup');",
+  )}`;
+  const network = new HtmlNetwork({
+    fetch: threadTransport({ connectTimeout: null, setup }),
+  });
+  const answered = await network.fetcher(`${origin}/page`)(
+    { url: `${origin}/a.txt`, method: 'GET', headers: [], body: null },
+    new AbortController().signal,
+  );
+  assert.equal(answered.body, 'from the setup');
+});

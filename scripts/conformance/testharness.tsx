@@ -97,23 +97,22 @@ import type {
 import './wpt-hosts.js';
 import { fuzzyOf } from './fuzzy.js';
 import { rootWaits } from './reftest-wait.js';
+import {
+  DRIVER,
+  MARK,
+  REPORTER,
+  SHIFTED,
+  TIMEOUT_MULTIPLIER,
+  keysymOf,
+  referenceUrl,
+  referencesOf,
+  urlFor,
+} from './wpt-page.js';
 
 const h = React.createElement;
 
 const WIDTH = 800;
 const HEIGHT = 600;
-const HOST = 'web-platform.test';
-// the ports `./wpt serve` listens on: its defaults, or what its
-// `config.json` moved them to where another server holds those
-const HTTP_PORT = Number(process.env.WPT_HTTP_PORT || 8000);
-const HTTPS_PORT = Number(process.env.WPT_HTTPS_PORT || 8443);
-const H2_PORT = Number(process.env.WPT_H2_PORT || 9000);
-
-/** What the harness's own timeouts are multiplied by, and the time a test is
- *  given here with them: wptrunner's `--timeout-multiplier`, for a machine
- *  with more to run than it has cores. 1 is every result's that is compared
- *  with a browser's. */
-const TIMEOUT_MULTIPLIER = Number(process.env.WPT_TIMEOUT_MULTIPLIER) || 1;
 /** The user agent a page reads and its requests send: one string, as a
  *  browser has it, since a test compares `navigator.userAgent` with the
  *  `User-Agent` its server was sent. */
@@ -213,236 +212,6 @@ const PALETTE = {
   border: '#808080',
   textMuted: '#000000',
 };
-
-/** The address wpt.fyi runs a test at: https for `.https.` and `.h2.`, and
- *  for a service worker's variant, which WPT's manifest forces onto https
- *  (`force_https`); a subdomain for `.www.`. */
-export function urlFor(test: string): string {
-  const [name, query = ''] = test.split('?');
-  const sub = /\.www\./.test(name) ? 'www.' : '';
-  // a variant says so as the file's name does (`?wpt_flags=https`), as
-  // wptrunner reads a test's flags
-  const flags = new URLSearchParams(query).getAll('wpt_flags');
-  if (/\.h2\./.test(name) || flags.includes('h2')) {
-    return `https://${sub}${HOST}:${H2_PORT}/${test}`;
-  }
-  if (
-    /\.https\.|\.serviceworker(?:-module)?\.html$/.test(name) ||
-    flags.includes('https')
-  ) {
-    return `https://${sub}${HOST}:${HTTPS_PORT}/${test}`;
-  }
-  return `http://${sub}${HOST}:${HTTP_PORT}/${test}`;
-}
-
-// What wptrunner's own testharnessreport.js does, by the console: no
-// results table in the document, and every subtest as it finishes.
-const MARK = '\u0001WPT';
-const REPORTER = `(function () {
-  function send(o) { console.log(${JSON.stringify(MARK)} + JSON.stringify(o)); }
-  // a message's end is where check-layout-th.js says what it found
-  function cut(m) {
-    m = String(m);
-    return m.length > 300 ? m.slice(0, 120) + ' … ' + m.slice(-180) : m;
-  }
-  function brief(t) {
-    return { name: String(t.name), status: t.status, message: t.message == null ? null : cut(t.message) };
-  }
-  setup({ output: false${
-    // a frame's harness with no tests in it ends at its own timeout, and
-    // says so to the window around it as a message
-    TIMEOUT_MULTIPLIER === 1
-      ? ''
-      : `, timeout_multiplier: ${TIMEOUT_MULTIPLIER}`
-  } });
-  add_result_callback(function (t) { send({ kind: 'result', test: brief(t) }); });
-  add_completion_callback(function (tests, status) {
-    send({ kind: 'done', status: status.status, message: status.message == null ? null : cut(status.message), tests: tests.map(brief) });
-  });
-})();`;
-
-// test_driver over the page's fetch: each command is a POST to a path the
-// host answers once it has done what it says.
-const DRIVER = `(function () {
-  var internal = window.test_driver_internal;
-  if (!internal) return;
-  function post(what, body) {
-    return fetch('/__testdriver__/' + what, { method: 'POST', body: JSON.stringify(body || {}) })
-      .then(function (r) { return r.text(); })
-      .then(function (t) { var o = JSON.parse(t || '{}'); if (o.error) throw new Error(o.error); return o; });
-  }
-  // in the top document's viewport, which is what WebDriver's origin is: an
-  // element of a frame is that far in
-  function centre(el) {
-    var r = el.getBoundingClientRect();
-    var at = { x: r.left + r.width / 2, y: r.top + r.height / 2 };
-    try {
-      for (var w = el.ownerDocument.defaultView; w && w.frameElement; w = w.parent) {
-        var f = w.frameElement.getBoundingClientRect();
-        at.x += f.left;
-        at.y += f.top;
-      }
-    } catch (e) {}
-    return at;
-  }
-  // the address of the top-level window an element is in, where that is
-  // not this one: WebDriver acts in the window an element is in, and the
-  // host brings that window to the front first
-  function windowOf(el) {
-    try {
-      var w = el.ownerDocument.defaultView;
-      while (w && w.frameElement) w = w.parent;
-      // a popup is a window of its own though it is its own top, as one
-      // that drives the pointer for its opener (\`set_test_context\`) is
-      return w && (w !== window.top || w.opener)
-        ? String(w.location.href)
-        : null;
-    } catch (e) {
-      return null;
-    }
-  }
-  internal.in_automation = true;
-  internal.click = function (el) {
-    var c = centre(el);
-    return post('actions', { window: windowOf(el), actions: [{ type: 'pointer', actions: [
-      { type: 'pointerMove', x: c.x, y: c.y }, { type: 'pointerDown', button: 0 }, { type: 'pointerUp', button: 0 }] }] });
-  };
-  internal.send_keys = function (el, keys) {
-    // WebDriver's Element Send Keys runs the focusing steps for the element
-    // first, and those for the document element focus its viewport (HTML
-    // 6.6.3, "get the focusable area"): what has the focus loses it, as
-    // ChromeDriver and geckodriver have it, where focus() does nothing
-    var doc = el && el.ownerDocument;
-    if (doc && el === doc.documentElement) {
-      var active = doc.activeElement;
-      if (active && active !== doc.body && active.blur) active.blur();
-    } else if (el && el.focus) el.focus();
-    // a modifier in the keys is held for the rest of them, as WebDriver's
-    // Element Send Keys has it
-    var seq = [], held = [];
-    for (var i = 0; i < keys.length; i++) {
-      seq.push({ type: 'keyDown', value: keys[i] });
-      if (/[\\uE008-\\uE00A\\uE03D\\uE050-\\uE053]/.test(keys[i])) held.push(keys[i]);
-      else seq.push({ type: 'keyUp', value: keys[i] });
-    }
-    while (held.length) seq.push({ type: 'keyUp', value: held.pop() });
-    return post('actions', { actions: [{ type: 'key', actions: seq }] });
-  };
-  internal.action_sequence = function (sources) {
-    var at = null;
-    var out = sources.map(function (src) {
-      return Object.assign({}, src, { actions: (src.actions || []).map(function (a) {
-        var b = Object.assign({}, a);
-        if (a.origin && typeof a.origin === 'object' && a.origin.getBoundingClientRect) {
-          var c = centre(a.origin); b.x = c.x + (a.x || 0); b.y = c.y + (a.y || 0); b.origin = 'viewport';
-          if (at === null) at = windowOf(a.origin);
-        }
-        return b;
-      }) });
-    });
-    return post('actions', { window: at, actions: out });
-  };
-  internal.set_permission = function (params) {
-    return post('permission', { name: params.descriptor && params.descriptor.name, state: params.state }).then(function () {});
-  };
-  // where an element is, for the host to find it in the document it
-  // holds: each child's index from the document down, -1 into a shadow
-  // root, open or closed
-  function pathOf(el) {
-    var steps = [];
-    var n = el;
-    while (n && n.parentNode) {
-      var p = n.parentNode;
-      steps.push(Array.prototype.indexOf.call(p.childNodes, n));
-      if (p.nodeType === 11 && p.host) {
-        steps.push(-1);
-        n = p.host;
-      } else n = p;
-    }
-    return n === document ? steps.reverse() : null;
-  }
-  // what an assistive technology is told of the element: <Html>'s answer,
-  // which its focus stops and widgets hand the platform's tree
-  function told(el) {
-    var path = pathOf(el);
-    if (!path) return Promise.reject(new Error('not an element of the document'));
-    return post('accessibility', { path: path });
-  }
-  internal.get_computed_role = function (el) { return told(el).then(function (o) { return o.role; }); };
-  internal.get_computed_label = function (el) { return told(el).then(function (o) { return o.name; }); };
-  internal.delete_all_cookies = function () { return post('delete-cookies', {}).then(function () {}); };
-  // a minimized window's documents are hidden, and one whose rect is set
-  // again is shown (\`set_window_rect\` is how window_state_context restores)
-  internal.minimize_window = function () { return post('minimize', {}); };
-  // no BiDi session: what a browser with no event subscriptions answers, in
-  // the words the speculation rules tests read it by, which then wait out a
-  // fixed time instead
-  if (internal.bidi && internal.bidi.speculation) {
-    internal.bidi.speculation.prefetch_status_updated.subscribe = function () {
-      return Promise.reject('error: Action bidi.session.subscribe not implemented');
-    };
-  }
-  internal.set_window_rect = function () { return post('restore', {}).then(function () {}); };
-})();`;
-
-/** A WebDriver key value as an X keysym. */
-const SPECIAL_KEYS: Record<string, number> = {
-  '': 0xff08, // Backspace
-  '': 0xff09, // Tab
-  '': 0xff0d, // Return
-  '': 0xff0d, // Enter
-  '': 0xffe1, // Shift
-  '': 0xffe3, // Control
-  '': 0xffe9, // Alt
-  '': 0xff1b, // Escape
-  '': 0x0020, // Space
-  '': 0xff55, // PageUp
-  '': 0xff56, // PageDown
-  '': 0xff57, // End
-  '': 0xff50, // Home
-  '': 0xff51, // Left
-  '': 0xff52, // Up
-  '': 0xff53, // Right
-  '': 0xff54, // Down
-  '': 0xffff, // Delete
-  '': 0xffeb, // Meta
-  '': 0xffe2, // right Shift
-  '': 0xffe4, // right Control
-  '': 0xffea, // right Alt
-  '': 0xffec, // right Meta
-  '⌘': 0xffeb, // what a test asks a Mac's Command key with
-};
-
-/** What a US keyboard types a shifted character with. */
-const SHIFTED: Record<string, string> = {
-  '!': '1',
-  '@': '2',
-  '#': '3',
-  $: '4',
-  '%': '5',
-  '^': '6',
-  '&': '7',
-  '*': '8',
-  '(': '9',
-  ')': '0',
-  _: '-',
-  '+': '=',
-  '{': '[',
-  '}': ']',
-  '|': '\\',
-  ':': ';',
-  '"': "'",
-  '<': ',',
-  '>': '.',
-  '?': '/',
-  '~': '`',
-};
-
-function keysymOf(value: string): number {
-  if (SPECIAL_KEYS[value] !== undefined) return SPECIAL_KEYS[value];
-  const code = value.codePointAt(0) ?? 0;
-  return code < 0x100 ? code : 0x01000000 + code;
-}
 
 interface Subtest {
   name: string;
@@ -1499,42 +1268,6 @@ async function perform(
   pointerY = py;
   await pump(30);
   return '{}';
-}
-
-/** A test's references: `<link rel=match|mismatch href>`, under a prefix
- *  in a drawing, `<html:link>`. */
-/**
- * The reference's URL for a test that may be one of its variants: the
- * variant, its query or its fragment, goes on the reference too, as WPT's
- * manifest has it (`references=[(ref[0] + variant, ...)]` in
- * tools/manifest/sourcefile.py). A reference that draws from
- * `location.search`, as corner-shape's `render-corner-shape-ref.html`
- * does, drew its defaults for every variant without it.
- */
-function referenceUrl(href: string, testUrl: string): string {
-  const test = new URL(testUrl);
-  const ref = new URL(href, test);
-  const variant = test.search + test.hash;
-  if (!variant) return ref.href;
-  const base = ref.href.replace(/[?#].*$/s, '');
-  return base + variant;
-}
-
-function referencesOf(
-  source: string,
-): Array<{ kind: 'match' | 'mismatch'; href: string }> {
-  const out: Array<{ kind: 'match' | 'mismatch'; href: string }> = [];
-  for (const tag of source.match(/<(?:[\w.-]+:)?link\b[^>]*>/gi) ?? []) {
-    const rel = /\brel\s*=\s*["']?(match|mismatch)\b/i.exec(tag);
-    const href = /\bhref\s*=\s*["']([^"']+)["']/i.exec(tag);
-    if (rel && href) {
-      out.push({
-        kind: rel[1].toLowerCase() as 'match' | 'mismatch',
-        href: href[1].trim(),
-      });
-    }
-  }
-  return out;
 }
 
 function readViewport(): Promise<Uint8ClampedArray> {

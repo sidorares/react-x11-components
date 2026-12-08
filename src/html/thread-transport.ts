@@ -36,6 +36,13 @@ export interface ThreadTransportOptions {
    * has it. Default true.
    */
   http2?: boolean;
+  /**
+   * A module to import on the thread, as a URL, before it makes a request:
+   * whatever a host has changed about its own thread that requests depend
+   * on, such as a resolver, as `HtmlNetworkOptions.threadSetup` is for the
+   * thread of a page's synchronous requests. Default none.
+   */
+  setup?: string;
 }
 
 /** How far the thread reads a body ahead of what has been read of it, in
@@ -84,6 +91,11 @@ if (workerData.http2 && typeof Bun === 'undefined') {
 }
 const AHEAD = ${AHEAD};
 const live = new Map();
+// what the host has this thread do first, which every request waits for:
+// one that failed to load is the host's to hear of, and requests go on
+const ready = workerData.setup
+  ? import(workerData.setup).catch((error) => console.error(error))
+  : null;
 parentPort.on('message', (m) => {
   if (m.kind === 'fetch') {
     run(m);
@@ -107,6 +119,7 @@ function wake(call) {
 async function run(m) {
   const call = { controller: new AbortController(), ahead: 0, wake: null };
   live.set(m.id, call);
+  if (ready) await ready;
   try {
     const init = {
       method: m.method,
@@ -298,7 +311,7 @@ export function threadTransport(
       ({ Worker }) => {
         const worker = new Worker(SOURCE, {
           eval: true,
-          workerData: { connectTimeout, http2 },
+          workerData: { connectTimeout, http2, setup: options.setup ?? null },
         });
         worker.on('message', (m: never) => told(m as FromThread));
         worker.on('error', lost);

@@ -46,12 +46,12 @@ every tab's.
 
 | Domain              | Commands                                                                                                                                                                                                                                                                                                                |
 | ------------------- | ----------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
-| `Target`, `Browser` | `getTargets`, `createTarget`, `closeTarget`, `activateTarget`, `attachToTarget` (flat), `detachFromTarget`, `setDiscoverTargets` and its events, `getTargetInfo`; `Browser.getVersion`, `Browser.close`                                                                                                                 |
+| `Target`, `Browser` | `getTargets`, `createTarget`, `closeTarget`, `activateTarget`, `attachToTarget` (flat), `detachFromTarget`, `setDiscoverTargets` and its events, `getTargetInfo`; `Browser.getVersion`, `Browser.close`, `Browser.getWindowForTarget`, `Browser.getWindowBounds`, `Browser.setWindowBounds` (its size)                  |
 | `Page`              | `enable`, `navigate`, `reload`, `getNavigationHistory`, `navigateToHistoryEntry`, `getFrameTree`, `captureScreenshot` (PNG, with `clip`), `getLayoutMetrics`, `addScriptToEvaluateOnNewDocument` and its removal, `bringToFront`, `close`; `frameNavigated`, `lifecycleEvent`, `domContentEventFired`, `loadEventFired` |
 | `Runtime`           | `enable` (`executionContextCreated`), `evaluate` (`returnByValue`, `awaitPromise`), `callFunctionOn`, `getProperties`, `releaseObject`; `consoleAPICalled`                                                                                                                                                              |
 | `Input`             | `dispatchMouseEvent` (move, press, release, wheel), `dispatchKeyEvent`, `insertText`, `setIgnoreInputEvents`                                                                                                                                                                                                            |
-| `Emulation`         | `setEmulatedMedia` (`prefers-color-scheme`, `prefers-reduced-motion`), `setScriptExecutionDisabled`, `setUserAgentOverride`                                                                                                                                                                                             |
-| `Network`           | `enable` (`requestWillBeSent`, `responseReceived`, `loadingFinished`, `loadingFailed`), `setExtraHTTPHeaders`, `emulateNetworkConditions` (`offline`), `setUserAgentOverride`                                                                                                                                           |
+| `Emulation`         | `setDeviceMetricsOverride` (the page's size, at the window's scale), `clearDeviceMetricsOverride`, `setEmulatedMedia` (`prefers-color-scheme`, `prefers-reduced-motion`), `setScriptExecutionDisabled`, `setUserAgentOverride`                                                                                          |
+| `Network`           | `enable` (`requestWillBeSent`, `responseReceived`, `loadingFinished`, `loadingFailed`), `setExtraHTTPHeaders`, `emulateNetworkConditions` (`offline`), `setUserAgentOverride`, `setCacheDisabled`, `clearBrowserCache`                                                                                                  |
 | `Fetch`             | `enable` (URL patterns and resource types, request stage), `requestPaused`, `continueRequest`, `fulfillRequest`, `failRequest`, `disable`                                                                                                                                                                               |
 | `Log`               | `enable`, `entryAdded`                                                                                                                                                                                                                                                                                                  |
 
@@ -59,9 +59,9 @@ A command that only switches on what the browser always has on — `DOM.enable`,
 `Security.enable`, `Target.setAutoAttach` on a page — is answered with
 nothing, so a client that enables more than it uses still starts. Anything
 else is the protocol's `-32601`, "method not found", and something this
-browser cannot do says so in words: `Emulation.setDeviceMetricsOverride`
-(a page is as large as its window), a JPEG screenshot, a media type other
-than `screen`.
+browser cannot do says so in words: a device scale factor other than the
+window's, a mobile viewport, a window minimized or in full screen, a JPEG
+screenshot, a media type other than `screen`.
 
 ## The decisions
 
@@ -80,6 +80,25 @@ and `Runtime` says so.
 **Scripts for a new document are `<Html scripts={{ preludes }}>`.** They run
 in the realm as the runner makes it, before the parser meets the
 document's first script, in the top-level document and not in its frames.
+
+**A page's size is the browser's to set.** A tab's page is a pane of the
+browser's window, so `Emulation.setDeviceMetricsOverride` is answered by the
+endpoint, as `Page.close` is, and never reaches the agent: the pane takes the
+size in CSS pixels from the page area's corner, whatever size the window is,
+the rest of the area left empty, until `clearDeviceMetricsOverride`. It is
+drawn at the window's scale, which a client cannot move: a
+`deviceScaleFactor` of 0 or the window's is taken, and another refused.
+`Browser.setWindowBounds` sets the window's size, so a page set larger than
+the page area has the room; where the window is is the window manager's.
+`Target.createTarget` answers once the new tab is listed, so a client can
+attach to it at once.
+
+**The HTTP cache can be turned off.** It is above the transport, so what it
+answers is never seen there and never held by `Fetch`. With
+`Network.setCacheDisabled`, what the tab's network keeps is forgotten
+(`HtmlNetwork.clear`, a hard reload's) at once and at each navigation, so
+each document and what it asks for goes out again; what a document asks for
+twice is kept between. `Network.clearBrowserCache` forgets it once.
 
 **Input is emitted on the window, not injected into a server.** CSS pixels
 of the viewport are made device pixels of the window (the pane's place, the
@@ -112,6 +131,26 @@ of its own, or fails it — a document's as much as a script's or an image's.
 What the HTTP cache answers never reaches the transport and is not seen,
 and only the request stage is intercepted: a pattern for the response stage
 is ignored.
+
+## Flags for driving tests
+
+Two of Chrome's flags, which a test harness starts a browser with:
+
+- `--host-resolver-rules="MAP *.web-platform.test 127.0.0.1, MAP nowhere.test ~NOTFOUND"`:
+  names resolved to other hosts than DNS says, the first rule a name
+  matches deciding it; `EXCLUDE <pattern>` leaves a name to DNS. A pattern's
+  `*` is any run of characters; ports in a rule are not read, and a rule
+  this browser does not read stops it starting. The rules reach every tab's
+  process as `BROWSER_HOST_RESOLVER_RULES`, and each network thread
+  imports `host-rules.ts` before it resolves anything
+  (`threadTransport`'s `setup`, `HtmlNetwork`'s `threadSetup`), since a
+  thread has a resolver of its own.
+- `--disable-popup-blocking`: a window a page opens with no press or key
+  behind it is opened (`HtmlPopups.unblocked`), as wptrunner's browsers open
+  them.
+
+`scripts/conformance/cdp.ts` is such a harness: web-platform-tests through
+the browser over this protocol, on whichever backend it runs on.
 
 ## Tests
 

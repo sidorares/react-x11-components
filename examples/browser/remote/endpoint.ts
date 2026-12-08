@@ -26,6 +26,7 @@ import {
   METHOD_NOT_FOUND,
   PRODUCT,
   PROTOCOL_VERSION,
+  num,
   str,
 } from './protocol.js';
 import type { Command, Params } from './protocol.js';
@@ -49,6 +50,19 @@ export interface EndpointBrowser {
   activateTab(id: string): void;
   /** The browser's own `User-Agent`. */
   userAgent(): string;
+  /**
+   * `Emulation.setDeviceMetricsOverride`: the tab's page drawn at `size`,
+   * in CSS pixels, from the page area's corner, whatever the window's size;
+   * `null` gives it the page area again. The pane is the browser's, so
+   * this is the browser's to do and not the page's.
+   */
+  setViewport(id: string, size: { width: number; height: number } | null): void;
+  /** How many device pixels a CSS pixel of a tab is: the window's scale. */
+  scale(): number;
+  /** The window's size, in logical pixels, and a new one
+   *  (`Browser.setWindowBounds`). */
+  windowBounds(): { width: number; height: number };
+  setWindowBounds(bounds: { width?: number; height?: number }): void;
   /** `Browser.close`: quit. */
   quit(): void;
 }
@@ -75,6 +89,43 @@ const targetInfo = (tab: TabTarget, attached: boolean) => ({
 });
 
 /**
+ * `Emulation.setDeviceMetricsOverride`'s size, or null where it asks for
+ * none (a width and a height of 0, as Chrome reads them). What the pane
+ * cannot be is said in words: a scale other than the window's, which a
+ * pane is drawn at whatever a client asks, and a mobile viewport.
+ */
+export function deviceMetrics(
+  p: Params,
+  scale: number,
+): { width: number; height: number } | null {
+  const width = num(p.width) ?? 0;
+  const height = num(p.height) ?? 0;
+  if (width < 0 || height < 0 || width > 10_000_000 || height > 10_000_000) {
+    throw new CdpError(
+      'Width and height values must be positive, not greater than 10000000',
+      INVALID_PARAMS,
+    );
+  }
+  const factor = num(p.deviceScaleFactor) ?? 0;
+  if (factor !== 0 && Math.abs(factor - scale) > 1e-6) {
+    throw new CdpError(
+      `A page here is drawn at its window's scale, ${scale}, not ${factor}: pass deviceScaleFactor 0 or ${scale}.`,
+    );
+  }
+  if (p.mobile === true) {
+    throw new CdpError('A page here has no mobile viewport.');
+  }
+  if (width === 0 && height === 0) return null;
+  if (width === 0 || height === 0) {
+    throw new CdpError(
+      'A viewport here is given both its width and its height.',
+      INVALID_PARAMS,
+    );
+  }
+  return { width: Math.round(width), height: Math.round(height) };
+}
+
+/**
  * The endpoint. `update` is told the tabs as they change, and tells a client
  * that asked to discover targets what came, went and changed.
  */
@@ -87,6 +138,8 @@ export class RemoteDebuggingEndpoint {
   private readonly _discovering = new Set<WebSocketConnection>();
   private readonly _sessions = new Map<string, Session>();
   private readonly _portWaits = new Map<string, Set<(port: number) => void>>();
+  /** Who waits for a tab the browser was asked to open to be listed. */
+  private readonly _listWaits = new Map<string, Set<() => void>>();
 
   constructor(private readonly _browser: EndpointBrowser) {}
 
@@ -140,6 +193,8 @@ export class RemoteDebuggingEndpoint {
     const was = this._tabs;
     this._tabs = new Map(tabs.map((tab) => [tab.id, tab]));
     for (const tab of tabs) {
+      for (const resolve of this._listWaits.get(tab.id) ?? []) resolve();
+      this._listWaits.delete(tab.id);
       const before = was.get(tab.id);
       if (!before) {
         this._discover('Target.targetCreated', tab);
@@ -178,6 +233,28 @@ export class RemoteDebuggingEndpoint {
       params: { targetInfo: targetInfo(tab, attached) },
     });
     for (const client of this._discovering) client.send(text);
+  }
+
+  /**
+   * Once the browser lists a tab it was asked to open: it is opened in a
+   * render and listed in the effect after it, and a client that attaches
+   * to the target `Target.createTarget` answered has to find it.
+   */
+  private _listed(id: string): Promise<void> {
+    if (this._tabs.has(id)) return Promise.resolve();
+    return new Promise((resolve, reject) => {
+      const waits = this._listWaits.get(id) ?? new Set();
+      const timer = setTimeout(() => {
+        waits.delete(done);
+        reject(new CdpError('The tab did not open in time.'));
+      }, PORT_WAIT_MS);
+      const done = () => {
+        clearTimeout(timer);
+        resolve();
+      };
+      waits.add(done);
+      this._listWaits.set(id, waits);
+    });
   }
 
   /** The port a tab's agent listens on, once its page says. */
@@ -301,7 +378,7 @@ export class RemoteDebuggingEndpoint {
     const queued: string[] = [];
     let agent: WebSocketConnection | null = null;
     client.onMessage((text) => {
-      if (this._closesPage(text, id, (reply) => client.send(reply))) return;
+      if (this._browserSide(text, id, (reply) => client.send(reply))) return;
       if (agent) agent.send(text);
       else queued.push(text);
     });
@@ -325,31 +402,59 @@ export class RemoteDebuggingEndpoint {
   }
 
   /**
-   * `Page.close`, which is the browser's to do and not the page's: the tab
-   * closes, its agent with it. True where `text` was one, answered.
+   * A page's command that is the browser's to do: `Page.close`, which
+   * closes the tab and its agent with it, and the device metrics, which
+   * size the tab's pane. True where `text` was one, answered.
    */
-  private _closesPage(
+  private _browserSide(
     text: string,
     targetId: string,
     reply: (text: string) => void,
   ): boolean {
-    if (!text.includes('"Page.close"')) return false;
+    if (!/"(?:Page\.close|Emulation\.\w+DeviceMetricsOverride)"/.test(text)) {
+      return false;
+    }
     let command: Command;
     try {
       command = JSON.parse(text) as Command;
     } catch {
       return false;
     }
-    if (command.method !== 'Page.close') return false;
-    reply(
-      JSON.stringify({
-        id: command.id,
-        result: {},
-        ...(command.sessionId && { sessionId: command.sessionId }),
-      }),
-    );
-    this._browser.closeTab(targetId);
-    return true;
+    const answer = (body: Record<string, unknown>) =>
+      reply(
+        JSON.stringify({
+          id: command.id,
+          ...body,
+          ...(command.sessionId && { sessionId: command.sessionId }),
+        }),
+      );
+    switch (command.method) {
+      case 'Page.close':
+        answer({ result: {} });
+        this._browser.closeTab(targetId);
+        return true;
+      case 'Emulation.clearDeviceMetricsOverride':
+        this._browser.setViewport(targetId, null);
+        answer({ result: {} });
+        return true;
+      case 'Emulation.setDeviceMetricsOverride':
+        try {
+          this._browser.setViewport(
+            targetId,
+            deviceMetrics(command.params ?? {}, this._browser.scale()),
+          );
+          answer({ result: {} });
+        } catch (error) {
+          answer({
+            error: {
+              code: error instanceof CdpError ? error.code : -32000,
+              message: String((error as Error).message ?? error),
+            },
+          });
+        }
+        return true;
+    }
+    return false;
   }
 
   /** The browser's socket: `Browser` and `Target`, and the sessions it
@@ -385,7 +490,7 @@ export class RemoteDebuggingEndpoint {
           );
           return;
         }
-        if (this._closesPage(text, session.targetId, (r) => client.send(r))) {
+        if (this._browserSide(text, session.targetId, (r) => client.send(r))) {
           return;
         }
         const { sessionId: _, ...forward } = command;
@@ -458,6 +563,12 @@ export class RemoteDebuggingEndpoint {
     return id;
   }
 
+  /** The window's bounds, as `Browser.getWindowBounds` says them: where
+   *  it is is the window manager's, and not said. */
+  private _bounds() {
+    return { ...this._browser.windowBounds(), windowState: 'normal' };
+  }
+
   private _detach(session: Session, tell: boolean): void {
     if (!this._sessions.delete(session.id)) return;
     void session.agent.then(
@@ -492,10 +603,26 @@ export class RemoteDebuggingEndpoint {
         setTimeout(() => this._browser.quit(), 0);
         return;
       case 'Browser.getWindowForTarget':
-        return {
-          windowId: 1,
-          bounds: { windowState: 'normal' },
-        };
+        return { windowId: 1, bounds: this._bounds() };
+      case 'Browser.getWindowBounds':
+        return { bounds: this._bounds() };
+      case 'Browser.setWindowBounds': {
+        const bounds = (p.bounds ?? {}) as Params;
+        const state = str(bounds.windowState);
+        if (state && state !== 'normal') {
+          throw new CdpError(`A window here is not put in the ${state} state.`);
+        }
+        const width = num(bounds.width);
+        const height = num(bounds.height);
+        if (
+          (width !== undefined && !(width > 0)) ||
+          (height !== undefined && !(height > 0))
+        ) {
+          throw new CdpError('A window is at least a pixel', INVALID_PARAMS);
+        }
+        this._browser.setWindowBounds({ width, height });
+        return;
+      }
       case 'Browser.setDownloadBehavior':
       case 'Target.setAutoAttach':
       case 'Target.setRemoteLocations':
@@ -545,6 +672,7 @@ export class RemoteDebuggingEndpoint {
       case 'Target.createTarget': {
         const url = str(p.url) || 'about:blank';
         const targetId = this._browser.openTab(url, p.background === true);
+        await this._listed(targetId);
         return { targetId };
       }
       case 'Target.closeTarget': {
