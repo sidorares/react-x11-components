@@ -9,6 +9,7 @@
 import assert from 'node:assert/strict';
 import { afterEach, test as nodeTest } from 'node:test';
 import { cleanup } from 'react-x11/test';
+import * as ntk from 'react-x11/ntk';
 
 import { preloadHtmlScripts } from '../../src/html/index.js';
 import { SCRIPTS_CONTAINED } from '../../src/html/scripts/engine.js';
@@ -96,3 +97,111 @@ test('a saved state with a clip is restored to it after the canvas goes on in th
   assert.deepEqual(out.was, [255, 0, 0, 255]);
   assert.deepEqual(out.after, [0, 255, 0, 255], 'no clip left');
 });
+
+/**
+ * A page's script, run until it logs `out`, with its canvases on the native
+ * path for real: the harness's app is X11's, which `nativeCanvasEnabled()`
+ * turns down, so for the page's life it says it is a native one
+ * (`nativeBezels`) and a surface's 2d context reads back at once, as the
+ * Cocoa context's `readPixels` does. The surface is X11's and its read
+ * answers a transparent rectangle: what this holds is the realm's side, that
+ * a canvas recorded for the host goes on where the page's own code has to
+ * see its pixels.
+ */
+async function inNativePage(code: string): Promise<unknown> {
+  const was = [
+    process.env.REACT_X11_NATIVE_CANVAS,
+    process.env.REACT_X11_BACKEND,
+  ];
+  process.env.REACT_X11_NATIVE_CANVAS = '1';
+  process.env.REACT_X11_BACKEND = 'cocoa';
+  // X11's app, which `react-x11/ntk` exports and does not declare
+  const { App } = ntk as unknown as { App: { prototype: unknown } };
+  const appProto = App.prototype as {
+    nativeBezels?: unknown;
+    createSurface(...args: unknown[]): unknown;
+  };
+  const createSurface = appProto.createSurface;
+  Object.defineProperty(appProto, 'nativeBezels', {
+    configurable: true,
+    get: () => ({}),
+  });
+  appProto.createSurface = function (this: unknown, ...args: unknown[]) {
+    const surface = createSurface.apply(this, args) as {
+      getContext(kind: string): Record<string, unknown> | null;
+    };
+    const getContext = surface.getContext;
+    surface.getContext = function (kind: string) {
+      const ctx = getContext.call(this, kind);
+      if (ctx && kind === '2d') {
+        ctx.readPixels = (_x: number, _y: number, w: number, h: number) => ({
+          width: w,
+          height: h,
+          data: new Uint8ClampedArray(w * h * 4),
+        });
+      }
+      return ctx;
+    };
+    return surface;
+  };
+  try {
+    const page = await scriptedPage(
+      `<video id="v" style="width:40px;height:30px"></video>
+       <script>(async function () {
+         var out;
+         try { out = await (async function () { ${code} })(); }
+         catch (e) { out = { failed: e.name + ': ' + e.message }; }
+         console.log("out " + JSON.stringify(out));
+       })();</script>`,
+    );
+    const out = JSON.parse(await page.until('out'));
+    page.result.unmount();
+    return out;
+  } finally {
+    if (was[0] === undefined) delete process.env.REACT_X11_NATIVE_CANVAS;
+    else process.env.REACT_X11_NATIVE_CANVAS = was[0];
+    if (was[1] === undefined) delete process.env.REACT_X11_BACKEND;
+    else process.env.REACT_X11_BACKEND = was[1];
+    delete appProto.nativeBezels;
+    appProto.createSurface = createSurface;
+  }
+}
+
+// WPT's WebRTC helpers draw on a canvas and send what it captures, and on
+// the Cocoa backend nine of them sent no frame at all: the capture reads the
+// realm's pixels, as `markCanvas` tells them, and a native canvas's are the
+// host's.
+for (const [what, order] of [
+  ['a canvas captured after its context is made', 'context first'],
+  ['a canvas captured before its context is made', 'capture first'],
+] as const) {
+  test(`${what} sends what is drawn on it`, async () => {
+    const out = (await inNativePage(
+      `var c = document.createElement('canvas'); c.width = 40; c.height = 30;
+       var x, stream;
+       ${
+         order === 'context first'
+           ? `x = c.getContext('2d'); x.fillStyle = 'red'; x.fillRect(0, 0, 40, 30);
+              stream = c.captureStream();`
+           : `stream = c.captureStream(); x = c.getContext('2d');`
+       }
+       var v = document.getElementById('v');
+       v.srcObject = stream;
+       v.play();
+       x.fillStyle = 'rgb(0, 255, 0)';
+       x.fillRect(0, 0, 40, 30);
+       await new Promise(function (r) { v.oncanplay = r; });
+       var after = await new Promise(function (r) {
+         v.requestVideoFrameCallback(function (now, m) { r(m.presentedFrames); });
+         x.fillRect(0, 0, 10, 10);
+       });
+       stream.getTracks()[0].stop();
+       return { size: [v.videoWidth, v.videoHeight], after: after > 0,
+                pixel: Array.from(x.getImageData(5, 5, 1, 1).data) };`,
+    )) as Record<string, unknown>;
+    assert.equal(out.failed, undefined, String(out.failed));
+    assert.deepEqual(out.size, [40, 30], 'a frame came');
+    assert.equal(out.after, true, 'and another as it is drawn on again');
+    assert.deepEqual(out.pixel, [0, 255, 0, 255]);
+  });
+}

@@ -20571,6 +20571,12 @@ export function installDom(
     /** Whether its 2d context was made with `alpha: false` (HTML
      *  4.12.5.1.1): every pixel is opaque, black where nothing is drawn. */
     opaque?: boolean;
+    /** Whether a `captureStream()` reads it: the frames a capture sends are
+     *  the realm's pixels, told by `markCanvas`, which a native canvas,
+     *  drawn on the host's surface, has none of. Such a canvas goes on in
+     *  this realm (`nativeBail`), and one captured before its context is
+     *  made is never native. */
+    captured?: boolean;
     /** What a `float16` context's `putImageData` put, as the canvas's
      *  space has it unclamped and at half-float precision, four floats a
      *  pixel and a NaN alpha where nothing was put (`putWide`): what
@@ -23636,6 +23642,7 @@ export function installDom(
     if (
       kind === '2d' &&
       !state.opaque &&
+      !state.captured &&
       settings?.colorSpace === 'srgb' &&
       call('nativeCanvas') === true
     ) {
@@ -24347,6 +24354,9 @@ export function installDom(
           );
         }
       }
+      const state = canvasState(this);
+      state.captured = true;
+      nativeBail(this, state);
       return canvasCapture(this, idOf(this), rate, this.width, this.height);
     }
     /** The bitmap as a PNG's `data:` URL, whatever type is asked for, and
