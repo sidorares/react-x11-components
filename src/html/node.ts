@@ -23643,6 +23643,9 @@ export class HtmlViewNode extends Node {
         : undefined,
       captured,
       noCanvas: !!vt && this._rootCaptured(vt),
+      // what the root's images leave of the viewport is the window's
+      // opaque canvas, as under them (`_groundsRoot`)
+      groundCanvas: !!vt && this._rootCaptured(vt) && this._groundsRoot(),
       transitionImage: live ? this._transitionImage : undefined,
       lifted: this._liftedBoxes(tree),
       shadowless: this._shadowlessBoxes(tree),
