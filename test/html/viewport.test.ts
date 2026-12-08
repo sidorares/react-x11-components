@@ -1002,6 +1002,32 @@ function paneOf(node: HtmlViewNode): { scrollTo(y: number): void } {
   return at as unknown as { scrollTo(y: number): void };
 }
 
+test("a point is found where the pane's new scroll has it when the element is asked before a pass has placed it there", async () => {
+  // A paint or a blit's question (`viewportFixedRects`) can come between a
+  // `scrollTo` and the pass that moves the element for it: on macOS, in a
+  // `<Frame>` pane, after the pane is handed the scroll origin of an `rtl`
+  // page. Noted then, the pane's new offsets went beside the element's old
+  // corner, and until the next pass the viewport read as the edge the pane
+  // had left: a box anchored across the scroll was laid out there and took
+  // a fallback (WPT's anchor-scroll-position-try-005 and -008)
+  const { el } = await renderScrolled(
+    '<style>body{margin:0}</style><div id="above" style="height:500px"></div>' +
+      '<div id="b" style="height:20px"></div>' +
+      '<div style="height:2000px"></div>',
+    200,
+  );
+  const fixedRects = () =>
+    (el as unknown as { viewportFixedRects(): unknown }).viewportFixedRects();
+  const under = () => el.elementAtPoint(10, 210)?.attribs?.id;
+  fixedRects();
+  assert.strictEqual(under(), 'above');
+  paneOf(el).scrollTo(300);
+  fixedRects();
+  assert.strictEqual(under(), 'b', 'before the pass');
+  await act();
+  assert.strictEqual(under(), 'b', 'and after it');
+});
+
 test('a sticky box the viewport keeps holds to it as the pane scrolls the document, until its containing block takes it away, as browsers place it', async () => {
   // Placed once by the layout, as though the document were at its top, and
   // never again, since the pane's scroll lays nothing out: github.blog's

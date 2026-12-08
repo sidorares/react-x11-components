@@ -5441,7 +5441,6 @@ export class HtmlViewNode extends Node {
    * two are what that pass made of each other (`_scrolledOrigin`).
    */
   private _notePlaced(): void {
-    this._releaseHeldScroll();
     // the viewport an initial target waited for is known once a pass has
     // placed the pane, and is scrolled once that pass is over
     if (this._initialOwed) {
@@ -5455,6 +5454,24 @@ export class HtmlViewNode extends Node {
     const pane = this._pane();
     if (!pane) {
       this._placedAt = null;
+      this._releaseHeldScroll();
+      return;
+    }
+    const was = this._placedAt;
+    if (
+      was &&
+      was.pane === pane &&
+      was.x === this.abs.x &&
+      was.y === this.abs.y &&
+      (was.scrollX !== pane.scrollX || was.scrollY !== pane.scrollY)
+    ) {
+      // The pane scrolled and the element is where it was: no pass has
+      // placed it for that scroll yet — what a paint or a blit's question
+      // asked before the pass after a `scrollTo` meets on macOS — so what
+      // was noted stands, and `_scrolledOrigin` counts the scroll from it.
+      // Noted now, the new offsets went beside the old `abs`, and the
+      // viewport read as the edge the pane had left until the next pass
+      this._releaseHeldScroll();
       return;
     }
     const at = (this._placedAt ??= {
@@ -5469,6 +5486,14 @@ export class HtmlViewNode extends Node {
     at.scrollY = pane.scrollY;
     at.x = this.abs.x;
     at.y = this.abs.y;
+    // and only then the scroll held for the pane handed to it: one the pass
+    // has not placed the element for, which `_scrolledOrigin` counts from
+    // here. Handed over first, the pane's new offsets were noted beside the
+    // `abs` of the old ones, and until the next pass the viewport read as
+    // the edge the pane had left: a layout in between placed a box anchored
+    // across it there, and it took a fallback (WPT's
+    // anchor-scroll-position-try-005 and -008, on macOS)
+    this._releaseHeldScroll();
   }
 
   /**
