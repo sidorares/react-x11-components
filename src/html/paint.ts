@@ -21220,6 +21220,32 @@ function surfaceMaker(options: PaintOptions): SurfaceMaker | null {
  */
 const COORD_LIMIT = 30000;
 
+/**
+ * Whether a layout drawn from (`left`, `top`) runs past `COORD_LIMIT` where
+ * the context lands it: through `matrix`, the matrix the context draws
+ * through, where there is one. A vertical flow's frame lays its lines out
+ * along its own axes, tens of thousands of pixels down a long page, and its
+ * turn draws them on screen: tested where they are laid out, the text of a
+ * page scrolled 16,000 pixels down its block axis was left out on macOS,
+ * which draws a frame through its matrix (WPT's
+ * massive-element-left-of-viewport-partially-onscreen). X11 draws a frame
+ * on a surface, from coordinates near the surface's corner.
+ */
+function pastCoordLimit(
+  matrix: Matrix | undefined,
+  left: number,
+  top: number,
+  width: number,
+  height: number,
+): boolean {
+  if (matrix) {
+    const r = mapRect(matrix, left, top, width, height);
+    top = r.y;
+    height = r.height;
+  }
+  return top < -COORD_LIMIT || top + height > COORD_LIMIT;
+}
+
 function paintLines(
   ctx: PaintContext,
   box: Box,
@@ -21466,7 +21492,7 @@ function paintLinePart(
       ? recoloredWith(visible, [...lit, options], skip)
       : null;
   if (interleave?.late.length) {
-    drawInterleaved(ctx, visible, interleave.late, dx, dy);
+    drawInterleaved(ctx, visible, interleave.late, dx, dy, options.matrix);
   }
   for (const line of interleave?.late.length ? [] : visible) {
     for (const text of line.texts) {
@@ -21484,7 +21510,15 @@ function paintLinePart(
       if (at) at.push(text.drawX, text.drawY);
       else drawn.set(key, [text.drawX, text.drawY]);
       const top = text.drawY + dy;
-      if (top < -COORD_LIMIT || top + text.layout.height > COORD_LIMIT) {
+      if (
+        pastCoordLimit(
+          options.matrix,
+          text.drawX + dx,
+          top,
+          text.layout.width,
+          text.layout.height,
+        )
+      ) {
         // A single layout so tall its own lines overflow the Int16 envelope
         // — a one-paragraph document tens of thousands of pixels high. The
         // element scrolling itself (phase 2, see the PRD) is the real
@@ -21928,6 +21962,7 @@ function drawInterleaved(
   late: LateFragment[],
   dx: number,
   dy: number,
+  matrix: Matrix | undefined,
 ): void {
   late.sort(
     (a, b) => a.line - b.line || a.t - b.t || a.c - b.c || a.depth - b.depth,
@@ -21948,8 +21983,7 @@ function drawInterleaved(
       const top = text.drawY + dy;
       if (
         !natural ||
-        top < -COORD_LIMIT ||
-        top + text.layout.height > COORD_LIMIT
+        pastCoordLimit(matrix, left, top, text.layout.width, text.layout.height)
       ) {
         continue;
       }

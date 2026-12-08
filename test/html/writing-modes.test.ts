@@ -14,6 +14,7 @@ import {
   FONTS,
   boxOf,
   edgesOf,
+  fillsOf,
   findById,
   h,
   linesOf,
@@ -30,7 +31,7 @@ import {
   treeOf,
   view,
 } from './harness.js';
-import type { Region } from './harness.js';
+import type { PaintOp, Region } from './harness.js';
 import { FRAMES, uprightCells } from '../../src/html/layout/writing.js';
 
 afterEach(cleanup);
@@ -1951,6 +1952,40 @@ test('a frame turned up stands where its root ends, to the fraction', async () =
   const frame = FRAMES.get(root as never) as unknown as { y: number };
   assert.ok(frame, 'the root has a frame');
   assert.strictEqual(frame.y, root.contentY + root.contentHeight);
+});
+
+test('a vertical frame drawn through its matrix draws its text tens of thousands of pixels down its block axis', async () => {
+  // A frame's lines are laid out along its own axes, and a context that
+  // draws text through a matrix — react-x11's macOS one — is handed them
+  // there: 40,000 pixels along a `vertical-lr` page, which X11's glyph
+  // limit had left out as past ±30,000 where they are laid out, though the
+  // frame's turn puts them on screen (WPT's
+  // massive-element-left-of-viewport-partially-onscreen)
+  const { node } = await render(
+    '<!DOCTYPE html><style>:root{writing-mode:vertical-lr}body{margin:0}' +
+      '#t{margin-block-start:40000px;inline-size:100px;block-size:100px}' +
+      '</style><div id="t">far along</div>',
+  );
+  const el = view(node);
+  const ops: PaintOp[] = [];
+  await fillsOf(el, ops, {
+    scalesText: true,
+    originX: -40000,
+    damage: { x: 0, y: 0, width: 400, height: 600 },
+  });
+  const texts = ops.filter(
+    (op): op is Extract<PaintOp, { op: 'text' }> => op.op === 'text',
+  );
+  assert.ok(texts.length > 0, 'its text is drawn');
+  for (const text of texts) {
+    const [a, b, c, d, e, f] = text.matrix ?? [1, 0, 0, 1, 0, 0];
+    const x = a * text.x + c * text.y + e;
+    const y = b * text.x + d * text.y + f;
+    assert.ok(
+      x > -50 && x < 450 && y > -50 && y < 650,
+      `on screen, at ${x}, ${y}`,
+    );
+  }
 });
 
 test("an orthogonal flow's line is no longer than the viewport, and its containing block's min-height raises its max-height", async () => {
