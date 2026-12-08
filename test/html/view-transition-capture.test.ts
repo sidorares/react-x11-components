@@ -1,8 +1,12 @@
 // View transition capture clip: the ink a named element yields when it
 // intersects the expanded viewport, and the near-edge strip when it does not
 // (WPT massive-element-*-offscreen, far-away-capture).
-import { test } from 'node:test';
+import { afterEach, test } from 'node:test';
 import assert from 'node:assert/strict';
+import { cleanup } from 'react-x11/test';
+import type { HtmlViewNode } from '../../src/html/index.js';
+import type { SurfaceLike } from '../../src/html/surfaces.js';
+import { metric, render, view } from './harness.js';
 import {
   captureClipRect,
   groupTransform,
@@ -10,6 +14,8 @@ import {
 } from '../../src/html/transition.js';
 import { invertProjection, project } from '../../src/html/css/transform3d.js';
 import type { Projection } from '../../src/html/css/transform3d.js';
+
+afterEach(cleanup);
 
 const vp = (w = 800, h = 600) => ({ x: 0, y: 0, width: w, height: h });
 
@@ -129,3 +135,116 @@ test('placedAfter is a matrix of the plane wherever what it comes to is one', ()
     assert.ok(Math.abs(v - [1, 0, 0, 1, 0, 0][i]) < 1e-9, `${back}`),
   );
 });
+
+/** The surfaces a view transition captures on, as a context that sets text
+ *  through its matrix makes them (react-x11's macOS one): each one's size
+ *  and the matrices it was set to, and whether a picture was drawn on it. */
+function textThroughMatrix(el: HtmlViewNode) {
+  const made: {
+    width: number;
+    height: number;
+    matrices: number[][];
+    images: number;
+  }[] = [];
+  const own = el as unknown as {
+    _surface(w: number, h: number): SurfaceLike | null;
+  };
+  const surface = own._surface.bind(el);
+  own._surface = (width, height) => {
+    const s = surface(width, height);
+    if (!s) return s;
+    const ctx = s.getContext('2d') as {
+      setTransform(...m: number[]): void;
+      drawImage(...args: unknown[]): void;
+    };
+    // the same context at each ask, as a native surface hands it
+    s.getContext = () => ctx;
+    const seen = { width, height, matrices: [] as number[][], images: 0 };
+    made.push(seen);
+    Object.defineProperty(ctx, 'scalesText', { value: true });
+    const set = ctx.setTransform.bind(ctx);
+    ctx.setTransform = (...m: number[]) => {
+      seen.matrices.push(m);
+      set(...m);
+    };
+    const draw = ctx.drawImage.bind(ctx);
+    ctx.drawImage = (...args: unknown[]) => {
+      seen.images += 1;
+      draw(...args);
+    };
+    return s;
+  };
+  return made;
+}
+
+interface Captured {
+  _vt: {
+    entries: Map<
+      string,
+      { old: { dense?: boolean; inkWidth: number; inkHeight: number } }
+    >;
+  } | null;
+}
+
+metric(
+  "an old image is captured at the scale its group draws it at, where the context sets text through a scale, and not stretched from the element's own size",
+  async () => {
+    // WPT css-view-transitions/content-with-transform-old-image: a box
+    // `scale(2, 3)` was painted 100 by 100 and its picture stretched, where
+    // the page it is compared with sets its text at the scale on macOS
+    const { node } = await render(
+      '<style>body{margin:0}#t{width:100px;height:100px;' +
+        'transform:scale(2,3);transform-origin:0 0;' +
+        'view-transition-name:t;contain:paint}</style>' +
+        '<div id="t"><div style="height:50px;background:#00a000">Shared' +
+        '</div></div>',
+      400,
+    );
+    const el = view(node);
+    const made = textThroughMatrix(el);
+    el.transitionCaptureOld();
+    const old = (el as unknown as Captured)._vt!.entries.get('t')!.old;
+    assert.equal(old.dense, true);
+    const shot = made.find(
+      (s) =>
+        s.width === Math.ceil(old.inkWidth * 2) &&
+        s.height === Math.ceil(old.inkHeight * 3),
+    );
+    assert.ok(shot, JSON.stringify(made));
+    assert.deepEqual(shot.matrices[0], [2, 0, 0, 3, 0, 0]);
+    el.transitionEnd();
+  },
+);
+
+metric(
+  "a box in a vertical frame is captured through the frame's turn, where the context sets text through a matrix, and not painted level and turned after",
+  async () => {
+    // WPT css-view-transitions/new-content-container-writing-modes and the
+    // massive-element ones under vertical-lr: on macOS the page sets a
+    // turned frame's text through the turn (`paintThroughInside`), and a
+    // picture of it painted level and turned had every glyph set otherwise
+    const { node } = await render(
+      '<style>body{margin:0}.lr{writing-mode:vertical-lr}' +
+        '#t{width:80px;height:120px;view-transition-name:t;' +
+        'background:#00a000;contain:paint}</style>' +
+        '<div class="lr"><div id="t">Shared</div></div>',
+      400,
+    );
+    const el = view(node);
+    const made = textThroughMatrix(el);
+    el.transitionCaptureOld();
+    const old = (el as unknown as Captured)._vt!.entries.get('t')!.old;
+    assert.equal(old.inkWidth, 80);
+    // one surface for it, the page's size, painted through the turn, with
+    // no picture of a level one drawn on it — and then the document's,
+    // held while its rendering is suppressed
+    assert.equal(made.length, 2, JSON.stringify(made));
+    assert.deepEqual([made[0].width, made[0].height], [80, 120]);
+    assert.equal(made[0].images, 0);
+    assert.ok(
+      made[0].matrices.some((m) => m[0] === 0 && m[3] === 0),
+      JSON.stringify(made[0].matrices),
+    );
+    el.transitionEnd();
+  },
+);

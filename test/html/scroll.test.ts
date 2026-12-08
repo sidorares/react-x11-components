@@ -233,6 +233,33 @@ metric(
   },
 );
 
+test('a positioned box at the corner of a vertical root element reaches no further than the viewport, which the document is laid out again in as it comes to its height', async () => {
+  // a box in the root element's frame is laid out in the frame's axes,
+  // which were read as the page's: a 100px box at `left: 0` of a
+  // `vertical-lr` root reached a viewport's width past its right and its
+  // foot, and the root, laid out as the pane was before it had a height,
+  // kept that height. Chrome: the viewport's own, 500 by 400; WPT
+  // css-view-transitions/new-root-vertical-writing-mode drew a scroll bar
+  for (const mode of ['vertical-lr', 'vertical-rl']) {
+    for (const position of ['absolute', 'fixed']) {
+      const { el } = await renderScrolled(
+        `<html style="writing-mode:${mode}"><style>body{margin:0}</style>` +
+          `<div style="position:${position};left:0;top:0;width:100px;` +
+          'height:100px;background:#00ff00"></div></html>',
+        400,
+        500,
+      );
+      await act();
+      assert.deepEqual(
+        el.documentSize(),
+        { width: 500, height: 400 },
+        `${mode}, ${position}`,
+      );
+      cleanup();
+    }
+  }
+});
+
 metric(
   'a vertical-rl rtl document starts the pane at its scroll origin, at its bottom',
   async () => {

@@ -12270,6 +12270,10 @@ export class Cascade {
         } finally {
           this._tryingPosition = false;
         }
+        // its text size, as `_computeStyle` settles an element's: cascaded
+        // apart, it kept the parent's, and an option's 20px/1 lines under a
+        // 16px body were set at 16px
+        this._settleAdjust(tried);
         for (const d of found.declarations) {
           if (TREE_SCOPED.has(d.prop)) noteTree(tried, d, found.tree);
         }

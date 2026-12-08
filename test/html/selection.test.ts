@@ -1127,3 +1127,145 @@ metric(
     );
   },
 );
+
+metric(
+  'on an engine whose layout is no ntk one, a ::selection colours its text by laying it out again in runs of its colour, and casts nothing',
+  async () => {
+    // CoreText's layouts on macOS cannot be cut a glyph at a time
+    // (`inColours`), and the text was cast in the colour as a hard shadow
+    // clipped to the bands: `color: transparent` cast nothing and left the
+    // glyphs, a glyph hanging past a band was cut, and its edges were not
+    // the text's in a span of the colour (WPT's custom-highlight-painting
+    // and selection reftests on macOS). Here ntk's layouts are stood in for
+    // by copies that are no ntk layouts.
+    const { node } = await render(
+      '<style>body{margin:0}div::selection{color:#00aa00}</style>' +
+        '<div>abc def</div>',
+    );
+    const el = view(node);
+    type T = {
+      lines: { texts: { layout: object }[] }[] | null;
+      children: T[];
+    };
+    const tree = (el as unknown as { _tree: { root: T; text: string } })._tree;
+    const asked: { from: number; to: number; color: string }[][] = [];
+    const drawn: string[] = [];
+    const foreign = (b: T): void => {
+      for (const line of b.lines ?? []) {
+        for (const text of line.texts) {
+          text.layout = {
+            ...cocoaShapedLayout(text.layout as ShapedLayout),
+            draw: () => drawn.push('own'),
+          };
+        }
+      }
+      b.children.forEach(foreign);
+    };
+    foreign(tree.root);
+    let casts = 0;
+    const ctx = {
+      fillStyle: '' as unknown,
+      set shadowColor(v: string) {
+        if (v) casts += 1;
+      },
+      shadowBlur: 0,
+      shadowOffsetX: 0,
+      shadowOffsetY: 0,
+      save() {},
+      restore() {},
+      beginPath() {},
+      rect() {},
+      clip() {},
+      fillRect() {},
+    };
+    const { paintDocument } = await import('../../src/html/paint.js');
+    paintDocument(ctx as never, tree as never, {
+      originX: 0,
+      originY: 0,
+      damage: null,
+      selection: { start: 1, end: 5 },
+      selectionColor: '#abcdef',
+      imageFor: () => null,
+      recolour: (_, stretches) => {
+        asked.push([...stretches]);
+        return { draw: () => drawn.push('recoloured') } as never;
+      },
+    });
+    assert.strictEqual(asked.length, 1, JSON.stringify(asked));
+    assert.deepStrictEqual(
+      asked[0].map((s) => [s.from, s.to]),
+      [[1, 5]],
+    );
+    assert.match(asked[0][0].color, /^(#00aa00|rgb\(0, 170, 0\))$/i);
+    assert.deepStrictEqual(drawn, ['recoloured']);
+    assert.strictEqual(casts, 0, 'no shadow cast');
+  },
+);
+
+metric(
+  'a layout recoloured for a highlight is its own runs cut where the colour changes, laid out as it was',
+  async () => {
+    const { node } = await render('<div style="color:#000000">abc def</div>');
+    const el = view(node);
+    type L = {
+      lines: {
+        start: number;
+        end: number;
+        runs: { span?: { color?: string; text: string } }[];
+      }[];
+    };
+    const tree = (
+      el as unknown as {
+        _tree: {
+          root: {
+            lines: { texts: { layout: L }[] }[] | null;
+            children: never[];
+          };
+        };
+      }
+    )._tree;
+    let layout: L | null = null;
+    const find = (b: {
+      lines: { texts: { layout: L }[] }[] | null;
+      children: never[];
+    }): void => {
+      for (const line of b.lines ?? [])
+        for (const t of line.texts) layout ??= t.layout;
+      b.children.forEach(find);
+    };
+    find(tree.root);
+    const recolour = (
+      el as unknown as {
+        _recolour(
+          l: L,
+          s: { from: number; to: number; color: string }[],
+        ): L | null;
+      }
+    )._recolour;
+    const again = recolour(layout!, [
+      { from: 1, to: 5, color: '#00aa00' },
+      { from: 3, to: 4, color: 'transparent' },
+    ])!;
+    assert.ok(again, 'laid out again');
+    const runs = again.lines.flatMap((l) =>
+      l.runs.map((r) => [r.span?.text, r.span?.color]),
+    );
+    assert.deepStrictEqual(runs.map(([text]) => text).join(''), 'abc def');
+    const colourOf = (piece: string) =>
+      runs.find(([text]) => text === piece)?.[1];
+    assert.strictEqual(colourOf('a'), '#000000');
+    assert.strictEqual(colourOf('bc'), '#00aa00');
+    assert.strictEqual(colourOf(' '), 'transparent');
+    assert.strictEqual(colourOf('d'), '#00aa00');
+    assert.strictEqual(colourOf('ef'), '#000000');
+    assert.deepStrictEqual(
+      again.lines.map((l) => [l.start, l.end]),
+      layout!.lines.map((l) => [l.start, l.end]),
+    );
+    // and nothing to change is no new layout
+    assert.strictEqual(
+      recolour(layout!, [{ from: 1, to: 2, color: '#000000' }]),
+      null,
+    );
+  },
+);
