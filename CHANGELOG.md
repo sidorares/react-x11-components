@@ -1,5 +1,19 @@
 # Changelog
 
+## [0.60.0](https://github.com/sidorares/react-x11-components/compare/v0.59.0...v0.60.0) (2026-12-08)
+
+
+### Features
+
+* **examples:** web-platform-tests in the example browser over the DevTools protocol, on any backend ([#3197](https://github.com/sidorares/react-x11-components/issues/3197)) ([87fc6c4](https://github.com/sidorares/react-x11-components/commit/87fc6c427fd4dce6241f882c03f28b0e84a0dad4))
+* **html:** the example browser speaks the Chrome DevTools Protocol for driving tests ([#3196](https://github.com/sidorares/react-x11-components/issues/3196)) ([e561c32](https://github.com/sidorares/react-x11-components/commit/e561c323778d1e0e17a56f2aceab762d5c64d341))
+
+
+### Bug Fixes
+
+* **html:** a script's src and a frame's srcdoc take a value a Trusted Types policy made, where the reflected setter made it a string first and youtube.com stopped at its first script ([#3195](https://github.com/sidorares/react-x11-components/issues/3195)) ([cec1a58](https://github.com/sidorares/react-x11-components/commit/cec1a5804124f556646d9cbac9c98a378e9827cf))
+* **html:** a scriptless frame's view is registered in the commit that mounts it, where a load the view let go read a document no view answered for ([#3192](https://github.com/sidorares/react-x11-components/issues/3192)) ([bc149da](https://github.com/sidorares/react-x11-components/commit/bc149dac247f5e970ccf5ec289f02c78e174bf6e))
+
 ## [0.59.0](https://github.com/sidorares/react-x11-components/compare/v0.58.0...v0.59.0) (2026-12-07)
 
 
