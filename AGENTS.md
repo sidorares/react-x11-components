@@ -6531,6 +6531,15 @@ closes a way out a DOM binding opens by accident:
   `installDom` names `Map` above that line, and a map handed to a page is
   a `NativeMap`**, read and written through `Map.prototype`'s copies, as a
   clone's is.
+  A builtin a realm may lack is the same, and worse: `installBase64` puts
+  the proposal's `Uint8Array.fromBase64` and `toBase64` in every realm
+  whose runtime has none, a byte at a time into a `number[]`, and the
+  bridge's bytes went through it, so a service worker that read a 2 MB
+  body back from its cache spent 60 MB of its heap and died of the limit.
+  **What the facade takes for the runtime's own it takes at the top of
+  `installDom`, by its source** (`nativeOnly`), before the walk that marks
+  every function of the realm's native, and never off the global as it
+  runs.
 - **Nothing the runtime settles from a task of its own may be a page's
   promise.** The context runs its microtasks only when the engine enters
   it (`afterEvaluate`), so a promise V8 resolves from a platform task —
