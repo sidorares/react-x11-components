@@ -596,6 +596,7 @@ import {
   ownBounds,
   paintCapture,
   paintCover,
+  recolouredRuns,
   paintDocument,
   paintLiftedBox,
   paintOrderOf,
@@ -23802,6 +23803,21 @@ export class HtmlViewNode extends Node {
   /** What the document is painted with, but for the boxes a presenter has
    *  lifted: the same for the document and for a part on a layer of its
    *  own, which is painted where the document would paint it. */
+  /** A layout laid out again with stretches of its text in colours, from
+   *  what it was made from (`PaintOptions.recolour`). */
+  private readonly _recolour = (
+    layout: TextLayoutLike,
+    stretches: readonly { from: number; to: number; color: string }[],
+  ): TextLayoutLike | null => {
+    const layouts = this._layouts;
+    const inputs = layouts?.inputsOf(layout);
+    if (!layouts || !inputs) return null;
+    const runs = recolouredRuns(inputs.content, stretches);
+    if (!runs) return null;
+    const again = layouts.fonts.layout(runs, inputs.style, inputs.options);
+    return sameBreaks(layout, again) ? again : null;
+  };
+
   private _paintOptions(
     range: { start: number; end: number } | null,
     damage: { x: number; y: number; width: number; height: number } | null,
@@ -23828,6 +23844,7 @@ export class HtmlViewNode extends Node {
           }
         : null,
       selectionColor: this.selectionColor,
+      recolour: this._recolour,
       highlights: this._litRanges(),
       litReplaced: this._litReplaced(),
       scrollbarHidden: this._barsHidden,
@@ -29874,6 +29891,30 @@ function reinked(
   if (!runs) return null;
   const layout = layouts.fonts.layout(runs, inputs.style, inputs.options);
   return sameShape(text.layout, layout) ? layout : false;
+}
+
+/** Whether two layouts break the same text into the same lines, of the
+ *  same widths to half a pixel: a layout recoloured for a highlight, whose
+ *  runs are cut where the colour changes (`recolouredRuns`), and may be
+ *  kerned a hair otherwise across a cut, as the text in a span of the
+ *  highlight's colour would be. */
+function sameBreaks(a: TextLayoutLike, b: TextLayoutLike): boolean {
+  if (a.lines.length !== b.lines.length) return false;
+  for (let i = 0; i < a.lines.length; i += 1) {
+    const x = a.lines[i];
+    const y = b.lines[i];
+    if (
+      x.start !== y.start ||
+      x.end !== y.end ||
+      x.y !== y.y ||
+      x.baseline !== y.baseline ||
+      Math.abs(x.x - y.x) > 0.5 ||
+      Math.abs(x.width - y.width) > 0.5
+    ) {
+      return false;
+    }
+  }
+  return true;
 }
 
 /** Whether two layouts put the same text in the same places: ink aside,
