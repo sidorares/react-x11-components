@@ -1,5 +1,25 @@
 # Changelog
 
+## [0.61.0](https://github.com/sidorares/react-x11-components/compare/v0.60.0...v0.61.0) (2026-12-08)
+
+
+### ⚠ BREAKING CHANGES
+
+* **html:** IndexedDB's records are the host's, in SQLite where a profile keeps them ([#3198](https://github.com/sidorares/react-x11-components/issues/3198))
+
+### Features
+
+* **html:** IndexedDB's records are the host's, in SQLite where a profile keeps them ([#3198](https://github.com/sidorares/react-x11-components/issues/3198)) ([228f0ca](https://github.com/sidorares/react-x11-components/commit/228f0caad07a0f40f08604f85a3a901218dea530))
+
+
+### Bug Fixes
+
+* **html:** a captured canvas goes on in the realm, where a native one sent no frame ([#3201](https://github.com/sidorares/react-x11-components/issues/3201)) ([16829df](https://github.com/sidorares/react-x11-components/commit/16829df3264f57e9981689cb2a5247d4ce94acfa))
+* **html:** a vertical frame's text far down its block axis, and a box anchored across an rtl page's first scroll, on macOS ([#3205](https://github.com/sidorares/react-x11-components/issues/3205)) ([4b2dd48](https://github.com/sidorares/react-x11-components/commit/4b2dd481c400a88bbc0ce8d980b4f4d55b84ce37))
+* **html:** six causes of reftests that fail on macOS alone ([#3202](https://github.com/sidorares/react-x11-components/issues/3202)) ([d671c06](https://github.com/sidorares/react-x11-components/commit/d671c06ba14329f2362042af9264ae153d29f038))
+* **html:** the bridge's bytes are decoded by the runtime's base64 or the facade's loop, never by the polyfill a page sees ([#3204](https://github.com/sidorares/react-x11-components/issues/3204)) ([6b4eeed](https://github.com/sidorares/react-x11-components/commit/6b4eeedca7e9b56c2988ddf5edd9d7ccdf888ac1))
+* what running Interop on native macOS through the DevTools protocol turned up ([#3200](https://github.com/sidorares/react-x11-components/issues/3200)) ([1685fe6](https://github.com/sidorares/react-x11-components/commit/1685fe62bff1d97fbb9258b247337e7d1a5d1a49))
+
 ## [0.60.0](https://github.com/sidorares/react-x11-components/compare/v0.59.0...v0.60.0) (2026-12-08)
 
 
