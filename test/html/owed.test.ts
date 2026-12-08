@@ -19,6 +19,7 @@ import {
 } from '../../src/html/index.js';
 import type { Element, HtmlChange } from '../../src/html/index.js';
 import type { Box, BoxTree } from '../../src/html/layout/boxes.js';
+import { SHAPE_STYLES } from '../../src/html/layout/boxes.js';
 import * as DomUtils from 'domutils';
 import { boxLayoutsMade } from '../../src/html/layout/block.js';
 import { frameClock, owedClock, resizeClock } from '../../src/html/node.js';
@@ -1256,5 +1257,37 @@ metric(
     assert.notDeepStrictEqual(after, before, 'the face moved them');
     await assertWhole(el, 'as a build from nothing has them');
     assert.deepStrictEqual(sizes(), after);
+  },
+);
+
+metric(
+  "a drawing's text a rule sets in a face that arrives after its first paint is drawn in the face",
+  async () => {
+    // the rules give a drawing's text no computed style: what they give it
+    // leaves out a family not loaded yet, and an arrival asked the drawing
+    // again only where the `<svg>`'s own style was set in the face. WPT
+    // css-viewport/zoom/svg kept its `X` in the fallback on macOS
+    const faces = heldFaces();
+    const { el } = await renderScrolled(
+      `<!doctype html><html><head><style>${FACES}
+        text { font: 20px Web }</style></head>
+        <body><p>a</p><svg id="s" width="100" height="50" style="font-family:serif">` +
+        '<text id="t" x="5" y="30">X</text></svg></body></html>',
+      200,
+      320,
+      { onResource: faces.onResource },
+    );
+    await act();
+    const inner = owing(el);
+    const family = (): string => {
+      const box = inner._firstBoxesOf(inner._tree).get(byId(el, 's'))!;
+      return (
+        SHAPE_STYLES.get(box)?.of.get(byId(el, 't'))?.['font-family'] ?? ''
+      );
+    };
+    assert.ok(family() !== '', 'painted once, its text styled');
+    assert.ok(!/webfont/.test(family()), family());
+    await faces.arrive('regular.ttf');
+    assert.ok(/webfont/.test(family()), family());
   },
 );

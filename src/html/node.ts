@@ -2730,6 +2730,7 @@ export class HtmlViewNode extends Node {
     take(tree.root.style);
     const owners = new Map<Box, Box>();
     const aside = asideOf(tree);
+    let shapesAsked: Set<Element> | null = null;
     const stack: Box[] = [tree.root];
     while (stack.length) {
       const box = stack.pop()!;
@@ -2750,6 +2751,15 @@ export class HtmlViewNode extends Node {
         // built from the face: a widget's size, a drawing's text
         if (box.el && READS_FACE_AS_BUILT.has(box.replaced)) {
           if (affects(box.style) && setsText(box)) readers.add(box.el);
+          // and a drawing whose text a rule sets in a family: what the
+          // rules give it is no style of the box's, and left the face out
+          // while it was on its way (`shapeStyles`), so it is asked again
+          else if (
+            box.replaced === 'svg' &&
+            SHAPE_STYLES.get(box)?.key.includes('font-family')
+          ) {
+            (shapesAsked ??= new Set()).add(box.el);
+          }
         }
       }
       const children = aside?.get(box) ?? box.children;
@@ -2768,6 +2778,7 @@ export class HtmlViewNode extends Node {
         else this._owedStyles.set(owner, [el]);
       }
     }
+    if (shapesAsked) this._askShapes(shapesAsked);
     this._warmFaces(tree);
     this._owedTop = this._seenTop();
     this._owedAsk ||= this._owedChunk;
