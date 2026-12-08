@@ -89,7 +89,27 @@ export interface AgentPage {
   /** Forget what the network's caches keep, so nothing kept before is used
    *  again (`HtmlNetwork.clear`, a hard reload's). */
   clearCache?(): void;
+  /** A permission for an origin as a remote client sets it
+   *  (`Browser.setPermission`), or null to go back to what the profile and
+   *  the user say. */
+  setPermission?(
+    name: string,
+    origin: string,
+    state: 'granted' | 'denied' | 'prompt' | null,
+  ): void;
 }
+
+/** `Browser.grantPermissions`' permission types, by the permission names
+ *  a page's `navigator.permissions` asks. */
+const PERMISSION_TYPES: Record<string, string> = {
+  videoCapture: 'camera',
+  audioCapture: 'microphone',
+  displayCapture: 'display-capture',
+  clipboardReadWrite: 'clipboard-read',
+  clipboardSanitizedWrite: 'clipboard-write',
+  notifications: 'notifications',
+  geolocation: 'geolocation',
+};
 
 /** Commands that only switch something on, which this browser always has
  *  on or has nothing of: answered with nothing. */
@@ -811,6 +831,40 @@ export class PageAgent {
       case 'Network.clearBrowserCache':
         page.clearCache?.();
         return;
+
+      // --- Browser, on a page's session ------------------------------------
+      // a permission is kept by the page's process, whose documents ask it,
+      // so a client sets it on the page's session, for the page's origin
+      // where it names none
+      case 'Browser.setPermission': {
+        const name = str((p.permission as Params | undefined)?.name);
+        const setting = str(p.setting);
+        if (
+          !name ||
+          (setting !== 'granted' &&
+            setting !== 'denied' &&
+            setting !== 'prompt')
+        ) {
+          throw new CdpError('Invalid permission or setting', INVALID_PARAMS);
+        }
+        if (!page.setPermission)
+          throw new CdpError('Permissions are not set here.');
+        page.setPermission(name, this._originOf(p), setting);
+        return;
+      }
+      case 'Browser.grantPermissions': {
+        if (!page.setPermission)
+          throw new CdpError('Permissions are not set here.');
+        const origin = this._originOf(p);
+        for (const name of Array.isArray(p.permissions) ? p.permissions : []) {
+          page.setPermission(
+            PERMISSION_TYPES[String(name)] ?? String(name),
+            origin,
+            'granted',
+          );
+        }
+        return;
+      }
       case 'Fetch.enable':
         page.network.intercept(
           Array.isArray(p.patterns)
@@ -861,6 +915,13 @@ export class PageAgent {
         });
     }
     throw new CdpError(`'${method}' wasn't found`, METHOD_NOT_FOUND);
+  }
+
+  /** The origin a permission command names, or the page's. */
+  private _originOf(p: Params): string {
+    const named = str(p.origin);
+    if (named) return new URL(named).origin;
+    return new URL(this._page.url()).origin;
   }
 
   private _decide(p: Params, decision: Decision): void {
