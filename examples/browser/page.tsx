@@ -173,6 +173,7 @@ import { Dock, Highlight } from './devtools/dock.js';
 import { ConsoleLog, Inspection, levelOf } from './devtools/model.js';
 import { NetworkLog } from './devtools/network-log.js';
 import type { DevtoolsPanel, DockSide } from './devtools/model.js';
+import { HOST_RULES_ENV, HOST_RULES_SETUP } from './host-rules.js';
 import { PageAgent } from './remote/agent.js';
 import type { AgentPage, Emulation } from './remote/agent.js';
 import { NetworkTap } from './remote/network.js';
@@ -299,6 +300,9 @@ const networkTap = new NetworkTap();
  *  and what came of it — `cached` for one the cache answered, `revalidated`
  *  for a 304. */
 const network = new HtmlNetwork({
+  // `--host-resolver-rules`, on the threads that resolve this process's
+  // names as much as in it (`host-rules.ts`)
+  ...(process.env[HOST_RULES_ENV] && { threadSetup: HOST_RULES_SETUP }),
   // the default; the component sets it from `props.userAgent`, Develop ›
   // User Agent, before each load, so a switch takes on the next navigation
   userAgent: DEFAULT_USER_AGENT,
@@ -309,7 +313,11 @@ const network = new HtmlNetwork({
   // out and running its scripts holds back no download — the 2.3 MB
   // script a playground's frame on joshwcomeau.com waits for came in
   // 2.5 s here and 0.27 s there
-  fetch: networkTap.wrap(threadTransport()),
+  fetch: networkTap.wrap(
+    threadTransport(
+      process.env[HOST_RULES_ENV] ? { setup: HOST_RULES_SETUP } : {},
+    ),
+  ),
   log: process.env.BROWSER_DEBUG
     ? (...parts) => console.error('[browser]', ...parts)
     : undefined,
@@ -1761,6 +1769,9 @@ export default function Page(props: PageProps): ReactElement {
   const windowsAnswer = useMemo<HtmlPopups>(
     () => ({
       open: windows.add,
+      // the browser's `--disable-popup-blocking`, which a test that opens
+      // windows from its scripts runs with, as Chrome's does
+      unblocked: process.env.BROWSER_POPUP_BLOCKING === '0',
       blocked: () => setNotice('A pop-up window was blocked.'),
     }),
     [windows],
@@ -1908,6 +1919,7 @@ export default function Page(props: PageProps): ReactElement {
       emulate: (next) => setEmulation(next),
       bringToFront: () => live.current.onBringForward(),
       network: networkTap,
+      clearCache: () => network.clear(),
     };
     const made = new PageAgent(target);
     agent.current = made;

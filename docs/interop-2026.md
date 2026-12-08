@@ -90,6 +90,34 @@ machine's. One in the set does: `request-upload.h2.any.worker.html` grows
 past 27 GB. A full run of the 1,714 tests takes about ten minutes on five
 jobs.
 
+### In a browser window, on any backend
+
+`scripts/conformance/cdp.ts` runs the same tests in the example browser,
+driven over its Chrome DevTools Protocol
+([browser-remote-debugging.md](browser-remote-debugging.md)), so they are
+shown in a real window on whichever backend the browser runs on — native
+macOS by default on a Mac — where `interop.ts` shows them on the in-process
+X server:
+
+```bash
+WPT_HTTP_PORT=8100 WPT_HTTPS_PORT=8543 WPT_H2_PORT=9000 \
+  npx tsx scripts/conformance/cdp.ts wpt out.jsonl --list=tests.txt
+```
+
+It writes `testharness.tsx`'s lines, so the two runs compare test by test,
+and it hands a page what `testharness.tsx` does where the protocol can say
+it: the same `testharnessreport.js` and `testdriver-vendor.js`
+(`scripts/conformance/wpt-page.ts`), answered through `Fetch`, test_driver's
+actions as `Input` events, an 800×600 page through
+`Emulation.setDeviceMetricsOverride`, WPT's hosts through
+`--host-resolver-rules`, and popups through `--disable-popup-blocking`. A
+reftest is compared at the window's scale, twice as many pixels each way on
+a Retina display, with its `fuzzy` pixels counted in CSS pixels. It runs one
+test at a time in one window, since a screenshot reads the window. What it
+does not have yet: the fake media devices, `set_permission`, the
+accessibility tree and the window's state, which the vendor script asks and
+the runner answers as unsupported.
+
 ## Results
 
 | run   | what it was                                                                                                             | total     |

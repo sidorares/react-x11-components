@@ -15,7 +15,14 @@ import { Html, preloadHtmlScripts, useHtmlHandle } from '../src/html/index.js';
 import type { HtmlHandle, HtmlTransport } from '../src/html/index.js';
 import { PageAgent } from '../examples/browser/remote/agent.js';
 import type { Emulation } from '../examples/browser/remote/agent.js';
-import { RemoteDebuggingEndpoint } from '../examples/browser/remote/endpoint.js';
+import {
+  RemoteDebuggingEndpoint,
+  deviceMetrics,
+} from '../examples/browser/remote/endpoint.js';
+import {
+  parseHostRules,
+  resolveByRules,
+} from '../examples/browser/host-rules.js';
 import { nativeKeys } from '../examples/browser/remote/input.js';
 import {
   NetworkTap,
@@ -609,14 +616,28 @@ test('the browser endpoint lists its tabs and carries a session to a tab’s age
   const agentPort = (agentServer.address() as { port: number }).port;
   const opened: string[] = [];
   const closed: string[] = [];
-  const endpoint = new RemoteDebuggingEndpoint({
+  const viewports: unknown[] = [];
+  const bounds: unknown[] = [];
+  let listed: { id: string; url: string; title: string; port: number }[] = [];
+  const endpoint: RemoteDebuggingEndpoint = new RemoteDebuggingEndpoint({
     openTab: (url) => {
       opened.push(url);
+      // the browser lists a tab it opened a render later, as its effect does
+      setTimeout(() =>
+        endpoint.update([
+          ...listed,
+          { id: 'tab-9', url, title: '', port: agentPort },
+        ]),
+      );
       return 'tab-9';
     },
     closeTab: (id) => closed.push(id),
     activateTab: () => {},
     userAgent: () => 'UA',
+    setViewport: (id, size) => viewports.push([id, size]),
+    scale: () => 2,
+    windowBounds: () => ({ width: 1180, height: 820 }),
+    setWindowBounds: (b) => bounds.push(b),
     quit: () => {},
   });
   const port = await endpoint.listen(0);
@@ -624,9 +645,10 @@ test('the browser endpoint lists its tabs and carries a session to a tab’s age
     endpoint.close();
     agentServer.close();
   });
-  endpoint.update([
+  listed = [
     { id: 'tab-1', url: 'https://a.test/', title: 'A', port: agentPort },
-  ]);
+  ];
+  endpoint.update(listed);
   const list = (await (
     await fetch(`http://127.0.0.1:${port}/json/list`)
   ).json()) as { id: string; webSocketDebuggerUrl: string }[];
@@ -665,6 +687,40 @@ test('the browser endpoint lists its tabs and carries a session to a tab’s age
   assert.deepEqual(echoed, { echoed: 'Runtime.evaluate' });
   const event = await browser.event('Page.loadEventFired');
   assert.equal(event.sessionId, sessionId);
+  // the device metrics size the tab's pane, which is the browser's: in
+  // CSS pixels, at the window's scale or none
+  await browser.send(
+    'Emulation.setDeviceMetricsOverride',
+    { width: 800, height: 600, deviceScaleFactor: 0, mobile: false },
+    sessionId,
+  );
+  const otherScale = await browser.raw(
+    'Emulation.setDeviceMetricsOverride',
+    { width: 800, height: 600, deviceScaleFactor: 1, mobile: false },
+    sessionId,
+  );
+  assert.match(
+    String((otherScale.error as { message: string }).message),
+    /scale, 2, not 1/,
+  );
+  await browser.send('Emulation.clearDeviceMetricsOverride', {}, sessionId);
+  assert.deepEqual(viewports, [
+    ['tab-1', { width: 800, height: 600 }],
+    ['tab-1', null],
+  ]);
+  // and the window's bounds are the browser's to say and set
+  assert.deepEqual(
+    await browser.send('Browser.getWindowForTarget', { targetId: 'tab-1' }),
+    {
+      windowId: 1,
+      bounds: { width: 1180, height: 820, windowState: 'normal' },
+    },
+  );
+  await browser.send('Browser.setWindowBounds', {
+    windowId: 1,
+    bounds: { width: 1000, height: 800 },
+  });
+  assert.deepEqual(bounds, [{ width: 1000, height: 800 }]);
   // Page.close is the browser's: the tab closes
   await browser.send('Page.close', {}, sessionId);
   assert.deepEqual(closed, ['tab-1']);
@@ -674,6 +730,7 @@ test('the browser endpoint lists its tabs and carries a session to a tab’s age
   assert.equal(targetId, 'tab-9');
   assert.deepEqual(opened, ['https://c.test/']);
   // a tab gone tells who discovers targets
+  listed = [];
   endpoint.update([]);
   await browser.event('Target.targetDestroyed');
   await browser.event('Target.detachedFromTarget');
@@ -686,4 +743,81 @@ test('the browser endpoint lists its tabs and carries a session to a tab’s age
   );
   t.after(() => direct.socket.close());
   assert.deepEqual(await direct.send('Page.enable'), { echoed: 'Page.enable' });
+});
+
+test('a device metrics override is a size in CSS pixels, at the window’s scale', () => {
+  assert.deepEqual(deviceMetrics({ width: 800, height: 600 }, 2), {
+    width: 800,
+    height: 600,
+  });
+  assert.deepEqual(
+    deviceMetrics({ width: 800, height: 600, deviceScaleFactor: 2 }, 2),
+    { width: 800, height: 600 },
+  );
+  // a width and a height of 0 is no override, as Chrome reads them
+  assert.equal(deviceMetrics({ width: 0, height: 0 }, 1), null);
+  assert.throws(() => deviceMetrics({ width: 800, height: 0 }, 1));
+  assert.throws(() => deviceMetrics({ width: -1, height: 600 }, 1));
+  assert.throws(() => deviceMetrics({ width: 8, height: 6, mobile: true }, 1));
+  assert.throws(
+    () => deviceMetrics({ width: 8, height: 6, deviceScaleFactor: 1 }, 2),
+    /scale, 2, not 1/,
+  );
+});
+
+test('Network.setCacheDisabled forgets the cache now and at each navigation', async (t) => {
+  let cleared = 0;
+  const navigated: string[] = [];
+  const agent = new PageAgent({
+    targetId: 'tab-1',
+    handle: () => ({}) as HtmlHandle,
+    viewport: () => null,
+    zoom: () => 1,
+    url: () => PAGE,
+    title: () => '',
+    scripted: () => false,
+    navigate: (url) => navigated.push(`${url} after ${cleared}`),
+    reload: () => {},
+    go: () => {},
+    history: () => ({ entries: [], index: 0 }),
+    emulate: () => {},
+    bringToFront: () => {},
+    network: new NetworkTap(),
+    clearCache: () => cleared++,
+  });
+  const port = await agent.listen();
+  const client = new Client(await connectWebSocket(`ws://127.0.0.1:${port}/`));
+  t.after(() => {
+    client.socket.close();
+    agent.close();
+  });
+  await client.send('Network.setCacheDisabled', { cacheDisabled: true });
+  assert.equal(cleared, 1);
+  await client.send('Page.navigate', { url: 'https://example.test/a' });
+  await client.send('Network.setCacheDisabled', { cacheDisabled: false });
+  await client.send('Page.navigate', { url: 'https://example.test/b' });
+  assert.deepEqual(navigated, [
+    'https://example.test/a after 2',
+    'https://example.test/b after 2',
+  ]);
+  await client.send('Network.clearBrowserCache');
+  assert.equal(cleared, 3);
+});
+
+test('host resolver rules map names as Chrome’s do, the first that matches', () => {
+  const rules = parseHostRules(
+    'MAP *nonexistent.*web-platform.test ~NOTFOUND, EXCLUDE www.example.test, MAP *web-platform.test 127.0.0.1,MAP *.example.test 10.0.0.1',
+  );
+  assert.equal(resolveByRules(rules, 'web-platform.test'), '127.0.0.1');
+  assert.equal(resolveByRules(rules, 'www1.web-platform.test.'), '127.0.0.1');
+  assert.equal(
+    resolveByRules(rules, 'NONEXISTENT.web-platform.test'),
+    '~NOTFOUND',
+  );
+  assert.equal(resolveByRules(rules, 'a.example.test'), '10.0.0.1');
+  // an excluded name, and one no rule names, are DNS's
+  assert.equal(resolveByRules(rules, 'www.example.test'), null);
+  assert.equal(resolveByRules(rules, 'example.org'), null);
+  assert.throws(() => parseHostRules('MAP onlyone'), /does not read/);
+  assert.throws(() => parseHostRules('REWRITE a b'), /does not read/);
 });

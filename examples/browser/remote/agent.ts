@@ -86,6 +86,9 @@ export interface AgentPage {
   emulate(emulation: Emulation): void;
   bringToFront(): void;
   network: NetworkTap;
+  /** Forget what the network's caches keep, so nothing kept before is used
+   *  again (`HtmlNetwork.clear`, a hard reload's). */
+  clearCache?(): void;
 }
 
 /** Commands that only switch something on, which this browser always has
@@ -128,10 +131,8 @@ const ACCEPTED = new Set([
   'Emulation.setFocusEmulationEnabled',
   'Emulation.setTouchEmulationEnabled',
   'Emulation.setEmitTouchEventsForMouse',
-  'Emulation.clearDeviceMetricsOverride',
   'Emulation.setDefaultBackgroundColorOverride',
   'Network.setBypassServiceWorker',
-  'Network.clearBrowserCache',
   'Target.setAutoAttach',
   'Target.setDiscoverTargets',
   'Input.setInterceptDrags',
@@ -253,6 +254,8 @@ export class PageAgent {
   private _ignoreInput = false;
   /** The buttons a client holds down, as the window's mask. */
   private _held = 0;
+  /** Whether a client turned the HTTP cache off (`Network.setCacheDisabled`). */
+  private _cacheDisabled = false;
 
   constructor(private readonly _page: AgentPage) {
     _page.network.watcher = this._watcher;
@@ -594,10 +597,12 @@ export class PageAgent {
             errorText: 'Cannot navigate to invalid URL',
           };
         }
+        if (this._cacheDisabled) page.clearCache?.();
         page.navigate(url);
         return { frameId: page.targetId, loaderId: `L${this._loader + 1}` };
       }
       case 'Page.reload':
+        if (this._cacheDisabled) page.clearCache?.();
         page.reload(p.ignoreCache === true);
         return;
       case 'Page.getNavigationHistory': {
@@ -772,10 +777,8 @@ export class PageAgent {
       case 'Network.setUserAgentOverride':
         this._emulate({ userAgent: str(p.userAgent) || undefined });
         return;
-      case 'Emulation.setDeviceMetricsOverride':
-        throw new CdpError(
-          'A page here is as large as its window: resize the window instead.',
-        );
+      // `Emulation.setDeviceMetricsOverride` sizes the tab's pane, which
+      // is the browser's: the endpoint answers it and never sends it here
 
       // --- Network and Fetch --------------------------------------------
       case 'Network.enable':
@@ -798,8 +801,15 @@ export class PageAgent {
         page.network.offline = p.offline === true;
         return;
       case 'Network.setCacheDisabled':
-        // the HTTP cache is above the wire, where the tap is: a reload
-        // past it is what a client that wants to see everything asks for
+        // the HTTP cache is above the wire, where the tap is, so what it
+        // answers is never seen there: off, what it keeps is forgotten now
+        // and at each navigation, so every document and what it asks for
+        // goes out again. What a document asks for twice is kept between.
+        this._cacheDisabled = p.cacheDisabled === true;
+        if (this._cacheDisabled) page.clearCache?.();
+        return;
+      case 'Network.clearBrowserCache':
+        page.clearCache?.();
         return;
       case 'Fetch.enable':
         page.network.intercept(

@@ -5,6 +5,13 @@
 //
 //   npx tsx scripts/conformance/interop.ts <wpt root> <wpt-metadata root>
 //     [--jobs N] [--out dir] [--chunk N] [--only area,area] [--memory 4G]
+//     [--driver harness|cdp]
+//
+// `--driver cdp` runs each chunk through `cdp.ts` in place of
+// `testharness.tsx`: in the example browser, driven over its DevTools
+// protocol, in a real window on whichever backend it runs on — native macOS
+// on a Mac. Each job is a browser window then, so `--jobs 1` keeps them from
+// covering each other.
 //
 // `<wpt root>` must be serving: `./wpt serve` in it, with `server_host` set
 // to 127.0.0.1 and `check_subdomains` off where the machine does not map
@@ -52,6 +59,11 @@ const out = resolve(flag('--out', 'interop-results'));
 const chunkSize = Number(flag('--chunk', '20'));
 const only = flag('--only', '').split(',').filter(Boolean);
 const memory = flag('--memory', '4G');
+const driver = flag('--driver', 'harness');
+if (driver !== 'harness' && driver !== 'cdp') {
+  console.error(`--driver ${driver}: harness or cdp`);
+  process.exit(2);
+}
 const [wptRoot, metadataRoot] = args;
 if (!wptRoot || !metadataRoot) {
   console.error('usage: interop.ts <wpt root> <wpt-metadata root> [--jobs N]');
@@ -187,9 +199,9 @@ function runChunk(chunk: string[]): Promise<void> {
       '--no-warnings',
       '--import',
       'tsx',
-      join(HERE, 'testharness.tsx'),
-      list,
-      result,
+      ...(driver === 'cdp'
+        ? [join(HERE, 'cdp.ts'), WPT, result, `--list=${list}`]
+        : [join(HERE, 'testharness.tsx'), list, result]),
     ];
     const capping = [
       '--user',
