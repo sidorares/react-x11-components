@@ -1047,6 +1047,17 @@ export default function Page(props: PageProps): ReactElement {
       how === 'traverse'
         ? session.entries.findIndex((e) => e.key === key)
         : session.index;
+    // a tab's first document, `about:blank`, is its initial one, which a
+    // navigation replaces (HTML 7.4.2.2): kept, `history.length` counted it
+    // and a page's `history.back()` went back to it
+    if (
+      (how === 'push' || how === 'page') &&
+      session.entries.length === 1 &&
+      session.current?.url === 'about:blank'
+    ) {
+      session.replace();
+      return { entry: null };
+    }
     if (how === 'push' || (how === 'traverse' && at < 0)) {
       session.push();
       return { entry: null };
