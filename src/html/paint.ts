@@ -11803,8 +11803,13 @@ const CLIP_IDS = new WeakMap<
 /** The elements of the document a box is in, by id, as of a tree
  *  generation; null for a box of no element. */
 function documentIds(box: Box): Map<string, Element> | null {
-  let node: { parent?: unknown } | null =
-    box.el ?? GENERATED_FROM.get(box) ?? null;
+  return treeIds(box.el ?? GENERATED_FROM.get(box) ?? null);
+}
+
+/** The elements of the tree a node is in, by id, as of a tree generation:
+ *  a document's, or an SVG image's own. */
+function treeIds(at: { parent?: unknown } | null): Map<string, Element> | null {
+  let node = at;
   if (!node) return null;
   while (node.parent) node = node.parent as { parent?: unknown };
   const generation = treeGeneration();
@@ -19873,7 +19878,13 @@ function drawingImagePainter(box: Box, options: PaintOptions): PicturePainter {
  * drawing's box again. Nothing where no surface is to be had, or no read: the
  * headless mock.
  */
-function drawingFilterPainter(box: Box, options: PaintOptions): FilterPainter {
+function drawingFilterPainter(
+  box: Box,
+  options: PaintOptions,
+  /** An SVG image's: its ids are its own document's, and its `color` its
+   *  own, black where it says none. */
+  ownDocument = false,
+): FilterPainter {
   return (job, on, source, image) => {
     const ctx = on as unknown as PaintContext & {
       getTransform?(): {
@@ -19904,9 +19915,12 @@ function drawingFilterPainter(box: Box, options: PaintOptions): FilterPainter {
       return;
     const matrix: Matrix = [t.a, t.b, t.c, t.d, t.e, t.f];
     const scale = Math.sqrt(Math.abs(t.a * t.d - t.b * t.c)) || 1;
-    const ids = documentIds(box);
+    const ids = ownDocument ? treeIds(job.element) : documentIds(box);
     const bbox = drawingBox(job, options);
-    const color = drawingColor(job.element, box.style.color);
+    const color = drawingColor(
+      job.element,
+      ownDocument ? '#000000' : box.style.color,
+    );
     // the list's lengths are user units: in device pixels here
     const list = job.list.map((f) => scaledFunction(f, scale));
     // the surface: the element's box a tenth wider each way, as far as its
@@ -20761,7 +20775,17 @@ function drawSvg(
   ) {
     return;
   }
+  // an element a `filter` reaches is drawn through what reads it back and
+  // lands a paint later, as an inline drawing's is: no raster is kept of
+  // what that first paint left out
+  const filtered =
+    painting && svg.filteredAsImage(w, h, scale, scheme)
+      ? drawingFilterPainter(painting, options, true)
+      : null;
   if (
+    !filtered &&
+    // one whose animations move draws what they set at each paint
+    !svg.animation &&
     !options.matrix &&
     options.drawingKept &&
     ctx.drawImage &&
@@ -20782,7 +20806,18 @@ function drawSvg(
       return;
     }
   }
-  svg.drawImage(ctx, x, y, w, h, scale, scheme, surfaceMaker(options));
+  svg.drawImage(
+    ctx,
+    x,
+    y,
+    w,
+    h,
+    scale,
+    scheme,
+    surfaceMaker(options),
+    null,
+    filtered,
+  );
 }
 
 /**
