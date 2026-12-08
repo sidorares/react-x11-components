@@ -28,6 +28,9 @@ import { ClearGlyph, TrashGlyph } from './glyphs.js';
 import { ValueTree, jsonValue } from './value-tree.js';
 import { decodeKey, decodeValue } from './storage-values.js';
 
+/** How many of a store's records the panel shows. */
+const STORE_ROWS = 1000;
+
 const MONO = { fontFamily: '$monoFamily', fontSize: 12 } as const;
 const ONE_LINE = {
   textWrap: 'nowrap',
@@ -151,7 +154,7 @@ export function StoragePanel({
           id: `db:${db.name}`,
           label: `${db.name} (version ${db.version})`,
           children: (
-            storage?.indexedDB?.load(origin, db.name)?.stores ?? []
+            storage?.indexedDB?.meta(origin, db.name)?.stores ?? []
           ).map((s) => ({
             kind: 'store' as const,
             id: `store:${db.name}:${s.name}`,
@@ -314,13 +317,28 @@ function Entries({
       }));
     }
     if (place.kind === 'store') {
-      const db = storage?.indexedDB?.load(place.origin, place.database);
-      return (db?.records ?? [])
-        .filter(([store]) => store === place.store)
-        .map(([, key, value]) => ({
+      const idb = storage?.indexedDB;
+      const store = idb
+        ?.meta(place.origin, place.database)
+        ?.stores.find((s) => s.name === place.store);
+      if (!idb || !store) return [];
+      // the first of them: a store may hold more than a panel can show
+      return idb
+        .records(
+          place.origin,
+          place.database,
+          store.id,
+          {},
+          false,
+          undefined,
+          false,
+          STORE_ROWS,
+          true,
+        )
+        .map(([key, value]) => ({
           id: key,
           key: JSON.stringify(decodeKey(key)),
-          value: JSON.stringify(decodeValue(value)) ?? 'undefined',
+          value: JSON.stringify(decodeValue(value ?? '')) ?? 'undefined',
         }));
     }
     return (area?.keys() ?? []).map((key) => ({

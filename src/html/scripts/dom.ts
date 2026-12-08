@@ -55,6 +55,7 @@ import type { installTextTracks } from './text-tracks.js';
 import type { installStorageManager } from './storage-manager.js';
 import type { installResourceTiming } from './resource-timing.js';
 import type { installWebGPU } from './webgpu.js';
+import type { installIdbKeys } from './idb-codec.js';
 import type { installCsp } from './csp-page.js';
 import type { installWorklets } from './worklets.js';
 import type { installTrustedTypes } from './trusted-types.js';
@@ -121,6 +122,7 @@ export function installDom(
   sanitizerApi: typeof installSanitizer,
   resourceTimingApi: typeof installResourceTiming,
   webgpuApi: typeof installWebGPU,
+  idbKeysApi: typeof installIdbKeys,
   namedAccess: boolean,
   inWorker: boolean,
   /** Marks what `lockStacks` made that a page can reach as a built-in's,
@@ -42117,7 +42119,10 @@ export function installDom(
         return v;
       }
       if (typeof v === 'number') {
-        return Number.isFinite(v) && !Object.is(v, -0) ? v : { n: String(v) };
+        // -0 by name: `String(-0)` is '0'
+        return Number.isFinite(v) && !Object.is(v, -0)
+          ? v
+          : { n: Object.is(v, -0) ? '-0' : String(v) };
       }
       if (typeof v === 'bigint') return { g: v.toString() };
       if (typeof v !== 'object') {
@@ -42426,6 +42431,22 @@ export function installDom(
   };
   const deserializeClone = (text: string): Any =>
     remake(JSON.parse(text), new Map());
+  /** A property made an object's own, as structured deserialization makes
+   *  each (CreateDataProperty), past a setter or a value a prototype has:
+   *  assigned, `id` reached a setter on `Object.prototype`, and
+   *  `__proto__` set the prototype. Assigned where nothing up the chain has
+   *  the name, which is nearly every name and the cheaper way. */
+  const ownData = (out: Any, key: string, value: Any): void => {
+    if (!(key in out)) out[key] = value;
+    else {
+      Object.defineProperty(out, key, {
+        value,
+        writable: true,
+        enumerable: true,
+        configurable: true,
+      });
+    }
+  };
   const remake = (
     json: Any,
     byWire: Map<string, Any>,
@@ -42646,12 +42667,12 @@ export function installDom(
         case 'A':
           out = new Array(v.l);
           made[v.i] = out;
-          for (const [k, x] of v.e) out[k] = make(x);
+          for (const [k, x] of v.e) ownData(out, k, make(x));
           return out;
         default:
           out = {};
           made[v.i] = out;
-          for (const [k, x] of v.e) out[k] = make(x);
+          for (const [k, x] of v.e) ownData(out, k, make(x));
           return out;
       }
       made[v.i] = out;
@@ -44507,28 +44528,29 @@ export function installDom(
   }
   // --- IndexedDB -------------------------------------------------------------------
   //
-  // IndexedDB 3, in memory, for as long as the document: a page's databases
-  // are an empty profile's each time it loads, as a private window's are.
-  // Sites open one whether or not they check for it — an analytics queue,
-  // a cache, a framework's persistence — and a missing `indexedDB` threw
-  // where an empty one is what a new visitor has. Values are structured
-  // clones, keys are ordered as the standard orders them, and a
-  // transaction runs its requests in order, a task each round, and commits
-  // once a round leaves none queued — after the microtasks its callbacks
-  // queued, which is where a promise wrapper's next request comes from.
-  // Transactions are not held back for one another, as a browser holds two
-  // that write the same store: a page here has no other tab.
+  // IndexedDB 3. Sites open a database whether or not they check for it —
+  // an analytics queue, a cache, a framework's persistence — and a missing
+  // `indexedDB` threw where an empty one is what a new visitor has. Values
+  // are structured clones, keys are ordered as the standard orders them,
+  // and a transaction runs its requests in order, a task each round, and
+  // commits once a round leaves none queued — after the microtasks its
+  // callbacks queued, which is where a promise wrapper's next request comes
+  // from.
   //
-  // Where the host keeps databases past the document (`HtmlStorage`'s
-  // `indexedDB`, which `idb on` asks), the realm still holds each one it
-  // opened and runs it as above, and the host is its disk: a database is
-  // read from it as it is first opened, each committed transaction's
-  // difference is written to it before `complete`, and one another
-  // document committed to since — its stamp moved — is read again as the
-  // next transaction starts, where none of this realm's is under way. So
-  // two tabs see each other's commits at their next transaction, and a
-  // read-modify-write across tabs is not held back as a browser holds it:
-  // the later commit wins, record by record.
+  // This realm runs the API: the schema, the transactions' order, their
+  // requests, events and checks, and key paths, which read a page's
+  // objects. The records are the host's (`idb-engine.ts`), asked for a
+  // request at a time: in the document's memory, gone with it as a private
+  // window's are, or where the host keeps databases past the document
+  // (`HtmlStorage.indexedDB`) in its store, a profile's SQLite. Keys cross as
+  // their encodings (`idb-codec.ts`), values as `serializeClone`'s text, and
+  // a transaction's writes stay on the host until it commits. So no
+  // database is in this realm's heap, whatever a page keeps in it.
+  //
+  // Two documents' transactions are not held back for one another, as a
+  // browser holds two that write the same store: a database another
+  // document committed to has its schema read again as the next transaction
+  // starts, and the later commit wins, record by record.
 
   /** A key's type, in the standard's order; 0 for no valid key. */
   const keyType = (key: Any, seen: Set<Any> = new Set()): number => {
@@ -44744,8 +44766,6 @@ export function installDom(
     }
     return IDBKeyRange.only(query);
   };
-  const inRange = (range: Any, key: Any): boolean =>
-    !range || range.includes(key);
 
   class DOMStringList {
     constructor() {
@@ -44885,24 +44905,29 @@ export function installDom(
   handlers(IDBOpenDBRequest, ['blocked', 'upgradeneeded']);
 
   interface IdbIndex {
+    id: number;
     name: string;
     keyPath: Any;
     unique: boolean;
     multiEntry: boolean;
   }
   interface IdbStore {
+    id: number;
     name: string;
     keyPath: Any;
     autoIncrement: boolean;
     current: number;
-    records: { key: Any; value: Any }[];
     indexes: Map<string, IdbIndex>;
   }
+  /** A database's schema as this realm holds it: its records are the
+   *  host's (`idb-engine.ts`), asked for a request at a time. */
   interface IdbData {
     name: string;
     version: number;
     stores: Map<string, IdbStore>;
     connections: Set<Any>;
+    /** The id the next store or index it makes takes. */
+    next: number;
     /** The host's stamp for it as this realm last read or wrote it. */
     stamp?: number;
     /** Another document committed past what this realm holds. */
@@ -44911,126 +44936,99 @@ export function installDom(
     active?: number;
     /** Its schema as the host was last told it. */
     schema?: string;
+    /** Indexes to be made again from their records before anything reads
+     *  them (`HtmlIdbMeta.rebuild`). */
+    rebuild?: [number, number][];
   }
   const idbDatabases = new Map<string, IdbData>();
-  /** About how many bytes this realm's databases hold, for
-   *  `navigator.storage.estimate()`: what the values come to, and something
-   *  for each database and store, as a store on disk has files for them. */
-  const idbUsage = (): number => {
-    const seen = new Set<Any>();
-    const sizeOf = (v: Any): number => {
-      if (v === null || v === undefined) return 1;
-      if (typeof v === 'string') return v.length * 2;
-      if (typeof v !== 'object') return 8;
-      if (seen.has(v)) return 0;
-      seen.add(v);
-      if (v instanceof Blob) return v.size;
-      if (v instanceof ArrayBuffer) return v.byteLength;
-      if (ArrayBuffer.isView(v)) return v.byteLength;
-      let size = 16;
-      for (const key of Object.keys(v)) size += key.length * 2 + sizeOf(v[key]);
-      return size;
-    };
-    let size = 0;
-    for (const data of idbDatabases.values()) {
-      size += 4096;
-      for (const store of data.stores.values()) {
-        size += 1024;
-        for (const record of store.records) {
-          size += sizeOf(record.key) + sizeOf(record.value);
-        }
-      }
-    }
-    return size;
-  };
+  /** About how many bytes the origin's databases hold, for
+   *  `navigator.storage.estimate()`: the host's to say, which holds them. */
+  const idbUsage = (): number => Number(call('idb', 'usage')) || 0;
 
-  /** Whether the host keeps databases past the document, asked once. */
-  let idbKept: boolean | null = null;
-  const idbPersists = (): boolean => (idbKept ??= call('idb', 'on') === true);
-  /** A key as the host keeps it by: one text for one key, whatever it was
-   *  given as — `-0` as `0`, a view as its bytes. */
-  const keyForm = (k: Any): Any =>
-    typeof k === 'number'
-      ? ['n', Number.isFinite(k) ? (k === 0 ? 0 : k) : String(k)]
-      : k instanceof Date
-        ? ['d', k.getTime()]
-        : typeof k === 'string'
-          ? ['s', k]
-          : Array.isArray(k)
-            ? ['a', k.map(keyForm)]
-            : ['b', base64OfBytes(bytesOf(k))];
-  const keyOfForm = (f: Any): Any => {
-    switch (f[0]) {
-      case 'n':
-        return typeof f[1] === 'string' ? Number(f[1]) : f[1];
-      case 'd':
-        return new Date(f[1]);
-      case 's':
-        return f[1];
-      case 'a':
-        return f[1].map(keyOfForm);
-      default:
-        return bytesOfBase64(f[1]).slice().buffer;
-    }
+  /** Keys as their encodings, which sort as the keys do (`idb-codec.ts`):
+   *  what the host keeps records and index entries by. */
+  const IDB_KEYS = idbKeysApi();
+  const encodeKey = (key: Any): string => IDB_KEYS.encode(key);
+  const decodeKey = (text: string): Any => IDB_KEYS.decode(text);
+  /** A range as the host reads it, its bounds encoded; none for null. */
+  const encodeRange = (range: Any): Any =>
+    range
+      ? {
+          ...(range._lower !== undefined && {
+            lower: encodeKey(range._lower),
+            lowerOpen: range._lowerOpen,
+          }),
+          ...(range._upper !== undefined && {
+            upper: encodeKey(range._upper),
+            upperOpen: range._upperOpen,
+          }),
+        }
+      : {};
+  /** Strings run together with their lengths (`packStrings`), as the host
+   *  answers a read. */
+  const unpackStrings = (text: Any): string[] => {
+    if (typeof text !== 'string') return [];
+    const first = text.indexOf(':');
+    const count = Number(text.slice(0, first));
+    if (!count) return [];
+    const second = text.indexOf(':', first + 1);
+    const lengths = text.slice(first + 1, second).split(',');
+    let at = second + 1;
+    // made as `Array.from` makes an array, each item its own: a page's
+    // setter on `Object.prototype` for an index is reached by a `push`
+    return Array.from({ length: count }, (_, i) => {
+      const n = Number(lengths[i]);
+      const piece = text.slice(at, at + n);
+      at += n;
+      return piece;
+    });
   };
-  const encodeKey = (k: Any): string => JSON.stringify(keyForm(k));
-  /** A database's stores as the host keeps them, records aside. */
+  /** A database's stores as the host keeps them. */
   const schemaOf = (data: IdbData): Any[] =>
     [...data.stores.values()].map((store) => ({
+      id: store.id,
       name: store.name,
       keyPath: store.keyPath,
       autoIncrement: store.autoIncrement,
       current: store.current,
       indexes: [...store.indexes.values()].map((index) => ({ ...index })),
     }));
-  /** A database as the host keeps it, made this realm's, or null. */
+  /** A database's schema as the host keeps it, made this realm's, or
+   *  null. */
   const idbFromHost = (name: string): IdbData | null => {
-    const json = call('idb', 'load', name);
+    const json = call('idb', 'meta', name);
     if (typeof json !== 'string') return null;
-    const snapshot = JSON.parse(json);
+    const meta = JSON.parse(json);
     const stores = new Map<string, IdbStore>();
-    for (const store of snapshot.stores) {
+    for (const store of meta.stores) {
       stores.set(store.name, {
+        id: store.id,
         name: store.name,
         keyPath: store.keyPath,
         autoIncrement: store.autoIncrement,
         current: store.current,
-        records: [],
         indexes: new Map(store.indexes.map((i: Any) => [i.name, i])),
       });
     }
-    for (const [name, key, value] of snapshot.records) {
-      const store = stores.get(name);
-      if (!store) continue;
-      try {
-        store.records.push({
-          key: keyOfForm(JSON.parse(key)),
-          value: deserializeClone(value),
-        });
-      } catch {
-        // a record this realm cannot read back is left where it is
-      }
-    }
-    for (const store of stores.values()) {
-      store.records.sort((a, b) => cmpKey(a.key, b.key));
-    }
     const data: IdbData = {
       name,
-      version: snapshot.version,
+      version: meta.version,
       stores,
       connections: new Set(),
-      stamp: snapshot.stamp,
+      next: meta.next,
+      stamp: meta.stamp,
       active: 0,
+      ...(meta.rebuild?.length && { rebuild: meta.rebuild }),
     };
     data.schema = JSON.stringify(schemaOf(data));
     return data;
   };
-  /** A database read again from the host, where another document
+  /** A database's schema read again from the host, where another document
    *  committed to it since this realm read it and nothing of this realm's
    *  is under way: in place, where its version is the one this realm's
    *  connections have. */
   const idbRefresh = (data: IdbData): void => {
-    if (!idbPersists() || data.active) return;
+    if (data.active) return;
     if (idbDatabases.get(data.name) !== data) return;
     try {
       if (!data.stale && call('idb', 'stamp', data.name) === data.stamp) {
@@ -45042,6 +45040,8 @@ export function installDom(
         data.stores = fresh.stores;
         data.stamp = fresh.stamp;
         data.schema = fresh.schema;
+        data.next = fresh.next;
+        data.rebuild = fresh.rebuild;
         data.stale = false;
       } else {
         // another document upgraded it: the connections open on this
@@ -45049,14 +45049,13 @@ export function installDom(
         idbDatabases.set(data.name, fresh);
       }
     } catch {
-      // the realm's copy is what it has
+      // the realm's schema is what it has
     }
   };
   /** The database as `open` finds it: this realm's, read again where it
    *  is stale, or the host's where this realm has none. */
   const idbCurrent = (name: string): IdbData | undefined => {
     const data = idbDatabases.get(name);
-    if (!idbPersists()) return data;
     if (data) {
       idbRefresh(data);
       return idbDatabases.get(name);
@@ -45074,8 +45073,8 @@ export function installDom(
   let idbApart: boolean | undefined;
   const idbBlobsApart = (): boolean =>
     (idbApart ??= call('idb', 'blobs') === true);
-  /** The blobs a commit wrote to the host, each with the id it has there,
-   *  to be read from there once the commit is in. */
+  /** The blobs a transaction wrote to the host, each with the id it has
+   *  there, to be read from there once the commit is in. */
   type IdbAside = [blob: Any, id: string][];
   /** How many bytes of a blob cross to the host in one op, as base64. */
   const IDB_BLOB_PIECE = 1 << 20;
@@ -45123,77 +45122,23 @@ export function installDom(
     aside.push([blob, id]);
     return id;
   };
-  /** What changed between a store's records before a transaction and
-   *  after, both in key order: the records to write, and the keys gone. */
-  const idbDiff = (
-    store: string,
-    before: { key: Any; value: Any }[],
-    after: { key: Any; value: Any }[],
-    put: Any[],
-    gone: Any[],
-    aside?: IdbAside,
-  ): void => {
-    let i = 0;
-    let j = 0;
-    const write = (record: { key: Any; value: Any }) => {
-      try {
-        if (aside) {
-          const ids: string[] = [];
-          const value = serializeClone(
-            record.value,
-            undefined,
-            undefined,
-            (blob) => {
-              const id = idbBlobAside(blob, aside);
-              if (id) ids.push(id);
-              return id;
-            },
-          );
-          put.push([store, encodeKey(record.key), value, ids]);
-          return;
-        }
-        put.push([store, encodeKey(record.key), serializeClone(record.value)]);
-      } catch (error) {
-        call(
-          'log',
-          'warn',
-          `IndexedDB: a record of '${store}' is kept for this document alone: ${str((error as Any)?.message)}`,
-        );
-      }
-    };
-    while (i < before.length || j < after.length) {
-      const c =
-        i >= before.length
-          ? 1
-          : j >= after.length
-            ? -1
-            : cmpKey(before[i].key, after[j].key);
-      if (c < 0) gone.push([store, encodeKey(before[i++].key)]);
-      else if (c > 0) write(after[j++]);
-      else {
-        if (before[i].value !== after[j].value) write(after[j]);
-        i += 1;
-        j += 1;
-      }
-    }
+  /** A value as the host keeps it: its structured clone as text, each blob
+   *  in it the host's to keep apart where it keeps them so. */
+  const idbSerialize = (
+    value: Any,
+  ): { text: string; aside: IdbAside; ids: string[] } => {
+    const aside: IdbAside = [];
+    const ids: string[] = [];
+    const text = idbBlobsApart()
+      ? serializeClone(value, undefined, undefined, (blob) => {
+          const id = idbBlobAside(blob, aside);
+          if (id) ids.push(id);
+          return id;
+        })
+      : serializeClone(value);
+    return { text, aside, ids };
   };
 
-  /** Where a key is in a store's records, or would go. */
-  const findKey = (
-    store: IdbStore,
-    key: Any,
-  ): { i: number; found: boolean } => {
-    let lo = 0;
-    let hi = store.records.length;
-    while (lo < hi) {
-      const mid = (lo + hi) >> 1;
-      const c = cmpKey(store.records[mid].key, key);
-      if (c === 0) return { i: mid, found: true };
-      if (c < 0) lo = mid + 1;
-      else hi = mid;
-    }
-    return { i: lo, found: false };
-  };
   /** The keys a value has in an index. */
   const indexKeys = (index: IdbIndex, value: Any): Any[] => {
     const key = atKeyPath(value, index.keyPath);
@@ -45207,33 +45152,106 @@ export function installDom(
     }
     return validKey(key) ? [key] : [];
   };
-  /** An index's entries, in its order: by key, then by the record's. */
-  const indexEntries = (store: IdbStore, index: IdbIndex): Any[] => {
-    const out: Any[] = [];
-    for (const record of store.records) {
-      for (const key of indexKeys(index, record.value)) {
-        out.push({ key, primaryKey: record.key, value: record.value });
-      }
-    }
-    return out.sort(
-      (a, b) => cmpKey(a.key, b.key) || cmpKey(a.primaryKey, b.primaryKey),
-    );
-  };
   /** The indexes a step of their transaction has yet to fill
    *  (`createIndex`): a write asked before the index was made does not
    *  check it. */
   const IDB_POPULATING = new WeakSet<IdbIndex>();
-  const storeEntries = (store: IdbStore): Any[] =>
-    store.records.map((r) => ({
-      key: r.key,
-      primaryKey: r.key,
-      value: r.value,
-    }));
+  /** A store's schema copied, for an abort to put back. */
   const copyStore = (store: IdbStore): IdbStore => ({
     ...store,
-    records: store.records.map((r) => ({ ...r })),
     indexes: new Map([...store.indexes].map(([k, v]) => [k, { ...v }])),
   });
+  /** The transactions' numbers, the host's name for each. */
+  let idbTxSeq = 0;
+  /** How many records the host hands over a page at a time, where a page
+   *  reads a whole store or index. */
+  const IDB_PAGE = 256;
+  /**
+   * An index's entries made from its store's records, a page at a time,
+   * in the transaction `tx` (the host's number): what `createIndex` fills
+   * an index with, and what a profile from before entries were kept makes
+   * them again with.
+   */
+  const idbPopulate = (tx: string, store: IdbStore, index: IdbIndex): void => {
+    let at: string | undefined;
+    for (;;) {
+      const flat = unpackStrings(
+        call(
+          'idb',
+          'read',
+          tx,
+          JSON.stringify({
+            s: store.id,
+            r: {},
+            ...(at !== undefined && { at: [at] }),
+            open: true,
+            n: IDB_PAGE,
+            v: true,
+          }),
+        ),
+      );
+      const list: [string, string[]][] = [];
+      for (let i = 0; i < flat.length; i += 2) {
+        let value: Any;
+        try {
+          value = deserializeClone(flat[i + 1]);
+        } catch {
+          continue;
+        }
+        list.push([flat[i], indexKeys(index, value).map(encodeKey)]);
+      }
+      if (list.length) {
+        call(
+          'idb',
+          'populate',
+          tx,
+          JSON.stringify({ s: store.id, i: index.id, e: list }),
+        );
+      }
+      if (flat.length < IDB_PAGE * 2) return;
+      at = flat[flat.length - 2];
+    }
+  };
+  /** A profile's indexes from before entries were kept, made again from
+   *  their records as the database is opened, in a transaction of their
+   *  own, before anything reads them. */
+  const idbRebuild = (data: IdbData): void => {
+    const rebuild = data.rebuild;
+    if (!rebuild?.length) return;
+    const tx = String(++idbTxSeq);
+    call('idb', 'begin', data.name, tx, 'readwrite');
+    const done: [number, number][] = [];
+    for (const [storeId, indexId] of rebuild) {
+      const store = [...data.stores.values()].find((s) => s.id === storeId);
+      const index = store
+        ? [...store.indexes.values()].find((i) => i.id === indexId)
+        : undefined;
+      if (store && index) idbPopulate(tx, store, index);
+      done.push([storeId, indexId]);
+    }
+    try {
+      const stamp = call(
+        'idb',
+        'commit',
+        tx,
+        JSON.stringify({
+          version: data.version,
+          stores: schemaOf(data),
+          next: data.next,
+          rebuilt: done,
+          changed: true,
+        }),
+      );
+      if (typeof stamp === 'number') data.stamp = stamp;
+      data.rebuild = undefined;
+    } catch (error) {
+      call(
+        'log',
+        'warn',
+        `IndexedDB: '${data.name}''s indexes could not be made again: ${str((error as Any)?.message)}`,
+      );
+    }
+  };
 
   /** A database's transactions not yet finished, in the order they were
    *  made, which is the order they start in where their scopes overlap. */
@@ -45402,23 +45420,26 @@ export function installDom(
         );
       }
       this._data.stores.set(storeName, {
+        id: this._data.next++,
         name: storeName,
         keyPath: Array.isArray(keyPath) ? keyPath.map(str) : keyPath,
         autoIncrement,
         current: 1,
-        records: [],
         indexes: new Map(),
       });
       return tx.objectStore(storeName);
     }
     deleteObjectStore(name: Any): void {
-      this._schema('deleted');
-      if (!this._data.stores.delete(str(name))) {
+      const tx = this._schema('deleted');
+      const store = this._data.stores.get(str(name));
+      if (!store) {
         throw new DOMException(
           `No object store named '${str(name)}'.`,
           'NotFoundError',
         );
       }
+      this._data.stores.delete(str(name));
+      call('idb', 'dropStore', tx._id, String(store.id));
     }
     transaction(names: Any, mode: Any = 'readonly', options?: Any): Any {
       // the options dictionary is converted first, as Web IDL converts an
@@ -45516,30 +45537,51 @@ export function installDom(
     /** The transactions that wait for this one to finish to start
      *  (`_blocker`). */
     _waiters: Any[] = [];
+    /** Its number, which the host keeps what it writes by, as the text
+     *  every argument to the host is. */
+    _id: string;
+    /** How many writes it has asked of the host: what a cursor's records
+     *  read ahead are good for while it does not move. */
+    _writes = 0;
+    /** The blobs its records hold that the host keeps apart, to be read
+     *  from there once it commits. */
+    _aside: IdbAside = [];
     constructor(db: Any, names: string[], mode: string) {
       super();
+      this._id = String(++idbTxSeq);
       this._db = db;
       this._names = names;
       idbLive(db._data).push(this);
       this.mode = mode;
-      // what a write is undone to where the transaction aborts
+      // what its schema is put back to where it aborts: its records are
+      // the host's, which forgets what it wrote
       const data: IdbData = db._data;
       data.active = (data.active ?? 0) + 1;
+      call('idb', 'begin', data.name, this._id, mode);
       if (mode === 'versionchange') {
         const version = data.version;
+        const next = data.next;
         const stores = new Map(
           [...data.stores].map(([k, v]) => [k, copyStore(v)]),
         );
         this._before = stores;
         this._undo = () => {
           data.version = version;
+          data.next = next;
           data.stores = new Map([...stores].map(([k, v]) => [k, copyStore(v)]));
         };
       } else if (mode === 'readwrite') {
-        const kept = names.map((name) => copyStore(data.stores.get(name)!));
-        this._before = new Map(kept.map((store) => [store.name, store]));
+        // a key generator's number, which a write moves
+        const kept = names.map((name) => [
+          name,
+          data.stores.get(name)!.current,
+        ]);
+        this._before = new Map();
         this._undo = () => {
-          for (const store of kept) data.stores.set(store.name, store);
+          for (const [name, current] of kept) {
+            const store = data.stores.get(name as string);
+            if (store) store.current = current as number;
+          }
         };
       } else this._undo = () => {};
       this._activate();
@@ -45759,8 +45801,14 @@ export function installDom(
         this._schedule();
         return;
       }
+      // what it wrote goes to the store of record, all at once; a store
+      // that refuses it fails the transaction
+      const failed = this._persist();
+      if (failed) {
+        this._abort(failed);
+        return;
+      }
       this._finished = true;
-      this._persist();
       this._settle();
       this._upgradeEnds();
       fireAt([this], new Event('complete'));
@@ -45786,58 +45834,47 @@ export function installDom(
       for (const waiter of this._waiters.splice(0)) waiter._schedule();
       idbClosing(data);
     }
-    /** What it changed, written to the host where it keeps databases:
-     *  each record written or gone, and the stores as they are now. */
-    _persist(): void {
-      if (this.mode === 'readonly' || !this._before || !idbPersists()) return;
+    /** Its writes and its schema committed by the host, which keeps them
+     *  (`idb-engine.ts`); what stopped them, where something did. */
+    _persist(): Any {
       const data: IdbData = this._db._data;
-      const put: Any[] = [];
-      const gone: Any[] = [];
-      // the blobs the records written hold go to the host apart, where it
-      // keeps them so, and those this realm held the bytes of read from
-      // there once the commit names them
-      const aside: IdbAside | undefined = idbBlobsApart() ? [] : undefined;
-      const names =
-        this.mode === 'versionchange'
-          ? new Set([...this._before.keys(), ...data.stores.keys()])
-          : this._names;
-      for (const name of names) {
-        const after = data.stores.get(name);
-        // a store gone is gone with its records, as the schema says
-        if (!after) continue;
-        idbDiff(
-          name,
-          this._before.get(name)?.records ?? [],
-          after.records,
-          put,
-          gone,
-          aside,
-        );
+      if (this.mode === 'readonly') {
+        call('idb', 'abort', this._id);
+        return null;
       }
       const stores = schemaOf(data);
       const schema = JSON.stringify(stores);
-      if (!put.length && !gone.length && schema === data.schema) return;
       try {
         const stamp = call(
           'idb',
           'commit',
-          data.name,
-          JSON.stringify({ version: data.version, stores, put, delete: gone }),
+          this._id,
+          JSON.stringify({
+            version: data.version,
+            stores,
+            next: data.next,
+            changed: schema !== data.schema || this.mode === 'versionchange',
+          }),
         );
         if (typeof stamp === 'number') {
           // another document's commit came between: read it at the next
           if (stamp !== (data.stamp ?? 0) + 1) data.stale = true;
           data.stamp = stamp;
           data.schema = schema;
-          for (const [blob, id] of aside ?? []) {
-            sourcedBlob(blob, idbBlobSource(id, blob.size));
-          }
         }
+        for (const [blob, id] of this._aside) {
+          sourcedBlob(blob, idbBlobSource(id, blob.size));
+        }
+        return null;
       } catch (error) {
         call(
           'log',
           'warn',
           `IndexedDB: '${data.name}' was not kept: ${str((error as Any)?.message)}`,
+        );
+        return new DOMException(
+          'The transaction could not be committed.',
+          'UnknownError',
         );
       }
     }
@@ -45848,6 +45885,7 @@ export function installDom(
     _abort(error: Any): void {
       if (this._finished) return;
       this._finished = true;
+      call('idb', 'abort', this._id);
       this._undo();
       // the handles an upgrade renamed have their names back (IndexedDB 3,
       // 5.8, "abort an upgrade transaction"), but for those of what it
@@ -45899,13 +45937,6 @@ export function installDom(
     }
   }
   handlers(IDBTransaction, ['abort', 'complete', 'error']);
-
-  /** Where a request reads or writes: an object store or an index, and the
-   *  entries it orders. */
-  const sourceEntries = (source: Any): Any[] =>
-    source instanceof IDBIndex
-      ? indexEntries(source._store._data, source._data)
-      : storeEntries(source._data);
 
   /** A store's or an index's `keyPath`, the same array each time it is
    *  read while the path is the same (IndexedDB 3, 4.5 and 4.6: "the same
@@ -46063,31 +46094,44 @@ export function installDom(
             const value = Math.floor(Math.min(k, 2 ** 53));
             data.current = value >= 2 ** 53 ? 2 ** 53 + 2 : value + 1;
           }
-          const at = findKey(data, k);
-          if (at.found && add) {
+          const entries: [number, string[]][] = [];
+          const unique: number[] = [];
+          for (const index of data.indexes.values()) {
+            entries.push([index.id, indexKeys(index, clone).map(encodeKey)]);
+            if (index.unique && !IDB_POPULATING.has(index)) {
+              unique.push(index.id);
+            }
+          }
+          const { text, aside, ids } = idbSerialize(clone);
+          const tx = this._tx;
+          tx._writes += 1;
+          const refused = call(
+            'idb',
+            'put',
+            tx._id,
+            JSON.stringify({
+              s: data.id,
+              k: encodeKey(k),
+              e: entries,
+              u: unique,
+              ...(add && { a: true }),
+              ...(ids.length && { b: ids }),
+            }),
+            text,
+          );
+          if (refused === 'exists') {
             throw new DOMException(
               'A record with that key is in the store already.',
               'ConstraintError',
             );
           }
-          for (const index of data.indexes.values()) {
-            if (!index.unique || IDB_POPULATING.has(index)) continue;
-            for (const ik of indexKeys(index, clone)) {
-              const taken = data.records.some(
-                (r) =>
-                  cmpKey(r.key, k) !== 0 &&
-                  indexKeys(index, r.value).some((x) => cmpKey(x, ik) === 0),
-              );
-              if (taken) {
-                throw new DOMException(
-                  `Index '${index.name}' takes each key once.`,
-                  'ConstraintError',
-                );
-              }
-            }
+          if (refused === 'unique') {
+            throw new DOMException(
+              'An index of the store takes each key once.',
+              'ConstraintError',
+            );
           }
-          if (at.found) data.records[at.i] = { key: k, value: clone };
-          else data.records.splice(at.i, 0, { key: k, value: clone });
+          tx._aside.push(...aside);
           return copyKey(k);
         } catch (error) {
           data.current = current;
@@ -46099,50 +46143,74 @@ export function installDom(
       this._tx._check(this);
       const range = rangeOf(query, true);
       return this._tx._request(this, () => {
-        const record = this._data.records.find((r) => inRange(range, r.key));
-        return record ? structuredCopy(record.value, new Map()) : undefined;
+        // a key, the commonest query, asked for as one
+        if (
+          range._lower !== undefined &&
+          range._lower === range._upper &&
+          !range._lowerOpen &&
+          !range._upperOpen
+        ) {
+          const value = call(
+            'idb',
+            'get',
+            this._tx._id,
+            String(this._data.id),
+            encodeKey(range._lower),
+          );
+          return typeof value === 'string'
+            ? deserializeClone(value)
+            : undefined;
+        }
+        const flat = idbRead(this, range, 'next', 1, true);
+        return flat.length ? deserializeClone(flat[1]) : undefined;
       });
     }
     getKey(query: Any): Any {
       this._tx._check(this);
       const range = rangeOf(query, true);
       return this._tx._request(this, () => {
-        const record = this._data.records.find((r) => inRange(range, r.key));
-        return record ? copyKey(record.key) : undefined;
+        const flat = idbRead(this, range, 'next', 1, false);
+        return flat.length ? decodeKey(flat[0]) : undefined;
       });
     }
     getAll(queryOrOptions?: Any, count?: Any): Any {
-      return readAll(this, queryOrOptions, count, (e) =>
-        structuredCopy(e.value, new Map()),
-      );
+      return readAll(this, queryOrOptions, count, 'value');
     }
     getAllKeys(queryOrOptions?: Any, count?: Any): Any {
-      return readAll(this, queryOrOptions, count, (e) => copyKey(e.primaryKey));
+      return readAll(this, queryOrOptions, count, 'primaryKey');
     }
     getAllRecords(options?: Any): Any {
-      return readAll(this, options ?? {}, undefined, recordOf, true);
+      return readAll(this, options ?? {}, undefined, 'record', true);
     }
     count(query?: Any): Any {
       this._tx._check(this);
       const range = rangeOf(query);
-      return this._tx._request(
-        this,
-        () => this._data.records.filter((r) => inRange(range, r.key)).length,
-      );
+      return this._tx._request(this, () => idbCount(this, range));
     }
     delete(query: Any): Any {
       this._tx._check(this, true);
       const range = rangeOf(query, true);
       return this._tx._request(this, () => {
-        const data = this._data;
-        data.records = data.records.filter((r) => !inRange(range, r.key));
+        this._tx._writes += 1;
+        call(
+          'idb',
+          'remove',
+          this._tx._id,
+          JSON.stringify({ s: this._data.id, r: encodeRange(range) }),
+        );
         return undefined;
       });
     }
     clear(): Any {
       this._tx._check(this, true);
       return this._tx._request(this, () => {
-        this._data.records = [];
+        this._tx._writes += 1;
+        call(
+          'idb',
+          'remove',
+          this._tx._id,
+          JSON.stringify({ s: this._data.id, r: {} }),
+        );
         return undefined;
       });
     }
@@ -46189,6 +46257,7 @@ export function installDom(
         );
       }
       const index: IdbIndex = {
+        id: this._tx._db._data.next++,
         name: indexName,
         keyPath: Array.isArray(keyPath) ? keyPath.map(str) : keyPath,
         unique: !!options?.unique,
@@ -46198,39 +46267,44 @@ export function installDom(
       // filled as a step of the transaction after what was asked before
       // it (IndexedDB 3, 4.5): records those writes store are in it, and
       // where two of them share a key a unique index aborts the upgrade
-      // with a ConstraintError, after their successes
-      if (index.unique) {
-        IDB_POPULATING.add(index);
-        const tx = this._tx;
-        tx._queue.push({
-          request: null,
-          op: () => {
-            IDB_POPULATING.delete(index);
-            const store = tx._db._data.stores.get(this._name);
-            if (!store || store.indexes.get(index.name) !== index) return;
-            const entries = indexEntries(store, index);
-            for (let i = 1; i < entries.length; i += 1) {
-              if (cmpKey(entries[i - 1].key, entries[i].key) === 0) {
-                throw new DOMException(
-                  `Index '${index.name}' takes each key once.`,
-                  'ConstraintError',
-                );
-              }
-            }
-          },
-        });
-        tx._settling = false;
-        tx._schedule();
-      }
+      // with a ConstraintError, after their successes. A write asked
+      // between holds the record to it no sooner (`IDB_POPULATING`).
+      IDB_POPULATING.add(index);
+      const tx = this._tx;
+      tx._queue.push({
+        request: null,
+        op: () => {
+          IDB_POPULATING.delete(index);
+          const store = tx._db._data.stores.get(this._name);
+          if (!store || store.indexes.get(index.name) !== index) return;
+          idbPopulate(tx._id, store, index);
+          if (
+            index.unique &&
+            call('idb', 'dupes', tx._id, String(store.id), String(index.id)) ===
+              true
+          ) {
+            throw new DOMException(
+              `Index '${index.name}' takes each key once.`,
+              'ConstraintError',
+            );
+          }
+        },
+      });
+      tx._settling = false;
+      tx._schedule();
       return this.index(indexName);
     }
     deleteIndex(name: Any): void {
-      if (!this._schema('deleted').indexes.delete(str(name))) {
+      const data = this._schema('deleted');
+      const index = data.indexes.get(str(name));
+      if (!index) {
         throw new DOMException(
           `No index named '${str(name)}'.`,
           'NotFoundError',
         );
       }
+      data.indexes.delete(str(name));
+      call('idb', 'dropIndex', this._tx._id, String(data.id), String(index.id));
     }
     index(name: Any): Any {
       const indexName = str(name);
@@ -46328,36 +46402,31 @@ export function installDom(
       this._tx._check(this);
       const range = rangeOf(query, true);
       return this._tx._request(this, () => {
-        const entry = sourceEntries(this).find((e) => inRange(range, e.key));
-        return entry ? structuredCopy(entry.value, new Map()) : undefined;
+        const flat = idbRead(this, range, 'next', 1, true);
+        return flat.length ? deserializeClone(flat[2]) : undefined;
       });
     }
     getKey(query: Any): Any {
       this._tx._check(this);
       const range = rangeOf(query, true);
       return this._tx._request(this, () => {
-        const entry = sourceEntries(this).find((e) => inRange(range, e.key));
-        return entry ? copyKey(entry.primaryKey) : undefined;
+        const flat = idbRead(this, range, 'next', 1, false);
+        return flat.length ? decodeKey(flat[1]) : undefined;
       });
     }
     getAll(queryOrOptions?: Any, count?: Any): Any {
-      return readAll(this, queryOrOptions, count, (e) =>
-        structuredCopy(e.value, new Map()),
-      );
+      return readAll(this, queryOrOptions, count, 'value');
     }
     getAllKeys(queryOrOptions?: Any, count?: Any): Any {
-      return readAll(this, queryOrOptions, count, (e) => copyKey(e.primaryKey));
+      return readAll(this, queryOrOptions, count, 'primaryKey');
     }
     getAllRecords(options?: Any): Any {
-      return readAll(this, options ?? {}, undefined, recordOf, true);
+      return readAll(this, options ?? {}, undefined, 'record', true);
     }
     count(query?: Any): Any {
       this._tx._check(this);
       const range = rangeOf(query);
-      return this._tx._request(
-        this,
-        () => sourceEntries(this).filter((e) => inRange(range, e.key)).length,
-      );
+      return this._tx._request(this, () => idbCount(this, range));
     }
     openCursor(query?: Any, direction?: Any): Any {
       return openCursor(this, query, direction, true);
@@ -46392,12 +46461,53 @@ export function installDom(
       return 'IDBRecord';
     }
   }
-  const recordOf = (e: Any): Any =>
-    new IDBRecord(
-      copyKey(e.key),
-      copyKey(e.primaryKey),
-      structuredCopy(e.value, new Map()),
+  /** A store's or an index's entries in a range, in a direction, as the
+   *  host runs them together: a record's key and its value, or an entry's
+   *  key, its record's key and the record's value, values where asked. */
+  const idbRead = (
+    source: Any,
+    range: Any,
+    direction: string,
+    n: number,
+    values: boolean,
+  ): string[] => {
+    const index = source instanceof IDBIndex;
+    const store = index ? source._store._data : source._data;
+    return unpackStrings(
+      call(
+        'idb',
+        'read',
+        source._tx._id,
+        JSON.stringify({
+          s: store.id,
+          ...(index && { i: source._data.id }),
+          r: encodeRange(range),
+          ...(direction.startsWith('prev') && { d: true }),
+          ...(direction.endsWith('unique') && index && { u: true }),
+          ...(Number.isFinite(n) && { n }),
+          ...(values && { v: true }),
+        }),
+      ),
     );
+  };
+  /** How many of a store's records, or an index's entries, are in a
+   *  range. */
+  const idbCount = (source: Any, range: Any): number => {
+    const index = source instanceof IDBIndex;
+    const store = index ? source._store._data : source._data;
+    return Number(
+      call(
+        'idb',
+        'count',
+        source._tx._id,
+        JSON.stringify({
+          s: store.id,
+          ...(index && { i: source._data.id }),
+          r: encodeRange(range),
+        }),
+      ),
+    );
+  };
 
   /** Whether `getAll`'s first argument is an `IDBGetAllOptions`
    *  dictionary rather than a query: an object that is no key range and
@@ -46422,7 +46532,7 @@ export function installDom(
     source: Any,
     queryOrOptions: Any,
     count: Any,
-    out: (e: Any) => Any,
+    out: 'value' | 'primaryKey' | 'record',
     dictionary = false,
   ): Any => {
     let query = queryOrOptions;
@@ -46454,57 +46564,28 @@ export function installDom(
     source._tx._check(source);
     const range = rangeOf(query);
     return source._tx._request(source, () => {
-      let entries = sourceEntries(source).filter((e) => inRange(range, e.key));
-      if (direction.endsWith('unique')) {
-        entries = entries.filter(
-          (e, i) => i === 0 || cmpKey(e.key, entries[i - 1].key) !== 0,
+      const values = out !== 'primaryKey';
+      const flat = idbRead(source, range, direction, most, values);
+      // a store's record is its key twice
+      const width = (source instanceof IDBIndex ? 2 : 1) + (values ? 1 : 0);
+      // each item the array's own, as `Array.from` makes them
+      return Array.from({ length: flat.length / width }, (_, j) => {
+        const i = j * width;
+        const key = flat[i];
+        const primary = source instanceof IDBIndex ? flat[i + 1] : key;
+        const value = values ? flat[i + width - 1] : '';
+        if (out === 'primaryKey') return decodeKey(primary);
+        if (out === 'value') return deserializeClone(value);
+        return new IDBRecord(
+          decodeKey(key),
+          decodeKey(primary),
+          deserializeClone(value),
         );
-      }
-      if (direction.startsWith('prev')) entries = entries.reverse();
-      return entries.slice(0, most).map(out);
+      });
     });
   };
 
   const DIRECTIONS = ['next', 'nextunique', 'prev', 'prevunique'];
-  /** The entry a cursor goes to next (IndexedDB 3, "iterate a cursor"):
-   *  past where it is, at or past `key` where one is asked for, and in
-   *  `primaryKey`'s order past that key where one is. */
-  const nextEntry = (cursor: Any, key: Any, primaryKey: Any): Any => {
-    const entries = sourceEntries(cursor._source).filter((e: Any) =>
-      inRange(cursor._range, e.key),
-    );
-    const at = cursor._position;
-    const forward = cursor._direction.startsWith('next');
-    const unique = cursor._direction.endsWith('unique');
-    const after = (e: Any): boolean => {
-      if (at) {
-        const c = cmpKey(e.key, at.key);
-        if (forward ? c < 0 : c > 0) return false;
-        if (c === 0) {
-          if (unique) return false;
-          const p = cmpKey(e.primaryKey, at.primaryKey);
-          if (forward ? p <= 0 : p >= 0) return false;
-        }
-      }
-      if (key !== undefined) {
-        const c = cmpKey(e.key, key);
-        if (forward ? c < 0 : c > 0) return false;
-        if (c === 0 && primaryKey !== undefined) {
-          const p = cmpKey(e.primaryKey, primaryKey);
-          if (forward ? p < 0 : p > 0) return false;
-        }
-      }
-      return true;
-    };
-    const found = (forward ? entries : entries.slice().reverse()).filter(after);
-    if (!found.length) return null;
-    // `prevunique` lands on the first of the records under the key it finds
-    if (!forward && unique) {
-      return entries.find((e: Any) => cmpKey(e.key, found[0].key) === 0);
-    }
-    return found[0];
-  };
-
   class IDBCursor {
     _source: Any;
     _range: Any;
@@ -46586,26 +46667,74 @@ export function installDom(
         );
       }
     }
+    /** Entries the host handed over ahead of where the cursor is, as
+     *  plain steps from it land, and how many writes its transaction had
+     *  asked then: good while it has asked none since. */
+    _ahead: string[] = [];
+    _aheadWrites = -1;
+    /** How many steps it has taken: one that keeps going is handed more
+     *  ahead of it. */
+    _steps = 0;
     _step(key?: Any, primaryKey?: Any, count = 1): void {
       this._got = false;
       this._source._tx._request(
         this._source,
         () => {
-          let entry: Any = null;
-          for (let i = 0; i < count; i += 1) {
-            entry = nextEntry(
-              this,
-              i === 0 ? key : undefined,
-              i === 0 ? primaryKey : undefined,
+          const source = this._source;
+          const tx = source._tx;
+          const index = source instanceof IDBIndex;
+          const values = this instanceof IDBCursorWithValue;
+          const width = values ? 3 : 2;
+          let flat: string[];
+          if (
+            key === undefined &&
+            count === 1 &&
+            this._ahead.length &&
+            this._aheadWrites === tx._writes
+          ) {
+            flat = this._ahead.splice(0, width);
+          } else {
+            const at = this._position;
+            const store = index ? source._store._data : source._data;
+            const all = unpackStrings(
+              call(
+                'idb',
+                'step',
+                tx._id,
+                JSON.stringify({
+                  s: store.id,
+                  ...(index && { i: source._data.id }),
+                  r: encodeRange(this._range),
+                  ...(this._direction.startsWith('prev') && { d: true }),
+                  ...(this._direction.endsWith('unique') && { u: true }),
+                  ...(at && { at: [at.ek, at.ep] }),
+                  ...(key !== undefined && { to: encodeKey(key) }),
+                  ...(primaryKey !== undefined && {
+                    top: encodeKey(primaryKey),
+                  }),
+                  n: count,
+                  ahead: this._steps < 2 ? 0 : Math.min(64, this._steps * 2),
+                  ...(values && { v: true }),
+                }),
+              ),
             );
-            if (!entry) break;
-            this._position = entry;
+            flat = all.slice(0, width);
+            this._ahead = all.slice(width);
+            this._aheadWrites = tx._writes;
           }
-          if (!entry) {
+          this._steps += 1;
+          if (!flat.length) {
             this._position = null;
+            this._value = undefined;
             return null;
           }
-          this._value = entry.value;
+          this._position = {
+            ek: flat[0],
+            ep: flat[1],
+            key: decodeKey(flat[0]),
+            primaryKey: decodeKey(flat[1]),
+          };
+          this._value = values ? deserializeClone(flat[2]) : undefined;
           this._got = true;
           return this;
         },
@@ -46709,8 +46838,10 @@ export function installDom(
     }
   }
   class IDBCursorWithValue extends IDBCursor {
+    // the record's value made again as the cursor lands, and the same
+    // object until it moves, as a browser hands it out
     get value(): Any {
-      return structuredCopy(this._value, new Map());
+      return this._value;
     }
   }
   const openCursor = (
@@ -46787,11 +46918,14 @@ export function installDom(
             version: 0,
             stores: new Map(),
             connections: new Set(),
+            next: 1,
             stamp: 0,
             active: 0,
           };
           idbDatabases.set(dbName, data);
         }
+        // a profile's indexes from before entries were kept
+        if (data.rebuild) idbRebuild(data);
         const db = new IDBDatabase(data);
         data.connections.add(db);
         if (target === old) {
@@ -46859,12 +46993,10 @@ export function installDom(
         const old = data ? data.version : 0;
         const remove = (): void => {
           idbDatabases.delete(dbName);
-          if (idbPersists()) {
-            try {
-              call('idb', 'delete', dbName);
-            } catch {
-              // gone from this realm, whatever the host kept
-            }
+          try {
+            call('idb', 'delete', dbName);
+          } catch {
+            // gone from this realm, whatever the host kept
           }
           request._done = true;
           request._result = undefined;
@@ -46885,14 +47017,12 @@ export function installDom(
     databases(): Promise<Any[]> {
       if (idbOpaque()) return Promise.reject(idbRefused());
       const all = new Map<string, number>();
-      if (idbPersists()) {
-        try {
-          for (const d of JSON.parse(str(call('idb', 'list')) || '[]')) {
-            all.set(str(d.name), Number(d.version));
-          }
-        } catch {
-          // this realm's alone
+      try {
+        for (const d of JSON.parse(str(call('idb', 'list')) || '[]')) {
+          all.set(str(d.name), Number(d.version));
         }
+      } catch {
+        // this realm's alone
       }
       for (const d of idbDatabases.values()) all.set(d.name, d.version);
       return Promise.resolve(

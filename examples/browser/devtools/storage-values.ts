@@ -1,28 +1,25 @@
-// What IndexedDB keeps, read back for showing: the page's realm keeps a
-// record's key and value as text in its own encodings (`keyForm` and
-// `serializeClone` in `src/html/scripts/dom.ts`), and the Storage panel
+// What IndexedDB keeps, read back for showing: the store keeps a record's
+// key as its encoding (`idb-codec.ts`) and its value as the realm's text
+// (`serializeClone` in `src/html/scripts/dom.ts`), and the Storage panel
 // shows them as the values they were — a number key as the number, an
 // object as an object a tree opens — rather than as that text.
+import { installIdbKeys } from '../../../src/html/scripts/idb-codec.js';
 
-/** A key, from `["n", 1]`, `["s", "a"]`, `["d", ms]`, `["a", [...]]`. */
+const codec = installIdbKeys();
+
+/** A key from its encoding: a date as its ISO text and bytes as a word
+ *  about them, which JSON can show. */
 export function decodeKey(text: string): unknown {
-  const form = (f: unknown): unknown => {
-    if (!Array.isArray(f)) return f;
-    switch (f[0]) {
-      case 'n':
-        return typeof f[1] === 'string' ? Number(f[1]) : f[1];
-      case 's':
-        return f[1];
-      case 'd':
-        return new Date(f[1] as number).toISOString();
-      case 'a':
-        return (f[1] as unknown[]).map(form);
-      default:
-        return `(${String(f[1]).length} bytes)`;
-    }
-  };
+  const shown = (key: unknown): unknown =>
+    key instanceof Date
+      ? key.toISOString()
+      : key instanceof ArrayBuffer
+        ? `(${key.byteLength} bytes)`
+        : Array.isArray(key)
+          ? key.map(shown)
+          : key;
   try {
-    return form(JSON.parse(text));
+    return shown(codec.decode(text));
   } catch {
     return text;
   }

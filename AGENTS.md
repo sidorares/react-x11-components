@@ -7886,26 +7886,52 @@ connection meets that first.
   and `cookieStore` are the `cookie` op, which names the document's
   address — **held to the realm's origin in the host**, since a page can
   set anything the facade reads off a document.
-- **IndexedDB is the realm's, and a profile is its disk.** Where the host
-  keeps databases (`idb on`), a transaction's difference is taken at its
-  commit against the copy of each store it kept to undo itself
-  (`_before`, `idbDiff`): a record changed is a record whose value is
-  another object. So **a record is replaced, never changed in place** — a
-  new op that wrote into a record's value would be missed by the diff, and
-  lost at the next restart. A database another document committed to is
-  read again as a transaction starts (`idbRefresh`), never while one of the
-  realm's is under way (`active`), and nothing of it runs where the host
-  keeps none, which is what holds the Interop area where it was. **A blob
-  a record holds is kept apart from it, where the host has blobs**
-  (`HtmlIndexedDB.blobs`, `idbBlobAside`): its bytes go to the host a piece
-  at a time at the commit, the record names it by id (`h`), and the realm's
-  blob becomes one that reads a range from the host as it is asked
-  (`sourcedBlob`, `idbBlobSource`) and holds none. Written into the record,
-  ut2004.dev's 2 GB of game content was read back as one string when the
-  page opened its database, and the tab ran out of heap at every visit.
-  **Anything new that makes a blob of a blob keeps a `_src` lazy**
+- **IndexedDB's API is the realm's, and its records are the host's**
+  (`idb-engine.ts`, over `HtmlIndexedDB`: memory for the document, or the
+  profile's `indexeddb.sqlite`). The realm keeps the schema, the
+  transactions' order, their events and every check, and asks the host for
+  records a request at a time, so a database is never in the page's heap:
+  unkernel.dev keeps its guest's disk in one, and held 280 MB of it and an
+  undo copy in the tab before. Keys cross as their encodings
+  (`idb-codec.ts`, handed to the realm as source text), which sort as the
+  keys do, so neither store compares anything but strings or `BLOB`s; a
+  store and an index are their ids, so a rename is a change to the schema
+  alone. A transaction that writes keeps its writes on the host (the
+  engine's `Overlay`), which its reads see over the store's and a commit
+  hands the store at once; an abort drops them. Five things are
+  load-bearing. **An index's entries are kept, never worked out from the
+  records**: the realm computes each record's index keys as it writes it
+  (`indexKeys`, since a key path reads a page's objects), and `createIndex`
+  fills a new index a page of records at a time (`idbPopulate`), as a step
+  of its transaction for every index, unique or not. **Anything that
+  crosses to the host is a string**: the host's `text()` turns a number
+  into `''`, so a transaction's number is text (`_id`), and a store's id
+  is passed through `String()`. **What the realm makes from a host's
+  answer is made with own properties** (`Array.from`, `ownData` in
+  `remake`, `defineProperty` in the codec): a page's setter on
+  `Object.prototype` for an index is reached by a `push`, and WPT holds a
+  key to it. **A cursor's records read ahead are good while its
+  transaction asks no write** (`_ahead`, `_writes`): anything new that
+  writes through the host counts in `_writes`. And **a database another
+  document committed to has its schema read again as a transaction starts**
+  (`idbRefresh`), never while one of the realm's is under way (`active`);
+  its records need no reading again, being read as they are asked for.
+  **A blob a record holds is kept apart from it** (`HtmlIndexedDB.blobs`,
+  `idbBlobAside`): its bytes go to the host a piece at a time as the record
+  is written, the record names it by id (`h`), and the realm's blob becomes
+  one that reads a range from the host as it is asked (`sourcedBlob`,
+  `idbBlobSource`) once the transaction commits, holding none. Written into
+  the record, ut2004.dev's 2 GB of game content was read back as one string
+  when the page opened its database, and the tab ran out of heap at every
+  visit. **Anything new that makes a blob of a blob keeps a `_src` lazy**
   (`sourceOfParts`, `slice`, `stream`): `getAll()` clones every record, and
-  a clone that read `_bytes` read every file in the database.
+  a clone that read `_bytes` read every file in the database. A blob is
+  never let go of while the document is: a page reads one from a record it
+  deleted (WPT's `blob-valid-after-deletion`), and the profile's go at
+  `endSession`. **`test/html/indexeddb-store.test.ts` holds both stores
+  and the overlay to a model** over generated keys and writes, the codec's
+  order to IndexedDB's own comparison, and the sorted map to an array
+  (`IDB_STORE_SEEDS`, `IDB_STORE_FROM`).
 - **An open or a delete waits its turn in its database's queue**
   (`idbEnqueue`, IndexedDB 3, 2.1.1): it runs once every one asked before
   it has fired its `success` or `error`, an upgrade's included, and a

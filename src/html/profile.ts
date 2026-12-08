@@ -43,7 +43,10 @@ import { MemoryStorageArea } from './storage.js';
 import type {
   HtmlIdbBlobs,
   HtmlIdbCommit,
-  HtmlIdbSnapshot,
+  HtmlIdbEntry,
+  HtmlIdbMeta,
+  HtmlIdbRange,
+  HtmlIdbRecord,
   HtmlIdbStoreSchema,
   HtmlIndexedDB,
   HtmlStorage,
@@ -63,6 +66,7 @@ import type {
   HtmlServiceWorkerStore,
   HtmlServiceWorkerVersion,
 } from './service-workers.js';
+import { installIdbKeys } from './scripts/idb-codec.js';
 import { nodeModule } from './scripts/platform.js';
 import type { ClearTimeout, SetTimeout } from './scripts/platform.js';
 
@@ -75,7 +79,7 @@ declare const Buffer: {
 
 /** The schema this module writes and reads. A file of a later one is not
  *  opened; an earlier one is brought up to this. */
-export const PROFILE_VERSION = 4;
+export const PROFILE_VERSION = 5;
 
 /** The file in a profile's directory. */
 export const PROFILE_FILE = 'profile.sqlite';
@@ -93,6 +97,10 @@ const WORKERS_VERSION = 1;
  *  schema it is in. */
 export const IDB_BLOBS_FILE = 'indexeddb-blobs.sqlite';
 const IDB_BLOBS_VERSION = 1;
+
+/** IndexedDB's databases, a fifth file, and the schema it is in. */
+export const IDB_FILE = 'indexeddb.sqlite';
+const IDB_VERSION = 1;
 /** How many of a blob's bytes are a row: a read of a range reads the rows
  *  it meets, and no more. */
 const BLOB_PART = 1 << 20;
@@ -204,30 +212,6 @@ CREATE TABLE IF NOT EXISTS key_secret (
   id INTEGER PRIMARY KEY CHECK (id = 1),
   secret TEXT NOT NULL
 );
-CREATE TABLE IF NOT EXISTS idb_databases (
-  origin TEXT NOT NULL,
-  name TEXT NOT NULL,
-  version INTEGER NOT NULL,
-  schema TEXT NOT NULL,
-  stamp INTEGER NOT NULL,
-  PRIMARY KEY (origin, name)
-) WITHOUT ROWID;
-CREATE TABLE IF NOT EXISTS idb_records (
-  origin TEXT NOT NULL,
-  db TEXT NOT NULL,
-  store TEXT NOT NULL,
-  key TEXT NOT NULL,
-  value TEXT NOT NULL,
-  PRIMARY KEY (origin, db, store, key)
-) WITHOUT ROWID;
-CREATE TABLE IF NOT EXISTS idb_blob_refs (
-  origin TEXT NOT NULL,
-  db TEXT NOT NULL,
-  store TEXT NOT NULL,
-  key TEXT NOT NULL,
-  id TEXT NOT NULL,
-  PRIMARY KEY (origin, db, store, key, id)
-) WITHOUT ROWID;
 `;
 
 /** How long a change stays in `storage_events` for another process to
@@ -261,6 +245,7 @@ export class HtmlProfile {
   private _cache: ProfileHttpCache | null;
   private _workers: ProfileWorkers | null;
   private _blobs: ProfileIdbBlobs | null = null;
+  private _idb: ProfileIndexedDB | null = null;
   private _db: Database;
   private _dataVersion: Statement;
   private _lastData = -1;
@@ -305,17 +290,38 @@ export class HtmlProfile {
       // a store that cannot be opened keeps each blob in its record, as
       // a profile did before it had one
     }
+    let idb: ProfileIndexedDB | null = null;
+    try {
+      idb = ProfileIndexedDB.open(Database, fs, dir, db, blobs);
+    } catch {
+      // a store that cannot be opened is memory: a document's databases
+      // last as long as it does
+    }
     if (version < PROFILE_VERSION) {
       db.exec('BEGIN IMMEDIATE');
-      db.exec(SCHEMA);
-      // asked again inside the transaction: another process may have just
-      // brought the file up
-      const now = Number(
-        db.prepare('PRAGMA user_version').get()?.user_version ?? 0,
-      );
-      if (now < 4 && blobs) blobsOutOfRecords(db, blobs);
-      db.exec(`PRAGMA user_version = ${PROFILE_VERSION}`);
-      db.exec('COMMIT');
+      try {
+        db.exec(SCHEMA);
+        // asked again inside the transaction: another process may have
+        // just brought the file up
+        const now = Number(
+          db.prepare('PRAGMA user_version').get()?.user_version ?? 0,
+        );
+        if (now < 5 && oldIndexedDB(db)) {
+          if (now < 4 && blobs) blobsOutOfRecords(db, blobs);
+          // what IndexedDB kept moves to its own file, where there is one
+          if (idb) {
+            moveOldIndexedDB(db, idb.database);
+            db.exec(
+              'DROP TABLE IF EXISTS idb_records; DROP TABLE IF EXISTS idb_blob_refs; DROP TABLE IF EXISTS idb_databases;',
+            );
+          }
+        }
+        db.exec(`PRAGMA user_version = ${PROFILE_VERSION}`);
+        db.exec('COMMIT');
+      } catch (error) {
+        db.exec('ROLLBACK');
+        throw error;
+      }
     }
     const bytes = options.cacheBytes ?? 512 * 1024 * 1024;
     let cache: ProfileHttpCache | null = null;
@@ -339,7 +345,7 @@ export class HtmlProfile {
       // a store that cannot be opened is memory: a page's `caches` still
       // work, for as long as the process
     }
-    return new HtmlProfile(db, options, cache, workers, blobs);
+    return new HtmlProfile(db, options, cache, workers, blobs, idb);
   }
 
   private constructor(
@@ -348,12 +354,14 @@ export class HtmlProfile {
     cache: ProfileHttpCache | null,
     workers: ProfileWorkers | null,
     blobs: ProfileIdbBlobs | null,
+    idb: ProfileIndexedDB | null,
   ) {
     this._db = db;
     this._dataVersion = db.prepare('PRAGMA data_version');
     this.cookies = new ProfileCookies(this, db);
-    this.storage = new ProfileStorage(this, db, options.tab ?? null, blobs);
+    this.storage = new ProfileStorage(this, db, options.tab ?? null, idb);
     this._blobs = blobs;
+    this._idb = idb;
     this.permissions = new ProfilePermissions(db);
     this._cache = cache;
     this.httpCache = cache;
@@ -419,15 +427,7 @@ export class HtmlProfile {
     });
     // the blobs no record names: no document of the last session can
     // still hold one, and none of this one has read one yet
-    if (this._blobs) {
-      const named = new Set(
-        this._db
-          .prepare('SELECT DISTINCT id FROM idb_blob_refs')
-          .all()
-          .map((row) => String(row.id)),
-      );
-      this._blobs.keepOnly(named);
-    }
+    if (this._blobs && this._idb) this._blobs.keepOnly(this._idb.blobIds());
   }
 
   /** Drop what a closed tab kept of its session. */
@@ -444,6 +444,7 @@ export class HtmlProfile {
     this._cache?.close();
     this._workers?.close();
     this._blobs?.close();
+    this._idb?.close();
   }
 
   /** A function run in one transaction, which a throw rolls back. */
@@ -1173,7 +1174,7 @@ function sessionStatements(db: Database): AreaStatements {
 }
 
 class ProfileStorage implements HtmlStorage {
-  readonly indexedDB: HtmlIndexedDB;
+  readonly indexedDB?: HtmlIndexedDB;
   /** What a page's `caches` keep, where the profile has its file. */
   caches?: HtmlCacheStore;
   private _local = new Map<string, HtmlStorageArea>();
@@ -1197,7 +1198,7 @@ class ProfileStorage implements HtmlStorage {
     private readonly _profile: HtmlProfile,
     db: Database,
     private _tab: string | null,
-    blobs: ProfileIdbBlobs | null = null,
+    idb: ProfileIndexedDB | null = null,
   ) {
     this._db = db;
     this._localStatements = {
@@ -1220,7 +1221,7 @@ class ProfileStorage implements HtmlStorage {
       'SELECT * FROM storage_events WHERE seq > ? ORDER BY seq',
     );
     this._lastEvent = db.prepare('SELECT MAX(seq) AS seq FROM storage_events');
-    this.indexedDB = new ProfileIndexedDB(_profile, db, blobs);
+    if (idb) this.indexedDB = idb;
   }
   local(origin: string): HtmlStorageArea {
     let area = this._local.get(origin);
@@ -1599,169 +1600,518 @@ function blobsOutOfRecords(db: Database, blobs: ProfileIdbBlobs): void {
   }
 }
 
+const IDB_SCHEMA = `
+CREATE TABLE IF NOT EXISTS databases (
+  id INTEGER PRIMARY KEY,
+  origin TEXT NOT NULL,
+  name TEXT NOT NULL,
+  version INTEGER NOT NULL,
+  schema TEXT NOT NULL,
+  stamp INTEGER NOT NULL,
+  UNIQUE (origin, name)
+);
+CREATE TABLE IF NOT EXISTS records (
+  db INTEGER NOT NULL,
+  store INTEGER NOT NULL,
+  key BLOB NOT NULL,
+  value TEXT NOT NULL,
+  PRIMARY KEY (db, store, key)
+) WITHOUT ROWID;
+CREATE TABLE IF NOT EXISTS entries (
+  db INTEGER NOT NULL,
+  store INTEGER NOT NULL,
+  idx INTEGER NOT NULL,
+  key BLOB NOT NULL,
+  pkey BLOB NOT NULL,
+  PRIMARY KEY (db, store, idx, key, pkey)
+) WITHOUT ROWID;
+CREATE INDEX IF NOT EXISTS entries_by_record ON entries (db, store, pkey);
+CREATE TABLE IF NOT EXISTS blob_refs (
+  db INTEGER NOT NULL,
+  store INTEGER NOT NULL,
+  key BLOB NOT NULL,
+  id TEXT NOT NULL,
+  PRIMARY KEY (db, store, key, id)
+) WITHOUT ROWID;
+`;
+
+/** A key's encoding as SQLite keeps it, a byte a code unit (`idb-codec.ts`
+ *  has none past 255), so a `BLOB`'s `memcmp` is the keys' order. */
+function blobOf(key: string): Uint8Array {
+  const out = new Uint8Array(key.length);
+  for (let i = 0; i < key.length; i += 1) out[i] = key.charCodeAt(i);
+  return out;
+}
+function keyOfBlob(value: unknown): string {
+  const bytes = value as Uint8Array;
+  let out = '';
+  for (let i = 0; i < bytes.length; i += 8192) {
+    out += String.fromCharCode.apply(
+      null,
+      bytes.subarray(i, i + 8192) as unknown as number[],
+    );
+  }
+  return out;
+}
+
+/** What a database row's `schema` holds. */
+interface StoredSchema {
+  stores: HtmlIdbStoreSchema[];
+  next: number;
+  rebuild?: [number, number][];
+}
+
+/**
+ * IndexedDB's store of record in the profile (`HtmlIndexedDB`), in
+ * `IDB_FILE`: records by database, store and key's encoding, and index
+ * entries by index, index key and record key, so a page's request is a
+ * query, and what a page keeps is on disk and not in its heap. A file of
+ * its own, as the HTTP cache is: a page that writes all the time goes
+ * through this file's log, and moves no `data_version` a reader of a
+ * cookie watches.
+ */
 class ProfileIndexedDB implements HtmlIndexedDB {
-  private _secret: Uint8Array | null = null;
-  private _makeSecret: Statement;
-  private _readSecret: Statement;
-  private _list: Statement;
-  private _database: Statement;
-  private _records: Statement;
-  private _stamp: Statement;
-  private _upsert: Statement;
-  private _put: Statement;
-  private _delete: Statement;
-  private _storeRecords: Statement;
-  private _dropRecords: Statement;
-  private _dropDatabase: Statement;
-  /** Stamps read, by origin and name, and the generation they were read
-   *  at: a transaction asks at its start, and most of the time nobody
-   *  else wrote. */
-  private _stamps = new Map<string, number>();
-  private _seen = -1;
-  private _unref: Statement;
-  private _ref: Statement;
-  private _unrefStore: Statement;
-  private _unrefDatabase: Statement;
   readonly blobs?: HtmlIdbBlobs;
-  constructor(
-    private readonly _profile: HtmlProfile,
-    db: Database,
-    blobs: ProfileIdbBlobs | null = null,
+  /** Its file's connection, which the profile's upgrade moves what an
+   *  older profile kept into. */
+  readonly database: Database;
+  private _secret: Uint8Array | null = null;
+  private _statements = new Map<string, Statement>();
+  /** Database ids, by origin and name, while no other connection wrote. */
+  private _ids = new Map<string, number | null>();
+  private _stamps = new Map<string, number>();
+  private _dataVersion: Statement;
+  private _lastData = -1;
+
+  static open(
+    Database: DatabaseClass,
+    fs: FsModule,
+    dir: string,
+    profile: Database,
+    blobs: ProfileIdbBlobs | null,
+  ): ProfileIndexedDB {
+    const path = `${dir.replace(/[\\/]+$/, '')}/${IDB_FILE}`;
+    const db = new Database(path);
+    try {
+      try {
+        fs.chmodSync(path, 0o600);
+      } catch {
+        // a file system with no modes
+      }
+      db.exec('PRAGMA busy_timeout = 5000');
+      db.exec('PRAGMA journal_mode = WAL');
+      db.exec('PRAGMA synchronous = NORMAL');
+      const version = (): number =>
+        Number(db.prepare('PRAGMA user_version').get()?.user_version ?? 0);
+      if (version() > IDB_VERSION) throw new Error('a later schema');
+      if (version() < IDB_VERSION) {
+        db.exec('BEGIN IMMEDIATE');
+        db.exec(IDB_SCHEMA);
+        db.exec(`PRAGMA user_version = ${IDB_VERSION}`);
+        db.exec('COMMIT');
+      }
+      return new ProfileIndexedDB(db, profile, blobs);
+    } catch (error) {
+      db.close();
+      throw error;
+    }
+  }
+
+  private constructor(
+    private readonly _db: Database,
+    private readonly _profile: Database,
+    blobs: ProfileIdbBlobs | null,
   ) {
     if (blobs) this.blobs = blobs;
-    this._unref = db.prepare(
-      'DELETE FROM idb_blob_refs WHERE origin = ? AND db = ? AND store = ? AND key = ?',
-    );
-    this._ref = db.prepare(
-      'INSERT OR IGNORE INTO idb_blob_refs (origin, db, store, key, id) VALUES (?, ?, ?, ?, ?)',
-    );
-    this._unrefStore = db.prepare(
-      'DELETE FROM idb_blob_refs WHERE origin = ? AND db = ? AND store = ?',
-    );
-    this._unrefDatabase = db.prepare(
-      'DELETE FROM idb_blob_refs WHERE origin = ? AND db = ?',
-    );
-    this._list = db.prepare(
-      'SELECT name, version FROM idb_databases WHERE origin = ?',
-    );
-    this._database = db.prepare(
-      'SELECT version, schema, stamp FROM idb_databases WHERE origin = ? AND name = ?',
-    );
-    this._records = db.prepare(
-      'SELECT store, key, value FROM idb_records WHERE origin = ? AND db = ?',
-    );
-    this._stamp = db.prepare(
-      'SELECT stamp FROM idb_databases WHERE origin = ? AND name = ?',
-    );
-    this._upsert = db.prepare(
-      `INSERT INTO idb_databases (origin, name, version, schema, stamp)
-         VALUES (?, ?, ?, ?, 1)
-       ON CONFLICT (origin, name) DO UPDATE SET version = excluded.version,
-         schema = excluded.schema, stamp = stamp + 1`,
-    );
-    this._put = db.prepare(
-      'INSERT OR REPLACE INTO idb_records (origin, db, store, key, value) VALUES (?, ?, ?, ?, ?)',
-    );
-    this._makeSecret = db.prepare(
-      'INSERT OR IGNORE INTO key_secret (id, secret) VALUES (1, ?)',
-    );
-    this._readSecret = db.prepare('SELECT secret FROM key_secret WHERE id = 1');
-    this._delete = db.prepare(
-      'DELETE FROM idb_records WHERE origin = ? AND db = ? AND store = ? AND key = ?',
-    );
-    this._storeRecords = db.prepare(
-      'SELECT DISTINCT store FROM idb_records WHERE origin = ? AND db = ?',
-    );
-    this._dropRecords = db.prepare(
-      'DELETE FROM idb_records WHERE origin = ? AND db = ? AND store = ?',
-    );
-    this._dropDatabase = db.prepare(
-      'DELETE FROM idb_databases WHERE origin = ? AND name = ?',
-    );
+    this.database = _db;
+    this._dataVersion = _db.prepare('PRAGMA data_version');
   }
-  list(origin: string): { name: string; version: number }[] {
-    return this._list.all(origin).map((row) => ({
-      name: String(row.name),
-      version: Number(row.version),
-    }));
+
+  private _sql(sql: string): Statement {
+    let statement = this._statements.get(sql);
+    if (!statement)
+      this._statements.set(sql, (statement = this._db.prepare(sql)));
+    return statement;
   }
-  load(origin: string, name: string): HtmlIdbSnapshot | null {
-    const row = this._database.get(origin, name);
-    if (!row) return null;
-    const stamp = Number(row.stamp);
-    this._remember(origin, name, stamp);
-    return {
-      version: Number(row.version),
-      stamp,
-      stores: JSON.parse(String(row.schema)) as HtmlIdbStoreSchema[],
-      records: this._records
-        .all(origin, name)
-        .map(
-          (r) =>
-            [String(r.store), String(r.key), String(r.value)] as [
-              string,
-              string,
-              string,
-            ],
-        ),
-    };
-  }
-  stamp(origin: string, name: string): number {
-    const generation = this._profile.generation();
-    if (generation !== this._seen) {
-      this._seen = generation;
+
+  /** Whether another connection wrote since the last look: what is kept of
+   *  ids and stamps is let go of where one did. */
+  private _fresh(): void {
+    const now = Number(this._dataVersion.get()?.data_version ?? 0);
+    if (now !== this._lastData) {
+      this._lastData = now;
+      this._ids.clear();
       this._stamps.clear();
     }
+  }
+
+  private _id(origin: string, name: string): number | null {
+    this._fresh();
+    const key = `${origin}\u0000${name}`;
+    let id = this._ids.get(key);
+    if (id === undefined) {
+      const row = this._sql(
+        'SELECT id FROM databases WHERE origin = ? AND name = ?',
+      ).get(origin, name);
+      id = row ? Number(row.id) : null;
+      this._ids.set(key, id);
+    }
+    return id;
+  }
+
+  list(origin: string): { name: string; version: number }[] {
+    return this._sql('SELECT name, version FROM databases WHERE origin = ?')
+      .all(origin)
+      .map((row) => ({ name: String(row.name), version: Number(row.version) }));
+  }
+
+  meta(origin: string, name: string): HtmlIdbMeta | null {
+    const row = this._sql(
+      'SELECT version, schema, stamp FROM databases WHERE origin = ? AND name = ?',
+    ).get(origin, name);
+    if (!row) return null;
+    const schema = JSON.parse(String(row.schema)) as StoredSchema;
+    return {
+      version: Number(row.version),
+      stamp: Number(row.stamp),
+      stores: schema.stores,
+      next: schema.next,
+      ...(schema.rebuild?.length && { rebuild: schema.rebuild }),
+    };
+  }
+
+  stamp(origin: string, name: string): number {
+    this._fresh();
     const key = `${origin}\u0000${name}`;
     const kept = this._stamps.get(key);
     if (kept !== undefined) return kept;
-    const stamp = Number(this._stamp.get(origin, name)?.stamp ?? 0);
+    const stamp = Number(
+      this._sql(
+        'SELECT stamp FROM databases WHERE origin = ? AND name = ?',
+      ).get(origin, name)?.stamp ?? 0,
+    );
     this._stamps.set(key, stamp);
     return stamp;
   }
-  commit(origin: string, name: string, commit: HtmlIdbCommit): number {
-    const stamp = this._profile.transaction(() => {
-      this._upsert.run(
-        origin,
-        name,
-        commit.version,
-        JSON.stringify(commit.stores),
+
+  get(
+    origin: string,
+    name: string,
+    store: number,
+    key: string,
+  ): string | undefined {
+    const id = this._id(origin, name);
+    if (id === null) return undefined;
+    const row = this._sql(
+      'SELECT value FROM records WHERE db = ? AND store = ? AND key = ?',
+    ).get(id, store, blobOf(key));
+    return row ? String(row.value) : undefined;
+  }
+
+  /** A range's and a start's conditions on a column, and their values. */
+  private static _bounds(
+    column: string,
+    range: HtmlIdbRange,
+    params: unknown[],
+  ): string {
+    let sql = '';
+    if (range.lower !== undefined) {
+      sql += ` AND ${column} ${range.lowerOpen ? '>' : '>='} ?`;
+      params.push(blobOf(range.lower));
+    }
+    if (range.upper !== undefined) {
+      sql += ` AND ${column} ${range.upperOpen ? '<' : '<='} ?`;
+      params.push(blobOf(range.upper));
+    }
+    return sql;
+  }
+
+  records(
+    origin: string,
+    name: string,
+    store: number,
+    range: HtmlIdbRange,
+    reverse: boolean,
+    start: string | undefined,
+    open: boolean,
+    limit: number,
+    values: boolean,
+  ): HtmlIdbRecord[] {
+    const id = this._id(origin, name);
+    if (id === null || limit <= 0) return [];
+    const params: unknown[] = [id, store];
+    let sql = `SELECT key${values ? ', value' : ''} FROM records WHERE db = ? AND store = ?`;
+    sql += ProfileIndexedDB._bounds('key', range, params);
+    if (start !== undefined) {
+      sql += ` AND key ${reverse ? (open ? '<' : '<=') : open ? '>' : '>='} ?`;
+      params.push(blobOf(start));
+    }
+    sql += ` ORDER BY key${reverse ? ' DESC' : ''} LIMIT ?`;
+    params.push(Number.isFinite(limit) ? limit : -1);
+    return this._sql(sql)
+      .all(...params)
+      .map((row) =>
+        values ? [keyOfBlob(row.key), String(row.value)] : [keyOfBlob(row.key)],
       );
-      const kept = new Set(commit.stores.map((s) => s.name));
-      for (const row of this._storeRecords.all(origin, name)) {
-        const store = String(row.store);
-        if (!kept.has(store)) {
-          this._dropRecords.run(origin, name, store);
-          this._unrefStore.run(origin, name, store);
-        }
+  }
+
+  count(
+    origin: string,
+    name: string,
+    store: number,
+    range: HtmlIdbRange,
+  ): number {
+    const id = this._id(origin, name);
+    if (id === null) return 0;
+    const params: unknown[] = [id, store];
+    const sql =
+      'SELECT count(*) AS n FROM records WHERE db = ? AND store = ?' +
+      ProfileIndexedDB._bounds('key', range, params);
+    return Number(this._sql(sql).get(...params)?.n ?? 0);
+  }
+
+  entries(
+    origin: string,
+    name: string,
+    store: number,
+    index: number,
+    range: HtmlIdbRange,
+    reverse: boolean,
+    start: [string, string] | undefined,
+    open: boolean,
+    limit: number,
+    values: boolean,
+  ): HtmlIdbEntry[] {
+    const id = this._id(origin, name);
+    if (id === null || limit <= 0) return [];
+    const params: unknown[] = [id, store, index];
+    let sql = values
+      ? 'SELECT e.key, e.pkey, r.value FROM entries e LEFT JOIN records r ON r.db = e.db AND r.store = e.store AND r.key = e.pkey'
+      : 'SELECT e.key, e.pkey FROM entries e';
+    sql += ' WHERE e.db = ? AND e.store = ? AND e.idx = ?';
+    sql += ProfileIndexedDB._bounds('e.key', range, params);
+    if (start) {
+      sql += ` AND (e.key, e.pkey) ${reverse ? (open ? '<' : '<=') : open ? '>' : '>='} (?, ?)`;
+      params.push(blobOf(start[0]), blobOf(start[1]));
+    }
+    const order = reverse ? ' DESC' : '';
+    sql += ` ORDER BY e.key${order}, e.pkey${order} LIMIT ?`;
+    params.push(Number.isFinite(limit) ? limit : -1);
+    return this._sql(sql)
+      .all(...params)
+      .map((row) =>
+        values
+          ? [
+              keyOfBlob(row.key),
+              keyOfBlob(row.pkey),
+              row.value === null || row.value === undefined
+                ? undefined
+                : String(row.value),
+            ]
+          : [keyOfBlob(row.key), keyOfBlob(row.pkey)],
+      );
+  }
+
+  countEntries(
+    origin: string,
+    name: string,
+    store: number,
+    index: number,
+    range: HtmlIdbRange,
+  ): number {
+    const id = this._id(origin, name);
+    if (id === null) return 0;
+    const params: unknown[] = [id, store, index];
+    const sql =
+      'SELECT count(*) AS n FROM entries WHERE db = ? AND store = ? AND idx = ?' +
+      ProfileIndexedDB._bounds('key', range, params);
+    return Number(this._sql(sql).get(...params)?.n ?? 0);
+  }
+
+  commit(origin: string, name: string, commit: HtmlIdbCommit): number {
+    this._db.exec('BEGIN IMMEDIATE');
+    try {
+      const stamp = this._commit(origin, name, commit);
+      this._db.exec('COMMIT');
+      // this connection's own write moves its `data_version` not at all
+      this._stamps.set(`${origin}\u0000${name}`, stamp);
+      return stamp;
+    } catch (error) {
+      this._db.exec('ROLLBACK');
+      this._ids.clear();
+      this._stamps.clear();
+      throw error;
+    }
+  }
+
+  private _commit(origin: string, name: string, commit: HtmlIdbCommit): number {
+    const row = this._sql(
+      'SELECT id, schema, stamp FROM databases WHERE origin = ? AND name = ?',
+    ).get(origin, name);
+    let id: number;
+    let stamp: number;
+    let was: StoredSchema | null = null;
+    if (row) {
+      id = Number(row.id);
+      stamp = Number(row.stamp) + 1;
+      was = JSON.parse(String(row.schema)) as StoredSchema;
+    } else {
+      this._sql(
+        "INSERT INTO databases (origin, name, version, schema, stamp) VALUES (?, ?, 0, '{}', 0)",
+      ).run(origin, name);
+      id = Number(
+        this._sql('SELECT id FROM databases WHERE origin = ? AND name = ?').get(
+          origin,
+          name,
+        )!.id,
+      );
+      stamp = 1;
+    }
+    this._ids.set(`${origin}\u0000${name}`, id);
+    for (const store of commit.dropStores) {
+      for (const table of ['records', 'entries', 'blob_refs']) {
+        this._sql(`DELETE FROM ${table} WHERE db = ? AND store = ?`).run(
+          id,
+          store,
+        );
       }
-      for (const [store, key] of commit.delete) {
-        this._delete.run(origin, name, store, key);
-        this._unref.run(origin, name, store, key);
+    }
+    for (const [store, index] of commit.dropIndexes) {
+      this._sql(
+        'DELETE FROM entries WHERE db = ? AND store = ? AND idx = ?',
+      ).run(id, store, index);
+    }
+    for (const [store, range] of commit.clear) {
+      for (const [table, column] of [
+        ['entries', 'pkey'],
+        ['blob_refs', 'key'],
+        ['records', 'key'],
+      ]) {
+        const params: unknown[] = [id, store];
+        const sql =
+          `DELETE FROM ${table} WHERE db = ? AND store = ?` +
+          ProfileIndexedDB._bounds(column, range, params);
+        this._sql(sql).run(...params);
       }
-      for (const [store, key, value, blobs] of commit.put) {
-        this._put.run(origin, name, store, key, value);
-        this._unref.run(origin, name, store, key);
-        for (const id of blobs ?? []) {
-          this._ref.run(origin, name, store, key, id);
-        }
+    }
+    const removeEntries = this._sql(
+      'DELETE FROM entries WHERE db = ? AND store = ? AND pkey = ?',
+    );
+    const removeRefs = this._sql(
+      'DELETE FROM blob_refs WHERE db = ? AND store = ? AND key = ?',
+    );
+    const removeRecord = this._sql(
+      'DELETE FROM records WHERE db = ? AND store = ? AND key = ?',
+    );
+    for (const [store, key] of commit.delete) {
+      const k = blobOf(key);
+      removeEntries.run(id, store, k);
+      removeRefs.run(id, store, k);
+      removeRecord.run(id, store, k);
+    }
+    const putRecord = this._sql(
+      'INSERT OR REPLACE INTO records (db, store, key, value) VALUES (?, ?, ?, ?)',
+    );
+    const putEntry = this._sql(
+      'INSERT OR IGNORE INTO entries (db, store, idx, key, pkey) VALUES (?, ?, ?, ?, ?)',
+    );
+    const putRef = this._sql(
+      'INSERT OR IGNORE INTO blob_refs (db, store, key, id) VALUES (?, ?, ?, ?)',
+    );
+    for (const [store, key, value, entries, blobs] of commit.put) {
+      const k = blobOf(key);
+      removeEntries.run(id, store, k);
+      removeRefs.run(id, store, k);
+      putRecord.run(id, store, k, value);
+      for (const [index, ikey] of entries) {
+        putEntry.run(id, store, index, blobOf(ikey), k);
       }
-      return Number(this._stamp.get(origin, name)?.stamp ?? 0);
-    });
-    this._remember(origin, name, stamp);
+      for (const blob of blobs ?? []) putRef.run(id, store, k, blob);
+    }
+    for (const [store, index, ikey, primary] of commit.entries) {
+      putEntry.run(id, store, index, blobOf(ikey), blobOf(primary));
+    }
+    // a key generator goes no lower than another document took it since
+    const currents = new Map(was?.stores?.map((s) => [s.id, s.current]) ?? []);
+    const rebuilt = new Set(
+      (commit.rebuilt ?? []).map(([store, index]) => `${store}:${index}`),
+    );
+    const schema: StoredSchema = {
+      stores: commit.stores.map((s) => ({
+        ...s,
+        current: Math.max(s.current, currents.get(s.id) ?? 0),
+      })),
+      next: Math.max(commit.next, was?.next ?? 1),
+    };
+    const rebuild = (was?.rebuild ?? []).filter(
+      ([store, index]) =>
+        !rebuilt.has(`${store}:${index}`) &&
+        commit.stores.some(
+          (s) => s.id === store && s.indexes.some((i) => i.id === index),
+        ),
+    );
+    if (rebuild.length) schema.rebuild = rebuild;
+    this._sql(
+      'UPDATE databases SET version = ?, schema = ?, stamp = ? WHERE id = ?',
+    ).run(commit.version, JSON.stringify(schema), stamp, id);
     return stamp;
   }
-  /** The first process to ask makes it, and the rest read what that made:
-   *  a key is as safe here as a cookie is, as a browser's profile has it. */
+
+  delete(origin: string, name: string): void {
+    this._db.exec('BEGIN IMMEDIATE');
+    try {
+      const row = this._sql(
+        'SELECT id FROM databases WHERE origin = ? AND name = ?',
+      ).get(origin, name);
+      if (row) {
+        const id = Number(row.id);
+        for (const table of ['records', 'entries', 'blob_refs']) {
+          this._sql(`DELETE FROM ${table} WHERE db = ?`).run(id);
+        }
+        this._sql('DELETE FROM databases WHERE id = ?').run(id);
+      }
+      this._db.exec('COMMIT');
+    } catch (error) {
+      this._db.exec('ROLLBACK');
+      throw error;
+    } finally {
+      this._ids.delete(`${origin}\u0000${name}`);
+      this._stamps.delete(`${origin}\u0000${name}`);
+    }
+  }
+
+  usage(origin: string): number {
+    const row = this._sql(
+      `SELECT count(DISTINCT d.id) AS dbs, coalesce(sum(length(r.key) + length(r.value) * 2), 0) AS bytes
+         FROM databases d LEFT JOIN records r ON r.db = d.id WHERE d.origin = ?`,
+    ).get(origin);
+    return Number(row?.bytes ?? 0) + Number(row?.dbs ?? 0) * 4096;
+  }
+
+  /** The blobs some record names. */
+  blobIds(): Set<string> {
+    return new Set(
+      this._sql('SELECT DISTINCT id FROM blob_refs')
+        .all()
+        .map((row) => String(row.id)),
+    );
+  }
+
+  /** The profile's own: a key is as safe here as a cookie is, as a
+   *  browser's profile has it. The first process to ask makes it, and the
+   *  rest read what that made. */
   keySecret(): Uint8Array {
     if (this._secret) return this._secret;
-    let kept = this._readSecret.get()?.secret;
+    const read = (): unknown =>
+      this._profile.prepare('SELECT secret FROM key_secret WHERE id = 1').get()
+        ?.secret;
+    let kept = read();
     if (typeof kept !== 'string') {
       const bytes = crypto.getRandomValues(new Uint8Array(32));
-      this._makeSecret.run(
-        [...bytes].map((b) => b.toString(16).padStart(2, '0')).join(''),
-      );
-      kept = this._readSecret.get()?.secret;
+      this._profile
+        .prepare('INSERT OR IGNORE INTO key_secret (id, secret) VALUES (1, ?)')
+        .run([...bytes].map((b) => b.toString(16).padStart(2, '0')).join(''));
+      kept = read();
     }
     const hex = String(kept);
     this._secret = Uint8Array.from({ length: hex.length / 2 }, (_, i) =>
@@ -1769,24 +2119,140 @@ class ProfileIndexedDB implements HtmlIndexedDB {
     );
     return this._secret;
   }
-  delete(origin: string, name: string): void {
-    this._profile.transaction(() => {
-      this._dropDatabase.run(origin, name);
-      for (const row of this._storeRecords.all(origin, name)) {
-        this._dropRecords.run(origin, name, String(row.store));
-      }
-      this._unrefDatabase.run(origin, name);
-    });
-    this._stamps.delete(`${origin}\u0000${name}`);
+
+  close(): void {
+    this._db.close();
   }
-  private _remember(origin: string, name: string, stamp: number): void {
-    // a commit of this connection's moves no generation; another's since
-    // the last look makes every other stamp kept stale
-    const generation = this._profile.generation();
-    if (generation !== this._seen) {
-      this._seen = generation;
-      this._stamps.clear();
+}
+
+/** A key as a profile before `IDB_FILE` kept it (`['n', 1]`, `['s', …]`,
+ *  `['b', <base64>]`), made a key again. */
+function keyOfForm(form: unknown): unknown {
+  const [kind, value] = form as [string, unknown];
+  switch (kind) {
+    case 'n':
+      return typeof value === 'string' ? Number(value) : value;
+    case 'd':
+      return new Date(value as number);
+    case 's':
+      return value;
+    case 'a':
+      return (value as unknown[]).map(keyOfForm);
+    default:
+      return Buffer.from(String(value), 'base64');
+  }
+}
+
+/**
+ * A profile's IndexedDB from before `IDB_FILE`, in `idb_databases` and
+ * `idb_records` of its own file, moved there: each database's records under
+ * their keys' encodings, its stores and indexes numbered, and each index to
+ * be made again from its records, since no entry was kept, which the first
+ * document to open it does (`HtmlIdbMeta.rebuild`). In the profile's
+ * upgrade, so once.
+ */
+/** Whether a profile has IndexedDB's tables from before `IDB_FILE`. */
+function oldIndexedDB(profile: Database): boolean {
+  return !!profile
+    .prepare("SELECT name FROM sqlite_master WHERE type = 'table' AND name = ?")
+    .get('idb_records');
+}
+
+function moveOldIndexedDB(profile: Database, into: Database): void {
+  const exists = (table: string): boolean =>
+    !!profile
+      .prepare(
+        "SELECT name FROM sqlite_master WHERE type = 'table' AND name = ?",
+      )
+      .get(table);
+  if (!exists('idb_databases')) return;
+  const codec = installIdbKeys();
+  const databases = profile
+    .prepare('SELECT origin, name, version, schema FROM idb_databases')
+    .all();
+  into.exec('BEGIN IMMEDIATE');
+  try {
+    for (const row of databases) {
+      const origin = String(row.origin);
+      const name = String(row.name);
+      if (
+        into
+          .prepare('SELECT id FROM databases WHERE origin = ? AND name = ?')
+          .get(origin, name)
+      ) {
+        continue;
+      }
+      type Old = Omit<HtmlIdbStoreSchema, 'id' | 'indexes'> & {
+        indexes: Omit<HtmlIdbStoreSchema['indexes'][number], 'id'>[];
+      };
+      const old = JSON.parse(String(row.schema)) as Old[];
+      let next = 1;
+      const rebuild: [number, number][] = [];
+      const stores: HtmlIdbStoreSchema[] = old.map((store) => {
+        const id = next++;
+        return {
+          ...store,
+          id,
+          indexes: store.indexes.map((index) => {
+            const indexId = next++;
+            rebuild.push([id, indexId]);
+            return { ...index, id: indexId };
+          }),
+        };
+      });
+      const schema: StoredSchema = { stores, next };
+      if (rebuild.length) schema.rebuild = rebuild;
+      into
+        .prepare(
+          'INSERT INTO databases (origin, name, version, schema, stamp) VALUES (?, ?, ?, ?, 1)',
+        )
+        .run(origin, name, Number(row.version), JSON.stringify(schema));
+      const id = Number(
+        into
+          .prepare('SELECT id FROM databases WHERE origin = ? AND name = ?')
+          .get(origin, name)!.id,
+      );
+      const storeIds = new Map(stores.map((s) => [s.name, s.id]));
+      const put = into.prepare(
+        'INSERT OR REPLACE INTO records (db, store, key, value) VALUES (?, ?, ?, ?)',
+      );
+      for (const record of profile
+        .prepare(
+          'SELECT store, key, value FROM idb_records WHERE origin = ? AND db = ?',
+        )
+        .all(origin, name)) {
+        const store = storeIds.get(String(record.store));
+        if (store === undefined) continue;
+        try {
+          const key = codec.encode(keyOfForm(JSON.parse(String(record.key))));
+          put.run(id, store, blobOf(key), String(record.value));
+        } catch {
+          // a key this cannot read is left behind
+        }
+      }
+      if (exists('idb_blob_refs')) {
+        const ref = into.prepare(
+          'INSERT OR IGNORE INTO blob_refs (db, store, key, id) VALUES (?, ?, ?, ?)',
+        );
+        for (const r of profile
+          .prepare(
+            'SELECT store, key, id FROM idb_blob_refs WHERE origin = ? AND db = ?',
+          )
+          .all(origin, name)) {
+          const store = storeIds.get(String(r.store));
+          if (store === undefined) continue;
+          try {
+            const key = codec.encode(keyOfForm(JSON.parse(String(r.key))));
+            ref.run(id, store, blobOf(key), String(r.id));
+          } catch {
+            // as a record
+          }
+        }
+      }
     }
-    this._stamps.set(`${origin}\u0000${name}`, stamp);
+    into.exec('COMMIT');
+  } catch (error) {
+    into.exec('ROLLBACK');
+    throw error;
   }
 }

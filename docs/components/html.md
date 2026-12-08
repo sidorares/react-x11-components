@@ -4604,20 +4604,35 @@ a session that ends takes with it, and `forgetTab(key)` a closed tab's
 for a process started before it knew which tab it is for; say it before a
 document takes its `sessionStorage`.
 
-**IndexedDB in a profile** is still run in the page's realm, as it is in
-memory: a database is read from the profile as it is first opened, each
-committed transaction's difference is written before `complete`, and a
-transaction that starts after another document committed reads the database
-again. Transactions in two tabs are not held back for one another, as a
-browser holds them: the later commit wins, record by record, and an upgrade
-in one tab is seen by the next `open` in another. A worker's IndexedDB is
-the worker's alone. A `Blob` or `File` in a record is kept apart from it, in
-`indexeddb-blobs.sqlite` beside the profile, and read back a range at a time
-as the page reads it: a database that holds gigabytes of files opens with
-none of them read, and a page holds only what it asks for. A blob no record
-names any more is let go of as the next session starts (`endSession`). A
-profile from before this has its blobs taken out of its records as it is
-first opened, once, which takes some 25 seconds a gigabyte.
+**IndexedDB's records are never in the page's heap.** The page's realm runs
+the API — the transactions' order, their requests and events, key paths and the
+schema — and asks the host for records a request at a time; the host keeps them
+in a store of record, the document's memory with no `storage`, or the profile's
+`indexeddb.sqlite`, a file of its own beside `profile.sqlite`. Keys are kept by
+an encoding that sorts as IndexedDB orders them, so a range, a cursor's step and
+a `getAll` are a query of an ordered table, and an index's entries are kept as
+each record is written, not worked out from every record as it is read. A
+transaction that writes keeps its writes on the host until it commits, and its
+own reads see them; another transaction, document or tab sees none of them until
+it commits, and then all of them at once, and an abort drops them. So a page
+that keeps a gigabyte in a database holds what it reads, and a tab of a page
+that writes all the time — unkernel.dev keeps its guest's disk in one — no
+longer grows with it.
+Transactions in two tabs are not held back for one another, as a browser holds
+them: the later commit wins, record by record, and an upgrade in one tab is seen
+by the next `open` in another.
+A worker's IndexedDB is the worker's alone.
+A `Blob` or `File` in a record is kept apart from it, in
+`indexeddb-blobs.sqlite` in a profile, and read back a range at a time as the
+page reads it: a database that holds gigabytes of files opens with none of them
+read. A blob no record names any more is let go of as the next session starts
+(`endSession`), and in memory as the document goes, since a page may still read
+one from a record it deleted.
+A profile from before this has its databases moved to `indexeddb.sqlite` as it
+is first opened, once, and each index is made again from its records the first
+time a document opens its database. A profile from before blobs were kept apart
+has them taken out of their records first, which takes some 25 seconds a
+gigabyte.
 
 ### `navigator.storage` and the origin private file system
 
@@ -4654,8 +4669,8 @@ alone, or `read-only` or `readwrite-unsafe`, which share with their own kind.
 Nothing shares a file with another kind of lock, and an entry with a lock on it,
 or a directory holding one, is not moved or removed:
 `NoModificationAllowedError`. A worker that ends lets its locks go, and so does
-a document that goes. `estimate()` counts the file system, IndexedDB in this
-realm and the page's `caches` in `usageDetails`; its `quota` is a fixed 10 GB.
+a document that goes. `estimate()` counts the file system, the origin's
+IndexedDB databases and the page's `caches` in `usageDetails`; its `quota` is a fixed 10 GB.
 
 **An opaque origin has none of it**: a sandbox's `getDirectory()` is a
 `SecurityError`, and `estimate()`, `persisted()` and `persist()` reject with a

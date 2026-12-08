@@ -104,6 +104,9 @@ import type { MediaEventKind } from '../media.js';
 import { attachShadow, parseFragment, shadowRootOf } from '../index.js';
 import type { AdoptedSheet, ParsedReplace } from '../dom.js';
 import { sanitizeNodes } from '../sanitize.js';
+import { IdbEngine, packStrings } from './idb-engine.js';
+import type { IdbPut, IdbQuery, IdbStep } from './idb-engine.js';
+import { MemoryIndexedDB } from './idb-memory.js';
 import { computedMimeType } from '../mime.js';
 import type { SanitizerConfigData } from '../sanitize.js';
 import {
@@ -18876,46 +18879,112 @@ export class DomHost {
     }
   }
 
+  /** IndexedDB's records (`idb-engine.ts`), made as the realm first asks:
+   *  over the host's store where it keeps one past the document, else over
+   *  the document's own memory, which goes with it. A sandbox's are its
+   *  own memory's whatever the host keeps: every opaque origin is `null`. */
+  private _idbEngine: IdbEngine | null = null;
+  private _idbOf(): IdbEngine {
+    if (!this._idbEngine) {
+      const kept = this._storageOf().indexedDB;
+      const origin = this._origin();
+      this._idbEngine = new IdbEngine(
+        kept && origin !== 'null' ? kept : new MemoryIndexedDB(),
+        () => this._origin(),
+      );
+    }
+    return this._idbEngine;
+  }
+
   /**
-   * IndexedDB past the document (`HtmlStorage.indexedDB`): what the page's
-   * realm reads a database from as it opens it, and writes each committed
-   * transaction to, as text it encoded. `on` answers whether there is such
-   * a store; with none, a database is the realm's alone, as it always was.
+   * IndexedDB (`idb-engine.ts`): the realm asks for records a request at a
+   * time, and each of its transactions that writes keeps its writes here
+   * until it commits. Keys cross as their encodings (`idb-codec.ts`),
+   * values as the realm's text, and many of them run together
+   * (`packStrings`).
    */
-  private _idb(op: string, name: string, json: string, d = ''): Primitive {
-    const idb = this._storageOf().indexedDB;
+  private _idb(op: string, a: string, b: string, c: string): Primitive {
+    const engine = this._idbOf();
+    const store = engine.store;
     const origin = this._origin();
-    if (op === 'on') return !!idb && origin !== 'null';
-    if (!idb || origin === 'null') return null;
     switch (op) {
-      // a blob a record holds, kept apart from it (`HtmlIdbBlobs`): `name`
-      // is the blob's id, and its bytes cross as base64 a piece at a time
+      case 'on':
+        return true;
+      case 'kept':
+        // whether what the realm writes outlasts the document
+        return !(store instanceof MemoryIndexedDB);
+      // a blob a record holds, kept apart from it (`HtmlIdbBlobs`): `a` is
+      // the blob's id, and its bytes cross as base64 a piece at a time
       case 'blobs':
-        return !!idb.blobs;
+        return !!store.blobs;
       case 'blobNew':
-        return idb.blobs ? idb.blobs.create(origin, Number(name) || 0) : null;
+        return store.blobs ? store.blobs.create(origin, Number(a) || 0) : null;
       case 'blobWrite':
-        idb.blobs?.write(origin, name, Number(json) || 0, bytesOf(d));
+        store.blobs?.write(origin, a, Number(b) || 0, bytesOf(c));
         return null;
       case 'blobRead': {
-        const length = Math.min(Number(d) || 0, FILE_CHUNK);
-        return idb.blobs
-          ? base64Of(idb.blobs.read(origin, name, Number(json) || 0, length))
+        const length = Math.min(Number(c) || 0, FILE_CHUNK);
+        return store.blobs
+          ? base64Of(store.blobs.read(origin, a, Number(b) || 0, length))
           : '';
       }
       case 'list':
-        return JSON.stringify(idb.list(origin));
-      case 'load': {
-        const snapshot = idb.load(origin, name);
-        return snapshot ? JSON.stringify(snapshot) : null;
+        return JSON.stringify(store.list(origin));
+      case 'meta': {
+        const meta = store.meta(origin, a);
+        return meta ? JSON.stringify(meta) : null;
       }
       case 'stamp':
-        return idb.stamp(origin, name);
-      case 'commit':
-        return idb.commit(origin, name, JSON.parse(json));
+        return store.stamp(origin, a);
       case 'delete':
-        idb.delete(origin, name);
+        store.delete(origin, a);
         return null;
+      case 'usage':
+        return store.usage?.(origin) ?? 0;
+      case 'begin':
+        engine.begin(a, Number(b), c);
+        return null;
+      case 'abort':
+        engine.abort(Number(a));
+        return null;
+      case 'commit':
+        return engine.commit(Number(a), JSON.parse(b));
+      case 'get':
+        return engine.value(Number(a), Number(b), c) ?? null;
+      case 'read':
+        return packStrings(engine.read(Number(a), JSON.parse(b) as IdbQuery));
+      case 'count': {
+        const q = JSON.parse(b) as IdbQuery;
+        return q.i === undefined
+          ? engine.count(Number(a), q.s, q.r)
+          : engine.countEntries(Number(a), q.s, q.i, q.r);
+      }
+      case 'step':
+        return packStrings(engine.step(Number(a), JSON.parse(b) as IdbStep));
+      case 'put':
+        return engine.put(Number(a), JSON.parse(b) as IdbPut, c);
+      case 'remove': {
+        const q = JSON.parse(b) as IdbQuery;
+        engine.remove(Number(a), q.s, q.r);
+        return null;
+      }
+      case 'dropStore':
+        engine.dropStore(Number(a), Number(b));
+        return null;
+      case 'dropIndex':
+        engine.dropIndex(Number(a), Number(b), Number(c));
+        return null;
+      case 'populate': {
+        const q = JSON.parse(b) as {
+          s: number;
+          i: number;
+          e: [string, string[]][];
+        };
+        engine.populate(Number(a), q.s, q.i, q.e);
+        return null;
+      }
+      case 'dupes':
+        return engine.duplicates(Number(a), Number(b), Number(c));
       default:
         return null;
     }
