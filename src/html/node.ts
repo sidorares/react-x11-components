@@ -22673,10 +22673,23 @@ export class HtmlViewNode extends Node {
       const placement = root
         ? this._viewportPlacement(box)
         : this._placementOf(box, scopeBox ?? null);
-      const shot = this._captureSurface(tree, root ? null : box, others);
+      // at the scale its group draws it at, where that is one across and
+      // one down: a box `scale(2, 3)` is no picture of itself stretched
+      const m = placement.matrix;
+      const density =
+        !root && m.length === 6 && m[1] === 0 && m[2] === 0
+          ? { x: Math.abs(m[0]), y: Math.abs(m[3]) }
+          : null;
+      const shot = this._captureSurface(
+        tree,
+        root ? null : box,
+        others,
+        density,
+      );
       const old: OldImage = {
         ...placement,
         surface: shot?.surface ?? null,
+        dense: shot?.dense ?? false,
         inkX: shot?.inkX ?? 0,
         inkY: shot?.inkY ?? 0,
         inkWidth: shot?.inkWidth ?? 0,
@@ -23151,12 +23164,17 @@ export class HtmlViewNode extends Node {
     tree: BoxTree,
     box: Box | null,
     others: ReadonlySet<Box>,
+    /** How much larger across and down its group draws it, where the
+     *  context draws text through a scale (`density`). */
+    density: { x: number; y: number } | null = null,
   ): {
     surface: SurfaceLike;
     inkX: number;
     inkY: number;
     inkWidth: number;
     inkHeight: number;
+    /** Painted at `density`, more pixels than its ink is wide. */
+    dense?: boolean;
   } | null {
     const base = this._paintOptions(null, null);
     const viewport = this._viewport() ?? this.abs;
@@ -23250,25 +23268,84 @@ export class HtmlViewNode extends Node {
       }
     }
     if (paintW * paintH > CAPTURE_LIMIT) return null;
+    const capture = (ctx: PaintContext, matrix?: Matrix): void =>
+      paintCapture(ctx, tree, box, {
+        ...base,
+        originX: -paintX,
+        originY: -paintY,
+        canvas: undefined,
+        viewport: {
+          x: -paintX,
+          y: -paintY,
+          width: viewport.width,
+          height: viewport.height,
+        },
+        damage: { x: 0, y: 0, width: paintW, height: paintH },
+        selection: null,
+        captured: others,
+        ...(matrix && { matrix }),
+      });
+    // the frame's own quarter turn (`makeFrame`): layout (sx, sy) onto the
+    // page surface so its bottom-left lands at the page's top-left for a
+    // clockwise frame, and its top-left for one that turns up
+    const turned: Matrix | null =
+      turn && (paintW !== w || paintH !== h)
+        ? turnsUp(turn)
+          ? [0, -1, 1, 0, 0, paintW]
+          : [0, 1, -1, 0, paintH, 0]
+        : null;
+    // Where the context sets text through a matrix, the document draws a
+    // turned frame and a scaled box through it (`paintThroughInside`), and
+    // so is the picture: painted level and turned after, or at its own size
+    // and scaled by its group, its text came out other than the page's —
+    // CoreText sets a glyph turned otherwise than a turned picture of it,
+    // and a scaled picture of a word is soft
+    if (turned) {
+      const page = this._surface(w, h);
+      if (!page) return null;
+      const ctx = page.getContext('2d') as PaintContext;
+      if (ctx.scalesText === true && ctx.setTransform) {
+        ctx.setTransform(...turned);
+        capture(ctx, turned);
+        ctx.setTransform(1, 0, 0, 1, 0, 0);
+        return {
+          surface: page,
+          inkX: x0 - pageOwn.x,
+          inkY: y0 - pageOwn.y,
+          inkWidth: w,
+          inkHeight: h,
+        };
+      }
+      page.destroy?.();
+    } else if (density && (density.x !== 1 || density.y !== 1)) {
+      const dw = Math.ceil(paintW * density.x);
+      const dh = Math.ceil(paintH * density.y);
+      const dense =
+        dw > 0 && dh > 0 && dw * dh <= CAPTURE_LIMIT
+          ? this._surface(dw, dh)
+          : null;
+      const ctx = dense?.getContext('2d') as PaintContext | undefined;
+      if (dense && ctx?.scalesText === true && ctx.setTransform) {
+        const scale: Matrix = [density.x, 0, 0, density.y, 0, 0];
+        ctx.setTransform(...scale);
+        capture(ctx, scale);
+        ctx.setTransform(1, 0, 0, 1, 0, 0);
+        return {
+          surface: dense,
+          inkX: x0 - pageOwn.x,
+          inkY: y0 - pageOwn.y,
+          inkWidth: w,
+          inkHeight: h,
+          dense: true,
+        };
+      }
+      dense?.destroy?.();
+    }
     const painted = this._surface(paintW, paintH);
     if (!painted) return null;
-    paintCapture(painted.getContext('2d') as PaintContext, tree, box, {
-      ...base,
-      originX: -paintX,
-      originY: -paintY,
-      canvas: undefined,
-      viewport: {
-        x: -paintX,
-        y: -paintY,
-        width: viewport.width,
-        height: viewport.height,
-      },
-      damage: { x: 0, y: 0, width: paintW, height: paintH },
-      selection: null,
-      captured: others,
-    });
+    capture(painted.getContext('2d') as PaintContext);
     let surface = painted;
-    if (turn && (paintW !== w || paintH !== h)) {
+    if (turned) {
       const page = this._surface(w, h);
       if (!page) {
         painted.destroy?.();
@@ -23276,11 +23353,7 @@ export class HtmlViewNode extends Node {
       }
       const ctx = page.getContext('2d') as PaintContext;
       if (ctx.drawImage && ctx.setTransform) {
-        // the frame's own quarter turn (`makeFrame`): layout (sx, sy) onto
-        // the page surface so its bottom-left lands at the page's top-left
-        // for a clockwise frame, and its top-left for one that turns up
-        if (turnsUp(turn)) ctx.setTransform(0, -1, 1, 0, 0, paintW);
-        else ctx.setTransform(0, 1, -1, 0, paintH, 0);
+        ctx.setTransform(...turned);
         ctx.drawImage(painted, 0, 0);
         ctx.setTransform(1, 0, 0, 1, 0, 0);
       } else {
@@ -23955,6 +24028,7 @@ function drawCaptured(
     inkY: number;
     inkWidth: number;
     inkHeight: number;
+    dense?: boolean;
   },
   x: number,
   y: number,
@@ -23972,7 +24046,7 @@ function drawCaptured(
     ctx.save();
     ctx.globalCompositeOperation = 'lighter';
   }
-  if (Math.abs(sx - 1) < 1e-6 && Math.abs(sy - 1) < 1e-6) {
+  if (!image.dense && Math.abs(sx - 1) < 1e-6 && Math.abs(sy - 1) < 1e-6) {
     ctx.drawImage(surface, Math.round(dx), Math.round(dy));
   } else {
     drawImageSized(

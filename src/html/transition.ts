@@ -57,6 +57,9 @@ export interface Placement {
  *  the border box's corner). */
 export interface OldImage extends Placement {
   surface: SurfaceLike | null;
+  /** Painted at the scale its group draws it at, more pixels than its ink
+   *  is wide (`_captureSurface`'s `density`). */
+  dense?: boolean;
   inkX: number;
   inkY: number;
   inkWidth: number;
