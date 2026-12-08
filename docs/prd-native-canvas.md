@@ -95,6 +95,13 @@ would append to a per-canvas command list instead.
   the canvas reads its pixels back once into `state.data` and continues in
   `raster.ts`, for good. Both back ends implement the same state, so the
   switch is one readback. That bounds the risk of every difference below.
+- **A captured canvas is the realm's.** A `captureStream()` sends the
+  pixels the realm tells the host of (`markCanvas`), and a native canvas's
+  are on the host's surface, so a captured canvas goes on in the realm
+  (`nativeBail`) and one captured before its context is made never goes
+  native (`captured`). Before it, a captured native canvas sent no frame:
+  a peer connection sending a canvas encoded none, and nine WPT WebRTC
+  tests that draw video on a canvas and capture it failed on Cocoa alone.
 - **SVG.** Nothing new on the realm side: an SVG image drawn into a native
   canvas is `SvgView` on the host context, which is what `<Html>` already
   does for inline drawings. Today it is rasterized for the realm. Phase 3.
