@@ -8335,6 +8335,16 @@ not before. Three things are load-bearing:
   an `integrity` ran nothing: every WPT test that puts a remote executor in a
   frame of another origin timed out. **Anything new a frame's script asks of
   the page's seams that differs by document is handed its document's.**
+- **A frame's document of the page realm's has policies of its own**
+  (`frameStylePolicies`, `scripts/frame-styles.ts`): those it inherits where
+  it is local, its response's and its head's `<meta>`s, which its styles are
+  held to wherever they are worked out — its view's cascade and scan, through
+  the gate `setStyleGate` hands them, and the host's own `_frameComputed` and
+  CSSOM reads. The host's policies are its own document's alone, so a
+  `<meta>` a page wrote into a frame's `about:blank` held back none of its
+  styles. **Anything new that works out a style for such a document asks
+  `frameStylePolicies`**, and a page the host shows in a frame itself (a
+  refused one's) is in `_ownPages`, which no page's policies reach.
 - **What a same-origin frame's realm made is of no class here**, so
   `instanceof` says no of what a page hands its frame's window: a `Request`
   was read as a URL and lost its method and body (`requestIn`). Anything new

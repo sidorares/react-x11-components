@@ -475,6 +475,7 @@ import {
   reportEndpointsOf,
   runningScriptAt,
 } from './csp-host.js';
+import { FrameStylePolicies } from './frame-styles.js';
 import type { CspViolation, CspWhere } from './csp-host.js';
 import { directiveFor, evalMatches, upgradedUrl } from '../csp.js';
 import type { CspPolicy } from '../csp.js';
@@ -16142,12 +16143,15 @@ export class DomHost {
     loaded: () => void,
   ): void {
     const host = /^[a-z]+:\/\/([^/]*)/i.exec(url)?.[1] ?? url;
+    const page = this._documentOf(
+      `<!doctype html><body style="font:14px sans-serif;color:#666;margin:16px">${escapeText(host)} ${what}`,
+      true,
+    );
+    // the browser's own, which no page's policies hold back
+    this._ownPages.add(page);
     this._frameLoaded(
       frame,
-      this._documentOf(
-        `<!doctype html><body style="font:14px sans-serif;color:#666;margin:16px">${escapeText(host)} ${what}`,
-        true,
-      ),
+      page,
       'about:blank',
       'text/html',
       false,
@@ -17658,6 +17662,65 @@ export class DomHost {
   }
   /** The `style` attribute each element's CSSOM last wrote. */
   private _styleByCssom = new WeakMap<Element, string>();
+  /** The policies of each document this realm holds that runs in no realm
+   *  of its own, which its view's styles are put to (`frameStylePolicies`). */
+  private readonly _framePolicies = new WeakMap<Document, FrameStylePolicies>();
+  /** The pages the host shows in a frame itself, a refused one's
+   *  (`_frameErrorPage`), which have no policies of a page's. */
+  private readonly _ownPages = new WeakSet<Document>();
+  /** Whether any document has had its policies made, which the questions
+   *  of an element's style ask before looking for its document's. */
+  private _framePoliciesMade = false;
+  /**
+   * The policies of a frame's document this realm holds, which runs in no
+   * realm of its own, made once (`FrameStylePolicies`): those it inherits
+   * from this document where it is local (CSP 3, 4.2.1, as `throughWorker`'s
+   * requests have it), its response's and its head's. Its view's cascade
+   * asks them of its `style` attributes, and its scan of its `<style>`s, as
+   * this document's ask this host's, and so does what a page reads of its
+   * styles with no view (`_frameComputed`): without them a `<meta>` a page
+   * wrote into a frame's `about:blank` held back none of its styles. Null
+   * for a document that is no such frame's.
+   */
+  frameStylePolicies(doc: Document): FrameStylePolicies | null {
+    const made = this._framePolicies.get(doc);
+    if (made) return made;
+    const frame = this._frameOf.get(doc);
+    if (doc === this.document || !frame || this._ownPages.has(doc)) return null;
+    // a document with a realm of its own is that realm's host's to gate
+    if (styleGateOf(doc)) return null;
+    // where it came from, whose policies it holds whatever `document.open`
+    // has made of its address since (`frameAddressOf`)
+    const url = this.frameAddressOf(frame) ?? 'about:blank';
+    const local = /^(about:|blob:|data:)/i.test(url);
+    if (local) this.cspScan();
+    const policies = new FrameStylePolicies(doc, {
+      url: () => url,
+      origin: () => (local ? this._cspSelf() : originOf(url) || 'null'),
+      referrer: () => this.url,
+      status: () => (/^https?:/i.test(url) ? 200 : 0),
+      tell: (v, target) => this._tellViolation(v, target),
+      send: (to, body, type) => this._sendReport(to, body, type),
+      headers: this.responseHeadersOf(doc),
+      inherited: local ? this.csp : null,
+      nonceOf: (el) => this.nonceOf(el),
+      cssomWrote: (el) => this._styleByCssom.get(el),
+    });
+    this._framePolicies.set(doc, policies);
+    this._framePoliciesMade = true;
+    setStyleGate(doc, policies.gate);
+    return policies;
+  }
+  /** The policies of the frame's document an element is in, where it is in
+   *  one this realm holds (`frameStylePolicies`): none looked for on a page
+   *  that has had no frame. */
+  private _framePoliciesOf(el: Element): FrameStylePolicies | null {
+    if (!this._framePoliciesMade && !this._s.frameList.size) return null;
+    const root = shadowIncludingRoot(el);
+    return root === this.document || !(root instanceof Document)
+      ? null
+      : this.frameStylePolicies(root);
+  }
   /** Whether a `<style>`'s text may style the document (HTML 4.2.6,
    *  "update a style block"; `style-src-elem`), or an element's `style`
    *  attribute (`style-src-attr`): what CSSOM wrote there may. */
@@ -17666,13 +17729,20 @@ export class DomHost {
    *  block is then never parsed (CSSOM 6.7.1, HTML's `style` attribute). */
   private _inlineStyle(el: Element): string | undefined {
     const text = el.attribs.style;
-    if (text === undefined || !this.csp.policies.length) return text;
+    if (text === undefined) return text;
+    const frame = this._framePoliciesOf(el);
+    if (frame) {
+      return frame.allows(el, text, 'style attribute') ? text : undefined;
+    }
+    if (!this.csp.policies.length) return text;
     return this._styleAllowed(el, text, 'style attribute') ? text : undefined;
   }
 
   /** Whether a `<style>` makes a sheet, which one its document's policies
    *  refuse does not. */
   private _styleSheetAllowed(el: Element): boolean {
+    const frame = this._framePoliciesOf(el);
+    if (frame) return frame.allows(el, DomUtils.textContent(el), 'style');
     return (
       !this.csp.policies.length ||
       this._styleAllowed(el, DomUtils.textContent(el), 'style')
@@ -17848,6 +17918,9 @@ export class DomHost {
     while (top.parent) top = top.parent;
     const doc = top as Document;
     if (!this._frameOf.has(doc)) return null;
+    // what its policies let style it: its `<style>`s, and its elements'
+    // `style` attributes, which the cascade asks as it styles each
+    const policies = this.frameStylePolicies(doc);
     // its sheets, each under its `media` as the document's are, and none
     // of another type, disabled, or whose `media` holds nowhere here, as
     // `print` does (HTML 4.2.6): a page sets a frame's `media` and reads
@@ -17868,7 +17941,9 @@ export class DomHost {
         (e.name === 'style' &&
           isStyleOrScript(e) &&
           styleIsCss(e) &&
-          !sheetDisabled(e)) ||
+          !sheetDisabled(e) &&
+          (!policies ||
+            policies.allows(e, DomUtils.textContent(e), 'style'))) ||
         (e.name === 'link' &&
           !isForeign(e) &&
           relTokens(e.attribs.rel).includes('stylesheet') &&
@@ -17936,6 +18011,7 @@ export class DomHost {
       this._frameStyles.set(doc, kept);
     }
     const { cascade, timeline } = kept;
+    cascade.styleGate = policies?.gate ?? null;
     // its animations, at the time it is read, where no view draws it: one
     // starts as it is first styled, since nothing paints it. Where a view
     // does, they run on the view's timeline, which a page's seek reaches,
