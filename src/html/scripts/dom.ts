@@ -63067,7 +63067,8 @@ export function installDom(
    * at an index, and `up` what its `parent` and its `top` are.
    */
   const crossWindowOf = (opts: {
-    post: number;
+    /** Null for a window no script can hear a message at. */
+    post: number | null;
     go: (url: Any) => void;
     length: () => number;
     at?: (index: number) => Any;
@@ -63083,7 +63084,13 @@ export function installDom(
     // top is of another origin before it reads a property of it
     const place = acrossOnly(opts.go);
     const allowed: Any = {
-      postMessage: postAcross(opts.post),
+      postMessage:
+        opts.post === null
+          ? (...args: Any[]): void => {
+              messageRequired(args.length, 'Window');
+              originAllowed(args[1], '');
+            }
+          : postAcross(opts.post),
       closed: false,
       get length() {
         return opts.length();
@@ -63165,7 +63172,7 @@ export function installDom(
   // this realm is a frame's: its parent and its top are the page's, behind
   // a window that posts to it with this one as the source
   entry('__linkParent', () => {
-    const [id, cross] = input();
+    const [id, cross, nested] = input();
     const frame = Number(id);
     if (cross) {
       // a parent of another origin's: what crosses origins and no more
@@ -63186,6 +63193,18 @@ export function installDom(
       parentWindow = window;
       topWindow = window;
       frameElementNow = () => null;
+      if (nested) {
+        // its frame is in a document of that realm's a frame shows, with no
+        // realm of its own: that document's window is its parent, which its
+        // `location` sends elsewhere (`navigateParent`), whose parent is the
+        // realm's own, and which has no script to hear a message
+        parentWindow = crossWindowOf({
+          post: null,
+          go: (v: Any) => void call('navigateParent', str(v)),
+          length: () => 1,
+          up: (key) => (key === 'top' ? topWindow : window),
+        });
+      }
       return true;
     }
     const global = handed();
@@ -63212,7 +63231,9 @@ export function installDom(
     proxiedFrames.set(window, null);
     parentLink = { global, window, frame };
     const top = Reflect.get(global, 'top', global);
-    parentWindow = window;
+    // the window of the document its element is in, which is not the parent
+    // realm's own where it is a frame's that runs no realm of its own
+    parentWindow = global.__frameParent?.(frame) ?? window;
     topWindow = top === global ? window : top;
     frameElementNow = () => global.__frameElement(frame);
     return true;
@@ -63460,6 +63481,18 @@ export function installDom(
   // the element a frame of this page's is, for that frame's `frameElement`
   Object.defineProperty(G, '__frameElement', {
     value: (id: Any) => wrap(Number(id)),
+    writable: false,
+    configurable: false,
+    enumerable: false,
+  });
+  // the window of the document a frame of this page's is in, for that
+  // frame's `parent`, where it is no document of this realm's own but one a
+  // frame shows with no realm of its own: null where it is this realm's
+  Object.defineProperty(G, '__frameParent', {
+    value: (id: Any) => {
+      const doc = wrap(Number(id))?.ownerDocument;
+      return doc && doc !== document ? windowOfDocument(doc) : null;
+    },
     writable: false,
     configurable: false,
     enumerable: false,

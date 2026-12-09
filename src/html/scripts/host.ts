@@ -12053,6 +12053,27 @@ export class DomHost {
       // address of and may not read: a frame of another origin only behind a
       // gesture, as Chromium keeps a frame from taking a page away, and a
       // sandboxed one as its flags say (HTML 7.4.2.3)
+      // the document a frame of this realm's is in sent elsewhere, where it
+      // is a frame's of the parent realm with no realm of its own: the
+      // parent window's `location` (HTML 7.2.3.4). A frame's sandbox lets
+      // it navigate no ancestor but the top (7.4.2.3, "allowed by
+      // sandboxing to navigate"), and a `javascript:` URL goes nowhere up
+      case 'navigateParent': {
+        const to = this._resolve(text(a));
+        const parent = this.frameParent;
+        if (!parent || /^javascript:/i.test(to)) return null;
+        const frame = parent._frameOf.get(this.document);
+        const around = frame && parent._frameOf.get(parent._ownerOf(frame));
+        if (!around) return null;
+        if (this.sandbox & SB_NAVIGATION) {
+          throw new DomError(
+            'SecurityError',
+            `Blocked a frame from navigating its parent to '${to}'.`,
+          );
+        }
+        parent.navigateFrameFrom(around, to, null);
+        return null;
+      }
       case 'navigateTop': {
         const to = this._resolve(text(a));
         const parent = this.frameParent;
@@ -15113,6 +15134,12 @@ export class DomHost {
     return this._sameOrigin(this._frameAt.get(frame) ?? 'about:blank');
   }
 
+  /** Whether a frame's element is in a document of this realm's that a
+   *  frame shows, rather than in this realm's own (`nestedFrame`). */
+  inFrameDocument(frame: Element): boolean {
+    return this._ownerOf(frame) !== this.document;
+  }
+
   /** The flags a document loaded in a frame now has: what the document the
    *  frame is in has, and what its `sandbox` says. An attribute changed after
    *  a load is read at the next (HTML 4.8.5). */
@@ -15266,7 +15293,9 @@ export class DomHost {
     if (!raw || raw === 'about:blank' || /^javascript:/i.test(raw)) {
       return null;
     }
-    return this._resolve(raw);
+    // against the document the frame is in, a frame's of this realm's as
+    // much as this one
+    return this._resolve(raw, frame);
   }
 
   /**

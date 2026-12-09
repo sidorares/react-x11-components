@@ -2349,11 +2349,15 @@ export class ScriptEngine {
     frameId: number,
     crossOrigin = false,
     again = false,
+    /** The frame's element is in a document of this realm's that a frame
+     *  shows, not in its own, so that document's window is the frame's
+     *  parent (`__linkParent`). */
+    nested = false,
   ): void {
     if (this._broken || this._disposed) return;
     if (crossOrigin) {
       this.call('__linkFrame', [frameId, true, again]);
-      frame.call('__linkParent', [frameId, true]);
+      frame.call('__linkParent', [frameId, true, nested]);
       return;
     }
     const into = (engine: ScriptEngine, value: object): void => {

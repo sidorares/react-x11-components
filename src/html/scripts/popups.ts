@@ -481,7 +481,7 @@ function relinkFrames(parent: ScriptRunner): void {
     const same = sameOriginDomain(parent, child);
     if (same !== !child.host.foreignParent) {
       child.host.foreignParent = !same;
-      parent.engine.link(child.engine, from, !same, true);
+      parent.engine.link(child.engine, from, !same, true, child.nestedFrame);
       child.linkTop();
     }
     relinkFrames(child);

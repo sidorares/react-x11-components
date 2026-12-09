@@ -7241,6 +7241,16 @@ closes a way out a DOM binding opens by accident:
   not: an `about:blank` or a `srcdoc` there would be of its origin, and the host
   knows only this realm's to give, so its frame would run as the page's.
   **Anything new that loads a frame asks `_loadsFrame`**, not `_inDocument`.
+  Such a frame's `src` resolves against the document it is in (`_frameSrc`),
+  and its `parent` is that document's window and not the realm's own
+  (`__frameParent`): of its origin-domain, the realm's window for that
+  document; of another, a window of another origin's (`nestedFrame`) whose
+  `location` sends that frame elsewhere (`navigateParent`), refused where
+  the frame is sandboxed, and whose `parent` is the realm's. A frame with a
+  realm of its own handed the realm's global for its parent sent the whole
+  page elsewhere where it meant the frame it was in. **Anything new that
+  links a frame to its parent asks where its element is**, not which realm
+  holds it.
 - **A fragment navigation tells `popstate` at once** (`navigateTo`'s commit,
   HTML 7.4.2.3.3): with the new entry's state, a same-URL one too, before the
   scroll and before the `hashchange` a task on, which only a changed fragment
