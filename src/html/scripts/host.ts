@@ -3718,6 +3718,12 @@ export class DomShared {
   /** The `<Html>` each frame's document is drawn by, where one is: what a
    *  change to it is told to, whichever realm made it. */
   readonly drawn = new WeakMap<Document, HtmlHandle>();
+  /** And the viewport each is drawn in, as a realm's seams answer one:
+   *  what a point of `elementFromPoint` is of. */
+  readonly drawnViewports = new WeakMap<
+    Document,
+    () => ReturnType<HostSeams['viewport']>
+  >();
   /** The hosts of the tree whose intersection observers watch something:
    *  a paint of any realm's view may move what they measure through the
    *  frames, so each other is asked to look again (`othersPainted`). */
@@ -6287,6 +6293,27 @@ export class DomHost {
     if (!(doc instanceof Document) || !this._frameOf.has(doc)) return '0 0';
     const size = this._frameSize(doc);
     return `${size.width} ${size.height} ${v.dpr} ${this._frameScheme(doc)}`;
+  }
+
+  /** The view a point of a document's viewport is hit-tested in, and that
+   *  viewport: the realm's own for 0, else the view that draws a frame's
+   *  document the realm runs. Null where the document has none — one no
+   *  frame shows, `createHTMLDocument`'s — or no root element to hit
+   *  (CSSOM View 6, `elementFromPoint`'s step 1). */
+  private _pointView(id: number): {
+    handle: HtmlHandle & Partial<HandleInternals>;
+    v: ReturnType<HostSeams['viewport']>;
+  } | null {
+    const doc = id ? this._nodes.get(id) : this.document;
+    if (!(doc instanceof Document)) return null;
+    if (!doc.children.some((n) => n.type === 'tag')) return null;
+    if (doc === this.document) {
+      return { handle: this._handle, v: this._seams.viewport() };
+    }
+    const handle = this._s.drawn.get(doc);
+    const viewport = this._s.drawnViewports.get(doc);
+    if (!handle || !viewport) return null;
+    return { handle, v: viewport() };
   }
 
   /** Whether a media query holds for a frame's document that runs in this
@@ -10784,25 +10811,32 @@ export class DomHost {
           ) ?? ''
         );
       }
+      // what is hit at a point of a document's viewport, the realm's own or,
+      // with its id, one a frame shows (CSSOM View 6): 0 where it has no
+      // viewport, no root element, or the point is outside it
       case 'at': {
         this.flush();
-        const v = this._seams.viewport();
+        const view = this._pointView(Number(c) || 0);
+        if (!view) return 0;
+        const { handle, v } = view;
         const x = Number(a);
         const y = Number(b);
         if (!(x >= 0 && y >= 0 && x < v.width && y < v.height)) return 0;
         return this.idOf(
-          this._handle.elementAt(v.left + x * v.zoom, v.top + y * v.zoom),
+          handle.elementAt(v.left + x * v.zoom, v.top + y * v.zoom),
         );
       }
       // every element under the point, the topmost first, as ids joined by
       // commas, '' where the point is outside the viewport
       case 'atAll': {
         this.flush();
-        const v = this._seams.viewport();
+        const view = this._pointView(Number(c) || 0);
+        if (!view) return '';
+        const { handle, v } = view;
         const x = Number(a);
         const y = Number(b);
         if (!(x >= 0 && y >= 0 && x < v.width && y < v.height)) return '';
-        const all = this._handle.elementsAt?.(
+        const all = handle.elementsAt?.(
           v.left + x * v.zoom,
           v.top + y * v.zoom,
         );

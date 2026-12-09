@@ -373,16 +373,21 @@ function FrameDocument({
   // the page's scripts change in it. In the commit that mounts the view:
   // the view can say its document is loaded before a passive effect runs,
   // and the frame's `load` it lets go reads the document through this
+  const viewportNow = useRef(seams.viewport);
+  viewportNow.current = seams.viewport;
   useLayoutEffect(() => {
     if (realm) return undefined;
-    const { drawn } = host.shared;
+    const { drawn, drawnViewports } = host.shared;
     drawn.set(document, handle);
+    // the frame's viewport, as this render's seams have it
+    drawnViewports.set(document, () => viewportNow.current());
     host.framesRun.add(document);
     // an autofocus candidate in it waits for this view to take the focus
     host.frameDrawn(document);
     return () => {
       if (drawn.get(document) === handle) {
         drawn.delete(document);
+        drawnViewports.delete(document);
         host.framesRun.delete(document);
       }
     };
