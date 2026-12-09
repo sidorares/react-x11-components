@@ -5353,6 +5353,26 @@ of the same key, which takes it with no request and no entry of its own
 host preloads goes in `_preloads` the same way**, or a page that fetches
 what it preloaded is two downloads and two entries.
 
+**A preload `<Html>` asks for itself is the document's preloaded resource
+too** (`preloaded`, `preloadKeyOf` in `scripts/scripted.ts`): a script's
+and a font's, kept by its preload key for the first script or face of the
+key, which takes it, through the engine's `load` seam and `onResource`
+alike. Four things are load-bearing. **A preload's mode is its link's
+`crossorigin`, never the request's `cors`**: `<Html>` asks for every font of
+another origin by CORS (`fontAllowed`), so read from the request a
+`no-cors` font preload took the face's place. **A request that names other
+integrity than the preload's makes its own**, and a preload whose body
+fails its own `integrity` comes to nothing, which what takes it is handed:
+an `integrity` the link names is checked in `preloaded` where scripts run
+and in `_askPreload` where they do not. **What came to nothing is handed
+on, but for the speculative parse's**, which is refused until the realm is
+up and under a policy: kept, the element and what takes it found a refusal,
+and on a runner's cold first page its font never loaded. And **the map is
+made ahead of the document**, since the speculative parse asks before the
+handle has one, and is the first document's it meets. **Anything new
+`<Html>` preloads by the engine's seams goes through `preloaded`**, or a page
+that uses what it preloaded is two downloads and two entries.
+
 **What a frame's container sends it to is an entry of the container's
 document** (`_loadFrame`'s clock, stamped a hop at a time by
 `_navigationFetch` through its `nextHop`), its initiator the element's local
