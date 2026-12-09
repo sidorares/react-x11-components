@@ -22589,8 +22589,12 @@ export function installDom(
       const state = this._state;
       const chars = str(text).replace(TEXT_SPACES, ' ');
       {
-        // set otherwise by the host: an outline, a width it is fitted to, a
-        // right-to-left run, and white space at an end or run together
+        // set otherwise by the host: an outline, a width it is fitted to
+        // where it is wider than that, a right-to-left run, and white space
+        // at an end or run together. A text that fits its width is set as
+        // one with none (HTML 4.12.5.1.15, "text preparation" step 10), and
+        // chart.js gives every axis title one: its first title took the
+        // canvas off the host for good
         const nstate = canvasState(this._canvas);
         // an outline is the host's context has no `strokeText` for: a solid
         // one is recorded as the coverage the realm makes of it, below
@@ -22601,7 +22605,7 @@ export function installDom(
               state.shadowBlur > 0 ||
               state.shadowOffsetX !== 0 ||
               state.shadowOffsetY !== 0)) ||
-            maxWidth !== undefined ||
+            (maxWidth !== undefined && this._textWidth(chars) > most) ||
             (state.direction === 'inherit'
               ? this._textNow()?.direction
               : state.direction) === 'rtl' ||
@@ -22627,7 +22631,8 @@ export function installDom(
           state.textBaseline,
           left,
           top,
-          maxWidth === undefined ? null : most,
+          // what is recorded fits any width it was given
+          null,
           stroke,
           state.lineWidth,
           how.sid,
@@ -22725,6 +22730,23 @@ export function installDom(
           ),
         how,
       );
+    }
+    /** How wide a text is set in the context's font, as `measureText`
+     *  answers, without the page's `measureText`, which it may replace. */
+    _textWidth(chars: string): number {
+      const now = this._textNow();
+      if (!now) return chars.length * this._state[FONT_SIZE] * 0.55;
+      const setting = this._textSetting(now.direction ?? 'ltr', now.language);
+      const raw = call(
+        'canvasMeasure',
+        now.owner,
+        this._textFont(),
+        chars,
+        setting,
+      );
+      return typeof raw === 'string'
+        ? Number(JSON.parse(raw).width)
+        : chars.length * this._state[FONT_SIZE] * 0.55;
     }
     measureText(text: Any): Any {
       const chars = str(text).replace(TEXT_SPACES, ' ');

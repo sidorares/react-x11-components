@@ -2848,6 +2848,26 @@ const SHORTHANDS: Record<string, Composer> = {
     all[style.writingMode === 'horizontal-tb' ? 'overflow-y' : 'overflow-x'],
   'overflow-inline': (all, style) =>
     all[style.writingMode === 'horizontal-tb' ? 'overflow-x' : 'overflow-y'],
+  // and what a scroll does past an edge, of an axis by the same turn and
+  // of both, which two that say the same say once (CSS Overscroll
+  // Behavior 1, 3)
+  'overscroll-behavior-block': (all, style) =>
+    all[
+      style.writingMode === 'horizontal-tb'
+        ? 'overscroll-behavior-y'
+        : 'overscroll-behavior-x'
+    ],
+  'overscroll-behavior-inline': (all, style) =>
+    all[
+      style.writingMode === 'horizontal-tb'
+        ? 'overscroll-behavior-x'
+        : 'overscroll-behavior-y'
+    ],
+  'overscroll-behavior': (all) => {
+    const x = all['overscroll-behavior-x'];
+    const y = all['overscroll-behavior-y'];
+    return x === y ? x : `${x} ${y}`;
+  },
   'max-lines': (_, style) => maxLinesText(style),
   'block-ellipsis': (_, style) => style.blockEllipsisText,
   continue: (_, style) => continueText(style),

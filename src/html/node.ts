@@ -3358,7 +3358,11 @@ export class HtmlViewNode extends Node {
       // preloads (`preloadKind`)
       const applies =
         href && rels.includes('stylesheet') && linkApplies(el, rels);
-      const sheet = !!applies && applies !== 'no';
+      // and not a sheet that styles nothing as it is: one whose `media`
+      // holds nowhere here, `print`, or an alternate one, which the parse
+      // asks for once it gets there, as a browser's preload scanner leaves
+      // them (WPT's `preloader-link-media`)
+      const sheet = !!applies && applies !== 'no' && !heldSheet(el);
       const preload = applies ? null : preloadKind(el);
       if (!sheet && !preload) return;
       if (!href && preload !== 'image') return;
@@ -3377,6 +3381,12 @@ export class HtmlViewNode extends Node {
         kind = 'stylesheet';
         destination = 'style';
       }
+    } else if (tag === 'style') {
+      // a sheet a `<style>` opens by importing, asked for as its import
+      // will be, with the `<style>` the element that asks
+      url = found.imported;
+      kind = 'stylesheet';
+      destination = 'style';
     } else if (tag === 'script') {
       const type = scriptTypeOf(el);
       const module = type === 'module';

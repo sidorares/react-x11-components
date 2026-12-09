@@ -2234,6 +2234,35 @@ test("an event handler content attribute is not compiled in a document whose san
   assert.equal(await until(s, 'handlers'), 'false,false,1');
 });
 
+test("a frame's written import map resolves against the base before it, the markup's or one a script before it put in", async () => {
+  // its realm is made as the writing ends, before its view has a base: the
+  // map's base was the frame's address, and a map after a script went in
+  // before that script had run
+  const s = await scene(
+    `<iframe id=a></iframe><iframe id=b></iframe>${script(`
+      window.report = (id, url) => console.log('resolved-' + id, url);
+      const write = (id, before) => {
+        const d = document.getElementById(id).contentDocument;
+        d.open();
+        d.write(before +
+          '<script type="importmap">{"imports": {"/x.js": "./mapped.js"}}<\\/script>' +
+          '<script type="module">parent.report("' + id + '", import.meta.resolve("/x.js"));<\\/script>');
+        d.close();
+      };
+      write('a', '<base href="https://other.test/app/">');
+      write('b', '<script>const b = document.createElement("base"); b.href = "https://other.test/lib/"; document.currentScript.after(b);<\\/script>');
+    `)}`,
+  );
+  assert.equal(
+    await until(s, 'resolved-a'),
+    'https://other.test/app/mapped.js',
+  );
+  assert.equal(
+    await until(s, 'resolved-b'),
+    'https://other.test/lib/mapped.js',
+  );
+});
+
 test("a script written into a frame's about:blank runs with no close, as Kraken's driver writes its tests", async () => {
   // Kraken's driver calls `open()` and `write()` and names `close` with no
   // call: a browser runs what `write` closes as it is written, so the test

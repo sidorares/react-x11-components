@@ -5473,7 +5473,11 @@ each styled all of the page again. Six things are load-bearing:
   scripts run (`adopt`), so a frame's classic scripts still run after its
   parse, in order, and its `document.write` is the fragment the host puts
   after the script. An `async` script queued behind one of them waits for
-  that pass, as it always did.
+  that pass, as it always did. **What preparing a script does goes in that
+  pass too, in its place** (`_preparedLater`): an import map registered and
+  an inline module's graph fetched at once took the base before a
+  `<base>` an earlier script put in. Anything new the runner does as it
+  prepares a parser's script goes through it.
 - **A frame's document a script opened is read as it is written, by a
   parser of its own** (`DomHost._frameWrite`, HTML 8.4.2 and 8.4.3): a
   yielding `HtmlSource` per document, whose inline scripts run inside the
@@ -5519,8 +5523,9 @@ preload scanner. From each script the parse waits at, and on into what a
 stream adds while it waits, htmlparser2's tokenizer reads the input
 (`HtmlSource.unread`), builds no tree, and finds stand-ins for the
 elements the parse will make — an `<img>` (in a stand-in `<picture>` with
-the sources before it), a `<video poster>`, an image `<input>`, a `<link>`
-and a `<script>` — each with the `<base href>`, the `<meta name=referrer>`
+the sources before it), a `<video poster>`, an image `<input>`, a `<link>`,
+a `<script>` and a `<style>`'s `@import`s (`Speculated.imported`, read with
+the cascade's `importHead` as the `<style>` closes) — each with the `<base href>`, the `<meta name=referrer>`
 and the `<meta http-equiv=Content-Security-Policy>` it met before it. WPT
 writes its cases after a script it holds and a `document.write('<plaintext>')`,
 so only the scan ever sees them. Five things are load-bearing.

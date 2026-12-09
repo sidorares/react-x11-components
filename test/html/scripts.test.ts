@@ -5656,6 +5656,53 @@ test("a classic script's import() is fetched under its fetch options, its nonce 
   assert.equal(doc.text('out'), 'v eval', doc.logs.join('\n'));
 });
 
+test("an import map's keys are URLs as specifiers are, and a key mapped to nothing or a step above a prefix is an error no other map is asked past", async () => {
+  const doc = await hosted(
+    '<p id="out"></p>' +
+      '<script type="importmap">' +
+      JSON.stringify({
+        imports: {
+          // one URL twice: the later is kept
+          '/test': './t1.js',
+          '../test': './t2.js',
+          // a prefix matches a special URL and nothing else
+          'https://example.test/lib/': './lib/',
+          'data:text/': './data/',
+          'up/': './up/',
+          fallback: './top.js',
+          blocked: null,
+        },
+        scopes: {
+          // a bare scope is a URL against the map's base, and its null entry
+          // is no way on to the top level's
+          'page.html': { fallback: null },
+        },
+      }) +
+      '</script>' +
+      '<script type="module">' +
+      'const r = [];' +
+      'const at = (s) => { try { return import.meta.resolve(s) } catch (e) { return e.name } };' +
+      "for (const s of ['/test', 'https://example.test/lib/a.js', 'data:text/javascript,1', 'data:text/', 'up/x.js', 'up/../x.js', 'fallback', 'blocked']) r.push(at(s));" +
+      "document.getElementById('out').textContent = r.join(' ');" +
+      '</script>',
+  );
+  await settled(doc, 'out', (text) => text !== '');
+  assert.equal(
+    doc.text('out'),
+    [
+      'https://example.test/dir/t2.js',
+      'https://example.test/dir/lib/a.js',
+      'data:text/javascript,1',
+      'https://example.test/dir/data/',
+      'https://example.test/dir/up/x.js',
+      'TypeError',
+      'TypeError',
+      'TypeError',
+    ].join(' '),
+    doc.logs.join('\n'),
+  );
+});
+
 test('an import map with a src is an error, and one with a type spelled around is none', async () => {
   const doc = await hosted(
     '<p id="out"></p>' +

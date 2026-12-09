@@ -3406,6 +3406,28 @@ function obliqueAngle(value: string, ctx: UnitContext): number | null {
 /** The words `font-synthesis` takes. */
 const SYNTHESIS_KINDS = /^(?:weight|style|oblique-only|small-caps|position)$/;
 
+/** What `appearance` takes (CSS UI 4, 7.2): `none`, `auto`, and the
+ *  compatibility keywords, `<compat-special>` and `<compat-auto>`, each of
+ *  which a page reads back as it wrote it. Every other control part's name
+ *  Chromium, Gecko and WebKit once took (`push-button`, `sliderthumb-
+ *  horizontal`) is no value, which drops its declaration (WPT's
+ *  appearance-cssom-001). */
+export const APPEARANCE_KEYWORDS: ReadonlySet<string> = new Set([
+  'none',
+  'auto',
+  'textfield',
+  'menulist-button',
+  'searchfield',
+  'textarea',
+  'checkbox',
+  'radio',
+  'menulist',
+  'listbox',
+  'meter',
+  'progress-bar',
+  'button',
+]);
+
 /** The standard name of a property a `-webkit-` alias names, which a
  *  `random()`'s key is of (`random.ts`): `-webkit-animation-delay` is
  *  `animation-delay`. Any other name as it is. */
@@ -3542,6 +3564,28 @@ export function applyDeclaration(
     if (mark === null || color === null) return;
     applyDeclaration(style, parent, 'text-emphasis-style', mark, ctx);
     applyDeclaration(style, parent, 'text-emphasis-color', color, ctx);
+    return;
+  }
+  // `overscroll-behavior` (CSS Overscroll Behavior 1, 3): one keyword for
+  // both axes or one each, across then down, or none of it where a part
+  // is no value of an axis's
+  if (name === 'overscroll-behavior') {
+    const bare = value.replace(/\s*!\s*important$/i, '').trim();
+    const parts =
+      /^(?:inherit|initial|unset|revert|revert-layer|revert-rule)$/i.test(bare)
+        ? [bare]
+        : splitValue(bare);
+    if (parts.length < 1 || parts.length > 2) return;
+    const axis = PASSIVE['overscroll-behavior-x'];
+    if (parts.length === 2 && parts.some((p) => axis.take(p) === null)) return;
+    applyDeclaration(style, parent, 'overscroll-behavior-x', parts[0], ctx);
+    applyDeclaration(
+      style,
+      parent,
+      'overscroll-behavior-y',
+      parts[1] ?? parts[0],
+      ctx,
+    );
     return;
   }
   // `offset` (CSS Motion Path 1, 4): its five longhands, each set back
@@ -4181,9 +4225,10 @@ export function applyDeclaration(
     case '-webkit-appearance':
     case '-moz-appearance': {
       // every keyword but `none` is some control's own look, which is the
-      // only other thing this engine has
+      // only other thing this engine has; a keyword of no grammar's is no
+      // value (`APPEARANCE_KEYWORDS`)
       const v = value.trim().toLowerCase();
-      if (/^[a-z-]+$/.test(v)) {
+      if (APPEARANCE_KEYWORDS.has(v)) {
         style.appearance = v === 'none' ? 'none' : 'auto';
         style.appearanceText = v;
       }
@@ -12160,6 +12205,18 @@ const LOGICAL: Record<string, Logical> = (() => {
     kind: 'size',
     physical: 'overflow-y',
     vertical: 'overflow-x',
+  };
+  // and what a scroll does past the edge of an axis (CSS Overscroll
+  // Behavior 1, 3.1)
+  out['overscroll-behavior-inline'] = {
+    kind: 'size',
+    physical: 'overscroll-behavior-x',
+    vertical: 'overscroll-behavior-y',
+  };
+  out['overscroll-behavior-block'] = {
+    kind: 'size',
+    physical: 'overscroll-behavior-y',
+    vertical: 'overscroll-behavior-x',
   };
   for (const block of ['start', 'end'] as const) {
     for (const inline of ['start', 'end'] as const) {

@@ -672,6 +672,8 @@ test("a legacy name alias is its property's under either name, and written under
     ['-webkit-order', 'order'],
     ['grid-gap', 'gap'],
     ['grid-row-gap', 'row-gap'],
+    // and CSS UI 4, 7.2.2's, which WPT's webkit-appearance-* hold to it
+    ['-webkit-appearance', 'appearance'],
   ];
   const page = await scriptedPage(
     `<div id="e"></div><script>
@@ -698,6 +700,43 @@ test("a legacy name alias is its property's under either name, and written under
       old,
     ),
   );
+});
+
+test("appearance takes its grammar's keywords alone, under every name a page writes it", async () => {
+  // CSS UI 4, 7.2: `none`, `auto` and the compatibility keywords; a control
+  // part's name an engine once took is no value, and drops its declaration
+  // from a block and from a sheet (WPT's appearance-cssom-001)
+  const values = ['none', 'button', 'menulist-button', 'push-button', 'caret'];
+  const page = await scriptedPage(
+    `<style id="sheet">#s { appearance: none; -webkit-appearance: push-button; }</style>
+    <button id="b">b</button><button id="s">s</button><script>
+    var b = document.getElementById('b');
+    var out = ${JSON.stringify(values)}.map(function (v) {
+      b.removeAttribute('style');
+      b.style.setProperty('-webkit-appearance', v);
+      return [b.style.webkitAppearance, b.style.WebkitAppearance,
+        b.style.appearance, getComputedStyle(b).appearance];
+    });
+    out.push(getComputedStyle(document.getElementById('s')).appearance);
+    out.push(document.getElementById('sheet').sheet.cssRules[0].style.cssText);
+    console.log('out ' + JSON.stringify(out));</script>`,
+  );
+  const out = JSON.parse(await page.until('out'));
+  page.result.unmount();
+  assert.deepEqual(out, [
+    ['none', 'none', 'none', 'none'],
+    ['button', 'button', 'button', 'button'],
+    [
+      'menulist-button',
+      'menulist-button',
+      'menulist-button',
+      'menulist-button',
+    ],
+    ['', '', '', 'auto'],
+    ['', '', '', 'auto'],
+    'none',
+    'appearance: none;',
+  ]);
 });
 
 test("a property a block declares twice is its once, by the last declaration, but a normal one never takes an important one's place", async () => {

@@ -207,6 +207,11 @@ interface Queued {
    *  module, or a script with a source and `defer`, neither `async`): what
    *  its attributes say as it is prepared, whatever they come to say. */
   deferred?: boolean;
+  /** What preparing a script does, in its place among the parse's
+   *  scripts, where that waits for those before it (`_preparedLater`): an
+   *  import map's or a speculation rule set's, which run nothing, or an
+   *  inline module's, whose graph is fetched. */
+  prepare?: () => void;
 }
 
 /** A module's fetch options as this runner hands them to the engine, which
@@ -1131,30 +1136,37 @@ export class ScriptRunner {
         }, 0);
         return;
       }
-      // held to the document's policies as any inline script is (step 19)
-      this.host.cspScan(request.element);
-      if (
-        !this.host.csp.inline(
-          'script',
-          request.text,
-          this.host.nonceOf(request.element),
-          request.element,
-          { sourceFile: this.host.url },
-        )
-      ) {
-        return;
-      }
-      if (rules) {
-        const error = this.host.addSpeculationRules(
-          request.element,
-          request.text,
-        );
-        if (error !== null) {
-          this._options.log('warn', `speculation rules: ${error}`);
+      const register = (): void => {
+        // held to the document's policies as any inline script is (step 19)
+        this.host.cspScan(request.element);
+        if (
+          !this.host.csp.inline(
+            'script',
+            request.text,
+            this.host.nonceOf(request.element),
+            request.element,
+            { sourceFile: this.host.url },
+          )
+        ) {
+          return;
         }
-        return;
-      }
-      this.engine.importMap(request.text, this.host.documentBaseUrl());
+        if (rules) {
+          const error = this.host.addSpeculationRules(
+            request.element,
+            request.text,
+          );
+          if (error !== null) {
+            this._options.log('warn', `speculation rules: ${error}`);
+          }
+          return;
+        }
+        this.engine.importMap(request.text, this.host.documentBaseUrl());
+      };
+      // the parser prepares it once the scripts before it that block the
+      // parser have run, which in a document parsed whole before its
+      // scripts run — a frame's — is in the pass after the parse, in its
+      // place: a `<base>` a script before it put in is its map's base
+      if (!this._preparedLater(request, register)) register();
       return;
     }
     // a browser with modules runs no `nomodule` script (HTML 4.12.1), nor
@@ -1203,13 +1215,19 @@ export class ScriptRunner {
     };
     // an inline module's graph is fetched as it is prepared (HTML 4.12.1.1,
     // step 33.2), so what it imports is resolved before an import map that
-    // comes after it, which then cannot change it
+    // comes after it, which then cannot change it — and prepared, as an
+    // import map is, once the scripts before it that block the parser have
+    // run, with the base they leave it
     if (module && request.src === null) {
-      this.engine.prepareInline(
-        request.text,
-        queued.base,
-        inlineAt(request.element),
-      );
+      const prepare = (): void => {
+        queued.base = this.host.documentBaseUrl();
+        this.engine.prepareInline(
+          request.text,
+          queued.base,
+          inlineAt(request.element),
+        );
+      };
+      if (!this._preparedLater(request, prepare)) prepare();
     }
     if (request.src) {
       queued.base = request.src;
@@ -1250,6 +1268,29 @@ export class ScriptRunner {
         .then((code) => this._run(queued, code))
         .finally(() => this._delayed());
     }
+  }
+
+  /**
+   * Whether a script's preparation waits for the scripts before it that
+   * block the parser (HTML 13.2.6.4.8): in a document parsed whole before
+   * its scripts run — a frame's — the parser met it before they had run,
+   * so what preparing it does goes in the parse's list in its place, run
+   * in the pass after the parse. In a parse that yields, they have run,
+   * and one a page's script put in waits for none of them.
+   */
+  private _preparedLater(request: ScriptRequest, prepare: () => void): boolean {
+    if (this._parsed || !parserDocumentOf(request.element)) return false;
+    if (!this._queue.some((q) => !q.deferred)) return false;
+    this._queue.push({
+      request,
+      source: Promise.resolve(null),
+      module: false,
+      muted: false,
+      prepared: this.host.document,
+      base: '',
+      prepare,
+    });
+    return true;
   }
 
   /** The scripts fetched or waiting to run outside the parse's own list,
@@ -1365,6 +1406,10 @@ export class ScriptRunner {
         if (this._disposed) return;
       }
       for (const queued of group) {
+        if (queued.prepare) {
+          queued.prepare();
+          continue;
+        }
         const code = await queued.source;
         if (this._disposed) return;
         await this._unblocked(queued);
