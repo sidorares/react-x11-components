@@ -1215,14 +1215,19 @@ test('groove and ridge are two bands, inset and outset one, lit from the top lef
   const shadow = 'rgba(171, 171, 171, 1)';
   const of = (y0: number, y1: number) =>
     fills.filter((f) => f.y >= y0 && f.y < y1 && f.w > 0).map((f) => f.style);
-  // the groove: its top's outer band in shadow and its inner band lit, its
-  // bottom's the other way round — eight bands in all
+  // the groove: its four corners laid first, each in the outer shade of the
+  // side drawn first there, then its top's outer band in shadow and its
+  // inner band lit, its bottom's the other way round — eight bands in all
   const groove = of(0, 36);
-  assert.strictEqual(groove.length, 8);
-  assert.deepStrictEqual(groove.slice(0, 2), [shadow, lit]);
-  // the outset: a band a side, the top and the left lit
+  assert.strictEqual(groove.length, 12);
+  assert.deepStrictEqual(groove.slice(4, 6), [shadow, lit]);
+  // the outset: its corners, the top's two lit and the bottom's two in
+  // shadow, then a band a side, the top and the left lit
   const outset = of(36, 72);
-  assert.deepStrictEqual(outset, [lit, shadow, shadow, lit]);
+  assert.deepStrictEqual(outset, [
+    ...[lit, lit, shadow, shadow],
+    ...[lit, shadow, shadow, lit],
+  ]);
 });
 
 metric(
@@ -3088,3 +3093,64 @@ test("a corner's radius part of the way between two is no less than nothing", ()
     [30, 0, 0, 0],
   );
 });
+
+metric(
+  "an inset or outset border in a vertical writing mode is lit on the page's top and left",
+  async () => {
+    // CSS Backgrounds 3, 4.2, as all three engines shade them (WPT's
+    // table-cell-valign-001): a box laid out in a vertical flow's frame is
+    // drawn turned with it, and its own top was shaded at the page's right
+    const { result } = await render(
+      '<style>body{margin:0}' +
+        '.b{width:20px;height:20px;border:4px outset rgb(0,128,0)}</style>' +
+        '<div style="writing-mode:vertical-lr"><div class="b"></div></div>' +
+        '<div style="height:20px"></div>' +
+        '<table style="writing-mode:vertical-rl;border:4px inset rgb(0,128,0);' +
+        'border-spacing:0"><tr><td style="width:20px;height:20px;padding:0">' +
+        '</td></tr></table>',
+    );
+    const at = async (x: number, y: number) =>
+      [...(await pixelsIn(result.ctx, { x, y, width: 1, height: 1 }))]
+        .slice(0, 3)
+        .join(',');
+    // the box in the frame, 28px across, at the page's corner
+    const top = await at(14, 1);
+    const left = await at(1, 14);
+    const bottom = await at(14, 26);
+    const right = await at(26, 14);
+    assert.notStrictEqual(top, bottom, 'two shades');
+    assert.strictEqual(left, top, 'outset: the left lit as the top is');
+    assert.strictEqual(right, bottom, 'and the right shadowed as the bottom');
+    // and a vertical table's own borders, which its frame draws
+    const y = 48;
+    assert.strictEqual(
+      await at(1, y + 14),
+      await at(14, y + 1),
+      'inset: the left shadowed as the top is',
+    );
+    assert.strictEqual(await at(26, y + 14), await at(14, y + 26));
+    assert.notStrictEqual(await at(14, y + 1), await at(14, y + 26));
+  },
+);
+
+metric(
+  "a 3D border's corner keeps what is under it out where its sides meet",
+  async () => {
+    // two antialiased halves of a corner's pixel let a quarter of the
+    // background through them: red showed at each corner of an inset cell
+    // over a background (WPT's table-cell-valign-003)
+    const { result } = await render(
+      '<style>body{margin:0}</style><div style="width:20px;height:20px;' +
+        'background:rgb(255,0,0);border:1px inset rgb(0,128,0)"></div>',
+    );
+    for (const [x, y] of [
+      [21, 0],
+      [0, 21],
+      [0, 0],
+      [21, 21],
+    ]) {
+      const [red] = await pixelsIn(result.ctx, { x, y, width: 1, height: 1 });
+      assert.strictEqual(red, 0, `no red at ${x},${y}`);
+    }
+  },
+);
