@@ -655,6 +655,28 @@ test('::first-letter takes the letter and the punctuation around it', async () =
   }
 });
 
+test("::first-letter takes Dutch's ij as one letter, by the language the text is in", async () => {
+  // CSS Pseudo 4, 2.4 (WPT's first-letter-digraph): `ij` and `IJ`, and not
+  // `Ij`, in Dutch by any region, whoever's `lang` it is; in any other
+  // language the `i` alone
+  const letters = async (body: string) =>
+    (
+      await firstLetters('<style>p::first-letter{color:green}</style>' + body)
+    ).map((l) => l.text);
+  assert.deepStrictEqual(
+    await letters(
+      '<div lang="nl"><p>IJsselmeer</p><p>ijsselmeer</p>' +
+        '<p>\u201cIJssel\u201d</p><p>Ijotalen</p></div>' +
+        '<p lang="nl-SR">IJssel</p>',
+    ),
+    ['IJ', 'ij', '\u201cIJ', 'I', 'IJ'],
+  );
+  assert.deepStrictEqual(
+    await letters('<p lang="en">IJsselmeer</p><p>ijssel</p>'),
+    ['I', 'i'],
+  );
+});
+
 test('::first-letter is not found past a break or an inline-block', async () => {
   const css = '<style>p::first-letter{color:green}</style>';
   assert.deepStrictEqual(await firstLetters(css + '<p><br>Two</p>'), []);
