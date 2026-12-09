@@ -265,8 +265,18 @@ when:
   `back_forward` for a step through the history, and `navigate` for
   anything else. Its `domInteractive`, `domContentLoadedEvent…`,
   `domComplete` and `loadEvent…` are when its parse and its load got
-  there. The network's times and sizes are 0, since no host says them. A
-  frame whose document has no realm of its own has a `performance` of its
+  there.
+  Its fetch's times and sizes are what the host timed the fetch that
+  brought the document at (`HtmlScripts.navigationTiming`, which
+  `HtmlNetwork`'s `document` and `html` answer as `timing`), read as a
+  resource timing entry's are; its redirects are counted and timed only
+  where every one was of the document's origin.
+  A host that says nothing leaves them 0, and so does a frame's document,
+  which no host fetch of the page's is.
+  `performance.timing` is the one legacy `PerformanceTiming`, each time the
+  entry's since the epoch, and `performance.toJSON()` holds it and
+  `performance.navigation` by their own `toJSON`.
+  A frame whose document has no realm of its own has a `performance` of its
   own, whose navigation entry is its document's and whose marks and
   measures are the page's.
 - **What a document fetches over HTTP is a resource timing entry**

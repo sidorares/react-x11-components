@@ -676,6 +676,11 @@ export interface DocumentResponse {
   /** It is a prefetch's response (`HtmlNetwork.prefetch`), which a page's
    *  navigation timing says (`deliveryType`). */
   prefetched?: boolean;
+  /** What its fetch was timed at, on the clock a page reads, for the
+   *  document's navigation entry (`HtmlScripts.navigationTiming`): each hop
+   *  as it was sent and answered, and the end of its body as that is read.
+   *  Absent where it went to no network. */
+  timing?: ResourceClock;
 }
 
 /** What a page's speculation rules ask to be prefetched
@@ -2371,6 +2376,7 @@ export class HtmlNetwork {
     this._sent(id);
     let response: ResponseLike;
     const redirects: HtmlDocumentHop[] = [];
+    const clock: ResourceClock = { start: timingNow(), hops: [] };
     const initiator =
       options.initiator !== undefined
         ? options.initiator
@@ -2385,6 +2391,7 @@ export class HtmlNetwork {
           body: posting ? post.body : undefined,
           signal: AbortSignal.any([signal, stall.signal]),
           headers,
+          clock,
         },
         {
           credentials: 'include',
@@ -2429,9 +2436,16 @@ export class HtmlNetwork {
       size: Number(response.headers.get('content-length')) || null,
       headers: [...response.headers.entries()],
       redirects,
-      body: this._observed(id, arriving(bodyOf(response, MAX_DOCUMENT), stall)),
-      whole: this._observed(id, arriving(bodyOf(response, Infinity), stall)),
+      body: timedBody(
+        this._observed(id, arriving(bodyOf(response, MAX_DOCUMENT), stall)),
+        clock,
+      ),
+      whole: timedBody(
+        this._observed(id, arriving(bodyOf(response, Infinity), stall)),
+        clock,
+      ),
       hold: stall.hold,
+      timing: clock,
     };
   }
 
@@ -3137,6 +3151,8 @@ export class HtmlNetwork {
     redirects: HtmlDocumentHop[];
     /** It came from a prefetch (`HtmlScripts.prefetched`). */
     prefetched: boolean;
+    /** What its fetch was timed at (`HtmlScripts.navigationTiming`). */
+    timing?: ResourceClock;
   }> {
     const signal = options.signal ?? new AbortController().signal;
     const from = options.source;
@@ -3175,6 +3191,7 @@ export class HtmlNetwork {
       headers: response.headers ?? [],
       redirects: response.redirects ?? [],
       prefetched: response.prefetched === true,
+      ...(response.timing && { timing: response.timing }),
     };
   }
 
@@ -4265,6 +4282,24 @@ function stallTimer(ms: number): {
       timer = null;
     },
   };
+}
+
+/** A body, its end stamped on `clock` as it is read to there, with how many
+ *  bytes it came to. */
+async function* timedBody(
+  body: AsyncIterable<Uint8Array>,
+  clock: ResourceClock,
+): AsyncIterable<Uint8Array> {
+  let bytes = 0;
+  try {
+    for await (const chunk of body) {
+      bytes += chunk.length;
+      yield chunk;
+    }
+  } finally {
+    clock.end ??= timingNow();
+    clock.bytes = bytes;
+  }
 }
 
 /** A body, each chunk of it telling `stall` that something arrived, and

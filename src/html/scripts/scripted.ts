@@ -340,6 +340,14 @@ export interface HtmlScripts {
    */
   prefetched?: boolean;
   /**
+   * What the fetch that brought the document was timed at, on the clock a
+   * page reads, for its navigation entry: when each request on the way was
+   * sent and answered and when the body ended (`HtmlNetwork`'s `document`
+   * and `html` answer it as `timing`). Default: none, and the entry says 0
+   * of the fetch.
+   */
+  navigationTiming?: ResourceClock;
+  /**
    * The document that sent the window to this one, as `navigate` handed it,
    * where the host loads the document for a page (`HtmlNavigationSource`): a
    * text directive in its URL is scrolled into view as it loads only behind
@@ -1028,6 +1036,7 @@ export function useScriptedHtml(
     headers: config.headers ?? props.headers,
     redirects: config.redirects,
     prefetched: config.prefetched,
+    navigationTiming: config.navigationTiming,
     sentBy: config.sentBy,
     popups: config.popups,
     popup: config.popup ?? null,

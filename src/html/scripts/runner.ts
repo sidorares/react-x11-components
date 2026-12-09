@@ -63,6 +63,7 @@ import { reportEndpointsOf } from './csp-host.js';
 import { SB_ORIGIN, sandboxOfPolicy } from './sandbox.js';
 import { referrerPolicyOf, referrerPolicyOfHeaders } from '../referrer.js';
 import { serverTimingOf } from '../resource-timing.js';
+import type { ResourceClock } from '../resource-timing.js';
 import { integrityMatches } from './integrity.js';
 import { PageWorkers } from './workers.js';
 import { registryOf } from './sw-registry.js';
@@ -149,6 +150,8 @@ export interface ScriptsOptions extends Omit<
   redirects?: DocumentHop[];
   /** It came from a prefetch (`HtmlScripts.prefetched`). */
   prefetched?: boolean;
+  /** What its fetch was timed at (`HtmlScripts.navigationTiming`). */
+  navigationTiming?: ResourceClock;
   /** The document that sent the window to it (`HtmlScripts.sentBy`). */
   sentBy?: HtmlNavigationSource;
   /** A script ran past the timeout and was stopped. */
@@ -397,6 +400,7 @@ export class ScriptRunner {
     if (refresh) this.host.refresh = refresh[1];
     this.host.serverTiming = serverTimingOf(headers);
     this.host.prefetched = _options.prefetched === true;
+    this.host.navigationTiming = _options.navigationTiming ?? null;
     // what the session reads of the document as it is left: its entries'
     // URLs are none of the next document's where this says no path
     if (arrival) {
