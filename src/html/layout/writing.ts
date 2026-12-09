@@ -30,7 +30,9 @@ import { COLUMN_PIECES, columned } from './boxes.js';
 import type { BoxShadow, ComputedStyle, WritingMode } from '../css/style.js';
 import { copyStyle, INLINE_BEFORE_ABSOLUTE } from '../css/style.js';
 import { AUTO } from '../css/values.js';
-import type { TransformFunction } from '../css/transform.js';
+import type { Len } from '../css/values.js';
+import type { Matrix, Primitive, TransformFunction } from '../css/transform.js';
+import { lift, multiply4 } from '../css/transform3d.js';
 import { mapAnchorCalls } from '../css/anchor.js';
 import type {
   AnchorInset,
@@ -550,6 +552,7 @@ export function framedStyle(
   if (style.textShadow) {
     out.textShadow = style.textShadow.map((s) => turned(s, up));
   }
+  turnTransforms(style, out, up);
   turnAnchoring(style, out, mode);
   return out;
 }
@@ -631,6 +634,108 @@ function turned(shadow: BoxShadow, up: boolean): BoxShadow {
   return up
     ? { ...shadow, x: -shadow.y, y: shadow.x }
     : { ...shadow, x: shadow.y, y: -shadow.x };
+}
+
+/**
+ * A box's own transforms in the frame's axes (CSS Writing Modes 4, 7.1:
+ * they are physical): the frame draws the box through its turn, so a
+ * transform kept as written was the page's turned with it, and a
+ * `translateY()` in a vertical flow moved the box across the page. Each
+ * function is the page's taken through the turn and back — what the
+ * frame's matrix `R` makes of `M` is `R⁻¹ M R` — written as the function
+ * that is, so that a percentage in a translation is still of the side of
+ * the box it was of: the page's width is the frame's height. And the
+ * origin they are about is the same point of the box.
+ */
+function turnTransforms(
+  style: ComputedStyle,
+  out: ComputedStyle,
+  up: boolean,
+): void {
+  if (style.transform) {
+    out.transform = style.transform.map((fn) => turnedFunction(fn, up));
+  }
+  if (style.translate) {
+    const [x, y, z] = style.translate;
+    out.translate = up ? [negated(y), x, z] : [y, negated(x), z];
+  }
+  if (style.rotate) out.rotate = turnedPrimitive(style.rotate, up);
+  if (style.scale) {
+    const [x, y, z] = style.scale;
+    out.scale = [y, x, z];
+  }
+  // the point of the box the origin is, from the frame's top left: the
+  // frame's top is the page's right where it turns clockwise, its left
+  // where it turns the other way
+  const [ox, oy] = style.transformOrigin;
+  out.transformOrigin = up ? [fromFarEnd(oy), ox] : [oy, fromFarEnd(ox)];
+}
+
+/** The frame's quarter turns as matrices, and each one's way back. */
+const CLOCKWISE_M: Matrix = [0, 1, -1, 0, 0, 0];
+const ANTICLOCKWISE_M: Matrix = [0, -1, 1, 0, 0, 0];
+
+function turnedFunction(fn: TransformFunction, up: boolean): TransformFunction {
+  if ('by' in fn) {
+    const [x, y] = fn.by;
+    return { ...fn, by: up ? [negated(y), x] : [y, negated(x)] };
+  }
+  const prim = fn.fn ? { fn: turnedPrimitive(fn.fn, up) } : {};
+  if ('matrix' in fn) {
+    // the linear part is the same through either turn; the translation is
+    // the page's turned back
+    const [a, b, c, d, e, f] = fn.matrix;
+    return {
+      matrix: [d, -c, -b, a, up ? -f : f, up ? e : -e],
+      ...prim,
+    };
+  }
+  const turn = up ? ANTICLOCKWISE_M : CLOCKWISE_M;
+  const back = up ? CLOCKWISE_M : ANTICLOCKWISE_M;
+  return {
+    solid: multiply4(lift(back), multiply4(fn.solid, lift(turn))),
+    ...prim,
+  };
+}
+
+function turnedPrimitive<T extends Primitive>(p: T, up: boolean): T;
+function turnedPrimitive(p: Primitive, up: boolean): Primitive {
+  switch (p.kind) {
+    case 'scale':
+      return { ...p, x: p.y, y: p.x };
+    case 'skew':
+      return { ...p, x: -p.y, y: -p.x };
+    case 'rotate3d':
+      // a turn about an axis in the page is about that axis in the frame
+      return up ? { ...p, x: -p.y, y: p.x } : { ...p, x: p.y, y: -p.x };
+    default:
+      // a turn in the plane, and a perspective, are the same either way
+      return p;
+  }
+}
+
+/** A length the other way. */
+function negated(len: Len): Len {
+  if (typeof len === 'number') return -len;
+  if (len === AUTO) return len;
+  if (len.of) {
+    return {
+      ...len,
+      of: { max: !len.of.max, args: len.of.args.map(negated) },
+    };
+  }
+  return len.px === undefined
+    ? { ...len, pct: -len.pct }
+    : { ...len, pct: -len.pct, px: -len.px };
+}
+
+/** A length from the far end of what it is a length along: `100%` less it.
+ *  A `min()` or a `max()` of a percentage, which no `Pct` says less from,
+ *  is left as it is. */
+function fromFarEnd(len: Len): Len {
+  if (typeof len === 'number') return { pct: 100, px: -len };
+  if (len === AUTO || len.of) return len;
+  return { pct: 100 - len.pct, px: -(len.px ?? 0) };
 }
 
 /**

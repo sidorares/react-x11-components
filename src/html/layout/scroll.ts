@@ -41,6 +41,7 @@ import {
 } from './boxes.js';
 import { drawnThrough, mapRect, transformed } from '../css/transform.js';
 import {
+  FRAMES,
   FRAME_ROOTS,
   ROWS_MIRRORED,
   frameTurn,
@@ -174,7 +175,10 @@ export function endOrigins(box: Box): [boolean, boolean] {
     : vertical
       ? rtl !== (style.writingMode === 'sideways-lr')
       : false;
-  const display = style.display;
+  // a vertical flex box in a horizontal flow is a block, the scroll
+  // container, around a frame that is the flex box (`makeFrame`): its
+  // directions are still the root's to read, in the page's axes
+  const display = FRAMES.get(box)?.style.display ?? style.display;
   if (display === 'flex' || display === 'inline-flex') {
     const dir = style.flexDirection;
     const row = dir === 'row' || dir === 'row-reverse';
@@ -688,7 +692,11 @@ function frameBounds(
 
 /** The rectangle around `boxes` and all they hold, in the axes they are
  *  laid out in, but for what a box among them clips; null for nothing. */
-function subtreeBounds(boxes: readonly Box[]): {
+function subtreeBounds(
+  boxes: readonly Box[],
+  /** A box measured as its matrix leaves it: the one a caller maps. */
+  unturned: Box | null = null,
+): {
   x: number;
   y: number;
   width: number;
@@ -719,6 +727,24 @@ function subtreeBounds(boxes: readonly Box[]): {
       x2 = Math.max(x2, at.x + at.width);
       y2 = Math.max(y2, at.y + at.height);
       continue;
+    }
+    // a box drawn through a matrix reaches where the matrix draws it and
+    // all it holds, as it does in no frame (`reachOf`): in a frame, its
+    // matrix is in the frame's axes (`turnTransforms`)
+    if (box !== unturned && hasRect(box) && drawnThrough(box.style)) {
+      const m = placedMatrix(box);
+      if (m) {
+        const inner = subtreeBounds([box], box);
+        const at =
+          inner && mapRect(m, inner.x, inner.y, inner.width, inner.height);
+        if (at && Number.isFinite(at.x) && Number.isFinite(at.y)) {
+          x1 = Math.min(x1, at.x);
+          y1 = Math.min(y1, at.y);
+          x2 = Math.max(x2, at.x + at.width);
+          y2 = Math.max(y2, at.y + at.height);
+        }
+        continue;
+      }
     }
     if (hasRect(box)) {
       x1 = Math.min(x1, box.x);
