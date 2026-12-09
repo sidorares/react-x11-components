@@ -10862,9 +10862,14 @@ export class DomHost {
       // a scroll container in the document: where it is scrolled to, how
       // far it can be and its scrollport, in CSS pixels, or '' for an
       // element that is none (`HtmlHandle.scrollState`)
+      // in the element's own CSS pixels, with its effective zoom taken off,
+      // as its offsets are (CSS Viewport 1, 5: a scroller `zoom: 4` scrolls
+      // as far, and is as wide, as one with none)
       case 'scrollState': {
         this.flush();
-        const s = this._handle.scrollState(this._element(a));
+        const el = this._element(a);
+        const s = this._handle.scrollState(el);
+        const z = this._zoomOf(el);
         return s
           ? [
               s.x,
@@ -10875,14 +10880,27 @@ export class DomHost {
               s.clientHeight,
               s.clientTop,
               s.clientLeft,
-            ].join(',')
+            ]
+              .map((v) => v / z)
+              .join(',')
           : '';
       }
       case 'clientBox': {
         this.flush();
-        const r = this._handle.clientBox?.(this._element(a));
+        const el = this._element(a);
+        const r = this._handle.clientBox?.(el);
+        const z = this._zoomOf(el);
         return r
-          ? `${r.width},${r.height},${r.top},${r.left},${r.scrollWidth ?? r.width},${r.scrollHeight ?? r.height}`
+          ? [
+              r.width,
+              r.height,
+              r.top,
+              r.left,
+              r.scrollWidth ?? r.width,
+              r.scrollHeight ?? r.height,
+            ]
+              .map((v) => v / z)
+              .join(',')
           : '';
       }
       // `checkVisibility`, by whether to ask the opacity and the visibility
@@ -10918,16 +10936,21 @@ export class DomHost {
       }
       case 'scrollElement': {
         this.flush();
-        this._fragmentOwed.delete(this._ownerOf(this._element(a)));
-        const x = typeof b === 'number' && Number.isFinite(b) ? b : undefined;
-        const y = typeof c === 'number' && Number.isFinite(c) ? c : undefined;
+        const el = this._element(a);
+        this._fragmentOwed.delete(this._ownerOf(el));
+        // a page's offsets are the element's own CSS pixels (`scrollState`)
+        const z = this._zoomOf(el);
+        const x =
+          typeof b === 'number' && Number.isFinite(b) ? b * z : undefined;
+        const y =
+          typeof c === 'number' && Number.isFinite(c) ? c * z : undefined;
         const to = this._handle.scrollElementTo(
-          this._element(a),
+          el,
           { x, y },
           d === true,
           typeof d === 'number' ? this._element(d) : null,
         );
-        return to ? `${to.x},${to.y}` : '';
+        return to ? `${to.x / z},${to.y / z}` : '';
       }
       case 'scrollTo': {
         // where the root makes the viewport a snap container, where the
@@ -14113,6 +14136,14 @@ export class DomHost {
       }
       this._imageDrawn(el)?.askImage?.(el);
     }
+  }
+
+  /** An element's effective zoom (CSS Viewport 1, 5.3), which what a page
+   *  reads of its box in its own CSS pixels is divided by: 1 where the
+   *  handle cannot say. */
+  private _zoomOf(el: Element): number {
+    const z = this._handle.effectiveZoom?.(el) ?? 1;
+    return z > 0 && Number.isFinite(z) ? z : 1;
   }
 
   /**
