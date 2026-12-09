@@ -2193,3 +2193,19 @@ test("an event handler content attribute is not compiled in a document whose san
   );
   assert.equal(await until(s, 'handlers'), 'false,false,1');
 });
+
+test("a script written into a frame's about:blank runs with no close, as Kraken's driver writes its tests", async () => {
+  // Kraken's driver calls `open()` and `write()` and names `close` with no
+  // call: a browser runs what `write` closes as it is written, so the test
+  // reports to the page and the driver goes on to the next
+  const s = await scene(
+    `<iframe id=f></iframe>${script(`
+      window.recordResult = (n) => console.log('recorded', n);
+      const f = document.getElementById('f');
+      f.contentDocument.open();
+      f.contentDocument.write("<body><script>var t = 7;<\\/script><script>parent.recordResult(t);<\\/script>");
+      f.contentDocument.close;
+    `)}`,
+  );
+  assert.equal(await until(s, 'recorded'), '7');
+});

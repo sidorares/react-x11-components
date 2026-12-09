@@ -31734,6 +31734,9 @@ export function installDom(
     /** Whether what is written since `open` goes to the host's parser of
      *  the document (`frameWrite`): undefined until the first write asks. */
     declare _parsing: boolean | undefined;
+    /** Counts `open`s of a frame's document whose writing ends with its
+     *  task where nothing closed it, so a microtask ends only its own. */
+    declare _writeSerial: number | undefined;
     /** Where the document is in its life as a navigation leaves it (HTML
      *  7.4.2.4, "unload a document"): its `pageshow` told and no
      *  `pagehide` since ("page showing"), its visibility, how many of the
@@ -32467,8 +32470,22 @@ export function installDom(
         // the scripts it closes (`DomHost._frameWrite`), where the host
         // has one for it; else its markup is taken whole at `close`
         if (this._parsing !== false) {
-          this._parsing = call('frameWrite', this._id, text) === true;
+          const parsed = call('frameWrite', this._id, text);
+          this._parsing = parsed === true;
           if (this._parsing) return;
+          // one that takes a realm of its own as its writing ends runs its
+          // scripts there, which a browser runs as `write` closes them: so
+          // its writing ends with the task that wrote it, where nothing
+          // closed it by then. Kraken's driver names `close` and never
+          // calls it, and every test it wrote into its frame waited for good.
+          if (parsed === 'realm') {
+            const written = (this._writeSerial = (this._writeSerial ?? 0) + 1);
+            queueMicrotask(() => {
+              if (this._writeSerial === written && this._written != null) {
+                this.close();
+              }
+            });
+          }
         }
         this._written += text;
         return;
@@ -32538,6 +32555,7 @@ export function installDom(
       if (this !== document && this._written == null) {
         this._written = '';
         this._parsing = undefined;
+        this._writeSerial = (this._writeSerial ?? 0) + 1;
         // at the address of the document whose script opened it (HTML
         // 8.4.2, "document open steps")
         // where it is fully active, which a frame's document is while its
