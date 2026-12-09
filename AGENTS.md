@@ -5402,6 +5402,22 @@ own document makes — a `location` it sets, a refresh — makes none
 (`_frameSent`). A hop the network follows is known by where it went and no
 headers, so a redirect of another origin passes no timing allow check.
 
+**What the document's response preloads in its `Link` header is a
+`<link>` that is in no document** (`_headerLinks`, `link-header.ts`, HTML
+4.6.4 "process link headers"): a stand-in for each `rel=preload` link, its
+parameters its attributes and its target resolved against the document's
+URL, which no `<base>` moves, asked for by `_sweep` before anything the
+markup names, so what the markup names takes it as it takes a `<link>`'s.
+Three things are load-bearing. **It is held to the policies the same
+response brings** and no `<meta>`'s, which is not read yet: a nonce it does
+not carry refuses it there, since a runner, which holds every request to
+the document's policies, may not be up at the first sweep. **A frame's view
+is handed its own response's headers** (`headers` in `frames.ts`), or a
+frame's document reads none of this. And **an `imagesrcset` preload, of the
+markup's or the header's, is chosen for the viewport the document is laid
+out in** (`_preloadSets`, from `_update`), never for a width before there is
+one, which chose the narrowest candidate and then the right one as well.
+
 **A paint timing entry is marked by what the host says the document
 painted** (`paint-timing.ts`, `HtmlViewNode.paintTiming`, Paint Timing 1,
 4.1). The realm asks at each rendering opportunity until its first

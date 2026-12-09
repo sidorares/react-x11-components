@@ -65,7 +65,8 @@ import type {
 } from 'react-x11/node';
 import type { DrawnNode, MouseEvent as X11MouseEvent, Rect } from 'react-x11';
 import type { Style } from 'react-x11/style';
-import type { AnyNode, ChildNode, Element, ParentNode } from 'domhandler';
+import { Element } from 'domhandler';
+import type { AnyNode, ChildNode, ParentNode } from 'domhandler';
 import { pointOfUnit, unitOfPoint } from './dom-text.js';
 import { drawnTextOf, renderedText } from './inner-text.js';
 import { accessibleElement } from './accessibility.js';
@@ -723,6 +724,8 @@ import { WebFonts } from './fonts.js';
 import type { DeclaredFace, DocumentFontFace, FontMatch } from './fonts.js';
 import { encodingOf } from './encoding.js';
 import { corsKeyed, corsOfKey, resolveUrl, UrlResolver } from './url.js';
+import { LINK_HEADER_ATTRIBUTES, linksOf } from './link-header.js';
+import { policiesOfHeaders } from './csp.js';
 import type { CorsMode } from './url.js';
 import { originOf } from './scripts/fetch-hops.js';
 import { FRAME_VIEWPORTS } from './frame-viewport.js';
@@ -3779,7 +3782,9 @@ export class HtmlViewNode extends Node {
         });
       }
     }
-    for (const el of facts.resources) {
+    // what the document's response preloads goes first, as it came before
+    // anything the markup names (`_headerLinks`)
+    for (const el of [...this._headerLinks(), ...facts.resources]) {
       const tag = tagOf(el);
       const preload = tag === 'link' ? preloadKind(el) : null;
       const url =
@@ -3819,6 +3824,73 @@ export class HtmlViewNode extends Node {
     }
   }
 
+  /** The document the `Link` header's preloads were read for, and them. */
+  private _headerLinksOf: {
+    document: Document;
+    headers: unknown;
+    links: Element[];
+  } | null = null;
+
+  /**
+   * A stand-in `<link>` for each `rel=preload` link of the `Link` header of
+   * the response the document came in (HTML 4.6.4, "process link headers"),
+   * its parameters its attributes and its target resolved against the
+   * document's URL, which no `<base>` moves. Asked for as the element would
+   * be (`_sweep`), so what the markup names takes it as it takes a
+   * `<link>`'s, and told nothing, as no element waits on one. Read once a
+   * document.
+   */
+  private _headerLinks(): Element[] {
+    const props = this._props();
+    const document = this._source.document;
+    const kept = this._headerLinksOf;
+    if (kept?.document === document && kept.headers === props.headers) {
+      return kept.links;
+    }
+    const links: Element[] = [];
+    const base = props.baseUrl;
+    // held to the policies the same response brings (HTML 4.6.4, the
+    // response's policy container): a `<meta>` is not read yet
+    const policies = policiesOfHeaders(props.headers ?? []).filter(
+      (p) => p.disposition === 'enforce',
+    );
+    const self = base ? originOf(base) : '';
+    for (const { href, params } of linksOf(props.headers ?? [])) {
+      if (
+        !/(?:^|[\t\n\f\r ])preload(?:[\t\n\f\r ]|$)/i.test(params.rel ?? '')
+      ) {
+        continue;
+      }
+      const attribs: Record<string, string> = {};
+      for (const name of LINK_HEADER_ATTRIBUTES) {
+        if (Object.hasOwn(params, name)) attribs[name] = params[name];
+      }
+      attribs.href = base ? resolveUrl(href, base) : href;
+      const link = new Element('link', attribs);
+      const kind = preloadKind(link);
+      if (
+        kind &&
+        policies.length &&
+        !speculationAllowed(
+          policies,
+          {
+            url: attribs.href,
+            destination: kind === 'stylesheet' ? 'style' : kind,
+            nonce: attribs.nonce ?? '',
+            integrity: attribs.integrity ?? '',
+            parserInserted: false,
+          },
+          self,
+        )
+      ) {
+        continue;
+      }
+      links.push(link);
+    }
+    this._headerLinksOf = { document, headers: props.headers, links };
+    return links;
+  }
+
   /** What each `<link rel=preload as=image imagesrcset>` chose, by what it
    *  chose from: chosen once a laid-out viewport, and again only where
    *  what it chooses from changes. */
@@ -3832,7 +3904,10 @@ export class HtmlViewNode extends Node {
    * its CORS mode: its `href`, or the candidate its `imagesrcset` chooses
    * as an `<img>`'s `srcset` would (HTML 4.6.7.12), its `href` among them.
    */
-  private _preloadImageUrl(el: Element): string | null {
+  private _preloadImageUrl(
+    el: Element,
+    at?: { width: number; height: number },
+  ): string | null {
     const cors = preloadCors(el);
     if (!preloadsFromSet(el)) {
       const href = attr(el, 'href');
@@ -3846,16 +3921,35 @@ export class HtmlViewNode extends Node {
     ].join('\u0000');
     const kept = this._preloadChoices.get(el);
     if (kept?.key === key) return kept.url;
+    // chosen for the viewport the document is laid out in, and not for a
+    // width before there is one, which chose the narrowest candidate and
+    // then the right one too: asked from `_update` as it is first laid out
+    // (`_preloadSets`)
+    const width = at?.width ?? this._laidOutWidth;
+    if (!(width > 0)) return null;
     const chosen = this._images.preloadSource(
       el,
-      this._sourceEnv(
-        this._laidOutWidth > 0 ? this._laidOutWidth : this.abs.width || 1,
-        this._viewportHeight(),
-      ),
+      this._sourceEnv(width, at?.height ?? this._viewportHeight()),
     );
     const url = chosen ? corsKeyed(chosen, cors) : null;
-    if (this._laidOutWidth > 0) this._preloadChoices.set(el, { key, url });
+    this._preloadChoices.set(el, { key, url });
     return url;
+  }
+
+  /**
+   * Ask for what each `<link rel=preload as=image imagesrcset>`, of the
+   * markup and of the response's `Link` header, chooses for the viewport the
+   * document is about to be laid out in, where it chose nothing before it.
+   */
+  private _preloadSets(width: number, height: number): void {
+    const facts = this._source.facts();
+    for (const el of [...this._headerLinks(), ...facts.resources]) {
+      if (tagOf(el) !== 'link' || preloadKind(el) !== 'image') continue;
+      if (!preloadsFromSet(el) || this._preloadChoices.has(el)) continue;
+      const url = this._preloadImageUrl(el, { width, height });
+      if (!url) continue;
+      this._resources.request({ url, kind: 'image', element: el }, true);
+    }
   }
 
   /** What each `<link rel=preload>` of a script or a font was last asked
@@ -6603,6 +6697,9 @@ export class HtmlViewNode extends Node {
     // the same each time it is asked.
     const chose = this._choose(target, viewport);
     if (chose || this._imagesOwed.size) this._imagesChosen();
+    // and the preloads that waited for a viewport to choose in, once: what
+    // the markup adds after it is chosen as `_sweep` meets it
+    if (!(this._laidOutWidth > 0)) this._preloadSets(target, viewport);
     let relayout = false;
     if (
       chose &&

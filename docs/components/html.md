@@ -6148,6 +6148,14 @@ The order is HTML's and UI Events', and three places in it are worth knowing:
   is a network error to what takes it as well, which asks again for nothing.
   What the speculative parse asked for and came to nothing is no preload, and
   the element asks for its own.
+- **A `Link` header's `rel=preload` is a `<link rel=preload>`**: the
+  response's headers (`headers`, or `scripts.headers`) are read for them, a
+  frame's included, and each is asked for as the element would be, before
+  anything the markup names, its target resolved against the document's URL.
+  What the markup names takes it.
+  It is held to the policies its own response brings, by its `nonce`.
+  An `imagesrcset` one, as a `<link>`'s, chooses its candidate once the
+  document has a viewport to choose for.
 - **A `<link rel=prefetch>` a script puts in is the document's own
   request**, sent as a `fetch` is, no-cors, and held to its policies at
   each hop, and told by its `load` or its `error`. WPT's security-features

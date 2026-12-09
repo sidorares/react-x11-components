@@ -521,6 +521,10 @@ function FrameDocument({
       document,
       partial: false,
       baseUrl: base ?? url,
+      // the response it came in, which `<Html>` reads what it says of the
+      // document from whether or not its scripts run: its `Link` header's
+      // preloads, its language, its referrer policy
+      headers: seams.headers,
       // its own encoding, which a link's query and a form's are written in
       // (URL's "encoding-parse"), where the page's view has the page's
       charset: host.encodingOfDocument(document),
