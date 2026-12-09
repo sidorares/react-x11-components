@@ -884,6 +884,12 @@ export interface GridTracks {
    *  past their ends: a line an absolutely positioned box names past one is
    *  that end (CSS Grid 2, 9). */
   subgridded?: { cols: boolean; rows: boolean };
+  /** Under size containment, the content size the grid comes to as though
+   *  it held no items (CSS Containment 2, 3.2): its tracks sized with
+   *  nothing in them, and the gaps between, where its
+   *  `contain-intrinsic-size` gives it none (`intrinsicWidth`,
+   *  `finishHeight`). */
+  empty?: { width: number; height: number };
   lanes: {
     cols: [number, number][];
     rows: [number, number][];

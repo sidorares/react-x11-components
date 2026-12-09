@@ -7789,9 +7789,13 @@ function ratioMinimum(
 export const CELL_CONTENT = new WeakMap<Box, number>();
 
 export function finishHeight(box: Box, contentHeight: number): void {
-  // as though it held nothing, under size containment
+  // as though it held nothing, under size containment: but a grid's rows,
+  // which are there with nothing in them (`emptyGrid`)
   if (contained(box, CONTAIN_SIZE)) {
-    contentHeight = intrinsicContained(box, 'height') ?? 0;
+    contentHeight =
+      intrinsicContained(box, 'height') ??
+      (box.style.grid ? GRID_TRACKS.get(box)?.empty?.height : undefined) ??
+      0;
   }
   if (box.kind === 'table-cell') {
     CELL_CONTENT.set(box, contentHeight + box.verticalExtra);
@@ -9817,9 +9821,15 @@ export function intrinsicWidth(
   atWidest?: LayoutContext,
 ): number {
   // under size containment, as though it held nothing: the size
-  // `contain-intrinsic-size` gives it, or none (CSS Containment 2, 3.2)
+  // `contain-intrinsic-size` gives it, or none (CSS Containment 2, 3.2) —
+  // but a grid's tracks, and a multicol container's columns, which are
+  // there with nothing in them
   if (contained(box, CONTAIN_WIDTH)) {
-    return intrinsicContained(box, 'width') ?? columnsWide(box, 0);
+    return (
+      intrinsicContained(box, 'width') ??
+      (box.style.grid ? GRID_TRACKS.get(box)?.empty?.width : undefined) ??
+      columnsWide(box, 0)
+    );
   }
   // a formula wraps nowhere, so it is as wide at its narrowest as at its
   // widest: what its layout came to (`layout/math.ts`)

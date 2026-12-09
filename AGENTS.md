@@ -2719,6 +2719,16 @@ canvas and a frame undrawn, and nothing is mounted over its box
 (`skipsPicture`): a video's player, a frame's document, which goes on
 running unseen.
 
+**A size-contained grid is its tracks with nothing in them** (`emptyGrid`,
+CSS Containment 2, 3.2), and not nothing: its explicit tracks and gaps
+sized with no items, its `contain-intrinsic-size` in their place where it
+gives one.
+That height is the definite one its items are laid out in, its rows'
+percentages of it, and its items still size the tracks they are in, as
+Blink, Gecko and WebKit lay one out.
+**Anything that sizes a size-contained box as though it held nothing reads a
+grid's `GRID_TRACKS` `empty`**, as `intrinsicWidth` and `finishHeight` do.
+
 **An input button the page styles is a `<button>`, not a widget.** One the
 page gives a border, a ground or `appearance: none` (`styledControl`) is
 built as a box with its label in it and drawn by the document, its press
