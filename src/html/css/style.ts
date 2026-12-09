@@ -3544,6 +3544,28 @@ export function applyDeclaration(
     applyDeclaration(style, parent, 'text-emphasis-color', color, ctx);
     return;
   }
+  // `overscroll-behavior` (CSS Overscroll Behavior 1, 3): one keyword for
+  // both axes or one each, across then down, or none of it where a part
+  // is no value of an axis's
+  if (name === 'overscroll-behavior') {
+    const bare = value.replace(/\s*!\s*important$/i, '').trim();
+    const parts =
+      /^(?:inherit|initial|unset|revert|revert-layer|revert-rule)$/i.test(bare)
+        ? [bare]
+        : splitValue(bare);
+    if (parts.length < 1 || parts.length > 2) return;
+    const axis = PASSIVE['overscroll-behavior-x'];
+    if (parts.length === 2 && parts.some((p) => axis.take(p) === null)) return;
+    applyDeclaration(style, parent, 'overscroll-behavior-x', parts[0], ctx);
+    applyDeclaration(
+      style,
+      parent,
+      'overscroll-behavior-y',
+      parts[1] ?? parts[0],
+      ctx,
+    );
+    return;
+  }
   // `offset` (CSS Motion Path 1, 4): its five longhands, each set back
   // where it is not said
   if (name === 'offset') {
@@ -12160,6 +12182,18 @@ const LOGICAL: Record<string, Logical> = (() => {
     kind: 'size',
     physical: 'overflow-y',
     vertical: 'overflow-x',
+  };
+  // and what a scroll does past the edge of an axis (CSS Overscroll
+  // Behavior 1, 3.1)
+  out['overscroll-behavior-inline'] = {
+    kind: 'size',
+    physical: 'overscroll-behavior-x',
+    vertical: 'overscroll-behavior-y',
+  };
+  out['overscroll-behavior-block'] = {
+    kind: 'size',
+    physical: 'overscroll-behavior-y',
+    vertical: 'overscroll-behavior-x',
   };
   for (const block of ['start', 'end'] as const) {
     for (const inline of ['start', 'end'] as const) {

@@ -19,6 +19,7 @@ import {
   fontSpecified,
 } from './font-specified.js';
 import {
+  OVERSCROLL_KEYWORDS,
   PASSIVE,
   offsetComposed,
   offsetLonghands,
@@ -172,11 +173,17 @@ const OVERFLOW_KEYWORDS = new Set([
   'auto',
 ]);
 
+/** What an axis of `overscroll-behavior` takes (CSS Overscroll Behavior
+ *  1, 3). */
+const OVERSCROLL = new Set(OVERSCROLL_KEYWORDS);
+
 const KEYWORD_ONLY: Record<string, ReadonlySet<string>> = {
   'overflow-x': OVERFLOW_KEYWORDS,
   'overflow-y': OVERFLOW_KEYWORDS,
   'overflow-block': OVERFLOW_KEYWORDS,
   'overflow-inline': OVERFLOW_KEYWORDS,
+  'overscroll-behavior-block': OVERSCROLL,
+  'overscroll-behavior-inline': OVERSCROLL,
   overlay: new Set(['none', 'auto']),
   'backface-visibility': new Set(['visible', 'hidden']),
   isolation: new Set(['auto', 'isolate']),
@@ -377,6 +384,16 @@ function overflowAxes(value: string): [string, string] | null {
   return [words[0], words[1] ?? words[0]];
 }
 
+/** `overscroll-behavior`'s two axes, across then down, the one given for
+ *  both where it is alone (CSS Overscroll Behavior 1, 3); null where it is
+ *  none of the shorthand's. */
+function overscrollAxes(value: string): [string, string] | null {
+  const words = splitValue(value.toLowerCase()).filter(Boolean);
+  if (!words.length || words.length > 2) return null;
+  if (!words.every((w) => OVERSCROLL.has(w))) return null;
+  return [words[0], words[1] ?? words[0]];
+}
+
 /** One half of `contain-intrinsic-size`, `auto`? then `none` or a length
  *  that is no negative one, plainly written. */
 const INTRINSIC_HALF =
@@ -552,11 +569,12 @@ export function specifiedValue(
       : listStyleImageSpecified(word, specifiedValue, declarationTaken);
   }
   // `overflow` is one keyword for both axes or one each, and two that say
-  // the same are the one (CSS Overflow 3, 3.1)
-  if (name === 'overflow') {
+  // the same are the one (CSS Overflow 3, 3.1), as `overscroll-behavior` is
+  if (name === 'overflow' || name === 'overscroll-behavior') {
     const word = value.trim();
     if (CSS_WIDE.test(word.toLowerCase())) return undefined;
-    const axes = overflowAxes(word);
+    const axes =
+      name === 'overflow' ? overflowAxes(word) : overscrollAxes(word);
     if (!axes) return null;
     return axes[0] === axes[1] ? axes[0] : axes.join(' ');
   }
@@ -1743,14 +1761,17 @@ export function expandShorthand(
       ['height', sides[1]],
     ];
   }
-  if (name === 'overflow') {
+  if (name === 'overflow' || name === 'overscroll-behavior') {
     const v = value.trim();
     const axes = CSS_WIDE.test(v.toLowerCase())
       ? ([v.toLowerCase(), v.toLowerCase()] as const)
-      : (overflowAxes(v) ?? [value, value]);
+      : ((name === 'overflow' ? overflowAxes(v) : overscrollAxes(v)) ?? [
+          value,
+          value,
+        ]);
     return [
-      ['overflow-x', axes[0]],
-      ['overflow-y', axes[1]],
+      [`${name}-x`, axes[0]],
+      [`${name}-y`, axes[1]],
     ];
   }
   const box = boxLonghands(name, value, specifiedValue);
@@ -1898,9 +1919,9 @@ export function composeShorthand(
     if (CSS_WIDE.test(w) || CSS_WIDE.test(h)) return w === h ? w : '';
     return w === h ? w : `${w} ${h}`;
   }
-  if (name === 'overflow') {
-    const x = longhand('overflow-x');
-    const y = longhand('overflow-y');
+  if (name === 'overflow' || name === 'overscroll-behavior') {
+    const x = longhand(`${name}-x`);
+    const y = longhand(`${name}-y`);
     if (x === null || y === null) return '';
     if (/var\(/i.test(x) || /var\(/i.test(y)) return '';
     if (CSS_WIDE.test(x) || CSS_WIDE.test(y)) return x === y ? x : '';

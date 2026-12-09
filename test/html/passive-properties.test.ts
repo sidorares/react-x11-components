@@ -145,6 +145,95 @@ test('a passive property computes as it was set, an inherited one in the childre
   assert.deepEqual(out, ['auto', 'auto', 'both', 'none', 'auto', 'auto', '']);
 });
 
+nodeTest(
+  'overscroll-behavior is one or two axis keywords, chain among them, set as its longhands and read back as few as say them',
+  () => {
+    // CSS Overscroll Behavior 1, 3 (WPT's css-overscroll-behavior/parsing/
+    // overscroll-behavior-valid and -invalid)
+    for (const [name, bad] of [
+      ['overscroll-behavior', 'normal'],
+      ['overscroll-behavior', '0'],
+      ['overscroll-behavior', 'contain contain contain'],
+      ['overscroll-behavior', 'contain junk'],
+      ['overscroll-behavior-x', 'contain contain'],
+      ['overscroll-behavior-inline', 'normal'],
+      ['overscroll-behavior-block', 'none none'],
+    ]) {
+      assert.equal(specifiedValue(name, bad), null, `${name}: ${bad}`);
+    }
+    for (const name of [
+      'overscroll-behavior-x',
+      'overscroll-behavior-y',
+      'overscroll-behavior-inline',
+      'overscroll-behavior-block',
+    ]) {
+      assert.equal(specifiedValue(name, 'Chain'), 'chain', name);
+    }
+    assert.equal(specifiedValue('overscroll-behavior', 'none NONE'), 'none');
+    assert.equal(
+      specifiedValue('overscroll-behavior', 'chain auto'),
+      'chain auto',
+    );
+    assert.deepEqual(expandShorthand('overscroll-behavior', 'contain'), [
+      ['overscroll-behavior-x', 'contain'],
+      ['overscroll-behavior-y', 'contain'],
+    ]);
+    assert.deepEqual(expandShorthand('overscroll-behavior', 'none auto'), [
+      ['overscroll-behavior-x', 'none'],
+      ['overscroll-behavior-y', 'auto'],
+    ]);
+    const read = (x: string | null, y: string | null) =>
+      composeShorthand('overscroll-behavior', (name) =>
+        name === 'overscroll-behavior-x'
+          ? x
+          : name === 'overscroll-behavior-y'
+            ? y
+            : null,
+      );
+    assert.equal(read('auto', 'auto'), 'auto');
+    assert.equal(read('contain', 'none'), 'contain none');
+    assert.equal(read('contain', null), '');
+  },
+);
+
+test("overscroll-behavior's logical longhands are an axis each by the writing mode, and its shorthand computes as few as say it", async () => {
+  // WPT's css-overscroll-behavior/overscroll-behavior-logical, inheritance
+  // and parsing/overscroll-behavior-computed: the inline axis is across in
+  // a horizontal flow, whatever its direction, and down in a vertical one
+  const logical =
+    'overscroll-behavior-block: contain; overscroll-behavior-inline: none';
+  const page = await scriptedPage(
+    `<div id="h" style="${logical}"><p id="c"></p></div>
+    <div id="v" style="${logical}; writing-mode: vertical-rl"></div>
+    <div id="r" style="${logical}; direction: rtl"></div>
+    <div id="s" style="overscroll-behavior: chain contain"></div>
+    <div id="t" style="overscroll-behavior: none; overscroll-behavior: inherit"></div>
+    <script>
+    var read = (id) => {
+      var s = getComputedStyle(document.getElementById(id));
+      return [s.overscrollBehaviorX, s.overscrollBehaviorY,
+        s.overscrollBehaviorInline, s.overscrollBehaviorBlock,
+        s.overscrollBehavior];
+    };
+    var c = getComputedStyle(document.getElementById('c'));
+    console.log('out ' + JSON.stringify([
+      read('h'), read('v'), read('r'), read('s'), read('t'),
+      c.overscrollBehaviorBlock,
+    ]));
+    </script>`,
+  );
+  const out = JSON.parse(await page.until('out'));
+  page.result.unmount();
+  assert.deepEqual(out, [
+    ['none', 'contain', 'none', 'contain', 'none contain'],
+    ['contain', 'none', 'none', 'contain', 'contain none'],
+    ['none', 'contain', 'none', 'contain', 'none contain'],
+    ['chain', 'contain', 'chain', 'contain', 'chain contain'],
+    ['auto', 'auto', 'auto', 'auto', 'auto'],
+    'auto',
+  ]);
+});
+
 test("css-text's properties compute as their grammars and their writing modes say", async () => {
   const page = await scriptedPage(
     `<div id="a" style="text-emphasis: open; line-break: anywhere; text-wrap: nowrap stable"></div>
