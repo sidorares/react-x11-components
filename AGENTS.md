@@ -6900,6 +6900,18 @@ closes a way out a DOM binding opens by accident:
   `SecurityError`, not `undefined`, since the window is not same origin.
   **`SIBLING` is written in the facade and in `popups.ts`, and the two must
   agree.**
+- **And its top is the host's to say** (`ScriptRunner.linkTop`,
+  `__linkTop`): a window of another origin says nothing of what is above it,
+  so behind a parent of another origin that is not the top, the parent's
+  stub would answer `top` with itself, and a deep frame's
+  `top.postMessage` went to the frame between, which IntersectionObserver's
+  nested-frame tests wait on. Of the frame's origin-domain the top is handed
+  its global, as a parent is; of another, it is a window that posts to
+  `TOP_REALM`. The top calls such a frame `DEEP_REALM` plus its realm's
+  number (`realmNumber`), since it has no frame for it, and answers it
+  through a window of another origin whatever its origin. **Those two are
+  written in the facade and in `popups.ts` too**, and anything new that links
+  a frame to its parent calls `linkTop` after, as `relinkFrames` does.
 - **A frame's `Location` answers by origin-domain at each reach**
   (`locationAcross`, HTML 7.2.3.4): one proxy over the frame's location
   object, which forwards everything while the frame's document is of this

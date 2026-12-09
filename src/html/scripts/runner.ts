@@ -285,9 +285,15 @@ export function openWindowApart(
   );
 }
 
+/** The last number a document's realm was given (`realmNumber`). */
+let realmNumbers = 0;
+
 export class ScriptRunner {
   readonly host: DomHost;
   readonly engine: ScriptEngine;
+  /** What the top of this document's frames calls it where it has no frame
+   *  for it, past a parent of another origin's (`realmAt` in `popups.ts`). */
+  readonly realmNumber = ++realmNumbers;
   private readonly _workers: PageWorkers | null;
   private _queue: Queued[] = [];
   private _parsed = false;
@@ -631,6 +637,7 @@ export class ScriptRunner {
     this._attachService();
     if (_link) {
       _link.parent.engine.link(this.engine, this._frameId(), foreign);
+      this.linkTop();
     }
     // what the host runs in every document before its own scripts
     // (`HtmlScripts.preludes`): a top-level document's, not a frame's
@@ -661,6 +668,26 @@ export class ScriptRunner {
     let top: ScriptRunner = this;
     while (top._link) top = top._link.parent;
     return top;
+  }
+
+  /**
+   * Tell this document's realm what its `top` is, where its parent is of
+   * another origin and is not the top: a window of another origin's says
+   * nothing of what is above it (HTML 7.2.3), so the facade's parent cannot,
+   * and the top is the host's to say. Of this realm's origin-domain, its
+   * global; of another's, a window that posts to it (`TOP_REALM`).
+   */
+  linkTop(): void {
+    const link = this._link;
+    if (!link || !this.host.foreignParent) return;
+    const top = this.topmost;
+    if (top === link.parent) return;
+    this.engine.linkTop(
+      top.engine,
+      this.host.sameOriginDomainWith(top.host),
+      this.realmNumber,
+      link.parent.parentRealm?.runner === top,
+    );
   }
 
   /** The frame's element, where this document is a frame's. */

@@ -2303,6 +2303,27 @@ export class ScriptEngine {
     this.reached(frame);
   }
 
+  /**
+   * Tell a frame's realm the top of its frames, where it reaches it past a
+   * parent of another origin's (`ScriptRunner.linkTop`): of one
+   * origin-domain, handed its global, as `link` hands a parent's; of two,
+   * nothing, and a message goes through the host. `number` is what the top
+   * calls this realm, and `under` says the parent is the top's own frame.
+   */
+  linkTop(
+    top: ScriptEngine,
+    same: boolean,
+    number: number,
+    under: boolean,
+  ): void {
+    if (this._broken || this._disposed || top._disposed) return;
+    if (same) {
+      (this._context as Record<string, unknown>).__handed = top._global;
+      top.reached(this);
+    }
+    this.call('__linkTop', [same, number, under]);
+  }
+
   /** A frame's realm is gone, or has gone on to another document: the
    *  page's window for it stands for nothing of it any more. */
   unlink(frameId: number): void {
