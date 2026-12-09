@@ -271,8 +271,10 @@ when:
   measures are the page's.
 - **What a document fetches over HTTP is a resource timing entry**
   (Resource Timing 2): a `PerformanceResourceTiming` for each `fetch`,
-  `XMLHttpRequest`, beacon and `EventSource` of the page's, and for each
-  image, stylesheet, font and script its host fetched for it, in
+  `XMLHttpRequest`, beacon and `EventSource` of the page's, for each
+  image, stylesheet, font and script its host fetched for it, and for the
+  document each `<iframe>`, `<frame>`, `<object>` and `<embed>` it holds was
+  sent to by its own attribute, told once that document's body is in, in
   `performance.getEntriesByType("resource")` and to a `PerformanceObserver`
   of `resource`. The buffer is 250 entries until
   `setResourceTimingBufferSize` says other, and `resourcetimingbufferfull`
@@ -5932,6 +5934,10 @@ or two away on a page still loading. A key typed until then reaches the page
 at that element, and does what it does on a link or a button; only text typed
 at a field whose widget is still to come is heard and not typed. A press
 elsewhere takes such a focus back, as it takes any.
+What is not being rendered takes none: a `hidden` button, what is under
+`display: none`, and what a canvas holds where the canvas has no box. What
+a rendered canvas holds does, as relevant canvas fallback content, and so
+does an element of a drawing whose `<svg>` is rendered.
 
 Tab goes by the document as it stands, so a Tab straight after a script put
 something focusable in reaches it.
@@ -7892,6 +7898,12 @@ left out but the slices before a width or an outset, so
 `none 1 / 1 / 1px stretch` reads `1 / / 1px`.
 A value with a math function in it is kept as written, the cascade's to
 judge.
+`outline` is read the same way (CSS UI 4, 5): a width, a style but `hidden`,
+or `auto`, and a colour, each once and in any order, set as its three
+longhands and read back from them, so `outline: dashed` reads `dashed` and
+leaves the width `medium`; `invert` is no colour of it, as no engine takes
+it, and `outline-offset` is one length of either sign or `inset`, `-0` as
+`0px`.
 The longhands are kept as the shorthand sets them, set alone as much as
 through it: `border-image-slice: fill 1 2% 3 4%` is `1 2% 3 4% fill`,
 `border-image-repeat: space space` is `space`, and the four sides of a slice,

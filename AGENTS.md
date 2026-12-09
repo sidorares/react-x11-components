@@ -2348,7 +2348,16 @@ one algorithm a host that delegates its focus and a dialog are asked by, and
 the focus in an element goes through them**, never a selector of what might
 be focusable, which took a hidden `autofocus` textarea and a button in a
 closed dialog. A script's `focus()` of an element in no document does
-nothing, and leaves the focus where it was.
+nothing, and leaves the focus where it was; nor does one of an element that
+is not being rendered (`_renderedForFocus`), which a `focus()` had put the
+focus on, owed, to wait for a widget that never came. What has no box is
+rendered where it is relevant canvas fallback content — under a canvas
+that has one, in the flat tree, with `display: none` between counting only
+where the canvas's document runs no scripts and the canvas shows its
+fallback — where it is an `<area>`, and where the outermost `<svg>` around
+it has one, a drawing's element and the HTML in its `<foreignObject>`
+among them. **Anything new that has the focus taken by what has no box of
+the document's says so there.**
 
 **A focus told is owed until something takes it** (`Forms.owe`,
 `settleFocus`). A control has no widget until a render after it is laid out,
@@ -5357,6 +5366,14 @@ made ahead of the document**, since the speculative parse asks before the
 handle has one, and is the first document's it meets. **Anything new
 `<Html>` preloads by the engine's seams goes through `preloaded`**, or a page
 that uses what it preloaded is two downloads and two entries.
+
+**What a frame's container sends it to is an entry of the container's
+document** (`_loadFrame`'s clock, stamped a hop at a time by
+`_navigationFetch` through its `nextHop`), its initiator the element's local
+name, in `navigate` mode, told once the body is in. A navigation the frame's
+own document makes — a `location` it sets, a refresh — makes none
+(`_frameSent`). A hop the network follows is known by where it went and no
+headers, so a redirect of another origin passes no timing allow check.
 
 **A paint timing entry is marked by what the host says the document
 painted** (`paint-timing.ts`, `HtmlViewNode.paintTiming`, Paint Timing 1,

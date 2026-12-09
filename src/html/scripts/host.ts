@@ -346,7 +346,11 @@ import {
 import type { SpeculationRuleSet } from './speculation-rules.js';
 import type { AgentCluster } from './agent-cluster.js';
 import { resourceEntry, serverTimingOf } from '../resource-timing.js';
-import type { ResourceClock, ResourceContext } from '../resource-timing.js';
+import type {
+  ResourceClock,
+  ResourceContext,
+  ResourceHop,
+} from '../resource-timing.js';
 import { XAttr, compileXPath, evaluateXPath, prefixesIn } from './xpath.js';
 import type { CompiledXPath, XNode } from './xpath.js';
 import {
@@ -6771,6 +6775,45 @@ export class DomHost {
     return isTabbable(el) ? 2 : 1;
   }
 
+  /**
+   * Whether an element `focus()` asks of is rendered enough to be a
+   * focusable area (HTML 6.6.2): it has a box, it is an `<area>`, whose
+   * image is what is drawn, or it is relevant canvas fallback content
+   * (HTML 4.12.5) — in the flat tree under a canvas that has a box. A canvas
+   * represents its fallback content where its document's scripts are off,
+   * and what it holds is then rendered as anything is, so `display: none`
+   * on it or between it and the canvas keeps it from the focus; nothing
+   * here draws that content, so the styles say.
+   */
+  private _renderedForFocus(el: Element): boolean {
+    const visible = this._handle.checkVisibility;
+    if (!visible) return true;
+    // a frame's document no view draws yet has no boxes to ask about
+    const doc = this._ownerOf(el);
+    if (doc !== this.document && !this._s.drawn.has(doc)) return true;
+    const asks = { opacity: false, visibility: false };
+    if (visible(el, asks) || tagOf(el) === 'area') return true;
+    const between: Element[] = [el];
+    let canvas: Element | null = null;
+    // what a drawing holds, and the HTML its `<foreignObject>` does, has no
+    // box of the document's: the drawing's outermost `<svg>` says
+    let drawing: Element | null = namespaceOf(el) === SVG_NS ? el : null;
+    for (let at = flatParentOf(el); at; at = flatParentOf(at)) {
+      if (namespaceOf(at) === SVG_NS) drawing = at;
+      if (!canvas && tagOf(at) === 'canvas') canvas = at;
+      if (!canvas) between.push(at);
+    }
+    if (drawing) return visible(drawing, asks);
+    if (!canvas || !visible(canvas, asks)) return false;
+    const scripted = !(
+      (this._s.sandboxes.get(this._ownerOf(canvas)) ?? 0) & SB_SCRIPTS
+    );
+    if (scripted) return true;
+    return between.every(
+      (at) => this._handle.computedStyle(at)?.display !== 'none',
+    );
+  }
+
   /** The document a node is in (DOM 4.4, "node document"): a shadow
    *  root's is its host's. */
   private _ownerOf(node: AnyNode): Document {
@@ -11588,9 +11631,13 @@ export class DomHost {
         }
         const inFrame = this._s.frames.get(el);
         // what takes the focus: what its markup makes focusable, or a
-        // scrollable region, which `focus()` alone takes
+        // scrollable region, which `focus()` alone takes — and only where
+        // it is being rendered, or is relevant canvas fallback content
+        // (HTML 6.6.2, a focusable area): a `hidden` button, and what a
+        // canvas nothing draws holds, keep the focus where it was
         const area =
           focusableElement(el) || !!this._handle.scrollableRegion?.(el);
+        if (area && !inFrame && !this._renderedForFocus(el)) return null;
         const to = inFrame ?? (area ? this._ownerOf(el) : null);
         if (to) {
           this._blurOther(to);
@@ -15508,6 +15555,15 @@ export class DomHost {
       frame,
       src,
     );
+    // what its container sent it to is timed for the container's document,
+    // which reads it as a resource the frame's element fetched (HTML 7.4.2.2,
+    // a child navigable's navigation; Resource Timing 2, its initiator type
+    // the element's local name): where the frame's own document sent it
+    // elsewhere, a `location` it set or a refresh, nothing is told of it
+    const clock: ResourceClock | null =
+      !this._frameSent.has(frame) && /^https?:/i.test(src)
+        ? { start: performance.now(), hops: [] }
+        : null;
     const landed = /^blob:/i.test(src)
       ? blob
         ? Promise.resolve(blob)
@@ -15552,11 +15608,24 @@ export class DomHost {
             },
             new AbortController().signal,
             this._frameSandbox(frame),
+            0,
+            clock,
           );
     const asked = src;
     landed
       .then((response) => {
         if (this._disposed || this._frameLoads.get(frame) !== serial) return;
+        // once the response is all in, and before the frame's document has
+        // loaded: its body is all here
+        if (clock && clock.hops.length) {
+          clock.end = performance.now();
+          clock.bytes = response.bytes?.length ?? response.body?.length ?? 0;
+          this._markTiming(clock, {
+            name: asked,
+            initiatorType: frame.name,
+            mode: 'navigate',
+          });
+        }
         // where redirects took it is held to the policies too
         if (
           response.url &&
@@ -16558,7 +16627,14 @@ export class DomHost {
     this._unloadFrameDocument(frame);
     this._framesShown.delete(frame);
     this._frameLoads.set(frame, (this._frameLoads.get(frame) ?? 0) + 1);
-    this._framesLoading.delete(frame);
+    // and delays its container's document's `load` no more (HTML 4.8.5,
+    // the removing steps): the last frame still loading that a page takes
+    // out lets the page's `load` go, in a task, since this is inside an op
+    if (this._framesLoading.delete(frame) && !this.framesLoading) {
+      setTimeout(() => {
+        if (!this._disposed && !this.framesLoading) this.onFramesLoaded?.();
+      }, 0);
+    }
     this._lazyFrames.delete(frame);
     this._frameWritten.delete(frame);
     this._frameSent.delete(frame);
@@ -20363,6 +20439,10 @@ export class DomHost {
     sandbox = 0,
     /** How many redirects a worker answered with brought it here. */
     hops = 0,
+    /** What it is timed on, for the resource timing entry its container's
+     *  document makes of it: each hop the network follows, stamped as it
+     *  goes on to the next, and the last as it is answered. */
+    clock: ResourceClock | null = null,
   ): Promise<FetchResponse> {
     const keeper = this._seams.serviceWorkers;
     // no origin of its own to be a client of any scope in
@@ -20412,6 +20492,7 @@ export class DomHost {
             signal,
             sandbox,
             hops + 1,
+            clock,
           );
         }
         const bytes = await wholeBytes(answered);
@@ -20429,10 +20510,41 @@ export class DomHost {
     // server has sent it all, which is what a download is
     const cuts = !!(sandbox & SB_DOWNLOADS);
     const stop = new AbortController();
+    // a hop the network follows is answered as it goes on to the next, with
+    // nothing known of the redirect's own response, which no timing allow
+    // check then passes but where it is the document's own origin
+    let hop: ResourceHop | null = clock
+      ? { url: request.url, sent: performance.now() }
+      : null;
+    if (hop) clock!.hops.push(hop);
+    const then = request.nextHop;
+    const timed: FetchRequest =
+      clock && hop
+        ? {
+            ...request,
+            nextHop: (to: string) => {
+              const go = then ? then(to) : to;
+              const now = performance.now();
+              hop!.answered = now;
+              hop!.headers = [];
+              if (go !== null) {
+                hop = { url: go, sent: now };
+                clock!.hops.push(hop);
+              }
+              return go;
+            },
+          }
+        : request;
     let fetched = await this._seams.fetch(
-      cuts ? { ...request, stream: true } : request,
+      cuts ? { ...timed, stream: true } : timed,
       cuts ? stop.signal : signal,
     );
+    if (hop) {
+      hop.url = fetched.url || hop.url;
+      hop.answered = performance.now();
+      hop.status = fetched.status;
+      hop.headers = fetched.headers;
+    }
     if (cuts) {
       const disposition = headerOf(fetched.headers, 'content-disposition');
       if (/^\s*attachment/i.test(disposition ?? '')) {
