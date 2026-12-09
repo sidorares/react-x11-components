@@ -12569,11 +12569,12 @@ of its border (`reflectFrame` skips a child in `FRAME_ROOTS`). A block in
 the flow, or relatively positioned, a grid's item, and an absolute or a
 fixed box, which is placed after the flow was put back across
 (`placedAfterReflection`) and moves whole with its frame, have one there
-(`holdsTurnBack`); a float is placed from where the flow was put back
-across, which a frame of its own does not yet follow, and is laid out turned
-with the flow. Laid out turned, the absolute horizontal sentences of WPT's
+(`holdsTurnBack`), and so has a float, which `floatsPutBack` moves whole
+with its frame. Laid out turned, the absolute horizontal sentences of WPT's
 `sizing-orthog-*-in-htb` references in a `vertical-lr` root ran down the
-page.
+page, and a horizontal float's text ran down the page and out of its border
+(`float-*-orthog-htb-in-vlr`, and the references of
+`flexbox-writing-mode-011` and `-012`).
 
 **A box positioned in a `vertical-lr` frame is placed after the frame was
 put back across, and is not put back itself** (`placedAfterReflection`, in

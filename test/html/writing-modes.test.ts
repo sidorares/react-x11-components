@@ -668,6 +668,37 @@ test('a horizontal block in a vertical-lr flow is a frame of its own too, and ho
   );
 });
 
+test('a horizontal float in a vertical-lr flow is a frame of its own too, its lines across the page inside it', async () => {
+  // a float is placed after the flow it is in is put back across
+  // (`floatsPutBack`), and a frame of its own moves whole with it: laid out
+  // turned with the flow, its text ran down the page and out of its border
+  // (WPT css-writing-modes/float-lft-orthog-htb-in-vlr-002, and the
+  // references of css-flexbox/flexbox-writing-mode-011 and -012)
+  for (const side of ['left', 'right']) {
+    const { node } = await render(
+      '<style>body{margin:0}.f{writing-mode:horizontal-tb;width:60px;' +
+        `float:${side};border:3px solid blue;font:10px/1 monospace}</style>` +
+        '<div style="writing-mode:vertical-lr;height:100px">' +
+        '<p style="margin:0" id="before">ab</p>' +
+        '<div class="f" id="float"><span id="text">aaa bbb</span></div>' +
+        '<p style="margin:0" id="after">cd</p></div>',
+    );
+    const el = view(node);
+    const float = rectOf(el, 'float');
+    const text = rectOf(el, 'text');
+    assert.strictEqual(float.width, 66, `${side}: as wide as its width`);
+    assert.ok(text.width > text.height, `${side}: written across`);
+    assert.ok(
+      text.x >= float.x + 2.5 &&
+        text.x + text.width <= float.x + float.width - 2.5 &&
+        // a span's content area is taller than its line, so its middle
+        Math.abs(text.y + text.height / 2 - (float.y + float.height / 2)) < 1,
+      `${side}: its lines are in its content box: ${JSON.stringify([text, float])}`,
+    );
+    cleanup();
+  }
+});
+
 test('a document in no vertical writing mode makes no frame', async () => {
   const flat = await render(
     '<div style="writing-mode:horizontal-tb">a</div><p>b</p>',
