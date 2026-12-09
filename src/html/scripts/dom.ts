@@ -36544,6 +36544,21 @@ export function installDom(
     G.FinalizationRegistry = PageFinalizationRegistry;
   }
 
+  /** Where a `Location`'s `href`, `assign()` or `replace()` goes (HTML
+   *  7.2.4): the value encoding-parsed relative to the entry settings
+   *  object, which is another window's where its script set this one's
+   *  `location`; one that does not parse is a `SyntaxError`. */
+  const locationUrl = (value: Any, failed: string): string => {
+    const raw = str(value);
+    const url = String(call('resolve', raw, 0, true, true));
+    if (!url) {
+      throw new DOMException(
+        `${failed} on 'Location': '${raw}' is not a valid URL.`,
+        'SyntaxError',
+      );
+    }
+    return url;
+  };
   /** What `location` stands over: its members are its own, as
    *  `[LegacyUnforgeable]` has them, each checking it is called on it. */
   const locationOwn: Any = {
@@ -36553,15 +36568,18 @@ export function installDom(
     },
     set href(v: Any) {
       isLocation(this);
-      navigateDocument(String(call('resolve', str(v))), false);
+      navigateDocument(
+        locationUrl(v, "Failed to set the 'href' property"),
+        false,
+      );
     },
     assign(url: Any): void {
       isLocation(this);
-      navigateDocument(String(call('resolve', str(url))), false);
+      navigateDocument(locationUrl(url, "Failed to execute 'assign'"), false);
     },
     replace(url: Any): void {
       isLocation(this);
-      navigateDocument(String(call('resolve', str(url))), true);
+      navigateDocument(locationUrl(url, "Failed to execute 'replace'"), true);
     },
     // another document, which unloads this one — but `navigate` fires first
     // (HTML 7.2.4 / 7.2.6.10), as `navigation.reload()` does, so a handler
@@ -52865,6 +52883,11 @@ export function installDom(
    *  host's history, and where the session is the host's, every entry is
    *  in it, and past them is nowhere. */
   const traverseBy = (s: Session, delta: number): void => {
+    // a document whose unloading steps are running — its `beforeunload`, its
+    // `pagehide` or its `unload` — takes no step, as it navigates nowhere
+    // (HTML 7.4.2.2, "navigate"): the navigation that is unloading it goes
+    // on, as every engine has it (WPT's traverse-during-beforeunload)
+    if (s.ctx.owner()._unloadCounter > 0) return;
     if (jointOn) {
       queueTraversal(() => {
         // the document that asked, which is this realm's, has been left by

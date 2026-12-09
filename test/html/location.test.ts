@@ -98,6 +98,20 @@ test('a location member called on anything else is a TypeError', async () => {
   ]);
 });
 
+test('a URL that does not parse is a SyntaxError from href, assign() and replace(), and the address stays', async () => {
+  const out = await inPage(
+    `${TRY}
+     var before = location.href;
+     return [
+       attempt(function () { location.assign('http://:'); return 'went'; }),
+       attempt(function () { location.replace('//'); return 'went'; }),
+       attempt(function () { location.href = 'http://[::'; return 'went'; }),
+       location.href === before,
+     ];`,
+  );
+  assert.deepEqual(out, ['SyntaxError', 'SyntaxError', 'SyntaxError', true]);
+});
+
 test('a scheme the URL parser would refuse is a SyntaxError, and the address stays', async () => {
   const out = await inPage(
     `${TRY}

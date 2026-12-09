@@ -12008,6 +12008,11 @@ export class DomHost {
           return '';
         }
       case 'resolve':
+        // against the entry settings object where `d` says so (HTML 7.2.4:
+        // a `Location`'s `href`, `assign()` and `replace()`): the document
+        // of the realm whose code is running, which may be another window's
+        // of this one's origin-domain that reached this one's `location`
+        if (d === true) return this._resolveForEntry(text(a), c === true);
         return this._resolve(
           text(a),
           typeof b === 'number' && b ? this._node(b) : null,
@@ -18231,6 +18236,20 @@ export class DomHost {
     } catch {
       return strict ? '' : url;
     }
+  }
+
+  /** A URL encoding-parsed relative to the entry settings object (HTML
+   *  2.4.2): the base and the encoding of the document of the realm whose
+   *  code is running (`ScriptEngine.incumbent`, the realm entered last),
+   *  else this one's. An opener that sets its popup's `location.href` to a
+   *  relative URL sends it where that URL is from the opener, not from the
+   *  popup's own address. */
+  private _resolveForEntry(url: string, strict: boolean): string {
+    const running = incumbentEntries();
+    const host = (running && ENTRY_HOSTS.get(running)) || this;
+    return host === this || host._disposed
+      ? this._resolve(url, null, strict)
+      : host._resolve(url, null, strict);
   }
 
   /** The document's base URL (HTML 2.4.1), which an inline module script

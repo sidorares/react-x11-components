@@ -770,6 +770,33 @@ test("a removed frame's history is a SecurityError at every member, before its r
   ]);
 });
 
+test('history.back() from a beforeunload or an unload takes no step, and the navigation unloading the document goes on', async () => {
+  const doc = await tab(
+    {
+      'a.html': `<p>a</p>${VIEW}`,
+      'b.html':
+        `<p>b</p>${VIEW}<script>` +
+        'addEventListener("beforeunload", function () { history.back(); });' +
+        'addEventListener("unload", function () { history.back(); });' +
+        '</script>',
+      'c.html': `<p>c</p>${VIEW}`,
+    },
+    `${SITE}a.html`,
+  );
+  await logged(doc, 'view ', 1);
+  doc.run('location.href = "b.html";');
+  await logged(doc, 'view ', 2);
+  doc.run('location.href = "c.html";');
+  const views = await logged(doc, 'view ', 3);
+  assert.equal(views[2]?.split(' ')[0], 'c.html');
+  assert.equal(doc.url(), `${SITE}c.html`);
+  assert.deepEqual(
+    doc.asked.filter((a) => a.startsWith('go')),
+    [],
+    'no step was asked of the host',
+  );
+});
+
 test('history.go() called again by a document a traversal is taking away takes no step: the first one goes, from where it was asked', async () => {
   const doc = await tab(
     {
