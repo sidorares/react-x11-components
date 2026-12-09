@@ -5328,6 +5328,16 @@ response it is of** (`__resourceTiming` ahead of `__fetched`, and of
 `getEntriesByName` once its `fetch` settled reads it there. Anything new
 that sends a page's request goes through `_stamped`, or it makes no entry.
 
+**A preload the host fetches is the document's preloaded resource, taken
+once** (`_preloads`, `_takePreload`, HTML 4.6.7.12): an `as=fetch` or
+`as=track` preload is a potential-CORS request by its `crossorigin`, timed
+with the link for its initiator, and its response waits by its preload key
+— URL, destination, mode and credentials mode — for the first page request
+of the same key, which takes it with no request and no entry of its own
+(`ResourceClock.preloaded`): one download, one entry. **Anything new the
+host preloads goes in `_preloads` the same way**, or a page that fetches
+what it preloaded is two downloads and two entries.
+
 **A paint timing entry is marked by what the host says the document
 painted** (`paint-timing.ts`, `HtmlViewNode.paintTiming`, Paint Timing 1,
 4.1). The realm asks at each rendering opportunity until its first
@@ -6180,7 +6190,18 @@ closes a way out a DOM binding opens by accident:
   the importer's URL, which is the request's `referrer`. Without them a
   descendant went anonymous, referred from the document, under the
   document's policy. **Anything new that fetches a module for a graph hands
-  `_fetch` the importer.**
+  `_fetch` the importer.** A classic script's `import()` is its script's
+  the same way (`_classic`, by what `exec` compiled it to): the runtime
+  hands the hook the script that defined the calling code, `eval`'s and
+  `Function`'s included, and its base URL is the one it was prepared with,
+  an external one's where its response landed, and `about:blank` where its
+  errors are muted. Code no script of the page's defined — an event
+  handler, a string timer — resolves against the document's base now. So
+  **anything new that runs a page's classic script hands `exec` its
+  `from`**, or what it imports later resolves against the document's
+  address and goes without its nonce. A module is at where its response
+  landed too (`module`'s `landed`), and kept in the map by the URL asked
+  for.
   **A module is its URL and its type** (`_fetch`'s key): a JSON or a text
   module, which an import's `type` attribute names, is a `SyntheticModule`
   beside the script at the same URL, its value made in the page's realm (the
@@ -6913,6 +6934,18 @@ closes a way out a DOM binding opens by accident:
   `SecurityError`, not `undefined`, since the window is not same origin.
   **`SIBLING` is written in the facade and in `popups.ts`, and the two must
   agree.**
+- **And its top is the host's to say** (`ScriptRunner.linkTop`,
+  `__linkTop`): a window of another origin says nothing of what is above it,
+  so behind a parent of another origin that is not the top, the parent's
+  stub would answer `top` with itself, and a deep frame's
+  `top.postMessage` went to the frame between, which IntersectionObserver's
+  nested-frame tests wait on. Of the frame's origin-domain the top is handed
+  its global, as a parent is; of another, it is a window that posts to
+  `TOP_REALM`. The top calls such a frame `DEEP_REALM` plus its realm's
+  number (`realmNumber`), since it has no frame for it, and answers it
+  through a window of another origin whatever its origin. **Those two are
+  written in the facade and in `popups.ts` too**, and anything new that links
+  a frame to its parent calls `linkTop` after, as `relinkFrames` does.
 - **A frame's `Location` answers by origin-domain at each reach**
   (`locationAcross`, HTML 7.2.3.4): one proxy over the frame's location
   object, which forwards everything while the frame's document is of this
@@ -10861,6 +10894,31 @@ The UA sheet's `Mark` and `MarkText` are a paired default (CSS Pseudo 4,
 the UA's go (`highlightStyle`, at the root of the chain), so a background
 alone leaves the text in the colour of what is under it — a custom
 highlight's, or the element's — where `MarkText` drew over it.
+A host that follows its session hands back the address the session keeps,
+which has no directive: `baseUrl` that is the one it was given with only
+the directive taken out is that address, and the directive stands
+(`_directiveUrl`). Taken for a new one, every directive a tab was opened
+with was forgotten before its parse ended, and nothing scrolled.
+
+**A text directive scrolls a document as it loads only where URL Fragment
+Text Directives, 3.5.4, says it may** (`DomHost._textDirectiveScrolls`,
+from the `textFragment` op): HTML or text, in no frame, behind a user's
+activation, and sent by a document of its own origin or into a window
+with no opener. What it goes by is seeded by the runner
+(`DomHost.textDirective`): a navigation the session planned hands on what
+its document had (`SessionPlan.textDirective`, `_sendTextDirective`), its
+own activation or the one it arrived with and spent nothing of, which is
+how a client-side redirect carries a gesture on once; a window's opener
+hands on `popup.source`, and a tab the document it was opened from
+(`HtmlScripts.sentBy`). None of those is the host's own navigation, which
+may. So **anything new that sends a window somewhere hands the host its
+source** (`tabSource` for a tab), **and anything new that plans a
+navigation in the session carries `_sendTextDirective`**, or a page with no
+gesture behind it scrolls another origin's document to the text it chose.
+A window's making spends the activation, `noopener` or not, so the source
+says what the page had before it was spent. `Document-Policy:
+force-load-at-top` keeps the document at its top as it loads, its element
+fragment's scroll too (3.5.5): the op answers -1.
 
 **A highlight registry is its window's, and the host is told once a
 task.** The page's `CSS.highlights` and each frame window's (`CSS` is in
@@ -12145,6 +12203,15 @@ things are load-bearing.
   out a level or two apart from the same edge rasterized in the frame. A
   frame of paths alone went through the turn, one with a word on a surface,
   and the two did not match.
+- **What is physical about a box is drawn level with the page**
+  (`sidesTurned`, which `levelOf` and `paintBorders` ask): a background's
+  images and gradients, and the light on an `inset` or an `outset` border,
+  which falls on the page's top and left whichever of the box's sides are
+  drawn there. It counts the frames around the box and its own, where it is
+  a frame: a vertical table's grid is, and holds the table's borders and
+  background. **Anything new a box draws that has a page's up and down asks
+  `sidesTurned`**, never `quarterTurnsOf` alone, or a vertical table's own
+  borders are shaded as its frame's sides.
 - **An outside marker is no item of a line, so it is combined where it is
   laid out** (`layoutMarker`, `combinedMarkerRun`): its suffix's space in
   the composition, held as a no-break space, since Blink sets an outside

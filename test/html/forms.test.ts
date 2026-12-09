@@ -5740,3 +5740,25 @@ metric(
     assert.strictEqual(bytesApart(drawn, await rebuilt(result, el)), 0);
   },
 );
+
+metric(
+  "a button's padding runs along its text, in a vertical writing mode too",
+  async () => {
+    // Chrome's sheet gives a button `padding-block: 1px; padding-inline:
+    // 6px`, so a vertical one is a horizontal one turned (WPT's
+    // forms/button-appearance-none-vertical, which an empty button drew as
+    // wide as a horizontal one)
+    const { node } = await render(
+      '<style>body{margin:0}button{appearance:none}</style>' +
+        '<button id="h"></button><br>' +
+        '<button id="v" style="writing-mode:vertical-lr"></button>',
+    );
+    const el = view(node);
+    const h = boxOf(el, 'h') as LaidBox & { padTop: number; padLeft: number };
+    const v = boxOf(el, 'v') as LaidBox & { padTop: number; padLeft: number };
+    assert.deepStrictEqual([h.padTop, h.padLeft], [1, 6], 'across');
+    assert.deepStrictEqual([v.padTop, v.padLeft], [6, 1], 'and turned');
+    assert.strictEqual(v.width, h.height);
+    assert.strictEqual(v.height, h.width);
+  },
+);

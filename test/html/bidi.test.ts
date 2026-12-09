@@ -90,6 +90,38 @@ metric(
 );
 
 metric(
+  "a block's unicode-bidi reaches the text beside a block in it",
+  async () => {
+    // CSS Writing Modes 3, 2.4.2: an override or `plaintext` on a block
+    // container is its inline content's, and what is beside a block child
+    // is in an anonymous block, whose `unicode-bidi` the block hands it,
+    // as Blink and Gecko do (WPT's block-plaintext-003, block-override-004)
+    const { node } = await render(
+      '<style>body{margin:0} #a{width:300px;unicode-bidi:plaintext}' +
+        '#o{direction:rtl;unicode-bidi:bidi-override}</style>' +
+        '<div id="a">ab<div id="in">cd</div>\u05d0\u05d1 ef</div>' +
+        '<div id="o">ab<div>cd</div>ef</div>',
+    );
+    const el = view(node);
+    const [before, inner, after] = linesOf(el, 'a');
+    assert.ok(extentOf(before.texts[0])[0] < 1, 'Latin from the left');
+    assert.ok(extentOf(inner.texts[0])[0] < 1, 'the block in it, its own');
+    assert.ok(extentOf(after.texts[0])[1] > 299, 'Hebrew from the right');
+    const o = boxOf(el, 'o') as unknown as {
+      children: { el: unknown; style: { unicodeBidi: string } }[];
+    };
+    const kinds = o.children.map((c) =>
+      c.el ? `element ${c.style.unicodeBidi}` : c.style.unicodeBidi,
+    );
+    assert.deepStrictEqual(kinds, [
+      'bidi-override',
+      'element normal',
+      'bidi-override',
+    ]);
+  },
+);
+
+metric(
   'unicode-bidi: plaintext gives each paragraph a forced break starts its own direction',
   async () => {
     // UAX #9, P1: a forced break ends a paragraph, and each takes the

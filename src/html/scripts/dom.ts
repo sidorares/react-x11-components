@@ -11504,6 +11504,72 @@ export function installDom(
     }
     return null;
   };
+  /** The caret at a point of a document's viewport, as its node and
+   *  offset (`caretPositionFromPoint`, and `caretRangeFromPoint` where
+   *  `range` says): none for a document with no viewport (CSSOM View 6,
+   *  step 1), which is one with no window. */
+  const caretPointIn = (
+    doc: Any,
+    x: number,
+    y: number,
+    range: boolean,
+    roots: readonly Any[] = [],
+  ): [Any, number] | null => {
+    if (doc !== document && !windowOfDocument(doc)) return null;
+    const at = String(call('textAt', x, y, range ? 'range' : ''));
+    if (!at) return null;
+    const [id, said] = at.split(',');
+    let node = wrap(Number(id));
+    let offset = Number(said);
+    // out of each shadow tree it is in that holds none of the roots asked
+    // for, to its host's place in the host's parent (step 6)
+    const holds = (root: Any, inner: Any): boolean => {
+      for (
+        let n = inner;
+        n;
+        n = n instanceof ShadowRoot ? n.host : n.parentNode
+      ) {
+        if (n === root) return true;
+      }
+      return false;
+    };
+    while (node) {
+      const root = node.getRootNode();
+      if (!(root instanceof ShadowRoot)) break;
+      if (roots.some((inner) => holds(root, inner))) break;
+      const host = root.host;
+      const parent = host.parentNode;
+      if (!parent) return null;
+      offset = Array.prototype.indexOf.call(parent.childNodes, host);
+      node = parent;
+    }
+    return node ? [node, offset] : null;
+  };
+  /** `caretPositionFromPoint`'s options, a `CaretPositionFromPointOptions`
+   *  dictionary as Web IDL reads one: its `shadowRoots`, each a
+   *  `ShadowRoot`, or a TypeError. */
+  const caretShadowRoots = (options: Any): Any[] => {
+    const bad = (): TypeError =>
+      new TypeError(
+        "Failed to execute 'caretPositionFromPoint' on 'Document': The provided value is not of type 'CaretPositionFromPointOptions'.",
+      );
+    if (options === undefined || options === null) return [];
+    if (typeof options !== 'object' && typeof options !== 'function') {
+      throw bad();
+    }
+    const roots = options.shadowRoots;
+    if (roots === undefined) return [];
+    if (
+      roots === null ||
+      typeof roots !== 'object' ||
+      typeof roots[Symbol.iterator] !== 'function'
+    ) {
+      throw bad();
+    }
+    const out = [...roots];
+    if (!out.every((root) => root instanceof ShadowRoot)) throw bad();
+    return out;
+  };
   /** DocumentOrShadowRoot's `elementFromPoint` (CSSOM View 6): what is
    *  hit, retargeted against the document or shadow root asked. */
   const elementFromPointIn = (scope: Any, x: number, y: number): Any =>
@@ -12787,7 +12853,9 @@ export function installDom(
       }
       // the attribute is the nonce again, whatever a script set (HTML 2.6.3)
       if (n === 'nonce') nonces.delete(this);
-      if (this instanceof HTMLImageElement) imageRequestChanged(this, n);
+      if (this instanceof HTMLImageElement || this instanceof SVGImageElement) {
+        imageRequestChanged(this, n);
+      }
       // a `<track>`'s `src` changed loads its cues again (4.8.11.11.3)
       if (n === 'src' && this instanceof HTMLTrackElement) {
         textTracksOf?.srcChanged(this);
@@ -12856,7 +12924,9 @@ export function installDom(
       // has none of
       this._unprefixedSpaces?.delete(n);
       this._attrSpaces?.delete(n);
-      if (this instanceof HTMLImageElement) imageRequestChanged(this, n);
+      if (this instanceof HTMLImageElement || this instanceof SVGImageElement) {
+        imageRequestChanged(this, n);
+      }
       if (popoverWas !== undefined) popoverAttributeChanged(this, popoverWas);
       // a missing `loading` is eager: a lazy media element goes on
       if (n === 'loading' && this instanceof HTMLMediaElement) {
@@ -14588,7 +14658,13 @@ export function installDom(
   class SVGGElement extends SVGGraphicsElement {}
   class SVGDefsElement extends SVGGraphicsElement {}
   class SVGSwitchElement extends SVGGraphicsElement {}
-  class SVGImageElement extends SVGGraphicsElement {}
+  class SVGImageElement extends SVGGraphicsElement {
+    /** `decode()`, as an `<img>`'s (`decodeImage`): Blink and WebKit have
+     *  it on an SVG `<image>` too. */
+    decode(): Promise<void> {
+      return decodeImage(this);
+    }
+  }
   class SVGUseElement extends SVGGraphicsElement {}
   class SVGForeignObjectElement extends SVGGraphicsElement {}
   class SVGAElement extends SVGGraphicsElement {}
@@ -15366,75 +15442,83 @@ export function installDom(
       return call('image', this._id, 'src') as string;
     }
     /**
-     * `decode()` (HTML 4.8.4.3): a microtask on, a document that is not
-     * fully active, or a request already broken, rejects; otherwise it waits
-     * for the current request to come, and rejects where the document stops
-     * being fully active or "update the image data" takes another request
-     * first (`imageRequestChanged`): a `src` set straight after it rejects
-     * the decode of the image before it.
+     * `decode()` (HTML 4.8.4.3), as `decodeImage` has it.
      */
     decode(): Promise<void> {
-      // what the request is as it is called: one a later `src` takes over
-      // runs its update a microtask after this one would have looked
-      const asked = imageRequests.get(this) ?? 0;
-      const came =
-        this.complete && call('image', this._id, 'available') === true;
-      return new Promise((resolve, reject) => {
-        const fail = (): void =>
-          reject(
-            new DOMException(
-              'The source image cannot be decoded.',
-              'EncodingError',
-            ),
-          );
-        queueMicrotask(() => {
-          const doc = this.ownerDocument;
-          if (!documentFullyActive(doc)) {
-            fail();
-            return;
-          }
-          // a request that had come as it was called is decoded, whatever
-          // takes its place after (WPT's image-decode-with-quick-attach:
-          // the cached image in an empty picture)
-          if (came) {
-            resolve();
-            return;
-          }
-          if ((imageRequests.get(this) ?? 0) !== asked) {
-            fail();
-            return;
-          }
-          let done = false;
-          const pending = imageDecodesWaiting.get(this) ?? new Set();
-          imageDecodesWaiting.set(this, pending);
-          const finish = (ok: boolean): void => {
-            if (done) return;
-            done = true;
-            pending.delete(abort);
-            this.removeEventListener('load', settle);
-            this.removeEventListener('error', settle);
-            if (
-              ok &&
-              this.ownerDocument === doc &&
-              documentFullyActive(doc) &&
-              call('image', this._id, 'available') === true
-            ) {
-              resolve();
-            } else fail();
-          };
-          const abort = (): void => finish(false);
-          const settle = (): void => finish(true);
-          pending.add(abort);
-          if (this.complete) {
-            settle();
-            return;
-          }
-          this.addEventListener('load', settle);
-          this.addEventListener('error', settle);
-        });
-      });
+      return decodeImage(this);
     }
   }
+  /**
+   * `decode()` (HTML 4.8.4.3), an `<img>`'s and an SVG `<image>`'s: a
+   * microtask on, a document that is not fully active, or a request already
+   * broken, rejects; otherwise it waits for the current request to come,
+   * and rejects where the document stops being fully active or "update the
+   * image data" takes another request first (`imageRequestChanged`): a
+   * `src` set straight after it rejects the decode of the image before it.
+   */
+  const decodeImage = (img: Any): Promise<void> => {
+    const complete = (): boolean => call('image', img._id, 'complete') === true;
+    const available = (): boolean =>
+      call('image', img._id, 'available') === true;
+    // what the request is as it is called: one a later `src` takes over
+    // runs its update a microtask after this one would have looked
+    const asked = imageRequests.get(img) ?? 0;
+    const came = complete() && available();
+    return new Promise((resolve, reject) => {
+      const fail = (): void =>
+        reject(
+          new DOMException(
+            'The source image cannot be decoded.',
+            'EncodingError',
+          ),
+        );
+      queueMicrotask(() => {
+        const doc = img.ownerDocument;
+        if (!documentFullyActive(doc)) {
+          fail();
+          return;
+        }
+        // a request that had come as it was called is decoded, whatever
+        // takes its place after (WPT's image-decode-with-quick-attach: the
+        // cached image in an empty picture)
+        if (came) {
+          resolve();
+          return;
+        }
+        if ((imageRequests.get(img) ?? 0) !== asked) {
+          fail();
+          return;
+        }
+        let done = false;
+        const pending = imageDecodesWaiting.get(img) ?? new Set();
+        imageDecodesWaiting.set(img, pending);
+        const finish = (ok: boolean): void => {
+          if (done) return;
+          done = true;
+          pending.delete(abort);
+          img.removeEventListener('load', settle);
+          img.removeEventListener('error', settle);
+          if (
+            ok &&
+            img.ownerDocument === doc &&
+            documentFullyActive(doc) &&
+            available()
+          ) {
+            resolve();
+          } else fail();
+        };
+        const abort = (): void => finish(false);
+        const settle = (): void => finish(true);
+        pending.add(abort);
+        if (complete()) {
+          settle();
+          return;
+        }
+        img.addEventListener('load', settle);
+        img.addEventListener('error', settle);
+      });
+    });
+  };
   /** The decodes an image waits on, each rejected where its request is
    *  changed before it comes (`decode()`). */
   const imageDecodesWaiting = new WeakMap<Any, Set<() => void>>();
@@ -15451,9 +15535,15 @@ export function installDom(
     'referrerpolicy',
   ]);
   /** An image whose current request is taken over: what waited on the one
-   *  before rejects (`decode()`). */
+   *  before rejects (`decode()`). An SVG `<image>`'s is its `href`. */
   const imageRequestChanged = (img: Any, name: string): void => {
-    if (!IMAGE_REQUEST_ATTRIBUTES.has(name)) return;
+    if (
+      img instanceof SVGImageElement
+        ? name !== 'href' && name !== 'xlink:href'
+        : !IMAGE_REQUEST_ATTRIBUTES.has(name)
+    ) {
+      return;
+    }
     imageRequests.set(img, (imageRequests.get(img) ?? 0) + 1);
     const pending = imageDecodesWaiting.get(img);
     if (!pending?.size) return;
@@ -32533,26 +32623,27 @@ export function installDom(
       return G.getSelection();
     }
     /** The boundary point nearest a point of the viewport's (CSSOM View
-     *  6): in the text the document draws there. */
+     *  6): where a press there would put the caret, which the host finds
+     *  from what is hit (`_caretOn`). Null for a document with no
+     *  viewport, one of no browsing context's. */
     caretPositionFromPoint(_x: Any, _y: Any): Any {
       const [x, y] = pointArgs('caretPositionFromPoint', 'Document', arguments);
-      const at = String(call('textAt', x, y));
-      if (!at) return null;
-      const [id, offset] = at.split(',');
-      const node = wrap(Number(id));
-      return node ? new CaretPosition(node, Number(offset)) : null;
+      // its options are optional, so no part of its length
+      const roots = caretShadowRoots(arguments[2]);
+      const at = caretPointIn(this, x, y, false, roots);
+      return at ? new CaretPosition(at[0], at[1]) : null;
     }
     // Chrome's, whose two are `optional long`s: 0 where missing, and
-    // where not finite
+    // where not finite; a text field is the range's node at 0
     caretRangeFromPoint(x: Any = 0, y: Any = 0): Any {
       const long = (v: Any): number => {
         const n = Math.trunc(Number(v ?? 0));
         return Number.isFinite(n) ? n : 0;
       };
-      const at = this.caretPositionFromPoint(long(x), long(y));
+      const at = caretPointIn(this, long(x), long(y), true);
       if (!at) return null;
       const range = this.createRange();
-      range.setStart(at.offsetNode, at.offset);
+      range.setStart(at[0], at[1]);
       return range;
     }
     /** `document.write`: what a script the parser met writes goes in after
@@ -62206,9 +62297,18 @@ export function installDom(
       // says, centred in view (URL Fragment Text Directives, 3.5.1, "scroll
       // a range into view": `block: center`), over where an initial target
       // put the page, which then moves it no more
-      const text = navigated ? wrap(Number(call('textFragment'))) : null;
+      // -1 where the document's policy keeps it at its top as it loads,
+      // which scrolls it to neither (Document Policy's `force-load-at-top`)
+      const found = navigated ? Number(call('textFragment')) : 0;
+      const text = found > 0 ? wrap(found) : null;
       if (text) text.scrollIntoView({ block: 'center', inline: 'nearest' });
-      else if (at.includes('#') && navigated && !G.scrollX && !G.scrollY) {
+      else if (
+        found >= 0 &&
+        at.includes('#') &&
+        navigated &&
+        !G.scrollX &&
+        !G.scrollY
+      ) {
         scrollToFragment(document, at);
       }
     } else if (state === 'complete') {
@@ -62942,6 +63042,110 @@ export function installDom(
     siblings.set(id, made);
     return made;
   };
+  /**
+   * A window of another origin's that this realm reaches by a name the host
+   * gives it (HTML 7.2.3): what crosses origins and no more, and no element
+   * it is in. `post` is the
+   * name a message to it goes by (`postAcross`), `go` what sends it
+   * elsewhere, `length` how many frames its document holds and `at` the one
+   * at an index, and `up` what its `parent` and its `top` are.
+   */
+  const crossWindowOf = (opts: {
+    post: number;
+    go: (url: Any) => void;
+    length: () => number;
+    at?: (index: number) => Any;
+    up: (key: 'parent' | 'top', self: Any) => Any;
+  }): Any => {
+    const blocked = (): Any =>
+      new DOMException(
+        `Blocked a frame with origin "${location.origin}" from accessing a cross-origin frame.`,
+        'SecurityError',
+      );
+    // its `location` sends it elsewhere and says nothing (HTML 7.2.3.4):
+    // a read of `href` throws, which is how YouTube's embed tells that its
+    // top is of another origin before it reads a property of it
+    const place = acrossOnly(opts.go);
+    const allowed: Any = {
+      postMessage: postAcross(opts.post),
+      closed: false,
+      get length() {
+        return opts.length();
+      },
+      opener: null,
+      close() {},
+      focus() {},
+      blur() {},
+    };
+    const window: Any = new Proxy(
+      {},
+      {
+        get(_t, key) {
+          if (key === 'window' || key === 'self' || key === 'frames') {
+            return window;
+          }
+          // a frame of its document's, by index, as a window of another
+          // origin is reached (HTML 7.2.3.3, "CrossOriginGetOwnProperty")
+          if (
+            opts.at &&
+            typeof key === 'string' &&
+            /^(0|[1-9]\d*)$/.test(key)
+          ) {
+            const at = opts.at(Number(key));
+            if (at !== undefined) return at;
+          }
+          if (key === 'parent' || key === 'top') return opts.up(key, window);
+          if (key === 'location') return place;
+          if (Object.prototype.hasOwnProperty.call(allowed, key)) {
+            return allowed[key as string];
+          }
+          if (
+            key === 'then' ||
+            key === Symbol.toStringTag ||
+            key === Symbol.hasInstance ||
+            key === Symbol.isConcatSpreadable
+          ) {
+            return undefined;
+          }
+          throw blocked();
+        },
+        set(_t, key, value) {
+          if (key === 'location') {
+            opts.go(value);
+            return true;
+          }
+          throw blocked();
+        },
+        has: (_t, key) =>
+          key in allowed ||
+          key === 'window' ||
+          key === 'self' ||
+          key === 'parent' ||
+          key === 'top' ||
+          key === 'location',
+        ownKeys: () => Reflect.ownKeys(allowed),
+        getOwnPropertyDescriptor(_t, key) {
+          const found = Reflect.getOwnPropertyDescriptor(allowed, key);
+          if (found) found.configurable = true;
+          return found;
+        },
+        defineProperty() {
+          throw blocked();
+        },
+        deleteProperty() {
+          throw blocked();
+        },
+        getPrototypeOf: () => null,
+        preventExtensions: () => false,
+      },
+    );
+    proxiedFrames.set(window, null);
+    return window;
+  };
+  /** The window above a parent of another origin's, where the host has said
+   *  it is the top (`__linkTop`): null where the parent is the top, or what
+   *  is above it is not known here. */
+  let aboveParent: Any = null;
   // this realm is a frame's: its parent and its top are the page's, behind
   // a window that posts to it with this one as the source
   entry('__linkParent', () => {
@@ -62949,87 +63153,19 @@ export function installDom(
     const frame = Number(id);
     if (cross) {
       // a parent of another origin's: what crosses origins and no more
-      // (HTML 7.2.3), and no element it is in
-      const blocked = (): Any =>
-        new DOMException(
-          `Blocked a frame with origin "${location.origin}" from accessing a cross-origin frame.`,
-          'SecurityError',
-        );
-      // its `location` sends it elsewhere and says nothing (HTML 7.2.3.4):
-      // a read of `href` throws, which is how YouTube's embed tells that its
-      // top is of another origin before it reads a property of it
-      const place = acrossOnly((v: Any) => void call('navigateTop', str(v)));
-      const allowed: Any = {
-        postMessage: postAcross(0),
-        closed: false,
+      // (HTML 7.2.3), and no element it is in. Its `top` is this realm's,
+      // which is the parent itself until the host says otherwise
+      // (`__linkTop`)
+      const navigateTop = (v: Any) => void call('navigateTop', str(v));
+      const window = crossWindowOf({
+        post: 0,
+        go: navigateTop,
         // its frames, this one's among them (`parentFrames`)
-        get length() {
-          return Number(call('parentFrames'));
-        },
-        opener: null,
-        close() {},
-        focus() {},
-        blur() {},
-      };
-      const window: Any = new Proxy(
-        {},
-        {
-          get(_t, key) {
-            if (key === 'window' || key === 'self' || key === 'frames') {
-              return window;
-            }
-            // a frame of its document's, by index, as a window of another
-            // origin is reached (HTML 7.2.3.3, "CrossOriginGetOwnProperty")
-            if (typeof key === 'string' && /^(0|[1-9]\d*)$/.test(key)) {
-              const at = siblingAt(Number(key));
-              if (at !== undefined) return at;
-            }
-            if (key === 'parent' || key === 'top') return window;
-            if (key === 'location') return place;
-            if (Object.prototype.hasOwnProperty.call(allowed, key)) {
-              return allowed[key as string];
-            }
-            if (
-              key === 'then' ||
-              key === Symbol.toStringTag ||
-              key === Symbol.hasInstance ||
-              key === Symbol.isConcatSpreadable
-            ) {
-              return undefined;
-            }
-            throw blocked();
-          },
-          set(_t, key, value) {
-            if (key === 'location') {
-              call('navigateTop', str(value));
-              return true;
-            }
-            throw blocked();
-          },
-          has: (_t, key) =>
-            key in allowed ||
-            key === 'window' ||
-            key === 'self' ||
-            key === 'parent' ||
-            key === 'top' ||
-            key === 'location',
-          ownKeys: () => Reflect.ownKeys(allowed),
-          getOwnPropertyDescriptor(_t, key) {
-            const found = Reflect.getOwnPropertyDescriptor(allowed, key);
-            if (found) found.configurable = true;
-            return found;
-          },
-          defineProperty() {
-            throw blocked();
-          },
-          deleteProperty() {
-            throw blocked();
-          },
-          getPrototypeOf: () => null,
-          preventExtensions: () => false,
-        },
-      );
-      proxiedFrames.set(window, null);
+        length: () => Number(call('parentFrames')),
+        at: siblingAt,
+        up: (key, self) => (key === 'top' ? topWindow : (aboveParent ?? self)),
+      });
+      aboveParent = null;
       parentLink = { global: null, window, frame };
       parentWindow = window;
       topWindow = window;
@@ -63065,6 +63201,75 @@ export function installDom(
     frameElementNow = () => global.__frameElement(frame);
     return true;
   });
+  /** What this realm calls the document at the top of its frames, where it
+   *  reaches it past a parent of another origin's (`realmAt`), and what that
+   *  one adds to a realm's number to name a realm below it it has no frame
+   *  for. The host's numbers too (`popups.ts`). */
+  const TOP_REALM = 2 ** 29;
+  const DEEP_REALM = 2 ** 28;
+  // the top of this realm's frames, where its parent is of another origin
+  // and is not it (HTML 7.2.3): of this realm's origin-domain, its global,
+  // handed here, and a message to it is from this realm by its number
+  // there; of another, a window that posts to it through the host. `under`
+  // where the parent is the top's own frame, which is then its `parent`
+  entry('__linkTop', () => {
+    const [same, number, under] = input();
+    let window: Any;
+    if (same) {
+      const global = handed();
+      const from = DEEP_REALM + Number(number);
+      window = new Proxy(
+        {},
+        keptWindowTraps({
+          get(_t, key) {
+            if (key === 'postMessage') {
+              return deliverInto(global, from, TOP_REALM);
+            }
+            // the top's `window`, `self` and `top` are it, as here
+            const value = Reflect.get(global, key, global);
+            return value === global ? window : value;
+          },
+          set: (_t, key, value) => Reflect.set(global, key, value, global),
+          has: (_t, key) => key in global,
+          ownKeys: () => Reflect.ownKeys(global),
+          getOwnPropertyDescriptor: (_t, key) =>
+            Reflect.getOwnPropertyDescriptor(global, key),
+          defineProperty: (_t, key, descriptor) =>
+            Reflect.defineProperty(global, key, descriptor),
+          deleteProperty: (_t, key) => Reflect.deleteProperty(global, key),
+          getPrototypeOf: () => Object.getPrototypeOf(global),
+          preventExtensions: () => false,
+        }),
+      );
+      proxiedFrames.set(window, null);
+    } else {
+      window = crossWindowOf({
+        post: TOP_REALM,
+        go: (v: Any) => void call('navigateTop', str(v)),
+        length: () => Number(call('topFrames')),
+        up: (_key, self) => self,
+      });
+    }
+    topWindow = window;
+    aboveParent = under ? window : null;
+    return true;
+  });
+  /** The windows of the realms below this one it has no frame for, which a
+   *  message from one is from (`DEEP_REALM`), each made once. */
+  const deepWindows = new Map<number, Any>();
+  const deepWindowOf = (name: number): Any => {
+    let made = deepWindows.get(name);
+    if (!made) {
+      made = crossWindowOf({
+        post: name,
+        go: () => {},
+        length: () => 0,
+        up: (key, self) => (key === 'top' ? topWindow : self),
+      });
+      deepWindows.set(name, made);
+    }
+    return made;
+  };
   /** A message of another realm's told here, as a task of its own: `from`
    *  is what this realm calls that one. */
   const tellMessage = (
@@ -63082,7 +63287,11 @@ export function installDom(
           ? (parentLink?.window ?? null)
           : from >= SIBLING
             ? siblingOf(from - SIBLING)
-            : frameProxyOf(wrap(from));
+            : from === TOP_REALM
+              ? topWindow
+              : from >= DEEP_REALM
+                ? deepWindowOf(from)
+                : frameProxyOf(wrap(from));
     setTimer(
       () => {
         const ev = deliveredMessage(type, { data, origin, source, ports });

@@ -377,6 +377,7 @@ import {
   selectednessSettles,
   setSelectedAttribute,
   setSelectedness,
+  inputType,
   shownText,
 } from '../form.js';
 import type { Bridge, Primitive } from './dom.js';
@@ -431,7 +432,11 @@ import {
   sessionView,
   writeSession,
 } from './session.js';
-import type { SessionArrival, SessionRecord } from './session.js';
+import type {
+  SessionArrival,
+  SessionRecord,
+  TextDirectiveSent,
+} from './session.js';
 import { withoutFragmentDirective } from '../text-fragments.js';
 import {
   isPlaylist,
@@ -922,6 +927,11 @@ const NOT_MODULE_DESTINATIONS = new Set([
   'xslt',
 ]);
 
+/** A request's preload key (HTML 4.6.7.12): what a preload and the request
+ *  that consumes it agree on. */
+const preloadKey = (request: PageRequest): string =>
+  `${request.url} ${request.destination ?? ''} ${request.mode} ${request.credentials}`;
+
 /** What a page's request says of itself to its resource timing entry. */
 const timingOf = (request: PageRequest): Omit<ResourceContext, 'origin'> => ({
   name: request.url,
@@ -1363,6 +1373,9 @@ export interface HandleInternals {
   /** The DOM boundary point nearest a logical window point, as
    *  `caretPositionFromPoint` answers (`HtmlViewNode.textPointAt`). */
   textPointAt(x: number, y: number): { node: AnyNode; offset: number } | null;
+  /** Where a press at a logical window point would put a text field's
+   *  caret, an offset into what it shows; null where it has no widget. */
+  controlIndexAt(element: Element, x: number, y: number): number | null;
   /** Where the text between two DOM boundary points is drawn, in
    *  `elementRect`'s coordinates (`HtmlViewNode.textRects`). */
   textRects(
@@ -3116,6 +3129,20 @@ function withDeclaration(
 
 const SVG_NAMESPACE = 'http://www.w3.org/2000/svg';
 
+/** The input types that are text fields, whose caret is in their text. */
+const CARET_FIELD_TYPES = new Set([
+  'text',
+  'search',
+  'url',
+  'tel',
+  'email',
+  'password',
+  'number',
+]);
+
+/** SVG's text content elements, whose caret is in the text they draw. */
+const SVG_TEXT_CONTENT = new Set(['text', 'tspan', 'textPath', 'textpath']);
+
 /** What an `IntersectionObserver` measures for an element: the element, or
  *  for what is inside an inline `<svg>`, the outermost `<svg>`, whose box
  *  is the one the document has. */
@@ -3889,6 +3916,11 @@ export class DomHost {
   >();
   /** The bodies being handed to the page a chunk at a time (`_pump`). */
   private _bodies = new Map<number, AsyncIterator<Uint8Array>>();
+  /** The document's map of preloaded resources (HTML 4.6.7.12), of the
+   *  preloads it fetches itself, `as=fetch` and `as=track`: each response,
+   *  by its preload key, until a request of the same key takes it
+   *  (`_takePreload`), or the document goes. */
+  private _preloads = new Map<string, Promise<FetchResponse>>();
   /** What a page's request whose body is still arriving has been timed at,
    *  for its resource timing entry once the body ends. */
   private _fetchClocks = new Map<
@@ -4025,6 +4057,23 @@ export class DomHost {
    *  the host keeps one (`HtmlSessionHistory`): set before the page's
    *  realm is made, which reads it as it starts. */
   arrival: SessionArrival | null = null;
+  /**
+   * What may scroll the document to a text directive in its URL as it
+   * loads (URL Fragment Text Directives, 3.5.4), as its runner seeds it:
+   * whether a user's activation is behind the navigation that brought it
+   * ("text directive user activation"), the origin of the document that
+   * sent it there, null for the host's own, whether its window has an
+   * opener, and whether its `Document-Policy` forces it to load at its
+   * top (3.8, `force-load-at-top`).
+   */
+  textDirective: {
+    user: boolean;
+    initiator: string | null;
+    alone: boolean;
+    atTop: boolean;
+  } = { user: true, initiator: null, alone: true, atTop: false };
+  /** Whether the URL the document came at had a fragment directive. */
+  private readonly _hadDirective: boolean;
   private _disposed = false;
   /** The document is being left: nothing its scripts change now is drawn
    *  (`leaving`). */
@@ -4056,6 +4105,7 @@ export class DomHost {
     // page reads (HTML, "remove the fragment directive"): `#:~:text=…` is
     // `location.hash` ''
     this.url = withoutFragmentDirective(url);
+    this._hadDirective = this.url !== url;
     adoptEncodings(encodingCodecs);
     this._ids.set(document, 1);
     this._nodes.set(1, document);
@@ -4607,13 +4657,26 @@ export class DomHost {
   /** A window with no opener. That is a tab, the host's, unless this document
    *  may open none, or has flags to hand on, which a tab cannot carry: a host
    *  is told of no document that keeps them (`openApart`). */
-  private _openTab(url: string, target: string, noreferrer: boolean): void {
+  private _openTab(
+    url: string,
+    target: string,
+    noreferrer: boolean,
+    user?: boolean,
+  ): void {
     if (this.sandbox & SB_POPUPS) return;
     const name = /^_blank$/i.test(target) ? '' : target;
     if (this.popupSandbox) {
       const features = { popup: false, noreferrer };
       this.windows?.apart({ url, name, features, post: null });
-    } else this._seams.navigate(url, 'tab', null, name);
+    } else this._seams.navigate(url, 'tab', null, name, this.tabSource(user));
+  }
+
+  /** This document as what opens a tab: `navigationSource`, with whether a
+   *  user's activation was behind it as the page had it before the window
+   *  spent it, where the page said. */
+  tabSource(user?: boolean): HtmlNavigationSource {
+    const source = this.navigationSource();
+    return user === undefined ? source : { ...source, user };
   }
 
   /** When a user last pressed or keyed in this document, as the host saw it
@@ -4625,6 +4688,40 @@ export class DomHost {
    *  realm's `TRANSIENT_ACTIVATION_MS`. */
   private _transientlyActive(): boolean {
     return Date.now() - this._activatedAt < TRANSIENT_ACTIVATION_MS;
+  }
+
+  /**
+   * URL Fragment Text Directives, 3.5.4, "check if a text directive can be
+   * scrolled", as the document loads: a URL with no directive spends
+   * nothing, and one with any spends the user's activation it arrived with,
+   * scrolling only where that was there, in a document of HTML or text, in
+   * no frame, and sent by a document of its own origin or into a window
+   * with no opener, which no other page can watch it scroll in. The host's
+   * own navigation, its address bar's, is the user's (3.5.4, step 5).
+   */
+  private _textDirectiveScrolls(): boolean {
+    if (!this._hadDirective) return false;
+    const t = this.textDirective;
+    const user = t.user;
+    t.user = false;
+    if (XML_DOCUMENTS.has(this.document)) return false;
+    const type = this._s.mediaTypes.get(this.document);
+    if (type && type !== 'text/plain') return false;
+    if (this.frameParent) return false;
+    if (t.initiator === null) return true;
+    if (!user) return false;
+    const origin = this._origin();
+    if (origin !== 'null' && t.initiator === origin) return true;
+    return t.alone;
+  }
+
+  /** What this document hands the next one it plans to send its window to
+   *  (`TextDirectiveSent`): the activation it arrived with goes on once,
+   *  where nothing spent it. */
+  private _sendTextDirective(): TextDirectiveSent {
+    const user = this._transientlyActive() || this.textDirective.user;
+    this.textDirective.user = false;
+    return { user, initiator: this._origin() };
   }
 
   /** This document as what sends a window somewhere: its origin, and
@@ -6531,6 +6628,11 @@ export class DomHost {
   dispose(): void {
     this._disposed = true;
     this._s.observing.delete(this);
+    // a preload nothing took goes with its document
+    for (const made of this._preloads.values()) {
+      made.then(release, () => {});
+    }
+    this._preloads.clear();
     // a page's own notifications go with it (Notifications API, 2.4)
     for (const shown of this._shown.values()) closeShown(shown);
     this._shown.clear();
@@ -7807,10 +7909,12 @@ export class DomHost {
         const x = Number(a);
         const y = Number(b);
         if (!(x >= 0 && y >= 0 && x < v.width && y < v.height)) return '';
-        const at = this._handle.textPointAt?.(
-          v.left + x * v.zoom,
-          v.top + y * v.zoom,
-        );
+        const px = v.left + x * v.zoom;
+        const py = v.top + y * v.zoom;
+        const hit = this._handle.elementAt(px, py);
+        const caret = hit && this._caretOn(hit, px, py, c === 'range');
+        if (caret) return `${this.idOf(caret.node)},${caret.offset}`;
+        const at = this._handle.textPointAt?.(px, py);
         return at ? `${this.idOf(at.node)},${at.offset}` : '';
       }
       // the page's custom highlights (`CSS.highlights`), as JSON: each one's
@@ -10744,6 +10848,10 @@ export class DomHost {
       // the element the URL's first text directive matched in, which a
       // navigation to the fragment scrolls into view: 0 for none
       case 'textFragment': {
+        // nothing scrolls a document its policy keeps at its top as it
+        // loads, to its text or to its element (3.5.5): -1
+        if (this.textDirective.atTop) return -1;
+        if (!this._textDirectiveScrolls()) return 0;
         // no flush: one at the end of the parse moved when a document is
         // first laid out and snapped, where nothing names text
         const el = this._handle.textFragmentElement?.() ?? null;
@@ -11903,7 +12011,12 @@ export class DomHost {
         if (this.sandbox & SB_POPUPS) return 0;
         return this.windows?.open(JSON.parse(text(a)) as PopupAsk) ?? 0;
       case 'windowTab':
-        this._openTab(text(a), text(c), !!b);
+        this._openTab(
+          text(a),
+          text(c),
+          !!b,
+          typeof d === 'boolean' ? d : undefined,
+        );
         return null;
       case 'windowFind':
         return this.windows?.find(text(a)) ?? 0;
@@ -11989,6 +12102,13 @@ export class DomHost {
       // number there, which a message to it is addressed by (`realmAt`)
       case 'parentFrames':
         return this._parentFrames().length;
+      // and of the document at the top of them, which a frame reaches past a
+      // parent of another origin's (`__linkTop`)
+      case 'topFrames': {
+        let top: DomHost = this;
+        while (top.frameParent) top = top.frameParent;
+        return top === this ? 0 : top.frames().length;
+      }
       // a frame beside this one's sent elsewhere, as the parent sends it,
       // but by no sandbox, which navigates no navigable but its own and
       // those in it (HTML 7.6.5, the sandboxed navigation flag)
@@ -12181,6 +12301,7 @@ export class DomHost {
           key: typeof plan?.key === 'string' ? plan.key : undefined,
           navState:
             typeof plan?.navState === 'string' ? plan.navState : undefined,
+          textDirective: this._sendTextDirective(),
         });
         return null;
       }
@@ -13942,6 +14063,43 @@ export class DomHost {
   private _zoomOf(el: Element): number {
     const z = this._handle.effectiveZoom?.(el) ?? 1;
     return z > 0 && Number.isFinite(z) ? z : 1;
+  }
+
+  /**
+   * The caret a press at a logical window point would put on the element
+   * the hit test found there, where that is no text the document draws
+   * (CSSOM View 6, "caretPositionFromPoint", whose position is the one a
+   * click makes): in a text field its own text, an offset into what it
+   * shows where its widget says, and 0 for `caretRangeFromPoint` (`range`),
+   * as Gecko answers both; for a media element its place in its parent,
+   * its controls being a shadow tree of the user agent's that the point is
+   * retargeted out of; and for a canvas or what an inline drawing draws but
+   * its text, the element itself at 0. Null for anything else, which is
+   * the text nearest the point.
+   */
+  private _caretOn(
+    el: Element,
+    x: number,
+    y: number,
+    range: boolean,
+  ): { node: AnyNode; offset: number } | null {
+    const tag = tagOf(el);
+    if (
+      tag === 'textarea' ||
+      (tag === 'input' && CARET_FIELD_TYPES.has(inputType(el)))
+    ) {
+      if (range) return { node: el, offset: 0 };
+      const offset = this._handle.controlIndexAt?.(el, x, y);
+      return { node: el, offset: offset ?? 0 };
+    }
+    if ((tag === 'audio' || tag === 'video') && el.parent) {
+      return { node: el.parent, offset: el.parent.children.indexOf(el) };
+    }
+    if (tag === 'canvas') return { node: el, offset: 0 };
+    if (namespaceOf(el) === SVG_NAMESPACE && !SVG_TEXT_CONTENT.has(el.name)) {
+      return { node: el, offset: 0 };
+    }
+    return null;
   }
 
   private _drawing(node: AnyNode): HtmlHandle | null {
@@ -16956,8 +17114,8 @@ export class DomHost {
     // a preload is of an `as` some preload is for, its `type` one that
     // takes, and else nothing: no request and no event (HTML 4.6.7.12).
     // `fetch` and `track` are the page's own requests, timed with the
-    // link for their initiator; a fetch's in CORS, a track's as its
-    // element's would be with no `crossorigin`
+    // link for their initiator, each by its `crossorigin` as its element's
+    // would be
     if (!/(?:^|\s)modulepreload(?:\s|$)/i.test(rel)) {
       const as = hostPreload(el);
       if (!as) return;
@@ -16970,21 +17128,35 @@ export class DomHost {
       const cors = el.attribs.crossorigin;
       const withCredentials =
         cors !== undefined && cors.toLowerCase() === 'use-credentials';
-      this._fetchFor(
-        {
-          url,
-          method: 'GET',
-          headers: [],
-          body: null,
-          mode: as === 'fetch' || cors !== undefined ? 'cors' : 'no-cors',
-          credentials: withCredentials ? 'include' : 'same-origin',
-          destination: as === 'fetch' ? '' : 'track',
-          initiator: 'link',
-        },
-        new AbortController().signal,
-      ).then(
+      // and timed, so the page reads its resource timing entry, the link
+      // its initiator (Resource Timing 2; WPT's `supported-as-values`). Its
+      // response is the document's preloaded resource, which the first
+      // request of the same key takes rather than fetching again
+      // (`_takePreload`): the page's `fetch` of what it preloaded is one
+      // download, and one entry
+      // a potential-CORS request, by its `crossorigin` (HTML 2.5.4): with
+      // none, `no-cors` and credentials included, which only a `fetch()` of
+      // the same mode takes, as in every browser
+      const request: PageRequest = {
+        url,
+        method: 'GET',
+        headers: [],
+        body: null,
+        mode: cors !== undefined ? 'cors' : 'no-cors',
+        credentials:
+          cors === undefined || withCredentials ? 'include' : 'same-origin',
+        redirect: 'follow',
+        destination: as === 'fetch' ? '' : 'track',
+        initiator: 'link',
+      };
+      const key = preloadKey(request);
+      const made = this._timedFetch(request);
+      // where one of the same key is on its way already, this is the one
+      // a request takes, and that one's response goes
+      this._preloads.get(key)?.then(release, () => {});
+      this._preloads.set(key, made);
+      made.then(
         (response) => {
-          release(response);
           const { status } = response;
           tell(
             status === 0 || (status >= 200 && status < 300) ? 'load' : 'error',
@@ -19902,6 +20074,16 @@ export class DomHost {
     clock: ResourceClock | null = null,
   ): Promise<FetchResponse> {
     this._checkRequest(request);
+    const preloaded = this._takePreload(request);
+    if (preloaded) {
+      try {
+        const response = await preloaded;
+        if (clock) clock.preloaded = true;
+        return response;
+      } catch {
+        // a preload that came to nothing leaves the request its own fetch
+      }
+    }
     // a controlled client's request goes to its worker before CORS asks
     // anything of it (Fetch 4.3, "HTTP fetch")
     if (this.serviceClient?.controlled && /^https?:/i.test(request.url)) {
@@ -19919,6 +20101,22 @@ export class DomHost {
       step = hops.next(this._stamped(clock, step.value, sent, answered));
     }
     return step.value;
+  }
+
+  /**
+   * The response of a preload of the request's key the document made, which
+   * it takes, once (HTML 4.6.7.12, "consume a preloaded resource"): a `GET`
+   * of the same URL, destination, mode and credentials mode, with no
+   * integrity of its own to hold the preload's to. Null for none.
+   */
+  private _takePreload(request: PageRequest): Promise<FetchResponse> | null {
+    if (!this._preloads.size || request.method !== 'GET') return null;
+    if (request.integrity || request.initiator === 'link') return null;
+    const key = preloadKey(request);
+    const made = this._preloads.get(key);
+    if (!made) return null;
+    this._preloads.delete(key);
+    return made;
   }
 
   /** What no page's request may be, whichever way it is waited for. */
