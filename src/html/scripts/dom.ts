@@ -14138,8 +14138,11 @@ export function installDom(
       // containers around it, where something else had it before (HTML
       // 6.6.3, unless `preventScroll`): not at all where it shows, to its
       // nearest edge where it shows in part, centred where it is out of
-      // sight, and where a container snaps, at a snap position
-      if (!options?.preventScroll && focusedIn(doc) === this) {
+      // sight, and where a container snaps, at a snap position. Where it
+      // had the focus already, nothing is scrolled, as in Chromium: a page
+      // that focuses its field again after every change (TodoMVC's jQuery
+      // app does at each render) would otherwise lay itself out each time
+      if (!options?.preventScroll && !had && focusedIn(doc) === this) {
         this._intoView('center-if-needed', 'center-if-needed', true);
       }
     }

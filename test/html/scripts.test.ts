@@ -22854,6 +22854,23 @@ test('focus() leaves what shows whole, takes what shows in part to its nearest e
   assert.strictEqual(doc.text('out'), '260|250|220|true', doc.logs.join('\n'));
 });
 
+test('focus() of what has the focus already scrolls nothing, and of what had it before scrolls again', async () => {
+  // Chromium brings an element into view only as it takes the focus: one
+  // focused again where it has it stays where a scroll left it
+  const doc = await hosted(
+    '<p id="out"></p><div id="s" style="height: 100px; overflow-y: scroll">' +
+      '<div style="height: 300px"></div><input id="i"><div style="height: 300px"></div></div>' +
+      '<button id="away">away</button><script>' +
+      'var s = document.getElementById("s"), i = document.getElementById("i"), r = [];' +
+      'i.focus(); r.push(s.scrollTop > 0);' +
+      's.scrollTop = 0; i.focus(); r.push(s.scrollTop);' +
+      'document.getElementById("away").focus(); i.focus(); r.push(s.scrollTop > 0);' +
+      "document.getElementById('out').textContent = r.join('|');" +
+      '</script>',
+  );
+  assert.strictEqual(doc.text('out'), 'true|0|true', doc.logs.join('\n'));
+});
+
 test("a key typed in a field scrolled out of sight brings it into view inside its container's scroll-padding", async () => {
   // WPT css-scroll-snap/selection-target: what is typed is revealed as a
   // browser reveals the selection it edits
