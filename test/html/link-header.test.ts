@@ -8,7 +8,7 @@ import React from 'react';
 import { act, cleanup, renderX11 } from 'react-x11/test';
 
 import { Html } from '../../src/html/index.js';
-import type { ResourceRequest } from '../../src/html/index.js';
+import type { ResourceRequest, ResourceResult } from '../../src/html/index.js';
 import { linksOf, parseLinks } from '../../src/html/link-header.js';
 import { RED_PNG } from './harness.js';
 
@@ -62,7 +62,7 @@ async function served(
         partial: false,
         baseUrl: 'https://example.test/dir/page.html',
         headers,
-        onResource: (request: ResourceRequest) => {
+        onResource: (request: ResourceRequest): ResourceResult | null => {
           asked.push(request);
           if (request.kind === 'image')
             return { kind: 'image', bytes: RED_PNG };
