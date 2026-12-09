@@ -648,8 +648,23 @@ export function installDom(
     'write',
     'assignSlot',
   ]);
-  const idList = (s: Any): number[] =>
-    typeof s === 'string' && s ? s.split(',').map(Number) : [];
+  /** The ids of a list answer, whose nodes the host numbered for the first
+   *  time come with what each is (`_handOut`): their wrappers are made from
+   *  that, with no `info` asked. */
+  const idList = (s: Any): number[] => {
+    if (typeof s !== 'string' || !s) return [];
+    const semi = s.indexOf(';');
+    if (semi < 0) return s.split(',').map(Number);
+    for (let at = semi + 1; at < s.length;) {
+      const colon = s.indexOf(':', at);
+      const id = Number(s.slice(at, colon));
+      const second = s.indexOf(':', colon + 1);
+      const length = Number(s.slice(colon + 1, second));
+      at = second + 1 + length;
+      if (!wrappers.has(id)) wrapAs(id, s.slice(second + 1, at));
+    }
+    return s.slice(0, semi).split(',').map(Number);
+  };
 
   // --- errors ------------------------------------------------------------------
 
@@ -10267,12 +10282,46 @@ export function installDom(
   const HIDDEN: PropertyDescriptor = Object.assign(Object.create(null), {
     enumerable: false,
   });
+  /** What a wrapper keeps of its node, in one record no page can reach. */
+  interface NodeState {
+    id: number;
+    name: string;
+    ns: string | null | undefined;
+    listeners: Record<string, Listener[]> | null;
+    handlers: Record<string, Any> | null;
+  }
+  /** A constructor that hands back what it is given, so a class under it
+   *  adds its private field to an object no constructor made: a wrapper's
+   *  fields defined unenumerable one at a time took V8's slow path for
+   *  each, and were 0.9 µs of every node a page first walked to. */
+  class Stamped {
+    constructor(o: Any) {
+      return o;
+    }
+  }
+  class NodeSlot extends Stamped {
+    #state: NodeState;
+    constructor(o: Any, state: NodeState) {
+      super(o);
+      this.#state = state;
+    }
+    static of(o: Any): NodeState | undefined {
+      return o !== null && typeof o === 'object' && #state in o
+        ? (o as NodeSlot).#state
+        : undefined;
+    }
+  }
+  const nodeStateOf = NodeSlot.of;
   /** The wrapper of a node id, made the first time it is asked for. */
   const wrap = (id: number): Any => {
     if (!id) return null;
-    let node = wrappers.get(id);
+    const node = wrappers.get(id);
     if (node) return node;
-    const info = String(call('info', id));
+    return wrapAs(id, String(call('info', id)));
+  };
+  /** The wrapper of a node id, from what the host says the node is. */
+  const wrapAs = (id: number, info: string): Any => {
+    let node: Any;
     const bar = info.indexOf('|');
     const type = Number(info.slice(0, bar));
     let name = info.slice(bar + 1);
@@ -10325,13 +10374,17 @@ export function installDom(
       noteCanvas();
     if (!svgSeen && Kind.prototype instanceof SVGElement) svgSeen = true;
     node = Object.create(Kind.prototype);
-    Object.assign(node, new EventTarget());
-    node._id = id;
-    node._name = name;
-    if (type === 1) node._ns = ns;
-    if (type === 9) node._type = ns ?? null;
+    const slot: NodeState = {
+      id,
+      name,
+      ns: type === 1 ? ns : undefined,
+      listeners: null,
+      handlers: null,
+    };
+    new NodeSlot(node, slot);
     // what a class's fields would have set, which no constructor ran for
     if (Kind === Document || Kind === XMLDocument) {
+      node._type = ns ?? null;
       node._ready = 'loading';
       node._current = null;
       node._pageShowing = false;
@@ -10344,14 +10397,17 @@ export function installDom(
     // `<video-js>` with `Object.keys(el).forEach(k => tech[k] = el[k])`, and
     // copied here `_id` made its new `<video>` the same node as the player,
     // so Brightcove's player threw HierarchyRequestError and the page showed
-    // its error screen (villagecinemas.com.au)
-    // (through what was taken before page code ran, with a descriptor that
-    // inherits nothing a page put on `Object.prototype`)
-    for (const key of REFLECT.ownKeys(node)) {
-      REFLECT.defineProperty(node, key, HIDDEN);
-    }
+    // its error screen (villagecinemas.com.au). What every wrapper keeps is
+    // behind `#state`, which no key reaches; a document's own fields are
+    // hidden one at a time (through what was taken before page code ran,
+    // with a descriptor that inherits nothing a page put on
+    // `Object.prototype`), which is no cost for so few
     if (Kind === Document || Kind === XMLDocument) {
+      for (const key of REFLECT.ownKeys(node)) {
+        REFLECT.defineProperty(node, key, HIDDEN);
+      }
       node = new Proxy(node, DOC_PROXY);
+      new NodeSlot(node, slot);
     } else if (
       type === 1 &&
       (Kind === ELEMENT_CLASSES.form || Kind === ELEMENT_CLASSES.select)
@@ -10361,6 +10417,7 @@ export function installDom(
         target,
         Kind === ELEMENT_CLASSES.form ? FORM_PROXY : SELECT_PROXY,
       );
+      new NodeSlot(node, slot);
       INDEXED_SELF.set(target, node);
     }
     wrappers.set(id, node);
@@ -10800,8 +10857,12 @@ export function installDom(
     static readonly DOCUMENT_POSITION_CONTAINS = 8;
     static readonly DOCUMENT_POSITION_CONTAINED_BY = 16;
     static readonly DOCUMENT_POSITION_IMPLEMENTATION_SPECIFIC = 32;
-    _id = 0;
-    _name = '';
+    get _id(): number {
+      return nodeStateOf(this)?.id as number;
+    }
+    get _name(): string {
+      return nodeStateOf(this)?.name as string;
+    }
     constructor() {
       super();
       throw new TypeError('Illegal constructor');
@@ -11030,6 +11091,32 @@ export function installDom(
     return fragment;
   };
 
+  // a wrapper's listeners and handlers are in its state, made the first
+  // time something asks: most nodes a page walks are never listened to
+  REFLECT.defineProperty(Node.prototype, '_listeners', {
+    __proto__: null,
+    get(this: Any) {
+      const state = nodeStateOf(this);
+      return state ? (state.listeners ??= Object.create(null)) : undefined;
+    },
+    set(this: Any, value: Any) {
+      const state = nodeStateOf(this);
+      if (state) state.listeners = value;
+    },
+    configurable: true,
+  } as PropertyDescriptor);
+  REFLECT.defineProperty(Node.prototype, '_handlers', {
+    __proto__: null,
+    get(this: Any) {
+      const state = nodeStateOf(this);
+      return state ? (state.handlers ??= Object.create(null)) : undefined;
+    },
+    set(this: Any, value: Any) {
+      const state = nodeStateOf(this);
+      if (state) state.handlers = value;
+    },
+    configurable: true,
+  } as PropertyDescriptor);
   /** ParentNode (DOM 4.2.6): what an element, a document and a fragment
    *  have of their children. */
   class ParentNode extends Node {
@@ -12510,7 +12597,9 @@ export function installDom(
     _style: Any;
     /** The namespace the element was made in, where one was named: none
      *  is HTML's, as the parser makes every element here. */
-    _ns: string | null | undefined;
+    get _ns(): string | null | undefined {
+      return nodeStateOf(this)?.ns;
+    }
     /** Its qualified name, upper-cased where it is HTML's in an HTML
      *  document (DOM 4.9). */
     get tagName(): string {

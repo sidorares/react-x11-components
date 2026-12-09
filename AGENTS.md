@@ -6229,9 +6229,17 @@ closes a way out a DOM binding opens by accident:
   off `Event.prototype` to shadow it on the event, and found none. What the
   facade keeps of an instance is no enumerable key of it either, since a
   browser's own enumerable keys are its `[LegacyUnforgeable]` attributes
-  alone: a node's are hidden as its wrapper is made, and an event's are
+  alone: a node's are behind a private field, and an event's are
   defined unenumerable as it is made (`keptBy`), as hiding them after is a
   reconfiguration V8 takes its slow path for, some fifteen times the cost.
+  A node's wrapper is made for every node a page first walks to, so even
+  `defineProperty` on a fresh object is too dear there, 0.17 µs a field:
+  **what a wrapper keeps of its node goes in `NodeState`**, stamped on by
+  `NodeSlot` and read through an accessor on the prototype, never as a
+  field of the wrapper (`docs/design-node-wrappers.md`). And **an op that
+  hands out nodes in bulk answers through `_handOut`**, which tells what
+  each node it numbers first is, so `idList` wraps them with no `info` op
+  each.
   WPT's dispatcher sends what a remote context's function comes to as JSON,
   and with an event's target one of its fields, the `pageshow` event every
   back-forward cache test awaits came round to the window's `window` and

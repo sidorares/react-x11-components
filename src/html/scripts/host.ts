@@ -4129,6 +4129,54 @@ export class DomHost {
    *  the id it asked with (`ScriptRunner.evaluateScript`). */
   remoteSettled: ((id: number, json: string) => void) | null = null;
 
+  /** What a node is, for the wrapper a page is handed of it: its type and
+   *  its name, and an element's namespace where it was made in one. */
+  private _infoOf(node: AnyNode): string {
+    if (node instanceof Element) {
+      // a namespace the element was made in, where it says one: `~`
+      // for none
+      const ns = node.namespace ?? foreignNamespace(node);
+      return ns === undefined
+        ? `1|${node.name}`
+        : `1|${node.name}\u0000${ns || '~'}`;
+    }
+    if (node instanceof Text) {
+      return CDATA_SECTIONS.has(node) ? '4|#cdata-section' : '3|#text';
+    }
+    if (node instanceof ProcessingInstruction && !isDoctype(node)) {
+      return `7|${node.name.slice(1)}`;
+    }
+    if (node instanceof ShadowRoot) return '11|#shadow-root';
+    if (node instanceof Comment) return '8|#comment';
+    if (this._isDocument(node)) {
+      const type = this._xml.get(node as Document);
+      return type ? `9|#document\u0000${type}` : '9|#document';
+    }
+    if (node instanceof Document) return '11|#document-fragment';
+    if (isDoctype(node)) return `10|${this._doctypeOf(node)[0]}`;
+    return '3|#text';
+  }
+
+  /** Nodes as a list answer: their ids, and after a `;` what each node
+   *  numbered here for the first time is (`_infoOf`), as `id:length:info`,
+   *  so a page makes its wrapper without asking (`idList`). A node numbered
+   *  before is asked about as it is wrapped, if it is not yet. */
+  private _handOut(nodes: readonly AnyNode[]): string {
+    let ids = '';
+    let infos = '';
+    for (let i = 0; i < nodes.length; i += 1) {
+      const node = nodes[i];
+      const fresh = !this._ids.has(node);
+      const id = this.idOf(node);
+      ids += i ? `,${id}` : `${id}`;
+      if (fresh) {
+        const info = this._infoOf(node);
+        infos += `${id}:${info.length}:${info}`;
+      }
+    }
+    return infos ? `${ids};${infos}` : ids;
+  }
+
   /** A node's id, made the first time it is asked for. */
   idOf(node: AnyNode | null | undefined): number {
     if (!node) return 0;
@@ -7412,32 +7460,8 @@ export class DomHost {
     }
     switch (op) {
       // --- the tree
-      case 'info': {
-        const node = this._node(a);
-        if (node instanceof Element) {
-          // a namespace the element was made in, where it says one: `~`
-          // for none
-          const ns = node.namespace ?? foreignNamespace(node);
-          return ns === undefined
-            ? `1|${node.name}`
-            : `1|${node.name}\u0000${ns || '~'}`;
-        }
-        if (node instanceof Text) {
-          return CDATA_SECTIONS.has(node) ? '4|#cdata-section' : '3|#text';
-        }
-        if (node instanceof ProcessingInstruction && !isDoctype(node)) {
-          return `7|${node.name.slice(1)}`;
-        }
-        if (node instanceof ShadowRoot) return '11|#shadow-root';
-        if (node instanceof Comment) return '8|#comment';
-        if (this._isDocument(node)) {
-          const type = this._xml.get(node as Document);
-          return type ? `9|#document\u0000${type}` : '9|#document';
-        }
-        if (node instanceof Document) return '11|#document-fragment';
-        if (isDoctype(node)) return `10|${this._doctypeOf(node)[0]}`;
-        return '3|#text';
-      }
+      case 'info':
+        return this._infoOf(this._node(a));
       case 'parent': {
         const node = this._node(a);
         return this._isDocument(node) ? 0 : this.idOf(node.parent);
@@ -7519,7 +7543,7 @@ export class DomHost {
           b === 'elements'
             ? node.children.filter((k) => k instanceof Element)
             : node.children;
-        return kids.map((k) => this.idOf(k)).join(',');
+        return this._handOut(kids);
       }
       case 'first':
       case 'last': {
@@ -8652,9 +8676,7 @@ export class DomHost {
         try {
           const query = this._query(selector, root);
           if (c) {
-            return selectAll(query, root as Element, options)
-              .map((el) => this.idOf(el))
-              .join(',');
+            return this._handOut(selectAll(query, root as Element, options));
           }
           return this.idOf(selectOne(query, root as Element, options));
         } catch (error) {
@@ -8737,22 +8759,21 @@ export class DomHost {
           if (el.name === lower) return namespaceOf(el) === HTML_NAMESPACE;
           return el.name === raw && namespaceOf(el) !== HTML_NAMESPACE;
         };
-        return elementsIn(root, matches)
-          .map((el) => this.idOf(el))
-          .join(',');
+        return this._handOut(elementsIn(root, matches));
       }
       case 'byTagNS': {
         const root = this._node(a) as ParentNode;
         const ns = text(b);
         const name = text(c);
-        return elementsIn(
-          root,
-          (el) =>
-            (ns === '*' || namespaceOf(el) === ns) &&
-            (name === '*' || el.name.slice(el.name.indexOf(':') + 1) === name),
-        )
-          .map((el) => this.idOf(el))
-          .join(',');
+        return this._handOut(
+          elementsIn(
+            root,
+            (el) =>
+              (ns === '*' || namespaceOf(el) === ns) &&
+              (name === '*' ||
+                el.name.slice(el.name.indexOf(':') + 1) === name),
+          ),
+        );
       }
       // the namespace a prefix reaches at a node
       case 'lookupNamespace':
@@ -8818,12 +8839,12 @@ export class DomHost {
           .filter(Boolean);
         const root = this._node(a) as ParentNode;
         if (!wanted.length) return '';
-        return elementsIn(root, (el) => {
-          const has = (el.attribs.class ?? '').split(/[\t\n\f\r ]+/);
-          return wanted.every((w) => has.includes(w));
-        })
-          .map((el) => this.idOf(el))
-          .join(',');
+        return this._handOut(
+          elementsIn(root, (el) => {
+            const has = (el.attribs.class ?? '').split(/[\t\n\f\r ]+/);
+            return wanted.every((w) => has.includes(w));
+          }),
+        );
       }
 
       // --- the sheets
