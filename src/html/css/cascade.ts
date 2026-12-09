@@ -17,6 +17,8 @@
 // the difference between a 3 ms and a 300 ms first paint on a document with
 // a framework stylesheet attached.
 import { forgivenSelector } from './forgiving.js';
+import { SVG_PROPERTIES, noteSvgSteps } from './svg-properties.js';
+import type { SvgStep } from './svg-properties.js';
 import { drawingMask, INLINE_MASK, isShapeMask } from './shape-masks.js';
 import { compile } from 'css-select';
 import * as DomUtils from 'domutils';
@@ -11435,6 +11437,8 @@ export class Cascade {
     // origin; and what they make of the element as `will-change` would
     let layers: Declaration[][] | null = null;
     let willChange = 0;
+    // and the frames of SVG's properties among them (`SvgStep`)
+    const svgSteps: SvgStep[] = [];
     if (
       style.animations === NO_ANIMATIONS ||
       !this._anyKeyframes ||
@@ -11462,6 +11466,7 @@ export class Cascade {
           own,
           style,
           samples,
+          svgSteps,
         );
         // its next frame is when what they draw next changes
         timeline.pace(el, target!, timeline.now + this._unchangedFor);
@@ -11505,6 +11510,7 @@ export class Cascade {
           own,
           under,
           sampling.samples,
+          target === 'marker' ? null : svgSteps,
         );
         unchanged = this._unchangedFor;
         layers = layers ? [...layers, ...declarations] : declarations;
@@ -11700,6 +11706,7 @@ export class Cascade {
     // which faces of the document's own families this family, weight and
     // slant ask for — known only now, with all three computed
     this._families?.note(style);
+    if (svgSteps.length && target !== 'marker') noteSvgSteps(style, svgSteps);
     return style;
   }
 
@@ -11773,6 +11780,9 @@ export class Cascade {
     own: boolean,
     base: ComputedStyle,
     samples: readonly Sample[],
+    /** Where the frames of SVG's properties are gathered, which no field
+     *  of the style holds as `getComputedStyle` reads them (`SvgStep`). */
+    svg: SvgStep[] | null = null,
   ): Declaration[][] {
     // how long from now what they draw changes by nothing anyone sees
     // (`_unchangedFor`), and how far from where a transform turns or scales
@@ -11824,6 +11834,16 @@ export class Cascade {
       )) {
         const span = spanAt(frames, progress, easing);
         const { from, to, q } = span;
+        if (svg && SVG_PROPERTIES[prop]) {
+          svg.push({
+            prop,
+            from: from?.declaration.value ?? null,
+            fromMode: from?.frame.composite ?? sample.composite ?? 'replace',
+            to: to?.declaration.value ?? null,
+            toMode: to?.frame.composite ?? sample.composite ?? 'replace',
+            q,
+          });
+        }
         // a registered custom property of a type that interpolates runs
         // as that type (`registered-mix.ts`)
         const syntax = prop.startsWith('--')

@@ -16,7 +16,7 @@
 import { serializeMath } from './calc-tree.js';
 import { parseColor, parseLength } from './values.js';
 import type { UnitContext } from './values.js';
-import { rgbaOf, specifiedColorText } from './color.js';
+import { rgbaOf, rgbaUnclipped, specifiedColorText } from './color.js';
 
 /** What a computed value is worked out against: the element's font size and
  *  the root's, the viewport, in CSS pixels, and its `color`, already
@@ -48,7 +48,25 @@ export interface SvgProperty {
    *  declaration of it (SVG 2, 6.6): what it takes, which may be more than
    *  the property does, a bare number for a length. */
   attribute?(value: string): string | null;
+  /** How an animation runs it (`animateSvgValue`); discretely, at the
+   *  half-way point, where it says nothing. */
+  kind?: SvgKind;
 }
+
+/** How a property's computed values run between two (Web Animations 1,
+ *  5.3.3, by each property's animation type): an opacity's number, clamped
+ *  to 0 and 1; a colour; a paint, which runs as a colour where both ends
+ *  are one; a length or a percentage, one that is never under nought; a
+ *  number; a dash array, a repeatable list; and a path's data. */
+export type SvgKind =
+  | 'alpha'
+  | 'color'
+  | 'paint'
+  | 'length'
+  | 'positive-length'
+  | 'number'
+  | 'dasharray'
+  | 'path';
 
 /** A number as CSS writes it: as short as it goes, `-0` as `0`. */
 const numberText = (n: number): string => {
@@ -347,6 +365,7 @@ const lengthProperty = (
     return lengthPercentage(value, !!opts.numbers, !!opts.positive);
   },
   computed: opts.positive ? clampedComputed : lengthComputed,
+  kind: opts.positive ? 'positive-length' : 'length',
   // an attribute takes a bare number for a length in user units
   attribute: (value) => {
     if (opts.auto && value.trim().toLowerCase() === 'auto') return 'auto';
@@ -367,12 +386,14 @@ const alphaProperty = (inherited: boolean): SvgProperty => ({
   initial: '1',
   specified: alpha,
   computed: alphaComputed,
+  kind: 'alpha',
 });
 const colorProperty = (initial: string, inherited: boolean): SvgProperty => ({
   inherited,
   initial,
   specified: color,
   computed: colorComputed,
+  kind: 'color',
 });
 const marker: SvgProperty = {
   inherited: true,
@@ -390,6 +411,7 @@ export const SVG_PROPERTIES: Readonly<Record<string, SvgProperty>> = {
     initial: 'rgb(0, 0, 0)',
     specified: paint,
     computed: paintComputed,
+    kind: 'paint',
   },
   'fill-opacity': alphaProperty(true),
   'fill-rule': keywordProperty(true, 'nonzero', 'evenodd'),
@@ -398,6 +420,7 @@ export const SVG_PROPERTIES: Readonly<Record<string, SvgProperty>> = {
     initial: 'none',
     specified: paint,
     computed: paintComputed,
+    kind: 'paint',
   },
   'stroke-opacity': alphaProperty(true),
   'stroke-width': {
@@ -421,6 +444,7 @@ export const SVG_PROPERTIES: Readonly<Record<string, SvgProperty>> = {
       return MATH.test(v) ? serializeMath(v) : null;
     },
     computed: asIs,
+    kind: 'number',
   },
   'stroke-dasharray': {
     inherited: true,
@@ -433,6 +457,7 @@ export const SVG_PROPERTIES: Readonly<Record<string, SvgProperty>> = {
             .split(', ')
             .map((item) => clampedComputed(item, units))
             .join(', '),
+    kind: 'dasharray',
   },
   'stroke-dashoffset': lengthProperty('0px', true, { numbers: true }),
   'paint-order': {
@@ -544,6 +569,7 @@ export const SVG_PROPERTIES: Readonly<Record<string, SvgProperty>> = {
       return text === null ? null : text ? `path("${text}")` : 'none';
     },
     computed: (specified) => specified,
+    kind: 'path',
     attribute(value) {
       // what is path data up to its first error is drawn (SVG 2, 9.5.4)
       const text = pathDataText(value, true);
@@ -651,3 +677,225 @@ const ANIMATIONS = new Set([
 
 /** The `marker` shorthand's three, each its value. */
 export const MARKER_LONGHANDS = ['marker-start', 'marker-mid', 'marker-end'];
+
+/** How a frame's value composites onto what is under it (Web Animations 1,
+ *  5.4.4). */
+export type SvgComposite = 'replace' | 'add' | 'accumulate';
+
+/** A computed length as an animation runs it: its percentage and its
+ *  pixels, from `lengthComputed`'s text; null for anything else. */
+function lengthParts(text: string): { pct: number; px: number } | null {
+  const t = text.trim();
+  let m = /^([^%a-z]+)px$/i.exec(t);
+  if (m && NUMBER.test(m[1])) return { pct: 0, px: Number(m[1]) };
+  m = /^([^%a-z]+)%$/i.exec(t);
+  if (m && NUMBER.test(m[1])) return { pct: Number(m[1]), px: NaN };
+  m = /^calc\(\s*([^%\s]+)%\s*([+-])\s*([^a-z\s]+)px\s*\)$/i.exec(t);
+  if (m && NUMBER.test(m[1]) && NUMBER.test(m[3])) {
+    const px = Number(m[3]);
+    return { pct: Number(m[1]), px: m[2] === '-' ? -px : px };
+  }
+  return null;
+}
+/** A length's parts as `lengthComputed` writes them: a percentage alone
+ *  where it has no pixels (`NaN`, and so is one), else pixels where it has
+ *  no percentage. */
+function lengthText(pct: number, px: number): string {
+  if (Number.isNaN(px)) return `${numberText(pct)}%`;
+  if (!pct) return pxText(px);
+  const sign = px < 0 ? '-' : '+';
+  return `calc(${numberText(pct)}% ${sign} ${pxText(Math.abs(px))})`;
+}
+const lengthAdd = (
+  a: { pct: number; px: number },
+  b: { pct: number; px: number },
+): { pct: number; px: number } => ({
+  pct: a.pct + b.pct,
+  px:
+    Number.isNaN(a.px) && Number.isNaN(b.px)
+      ? NaN
+      : (Number.isNaN(a.px) ? 0 : a.px) + (Number.isNaN(b.px) ? 0 : b.px),
+});
+function lengthMix(
+  a: { pct: number; px: number },
+  b: { pct: number; px: number },
+  q: number,
+  positive: boolean,
+): string {
+  let pct = a.pct + (b.pct - a.pct) * q;
+  const ax = Number.isNaN(a.px) ? 0 : a.px;
+  const bx = Number.isNaN(b.px) ? 0 : b.px;
+  const noPx = Number.isNaN(a.px) && Number.isNaN(b.px);
+  let px = noPx ? NaN : ax + (bx - ax) * q;
+  // one that is never under nought is clamped there (CSS Values 4, 10.12)
+  if (positive && noPx) pct = Math.max(0, pct);
+  else if (positive && !pct) px = Math.max(0, px);
+  return lengthText(pct, px);
+}
+
+/** A path's data, from `d`'s computed text: its commands and numbers, or
+ *  null where it is `none`. */
+function pathTokens(text: string): (string | number)[] | null {
+  const m = /^path\("([^"]*)"\)$/.exec(text.trim());
+  if (!m) return null;
+  return m[1]
+    .split(' ')
+    .filter(Boolean)
+    .map((t) => (/^[A-Za-z]$/.test(t) ? t : Number(t)));
+}
+
+/** The least common multiple of two lengths of a list. */
+function lcm(a: number, b: number): number {
+  const gcd = (x: number, y: number): number => (y ? gcd(y, x % y) : x);
+  return (a * b) / gcd(a, b);
+}
+
+/**
+ * An SVG property's value where an animation is, as `getComputedStyle`
+ * reads it (Web Animations 1, 5.3.3 and 5.4.4): `a` and `b` the computed
+ * values of the frames around its progress `q` — `under`, the value under
+ * the animation, where a frame leaves the property out — each added onto
+ * `under` where its frame adds or accumulates, and the two interpolated as
+ * the property's kind runs. What cannot run goes over at the half-way
+ * point, and what does not add replaces what is under it. `colorText`
+ * writes a colour as `getComputedStyle` does.
+ */
+export function animateSvgValue(
+  name: string,
+  under: string,
+  a: string,
+  aMode: SvgComposite,
+  b: string,
+  bMode: SvgComposite,
+  q: number,
+  colorText: (value: string) => string,
+): string {
+  const kind = SVG_PROPERTIES[name]?.kind;
+  const over = (): string => (q < 0.5 ? a : b);
+  switch (kind) {
+    case 'alpha':
+    case 'number': {
+      const num = (t: string): number | null => {
+        const n = Number(/^calc\((.*)\)$/i.exec(t)?.[1] ?? t);
+        return t.trim() && Number.isFinite(n) ? n : null;
+      };
+      const u = num(under);
+      let x = num(a);
+      let y = num(b);
+      if (x === null || y === null) return over();
+      if (aMode !== 'replace' && u !== null) x += u;
+      if (bMode !== 'replace' && u !== null) y += u;
+      const v = x + (y - x) * q;
+      return numberText(kind === 'alpha' ? Math.min(1, Math.max(0, v)) : v);
+    }
+    case 'color':
+    case 'paint': {
+      const u = rgbaUnclipped(under);
+      const end = (t: string, mode: SvgComposite) => {
+        const c = /^(?:url\(|none$|context-)/.test(t) ? null : rgbaUnclipped(t);
+        if (!c || mode === 'replace' || !u) return c;
+        // added premultiplied, and left past the gamut until interpolated
+        const alpha = Math.min(1, c[3] + u[3]);
+        if (!(alpha > 0)) return [0, 0, 0, 0] as typeof c;
+        const sum = (i: number): number => (c[i] * c[3] + u[i] * u[3]) / alpha;
+        return [sum(0), sum(1), sum(2), alpha] as typeof c;
+      };
+      const x = end(a, aMode);
+      const y = end(b, bMode);
+      if (!x || !y) return over();
+      // premultiplied, as a colour is interpolated (CSS Color 4, 12.3)
+      const alpha = x[3] + (y[3] - x[3]) * q;
+      if (!(alpha > 0)) return colorText('rgba(0, 0, 0, 0)');
+      const channel = (i: number): number => {
+        const v = (x[i] * x[3] + (y[i] * y[3] - x[i] * x[3]) * q) / alpha;
+        return Math.round(Math.min(1, Math.max(0, v)) * 255);
+      };
+      const al = Math.min(1, Math.max(0, alpha));
+      return colorText(
+        al >= 1
+          ? `rgb(${channel(0)}, ${channel(1)}, ${channel(2)})`
+          : `rgba(${channel(0)}, ${channel(1)}, ${channel(2)}, ${al})`,
+      );
+    }
+    case 'length':
+    case 'positive-length': {
+      const u = lengthParts(under);
+      let x = lengthParts(a);
+      let y = lengthParts(b);
+      if (!x || !y) return over();
+      if (aMode !== 'replace' && u) x = lengthAdd(x, u);
+      if (bMode !== 'replace' && u) y = lengthAdd(y, u);
+      return lengthMix(x, y, q, kind === 'positive-length');
+    }
+    case 'dasharray': {
+      // a repeatable list, each repeated to the length both divide (SVG 2,
+      // 13.5.6), which nothing adds onto
+      if (a === 'none' || b === 'none') return over();
+      const xs = a.split(', ').map(lengthParts);
+      const ys = b.split(', ').map(lengthParts);
+      if (xs.some((x) => !x) || ys.some((y) => !y)) return over();
+      const n = lcm(xs.length, ys.length);
+      const out: string[] = [];
+      for (let i = 0; i < n; i += 1) {
+        out.push(lengthMix(xs[i % xs.length]!, ys[i % ys.length]!, q, true));
+      }
+      return out.join(', ');
+    }
+    case 'path': {
+      // the same commands, each number run and each arc's flags going
+      // over at the half-way point (SVG 2, 9.3.2)
+      const xs = pathTokens(a);
+      const ys = pathTokens(b);
+      if (!xs || !ys || xs.length !== ys.length) return over();
+      const out: string[] = [];
+      let cmd = '';
+      let arg = 0;
+      for (let i = 0; i < xs.length; i += 1) {
+        const x = xs[i];
+        const y = ys[i];
+        if (typeof x === 'string' || typeof y === 'string') {
+          if (x !== y) return over();
+          cmd = (x as string).toUpperCase();
+          arg = 0;
+          out.push(x as string);
+          continue;
+        }
+        const flag = cmd === 'A' && (arg % 7 === 3 || arg % 7 === 4);
+        arg += 1;
+        out.push(numberText(flag ? (q < 0.5 ? x : y) : x + (y - x) * q));
+      }
+      return `path("${out.join(' ')}")`;
+    }
+    default:
+      return over();
+  }
+}
+
+/** The frames of an SVG property around an animation's progress, as the
+ *  cascade found them in working out a style (`_animatedDeclarations`):
+ *  each frame's value as written, or null where the animation makes the
+ *  frame of what is under it, how it composites, and how far between the
+ *  two the animation is, eased. No computed style keeps an SVG property,
+ *  so what the frames come to is worked out where the property is read
+ *  (`HtmlViewNode.svgComputed`), against the element's parent and units as
+ *  they are then. */
+export interface SvgStep {
+  prop: string;
+  from: string | null;
+  fromMode: SvgComposite;
+  to: string | null;
+  toMode: SvgComposite;
+  q: number;
+}
+
+const SVG_STEPS = new WeakMap<object, readonly SvgStep[]>();
+
+/** The SVG properties an element's animations set, by the style they were
+ *  worked out in, which is the element's alone (`sharedStyleFor`). */
+export function noteSvgSteps(style: object, steps: readonly SvgStep[]): void {
+  SVG_STEPS.set(style, steps);
+}
+
+export function svgStepsOf(style: object): readonly SvgStep[] | null {
+  return SVG_STEPS.get(style) ?? null;
+}

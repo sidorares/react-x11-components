@@ -669,6 +669,58 @@ test("getComputedStyle answers SVG's properties for every element, from rules, s
   );
 });
 
+test("getComputedStyle reads SVG's properties as the element's animations run them, each frame worked out against the parent and the units as they are now", async () => {
+  // Web Animations 1, 5.3.3: an animation of fill-opacity, flood-color, d
+  // or stroke-dasharray read as nothing ran, since no computed style keeps
+  // SVG's properties and what `svgComputed` read had no animation in it. A
+  // frame of `inherit` or in `em` follows its parent as it changes, an
+  // opacity is clamped, a colour runs premultiplied, a path number by
+  // number, a dash array as a repeatable list, a keyword at the half-way
+  // point, `add` onto what is under it, and an important declaration over
+  // all of it (WPT's web-animations/responsive d, opacity, strokeDasharray,
+  // css-animations svg-color-visited-currentcolor and the
+  // animation-types per-property tests)
+  assert.deepEqual(
+    await run(
+      'const $ = (id) => document.getElementById(id); const g = (id, p) => getComputedStyle($(id))[p];' +
+        'const at = (id, frames, t, opts) => { const a = $(id).animate(frames, opts || 10); a.pause(); a.currentTime = t; return a; };' +
+        'const out = [];' +
+        '$("p").style.fillOpacity = "1"; at("c", [{ fillOpacity: "inherit" }, { fillOpacity: "0.5" }], 5); out.push(g("c", "fillOpacity"));' +
+        '$("p").style.fillOpacity = "0.25"; out.push(g("c", "fillOpacity")); $("p").style.fillOpacity = "-0.5"; out.push(g("c", "fillOpacity"));' +
+        'at("c", [{ floodColor: "rgb(255, 0, 0)" }, { floodColor: "rgb(0, 0, 255)" }], 5); out.push(g("c", "floodColor"));' +
+        'at("c", [{ stopColor: "rgba(255, 0, 0, 0.4)" }, { stopColor: "rgba(0, 0, 255, 0.8)" }], 5); out.push(g("c", "stopColor"));' +
+        '$("p").style.d = "path(\'M 0 0 H 100\')"; at("pa", [{ d: "inherit" }, { d: "path(\'M 0 0 H 200\')" }], 5);' +
+        '$("p").style.d = "path(\'M 0 0 H 400\')"; out.push(g("pa", "d"));' +
+        '$("p").style.fontSize = "10px"; at("pa", [{ strokeDasharray: "10em 10em" }, { strokeDasharray: "10em 10em" }], 5); out.push(g("pa", "strokeDasharray"));' +
+        '$("p").style.fontSize = "20px"; out.push(g("pa", "strokeDasharray"));' +
+        'at("r", [{ strokeDasharray: "8, 16, 4" }, { strokeDasharray: "4, 8, 12, 16" }], 5); out.push(g("r", "strokeDasharray"));' +
+        '$("r").style.strokeWidth = "2px"; at("r", [{ strokeWidth: "1px" }, { strokeWidth: "3px" }], 5, { duration: 10, composite: "add" }); out.push(g("r", "strokeWidth"));' +
+        'const rule = at("r", [{ fillRule: "evenodd" }, { fillRule: "nonzero" }], 4); out.push(g("r", "fillRule")); rule.currentTime = 5; out.push(g("r", "fillRule"));' +
+        'at("i", [{ fillOpacity: "0" }, { fillOpacity: "1" }], 5); out.push(g("i", "fillOpacity"), g("fl", "floodColor"));' +
+        'return out;',
+      '<style>@keyframes flood { from, to { flood-color: currentColor } } #fl { color: rgb(0, 255, 0); animation: flood 1s paused }</style>' +
+        '<g id="p"><circle id="c"/><path id="pa"/></g><rect id="r"/><rect id="i" style="fill-opacity: 0.2 !important"/>' +
+        '<filter><feFlood id="fl"/></filter>',
+    ),
+    [
+      '0.75',
+      '0.375',
+      '0.25',
+      'rgb(128, 0, 128)',
+      'rgba(85, 0, 170, 0.6)',
+      'path("M 0 0 H 300")',
+      '100px, 100px',
+      '200px, 200px',
+      '6px, 12px, 8px, 12px, 10px, 6px, 10px, 16px, 4px, 8px, 14px, 10px',
+      '4px',
+      'evenodd',
+      'nonzero',
+      '0.2',
+      'rgb(0, 255, 0)',
+    ],
+  );
+});
+
 test("a path's d in a rule or its style is the outline its length and points are of, over its attribute", async () => {
   // SVG 2, 9.3.2: `d` is a property, and its attribute a presentation
   // attribute under every rule. The drawing went by it, and the outline a

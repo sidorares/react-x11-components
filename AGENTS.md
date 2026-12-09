@@ -9096,6 +9096,16 @@ which `HtmlViewNode.svgComputed` works out from the rules, the `style` and
 the presentation attributes up the flat tree, and `el.style` keeps each in
 the form `src/html/css/svg-properties.ts` gives it. A property added there is
 in both.
+What an animation sets of one is gathered as the cascade works the style out
+(`SvgStep`, by the style, which is the element's alone): the frames around
+its progress as written, which `svgComputed` computes against the parent and
+the units as they are then and runs by the property's `kind`
+(`animateSvgValue`), so a frame of `inherit` or in `em` follows a change it
+reads.
+**A property added there says how it runs**, or it goes over at the
+half-way point, and anything that reads one of them for a page goes through
+`svgComputed`, which brings the element to the time a page sought
+(`_styledNow`).
 
 **What is inside an inline `<svg>` has no boxes, and a cascade of its
 own.** An `<svg>` is one replaced box, so the builder never reaches a
