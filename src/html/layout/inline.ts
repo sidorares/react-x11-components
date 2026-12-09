@@ -47,6 +47,7 @@ import { inkColor, isTransparent, parseColor, resolve } from '../css/values.js';
 import { passiveValue } from '../css/passive-properties.js';
 import { overEdge, underEdge } from '../css/text-box.js';
 import { slantOf } from '../fonts.js';
+import { unitsPerEmOf, verticalAdvanceOf } from '../font-tables.js';
 import { bidiJs, embeddingLevelsOf } from '../direction.js';
 import { settledLevels, settledText } from './settled.js';
 import type { SettledText } from './settled.js';
@@ -9298,18 +9299,22 @@ function uprightPieces(
       // the cell's length is this spacing's alone: a face's alternate
       // advance is not asked for down it as well as across
       const features = withoutAlternates(item.run.features);
-      // and a hair under an em, which the line's rounding of each run's
-      // part up to a 64th (`PARAGRAPH_FIT`) brings to the em: a hair over
-      // came to a 64th more, and a line as long as four ems held three
+      const glyphRun =
+        features === item.run.features ? item.run : { ...item.run, features };
+      const glyph = uprightGlyph(fonts, glyphRun, chars);
+      // as long down the line as the face's vertical advance for it, which
+      // its `vmtx` says, and an em where it has none (CSS Writing Modes 4,
+      // 5.1), and a hair under, which the line's rounding of each run's
+      // part up to a 64th (`PARAGRAPH_FIT`) brings to the length: a hair
+      // over came to a 64th more, and a line as long as four ems held three
+      const cell = cellLengthOf(glyph) ?? em;
       run = {
         ...run,
         features,
-        letterSpacing: own + em - advance - trim - HAIR,
+        letterSpacing: own + cell - advance - trim - HAIR,
       };
-      const glyphRun =
-        features === item.run.features ? item.run : { ...item.run, features };
       const shift = trim ? (trim / 2) * uprightSide(chars) : 0;
-      setUpright(run, uprightGlyph(fonts, glyphRun, chars), shift);
+      setUpright(run, glyph, shift);
     }
     pieces.push({ ...item, run, start: item.start + from, length: to - from });
     from = to;
@@ -9343,6 +9348,51 @@ function uprightPieces(
 
 /** White space, which a vertical line sets as it is in any orientation. */
 const SPACE_LIKE = /[\s\u200b\u2028]/;
+
+/**
+ * How far down a vertical line a character set upright advances: the
+ * vertical advances of the glyphs its `vert` layout came to, which the
+ * face's `vmtx` table says, as Blink and Gecko step an upright glyph by
+ * them (WPT's text-combine-upright-line-breaking-rules-001, whose face sets
+ * every character upright as one glyph a quarter of an em long). Null where
+ * a face has no table, or the engine hands over no glyphs or no file, and
+ * an upright cell is an em.
+ */
+function cellLengthOf(glyph: TextLayoutLike): number | null {
+  let kept = VERTICAL_ADVANCES.get(glyph);
+  if (kept !== undefined) return kept;
+  kept = null;
+  let total = 0;
+  let read = false;
+  for (const line of glyph.lines) {
+    for (const placed of line.runs) {
+      const run = placed.run as unknown as {
+        font?: unknown;
+        size?: number;
+        glyphs?: readonly { id: number }[];
+      };
+      const units = unitsPerEmOf(run.font);
+      if (!run.glyphs || !run.size || !units) {
+        VERTICAL_ADVANCES.set(glyph, null);
+        return null;
+      }
+      for (const g of run.glyphs) {
+        const advance = verticalAdvanceOf(run.font, g.id);
+        if (advance === null) {
+          VERTICAL_ADVANCES.set(glyph, null);
+          return null;
+        }
+        total += (advance * run.size) / units;
+        read = true;
+      }
+    }
+  }
+  if (read && total > 0) kept = total;
+  VERTICAL_ADVANCES.set(glyph, kept);
+  return kept;
+}
+
+const VERTICAL_ADVANCES = new WeakMap<TextLayoutLike, number | null>();
 
 /** A character laid out alone, in a run's face, to be drawn upright: with
  *  the face's vertical forms (`vert`), which put a full stop in the top

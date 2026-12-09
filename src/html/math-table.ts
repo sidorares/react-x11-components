@@ -7,7 +7,10 @@
 // ntk's faces carry the fontkit font they were opened as (`fk`), which knows
 // where each table is and inflates a WOFF's, and nothing else is asked of it.
 // A face that carries none — CoreText's, DirectWrite's — has no table to read,
-// and MathML is measured by MathML Core's fallbacks (5.1) there.
+// and MathML is measured by MathML Core's fallbacks (5.1) there
+// (`font-tables.ts`).
+
+import { tableBytesOf, unitsPerEmOf } from './font-tables.js';
 
 /** The constants of MathConstants, in font units, in the table's order. */
 const VALUE_NAMES = [
@@ -97,13 +100,6 @@ export interface MathTable {
   construction(glyph: number, vertical: boolean): GlyphConstruction | null;
 }
 
-/** A fontkit font, as far as this reads it: where a table's bytes are. */
-interface FontkitLike {
-  unitsPerEm: number;
-  directory?: { tables?: Record<string, { length: number } | undefined> };
-  _getTableStream?(tag: string): { buffer: Uint8Array; pos: number } | null;
-}
-
 const TABLES = new WeakMap<object, MathTable | null>();
 
 /** The MATH table of a face, or null where it has none or none can be read
@@ -113,21 +109,13 @@ export function mathTableOf(face: unknown): MathTable | null {
   if (TABLES.has(face)) return TABLES.get(face)!;
   let table: MathTable | null = null;
   try {
-    table = readFrom((face as { fk?: FontkitLike }).fk);
+    const bytes = tableBytesOf(face, 'MATH');
+    table = bytes ? parseMathTable(bytes, unitsPerEmOf(face)) : null;
   } catch {
     table = null;
   }
   TABLES.set(face, table);
   return table;
-}
-
-function readFrom(fk: FontkitLike | undefined): MathTable | null {
-  const entry = fk?.directory?.tables?.MATH;
-  if (!fk || !entry || typeof fk._getTableStream !== 'function') return null;
-  const stream = fk._getTableStream('MATH');
-  if (!stream) return null;
-  const bytes = stream.buffer.subarray(stream.pos, stream.pos + entry.length);
-  return parseMathTable(bytes, fk.unitsPerEm);
 }
 
 /** Read a MATH table from its bytes. */
