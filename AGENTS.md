@@ -11139,6 +11139,26 @@ adopted sheet's `source.element` is null** (`SheetRef.constructed`): its
 ref's `element` is the host, since an import is asked for by an element, and
 a developer's tools read a `<style>`'s text off the element they are given.
 
+**A style worked out is kept by what it was worked out from, across builds**
+(`Cascade._computedFor`): its parent's style, the rules it matched, its name
+and its attributes, the scale and the page's scheme. A build's sharing starts
+again at each build, and a list a script fills a row at a time — TodoMVC's,
+new elements after every action — had each kind of element in a row worked
+out at each: a fifth of building the rows. Four things are load-bearing.
+**Only a style that read nothing else is kept**: none noted as reading the
+viewport, the root's font, a face or a container, none that animates, one
+with transitions only for an element new to the document under no
+`@starting-style` rule, and of no element `_keepsNone` names, whose style
+reads its state or what it holds. **Anything new a style's computation reads
+of the element or the document joins the key or `_keepsNone`**, or a row
+takes a style of another. **An element is handed a copy**
+(`copyComputedStyle`), since what is kept by a style object —
+`pseudoStyleFor`'s, whether a seed came out as it was — takes the same object
+for the same element and moment, and a kept parent's copy is looked up by the
+style it was copied from (`_copiedFrom`). And **what changes the tree's
+styles where they are drops what is kept** (`facesChanged`), or a style
+kept only here keeps what they changed.
+
 **A read of an element's style or box from a page's script costs a
 lookup.** `_boxOf` finds an element's first box by the tree's index of
 first boxes (`_firstBoxesOf`), and a box a drag set aside, which the index

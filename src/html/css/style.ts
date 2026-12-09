@@ -2832,6 +2832,17 @@ export function copyStyle(from: ComputedStyle): ComputedStyle {
   return new StyleCopy(from);
 }
 
+/** A copy of a computed style with what was noted of it as it was worked
+ *  out (`CLIPPED_AXIS`, `INLINE_BEFORE_ABSOLUTE`): one a cascade kept, and
+ *  hands an element of its own (`Cascade._computedFor`). */
+export function copyComputedStyle(from: ComputedStyle): ComputedStyle {
+  const out = copyStyle(from);
+  const axis = CLIPPED_AXIS.get(from);
+  if (axis) CLIPPED_AXIS.set(out, axis);
+  if (INLINE_BEFORE_ABSOLUTE.has(from)) INLINE_BEFORE_ABSOLUTE.add(out);
+  return out;
+}
+
 function copyConstructor(fields: string[]): StyleCopy {
   const body = fields.map((field) => {
     if (!/^[A-Za-z_$][\w$]*$/.test(field)) {

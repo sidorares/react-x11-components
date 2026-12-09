@@ -32,6 +32,8 @@ import {
   CHANGES_BELOW,
   Cascade,
   ChangeAnchors,
+  computedStylesReused,
+  keepComputedStyles,
 } from '../../src/html/css/cascade.js';
 import { parseStylesheet } from '../../src/html/css/parse.js';
 import type { RootLook } from '../../src/html/css/style.js';
@@ -8194,3 +8196,92 @@ metric(
     );
   },
 );
+
+/** A list a script fills a row at a time, as TodoMVC's: the rows' styles
+ *  read back after each row. */
+async function rowsAdded(
+  css: string,
+  rows: number,
+): Promise<{ styles: string[]; computed: number[] }> {
+  const { result, node } = await render(
+    `<style>body{margin:0} ${css}</style>` +
+      '<ul id="list" class="todo-list"><li data-id="0"><div class="view">' +
+      '<input class="toggle" type="checkbox"><label>row</label>' +
+      '<button class="destroy"></button></div></li></ul>',
+    300,
+  );
+  const el = view(node);
+  await snapshot(result, el);
+  const list = byId(el, 'list');
+  const first = list.children.find((c) => (c as Element).name === 'li');
+  const computed: number[] = [];
+  for (let i = 1; i <= rows; i += 1) {
+    const row = (first as Element).cloneNode(true) as Element;
+    row.attribs['data-id'] = String(i);
+    if (i % 2) row.attribs.class = 'completed';
+    row.parent = list;
+    list.children.push(row);
+    computed.push(
+      await stylesComputed(el, async () => {
+        el.touchDocument([
+          {
+            type: 'childList',
+            target: list,
+            addedNodes: [row],
+            removedNodes: [],
+          },
+        ]);
+        await snapshot(result, el);
+      }),
+    );
+  }
+  const styles: string[] = [];
+  const walk = (node: Element): void => {
+    const style = el.computedStyle(node);
+    styles.push(JSON.stringify(style));
+    for (const c of node.children) if ((c as Element).name) walk(c as Element);
+  };
+  walk(list);
+  await cleanup();
+  return { styles, computed };
+}
+
+const ROWS_CSS =
+  '.todo-list li { padding: 4px; border-bottom: 1px solid #ededed }' +
+  ' .todo-list li.completed label { color: #949494; text-decoration: line-through }' +
+  ' .todo-list li label { transition: color 0.4s; word-break: break-all }' +
+  ' .toggle:checked + label { color: #4d4d4d }' +
+  ' .destroy { transition: color 0.2s ease-out; width: 40px }';
+
+test('a row a script puts in takes the styles worked out for one before it, and comes to what working them out makes', async () => {
+  // TodoMVC's rows are new elements after every action, and each kind of
+  // element in a row was worked out again at each build
+  const before = computedStylesReused();
+  const kept = await rowsAdded(ROWS_CSS, 6);
+  assert.ok(computedStylesReused() > before, 'no style was taken');
+  // the first row of a kind works its styles out, and the rows after it
+  // take them
+  assert.ok(
+    kept.computed.slice(2).every((n) => n <= 1),
+    `styles worked out a row: ${kept.computed}`,
+  );
+  keepComputedStyles(false);
+  try {
+    const worked = await rowsAdded(ROWS_CSS, 6);
+    assert.deepStrictEqual(kept.styles, worked.styles);
+  } finally {
+    keepComputedStyles(true);
+  }
+});
+
+test('a row whose transition a starting style starts works its style out', async () => {
+  // what starts it is the timeline's to see, as the style is worked out
+  const { computed } = await rowsAdded(
+    ROWS_CSS + ' @starting-style { .todo-list li label { color: #ff0000 } }',
+    4,
+  );
+  assert.ok(
+    computed.slice(1).every((n) => n >= 1),
+    `styles worked out a row: ${computed}`,
+  );
+});
