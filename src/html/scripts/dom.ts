@@ -40656,18 +40656,21 @@ export function installDom(
     static readonly TYPE_BACK_FORWARD = 2;
     static readonly TYPE_RESERVED = 255;
     _type: number;
-    constructor(token?: Any, type = 0) {
+    _redirects: number;
+    constructor(token?: Any, type = 0, redirects = 0) {
       if (token !== LEGACY_NAVIGATION) {
         throw new TypeError('Illegal constructor');
       }
       this._type = type;
+      this._redirects = redirects;
       Object.defineProperty(this, '_type', { enumerable: false });
+      Object.defineProperty(this, '_redirects', { enumerable: false });
     }
     get type(): number {
       return this._type;
     }
     get redirectCount(): number {
-      return 0;
+      return this._redirects;
     }
     toJSON(): Any {
       return { type: this.type, redirectCount: this.redirectCount };
@@ -40695,11 +40698,13 @@ export function installDom(
     value: 'PerformanceNavigation',
     configurable: true,
   });
-  /** HTML's legacy `performance.navigation`, its type as a number. */
-  const legacyNavigation = (arrived: string | null): Any =>
+  /** HTML's legacy `performance.navigation`, its type as a number, and the
+   *  redirects its navigation entry counts. */
+  const legacyNavigation = (arrived: string | null, redirects = 0): Any =>
     new PerformanceNavigation(
       LEGACY_NAVIGATION,
       { navigate: 0, reload: 1, back_forward: 2 }[navigationTypeOf(arrived)],
+      redirects,
     );
   /** Navigation Timing 2: a document's `navigation` entry, which says how
    *  it came to be shown (`type`) and when its parse and its load got
@@ -40720,6 +40725,8 @@ export function installDom(
   /** Each document's navigation entry, one for its life, its times filled
    *  in as its parse and its load get there (`noteReadiness`). */
   const navigationTimings = new WeakMap<object, Any>();
+  /** Each navigation entry's document, the other way. */
+  const documentOfNavigation = new WeakMap<object, Any>();
   const navigationTimingOf = (
     doc: Any,
     url: string,
@@ -40770,8 +40777,18 @@ export function installDom(
         activationStart: 0,
       });
       navigationTimings.set(doc, entry);
+      documentOfNavigation.set(entry, doc);
+      fetchTimed(entry, doc);
     }
     return entry;
+  };
+  /** What the fetch that brought a document says of itself, as the host
+   *  stamped it (`navigationTiming`), into its navigation entry: asked as
+   *  the entry is made and again as its parse and its load get where they
+   *  go, since a body may still be arriving as the realm starts. */
+  const fetchTimed = (entry: Any, doc: Any): void => {
+    const said = String(call('navigationTiming', doc._id) ?? '');
+    if (said) Object.assign(entry, JSON.parse(said));
   };
   /** A document's parse or load got where `state` says, at `at`. */
   const noteReadiness = (
@@ -40779,6 +40796,8 @@ export function installDom(
     state: 'interactive' | 'complete',
     at: number,
   ): void => {
+    const doc = documentOfNavigation.get(entry);
+    if (doc) fetchTimed(entry, doc);
     if (state === 'interactive') {
       entry.domInteractive = at;
       entry.domContentLoadedEventStart = at;
@@ -43270,6 +43289,8 @@ export function installDom(
     'PerformanceEventTiming',
     'EventCounts',
     'LargestContentfulPaint',
+    // Navigation Timing 2's legacy timing (`[Exposed=Window]`)
+    'PerformanceTiming',
     // what a window's agent cluster is (HTML 7.2.2.1, `[Exposed=Window]`)
     'originAgentCluster',
     // a media element's tracks (`text-tracks.ts`)
@@ -59117,22 +59138,25 @@ export function installDom(
       const v = Number(nav?.[field] ?? 0);
       return v > 0 ? timeOrigin + v : 0;
     };
+    // what the fetch says, where its host timed it, and no earlier than the
+    // navigation's start where it did not
+    const fetched = (field: string): number => at(field) || timeOrigin;
     return {
       navigationStart: timeOrigin,
-      unloadEventStart: 0,
-      unloadEventEnd: 0,
-      redirectStart: 0,
-      redirectEnd: 0,
-      fetchStart: timeOrigin,
-      domainLookupStart: timeOrigin,
-      domainLookupEnd: timeOrigin,
-      connectStart: timeOrigin,
-      connectEnd: timeOrigin,
-      secureConnectionStart: 0,
-      requestStart: timeOrigin,
-      responseStart: timeOrigin,
-      responseEnd: timeOrigin,
-      domLoading: timeOrigin,
+      unloadEventStart: at('unloadEventStart'),
+      unloadEventEnd: at('unloadEventEnd'),
+      redirectStart: at('redirectStart'),
+      redirectEnd: at('redirectEnd'),
+      fetchStart: fetched('fetchStart'),
+      domainLookupStart: fetched('domainLookupStart'),
+      domainLookupEnd: fetched('domainLookupEnd'),
+      connectStart: fetched('connectStart'),
+      connectEnd: fetched('connectEnd'),
+      secureConnectionStart: at('secureConnectionStart'),
+      requestStart: fetched('requestStart'),
+      responseStart: fetched('responseStart'),
+      responseEnd: fetched('responseEnd'),
+      domLoading: fetched('responseEnd'),
       domInteractive: at('domInteractive'),
       domContentLoadedEventStart: at('domContentLoadedEventStart'),
       domContentLoadedEventEnd: at('domContentLoadedEventEnd'),
@@ -59141,6 +59165,46 @@ export function installDom(
       loadEventEnd: at('loadEventEnd'),
     };
   };
+  /** Navigation Timing 2's `PerformanceTiming` (6.1), the one a page's
+   *  `performance.timing` is: an attribute a time, read from the page's
+   *  navigation entry as it is asked, and a `toJSON` of all of them. */
+  const LEGACY_TIMING = Symbol('legacy timing');
+  const TIMING_KEYS = Object.keys(legacyTiming());
+  class PerformanceTiming {
+    constructor(token?: Any) {
+      if (token !== LEGACY_TIMING) throw new TypeError('Illegal constructor');
+    }
+    toJSON(): Any {
+      const times = legacyTiming();
+      const out: Record<string, number> = {};
+      for (const key of TIMING_KEYS) out[key] = times[key];
+      return out;
+    }
+  }
+  for (const key of TIMING_KEYS) {
+    const get = function (this: Any): number {
+      if (!(this instanceof PerformanceTiming)) {
+        throw new TypeError('Illegal invocation');
+      }
+      return legacyTiming()[key];
+    };
+    Object.defineProperty(get, 'name', { value: `get ${key}` });
+    Object.defineProperty(PerformanceTiming.prototype, key, {
+      get,
+      enumerable: true,
+      configurable: true,
+    });
+  }
+  Object.defineProperty(PerformanceTiming.prototype, 'toJSON', {
+    enumerable: true,
+  });
+  Object.defineProperty(PerformanceTiming.prototype, Symbol.toStringTag, {
+    value: 'PerformanceTiming',
+    configurable: true,
+  });
+  define('PerformanceTiming', PerformanceTiming);
+  // `[SameObject]`: one for the page's life
+  const timingObject = new PerformanceTiming(LEGACY_TIMING);
   /** `performance`, the one `Performance` there is, and its members. */
   const performanceMembers = {
     now,
@@ -59152,14 +59216,31 @@ export function installDom(
       entryList(pageEntries()).getEntriesByName(name, type),
     // the legacy timing, where a page reads how long it took to load
     get timing() {
-      return legacyTiming();
+      return timingObject;
     },
     // HTML's legacy `PerformanceNavigation`: 0, 1 or 2 for the type
     get navigation() {
-      return legacyNavigation(pageArrival());
+      return legacyNavigation(
+        pageArrival(),
+        workerGlobal
+          ? 0
+          : navigationTimingOf(
+              document,
+              String(call('location')),
+              pageArrival(),
+            ).redirectCount,
+      );
     },
-    toJSON() {
-      return { timeOrigin: this.timeOrigin };
+    // the default `toJSON` (Web IDL 3.7.7.1): its attributes of a JSON
+    // type, the legacy timing and navigation by their own `toJSON`
+    toJSON(this: Any) {
+      return workerGlobal
+        ? { timeOrigin: this.timeOrigin }
+        : {
+            timeOrigin: this.timeOrigin,
+            timing: timingObject.toJSON(),
+            navigation: this.navigation.toJSON(),
+          };
     },
   };
   define(

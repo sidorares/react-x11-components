@@ -289,6 +289,14 @@ export interface HtmlScripts {
    */
   prefetched?: boolean;
   /**
+   * What the fetch that brought the document was timed at, on the clock a
+   * page reads, for its navigation entry: when each request on the way was
+   * sent and answered and when the body ended (`HtmlNetwork`'s `document`
+   * and `html` answer it as `timing`). Default: none, and the entry says 0
+   * of the fetch.
+   */
+  navigationTiming?: ResourceClock;
+  /**
    * A script's source by its URL: a `<script src>`'s, with its element, and
    * a module's an import names, with `type` where the import's attributes
    * name it a JSON or a text module (`with { type: 'json' }`). Default: asked
@@ -874,6 +882,7 @@ export function useScriptedHtml(
     headers: config.headers ?? props.headers,
     redirects: config.redirects,
     prefetched: config.prefetched,
+    navigationTiming: config.navigationTiming,
     popups: config.popups,
     popup: config.popup ?? null,
     close: config.close,

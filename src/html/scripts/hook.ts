@@ -425,6 +425,9 @@ export function useScripts(
     get prefetched() {
       return latest.current.prefetched;
     },
+    get navigationTiming() {
+      return latest.current.navigationTiming;
+    },
     get workers() {
       return latest.current.workers;
     },

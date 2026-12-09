@@ -345,7 +345,11 @@ import {
 } from './speculation-rules.js';
 import type { SpeculationRuleSet } from './speculation-rules.js';
 import type { AgentCluster } from './agent-cluster.js';
-import { resourceEntry, serverTimingOf } from '../resource-timing.js';
+import {
+  navigationFields,
+  resourceEntry,
+  serverTimingOf,
+} from '../resource-timing.js';
 import type { ResourceClock, ResourceContext } from '../resource-timing.js';
 import { XAttr, compileXPath, evaluateXPath, prefixesIn } from './xpath.js';
 import type { CompiledXPath, XNode } from './xpath.js';
@@ -4538,6 +4542,9 @@ export class DomHost {
   /** Whether the document came from a prefetch, which its navigation
    *  entry's `deliveryType` says (`HtmlScripts.prefetched`). */
   prefetched = false;
+  /** What the fetch that brought the document was timed at
+   *  (`HtmlScripts.navigationTiming`), for its navigation entry. */
+  navigationTiming: ResourceClock | null = null;
   /** Whether the document around this one's frame is of another origin:
    *  what the frame's element is, and all it reaches, is refused it. */
   foreignParent = false;
@@ -10152,6 +10159,14 @@ export class DomHost {
         return JSON.stringify(
           serverTimingOf(this._responseHeaders.get(doc) ?? []),
         );
+      }
+      case 'navigationTiming': {
+        // what the fetch that brought the document says of itself, for its
+        // navigation entry (Navigation Timing 2, 4): the page's own
+        const clock =
+          this._node(a) === this.document ? this.navigationTiming : null;
+        const fields = clock && navigationFields(clock, this._origin());
+        return fields ? JSON.stringify(fields) : '';
       }
       case 'deliveryType':
         // how the document's own response came (Navigation Timing 2,

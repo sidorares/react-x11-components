@@ -5328,6 +5328,16 @@ response it is of** (`__resourceTiming` ahead of `__fetched`, and of
 `getEntriesByName` once its `fetch` settled reads it there. Anything new
 that sends a page's request goes through `_stamped`, or it makes no entry.
 
+**A navigation entry's fetch is the host's to time**
+(`HtmlScripts.navigationTiming`, `navigationFields`): the clock
+`HtmlNetwork.document` stamps a hop at a time, read by the host's
+`navigationTiming` op as a resource timing entry of the final response,
+with the redirects before it counted and timed only where every one was of
+the document's origin. Asked again as the parse and the load get where they
+go (`fetchTimed`), since a body may still be arriving as the realm starts.
+**A frame's realm is handed none of the page's** (`frames.ts`), as it is
+handed none of the page's `headers`, or its entry tells of the page's fetch.
+
 **A paint timing entry is marked by what the host says the document
 painted** (`paint-timing.ts`, `HtmlViewNode.paintTiming`, Paint Timing 1,
 4.1). The realm asks at each rendering opportunity until its first
