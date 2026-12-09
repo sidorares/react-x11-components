@@ -10258,6 +10258,10 @@ a zoom or a transform draws the frame at.
 `getComputedStyle` answers as an unzoomed element's, as Chrome does, while
 `getBoundingClientRect` answers what is drawn; and a container query reads its
 container in the container's CSS pixels.
+An element's offsets, its client box and its scroll are its own CSS pixels,
+its effective zoom taken off, as Chrome and Firefox read them: a scroller under
+`zoom: 4` is as wide, and scrolls as far, as one with none, and a `scrollTo`
+on it is in the same pixels.
 
 **Logical properties:**
 
