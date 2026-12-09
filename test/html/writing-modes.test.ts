@@ -2554,3 +2554,60 @@ test('a vertical-lr grid lines its items up by their first baselines as a vertic
     ['a', 'b'].map((item) => start('vertical-rl', item)),
   );
 });
+
+metric("a box's own transform in a vertical flow is the page's", async () => {
+  // CSS Writing Modes 4, 7.1, as the three engines draw it (WPT's
+  // css-break/transform-001, scroll-timeline-default-writing-mode-rl): the
+  // frame draws what it holds through its turn, and a transform kept as
+  // written was turned with it, so `translateY()` moved a box across the
+  // page and a percentage was of the box's other side
+  for (const mode of ['vertical-rl', 'vertical-lr', 'sideways-lr']) {
+    const box = (id: string, transform: string) =>
+      `<div id="${id}" style="width:20px;height:40px;transform:${transform}">` +
+      '</div>';
+    const { node } = await render(
+      PAGE +
+        `<div style="writing-mode:${mode};width:200px;height:100px">` +
+        box('still', 'none') +
+        box('down', 'translateY(10px)') +
+        box('right', 'translateX(10px)') +
+        box('half', 'translate(50%, 25%)') +
+        box('wide', 'scale(2, 1)') +
+        box('flat', 'scaleX(2)') +
+        `<div id="moved" style="width:20px;height:40px;translate:0 10px"></div>` +
+        `<div id="spun" style="width:20px;height:40px;transform-origin:0 0;` +
+        'transform:rotate(90deg)"></div>' +
+        '</div>',
+    );
+    const el = view(node);
+    // each box's place, less where the box beside it would be
+    const at = (id: string) => rectOf(el, id);
+    const still = at('still');
+    const pitch = at('down').x - still.x;
+    const from = (id: string, n: number) => {
+      const r = at(id);
+      return [r.x - (still.x + n * pitch), r.y - still.y];
+    };
+    assert.deepStrictEqual(from('down', 1), [0, 10], `${mode}: down`);
+    assert.deepStrictEqual(from('right', 2), [10, 0], `${mode}: right`);
+    assert.deepStrictEqual(
+      from('half', 3),
+      [10, 10],
+      `${mode}: of its own sides`,
+    );
+    assert.deepStrictEqual(from('moved', 6), [0, 10], `${mode}: translate`);
+    for (const id of ['wide', 'flat']) {
+      const r = at(id);
+      assert.deepStrictEqual([r.width, r.height], [40, 40], `${mode}: ${id}`);
+    }
+    // a turn about the corner the origin names: the page's top left
+    const spun = at('spun');
+    const corner = still.x + 7 * pitch;
+    assert.deepStrictEqual(
+      [spun.x - corner, spun.y - still.y, spun.width, spun.height],
+      [-40, 0, 40, 20],
+      `${mode}: origin`,
+    );
+    cleanup();
+  }
+});

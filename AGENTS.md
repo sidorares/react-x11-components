@@ -12079,6 +12079,13 @@ things are load-bearing.
   that reads such a box's sides or sizes for the page turns them back**
   (`pageSides`, as `getComputedStyle` does; a widget's rect through the
   frame's matrix, as `controlRectsOf` does).
+  Its own transforms are turned with it (`turnTransforms`): the frame draws
+  the box through its turn, so a transform kept as written moved and
+  scaled the box along the page's other axis. Each function is rewritten
+  as the one the turn makes of it, never wrapped in the turn and its
+  inverse, since a percentage in a translation has to stay of the side of
+  the box it was of. **Anything new a style holds that moves or scales a
+  box along a physical axis is turned there too.**
 - **The gate is the tree's** (`BoxTree.vertical`, set by the builder):
   `framed.any` is set from it as a layout, a paint or an anchor walk of a
   tree begins (`layoutDocument`, `paintDocument`, `paintCapture`,
