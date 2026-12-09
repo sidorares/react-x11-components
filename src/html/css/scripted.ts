@@ -35,11 +35,14 @@ import { animatedWillChange, animatesInherited } from './timeline.js';
 import type { Sample } from './timeline.js';
 
 /** Which of an element's boxes an animation is of: its own, or its
- *  `::before`'s or `::after`'s (`KeyframeEffect.pseudoElement`). */
+ *  `::before`'s, `::after`'s, `::backdrop`'s or `::marker`'s
+ *  (`KeyframeEffect.pseudoElement`). */
 export type ScriptPseudo =
   | ''
   | 'before'
   | 'after'
+  | 'backdrop'
+  | 'marker'
   // one of a view transition's, by its key (`HtmlViewNode._transitionTree`)
   | `view-transition${string}`;
 
@@ -205,7 +208,11 @@ export function readEffect(
   if (!Array.isArray(given) || given.length !== 3) return null;
   const [p, f, t] = given as unknown[];
   const pseudo =
-    p === 'before' || p === 'after' || p === ''
+    p === 'before' ||
+    p === 'after' ||
+    p === 'backdrop' ||
+    p === 'marker' ||
+    p === ''
       ? p
       : typeof p === 'string' && TRANSITION_PSEUDO.test(p)
         ? (p as ScriptPseudo)
@@ -299,10 +306,12 @@ function readTiming(t: unknown[]): ScriptTiming | null {
     typeof v === 'number' && Number.isFinite(v);
   if (!finite(delay) || !finite(endDelay)) return null;
   if (!finite(start) || start < 0) return null;
-  // `Infinity` is no JSON number, and comes as null
+  // `Infinity` is no JSON number, and comes as null: a count, or a
+  // duration, which holds the first iteration for good
   const count = iterations === null ? Infinity : iterations;
   if (typeof count !== 'number' || !(count >= 0)) return null;
-  if (!finite(duration) || duration < 0) return null;
+  const length = duration === null ? Infinity : duration;
+  if (typeof length !== 'number' || !(length >= 0)) return null;
   if (typeof fill !== 'string' || !FILLS.has(fill)) return null;
   if (typeof direction !== 'string' || !DIRECTIONS.has(direction)) {
     return null;
@@ -313,7 +322,7 @@ function readTiming(t: unknown[]): ScriptTiming | null {
     fill: fill === 'auto' ? 'none' : (fill as FillMode),
     iterationStart: start,
     iterations: count,
-    duration,
+    duration: length,
     direction: direction as AnimationDirection,
     easing: (typeof ez === 'string' && parseEasing(ez)) || LINEAR,
     composite:

@@ -6641,8 +6641,9 @@ export function installDom(
      * its frames, each its computed offset, its easing and its properties'
      * values by their CSS names, and its timing as it runs (`_norm`), a
      * percentage where its timeline is progress-based, and an infinite
-     * count null. Null for a pseudo-element that is neither `::before` nor
-     * `::after`, which `<Html>` draws no animation of. `fill` is the one
+     * count null. Null for a pseudo-element that is none of `::before`,
+     * `::after`, `::backdrop`, `::marker` and a view transition's, which
+     * `<Html>` draws no animation of. `fill` is the one
      * the host is to draw it with, which a timeline's boundary may make
      * `both` (`EffectState.boundary`).
      */
@@ -6656,7 +6657,9 @@ export function installDom(
               ? 'before'
               : p === '::after' || p === ':after'
                 ? 'after'
-                : transitionPseudoKey(p);
+                : p === '::backdrop' || p === '::marker'
+                  ? p.slice(2)
+                  : transitionPseudoKey(p);
         if (pseudo === null) this._framesJson = '';
         else {
           // in the order of their computed offsets, a frame the

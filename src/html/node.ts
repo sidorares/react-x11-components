@@ -1800,6 +1800,14 @@ export class HtmlViewNode extends Node {
     if (pseudo === 'backdrop') {
       return this._backdropOf(tree, el)?.style ?? UNRENDERED;
     }
+    // a `::marker`'s, which its item's box has where a rule gave it one;
+    // one drawn in its item's style had no style of its own to start from
+    if (pseudo === 'marker') {
+      const box = this._boxOf(tree, el);
+      const marker = box?.marker;
+      if (!marker) return UNRENDERED;
+      return marker.style && marker.style !== box.style ? marker.style : null;
+    }
     if (
       pseudo !== 'before' &&
       pseudo !== 'after' &&
@@ -9192,6 +9200,16 @@ export class HtmlViewNode extends Node {
         this._timeline.oweScripts(element, pseudo);
       }
     }
+    // a `::marker`'s is drawn in its item's box, which no frame restyles
+    // in place: built again, as a frame of it is (`_animationReach`)
+    if (touched.includes('marker')) {
+      this._invalidate(
+        Stale.Boxes,
+        new Set([element]),
+        true,
+        new Set([element]),
+      );
+    }
     this._scheduleFrame();
   }
 
@@ -15168,7 +15186,12 @@ export class HtmlViewNode extends Node {
     element: Element,
     style: ComputedStyle,
   ): Record<string, string> {
-    const own = this._cascade!.markerComputedStyle(element, style);
+    // worked out at this moment where its element animates, as a
+    // `::before`'s is: a page reads it straight after `animate()`
+    const cascade = this._cascade!;
+    const own = this._atNow(element, () =>
+      cascade.markerComputedStyle(element, style),
+    );
     const read = cssomStyle(own, this._scale, null);
     const inside = style.listStylePosition === 'inside';
     read.display = inside ? 'inline' : 'block';
@@ -16334,26 +16357,36 @@ export class HtmlViewNode extends Node {
    * box is restyled with its element's though the element's own style is
    * what it was. One whose style the tree does not hold — it is under
    * `display: none` now — has no animation, but for one in a subtree
-   * `content-visibility` skips, which is displayed.
+   * `content-visibility` skips, which is displayed. And the items whose
+   * `::marker` animates: a marker is no box of its own but a part of its
+   * item's, which a restyle in place leaves as it was built, so a frame
+   * builds the item again.
    */
   private _animationReach(tree: BoxTree): {
     reach: Set<Element>;
     generated: boolean;
+    markers: Set<Element>;
   } {
     const reach = new Set<Element>();
+    const markers = new Set<Element>();
     let generated = false;
-    if (!this._animating()) return { reach, generated };
-    for (const { el, inherits, generated: pseudo } of this._timeline.live(
-      this._skipLifted,
-    )) {
+    if (!this._animating()) return { reach, generated, markers };
+    for (const {
+      el,
+      inherits,
+      generated: pseudo,
+      targets,
+    } of this._timeline.live(this._skipLifted)) {
       const element = el as Element;
       if (!tree.styles.has(element)) {
         this._timeline.drop(element, '');
         this._timeline.drop(element, 'before');
         this._timeline.drop(element, 'after');
+        this._timeline.drop(element, 'marker');
         this._timeline.dropScripts(element);
         continue;
       }
+      if (targets.includes('marker')) markers.add(element);
       generated ||= pseudo;
       // and, where what changes is not inherited, the children that take
       // a property of theirs as `inherit` (`INHERITS_EXPLICITLY`), down
@@ -16369,7 +16402,7 @@ export class HtmlViewNode extends Node {
         }
       }
     }
-    return { reach, generated };
+    return { reach, generated, markers };
   }
 
   /** The elements a build that keeps styles styles again, and every one an
@@ -17301,7 +17334,7 @@ export class HtmlViewNode extends Node {
     // layout, which places them where the transitions have come to
     if (this._anchoredTimeline.live().length) this._invalidate(Stale.Layout);
     const claims = this._claims;
-    const { reach, generated } = this._animationReach(tree);
+    const { reach, generated, markers } = this._animationReach(tree);
     // the one pass whose scroll-driven timelines are where the layout has
     // them, which decides what their animations owe the page
     this._timeline.framing = true;
@@ -17316,6 +17349,8 @@ export class HtmlViewNode extends Node {
       ) {
         this._rebuildFrame(reach);
       }
+      // an animated marker is drawn in its item's box, built again
+      if (markers.size) this._invalidate(Stale.Boxes, markers, true, markers);
     } finally {
       this._timeline.framing = false;
     }
