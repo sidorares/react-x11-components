@@ -8008,6 +8008,12 @@ function anonymousStyles(initial: ComputedStyle): AnonymousStyle {
       // box the fix-up made, and layout asks the style what a box is
       style = inherit(parent, initial);
       style.display = display;
+      // and an anonymous block takes its parent's `unicode-bidi`, which
+      // does not inherit: an override or `plaintext` on a block is its
+      // inline content's, and what is beside a block child in it is in an
+      // anonymous block (CSS Writing Modes 3, 2.4.2), as Blink's anonymous
+      // style and Gecko's `::-moz-anonymous-block` take it
+      if (display === 'block') style.unicodeBidi = parent.unicodeBidi;
       byDisplay.set(display, style);
       all.add(style);
     }
