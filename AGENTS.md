@@ -12146,6 +12146,12 @@ things are load-bearing.
   ideographs. The frame's own draw leaves the upright cells
   out (`drawSideways`): **anything new that draws a frame's text leaves
   them out too**, or they are drawn twice, once on their sides.
+  An em is a cell's length where its face says none: one with a `vmtx` is
+  as long as the vertical advances of the glyphs its `vert` layout came to
+  (`cellLengthOf`), as Blink and Gecko step an upright glyph. fontkit reads
+  `vhea`'s version as 16 bits where it is a Fixed, so every field after it
+  a field late and every advance it answers 0, and `font-tables.ts` reads
+  the two tables from their bytes.
 - **What `text-combine-upright` combines is one upright cell, drawn as
   an upright character is** (`combinedItem`, `combinedGlyph`): its text
   stays one run, spaced to an em along the line and held together
@@ -12520,11 +12526,13 @@ the box's lines (`paintMathMarks`). Seven things are load-bearing.
   its role asks behind one.**
 - **The constants are the first available font's MATH table**
   (`math-table.ts`), read through the fontkit font an ntk face carries
-  (`fk._getTableStream`, which inflates a WOFF's): no engine here reads the
-  table, and a face that carries no fontkit font, CoreText's or
-  DirectWrite's, is measured by MathML Core's fallbacks and stretches
-  nothing. That reach is the one this keeps into a library's privates; a
-  public way for ntk to hand over a table's bytes would retire it.
+  (`fk._getTableStream`, which inflates a WOFF's, in `font-tables.ts`): no
+  engine here reads the table, and a face that carries no fontkit font,
+  CoreText's or DirectWrite's, is measured by MathML Core's fallbacks and
+  stretches nothing. That reach is the one this keeps into a library's
+  privates, and a table anything else reads from a face's bytes, its
+  `vmtx` among them, goes through `tableBytesOf` there; a public way for
+  ntk to hand over a table's bytes would retire it.
 - **A formula asks for its face whatever text it holds** (a space added to
   what `WebFonts.request` is handed where `tree.mathml`), since a formula of
   `<mspace>`s is measured by its font's table all the same, and **a face's

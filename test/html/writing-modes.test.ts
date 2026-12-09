@@ -3,6 +3,7 @@
 // quarter (`layout/writing.ts`), and sized in the page's axes from what the
 // frame came to; its logical properties map by its writing mode; and what
 // its text sets upright is drawn upright.
+import { readFileSync } from 'node:fs';
 import { afterEach, test } from 'node:test';
 import assert from 'node:assert';
 import { cleanup, fireEvent, waitFor } from 'react-x11/test';
@@ -973,6 +974,106 @@ metric(
     for (const line of lines.slice(0, 2)) {
       assert.ok(line.width <= 80, `${line.width}`);
     }
+  },
+);
+
+/**
+ * A font's bytes with `vhea` and `vmtx` tables added, every glyph's
+ * advance down a vertical line `fraction` of an em: one long metric, whose
+ * advance every glyph after it takes. The tables are written as the OpenType spec
+ * has them, `vhea`'s version a Fixed of 1.1, which fontkit reads as 16 bits.
+ */
+function withVerticalAdvances(file: Uint8Array, fraction: number): Uint8Array {
+  const view = new DataView(file.buffer, file.byteOffset, file.byteLength);
+  const count = view.getUint16(4);
+  const tables: { tag: string; bytes: Uint8Array }[] = [];
+  let unitsPerEm = 0;
+  let glyphs = 1;
+  for (let i = 0; i < count; i += 1) {
+    const at = 12 + 16 * i;
+    const tag = String.fromCharCode(...file.subarray(at, at + 4));
+    const offset = view.getUint32(at + 8);
+    const bytes = file.subarray(offset, offset + view.getUint32(at + 12));
+    if (tag === 'head') unitsPerEm = (bytes[18] << 8) | bytes[19];
+    if (tag === 'maxp') glyphs = (bytes[4] << 8) | bytes[5];
+    tables.push({ tag, bytes });
+  }
+  const advance = Math.round(unitsPerEm * fraction);
+  const vhea = new DataView(new ArrayBuffer(36));
+  vhea.setUint32(0, 0x00011000);
+  vhea.setInt16(4, advance / 2);
+  vhea.setInt16(6, -advance / 2);
+  vhea.setUint16(10, advance);
+  vhea.setUint16(34, 1);
+  // and a top side bearing for every glyph after it, as long as a table
+  // fontkit reads every glyph's bearing from
+  const vmtx = new DataView(new ArrayBuffer(2 + 2 * glyphs));
+  vmtx.setUint16(0, advance);
+  tables.push(
+    { tag: 'vhea', bytes: new Uint8Array(vhea.buffer) },
+    { tag: 'vmtx', bytes: new Uint8Array(vmtx.buffer) },
+  );
+  tables.sort((a, b) => (a.tag < b.tag ? -1 : 1));
+  const head = 12 + 16 * tables.length;
+  let size = head;
+  for (const t of tables) size += (t.bytes.byteLength + 3) & ~3;
+  const out = new Uint8Array(size);
+  const write = new DataView(out.buffer);
+  out.set(file.subarray(0, 4));
+  write.setUint16(4, tables.length);
+  let offset = head;
+  tables.forEach((t, i) => {
+    const at = 12 + 16 * i;
+    for (let k = 0; k < 4; k += 1) out[at + k] = t.tag.charCodeAt(k);
+    write.setUint32(at + 8, offset);
+    write.setUint32(at + 12, t.bytes.byteLength);
+    out.set(t.bytes, offset);
+    offset += (t.bytes.byteLength + 3) & ~3;
+  });
+  return out;
+}
+
+metric(
+  "an upright character advances down a vertical line by its face's vertical advance, an em where the face has none",
+  async () => {
+    const mono = new Uint8Array(readFileSync(FONTS!.monospace));
+    const fonts: Record<string, Uint8Array> = {
+      'short.ttf': withVerticalAdvances(mono, 0.25),
+      'plain.ttf': mono,
+    };
+    const { node } = await render(
+      PAGE +
+        '<style>@font-face{font-family:Short;src:url(short.ttf)}' +
+        '@font-face{font-family:Plain;src:url(plain.ttf)}' +
+        'span{display:inline-block;writing-mode:vertical-rl;' +
+        'text-orientation:upright;font-size:40px;line-height:1}</style>' +
+        '<span id="short" style="font-family:Short">ABCD</span>' +
+        '<span id="plain" style="font-family:Plain">ABCD</span>',
+      400,
+      {
+        baseUrl: 'https://example.test/',
+        onResource: ({ url, kind }: { url: string; kind: string }) => {
+          const bytes = fonts[url.slice(url.lastIndexOf('/') + 1)];
+          return kind === 'font' && bytes ? { kind: 'font', bytes } : null;
+        },
+      },
+    );
+    const el = view(node);
+    // CSS Writing Modes 4, 5.1, as Blink and Gecko step an upright glyph:
+    // four of a quarter of an em each, where a face with no `vmtx` sets
+    // each in an em
+    await waitFor(() =>
+      assert.ok(
+        Math.abs(rectOf(el, 'plain').height - 160) < 1,
+        `four ems: ${rectOf(el, 'plain').height}`,
+      ),
+    );
+    await waitFor(() =>
+      assert.ok(
+        Math.abs(rectOf(el, 'short').height - 40) < 1,
+        `an em: ${rectOf(el, 'short').height}`,
+      ),
+    );
   },
 );
 
