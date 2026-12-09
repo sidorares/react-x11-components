@@ -146,6 +146,9 @@ export interface PopupAsk {
   name: string;
   features: HtmlPopupFeatures & { noreferrer?: boolean };
   post?: FramePost | null;
+  /** Whether a user's activation was behind it, as the page had it before
+   *  the window spent it: absent, as the host has it now. */
+  user?: boolean;
 }
 
 /** A runner made for a document the host asked for. */
@@ -629,7 +632,11 @@ export class Popup implements HtmlPopup {
     opener: ScriptRunner | null,
   ) {
     this.id = id;
-    this._source = opener?.host.navigationSource();
+    const source = opener?.host.navigationSource();
+    this._source =
+      source && typeof ask.user === 'boolean'
+        ? { ...source, user: ask.user }
+        : source;
     this.serviceKeeper = opener?.serviceKeeper ?? null;
     this.creatorClient = opener?.host.serviceClient ?? null;
     this._url = ask.url;
@@ -1005,7 +1012,15 @@ export function windowOps(
     // has to keep them stays here, in a group of its own
     if (alone) {
       if (runner.host.popupSandbox) apart({ ...ask, name: '' });
-      else runner.seams.navigate(ask.url, 'tab', ask.post ?? null, '');
+      else {
+        runner.seams.navigate(
+          ask.url,
+          'tab',
+          ask.post ?? null,
+          '',
+          runner.host.tabSource(ask.user),
+        );
+      }
       return 0;
     }
     const from = slotOf(runner);
