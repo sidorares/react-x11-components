@@ -27504,6 +27504,36 @@ test("a frame put in with a javascript: src runs it before the page's load, and 
   );
 });
 
+test("a frame's window's postMessage throws what it throws as that window's own errors", async () => {
+  // WPT's postMessage_invalid_targetOrigin and _dup_transfer_objects: the
+  // method is the frame's window's, so its exceptions are of its realm
+  const { text, logs } = await hostedFrames(
+    '<iframe id="f" srcdoc="<script>var own = 1;</script>"></iframe>' +
+      '<p id="out"></p><script>' +
+      'document.getElementById("f").onload = function () {' +
+      '  var w = this.contentWindow, p = new MessageChannel().port1;' +
+      '  document.getElementById("out").textContent = [' +
+      '    function () { w.postMessage("", "nowhere"); },' +
+      '    function () { w.postMessage("", "*", [p, p]); },' +
+      '    function () { w.postMessage("", "*", null); },' +
+      '  ].map(function (f) {' +
+      '    try { f(); return "ok"; }' +
+      '    catch (x) { return x.name + (x instanceof w.DOMException || x instanceof w.TypeError) + (x instanceof DOMException || x instanceof TypeError); }' +
+      '  }).join();' +
+      '};' +
+      '</script>',
+    {},
+  );
+  assert.equal(
+    await until(
+      () => text('page', 'out'),
+      (t) => t !== '',
+    ),
+    'SyntaxErrortruefalse,DataCloneErrortruefalse,TypeErrortruefalse',
+    logs.join('\n'),
+  );
+});
+
 async function hostedFrames(
   source: string,
   files: Record<string, string>,

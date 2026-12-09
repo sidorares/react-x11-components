@@ -60,7 +60,7 @@ export interface ServiceWorkerDeps {
     ports: unknown[];
   };
   transfersOf(list: unknown[]): unknown[];
-  transferListOf(transfer: unknown): unknown[];
+  transferListOf(transfer: unknown, iface?: string): unknown[];
   giveUp(transfer: unknown): void;
   wireMessage(across: unknown, text: string): boolean;
   /** Notes the origin a trusted message came from, which `Origin.from`
@@ -194,14 +194,15 @@ export function installServiceWorkers(
           'InvalidStateError',
         );
       }
+      const list = D.transferListOf(transfer, 'ServiceWorker');
       const later: Array<() => void> = [];
       const across = acrossTo(`w${this._id}`);
       const text = D.serializeClone(message, undefined, {
         across,
-        moving: D.transfersOf(D.transferListOf(transfer)),
+        moving: D.transfersOf(list),
         later,
       });
-      D.giveUp(transfer);
+      D.giveUp(list);
       across.send(text);
       for (const go of later) go();
     }
@@ -1103,14 +1104,15 @@ export function installServiceWorkers(
           "Failed to execute 'postMessage' on 'Client': 1 argument required, but only 0 present.",
         );
       }
+      const list = D.transferListOf(transfer, 'Client');
       const later: Array<() => void> = [];
       const across = acrossTo(`c${this._view.id}`);
       const text = D.serializeClone(message, undefined, {
         across,
-        moving: D.transfersOf(D.transferListOf(transfer)),
+        moving: D.transfersOf(list),
         later,
       });
-      D.giveUp(transfer);
+      D.giveUp(list);
       across.send(text);
       for (const go of later) go();
     }

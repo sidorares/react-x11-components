@@ -19725,6 +19725,27 @@ export function installDom(
    *  is null where that is another origin's, the window that stands for
    *  that here, and its frame's id there. */
   let parentLink: { global: Any; window: Any; frame: number } | null = null;
+  /**
+   * What `fn` throws of the checks this realm makes for another of the
+   * page's — an argument missing, an origin that is none, a list that is no
+   * list, a transfer that cannot be — thrown as that realm's own
+   * `DOMException` or `TypeError`, as its window's own method would throw
+   * it (WPT's postMessage_invalid_targetOrigin, which asks for the frame's
+   * `DOMException`).
+   */
+  const theirs = <T>(global: Any, fn: () => T): T => {
+    try {
+      return fn();
+    } catch (error) {
+      if (error instanceof DOMException && global?.DOMException) {
+        throw new global.DOMException(error.message, error.name);
+      }
+      if (error instanceof TypeError && global?.TypeError) {
+        throw new global.TypeError(error.message);
+      }
+      throw error;
+    }
+  };
   /** A message posted to another page realm's window (`__message`), where
    *  it is cloned and told with the window that stands for this one there:
    *  `from` is 0 for a frame's parent, or this realm's frame there, and
@@ -19734,18 +19755,20 @@ export function installDom(
   const deliverInto =
     (global: Any, from: number, name: number) =>
     (...args: Any[]): void => {
-      messageRequired(args.length, 'Window');
       const [message, options, transfer] = args;
-      // the origin a message is meant for is the window's it is posted to
-      // (HTML 9.4.3), which another origin's frame is not this one's
-      const allowed = originAllowed(options, str(global.__origin()));
-      // the ports and the tracks: a canvas or a bitmap is no other realm's
-      // to make
-      const listed = transfersOf(
-        transferListOf(
-          options !== null && typeof options === 'object' ? options : transfer,
-        ),
-      );
+      // what the window's own method throws is of its realm, which the page
+      // reaches it in (Web IDL: the method's realm is the window's)
+      const { allowed, listed } = theirs(global, () => {
+        messageRequired(args.length, 'Window');
+        return {
+          // the origin a message is meant for is the window's it is posted
+          // to (HTML 9.4.3), which another origin's frame is not this one's
+          allowed: originAllowed(options, str(global.__origin())),
+          // the ports and the tracks: a canvas or a bitmap is no other
+          // realm's to make
+          listed: transfersOf(windowTransfer(options, transfer)),
+        };
+      });
       const moving = listed.filter((item) => item instanceof MessagePort);
       if (!allowed) return;
       const named = moving.map(() => `${WIRE_REALM}.${++wireSeq}`);
@@ -19794,16 +19817,17 @@ export function installDom(
     (...args: Any[]): void => {
       messageRequired(args.length, 'Window');
       const [message, options, transfer] = args;
-      const byOptions = options !== null && typeof options === 'object';
+      const byOptions = isIdlObject(options);
       // an origin that is none is thrown here, as for any window
       originAllowed(options, '');
+      const list = windowTransfer(options, transfer);
       const later: Array<() => void> = [];
       const data = serializeClone(message, undefined, {
         across: realmAcross(name),
-        moving: transfersOf(transferListOf(byOptions ? options : transfer)),
+        moving: transfersOf(list),
         later,
       });
-      giveUp(byOptions ? options : transfer);
+      giveUp(list);
       const target = byOptions
         ? (options.targetOrigin ?? '/')
         : options === undefined
@@ -41991,11 +42015,83 @@ export function installDom(
     }
   };
 
-  /** What a `postMessage` transfers, from the list or from the options'
-   *  `transfer`. */
-  const transferListOf = (transfer: Any): Any[] => {
-    const list = Array.isArray(transfer) ? transfer : transfer?.transfer;
-    return Array.isArray(list) ? list : [];
+  /** Whether a value is an object to Web IDL: anything but a primitive. */
+  const isIdlObject = (value: Any): boolean =>
+    value !== null &&
+    (typeof value === 'object' || typeof value === 'function');
+  /**
+   * A `sequence<object>` as Web IDL converts one (3.2.22): anything with an
+   * iterator, read once, each item an object. Null, a number, and an
+   * old-style array — an object with a `length` and numbered properties —
+   * are a `TypeError`, as WPT's webmessaging/with-ports/02x hold, where they
+   * were a list of nothing.
+   */
+  const objectSequence = (value: Any, on: string): Any[] => {
+    const fail = (why: string): Error =>
+      new TypeError(`Failed to execute ${on}: ${why}`);
+    if (!isIdlObject(value)) {
+      throw fail('The provided value cannot be converted to a sequence.');
+    }
+    const method = value[Symbol.iterator];
+    if (typeof method !== 'function') {
+      throw fail('The object must have a callable @@iterator property.');
+    }
+    const iterator = reflectApply(method, value, []);
+    if (!isIdlObject(iterator)) {
+      throw fail('The iterator is not an object.');
+    }
+    const next = iterator.next;
+    const out: Any[] = [];
+    for (;;) {
+      const step = reflectApply(next, iterator, []);
+      if (!isIdlObject(step))
+        throw fail('The iterator result is not an object.');
+      if (step.done) return out;
+      const item = step.value;
+      if (!isIdlObject(item))
+        throw fail("Failed to convert value to 'object'.");
+      out.push(item);
+    }
+  };
+  /** A `StructuredSerializeOptions`'s `transfer` (HTML 2.7.3), a list of
+   *  nothing where it names none. */
+  const optionsTransfer = (options: Any, on: string): Any[] => {
+    if (options === undefined || options === null) return [];
+    if (!isIdlObject(options)) {
+      throw new TypeError(
+        `Failed to execute ${on}: The provided value is not of type 'StructuredSerializeOptions'.`,
+      );
+    }
+    const list = options.transfer;
+    return list === undefined ? [] : objectSequence(list, on);
+  };
+  /**
+   * What a port's, a worker's or a client's `postMessage` transfers: its
+   * second argument, by Web IDL's overload resolution, a list where it is
+   * an object with an iterator and `StructuredSerializeOptions` where it is
+   * any other object or nothing. Converted once, before anything is
+   * serialized, and the list it comes to is what everything after reads.
+   */
+  const transferListOf = (transfer: Any, iface = 'MessagePort'): Any[] => {
+    const on = `'postMessage' on '${iface}'`;
+    if (Array.isArray(transfer)) return objectSequence(transfer, on);
+    if (isIdlObject(transfer)) {
+      const method = transfer[Symbol.iterator];
+      return method === undefined || method === null
+        ? optionsTransfer(transfer, on)
+        : objectSequence(transfer, on);
+    }
+    if (transfer === undefined || transfer === null) return [];
+    throw new TypeError(
+      `Failed to execute ${on}: The provided value is not of type '(sequence<object> or StructuredSerializeOptions)'.`,
+    );
+  };
+  /** A window's `postMessage`: its second argument a target origin and its
+   *  third the list, or its second `WindowPostMessageOptions`. */
+  const windowTransfer = (options: Any, transfer: Any): Any[] => {
+    const on = "'postMessage' on 'Window'";
+    if (isIdlObject(options)) return optionsTransfer(options, on);
+    return transfer === undefined ? [] : objectSequence(transfer, on);
   };
   /**
    * The ports, the `OffscreenCanvas`es and the `ImageBitmap`s a list
@@ -42127,7 +42223,7 @@ export function installDom(
     // serves its source once nothing has thrown
     const tracks = new Map<Any, Any>();
     const moved = moving.map((item) => {
-      if (item instanceof MessagePort) return new MessagePort();
+      if (item instanceof MessagePort) return madePort();
       if (item instanceof OffscreenCanvas) return new OffscreenCanvas(0, 0);
       if (isTrack(item)) {
         const out = mediaTransfer.transfer(item);
@@ -42714,7 +42810,7 @@ export function installDom(
       'v' in parsed
     ) {
       for (const wire of parsed.p) {
-        const port = new MessagePort();
+        const port = madePort();
         port._other = wireEnd(across, str(wire));
         port._other._other = port;
         byWire.set(str(wire), port);
@@ -42722,7 +42818,7 @@ export function installDom(
       const ports = [...byWire.values()];
       // a track's port back to its source, which is its and no event's
       for (const wire of Array.isArray(parsed.q) ? parsed.q : []) {
-        const port = new MessagePort();
+        const port = madePort();
         port._other = wireEnd(across, str(wire));
         port._other._other = port;
         byWire.set(str(wire), port);
@@ -43005,10 +43101,18 @@ export function installDom(
     /** Whether a message transferred it, and where it went. */
     _detached = false;
     _movedTo: Any = null;
+    /** What arrived for it, in order: while it is not started, and while a
+     *  message ahead of what arrives is still to be told once it is, so
+     *  a port told of messages as it starts tells them as they came. */
     _waiting: Array<[Any, Any[]]> = [];
+    constructor() {
+      super();
+      // no page makes one: a channel does, and a message that moves one
+      if (!makingPort) throw new TypeError('Illegal constructor');
+    }
     postMessage(message: Any, transfer?: Any): void {
       messageRequired(arguments.length, 'MessagePort');
-      const list = transferListOf(transfer);
+      const list = transferListOf(transfer, 'MessagePort');
       const at = list.indexOf(this);
       if (at >= 0) {
         throw new DOMException(
@@ -43021,7 +43125,7 @@ export function installDom(
       // are lost (HTML 9.4.4.1, "doomed")
       const doomed = other !== null && list.includes(other);
       const { data, moved } = cloneMoving(message, list);
-      giveUp(transfer);
+      giveUp(list);
       if (doomed || this._closed || !other || other._closed) return;
       // the task is the receiving port's (HTML 9.4.4, "message port post
       // message steps"): a wire's end hands it across at once, and the
@@ -43041,24 +43145,40 @@ export function installDom(
         return;
       }
       if (this._closed) return;
-      if (!this._started) {
+      if (!this._started || this._waiting.length) {
         this._waiting.push([data, moved]);
+        if (this._started) setTimer(() => this._tellNext(), 0, [], false);
         return;
       }
+      this._tell(data, moved);
+    }
+    _tell(data: Any, moved: Any[]): void {
       const ports = moved.filter((item) => item instanceof MessagePort);
       const ev = deliveredMessage('message', { data, ports });
       ev.isTrusted = true;
       dispatch(this, ev);
     }
+    /** The first of what waits, a task of its own each. */
+    _tellNext(): void {
+      if (this._movedTo || this._closed) return;
+      const next = this._waiting.shift();
+      if (next) this._tell(next[0], next[1]);
+    }
     start(): void {
       if (this._started) return;
       this._started = true;
-      for (const [data, ports] of this._waiting.splice(0)) {
-        setTimer(() => this._deliver(data, ports), 0, [], false);
+      for (let i = 0; i < this._waiting.length; i++) {
+        setTimer(() => this._tellNext(), 0, [], false);
       }
     }
+    /** HTML 9.4.4: it is given up, as a port a message moved is, so no
+     *  message transfers it, and its partner is entangled with nothing. */
     close(): void {
       this._closed = true;
+      this._detached = true;
+      const other = this._other;
+      if (other && other._other === this) other._other = null;
+      this._other = null;
     }
     get onmessage(): Any {
       return this._handlers.message ?? null;
@@ -43068,9 +43188,19 @@ export function installDom(
       this.start();
     }
   }
+  /** Set while this realm makes a port, which a page may not. */
+  let makingPort = false;
+  const madePort = (): Any => {
+    makingPort = true;
+    try {
+      return new MessagePort();
+    } finally {
+      makingPort = false;
+    }
+  };
   class MessageChannel {
-    readonly port1 = new MessagePort();
-    readonly port2 = new MessagePort();
+    readonly port1 = madePort();
+    readonly port2 = madePort();
     constructor() {
       this.port1._other = this.port2;
       this.port2._other = this.port1;
@@ -43650,14 +43780,15 @@ export function installDom(
     options: Any,
     transfer: Any,
   ): void => {
-    const moved = channelsTransferred(transfer);
+    const list = transferListOf(transfer, 'RTCRtpScriptTransform');
+    const moved = channelsTransferred(list);
     const later: Array<() => void> = [];
     const data = serializeClone(options, moved, {
       across: threadAcross(worker._id),
-      moving: transfersOf(transferListOf(transfer)),
+      moving: transfersOf(list),
       later,
     });
-    giveUp(transfer);
+    giveUp(list);
     for (const channel of moved) {
       dataChannelsOf.transferOut(channel, worker._id);
     }
@@ -43696,14 +43827,15 @@ export function installDom(
     }
     postMessage(message: Any, transfer?: Any): void {
       messageRequired(arguments.length, 'Worker');
-      const moved = channelsTransferred(transfer);
+      const list = transferListOf(transfer, 'Worker');
+      const moved = channelsTransferred(list);
       const later: Array<() => void> = [];
       const data = serializeClone(message, moved, {
         across: threadAcross(this._id),
-        moving: transfersOf(transferListOf(transfer)),
+        moving: transfersOf(list),
         later,
       });
-      giveUp(transfer);
+      giveUp(list);
       if (!this._id) return;
       // the host tells the worker of each channel before the message that
       // hands it over arrives
@@ -43754,7 +43886,7 @@ export function installDom(
    *  serialized, through `send`, and the ports it transfers as wires
    *  across `across`. */
   const wirePort = (send: (text: string) => void, across: Across): Any => {
-    const port = new MessagePort();
+    const port = madePort();
     port._other = {
       _other: port,
       _closed: false,
@@ -43833,7 +43965,7 @@ export function installDom(
       // one of that script and name with other options is no connection to
       // it: the new one hears `error`, a task later, and its port nothing
       if (id !== undefined && sharedOptions.get(id) !== optionsKey) {
-        SHARED_PORTS.set(this, new MessagePort());
+        SHARED_PORTS.set(this, madePort());
         failWorker(this);
         return;
       }
@@ -59797,8 +59929,9 @@ export function installDom(
   // `postMessage`'s is
   define('createImageBitmap', createImageBitmap);
   define('structuredClone', (value: Any, options: Any = undefined) => {
-    const { data } = cloneMoving(value, transferListOf(options));
-    giveUp(options);
+    const list = optionsTransfer(options, "'structuredClone' on 'Window'");
+    const { data } = cloneMoving(value, list);
+    giveUp(list);
     return data;
   });
   define('reportError', function reportError(error: Any) {
@@ -59984,13 +60117,9 @@ export function installDom(
     // the target origin checked first, which may throw, and matched only
     // once the message is copied and its transfer given up (HTML 9.4.3)
     const allowed = originAllowed(options);
-    const list = transferListOf(
-      options !== null && typeof options === 'object' ? options : transfer,
-    );
+    const list = windowTransfer(options, transfer);
     const { data, ports } = cloneMoving(message, list);
-    giveUp(
-      options !== null && typeof options === 'object' ? options : transfer,
-    );
+    giveUp(list);
     if (!allowed) return;
     setTimer(
       () => {
@@ -62120,13 +62249,14 @@ export function installDom(
         'postMessage',
         function postMessage(message: Any, transfer?: Any): void {
           messageRequired(arguments.length, 'DedicatedWorkerGlobalScope');
+          const list = transferListOf(transfer, 'DedicatedWorkerGlobalScope');
           const later: Array<() => void> = [];
           const text = serializeClone(message, undefined, {
             across: UP,
-            moving: transfersOf(transferListOf(transfer)),
+            moving: transfersOf(list),
             later,
           });
-          giveUp(transfer);
+          giveUp(list);
           call('workerPostOut', text);
           for (const go of later) go();
         },
@@ -63520,7 +63650,7 @@ export function installDom(
       const ports: Any[] = [];
       if (Array.isArray(moving) && Array.isArray(named)) {
         moving.forEach((foreign: Any, i: number) => {
-          const port = new MessagePort();
+          const port = madePort();
           port._other = wireEnd(across, str(named[i]));
           port._other._other = port;
           seen.set(foreign, port);
@@ -63536,7 +63666,7 @@ export function installDom(
         Array.isArray(trackWires)
       ) {
         tracks.forEach((foreign: Any, i: number) => {
-          const port = new MessagePort();
+          const port = madePort();
           port._other = wireEnd(across, str(trackWires[i]));
           port._other._other = port;
           seen.set(foreign, mediaTransfer.adopt(trackData[i], port));

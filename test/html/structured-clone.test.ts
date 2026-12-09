@@ -137,3 +137,47 @@ test('a transfer list is checked before the message is serialized, and what it g
     'done',
   ]);
 });
+
+test('a transfer list is a sequence as Web IDL converts one, a port is no page’s to make, a closed one is given up, and a started port tells its messages in the order they came', async () => {
+  // WPT's webmessaging/with-ports/02x, with-options/null-transfer,
+  // without-ports/025, message-channels/close and
+  // Channel_postMessage_with_transfer_entangled
+  const logs = await page(
+    '<script>' +
+      'function tried(f) { try { f(); return "ok"; } catch (e) { return e.name; } }' +
+      'var c = new MessageChannel(), old = { 0: c.port1, length: 1 };' +
+      'var r = [' +
+      ' tried(function () { postMessage("", "*", null); }),' +
+      ' tried(function () { postMessage("", "*", 1); }),' +
+      ' tried(function () { postMessage("", "*", old); }),' +
+      ' tried(function () { postMessage("", { transfer: null }); }),' +
+      ' tried(function () { postMessage("", "*", [1]); }),' +
+      ' tried(function () { postMessage("", "*", undefined); }),' +
+      ' tried(function () { postMessage("", { transfer: undefined }); }),' +
+      ' tried(function () { c.port1.postMessage("", 1); }),' +
+      ' tried(function () { c.port1.postMessage("", { length: 1 }); }),' +
+      ' tried(function () { c.port1.postMessage("", new Set()); }),' +
+      ' tried(function () { structuredClone(1, { transfer: 5 }); }),' +
+      ' tried(function () { new MessagePort(); })' +
+      '];' +
+      'var d = new MessageChannel(), e = new MessageChannel(); d.port1.close();' +
+      'r.push(tried(function () { e.port1.postMessage(null, [d.port1]); }));' +
+      'var a = new MessageChannel(), b = new MessageChannel(), got = [], sender;' +
+      'function report() { if (got.length < 3) return;' +
+      '  console.log(r.join() + "|" + got.join()); console.log("done"); }' +
+      'a.port1.postMessage(1);' +
+      'b.port1.postMessage("t", [a.port1]); b.port1.postMessage("t", [a.port2]);' +
+      'b.port2.onmessage = function (ev) {' +
+      '  if (!sender) { sender = ev.ports[0]; return; }' +
+      '  sender.postMessage(2);' +
+      '  ev.ports[0].onmessage = function (m) { got.push(m.data); report(); };' +
+      '  sender.postMessage(3);' +
+      '};' +
+      '</script>',
+  );
+  assert.deepEqual(logs, [
+    'TypeError,TypeError,TypeError,TypeError,TypeError,ok,ok,TypeError,ok,ok,TypeError,TypeError,DataCloneError' +
+      '|1,2,3',
+    'done',
+  ]);
+});
