@@ -431,7 +431,11 @@ import {
   sessionView,
   writeSession,
 } from './session.js';
-import type { SessionArrival, SessionRecord } from './session.js';
+import type {
+  SessionArrival,
+  SessionRecord,
+  TextDirectiveSent,
+} from './session.js';
 import { withoutFragmentDirective } from '../text-fragments.js';
 import {
   isPlaylist,
@@ -4010,6 +4014,23 @@ export class DomHost {
    *  the host keeps one (`HtmlSessionHistory`): set before the page's
    *  realm is made, which reads it as it starts. */
   arrival: SessionArrival | null = null;
+  /**
+   * What may scroll the document to a text directive in its URL as it
+   * loads (URL Fragment Text Directives, 3.5.4), as its runner seeds it:
+   * whether a user's activation is behind the navigation that brought it
+   * ("text directive user activation"), the origin of the document that
+   * sent it there, null for the host's own, whether its window has an
+   * opener, and whether its `Document-Policy` forces it to load at its
+   * top (3.8, `force-load-at-top`).
+   */
+  textDirective: {
+    user: boolean;
+    initiator: string | null;
+    alone: boolean;
+    atTop: boolean;
+  } = { user: true, initiator: null, alone: true, atTop: false };
+  /** Whether the URL the document came at had a fragment directive. */
+  private readonly _hadDirective: boolean;
   private _disposed = false;
   /** The document is being left: nothing its scripts change now is drawn
    *  (`leaving`). */
@@ -4041,6 +4062,7 @@ export class DomHost {
     // page reads (HTML, "remove the fragment directive"): `#:~:text=…` is
     // `location.hash` ''
     this.url = withoutFragmentDirective(url);
+    this._hadDirective = this.url !== url;
     adoptEncodings(encodingCodecs);
     this._ids.set(document, 1);
     this._nodes.set(1, document);
@@ -4544,13 +4566,26 @@ export class DomHost {
   /** A window with no opener. That is a tab, the host's, unless this document
    *  may open none, or has flags to hand on, which a tab cannot carry: a host
    *  is told of no document that keeps them (`openApart`). */
-  private _openTab(url: string, target: string, noreferrer: boolean): void {
+  private _openTab(
+    url: string,
+    target: string,
+    noreferrer: boolean,
+    user?: boolean,
+  ): void {
     if (this.sandbox & SB_POPUPS) return;
     const name = /^_blank$/i.test(target) ? '' : target;
     if (this.popupSandbox) {
       const features = { popup: false, noreferrer };
       this.windows?.apart({ url, name, features, post: null });
-    } else this._seams.navigate(url, 'tab', null, name);
+    } else this._seams.navigate(url, 'tab', null, name, this.tabSource(user));
+  }
+
+  /** This document as what opens a tab: `navigationSource`, with whether a
+   *  user's activation was behind it as the page had it before the window
+   *  spent it, where the page said. */
+  tabSource(user?: boolean): HtmlNavigationSource {
+    const source = this.navigationSource();
+    return user === undefined ? source : { ...source, user };
   }
 
   /** When a user last pressed or keyed in this document, as the host saw it
@@ -4562,6 +4597,40 @@ export class DomHost {
    *  realm's `TRANSIENT_ACTIVATION_MS`. */
   private _transientlyActive(): boolean {
     return Date.now() - this._activatedAt < TRANSIENT_ACTIVATION_MS;
+  }
+
+  /**
+   * URL Fragment Text Directives, 3.5.4, "check if a text directive can be
+   * scrolled", as the document loads: a URL with no directive spends
+   * nothing, and one with any spends the user's activation it arrived with,
+   * scrolling only where that was there, in a document of HTML or text, in
+   * no frame, and sent by a document of its own origin or into a window
+   * with no opener, which no other page can watch it scroll in. The host's
+   * own navigation, its address bar's, is the user's (3.5.4, step 5).
+   */
+  private _textDirectiveScrolls(): boolean {
+    if (!this._hadDirective) return false;
+    const t = this.textDirective;
+    const user = t.user;
+    t.user = false;
+    if (XML_DOCUMENTS.has(this.document)) return false;
+    const type = this._s.mediaTypes.get(this.document);
+    if (type && type !== 'text/plain') return false;
+    if (this.frameParent) return false;
+    if (t.initiator === null) return true;
+    if (!user) return false;
+    const origin = this._origin();
+    if (origin !== 'null' && t.initiator === origin) return true;
+    return t.alone;
+  }
+
+  /** What this document hands the next one it plans to send its window to
+   *  (`TextDirectiveSent`): the activation it arrived with goes on once,
+   *  where nothing spent it. */
+  private _sendTextDirective(): TextDirectiveSent {
+    const user = this._transientlyActive() || this.textDirective.user;
+    this.textDirective.user = false;
+    return { user, initiator: this._origin() };
   }
 
   /** This document as what sends a window somewhere: its origin, and
@@ -10688,6 +10757,10 @@ export class DomHost {
       // the element the URL's first text directive matched in, which a
       // navigation to the fragment scrolls into view: 0 for none
       case 'textFragment': {
+        // nothing scrolls a document its policy keeps at its top as it
+        // loads, to its text or to its element (3.5.5): -1
+        if (this.textDirective.atTop) return -1;
+        if (!this._textDirectiveScrolls()) return 0;
         // no flush: one at the end of the parse moved when a document is
         // first laid out and snapped, where nothing names text
         const el = this._handle.textFragmentElement?.() ?? null;
@@ -11842,7 +11915,12 @@ export class DomHost {
         if (this.sandbox & SB_POPUPS) return 0;
         return this.windows?.open(JSON.parse(text(a)) as PopupAsk) ?? 0;
       case 'windowTab':
-        this._openTab(text(a), text(c), !!b);
+        this._openTab(
+          text(a),
+          text(c),
+          !!b,
+          typeof d === 'boolean' ? d : undefined,
+        );
         return null;
       case 'windowFind':
         return this.windows?.find(text(a)) ?? 0;
@@ -12120,6 +12198,7 @@ export class DomHost {
           key: typeof plan?.key === 'string' ? plan.key : undefined,
           navState:
             typeof plan?.navState === 'string' ? plan.navState : undefined,
+          textDirective: this._sendTextDirective(),
         });
         return null;
       }

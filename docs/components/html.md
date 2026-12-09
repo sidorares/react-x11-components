@@ -491,6 +491,21 @@ if (part) {
 ```
 
 With scripts on, the page does it itself at the end of its parse: a navigation scrolls the first directive's text into view, centred, as `scrollIntoView({ block: 'center' })` would, over where a `scroll-initial-target` put the page, which then moves it no more.
+It does so only where the spec lets it (URL Fragment Text Directives, 3.5.4):
+in a document of HTML or text, in no frame, behind a user's activation, and
+sent there by a document of its own origin or into a window with no opener.
+The host's own navigation — its address bar, a bookmark — is the user's; a
+document another one sent the window to goes by what that one had, which the
+host hands over as `scripts.sentBy` for a tab it opens (the `source`
+`navigate` was given), and a window a page opened by `popup.source`. A
+document whose own navigation the `session` planned hands on the activation
+it arrived with where it spent none of it, so a client-side redirect carries
+a gesture on once.
+`Document-Policy: force-load-at-top` keeps the document at its top as it
+loads, at its element's fragment too.
+A `baseUrl` that is the one the document was given with only its directive
+taken out — the address a session keeps for it, which a host that follows its
+session hands back — keeps the directive.
 
 What is searched is the text the document draws, as Chrome's find buffer
 reads it: white space collapsed, a `text-transform` applied, a line break a
@@ -1459,6 +1474,7 @@ since this component navigates nowhere by itself:
 | `popups`         | none                      | What a page's `window.open` reaches. See [Windows](#windows).                                                                                                                       |
 | `headers`        | none                      | The headers of the response the document came in, for what it says of itself: its `sandbox`, its `Cross-Origin-Opener-Policy`.                                                      |
 | `redirects`      | none                      | The responses that redirected it here, each `{ url, headers }`, whose policies count as much.                                                                                       |
+| `sentBy`         | none                      | The document that sent the window to this one, as `navigate` was handed it: a text directive scrolls only behind its user's activation. See [Text fragments](#text-fragments).      |
 | `popup`          | none                      | The window this document is shown in, where a page opened it.                                                                                                                       |
 | `close`          | nothing                   | A page closed the tab it is in, with `window.close()`.                                                                                                                              |
 | `reload`         | nothing                   | `location.reload()`.                                                                                                                                                                |
