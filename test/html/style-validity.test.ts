@@ -102,6 +102,15 @@ const INVALID: [string, string][] = [
   ['border-inline-end-color', 'rgb(1,2,3,4,5)'],
   ['inset-block-start', 'red'],
   ['margin-inline', '1px 2px 3px'],
+  // an outline is a width, a style and a colour, each once, and no
+  // `invert`; its offset one length or `inset` (WPT's css-ui/parsing)
+  ['outline', 'invert solid'],
+  ['outline', 'thin outset thick'],
+  ['outline-style', 'hidden'],
+  ['outline-offset', 'auto'],
+  ['outline-offset', '1%'],
+  ['outline-offset', '2px 3px'],
+  ['outline-offset', 'inset 3px'],
   // `all` takes a CSS-wide keyword alone (WPT's css-cascade/parsing/all-invalid)
   ['all', 'auto'],
   ['all', 'none'],
@@ -168,6 +177,10 @@ const VALID: [string, string][] = [
   ['border-block-end-color', 'currentcolor'],
   ['inset-inline', 'auto 10%'],
   ['margin-block', 'auto'],
+  ['outline', 'dashed thin'],
+  ['outline', '0'],
+  ['outline-color', 'auto'],
+  ['outline-offset', 'inset'],
   ['all', 'initial'],
   ['all', 'revert-layer'],
 ];
@@ -594,6 +607,37 @@ test('list-style sets its three longhands, and reads back from them', async () =
   const got = JSON.parse(await page.until('out'));
   page.result.unmount();
   assert.deepEqual(got, ['inside', 'none', 'none', 'inside square']);
+});
+
+test('outline sets its three longhands, each left at its initial value where it is not said, and reads back from them', async () => {
+  const page = await scriptedPage(
+    `<div id="e"></div><script>
+    var e = document.getElementById('e');
+    e.style.outline = '3px ridge blue';
+    var out = [e.style.outlineWidth, e.style.outlineStyle, e.style.outlineColor,
+      e.style.outlineOffset, e.style.outline];
+    e.style.outline = 'dashed';
+    out.push(e.style.outlineWidth, e.style.outlineColor);
+    e.style.outlineWidth = '0';
+    out.push(e.style.outlineWidth, e.style.outline);
+    e.style.outlineOffset = '-0';
+    out.push(e.style.outlineOffset);
+    console.log('out ' + JSON.stringify(out));</script>`,
+  );
+  const got = JSON.parse(await page.until('out'));
+  page.result.unmount();
+  assert.deepEqual(got, [
+    '3px',
+    'ridge',
+    'blue',
+    '',
+    '3px ridge blue',
+    'medium',
+    'currentcolor',
+    '0px',
+    '0px dashed',
+    '0px',
+  ]);
 });
 
 test('a document in quirks mode takes a bare number for a length where the unitless length quirk does, in its sheets and in el.style', async () => {

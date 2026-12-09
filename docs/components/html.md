@@ -7884,6 +7884,12 @@ left out but the slices before a width or an outset, so
 `none 1 / 1 / 1px stretch` reads `1 / / 1px`.
 A value with a math function in it is kept as written, the cascade's to
 judge.
+`outline` is read the same way (CSS UI 4, 5): a width, a style but `hidden`,
+or `auto`, and a colour, each once and in any order, set as its three
+longhands and read back from them, so `outline: dashed` reads `dashed` and
+leaves the width `medium`; `invert` is no colour of it, as no engine takes
+it, and `outline-offset` is one length of either sign or `inset`, `-0` as
+`0px`.
 The longhands are kept as the shorthand sets them, set alone as much as
 through it: `border-image-slice: fill 1 2% 3 4%` is `1 2% 3 4% fill`,
 `border-image-repeat: space space` is `space`, and the four sides of a slice,
