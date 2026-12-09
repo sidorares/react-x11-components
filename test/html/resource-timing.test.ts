@@ -362,6 +362,39 @@ test('a response the host answers with no body still settles the fetch, and is t
   assert.equal(await doc.until((l) => /status|failed/.test(l)), 'status:204:1');
 });
 
+test('what an iframe’s src sends it to is an entry of its container’s document, by its element, and what the frame is sent to by its location none', async () => {
+  const html = (url: string): FetchResponse =>
+    ok(url, [['content-type', 'text/html']]);
+  const doc = await hosted(
+    '<script>' +
+      "var f = document.createElement('iframe');" +
+      "var names = function () { return performance.getEntriesByType('resource').map(function (e) { return e.initiatorType + ':' + e.name.split('/').pop() }).join(',') };" +
+      "f.onload = function () { f.onload = function () { f.onload = function () { console.log('entries:' + names()) }; f.contentWindow.location.replace('c.html') }; f.src = 'b.html' };" +
+      "f.src = 'a.html'; document.body.appendChild(f);" +
+      '</script>',
+    html,
+  );
+  assert.equal(
+    await doc.until((l) => l.includes('entries:')),
+    'entries:iframe:a.html,iframe:b.html',
+  );
+});
+
+test('a frame taken out while its document is on its way holds its container’s load no more', async () => {
+  const doc = await hosted(
+    '<iframe id=f src="never.html"></iframe>' +
+      '<script>' +
+      "addEventListener('load', function () { console.log('loaded') });" +
+      "setTimeout(function () { document.getElementById('f').remove() }, 0);" +
+      '</script>',
+    (url) =>
+      url.endsWith('never.html')
+        ? (new Promise(() => {}) as unknown as FetchResponse)
+        : ok(url),
+  );
+  assert.equal(await doc.until((l) => l.includes('loaded')), 'loaded');
+});
+
 test('a preload as=fetch or as=track is an entry the link is the initiator of, and one as=video none', async () => {
   const doc = await hosted(
     '<script>' +

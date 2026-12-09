@@ -856,6 +856,29 @@ test('getComputedStyle writes an integer out whole, where a number takes six sig
   assert.deepEqual(out, ['1234567', '1.23457e+06', '-1234567', '2147483647']);
 });
 
+test("a table's client box is its wrapper's, its captions and its grid's border in it, from no border", async () => {
+  // CSSOM View 6 over CSS Tables 3's table wrapper box, as Gecko reads it
+  // (WPT's cssom-view/table-client-props, table-scroll-props and
+  // table-*-client-width-height): what offsetWidth and offsetHeight read
+  const out = await inPage(
+    '<table id="a" style="width: 20px; height: 30px; border: 3px solid;' +
+      ' box-sizing: content-box"><tr><td></td></tr></table>' +
+      '<table id="b"><caption style="width: 40px; height: 50px">x</caption></table>' +
+      '<table id="c" style="border-collapse: collapse"><tr>' +
+      '<td style="border: 8px solid; width: 10px; height: 10px"></td></tr></table>',
+    `return ['a', 'b', 'c'].map((id) => {
+       var t = document.getElementById(id);
+       return [t.clientWidth === t.offsetWidth, t.clientHeight === t.offsetHeight,
+         t.clientTop, t.clientLeft, t.scrollWidth === t.offsetWidth, t.clientWidth];
+     });`,
+  );
+  assert.deepEqual(out, [
+    [true, true, 0, 0, true, 26],
+    [true, true, 0, 0, true, 40],
+    [true, true, 0, 0, true, 28],
+  ]);
+});
+
 test("an element's offsets are read in its own CSS pixels, its effective zoom taken off", async () => {
   // CSS Viewport 1, 5: a button `min-width: 200px` under `zoom: 2` is
   // 200 wide to a page (WPT's `css-sizing/button-min-width`), where it

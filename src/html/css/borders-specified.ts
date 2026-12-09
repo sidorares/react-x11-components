@@ -208,6 +208,66 @@ export const lineText = ([w, s, c]: readonly string[]): string => {
   return parts.length ? parts.join(' ') : 'medium';
 };
 
+/** `outline-style` (CSS UI 4, 5.2): a border style but `hidden`, or
+ *  `auto`, the platform's ring. */
+const outlineStyleSpecified = (token: string): string | null => {
+  const w = token.trim().toLowerCase();
+  return w === 'auto' || (w !== 'hidden' && STYLES.has(w)) ? w : null;
+};
+
+/** `outline-color` (5.3): `auto` or a colour, `-webkit-focus-ring-color`
+ *  among them, which normalize.css writes. No `invert`, which no engine
+ *  takes. */
+function outlineColorSpecified(token: string): string | null {
+  const w = token.trim().toLowerCase();
+  if (w === 'auto' || w === '-webkit-focus-ring-color') return w;
+  if (w === 'invert') return null;
+  return colorSpecified(token);
+}
+
+/** `outline` (5.1): a width, a style and a colour in any order, each once,
+ *  each left at its initial value where it is not said. `auto` is the
+ *  style's, as the cascade reads it. */
+function outlineOf(value: string): [string, string, string] | null {
+  const words = splitValue(value.trim()).filter(Boolean);
+  if (!words.length || words.length > 3) return null;
+  let width: string | null = null;
+  let style: string | null = null;
+  let color: string | null = null;
+  for (const w of words) {
+    const s: string | null = style === null ? outlineStyleSpecified(w) : null;
+    if (s !== null) {
+      style = s;
+      continue;
+    }
+    const wd: string | null = width === null ? widthSpecified(w) : null;
+    if (wd !== null) {
+      width = wd;
+      continue;
+    }
+    const c: string | null = color === null ? outlineColorSpecified(w) : null;
+    if (c !== null) {
+      color = c;
+      continue;
+    }
+    return null;
+  }
+  return [width ?? 'medium', style ?? 'none', color ?? 'currentcolor'];
+}
+
+/** `outline-offset` (5.4): a length, of either sign, or `inset`. */
+function offsetSpecified(token: string): string | null {
+  const t = token.trim();
+  if (t.toLowerCase() === 'inset') return 'inset';
+  if (MATH.test(t)) return lengthSpecified(t, false);
+  const negative = /^-/.test(t);
+  const length = lengthSpecified(negative ? t.slice(1) : t, false);
+  if (length === null) return null;
+  return negative && !/^0(?:\.0*)?[a-z]*$/i.test(length)
+    ? `-${length}`
+    : length;
+}
+
 /** A corner's radius (5.1): one or two length-percentages, not below
  *  nought, the second the first where it is left out. */
 function cornerOf(value: string): [string, string] | null {
@@ -303,6 +363,29 @@ export function borderSpecified(
   if (CORNER.test(name)) {
     const c = cornerOf(v);
     return c && cornerText(c);
+  }
+  // an outline's, read as a border's are (CSS UI 4, 5)
+  if (name.startsWith('outline')) {
+    const one = (read: (t: string) => string | null): string | null =>
+      splitValue(v).filter(Boolean).length === 1 ? read(v) : null;
+    switch (name) {
+      case 'outline': {
+        const l = outlineOf(v);
+        return l && lineText(l);
+      }
+      case 'outline-width':
+        return one(widthSpecified);
+      case 'outline-style':
+        return one(outlineStyleSpecified);
+      case 'outline-color': {
+        const c = one(outlineColorSpecified);
+        return c === null || c === 'auto' || c.startsWith('-webkit-')
+          ? c
+          : colorLonghand(v);
+      }
+      case 'outline-offset':
+        return one(offsetSpecified);
+    }
   }
   const axis = AXIS.exec(name);
   if (axis && axis[2]) {
@@ -586,6 +669,7 @@ function namesOf(name: string): string[] {
   return ['width', 'style', 'color'].map((k) => `${name}-${k}`);
 }
 const SHORTHANDS = new Set([
+  'outline',
   'border',
   'border-top',
   'border-right',
@@ -639,6 +723,16 @@ function longhandsOf(name: string, value: string): [string, string][] | null {
           [`${name}-width`, l[0]],
           [`${name}-style`, l[1]],
           [`${name}-color`, l[2]],
+        ]
+      );
+    }
+    case 'outline': {
+      const l = outlineOf(value);
+      return (
+        l && [
+          ['outline-width', l[0]],
+          ['outline-style', l[1]],
+          ['outline-color', l[2]],
         ]
       );
     }
@@ -736,6 +830,7 @@ function composed(
       const v = four(name.slice(7));
       return v ? shortest(v) : '';
     }
+    case 'outline':
     case 'border-top':
     case 'border-right':
     case 'border-bottom':
@@ -841,8 +936,13 @@ export function collapseBorders<
 >(
   declarations: readonly D[],
 ): (D | { prop: string; value: string; important: boolean })[] {
-  if (!declarations.some((d) => d.prop.startsWith('border-')))
+  if (
+    !declarations.some(
+      (d) => d.prop.startsWith('border-') || d.prop.startsWith('outline-'),
+    )
+  ) {
     return declarations as D[];
+  }
   const last = new Map<string, D>();
   for (const d of declarations) last.set(d.prop, d);
   const done = new Set<string>();

@@ -281,8 +281,10 @@ when:
   measures are the page's.
 - **What a document fetches over HTTP is a resource timing entry**
   (Resource Timing 2): a `PerformanceResourceTiming` for each `fetch`,
-  `XMLHttpRequest`, beacon and `EventSource` of the page's, and for each
-  image, stylesheet, font and script its host fetched for it, in
+  `XMLHttpRequest`, beacon and `EventSource` of the page's, for each
+  image, stylesheet, font and script its host fetched for it, and for the
+  document each `<iframe>`, `<frame>`, `<object>` and `<embed>` it holds was
+  sent to by its own attribute, told once that document's body is in, in
   `performance.getEntriesByType("resource")` and to a `PerformanceObserver`
   of `resource`. The buffer is 250 entries until
   `setResourceTimingBufferSize` says other, and `resourcetimingbufferfull`
@@ -1160,7 +1162,15 @@ charset }` — the `<script>` is the request's `element`, and the root
   root `<script>`'s `crossorigin`, `referrerpolicy` and nonce, or the
   `Referrer-Policy` a module's own response set, for what that module
   imports, and `referrer` names the importing module, whose URL, the base URL
-  of an inline one, its `Referer` is made from. A JSON or a text module — `import data from './a.json' with
+  of an inline one, its `Referer` is made from.
+  A classic script's `import()`, its `eval`'s and the functions it makes,
+  resolves against the script's base URL and is fetched under its fetch
+  options, its nonce among them, whenever it runs: an inline one's base is
+  the document's as it was prepared, and one from a file is where its
+  response landed, as a module is. An event handler's and a string
+  timer's resolve against the document's base now, so a string timer's
+  `import()` does not take the base or the nonce of the script that set it.
+  A JSON or a text module — `import data from './a.json' with
 { type: 'json' }`, and `type: 'text'` (the Import Text proposal),
   statically or with `import()`, in a window or a worker — is asked for with
   `type: 'json'` or `'text'` as well, which `HtmlNetwork` asks for with the
@@ -3263,6 +3273,8 @@ rectangle and nothing more, and something the page draws over the host
 does not cover it. A selection's direction is not the reader's to
 tell: one read back is forward.
 A selection from one tree into another — a shadow tree and the document, or two shadow trees — keeps its two points: `getComposedRanges()` answers them, each in a shadow tree not handed in taken to its host's tree, and the selection is drawn between them, while `getRangeAt(0)` is collapsed at the later one, as the Selection API has it.
+`caretPositionFromPoint` and `caretRangeFromPoint` answer where a press at the point would put the caret, from what is hit there first (CSSOM View 6): in a text field its own text, an offset into what it shows where its widget is mounted, and 0 for `caretRangeFromPoint`, as Firefox has both; a media element's place in its parent; a canvas, and what an inline drawing draws but its text, at 0; and the text nearest the point otherwise.
+A position in a shadow tree is its host's place in the host's parent, but where the tree holds one of the `shadowRoots` the page names, and a document with no window has no viewport to answer from, and answers null.
 `modify()` moves or extends the focus by a
 character or a word through the text the document draws, past white space
 it collapses and on from one element's text into the next's, as an arrow
@@ -3550,6 +3562,9 @@ request's `element`, and the document's `load` waits for it, as HTML has
 it. Setting a `src` to what it was loads it again, and of two set in one
 task only the last is told. What is in a `<template>` asks for nothing, nor
 does a document nothing draws.
+An SVG `<image>` has the same `decode()`, waiting for what its `href` or
+`xlink:href` names, as Blink and WebKit have it, and a new `href` takes
+its request over as a new `src` takes an `<img>`'s.
 
 **A media element is `:muted`** (Selectors 4, 12.3) where its `muted`
 attribute says or a script set `muted`, which holds whatever the attribute
@@ -5929,6 +5944,10 @@ or two away on a page still loading. A key typed until then reaches the page
 at that element, and does what it does on a link or a button; only text typed
 at a field whose widget is still to come is heard and not typed. A press
 elsewhere takes such a focus back, as it takes any.
+What is not being rendered takes none: a `hidden` button, what is under
+`display: none`, and what a canvas holds where the canvas has no box. What
+a rendered canvas holds does, as relevant canvas fallback content, and so
+does an element of a drawing whose `<svg>` is rendered.
 
 Tab goes by the document as it stands, so a Tab straight after a script put
 something focusable in reaches it.
@@ -7436,6 +7455,7 @@ row group's is placed in the row's own box; a gradient is placed so as much as
 an image is, and is drawn level with the page in a table a vertical writing
 mode turns.
 A `<col>` and a `<colgroup>` measure as that box, as CSS Tables 3 assigns it: `offsetWidth`, `getBoundingClientRect()` and `getClientRects()` read its columns across the rows, where they read nothing.
+A table's client box is its wrapper's, as Firefox reads it: `clientWidth` and `clientHeight` are its `offsetWidth` and `offsetHeight`, its captions and its grid's border in them, `clientTop` and `clientLeft` are 0, and its scroll size is no less.
 `border-spacing` takes a length for the rows as well as the columns, and a
 table's `width` includes its borders, as HTML's rendering rules give every
 table `box-sizing: border-box`.
@@ -7874,6 +7894,12 @@ left out but the slices before a width or an outset, so
 `none 1 / 1 / 1px stretch` reads `1 / / 1px`.
 A value with a math function in it is kept as written, the cascade's to
 judge.
+`outline` is read the same way (CSS UI 4, 5): a width, a style but `hidden`,
+or `auto`, and a colour, each once and in any order, set as its three
+longhands and read back from them, so `outline: dashed` reads `dashed` and
+leaves the width `medium`; `invert` is no colour of it, as no engine takes
+it, and `outline-offset` is one length of either sign or `inset`, `-0` as
+`0px`.
 The longhands are kept as the shorthand sets them, set alone as much as
 through it: `border-image-slice: fill 1 2% 3 4%` is `1 2% 3 4% fill`,
 `border-image-repeat: space space` is `space`, and the four sides of a slice,
@@ -9506,6 +9532,10 @@ rounded corners grown along with it — a focus ring, an avatar's ring, and
 Tailwind UI's `-outline-offset-1` hairline over an image's edge.
 An inline box's is drawn round each of its fragments; `invert` is drawn in the
 text's colour.
+A negative offset brings the outline in no further than twice its width
+across, in each dimension and for each fragment on its own: past that it is
+that wide, centred on the box (CSS UI 4, 5.4), so an outline with any offset
+is drawn.
 `outline-offset` computes as a line width does, its sign kept
 (csswg-drafts#12906): under a device pixel is one, and anything more is the
 whole device pixels in it, as `outline-width` is.
@@ -10019,6 +10049,7 @@ An opening quote in a text of its own before the letter — `<q>`'s — takes th
 letter's style too.
 A list item's marker is no part of it: the letter is the first after the
 marker, an inside marker written as a string included.
+In Dutch, by the language the text is in, `ij` and `IJ` are one letter.
 
 **First lines:** `::first-line` (and `:first-line`) gives the first formatted
 line of a block its colour and background.

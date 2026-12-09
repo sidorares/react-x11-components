@@ -5605,6 +5605,70 @@ test('import.meta.resolve answers through the import map, and a later map change
   );
 });
 
+test("a classic script's import() resolves against its own base URL, in what it evals and the functions it makes, and an event handler's against the document's now", async () => {
+  // the inline script was prepared under `<base href="lib/">`, which it
+  // takes away; the one from a file was redirected, and is at its landing
+  const value = (name: string) => `export const name = '${name}';`;
+  const doc = await hosted(
+    '<p id="out"></p><base href="lib/">' +
+      '<script>' +
+      "document.querySelector('base').href = 'https://example.test/other/';" +
+      'window.r = [];' +
+      'const got = (m) => m.name;' +
+      "window.inline = Promise.all([import('./v.js'), eval(\"import('./v.js')\"), Function(\"return import('./v.js')\")()].map((p) => p.then(got, (e) => e.name)));" +
+      '</script>' +
+      '<script src="https://example.test/dir/far/loader.js"></script>' +
+      '<p id="h" onclick="window.handled = import(\'./v.js\').then((m) => m.name)"></p>' +
+      '<script>' +
+      "document.getElementById('h').click();" +
+      'Promise.all([window.inline, window.loaded, window.handled]).then((all) => {' +
+      "  document.getElementById('out').textContent = all.flat().join(' ');" +
+      '});' +
+      '</script>',
+    {
+      scripts: {
+        'https://example.test/dir/lib/v.js': value('lib'),
+        'https://example.test/dir/far/loader.js': {
+          text: "window.loaded = import('./v.js').then((m) => m.name, (e) => e.name);",
+          url: 'https://example.test/dir/landed/loader.js',
+        },
+        'https://example.test/dir/landed/v.js': value('landed'),
+        'https://example.test/other/v.js': value('other'),
+      },
+    },
+  );
+  await settled(doc, 'out', (text) => text !== '');
+  assert.equal(
+    doc.text('out'),
+    'lib lib lib landed other',
+    doc.logs.join('\n'),
+  );
+});
+
+test("a classic script's import() is fetched under its fetch options, its nonce among them, after the script has run", async () => {
+  const doc = await hosted(
+    '<!doctype html><html><head>' +
+      '<meta http-equiv="content-security-policy" content="script-src \'nonce-n\' \'unsafe-eval\'">' +
+      '</head><body><p id="out"></p>' +
+      '<script nonce="n">' +
+      // a task later, when no script runs: the code is still this one's
+      'setTimeout(() => {' +
+      "  Promise.all([import('./lib/v.js'), eval(\"import('./lib/v.js?eval')\")]).then(" +
+      "    (all) => { document.getElementById('out').textContent = all.map((m) => m.name).join(' ') }," +
+      "    (e) => { document.getElementById('out').textContent = e.name });" +
+      '}, 0);' +
+      '</script>',
+    {
+      scripts: {
+        'https://example.test/dir/lib/v.js': "export const name = 'v';",
+        'https://example.test/dir/lib/v.js?eval': "export const name = 'eval';",
+      },
+    },
+  );
+  await settled(doc, 'out', (text) => text !== '');
+  assert.equal(doc.text('out'), 'v eval', doc.logs.join('\n'));
+});
+
 test("an import map's keys are URLs as specifiers are, and a key mapped to nothing or a step above a prefix is an error no other map is asked past", async () => {
   const doc = await hosted(
     '<p id="out"></p>' +
@@ -12233,6 +12297,34 @@ test('an element of a drawing is focused and given a tabIndex as an HTML one is'
   assert.equal(
     doc.text('out'),
     'function function 0 -1 -1 false true true',
+    doc.logs.join('\n'),
+  );
+});
+
+test('focus() leaves the focus where it was on what is not rendered, but for what a rendered canvas holds', async () => {
+  // a focusable area is being rendered, or is relevant canvas fallback
+  // content (HTML 6.6.2): a `hidden` button took the focus, and what a
+  // canvas nothing draws held did too
+  const doc = await hosted(
+    `<p id="out"></p><button id="shown">s</button>
+     <button id="gone" hidden>g</button>
+     <div style="display: none"><span id="deep" tabindex="-1">d</span></div>
+     <canvas><button id="fallback">f</button></canvas>
+     <canvas hidden><button id="unrendered">u</button></canvas>
+     <script>
+       const r = [];
+       for (const id of ['shown', 'gone', 'deep', 'fallback', 'unrendered']) {
+         document.getElementById('shown').focus();
+         document.getElementById(id).focus();
+         r.push(id + ':' + document.activeElement.id);
+       }
+       document.getElementById('out').textContent = r.join(' ');
+     </script>`,
+  );
+  await settle();
+  assert.equal(
+    doc.text('out'),
+    'shown:shown gone:shown deep:shown fallback:fallback unrendered:shown',
     doc.logs.join('\n'),
   );
 });

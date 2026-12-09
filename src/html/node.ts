@@ -1015,6 +1015,9 @@ export interface DocumentInteraction {
    *  (`HandleInternals.showSelection`). */
   showSelection(el: Element): void;
   controlSelection(el: Element): FieldSelection | null;
+  /** Where a press at a logical window point would put a text field's
+   *  caret (`Forms.indexAt`). */
+  controlIndexAt(el: Element, x: number, y: number): number | null;
   setControlSelection(el: Element, selection: FieldSelection): boolean;
   showPicker(el: Element): boolean;
   pickFiles(el: Element): void;
@@ -19689,6 +19692,28 @@ export class HtmlViewNode extends Node {
         reachHeight,
         holds.height + box.padTop + box.padBottom,
       );
+    }
+    // a table's is its wrapper's, its captions and its grid's border with
+    // it, from no border of its own, as Gecko reads it (CSSOM View 6,
+    // CSS Tables 3's table wrapper box): what `offsetWidth` and
+    // `offsetHeight` read, and as far as what it holds reaches past it
+    if (box.kind === 'table' && tree) {
+      const all = this._laidOutAt(tree, box)?.all;
+      if (all) {
+        const width = (turned ? all.height : all.width) / s;
+        const height = (turned ? all.width : all.height) / s;
+        return {
+          width,
+          height,
+          top: 0,
+          left: 0,
+          scrollWidth: Math.max(width, (turned ? reachHeight : reachWidth) / s),
+          scrollHeight: Math.max(
+            height,
+            (turned ? reachWidth : reachHeight) / s,
+          ),
+        };
+      }
     }
     const top = box.y + box.captionTop;
     const border = {
