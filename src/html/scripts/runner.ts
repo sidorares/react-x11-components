@@ -102,6 +102,7 @@ import type {
 declare const setTimeout: SetTimeout;
 declare const clearTimeout: ClearTimeout;
 declare const queueMicrotask: (fn: () => void) => void;
+declare const performance: { now(): number };
 declare const URL: UrlClass;
 declare const TextDecoder: new () => { decode(bytes: Uint8Array): string };
 
@@ -947,6 +948,7 @@ export class ScriptRunner {
       }
     }
     const worker = destination === 'worker' || destination === 'sharedworker';
+    const start = performance.now();
     const response = await this._options.fetch(
       worker && this.host.csp.policies.length
         ? {
@@ -977,6 +979,33 @@ export class ScriptRunner {
     ) {
       void response.chunks?.[Symbol.asyncIterator]().return?.();
       throw new TypeError('Failed to fetch');
+    }
+    // a dedicated worker's own script is an entry of the document that
+    // made it, a classic one's of the `other` initiator and a module's of
+    // `script` (Resource Timing 2, 4.3), told as its response comes; a
+    // shared worker's is no one document's, and makes none
+    if (destination === 'worker' && /^https?:/i.test(request.url)) {
+      const answered = performance.now();
+      this.host.resourceTimed(
+        {
+          start,
+          hops: [
+            {
+              url: response.url || request.url,
+              sent: start,
+              answered,
+              status: response.status,
+              headers: response.headers,
+            },
+          ],
+          end: answered,
+        },
+        {
+          name: request.url,
+          initiatorType: request.mode === 'cors' ? 'script' : 'other',
+          mode: request.mode === 'cors' ? 'cors' : 'same-origin',
+        },
+      );
     }
     return response;
   }

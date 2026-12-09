@@ -5343,6 +5343,17 @@ response it is of** (`__resourceTiming` ahead of `__fetched`, and of
 `getEntriesByName` once its `fetch` settled reads it there. Anything new
 that sends a page's request goes through `_stamped`, or it makes no entry.
 
+**What a worker fetches outside `_fetchFor` is timed where it is asked
+for**: a dedicated worker's own script is an entry of the document that made
+it, a classic one's `other` and a module's `script` (`_workerFetch`, on the
+page's clock), and a shared worker's is no document's; what `importScripts`
+fetches is an entry of the worker's own, of the `other` initiator, made on
+the worker's clock from the status and headers the page's answer carries
+(`importScript` in `worker-thread.ts`). A synchronous request's entry is
+made before `send()` returns (`_syncRequest`), which a full buffer is told
+of a task later, as `setResourceTimingBufferSize` leaves what waits in the
+secondary buffer to the full event's end (`fireFull`).
+
 **A preload the host fetches is the document's preloaded resource, taken
 once** (`_preloads`, `_takePreload`, HTML 4.6.7.12): an `as=fetch` or
 `as=track` preload is a potential-CORS request by its `crossorigin`, timed
