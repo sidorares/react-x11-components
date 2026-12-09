@@ -1992,6 +1992,8 @@ export function makeHtmlHandle(
     updateContentVisibility: () => nodeRef.current?.updateContentVisibility(),
     revealSkipped: (element: Element) =>
       nodeRef.current?.revealSkipped(element) ?? false,
+    hiddenFromUser: (element: Element) =>
+      nodeRef.current?.hiddenFromUser(element) ?? false,
     rememberSizes: () => nodeRef.current?.rememberSizes(),
     paintTiming: () => nodeRef.current?.paintTiming() ?? null,
     contentCandidates: () => nodeRef.current?.contentCandidates() ?? [],

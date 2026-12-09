@@ -23357,6 +23357,39 @@ test('scrollIntoView lines up the element outset by its scroll-margin in the scr
   );
 });
 
+test('what content-visibility: hidden skips is scrolled into view by nothing, neither by scrollIntoView nor by its fragment, where what auto skips is revealed and scrolled to', async () => {
+  // CSS Containment 2, 4.1: what `hidden` skips is not available to the
+  // user agent's features, so `scrollIntoView` and a fragment's scroll leave
+  // the viewport where it is (CSSOM View 7.1, step 2), as WPT's
+  // content-visibility-056, -083 and -084 hold. A read of it is laid out
+  // all the same, and the scroll had gone by that read's rect
+  const doc = await hosted(
+    '<style>.box { height: 150px } .hidden { content-visibility: hidden }' +
+      ' .auto { content-visibility: auto } i { display: block; height: 100px }</style>' +
+      '<p id="out"></p><div style="height: 3000px"></div>' +
+      '<div class="box hidden"><i id="a"></i></div>' +
+      '<div style="height: 3000px"></div>' +
+      '<div class="box auto"><i id="b"></i></div><script>' +
+      'var r = [];' +
+      'window.onload = function () { requestAnimationFrame(function () {' +
+      '  document.getElementById("a").scrollIntoView(); r.push(scrollY);' +
+      '  location.hash = "#a";' +
+      '  requestAnimationFrame(function () {' +
+      '    r.push(scrollY, document.getElementById("a").offsetHeight);' +
+      '    document.getElementById("b").scrollIntoView(); r.push(scrollY > 6000);' +
+      '    document.getElementById("out").textContent = r.join("|");' +
+      '  });' +
+      '}); };' +
+      '</script>',
+    { pane: 300 },
+  );
+  assert.strictEqual(
+    await settled(doc, 'out', (t) => t !== ''),
+    '0|0|100|true',
+    doc.logs.join('\n'),
+  );
+});
+
 test('a focus in a snap container rests at the snap position nearest where it brings the element, and does not line the element up as scrollIntoView does', async () => {
   // as Chromium and Firefox have it (WPT focus-element-no-snap): a child
   // shown in part is brought to its nearest edge and one out of sight

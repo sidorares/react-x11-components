@@ -14856,6 +14856,25 @@ export class HtmlViewNode extends Node {
     return true;
   }
 
+  /**
+   * Whether an element is in what a `content-visibility` other than `auto`
+   * skips — `hidden`, a shut `<details>`'s content, `hidden="until-found"`
+   * — and so is not available to the user agent's features (CSS
+   * Containment 2, 4.1): a script's `scrollIntoView`, and so the scroll to
+   * a fragment, leave every scroll where it is (CSSOM View 7.1). What
+   * `auto` skips is available, and revealed (`revealSkipped`). Laid out
+   * first. False for an element with a box, and for one with none for
+   * another reason: its rect, where it has one, is a read's, laid out for
+   * it (`_skippedBoxOf`), and nothing the user sees.
+   */
+  hiddenFromUser(element: Element): boolean {
+    this._prepare(this.abs.width || 1);
+    const tree = this._tree;
+    if (!tree || this._ownBoxOf(tree, element)) return false;
+    const holder = this._skipperOf(tree, element);
+    return !!holder && this._styleOf(holder)?.contentVisibility !== 'auto';
+  }
+
   private _containersMoved(tree: BoxTree): Set<Element> | null {
     const cascade = this._cascade;
     if (!cascade?.readsContainers) return null;

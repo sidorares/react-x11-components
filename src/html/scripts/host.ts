@@ -1360,6 +1360,9 @@ export interface HandleInternals {
   /** Make what skips an element relevant at once, as a focus does
    *  (`HtmlViewNode.revealSkipped`). */
   revealSkipped?(element: Element): boolean;
+  /** Whether what a `content-visibility` other than `auto` skips holds an
+   *  element (`HtmlViewNode.hiddenFromUser`). */
+  hiddenFromUser?(element: Element): boolean;
   /** The resize step's last remembered sizes (`HtmlViewNode.rememberSizes`). */
   rememberSizes?(): void;
   /** What the document has painted, as Paint Timing marks it: 0 nothing,
@@ -10536,11 +10539,14 @@ export class DomHost {
       // watch them, which has a frame asked for after a paint that moved
       // them (`renderingMoved`), the frame being where they are told
       // what skips an element made relevant to the user, as a focus or a
-      // scroll into view does
+      // scroll into view does; true where what still skips it is no
+      // `auto`'s, which a scroll into view does nothing for
+      // (`HtmlViewNode.hiddenFromUser`)
       case 'revealSkipped': {
         this.flush();
-        this._handle.revealSkipped?.(this._element(a));
-        return '';
+        const el = this._element(a);
+        this._handle.revealSkipped?.(el);
+        return this._handle.hiddenFromUser?.(el) ?? false;
       }
       // which `content-visibility: auto` elements are relevant to the user,
       // at the rendering update's intersection steps
