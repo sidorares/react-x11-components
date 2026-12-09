@@ -6175,7 +6175,18 @@ closes a way out a DOM binding opens by accident:
   the importer's URL, which is the request's `referrer`. Without them a
   descendant went anonymous, referred from the document, under the
   document's policy. **Anything new that fetches a module for a graph hands
-  `_fetch` the importer.**
+  `_fetch` the importer.** A classic script's `import()` is its script's
+  the same way (`_classic`, by what `exec` compiled it to): the runtime
+  hands the hook the script that defined the calling code, `eval`'s and
+  `Function`'s included, and its base URL is the one it was prepared with,
+  an external one's where its response landed, and `about:blank` where its
+  errors are muted. Code no script of the page's defined — an event
+  handler, a string timer — resolves against the document's base now. So
+  **anything new that runs a page's classic script hands `exec` its
+  `from`**, or what it imports later resolves against the document's
+  address and goes without its nonce. A module is at where its response
+  landed too (`module`'s `landed`), and kept in the map by the URL asked
+  for.
   **A module is its URL and its type** (`_fetch`'s key): a JSON or a text
   module, which an import's `type` attribute names, is a `SyntheticModule`
   beside the script at the same URL, its value made in the page's realm (the

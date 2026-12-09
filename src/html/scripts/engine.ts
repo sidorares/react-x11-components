@@ -872,6 +872,10 @@ export class ScriptEngine {
   private readonly _metaResolve: (base: string) => unknown;
   /** The context's global, the page's window (`global`). */
   private readonly _global: object;
+  /** Each classic script's base URL and fetch options, by what it was
+   *  compiled to (`exec`): what an `import()` in its code resolves
+   *  against, and is fetched under — its element's nonce among them. */
+  private readonly _classic = new WeakMap<object, ModuleReferrer>();
 
   constructor(
     bridge: Bridge,
@@ -886,10 +890,22 @@ export class ScriptEngine {
       this._options.timeout,
       this._options.ceiling ?? this._options.timeout * CEILING,
     );
-    this._importer = (specifier, _referrer, attributes) =>
-      this._imported(
-        this._dynamic(specifier, this._options.base?.() ?? '', attributes),
+    // the script whose code it is, `eval`'s and `Function`'s too, is the one
+    // that defined the calling code, and its base URL is the one it was made
+    // with (HTML 8.1.5.3, "HostLoadImportedModule"); with none of the page's
+    // — an event handler's, a string timer's — the document's as it is now
+    this._importer = (specifier, referrer, attributes) => {
+      const classic = referrer ? this._classic.get(referrer) : undefined;
+      return this._imported(
+        this._dynamic(
+          specifier,
+          classic?.url ?? this._options.base?.() ?? '',
+          attributes,
+          undefined,
+          classic,
+        ),
       );
+    };
     this._context = createPageContext(
       this._options.global ?? 'auto',
       this._importer,
@@ -1029,6 +1045,9 @@ export class ScriptEngine {
      *  fetched under (`ModuleReferrer`): its element's, and its response's
      *  `Referrer-Policy`. */
     options?: unknown,
+    /** Where an external one's response landed, a redirect's end: its base
+     *  URL and `import.meta.url`, where the map keeps it by `url`. */
+    landed: string = url,
   ): Promise<ModuleResult> {
     const done = (result: ModuleResult): ModuleResult => {
       settled?.(result);
@@ -1062,7 +1081,7 @@ export class ScriptEngine {
       }
       if (!root) {
         try {
-          root = this._compile(code, url, at);
+          root = this._compile(code, external ? landed : url, at);
         } catch (error) {
           if (external) {
             const failed = Promise.reject(error);
@@ -1214,15 +1233,15 @@ export class ScriptEngine {
           throw failed;
         }
         const code = typeof got === 'string' ? got : got.text;
+        // its base URL, `import.meta.url` and what its imports resolve
+        // against, is where its response landed, a redirect's end; the map
+        // keeps it by the URL it was asked for (HTML 8.1.4.2, "fetch a
+        // single module script")
+        const landed = (typeof got !== 'string' && got.url) || url;
         const made =
           type === 'javascript'
-            ? this._compile(code, url)
-            : this._synthetic(
-                code,
-                url,
-                type,
-                (typeof got !== 'string' && got.url) || url,
-              );
+            ? this._compile(code, landed)
+            : this._synthetic(code, url, type, landed);
         // what it imports is fetched under these, whichever graph imports
         // it after
         const options = typeof got === 'string' ? from?.options : got.options;
@@ -1465,6 +1484,9 @@ export class ScriptEngine {
     /** The module whose `import()` it is, where a module's: its fetch
      *  options are the graph's. */
     referencing?: PageModule,
+    /** The classic script whose `import()` it is, where a script's: its
+     *  base URL and its fetch options (`exec`). */
+    classic?: ModuleReferrer,
   ): Promise<object> {
     let module: PageModule;
     try {
@@ -1486,7 +1508,7 @@ export class ScriptEngine {
         true,
         referencing
           ? this._referrerOf(referencing)
-          : { url: base, options: null },
+          : (classic ?? { url: base, options: null }),
       );
       await this._link(module, true);
     } catch (error) {
@@ -1857,11 +1879,17 @@ export class ScriptEngine {
     /** A worker's own script, whose parse error is its `Worker`'s plain
      *  `error` and reported nowhere here (HTML 10.2.4, "run a worker"). */
     unparsed?: () => void,
+    /** Its base URL (HTML 8.1.3.3, "create a classic script") and its
+     *  fetch options: an inline one's document's base as it was prepared,
+     *  and one from a file its response's URL. One whose errors are muted
+     *  has `about:blank`, which nothing relative resolves against. Absent,
+     *  the document's base now, and no options. */
+    from?: ModuleReferrer,
   ): boolean {
     if (this._broken || this._disposed) return false;
     if (this._held) {
       this._held.push(
-        () => void this.exec(code, url, script, muted, at, unparsed),
+        () => void this.exec(code, url, script, muted, at, unparsed, from),
       );
       return false;
     }
@@ -1875,6 +1903,12 @@ export class ScriptEngine {
         ...(at && { lineOffset: at.line - 1, columnOffset: at.column - 1 }),
         importModuleDynamically: this._importer as never,
       });
+      if (from) {
+        this._classic.set(
+          compiled,
+          muted ? { ...from, url: 'about:blank' } : from,
+        );
+      }
     } catch (error) {
       // the runtime's `SyntaxError`, the host's, made the page's own, at
       // the script's URL and the line it failed at, which its error event
@@ -1945,6 +1979,11 @@ export class ScriptEngine {
       compiled = new vm.Script(code, {
         filename: String(url).replace(/\s/g, '%20'),
         importModuleDynamically: this._importer as never,
+      });
+      // its base URL its own, as a script from a file's is
+      this._classic.set(compiled, {
+        url: muted ? 'about:blank' : url,
+        options: null,
       });
     } catch (error) {
       if (muted) return 'muted';

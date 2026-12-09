@@ -5050,8 +5050,10 @@ export class DomHost {
     // the page's: its first `<base href>` as the tree stands now, which a
     // script may have changed since `<Html>` last read it (HTML 2.4.1,
     // "dynamic changes to base URLs"), against the address it came from
+    // — and where `<Html>` has worked none out yet, as a frame's realm has
+    // none while the document it was written comes in, still its tree's:
+    // an import map after a `<base href>` resolves against it
     const fallback = this._fallbackBase(doc);
-    if (doc === this.document && !this._handle.base) return own;
     const base = DomUtils.findOne(
       (el) =>
         el.name === 'base' && el.attribs.href !== undefined && !isForeign(el),
