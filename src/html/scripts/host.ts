@@ -20070,6 +20070,8 @@ export class DomHost {
       if (controller.signal.aborted || this._disposed) return;
       this.entries?.call('__media', [id, load, kind, ...args]);
     };
+    /** The entry made once the fetch is over, however it ends. */
+    let timeEnd: (() => void) | null = null;
     const run = async (): Promise<void> => {
       // held to `media-src` before it is asked for (CSP 3, 4.1.2)
       const destination = tagOf(el) === 'audio' ? 'audio' : 'video';
@@ -20107,6 +20109,21 @@ export class DomHost {
         }, 0);
         return;
       }
+      // a resource timing entry of the element's, told once the body is
+      // in, or as the fetch ends short of it (Resource Timing 2, 4.2.1)
+      const clock: ResourceClock = { start: performance.now(), hops: [] };
+      let timed = false;
+      const timeIt = (failed = false): void => {
+        if (timed) return;
+        timed = true;
+        clock.end = performance.now();
+        if (failed) clock.failed = true;
+        this._markTiming(clock, {
+          name: first,
+          initiatorType: tagOf(el),
+          mode: 'no-cors',
+        });
+      };
       let response: FetchResponse;
       try {
         // from its start, as a browser asks for a media resource, so the
@@ -20127,15 +20144,25 @@ export class DomHost {
           controller.signal,
         );
       } catch {
+        timeIt(true);
         tell('failed');
         return;
       }
+      clock.hops.push({
+        url: response.url || url,
+        sent: clock.start,
+        answered: performance.now(),
+        status: response.status,
+        headers: response.headers,
+      });
+      timeEnd = timeIt;
       if (controller.signal.aborted) {
         release(response);
         return;
       }
       if (response.status && (response.status < 200 || response.status > 299)) {
         release(response);
+        timeIt();
         tell('failed');
         return;
       }
@@ -20190,6 +20217,7 @@ export class DomHost {
       try {
         for await (const chunk of chunks) {
           if (controller.signal.aborted) return;
+          clock.bytes = (clock.bytes ?? 0) + chunk.length;
           if (!playlist && !reader.received && isPlaylist(chunk)) playlist = [];
           if (playlist) {
             playlist.push(chunk);
@@ -20221,6 +20249,7 @@ export class DomHost {
       step(true);
     };
     void run().finally(() => {
+      timeEnd?.();
       controller.abort();
       if (this._mediaFetches.get(el) === controller) {
         this._mediaFetches.delete(el);
