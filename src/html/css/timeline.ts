@@ -1100,6 +1100,13 @@ export class AnimationTimeline {
     return this._targets.size === 0;
   }
 
+  /** Whether an element, or a pseudo-element of its, has animations or
+   *  transitions the timeline keeps: what working its style out again
+   *  drops, starts or goes on. */
+  animates(el: object): boolean {
+    return this._targets.has(el) || this._transitions.has(el);
+  }
+
   /** Whether an animation of an element's, or of a pseudo-element of its,
    *  changes as time passes — of `pseudo`'s alone where it is given, ''
    *  for the element's own. */

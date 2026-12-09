@@ -133,6 +133,7 @@ import type { AnchorInset, AnchorSize, InsetSide } from './anchor.js';
 import { computedText, shapeOutsideText } from '../computed.js';
 import {
   NO_ANIMATIONS,
+  NO_TRANSITIONS,
   restingFrames,
   spanAt,
   steepest as steepestOf,
@@ -196,6 +197,7 @@ import {
   settleOutline,
   settleClamp,
   copyStyle,
+  copyComputedStyle,
   CONTAIN_LAYOUT,
   CONTAIN_SIZE,
   MARKER_NUMERIC,
@@ -7984,6 +7986,12 @@ export class Cascade {
    *  map for the elements shared without matching, one for the elements
    *  shared by what they matched. */
   private _shared = new Map<string, SharedStyle>();
+  /** The styles worked out under each parent's style, by what else they
+   *  were worked out from, kept across builds (`_computedFor`). */
+  /** The style `_computedFor` kept that a style an element was handed is
+   *  a copy of, field for field, until a face changes either. */
+  private _copiedFrom = new WeakMap<ComputedStyle, ComputedStyle>();
+  private _computed = new WeakMap<ComputedStyle, Map<string, ComputedStyle>>();
   private _sharedByMatch = new Map<string, SharedStyle>();
   private _nextShareKey = 1;
   /** Custom property sets by what made them, for one build (`_customFor`). */
@@ -9775,15 +9783,14 @@ export class Cascade {
       if (math) key += `\u0001m${mathmlListId(math)}`;
       let shared = this._sharedByMatch.get(key);
       if (shared === undefined) {
-        this._containerUnitRead = false;
         shared = {
-          style: this._computeStyle(
+          style: this._computedFor(
             el,
             parentStyle,
             inFlexContainer,
             candidates,
-            true,
-            '',
+            key,
+            tag,
           ),
           key: this._nextShareKey++,
         };
@@ -9795,9 +9802,17 @@ export class Cascade {
     }
     let shared = this._shared.get(key);
     if (shared === undefined) {
-      this._containerUnitRead = false;
+      const matched: number[] = [];
+      const candidates = this._candidates(el, matched);
       shared = {
-        style: this.styleFor(el, parentStyle, inFlexContainer),
+        style: this._computedFor(
+          el,
+          parentStyle,
+          inFlexContainer,
+          candidates,
+          `${key}\u0001${matched.join(',')}`,
+          tag,
+        ),
         key: this._nextShareKey++,
       };
       if (!this._running(shared.style, el) && !this._containerUnitRead) {
@@ -9805,6 +9820,118 @@ export class Cascade {
       }
     }
     return shared;
+  }
+
+  /**
+   * An element's style, from the styles this cascade has worked out from
+   * the same things before, in any build: its parent's style, the rules it
+   * matched, its name and its attributes (`key`, less the share key its
+   * parent had, which is the build's). A build's sharing starts again at
+   * every build, and a list a page's script fills a row at a time — every
+   * row a new element, TodoMVC's after each action — had each kind of
+   * element in a row worked out again at each, which was most of what
+   * building the rows cost.
+   *
+   * Only a style that read nothing but those is kept: none that holds a
+   * length of the viewport, of the root's font, of a face or of a
+   * container, which are noted on it and move apart from them; none that
+   * animates, which a timeline keeps by the element; one with transitions
+   * only for an element new to the document, which starts none; and of
+   * no element whose style reads its state or what it holds (`_keepsNone`).
+   * `scale` and the page's scheme are in the key, as everything else a
+   * style is worked out from is this cascade's.
+   */
+  private _computedFor(
+    el: Element,
+    parentStyle: ComputedStyle,
+    inFlexContainer: boolean,
+    candidates: Candidate[],
+    key: string,
+    tag: string,
+  ): ComputedStyle {
+    this._containerUnitRead = false;
+    const timeline = this.timeline;
+    const keeps =
+      computedKeptOn &&
+      !this._keepsNone(el, tag) &&
+      (!timeline || timeline.empty || !timeline.animates(el));
+    // a transition starts only from a style it had before or a starting
+    // style, which one new to the document with no `@starting-style` rule
+    // has none of: its style is its after-change style, as worked out
+    const fresh =
+      keeps &&
+      !this._starting[''].size &&
+      (this.previous?.(el, '') ?? UNRENDERED) === UNRENDERED;
+    const local =
+      `${key.slice(key.indexOf('\u0001'))}` +
+      `\u0001x${this.scale}\u0001${this._pageScheme()}`;
+    // under the style a parent's copy was made from, which it is to the
+    // field: a row's children are found under the row's style however
+    // many rows have had a copy of it
+    const parentKept = this._copiedFrom.get(parentStyle) ?? parentStyle;
+    let kept = keeps ? this._computed.get(parentKept) : undefined;
+    const found = kept?.get(local);
+    if (found && (fresh || found.transitions === NO_TRANSITIONS)) {
+      computedReused += 1;
+      // an element's own, as every style worked out is: what is kept by a
+      // style — a pseudo-element's style worked out under it
+      // (`pseudoStyleFor`), whether one came out as it was — takes one
+      // that is the same object for the same element and moment alone
+      const copy = copyComputedStyle(found);
+      this._copiedFrom.set(copy, found);
+      return copy;
+    }
+    const style = this._computeStyle(
+      el,
+      parentStyle,
+      inFlexContainer,
+      candidates,
+      true,
+      '',
+    );
+    if (
+      keeps &&
+      !this._containerUnitRead &&
+      style.animations === NO_ANIMATIONS &&
+      (fresh || style.transitions === NO_TRANSITIONS) &&
+      style.contentVisibility !== 'auto' &&
+      !VIEWPORT_SIDES.has(style) &&
+      !FACE_READS.has(style) &&
+      !ROOT_READS.has(style) &&
+      !UNIT_CYCLES.has(style)
+    ) {
+      if (!kept) this._computed.set(parentKept, (kept = new Map()));
+      // an id or a text a row's attributes hold is a key no other row has,
+      // and a parent kept for the page's life would keep every one
+      if (kept.size >= COMPUTED_PER_PARENT) kept.clear();
+      // a copy, which nothing that changes a tree's styles where they are
+      // reaches
+      const pristine = copyComputedStyle(style);
+      kept.set(local, pristine);
+      this._copiedFrom.set(style, pristine);
+    }
+    return style;
+  }
+
+  /** Whether an element's style reads more than its name, its attributes,
+   *  its parent's style and the rules it matched: the root's and the
+   *  body's take the viewport's overflow, a dialog's, a popover's and one
+   *  in full screen their state, a MathML element's, a list box's and a
+   *  fieldset's what they hold, a table's in quirks mode the body's
+   *  colour. */
+  private _keepsNone(el: Element, tag: string): boolean {
+    return (
+      this._isRoot(el) ||
+      tag === 'body' ||
+      tag === 'html' ||
+      tag === 'dialog' ||
+      tag === 'select' ||
+      tag === 'fieldset' ||
+      tag === 'table' ||
+      'popover' in el.attribs ||
+      isFullscreen(el) ||
+      isMathMLElement(el)
+    );
   }
 
   /** Whether a style is an element's alone: one its animations run in is
@@ -10793,6 +10920,10 @@ export class Cascade {
    *  it is kept under being the same where a family has another weight now
    *  (`HtmlViewNode._takeFaces`). */
   facesChanged(): void {
+    // whose font lists the walk of the tree's styles changes where they
+    // are, and one only kept here would keep the old list
+    this._computed = new WeakMap();
+    this._copiedFrom = new WeakMap();
     this._xHeights.clear();
     this._capHeights.clear();
     this._zeroWidths.clear();
@@ -16628,4 +16759,21 @@ function computeOffsetShape(style: ComputedStyle, ctx: UnitContext): void {
   if (computed === kept) return;
   style.offsetPathText = written;
   style.passive = { ...style.passive, 'offset-path': computed };
+}
+
+/** The most styles `_computedFor` keeps under one parent's style. */
+const COMPUTED_PER_PARENT = 256;
+
+/** Whether `Cascade._computedFor` keeps what it works out: a test holds a
+ *  build that takes them to one that works every style out. */
+let computedKeptOn = true;
+export function keepComputedStyles(on: boolean): void {
+  computedKeptOn = on;
+}
+
+/** How many styles `_computedFor` has taken from what it kept, for a test
+ *  to say that some were. */
+let computedReused = 0;
+export function computedStylesReused(): number {
+  return computedReused;
 }
