@@ -281,7 +281,10 @@ when:
   measures are the page's.
 - **What a document fetches over HTTP is a resource timing entry**
   (Resource Timing 2): a `PerformanceResourceTiming` for each `fetch`,
-  `XMLHttpRequest`, beacon and `EventSource` of the page's, for each
+  `XMLHttpRequest`, beacon and `EventSource` of the page's — a synchronous
+  request's there as `send()` returns — for a dedicated worker's own script,
+  in the document that made it, for what a worker's `importScripts` fetched,
+  in the worker's, for each
   image, stylesheet, font and script its host fetched for it, for each
   source a `<video>` or an `<audio>` loaded its metadata from, its initiator
   type the element's name, and for the document each `<iframe>`, `<frame>`,

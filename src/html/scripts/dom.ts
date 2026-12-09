@@ -39807,6 +39807,7 @@ export function installDom(
                     : { body: null }),
                   mode: 'cors',
                   credentials: this.withCredentials ? 'include' : 'same-origin',
+                  initiator: 'xmlhttprequest',
                   ...(userinfo && { userinfo }),
                 }),
                 this._timeout,

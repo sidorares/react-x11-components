@@ -610,6 +610,7 @@ const importScript = (
   if (!own && !host.csp.request({ url, destination: type ? type : 'script' })) {
     return null;
   }
+  const start = performance.now();
   sync.postMessage({
     url,
     ...(type ? { type } : {}),
@@ -623,10 +624,34 @@ const importScript = (
       policy?: string;
       csp?: [string, string][];
       url?: string;
+      status?: number;
+      headers?: [string, string][];
     } => !('id' in (m as object)),
     performance.now() + 60_000,
   );
   if (answer?.url) importedFrom = answer.url;
+  // what an `importScripts` fetched is an entry of the worker's, of the
+  // `other` initiator (Resource Timing 2, 4.3), on the worker's own clock
+  if (!own && !type && answer?.status !== undefined && /^https?:/i.test(url)) {
+    const end = performance.now();
+    host.resourceTimed(
+      {
+        start,
+        hops: [
+          {
+            url: answer.url || url,
+            sent: start,
+            answered: end,
+            status: answer.status,
+            headers: answer.headers ?? [],
+          },
+        ],
+        end,
+        bytes: answer.source?.length ?? 0,
+      },
+      { name: url, initiatorType: 'other', mode: 'no-cors' },
+    );
+  }
   // what the worker's own script's response says its requests' referrers
   // are made under, and its Content Security Policies, which an import's
   // has no say in

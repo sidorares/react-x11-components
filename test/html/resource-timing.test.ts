@@ -536,3 +536,36 @@ test('a preload that fails, or fails its integrity, is a network error to what t
   );
   assert.deepEqual(asked.sort(), ['gone.js', 'r.js', 'w.js']);
 });
+
+test('a buffer size set in the full event lets no waiting entry in until the event is over', async () => {
+  const doc = await hosted(
+    '<script>' +
+      'performance.setResourceTimingBufferSize(1);' +
+      // what is in the secondary buffer is copied once the event is
+      // dispatched (Resource Timing 2, 4.4), not by the setter inside it
+      "performance.onresourcetimingbufferfull = function () { performance.setResourceTimingBufferSize(3); console.log('inside:' + performance.getEntriesByType('resource').length) };" +
+      "Promise.all([fetch('a'), fetch('b')]).then(function () { setTimeout(function () { console.log('after:' + performance.getEntriesByType('resource').length) }, 50) });" +
+      '</script>',
+    (url) => ok(url),
+  );
+  assert.equal(await doc.until((l) => l.includes('after')), 'inside:1 after:2');
+});
+
+test('a dedicated worker’s own script is an entry of the document that made it, and what it imports an entry of its own', async () => {
+  const doc = await hosted(
+    '<script>' +
+      "new Worker('w.js').onmessage = function (e) { console.log('worker:' + e.data + ' page:' + performance.getEntriesByType('resource').map(function (e) { return e.initiatorType + ':' + e.name.split('/').pop() }).join(',')) };" +
+      '</script>',
+    (url) =>
+      url.endsWith('/w.js')
+        ? {
+            ...ok(url, [['content-type', 'text/javascript']]),
+            body: "importScripts('i.js'); postMessage(performance.getEntriesByType('resource').map(function (e) { return e.initiatorType + ':' + e.name.split('/').pop() }).join(','))",
+          }
+        : { ...ok(url, [['content-type', 'text/javascript']]), body: '' },
+  );
+  assert.equal(
+    await doc.until((l) => l.includes('worker:')),
+    'worker:other:i.js page:other:w.js',
+  );
+});

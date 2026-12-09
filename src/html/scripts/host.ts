@@ -19924,12 +19924,13 @@ export class DomHost {
     );
     const clock: ResourceClock = { start: performance.now(), hops: [] };
     let request: PageRequest | null = null;
-    // told once the op is over: the page is inside `send()` now
+    // told before `send()` returns, as its fetch is over by then (Resource
+    // Timing 2, 4.2.1, "mark resource timing"): a page that reads its entries
+    // on the next line finds it, and a full buffer is told of a task later
     const mark = (): void => {
       clock.end = performance.now();
       const context = request && timingOf(request);
-      if (context)
-        void Promise.resolve().then(() => this._markTiming(clock, context));
+      if (context) this._markTiming(clock, context);
     };
     try {
       request = this._pageRequest(json);
