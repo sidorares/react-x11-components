@@ -827,6 +827,8 @@ export class PageWorkers implements PageWorkersLike {
         csp?: [string, string][];
         /** Where it came from, after its redirects. */
         url?: string;
+        status?: number;
+        headers?: [string, string][];
       }
   > {
     // a `data:` script is read here, whatever the mode: Fetch hands a data:
@@ -893,8 +895,15 @@ export class PageWorkers implements PageWorkersLike {
             ),
           }
         : // an import's, with where it came from, which says whose its
-          // errors are (HTML 8.1.4.6, "muted errors")
-          { source, policy: '', url: response.url || url };
+          // errors are (HTML 8.1.4.6, "muted errors"), and its status and
+          // headers, which its resource timing entry is made of
+          {
+            source,
+            policy: '',
+            url: response.url || url,
+            status: response.status,
+            headers: response.headers,
+          };
     } catch {
       return null;
     }

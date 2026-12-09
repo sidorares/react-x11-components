@@ -44,6 +44,10 @@ export interface ResourceClock {
   revalidated?: boolean;
   /** No response came: a network error, or what a policy refused. */
   failed?: boolean;
+  /** Answered by a preload the document made, whose own fetch is the one
+   *  its entry tells of (HTML 4.6.7.12, "consume a preloaded resource"):
+   *  no fetch of its own, and no entry. */
+  preloaded?: boolean;
 }
 
 /** What the request was, which the entry is read under. */
@@ -335,7 +339,7 @@ export function resourceEntry(
   clock: ResourceClock,
   context: ResourceContext,
 ): ResourceEntryRecord | null {
-  if (!/^https?:/i.test(context.name)) return null;
+  if (clock.preloaded || !/^https?:/i.test(context.name)) return null;
   const { origin } = context;
   const navigate = context.mode === 'navigate';
   const hops = clock.hops.filter((h) => !h.preflight);
@@ -437,5 +441,88 @@ export function resourceEntry(
         ? HEADER_BYTES
         : encoded + HEADER_BYTES,
     serverTiming: serverTimingOf(headers),
+  };
+}
+
+/** What a document's navigation entry says of the fetch that brought it,
+ *  as it crosses into the page's realm (`navigationFields`). */
+export type NavigationFields = Pick<
+  ResourceEntryRecord,
+  | 'nextHopProtocol'
+  | 'redirectStart'
+  | 'redirectEnd'
+  | 'fetchStart'
+  | 'domainLookupStart'
+  | 'domainLookupEnd'
+  | 'connectStart'
+  | 'connectEnd'
+  | 'secureConnectionStart'
+  | 'requestStart'
+  | 'firstInterimResponseStart'
+  | 'finalResponseHeadersStart'
+  | 'responseStart'
+  | 'responseEnd'
+  | 'transferSize'
+  | 'encodedBodySize'
+  | 'decodedBodySize'
+  | 'responseStatus'
+  | 'contentType'
+  | 'contentEncoding'
+> & { redirectCount: number };
+
+/**
+ * A document's navigation entry's times and sizes, from the clock its own
+ * fetch was stamped on (Navigation Timing 2, 4): the response it came in is
+ * the document's own, whatever origin the way to it went through, so its
+ * times are the page's; the redirects before it say when they were and how
+ * many only where every one of them was of the document's origin, and are
+ * 0 where any was not. Null for a fetch that stamped no hop.
+ */
+export function navigationFields(
+  clock: ResourceClock,
+  /** The document's origin, serialized. */
+  origin: string,
+): NavigationFields | null {
+  const hops = clock.hops.filter((h) => !h.preflight);
+  const last = hops.at(-1);
+  if (!last) return null;
+  const redirected = hops.length > 1;
+  const own =
+    redirected &&
+    origin !== 'null' &&
+    hops.every((hop) => originOf(hop.url) === origin);
+  const final = resourceEntry(
+    {
+      ...clock,
+      start: redirected ? last.sent : clock.start,
+      hops: [last],
+    },
+    { name: last.url, initiatorType: 'navigation', origin, mode: 'navigate' },
+  );
+  if (!final) return null;
+  return {
+    nextHopProtocol: final.nextHopProtocol,
+    redirectStart: own ? clock.start : 0,
+    redirectEnd: own
+      ? Math.max(hops.at(-2)!.answered ?? last.sent, clock.start)
+      : 0,
+    fetchStart: final.fetchStart,
+    domainLookupStart: final.domainLookupStart,
+    domainLookupEnd: final.domainLookupEnd,
+    connectStart: final.connectStart,
+    connectEnd: final.connectEnd,
+    secureConnectionStart: final.secureConnectionStart,
+    requestStart: final.requestStart,
+    firstInterimResponseStart: final.firstInterimResponseStart,
+    finalResponseHeadersStart: final.finalResponseHeadersStart,
+    responseStart: final.responseStart,
+    responseEnd: final.responseEnd,
+    transferSize: final.transferSize,
+    encodedBodySize: final.encodedBodySize,
+    decodedBodySize: final.decodedBodySize,
+    responseStatus: final.responseStatus,
+    contentType: final.contentType,
+    contentEncoding: final.contentEncoding,
+    redirectCount: own ? hops.length - 1 : 0,
   };
 }

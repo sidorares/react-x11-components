@@ -3,6 +3,7 @@
 // quarter (`layout/writing.ts`), and sized in the page's axes from what the
 // frame came to; its logical properties map by its writing mode; and what
 // its text sets upright is drawn upright.
+import { readFileSync } from 'node:fs';
 import { afterEach, test } from 'node:test';
 import assert from 'node:assert';
 import { cleanup, fireEvent, waitFor } from 'react-x11/test';
@@ -667,6 +668,37 @@ test('a horizontal block in a vertical-lr flow is a frame of its own too, and ho
   );
 });
 
+test('a horizontal float in a vertical-lr flow is a frame of its own too, its lines across the page inside it', async () => {
+  // a float is placed after the flow it is in is put back across
+  // (`floatsPutBack`), and a frame of its own moves whole with it: laid out
+  // turned with the flow, its text ran down the page and out of its border
+  // (WPT css-writing-modes/float-lft-orthog-htb-in-vlr-002, and the
+  // references of css-flexbox/flexbox-writing-mode-011 and -012)
+  for (const side of ['left', 'right']) {
+    const { node } = await render(
+      '<style>body{margin:0}.f{writing-mode:horizontal-tb;width:60px;' +
+        `float:${side};border:3px solid blue;font:10px/1 monospace}</style>` +
+        '<div style="writing-mode:vertical-lr;height:100px">' +
+        '<p style="margin:0" id="before">ab</p>' +
+        '<div class="f" id="float"><span id="text">aaa bbb</span></div>' +
+        '<p style="margin:0" id="after">cd</p></div>',
+    );
+    const el = view(node);
+    const float = rectOf(el, 'float');
+    const text = rectOf(el, 'text');
+    assert.strictEqual(float.width, 66, `${side}: as wide as its width`);
+    assert.ok(text.width > text.height, `${side}: written across`);
+    assert.ok(
+      text.x >= float.x + 2.5 &&
+        text.x + text.width <= float.x + float.width - 2.5 &&
+        // a span's content area is taller than its line, so its middle
+        Math.abs(text.y + text.height / 2 - (float.y + float.height / 2)) < 1,
+      `${side}: its lines are in its content box: ${JSON.stringify([text, float])}`,
+    );
+    cleanup();
+  }
+});
+
 test('a document in no vertical writing mode makes no frame', async () => {
   const flat = await render(
     '<div style="writing-mode:horizontal-tb">a</div><p>b</p>',
@@ -973,6 +1005,106 @@ metric(
     for (const line of lines.slice(0, 2)) {
       assert.ok(line.width <= 80, `${line.width}`);
     }
+  },
+);
+
+/**
+ * A font's bytes with `vhea` and `vmtx` tables added, every glyph's
+ * advance down a vertical line `fraction` of an em: one long metric, whose
+ * advance every glyph after it takes. The tables are written as the OpenType spec
+ * has them, `vhea`'s version a Fixed of 1.1, which fontkit reads as 16 bits.
+ */
+function withVerticalAdvances(file: Uint8Array, fraction: number): Uint8Array {
+  const view = new DataView(file.buffer, file.byteOffset, file.byteLength);
+  const count = view.getUint16(4);
+  const tables: { tag: string; bytes: Uint8Array }[] = [];
+  let unitsPerEm = 0;
+  let glyphs = 1;
+  for (let i = 0; i < count; i += 1) {
+    const at = 12 + 16 * i;
+    const tag = String.fromCharCode(...file.subarray(at, at + 4));
+    const offset = view.getUint32(at + 8);
+    const bytes = file.subarray(offset, offset + view.getUint32(at + 12));
+    if (tag === 'head') unitsPerEm = (bytes[18] << 8) | bytes[19];
+    if (tag === 'maxp') glyphs = (bytes[4] << 8) | bytes[5];
+    tables.push({ tag, bytes });
+  }
+  const advance = Math.round(unitsPerEm * fraction);
+  const vhea = new DataView(new ArrayBuffer(36));
+  vhea.setUint32(0, 0x00011000);
+  vhea.setInt16(4, advance / 2);
+  vhea.setInt16(6, -advance / 2);
+  vhea.setUint16(10, advance);
+  vhea.setUint16(34, 1);
+  // and a top side bearing for every glyph after it, as long as a table
+  // fontkit reads every glyph's bearing from
+  const vmtx = new DataView(new ArrayBuffer(2 + 2 * glyphs));
+  vmtx.setUint16(0, advance);
+  tables.push(
+    { tag: 'vhea', bytes: new Uint8Array(vhea.buffer) },
+    { tag: 'vmtx', bytes: new Uint8Array(vmtx.buffer) },
+  );
+  tables.sort((a, b) => (a.tag < b.tag ? -1 : 1));
+  const head = 12 + 16 * tables.length;
+  let size = head;
+  for (const t of tables) size += (t.bytes.byteLength + 3) & ~3;
+  const out = new Uint8Array(size);
+  const write = new DataView(out.buffer);
+  out.set(file.subarray(0, 4));
+  write.setUint16(4, tables.length);
+  let offset = head;
+  tables.forEach((t, i) => {
+    const at = 12 + 16 * i;
+    for (let k = 0; k < 4; k += 1) out[at + k] = t.tag.charCodeAt(k);
+    write.setUint32(at + 8, offset);
+    write.setUint32(at + 12, t.bytes.byteLength);
+    out.set(t.bytes, offset);
+    offset += (t.bytes.byteLength + 3) & ~3;
+  });
+  return out;
+}
+
+metric(
+  "an upright character advances down a vertical line by its face's vertical advance, an em where the face has none",
+  async () => {
+    const mono = new Uint8Array(readFileSync(FONTS!.monospace));
+    const fonts: Record<string, Uint8Array> = {
+      'short.ttf': withVerticalAdvances(mono, 0.25),
+      'plain.ttf': mono,
+    };
+    const { node } = await render(
+      PAGE +
+        '<style>@font-face{font-family:Short;src:url(short.ttf)}' +
+        '@font-face{font-family:Plain;src:url(plain.ttf)}' +
+        'span{display:inline-block;writing-mode:vertical-rl;' +
+        'text-orientation:upright;font-size:40px;line-height:1}</style>' +
+        '<span id="short" style="font-family:Short">ABCD</span>' +
+        '<span id="plain" style="font-family:Plain">ABCD</span>',
+      400,
+      {
+        baseUrl: 'https://example.test/',
+        onResource: ({ url, kind }: { url: string; kind: string }) => {
+          const bytes = fonts[url.slice(url.lastIndexOf('/') + 1)];
+          return kind === 'font' && bytes ? { kind: 'font', bytes } : null;
+        },
+      },
+    );
+    const el = view(node);
+    // CSS Writing Modes 4, 5.1, as Blink and Gecko step an upright glyph:
+    // four of a quarter of an em each, where a face with no `vmtx` sets
+    // each in an em
+    await waitFor(() =>
+      assert.ok(
+        Math.abs(rectOf(el, 'plain').height - 160) < 1,
+        `four ems: ${rectOf(el, 'plain').height}`,
+      ),
+    );
+    await waitFor(() =>
+      assert.ok(
+        Math.abs(rectOf(el, 'short').height - 40) < 1,
+        `an em: ${rectOf(el, 'short').height}`,
+      ),
+    );
   },
 );
 
@@ -2554,3 +2686,111 @@ test('a vertical-lr grid lines its items up by their first baselines as a vertic
     ['a', 'b'].map((item) => start('vertical-rl', item)),
   );
 });
+
+metric("a box's own transform in a vertical flow is the page's", async () => {
+  // CSS Writing Modes 4, 7.1, as the three engines draw it (WPT's
+  // css-break/transform-001, scroll-timeline-default-writing-mode-rl): the
+  // frame draws what it holds through its turn, and a transform kept as
+  // written was turned with it, so `translateY()` moved a box across the
+  // page and a percentage was of the box's other side
+  for (const mode of ['vertical-rl', 'vertical-lr', 'sideways-lr']) {
+    const box = (id: string, transform: string) =>
+      `<div id="${id}" style="width:20px;height:40px;transform:${transform}">` +
+      '</div>';
+    const { node } = await render(
+      PAGE +
+        `<div style="writing-mode:${mode};width:200px;height:100px">` +
+        box('still', 'none') +
+        box('down', 'translateY(10px)') +
+        box('right', 'translateX(10px)') +
+        box('half', 'translate(50%, 25%)') +
+        box('wide', 'scale(2, 1)') +
+        box('flat', 'scaleX(2)') +
+        `<div id="moved" style="width:20px;height:40px;translate:0 10px"></div>` +
+        `<div id="spun" style="width:20px;height:40px;transform-origin:0 0;` +
+        'transform:rotate(90deg)"></div>' +
+        '</div>',
+    );
+    const el = view(node);
+    // each box's place, less where the box beside it would be
+    const at = (id: string) => rectOf(el, id);
+    const still = at('still');
+    const pitch = at('down').x - still.x;
+    const from = (id: string, n: number) => {
+      const r = at(id);
+      return [r.x - (still.x + n * pitch), r.y - still.y];
+    };
+    assert.deepStrictEqual(from('down', 1), [0, 10], `${mode}: down`);
+    assert.deepStrictEqual(from('right', 2), [10, 0], `${mode}: right`);
+    assert.deepStrictEqual(
+      from('half', 3),
+      [10, 10],
+      `${mode}: of its own sides`,
+    );
+    assert.deepStrictEqual(from('moved', 6), [0, 10], `${mode}: translate`);
+    for (const id of ['wide', 'flat']) {
+      const r = at(id);
+      assert.deepStrictEqual([r.width, r.height], [40, 40], `${mode}: ${id}`);
+    }
+    // a turn about the corner the origin names: the page's top left
+    const spun = at('spun');
+    const corner = still.x + 7 * pitch;
+    assert.deepStrictEqual(
+      [spun.x - corner, spun.y - still.y, spun.width, spun.height],
+      [-40, 0, 40, 20],
+      `${mode}: origin`,
+    );
+    cleanup();
+  }
+});
+
+metric(
+  'a vertical scroller reaches where a transform draws what it holds, from the origin its flex directions put it at',
+  async () => {
+    // WPT's css-overflow/scrollable-overflow-transform-unreachable-region:
+    // scaled by a tenth about its middle and moved up and left, the box
+    // reaches 8px past the scroller's left and 2 past its right, 16px past
+    // its top and 4 past its bottom, of which only what is past the scroll
+    // origin's other side scrolls
+    const cases: [string, string, number, number][] = [
+      ['display:flow-root;writing-mode:vertical-lr', 'lr', 102, 204],
+      ['display:flow-root;writing-mode:vertical-rl', 'rl', 108, 204],
+      // a reversed row starts at the bottom of a vertical line
+      [
+        'display:flex;writing-mode:vertical-lr;flex-direction:row-reverse',
+        'lr-row-reverse',
+        102,
+        216,
+      ],
+      // and wrap-reverse moves the cross start of vertical-rl to the left
+      [
+        'display:flex;writing-mode:vertical-rl;flex-wrap:wrap-reverse',
+        'rl-wrap-reverse',
+        102,
+        204,
+      ],
+    ];
+    const { node } = await render(
+      PAGE +
+        '<style>.w{width:100px;height:200px;overflow:scroll;' +
+        'scrollbar-width:none;margin-bottom:20px}' +
+        '.i{width:100px;height:200px;' +
+        'transform:translate(-3px,-6px) scale(1.1)}</style>' +
+        cases
+          .map(
+            ([style, id]) =>
+              `<div class="w" id="${id}" style="${style}"><div class="i"></div></div>`,
+          )
+          .join(''),
+    );
+    const el = view(node);
+    for (const [, id, width, height] of cases) {
+      const state = el.scrollStateOf(findById(el.document, id)!)!;
+      assert.deepEqual(
+        [Math.round(state.width), Math.round(state.height)],
+        [width, height],
+        id,
+      );
+    }
+  },
+);

@@ -211,6 +211,18 @@ test('a synchronous request answers before send() returns, with DONE and no even
   );
 });
 
+test('a synchronous request is a resource timing entry as send() returns, of the xmlhttprequest initiator', async (t) => {
+  const url = await server(t);
+  const p = await page(
+    LOG +
+      `var x = get("${url}/text");` +
+      'var e = performance.getEntriesByType("resource");' +
+      'log("entries", e.length, e[0] && e[0].initiatorType, e[0] && e[0].name.slice(-5));',
+    { url: `${url}/page.html` },
+  );
+  assert.equal(await p.until('entries'), '|1|xmlhttprequest|/text');
+});
+
 test('a synchronous request whose response is read leniently answers, and so does the one after it', async (t) => {
   // A control byte in a field is llhttp's error, and the lenient reader
   // reads it (`lenient-http.ts`), its body a view on Node's shared pool.

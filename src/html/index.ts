@@ -1938,6 +1938,7 @@ export function makeHtmlHandle(
     accessibility: (element: Element) =>
       nodeRef.current?.accessibility(element) ?? null,
     askImage: (element) => nodeRef.current?.askImage(element),
+    imageSelected: (element) => nodeRef.current?.imageSelected(element) ?? '',
     imagePixels: (element) => nodeRef.current?.imagePixels(element) ?? null,
     sheetResponse: (element) => nodeRef.current?.sheetResponse(element) ?? null,
     imageState: (element) =>
@@ -2023,6 +2024,8 @@ export function makeHtmlHandle(
     ) => nodeRef.current?.intersectionsOf(elements, root, margin) ?? null,
     textPointAt: (x: number, y: number) =>
       nodeRef.current?.textPointAt(x, y) ?? null,
+    controlIndexAt: (element: Element, x: number, y: number) =>
+      nodeRef.current?.interactive?.controlIndexAt(element, x, y) ?? null,
     textRects: (
       start: AnyNode,
       startOffset: number,
@@ -2360,6 +2363,7 @@ function documentInteraction(
       live.current?.forms.setValue(el, value) ?? false,
     showSelection: () => live.current?.forms.showSelection(),
     controlSelection: (el) => live.current?.forms.selection(el) ?? null,
+    controlIndexAt: (el, x, y) => live.current?.forms.indexAt(el, x, y) ?? null,
     setControlSelection: (el, selection) =>
       live.current?.forms.setSelection(el, selection) ?? false,
     showPicker: (el) => live.current?.forms.showPicker(el) ?? false,

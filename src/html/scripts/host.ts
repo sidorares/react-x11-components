@@ -202,6 +202,8 @@ import {
   forgetParsedForms,
   isSvgImage,
   forgetUnended,
+  choosesSource,
+  imageUrlOf,
 } from '../dom.js';
 import { scrollMarkerState } from '../scroll-target-group.js';
 import {
@@ -345,8 +347,16 @@ import {
 } from './speculation-rules.js';
 import type { SpeculationRuleSet } from './speculation-rules.js';
 import type { AgentCluster } from './agent-cluster.js';
-import { resourceEntry, serverTimingOf } from '../resource-timing.js';
-import type { ResourceClock, ResourceContext } from '../resource-timing.js';
+import {
+  navigationFields,
+  resourceEntry,
+  serverTimingOf,
+} from '../resource-timing.js';
+import type {
+  ResourceClock,
+  ResourceContext,
+  ResourceHop,
+} from '../resource-timing.js';
 import { XAttr, compileXPath, evaluateXPath, prefixesIn } from './xpath.js';
 import type { CompiledXPath, XNode } from './xpath.js';
 import {
@@ -377,6 +387,7 @@ import {
   selectednessSettles,
   setSelectedAttribute,
   setSelectedness,
+  inputType,
   shownText,
 } from '../form.js';
 import type { Bridge, Primitive } from './dom.js';
@@ -431,7 +442,11 @@ import {
   sessionView,
   writeSession,
 } from './session.js';
-import type { SessionArrival, SessionRecord } from './session.js';
+import type {
+  SessionArrival,
+  SessionRecord,
+  TextDirectiveSent,
+} from './session.js';
 import { withoutFragmentDirective } from '../text-fragments.js';
 import {
   isPlaylist,
@@ -922,6 +937,11 @@ const NOT_MODULE_DESTINATIONS = new Set([
   'xslt',
 ]);
 
+/** A request's preload key (HTML 4.6.7.12): what a preload and the request
+ *  that consumes it agree on. */
+const preloadKey = (request: PageRequest): string =>
+  `${request.url} ${request.destination ?? ''} ${request.mode} ${request.credentials}`;
+
 /** What a page's request says of itself to its resource timing entry. */
 const timingOf = (request: PageRequest): Omit<ResourceContext, 'origin'> => ({
   name: request.url,
@@ -1206,6 +1226,9 @@ export interface HandleInternals {
   /** What a page's script changed of an `<img>`, or the one it made, is
    *  asked for and watched (`HtmlViewNode.askImage`). */
   askImage(element: Element): void;
+  /** The URL "update the image data" selects for an `<img>` now
+   *  (`HtmlViewNode.imageSelected`). */
+  imageSelected(element: Element): string;
   /** An `<img>`'s decoded pixels, straight RGBA, or null where it has no
    *  raster in (`HtmlViewNode.imagePixels`). */
   imagePixels?(
@@ -1363,6 +1386,9 @@ export interface HandleInternals {
   /** The DOM boundary point nearest a logical window point, as
    *  `caretPositionFromPoint` answers (`HtmlViewNode.textPointAt`). */
   textPointAt(x: number, y: number): { node: AnyNode; offset: number } | null;
+  /** Where a press at a logical window point would put a text field's
+   *  caret, an offset into what it shows; null where it has no widget. */
+  controlIndexAt(element: Element, x: number, y: number): number | null;
   /** Where the text between two DOM boundary points is drawn, in
    *  `elementRect`'s coordinates (`HtmlViewNode.textRects`). */
   textRects(
@@ -3116,6 +3142,20 @@ function withDeclaration(
 
 const SVG_NAMESPACE = 'http://www.w3.org/2000/svg';
 
+/** The input types that are text fields, whose caret is in their text. */
+const CARET_FIELD_TYPES = new Set([
+  'text',
+  'search',
+  'url',
+  'tel',
+  'email',
+  'password',
+  'number',
+]);
+
+/** SVG's text content elements, whose caret is in the text they draw. */
+const SVG_TEXT_CONTENT = new Set(['text', 'tspan', 'textPath', 'textpath']);
+
 /** What an `IntersectionObserver` measures for an element: the element, or
  *  for what is inside an inline `<svg>`, the outermost `<svg>`, whose box
  *  is the one the document has. */
@@ -3687,6 +3727,12 @@ export class DomShared {
   /** The `<Html>` each frame's document is drawn by, where one is: what a
    *  change to it is told to, whichever realm made it. */
   readonly drawn = new WeakMap<Document, HtmlHandle>();
+  /** And the viewport each is drawn in, as a realm's seams answer one:
+   *  what a point of `elementFromPoint` is of. */
+  readonly drawnViewports = new WeakMap<
+    Document,
+    () => ReturnType<HostSeams['viewport']>
+  >();
   /** The hosts of the tree whose intersection observers watch something:
    *  a paint of any realm's view may move what they measure through the
    *  frames, so each other is asked to look again (`othersPainted`). */
@@ -3889,6 +3935,11 @@ export class DomHost {
   >();
   /** The bodies being handed to the page a chunk at a time (`_pump`). */
   private _bodies = new Map<number, AsyncIterator<Uint8Array>>();
+  /** The document's map of preloaded resources (HTML 4.6.7.12), of the
+   *  preloads it fetches itself, `as=fetch` and `as=track`: each response,
+   *  by its preload key, until a request of the same key takes it
+   *  (`_takePreload`), or the document goes. */
+  private _preloads = new Map<string, Promise<FetchResponse>>();
   /** What a page's request whose body is still arriving has been timed at,
    *  for its resource timing entry once the body ends. */
   private _fetchClocks = new Map<
@@ -4025,6 +4076,23 @@ export class DomHost {
    *  the host keeps one (`HtmlSessionHistory`): set before the page's
    *  realm is made, which reads it as it starts. */
   arrival: SessionArrival | null = null;
+  /**
+   * What may scroll the document to a text directive in its URL as it
+   * loads (URL Fragment Text Directives, 3.5.4), as its runner seeds it:
+   * whether a user's activation is behind the navigation that brought it
+   * ("text directive user activation"), the origin of the document that
+   * sent it there, null for the host's own, whether its window has an
+   * opener, and whether its `Document-Policy` forces it to load at its
+   * top (3.8, `force-load-at-top`).
+   */
+  textDirective: {
+    user: boolean;
+    initiator: string | null;
+    alone: boolean;
+    atTop: boolean;
+  } = { user: true, initiator: null, alone: true, atTop: false };
+  /** Whether the URL the document came at had a fragment directive. */
+  private readonly _hadDirective: boolean;
   private _disposed = false;
   /** The document is being left: nothing its scripts change now is drawn
    *  (`leaving`). */
@@ -4056,6 +4124,7 @@ export class DomHost {
     // page reads (HTML, "remove the fragment directive"): `#:~:text=…` is
     // `location.hash` ''
     this.url = withoutFragmentDirective(url);
+    this._hadDirective = this.url !== url;
     adoptEncodings(encodingCodecs);
     this._ids.set(document, 1);
     this._nodes.set(1, document);
@@ -4538,6 +4607,9 @@ export class DomHost {
   /** Whether the document came from a prefetch, which its navigation
    *  entry's `deliveryType` says (`HtmlScripts.prefetched`). */
   prefetched = false;
+  /** What the fetch that brought the document was timed at
+   *  (`HtmlScripts.navigationTiming`), for its navigation entry. */
+  navigationTiming: ResourceClock | null = null;
   /** Whether the document around this one's frame is of another origin:
    *  what the frame's element is, and all it reaches, is refused it. */
   foreignParent = false;
@@ -4607,13 +4679,26 @@ export class DomHost {
   /** A window with no opener. That is a tab, the host's, unless this document
    *  may open none, or has flags to hand on, which a tab cannot carry: a host
    *  is told of no document that keeps them (`openApart`). */
-  private _openTab(url: string, target: string, noreferrer: boolean): void {
+  private _openTab(
+    url: string,
+    target: string,
+    noreferrer: boolean,
+    user?: boolean,
+  ): void {
     if (this.sandbox & SB_POPUPS) return;
     const name = /^_blank$/i.test(target) ? '' : target;
     if (this.popupSandbox) {
       const features = { popup: false, noreferrer };
       this.windows?.apart({ url, name, features, post: null });
-    } else this._seams.navigate(url, 'tab', null, name);
+    } else this._seams.navigate(url, 'tab', null, name, this.tabSource(user));
+  }
+
+  /** This document as what opens a tab: `navigationSource`, with whether a
+   *  user's activation was behind it as the page had it before the window
+   *  spent it, where the page said. */
+  tabSource(user?: boolean): HtmlNavigationSource {
+    const source = this.navigationSource();
+    return user === undefined ? source : { ...source, user };
   }
 
   /** When a user last pressed or keyed in this document, as the host saw it
@@ -4625,6 +4710,40 @@ export class DomHost {
    *  realm's `TRANSIENT_ACTIVATION_MS`. */
   private _transientlyActive(): boolean {
     return Date.now() - this._activatedAt < TRANSIENT_ACTIVATION_MS;
+  }
+
+  /**
+   * URL Fragment Text Directives, 3.5.4, "check if a text directive can be
+   * scrolled", as the document loads: a URL with no directive spends
+   * nothing, and one with any spends the user's activation it arrived with,
+   * scrolling only where that was there, in a document of HTML or text, in
+   * no frame, and sent by a document of its own origin or into a window
+   * with no opener, which no other page can watch it scroll in. The host's
+   * own navigation, its address bar's, is the user's (3.5.4, step 5).
+   */
+  private _textDirectiveScrolls(): boolean {
+    if (!this._hadDirective) return false;
+    const t = this.textDirective;
+    const user = t.user;
+    t.user = false;
+    if (XML_DOCUMENTS.has(this.document)) return false;
+    const type = this._s.mediaTypes.get(this.document);
+    if (type && type !== 'text/plain') return false;
+    if (this.frameParent) return false;
+    if (t.initiator === null) return true;
+    if (!user) return false;
+    const origin = this._origin();
+    if (origin !== 'null' && t.initiator === origin) return true;
+    return t.alone;
+  }
+
+  /** What this document hands the next one it plans to send its window to
+   *  (`TextDirectiveSent`): the activation it arrived with goes on once,
+   *  where nothing spent it. */
+  private _sendTextDirective(): TextDirectiveSent {
+    const user = this._transientlyActive() || this.textDirective.user;
+    this.textDirective.user = false;
+    return { user, initiator: this._origin() };
   }
 
   /** This document as what sends a window somewhere: its origin, and
@@ -6188,6 +6307,27 @@ export class DomHost {
     return `${size.width} ${size.height} ${v.dpr} ${this._frameScheme(doc)}`;
   }
 
+  /** The view a point of a document's viewport is hit-tested in, and that
+   *  viewport: the realm's own for 0, else the view that draws a frame's
+   *  document the realm runs. Null where the document has none — one no
+   *  frame shows, `createHTMLDocument`'s — or no root element to hit
+   *  (CSSOM View 6, `elementFromPoint`'s step 1). */
+  private _pointView(id: number): {
+    handle: HtmlHandle & Partial<HandleInternals>;
+    v: ReturnType<HostSeams['viewport']>;
+  } | null {
+    const doc = id ? this._nodes.get(id) : this.document;
+    if (!(doc instanceof Document)) return null;
+    if (!doc.children.some((n) => n.type === 'tag')) return null;
+    if (doc === this.document) {
+      return { handle: this._handle, v: this._seams.viewport() };
+    }
+    const handle = this._s.drawn.get(doc);
+    const viewport = this._s.drawnViewports.get(doc);
+    if (!handle || !viewport) return null;
+    return { handle, v: viewport() };
+  }
+
   /** Whether a media query holds for a frame's document that runs in this
    *  realm: at its viewport, its frame's content box, as its styles are
    *  worked out (`_frameComputed`), in the look a frame is styled in. */
@@ -6531,6 +6671,11 @@ export class DomHost {
   dispose(): void {
     this._disposed = true;
     this._s.observing.delete(this);
+    // a preload nothing took goes with its document
+    for (const made of this._preloads.values()) {
+      made.then(release, () => {});
+    }
+    this._preloads.clear();
     // a page's own notifications go with it (Notifications API, 2.4)
     for (const shown of this._shown.values()) closeShown(shown);
     this._shown.clear();
@@ -6667,6 +6812,45 @@ export class DomHost {
       }) ?? !!this._handle.elementRect(el);
     if (!shown) return 0;
     return isTabbable(el) ? 2 : 1;
+  }
+
+  /**
+   * Whether an element `focus()` asks of is rendered enough to be a
+   * focusable area (HTML 6.6.2): it has a box, it is an `<area>`, whose
+   * image is what is drawn, or it is relevant canvas fallback content
+   * (HTML 4.12.5) — in the flat tree under a canvas that has a box. A canvas
+   * represents its fallback content where its document's scripts are off,
+   * and what it holds is then rendered as anything is, so `display: none`
+   * on it or between it and the canvas keeps it from the focus; nothing
+   * here draws that content, so the styles say.
+   */
+  private _renderedForFocus(el: Element): boolean {
+    const visible = this._handle.checkVisibility;
+    if (!visible) return true;
+    // a frame's document no view draws yet has no boxes to ask about
+    const doc = this._ownerOf(el);
+    if (doc !== this.document && !this._s.drawn.has(doc)) return true;
+    const asks = { opacity: false, visibility: false };
+    if (visible(el, asks) || tagOf(el) === 'area') return true;
+    const between: Element[] = [el];
+    let canvas: Element | null = null;
+    // what a drawing holds, and the HTML its `<foreignObject>` does, has no
+    // box of the document's: the drawing's outermost `<svg>` says
+    let drawing: Element | null = namespaceOf(el) === SVG_NS ? el : null;
+    for (let at = flatParentOf(el); at; at = flatParentOf(at)) {
+      if (namespaceOf(at) === SVG_NS) drawing = at;
+      if (!canvas && tagOf(at) === 'canvas') canvas = at;
+      if (!canvas) between.push(at);
+    }
+    if (drawing) return visible(drawing, asks);
+    if (!canvas || !visible(canvas, asks)) return false;
+    const scripted = !(
+      (this._s.sandboxes.get(this._ownerOf(canvas)) ?? 0) & SB_SCRIPTS
+    );
+    if (scripted) return true;
+    return between.every(
+      (at) => this._handle.computedStyle(at)?.display !== 'none',
+    );
   }
 
   /** The document a node is in (DOM 4.4, "node document"): a shadow
@@ -7807,10 +7991,12 @@ export class DomHost {
         const x = Number(a);
         const y = Number(b);
         if (!(x >= 0 && y >= 0 && x < v.width && y < v.height)) return '';
-        const at = this._handle.textPointAt?.(
-          v.left + x * v.zoom,
-          v.top + y * v.zoom,
-        );
+        const px = v.left + x * v.zoom;
+        const py = v.top + y * v.zoom;
+        const hit = this._handle.elementAt(px, py);
+        const caret = hit && this._caretOn(hit, px, py, c === 'range');
+        if (caret) return `${this.idOf(caret.node)},${caret.offset}`;
+        const at = this._handle.textPointAt?.(px, py);
         return at ? `${this.idOf(at.node)},${at.offset}` : '';
       }
       // the page's custom highlights (`CSS.highlights`), as JSON: each one's
@@ -10153,6 +10339,14 @@ export class DomHost {
           serverTimingOf(this._responseHeaders.get(doc) ?? []),
         );
       }
+      case 'navigationTiming': {
+        // what the fetch that brought the document says of itself, for its
+        // navigation entry (Navigation Timing 2, 4): the page's own
+        const clock =
+          this._node(a) === this.document ? this.navigationTiming : null;
+        const fields = clock && navigationFields(clock, this._origin());
+        return fields ? JSON.stringify(fields) : '';
+      }
       case 'deliveryType':
         // how the document's own response came (Navigation Timing 2,
         // Speculation Rules): a frame's is none of this
@@ -10637,25 +10831,32 @@ export class DomHost {
           ) ?? ''
         );
       }
+      // what is hit at a point of a document's viewport, the realm's own or,
+      // with its id, one a frame shows (CSSOM View 6): 0 where it has no
+      // viewport, no root element, or the point is outside it
       case 'at': {
         this.flush();
-        const v = this._seams.viewport();
+        const view = this._pointView(Number(c) || 0);
+        if (!view) return 0;
+        const { handle, v } = view;
         const x = Number(a);
         const y = Number(b);
         if (!(x >= 0 && y >= 0 && x < v.width && y < v.height)) return 0;
         return this.idOf(
-          this._handle.elementAt(v.left + x * v.zoom, v.top + y * v.zoom),
+          handle.elementAt(v.left + x * v.zoom, v.top + y * v.zoom),
         );
       }
       // every element under the point, the topmost first, as ids joined by
       // commas, '' where the point is outside the viewport
       case 'atAll': {
         this.flush();
-        const v = this._seams.viewport();
+        const view = this._pointView(Number(c) || 0);
+        if (!view) return '';
+        const { handle, v } = view;
         const x = Number(a);
         const y = Number(b);
         if (!(x >= 0 && y >= 0 && x < v.width && y < v.height)) return '';
-        const all = this._handle.elementsAt?.(
+        const all = handle.elementsAt?.(
           v.left + x * v.zoom,
           v.top + y * v.zoom,
         );
@@ -10681,9 +10882,14 @@ export class DomHost {
       // a scroll container in the document: where it is scrolled to, how
       // far it can be and its scrollport, in CSS pixels, or '' for an
       // element that is none (`HtmlHandle.scrollState`)
+      // in the element's own CSS pixels, with its effective zoom taken off,
+      // as its offsets are (CSS Viewport 1, 5: a scroller `zoom: 4` scrolls
+      // as far, and is as wide, as one with none)
       case 'scrollState': {
         this.flush();
-        const s = this._handle.scrollState(this._element(a));
+        const el = this._element(a);
+        const s = this._handle.scrollState(el);
+        const z = this._zoomOf(el);
         return s
           ? [
               s.x,
@@ -10694,14 +10900,27 @@ export class DomHost {
               s.clientHeight,
               s.clientTop,
               s.clientLeft,
-            ].join(',')
+            ]
+              .map((v) => v / z)
+              .join(',')
           : '';
       }
       case 'clientBox': {
         this.flush();
-        const r = this._handle.clientBox?.(this._element(a));
+        const el = this._element(a);
+        const r = this._handle.clientBox?.(el);
+        const z = this._zoomOf(el);
         return r
-          ? `${r.width},${r.height},${r.top},${r.left},${r.scrollWidth ?? r.width},${r.scrollHeight ?? r.height}`
+          ? [
+              r.width,
+              r.height,
+              r.top,
+              r.left,
+              r.scrollWidth ?? r.width,
+              r.scrollHeight ?? r.height,
+            ]
+              .map((v) => v / z)
+              .join(',')
           : '';
       }
       // `checkVisibility`, by whether to ask the opacity and the visibility
@@ -10726,6 +10945,10 @@ export class DomHost {
       // the element the URL's first text directive matched in, which a
       // navigation to the fragment scrolls into view: 0 for none
       case 'textFragment': {
+        // nothing scrolls a document its policy keeps at its top as it
+        // loads, to its text or to its element (3.5.5): -1
+        if (this.textDirective.atTop) return -1;
+        if (!this._textDirectiveScrolls()) return 0;
         // no flush: one at the end of the parse moved when a document is
         // first laid out and snapped, where nothing names text
         const el = this._handle.textFragmentElement?.() ?? null;
@@ -10733,16 +10956,21 @@ export class DomHost {
       }
       case 'scrollElement': {
         this.flush();
-        this._fragmentOwed.delete(this._ownerOf(this._element(a)));
-        const x = typeof b === 'number' && Number.isFinite(b) ? b : undefined;
-        const y = typeof c === 'number' && Number.isFinite(c) ? c : undefined;
+        const el = this._element(a);
+        this._fragmentOwed.delete(this._ownerOf(el));
+        // a page's offsets are the element's own CSS pixels (`scrollState`)
+        const z = this._zoomOf(el);
+        const x =
+          typeof b === 'number' && Number.isFinite(b) ? b * z : undefined;
+        const y =
+          typeof c === 'number' && Number.isFinite(c) ? c * z : undefined;
         const to = this._handle.scrollElementTo(
-          this._element(a),
+          el,
           { x, y },
           d === true,
           typeof d === 'number' ? this._element(d) : null,
         );
-        return to ? `${to.x},${to.y}` : '';
+        return to ? `${to.x / z},${to.y / z}` : '';
       }
       case 'scrollTo': {
         // where the root makes the viewport a snap container, where the
@@ -11480,9 +11708,13 @@ export class DomHost {
         }
         const inFrame = this._s.frames.get(el);
         // what takes the focus: what its markup makes focusable, or a
-        // scrollable region, which `focus()` alone takes
+        // scrollable region, which `focus()` alone takes — and only where
+        // it is being rendered, or is relevant canvas fallback content
+        // (HTML 6.6.2, a focusable area): a `hidden` button, and what a
+        // canvas nothing draws holds, keep the focus where it was
         const area =
           focusableElement(el) || !!this._handle.scrollableRegion?.(el);
+        if (area && !inFrame && !this._renderedForFocus(el)) return null;
         const to = inFrame ?? (area ? this._ownerOf(el) : null);
         if (to) {
           this._blurOther(to);
@@ -11691,6 +11923,10 @@ export class DomHost {
       case 'image': {
         const el = this._node(a) as Element;
         if (b === 'clean') return this._imageClean(el);
+        // what "update the image data" selects now, as its microtask runs
+        if (b === 'selected') {
+          return this._imageDrawn(el)?.imageSelected?.(el) ?? '';
+        }
         if (b === 'pixels') {
           // as `w,h|base64`, or '' where there is no raster to draw. Never
           // an image of another origin that no CORS let through: the
@@ -11841,6 +12077,27 @@ export class DomHost {
       // address of and may not read: a frame of another origin only behind a
       // gesture, as Chromium keeps a frame from taking a page away, and a
       // sandboxed one as its flags say (HTML 7.4.2.3)
+      // the document a frame of this realm's is in sent elsewhere, where it
+      // is a frame's of the parent realm with no realm of its own: the
+      // parent window's `location` (HTML 7.2.3.4). A frame's sandbox lets
+      // it navigate no ancestor but the top (7.4.2.3, "allowed by
+      // sandboxing to navigate"), and a `javascript:` URL goes nowhere up
+      case 'navigateParent': {
+        const to = this._resolve(text(a));
+        const parent = this.frameParent;
+        if (!parent || /^javascript:/i.test(to)) return null;
+        const frame = parent._frameOf.get(this.document);
+        const around = frame && parent._frameOf.get(parent._ownerOf(frame));
+        if (!around) return null;
+        if (this.sandbox & SB_NAVIGATION) {
+          throw new DomError(
+            'SecurityError',
+            `Blocked a frame from navigating its parent to '${to}'.`,
+          );
+        }
+        parent.navigateFrameFrom(around, to, null);
+        return null;
+      }
       case 'navigateTop': {
         const to = this._resolve(text(a));
         const parent = this.frameParent;
@@ -11880,7 +12137,12 @@ export class DomHost {
         if (this.sandbox & SB_POPUPS) return 0;
         return this.windows?.open(JSON.parse(text(a)) as PopupAsk) ?? 0;
       case 'windowTab':
-        this._openTab(text(a), text(c), !!b);
+        this._openTab(
+          text(a),
+          text(c),
+          !!b,
+          typeof d === 'boolean' ? d : undefined,
+        );
         return null;
       case 'windowFind':
         return this.windows?.find(text(a)) ?? 0;
@@ -11966,6 +12228,13 @@ export class DomHost {
       // number there, which a message to it is addressed by (`realmAt`)
       case 'parentFrames':
         return this._parentFrames().length;
+      // and of the document at the top of them, which a frame reaches past a
+      // parent of another origin's (`__linkTop`)
+      case 'topFrames': {
+        let top: DomHost = this;
+        while (top.frameParent) top = top.frameParent;
+        return top === this ? 0 : top.frames().length;
+      }
       // a frame beside this one's sent elsewhere, as the parent sends it,
       // but by no sandbox, which navigates no navigable but its own and
       // those in it (HTML 7.6.5, the sandboxed navigation flag)
@@ -12158,6 +12427,7 @@ export class DomHost {
           key: typeof plan?.key === 'string' ? plan.key : undefined,
           navState:
             typeof plan?.navState === 'string' ? plan.navState : undefined,
+          textDirective: this._sendTextDirective(),
         });
         return null;
       }
@@ -12903,13 +13173,17 @@ export class DomHost {
         imageStateMoved(name!, oldValue, target.attribs[name!] ?? null)
       ) {
         this._imageDrawn(target)?.askImage?.(target);
+        this._imageUpdateOwed(target);
       }
       // a `<source>` before an `<img>` in a `<picture>` says which image it
       // shows, so its attributes are the `<img>`'s relevant mutations too
       // (HTML 4.8.4.3.8), connected or not
       if (target instanceof Element && SOURCE_ATTRIBUTES.has(name!)) {
         const img = pictureImageAfter(target);
-        if (img) this._imageDrawn(img)?.askImage?.(img);
+        if (img) {
+          this._imageDrawn(img)?.askImage?.(img);
+          this._imageUpdateOwed(img);
+        }
       }
       // a script given a `src` it did not have, connected and not started,
       // is prepared (HTML 4.12.1, "has a src attribute set where
@@ -13381,6 +13655,9 @@ export class DomHost {
     }
     if (added.length && !this._moving) this._hideNonces(added);
     if (added.length || removed.length) this._styleBlockChanged(parent);
+    if (added.length || removed.length) {
+      this._pictureMutated(parent, added, removed, next);
+    }
     if (added.length) this._optionsInserted(added);
     if (anyNoneSelected()) this._optionsListChanged(parent, added, removed);
     if (anySelectedContent()) this._selectedTouched(parent, added, removed);
@@ -13910,7 +14187,117 @@ export class DomHost {
         continue;
       }
       this._imageDrawn(el)?.askImage?.(el);
+      this._imageUpdateOwed(el);
     }
+  }
+
+  /**
+   * An `<img>` had a relevant mutation (HTML 4.8.4.3.8): "update the image
+   * data" runs for it a microtask later, which is when `currentSrc` reads
+   * what it selects (`__imageUpdate`). Told to the page's realm at each
+   * change, since each update takes the place of any before it, and the
+   * realm holds `currentSrc` where it was until then: the microtask is the
+   * page's, ahead of any it queues after the change. But a `src` in the
+   * list of available images, which no `srcset` or `<picture>` chooses
+   * past, is the current request's URL at once, before the update awaits
+   * a stable state (4.8.4.3.4), and the realm is handed it; and so is no
+   * URL, where there is no `src` to select, as the three engines clear it,
+   * which HTML has a task do.
+   */
+  private _imageUpdateOwed(el: Element): void {
+    if (!this.entries) return;
+    const drawn = this._imageDrawn(el);
+    const now =
+      !choosesSource(el) &&
+      (!imageUrlOf(el) || drawn?.imageState?.(el)?.available)
+        ? (drawn?.imageSelected?.(el) ?? '')
+        : null;
+    // every one, since each takes the place of the one before it
+    this.entries.call('__imageUpdate', [this.idOf(el), now]);
+  }
+
+  /**
+   * The `<img>`s a child put into or taken out of a `<picture>` changes the
+   * source of (HTML 4.8.4.3.8, relevant mutations): an `<img>` that comes
+   * to be one's child or stops being, and every `<img>` after a `<source>`
+   * that comes into one or goes, each asked for again and updated.
+   */
+  private _pictureMutated(
+    parent: ParentNode,
+    added: readonly AnyNode[],
+    removed: readonly AnyNode[],
+    next: AnyNode | null,
+  ): void {
+    if (!(parent instanceof Element) || tagOf(parent) !== 'picture') return;
+    const touched = new Set<Element>();
+    const kids = parent.children;
+    // the `<img>`s after a place: a `<source>` changes only those it is a
+    // previous sibling of, or was
+    const after = (from: number): void => {
+      for (let i = Math.max(0, from); i < kids.length; i += 1) {
+        const kid = kids[i];
+        if (kid instanceof Element && tagOf(kid) === 'img') touched.add(kid);
+      }
+    };
+    for (const node of added) {
+      if (!(node instanceof Element)) continue;
+      if (tagOf(node) === 'img') touched.add(node);
+      else if (tagOf(node) === 'source') after(kids.indexOf(node) + 1);
+    }
+    for (const node of removed) {
+      if (!(node instanceof Element)) continue;
+      if (tagOf(node) === 'img') touched.add(node);
+      else if (tagOf(node) === 'source' && next) after(kids.indexOf(next));
+    }
+    for (const img of touched) {
+      this._imageDrawn(img)?.askImage?.(img);
+      this._imageUpdateOwed(img);
+    }
+  }
+
+  /** An element's effective zoom (CSS Viewport 1, 5.3), which what a page
+   *  reads of its box in its own CSS pixels is divided by: 1 where the
+   *  handle cannot say. */
+  private _zoomOf(el: Element): number {
+    const z = this._handle.effectiveZoom?.(el) ?? 1;
+    return z > 0 && Number.isFinite(z) ? z : 1;
+  }
+
+  /**
+   * The caret a press at a logical window point would put on the element
+   * the hit test found there, where that is no text the document draws
+   * (CSSOM View 6, "caretPositionFromPoint", whose position is the one a
+   * click makes): in a text field its own text, an offset into what it
+   * shows where its widget says, and 0 for `caretRangeFromPoint` (`range`),
+   * as Gecko answers both; for a media element its place in its parent,
+   * its controls being a shadow tree of the user agent's that the point is
+   * retargeted out of; and for a canvas or what an inline drawing draws but
+   * its text, the element itself at 0. Null for anything else, which is
+   * the text nearest the point.
+   */
+  private _caretOn(
+    el: Element,
+    x: number,
+    y: number,
+    range: boolean,
+  ): { node: AnyNode; offset: number } | null {
+    const tag = tagOf(el);
+    if (
+      tag === 'textarea' ||
+      (tag === 'input' && CARET_FIELD_TYPES.has(inputType(el)))
+    ) {
+      if (range) return { node: el, offset: 0 };
+      const offset = this._handle.controlIndexAt?.(el, x, y);
+      return { node: el, offset: offset ?? 0 };
+    }
+    if ((tag === 'audio' || tag === 'video') && el.parent) {
+      return { node: el.parent, offset: el.parent.children.indexOf(el) };
+    }
+    if (tag === 'canvas') return { node: el, offset: 0 };
+    if (namespaceOf(el) === SVG_NAMESPACE && !SVG_TEXT_CONTENT.has(el.name)) {
+      return { node: el, offset: 0 };
+    }
+    return null;
   }
 
   private _drawing(node: AnyNode): HtmlHandle | null {
@@ -14843,6 +15230,12 @@ export class DomHost {
     return this._sameOrigin(this._frameAt.get(frame) ?? 'about:blank');
   }
 
+  /** Whether a frame's element is in a document of this realm's that a
+   *  frame shows, rather than in this realm's own (`nestedFrame`). */
+  inFrameDocument(frame: Element): boolean {
+    return this._ownerOf(frame) !== this.document;
+  }
+
   /** The flags a document loaded in a frame now has: what the document the
    *  frame is in has, and what its `sandbox` says. An attribute changed after
    *  a load is read at the next (HTML 4.8.5). */
@@ -14996,7 +15389,9 @@ export class DomHost {
     if (!raw || raw === 'about:blank' || /^javascript:/i.test(raw)) {
       return null;
     }
-    return this._resolve(raw);
+    // against the document the frame is in, a frame's of this realm's as
+    // much as this one
+    return this._resolve(raw, frame);
   }
 
   /**
@@ -15350,6 +15745,15 @@ export class DomHost {
       frame,
       src,
     );
+    // what its container sent it to is timed for the container's document,
+    // which reads it as a resource the frame's element fetched (HTML 7.4.2.2,
+    // a child navigable's navigation; Resource Timing 2, its initiator type
+    // the element's local name): where the frame's own document sent it
+    // elsewhere, a `location` it set or a refresh, nothing is told of it
+    const clock: ResourceClock | null =
+      !this._frameSent.has(frame) && /^https?:/i.test(src)
+        ? { start: performance.now(), hops: [] }
+        : null;
     const landed = /^blob:/i.test(src)
       ? blob
         ? Promise.resolve(blob)
@@ -15394,11 +15798,24 @@ export class DomHost {
             },
             new AbortController().signal,
             this._frameSandbox(frame),
+            0,
+            clock,
           );
     const asked = src;
     landed
       .then((response) => {
         if (this._disposed || this._frameLoads.get(frame) !== serial) return;
+        // once the response is all in, and before the frame's document has
+        // loaded: its body is all here
+        if (clock && clock.hops.length) {
+          clock.end = performance.now();
+          clock.bytes = response.bytes?.length ?? response.body?.length ?? 0;
+          this._markTiming(clock, {
+            name: asked,
+            initiatorType: frame.name,
+            mode: 'navigate',
+          });
+        }
         // where redirects took it is held to the policies too
         if (
           response.url &&
@@ -16400,7 +16817,14 @@ export class DomHost {
     this._unloadFrameDocument(frame);
     this._framesShown.delete(frame);
     this._frameLoads.set(frame, (this._frameLoads.get(frame) ?? 0) + 1);
-    this._framesLoading.delete(frame);
+    // and delays its container's document's `load` no more (HTML 4.8.5,
+    // the removing steps): the last frame still loading that a page takes
+    // out lets the page's `load` go, in a task, since this is inside an op
+    if (this._framesLoading.delete(frame) && !this.framesLoading) {
+      setTimeout(() => {
+        if (!this._disposed && !this.framesLoading) this.onFramesLoaded?.();
+      }, 0);
+    }
     this._lazyFrames.delete(frame);
     this._frameWritten.delete(frame);
     this._frameSent.delete(frame);
@@ -16925,8 +17349,8 @@ export class DomHost {
     // a preload is of an `as` some preload is for, its `type` one that
     // takes, and else nothing: no request and no event (HTML 4.6.7.12).
     // `fetch` and `track` are the page's own requests, timed with the
-    // link for their initiator; a fetch's in CORS, a track's as its
-    // element's would be with no `crossorigin`
+    // link for their initiator, each by its `crossorigin` as its element's
+    // would be
     if (!/(?:^|\s)modulepreload(?:\s|$)/i.test(rel)) {
       const as = hostPreload(el);
       if (!as) return;
@@ -16939,21 +17363,35 @@ export class DomHost {
       const cors = el.attribs.crossorigin;
       const withCredentials =
         cors !== undefined && cors.toLowerCase() === 'use-credentials';
-      this._fetchFor(
-        {
-          url,
-          method: 'GET',
-          headers: [],
-          body: null,
-          mode: as === 'fetch' || cors !== undefined ? 'cors' : 'no-cors',
-          credentials: withCredentials ? 'include' : 'same-origin',
-          destination: as === 'fetch' ? '' : 'track',
-          initiator: 'link',
-        },
-        new AbortController().signal,
-      ).then(
+      // and timed, so the page reads its resource timing entry, the link
+      // its initiator (Resource Timing 2; WPT's `supported-as-values`). Its
+      // response is the document's preloaded resource, which the first
+      // request of the same key takes rather than fetching again
+      // (`_takePreload`): the page's `fetch` of what it preloaded is one
+      // download, and one entry
+      // a potential-CORS request, by its `crossorigin` (HTML 2.5.4): with
+      // none, `no-cors` and credentials included, which only a `fetch()` of
+      // the same mode takes, as in every browser
+      const request: PageRequest = {
+        url,
+        method: 'GET',
+        headers: [],
+        body: null,
+        mode: cors !== undefined ? 'cors' : 'no-cors',
+        credentials:
+          cors === undefined || withCredentials ? 'include' : 'same-origin',
+        redirect: 'follow',
+        destination: as === 'fetch' ? '' : 'track',
+        initiator: 'link',
+      };
+      const key = preloadKey(request);
+      const made = this._timedFetch(request);
+      // where one of the same key is on its way already, this is the one
+      // a request takes, and that one's response goes
+      this._preloads.get(key)?.then(release, () => {});
+      this._preloads.set(key, made);
+      made.then(
         (response) => {
-          release(response);
           const { status } = response;
           tell(
             status === 0 || (status >= 200 && status < 300) ? 'load' : 'error',
@@ -19486,12 +19924,13 @@ export class DomHost {
     );
     const clock: ResourceClock = { start: performance.now(), hops: [] };
     let request: PageRequest | null = null;
-    // told once the op is over: the page is inside `send()` now
+    // told before `send()` returns, as its fetch is over by then (Resource
+    // Timing 2, 4.2.1, "mark resource timing"): a page that reads its entries
+    // on the next line finds it, and a full buffer is told of a task later
     const mark = (): void => {
       clock.end = performance.now();
       const context = request && timingOf(request);
-      if (context)
-        void Promise.resolve().then(() => this._markTiming(clock, context));
+      if (context) this._markTiming(clock, context);
     };
     try {
       request = this._pageRequest(json);
@@ -19632,6 +20071,8 @@ export class DomHost {
       if (controller.signal.aborted || this._disposed) return;
       this.entries?.call('__media', [id, load, kind, ...args]);
     };
+    /** The entry made once the fetch is over, however it ends. */
+    let timeEnd: (() => void) | null = null;
     const run = async (): Promise<void> => {
       // held to `media-src` before it is asked for (CSP 3, 4.1.2)
       const destination = tagOf(el) === 'audio' ? 'audio' : 'video';
@@ -19669,6 +20110,21 @@ export class DomHost {
         }, 0);
         return;
       }
+      // a resource timing entry of the element's, told once the body is
+      // in, or as the fetch ends short of it (Resource Timing 2, 4.2.1)
+      const clock: ResourceClock = { start: performance.now(), hops: [] };
+      let timed = false;
+      const timeIt = (failed = false): void => {
+        if (timed) return;
+        timed = true;
+        clock.end = performance.now();
+        if (failed) clock.failed = true;
+        this._markTiming(clock, {
+          name: first,
+          initiatorType: tagOf(el),
+          mode: 'no-cors',
+        });
+      };
       let response: FetchResponse;
       try {
         // from its start, as a browser asks for a media resource, so the
@@ -19689,15 +20145,25 @@ export class DomHost {
           controller.signal,
         );
       } catch {
+        timeIt(true);
         tell('failed');
         return;
       }
+      clock.hops.push({
+        url: response.url || url,
+        sent: clock.start,
+        answered: performance.now(),
+        status: response.status,
+        headers: response.headers,
+      });
+      timeEnd = timeIt;
       if (controller.signal.aborted) {
         release(response);
         return;
       }
       if (response.status && (response.status < 200 || response.status > 299)) {
         release(response);
+        timeIt();
         tell('failed');
         return;
       }
@@ -19752,6 +20218,7 @@ export class DomHost {
       try {
         for await (const chunk of chunks) {
           if (controller.signal.aborted) return;
+          clock.bytes = (clock.bytes ?? 0) + chunk.length;
           if (!playlist && !reader.received && isPlaylist(chunk)) playlist = [];
           if (playlist) {
             playlist.push(chunk);
@@ -19783,6 +20250,7 @@ export class DomHost {
       step(true);
     };
     void run().finally(() => {
+      timeEnd?.();
       controller.abort();
       if (this._mediaFetches.get(el) === controller) {
         this._mediaFetches.delete(el);
@@ -19871,6 +20339,16 @@ export class DomHost {
     clock: ResourceClock | null = null,
   ): Promise<FetchResponse> {
     this._checkRequest(request);
+    const preloaded = this._takePreload(request);
+    if (preloaded) {
+      try {
+        const response = await preloaded;
+        if (clock) clock.preloaded = true;
+        return response;
+      } catch {
+        // a preload that came to nothing leaves the request its own fetch
+      }
+    }
     // a controlled client's request goes to its worker before CORS asks
     // anything of it (Fetch 4.3, "HTTP fetch")
     if (this.serviceClient?.controlled && /^https?:/i.test(request.url)) {
@@ -19888,6 +20366,22 @@ export class DomHost {
       step = hops.next(this._stamped(clock, step.value, sent, answered));
     }
     return step.value;
+  }
+
+  /**
+   * The response of a preload of the request's key the document made, which
+   * it takes, once (HTML 4.6.7.12, "consume a preloaded resource"): a `GET`
+   * of the same URL, destination, mode and credentials mode, with no
+   * integrity of its own to hold the preload's to. Null for none.
+   */
+  private _takePreload(request: PageRequest): Promise<FetchResponse> | null {
+    if (!this._preloads.size || request.method !== 'GET') return null;
+    if (request.integrity || request.initiator === 'link') return null;
+    const key = preloadKey(request);
+    const made = this._preloads.get(key);
+    if (!made) return null;
+    this._preloads.delete(key);
+    return made;
   }
 
   /** What no page's request may be, whichever way it is waited for. */
@@ -20165,6 +20659,10 @@ export class DomHost {
     sandbox = 0,
     /** How many redirects a worker answered with brought it here. */
     hops = 0,
+    /** What it is timed on, for the resource timing entry its container's
+     *  document makes of it: each hop the network follows, stamped as it
+     *  goes on to the next, and the last as it is answered. */
+    clock: ResourceClock | null = null,
   ): Promise<FetchResponse> {
     const keeper = this._seams.serviceWorkers;
     // no origin of its own to be a client of any scope in
@@ -20214,6 +20712,7 @@ export class DomHost {
             signal,
             sandbox,
             hops + 1,
+            clock,
           );
         }
         const bytes = await wholeBytes(answered);
@@ -20231,10 +20730,41 @@ export class DomHost {
     // server has sent it all, which is what a download is
     const cuts = !!(sandbox & SB_DOWNLOADS);
     const stop = new AbortController();
+    // a hop the network follows is answered as it goes on to the next, with
+    // nothing known of the redirect's own response, which no timing allow
+    // check then passes but where it is the document's own origin
+    let hop: ResourceHop | null = clock
+      ? { url: request.url, sent: performance.now() }
+      : null;
+    if (hop) clock!.hops.push(hop);
+    const then = request.nextHop;
+    const timed: FetchRequest =
+      clock && hop
+        ? {
+            ...request,
+            nextHop: (to: string) => {
+              const go = then ? then(to) : to;
+              const now = performance.now();
+              hop!.answered = now;
+              hop!.headers = [];
+              if (go !== null) {
+                hop = { url: go, sent: now };
+                clock!.hops.push(hop);
+              }
+              return go;
+            },
+          }
+        : request;
     let fetched = await this._seams.fetch(
-      cuts ? { ...request, stream: true } : request,
+      cuts ? { ...timed, stream: true } : timed,
       cuts ? stop.signal : signal,
     );
+    if (hop) {
+      hop.url = fetched.url || hop.url;
+      hop.answered = performance.now();
+      hop.status = fetched.status;
+      hop.headers = fetched.headers;
+    }
     if (cuts) {
       const disposition = headerOf(fetched.headers, 'content-disposition');
       if (/^\s*attachment/i.test(disposition ?? '')) {

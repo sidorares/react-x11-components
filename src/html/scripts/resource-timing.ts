@@ -568,8 +568,10 @@ export function installResourceTiming(D: ResourceTimingDeps): {
       }
       // `unsigned long`'s conversion
       const n = Number(maxSize);
+      // the limit and nothing more (Resource Timing 2, 4.4): what waits in
+      // the secondary buffer is copied once the buffer full event is
+      // dispatched (`fireFull`), and not by this, inside its listener
       limit = Number.isFinite(n) ? Math.trunc(n) >>> 0 : 0;
-      if (canAdd()) copySecondary();
     }
     mark(markName?: Any, markOptions?: Any): Any {
       required(

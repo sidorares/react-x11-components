@@ -1269,3 +1269,61 @@ metric(
     );
   },
 );
+
+metric(
+  'a caret from a point is where a press there puts it: in a text field, at a media element, a canvas or a shape, and out of a shadow tree no root asked for holds',
+  async () => {
+    // CSSOM View 6, caretPositionFromPoint: a document with no viewport has
+    // none; what is hit decides before the text nearest the point does;
+    // and a position inside a shadow tree is its host's place in the
+    // host's parent, but where the tree holds a root the page names (WPT's
+    // css/cssom/caretPositionFromPoint*, caretRangeFromPoint* and
+    // shadow-dom/Document-caretPositionFromPoint)
+    const page = await scriptedPage(
+      '<div id="c" style="font: 10px monospace"><canvas width="30" height="10"></canvas>' +
+        '<svg width="30" height="10"><rect id="r" width="30" height="10"/></svg>' +
+        '<video width="30" height="10"></video>' +
+        '<textarea style="display:block;width:120px;height:30px;font:10px monospace;padding:0;border:0">ABCDE</textarea>' +
+        '<div id="h"></div></div><script>' +
+        'const h = document.getElementById("h");' +
+        'const root = h.attachShadow({ mode: "open" });' +
+        'root.innerHTML = "<span>hello</span>";' +
+        'const at = (p) => p && [p.offsetNode.nodeName, p.offset];' +
+        'const pos = (x, y, o) => at(document.caretPositionFromPoint(x, y, o));' +
+        'const range = (x, y) => { const r = document.caretRangeFromPoint(x, y); return r && [r.startContainer.nodeName, r.startOffset]; };' +
+        'const box = (sel) => document.querySelector(sel).getBoundingClientRect();' +
+        'const mid = (b) => [b.left + b.width / 2, b.top + b.height / 2];' +
+        'onload = async () => { try {' +
+        '  const other = document.implementation.createHTMLDocument("");' +
+        '  const ta = box("textarea");' +
+        '  for (let i = 0; i < 100 && pos(ta.left + 60, ta.bottom - 5)[1] !== 5; i++) await new Promise((r) => setTimeout(r, 20));' +
+        '  const s = root.querySelector("span").getBoundingClientRect();' +
+        '  let threw = "none"; try { document.caretPositionFromPoint(5, 5, "foo"); } catch (e) { threw = e.name; }' +
+        '  console.log("caret " + JSON.stringify([' +
+        '    other.caretPositionFromPoint(0, 0), other.caretRangeFromPoint(0, 0),' +
+        '    pos(...mid(box("canvas"))), range(...mid(box("canvas"))),' +
+        '    pos(...mid(box("rect"))), pos(...mid(box("video"))),' +
+        '    pos(ta.left + 60, ta.bottom - 5), pos(ta.left + 1, ta.top + 4), range(ta.left + 60, ta.bottom - 5),' +
+        '    pos(s.left + 1, s.top + s.height / 2), pos(s.left + 1, s.top + s.height / 2, { shadowRoots: [root] }),' +
+        '    threw,' +
+        '  ]));' +
+        '} catch (e) { console.log("caret " + JSON.stringify(String(e))); } };' +
+        '</script>',
+    );
+    assert.deepStrictEqual(JSON.parse(await page.until('caret')), [
+      null,
+      null,
+      ['CANVAS', 0],
+      ['CANVAS', 0],
+      ['rect', 0],
+      ['DIV', 2],
+      ['TEXTAREA', 5],
+      ['TEXTAREA', 0],
+      ['TEXTAREA', 0],
+      ['DIV', 4],
+      ['#text', 0],
+      'TypeError',
+    ]);
+    page.result.unmount();
+  },
+);

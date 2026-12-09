@@ -2348,7 +2348,16 @@ one algorithm a host that delegates its focus and a dialog are asked by, and
 the focus in an element goes through them**, never a selector of what might
 be focusable, which took a hidden `autofocus` textarea and a button in a
 closed dialog. A script's `focus()` of an element in no document does
-nothing, and leaves the focus where it was.
+nothing, and leaves the focus where it was; nor does one of an element that
+is not being rendered (`_renderedForFocus`), which a `focus()` had put the
+focus on, owed, to wait for a widget that never came. What has no box is
+rendered where it is relevant canvas fallback content — under a canvas
+that has one, in the flat tree, with `display: none` between counting only
+where the canvas's document runs no scripts and the canvas shows its
+fallback — where it is an `<area>`, and where the outermost `<svg>` around
+it has one, a drawing's element and the HTML in its `<foreignObject>`
+among them. **Anything new that has the focus taken by what has no box of
+the document's says so there.**
 
 **A focus told is owed until something takes it** (`Forms.owe`,
 `settleFocus`). A control has no widget until a render after it is laid out,
@@ -4743,12 +4752,18 @@ thousand, and each read would walk the ancestors.
 
 **A `::marker` reads as its own style, not its item's** (`_markerComputed`,
 `Cascade.markerComputedStyle`): its rules', or with none the style it would
-be made with, under the HTML sheet's `::marker` rule, whose `unicode-bidi`,
-`text-transform`, `font-variant-numeric` and `text-indent` `markerStyle`
-stands in for. Its `display` is `inline` inside and `block` outside, as
+be made with, under the HTML sheet's `::marker` rule, a user agent's
+candidate (`MARKER_SHEET`) that a `revert` goes back to and an animation goes
+over. Its `display` is `inline` inside and `block` outside, as
 Chrome answers, and an outside one's size is its box's, `auto` where it has
 none. **A pseudo-element a page may name to `getComputedStyle` joins
 `computedPseudo`**, or the host hands the element's own style back for it.
+**What a marker's rules and animations set is what applies to a marker**
+(`markerTakes`, Chromium's `valid_for_marker`): anything new a marker is drawn
+by joins `MARKER_TAKES`, or its rule is dropped. And **a marker's animations
+run on the `'marker'` target, and a frame builds its item again**
+(`_animationReach`'s `markers`): a marker is no box, so no restyle in place
+reaches it.
 
 **An alignment is two things, what layout reads and what a page reads.**
 `alignItems` and its five kin hold one keyword of each kind, which
@@ -5334,6 +5349,81 @@ response it is of** (`__resourceTiming` ahead of `__fetched`, and of
 `__fetchEnd` for a body that streams): a page that reads
 `getEntriesByName` once its `fetch` settled reads it there. Anything new
 that sends a page's request goes through `_stamped`, or it makes no entry.
+
+**What a worker fetches outside `_fetchFor` is timed where it is asked
+for**: a dedicated worker's own script is an entry of the document that made
+it, a classic one's `other` and a module's `script` (`_workerFetch`, on the
+page's clock), and a shared worker's is no document's; what `importScripts`
+fetches is an entry of the worker's own, of the `other` initiator, made on
+the worker's clock from the status and headers the page's answer carries
+(`importScript` in `worker-thread.ts`). A synchronous request's entry is
+made before `send()` returns (`_syncRequest`), which a full buffer is told
+of a task later, as `setResourceTimingBufferSize` leaves what waits in the
+secondary buffer to the full event's end (`fireFull`).
+
+**A navigation entry's fetch is the host's to time**
+(`HtmlScripts.navigationTiming`, `navigationFields`): the clock
+`HtmlNetwork.document` stamps a hop at a time, read by the host's
+`navigationTiming` op as a resource timing entry of the final response,
+with the redirects before it counted and timed only where every one was of
+the document's origin. Asked again as the parse and the load get where they
+go (`fetchTimed`), since a body may still be arriving as the realm starts.
+**A frame's realm is handed none of the page's** (`frames.ts`), as it is
+handed none of the page's `headers`, or its entry tells of the page's fetch.
+
+**A preload the host fetches is the document's preloaded resource, taken
+once** (`_preloads`, `_takePreload`, HTML 4.6.7.12): an `as=fetch` or
+`as=track` preload is a potential-CORS request by its `crossorigin`, timed
+with the link for its initiator, and its response waits by its preload key
+— URL, destination, mode and credentials mode — for the first page request
+of the same key, which takes it with no request and no entry of its own
+(`ResourceClock.preloaded`): one download, one entry. **Anything new the
+host preloads goes in `_preloads` the same way**, or a page that fetches
+what it preloaded is two downloads and two entries.
+
+**A preload `<Html>` asks for itself is the document's preloaded resource
+too** (`preloaded`, `preloadKeyOf` in `scripts/scripted.ts`): a script's
+and a font's, kept by its preload key for the first script or face of the
+key, which takes it, through the engine's `load` seam and `onResource`
+alike. Four things are load-bearing. **A preload's mode is its link's
+`crossorigin`, never the request's `cors`**: `<Html>` asks for every font of
+another origin by CORS (`fontAllowed`), so read from the request a
+`no-cors` font preload took the face's place. **A request that names other
+integrity than the preload's makes its own**, and a preload whose body
+fails its own `integrity` comes to nothing, which what takes it is handed:
+an `integrity` the link names is checked in `preloaded` where scripts run
+and in `_askPreload` where they do not. **What came to nothing is handed
+on, but for the speculative parse's**, which is refused until the realm is
+up and under a policy: kept, the element and what takes it found a refusal,
+and on a runner's cold first page its font never loaded. And **the map is
+made ahead of the document**, since the speculative parse asks before the
+handle has one, and is the first document's it meets. **Anything new
+`<Html>` preloads by the engine's seams goes through `preloaded`**, or a page
+that uses what it preloaded is two downloads and two entries.
+
+**What a frame's container sends it to is an entry of the container's
+document** (`_loadFrame`'s clock, stamped a hop at a time by
+`_navigationFetch` through its `nextHop`), its initiator the element's local
+name, in `navigate` mode, told once the body is in. A navigation the frame's
+own document makes — a `location` it sets, a refresh — makes none
+(`_frameSent`). A hop the network follows is known by where it went and no
+headers, so a redirect of another origin passes no timing allow check.
+
+**What the document's response preloads in its `Link` header is a
+`<link>` that is in no document** (`_headerLinks`, `link-header.ts`, HTML
+4.6.4 "process link headers"): a stand-in for each `rel=preload` link, its
+parameters its attributes and its target resolved against the document's
+URL, which no `<base>` moves, asked for by `_sweep` before anything the
+markup names, so what the markup names takes it as it takes a `<link>`'s.
+Three things are load-bearing. **It is held to the policies the same
+response brings** and no `<meta>`'s, which is not read yet: a nonce it does
+not carry refuses it there, since a runner, which holds every request to
+the document's policies, may not be up at the first sweep. **A frame's view
+is handed its own response's headers** (`headers` in `frames.ts`), or a
+frame's document reads none of this. And **an `imagesrcset` preload, of the
+markup's or the header's, is chosen for the viewport the document is laid
+out in** (`_preloadSets`, from `_update`), never for a width before there is
+one, which chose the narrowest candidate and then the right one as well.
 
 **A paint timing entry is marked by what the host says the document
 painted** (`paint-timing.ts`, `HtmlViewNode.paintTiming`, Paint Timing 1,
@@ -6124,6 +6214,22 @@ closes a way out a DOM binding opens by accident:
   (`isImage`): its `src` is asked for and told as an `<img>`'s, and its
   `type` coming to `image` asks for it, so **anything that tells an image's
   outcome asks `isImage`**, never `name === 'img'`.
+- **`currentSrc` is what "update the image data" selected, a microtask
+  after the change that ran it** (HTML 4.8.4.3.4; `__imageUpdate`,
+  `imageSelected`). The host tells the page's realm of each relevant
+  mutation (4.8.4.3.8) as it happens (`_imageUpdateOwed`), and the realm
+  holds what `currentSrc` last read until a microtask of its own, queued
+  then, reads it again: so a page's microtask queued after the change finds
+  the new URL, and one queued before it the old. A `src` the store has, and
+  no `src` at all, are told at once, as the update sets them before it
+  awaits a stable state. **Anything new that is a relevant mutation of an
+  `<img>` calls `_imageUpdateOwed` beside its `askImage`**, and a child put
+  into or taken out of a `<picture>` is one for the `<img>`s it changes
+  (`_pictureMutated`): an `<img>` that comes or goes, and every `<img>`
+  after a `<source>` that does. What is selected is HTML's, the URL while
+  it is on its way as Firefox has it, but for a lazy image that waits for
+  the viewport, which reads `''` as in Chrome, since its request is not
+  made.
 - **A `<link rel=preload>` a script puts in is asked for, to hear `load` or
   `error`** (`_preloadLink`), and for no more: what it fetched goes through the
   network's cache to whatever asks next. `as=style`, `image`, `script` and
@@ -6171,7 +6277,10 @@ closes a way out a DOM binding opens by accident:
   `Uint8Array` method. And `mediaSync` is what tells the host the flags
   `:seeking`, `:buffering` and `:stalled` read, so **anything new that
   changes a media element's paused, network or ready state, its seek or
-  its stall calls it**.
+  its stall calls it**. The fetch is a resource timing entry of the
+  element's, its local name the initiator type, told as the fetch ends
+  however it ends (`timeIt`): it calls the fetch seam itself, not
+  `_fetchFor`, so its one hop is stamped on the final response.
 - **A module is linked once and evaluated once** (`_linked`, `_evaluated`),
   however many `import()`s wait on it — the runtime allows each only once,
   and two concurrent imports handed a module mid-evaluation read its
@@ -6187,7 +6296,18 @@ closes a way out a DOM binding opens by accident:
   the importer's URL, which is the request's `referrer`. Without them a
   descendant went anonymous, referred from the document, under the
   document's policy. **Anything new that fetches a module for a graph hands
-  `_fetch` the importer.**
+  `_fetch` the importer.** A classic script's `import()` is its script's
+  the same way (`_classic`, by what `exec` compiled it to): the runtime
+  hands the hook the script that defined the calling code, `eval`'s and
+  `Function`'s included, and its base URL is the one it was prepared with,
+  an external one's where its response landed, and `about:blank` where its
+  errors are muted. Code no script of the page's defined — an event
+  handler, a string timer — resolves against the document's base now. So
+  **anything new that runs a page's classic script hands `exec` its
+  `from`**, or what it imports later resolves against the document's
+  address and goes without its nonce. A module is at where its response
+  landed too (`module`'s `landed`), and kept in the map by the URL asked
+  for.
   **A module is its URL and its type** (`_fetch`'s key): a JSON or a text
   module, which an import's `type` attribute names, is a `SyntheticModule`
   beside the script at the same URL, its value made in the page's realm (the
@@ -6920,6 +7040,18 @@ closes a way out a DOM binding opens by accident:
   `SecurityError`, not `undefined`, since the window is not same origin.
   **`SIBLING` is written in the facade and in `popups.ts`, and the two must
   agree.**
+- **And its top is the host's to say** (`ScriptRunner.linkTop`,
+  `__linkTop`): a window of another origin says nothing of what is above it,
+  so behind a parent of another origin that is not the top, the parent's
+  stub would answer `top` with itself, and a deep frame's
+  `top.postMessage` went to the frame between, which IntersectionObserver's
+  nested-frame tests wait on. Of the frame's origin-domain the top is handed
+  its global, as a parent is; of another, it is a window that posts to
+  `TOP_REALM`. The top calls such a frame `DEEP_REALM` plus its realm's
+  number (`realmNumber`), since it has no frame for it, and answers it
+  through a window of another origin whatever its origin. **Those two are
+  written in the facade and in `popups.ts` too**, and anything new that links
+  a frame to its parent calls `linkTop` after, as `relinkFrames` does.
 - **A frame's `Location` answers by origin-domain at each reach**
   (`locationAcross`, HTML 7.2.3.4): one proxy over the frame's location
   object, which forwards everything while the frame's document is of this
@@ -7048,7 +7180,7 @@ closes a way out a DOM binding opens by accident:
   source `ImageSources` chose, which carry the mode, and never by its `src`,
   or it reads another request's answer. And **a key with a mode in it never
   reaches a host or a page**: the store asks for the URL with `cors`, and
-  `imageState` answers `currentSrc` without it.
+  `imageSelected` answers `currentSrc` without it.
   **A `url()`'s request URL modifiers ride in the same key**
   (`requestKeyed`): its CORS mode, its referrer policy and its integrity
   metadata, each after a mark of its own, which the store asks the host by
@@ -7192,6 +7324,16 @@ closes a way out a DOM binding opens by accident:
   not: an `about:blank` or a `srcdoc` there would be of its origin, and the host
   knows only this realm's to give, so its frame would run as the page's.
   **Anything new that loads a frame asks `_loadsFrame`**, not `_inDocument`.
+  Such a frame's `src` resolves against the document it is in (`_frameSrc`),
+  and its `parent` is that document's window and not the realm's own
+  (`__frameParent`): of its origin-domain, the realm's window for that
+  document; of another, a window of another origin's (`nestedFrame`) whose
+  `location` sends that frame elsewhere (`navigateParent`), refused where
+  the frame is sandboxed, and whose `parent` is the realm's. A frame with a
+  realm of its own handed the realm's global for its parent sent the whole
+  page elsewhere where it meant the frame it was in. **Anything new that
+  links a frame to its parent asks where its element is**, not which realm
+  holds it.
 - **A fragment navigation tells `popstate` at once** (`navigateTo`'s commit,
   HTML 7.4.2.3.3): with the new entry's state, a same-URL one too, before the
   scroll and before the `hashchange` a task on, which only a changed fragment
@@ -10868,6 +11010,31 @@ The UA sheet's `Mark` and `MarkText` are a paired default (CSS Pseudo 4,
 the UA's go (`highlightStyle`, at the root of the chain), so a background
 alone leaves the text in the colour of what is under it — a custom
 highlight's, or the element's — where `MarkText` drew over it.
+A host that follows its session hands back the address the session keeps,
+which has no directive: `baseUrl` that is the one it was given with only
+the directive taken out is that address, and the directive stands
+(`_directiveUrl`). Taken for a new one, every directive a tab was opened
+with was forgotten before its parse ended, and nothing scrolled.
+
+**A text directive scrolls a document as it loads only where URL Fragment
+Text Directives, 3.5.4, says it may** (`DomHost._textDirectiveScrolls`,
+from the `textFragment` op): HTML or text, in no frame, behind a user's
+activation, and sent by a document of its own origin or into a window
+with no opener. What it goes by is seeded by the runner
+(`DomHost.textDirective`): a navigation the session planned hands on what
+its document had (`SessionPlan.textDirective`, `_sendTextDirective`), its
+own activation or the one it arrived with and spent nothing of, which is
+how a client-side redirect carries a gesture on once; a window's opener
+hands on `popup.source`, and a tab the document it was opened from
+(`HtmlScripts.sentBy`). None of those is the host's own navigation, which
+may. So **anything new that sends a window somewhere hands the host its
+source** (`tabSource` for a tab), **and anything new that plans a
+navigation in the session carries `_sendTextDirective`**, or a page with no
+gesture behind it scrolls another origin's document to the text it chose.
+A window's making spends the activation, `noopener` or not, so the source
+says what the page had before it was spent. `Document-Policy:
+force-load-at-top` keeps the document at its top as it loads, its element
+fragment's scroll too (3.5.5): the op answers -1.
 
 **A highlight registry is its window's, and the host is told once a
 task.** The page's `CSS.highlights` and each frame window's (`CSS` is in
@@ -11903,8 +12070,11 @@ box was moved by is cleared for every box the layout visits
 it no longer has.
 And **a box drawn through a matrix reaches its scroll container where the
 matrix draws it** (`reachOf`): by its border box and all it holds, mapped
-through `placedMatrix`, since a turn, a scale or a skew moves no box. What
-is kept of how far a container reaches (`extentOf`) is forgotten only by a
+through `placedMatrix`, since a turn, a scale or a skew moves no box. In a
+vertical scroller's frame too (`subtreeBounds`), where the matrix is in the
+frame's axes (`turnTransforms`), and a vertical flex scroller's origin is
+read from the flex box its frame is (`endOrigins`), since the root is a
+block around it. What is kept of how far a container reaches (`extentOf`) is forgotten only by a
 layout, so **anything new that changes a transform without one calls
 `forgetExtentsAround`**, as a restyle in place does, or `scrollWidth` reads
 where the box was drawn before.
@@ -12099,6 +12269,13 @@ things are load-bearing.
   that reads such a box's sides or sizes for the page turns them back**
   (`pageSides`, as `getComputedStyle` does; a widget's rect through the
   frame's matrix, as `controlRectsOf` does).
+  Its own transforms are turned with it (`turnTransforms`): the frame draws
+  the box through its turn, so a transform kept as written moved and
+  scaled the box along the page's other axis. Each function is rewritten
+  as the one the turn makes of it, never wrapped in the turn and its
+  inverse, since a percentage in a translation has to stay of the side of
+  the box it was of. **Anything new a style holds that moves or scales a
+  box along a physical axis is turned there too.**
 - **The gate is the tree's** (`BoxTree.vertical`, set by the builder):
   `framed.any` is set from it as a layout, a paint or an anchor walk of a
   tree begins (`layoutDocument`, `paintDocument`, `paintCapture`,
@@ -12131,6 +12308,14 @@ things are load-bearing.
   ideographs. The frame's own draw leaves the upright cells
   out (`drawSideways`): **anything new that draws a frame's text leaves
   them out too**, or they are drawn twice, once on their sides.
+  An em is a cell's length where its face says none: one with a `vmtx` is
+  as long as the vertical advances of the glyphs its `vert` layout came to
+  (`cellLengthOf`), as Blink and Gecko step an upright glyph. fontkit reads
+  `vhea`'s version as 16 bits where it is a Fixed, so every field after it
+  a field late and every advance it answers 0, and `font-tables.ts` reads
+  the two tables from their bytes. foliojs/fontkit#419 fixed it, which
+  windowkit/fontkit's master has and no release of the fork ntk vendors
+  yet: **once ntk vendors one, read `advanceHeight` and drop the reach**.
 - **What `text-combine-upright` combines is one upright cell, drawn as
   an upright character is** (`combinedItem`, `combinedGlyph`): its text
   stays one run, spaced to an em along the line and held together
@@ -12152,6 +12337,15 @@ things are load-bearing.
   out a level or two apart from the same edge rasterized in the frame. A
   frame of paths alone went through the turn, one with a word on a surface,
   and the two did not match.
+- **What is physical about a box is drawn level with the page**
+  (`sidesTurned`, which `levelOf` and `paintBorders` ask): a background's
+  images and gradients, and the light on an `inset` or an `outset` border,
+  which falls on the page's top and left whichever of the box's sides are
+  drawn there. It counts the frames around the box and its own, where it is
+  a frame: a vertical table's grid is, and holds the table's borders and
+  background. **Anything new a box draws that has a page's up and down asks
+  `sidesTurned`**, never `quarterTurnsOf` alone, or a vertical table's own
+  borders are shaded as its frame's sides.
 - **An outside marker is no item of a line, so it is combined where it is
   laid out** (`layoutMarker`, `combinedMarkerRun`): its suffix's space in
   the composition, held as a no-break space, since Blink sets an outside
@@ -12409,11 +12603,12 @@ of its border (`reflectFrame` skips a child in `FRAME_ROOTS`). A block in
 the flow, or relatively positioned, a grid's item, and an absolute or a
 fixed box, which is placed after the flow was put back across
 (`placedAfterReflection`) and moves whole with its frame, have one there
-(`holdsTurnBack`); a float is placed from where the flow was put back
-across, which a frame of its own does not yet follow, and is laid out turned
-with the flow. Laid out turned, the absolute horizontal sentences of WPT's
+(`holdsTurnBack`), and so has a float, which `floatsPutBack` moves whole
+with its frame. Laid out turned, the absolute horizontal sentences of WPT's
 `sizing-orthog-*-in-htb` references in a `vertical-lr` root ran down the
-page.
+page, and a horizontal float's text ran down the page and out of its border
+(`float-*-orthog-htb-in-vlr`, and the references of
+`flexbox-writing-mode-011` and `-012`).
 
 **A box positioned in a `vertical-lr` frame is placed after the frame was
 put back across, and is not put back itself** (`placedAfterReflection`, in
@@ -12505,11 +12700,13 @@ the box's lines (`paintMathMarks`). Seven things are load-bearing.
   its role asks behind one.**
 - **The constants are the first available font's MATH table**
   (`math-table.ts`), read through the fontkit font an ntk face carries
-  (`fk._getTableStream`, which inflates a WOFF's): no engine here reads the
-  table, and a face that carries no fontkit font, CoreText's or
-  DirectWrite's, is measured by MathML Core's fallbacks and stretches
-  nothing. That reach is the one this keeps into a library's privates; a
-  public way for ntk to hand over a table's bytes would retire it.
+  (`fk._getTableStream`, which inflates a WOFF's, in `font-tables.ts`): no
+  engine here reads the table, and a face that carries no fontkit font,
+  CoreText's or DirectWrite's, is measured by MathML Core's fallbacks and
+  stretches nothing. That reach is the one this keeps into a library's
+  privates, and a table anything else reads from a face's bytes, its
+  `vmtx` among them, goes through `tableBytesOf` there; a public way for
+  ntk to hand over a table's bytes would retire it.
 - **A formula asks for its face whatever text it holds** (a space added to
   what `WebFonts.request` is handed where `tree.mathml`), since a formula of
   `<mspace>`s is measured by its font's table all the same, and **a face's

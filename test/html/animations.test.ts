@@ -62,6 +62,7 @@ import { SpriteStore } from '../../src/html/surfaces.js';
 import { Html } from '../../src/index.js';
 import { holdClock } from '../held-clock.js';
 import { shadowRootOf } from '../../src/html/dom.js';
+import type { Element } from 'domhandler';
 import {
   FONTS,
   boxOf,

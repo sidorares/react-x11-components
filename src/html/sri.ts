@@ -5,6 +5,8 @@
 // the runtime's synchronous check (`scripts/integrity.ts`) reads the
 // metadata here too.
 
+declare const TextEncoder: new () => { encode(text: string): Uint8Array };
+
 /** The hash functions SRI knows, weakest first (SRI 3.3.4). */
 export const SRI_ALGORITHMS = ['sha256', 'sha384', 'sha512'] as const;
 
@@ -82,4 +84,15 @@ export async function sriMatches(
   let text = '';
   for (const byte of digest) text += String.fromCharCode(byte);
   return sriDigestMatches(known, btoa(text));
+}
+
+/** The bytes a host answered a request with, for its integrity: a script or
+ *  a sheet handed over as text is its UTF-8. */
+export function answeredBytes(result: unknown): Uint8Array | null {
+  const answer = result as { bytes?: Uint8Array; text?: string } | null;
+  if (!answer) return null;
+  if (answer.bytes instanceof Uint8Array) return answer.bytes;
+  return typeof answer.text === 'string'
+    ? new TextEncoder().encode(answer.text)
+    : null;
 }

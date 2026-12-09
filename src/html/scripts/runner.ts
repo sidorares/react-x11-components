@@ -63,6 +63,7 @@ import { reportEndpointsOf } from './csp-host.js';
 import { SB_ORIGIN, sandboxOfPolicy } from './sandbox.js';
 import { referrerPolicyOf, referrerPolicyOfHeaders } from '../referrer.js';
 import { serverTimingOf } from '../resource-timing.js';
+import type { ResourceClock } from '../resource-timing.js';
 import { integrityMatches } from './integrity.js';
 import { PageWorkers } from './workers.js';
 import { registryOf } from './sw-registry.js';
@@ -79,6 +80,8 @@ import type { Popup, PopupAsk } from './popups.js';
 import { arriveAt, forgetKept, liveSession, seedSession } from './session.js';
 import { openApart, slotFor, windowOps } from './popups.js';
 import type { WindowSlot } from './popups.js';
+import type { HtmlNavigationSource } from '../popups.js';
+import { documentPolicyAsks } from '../speculate.js';
 import { openerPolicyOf, type DocumentHop, type OpenerPolicy } from './coop.js';
 import {
   agentClusterOf,
@@ -100,6 +103,7 @@ import type {
 declare const setTimeout: SetTimeout;
 declare const clearTimeout: ClearTimeout;
 declare const queueMicrotask: (fn: () => void) => void;
+declare const performance: { now(): number };
 declare const URL: UrlClass;
 declare const TextDecoder: new () => { decode(bytes: Uint8Array): string };
 
@@ -147,6 +151,10 @@ export interface ScriptsOptions extends Omit<
   redirects?: DocumentHop[];
   /** It came from a prefetch (`HtmlScripts.prefetched`). */
   prefetched?: boolean;
+  /** What its fetch was timed at (`HtmlScripts.navigationTiming`). */
+  navigationTiming?: ResourceClock;
+  /** The document that sent the window to it (`HtmlScripts.sentBy`). */
+  sentBy?: HtmlNavigationSource;
   /** A script ran past the timeout and was stopped. */
   onTimeout(): void;
   /** How long a script's own code may run in a task before it is
@@ -290,9 +298,15 @@ export function openWindowApart(
   );
 }
 
+/** The last number a document's realm was given (`realmNumber`). */
+let realmNumbers = 0;
+
 export class ScriptRunner {
   readonly host: DomHost;
   readonly engine: ScriptEngine;
+  /** What the top of this document's frames calls it where it has no frame
+   *  for it, past a parent of another origin's (`realmAt` in `popups.ts`). */
+  readonly realmNumber = ++realmNumbers;
   private readonly _workers: PageWorkers | null;
   private _queue: Queued[] = [];
   private _parsed = false;
@@ -366,12 +380,28 @@ export class ScriptRunner {
       _link?.parent.host.top,
     );
     this.host.arrival = arrival;
+    // what may scroll it to a text directive in its URL as it loads (URL
+    // Fragment Text Directives, 3.5.4): what the document that planned the
+    // navigation here handed it, or the one that sent its window here — a
+    // window's opener, or the document a tab was opened from — or nothing,
+    // the host's own navigation
+    const sentBy = popup?.source ?? _options.sentBy;
+    const sent =
+      arrival?.textDirective ??
+      (sentBy ? { user: sentBy.user, initiator: sentBy.origin } : null);
+    this.host.textDirective = {
+      user: sent?.user ?? true,
+      initiator: sent?.initiator ?? null,
+      alone: !slot?.opener,
+      atTop: documentPolicyAsks(headers, 'force-load-at-top'),
+    };
     const modified = headers.find(([k]) => k.toLowerCase() === 'last-modified');
     if (modified) this.host.lastModified = Date.parse(modified[1]);
     const refresh = headers.find(([k]) => k.toLowerCase() === 'refresh');
     if (refresh) this.host.refresh = refresh[1];
     this.host.serverTiming = serverTimingOf(headers);
     this.host.prefetched = _options.prefetched === true;
+    this.host.navigationTiming = _options.navigationTiming ?? null;
     // what the session reads of the document as it is left: its entries'
     // URLs are none of the next document's where this says no path
     if (arrival) {
@@ -512,7 +542,7 @@ export class ScriptRunner {
             },
         );
       },
-      base: () => this.host.url,
+      base: () => this.host.documentBaseUrl(),
       entered: holdAnimationClock,
       left: releaseAnimationClock,
       // kept frozen with too much waiting
@@ -635,7 +665,14 @@ export class ScriptRunner {
     }
     this._attachService();
     if (_link) {
-      _link.parent.engine.link(this.engine, this._frameId(), foreign);
+      _link.parent.engine.link(
+        this.engine,
+        this._frameId(),
+        foreign,
+        false,
+        this.nestedFrame,
+      );
+      this.linkTop();
     }
     // what the host runs in every document before its own scripts
     // (`HtmlScripts.preludes`): a top-level document's, not a frame's
@@ -666,6 +703,34 @@ export class ScriptRunner {
     let top: ScriptRunner = this;
     while (top._link) top = top._link.parent;
     return top;
+  }
+
+  /**
+   * Tell this document's realm what its `top` is, where its parent is of
+   * another origin and is not the top: a window of another origin's says
+   * nothing of what is above it (HTML 7.2.3), so the facade's parent cannot,
+   * and the top is the host's to say. Of this realm's origin-domain, its
+   * global; of another's, a window that posts to it (`TOP_REALM`).
+   */
+  linkTop(): void {
+    const link = this._link;
+    if (!link || !this.host.foreignParent) return;
+    const top = this.topmost;
+    if (top === link.parent) return;
+    this.engine.linkTop(
+      top.engine,
+      this.host.sameOriginDomainWith(top.host),
+      this.realmNumber,
+      link.parent.parentRealm?.runner === top,
+    );
+  }
+
+  /** Whether this document's frame is in a frame's document of its parent
+   *  realm, one with no realm of its own, rather than in that realm's own
+   *  document: that document's window is this one's parent. */
+  get nestedFrame(): boolean {
+    const link = this._link;
+    return !!link && link.parent.host.inFrameDocument(link.frame);
   }
 
   /** The frame's element, where this document is a frame's. */
@@ -887,6 +952,7 @@ export class ScriptRunner {
       }
     }
     const worker = destination === 'worker' || destination === 'sharedworker';
+    const start = performance.now();
     const response = await this._options.fetch(
       worker && this.host.csp.policies.length
         ? {
@@ -917,6 +983,33 @@ export class ScriptRunner {
     ) {
       void response.chunks?.[Symbol.asyncIterator]().return?.();
       throw new TypeError('Failed to fetch');
+    }
+    // a dedicated worker's own script is an entry of the document that
+    // made it, a classic one's of the `other` initiator and a module's of
+    // `script` (Resource Timing 2, 4.3), told as its response comes; a
+    // shared worker's is no one document's, and makes none
+    if (destination === 'worker' && /^https?:/i.test(request.url)) {
+      const answered = performance.now();
+      this.host.resourceTimed(
+        {
+          start,
+          hops: [
+            {
+              url: response.url || request.url,
+              sent: start,
+              answered,
+              status: response.status,
+              headers: response.headers,
+            },
+          ],
+          end: answered,
+        },
+        {
+          name: request.url,
+          initiatorType: request.mode === 'cors' ? 'script' : 'other',
+          mode: request.mode === 'cors' ? 'cors' : 'same-origin',
+        },
+      );
     }
     return response;
   }
@@ -1230,12 +1323,15 @@ export class ScriptRunner {
       if (!this._preparedLater(request, prepare)) prepare();
     }
     if (request.src) {
+      queued.base = request.src;
       queued.source = request.src.startsWith('blob:')
         ? Promise.resolve(this._blobSource(request.src))
         : this._scriptFrom(request.src, request.element, module).then(
             (judged) => {
               queued.muted = judged?.muted ?? false;
               queued.policy = judged?.policy;
+              // a script's base URL is where its response landed
+              if (judged) queued.base = judged.url;
               return judged && judged.text;
             },
           );
@@ -1977,6 +2073,7 @@ export class ScriptRunner {
           element: request.element,
           policy: queued.policy ?? '',
         } satisfies ModuleOptions,
+        queued.base,
       );
       return;
     }
@@ -2014,6 +2111,14 @@ export class ScriptRunner {
         element,
         queued.muted,
         request.src ? null : inlineAt(request.element),
+        undefined,
+        {
+          url: queued.base,
+          options: {
+            element: request.element,
+            policy: queued.policy ?? '',
+          } satisfies ModuleOptions,
+        },
       );
     } finally {
       if (request.src) this.host.ignoreWrites--;

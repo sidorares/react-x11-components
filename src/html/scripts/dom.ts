@@ -6641,8 +6641,9 @@ export function installDom(
      * its frames, each its computed offset, its easing and its properties'
      * values by their CSS names, and its timing as it runs (`_norm`), a
      * percentage where its timeline is progress-based, and an infinite
-     * count null. Null for a pseudo-element that is neither `::before` nor
-     * `::after`, which `<Html>` draws no animation of. `fill` is the one
+     * count null. Null for a pseudo-element that is none of `::before`,
+     * `::after`, `::backdrop`, `::marker` and a view transition's, which
+     * `<Html>` draws no animation of. `fill` is the one
      * the host is to draw it with, which a timeline's boundary may make
      * `both` (`EffectState.boundary`).
      */
@@ -6656,7 +6657,9 @@ export function installDom(
               ? 'before'
               : p === '::after' || p === ':after'
                 ? 'after'
-                : transitionPseudoKey(p);
+                : p === '::backdrop' || p === '::marker'
+                  ? p.slice(2)
+                  : transitionPseudoKey(p);
         if (pseudo === null) this._framesJson = '';
         else {
           // in the order of their computed offsets, a frame the
@@ -11484,8 +11487,10 @@ export function installDom(
   /** What a point hits, as the DOM has it: the element a slotted text is
    *  a child of, which the boxes say is its slot (a slot that shows what
    *  was assigned to it holds no text of its own), or null. */
-  const hitAt = (x: number, y: number): Any => {
-    const hit = wrap(Number(call('at', Number(x), Number(y))));
+  const hitAt = (x: number, y: number, scope?: Any): Any => {
+    const hit = wrap(
+      Number(call('at', Number(x), Number(y), pointDocumentId(scope))),
+    );
     if (hit instanceof HTMLSlotElement && hit.assignedNodes().length) {
       return (hit.getRootNode() as Any)?.host ?? hit;
     }
@@ -11504,18 +11509,95 @@ export function installDom(
     }
     return null;
   };
+  /** The caret at a point of a document's viewport, as its node and
+   *  offset (`caretPositionFromPoint`, and `caretRangeFromPoint` where
+   *  `range` says): none for a document with no viewport (CSSOM View 6,
+   *  step 1), which is one with no window. */
+  const caretPointIn = (
+    doc: Any,
+    x: number,
+    y: number,
+    range: boolean,
+    roots: readonly Any[] = [],
+  ): [Any, number] | null => {
+    if (doc !== document && !windowOfDocument(doc)) return null;
+    const at = String(call('textAt', x, y, range ? 'range' : ''));
+    if (!at) return null;
+    const [id, said] = at.split(',');
+    let node = wrap(Number(id));
+    let offset = Number(said);
+    // out of each shadow tree it is in that holds none of the roots asked
+    // for, to its host's place in the host's parent (step 6)
+    const holds = (root: Any, inner: Any): boolean => {
+      for (
+        let n = inner;
+        n;
+        n = n instanceof ShadowRoot ? n.host : n.parentNode
+      ) {
+        if (n === root) return true;
+      }
+      return false;
+    };
+    while (node) {
+      const root = node.getRootNode();
+      if (!(root instanceof ShadowRoot)) break;
+      if (roots.some((inner) => holds(root, inner))) break;
+      const host = root.host;
+      const parent = host.parentNode;
+      if (!parent) return null;
+      offset = Array.prototype.indexOf.call(parent.childNodes, host);
+      node = parent;
+    }
+    return node ? [node, offset] : null;
+  };
+  /** `caretPositionFromPoint`'s options, a `CaretPositionFromPointOptions`
+   *  dictionary as Web IDL reads one: its `shadowRoots`, each a
+   *  `ShadowRoot`, or a TypeError. */
+  const caretShadowRoots = (options: Any): Any[] => {
+    const bad = (): TypeError =>
+      new TypeError(
+        "Failed to execute 'caretPositionFromPoint' on 'Document': The provided value is not of type 'CaretPositionFromPointOptions'.",
+      );
+    if (options === undefined || options === null) return [];
+    if (typeof options !== 'object' && typeof options !== 'function') {
+      throw bad();
+    }
+    const roots = options.shadowRoots;
+    if (roots === undefined) return [];
+    if (
+      roots === null ||
+      typeof roots !== 'object' ||
+      typeof roots[Symbol.iterator] !== 'function'
+    ) {
+      throw bad();
+    }
+    const out = [...roots];
+    if (!out.every((root) => root instanceof ShadowRoot)) throw bad();
+    return out;
+  };
+  /** The document a point of `elementFromPoint` is in the viewport of:
+   *  the one asked, or a shadow root's node document, as its id, which the
+   *  host hit-tests in the view that draws it, and answers nothing for
+   *  where none does (CSSOM View 6, step 1). 0 is the realm's own. */
+  const pointDocumentId = (scope: Any): number => {
+    const doc = scope instanceof ShadowRoot ? scope.ownerDocument : scope;
+    return doc && doc !== document ? doc._id : 0;
+  };
   /** DocumentOrShadowRoot's `elementFromPoint` (CSSOM View 6): what is
    *  hit, retargeted against the document or shadow root asked. */
   const elementFromPointIn = (scope: Any, x: number, y: number): Any =>
-    retargetTo(hitAt(x, y), scope);
+    retargetTo(hitAt(x, y, scope), scope);
   /** And `elementsFromPoint`: each element from what is hit out, up the
    *  flat tree, retargeted, each once. */
   const elementsFromPointIn = (scope: Any, x: number, y: number): Any[] => {
     const out: Any[] = [];
-    const hit = hitAt(x, y);
+    const hit = hitAt(x, y, scope);
+    if (!hit) return out;
     // what the host finds under the point, the topmost first, where it can
     // say: every box there, painted over or not (CSSOM View 6)
-    const all = String(call('atAll', Number(x), Number(y)) ?? '');
+    const all = String(
+      call('atAll', Number(x), Number(y), pointDocumentId(scope)) ?? '',
+    );
     if (all) {
       const ids = all.split(',').map(Number);
       const els = [hit, ...ids.map((id) => wrap(id))];
@@ -12787,7 +12869,9 @@ export function installDom(
       }
       // the attribute is the nonce again, whatever a script set (HTML 2.6.3)
       if (n === 'nonce') nonces.delete(this);
-      if (this instanceof HTMLImageElement) imageRequestChanged(this, n);
+      if (this instanceof HTMLImageElement || this instanceof SVGImageElement) {
+        imageRequestChanged(this, n);
+      }
       // a `<track>`'s `src` changed loads its cues again (4.8.11.11.3)
       if (n === 'src' && this instanceof HTMLTrackElement) {
         textTracksOf?.srcChanged(this);
@@ -12856,7 +12940,9 @@ export function installDom(
       // has none of
       this._unprefixedSpaces?.delete(n);
       this._attrSpaces?.delete(n);
-      if (this instanceof HTMLImageElement) imageRequestChanged(this, n);
+      if (this instanceof HTMLImageElement || this instanceof SVGImageElement) {
+        imageRequestChanged(this, n);
+      }
       if (popoverWas !== undefined) popoverAttributeChanged(this, popoverWas);
       // a missing `loading` is eager: a lazy media element goes on
       if (n === 'loading' && this instanceof HTMLMediaElement) {
@@ -14588,7 +14674,13 @@ export function installDom(
   class SVGGElement extends SVGGraphicsElement {}
   class SVGDefsElement extends SVGGraphicsElement {}
   class SVGSwitchElement extends SVGGraphicsElement {}
-  class SVGImageElement extends SVGGraphicsElement {}
+  class SVGImageElement extends SVGGraphicsElement {
+    /** `decode()`, as an `<img>`'s (`decodeImage`): Blink and WebKit have
+     *  it on an SVG `<image>` too. */
+    decode(): Promise<void> {
+      return decodeImage(this);
+    }
+  }
   class SVGUseElement extends SVGGraphicsElement {}
   class SVGForeignObjectElement extends SVGGraphicsElement {}
   class SVGAElement extends SVGGraphicsElement {}
@@ -15362,79 +15454,99 @@ export function installDom(
     get naturalHeight(): number {
       return call('image', this._id, 'height') as number;
     }
+    /** The current request's URL (HTML 4.8.4.3): what "update the image
+     *  data" selected, which a relevant mutation changes only once its
+     *  microtask has run (`__imageUpdate`). */
     get currentSrc(): string {
-      return call('image', this._id, 'src') as string;
+      if (imageUpdatesOwed.has(this)) return imageCurrent.get(this) ?? '';
+      return call('image', this._id, 'selected') as string;
     }
     /**
-     * `decode()` (HTML 4.8.4.3): a microtask on, a document that is not
-     * fully active, or a request already broken, rejects; otherwise it waits
-     * for the current request to come, and rejects where the document stops
-     * being fully active or "update the image data" takes another request
-     * first (`imageRequestChanged`): a `src` set straight after it rejects
-     * the decode of the image before it.
+     * `decode()` (HTML 4.8.4.3), as `decodeImage` has it.
      */
     decode(): Promise<void> {
-      // what the request is as it is called: one a later `src` takes over
-      // runs its update a microtask after this one would have looked
-      const asked = imageRequests.get(this) ?? 0;
-      const came =
-        this.complete && call('image', this._id, 'available') === true;
-      return new Promise((resolve, reject) => {
-        const fail = (): void =>
-          reject(
-            new DOMException(
-              'The source image cannot be decoded.',
-              'EncodingError',
-            ),
-          );
-        queueMicrotask(() => {
-          const doc = this.ownerDocument;
-          if (!documentFullyActive(doc)) {
-            fail();
-            return;
-          }
-          // a request that had come as it was called is decoded, whatever
-          // takes its place after (WPT's image-decode-with-quick-attach:
-          // the cached image in an empty picture)
-          if (came) {
-            resolve();
-            return;
-          }
-          if ((imageRequests.get(this) ?? 0) !== asked) {
-            fail();
-            return;
-          }
-          let done = false;
-          const pending = imageDecodesWaiting.get(this) ?? new Set();
-          imageDecodesWaiting.set(this, pending);
-          const finish = (ok: boolean): void => {
-            if (done) return;
-            done = true;
-            pending.delete(abort);
-            this.removeEventListener('load', settle);
-            this.removeEventListener('error', settle);
-            if (
-              ok &&
-              this.ownerDocument === doc &&
-              documentFullyActive(doc) &&
-              call('image', this._id, 'available') === true
-            ) {
-              resolve();
-            } else fail();
-          };
-          const abort = (): void => finish(false);
-          const settle = (): void => finish(true);
-          pending.add(abort);
-          if (this.complete) {
-            settle();
-            return;
-          }
-          this.addEventListener('load', settle);
-          this.addEventListener('error', settle);
-        });
-      });
+      return decodeImage(this);
     }
   }
+  /** The `<img>`s whose "update the image data" is owed a microtask on,
+   *  and what each selected as it last ran (`currentSrc`). */
+  const imageUpdatesOwed = new WeakSet<Any>();
+  const imageCurrent = new WeakMap<Any, string>();
+  /** How many updates each `<img>` has had, so that only the last runs
+   *  ("if another instance of this algorithm … was started after this
+   *  instance", HTML 4.8.4.3.4). */
+  const imageUpdateRuns = new WeakMap<Any, number>();
+  /**
+   * `decode()` (HTML 4.8.4.3), an `<img>`'s and an SVG `<image>`'s: a
+   * microtask on, a document that is not fully active, or a request already
+   * broken, rejects; otherwise it waits for the current request to come,
+   * and rejects where the document stops being fully active or "update the
+   * image data" takes another request first (`imageRequestChanged`): a
+   * `src` set straight after it rejects the decode of the image before it.
+   */
+  const decodeImage = (img: Any): Promise<void> => {
+    const complete = (): boolean => call('image', img._id, 'complete') === true;
+    const available = (): boolean =>
+      call('image', img._id, 'available') === true;
+    // what the request is as it is called: one a later `src` takes over
+    // runs its update a microtask after this one would have looked
+    const asked = imageRequests.get(img) ?? 0;
+    const came = complete() && available();
+    return new Promise((resolve, reject) => {
+      const fail = (): void =>
+        reject(
+          new DOMException(
+            'The source image cannot be decoded.',
+            'EncodingError',
+          ),
+        );
+      queueMicrotask(() => {
+        const doc = img.ownerDocument;
+        if (!documentFullyActive(doc)) {
+          fail();
+          return;
+        }
+        // a request that had come as it was called is decoded, whatever
+        // takes its place after (WPT's image-decode-with-quick-attach: the
+        // cached image in an empty picture)
+        if (came) {
+          resolve();
+          return;
+        }
+        if ((imageRequests.get(img) ?? 0) !== asked) {
+          fail();
+          return;
+        }
+        let done = false;
+        const pending = imageDecodesWaiting.get(img) ?? new Set();
+        imageDecodesWaiting.set(img, pending);
+        const finish = (ok: boolean): void => {
+          if (done) return;
+          done = true;
+          pending.delete(abort);
+          img.removeEventListener('load', settle);
+          img.removeEventListener('error', settle);
+          if (
+            ok &&
+            img.ownerDocument === doc &&
+            documentFullyActive(doc) &&
+            available()
+          ) {
+            resolve();
+          } else fail();
+        };
+        const abort = (): void => finish(false);
+        const settle = (): void => finish(true);
+        pending.add(abort);
+        if (complete()) {
+          settle();
+          return;
+        }
+        img.addEventListener('load', settle);
+        img.addEventListener('error', settle);
+      });
+    });
+  };
   /** The decodes an image waits on, each rejected where its request is
    *  changed before it comes (`decode()`). */
   const imageDecodesWaiting = new WeakMap<Any, Set<() => void>>();
@@ -15451,9 +15563,15 @@ export function installDom(
     'referrerpolicy',
   ]);
   /** An image whose current request is taken over: what waited on the one
-   *  before rejects (`decode()`). */
+   *  before rejects (`decode()`). An SVG `<image>`'s is its `href`. */
   const imageRequestChanged = (img: Any, name: string): void => {
-    if (!IMAGE_REQUEST_ATTRIBUTES.has(name)) return;
+    if (
+      img instanceof SVGImageElement
+        ? name !== 'href' && name !== 'xlink:href'
+        : !IMAGE_REQUEST_ATTRIBUTES.has(name)
+    ) {
+      return;
+    }
     imageRequests.set(img, (imageRequests.get(img) ?? 0) + 1);
     const pending = imageDecodesWaiting.get(img);
     if (!pending?.size) return;
@@ -32533,26 +32651,27 @@ export function installDom(
       return G.getSelection();
     }
     /** The boundary point nearest a point of the viewport's (CSSOM View
-     *  6): in the text the document draws there. */
+     *  6): where a press there would put the caret, which the host finds
+     *  from what is hit (`_caretOn`). Null for a document with no
+     *  viewport, one of no browsing context's. */
     caretPositionFromPoint(_x: Any, _y: Any): Any {
       const [x, y] = pointArgs('caretPositionFromPoint', 'Document', arguments);
-      const at = String(call('textAt', x, y));
-      if (!at) return null;
-      const [id, offset] = at.split(',');
-      const node = wrap(Number(id));
-      return node ? new CaretPosition(node, Number(offset)) : null;
+      // its options are optional, so no part of its length
+      const roots = caretShadowRoots(arguments[2]);
+      const at = caretPointIn(this, x, y, false, roots);
+      return at ? new CaretPosition(at[0], at[1]) : null;
     }
     // Chrome's, whose two are `optional long`s: 0 where missing, and
-    // where not finite
+    // where not finite; a text field is the range's node at 0
     caretRangeFromPoint(x: Any = 0, y: Any = 0): Any {
       const long = (v: Any): number => {
         const n = Math.trunc(Number(v ?? 0));
         return Number.isFinite(n) ? n : 0;
       };
-      const at = this.caretPositionFromPoint(long(x), long(y));
+      const at = caretPointIn(this, long(x), long(y), true);
       if (!at) return null;
       const range = this.createRange();
-      range.setStart(at.offsetNode, at.offset);
+      range.setStart(at[0], at[1]);
       return range;
     }
     /** `document.write`: what a script the parser met writes goes in after
@@ -39688,6 +39807,7 @@ export function installDom(
                     : { body: null }),
                   mode: 'cors',
                   credentials: this.withCredentials ? 'include' : 'same-origin',
+                  initiator: 'xmlhttprequest',
                   ...(userinfo && { userinfo }),
                 }),
                 this._timeout,
@@ -40656,18 +40776,21 @@ export function installDom(
     static readonly TYPE_BACK_FORWARD = 2;
     static readonly TYPE_RESERVED = 255;
     _type: number;
-    constructor(token?: Any, type = 0) {
+    _redirects: number;
+    constructor(token?: Any, type = 0, redirects = 0) {
       if (token !== LEGACY_NAVIGATION) {
         throw new TypeError('Illegal constructor');
       }
       this._type = type;
+      this._redirects = redirects;
       Object.defineProperty(this, '_type', { enumerable: false });
+      Object.defineProperty(this, '_redirects', { enumerable: false });
     }
     get type(): number {
       return this._type;
     }
     get redirectCount(): number {
-      return 0;
+      return this._redirects;
     }
     toJSON(): Any {
       return { type: this.type, redirectCount: this.redirectCount };
@@ -40695,11 +40818,13 @@ export function installDom(
     value: 'PerformanceNavigation',
     configurable: true,
   });
-  /** HTML's legacy `performance.navigation`, its type as a number. */
-  const legacyNavigation = (arrived: string | null): Any =>
+  /** HTML's legacy `performance.navigation`, its type as a number, and the
+   *  redirects its navigation entry counts. */
+  const legacyNavigation = (arrived: string | null, redirects = 0): Any =>
     new PerformanceNavigation(
       LEGACY_NAVIGATION,
       { navigate: 0, reload: 1, back_forward: 2 }[navigationTypeOf(arrived)],
+      redirects,
     );
   /** Navigation Timing 2: a document's `navigation` entry, which says how
    *  it came to be shown (`type`) and when its parse and its load got
@@ -40720,6 +40845,8 @@ export function installDom(
   /** Each document's navigation entry, one for its life, its times filled
    *  in as its parse and its load get there (`noteReadiness`). */
   const navigationTimings = new WeakMap<object, Any>();
+  /** Each navigation entry's document, the other way. */
+  const documentOfNavigation = new WeakMap<object, Any>();
   const navigationTimingOf = (
     doc: Any,
     url: string,
@@ -40770,8 +40897,18 @@ export function installDom(
         activationStart: 0,
       });
       navigationTimings.set(doc, entry);
+      documentOfNavigation.set(entry, doc);
+      fetchTimed(entry, doc);
     }
     return entry;
+  };
+  /** What the fetch that brought a document says of itself, as the host
+   *  stamped it (`navigationTiming`), into its navigation entry: asked as
+   *  the entry is made and again as its parse and its load get where they
+   *  go, since a body may still be arriving as the realm starts. */
+  const fetchTimed = (entry: Any, doc: Any): void => {
+    const said = String(call('navigationTiming', doc._id) ?? '');
+    if (said) Object.assign(entry, JSON.parse(said));
   };
   /** A document's parse or load got where `state` says, at `at`. */
   const noteReadiness = (
@@ -40779,6 +40916,8 @@ export function installDom(
     state: 'interactive' | 'complete',
     at: number,
   ): void => {
+    const doc = documentOfNavigation.get(entry);
+    if (doc) fetchTimed(entry, doc);
     if (state === 'interactive') {
       entry.domInteractive = at;
       entry.domContentLoadedEventStart = at;
@@ -43270,6 +43409,8 @@ export function installDom(
     'PerformanceEventTiming',
     'EventCounts',
     'LargestContentfulPaint',
+    // Navigation Timing 2's legacy timing (`[Exposed=Window]`)
+    'PerformanceTiming',
     // what a window's agent cluster is (HTML 7.2.2.1, `[Exposed=Window]`)
     'originAgentCluster',
     // a media element's tracks (`text-tracks.ts`)
@@ -59117,22 +59258,25 @@ export function installDom(
       const v = Number(nav?.[field] ?? 0);
       return v > 0 ? timeOrigin + v : 0;
     };
+    // what the fetch says, where its host timed it, and no earlier than the
+    // navigation's start where it did not
+    const fetched = (field: string): number => at(field) || timeOrigin;
     return {
       navigationStart: timeOrigin,
-      unloadEventStart: 0,
-      unloadEventEnd: 0,
-      redirectStart: 0,
-      redirectEnd: 0,
-      fetchStart: timeOrigin,
-      domainLookupStart: timeOrigin,
-      domainLookupEnd: timeOrigin,
-      connectStart: timeOrigin,
-      connectEnd: timeOrigin,
-      secureConnectionStart: 0,
-      requestStart: timeOrigin,
-      responseStart: timeOrigin,
-      responseEnd: timeOrigin,
-      domLoading: timeOrigin,
+      unloadEventStart: at('unloadEventStart'),
+      unloadEventEnd: at('unloadEventEnd'),
+      redirectStart: at('redirectStart'),
+      redirectEnd: at('redirectEnd'),
+      fetchStart: fetched('fetchStart'),
+      domainLookupStart: fetched('domainLookupStart'),
+      domainLookupEnd: fetched('domainLookupEnd'),
+      connectStart: fetched('connectStart'),
+      connectEnd: fetched('connectEnd'),
+      secureConnectionStart: at('secureConnectionStart'),
+      requestStart: fetched('requestStart'),
+      responseStart: fetched('responseStart'),
+      responseEnd: fetched('responseEnd'),
+      domLoading: fetched('responseEnd'),
       domInteractive: at('domInteractive'),
       domContentLoadedEventStart: at('domContentLoadedEventStart'),
       domContentLoadedEventEnd: at('domContentLoadedEventEnd'),
@@ -59141,6 +59285,46 @@ export function installDom(
       loadEventEnd: at('loadEventEnd'),
     };
   };
+  /** Navigation Timing 2's `PerformanceTiming` (6.1), the one a page's
+   *  `performance.timing` is: an attribute a time, read from the page's
+   *  navigation entry as it is asked, and a `toJSON` of all of them. */
+  const LEGACY_TIMING = Symbol('legacy timing');
+  const TIMING_KEYS = Object.keys(legacyTiming());
+  class PerformanceTiming {
+    constructor(token?: Any) {
+      if (token !== LEGACY_TIMING) throw new TypeError('Illegal constructor');
+    }
+    toJSON(): Any {
+      const times = legacyTiming();
+      const out: Record<string, number> = {};
+      for (const key of TIMING_KEYS) out[key] = times[key];
+      return out;
+    }
+  }
+  for (const key of TIMING_KEYS) {
+    const get = function (this: Any): number {
+      if (!(this instanceof PerformanceTiming)) {
+        throw new TypeError('Illegal invocation');
+      }
+      return legacyTiming()[key];
+    };
+    Object.defineProperty(get, 'name', { value: `get ${key}` });
+    Object.defineProperty(PerformanceTiming.prototype, key, {
+      get,
+      enumerable: true,
+      configurable: true,
+    });
+  }
+  Object.defineProperty(PerformanceTiming.prototype, 'toJSON', {
+    enumerable: true,
+  });
+  Object.defineProperty(PerformanceTiming.prototype, Symbol.toStringTag, {
+    value: 'PerformanceTiming',
+    configurable: true,
+  });
+  define('PerformanceTiming', PerformanceTiming);
+  // `[SameObject]`: one for the page's life
+  const timingObject = new PerformanceTiming(LEGACY_TIMING);
   /** `performance`, the one `Performance` there is, and its members. */
   const performanceMembers = {
     now,
@@ -59152,14 +59336,31 @@ export function installDom(
       entryList(pageEntries()).getEntriesByName(name, type),
     // the legacy timing, where a page reads how long it took to load
     get timing() {
-      return legacyTiming();
+      return timingObject;
     },
     // HTML's legacy `PerformanceNavigation`: 0, 1 or 2 for the type
     get navigation() {
-      return legacyNavigation(pageArrival());
+      return legacyNavigation(
+        pageArrival(),
+        workerGlobal
+          ? 0
+          : navigationTimingOf(
+              document,
+              String(call('location')),
+              pageArrival(),
+            ).redirectCount,
+      );
     },
-    toJSON() {
-      return { timeOrigin: this.timeOrigin };
+    // the default `toJSON` (Web IDL 3.7.7.1): its attributes of a JSON
+    // type, the legacy timing and navigation by their own `toJSON`
+    toJSON(this: Any) {
+      return workerGlobal
+        ? { timeOrigin: this.timeOrigin }
+        : {
+            timeOrigin: this.timeOrigin,
+            timing: timingObject.toJSON(),
+            navigation: this.navigation.toJSON(),
+          };
     },
   };
   define(
@@ -60514,6 +60715,29 @@ export function installDom(
   for (const [name, fn] of clipboardEntries) entry(name, fn);
   for (const [name, fn] of notificationEntries) entry(name, fn);
   for (const [name, fn] of serviceEntries) entry(name, fn);
+  // an `<img>` had a relevant mutation (HTML 4.8.4.3.8), which the host says
+  // as it changes: what it selects is its current request's URL from the
+  // microtask on, which goes ahead of any the page queues after the change
+  // A `src` the list of available images has is the current request's at
+  // once (`now`), and takes the place of an update a microtask on
+  entry('__imageUpdate', () => {
+    const [id, now] = input();
+    const img = wrap(id);
+    if (!img) return;
+    const run = (imageUpdateRuns.get(img) ?? 0) + 1;
+    imageUpdateRuns.set(img, run);
+    if (typeof now === 'string') {
+      imageUpdatesOwed.delete(img);
+      imageCurrent.set(img, now);
+      return;
+    }
+    imageUpdatesOwed.add(img);
+    queueMicrotask(() => {
+      if (imageUpdateRuns.get(img) !== run) return;
+      imageUpdatesOwed.delete(img);
+      imageCurrent.set(img, str(call('image', img._id, 'selected')));
+    });
+  });
   // a permission moved: each that listens is told, if it did for this page
   entry('__permission', () => {
     const name = str(input());
@@ -62206,9 +62430,18 @@ export function installDom(
       // says, centred in view (URL Fragment Text Directives, 3.5.1, "scroll
       // a range into view": `block: center`), over where an initial target
       // put the page, which then moves it no more
-      const text = navigated ? wrap(Number(call('textFragment'))) : null;
+      // -1 where the document's policy keeps it at its top as it loads,
+      // which scrolls it to neither (Document Policy's `force-load-at-top`)
+      const found = navigated ? Number(call('textFragment')) : 0;
+      const text = found > 0 ? wrap(found) : null;
       if (text) text.scrollIntoView({ block: 'center', inline: 'nearest' });
-      else if (at.includes('#') && navigated && !G.scrollX && !G.scrollY) {
+      else if (
+        found >= 0 &&
+        at.includes('#') &&
+        navigated &&
+        !G.scrollX &&
+        !G.scrollY
+      ) {
         scrollToFragment(document, at);
       }
     } else if (state === 'complete') {
@@ -62942,98 +63175,153 @@ export function installDom(
     siblings.set(id, made);
     return made;
   };
+  /**
+   * A window of another origin's that this realm reaches by a name the host
+   * gives it (HTML 7.2.3): what crosses origins and no more, and no element
+   * it is in. `post` is the
+   * name a message to it goes by (`postAcross`), `go` what sends it
+   * elsewhere, `length` how many frames its document holds and `at` the one
+   * at an index, and `up` what its `parent` and its `top` are.
+   */
+  const crossWindowOf = (opts: {
+    /** Null for a window no script can hear a message at. */
+    post: number | null;
+    go: (url: Any) => void;
+    length: () => number;
+    at?: (index: number) => Any;
+    up: (key: 'parent' | 'top', self: Any) => Any;
+  }): Any => {
+    const blocked = (): Any =>
+      new DOMException(
+        `Blocked a frame with origin "${location.origin}" from accessing a cross-origin frame.`,
+        'SecurityError',
+      );
+    // its `location` sends it elsewhere and says nothing (HTML 7.2.3.4):
+    // a read of `href` throws, which is how YouTube's embed tells that its
+    // top is of another origin before it reads a property of it
+    const place = acrossOnly(opts.go);
+    const allowed: Any = {
+      postMessage:
+        opts.post === null
+          ? (...args: Any[]): void => {
+              messageRequired(args.length, 'Window');
+              originAllowed(args[1], '');
+            }
+          : postAcross(opts.post),
+      closed: false,
+      get length() {
+        return opts.length();
+      },
+      opener: null,
+      close() {},
+      focus() {},
+      blur() {},
+    };
+    const window: Any = new Proxy(
+      {},
+      {
+        get(_t, key) {
+          if (key === 'window' || key === 'self' || key === 'frames') {
+            return window;
+          }
+          // a frame of its document's, by index, as a window of another
+          // origin is reached (HTML 7.2.3.3, "CrossOriginGetOwnProperty")
+          if (
+            opts.at &&
+            typeof key === 'string' &&
+            /^(0|[1-9]\d*)$/.test(key)
+          ) {
+            const at = opts.at(Number(key));
+            if (at !== undefined) return at;
+          }
+          if (key === 'parent' || key === 'top') return opts.up(key, window);
+          if (key === 'location') return place;
+          if (Object.prototype.hasOwnProperty.call(allowed, key)) {
+            return allowed[key as string];
+          }
+          if (
+            key === 'then' ||
+            key === Symbol.toStringTag ||
+            key === Symbol.hasInstance ||
+            key === Symbol.isConcatSpreadable
+          ) {
+            return undefined;
+          }
+          throw blocked();
+        },
+        set(_t, key, value) {
+          if (key === 'location') {
+            opts.go(value);
+            return true;
+          }
+          throw blocked();
+        },
+        has: (_t, key) =>
+          key in allowed ||
+          key === 'window' ||
+          key === 'self' ||
+          key === 'parent' ||
+          key === 'top' ||
+          key === 'location',
+        ownKeys: () => Reflect.ownKeys(allowed),
+        getOwnPropertyDescriptor(_t, key) {
+          const found = Reflect.getOwnPropertyDescriptor(allowed, key);
+          if (found) found.configurable = true;
+          return found;
+        },
+        defineProperty() {
+          throw blocked();
+        },
+        deleteProperty() {
+          throw blocked();
+        },
+        getPrototypeOf: () => null,
+        preventExtensions: () => false,
+      },
+    );
+    proxiedFrames.set(window, null);
+    return window;
+  };
+  /** The window above a parent of another origin's, where the host has said
+   *  it is the top (`__linkTop`): null where the parent is the top, or what
+   *  is above it is not known here. */
+  let aboveParent: Any = null;
   // this realm is a frame's: its parent and its top are the page's, behind
   // a window that posts to it with this one as the source
   entry('__linkParent', () => {
-    const [id, cross] = input();
+    const [id, cross, nested] = input();
     const frame = Number(id);
     if (cross) {
       // a parent of another origin's: what crosses origins and no more
-      // (HTML 7.2.3), and no element it is in
-      const blocked = (): Any =>
-        new DOMException(
-          `Blocked a frame with origin "${location.origin}" from accessing a cross-origin frame.`,
-          'SecurityError',
-        );
-      // its `location` sends it elsewhere and says nothing (HTML 7.2.3.4):
-      // a read of `href` throws, which is how YouTube's embed tells that its
-      // top is of another origin before it reads a property of it
-      const place = acrossOnly((v: Any) => void call('navigateTop', str(v)));
-      const allowed: Any = {
-        postMessage: postAcross(0),
-        closed: false,
+      // (HTML 7.2.3), and no element it is in. Its `top` is this realm's,
+      // which is the parent itself until the host says otherwise
+      // (`__linkTop`)
+      const navigateTop = (v: Any) => void call('navigateTop', str(v));
+      const window = crossWindowOf({
+        post: 0,
+        go: navigateTop,
         // its frames, this one's among them (`parentFrames`)
-        get length() {
-          return Number(call('parentFrames'));
-        },
-        opener: null,
-        close() {},
-        focus() {},
-        blur() {},
-      };
-      const window: Any = new Proxy(
-        {},
-        {
-          get(_t, key) {
-            if (key === 'window' || key === 'self' || key === 'frames') {
-              return window;
-            }
-            // a frame of its document's, by index, as a window of another
-            // origin is reached (HTML 7.2.3.3, "CrossOriginGetOwnProperty")
-            if (typeof key === 'string' && /^(0|[1-9]\d*)$/.test(key)) {
-              const at = siblingAt(Number(key));
-              if (at !== undefined) return at;
-            }
-            if (key === 'parent' || key === 'top') return window;
-            if (key === 'location') return place;
-            if (Object.prototype.hasOwnProperty.call(allowed, key)) {
-              return allowed[key as string];
-            }
-            if (
-              key === 'then' ||
-              key === Symbol.toStringTag ||
-              key === Symbol.hasInstance ||
-              key === Symbol.isConcatSpreadable
-            ) {
-              return undefined;
-            }
-            throw blocked();
-          },
-          set(_t, key, value) {
-            if (key === 'location') {
-              call('navigateTop', str(value));
-              return true;
-            }
-            throw blocked();
-          },
-          has: (_t, key) =>
-            key in allowed ||
-            key === 'window' ||
-            key === 'self' ||
-            key === 'parent' ||
-            key === 'top' ||
-            key === 'location',
-          ownKeys: () => Reflect.ownKeys(allowed),
-          getOwnPropertyDescriptor(_t, key) {
-            const found = Reflect.getOwnPropertyDescriptor(allowed, key);
-            if (found) found.configurable = true;
-            return found;
-          },
-          defineProperty() {
-            throw blocked();
-          },
-          deleteProperty() {
-            throw blocked();
-          },
-          getPrototypeOf: () => null,
-          preventExtensions: () => false,
-        },
-      );
-      proxiedFrames.set(window, null);
+        length: () => Number(call('parentFrames')),
+        at: siblingAt,
+        up: (key, self) => (key === 'top' ? topWindow : (aboveParent ?? self)),
+      });
+      aboveParent = null;
       parentLink = { global: null, window, frame };
       parentWindow = window;
       topWindow = window;
       frameElementNow = () => null;
+      if (nested) {
+        // its frame is in a document of that realm's a frame shows, with no
+        // realm of its own: that document's window is its parent, which its
+        // `location` sends elsewhere (`navigateParent`), whose parent is the
+        // realm's own, and which has no script to hear a message
+        parentWindow = crossWindowOf({
+          post: null,
+          go: (v: Any) => void call('navigateParent', str(v)),
+          length: () => 1,
+          up: (key) => (key === 'top' ? topWindow : window),
+        });
+      }
       return true;
     }
     const global = handed();
@@ -63060,11 +63348,82 @@ export function installDom(
     proxiedFrames.set(window, null);
     parentLink = { global, window, frame };
     const top = Reflect.get(global, 'top', global);
-    parentWindow = window;
+    // the window of the document its element is in, which is not the parent
+    // realm's own where it is a frame's that runs no realm of its own
+    parentWindow = global.__frameParent?.(frame) ?? window;
     topWindow = top === global ? window : top;
     frameElementNow = () => global.__frameElement(frame);
     return true;
   });
+  /** What this realm calls the document at the top of its frames, where it
+   *  reaches it past a parent of another origin's (`realmAt`), and what that
+   *  one adds to a realm's number to name a realm below it it has no frame
+   *  for. The host's numbers too (`popups.ts`). */
+  const TOP_REALM = 2 ** 29;
+  const DEEP_REALM = 2 ** 28;
+  // the top of this realm's frames, where its parent is of another origin
+  // and is not it (HTML 7.2.3): of this realm's origin-domain, its global,
+  // handed here, and a message to it is from this realm by its number
+  // there; of another, a window that posts to it through the host. `under`
+  // where the parent is the top's own frame, which is then its `parent`
+  entry('__linkTop', () => {
+    const [same, number, under] = input();
+    let window: Any;
+    if (same) {
+      const global = handed();
+      const from = DEEP_REALM + Number(number);
+      window = new Proxy(
+        {},
+        keptWindowTraps({
+          get(_t, key) {
+            if (key === 'postMessage') {
+              return deliverInto(global, from, TOP_REALM);
+            }
+            // the top's `window`, `self` and `top` are it, as here
+            const value = Reflect.get(global, key, global);
+            return value === global ? window : value;
+          },
+          set: (_t, key, value) => Reflect.set(global, key, value, global),
+          has: (_t, key) => key in global,
+          ownKeys: () => Reflect.ownKeys(global),
+          getOwnPropertyDescriptor: (_t, key) =>
+            Reflect.getOwnPropertyDescriptor(global, key),
+          defineProperty: (_t, key, descriptor) =>
+            Reflect.defineProperty(global, key, descriptor),
+          deleteProperty: (_t, key) => Reflect.deleteProperty(global, key),
+          getPrototypeOf: () => Object.getPrototypeOf(global),
+          preventExtensions: () => false,
+        }),
+      );
+      proxiedFrames.set(window, null);
+    } else {
+      window = crossWindowOf({
+        post: TOP_REALM,
+        go: (v: Any) => void call('navigateTop', str(v)),
+        length: () => Number(call('topFrames')),
+        up: (_key, self) => self,
+      });
+    }
+    topWindow = window;
+    aboveParent = under ? window : null;
+    return true;
+  });
+  /** The windows of the realms below this one it has no frame for, which a
+   *  message from one is from (`DEEP_REALM`), each made once. */
+  const deepWindows = new Map<number, Any>();
+  const deepWindowOf = (name: number): Any => {
+    let made = deepWindows.get(name);
+    if (!made) {
+      made = crossWindowOf({
+        post: name,
+        go: () => {},
+        length: () => 0,
+        up: (key, self) => (key === 'top' ? topWindow : self),
+      });
+      deepWindows.set(name, made);
+    }
+    return made;
+  };
   /** A message of another realm's told here, as a task of its own: `from`
    *  is what this realm calls that one. */
   const tellMessage = (
@@ -63082,7 +63441,11 @@ export function installDom(
           ? (parentLink?.window ?? null)
           : from >= SIBLING
             ? siblingOf(from - SIBLING)
-            : frameProxyOf(wrap(from));
+            : from === TOP_REALM
+              ? topWindow
+              : from >= DEEP_REALM
+                ? deepWindowOf(from)
+                : frameProxyOf(wrap(from));
     setTimer(
       () => {
         const ev = deliveredMessage(type, { data, origin, source, ports });
@@ -63235,6 +63598,18 @@ export function installDom(
   // the element a frame of this page's is, for that frame's `frameElement`
   Object.defineProperty(G, '__frameElement', {
     value: (id: Any) => wrap(Number(id)),
+    writable: false,
+    configurable: false,
+    enumerable: false,
+  });
+  // the window of the document a frame of this page's is in, for that
+  // frame's `parent`, where it is no document of this realm's own but one a
+  // frame shows with no realm of its own: null where it is this realm's
+  Object.defineProperty(G, '__frameParent', {
+    value: (id: Any) => {
+      const doc = wrap(Number(id))?.ownerDocument;
+      return doc && doc !== document ? windowOfDocument(doc) : null;
+    },
     writable: false,
     configurable: false,
     enumerable: false,

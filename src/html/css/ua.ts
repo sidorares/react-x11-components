@@ -480,7 +480,8 @@ button, input[type=button], input[type=submit], input[type=reset],
 ::scroll-button(*) {
   vertical-align: baseline;
   box-sizing: border-box;
-  padding: 1px 6px;
+  padding-block: 1px;
+  padding-inline: 6px;
   border: 2px outset ButtonBorder;
   background-color: ButtonFace;
   color: ButtonText;
@@ -717,7 +718,8 @@ img[align=right i]:where(:-rx-quirks) { margin-left: 3px; }
 function chromeText(look: RootLook): string {
   return `
 button, ::scroll-button(*) {
-  padding: ${look.controlPadY}px 0.75em;
+  padding-block: ${look.controlPadY}px;
+  padding-inline: 0.75em;
   border: ${look.controlBorder}px solid ButtonBorder;
   border-radius: ${look.controlRadius}px;
 }

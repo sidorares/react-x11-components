@@ -265,6 +265,10 @@ function FrameDocument({
     // what its own response said of it — its policies, its sandbox — and
     // never the page's (`headers` is the response the page came in)
     headers: host.responseHeadersOf(document),
+    // nor the page's fetch, nor its prefetch, which its navigation entry
+    // would tell of as the frame's
+    navigationTiming: undefined,
+    prefetched: false,
     // the frame's own pane: its size and its scroll, in the page's zoom —
     // its offsets device pixels, `dpr` of them a CSS pixel, as the page's
     // are (`viewportOf`)
@@ -373,16 +377,21 @@ function FrameDocument({
   // the page's scripts change in it. In the commit that mounts the view:
   // the view can say its document is loaded before a passive effect runs,
   // and the frame's `load` it lets go reads the document through this
+  const viewportNow = useRef(seams.viewport);
+  viewportNow.current = seams.viewport;
   useLayoutEffect(() => {
     if (realm) return undefined;
-    const { drawn } = host.shared;
+    const { drawn, drawnViewports } = host.shared;
     drawn.set(document, handle);
+    // the frame's viewport, as this render's seams have it
+    drawnViewports.set(document, () => viewportNow.current());
     host.framesRun.add(document);
     // an autofocus candidate in it waits for this view to take the focus
     host.frameDrawn(document);
     return () => {
       if (drawn.get(document) === handle) {
         drawn.delete(document);
+        drawnViewports.delete(document);
         host.framesRun.delete(document);
       }
     };
@@ -512,6 +521,10 @@ function FrameDocument({
       document,
       partial: false,
       baseUrl: base ?? url,
+      // the response it came in, which `<Html>` reads what it says of the
+      // document from whether or not its scripts run: its `Link` header's
+      // preloads, its language, its referrer policy
+      headers: seams.headers,
       // its own encoding, which a link's query and a form's are written in
       // (URL's "encoding-parse"), where the page's view has the page's
       charset: host.encodingOfDocument(document),

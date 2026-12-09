@@ -98,6 +98,7 @@ import type {
   HtmlPopups,
   HtmlProps,
   HtmlScripts,
+  ResourceClock,
   ResourceRequest,
 } from '../../src/html/index.js';
 import './wpt-hosts.js';
@@ -298,6 +299,10 @@ interface Loaded {
   headers?: [string, string][];
   redirects?: HtmlDocumentHop[];
   prefetched?: boolean;
+  /** What its fetch was timed at, for its navigation entry. */
+  timing?: ResourceClock;
+  /** The document that sent the window to it (`HtmlScripts.sentBy`). */
+  sentBy?: HtmlNavigationSource;
 }
 
 /**
@@ -310,7 +315,13 @@ function Run(props: {
   page: Current;
 }): React.ReactElement {
   const [opened, setOpened] = useState<
-    { id: number; url: string; popup?: HtmlPopup; name?: string }[]
+    {
+      id: number;
+      url: string;
+      popup?: HtmlPopup;
+      name?: string;
+      source?: HtmlNavigationSource;
+    }[]
   >([]);
   /** A popup's content size after `resizeTo`, keyed by the tab id. */
   const [sizes, setSizes] = useState<
@@ -335,15 +346,20 @@ function Run(props: {
       setFront(id);
     };
   }
-  const add = (url: string, popup?: HtmlPopup, name?: string) => {
+  const add = (
+    url: string,
+    popup?: HtmlPopup,
+    name?: string,
+    source?: HtmlNavigationSource,
+  ) => {
     count.current += 1;
     const id = count.current;
-    setOpened((all) => [...all, { id, url, popup, name }]);
+    setOpened((all) => [...all, { id, url, popup, name, source }]);
     return id;
   };
-  const open = (url: string, name?: string) => {
+  const open = (url: string, name?: string, source?: HtmlNavigationSource) => {
     if (props.page !== current) return;
-    add(url, undefined, name);
+    add(url, undefined, name, source);
   };
   const popups: HtmlPopups = {
     // as wptrunner runs a browser
@@ -381,6 +397,7 @@ function Run(props: {
     close?: () => void,
     name?: string,
     id?: number,
+    source?: HtmlNavigationSource,
   ) =>
     h(Tab, {
       onSession:
@@ -396,6 +413,7 @@ function Run(props: {
       popup,
       close,
       name,
+      source,
     });
   return h(
     'box',
@@ -420,7 +438,7 @@ function Run(props: {
     ),
     // beside the test's window, where nothing is drawn: a window of its
     // own size, which its documents are laid out in
-    ...opened.map(({ id, url, popup, name }) =>
+    ...opened.map(({ id, url, popup, name, source }) =>
       h(
         'box',
         {
@@ -440,7 +458,7 @@ function Run(props: {
         h(
           'box',
           { style: { flexDirection: 'column', flexGrow: 1 } },
-          tab(false, url, popup, () => closed(id), name, id),
+          tab(false, url, popup, () => closed(id), name, id, source),
         ),
       ),
     ),
@@ -528,7 +546,7 @@ function Tab(props: {
   network: HtmlNetwork;
   page: Current;
   main: boolean;
-  open: (url: string, name?: string) => void;
+  open: (url: string, name?: string, source?: HtmlNavigationSource) => void;
   popups: HtmlPopups;
   /** The window a page opened this is, with an opener. */
   popup?: HtmlPopup;
@@ -536,6 +554,8 @@ function Tab(props: {
   close?: () => void;
   /** What a tab was opened under. */
   name?: string;
+  /** The document a tab was opened from. */
+  source?: HtmlNavigationSource;
   /** Hears the window's session, as it is made. */
   onSession?: (session: HtmlSessionHistory) => void;
 }): React.ReactElement | null {
@@ -591,7 +611,17 @@ function Tab(props: {
     source?: HtmlNavigationSource,
   ) => {
     // a document of no response, as a browser makes one itself
-    const blank = {
+    const blank: {
+      source: string;
+      url: string;
+      status: number;
+      type: string;
+      charset: string;
+      headers: [string, string][];
+      redirects: HtmlDocumentHop[];
+      prefetched: boolean;
+      timing?: ResourceClock;
+    } = {
       source: '',
       url,
       status: 200,
@@ -634,6 +664,8 @@ function Tab(props: {
                 headers: doc.headers,
                 redirects: doc.redirects,
                 prefetched: doc.prefetched,
+                timing: doc.timing,
+                sentBy: source,
               },
               number,
             },
@@ -653,7 +685,7 @@ function Tab(props: {
     // what a window opened by a page is on its way to may have moved since
     const to = popup ? popup.url : opening.current;
     if (to && to !== 'about:blank') {
-      load(to, undefined, popup?.post, popup?.source);
+      load(to, undefined, popup?.post, popup?.source ?? props.source);
     }
     opening.current = null;
     return popup?.onClose(() => props.close?.());
@@ -709,13 +741,15 @@ function Tab(props: {
       headers: doc.headers,
       redirects: doc.redirects,
       prefetched: doc.prefetched,
+      ...(doc.timing && { navigationTiming: doc.timing }),
+      sentBy: doc.sentBy,
       // WPT's `.any.serviceworker.html` variants register their tests' worker
       serviceWorkers: network.serviceWorkers ?? false,
       session,
       navigate: (url, how, post, name, source) => {
         // a window of its own, beside this one
         if (how === 'tab') {
-          props.open(url, name);
+          props.open(url, name, source);
           return;
         }
         // a fragment the document went to itself, which its engine wrote
@@ -1411,6 +1445,7 @@ async function render(
         headers: doc.headers,
         redirects: doc.redirects,
         prefetched: doc.prefetched,
+        timing: doc.timing,
       },
       network,
       page,
@@ -1669,6 +1704,7 @@ async function runTestharness(test: string, source: string): Promise<Outcome> {
         headers: doc.headers,
         redirects: doc.redirects,
         prefetched: doc.prefetched,
+        timing: doc.timing,
       },
       network,
       page,

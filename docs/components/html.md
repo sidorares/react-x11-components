@@ -265,14 +265,31 @@ when:
   `back_forward` for a step through the history, and `navigate` for
   anything else. Its `domInteractive`, `domContentLoadedEvent…`,
   `domComplete` and `loadEvent…` are when its parse and its load got
-  there. The network's times and sizes are 0, since no host says them. A
-  frame whose document has no realm of its own has a `performance` of its
+  there.
+  Its fetch's times and sizes are what the host timed the fetch that
+  brought the document at (`HtmlScripts.navigationTiming`, which
+  `HtmlNetwork`'s `document` and `html` answer as `timing`), read as a
+  resource timing entry's are; its redirects are counted and timed only
+  where every one was of the document's origin.
+  A host that says nothing leaves them 0, and so does a frame's document,
+  which no host fetch of the page's is.
+  `performance.timing` is the one legacy `PerformanceTiming`, each time the
+  entry's since the epoch, and `performance.toJSON()` holds it and
+  `performance.navigation` by their own `toJSON`.
+  A frame whose document has no realm of its own has a `performance` of its
   own, whose navigation entry is its document's and whose marks and
   measures are the page's.
 - **What a document fetches over HTTP is a resource timing entry**
   (Resource Timing 2): a `PerformanceResourceTiming` for each `fetch`,
-  `XMLHttpRequest`, beacon and `EventSource` of the page's, and for each
-  image, stylesheet, font and script its host fetched for it, in
+  `XMLHttpRequest`, beacon and `EventSource` of the page's — a synchronous
+  request's there as `send()` returns — for a dedicated worker's own script,
+  in the document that made it, for what a worker's `importScripts` fetched,
+  in the worker's, for each
+  image, stylesheet, font and script its host fetched for it, for each
+  source a `<video>` or an `<audio>` loaded its metadata from, its initiator
+  type the element's name, and for the document each `<iframe>`, `<frame>`,
+  `<object>` and `<embed>` it holds was
+  sent to by its own attribute, told once that document's body is in, in
   `performance.getEntriesByType("resource")` and to a `PerformanceObserver`
   of `resource`. The buffer is 250 entries until
   `setResourceTimingBufferSize` says other, and `resourcetimingbufferfull`
@@ -340,6 +357,12 @@ Chrome asks for it, and is told its `load` while it styles nothing: pages
 load their CSS late as `media="print"` with an `onload` that sets the media
 it is for, and it styles the document from there. Its queries are read as
 an `@media` block's are, below.
+The first `<style>` or `<link rel=stylesheet>` with a title names the
+document's preferred style sheet set (CSSOM 6.2), and one titled otherwise
+styles nothing, as in every browser, though a `<link>` of it is asked for
+and told its `load`.
+A sheet with no title is in every set, and a titled `rel="alternate
+stylesheet"` in none until a script enables it.
 
 A stylesheet may be handed over as bytes instead, with the charset the
 protocol named if it named one: `{ kind: 'stylesheet', bytes, charset }`.
@@ -491,6 +514,21 @@ if (part) {
 ```
 
 With scripts on, the page does it itself at the end of its parse: a navigation scrolls the first directive's text into view, centred, as `scrollIntoView({ block: 'center' })` would, over where a `scroll-initial-target` put the page, which then moves it no more.
+It does so only where the spec lets it (URL Fragment Text Directives, 3.5.4):
+in a document of HTML or text, in no frame, behind a user's activation, and
+sent there by a document of its own origin or into a window with no opener.
+The host's own navigation — its address bar, a bookmark — is the user's; a
+document another one sent the window to goes by what that one had, which the
+host hands over as `scripts.sentBy` for a tab it opens (the `source`
+`navigate` was given), and a window a page opened by `popup.source`. A
+document whose own navigation the `session` planned hands on the activation
+it arrived with where it spent none of it, so a client-side redirect carries
+a gesture on once.
+`Document-Policy: force-load-at-top` keeps the document at its top as it
+loads, at its element's fragment too.
+A `baseUrl` that is the one the document was given with only its directive
+taken out — the address a session keeps for it, which a host that follows its
+session hands back — keeps the directive.
 
 What is searched is the text the document draws, as Chrome's find buffer
 reads it: white space collapsed, a `text-transform` applied, a line break a
@@ -1135,7 +1173,15 @@ charset }` — the `<script>` is the request's `element`, and the root
   root `<script>`'s `crossorigin`, `referrerpolicy` and nonce, or the
   `Referrer-Policy` a module's own response set, for what that module
   imports, and `referrer` names the importing module, whose URL, the base URL
-  of an inline one, its `Referer` is made from. A JSON or a text module — `import data from './a.json' with
+  of an inline one, its `Referer` is made from.
+  A classic script's `import()`, its `eval`'s and the functions it makes,
+  resolves against the script's base URL and is fetched under its fetch
+  options, its nonce among them, whenever it runs: an inline one's base is
+  the document's as it was prepared, and one from a file is where its
+  response landed, as a module is. An event handler's and a string
+  timer's resolve against the document's base now, so a string timer's
+  `import()` does not take the base or the nonce of the script that set it.
+  A JSON or a text module — `import data from './a.json' with
 { type: 'json' }`, and `type: 'text'` (the Import Text proposal),
   statically or with `import()`, in a window or a worker — is asked for with
   `type: 'json'` or `'text'` as well, which `HtmlNetwork` asks for with the
@@ -1464,6 +1510,7 @@ since this component navigates nowhere by itself:
 | `popups`         | none                      | What a page's `window.open` reaches. See [Windows](#windows).                                                                                                                       |
 | `headers`        | none                      | The headers of the response the document came in, for what it says of itself: its `sandbox`, its `Cross-Origin-Opener-Policy`.                                                      |
 | `redirects`      | none                      | The responses that redirected it here, each `{ url, headers }`, whose policies count as much.                                                                                       |
+| `sentBy`         | none                      | The document that sent the window to this one, as `navigate` was handed it: a text directive scrolls only behind its user's activation. See [Text fragments](#text-fragments).      |
 | `popup`          | none                      | The window this document is shown in, where a page opened it.                                                                                                                       |
 | `close`          | nothing                   | A page closed the tab it is in, with `window.close()`.                                                                                                                              |
 | `reload`         | nothing                   | `location.reload()`.                                                                                                                                                                |
@@ -3025,6 +3072,9 @@ frame, and one no effect targets any more at once. `getAnimations()` lists
 the element's own, a pseudo-element's where `pseudoElement` names one —
 CSS 2's single-colon four taken as theirs, and a SyntaxError for what names
 none — and with `subtree` its pseudo-elements' and its descendants';
+the pseudo-elements a script's animation is drawn on are `::before`,
+`::after`, `::backdrop`, `::marker` and a view transition's;
+one of infinite duration holds its first iteration for good;
 `document.getAnimations()` and a shadow root's list those whose targets are
 in them and no other tree; and `document.timeline` answers from the realm's
 animations. Under `animate={false}` one that fills
@@ -3237,6 +3287,9 @@ rectangle and nothing more, and something the page draws over the host
 does not cover it. A selection's direction is not the reader's to
 tell: one read back is forward.
 A selection from one tree into another — a shadow tree and the document, or two shadow trees — keeps its two points: `getComposedRanges()` answers them, each in a shadow tree not handed in taken to its host's tree, and the selection is drawn between them, while `getRangeAt(0)` is collapsed at the later one, as the Selection API has it.
+`caretPositionFromPoint` and `caretRangeFromPoint` answer where a press at the point would put the caret, from what is hit there first (CSSOM View 6): in a text field its own text, an offset into what it shows where its widget is mounted, and 0 for `caretRangeFromPoint`, as Firefox has both; a media element's place in its parent; a canvas, and what an inline drawing draws but its text, at 0; and the text nearest the point otherwise.
+A position in a shadow tree is its host's place in the host's parent, but where the tree holds one of the `shadowRoots` the page names, and a document with no window has no viewport to answer from, and answers null.
+`elementFromPoint` and `elementsFromPoint` take a point of the asked document's viewport: a frame's document's is the frame's, hit-tested in the view that draws it, and a document no frame shows, or one with no root element, answers null and an empty list.
 `modify()` moves or extends the focus by a
 character or a word through the text the document draws, past white space
 it collapses and on from one element's text into the next's, as an arrow
@@ -3478,8 +3531,8 @@ closes it unless that is cancelled.
 `close()` and `requestClose()` close one, `toggle` and `close` come in tasks
 of their own, and the focus goes back to what had it.
 Taking a modal dialog out of the document takes it out of the top layer.
-One thing is not as a browser has it: a `::backdrop`'s animations are drawn
-at rest.
+A `::backdrop`'s animations and transitions run, a script's as much as its
+rules'.
 
 **A close request closes the last group of the window's close watchers**
 (HTML 6.10).
@@ -3516,14 +3569,22 @@ host declined it, on an image in the document and on one in no document —
 `new Image()`, a copy, what `innerHTML` made on an element of its own — so a
 preload, and the test a page makes for a format, finish. Until then
 `complete` is false; once it has come `naturalWidth` and `naturalHeight` are
-its size at the density it was chosen at, `currentSrc` is the URL it asked
-for, and `decode()` resolves, or rejects with an `EncodingError` where there
-is nothing to show. Which image is `onResource`'s to answer as ever: an
+its size at the density it was chosen at, and `decode()` resolves, or rejects
+with an `EncodingError` where there is nothing to show.
+`currentSrc` is the URL its `src`, its `srcset` or its `<picture>` selects,
+from a microtask after the change that selected it, as HTML has it: a
+microtask a page queues after setting a `src`, or after putting the `<img>`
+in a `<picture>`, reads the new URL, while the image is on its way as well,
+as in Firefox, where Chrome answers nothing until it has come.
+An image the document has already, and no `src` at all, read at once. Which image is `onResource`'s to answer as ever: an
 image out of the document is asked for like any other, with its `<img>` the
 request's `element`, and the document's `load` waits for it, as HTML has
 it. Setting a `src` to what it was loads it again, and of two set in one
 task only the last is told. What is in a `<template>` asks for nothing, nor
 does a document nothing draws.
+An SVG `<image>` has the same `decode()`, waiting for what its `href` or
+`xlink:href` names, as Blink and WebKit have it, and a new `href` takes
+its request over as a new `src` takes an `<img>`'s.
 
 **A media element is `:muted`** (Selectors 4, 12.3) where its `muted`
 attribute says or a script set `muted`, which holds whatever the attribute
@@ -5903,6 +5964,10 @@ or two away on a page still loading. A key typed until then reaches the page
 at that element, and does what it does on a link or a button; only text typed
 at a field whose widget is still to come is heard and not typed. A press
 elsewhere takes such a focus back, as it takes any.
+What is not being rendered takes none: a `hidden` button, what is under
+`display: none`, and what a canvas holds where the canvas has no box. What
+a rendered canvas holds does, as relevant canvas fallback content, and so
+does an element of a drawing whose `<svg>` is rendered.
 
 Tab goes by the document as it stands, so a Tab straight after a script put
 something focusable in reaches it.
@@ -6061,6 +6126,36 @@ The order is HTML's and UI Events', and three places in it are worth knowing:
   joshwcomeau.com waited behind a preload that was never told, and every
   later update of the page with it. A preload of anything else is asked for
   nothing and told nothing, as nothing waits on one.
+- **A `<link rel=preload as=fetch>` or `as=track` is the document's own
+  request**, a potential-CORS one by its `crossorigin`, timed with the link
+  for its initiator, and told by its `load` or its `error`.
+  Its response waits for the first `fetch()` or `XMLHttpRequest` of the same
+  URL, destination, mode and credentials mode, which takes it with no
+  request and no resource timing entry of its own, as every browser does.
+  A preload with no `crossorigin` is `no-cors`, so a default `fetch()`, which
+  is CORS, does not take it.
+- **A `<link rel=preload as=script>` or `as=font` is taken by what it
+  preloads**, where scripts run: the script, or the face, of the same URL
+  and mode is answered with what the preload fetched, and asks the host for
+  nothing and makes no resource timing entry of its own.
+  A preload's mode is its `crossorigin`, `no-cors` where it has none, and a
+  font is `anonymous` CORS whatever asks for it, so a font preload with no
+  `crossorigin` is taken by nothing, as in Firefox; Chrome's counts differ in
+  WPT's preload-resource-match only because it asks for no font an empty
+  element names.
+  A request that names other integrity than the preload's makes its own.
+  A preload whose body fails its `integrity`, or whose host answered nothing,
+  is a network error to what takes it as well, which asks again for nothing.
+  What the speculative parse asked for and came to nothing is no preload, and
+  the element asks for its own.
+- **A `Link` header's `rel=preload` is a `<link rel=preload>`**: the
+  response's headers (`headers`, or `scripts.headers`) are read for them, a
+  frame's included, and each is asked for as the element would be, before
+  anything the markup names, its target resolved against the document's URL.
+  What the markup names takes it.
+  It is held to the policies its own response brings, by its `nonce`.
+  An `imagesrcset` one, as a `<link>`'s, chooses its candidate once the
+  document has a viewport to choose for.
 - **A `<link rel=prefetch>` a script puts in is the document's own
   request**, sent as a `fetch` is, no-cors, and held to its policies at
   each hop, and told by its `load` or its `error`. WPT's security-features
@@ -6477,6 +6572,17 @@ A marker's digits are as wide as one another, the same sheet's
 `font-variant-numeric: tabular-nums`, so the numbers down a list end in a
 line, unless a `::marker` rule sets `font-variant-numeric`, `font-variant` or
 `font`.
+A `::marker` rule takes what applies to a marker alone (CSS Pseudo 4, 4.3):
+the font, `color`, `content`, `white-space`, the animation and transition
+properties, and the text properties Chromium adds to them, `letter-spacing`,
+`text-shadow`, `text-emphasis` and their kin.
+A `position`, a `float`, an `opacity` or a `list-style` in one, or in a
+frame of its animation, is dropped, and reads its initial value on the
+marker, as in Chromium; `-webkit-text-fill-color` is taken, as Gecko takes
+it.
+A marker's animations and transitions run, a script's as much as its rules',
+over the user agent's `::marker` rule: an item whose marker animates is
+built again at each frame of it, since a marker is drawn in its item's box.
 A list item counts with the `list-item` counter, which `<ol>`, `<ul>` and
 `<menu>` reset, and which `start`, `value`, `reversed` and `type` set as HTML
 has them: an `<ol reversed>` counts down to 1.
@@ -7402,6 +7508,7 @@ row group's is placed in the row's own box; a gradient is placed so as much as
 an image is, and is drawn level with the page in a table a vertical writing
 mode turns.
 A `<col>` and a `<colgroup>` measure as that box, as CSS Tables 3 assigns it: `offsetWidth`, `getBoundingClientRect()` and `getClientRects()` read its columns across the rows, where they read nothing.
+A table's client box is its wrapper's, as Firefox reads it: `clientWidth` and `clientHeight` are its `offsetWidth` and `offsetHeight`, its captions and its grid's border in them, `clientTop` and `clientLeft` are 0, and its scroll size is no less.
 `border-spacing` takes a length for the rows as well as the columns, and a
 table's `width` includes its borders, as HTML's rendering rules give every
 table `box-sizing: border-box`.
@@ -7840,6 +7947,12 @@ left out but the slices before a width or an outset, so
 `none 1 / 1 / 1px stretch` reads `1 / / 1px`.
 A value with a math function in it is kept as written, the cascade's to
 judge.
+`outline` is read the same way (CSS UI 4, 5): a width, a style but `hidden`,
+or `auto`, and a colour, each once and in any order, set as its three
+longhands and read back from them, so `outline: dashed` reads `dashed` and
+leaves the width `medium`; `invert` is no colour of it, as no engine takes
+it, and `outline-offset` is one length of either sign or `inset`, `-0` as
+`0px`.
 The longhands are kept as the shorthand sets them, set alone as much as
 through it: `border-image-slice: fill 1 2% 3 4%` is `1 2% 3 4% fill`,
 `border-image-repeat: space space` is `space`, and the four sides of a slice,
@@ -9472,6 +9585,10 @@ rounded corners grown along with it — a focus ring, an avatar's ring, and
 Tailwind UI's `-outline-offset-1` hairline over an image's edge.
 An inline box's is drawn round each of its fragments; `invert` is drawn in the
 text's colour.
+A negative offset brings the outline in no further than twice its width
+across, in each dimension and for each fragment on its own: past that it is
+that wide, centred on the box (CSS UI 4, 5.4), so an outline with any offset
+is drawn.
 `outline-offset` computes as a line width does, its sign kept
 (csswg-drafts#12906): under a device pixel is one, and anything more is the
 whole device pixels in it, as `outline-width` is.
@@ -9985,6 +10102,7 @@ An opening quote in a text of its own before the letter — `<q>`'s — takes th
 letter's style too.
 A list item's marker is no part of it: the letter is the first after the
 marker, an inside marker written as a string included.
+In Dutch, by the language the text is in, `ij` and `IJ` are one letter.
 
 **First lines:** `::first-line` (and `:first-line`) gives the first formatted
 line of a block its colour and background.
@@ -10182,6 +10300,10 @@ a zoom or a transform draws the frame at.
 `getComputedStyle` answers as an unzoomed element's, as Chrome does, while
 `getBoundingClientRect` answers what is drawn; and a container query reads its
 container in the container's CSS pixels.
+An element's offsets, its client box and its scroll are its own CSS pixels,
+its effective zoom taken off, as Chrome and Firefox read them: a scroller under
+`zoom: 4` is as wide, and scrolls as far, as one with none, and a `scrollTo`
+on it is in the same pixels.
 
 **Logical properties:**
 

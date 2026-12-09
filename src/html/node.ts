@@ -65,7 +65,8 @@ import type {
 } from 'react-x11/node';
 import type { DrawnNode, MouseEvent as X11MouseEvent, Rect } from 'react-x11';
 import type { Style } from 'react-x11/style';
-import type { AnyNode, ChildNode, Element, ParentNode } from 'domhandler';
+import { Element } from 'domhandler';
+import type { AnyNode, ChildNode, ParentNode } from 'domhandler';
 import { pointOfUnit, unitOfPoint } from './dom-text.js';
 import { drawnTextOf, renderedText } from './inner-text.js';
 import { accessibleElement } from './accessibility.js';
@@ -81,6 +82,7 @@ import {
   parseTextDirectives,
   searchTextOf,
   splitFragment,
+  withoutFragmentDirective,
 } from './text-fragments.js';
 import type { TextDirective } from './text-fragments.js';
 import { compareDocumentPosition, findOne } from 'domutils';
@@ -649,6 +651,7 @@ import { inReadingOrder } from './reading.js';
 import type { BareField, ControlRect, CoverAnswer } from './controls.js';
 import { decodesImageType } from './image-types.js';
 import { ResourceStore } from './resources.js';
+import { answeredBytes, sriMatches } from './sri.js';
 import { AnimatedImage } from './animated.js';
 import type {
   AudioSource,
@@ -721,6 +724,8 @@ import { WebFonts } from './fonts.js';
 import type { DeclaredFace, DocumentFontFace, FontMatch } from './fonts.js';
 import { encodingOf } from './encoding.js';
 import { corsKeyed, corsOfKey, resolveUrl, UrlResolver } from './url.js';
+import { LINK_HEADER_ATTRIBUTES, linksOf } from './link-header.js';
+import { policiesOfHeaders } from './csp.js';
 import type { CorsMode } from './url.js';
 import { originOf } from './scripts/fetch-hops.js';
 import { FRAME_VIEWPORTS } from './frame-viewport.js';
@@ -1014,6 +1019,9 @@ export interface DocumentInteraction {
    *  (`HandleInternals.showSelection`). */
   showSelection(el: Element): void;
   controlSelection(el: Element): FieldSelection | null;
+  /** Where a press at a logical window point would put a text field's
+   *  caret (`Forms.indexAt`). */
+  controlIndexAt(el: Element, x: number, y: number): number | null;
   setControlSelection(el: Element, selection: FieldSelection): boolean;
   showPicker(el: Element): boolean;
   pickFiles(el: Element): void;
@@ -1796,6 +1804,14 @@ export class HtmlViewNode extends Node {
     if (pseudo === 'backdrop') {
       return this._backdropOf(tree, el)?.style ?? UNRENDERED;
     }
+    // a `::marker`'s, which its item's box has where a rule gave it one;
+    // one drawn in its item's style had no style of its own to start from
+    if (pseudo === 'marker') {
+      const box = this._boxOf(tree, el);
+      const marker = box?.marker;
+      if (!marker) return UNRENDERED;
+      return marker.style && marker.style !== box.style ? marker.style : null;
+    }
     if (
       pseudo !== 'before' &&
       pseudo !== 'after' &&
@@ -2089,6 +2105,13 @@ export class HtmlViewNode extends Node {
    *  (`fragmentShown`), with the document it went there in. */
   private _shownFragment: { document: Document; fragment: string } | null =
     null;
+  /** The `baseUrl` a document was handed with a fragment directive, and
+   *  that address without it (`_updateBase`). */
+  private _directiveUrl: {
+    document: Document;
+    url: string;
+    without: string;
+  } | null = null;
   /** Where the pointer last moved to, in logical window pixels, while it
    *  is over the document or what is mounted beside it
    *  (`defaultMouseMove`, `pointerBeside`). */
@@ -3564,7 +3587,21 @@ export class HtmlViewNode extends Node {
    * its text directives are sought in the document (`_seekTargetText`).
    */
   private _updateBase(changes?: readonly HtmlChange[]): void {
-    const url = this._props().baseUrl || null;
+    let url = this._props().baseUrl || null;
+    // the address a document's session keeps for it has no fragment
+    // directive (HTML, "remove the fragment directive"), and a host that
+    // follows its session hands that back for the document it handed the
+    // directive with: the same address, whose directive still stands. Taken
+    // for a new one, it was forgotten before the parse ended, and nothing
+    // was sought (WPT's scroll-to-text-fragment)
+    const doc = this._source.document;
+    const had = this._directiveUrl;
+    if (url && had?.document === doc && url === had.without) url = had.url;
+    else if (url) {
+      const without = withoutFragmentDirective(url);
+      this._directiveUrl =
+        without === url ? null : { document: doc, url, without };
+    } else this._directiveUrl = null;
     const hash = url ? url.indexOf('#') : -1;
     const given = url && hash >= 0 ? url.slice(0, hash) : url;
     const href = this._source.facts().base;
@@ -3745,7 +3782,9 @@ export class HtmlViewNode extends Node {
         });
       }
     }
-    for (const el of facts.resources) {
+    // what the document's response preloads goes first, as it came before
+    // anything the markup names (`_headerLinks`)
+    for (const el of [...this._headerLinks(), ...facts.resources]) {
       const tag = tagOf(el);
       const preload = tag === 'link' ? preloadKind(el) : null;
       const url =
@@ -3785,6 +3824,73 @@ export class HtmlViewNode extends Node {
     }
   }
 
+  /** The document the `Link` header's preloads were read for, and them. */
+  private _headerLinksOf: {
+    document: Document;
+    headers: unknown;
+    links: Element[];
+  } | null = null;
+
+  /**
+   * A stand-in `<link>` for each `rel=preload` link of the `Link` header of
+   * the response the document came in (HTML 4.6.4, "process link headers"),
+   * its parameters its attributes and its target resolved against the
+   * document's URL, which no `<base>` moves. Asked for as the element would
+   * be (`_sweep`), so what the markup names takes it as it takes a
+   * `<link>`'s, and told nothing, as no element waits on one. Read once a
+   * document.
+   */
+  private _headerLinks(): Element[] {
+    const props = this._props();
+    const document = this._source.document;
+    const kept = this._headerLinksOf;
+    if (kept?.document === document && kept.headers === props.headers) {
+      return kept.links;
+    }
+    const links: Element[] = [];
+    const base = props.baseUrl;
+    // held to the policies the same response brings (HTML 4.6.4, the
+    // response's policy container): a `<meta>` is not read yet
+    const policies = policiesOfHeaders(props.headers ?? []).filter(
+      (p) => p.disposition === 'enforce',
+    );
+    const self = base ? originOf(base) : '';
+    for (const { href, params } of linksOf(props.headers ?? [])) {
+      if (
+        !/(?:^|[\t\n\f\r ])preload(?:[\t\n\f\r ]|$)/i.test(params.rel ?? '')
+      ) {
+        continue;
+      }
+      const attribs: Record<string, string> = {};
+      for (const name of LINK_HEADER_ATTRIBUTES) {
+        if (Object.hasOwn(params, name)) attribs[name] = params[name];
+      }
+      attribs.href = base ? resolveUrl(href, base) : href;
+      const link = new Element('link', attribs);
+      const kind = preloadKind(link);
+      if (
+        kind &&
+        policies.length &&
+        !speculationAllowed(
+          policies,
+          {
+            url: attribs.href,
+            destination: kind === 'stylesheet' ? 'style' : kind,
+            nonce: attribs.nonce ?? '',
+            integrity: attribs.integrity ?? '',
+            parserInserted: false,
+          },
+          self,
+        )
+      ) {
+        continue;
+      }
+      links.push(link);
+    }
+    this._headerLinksOf = { document, headers: props.headers, links };
+    return links;
+  }
+
   /** What each `<link rel=preload as=image imagesrcset>` chose, by what it
    *  chose from: chosen once a laid-out viewport, and again only where
    *  what it chooses from changes. */
@@ -3798,7 +3904,10 @@ export class HtmlViewNode extends Node {
    * its CORS mode: its `href`, or the candidate its `imagesrcset` chooses
    * as an `<img>`'s `srcset` would (HTML 4.6.7.12), its `href` among them.
    */
-  private _preloadImageUrl(el: Element): string | null {
+  private _preloadImageUrl(
+    el: Element,
+    at?: { width: number; height: number },
+  ): string | null {
     const cors = preloadCors(el);
     if (!preloadsFromSet(el)) {
       const href = attr(el, 'href');
@@ -3812,16 +3921,35 @@ export class HtmlViewNode extends Node {
     ].join('\u0000');
     const kept = this._preloadChoices.get(el);
     if (kept?.key === key) return kept.url;
+    // chosen for the viewport the document is laid out in, and not for a
+    // width before there is one, which chose the narrowest candidate and
+    // then the right one too: asked from `_update` as it is first laid out
+    // (`_preloadSets`)
+    const width = at?.width ?? this._laidOutWidth;
+    if (!(width > 0)) return null;
     const chosen = this._images.preloadSource(
       el,
-      this._sourceEnv(
-        this._laidOutWidth > 0 ? this._laidOutWidth : this.abs.width || 1,
-        this._viewportHeight(),
-      ),
+      this._sourceEnv(width, at?.height ?? this._viewportHeight()),
     );
     const url = chosen ? corsKeyed(chosen, cors) : null;
-    if (this._laidOutWidth > 0) this._preloadChoices.set(el, { key, url });
+    this._preloadChoices.set(el, { key, url });
     return url;
+  }
+
+  /**
+   * Ask for what each `<link rel=preload as=image imagesrcset>`, of the
+   * markup and of the response's `Link` header, chooses for the viewport the
+   * document is about to be laid out in, where it chose nothing before it.
+   */
+  private _preloadSets(width: number, height: number): void {
+    const facts = this._source.facts();
+    for (const el of [...this._headerLinks(), ...facts.resources]) {
+      if (tagOf(el) !== 'link' || preloadKind(el) !== 'image') continue;
+      if (!preloadsFromSet(el) || this._preloadChoices.has(el)) continue;
+      const url = this._preloadImageUrl(el, { width, height });
+      if (!url) continue;
+      this._resources.request({ url, kind: 'image', element: el }, true);
+    }
   }
 
   /** What each `<link rel=preload>` of a script or a font was last asked
@@ -3866,10 +3994,22 @@ export class HtmlViewNode extends Node {
     } catch {
       answer = null;
     }
-    Promise.resolve(answer).then(
-      (result) => settle(!!result),
-      () => settle(false),
-    );
+    // a body that is not what the link's `integrity` says is a network
+    // error (SRI 3.3.5), as an opaque one is wherever it names a hash: a
+    // link of another origin with no `crossorigin` is `no-cors`
+    const integrity = attr(el, 'integrity') ?? '';
+    const eligible =
+      !!cors || !base || originOf(request.url) === originOf(base);
+    Promise.resolve(answer)
+      .then((result) =>
+        result && integrity
+          ? sriMatches(integrity, answeredBytes(result), eligible)
+          : !!result,
+      )
+      .then(
+        (ok) => settle(ok),
+        () => settle(false),
+      );
   }
 
   /** What a script's or a font's preload came to, as the store's states. */
@@ -3922,6 +4062,8 @@ export class HtmlViewNode extends Node {
     if (!this._props().onImage) return;
     const chooses = choosesSource(el);
     if (chooses && inDocument(el, this._source.document)) {
+      // `_update` chooses for it now, whatever it was due out of the document
+      this._imagesDue.delete(el);
       this._imagesOwed.add(el);
       return;
     }
@@ -4308,6 +4450,33 @@ export class HtmlViewNode extends Node {
       src: corsOfKey(this._imageShown.get(el) ?? '').url,
       response: url ? this._resources.response(url) : null,
     };
+  }
+
+  /**
+   * The URL "update the image data" selects for an `<img>` now, as the
+   * current request's (HTML 4.8.4.3.4), which `currentSrc` reads once the
+   * update's microtask has run: its `src`, or the source its `srcset` or
+   * its `<picture>` chooses — the one chosen, where nothing has changed
+   * since, and else what would be, which chooses nothing (`speculate`), so
+   * what is drawn is as `_update` chooses it. '' where it selects none,
+   * and for a lazy image that waits for the viewport, whose request is not
+   * made, as Chrome has it: HTML sets its URL all the same.
+   */
+  imageSelected(el: Element): string {
+    const keyed = (url: string | null | undefined): string =>
+      !url ||
+      ((this._props().scripting ?? false) &&
+        loadsLazily(el) &&
+        this._resources.state(url) === null)
+        ? ''
+        : corsOfKey(this._resources.keyOf(url)).url;
+    if (!choosesSource(el)) return keyed(imageUrlOf(el));
+    const owed = this._imagesOwed.has(el) || this._imagesDue.has(el);
+    const chosen = owed ? undefined : this._images.chosen(el);
+    if (chosen !== undefined) return keyed(chosen?.url);
+    const width = this._laidOutWidth > 0 ? this._laidOutWidth : this.abs.width;
+    const env = this._sourceEnv(width || 1, this._viewportHeight());
+    return keyed(this._images.speculate(el, env));
   }
 
   /**
@@ -4968,8 +5137,9 @@ export class HtmlViewNode extends Node {
     this._styledAt = this._scale;
     const look = this._deviceLook();
     const facts = this._source.facts();
-    // the document's sheets, and after them the host's
-    const read = this._readSheets(facts.sheets);
+    // the document's sheets of its preferred set, and after them the host's
+    const all = this._readSheets(facts.sheets);
+    const read = inPreferredSet(all);
     // Each shadow tree's, which style it alone (CSS Scoping 1, 3.2): the
     // trees whose sheets read alike — a component stamped out on every
     // card of a page — are one set of rules, parsed and indexed once.
@@ -5192,7 +5362,7 @@ export class HtmlViewNode extends Node {
         cascade: this._cascade,
       };
     }
-    this._noteSheetsInForce(read, shadowOwn);
+    this._noteSheetsInForce(read, shadowOwn, all);
     // the trees as they are now, which a kept cascade was made for others of
     this._cascade.bindShadows(shadowKeys, shadowOwners);
     // Set on a kept cascade as on a new one: a change of it is a restyle
@@ -6084,6 +6254,10 @@ export class HtmlViewNode extends Node {
   private _noteSheetsInForce(
     read: readonly SheetText[],
     shadows: readonly [string, SheetText[]][],
+    /** The document's sheets of every set, those of the alternate ones
+     *  (`inPreferredSet`) read and styling nothing, whose `load` is told
+     *  all the same, as a browser tells it. */
+    all: readonly SheetText[] = read,
   ): void {
     const kept = this._sheetsRead;
     const inForce = new Map<Element, SheetInForce>();
@@ -6097,6 +6271,11 @@ export class HtmlViewNode extends Node {
       }
     };
     note(read, kept?.imports);
+    for (const sheet of all) {
+      if (!inForce.has(sheet.element)) {
+        inForce.set(sheet.element, { href: sheet.href, imports: [] });
+      }
+    }
     for (const [key, own] of shadows) note(own, kept?.shadows.get(key));
     this._sheetsInForce = inForce;
   }
@@ -6518,6 +6697,9 @@ export class HtmlViewNode extends Node {
     // the same each time it is asked.
     const chose = this._choose(target, viewport);
     if (chose || this._imagesOwed.size) this._imagesChosen();
+    // and the preloads that waited for a viewport to choose in, once: what
+    // the markup adds after it is chosen as `_sweep` meets it
+    if (!(this._laidOutWidth > 0)) this._preloadSets(target, viewport);
     let relayout = false;
     if (
       chose &&
@@ -9166,6 +9348,16 @@ export class HtmlViewNode extends Node {
       if (!pseudo.startsWith('view-transition')) {
         this._timeline.oweScripts(element, pseudo);
       }
+    }
+    // a `::marker`'s is drawn in its item's box, which no frame restyles
+    // in place: built again, as a frame of it is (`_animationReach`)
+    if (touched.includes('marker')) {
+      this._invalidate(
+        Stale.Boxes,
+        new Set([element]),
+        true,
+        new Set([element]),
+      );
     }
     this._scheduleFrame();
   }
@@ -15143,7 +15335,12 @@ export class HtmlViewNode extends Node {
     element: Element,
     style: ComputedStyle,
   ): Record<string, string> {
-    const own = this._cascade!.markerComputedStyle(element, style);
+    // worked out at this moment where its element animates, as a
+    // `::before`'s is: a page reads it straight after `animate()`
+    const cascade = this._cascade!;
+    const own = this._atNow(element, () =>
+      cascade.markerComputedStyle(element, style),
+    );
     const read = cssomStyle(own, this._scale, null);
     const inside = style.listStylePosition === 'inside';
     read.display = inside ? 'inline' : 'block';
@@ -16309,7 +16506,10 @@ export class HtmlViewNode extends Node {
    * box is restyled with its element's though the element's own style is
    * what it was. One whose style the tree does not hold — it is under
    * `display: none` now — has no animation, but for one in a subtree
-   * `content-visibility` skips, which is displayed.
+   * `content-visibility` skips, which is displayed. And the items whose
+   * `::marker` animates: a marker is no box of its own but a part of its
+   * item's, which a restyle in place leaves as it was built, so a frame
+   * builds the item again.
    */
   private _animationReach(
     tree: BoxTree,
@@ -16320,22 +16520,29 @@ export class HtmlViewNode extends Node {
   ): {
     reach: Set<Element>;
     generated: boolean;
+    markers: Set<Element>;
   } {
     const reach = new Set<Element>();
+    const markers = new Set<Element>();
     let generated = false;
-    if (!this._animating()) return { reach, generated };
-    for (const { el, inherits, generated: pseudo } of this._timeline.live(
-      this._skipLifted,
-    )) {
+    if (!this._animating()) return { reach, generated, markers };
+    for (const {
+      el,
+      inherits,
+      generated: pseudo,
+      targets,
+    } of this._timeline.live(this._skipLifted)) {
       const element = el as Element;
       if (!tree.styles.has(element)) {
         this._timeline.drop(element, '');
         this._timeline.drop(element, 'before');
         this._timeline.drop(element, 'after');
+        this._timeline.drop(element, 'marker');
         this._timeline.dropScripts(element);
         continue;
       }
       if (!notDue && !this._timeline.due(element)) continue;
+      if (targets.includes('marker')) markers.add(element);
       generated ||= pseudo;
       // and, where what changes is not inherited, the children that take
       // a property of theirs as `inherit` (`INHERITS_EXPLICITLY`), down
@@ -16351,7 +16558,7 @@ export class HtmlViewNode extends Node {
         }
       }
     }
-    return { reach, generated };
+    return { reach, generated, markers };
   }
 
   /** The elements a build that keeps styles styles again, and every one an
@@ -17283,7 +17490,7 @@ export class HtmlViewNode extends Node {
     // layout, which places them where the transitions have come to
     if (this._anchoredTimeline.live().length) this._invalidate(Stale.Layout);
     const claims = this._claims;
-    const { reach, generated } = this._animationReach(tree);
+    const { reach, generated, markers } = this._animationReach(tree);
     // the one pass whose scroll-driven timelines are where the layout has
     // them, which decides what their animations owe the page
     this._timeline.framing = true;
@@ -17298,6 +17505,8 @@ export class HtmlViewNode extends Node {
       ) {
         this._rebuildFrame(reach);
       }
+      // an animated marker is drawn in its item's box, built again
+      if (markers.size) this._invalidate(Stale.Boxes, markers, true, markers);
     } finally {
       this._timeline.framing = false;
     }
@@ -18965,7 +19174,7 @@ export class HtmlViewNode extends Node {
     const extras = this._extraSheets(this._props().stylesheet);
     return this._sameSheets(
       kept,
-      this._readSheets(this._source.facts().sheets),
+      inPreferredSet(this._readSheets(this._source.facts().sheets)),
       extras,
     );
   }
@@ -19674,6 +19883,28 @@ export class HtmlViewNode extends Node {
         reachHeight,
         holds.height + box.padTop + box.padBottom,
       );
+    }
+    // a table's is its wrapper's, its captions and its grid's border with
+    // it, from no border of its own, as Gecko reads it (CSSOM View 6,
+    // CSS Tables 3's table wrapper box): what `offsetWidth` and
+    // `offsetHeight` read, and as far as what it holds reaches past it
+    if (box.kind === 'table' && tree) {
+      const all = this._laidOutAt(tree, box)?.all;
+      if (all) {
+        const width = (turned ? all.height : all.width) / s;
+        const height = (turned ? all.width : all.height) / s;
+        return {
+          width,
+          height,
+          top: 0,
+          left: 0,
+          scrollWidth: Math.max(width, (turned ? reachHeight : reachWidth) / s),
+          scrollHeight: Math.max(
+            height,
+            (turned ? reachWidth : reachHeight) / s,
+          ),
+        };
+      }
     }
     const top = box.y + box.captionTop;
     const border = {
@@ -27413,6 +27644,36 @@ const CASCADE_TAGS = new Set(['style', 'link', 'meta', 'base']);
  * change of scheme. Anything new read of these elements joins this, or a
  * change of it leaves the document as it was.
  */
+/**
+ * A document's sheets that style it (CSSOM 6.1, "preferred CSS style sheet
+ * set name"): a sheet with no title always, and of those with one, those of
+ * the first title a sheet has, the preferred set; any other title's is an
+ * alternate set, which nothing chooses here. A `<link rel=alternate>` that
+ * styles the document is one a script enabled (`linkApplies`), whatever its
+ * title, and a constructed sheet has none.
+ */
+function inPreferredSet(read: SheetText[]): SheetText[] {
+  let preferred: string | null = null;
+  let left = false;
+  const kept = read.filter((sheet) => {
+    const el = sheet.element;
+    if (!el || sheet.constructed) return true;
+    const title = attr(el, 'title') ?? '';
+    if (!title) return true;
+    if (
+      tagOf(el) === 'link' &&
+      relTokens(attr(el, 'rel')).includes('alternate')
+    ) {
+      return true;
+    }
+    preferred ??= title;
+    if (title === preferred) return true;
+    left = true;
+    return false;
+  });
+  return left ? kept : read;
+}
+
 function changesCascade(
   el: Element,
   name: string,
@@ -27423,6 +27684,7 @@ function changesCascade(
       return (
         (name === 'media' ||
           name === 'type' ||
+          name === 'title' ||
           name === '-rx-sheet-disabled') &&
         isStyleOrScript(el)
       );

@@ -874,6 +874,55 @@ test('a frame of another origin is sent to no javascript: URL, and stays on its 
   );
 });
 
+test("a frame behind a parent of another origin has the page for its top: its own origin's window, or one of another origin that it posts to and hears from", async () => {
+  // HTML 7.2.3: a window of another origin says nothing of what is above
+  // it, so the top is the host's to say. A frame of the page's origin
+  // behind one of another reaches the page's document, and one of a third
+  // origin posts to the page past the frame between, and is answered
+  const grand = (tag: string) =>
+    page(`
+      const refuses = (go) => { try { return go(); } catch (x) { return x.name; } };
+      addEventListener('message', (e) => console.log('${tag} heard', e.data));
+      console.log('${tag} top', top === parent, refuses(() => top.document.title),
+        parent.parent === top, top.top === top, top.length);
+      top.postMessage('${tag}', '*');
+    `);
+  const s = await scene(
+    page(`
+      document.title = 'the page';
+      const f = document.createElement('iframe');
+      f.src = '${PROVIDER}between';
+      document.body.append(f);
+      addEventListener('message', (e) => {
+        console.log('page heard ' + e.data, e.origin, e.source === f.contentWindow);
+        e.source.postMessage('back ' + e.data, '*');
+      });
+    `),
+    {
+      [`${PROVIDER}between`]: page(`
+        for (const src of ['${APP}own', 'https://third.test/other']) {
+          const f = document.createElement('iframe');
+          f.src = src;
+          document.body.append(f);
+        }
+      `),
+      [`${APP}own`]: grand('own'),
+      ['https://third.test/other']: grand('other'),
+    },
+  );
+  const own = `[frame ${PROVIDER}between] [frame ${APP}own]`;
+  const other = `[frame ${PROVIDER}between] [frame https://third.test/other]`;
+  assert.equal(await s.until(`${own} own top`), 'false the page true true 1');
+  assert.equal(
+    await s.until(`${other} other top`),
+    'false SecurityError true true 1',
+  );
+  assert.equal(await s.until('page heard own'), `${APP.slice(0, -1)} false`);
+  assert.equal(await s.until('page heard other'), 'https://third.test false');
+  assert.equal(await s.until(`${own} own heard`), 'back own');
+  assert.equal(await s.until(`${other} other heard`), 'back other');
+});
+
 test('a frame reaches the frame beside it through a parent of another origin: by index, a window of another origin that it posts to and hears from', async () => {
   // HTML 7.2.3.3: a window of another origin is still indexed, an index
   // past its frames is a SecurityError, and what it holds crosses origins
@@ -1590,6 +1639,48 @@ test('another origin is a number: a frame with no script of its own stays out of
     },
   );
   assert.equal(await s.until('attacked'), 'true []');
+});
+
+test("another origin is a number: a frame behind a parent of another origin gets nothing of the top through top, whatever it replaces, where one of the top's origin finds its global by the same reach", async () => {
+  // what `top` is behind a parent of another origin is the host's to say
+  // (`ScriptRunner.linkTop`): a frame of the top's origin-domain is handed
+  // its global, and any other a window that posts to it by number
+  const s = await scene(
+    page(`
+      ${VICTIM}
+      const f = document.createElement('iframe');
+      f.src = '${PROVIDER}between';
+      document.body.append(f);
+    `),
+    {
+      [`${PROVIDER}between`]: page(`
+        for (const src of ['${APP}own', 'https://third.test/other']) {
+          const f = document.createElement('iframe');
+          f.src = src;
+          document.body.append(f);
+        }
+      `),
+      [`${APP}own`]: page(STEAL('top', 'console.log')),
+      ['https://third.test/other']: page(STEAL('top', 'console.log')),
+    },
+    { popups: { unblocked: true } },
+  );
+  const own = `[frame ${PROVIDER}between] [frame ${APP}own]`;
+  const other = `[frame ${PROVIDER}between] [frame https://third.test/other]`;
+  // the control: the same reach finds the top's global and its document
+  const found = JSON.parse(
+    (await s.until(`${own} attacked`)).replace(/^(true|false) /, ''),
+  ) as string[];
+  assert.ok(
+    found.includes('plain:global') && found.includes('plain:title'),
+    found.join(','),
+  );
+  const theirs = await s.until(`${other} attacked`);
+  assert.ok(/^(true|false) \[\]$/.test(theirs), theirs);
+  assert.ok(
+    !s.logs.some((l) => l.startsWith(other) && l.includes('victim-')),
+    s.logs.join('\n'),
+  );
 });
 
 /** A frame of the page's site, on another host: another origin, which

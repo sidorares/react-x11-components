@@ -37,6 +37,7 @@ import type { Style } from 'react-x11/style';
 
 import type {} from 'react-x11/jsx-runtime';
 
+import { codeUnitOffsets } from '../internal/text.js';
 import { cancelLater, later } from '../internal/timers.js';
 import { controlAnswers } from './control-state.js';
 import { connected } from './layout/boxes.js';
@@ -244,6 +245,10 @@ export interface Forms {
    *  at the end of its text where nothing was. Null for what is no text
    *  field. */
   selection(el: Element): FieldSelection | null;
+  /** The offset in a text field's text nearest a logical window point,
+   *  where a press there would put the caret, as its mounted widget says;
+   *  null for what is no text field or has no widget. */
+  indexAt(el: Element, x: number, y: number): number | null;
   /** Select in a text field as a script's `setSelectionRange` does, its
    *  offsets clamped to its text: no event, and its widget shows it where
    *  one is mounted that takes it — as it does the next one mounted. False
@@ -1151,6 +1156,21 @@ export function useForms(options: FormsOptions): Forms {
       if (field) return selectionOf(field);
       const end = shownText(el).length;
       return forms.selection(el) ?? { start: end, end, direction: 'none' };
+    },
+    indexAt: (el, x, y) => {
+      if (!isTextField(el)) return null;
+      const field = widgets.fieldOf(el);
+      if (!field) return null;
+      // core's accessors are code points and device pixels, and the
+      // page's offsets UTF-16 units of what the widget shows
+      const scale = field.scale || 1;
+      const offsets = codeUnitOffsets(field.textContent() ?? '');
+      const at = field.textIndexAt(x * scale, y * scale);
+      const end = shownText(el).length;
+      return Math.min(
+        offsets[Math.max(0, Math.min(at, offsets.length - 1))],
+        end,
+      );
     },
     setSelection: (el, selection) => {
       if (!isTextField(el)) return false;

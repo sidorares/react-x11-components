@@ -1376,8 +1376,26 @@ test('a document says what redirected it, with a jar or without, and each hop wh
       'what the redirect said is kept',
     );
     await readText(doc.body);
+    // and what each request on the way was timed at, the body's end as it
+    // was read, for the document's navigation entry
+    const hops = doc.timing?.hops ?? [];
+    assert.deepEqual(
+      hops.map((hop) => [hop.url, hop.status]),
+      [
+        [`${origin}/one`, 302],
+        [`${origin}/two`, 307],
+        [`${origin}/end`, 200],
+      ],
+    );
+    assert.ok(
+      hops.every((hop) => hop.answered! >= hop.sent) &&
+        doc.timing!.end! >= hops[2].answered!,
+      'each hop answered after it was sent, and the body after that',
+    );
+    assert.equal(doc.timing!.bytes, '<!doctype html>'.length);
     const page = await network.html(`${origin}/end`);
     assert.deepEqual(page.redirects, []);
+    assert.equal(page.timing?.hops.length, 1);
   }
 });
 

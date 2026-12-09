@@ -63,6 +63,7 @@ import { HtmlSource } from '../../src/html/dom.js';
 import { webmStream } from '../webm-fixture.js';
 import type { HtmlGLCommand, HtmlWebGL } from '../../src/html/webgl.js';
 import type { ScriptsOptions } from '../../src/html/scripts/runner.js';
+import type { HtmlNavigationSource } from '../../src/html/popups.js';
 import type {
   LoadedScript,
   ValueModule,
@@ -119,6 +120,8 @@ interface Hosted {
   view: HtmlViewNode;
   logs: string[];
   links: string[];
+  /** What sent each tab the page opened there (`navigate`'s source). */
+  tabs: (HtmlNavigationSource | undefined)[];
   submitted: FormSubmission[];
   timeouts: number;
   fetched: FetchRequest[];
@@ -203,6 +206,10 @@ async function hosted(
     timeout?: number;
     /** Whether the document came from a prefetch. */
     prefetched?: boolean;
+    /** The headers the document's response came with. */
+    headers?: [string, string][];
+    /** The document that sent the window to this one. */
+    sentBy?: HtmlNavigationSource;
   } = {},
 ): Promise<Hosted> {
   const scale = options.scale ?? 1;
@@ -210,6 +217,7 @@ async function hosted(
   const out = {
     logs: [] as string[],
     links: [] as string[],
+    tabs: [] as (HtmlNavigationSource | undefined)[],
     submitted: [] as FormSubmission[],
     timeouts: 0,
     fetched: [] as FetchRequest[],
@@ -242,7 +250,10 @@ async function hosted(
       out.pane?.scrollTo?.({ x, y });
       node?.oweScrollDown?.(y);
     },
-    navigate: (url) => void out.links.push(url),
+    navigate: (url, how, _post, _name, source) => {
+      out.links.push(url);
+      if (how === 'tab') out.tabs.push(source);
+    },
     reload: () => {},
     go: () => {},
     log: (level, text) => void out.logs.push(`${level}: ${text}`),
@@ -270,6 +281,8 @@ async function hosted(
     serviceWorkers: options.serviceWorkers,
     promptToUnload: options.prompt,
     prefetched: options.prefetched,
+    headers: options.headers,
+    sentBy: options.sentBy,
   };
   function Page() {
     const app = useApp();
@@ -445,7 +458,8 @@ test('nothing of the host is reachable from a page', async () => {
   const doc = await hosted(
     // the script after what it reaches for, which the parser has met
     '<p id="out"></p><p id="reached"></p>' +
-      '<button id="b" onclick="import(\'fs\').catch(refused(\'attribute\'))">b</button>' +
+      "<button id=\"b\" onclick=\"import('fs').catch(refused('attribute'));" +
+      " import('./none.js').catch(refused('attribute url'))\">b</button>" +
       '<script>' +
       'var r = [];' +
       "r.push(this.constructor.constructor('return typeof process')());" +
@@ -470,6 +484,12 @@ test('nothing of the host is reachable from a page', async () => {
       "(0, eval)(\"import('fs').catch(refused('eval'))\");" +
       "new Function(\"return import('fs')\")().catch(refused('function'));" +
       "setTimeout(\"import('fs').catch(refused('timer'))\", 0);" +
+      // and one that resolves, against the base of the script whose code it
+      // is, and is fetched under its options, which find no module
+      "import('./none.js').catch(refused('script url'));" +
+      "(0, eval)(\"import('./none.js').catch(refused('eval url'))\");" +
+      "new Function(\"return import('./none.js')\")().catch(refused('function url'));" +
+      "setTimeout(\"import('./none.js').catch(refused('timer url'))\", 0);" +
       "document.getElementById('b').click();" +
       '</script>',
   );
@@ -493,13 +513,10 @@ test('nothing of the host is reachable from a page', async () => {
   );
   assert.equal(
     doc.text('reached'),
-    [
-      'attribute:true:undefined',
-      'eval:true:undefined',
-      'function:true:undefined',
-      'script:true:undefined',
-      'timer:true:undefined',
-    ].join(','),
+    ['attribute', 'eval', 'function', 'script', 'timer']
+      .flatMap((how) => [`${how}:true:undefined`, `${how} url:true:undefined`])
+      .sort()
+      .join(','),
   );
 });
 
@@ -5592,6 +5609,70 @@ test('import.meta.resolve answers through the import map, and a later map change
   );
 });
 
+test("a classic script's import() resolves against its own base URL, in what it evals and the functions it makes, and an event handler's against the document's now", async () => {
+  // the inline script was prepared under `<base href="lib/">`, which it
+  // takes away; the one from a file was redirected, and is at its landing
+  const value = (name: string) => `export const name = '${name}';`;
+  const doc = await hosted(
+    '<p id="out"></p><base href="lib/">' +
+      '<script>' +
+      "document.querySelector('base').href = 'https://example.test/other/';" +
+      'window.r = [];' +
+      'const got = (m) => m.name;' +
+      "window.inline = Promise.all([import('./v.js'), eval(\"import('./v.js')\"), Function(\"return import('./v.js')\")()].map((p) => p.then(got, (e) => e.name)));" +
+      '</script>' +
+      '<script src="https://example.test/dir/far/loader.js"></script>' +
+      '<p id="h" onclick="window.handled = import(\'./v.js\').then((m) => m.name)"></p>' +
+      '<script>' +
+      "document.getElementById('h').click();" +
+      'Promise.all([window.inline, window.loaded, window.handled]).then((all) => {' +
+      "  document.getElementById('out').textContent = all.flat().join(' ');" +
+      '});' +
+      '</script>',
+    {
+      scripts: {
+        'https://example.test/dir/lib/v.js': value('lib'),
+        'https://example.test/dir/far/loader.js': {
+          text: "window.loaded = import('./v.js').then((m) => m.name, (e) => e.name);",
+          url: 'https://example.test/dir/landed/loader.js',
+        },
+        'https://example.test/dir/landed/v.js': value('landed'),
+        'https://example.test/other/v.js': value('other'),
+      },
+    },
+  );
+  await settled(doc, 'out', (text) => text !== '');
+  assert.equal(
+    doc.text('out'),
+    'lib lib lib landed other',
+    doc.logs.join('\n'),
+  );
+});
+
+test("a classic script's import() is fetched under its fetch options, its nonce among them, after the script has run", async () => {
+  const doc = await hosted(
+    '<!doctype html><html><head>' +
+      '<meta http-equiv="content-security-policy" content="script-src \'nonce-n\' \'unsafe-eval\'">' +
+      '</head><body><p id="out"></p>' +
+      '<script nonce="n">' +
+      // a task later, when no script runs: the code is still this one's
+      'setTimeout(() => {' +
+      "  Promise.all([import('./lib/v.js'), eval(\"import('./lib/v.js?eval')\")]).then(" +
+      "    (all) => { document.getElementById('out').textContent = all.map((m) => m.name).join(' ') }," +
+      "    (e) => { document.getElementById('out').textContent = e.name });" +
+      '}, 0);' +
+      '</script>',
+    {
+      scripts: {
+        'https://example.test/dir/lib/v.js': "export const name = 'v';",
+        'https://example.test/dir/lib/v.js?eval': "export const name = 'eval';",
+      },
+    },
+  );
+  await settled(doc, 'out', (text) => text !== '');
+  assert.equal(doc.text('out'), 'v eval', doc.logs.join('\n'));
+});
+
 test("an import map's keys are URLs as specifiers are, and a key mapped to nothing or a step above a prefix is an error no other map is asked past", async () => {
   const doc = await hosted(
     '<p id="out"></p>' +
@@ -10522,6 +10603,44 @@ test('elementsFromPoint lists every box under the point, the topmost first, and 
   );
 });
 
+test("a point of elementFromPoint is of the asked document's viewport: a frame's in the frame, and none of a document no frame shows or one with no root", async () => {
+  const { text, logs } = await hostedFrames(
+    '<style>body{margin:0} #page{position:absolute;left:0;top:0;width:40px;height:40px}</style>' +
+      '<div id="page"></div>' +
+      '<iframe id="f" style="position:absolute;left:100px;top:0;width:60px;height:60px;border:0"' +
+      ' srcdoc="<style>body{margin:0} #in{width:20px;height:20px}</style><div id=in></div>"></iframe>' +
+      '<iframe id="g" style="position:absolute;left:200px;top:0;width:60px;height:60px;border:0"></iframe>' +
+      '<p id="out" style="position:absolute;top:100px"></p><script>' +
+      // the frame's view lays its document out after the frame's `load`, so
+      // what is hit there is asked for once something is
+      'function report() {' +
+      '  var r = [], fd = document.getElementById("f").contentDocument;' +
+      '  if (!fd.elementFromPoint(5, 5)) return requestAnimationFrame(report);' +
+      '  var ids = function (els) { return els.map(function (e) { return e.id || e.localName; }).join(","); };' +
+      '  var at = fd.elementFromPoint(5, 5);' +
+      '  r.push(at && at.id, ids(fd.elementsFromPoint(5, 5)), fd.elementFromPoint(5, 500), fd.elementsFromPoint(500, 5).length);' +
+      '  r.push(document.elementFromPoint(5, 5).id);' +
+      '  var gd = document.getElementById("g").contentDocument;' +
+      '  gd.removeChild(gd.documentElement);' +
+      '  r.push(gd.elementFromPoint(1, 1), gd.elementsFromPoint(1, 1).length);' +
+      '  var none = document.implementation.createHTMLDocument("x");' +
+      '  r.push(none.elementFromPoint(0, 0), none.elementsFromPoint(0, 0).length);' +
+      '  document.getElementById("out").textContent = r.join("|");' +
+      '}' +
+      'onload = report;' +
+      '</script>',
+    {},
+  );
+  assert.equal(
+    await until(
+      () => text('page', 'out'),
+      (t) => t !== '',
+    ),
+    'in|in,body,html||0|page||0||0',
+    logs.join('\n'),
+  );
+});
+
 test("a trusted event no listener has is heard by its legacy name, and a script's is not", async () => {
   const doc = await hosted(
     '<style>@keyframes k{from{opacity:0}to{opacity:1}}' +
@@ -12220,6 +12339,34 @@ test('an element of a drawing is focused and given a tabIndex as an HTML one is'
   assert.equal(
     doc.text('out'),
     'function function 0 -1 -1 false true true',
+    doc.logs.join('\n'),
+  );
+});
+
+test('focus() leaves the focus where it was on what is not rendered, but for what a rendered canvas holds', async () => {
+  // a focusable area is being rendered, or is relevant canvas fallback
+  // content (HTML 6.6.2): a `hidden` button took the focus, and what a
+  // canvas nothing draws held did too
+  const doc = await hosted(
+    `<p id="out"></p><button id="shown">s</button>
+     <button id="gone" hidden>g</button>
+     <div style="display: none"><span id="deep" tabindex="-1">d</span></div>
+     <canvas><button id="fallback">f</button></canvas>
+     <canvas hidden><button id="unrendered">u</button></canvas>
+     <script>
+       const r = [];
+       for (const id of ['shown', 'gone', 'deep', 'fallback', 'unrendered']) {
+         document.getElementById('shown').focus();
+         document.getElementById(id).focus();
+         r.push(id + ':' + document.activeElement.id);
+       }
+       document.getElementById('out').textContent = r.join(' ');
+     </script>`,
+  );
+  await settle();
+  assert.equal(
+    doc.text('out'),
+    'shown:shown gone:shown deep:shown fallback:fallback unrendered:shown',
     doc.logs.join('\n'),
   );
 });
@@ -15734,6 +15881,33 @@ test('a form or a link to _blank spends the activation of the window it is in, a
   };
   assert.equal(await pressed('$("f").submit()'), 'true|false', 'a form');
   assert.equal(await pressed('$("a").click()'), 'true|false', 'a link');
+});
+
+test('window.open with noopener spends the activation too, and hands the tab whether it had one', async () => {
+  // a new window, whichever (HTML 7.3.1.7); and its first document scrolls
+  // to a text directive only behind the activation (URL Fragment Text
+  // Directives, 3.5.4): a second open in the same press had none, which WPT's
+  // scroll-to-text-fragment-security reads
+  const doc = await hosted(
+    '<p id="out"></p><input type="button" id="b" value="go"><script>' +
+      'document.getElementById("b").onclick = function () {' +
+      '  var r = [navigator.userActivation.isActive];' +
+      '  window.open("next.html", "_blank", "noopener");' +
+      '  r.push(navigator.userActivation.isActive);' +
+      '  window.open("again.html", "_blank", "noopener");' +
+      '  document.getElementById("out").textContent = r.join("|");' +
+      '};' +
+      '</script>',
+  );
+  await userEvent.click(screen.getByRole('button') as DrawnNode);
+  assert.equal(doc.text('out'), 'true|false');
+  assert.deepEqual(
+    doc.tabs.map((s) => [s?.origin, s?.user]),
+    [
+      ['https://example.test', true],
+      ['https://example.test', false],
+    ],
+  );
 });
 
 test('a response resolves at its headers and its body arrives as the network hands it on, and an abort or a cancel lets the network go', async () => {
@@ -21390,6 +21564,51 @@ metric(
   },
 );
 
+test("a text directive scrolls the document as it loads only behind a user's activation, and nothing does where its policy holds it at its top", async () => {
+  // URL Fragment Text Directives, 3.5.4: the host's own navigation is the
+  // user's, and a window another document sent here scrolls only where an
+  // activation was behind that (WPT's scroll-to-text-fragment-security);
+  // `force-load-at-top` keeps it at its top, its element's fragment too
+  // (3.5.5, WPT's force-load-at-top)
+  const page =
+    '<!DOCTYPE html><body style="margin: 0">' +
+    '<div style="height: 1000px"></div><p id="t" style="margin: 0">Target</p>' +
+    '<div style="height: 1000px"></div><p id="out"></p><script>' +
+    'addEventListener("load", function () { requestAnimationFrame(function () {' +
+    ' document.getElementById("out").textContent = String(scrollY > 0); }); });' +
+    '</script></body>';
+  const scrolls = async (
+    url: string,
+    options: { sentBy?: HtmlNavigationSource; headers?: [string, string][] },
+  ) => {
+    const doc = await hosted(page, { url, pane: 300, ...options });
+    const out = await settled(doc, 'out', (t) => t !== '');
+    cleanup();
+    return out;
+  };
+  const text = `${PAGE}#:~:text=Target`;
+  const other = 'https://other.test';
+  assert.equal(await scrolls(text, {}), 'true', "the host's own navigation");
+  assert.equal(
+    await scrolls(text, { sentBy: { origin: other, user: false } }),
+    'false',
+    'no activation behind it',
+  );
+  assert.equal(
+    await scrolls(text, { sentBy: { origin: other, user: true } }),
+    'true',
+    'an activation, into a window with no opener',
+  );
+  const atTop: [string, string][] = [['document-policy', 'force-load-at-top']];
+  assert.equal(await scrolls(text, { headers: atTop }), 'false', 'its top');
+  assert.equal(await scrolls(`${PAGE}#t`, {}), 'true', 'an element');
+  assert.equal(
+    await scrolls(`${PAGE}#t`, { headers: atTop }),
+    'false',
+    'its element held at its top too',
+  );
+});
+
 test('a navigation to a text directive scrolls the text it names into view, centred, over where an initial target put the page', async () => {
   // URL Fragment Text Directives 3.5.1 (WPT
   // scroll-initial-target-with-text-fragment-navigation): the text was lit
@@ -23818,25 +24037,48 @@ test('a page with nothing listening for CSS events is not taken for one that hea
   assert.strictEqual(marked.runner()?.host.cssEventsHeard, true);
 });
 
-test('an animation that changes nothing anyone sees still starts, goes round and ends, and tells the page so', async () => {
+/** A page whose empty `<div>` runs `animation` on empty keyframes, and
+ *  writes what it heard once its `animationend` comes. */
+const EMPTY_ANIMATION = (animation: string): string =>
+  '<p id="out"></p><script>' +
+  'var log = [], s = document.createElement("style"); document.head.appendChild(s);' +
+  's.sheet.insertRule("@keyframes empty {}");' +
+  'var d = document.createElement("div"); document.body.appendChild(d);' +
+  '["start", "iteration", "end"].forEach(function (w) {' +
+  '  d["onwebkitanimation" + w] = function (e) { log.push(e.type); }; });' +
+  'addEventListener("animationend", function (e) { log.push("window:" + e.type);' +
+  '  document.getElementById("out").textContent = log.join(" "); });' +
+  `d.style.animation = "${animation}";` +
+  '</script>';
+
+test('an animation that changes nothing anyone sees still starts, goes round and ends, and tells the page so', async (t) => {
   // WPT's dom/events/webkit-animation-*-event: empty keyframes on an empty
-  // div, which nothing asked the animations of, told no event at all
-  const doc = await hosted(
-    '<p id="out"></p><script>' +
-      'var log = [], s = document.createElement("style"); document.head.appendChild(s);' +
-      's.sheet.insertRule("@keyframes empty {}");' +
-      'var d = document.createElement("div"); document.body.appendChild(d);' +
-      '["start", "iteration", "end"].forEach(function (w) {' +
-      '  d["onwebkitanimation" + w] = function (e) { log.push(e.type); }; });' +
-      'addEventListener("animationend", function (e) { log.push("window:" + e.type);' +
-      '  document.getElementById("out").textContent = log.join(" "); });' +
-      'd.style.animation = "empty 20ms 2";' +
-      '</script>',
-  );
+  // div, which nothing asked the animations of, told no event at all. Its
+  // clock is held, a frame at a time, so a frame lands in its second
+  // iteration: on the wall clock a slow runner's frame came after both,
+  // which is the case below
+  const clock = holdClock(t, animationClock);
+  const doc = await hosted(EMPTY_ANIMATION('empty 40ms 2'));
+  for (let i = 0; i < 10 && clock.pending; i += 1) await frames(clock, 1);
   await settled(doc, 'out', (t) => t !== '');
   assert.equal(
     doc.text('out'),
     'webkitAnimationStart webkitAnimationIteration webkitAnimationEnd window:animationend',
+  );
+});
+
+test('a frame that comes after the whole of an animation tells its start and its end, and no iteration', async (t) => {
+  // CSS Animations 2's event table: from before the active phase to after
+  // it is an animationstart and an animationend, whatever iterations went
+  // by between two frames
+  const clock = holdClock(t, animationClock);
+  const doc = await hosted(EMPTY_ANIMATION('empty 40ms 2'));
+  clock.pass(200);
+  await frames(clock, 1);
+  await settled(doc, 'out', (t) => t !== '');
+  assert.equal(
+    doc.text('out'),
+    'webkitAnimationStart webkitAnimationEnd window:animationend',
   );
 });
 

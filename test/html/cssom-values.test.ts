@@ -856,6 +856,29 @@ test('getComputedStyle writes an integer out whole, where a number takes six sig
   assert.deepEqual(out, ['1234567', '1.23457e+06', '-1234567', '2147483647']);
 });
 
+test("a table's client box is its wrapper's, its captions and its grid's border in it, from no border", async () => {
+  // CSSOM View 6 over CSS Tables 3's table wrapper box, as Gecko reads it
+  // (WPT's cssom-view/table-client-props, table-scroll-props and
+  // table-*-client-width-height): what offsetWidth and offsetHeight read
+  const out = await inPage(
+    '<table id="a" style="width: 20px; height: 30px; border: 3px solid;' +
+      ' box-sizing: content-box"><tr><td></td></tr></table>' +
+      '<table id="b"><caption style="width: 40px; height: 50px">x</caption></table>' +
+      '<table id="c" style="border-collapse: collapse"><tr>' +
+      '<td style="border: 8px solid; width: 10px; height: 10px"></td></tr></table>',
+    `return ['a', 'b', 'c'].map((id) => {
+       var t = document.getElementById(id);
+       return [t.clientWidth === t.offsetWidth, t.clientHeight === t.offsetHeight,
+         t.clientTop, t.clientLeft, t.scrollWidth === t.offsetWidth, t.clientWidth];
+     });`,
+  );
+  assert.deepEqual(out, [
+    [true, true, 0, 0, true, 26],
+    [true, true, 0, 0, true, 40],
+    [true, true, 0, 0, true, 28],
+  ]);
+});
+
 test("an element's offsets are read in its own CSS pixels, its effective zoom taken off", async () => {
   // CSS Viewport 1, 5: a button `min-width: 200px` under `zoom: 2` is
   // 200 wide to a page (WPT's `css-sizing/button-min-width`), where it
@@ -868,6 +891,30 @@ test("an element's offsets are read in its own CSS pixels, its effective zoom ta
      return [a.offsetWidth, a.offsetHeight, b.offsetWidth, b.offsetHeight];`,
   );
   assert.deepEqual(out, [30, 10, 30, 10]);
+});
+
+test("an element's client box and its scroll are read and set in its own CSS pixels, its effective zoom taken off", async () => {
+  // CSS Viewport 1, 5, as its offsets are: a scroller under `zoom: 4` is as
+  // wide, and scrolls as far, as one with none, and what a zoomed child of
+  // it holds is twice as far (WPT's cssom-view/client-props-zoom and
+  // scroll-zoom), where each read four times what was set
+  const out = await inPage(
+    '<style>.s { width: 50px; height: 50px; overflow: scroll; scrollbar-width: none }' +
+      ' .c { width: 100px; height: 120px }</style>' +
+      '<div class="s" id="p"><div class="c"></div></div>' +
+      '<div class="s" id="z" style="zoom: 4"><div class="c"></div></div>' +
+      '<div class="s" id="w"><div class="c" style="zoom: 2"></div></div>' +
+      '<div id="k" style="zoom: 2; width: 16px; height: 8px; border: 1px solid"></div>',
+    `var p = document.getElementById('p');
+     var z = document.getElementById('z');
+     var w = document.getElementById('w');
+     var k = document.getElementById('k');
+     z.scrollTo(30, 40);
+     return [z.clientWidth, z.clientHeight, z.scrollWidth, z.scrollHeight,
+       z.scrollLeft, z.scrollTop, p.scrollHeight, w.scrollHeight,
+       k.clientWidth, k.clientHeight, k.clientTop];`,
+  );
+  assert.deepEqual(out, [50, 50, 100, 120, 30, 40, 120, 240, 16, 8, 1]);
 });
 
 test('setProperty takes its priority in any case and refuses any other, and reads null and undefined as WebIDL converts them', async () => {
