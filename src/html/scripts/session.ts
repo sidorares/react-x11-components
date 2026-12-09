@@ -106,6 +106,21 @@ export interface SessionPlan {
   /** The Navigation API state the new entry is given, where the page gave
    *  one (`navigate(url, { state })`, `reload({ state })`). */
   navState?: string | null;
+  /** What the document that planned it hands the next one for its text
+   *  directive (`TextDirectiveSent`). */
+  textDirective?: TextDirectiveSent;
+}
+
+/** What a document hands the next one it sends its window to, for a text
+ *  directive in that one's URL (URL Fragment Text Directives, 3.5.4): its
+ *  origin, which a scroll to the directive in a window with an opener has
+ *  to share, and whether a user's activation is behind it — its own, or
+ *  the one it arrived with and spent nothing of, on a directive of its own
+ *  ("text directive user activation"), which is how a client-side redirect
+ *  carries a gesture on once and no further. */
+export interface TextDirectiveSent {
+  user: boolean;
+  initiator: string;
 }
 
 /** What a document shown with a session came to: the entry it is at, how
@@ -120,6 +135,9 @@ export interface SessionArrival {
    *  `Referrer-Policy`, or a `<meta name="referrer">` since. Absent, the
    *  default, which hides nothing. */
   referrerPolicy?: () => string;
+  /** What the document that planned the navigation here handed it, where
+   *  one did (`SessionPlan.textDirective`). */
+  textDirective?: TextDirectiveSent;
 }
 
 /** The entries of a session as the page's realm reads them: each with
@@ -562,6 +580,7 @@ export function arriveAt(
     entry,
     from,
     doc: entry.doc,
+    ...(plan?.textDirective && { textDirective: plan.textDirective }),
   };
   state.shown = arrival;
   // a document kept under the number this one takes — a host that loaded

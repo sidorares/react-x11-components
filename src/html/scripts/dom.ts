@@ -62206,9 +62206,18 @@ export function installDom(
       // says, centred in view (URL Fragment Text Directives, 3.5.1, "scroll
       // a range into view": `block: center`), over where an initial target
       // put the page, which then moves it no more
-      const text = navigated ? wrap(Number(call('textFragment'))) : null;
+      // -1 where the document's policy keeps it at its top as it loads,
+      // which scrolls it to neither (Document Policy's `force-load-at-top`)
+      const found = navigated ? Number(call('textFragment')) : 0;
+      const text = found > 0 ? wrap(found) : null;
       if (text) text.scrollIntoView({ block: 'center', inline: 'nearest' });
-      else if (at.includes('#') && navigated && !G.scrollX && !G.scrollY) {
+      else if (
+        found >= 0 &&
+        at.includes('#') &&
+        navigated &&
+        !G.scrollX &&
+        !G.scrollY
+      ) {
         scrollToFragment(document, at);
       }
     } else if (state === 'complete') {

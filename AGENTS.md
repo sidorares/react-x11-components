@@ -10883,6 +10883,31 @@ The UA sheet's `Mark` and `MarkText` are a paired default (CSS Pseudo 4,
 the UA's go (`highlightStyle`, at the root of the chain), so a background
 alone leaves the text in the colour of what is under it — a custom
 highlight's, or the element's — where `MarkText` drew over it.
+A host that follows its session hands back the address the session keeps,
+which has no directive: `baseUrl` that is the one it was given with only
+the directive taken out is that address, and the directive stands
+(`_directiveUrl`). Taken for a new one, every directive a tab was opened
+with was forgotten before its parse ended, and nothing scrolled.
+
+**A text directive scrolls a document as it loads only where URL Fragment
+Text Directives, 3.5.4, says it may** (`DomHost._textDirectiveScrolls`,
+from the `textFragment` op): HTML or text, in no frame, behind a user's
+activation, and sent by a document of its own origin or into a window
+with no opener. What it goes by is seeded by the runner
+(`DomHost.textDirective`): a navigation the session planned hands on what
+its document had (`SessionPlan.textDirective`, `_sendTextDirective`), its
+own activation or the one it arrived with and spent nothing of, which is
+how a client-side redirect carries a gesture on once; a window's opener
+hands on `popup.source`, and a tab the document it was opened from
+(`HtmlScripts.sentBy`). None of those is the host's own navigation, which
+may. So **anything new that sends a window somewhere hands the host its
+source** (`tabSource` for a tab), **and anything new that plans a
+navigation in the session carries `_sendTextDirective`**, or a page with no
+gesture behind it scrolls another origin's document to the text it chose.
+A window's making spends the activation, `noopener` or not, so the source
+says what the page had before it was spent. `Document-Policy:
+force-load-at-top` keeps the document at its top as it loads, its element
+fragment's scroll too (3.5.5): the op answers -1.
 
 **A highlight registry is its window's, and the host is told once a
 task.** The page's `CSS.highlights` and each frame window's (`CSS` is in
