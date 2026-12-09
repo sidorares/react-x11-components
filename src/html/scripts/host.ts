@@ -379,6 +379,7 @@ import {
   selectednessSettles,
   setSelectedAttribute,
   setSelectedness,
+  inputType,
   shownText,
 } from '../form.js';
 import type { Bridge, Primitive } from './dom.js';
@@ -433,7 +434,11 @@ import {
   sessionView,
   writeSession,
 } from './session.js';
-import type { SessionArrival, SessionRecord } from './session.js';
+import type {
+  SessionArrival,
+  SessionRecord,
+  TextDirectiveSent,
+} from './session.js';
 import { withoutFragmentDirective } from '../text-fragments.js';
 import {
   isPlaylist,
@@ -1373,6 +1378,9 @@ export interface HandleInternals {
   /** The DOM boundary point nearest a logical window point, as
    *  `caretPositionFromPoint` answers (`HtmlViewNode.textPointAt`). */
   textPointAt(x: number, y: number): { node: AnyNode; offset: number } | null;
+  /** Where a press at a logical window point would put a text field's
+   *  caret, an offset into what it shows; null where it has no widget. */
+  controlIndexAt(element: Element, x: number, y: number): number | null;
   /** Where the text between two DOM boundary points is drawn, in
    *  `elementRect`'s coordinates (`HtmlViewNode.textRects`). */
   textRects(
@@ -3126,6 +3134,20 @@ function withDeclaration(
 
 const SVG_NAMESPACE = 'http://www.w3.org/2000/svg';
 
+/** The input types that are text fields, whose caret is in their text. */
+const CARET_FIELD_TYPES = new Set([
+  'text',
+  'search',
+  'url',
+  'tel',
+  'email',
+  'password',
+  'number',
+]);
+
+/** SVG's text content elements, whose caret is in the text they draw. */
+const SVG_TEXT_CONTENT = new Set(['text', 'tspan', 'textPath', 'textpath']);
+
 /** What an `IntersectionObserver` measures for an element: the element, or
  *  for what is inside an inline `<svg>`, the outermost `<svg>`, whose box
  *  is the one the document has. */
@@ -4040,6 +4062,23 @@ export class DomHost {
    *  the host keeps one (`HtmlSessionHistory`): set before the page's
    *  realm is made, which reads it as it starts. */
   arrival: SessionArrival | null = null;
+  /**
+   * What may scroll the document to a text directive in its URL as it
+   * loads (URL Fragment Text Directives, 3.5.4), as its runner seeds it:
+   * whether a user's activation is behind the navigation that brought it
+   * ("text directive user activation"), the origin of the document that
+   * sent it there, null for the host's own, whether its window has an
+   * opener, and whether its `Document-Policy` forces it to load at its
+   * top (3.8, `force-load-at-top`).
+   */
+  textDirective: {
+    user: boolean;
+    initiator: string | null;
+    alone: boolean;
+    atTop: boolean;
+  } = { user: true, initiator: null, alone: true, atTop: false };
+  /** Whether the URL the document came at had a fragment directive. */
+  private readonly _hadDirective: boolean;
   private _disposed = false;
   /** The document is being left: nothing its scripts change now is drawn
    *  (`leaving`). */
@@ -4071,6 +4110,7 @@ export class DomHost {
     // page reads (HTML, "remove the fragment directive"): `#:~:text=…` is
     // `location.hash` ''
     this.url = withoutFragmentDirective(url);
+    this._hadDirective = this.url !== url;
     adoptEncodings(encodingCodecs);
     this._ids.set(document, 1);
     this._nodes.set(1, document);
@@ -4622,13 +4662,26 @@ export class DomHost {
   /** A window with no opener. That is a tab, the host's, unless this document
    *  may open none, or has flags to hand on, which a tab cannot carry: a host
    *  is told of no document that keeps them (`openApart`). */
-  private _openTab(url: string, target: string, noreferrer: boolean): void {
+  private _openTab(
+    url: string,
+    target: string,
+    noreferrer: boolean,
+    user?: boolean,
+  ): void {
     if (this.sandbox & SB_POPUPS) return;
     const name = /^_blank$/i.test(target) ? '' : target;
     if (this.popupSandbox) {
       const features = { popup: false, noreferrer };
       this.windows?.apart({ url, name, features, post: null });
-    } else this._seams.navigate(url, 'tab', null, name);
+    } else this._seams.navigate(url, 'tab', null, name, this.tabSource(user));
+  }
+
+  /** This document as what opens a tab: `navigationSource`, with whether a
+   *  user's activation was behind it as the page had it before the window
+   *  spent it, where the page said. */
+  tabSource(user?: boolean): HtmlNavigationSource {
+    const source = this.navigationSource();
+    return user === undefined ? source : { ...source, user };
   }
 
   /** When a user last pressed or keyed in this document, as the host saw it
@@ -4640,6 +4693,40 @@ export class DomHost {
    *  realm's `TRANSIENT_ACTIVATION_MS`. */
   private _transientlyActive(): boolean {
     return Date.now() - this._activatedAt < TRANSIENT_ACTIVATION_MS;
+  }
+
+  /**
+   * URL Fragment Text Directives, 3.5.4, "check if a text directive can be
+   * scrolled", as the document loads: a URL with no directive spends
+   * nothing, and one with any spends the user's activation it arrived with,
+   * scrolling only where that was there, in a document of HTML or text, in
+   * no frame, and sent by a document of its own origin or into a window
+   * with no opener, which no other page can watch it scroll in. The host's
+   * own navigation, its address bar's, is the user's (3.5.4, step 5).
+   */
+  private _textDirectiveScrolls(): boolean {
+    if (!this._hadDirective) return false;
+    const t = this.textDirective;
+    const user = t.user;
+    t.user = false;
+    if (XML_DOCUMENTS.has(this.document)) return false;
+    const type = this._s.mediaTypes.get(this.document);
+    if (type && type !== 'text/plain') return false;
+    if (this.frameParent) return false;
+    if (t.initiator === null) return true;
+    if (!user) return false;
+    const origin = this._origin();
+    if (origin !== 'null' && t.initiator === origin) return true;
+    return t.alone;
+  }
+
+  /** What this document hands the next one it plans to send its window to
+   *  (`TextDirectiveSent`): the activation it arrived with goes on once,
+   *  where nothing spent it. */
+  private _sendTextDirective(): TextDirectiveSent {
+    const user = this._transientlyActive() || this.textDirective.user;
+    this.textDirective.user = false;
+    return { user, initiator: this._origin() };
   }
 
   /** This document as what sends a window somewhere: its origin, and
@@ -7827,10 +7914,12 @@ export class DomHost {
         const x = Number(a);
         const y = Number(b);
         if (!(x >= 0 && y >= 0 && x < v.width && y < v.height)) return '';
-        const at = this._handle.textPointAt?.(
-          v.left + x * v.zoom,
-          v.top + y * v.zoom,
-        );
+        const px = v.left + x * v.zoom;
+        const py = v.top + y * v.zoom;
+        const hit = this._handle.elementAt(px, py);
+        const caret = hit && this._caretOn(hit, px, py, c === 'range');
+        if (caret) return `${this.idOf(caret.node)},${caret.offset}`;
+        const at = this._handle.textPointAt?.(px, py);
         return at ? `${this.idOf(at.node)},${at.offset}` : '';
       }
       // the page's custom highlights (`CSS.highlights`), as JSON: each one's
@@ -10746,6 +10835,10 @@ export class DomHost {
       // the element the URL's first text directive matched in, which a
       // navigation to the fragment scrolls into view: 0 for none
       case 'textFragment': {
+        // nothing scrolls a document its policy keeps at its top as it
+        // loads, to its text or to its element (3.5.5): -1
+        if (this.textDirective.atTop) return -1;
+        if (!this._textDirectiveScrolls()) return 0;
         // no flush: one at the end of the parse moved when a document is
         // first laid out and snapped, where nothing names text
         const el = this._handle.textFragmentElement?.() ?? null;
@@ -11906,7 +11999,12 @@ export class DomHost {
         if (this.sandbox & SB_POPUPS) return 0;
         return this.windows?.open(JSON.parse(text(a)) as PopupAsk) ?? 0;
       case 'windowTab':
-        this._openTab(text(a), text(c), !!b);
+        this._openTab(
+          text(a),
+          text(c),
+          !!b,
+          typeof d === 'boolean' ? d : undefined,
+        );
         return null;
       case 'windowFind':
         return this.windows?.find(text(a)) ?? 0;
@@ -12191,6 +12289,7 @@ export class DomHost {
           key: typeof plan?.key === 'string' ? plan.key : undefined,
           navState:
             typeof plan?.navState === 'string' ? plan.navState : undefined,
+          textDirective: this._sendTextDirective(),
         });
         return null;
       }
@@ -14024,6 +14123,43 @@ export class DomHost {
       this._imageDrawn(img)?.askImage?.(img);
       this._imageUpdateOwed(img);
     }
+  }
+
+  /**
+   * The caret a press at a logical window point would put on the element
+   * the hit test found there, where that is no text the document draws
+   * (CSSOM View 6, "caretPositionFromPoint", whose position is the one a
+   * click makes): in a text field its own text, an offset into what it
+   * shows where its widget says, and 0 for `caretRangeFromPoint` (`range`),
+   * as Gecko answers both; for a media element its place in its parent,
+   * its controls being a shadow tree of the user agent's that the point is
+   * retargeted out of; and for a canvas or what an inline drawing draws but
+   * its text, the element itself at 0. Null for anything else, which is
+   * the text nearest the point.
+   */
+  private _caretOn(
+    el: Element,
+    x: number,
+    y: number,
+    range: boolean,
+  ): { node: AnyNode; offset: number } | null {
+    const tag = tagOf(el);
+    if (
+      tag === 'textarea' ||
+      (tag === 'input' && CARET_FIELD_TYPES.has(inputType(el)))
+    ) {
+      if (range) return { node: el, offset: 0 };
+      const offset = this._handle.controlIndexAt?.(el, x, y);
+      return { node: el, offset: offset ?? 0 };
+    }
+    if ((tag === 'audio' || tag === 'video') && el.parent) {
+      return { node: el.parent, offset: el.parent.children.indexOf(el) };
+    }
+    if (tag === 'canvas') return { node: el, offset: 0 };
+    if (namespaceOf(el) === SVG_NAMESPACE && !SVG_TEXT_CONTENT.has(el.name)) {
+      return { node: el, offset: 0 };
+    }
+    return null;
   }
 
   private _drawing(node: AnyNode): HtmlHandle | null {

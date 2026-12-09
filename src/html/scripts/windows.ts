@@ -406,8 +406,13 @@ export function installWindows(deps: WindowDeps): WindowInternals {
       if (found) return read.noopener && !name.startsWith('_') ? null : found;
     }
     const to = href ?? 'about:blank';
+    // whether a user's activation is behind the window, which its making
+    // spends, as a popup's does (HTML 7.3.1.7, "rules for choosing a
+    // navigable"): its first document goes by it (`HtmlNavigationSource`)
+    const had = deps.hasTransientActivation();
     if (read.noopener) {
-      call('windowTab', to, read.noreferrer, name);
+      deps.consumeActivation();
+      call('windowTab', to, read.noreferrer, name, had);
       return null;
     }
     const seam = str(call('windowPopups'));
@@ -431,6 +436,7 @@ export function installWindows(deps: WindowDeps): WindowInternals {
             url: to,
             name: name.toLowerCase() === '_blank' ? '' : name,
             features: read,
+            user: had,
           }),
         ),
       ),

@@ -491,6 +491,21 @@ if (part) {
 ```
 
 With scripts on, the page does it itself at the end of its parse: a navigation scrolls the first directive's text into view, centred, as `scrollIntoView({ block: 'center' })` would, over where a `scroll-initial-target` put the page, which then moves it no more.
+It does so only where the spec lets it (URL Fragment Text Directives, 3.5.4):
+in a document of HTML or text, in no frame, behind a user's activation, and
+sent there by a document of its own origin or into a window with no opener.
+The host's own navigation — its address bar, a bookmark — is the user's; a
+document another one sent the window to goes by what that one had, which the
+host hands over as `scripts.sentBy` for a tab it opens (the `source`
+`navigate` was given), and a window a page opened by `popup.source`. A
+document whose own navigation the `session` planned hands on the activation
+it arrived with where it spent none of it, so a client-side redirect carries
+a gesture on once.
+`Document-Policy: force-load-at-top` keeps the document at its top as it
+loads, at its element's fragment too.
+A `baseUrl` that is the one the document was given with only its directive
+taken out — the address a session keeps for it, which a host that follows its
+session hands back — keeps the directive.
 
 What is searched is the text the document draws, as Chrome's find buffer
 reads it: white space collapsed, a `text-transform` applied, a line break a
@@ -1135,7 +1150,15 @@ charset }` — the `<script>` is the request's `element`, and the root
   root `<script>`'s `crossorigin`, `referrerpolicy` and nonce, or the
   `Referrer-Policy` a module's own response set, for what that module
   imports, and `referrer` names the importing module, whose URL, the base URL
-  of an inline one, its `Referer` is made from. A JSON or a text module — `import data from './a.json' with
+  of an inline one, its `Referer` is made from.
+  A classic script's `import()`, its `eval`'s and the functions it makes,
+  resolves against the script's base URL and is fetched under its fetch
+  options, its nonce among them, whenever it runs: an inline one's base is
+  the document's as it was prepared, and one from a file is where its
+  response landed, as a module is. An event handler's and a string
+  timer's resolve against the document's base now, so a string timer's
+  `import()` does not take the base or the nonce of the script that set it.
+  A JSON or a text module — `import data from './a.json' with
 { type: 'json' }`, and `type: 'text'` (the Import Text proposal),
   statically or with `import()`, in a window or a worker — is asked for with
   `type: 'json'` or `'text'` as well, which `HtmlNetwork` asks for with the
@@ -1464,6 +1487,7 @@ since this component navigates nowhere by itself:
 | `popups`         | none                      | What a page's `window.open` reaches. See [Windows](#windows).                                                                                                                       |
 | `headers`        | none                      | The headers of the response the document came in, for what it says of itself: its `sandbox`, its `Cross-Origin-Opener-Policy`.                                                      |
 | `redirects`      | none                      | The responses that redirected it here, each `{ url, headers }`, whose policies count as much.                                                                                       |
+| `sentBy`         | none                      | The document that sent the window to this one, as `navigate` was handed it: a text directive scrolls only behind its user's activation. See [Text fragments](#text-fragments).      |
 | `popup`          | none                      | The window this document is shown in, where a page opened it.                                                                                                                       |
 | `close`          | nothing                   | A page closed the tab it is in, with `window.close()`.                                                                                                                              |
 | `reload`         | nothing                   | `location.reload()`.                                                                                                                                                                |
@@ -3237,6 +3261,8 @@ rectangle and nothing more, and something the page draws over the host
 does not cover it. A selection's direction is not the reader's to
 tell: one read back is forward.
 A selection from one tree into another — a shadow tree and the document, or two shadow trees — keeps its two points: `getComposedRanges()` answers them, each in a shadow tree not handed in taken to its host's tree, and the selection is drawn between them, while `getRangeAt(0)` is collapsed at the later one, as the Selection API has it.
+`caretPositionFromPoint` and `caretRangeFromPoint` answer where a press at the point would put the caret, from what is hit there first (CSSOM View 6): in a text field its own text, an offset into what it shows where its widget is mounted, and 0 for `caretRangeFromPoint`, as Firefox has both; a media element's place in its parent; a canvas, and what an inline drawing draws but its text, at 0; and the text nearest the point otherwise.
+A position in a shadow tree is its host's place in the host's parent, but where the tree holds one of the `shadowRoots` the page names, and a document with no window has no viewport to answer from, and answers null.
 `modify()` moves or extends the focus by a
 character or a word through the text the document draws, past white space
 it collapses and on from one element's text into the next's, as an arrow

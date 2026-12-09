@@ -81,6 +81,7 @@ import {
   parseTextDirectives,
   searchTextOf,
   splitFragment,
+  withoutFragmentDirective,
 } from './text-fragments.js';
 import type { TextDirective } from './text-fragments.js';
 import { compareDocumentPosition, findOne } from 'domutils';
@@ -1014,6 +1015,9 @@ export interface DocumentInteraction {
    *  (`HandleInternals.showSelection`). */
   showSelection(el: Element): void;
   controlSelection(el: Element): FieldSelection | null;
+  /** Where a press at a logical window point would put a text field's
+   *  caret (`Forms.indexAt`). */
+  controlIndexAt(el: Element, x: number, y: number): number | null;
   setControlSelection(el: Element, selection: FieldSelection): boolean;
   showPicker(el: Element): boolean;
   pickFiles(el: Element): void;
@@ -2089,6 +2093,13 @@ export class HtmlViewNode extends Node {
    *  (`fragmentShown`), with the document it went there in. */
   private _shownFragment: { document: Document; fragment: string } | null =
     null;
+  /** The `baseUrl` a document was handed with a fragment directive, and
+   *  that address without it (`_updateBase`). */
+  private _directiveUrl: {
+    document: Document;
+    url: string;
+    without: string;
+  } | null = null;
   /** Where the pointer last moved to, in logical window pixels, while it
    *  is over the document or what is mounted beside it
    *  (`defaultMouseMove`, `pointerBeside`). */
@@ -3564,7 +3575,21 @@ export class HtmlViewNode extends Node {
    * its text directives are sought in the document (`_seekTargetText`).
    */
   private _updateBase(changes?: readonly HtmlChange[]): void {
-    const url = this._props().baseUrl || null;
+    let url = this._props().baseUrl || null;
+    // the address a document's session keeps for it has no fragment
+    // directive (HTML, "remove the fragment directive"), and a host that
+    // follows its session hands that back for the document it handed the
+    // directive with: the same address, whose directive still stands. Taken
+    // for a new one, it was forgotten before the parse ended, and nothing
+    // was sought (WPT's scroll-to-text-fragment)
+    const doc = this._source.document;
+    const had = this._directiveUrl;
+    if (url && had?.document === doc && url === had.without) url = had.url;
+    else if (url) {
+      const without = withoutFragmentDirective(url);
+      this._directiveUrl =
+        without === url ? null : { document: doc, url, without };
+    } else this._directiveUrl = null;
     const hash = url ? url.indexOf('#') : -1;
     const given = url && hash >= 0 ? url.slice(0, hash) : url;
     const href = this._source.facts().base;

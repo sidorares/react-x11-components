@@ -11504,6 +11504,72 @@ export function installDom(
     }
     return null;
   };
+  /** The caret at a point of a document's viewport, as its node and
+   *  offset (`caretPositionFromPoint`, and `caretRangeFromPoint` where
+   *  `range` says): none for a document with no viewport (CSSOM View 6,
+   *  step 1), which is one with no window. */
+  const caretPointIn = (
+    doc: Any,
+    x: number,
+    y: number,
+    range: boolean,
+    roots: readonly Any[] = [],
+  ): [Any, number] | null => {
+    if (doc !== document && !windowOfDocument(doc)) return null;
+    const at = String(call('textAt', x, y, range ? 'range' : ''));
+    if (!at) return null;
+    const [id, said] = at.split(',');
+    let node = wrap(Number(id));
+    let offset = Number(said);
+    // out of each shadow tree it is in that holds none of the roots asked
+    // for, to its host's place in the host's parent (step 6)
+    const holds = (root: Any, inner: Any): boolean => {
+      for (
+        let n = inner;
+        n;
+        n = n instanceof ShadowRoot ? n.host : n.parentNode
+      ) {
+        if (n === root) return true;
+      }
+      return false;
+    };
+    while (node) {
+      const root = node.getRootNode();
+      if (!(root instanceof ShadowRoot)) break;
+      if (roots.some((inner) => holds(root, inner))) break;
+      const host = root.host;
+      const parent = host.parentNode;
+      if (!parent) return null;
+      offset = Array.prototype.indexOf.call(parent.childNodes, host);
+      node = parent;
+    }
+    return node ? [node, offset] : null;
+  };
+  /** `caretPositionFromPoint`'s options, a `CaretPositionFromPointOptions`
+   *  dictionary as Web IDL reads one: its `shadowRoots`, each a
+   *  `ShadowRoot`, or a TypeError. */
+  const caretShadowRoots = (options: Any): Any[] => {
+    const bad = (): TypeError =>
+      new TypeError(
+        "Failed to execute 'caretPositionFromPoint' on 'Document': The provided value is not of type 'CaretPositionFromPointOptions'.",
+      );
+    if (options === undefined || options === null) return [];
+    if (typeof options !== 'object' && typeof options !== 'function') {
+      throw bad();
+    }
+    const roots = options.shadowRoots;
+    if (roots === undefined) return [];
+    if (
+      roots === null ||
+      typeof roots !== 'object' ||
+      typeof roots[Symbol.iterator] !== 'function'
+    ) {
+      throw bad();
+    }
+    const out = [...roots];
+    if (!out.every((root) => root instanceof ShadowRoot)) throw bad();
+    return out;
+  };
   /** DocumentOrShadowRoot's `elementFromPoint` (CSSOM View 6): what is
    *  hit, retargeted against the document or shadow root asked. */
   const elementFromPointIn = (scope: Any, x: number, y: number): Any =>
@@ -32545,26 +32611,27 @@ export function installDom(
       return G.getSelection();
     }
     /** The boundary point nearest a point of the viewport's (CSSOM View
-     *  6): in the text the document draws there. */
+     *  6): where a press there would put the caret, which the host finds
+     *  from what is hit (`_caretOn`). Null for a document with no
+     *  viewport, one of no browsing context's. */
     caretPositionFromPoint(_x: Any, _y: Any): Any {
       const [x, y] = pointArgs('caretPositionFromPoint', 'Document', arguments);
-      const at = String(call('textAt', x, y));
-      if (!at) return null;
-      const [id, offset] = at.split(',');
-      const node = wrap(Number(id));
-      return node ? new CaretPosition(node, Number(offset)) : null;
+      // its options are optional, so no part of its length
+      const roots = caretShadowRoots(arguments[2]);
+      const at = caretPointIn(this, x, y, false, roots);
+      return at ? new CaretPosition(at[0], at[1]) : null;
     }
     // Chrome's, whose two are `optional long`s: 0 where missing, and
-    // where not finite
+    // where not finite; a text field is the range's node at 0
     caretRangeFromPoint(x: Any = 0, y: Any = 0): Any {
       const long = (v: Any): number => {
         const n = Math.trunc(Number(v ?? 0));
         return Number.isFinite(n) ? n : 0;
       };
-      const at = this.caretPositionFromPoint(long(x), long(y));
+      const at = caretPointIn(this, long(x), long(y), true);
       if (!at) return null;
       const range = this.createRange();
-      range.setStart(at.offsetNode, at.offset);
+      range.setStart(at[0], at[1]);
       return range;
     }
     /** `document.write`: what a script the parser met writes goes in after
@@ -62241,9 +62308,18 @@ export function installDom(
       // says, centred in view (URL Fragment Text Directives, 3.5.1, "scroll
       // a range into view": `block: center`), over where an initial target
       // put the page, which then moves it no more
-      const text = navigated ? wrap(Number(call('textFragment'))) : null;
+      // -1 where the document's policy keeps it at its top as it loads,
+      // which scrolls it to neither (Document Policy's `force-load-at-top`)
+      const found = navigated ? Number(call('textFragment')) : 0;
+      const text = found > 0 ? wrap(found) : null;
       if (text) text.scrollIntoView({ block: 'center', inline: 'nearest' });
-      else if (at.includes('#') && navigated && !G.scrollX && !G.scrollY) {
+      else if (
+        found >= 0 &&
+        at.includes('#') &&
+        navigated &&
+        !G.scrollX &&
+        !G.scrollY
+      ) {
         scrollToFragment(document, at);
       }
     } else if (state === 'complete') {

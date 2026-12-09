@@ -79,6 +79,8 @@ import type { Popup, PopupAsk } from './popups.js';
 import { arriveAt, forgetKept, liveSession, seedSession } from './session.js';
 import { openApart, slotFor, windowOps } from './popups.js';
 import type { WindowSlot } from './popups.js';
+import type { HtmlNavigationSource } from '../popups.js';
+import { documentPolicyAsks } from '../speculate.js';
 import { openerPolicyOf, type DocumentHop, type OpenerPolicy } from './coop.js';
 import {
   agentClusterOf,
@@ -147,6 +149,8 @@ export interface ScriptsOptions extends Omit<
   redirects?: DocumentHop[];
   /** It came from a prefetch (`HtmlScripts.prefetched`). */
   prefetched?: boolean;
+  /** The document that sent the window to it (`HtmlScripts.sentBy`). */
+  sentBy?: HtmlNavigationSource;
   /** A script ran past the timeout and was stopped. */
   onTimeout(): void;
   /** How long a script's own code may run in a task before it is
@@ -372,6 +376,21 @@ export class ScriptRunner {
       _link?.parent.host.top,
     );
     this.host.arrival = arrival;
+    // what may scroll it to a text directive in its URL as it loads (URL
+    // Fragment Text Directives, 3.5.4): what the document that planned the
+    // navigation here handed it, or the one that sent its window here — a
+    // window's opener, or the document a tab was opened from — or nothing,
+    // the host's own navigation
+    const sentBy = popup?.source ?? _options.sentBy;
+    const sent =
+      arrival?.textDirective ??
+      (sentBy ? { user: sentBy.user, initiator: sentBy.origin } : null);
+    this.host.textDirective = {
+      user: sent?.user ?? true,
+      initiator: sent?.initiator ?? null,
+      alone: !slot?.opener,
+      atTop: documentPolicyAsks(headers, 'force-load-at-top'),
+    };
     const modified = headers.find(([k]) => k.toLowerCase() === 'last-modified');
     if (modified) this.host.lastModified = Date.parse(modified[1]);
     const refresh = headers.find(([k]) => k.toLowerCase() === 'refresh');
@@ -518,7 +537,7 @@ export class ScriptRunner {
             },
         );
       },
-      base: () => this.host.url,
+      base: () => this.host.documentBaseUrl(),
       entered: holdAnimationClock,
       left: releaseAnimationClock,
       // kept frozen with too much waiting
@@ -1257,12 +1276,15 @@ export class ScriptRunner {
       if (!this._preparedLater(request, prepare)) prepare();
     }
     if (request.src) {
+      queued.base = request.src;
       queued.source = request.src.startsWith('blob:')
         ? Promise.resolve(this._blobSource(request.src))
         : this._scriptFrom(request.src, request.element, module).then(
             (judged) => {
               queued.muted = judged?.muted ?? false;
               queued.policy = judged?.policy;
+              // a script's base URL is where its response landed
+              if (judged) queued.base = judged.url;
               return judged && judged.text;
             },
           );
@@ -2004,6 +2026,7 @@ export class ScriptRunner {
           element: request.element,
           policy: queued.policy ?? '',
         } satisfies ModuleOptions,
+        queued.base,
       );
       return;
     }
@@ -2041,6 +2064,14 @@ export class ScriptRunner {
         element,
         queued.muted,
         request.src ? null : inlineAt(request.element),
+        undefined,
+        {
+          url: queued.base,
+          options: {
+            element: request.element,
+            policy: queued.policy ?? '',
+          } satisfies ModuleOptions,
+        },
       );
     } finally {
       if (request.src) this.host.ignoreWrites--;
