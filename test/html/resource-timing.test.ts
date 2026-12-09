@@ -13,6 +13,7 @@ import type { ResourceRequest } from '../../src/html/index.js';
 import {
   contentEncodingOf,
   minimizedMimeType,
+  navigationFields,
   resourceEntry,
 } from '../../src/html/resource-timing.js';
 import type { ResourceClock } from '../../src/html/resource-timing.js';
@@ -187,6 +188,46 @@ nodeTest('only a fetch over HTTP makes an entry', () => {
     null,
   );
 });
+
+nodeTest(
+  'a navigation entry tells of its own response, and of its redirects only where all are of its origin',
+  () => {
+    const hop = (url: string, sent: number, status: number) => ({
+      url,
+      sent,
+      answered: sent + 5,
+      status,
+      headers: [] as [string, string][],
+    });
+    const clock = (first: string): ResourceClock => ({
+      start: 2,
+      hops: [hop(first, 3, 302), hop(`${ORIGIN}/page`, 10, 200)],
+      end: 20,
+      bytes: 50,
+    });
+    const own = navigationFields(clock(`${ORIGIN}/old`), ORIGIN)!;
+    assert.deepEqual(
+      [own.redirectCount, own.redirectStart, own.redirectEnd],
+      [1, 2, 8],
+    );
+    assert.deepEqual(
+      [own.fetchStart, own.requestStart, own.responseStart, own.responseEnd],
+      [10, 10, 15, 20],
+    );
+    assert.equal(own.nextHopProtocol, 'http/1.1');
+    assert.equal(own.encodedBodySize, 50);
+    assert.ok(own.transferSize > own.encodedBodySize);
+    // one through another origin: its own response all the same, and none
+    // of the redirect
+    const away = navigationFields(clock('https://other.test/old'), ORIGIN)!;
+    assert.deepEqual(
+      [away.redirectCount, away.redirectStart, away.redirectEnd],
+      [0, 0, 0],
+    );
+    assert.equal(away.responseStart, 15);
+    assert.equal(navigationFields({ start: 1, hops: [] }, ORIGIN), null);
+  },
+);
 
 nodeTest('a type is minimized as Fetch has it', () => {
   const of = (value: string) => minimizedMimeType([['content-type', value]]);

@@ -3968,6 +3968,8 @@ export class HtmlViewNode extends Node {
     if (!this._props().onImage) return;
     const chooses = choosesSource(el);
     if (chooses && inDocument(el, this._source.document)) {
+      // `_update` chooses for it now, whatever it was due out of the document
+      this._imagesDue.delete(el);
       this._imagesOwed.add(el);
       return;
     }
@@ -4354,6 +4356,33 @@ export class HtmlViewNode extends Node {
       src: corsOfKey(this._imageShown.get(el) ?? '').url,
       response: url ? this._resources.response(url) : null,
     };
+  }
+
+  /**
+   * The URL "update the image data" selects for an `<img>` now, as the
+   * current request's (HTML 4.8.4.3.4), which `currentSrc` reads once the
+   * update's microtask has run: its `src`, or the source its `srcset` or
+   * its `<picture>` chooses — the one chosen, where nothing has changed
+   * since, and else what would be, which chooses nothing (`speculate`), so
+   * what is drawn is as `_update` chooses it. '' where it selects none,
+   * and for a lazy image that waits for the viewport, whose request is not
+   * made, as Chrome has it: HTML sets its URL all the same.
+   */
+  imageSelected(el: Element): string {
+    const keyed = (url: string | null | undefined): string =>
+      !url ||
+      ((this._props().scripting ?? false) &&
+        loadsLazily(el) &&
+        this._resources.state(url) === null)
+        ? ''
+        : corsOfKey(this._resources.keyOf(url)).url;
+    if (!choosesSource(el)) return keyed(imageUrlOf(el));
+    const owed = this._imagesOwed.has(el) || this._imagesDue.has(el);
+    const chosen = owed ? undefined : this._images.chosen(el);
+    if (chosen !== undefined) return keyed(chosen?.url);
+    const width = this._laidOutWidth > 0 ? this._laidOutWidth : this.abs.width;
+    const env = this._sourceEnv(width || 1, this._viewportHeight());
+    return keyed(this._images.speculate(el, env));
   }
 
   /**

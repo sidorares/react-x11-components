@@ -206,6 +206,66 @@ test('an image the document has is there as it is asked for, and still heard of 
   assert.deepEqual(await logged(page, 2), ['here true 10 a.png', 'load']);
 });
 
+test('currentSrc is what an update selected from the microtask it runs in, an <img> put in a <picture> among them', async () => {
+  // WPT's current-request-microtask and img-picture-ancestor: a relevant
+  // mutation's update runs a microtask on (HTML 4.8.4.3.4), and a page's
+  // microtask queued after the change runs after it
+  const page = await show(
+    '<script>var picture = document.createElement("picture");' +
+      'var no = document.createElement("source");' +
+      'no.media = "not all"; no.srcset = "a.png";' +
+      'var yes = document.createElement("source");' +
+      'yes.media = "all"; yes.srcset = "b.png";' +
+      'picture.append(no, yes);' +
+      'var img = document.createElement("img"); img.src = "c.png";' +
+      'var shown = function () {' +
+      '  return "[" + img.currentSrc.split("/").pop() + "]"; };' +
+      'log("set", shown());' +
+      'queueMicrotask(function () {' +
+      '  log("run", shown());' +
+      '  picture.append(img); log("put", shown());' +
+      '  queueMicrotask(function () { log("chosen", shown()); });' +
+      '});</script>',
+    { 'a.png': RED_PNG, 'b.png': RED_PNG, 'c.png': RED_PNG },
+  );
+  assert.deepEqual(await logged(page, 4), [
+    'set []',
+    'run [c.png]',
+    'put [c.png]',
+    'chosen [b.png]',
+  ]);
+});
+
+test("of two changes to an <img> in one task, only the last one's update reads what it selects", async () => {
+  // WPT's current-request-microtask-002: an update started after another
+  // takes its place (HTML 4.8.4.3.4)
+  const page = await show(
+    '<script>var img = new Image();' +
+      'var shown = function () {' +
+      '  return "[" + img.currentSrc.split("/").pop() + "]"; };' +
+      'img.src = "a.png";' +
+      'queueMicrotask(function () { log("between", shown()); });' +
+      'img.srcset = "b.png";' +
+      'queueMicrotask(function () { log("after", shown()); });</script>',
+    { 'a.png': RED_PNG, 'b.png': RED_PNG },
+  );
+  assert.deepEqual(await logged(page, 2), ['between []', 'after [b.png]']);
+});
+
+test('currentSrc is no URL at once where an <img> has no src left to select', async () => {
+  // WPT's remove-attribute-src, as the three engines clear it
+  const page = await show(
+    '<script>var i = new Image();' +
+      'i.onload = function () {' +
+      '  log("here", i.currentSrc.slice(-5));' +
+      '  i.removeAttribute("src"); log("gone", "[" + i.currentSrc + "]");' +
+      '};' +
+      'i.src = "a.png";</script>',
+    { 'a.png': RED_PNG },
+  );
+  assert.deepEqual(await logged(page, 2), ['here a.png', 'gone []']);
+});
+
 test('bytes that decode to nothing are an error: the test a page makes for a format', async () => {
   const page = await show(
     '<script>var i = new Image();' +

@@ -5354,6 +5354,16 @@ made before `send()` returns (`_syncRequest`), which a full buffer is told
 of a task later, as `setResourceTimingBufferSize` leaves what waits in the
 secondary buffer to the full event's end (`fireFull`).
 
+**A navigation entry's fetch is the host's to time**
+(`HtmlScripts.navigationTiming`, `navigationFields`): the clock
+`HtmlNetwork.document` stamps a hop at a time, read by the host's
+`navigationTiming` op as a resource timing entry of the final response,
+with the redirects before it counted and timed only where every one was of
+the document's origin. Asked again as the parse and the load get where they
+go (`fetchTimed`), since a body may still be arriving as the realm starts.
+**A frame's realm is handed none of the page's** (`frames.ts`), as it is
+handed none of the page's `headers`, or its entry tells of the page's fetch.
+
 **A preload the host fetches is the document's preloaded resource, taken
 once** (`_preloads`, `_takePreload`, HTML 4.6.7.12): an `as=fetch` or
 `as=track` preload is a potential-CORS request by its `crossorigin`, timed
@@ -6181,6 +6191,22 @@ closes a way out a DOM binding opens by accident:
   (`isImage`): its `src` is asked for and told as an `<img>`'s, and its
   `type` coming to `image` asks for it, so **anything that tells an image's
   outcome asks `isImage`**, never `name === 'img'`.
+- **`currentSrc` is what "update the image data" selected, a microtask
+  after the change that ran it** (HTML 4.8.4.3.4; `__imageUpdate`,
+  `imageSelected`). The host tells the page's realm of each relevant
+  mutation (4.8.4.3.8) as it happens (`_imageUpdateOwed`), and the realm
+  holds what `currentSrc` last read until a microtask of its own, queued
+  then, reads it again: so a page's microtask queued after the change finds
+  the new URL, and one queued before it the old. A `src` the store has, and
+  no `src` at all, are told at once, as the update sets them before it
+  awaits a stable state. **Anything new that is a relevant mutation of an
+  `<img>` calls `_imageUpdateOwed` beside its `askImage`**, and a child put
+  into or taken out of a `<picture>` is one for the `<img>`s it changes
+  (`_pictureMutated`): an `<img>` that comes or goes, and every `<img>`
+  after a `<source>` that does. What is selected is HTML's, the URL while
+  it is on its way as Firefox has it, but for a lazy image that waits for
+  the viewport, which reads `''` as in Chrome, since its request is not
+  made.
 - **A `<link rel=preload>` a script puts in is asked for, to hear `load` or
   `error`** (`_preloadLink`), and for no more: what it fetched goes through the
   network's cache to whatever asks next. `as=style`, `image`, `script` and
@@ -6228,7 +6254,10 @@ closes a way out a DOM binding opens by accident:
   `Uint8Array` method. And `mediaSync` is what tells the host the flags
   `:seeking`, `:buffering` and `:stalled` read, so **anything new that
   changes a media element's paused, network or ready state, its seek or
-  its stall calls it**.
+  its stall calls it**. The fetch is a resource timing entry of the
+  element's, its local name the initiator type, told as the fetch ends
+  however it ends (`timeIt`): it calls the fetch seam itself, not
+  `_fetchFor`, so its one hop is stamped on the final response.
 - **A module is linked once and evaluated once** (`_linked`, `_evaluated`),
   however many `import()`s wait on it — the runtime allows each only once,
   and two concurrent imports handed a module mid-evaluation read its
@@ -7128,7 +7157,7 @@ closes a way out a DOM binding opens by accident:
   source `ImageSources` chose, which carry the mode, and never by its `src`,
   or it reads another request's answer. And **a key with a mode in it never
   reaches a host or a page**: the store asks for the URL with `cors`, and
-  `imageState` answers `currentSrc` without it.
+  `imageSelected` answers `currentSrc` without it.
   **A `url()`'s request URL modifiers ride in the same key**
   (`requestKeyed`): its CORS mode, its referrer policy and its integrity
   metadata, each after a mark of its own, which the store asks the host by

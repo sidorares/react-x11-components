@@ -195,3 +195,23 @@ test("the document's load waits for a media element still choosing its source", 
   );
   assert.deepEqual(told, [true, 3]);
 });
+
+test('what a media element fetches is a resource timing entry of its own name, once the fetch is over, a failed one too', async () => {
+  const entries = await page(
+    `<script>${OUT}
+       new PerformanceObserver(function () {}).observe({ type: 'resource' });
+       var v = document.createElement('video'); v.src = 'clip.mp4'; document.body.append(v);
+       var a = document.createElement('audio'); a.src = 'broken.mp4'; document.body.append(a);
+       var n = 0;
+       function done() { if (++n < 2) return; setTimeout(function () {
+         out(performance.getEntriesByType('resource').map(function (e) {
+           return [e.name.split('/').pop(), e.initiatorType, e.responseStatus, e.encodedBodySize > 0];
+         }).sort());
+       }, 20); }
+       v.onloadedmetadata = done; a.onerror = done;</script>`,
+  );
+  assert.deepEqual(entries, [
+    ['broken.mp4', 'audio', 404, false],
+    ['clip.mp4', 'video', 200, true],
+  ]);
+});

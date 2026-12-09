@@ -265,8 +265,18 @@ when:
   `back_forward` for a step through the history, and `navigate` for
   anything else. Its `domInteractive`, `domContentLoadedEvent…`,
   `domComplete` and `loadEvent…` are when its parse and its load got
-  there. The network's times and sizes are 0, since no host says them. A
-  frame whose document has no realm of its own has a `performance` of its
+  there.
+  Its fetch's times and sizes are what the host timed the fetch that
+  brought the document at (`HtmlScripts.navigationTiming`, which
+  `HtmlNetwork`'s `document` and `html` answer as `timing`), read as a
+  resource timing entry's are; its redirects are counted and timed only
+  where every one was of the document's origin.
+  A host that says nothing leaves them 0, and so does a frame's document,
+  which no host fetch of the page's is.
+  `performance.timing` is the one legacy `PerformanceTiming`, each time the
+  entry's since the epoch, and `performance.toJSON()` holds it and
+  `performance.navigation` by their own `toJSON`.
+  A frame whose document has no realm of its own has a `performance` of its
   own, whose navigation entry is its document's and whose marks and
   measures are the page's.
 - **What a document fetches over HTTP is a resource timing entry**
@@ -275,8 +285,10 @@ when:
   request's there as `send()` returns — for a dedicated worker's own script,
   in the document that made it, for what a worker's `importScripts` fetched,
   in the worker's, for each
-  image, stylesheet, font and script its host fetched for it, and for the
-  document each `<iframe>`, `<frame>`, `<object>` and `<embed>` it holds was
+  image, stylesheet, font and script its host fetched for it, for each
+  source a `<video>` or an `<audio>` loaded its metadata from, its initiator
+  type the element's name, and for the document each `<iframe>`, `<frame>`,
+  `<object>` and `<embed>` it holds was
   sent to by its own attribute, told once that document's body is in, in
   `performance.getEntriesByType("resource")` and to a `PerformanceObserver`
   of `resource`. The buffer is 250 entries until
@@ -3557,9 +3569,14 @@ host declined it, on an image in the document and on one in no document —
 `new Image()`, a copy, what `innerHTML` made on an element of its own — so a
 preload, and the test a page makes for a format, finish. Until then
 `complete` is false; once it has come `naturalWidth` and `naturalHeight` are
-its size at the density it was chosen at, `currentSrc` is the URL it asked
-for, and `decode()` resolves, or rejects with an `EncodingError` where there
-is nothing to show. Which image is `onResource`'s to answer as ever: an
+its size at the density it was chosen at, and `decode()` resolves, or rejects
+with an `EncodingError` where there is nothing to show.
+`currentSrc` is the URL its `src`, its `srcset` or its `<picture>` selects,
+from a microtask after the change that selected it, as HTML has it: a
+microtask a page queues after setting a `src`, or after putting the `<img>`
+in a `<picture>`, reads the new URL, while the image is on its way as well,
+as in Firefox, where Chrome answers nothing until it has come.
+An image the document has already, and no `src` at all, read at once. Which image is `onResource`'s to answer as ever: an
 image out of the document is asked for like any other, with its `<img>` the
 request's `element`, and the document's `load` waits for it, as HTML has
 it. Setting a `src` to what it was loads it again, and of two set in one

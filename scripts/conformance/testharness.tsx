@@ -98,6 +98,7 @@ import type {
   HtmlPopups,
   HtmlProps,
   HtmlScripts,
+  ResourceClock,
   ResourceRequest,
 } from '../../src/html/index.js';
 import './wpt-hosts.js';
@@ -298,6 +299,8 @@ interface Loaded {
   headers?: [string, string][];
   redirects?: HtmlDocumentHop[];
   prefetched?: boolean;
+  /** What its fetch was timed at, for its navigation entry. */
+  timing?: ResourceClock;
   /** The document that sent the window to it (`HtmlScripts.sentBy`). */
   sentBy?: HtmlNavigationSource;
 }
@@ -608,7 +611,17 @@ function Tab(props: {
     source?: HtmlNavigationSource,
   ) => {
     // a document of no response, as a browser makes one itself
-    const blank = {
+    const blank: {
+      source: string;
+      url: string;
+      status: number;
+      type: string;
+      charset: string;
+      headers: [string, string][];
+      redirects: HtmlDocumentHop[];
+      prefetched: boolean;
+      timing?: ResourceClock;
+    } = {
       source: '',
       url,
       status: 200,
@@ -651,6 +664,7 @@ function Tab(props: {
                 headers: doc.headers,
                 redirects: doc.redirects,
                 prefetched: doc.prefetched,
+                timing: doc.timing,
                 sentBy: source,
               },
               number,
@@ -727,6 +741,7 @@ function Tab(props: {
       headers: doc.headers,
       redirects: doc.redirects,
       prefetched: doc.prefetched,
+      ...(doc.timing && { navigationTiming: doc.timing }),
       sentBy: doc.sentBy,
       // WPT's `.any.serviceworker.html` variants register their tests' worker
       serviceWorkers: network.serviceWorkers ?? false,
@@ -1430,6 +1445,7 @@ async function render(
         headers: doc.headers,
         redirects: doc.redirects,
         prefetched: doc.prefetched,
+        timing: doc.timing,
       },
       network,
       page,
@@ -1688,6 +1704,7 @@ async function runTestharness(test: string, source: string): Promise<Outcome> {
         headers: doc.headers,
         redirects: doc.redirects,
         prefetched: doc.prefetched,
+        timing: doc.timing,
       },
       network,
       page,
