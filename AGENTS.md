@@ -11987,8 +11987,11 @@ box was moved by is cleared for every box the layout visits
 it no longer has.
 And **a box drawn through a matrix reaches its scroll container where the
 matrix draws it** (`reachOf`): by its border box and all it holds, mapped
-through `placedMatrix`, since a turn, a scale or a skew moves no box. What
-is kept of how far a container reaches (`extentOf`) is forgotten only by a
+through `placedMatrix`, since a turn, a scale or a skew moves no box. In a
+vertical scroller's frame too (`subtreeBounds`), where the matrix is in the
+frame's axes (`turnTransforms`), and a vertical flex scroller's origin is
+read from the flex box its frame is (`endOrigins`), since the root is a
+block around it. What is kept of how far a container reaches (`extentOf`) is forgotten only by a
 layout, so **anything new that changes a transform without one calls
 `forgetExtentsAround`**, as a restyle in place does, or `scrollWidth` reads
 where the box was drawn before.
@@ -12183,6 +12186,13 @@ things are load-bearing.
   that reads such a box's sides or sizes for the page turns them back**
   (`pageSides`, as `getComputedStyle` does; a widget's rect through the
   frame's matrix, as `controlRectsOf` does).
+  Its own transforms are turned with it (`turnTransforms`): the frame draws
+  the box through its turn, so a transform kept as written moved and
+  scaled the box along the page's other axis. Each function is rewritten
+  as the one the turn makes of it, never wrapped in the turn and its
+  inverse, since a percentage in a translation has to stay of the side of
+  the box it was of. **Anything new a style holds that moves or scales a
+  box along a physical axis is turned there too.**
 - **The gate is the tree's** (`BoxTree.vertical`, set by the builder):
   `framed.any` is set from it as a layout, a paint or an anchor walk of a
   tree begins (`layoutDocument`, `paintDocument`, `paintCapture`,
