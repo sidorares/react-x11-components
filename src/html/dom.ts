@@ -3299,9 +3299,10 @@ const FACT_TAGS = new Set([
 ]);
 
 /**
- * Whether a change can change what `HtmlSource.facts` finds: one to the
- * tree's shape, a shadow tree attached, the text of a sheet or a title,
- * and an attribute of an element the scan reads one of. Anything new
+ * Whether a change can change what `HtmlSource.facts` finds: a child put
+ * in or taken out that is or holds what the scan reads (`holdsFacts`), a
+ * shadow tree attached, the text of a sheet or a title, and an attribute
+ * of an element the scan reads one of. Anything new
  * `scanElements` reads joins `FACT_TAGS`, or what reads it here, or a
  * script's change to it leaves the document's sheets, scripts or images
  * as they were.
@@ -3309,7 +3310,15 @@ const FACT_TAGS = new Set([
 function changesFacts(changes: readonly HtmlChange[]): boolean {
   for (const change of changes) {
     if (change.type === 'attributes') {
-      if (FACT_TAGS.has(tagOf(change.target))) return true;
+      const tag = tagOf(change.target);
+      // of an `<input>`, what makes it an image button: a checkbox ticked,
+      // told as its `checked`, scanned the whole document at each tick
+      if (tag === 'input') {
+        const name = change.attributeName.toLowerCase();
+        if (name === 'type' || name === 'src') return true;
+        continue;
+      }
+      if (FACT_TAGS.has(tag)) return true;
       continue;
     }
     if (change.type === 'characterData') {
@@ -3319,7 +3328,34 @@ function changesFacts(changes: readonly HtmlChange[]): boolean {
       }
       continue;
     }
+    // a child put in or taken out holds nothing the scan reads, nor does
+    // its parent read its text: a list a page's script fills, a row at a
+    // time, scanned the whole document at each (TodoMVC's, Speedometer's)
+    if (
+      change.type === 'childList' &&
+      !(isElement(change.target) && FACT_TEXT.has(tagOf(change.target))) &&
+      !change.addedNodes.some(holdsFacts) &&
+      !change.removedNodes.some(holdsFacts)
+    ) {
+      continue;
+    }
     return true;
+  }
+  return false;
+}
+
+/** Whether a node, or what is in it, is anything `scanElements` reads: an
+ *  element of `FACT_TAGS`, a `<picture>`'s `<source>`, a shadow host. */
+function holdsFacts(node: AnyNode): boolean {
+  if (!isElement(node)) return false;
+  const stack: Element[] = [node];
+  while (stack.length) {
+    const el = stack.pop()!;
+    const tag = tagOf(el);
+    if (FACT_TAGS.has(tag) || tag === 'source' || SHADOW_ROOTS.has(el)) {
+      return true;
+    }
+    for (const child of el.children) if (isElement(child)) stack.push(child);
   }
   return false;
 }
