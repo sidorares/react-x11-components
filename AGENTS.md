@@ -5519,8 +5519,9 @@ preload scanner. From each script the parse waits at, and on into what a
 stream adds while it waits, htmlparser2's tokenizer reads the input
 (`HtmlSource.unread`), builds no tree, and finds stand-ins for the
 elements the parse will make — an `<img>` (in a stand-in `<picture>` with
-the sources before it), a `<video poster>`, an image `<input>`, a `<link>`
-and a `<script>` — each with the `<base href>`, the `<meta name=referrer>`
+the sources before it), a `<video poster>`, an image `<input>`, a `<link>`,
+a `<script>` and a `<style>`'s `@import`s (`Speculated.imported`, read with
+the cascade's `importHead` as the `<style>` closes) — each with the `<base href>`, the `<meta name=referrer>`
 and the `<meta http-equiv=Content-Security-Policy>` it met before it. WPT
 writes its cases after a script it holds and a `document.write('<plaintext>')`,
 so only the scan ever sees them. Five things are load-bearing.

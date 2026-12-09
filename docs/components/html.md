@@ -6282,7 +6282,11 @@ It asks only for what the parse would, and as it would:
 - an `<img>`, the candidate its `srcset` or its `<picture>` chooses, and not
   one that loads lazily;
 - a `<video poster>` and an image `<input>`;
-- a `<link rel=stylesheet>`, and a `<link rel=preload as=style>`;
+- a `<link rel=stylesheet>`, and a `<link rel=preload as=style>`, but not a
+  sheet that styles nothing as it is, of `media=print` or an alternate one,
+  which the parse asks for once it gets there;
+- a sheet a `<style>` imports in the `@import`s it opens with, read as the
+  cascade reads them, with the `<style>` the element that asks;
 - a `<script src>` of a type that runs, and no `nomodule` one.
 
 Each goes by the first `<base href>` before it, and the `<meta name=referrer>`
