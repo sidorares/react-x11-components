@@ -6069,6 +6069,20 @@ The order is HTML's and UI Events', and three places in it are worth knowing:
   request and no resource timing entry of its own, as every browser does.
   A preload with no `crossorigin` is `no-cors`, so a default `fetch()`, which
   is CORS, does not take it.
+- **A `<link rel=preload as=script>` or `as=font` is taken by what it
+  preloads**, where scripts run: the script, or the face, of the same URL
+  and mode is answered with what the preload fetched, and asks the host for
+  nothing and makes no resource timing entry of its own.
+  A preload's mode is its `crossorigin`, `no-cors` where it has none, and a
+  font is `anonymous` CORS whatever asks for it, so a font preload with no
+  `crossorigin` is taken by nothing, as in Firefox; Chrome's counts differ in
+  WPT's preload-resource-match only because it asks for no font an empty
+  element names.
+  A request that names other integrity than the preload's makes its own.
+  A preload whose body fails its `integrity`, or whose host answered nothing,
+  is a network error to what takes it as well, which asks again for nothing.
+  What the speculative parse asked for and came to nothing is no preload, and
+  the element asks for its own.
 - **A `<link rel=prefetch>` a script puts in is the document's own
   request**, sent as a `fetch` is, no-cors, and held to its policies at
   each hop, and told by its `load` or its `error`. WPT's security-features

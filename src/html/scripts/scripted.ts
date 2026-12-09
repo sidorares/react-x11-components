@@ -43,8 +43,10 @@ import type {
 import type { ResourceAsker, ResourceCors } from '../resources.js';
 import type { ValueModule } from './script-origin.js';
 import { decodeInEncoding, readyFor } from '../encoding.js';
+import { answeredBytes, sriMatches } from '../sri.js';
+import { originOf } from './fetch-hops.js';
 import { fireDomEvent } from '../dom-events.js';
-import { scriptTypeOf, tagOf } from '../dom.js';
+import { preloadCors, scriptTypeOf, tagOf } from '../dom.js';
 import type { ResourceClock, ResourceContext } from '../resource-timing.js';
 import { HTML_USER_AGENT } from '../network.js';
 import type { HtmlServiceWorkers } from '../service-workers.js';
@@ -124,6 +126,55 @@ function initiatorOf(request: ResourceRequest): string {
     default:
       return 'css';
   }
+}
+
+/** Whether a request is a preload's: a `<link rel=preload>`'s, or what the
+ *  speculative parse found (`ResourceRequest.speculative`). */
+function isPreloadRequest(request: ResourceRequest): boolean {
+  if (request.speculative) return true;
+  const el = request.element;
+  return (
+    !!el &&
+    tagOf(el) === 'link' &&
+    /(?:^|[\t\n\f\r ])preload(?:[\t\n\f\r ]|$)/i.test(el.attribs.rel ?? '')
+  );
+}
+
+/**
+ * A script's or a font's preload key (HTML 4.6.7.12): its destination, its
+ * URL and its mode, which says its credentials mode as well. A preload's is
+ * what its `crossorigin` says, `no-cors` where it says nothing, whatever
+ * mode its host was asked in, since every font of another origin is asked
+ * for in CORS (`fontAllowed`); and a font is `anonymous` CORS whatever asks
+ * for it (CSS Fonts 4, 4.8.2), so a font preload with no `crossorigin` is
+ * taken by nothing. Null for anything else, which the store keeps by its
+ * URL (`ResourceStore`).
+ */
+function preloadKeyOf(request: ResourceRequest): string | null {
+  const { kind, element } = request;
+  if (kind !== 'script' && kind !== 'font') return null;
+  let mode: string;
+  if (isPreloadRequest(request) && element && tagOf(element) === 'link') {
+    mode = preloadCors(element) ?? 'no-cors';
+  } else {
+    mode = request.cors?.mode ?? (kind === 'font' ? 'anonymous' : 'no-cors');
+  }
+  return `${kind} ${request.url.split('#')[0]} ${mode}`;
+}
+
+/** Whether a URL is of the same origin as a base. */
+function sameOrigin(url: string, base: string | null | undefined): boolean {
+  return !base || originOf(url) === originOf(base);
+}
+
+/** The integrity metadata a request is to be held to: its element's
+ *  `integrity`, a preload's link's or a script's; none for a font. */
+function integrityOf(request: ResourceRequest): string {
+  const { element } = request;
+  if (!element || (request.kind === 'font' && !isPreloadRequest(request))) {
+    return '';
+  }
+  return (element.attribs.integrity ?? '').trim();
 }
 
 /**
@@ -848,6 +899,99 @@ export function useScriptedHtml(
   };
   const renderBlockingOf = (element: Element): boolean =>
     scripts.runner?.()?.host.rendersBlockedBy(element) ?? false;
+  /** The document's map of preloaded resources (HTML 4.6.7.12), of the
+   *  scripts and the fonts `<Html>` asks for itself: each by its preload key
+   *  until a request of the same key takes it (`preloaded`), with the
+   *  integrity metadata its link named. Its document is null until the
+   *  handle has one, which a speculative parse is ahead of: the map is that
+   *  document's once it does, and a new document's is a new map. */
+  const preloads = useRef<{
+    doc: object | null;
+    map: Map<
+      string,
+      { made: Promise<unknown>; integrity: string; speculative: boolean }
+    >;
+  } | null>(null);
+  /**
+   * A script's or a font's request, answered by a preload of its key the
+   * document made, which it takes, once (HTML 4.6.7.12, "consume a preloaded
+   * resource"): no fetch and no resource timing entry of its own, the
+   * preload's being the one. Only a request that names no integrity, or the
+   * preload's, takes it. A preload is kept for the request that takes it,
+   * and a second preload of the same key, the speculative parse's and then
+   * the element's, finds the first and leaves it there. One that came to
+   * nothing hands the request that takes it nothing, a network error as it
+   * is in HTML; one that threw leaves the request its own fetch.
+   */
+  const preloaded = async <T>(
+    request: ResourceRequest,
+    fetch: () => Promise<T>,
+  ): Promise<T> => {
+    const key = preloadKeyOf(request);
+    if (!key) return fetch();
+    const doc = handle.document;
+    let kept = preloads.current;
+    if (kept?.doc && doc && kept.doc !== doc) kept = preloads.current = null;
+    if (kept && !kept.doc && doc) kept.doc = doc;
+    const preload = isPreloadRequest(request);
+    if (!kept) {
+      if (!preload) return fetch();
+      kept = preloads.current = { doc, map: new Map() };
+    }
+    const { map } = kept;
+    const held = map.get(key);
+    if (held) {
+      // what the speculative parse asked for and came to nothing — refused
+      // until the realm is up, or by a policy — is no preload: the element,
+      // or what takes it, asks for its own
+      const own = async (): Promise<T> => {
+        if (map.get(key) === held) map.delete(key);
+        return preload ? preloaded(request, fetch) : fetch();
+      };
+      if (preload) {
+        if (!held.speculative) return held.made as Promise<T>;
+        return held.made.then((result) => (result ?? own()) as T, own);
+      }
+      const integrity = integrityOf(request);
+      if (integrity && integrity !== held.integrity) return fetch();
+      map.delete(key);
+      let result: T;
+      try {
+        result = (await held.made) as T;
+      } catch {
+        return fetch();
+      }
+      return result || !held.speculative ? result : fetch();
+    }
+    if (!preload) return fetch();
+    const integrity = integrityOf(request);
+    // what fails the link's `integrity` is a network error, to the link and
+    // to what takes it (SRI 3.3.5), and an opaque body fails any metadata
+    // that names a hash: a link of another origin with no `crossorigin`
+    const made = integrity
+      ? fetch().then(async (result) => {
+          const own =
+            !!preloadCors(request.element!) ||
+            sameOrigin(request.url, latest.current.props.baseUrl);
+          return result &&
+            (await sriMatches(integrity, answeredBytes(result), own))
+            ? result
+            : (null as T);
+        })
+      : fetch();
+    const speculative = !!request.speculative;
+    const entry = { made, integrity, speculative };
+    map.set(key, entry);
+    made.then(
+      (result) => {
+        if (!result && speculative && map.get(key) === entry) map.delete(key);
+      },
+      () => {
+        if (map.get(key) === entry) map.delete(key);
+      },
+    );
+    return made;
+  };
   const options: ScriptsOptions = {
     userAgent: config.userAgent ?? HTML_USER_AGENT,
     language: config.language ?? runtimeLanguage(),
@@ -900,19 +1044,17 @@ export function useScriptedHtml(
         // a module, imported or not, is UTF-8, whatever the response names
         // (HTML's "fetch a single module script")
         const utf8 = !!type || !element || scriptTypeOf(element) === 'module';
+        const request: ResourceRequest = {
+          url,
+          kind: 'script',
+          element: owner,
+          ...(cors ? { cors } : {}),
+          ...(type ? { type } : {}),
+          ...asker,
+        };
         return loadedScript(
-          await timedResource(
-            timingReport,
-            {
-              url,
-              kind: 'script',
-              element: owner,
-              ...(cors ? { cors } : {}),
-              ...(type ? { type } : {}),
-              ...asker,
-            },
-            ask,
-            renderBlockingOf,
+          await preloaded(request, () =>
+            timedResource(timingReport, request, ask, renderBlockingOf),
           ),
           charset,
           utf8,
@@ -1163,16 +1305,18 @@ export function useScriptedHtml(
           null) as Promise<ResourceResult | null> | null;
       }
       if (!request.url.startsWith('blob:')) {
-        return timedResource(
-          timingReport,
-          request,
-          (timed) =>
-            throughWorker(
-              scripts,
-              timed,
-              latest.current.props.onResource,
-            ) as Promise<ResourceResult | null>,
-          renderBlockingOf,
+        return preloaded(request, () =>
+          timedResource(
+            timingReport,
+            request,
+            (timed) =>
+              throughWorker(
+                scripts,
+                timed,
+                latest.current.props.onResource,
+              ) as Promise<ResourceResult | null>,
+            renderBlockingOf,
+          ),
         );
       }
       // a turn on, since this is asked from inside the page's own ops

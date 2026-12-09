@@ -649,6 +649,7 @@ import { inReadingOrder } from './reading.js';
 import type { BareField, ControlRect, CoverAnswer } from './controls.js';
 import { decodesImageType } from './image-types.js';
 import { ResourceStore } from './resources.js';
+import { answeredBytes, sriMatches } from './sri.js';
 import { AnimatedImage } from './animated.js';
 import type {
   AudioSource,
@@ -3866,10 +3867,22 @@ export class HtmlViewNode extends Node {
     } catch {
       answer = null;
     }
-    Promise.resolve(answer).then(
-      (result) => settle(!!result),
-      () => settle(false),
-    );
+    // a body that is not what the link's `integrity` says is a network
+    // error (SRI 3.3.5), as an opaque one is wherever it names a hash: a
+    // link of another origin with no `crossorigin` is `no-cors`
+    const integrity = attr(el, 'integrity') ?? '';
+    const eligible =
+      !!cors || !base || originOf(request.url) === originOf(base);
+    Promise.resolve(answer)
+      .then((result) =>
+        result && integrity
+          ? sriMatches(integrity, answeredBytes(result), eligible)
+          : !!result,
+      )
+      .then(
+        (ok) => settle(ok),
+        () => settle(false),
+      );
   }
 
   /** What a script's or a font's preload came to, as the store's states. */

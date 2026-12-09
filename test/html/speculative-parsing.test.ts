@@ -382,6 +382,10 @@ async function hosted(
         if (request.kind === 'stylesheet') {
           return { kind: 'stylesheet', text: '' };
         }
+        // a font named `-kept` as its bytes, any other as nothing
+        if (request.kind === 'font' && request.url.endsWith('-kept.woff2')) {
+          return { kind: 'font', bytes: new Uint8Array(4) };
+        }
         if (request.kind !== 'script' || request.speculative) return null;
         if (request.url === SLOW) {
           return options.held
@@ -535,6 +539,27 @@ test('a preload is asked for ahead of the parse as what it preloads', async () =
   ]);
   const font = doc.asked.find((r) => r.speculative && r.kind === 'font')!;
   assert.equal(font.cors?.mode, 'anonymous', 'by CORS, as its element says');
+});
+
+test('a preload read ahead is the element’s preload, which asks again only where the one read ahead came to nothing', async () => {
+  const held = new Held();
+  const doc = await hosted(
+    HEAD +
+      '<link rel=preload as=font href=a-kept.woff2 crossorigin>' +
+      '<link rel=preload as=font href=b.woff2 crossorigin>',
+    { held },
+  );
+  assert.deepEqual(doc.speculated().sort(), [
+    'font a-kept.woff2',
+    'font b.woff2',
+  ]);
+  await held.release(SLOW);
+  // one speculative ask refused, by a policy or before the realm is up,
+  // is no preload: the element asks for its own (HTML 4.6.7.12)
+  const own = doc.asked
+    .filter((r) => !r.speculative && r.kind === 'font')
+    .map((r) => r.url.split('/').pop());
+  assert.deepEqual(own, ['b.woff2']);
 });
 
 test('what the parse itself makes asks for what a preload preloads', async () => {
