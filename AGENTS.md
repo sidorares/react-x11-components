@@ -3992,6 +3992,13 @@ sought or sped up since the last frame stayed where that frame drew it until
 the next. It showed once a page whose scripts run was a document, its body a
 root a change could be built in. **Anything new that leaves a frame to a
 build makes the build reach what the frame would have.**
+But only what is due (`AnimationTimeline.due`): a page's task holds the
+clock, and an element none of whose animations' `next` has come, none
+sought and none a script's, comes out as the last sample left it.
+Speedometer's NewsSite steps force a layout fifty times in a task, and
+every footer link a colour transition ran on was styled again at each.
+**Anything new that can move an animation without the clock moving says
+so to `due`**, as a seek and a scroll's timeline do.
 
 **A build for such a change builds the subtrees it reached, and the
 layout after it keeps the blocks it did not** (`buildSubtrees`,

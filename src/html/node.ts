@@ -6942,7 +6942,7 @@ export class HtmlViewNode extends Node {
                 this._animating()
                   ? new Set([
                       ...seeds,
-                      ...this._animationReach(this._tree!).reach,
+                      ...this._animationReach(this._tree!, false).reach,
                     ])
                   : seeds,
                 always,
@@ -16511,7 +16511,13 @@ export class HtmlViewNode extends Node {
    * item's, which a restyle in place leaves as it was built, so a frame
    * builds the item again.
    */
-  private _animationReach(tree: BoxTree): {
+  private _animationReach(
+    tree: BoxTree,
+    /** Whether an element none of whose animations is due (`due`) is
+     *  reached too: not by a build, whose styles are where the last sample
+     *  left them, at the clock the build is at. */
+    notDue = true,
+  ): {
     reach: Set<Element>;
     generated: boolean;
     markers: Set<Element>;
@@ -16535,6 +16541,7 @@ export class HtmlViewNode extends Node {
         this._timeline.dropScripts(element);
         continue;
       }
+      if (!notDue && !this._timeline.due(element)) continue;
       if (targets.includes('marker')) markers.add(element);
       generated ||= pseudo;
       // and, where what changes is not inherited, the children that take

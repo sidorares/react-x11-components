@@ -62,6 +62,7 @@ import { SpriteStore } from '../../src/html/surfaces.js';
 import { Html } from '../../src/index.js';
 import { holdClock } from '../held-clock.js';
 import { shadowRootOf } from '../../src/html/dom.js';
+import type { Element } from 'domhandler';
 import {
   FONTS,
   boxOf,
@@ -5701,4 +5702,75 @@ test('a matrix that cannot be taken apart is a step, and accumulated onto is rep
     ),
     `${space[0].solid}`,
   );
+});
+
+test('a layout a page forces again and again in one task styles no element whose transition is not due, and the transition goes on to its end', async (t) => {
+  // A page's task holds the clock, so nothing a transition makes of an
+  // element moves until the task is over. Speedometer's NewsSite steps
+  // open and close a menu fifty times in one task, forcing a layout at
+  // each, and every link a transition ran on was styled again at each.
+  const links = Array.from({ length: 8 }, (_, i) => `<a>${i}</a>`).join('');
+  const doc = await running(
+    t,
+    '<style>.links a { color: #000000; transition: color 400ms linear }' +
+      ' .links.red a { color: #ff0000 } .menu { display: none }' +
+      ' #t:checked ~ .menu { display: block }</style>' +
+      '<header><nav><input type="checkbox" id="t">' +
+      '<ul class="menu"><li>m</li></ul></nav></header>' +
+      `<footer><div class="links" id="l">${links}</div></footer>`,
+  );
+  const el = doc.el;
+  const linksEl = findById(el.document, 'l')!;
+  const toggle = findById(el.document, 't')!;
+  linksEl.attribs.class = 'links red';
+  el.touchDocument([
+    {
+      type: 'attributes',
+      target: linksEl,
+      attributeName: 'class',
+      oldValue: 'links',
+    },
+  ]);
+  await doc.at(100);
+  const mid = doc.style('l');
+  const cascade = (el as unknown as { _cascade: Record<string, unknown> })
+    ._cascade;
+  const compute = cascade._computeStyle as (...args: unknown[]) => unknown;
+  const styled: string[] = [];
+  cascade._computeStyle = function (this: unknown, ...args: unknown[]) {
+    styled.push((args[0] as Element).name);
+    return compute.apply(this, args);
+  };
+  try {
+    for (let i = 0; i < 6; i += 1) {
+      const was = 'checked' in toggle.attribs ? '' : null;
+      if (was === null) toggle.attribs.checked = '';
+      else delete toggle.attribs.checked;
+      el.touchDocument([
+        {
+          type: 'attributes',
+          target: toggle,
+          attributeName: 'checked',
+          oldValue: was,
+        },
+      ]);
+      el.elementRect(toggle);
+    }
+  } finally {
+    delete cascade._computeStyle;
+  }
+  assert.ok(
+    !styled.includes('a'),
+    `a link not due was styled: ${styled.join(',')}`,
+  );
+  assert.ok(styled.includes('li'), 'the menu was built');
+  assert.deepStrictEqual(doc.style('l'), mid);
+  // and it runs on once the clock does
+  await doc.at(300);
+  const a = el.document && findById(el.document, 'l')!.children[0];
+  const now = el.computedStyle(a as Element)!.color;
+  assert.notStrictEqual(now, 'rgb(0, 0, 0)');
+  assert.notStrictEqual(now, 'rgb(255, 0, 0)');
+  await doc.at(600);
+  assert.strictEqual(el.computedStyle(a as Element)!.color, 'rgb(255, 0, 0)');
 });
