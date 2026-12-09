@@ -236,6 +236,22 @@ test('currentSrc is what an update selected from the microtask it runs in, an <i
   ]);
 });
 
+test("of two changes to an <img> in one task, only the last one's update reads what it selects", async () => {
+  // WPT's current-request-microtask-002: an update started after another
+  // takes its place (HTML 4.8.4.3.4)
+  const page = await show(
+    '<script>var img = new Image();' +
+      'var shown = function () {' +
+      '  return "[" + img.currentSrc.split("/").pop() + "]"; };' +
+      'img.src = "a.png";' +
+      'queueMicrotask(function () { log("between", shown()); });' +
+      'img.srcset = "b.png";' +
+      'queueMicrotask(function () { log("after", shown()); });</script>',
+    { 'a.png': RED_PNG, 'b.png': RED_PNG },
+  );
+  assert.deepEqual(await logged(page, 2), ['between []', 'after [b.png]']);
+});
+
 test('currentSrc is no URL at once where an <img> has no src left to select', async () => {
   // WPT's remove-attribute-src, as the three engines clear it
   const page = await show(

@@ -60613,7 +60613,7 @@ export function installDom(
     queueMicrotask(() => {
       if (imageUpdateRuns.get(img) !== run) return;
       imageUpdatesOwed.delete(img);
-      imageCurrent.set(img, str(call('image', img._id, 'update')));
+      imageCurrent.set(img, str(call('image', img._id, 'selected')));
     });
   });
   // a permission moved: each that listens is told, if it did for this page

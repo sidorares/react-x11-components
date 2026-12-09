@@ -11804,10 +11804,8 @@ export class DomHost {
       case 'image': {
         const el = this._node(a) as Element;
         if (b === 'clean') return this._imageClean(el);
-        // what "update the image data" selects now; `update` as its
-        // microtask runs, which is the update owed no more
-        if (b === 'selected' || b === 'update') {
-          if (b === 'update') this._imageUpdated(el);
+        // what "update the image data" selects now, as its microtask runs
+        if (b === 'selected') {
           return this._imageDrawn(el)?.imageSelected?.(el) ?? '';
         }
         if (b === 'pixels') {
@@ -14056,34 +14054,26 @@ export class DomHost {
   /**
    * An `<img>` had a relevant mutation (HTML 4.8.4.3.8): "update the image
    * data" runs for it a microtask later, which is when `currentSrc` reads
-   * what it selects (`__imageUpdate`). Told to the page's realm, which
-   * holds `currentSrc` where it was until then: the microtask is the
+   * what it selects (`__imageUpdate`). Told to the page's realm at each
+   * change, since each update takes the place of any before it, and the
+   * realm holds `currentSrc` where it was until then: the microtask is the
    * page's, ahead of any it queues after the change. But a `src` in the
    * list of available images, which no `srcset` or `<picture>` chooses
    * past, is the current request's URL at once, before the update awaits
-   * a stable state (4.8.4.3.4), and the realm is handed it; and so is no URL, where there is no `src` to
-   * select, as the three engines clear it, which HTML has a task do.
+   * a stable state (4.8.4.3.4), and the realm is handed it; and so is no
+   * URL, where there is no `src` to select, as the three engines clear it,
+   * which HTML has a task do.
    */
-  private readonly _imageUpdates = new WeakSet<Element>();
   private _imageUpdateOwed(el: Element): void {
     if (!this.entries) return;
     const drawn = this._imageDrawn(el);
-    if (
+    const now =
       !choosesSource(el) &&
       (!imageUrlOf(el) || drawn?.imageState?.(el)?.available)
-    ) {
-      this._imageUpdates.delete(el);
-      const now = drawn?.imageSelected?.(el) ?? '';
-      this.entries.call('__imageUpdate', [this.idOf(el), now]);
-      return;
-    }
-    if (this._imageUpdates.has(el)) return;
-    this._imageUpdates.add(el);
-    this.entries.call('__imageUpdate', [this.idOf(el), null]);
-  }
-  /** The page's realm ran an `<img>`'s update (`__imageUpdate`). */
-  private _imageUpdated(el: Element): void {
-    this._imageUpdates.delete(el);
+        ? (drawn?.imageSelected?.(el) ?? '')
+        : null;
+    // every one, since each takes the place of the one before it
+    this.entries.call('__imageUpdate', [this.idOf(el), now]);
   }
 
   /**
