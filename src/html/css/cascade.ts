@@ -5094,6 +5094,19 @@ class MutationRules {
     return this._tests.get(name);
   }
 
+  /** Whether any rule reads an attribute: a selector that tests it, an
+   *  `attr()` that names it, or one whose name only reading tells. */
+  readsAttribute(name: string): boolean {
+    const lower = asciiLower(name);
+    return (
+      this.bits(`a:${lower}`) !== 0 ||
+      this.bits('a:*') !== 0 ||
+      this._tests.has(name) ||
+      this._tests.has(lower) ||
+      this.namespacedTests(name) !== undefined
+    );
+  }
+
   /** Those that test an attribute of a local name in a namespace, or in
    *  any, whichever prefix the name a change tells is written with. */
   namespacedTests(name: string): ReadonlySet<string> | undefined {
@@ -9710,8 +9723,26 @@ export class Cascade {
       this.directionHinted = true;
       key += `\u0001d${directionOf(el)}`;
     }
+    // A `data-*` attribute means nothing to a style but what a rule reads
+    // of it, which `_changeRules` says, as it does for a refresh that
+    // changes one: unread, it would make every row of a list a key of its
+    // own, and each row's subtree styled from nothing. TodoMVC gives each
+    // `<li>` a `data-id`, and Speedometer's jQuery steps styled 500
+    // elements a render. An `<input>`'s `value` is the same: a selector
+    // reads it, and the states that read what a field holds are no
+    // sharer's (`UNSHAREABLE`), its direction in the key above. Each
+    // TodoMVC row holds an `<input class=edit value=…>` of its title.
     const attribs = el.attribs;
     for (const name in attribs) {
+      if (
+        ((name.length > 5 &&
+          name.charCodeAt(4) === 45 &&
+          name.startsWith('data')) ||
+          (name === 'value' && tag === 'input')) &&
+        !this._changeRules.readsAttribute(name)
+      ) {
+        continue;
+      }
       const value = attribs[name];
       key += `\u0001${name.length}:${name}=${value.length}:${value}`;
     }

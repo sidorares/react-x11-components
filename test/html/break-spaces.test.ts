@@ -7,6 +7,8 @@ import assert from 'node:assert/strict';
 import { afterEach, test } from 'node:test';
 import { act, cleanup } from 'react-x11/test';
 
+import { breakSpacesMemosOn } from '../../src/html/layout/inline.js';
+import { mulberry32 } from '../mulberry32.js';
 import { boxOf, findById, metric, render, view } from './harness.js';
 
 afterEach(cleanup);
@@ -168,3 +170,70 @@ metric(
     assert.equal(layouts.size, 3);
   },
 );
+
+test('a line taken from the probe before is the line a probe of its own finds, and a probe keeps no layout', async () => {
+  // Each line of a `break-spaces` paragraph was a probe of up to 2048
+  // characters, kept by the pass's layout cache: Speedometer's TipTap
+  // editor, a book in ProseMirror's `break-spaces`, kept one a line and ran
+  // its tab out of heap, and laid out at its narrowest, a word a line, it
+  // probed a window a word. Lines are taken from the probe before where one
+  // starts where the next line does (`ProbeMemo`); generated paragraphs of
+  // words and runs of spaces, at widths from a word to a sentence, break
+  // where fresh probes break them.
+  const random = mulberry32(Number(process.env.BREAK_SPACES_SEED ?? 7));
+  const words = ['a', 'to', 'the', 'quiet', 'Combray', 'inoubliable', 'x'];
+  const paragraphs: string[] = [];
+  for (let p = 0; p < 6; p += 1) {
+    let text = '';
+    const n = 40 + Math.floor(random() * 120);
+    for (let k = 0; k < n; k += 1) {
+      text += words[Math.floor(random() * words.length)];
+      text += ' '.repeat(1 + Math.floor(random() * (random() < 0.2 ? 6 : 1)));
+    }
+    paragraphs.push(text);
+  }
+  const html = paragraphs
+    .map(
+      (text, k) =>
+        `<p id="p${k}" style="white-space:break-spaces;margin:0;width:${
+          [3, 20, 60, 140, 300, 1][k]
+        }px">${text}</p>`,
+    )
+    .join('');
+  const lines = async (memos: boolean) => {
+    breakSpacesMemosOn(memos);
+    try {
+      const { node } = await render(html);
+      const el = view(node);
+      const kept = (
+        el as unknown as {
+          _layouts: { _now: Map<number, unknown[]> };
+        }
+      )._layouts._now;
+      let layouts = 0;
+      for (const list of kept.values()) layouts += list.length;
+      return {
+        layouts,
+        lines: paragraphs.map((_, k) =>
+          linesOf(boxOf(el, `p${k}`) as unknown as Lined),
+        ),
+      };
+    } finally {
+      breakSpacesMemosOn(true);
+      cleanup();
+    }
+  };
+  const fresh = await lines(false);
+  const taken = await lines(true);
+  assert.deepEqual(taken.lines, fresh.lines);
+  assert.ok(
+    fresh.lines.some((l) => l.length > 50),
+    'a paragraph of many lines',
+  );
+  // a layout a line, and none a probe
+  const count = fresh.lines.reduce((n, l) => n + l.length, 0);
+  assert.ok(
+    taken.layouts <= count + 4,
+    `${taken.layouts} layouts kept for ${count} lines`,
+  );
+});

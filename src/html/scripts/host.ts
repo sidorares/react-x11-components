@@ -183,6 +183,9 @@ import {
   setEditedLinkSheet,
   setSheetDisabled,
   setStyleGate,
+  type StyleGate,
+  clearStyleGate,
+  styleGateOf,
   sourcePositionOf,
   xmlTree,
   childTextOf,
@@ -4065,17 +4068,22 @@ export class DomHost {
       null;
     this.top = top ?? this.url;
     // a `<style>`'s text is its policies' to allow, as the scan meets it
-    setStyleGate(document, {
+    this._styleGate = {
       sheet: (el, text) => this._styleAllowed(el, text, 'style'),
       attribute: (el, text) => this._styleAllowed(el, text, 'style attribute'),
       base: (el, href) => this._baseAllowed(el, href),
-    });
+    };
+    setStyleGate(document, this._styleGate);
     // what another document of the origin does to its storage, which this
     // one hears as a `storage` event
     this._unwatchStorage =
       this._storageOf().watch?.((change) => this._storageChanged(change)) ??
       null;
   }
+
+  /** What this host's policies answer of its document's styles
+   *  (`setStyleGate`), let go of as it goes. */
+  private _styleGate: StyleGate;
 
   /** The bridge the facade is handed: never throws, never answers an
    *  object. */
@@ -6483,6 +6491,15 @@ export class DomHost {
     this._sourcesMade = null;
     if (this._s.drawn.get(this.document) === this._seams.handle) {
       this._s.drawn.delete(this.document);
+    }
+    // a document another realm still holds a node of — a frame's, which a
+    // page read `contentDocument` of, has its nodes in the page realm's ids
+    // for good — holds no host that is gone, nor what the host held
+    if (this._s.runs.get(this.document) === this) {
+      this._s.runs.delete(this.document);
+    }
+    if (styleGateOf(this.document) === this._styleGate) {
+      clearStyleGate(this.document);
     }
     for (const timer of this._timers.values()) timerClock.disarm(timer);
     this._timers.clear();
@@ -13368,8 +13385,11 @@ export class DomHost {
       }
     }
     this._sheetText(parent);
-    // a frame taken out unloads its document as the task ends
-    if (removed.length && this._framesShown.size) this._framesGone = true;
+    // a frame taken out unloads its document as the task ends, and lets go
+    // of it (`_framesLeft`)
+    if (removed.length && (this._framesShown.size || this._s.frameList.size)) {
+      this._framesGone = true;
+    }
     // a custom element is connected, and disconnected, in any document
     // (DOM 4.2.3, "insert", and 4.2.3, "remove"): a frame's, or one a page
     // made, as much as this one
@@ -15709,6 +15729,35 @@ export class DomHost {
     for (const frame of [...this._framesShown]) {
       if (!this._loadsFrame(frame)) this._unloadFrameDocument(frame);
     }
+    // and its navigable is destroyed (HTML 4.8.5, the iframe's removing
+    // steps): `frameList` is strong, and through `frames` and `runs` held
+    // the document, its host, its runner and its realm of every frame a
+    // page ever took out. Speedometer makes a frame an iteration, and a
+    // tab ran out of its heap 30 MB at a time.
+    let left = false;
+    for (const frame of [...this._s.frameList]) {
+      if (this._frameOnShow(frame)) continue;
+      this._discardNavigable(frame);
+      this._s.frameList.delete(frame);
+      left = true;
+    }
+    if (left) this._s.framesChanged();
+  }
+
+  /** Whether a frame is in a document that is shown: a top-level one, or
+   *  one a frame shows that is shown in turn. One taken out, or in a
+   *  document a frame no longer shows, is in none. */
+  private _frameOnShow(frame: Element): boolean {
+    let at: AnyNode = frame;
+    for (let depth = 0; depth < MAX_FRAME_DEPTH; depth += 1) {
+      const doc = shadowIncludingRoot(at);
+      if (!(doc instanceof Document)) return false;
+      const holder = this._frameOf.get(doc);
+      if (!holder) return true;
+      if (this._frames.get(holder) !== doc) return false;
+      at = holder;
+    }
+    return true;
   }
 
   /** A frame's new document, from `address`, put in the frame: its

@@ -308,6 +308,38 @@ test('a document made by a script is at about:blank', async () => {
   assert.deepEqual(out, ['about:blank', 'about:blank', 'about:blank', false]);
 });
 
+test('a focus told inside a script runs none of its microtasks, and a custom element is connected after its constructor', async () => {
+  // HTML 8.1.4.4: microtasks wait for the stack to empty. Speedometer's
+  // TodoMVC web components app upgrades an app whose constructor appends a
+  // topbar that focuses its input as it is connected; the `focusin` the host
+  // told ran the backup queue, and the app's `connectedCallback` with it.
+  const out = await inPage(
+    `var r = [];
+     var input = box.appendChild(document.createElement('input'));
+     input.addEventListener('focusin', function () { r.push('focusin'); });
+     Promise.resolve().then(function () { r.push('microtask'); });
+     input.focus();
+     r.push('after focus');
+     var input2 = box.appendChild(document.createElement('input'));
+     customElements.define('x-bar', class extends HTMLElement {
+       connectedCallback() { input2.focus(); r.push('bar in'); }
+     });
+     box.appendChild(document.createElement('x-app'));
+     customElements.define('x-app', class extends HTMLElement {
+       constructor() {
+         super();
+         this.attachShadow({ mode: 'open' }).append(
+           document.createElement('x-bar'),
+         );
+         this.ready = true;
+       }
+       connectedCallback() { r.push('app in ' + this.ready); }
+     });
+     return r;`,
+  );
+  assert.deepEqual(out, ['focusin', 'after focus', 'bar in', 'app in true']);
+});
+
 test('a copy of a customized built-in is one, however it was made', async () => {
   const out = await inPage(
     `var K = class extends HTMLParagraphElement {};
