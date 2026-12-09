@@ -521,46 +521,64 @@ interface ImportMap {
 
 /** A specifier map as an import map's JSON writes it, normalized against
  *  the map's base URL (HTML 8.1.5.6, "sort and normalize a specifier
- *  map"): a value that is no URL maps its key to nothing. */
+ *  map"): a value that is no URL maps its key to nothing, and of two keys
+ *  that come to one URL, `/test` and `../test`, the later is kept. */
 function specifierMap(raw: unknown, base: string): SpecifierMap {
   if (!raw || typeof raw !== 'object') return [];
-  const out: SpecifierMap = [];
+  const out = new Map<string, string | null>();
   for (const [key, value] of Object.entries(raw as Record<string, unknown>)) {
     if (!key) continue;
     const normalized = urlLike(key, base) ?? key;
     const address = typeof value === 'string' ? urlLike(value, base) : null;
     // a key ending in `/` maps a prefix, and only to one
-    out.push([
+    out.delete(normalized);
+    out.set(
       normalized,
       key.endsWith('/') && address && !address.endsWith('/') ? null : address,
-    ]);
+    );
   }
-  return out.sort((a, b) => b[0].length - a[0].length);
+  return [...out].sort((a, b) => b[0].length - a[0].length);
 }
+
+/** The schemes a URL is special in (URL 4.1): only a specifier that parses
+ *  to one is matched by a key's prefix, so `data:text/` names
+ *  `data:text/` and nothing that goes on from it. */
+const SPECIAL_URL = /^(?:ftp|file|https?|wss?):/i;
 
 /** What a specifier map says a specifier is: its exact key's address, or
  *  the address of the longest prefix key it starts with, with the rest
- *  of it after; undefined where no key matches, null where one maps it to
- *  nothing (HTML 8.1.5.5, "resolve an imports match"). */
+ *  of it after; undefined where no key matches (HTML 8.1.5.5, "resolve an
+ *  imports match"). A key mapped to nothing, or a prefix the rest goes
+ *  back above, is a `TypeError`, which no other map is asked past. */
 function mapped(
   specifier: string,
   url: string | null,
   map: SpecifierMap,
-): string | null | undefined {
+): string | undefined {
   for (const [key, address] of map) {
-    if (key === specifier) return address;
+    if (key === specifier) {
+      if (address === null) {
+        throw new TypeError(`The import map blocks "${specifier}".`);
+      }
+      return address;
+    }
     if (
       key.endsWith('/') &&
       specifier.startsWith(key) &&
-      (url === null || !/^[a-z][a-z0-9+.-]*:/i.test(key) || url.startsWith(key))
+      (url === null || SPECIAL_URL.test(url))
     ) {
-      if (address === null) return null;
+      let out: string | null = null;
       try {
-        const out = new URL(specifier.slice(key.length), address).href;
-        return out.startsWith(address) ? out : null;
+        if (address !== null) {
+          out = new URL(specifier.slice(key.length), address).href;
+        }
       } catch {
-        return null;
+        // no URL, which blocks it as a null entry does
       }
+      if (out === null || !out.startsWith(address as string)) {
+        throw new TypeError(`The import map blocks "${specifier}".`);
+      }
+      return out;
     }
   }
   return undefined;
@@ -611,14 +629,10 @@ function resolvedThrough(
     for (const [scope, imports] of map.scopes) {
       if (scope === base || (scope.endsWith('/') && base.startsWith(scope))) {
         const found = mapped(normalized, url, imports);
-        if (found === null) break;
         if (found !== undefined) return found;
       }
     }
     const found = mapped(normalized, url, map.imports);
-    if (found === null) {
-      throw new TypeError(`The import map blocks "${specifier}".`);
-    }
     if (found !== undefined) return found;
   }
   if (url !== null) return url;
@@ -1782,15 +1796,25 @@ export class ScriptEngine {
       return;
     }
     const imports = specifierMap(raw?.imports, base);
-    const scopes: [string, SpecifierMap][] = [];
+    const scopes = new Map<string, SpecifierMap>();
     if (raw?.scopes && typeof raw.scopes === 'object') {
       for (const [scope, map] of Object.entries(raw.scopes)) {
-        const prefix = urlLike(scope, base);
-        if (prefix) scopes.push([prefix, specifierMap(map, base)]);
+        // a scope's key is a URL against the map's base, a bare one as
+        // much as `/scope/` (HTML 8.1.5.6, "sort and normalize scopes")
+        let prefix: string;
+        try {
+          prefix = new URL(scope, base).href;
+        } catch {
+          continue;
+        }
+        scopes.delete(prefix);
+        scopes.set(prefix, specifierMap(map, base));
       }
     }
-    scopes.sort((a, b) => b[0].length - a[0].length);
-    this._mergeImportMap({ imports, scopes });
+    this._mergeImportMap({
+      imports,
+      scopes: [...scopes].sort((a, b) => b[0].length - a[0].length),
+    });
   }
 
   /**

@@ -1168,6 +1168,11 @@ charset }` — the `<script>` is the request's `element`, and the root
 type="importmap">`) names what a bare specifier, `react`, resolves to, by
   prefix and by scope, against the document's base URL. `import.meta.resolve`
   answers through it, and `HTMLScriptElement.supports('importmap')` is true.
+  Its keys are URLs where they look like them, the later of two that come
+  to one URL kept, and a key's prefix matches only a specifier that is a
+  special URL, so `data:text/` names `data:text/` and nothing after it.
+  A key mapped to nothing, or a prefix whose rest goes back above it, is a
+  `TypeError`, and no scope gives way to the top-level imports past it.
   A second map, from the parser or a page's script, is merged into the first
   as HTML has it: a key the first has keeps the first's address, and a rule
   that would change what a module already resolved to is dropped. So an
