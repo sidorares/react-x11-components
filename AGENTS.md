@@ -6197,7 +6197,10 @@ closes a way out a DOM binding opens by accident:
   `Uint8Array` method. And `mediaSync` is what tells the host the flags
   `:seeking`, `:buffering` and `:stalled` read, so **anything new that
   changes a media element's paused, network or ready state, its seek or
-  its stall calls it**.
+  its stall calls it**. The fetch is a resource timing entry of the
+  element's, its local name the initiator type, told as the fetch ends
+  however it ends (`timeIt`): it calls the fetch seam itself, not
+  `_fetchFor`, so its one hop is stamped on the final response.
 - **A module is linked once and evaluated once** (`_linked`, `_evaluated`),
   however many `import()`s wait on it — the runtime allows each only once,
   and two concurrent imports handed a module mid-evaluation read its
