@@ -346,7 +346,11 @@ import {
 import type { SpeculationRuleSet } from './speculation-rules.js';
 import type { AgentCluster } from './agent-cluster.js';
 import { resourceEntry, serverTimingOf } from '../resource-timing.js';
-import type { ResourceClock, ResourceContext } from '../resource-timing.js';
+import type {
+  ResourceClock,
+  ResourceContext,
+  ResourceHop,
+} from '../resource-timing.js';
 import { XAttr, compileXPath, evaluateXPath, prefixesIn } from './xpath.js';
 import type { CompiledXPath, XNode } from './xpath.js';
 import {
@@ -15327,6 +15331,15 @@ export class DomHost {
       frame,
       src,
     );
+    // what its container sent it to is timed for the container's document,
+    // which reads it as a resource the frame's element fetched (HTML 7.4.2.2,
+    // a child navigable's navigation; Resource Timing 2, its initiator type
+    // the element's local name): where the frame's own document sent it
+    // elsewhere, a `location` it set or a refresh, nothing is told of it
+    const clock: ResourceClock | null =
+      !this._frameSent.has(frame) && /^https?:/i.test(src)
+        ? { start: performance.now(), hops: [] }
+        : null;
     const landed = /^blob:/i.test(src)
       ? blob
         ? Promise.resolve(blob)
@@ -15371,11 +15384,24 @@ export class DomHost {
             },
             new AbortController().signal,
             this._frameSandbox(frame),
+            0,
+            clock,
           );
     const asked = src;
     landed
       .then((response) => {
         if (this._disposed || this._frameLoads.get(frame) !== serial) return;
+        // once the response is all in, and before the frame's document has
+        // loaded: its body is all here
+        if (clock && clock.hops.length) {
+          clock.end = performance.now();
+          clock.bytes = response.bytes?.length ?? response.body?.length ?? 0;
+          this._markTiming(clock, {
+            name: asked,
+            initiatorType: frame.name,
+            mode: 'navigate',
+          });
+        }
         // where redirects took it is held to the policies too
         if (
           response.url &&
@@ -16377,7 +16403,14 @@ export class DomHost {
     this._unloadFrameDocument(frame);
     this._framesShown.delete(frame);
     this._frameLoads.set(frame, (this._frameLoads.get(frame) ?? 0) + 1);
-    this._framesLoading.delete(frame);
+    // and delays its container's document's `load` no more (HTML 4.8.5,
+    // the removing steps): the last frame still loading that a page takes
+    // out lets the page's `load` go, in a task, since this is inside an op
+    if (this._framesLoading.delete(frame) && !this.framesLoading) {
+      setTimeout(() => {
+        if (!this._disposed && !this.framesLoading) this.onFramesLoaded?.();
+      }, 0);
+    }
     this._lazyFrames.delete(frame);
     this._frameWritten.delete(frame);
     this._frameSent.delete(frame);
@@ -20142,6 +20175,10 @@ export class DomHost {
     sandbox = 0,
     /** How many redirects a worker answered with brought it here. */
     hops = 0,
+    /** What it is timed on, for the resource timing entry its container's
+     *  document makes of it: each hop the network follows, stamped as it
+     *  goes on to the next, and the last as it is answered. */
+    clock: ResourceClock | null = null,
   ): Promise<FetchResponse> {
     const keeper = this._seams.serviceWorkers;
     // no origin of its own to be a client of any scope in
@@ -20191,6 +20228,7 @@ export class DomHost {
             signal,
             sandbox,
             hops + 1,
+            clock,
           );
         }
         const bytes = await wholeBytes(answered);
@@ -20208,10 +20246,41 @@ export class DomHost {
     // server has sent it all, which is what a download is
     const cuts = !!(sandbox & SB_DOWNLOADS);
     const stop = new AbortController();
+    // a hop the network follows is answered as it goes on to the next, with
+    // nothing known of the redirect's own response, which no timing allow
+    // check then passes but where it is the document's own origin
+    let hop: ResourceHop | null = clock
+      ? { url: request.url, sent: performance.now() }
+      : null;
+    if (hop) clock!.hops.push(hop);
+    const then = request.nextHop;
+    const timed: FetchRequest =
+      clock && hop
+        ? {
+            ...request,
+            nextHop: (to: string) => {
+              const go = then ? then(to) : to;
+              const now = performance.now();
+              hop!.answered = now;
+              hop!.headers = [];
+              if (go !== null) {
+                hop = { url: go, sent: now };
+                clock!.hops.push(hop);
+              }
+              return go;
+            },
+          }
+        : request;
     let fetched = await this._seams.fetch(
-      cuts ? { ...request, stream: true } : request,
+      cuts ? { ...timed, stream: true } : timed,
       cuts ? stop.signal : signal,
     );
+    if (hop) {
+      hop.url = fetched.url || hop.url;
+      hop.answered = performance.now();
+      hop.status = fetched.status;
+      hop.headers = fetched.headers;
+    }
     if (cuts) {
       const disposition = headerOf(fetched.headers, 'content-disposition');
       if (/^\s*attachment/i.test(disposition ?? '')) {

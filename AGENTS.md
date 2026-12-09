@@ -5328,6 +5328,14 @@ response it is of** (`__resourceTiming` ahead of `__fetched`, and of
 `getEntriesByName` once its `fetch` settled reads it there. Anything new
 that sends a page's request goes through `_stamped`, or it makes no entry.
 
+**What a frame's container sends it to is an entry of the container's
+document** (`_loadFrame`'s clock, stamped a hop at a time by
+`_navigationFetch` through its `nextHop`), its initiator the element's local
+name, in `navigate` mode, told once the body is in. A navigation the frame's
+own document makes — a `location` it sets, a refresh — makes none
+(`_frameSent`). A hop the network follows is known by where it went and no
+headers, so a redirect of another origin passes no timing allow check.
+
 **A paint timing entry is marked by what the host says the document
 painted** (`paint-timing.ts`, `HtmlViewNode.paintTiming`, Paint Timing 1,
 4.1). The realm asks at each rendering opportunity until its first
