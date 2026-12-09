@@ -11981,6 +11981,13 @@ export class DomHost {
       // number there, which a message to it is addressed by (`realmAt`)
       case 'parentFrames':
         return this._parentFrames().length;
+      // and of the document at the top of them, which a frame reaches past a
+      // parent of another origin's (`__linkTop`)
+      case 'topFrames': {
+        let top: DomHost = this;
+        while (top.frameParent) top = top.frameParent;
+        return top === this ? 0 : top.frames().length;
+      }
       // a frame beside this one's sent elsewhere, as the parent sends it,
       // but by no sandbox, which navigates no navigable but its own and
       // those in it (HTML 7.6.5, the sandboxed navigation flag)
