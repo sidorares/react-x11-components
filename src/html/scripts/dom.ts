@@ -32727,26 +32727,32 @@ export function installDom(
       // its own, which runs the scripts it closes as the realm's
       // (`DomHost._frameWrite`), and else what is written is its markup at
       // `close`, as a frame's document's is
-      if (this._written != null) {
-        if (this._parsing !== false) {
-          this._parsing = call('frameWrite', this._id, text) === true;
-          if (this._parsing) return;
+      const intoOpened = (opened: Any): void => {
+        if (opened._parsing !== false) {
+          opened._parsing = call('frameWrite', opened._id, text) === true;
+          if (opened._parsing) return;
         }
-        this._written += text;
+        opened._written += text;
+      };
+      if (this._written != null) {
+        intoOpened(this);
         return;
       }
       const wrote = call('write', text);
       if (wrote === true) return;
       // no insertion point, the parse over, and nothing running that holds
       // the ignore-destructive-writes counter: the write opens the
-      // document, which replaces what it held (HTML 8.4.3)
+      // document, which replaces what it held, and what it writes is
+      // inserted into the input stream the open made, which its parser
+      // reads there and then (HTML 8.4.3): a script in it runs before
+      // `write` returns, whether or not anything ever calls `close`
       if (wrote === 'open' && this._ready !== 'loading') {
         this.open();
         // `open` did nothing where `window.stop()` aborted the parser
         // (`open` set it, which the narrowing above does not see)
         const opened: Any = this;
         if (opened._written == null) return;
-        opened._written += text;
+        intoOpened(opened);
         return;
       }
       bridge(

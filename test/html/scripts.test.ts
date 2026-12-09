@@ -1249,6 +1249,26 @@ test('a document a script reopens once its parse is over runs the scripts writte
   assert.equal(doc.byId('a'), null, 'the document was replaced');
 });
 
+test('a write once the parse is over opens the document and parses what it writes there and then, so its script runs before the write returns, with no close', async () => {
+  const doc = await hosted(
+    '<!doctype html><html><body><p id="a">a</p>' +
+      '<script>onload = function () {' +
+      '  document.write(\'<!doctype html><html id="root"><body><p id="out">0</p><script>window.ran = (window.ran || 0) + 1; document.getElementById("out").textContent = String(window.ran);<\\/script>\');' +
+      '  var out = document.getElementById("out");' +
+      '  out.setAttribute("data-after", out.textContent);' +
+      '};</script></body></html>',
+  );
+  const end = Date.now() + 3000;
+  while (!doc.byId('out')?.attribs['data-after'] && Date.now() < end) {
+    await settle(20);
+  }
+  // the written script had run by the time `write` returned, though nothing
+  // closed the document
+  assert.equal(doc.byId('out')?.attribs['data-after'], '1');
+  assert.equal(doc.text('out'), '1');
+  assert.equal(doc.byId('a'), null, 'the document was replaced');
+});
+
 test('a script document.write writes runs before the parse goes on, and what it writes goes in before what the script that wrote it wrote after it', async () => {
   const doc = await hosted(
     '<!doctype html><html id="root"><head><script>' +
