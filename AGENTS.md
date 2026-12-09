@@ -7484,6 +7484,25 @@ closes a way out a DOM binding opens by accident:
   Node fires a timeout past 2^31 - 1ms after 1ms, and a Web Audio automation
   event 1e300s away ran every timer the page had, the harness's own timeout
   among them. A wait that long is armed a part at a time.
+- **A task's scheduling state rides the runtime's promise reactions**
+  (`schedulingStore` in `engine.ts`, Prioritized Task Scheduling's patches
+  to HostMakeJobCallback): what `scheduler.yield()` inherits is kept with
+  each reaction as it is made and put back as it runs, which a page's
+  `await` reaches and no script can, so the host's `AsyncLocalStorage`
+  holds it, as the engine and a number the realm knows the state by
+  (`withScheduling`, `currentScheduling`). Kept by the realm for the task
+  alone, every yield after the first `await` was at user-visible priority.
+  Three things are load-bearing. **A task the host begins has no state**
+  (`_enter`): what the host armed while a scheduled task ran, a timer or a
+  request, keeps the state the runtime had then. **A state is of its
+  scheduler**, and a yield on another's inherits nothing, as Chromium has
+  it for a frame's scheduler and a frame's realm. **Anything new that runs
+  a page's callback at a priority goes through `withScheduling`**, as an
+  idle callback does at background. And a continuation of user-visible
+  priority or above, or a user-blocking task, is `urgent`: the host runs
+  it ahead of the timers due (`_runUrgent`, at most `URGENT_RUNS` a turn),
+  as Chromium ranks its queues, and no idle period starts while the
+  scheduler has a task waiting.
 - **A document in the back-forward cache is frozen at its engine, and its
   `<Html>` is the host's to keep** (`backForwardCache`, `swapOut` and
   `reactivate` in `session.ts`, `ScriptRunner.freeze`). The context runs

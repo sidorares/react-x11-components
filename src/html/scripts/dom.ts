@@ -18883,6 +18883,8 @@ export function installDom(
     // (`frameNavigatorOf`)
     'navigator',
     'clientInformation',
+    // its tasks run only while its document is fully active
+    'scheduler',
   ]);
   const crossOrigin = (): Any =>
     new DOMException(
@@ -19437,6 +19439,8 @@ export function installDom(
       crypto: () => crypto,
       navigator: () => frameNavigatorOf(win, () => current),
       clientInformation: () => frameNavigatorOf(win, () => current),
+      // its tasks are its document's (`Scheduler._owner`)
+      scheduler: () => schedulerFor(owner),
       isSecureContext: () => call('secureContext') === true,
       // its document's origin, serialized (HTML 7.2.2): the host's to say,
       // since a sandbox's is none whatever its address
@@ -36298,7 +36302,8 @@ export function installDom(
    * it is at the first level. Given the page's level, a port's message
    * queued from five timers deep waited 4ms and came after the next one, and
    * a shared worker's test results reached the page before the test had
-   * started.
+   * started. An `urgent` one is the scheduler's, which the host runs ahead
+   * of the timers due (`queueScheduled`).
    */
   const setTimer = (
     fn: Any,
@@ -36307,6 +36312,7 @@ export function installDom(
     repeat: boolean,
     page = false,
     owner: TimerOwner | null = null,
+    urgent = false,
   ): number => {
     const id = ++timerSeq;
     // HTML 8.6, the timer initialization steps: a timer set from a timer's
@@ -36324,7 +36330,7 @@ export function installDom(
       ms: timeout,
       due: now() + timeout,
     });
-    call('timer', id, timeout, repeat);
+    call('timer', id, timeout, repeat, urgent);
     return id;
   };
   const clearTimer = (id: Any): void => {
@@ -36414,9 +36420,13 @@ export function installDom(
     if (request.owner && !request.owner.live()) return;
     const argument = Object.create(IdleDeadline.prototype);
     idleDeadlines.set(argument, { start, didTimeout });
-    // with no this, as Web IDL invokes a callback function
+    // with no this, as Web IDL invokes a callback function, and at
+    // background priority, which a `yield` in it inherits
+    const [state, id] = idleScheduling(schedulerFor(request.owner));
     try {
-      reflectApply(request.fn, undefined, [argument]);
+      withScheduling(state, id, () =>
+        reflectApply(request.fn, undefined, [argument]),
+      );
     } catch (error) {
       report(error);
     }
@@ -36430,8 +36440,9 @@ export function installDom(
     idleTask = 0;
     if (!idleRequests.size) return;
     const start = now();
-    // the page's next timer, and the next frame where one is wanted
-    let next = Infinity;
+    // the page's next timer, and the next frame where one is wanted; a
+    // task of the scheduler's waiting is a task to run, of any priority
+    let next = scheduledTasks.length ? start : Infinity;
     for (const timer of timers.values()) {
       if (timer.page && timer.due < next) next = timer.due;
     }
@@ -47799,6 +47810,11 @@ export function installDom(
      *  whether it has one at all ("has fixed priority"). */
     _priorityFollowers: Any[] = [];
     _fixed = false;
+    /** The signal its priority follows, where that is not fixed: the
+     *  source, never another follower (TaskSignal.any(), "create a
+     *  dependent task signal"), so every signal that follows one hears its
+     *  change in the order it began to follow. */
+    _prioritySource: Any = null;
     get priority(): string {
       return this._priority;
     }
@@ -47806,9 +47822,13 @@ export function installDom(
       const result = dependentSignal(signalsFrom(signals), this);
       const from = init?.priority ?? 'user-visible';
       if (from instanceof TaskSignal) {
-        result._priority = from._priority;
+        const source = from._prioritySource ?? from;
+        result._priority = source._priority;
         if (from._fixed) result._fixed = true;
-        else from._priorityFollowers.push(result);
+        else {
+          source._priorityFollowers.push(result);
+          result._prioritySource = source;
+        }
       } else {
         result._priority = priorityFrom(from, 'any');
         result._fixed = true;
@@ -47865,9 +47885,108 @@ export function installDom(
   }
   const scheduledTasks: ScheduledTask[] = [];
   let scheduledOrder = 0;
-  let taskQueued = false;
-  /** What the running task inherits to a `yield`, its priority and signal. */
-  let schedulingState: { priority: () => string; signal: Any } | null = null;
+  /** The task that runs the next of them, or 0. */
+  let taskQueued = 0;
+  /** What a task inherits to a `yield`: the scheduler it ran on, its
+   *  priority and its signal ("scheduling state"). */
+  interface SchedulingState {
+    scheduler: Any;
+    priority: () => string;
+    signal: Any;
+  }
+  /** The running task's, where the runtime keeps no state with a promise
+   *  (`schedulingStore` in `engine.ts`). */
+  let schedulingState: SchedulingState | null = null;
+  /**
+   * The states the host's store knows by number (`enterScheduling`), which
+   * is what reaches a promise reaction: one a scheduler, priority and
+   * signal, so a task posted a thousand times with one signal is one
+   * number, and let go of with its signal.
+   */
+  const schedulingStates = new Map<
+    number,
+    { scheduler: Any; fixed: string | null; signal: Any }
+  >();
+  const schedulingIds = new WeakMap<object, Map<string, number>>();
+  let schedulingSeq = 0;
+  const schedulingGone = RealFinalizationRegistry
+    ? new RealFinalizationRegistry((id: number) => {
+        schedulingStates.delete(id);
+      })
+    : null;
+  /** The number the host's store holds a state by. */
+  const schedulingIdOf = (
+    scheduler: Any,
+    fixed: string | null,
+    signal: Any,
+  ): number => {
+    const key: object = signal ?? scheduler;
+    let ids = schedulingIds.get(key);
+    if (!ids) {
+      ids = new Map();
+      schedulingIds.set(key, ids);
+    }
+    const name = `${scheduler._index} ${fixed ?? ''}`;
+    let id = ids.get(name);
+    if (id === undefined) {
+      id = ++schedulingSeq;
+      ids.set(name, id);
+      schedulingStates.set(id, {
+        scheduler,
+        fixed,
+        signal: signal && RealWeakRef ? new RealWeakRef(signal) : signal,
+      });
+      if (signal) schedulingGone?.register(signal, id);
+    }
+    return id;
+  };
+  /** The state the page runs with now: the host's store's, which a promise
+   *  reaction put back, or the task's own where there is no store. */
+  const currentScheduling = (): SchedulingState | null => {
+    const id = bridge('scheduling');
+    if (typeof id !== 'number') return schedulingState;
+    const held = schedulingStates.get(id);
+    if (!held) return null;
+    const signal =
+      held.signal && RealWeakRef ? held.signal.deref() : held.signal;
+    return {
+      scheduler: held.scheduler,
+      signal: signal ?? null,
+      priority: () =>
+        held.fixed ??
+        (isTaskSignal(signal) ? signal._priority : 'user-visible'),
+    };
+  };
+  /** Run `fn` with a scheduling state, the host's store's and the realm's,
+   *  and put back what was there. */
+  const withScheduling = <T>(
+    state: SchedulingState,
+    id: number,
+    fn: () => T,
+  ): T => {
+    const was = schedulingState;
+    const wasId = bridge('scheduling');
+    schedulingState = state;
+    bridge('enterScheduling', id);
+    try {
+      return fn();
+    } finally {
+      schedulingState = was;
+      bridge('enterScheduling', typeof wasId === 'number' ? wasId : 0);
+    }
+  };
+  /** An `AbortSignal` of this realm or of another of the page's, which is
+   *  of no class here (AGENTS.md, "What a same-origin frame's realm made"):
+   *  asked by what it holds. */
+  const isSignal = (signal: Any): boolean =>
+    signal instanceof AbortSignal ||
+    (!!signal &&
+      typeof signal === 'object' &&
+      Array.isArray(signal._algorithms) &&
+      typeof signal._aborted === 'boolean');
+  const isTaskSignal = (signal: Any): boolean =>
+    signal instanceof TaskSignal ||
+    (isSignal(signal) && typeof signal._priority === 'string');
   /** The next task: of the highest priority, a continuation ahead of a task
    *  of the same one, the oldest of those (Scheduling APIs, "select the next
    *  scheduler task queue"). */
@@ -47885,13 +48004,27 @@ export function installDom(
     return best;
   };
   /** One task to a turn, so that what a page queued from one runs after
-   *  anything of a higher priority it queued. */
+   *  anything of a higher priority it queued. A continuation of
+   *  user-visible priority or above, and a user-blocking task, goes ahead
+   *  of the timers already due (`urgent`, `_runUrgent` in `host.ts`), as
+   *  Chromium ranks its queues; a task of user-visible priority and below
+   *  is a task like a timer's. */
   const queueScheduled = (): void => {
-    if (taskQueued || !scheduledTasks.length) return;
-    taskQueued = true;
-    setTimer(
+    const next = nextScheduled();
+    if (!next) return;
+    const urgent =
+      PRIORITIES.indexOf(next.priority()) * 2 + (next.continuation ? 0 : 1) <
+      URGENT_RANK;
+    // one queued already, unless this goes ahead of the timers and it
+    // does not
+    if (taskQueued) {
+      if (queuedUrgent || !urgent) return;
+      clearTimer(taskQueued);
+    }
+    queuedUrgent = urgent;
+    taskQueued = setTimer(
       () => {
-        taskQueued = false;
+        taskQueued = 0;
         const task = nextScheduled();
         if (task) {
           scheduledTasks.splice(scheduledTasks.indexOf(task), 1);
@@ -47902,8 +48035,14 @@ export function installDom(
       0,
       [],
       false,
+      false,
+      null,
+      urgent,
     );
   };
+  let queuedUrgent = false;
+  /** The rank of a user-visible task, which a timer's is level with. */
+  const URGENT_RANK = 3;
   const schedule = (task: Omit<ScheduledTask, 'order'>): (() => void) => {
     const queued = { ...task, order: (scheduledOrder += 1) };
     scheduledTasks.push(queued);
@@ -47913,10 +48052,16 @@ export function installDom(
       if (at >= 0) scheduledTasks.splice(at, 1);
     };
   };
-  let makingScheduler = false;
+  let makingScheduler: TimerOwner | null | false = false;
+  let schedulerIndex = 0;
   class Scheduler {
+    /** The window whose tasks it queues: a frame's runs none once its
+     *  document is not fully active (HTML 8.1.7.1), the realm's always. */
+    _owner: TimerOwner | null = null;
+    _index = ++schedulerIndex;
     constructor() {
-      if (!makingScheduler) throw new TypeError('Illegal constructor');
+      if (makingScheduler === false) throw new TypeError('Illegal constructor');
+      this._owner = makingScheduler;
     }
     postTask(callback: Any, options: Any = {}): Any {
       return new Promise((resolve, reject) => {
@@ -47926,7 +48071,7 @@ export function installDom(
           );
         }
         const signal = options?.signal;
-        if (signal !== undefined && !(signal instanceof AbortSignal)) {
+        if (signal !== undefined && !isSignal(signal)) {
           throw new TypeError(
             "Failed to execute 'postTask' on 'Scheduler': member signal is not of type AbortSignal.",
           );
@@ -47944,24 +48089,29 @@ export function installDom(
           return;
         }
         const priority = (): string =>
-          fixed ??
-          (signal instanceof TaskSignal ? signal._priority : 'user-visible');
-        const state = { priority, signal };
+          fixed ?? (isTaskSignal(signal) ? signal._priority : 'user-visible');
+        const owner = this._owner;
+        const state: SchedulingState = {
+          scheduler: this,
+          priority,
+          signal: signal ?? null,
+        };
+        const id = schedulingIdOf(this, fixed, signal ?? null);
         let cancel: () => void = () => {};
         const enqueue = (): void => {
           cancel = schedule({
             priority,
             continuation: false,
             run() {
-              const was = schedulingState;
-              schedulingState = state;
-              try {
-                resolve(callback());
-              } catch (error) {
-                reject(error);
-              } finally {
-                schedulingState = was;
-              }
+              // a removed frame's document runs no task of its own
+              if (owner && !owner.live()) return;
+              withScheduling(state, id, () => {
+                try {
+                  resolve(callback());
+                } catch (error) {
+                  reject(error);
+                }
+              });
             },
           });
         };
@@ -47979,7 +48129,19 @@ export function installDom(
     }
     yield(): Any {
       return new Promise((resolve, reject) => {
-        const state = schedulingState;
+        const owner = this._owner;
+        // a removed frame's scheduler (Prioritized Task Scheduling, yield(),
+        // step 1), whose continuation is no task of a document either
+        if (owner && !owner.live()) {
+          throw new DOMException(
+            "Failed to execute 'yield' on 'Scheduler': Current window is detached.",
+            'NotSupportedError',
+          );
+        }
+        // what is inherited is this scheduler's state: a task another
+        // window's scheduler ran gives a yield here none of it
+        const found = currentScheduling();
+        const state = found?.scheduler === this ? found : null;
         const signal = state?.signal;
         if (signal?._aborted) {
           reject(signal._reason);
@@ -47988,7 +48150,9 @@ export function installDom(
         const cancel = schedule({
           priority: state?.priority ?? (() => 'user-visible'),
           continuation: true,
-          run: () => resolve(undefined),
+          run: () => {
+            if (!owner || owner.live()) resolve(undefined);
+          },
         });
         if (signal) {
           signal._algorithms.push(() => {
@@ -47999,14 +48163,34 @@ export function installDom(
       });
     }
   }
-  const madeScheduler = (): Any => {
-    makingScheduler = true;
+  const madeScheduler = (owner: TimerOwner | null = null): Any => {
+    makingScheduler = owner;
     try {
       return new Scheduler();
     } finally {
       makingScheduler = false;
     }
   };
+  /** Each window's `scheduler`: the realm's, and a frame's window's own,
+   *  made as it is first reached. */
+  let realmScheduler: Any = null;
+  const ownerSchedulers = new WeakMap<TimerOwner, Any>();
+  const schedulerFor = (owner: TimerOwner | null): Any => {
+    if (!owner) return (realmScheduler ??= madeScheduler());
+    let made = ownerSchedulers.get(owner);
+    if (!made) {
+      made = madeScheduler(owner);
+      ownerSchedulers.set(owner, made);
+    }
+    return made;
+  };
+  /** The scheduling state an idle callback runs with (Prioritized Task
+   *  Scheduling's patch to "invoke idle callbacks"): background priority,
+   *  on its window's scheduler. */
+  const idleScheduling = (scheduler: Any): [SchedulingState, number] => [
+    { scheduler, priority: () => 'background', signal: null },
+    schedulingIdOf(scheduler, 'background', null),
+  ];
 
   /** `matchMedia`: a list answered by the host from `<Html>`'s own media
    *  queries, each time `matches` is read, and told of a change by the
@@ -58987,7 +59171,7 @@ export function installDom(
   secureGlobals(call('secureContext') === true);
   // `[Replaceable]`: a page's own `scheduler` takes its place
   Object.defineProperty(G, 'scheduler', {
-    value: madeScheduler(),
+    value: schedulerFor(null),
     writable: true,
     enumerable: true,
     configurable: true,
