@@ -14851,7 +14851,7 @@ interface Span {
 
 /**
  * The turn back that sets what a box draws level with the page where the
- * frames of writing modes around it turn it (`quarterTurnsOf`): an image's
+ * frames of writing modes turn it (`sidesTurned`): an image's
  * content and a background's images and gradients are physical, upright
  * whatever way the box's lines run, as browsers draw them (CSS Writing
  * Modes 4, 7.1). The matrix the context is turned by about the frame's
@@ -14863,7 +14863,14 @@ function levelOf(
   box: Frame,
 ): { matrix: [number, number, number, number]; span(r: Span): Span } | null {
   if (!framed.any) return null;
-  const turns = quarterTurnsOf(box.level ?? (box as Box));
+  return levelTurn(sidesTurned(box));
+}
+
+/** `levelOf`'s turn back for a box turned `turns` quarter turns
+ *  clockwise on the page. */
+function levelTurn(
+  turns: number,
+): { matrix: [number, number, number, number]; span(r: Span): Span } | null {
   if (turns === 1) {
     return {
       matrix: [0, -1, 1, 0],
@@ -17354,7 +17361,28 @@ function paintBorders(
   const h = Math.round(top + frameHeight(box)) - y;
   if (w <= 0 || h <= 0) return;
   if (roundedRing(ctx, box, x, y, w, h, options)) return;
-  if (sculpted(s) && paintSculpted(ctx, box, x, y, w, h, options)) return;
+  if (sculpted(s)) {
+    // drawn level with the page where frames of writing modes turn the
+    // box, its sides the page's, so that the light falls on the page's top
+    // and left and a corner's diagonal is rasterized as a horizontal box's
+    const level = levelTurn(sidesTurned(box));
+    if (level && ctx.transform && ctx.save && ctx.restore) {
+      ctx.save();
+      ctx.transform(...level.matrix, 0, 0);
+      const at = level.span({ x, y, w, h });
+      const drawn = paintSculpted(
+        ctx,
+        pageSidesOf(box, sidesTurned(box)),
+        at.x,
+        at.y,
+        at.w,
+        at.h,
+        levelOptions(options, level),
+      );
+      ctx.restore();
+      if (drawn) return;
+    } else if (paintSculpted(ctx, box, x, y, w, h, options)) return;
+  }
 
   const t = box.borderTop;
   const r = box.borderRight;
@@ -17995,12 +18023,13 @@ function ringSides(
     s.borderLeftStyle,
   ];
   // what each side is painted in, null where it paints nothing
+  const turns = sidesTurned(box);
   const inks = widths.map((width, i) => {
     if (!(width > 0) || isTransparent(colors[i])) return null;
     const ink = inkColor(colors[i], s.color);
     const style = styles[i];
     return style === 'inset' || style === 'outset'
-      ? sculptedInk(ink, i, style === 'inset')
+      ? sculptedInk(ink, i, style === 'inset', turns)
       : ink;
   });
   // Corners from the top left, clockwise. Corner i is where side i - 1
@@ -18310,12 +18339,13 @@ function shapedSides(
     s.borderBottomStyle,
     s.borderLeftStyle,
   ];
+  const turns = sidesTurned(box);
   const inks = widths.map((width, i) => {
     if (!(width > 0) || isTransparent(colors[i])) return null;
     const ink = inkColor(colors[i], s.color);
     const style = styles[i];
     return style === 'inset' || style === 'outset'
-      ? sculptedInk(ink, i, style === 'inset')
+      ? sculptedInk(ink, i, style === 'inset', turns)
       : ink;
   });
   const [t, r, b, l] = widths;
@@ -18740,10 +18770,56 @@ const SCULPTED = new Set(['groove', 'ridge', 'inset', 'outset']);
  *  clockwise: a sunk one's top and left, which face the light, in the
  *  colour's shadow and its bottom and right lit, and a raised one's the
  *  other way round (`borderShades`). */
-function sculptedInk(color: string, side: number, sunk: boolean): string {
+function sculptedInk(
+  color: string,
+  side: number,
+  sunk: boolean,
+  turns = 0,
+): string {
   const shades = borderShades(color) ?? { lit: color, shadowed: color };
-  const facing = side === 0 || side === 3;
+  const page = (side + turns) % 4;
+  const facing = page === 0 || page === 3;
   return sunk === facing ? shades.shadowed : shades.lit;
+}
+
+/** How many quarter turns clockwise the frames of writing modes turn a box
+ *  on the page: those around it (`quarterTurnsOf`), and its own where it is
+ *  a frame, which a vertical table's grid is, its background and borders
+ *  with it. What a background is drawn level by (`levelOf`), and an
+ *  `inset` or an `outset` border too (`paintBorders`): the light falls on
+ *  the page's top and left whichever of the box's own sides are drawn
+ *  there, as all three engines shade a vertical table's borders. */
+function sidesTurned(box: Frame): number {
+  if (!framed.any) return 0;
+  const owner = box.level ?? (box as Box);
+  // a frame's own borders, a vertical table's, turn with it
+  const own = FRAME_ROOTS.has(owner) ? (turnsUp(frameTurn(owner)) ? 3 : 1) : 0;
+  return (quarterTurnsOf(owner) + own) % 4;
+}
+
+const BORDER_SIDES = ['Top', 'Right', 'Bottom', 'Left'] as const;
+
+/** A box's border as the page has it, where frames turn it `turns`
+ *  quarter turns: each side of the page the side of the box drawn there. */
+function pageSidesOf(box: Frame, turns: number): Frame {
+  const widths = [
+    box.borderTop,
+    box.borderRight,
+    box.borderBottom,
+    box.borderLeft,
+  ];
+  const style = { ...box.style } as Record<string, unknown>;
+  const from = box.style as unknown as Record<string, unknown>;
+  const out = { ...box, style: style as unknown as ComputedStyle };
+  for (let page = 0; page < 4; page += 1) {
+    const side = (page - turns + 4) % 4;
+    const to = BORDER_SIDES[page];
+    const of = BORDER_SIDES[side];
+    out[`border${to}`] = widths[side];
+    style[`border${to}Style`] = from[`border${of}Style`];
+    style[`border${to}Color`] = from[`border${of}Color`];
+  }
+  return out;
 }
 
 function sculpted(s: ComputedStyle): boolean {
@@ -18814,21 +18890,49 @@ function paintSculpted(
     [b, s.borderBottomStyle, s.borderBottomColor],
     [l, s.borderLeftStyle, s.borderLeftColor],
   ];
+  // each side's bands, from its outer edge in, or null for one that paints
+  // nothing
+  const bands = sides.map(
+    ([width, style, raw], side): [number, number, string][] | null => {
+      if (!(width > 0) || style === 'none' || style === 'hidden') return null;
+      if (isTransparent(raw)) return null;
+      const color = inkColor(raw, s.color);
+      if (!SCULPTED.has(style)) return [[0, 1, color]];
+      const shade = (sunk: boolean) => sculptedInk(color, side, sunk);
+      if (style === 'inset' || style === 'outset') {
+        return [[0, 1, shade(style === 'inset')]];
+      }
+      return [
+        [0, 0.5, shade(style === 'groove')],
+        [0.5, 1, shade(style !== 'groove')],
+      ];
+    },
+  );
+  // Two sides halve the pixels of the corner they meet at on its diagonal,
+  // and two antialiased halves leave a quarter of what is under them
+  // showing through: a cell's background, which its border is drawn over.
+  // So the corner is laid first in the colour of the side drawn first
+  // there, which the other then covers its half of.
+  const corners: [number, number, number, number, number, number][] = [
+    [0, 3, x, y, l, t],
+    [0, 1, x + w - r, y, r, t],
+    [1, 2, x + w - r, y + h - b, r, b],
+    [2, 3, x, y + h - b, l, b],
+  ];
+  for (const [first, other, cx, cy, cw, ch] of corners) {
+    const under = bands[first];
+    if (!under || !bands[other]) continue;
+    const x0 = Math.max(cx, area.x);
+    const y0 = Math.max(cy, area.y);
+    const x1 = Math.min(cx + cw, area.x + area.w);
+    const y1 = Math.min(cy + ch, area.y + area.h);
+    if (x1 <= x0 || y1 <= y0) continue;
+    ctx.fillStyle = under[0][2];
+    ctx.fillRect(x0, y0, x1 - x0, y1 - y0);
+  }
   for (let side = 0; side < 4; side += 1) {
-    const [width, style, raw] = sides[side];
-    if (!(width > 0) || style === 'none' || style === 'hidden') continue;
-    if (isTransparent(raw)) continue;
-    const color = inkColor(raw, s.color);
-    if (!SCULPTED.has(style)) {
-      band(side, 0, 1, color);
-      continue;
-    }
-    const shade = (sunk: boolean) => sculptedInk(color, side, sunk);
-    if (style === 'inset' || style === 'outset') {
-      band(side, 0, 1, shade(style === 'inset'));
-    } else {
-      band(side, 0, 0.5, shade(style === 'groove'));
-      band(side, 0.5, 1, shade(style !== 'groove'));
+    for (const [outer, inner, color] of bands[side] ?? []) {
+      band(side, outer, inner, color);
     }
   }
   return true;

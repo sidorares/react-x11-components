@@ -12192,6 +12192,15 @@ things are load-bearing.
   out a level or two apart from the same edge rasterized in the frame. A
   frame of paths alone went through the turn, one with a word on a surface,
   and the two did not match.
+- **What is physical about a box is drawn level with the page**
+  (`sidesTurned`, which `levelOf` and `paintBorders` ask): a background's
+  images and gradients, and the light on an `inset` or an `outset` border,
+  which falls on the page's top and left whichever of the box's sides are
+  drawn there. It counts the frames around the box and its own, where it is
+  a frame: a vertical table's grid is, and holds the table's borders and
+  background. **Anything new a box draws that has a page's up and down asks
+  `sidesTurned`**, never `quarterTurnsOf` alone, or a vertical table's own
+  borders are shaded as its frame's sides.
 - **An outside marker is no item of a line, so it is combined where it is
   laid out** (`layoutMarker`, `combinedMarkerRun`): its suffix's space in
   the composition, held as a no-break space, since Blink sets an outside
