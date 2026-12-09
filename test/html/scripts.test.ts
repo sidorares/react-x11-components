@@ -458,7 +458,8 @@ test('nothing of the host is reachable from a page', async () => {
   const doc = await hosted(
     // the script after what it reaches for, which the parser has met
     '<p id="out"></p><p id="reached"></p>' +
-      '<button id="b" onclick="import(\'fs\').catch(refused(\'attribute\'))">b</button>' +
+      "<button id=\"b\" onclick=\"import('fs').catch(refused('attribute'));" +
+      " import('./none.js').catch(refused('attribute url'))\">b</button>" +
       '<script>' +
       'var r = [];' +
       "r.push(this.constructor.constructor('return typeof process')());" +
@@ -483,6 +484,12 @@ test('nothing of the host is reachable from a page', async () => {
       "(0, eval)(\"import('fs').catch(refused('eval'))\");" +
       "new Function(\"return import('fs')\")().catch(refused('function'));" +
       "setTimeout(\"import('fs').catch(refused('timer'))\", 0);" +
+      // and one that resolves, against the base of the script whose code it
+      // is, and is fetched under its options, which find no module
+      "import('./none.js').catch(refused('script url'));" +
+      "(0, eval)(\"import('./none.js').catch(refused('eval url'))\");" +
+      "new Function(\"return import('./none.js')\")().catch(refused('function url'));" +
+      "setTimeout(\"import('./none.js').catch(refused('timer url'))\", 0);" +
       "document.getElementById('b').click();" +
       '</script>',
   );
@@ -506,13 +513,10 @@ test('nothing of the host is reachable from a page', async () => {
   );
   assert.equal(
     doc.text('reached'),
-    [
-      'attribute:true:undefined',
-      'eval:true:undefined',
-      'function:true:undefined',
-      'script:true:undefined',
-      'timer:true:undefined',
-    ].join(','),
+    ['attribute', 'eval', 'function', 'script', 'timer']
+      .flatMap((how) => [`${how}:true:undefined`, `${how} url:true:undefined`])
+      .sort()
+      .join(','),
   );
 });
 
