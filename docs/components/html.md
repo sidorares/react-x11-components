@@ -340,6 +340,12 @@ Chrome asks for it, and is told its `load` while it styles nothing: pages
 load their CSS late as `media="print"` with an `onload` that sets the media
 it is for, and it styles the document from there. Its queries are read as
 an `@media` block's are, below.
+The first `<style>` or `<link rel=stylesheet>` with a title names the
+document's preferred style sheet set (CSSOM 6.2), and one titled otherwise
+styles nothing, as in every browser, though a `<link>` of it is asked for
+and told its `load`.
+A sheet with no title is in every set, and a titled `rel="alternate
+stylesheet"` in none until a script enables it.
 
 A stylesheet may be handed over as bytes instead, with the charset the
 protocol named if it named one: `{ kind: 'stylesheet', bytes, charset }`.
