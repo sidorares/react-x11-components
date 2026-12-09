@@ -7439,6 +7439,7 @@ row group's is placed in the row's own box; a gradient is placed so as much as
 an image is, and is drawn level with the page in a table a vertical writing
 mode turns.
 A `<col>` and a `<colgroup>` measure as that box, as CSS Tables 3 assigns it: `offsetWidth`, `getBoundingClientRect()` and `getClientRects()` read its columns across the rows, where they read nothing.
+A table's client box is its wrapper's, as Firefox reads it: `clientWidth` and `clientHeight` are its `offsetWidth` and `offsetHeight`, its captions and its grid's border in them, `clientTop` and `clientLeft` are 0, and its scroll size is no less.
 `border-spacing` takes a length for the rows as well as the columns, and a
 table's `width` includes its borders, as HTML's rendering rules give every
 table `box-sizing: border-box`.
