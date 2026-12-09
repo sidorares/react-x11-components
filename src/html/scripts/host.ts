@@ -2608,17 +2608,32 @@ function declarationsIn(block: string | null | undefined) {
 const CSS_WIDE_VALUE =
   /^\s*(?:inherit|initial|unset|revert|revert-layer|revert-rule)\s*$/i;
 
+/** The legacy name aliases of the UI properties (CSS UI 4, 7.2.2): the
+ *  `-webkit-` name every engine reads `appearance` under, which a block
+ *  keeps as `appearance` and reads back under both. */
+const UI_LEGACY_NAMES: Readonly<Record<string, string>> = Object.assign(
+  Object.create(null),
+  { '-webkit-appearance': 'appearance' },
+);
+
+/** A property's standard name for a legacy one, or undefined. */
+function legacyAlias(name: string): string | undefined {
+  return (
+    FONT_LEGACY_NAMES[name] ?? ALIGN_LEGACY_NAMES[name] ?? UI_LEGACY_NAMES[name]
+  );
+}
+
 /** A declaration under the name a block keeps it by, a legacy name's
- *  (`font-stretch`, `-webkit-flex`, `grid-gap`) its standard one's. */
+ *  (`font-stretch`, `-webkit-flex`, `grid-gap`, `-webkit-appearance`) its
+ *  standard one's. */
 function legacyNamed<D extends { prop: string }>(d: D): D {
-  const name = FONT_LEGACY_NAMES[d.prop] ?? ALIGN_LEGACY_NAMES[d.prop];
+  const name = legacyAlias(d.prop);
   return name ? { ...d, prop: name } : d;
 }
 
 /** A property's name as a block keeps it. */
 function blockName(name: string): string {
-  const lower = name.toLowerCase();
-  return FONT_LEGACY_NAMES[lower] ?? ALIGN_LEGACY_NAMES[lower] ?? name;
+  return legacyAlias(name.toLowerCase()) ?? name;
 }
 
 /** The index of the last declaration that `pick` takes, -1 for none. */

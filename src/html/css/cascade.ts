@@ -212,6 +212,7 @@ import {
   keepComputedOverflow,
   computedShapeOf,
   standardName,
+  APPEARANCE_KEYWORDS,
 } from './style.js';
 import type {
   FeatureValues,
@@ -14065,7 +14066,7 @@ function stylesControl(el: Element, candidates: readonly Candidate[]): boolean {
         // by the value that wins: `appearance: none; appearance: auto` keeps
         // the control's look, as a reset a page takes back does
         if (back) appearance = '';
-        else if (/^[a-z-]+$/.test(value)) appearance = value;
+        else if (APPEARANCE_KEYWORDS.has(value)) appearance = value;
         continue;
       }
       // every one of them, and `appearance` back to its initial `none`
