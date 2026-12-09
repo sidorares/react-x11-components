@@ -6305,7 +6305,11 @@ class Builder {
     );
     this._lettered = letteredAfter(text, this._lettered);
     const search = this._firstLetter;
-    const letter = search ? firstLetterIn(text) : null;
+    const letter = search
+      ? firstLetterIn(text, () =>
+          owner ? languageOf(owner) : languageIn(into),
+        )
+      : null;
     if (!search || !letter) {
       const punctuation = search ? PUNCTUATION_ONLY.exec(text) : null;
       if (!search || !punctuation) {
@@ -7155,13 +7159,29 @@ type Collapse = 'start' | 'space' | 'held' | 'content';
  * or a dash (`Pd`), with any typographic space between that is no word
  * separator, and none after the last
  * (css-pseudo/first-letter-trailing-punctuation.html).
+ *
+ * In Dutch, `ij` or `IJ` at the start is one letter (CSS Pseudo 4, 2.4:
+ * "both letters should be considered within the ::first-letter"), by the
+ * language the text is in (`language`, asked only where it matters), and
+ * never `Ij`, as Firefox and Chrome have it.
  */
-function firstLetterIn(text: string): [number, number] | null {
+function firstLetterIn(
+  text: string,
+  language: () => string,
+): [number, number] | null {
   LETTER_HEAD.lastIndex = 0;
   const head = LETTER_HEAD.exec(text)!;
   const at = head[0].length;
   if (!LETTER_START.test(text.slice(at, at + 2))) return null;
-  const cluster = graphemeAt(text, at);
+  let cluster = graphemeAt(text, at);
+  const pair = cluster === 1 ? text.slice(at, at + 2) : '';
+  if (
+    (pair === 'ij' || pair === 'IJ') &&
+    graphemeAt(text, at + 1) === 1 &&
+    /^nl(?:-|$)/i.test(language())
+  ) {
+    cluster = 2;
+  }
   LETTER_TAIL.lastIndex = at + cluster;
   const tail = LETTER_TAIL.exec(text);
   return [head[1].length, at + cluster + (tail ? tail[0].length : 0)];

@@ -9985,6 +9985,7 @@ An opening quote in a text of its own before the letter — `<q>`'s — takes th
 letter's style too.
 A list item's marker is no part of it: the letter is the first after the
 marker, an inside marker written as a string included.
+In Dutch, by the language the text is in, `ij` and `IJ` are one letter.
 
 **First lines:** `::first-line` (and `:first-line`) gives the first formatted
 line of a block its colour and background.
