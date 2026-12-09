@@ -12224,6 +12224,34 @@ test('an element of a drawing is focused and given a tabIndex as an HTML one is'
   );
 });
 
+test('focus() leaves the focus where it was on what is not rendered, but for what a rendered canvas holds', async () => {
+  // a focusable area is being rendered, or is relevant canvas fallback
+  // content (HTML 6.6.2): a `hidden` button took the focus, and what a
+  // canvas nothing draws held did too
+  const doc = await hosted(
+    `<p id="out"></p><button id="shown">s</button>
+     <button id="gone" hidden>g</button>
+     <div style="display: none"><span id="deep" tabindex="-1">d</span></div>
+     <canvas><button id="fallback">f</button></canvas>
+     <canvas hidden><button id="unrendered">u</button></canvas>
+     <script>
+       const r = [];
+       for (const id of ['shown', 'gone', 'deep', 'fallback', 'unrendered']) {
+         document.getElementById('shown').focus();
+         document.getElementById(id).focus();
+         r.push(id + ':' + document.activeElement.id);
+       }
+       document.getElementById('out').textContent = r.join(' ');
+     </script>`,
+  );
+  await settle();
+  assert.equal(
+    doc.text('out'),
+    'shown:shown gone:shown deep:shown fallback:fallback unrendered:shown',
+    doc.logs.join('\n'),
+  );
+});
+
 test("a worker's time starts with it, after its page's, where both read the process's clock", async () => {
   const doc = await hosted(
     `<p id="out"></p><script>

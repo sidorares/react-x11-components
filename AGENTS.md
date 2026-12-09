@@ -2348,7 +2348,16 @@ one algorithm a host that delegates its focus and a dialog are asked by, and
 the focus in an element goes through them**, never a selector of what might
 be focusable, which took a hidden `autofocus` textarea and a button in a
 closed dialog. A script's `focus()` of an element in no document does
-nothing, and leaves the focus where it was.
+nothing, and leaves the focus where it was; nor does one of an element that
+is not being rendered (`_renderedForFocus`), which a `focus()` had put the
+focus on, owed, to wait for a widget that never came. What has no box is
+rendered where it is relevant canvas fallback content — under a canvas
+that has one, in the flat tree, with `display: none` between counting only
+where the canvas's document runs no scripts and the canvas shows its
+fallback — where it is an `<area>`, and where the outermost `<svg>` around
+it has one, a drawing's element and the HTML in its `<foreignObject>`
+among them. **Anything new that has the focus taken by what has no box of
+the document's says so there.**
 
 **A focus told is owed until something takes it** (`Forms.owe`,
 `settleFocus`). A control has no widget until a render after it is laid out,

@@ -6684,6 +6684,45 @@ export class DomHost {
     return isTabbable(el) ? 2 : 1;
   }
 
+  /**
+   * Whether an element `focus()` asks of is rendered enough to be a
+   * focusable area (HTML 6.6.2): it has a box, it is an `<area>`, whose
+   * image is what is drawn, or it is relevant canvas fallback content
+   * (HTML 4.12.5) — in the flat tree under a canvas that has a box. A canvas
+   * represents its fallback content where its document's scripts are off,
+   * and what it holds is then rendered as anything is, so `display: none`
+   * on it or between it and the canvas keeps it from the focus; nothing
+   * here draws that content, so the styles say.
+   */
+  private _renderedForFocus(el: Element): boolean {
+    const visible = this._handle.checkVisibility;
+    if (!visible) return true;
+    // a frame's document no view draws yet has no boxes to ask about
+    const doc = this._ownerOf(el);
+    if (doc !== this.document && !this._s.drawn.has(doc)) return true;
+    const asks = { opacity: false, visibility: false };
+    if (visible(el, asks) || tagOf(el) === 'area') return true;
+    const between: Element[] = [el];
+    let canvas: Element | null = null;
+    // what a drawing holds, and the HTML its `<foreignObject>` does, has no
+    // box of the document's: the drawing's outermost `<svg>` says
+    let drawing: Element | null = namespaceOf(el) === SVG_NS ? el : null;
+    for (let at = flatParentOf(el); at; at = flatParentOf(at)) {
+      if (namespaceOf(at) === SVG_NS) drawing = at;
+      if (!canvas && tagOf(at) === 'canvas') canvas = at;
+      if (!canvas) between.push(at);
+    }
+    if (drawing) return visible(drawing, asks);
+    if (!canvas || !visible(canvas, asks)) return false;
+    const scripted = !(
+      (this._s.sandboxes.get(this._ownerOf(canvas)) ?? 0) & SB_SCRIPTS
+    );
+    if (scripted) return true;
+    return between.every(
+      (at) => this._handle.computedStyle(at)?.display !== 'none',
+    );
+  }
+
   /** The document a node is in (DOM 4.4, "node document"): a shadow
    *  root's is its host's. */
   private _ownerOf(node: AnyNode): Document {
@@ -11495,9 +11534,13 @@ export class DomHost {
         }
         const inFrame = this._s.frames.get(el);
         // what takes the focus: what its markup makes focusable, or a
-        // scrollable region, which `focus()` alone takes
+        // scrollable region, which `focus()` alone takes — and only where
+        // it is being rendered, or is relevant canvas fallback content
+        // (HTML 6.6.2, a focusable area): a `hidden` button, and what a
+        // canvas nothing draws holds, keep the focus where it was
         const area =
           focusableElement(el) || !!this._handle.scrollableRegion?.(el);
+        if (area && !inFrame && !this._renderedForFocus(el)) return null;
         const to = inFrame ?? (area ? this._ownerOf(el) : null);
         if (to) {
           this._blurOther(to);

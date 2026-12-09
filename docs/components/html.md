@@ -5903,6 +5903,10 @@ or two away on a page still loading. A key typed until then reaches the page
 at that element, and does what it does on a link or a button; only text typed
 at a field whose widget is still to come is heard and not typed. A press
 elsewhere takes such a focus back, as it takes any.
+What is not being rendered takes none: a `hidden` button, what is under
+`display: none`, and what a canvas holds where the canvas has no box. What
+a rendered canvas holds does, as relevant canvas fallback content, and so
+does an element of a drawing whose `<svg>` is rendered.
 
 Tab goes by the document as it stands, so a Tab straight after a script put
 something focusable in reaches it.
