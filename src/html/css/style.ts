@@ -3406,6 +3406,28 @@ function obliqueAngle(value: string, ctx: UnitContext): number | null {
 /** The words `font-synthesis` takes. */
 const SYNTHESIS_KINDS = /^(?:weight|style|oblique-only|small-caps|position)$/;
 
+/** What `appearance` takes (CSS UI 4, 7.2): `none`, `auto`, and the
+ *  compatibility keywords, `<compat-special>` and `<compat-auto>`, each of
+ *  which a page reads back as it wrote it. Every other control part's name
+ *  Chromium, Gecko and WebKit once took (`push-button`, `sliderthumb-
+ *  horizontal`) is no value, which drops its declaration (WPT's
+ *  appearance-cssom-001). */
+export const APPEARANCE_KEYWORDS: ReadonlySet<string> = new Set([
+  'none',
+  'auto',
+  'textfield',
+  'menulist-button',
+  'searchfield',
+  'textarea',
+  'checkbox',
+  'radio',
+  'menulist',
+  'listbox',
+  'meter',
+  'progress-bar',
+  'button',
+]);
+
 /** The standard name of a property a `-webkit-` alias names, which a
  *  `random()`'s key is of (`random.ts`): `-webkit-animation-delay` is
  *  `animation-delay`. Any other name as it is. */
@@ -4181,9 +4203,10 @@ export function applyDeclaration(
     case '-webkit-appearance':
     case '-moz-appearance': {
       // every keyword but `none` is some control's own look, which is the
-      // only other thing this engine has
+      // only other thing this engine has; a keyword of no grammar's is no
+      // value (`APPEARANCE_KEYWORDS`)
       const v = value.trim().toLowerCase();
-      if (/^[a-z-]+$/.test(v)) {
+      if (APPEARANCE_KEYWORDS.has(v)) {
         style.appearance = v === 'none' ? 'none' : 'auto';
         style.appearanceText = v;
       }
