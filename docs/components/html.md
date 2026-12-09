@@ -3550,6 +3550,9 @@ request's `element`, and the document's `load` waits for it, as HTML has
 it. Setting a `src` to what it was loads it again, and of two set in one
 task only the last is told. What is in a `<template>` asks for nothing, nor
 does a document nothing draws.
+An SVG `<image>` has the same `decode()`, waiting for what its `href` or
+`xlink:href` names, as Blink and WebKit have it, and a new `href` takes
+its request over as a new `src` takes an `<img>`'s.
 
 **A media element is `:muted`** (Selectors 4, 12.3) where its `muted`
 attribute says or a script set `muted`, which holds whatever the attribute
