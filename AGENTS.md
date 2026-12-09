@@ -990,6 +990,20 @@ it up. **The floor is a running one and moves often** — every move since
   without the export has nothing to import, so the floor moves with the
   feature.
 
+- `^3.12.0` — @windowkit/appkit `^0.37.1`, four differences between
+  CoreText's text and ntk's put right on a Mac (windowkit/appkit#151–#154):
+  glyphs drawn with font smoothing off, so a square of Ahem covers its pixels
+  and no more (#155, and #160 for the whole-pixel snapping #155 brought in
+  0.37.0); a right- or centre-aligned line that ends in a no-break space set
+  within its width (#156); a word wider than its line kept whole under
+  `overflowWrap: 'normal'` (#157), which core hands the bridge from 3.12.0
+  (react-x11#1117) and `<Html>` has always passed `fonts.layout`; and a
+  caret in letter-spaced text at the letter's edge (#158). No seam here
+  changed for it; the floor moves for what a Mac sets `<Html>`'s text with.
+  The WPT tests they affect are css-view-transitions' inline and
+  massive-element tests, css-anchor-position's `position-anchor-001` and
+  css-highlight-api's `highlight-text`.
+
 Do not reach back for a `github:` spec to get at unreleased core — cut a core
 release instead.
 
