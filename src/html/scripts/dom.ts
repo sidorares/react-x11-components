@@ -15362,8 +15362,12 @@ export function installDom(
     get naturalHeight(): number {
       return call('image', this._id, 'height') as number;
     }
+    /** The current request's URL (HTML 4.8.4.3): what "update the image
+     *  data" selected, which a relevant mutation changes only once its
+     *  microtask has run (`__imageUpdate`). */
     get currentSrc(): string {
-      return call('image', this._id, 'src') as string;
+      if (imageUpdatesOwed.has(this)) return imageCurrent.get(this) ?? '';
+      return call('image', this._id, 'selected') as string;
     }
     /**
      * `decode()` (HTML 4.8.4.3): a microtask on, a document that is not
@@ -15435,6 +15439,14 @@ export function installDom(
       });
     }
   }
+  /** The `<img>`s whose "update the image data" is owed a microtask on,
+   *  and what each selected as it last ran (`currentSrc`). */
+  const imageUpdatesOwed = new WeakSet<Any>();
+  const imageCurrent = new WeakMap<Any, string>();
+  /** How many updates each `<img>` has had, so that only the last runs
+   *  ("if another instance of this algorithm … was started after this
+   *  instance", HTML 4.8.4.3.4). */
+  const imageUpdateRuns = new WeakMap<Any, number>();
   /** The decodes an image waits on, each rejected where its request is
    *  changed before it comes (`decode()`). */
   const imageDecodesWaiting = new WeakMap<Any, Set<() => void>>();
@@ -60514,6 +60526,29 @@ export function installDom(
   for (const [name, fn] of clipboardEntries) entry(name, fn);
   for (const [name, fn] of notificationEntries) entry(name, fn);
   for (const [name, fn] of serviceEntries) entry(name, fn);
+  // an `<img>` had a relevant mutation (HTML 4.8.4.3.8), which the host says
+  // as it changes: what it selects is its current request's URL from the
+  // microtask on, which goes ahead of any the page queues after the change
+  // A `src` the list of available images has is the current request's at
+  // once (`now`), and takes the place of an update a microtask on
+  entry('__imageUpdate', () => {
+    const [id, now] = input();
+    const img = wrap(id);
+    if (!img) return;
+    const run = (imageUpdateRuns.get(img) ?? 0) + 1;
+    imageUpdateRuns.set(img, run);
+    if (typeof now === 'string') {
+      imageUpdatesOwed.delete(img);
+      imageCurrent.set(img, now);
+      return;
+    }
+    imageUpdatesOwed.add(img);
+    queueMicrotask(() => {
+      if (imageUpdateRuns.get(img) !== run) return;
+      imageUpdatesOwed.delete(img);
+      imageCurrent.set(img, str(call('image', img._id, 'update')));
+    });
+  });
   // a permission moved: each that listens is told, if it did for this page
   entry('__permission', () => {
     const name = str(input());

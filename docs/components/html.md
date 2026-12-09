@@ -3516,9 +3516,14 @@ host declined it, on an image in the document and on one in no document —
 `new Image()`, a copy, what `innerHTML` made on an element of its own — so a
 preload, and the test a page makes for a format, finish. Until then
 `complete` is false; once it has come `naturalWidth` and `naturalHeight` are
-its size at the density it was chosen at, `currentSrc` is the URL it asked
-for, and `decode()` resolves, or rejects with an `EncodingError` where there
-is nothing to show. Which image is `onResource`'s to answer as ever: an
+its size at the density it was chosen at, and `decode()` resolves, or rejects
+with an `EncodingError` where there is nothing to show.
+`currentSrc` is the URL its `src`, its `srcset` or its `<picture>` selects,
+from a microtask after the change that selected it, as HTML has it: a
+microtask a page queues after setting a `src`, or after putting the `<img>`
+in a `<picture>`, reads the new URL, while the image is on its way as well,
+as in Firefox, where Chrome answers nothing until it has come.
+An image the document has already, and no `src` at all, read at once. Which image is `onResource`'s to answer as ever: an
 image out of the document is asked for like any other, with its `<img>` the
 request's `element`, and the document's `load` waits for it, as HTML has
 it. Setting a `src` to what it was loads it again, and of two set in one
