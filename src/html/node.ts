@@ -2079,6 +2079,9 @@ export class HtmlViewNode extends Node {
   /** The element the fragment of the document's URL names, `:target`
    *  (`_updateBase`). */
   private _target: Element | null = null;
+  /** The document and fragment `_target` was last found for, which a
+   *  change that cannot move it keeps (`targetMayMove`). */
+  private _sought: { document: Document; fragment: string } | null = null;
   /** The text the fragment's text directives name, `::target-text`
    *  (`_seekTargetText`); null where it has none. */
   private _targetText: TargetText | null = null;
@@ -3550,7 +3553,7 @@ export class HtmlViewNode extends Node {
    * fragment directive (`#sec:~:text=…`) is no part of what names it, and
    * its text directives are sought in the document (`_seekTargetText`).
    */
-  private _updateBase(): void {
+  private _updateBase(changes?: readonly HtmlChange[]): void {
     const url = this._props().baseUrl || null;
     const hash = url ? url.indexOf('#') : -1;
     const given = url && hash >= 0 ? url.slice(0, hash) : url;
@@ -3576,7 +3579,18 @@ export class HtmlViewNode extends Node {
           ? url.slice(hash + 1)
           : '';
     const { fragment, directive } = splitFragment(at);
-    const target = indicatedElement(this._source.document, fragment);
+    // found again only where it may have moved: a walk of the document at
+    // every change, where a page routes by its fragment (`#/`, as TodoMVC
+    // does), was a tenth of a forced layout's cost
+    const sought = this._sought;
+    const target =
+      changes &&
+      sought?.document === this._source.document &&
+      sought.fragment === fragment &&
+      !targetMayMove(changes, fragment, this._target)
+        ? this._target
+        : indicatedElement(this._source.document, fragment);
+    this._sought = { document: this._source.document, fragment };
     if (target !== this._target) {
       this._target = target;
       // and Tab goes on from it: scrolling to the fragment moves the
@@ -17676,7 +17690,7 @@ export class HtmlViewNode extends Node {
     if (changes) this._takenOut(changes);
     this._startMoved(changes);
     this._focusTakenOut(changes);
-    this._updateBase();
+    this._updateBase(changes ?? undefined);
     this._sweep();
     // a preload of what is here already settles as it is asked for, which
     // no layout need follow
@@ -30568,4 +30582,54 @@ function placeOfRemoved(
     };
   }
   return null;
+}
+
+/**
+ * Whether a change can move the element a fragment indicates
+ * (`indicatedElement`): an `id` or a `name` set or taken off, the target
+ * taken out, or something put in that has the fragment for its `id`, or an
+ * `<a>` with it for its `name`.
+ */
+function targetMayMove(
+  changes: readonly HtmlChange[],
+  fragment: string,
+  target: Element | null,
+): boolean {
+  if (!fragment) return false;
+  let decoded = fragment;
+  try {
+    decoded = decodeURIComponent(fragment);
+  } catch {
+    // and a fragment that does not decode names only itself
+  }
+  const names = (el: Element): boolean => {
+    const id = el.attribs.id;
+    if (id === fragment || id === decoded) return true;
+    const name = el.attribs.name;
+    return (
+      (name === fragment || name === decoded) &&
+      (el.name === 'a' || el.name.endsWith(':a'))
+    );
+  };
+  const holds = (node: AnyNode): boolean => {
+    if (!isElement(node)) return false;
+    const stack: Element[] = [node];
+    while (stack.length) {
+      const el = stack.pop()!;
+      if (el === target || names(el)) return true;
+      for (const child of el.children) if (isElement(child)) stack.push(child);
+    }
+    return false;
+  };
+  for (const change of changes) {
+    if (change.type === 'attributes') {
+      const name = change.attributeName.toLowerCase();
+      if (name === 'id' || name === 'name') return true;
+    } else if (change.type === 'childList') {
+      if (change.addedNodes.some(holds) || change.removedNodes.some(holds)) {
+        return true;
+      }
+    }
+  }
+  return false;
 }

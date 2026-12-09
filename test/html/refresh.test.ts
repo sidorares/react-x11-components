@@ -8194,3 +8194,49 @@ metric(
     );
   },
 );
+
+test('a change that cannot move the fragment’s element keeps it, and one that can finds it again', async () => {
+  // a page that routes by its fragment (`#/`, TodoMVC's) looked its
+  // element up with a walk of the whole document at every change
+  const { result, node } = await render(
+    '<style>body{margin:0} :target{color:#ff0000}</style>' +
+      '<ul id="list"><li id="a">a</li></ul><p id="b">b</p>',
+    300,
+    { baseUrl: 'http://example.test/page#b' },
+  );
+  const el = view(node);
+  await snapshot(result, el);
+  const list = byId(el, 'list');
+  const b = byId(el, 'b');
+  assert.strictEqual(el.computedStyle(b)?.color, 'rgb(255, 0, 0)');
+  const put = (child: Element): HtmlChange => {
+    child.parent = list;
+    list.children.push(child);
+    return {
+      type: 'childList',
+      target: list,
+      addedNodes: [child],
+      removedNodes: [],
+    };
+  };
+  const row = (id: string): Element => {
+    const li = byId(el, 'a').cloneNode(true) as Element;
+    li.attribs.id = id;
+    return li;
+  };
+  // a row of another id, and a class set, leave it where it is
+  el.touchDocument([put(row('c')), setClass(byId(el, 'a'), 'on')]);
+  await snapshot(result, el);
+  assert.strictEqual(el.computedStyle(b)?.color, 'rgb(255, 0, 0)');
+  // its id taken off, and then a row put in with it, move it
+  delete b.attribs.id;
+  el.touchDocument([
+    { type: 'attributes', target: b, attributeName: 'id', oldValue: 'b' },
+  ]);
+  await snapshot(result, el);
+  assert.notStrictEqual(el.computedStyle(b)?.color, 'rgb(255, 0, 0)');
+  const again = row('b');
+  el.touchDocument([put(again)]);
+  await snapshot(result, el);
+  assert.strictEqual(el.computedStyle(again)?.color, 'rgb(255, 0, 0)');
+});

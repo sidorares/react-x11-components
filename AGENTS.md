@@ -3030,7 +3030,12 @@ are load-bearing. **It is that path or none**: a paragraph the one-layout
 paths cannot take — an atomic, an inline box's edges, a float, `justify`,
 a line shorter than the strut, as a fallback face's Thai can make it — is
 laid out a line at a time by the engine's breaks, and loses the words. And
-**`keep-all` and `nowrap` add no word**, as they add no other place.
+**`keep-all` and `nowrap` add no word**, as they add no other place. A
+paragraph that fits its room whole, with no forced break, takes none of it
+(`fitsWhole`): it breaks nowhere, which is the engine's one line, and
+TodoMVC's labels, `word-break: break-all`, had their places to break worked
+out at every layout of the list. `break-spaces` is not one, whose spaces
+take room the engine's width may leave out.
 
 **An overline is the decorating box's, on its face's ascent** (`overlineOn`
 in `collect`, `paintOverlines` in `richtext/runs.ts`, CSS Text Decoration 3,
@@ -3588,6 +3593,12 @@ pseudo-class reads outside the tree is told as one of those, or keeps no
 answers.** What a new fragment restyles is everything, wherever a rule
 tests `:target` (`targetSensitive`): **a rule filed outside `RuleIndex.add`
 says so itself**, as one at a shadow tree's edge does (`_noteEdge`).
+The element a fragment names is looked for again only where a change may
+move it (`targetMayMove`): an `id` or a `name`, the target taken out, or
+something put in that the fragment names. A page that routes by its fragment
+(`#/`) walked its whole document for it at every change, a tenth of a forced
+layout. **Anything new that can make an element the indicated one joins
+`targetMayMove`.**
 
 **A radio's or a checkbox's `checked` is told as no box's**
 (`STYLE_ONLY_ATTRIBUTE`'s company in `_scopeOf`, beside a `tabindex` that

@@ -1854,6 +1854,14 @@ function linesOf(
     cutOf(style, options.clamp, options.width, over) === null &&
     breaksOwnWay(items) &&
     !hasControls(items) &&
+    !fitsWhole(
+      items as Extract<Item, { kind: 'text' }>[],
+      base,
+      style,
+      options.width,
+      lineHeightMul,
+      fonts,
+    ) &&
     movesBreaks(
       breakRulesOf(items as Extract<Item, { kind: 'text' }>[]),
       textOfItems(items),
@@ -3844,6 +3852,39 @@ function breakRulesOf(
  * `break-spaces` line is. Left to right only: a caret's place says nothing
  * of a line's width where the text is reordered.
  */
+/**
+ * Whether a paragraph's text fits its room on one line, with no forced
+ * break in it: then where it may break says nothing, and the engine's one
+ * line is its line. TodoMVC's labels are `word-break: break-all`, and each
+ * row's had its places to break worked out at every layout of the list.
+ */
+function fitsWhole(
+  items: Extract<Item, { kind: 'text' }>[],
+  base: Record<string, unknown>,
+  style: ComputedStyle,
+  width: number,
+  lineHeightMul: number,
+  fonts: FontsLike,
+): boolean {
+  const runs: TextRun[] = [];
+  for (const item of items) {
+    // whose spaces take room the engine's width may leave out
+    if (item.box.style.breakSpaces) return false;
+    if (FORCED_BREAK.test(item.run.text)) return false;
+    runs.push(item.run);
+  }
+  const one = fonts.layout(runs, base, {
+    maxWidth: undefined,
+    wrap: false,
+    lineHeight: lineHeightMul,
+    direction: style.direction,
+    fit: PARAGRAPH_FIT,
+  });
+  return one.lines.length <= 1 && one.width <= width + FIT_SLACK;
+}
+
+const FORCED_BREAK = /[\n\r\v\f\u0085\u2028\u2029]/;
+
 function layoutOwnBreaks(
   items: Extract<Item, { kind: 'text' }>[],
   base: Record<string, unknown>,
