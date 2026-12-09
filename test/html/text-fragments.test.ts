@@ -377,6 +377,28 @@ metric(
   },
 );
 
+metric(
+  'a baseUrl that loses only its fragment directive is the same address, whose directive stands',
+  async () => {
+    // a host that follows its session hands the document's address back as
+    // the session keeps it, the directive taken out (HTML, "remove the
+    // fragment directive"): the text stays lit, and the page is scrolled to
+    // it, where it was forgotten before the parse ended (WPT's
+    // scroll-to-text-fragment, every test that opens a tab)
+    const source = LINES.replace('%s', '');
+    const { result, node } = await render(source, 300, {
+      baseUrl: 'https://x.test/p#:~:text=two',
+    });
+    const el = view(node);
+    await act(() => result.rerender(doc(source, 'https://x.test/p#')));
+    assert.equal(await differing(result, el, 't', 'ref'), 0, 'still lit');
+    assert.notStrictEqual(el.indicatedPart(), null);
+    // and an address that is another one, no fragment at all, has none
+    await act(() => result.rerender(doc(source, 'https://x.test/p')));
+    assert.equal(await differing(result, el, 't', 'plain'), 0, 'unlit');
+  },
+);
+
 /** `<Html>` as `render` mounts it, at another URL. */
 function doc(source: string, baseUrl: string) {
   return h(

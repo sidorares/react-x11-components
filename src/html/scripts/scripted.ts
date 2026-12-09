@@ -297,6 +297,16 @@ export interface HtmlScripts {
    */
   navigationTiming?: ResourceClock;
   /**
+   * The document that sent the window to this one, as `navigate` handed it,
+   * where the host loads the document for a page (`HtmlNavigationSource`): a
+   * text directive in its URL is scrolled into view as it loads only behind
+   * a user's activation there (URL Fragment Text Directives, 3.5.4). A window
+   * a page opened goes by its `popup.source`, and a navigation a document
+   * plans in its `session` carries what it had. Default: none, a navigation
+   * of the host's own — its address bar, a bookmark — which may.
+   */
+  sentBy?: HtmlNavigationSource;
+  /**
    * A script's source by its URL: a `<script src>`'s, with its element, and
    * a module's an import names, with `type` where the import's attributes
    * name it a JSON or a text module (`with { type: 'json' }`). Default: asked
@@ -883,6 +893,7 @@ export function useScriptedHtml(
     redirects: config.redirects,
     prefetched: config.prefetched,
     navigationTiming: config.navigationTiming,
+    sentBy: config.sentBy,
     popups: config.popups,
     popup: config.popup ?? null,
     close: config.close,

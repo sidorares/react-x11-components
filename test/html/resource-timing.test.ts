@@ -361,3 +361,64 @@ test('a response the host answers with no body still settles the fetch, and is t
   );
   assert.equal(await doc.until((l) => /status|failed/.test(l)), 'status:204:1');
 });
+
+test('a preload as=fetch or as=track is an entry the link is the initiator of, and one as=video none', async () => {
+  const doc = await hosted(
+    '<script>' +
+      "var loads = ['video', 'fetch', 'track'].map(function (as) { var l = document.createElement('link'); l.rel = 'preload'; l.as = as; l.href = as + '.txt'; document.head.append(l); return new Promise(function (go) { l.onload = go }) });" +
+      // the video's is told nothing, and comes no later than the others
+      "Promise.all(loads.slice(1)).then(function () { console.log('entries:' + performance.getEntriesByType('resource').map(function (e) { return e.initiatorType + ':' + e.name.split('/').pop() }).sort().join(',')) });" +
+      '</script>',
+    (url) => ok(url, [['content-type', 'text/plain']]),
+  );
+  assert.equal(
+    await doc.until((l) => l.includes('entries')),
+    'entries:link:fetch.txt,link:track.txt',
+  );
+});
+
+test('a page’s fetch of what a preload as=fetch preloaded takes its response: one request, one entry, and a fetch of another key its own', async () => {
+  const sent: string[] = [];
+  const doc = await hosted(
+    '<script>' +
+      "function preload(href, cors) { var l = document.createElement('link'); l.rel = 'preload'; l.as = 'fetch'; l.href = href; if (cors) l.crossOrigin = cors; document.head.append(l); return new Promise(function (go) { l.onload = go }) }" +
+      // one with `crossorigin` is a CORS request, which a `fetch()` of its
+      // mode takes; one with none is `no-cors` with credentials, which only
+      // such a `fetch()` takes
+      "Promise.all([preload('p.txt', 'anonymous'), preload('n.txt')]).then(function () { return fetch('p.txt') }).then(function (r) { return r.text() }).then(function (text) {" +
+      "  return fetch('p.txt').then(function () { return fetch('p.txt', { mode: 'no-cors' }) })" +
+      "    .then(function () { return fetch('n.txt') }).then(function () { return fetch('n.txt', { mode: 'no-cors', credentials: 'include' }) }).then(function () {" +
+      "    console.log('got:' + text + ':' + performance.getEntriesByType('resource').map(function (e) { return e.initiatorType + ':' + e.name.split('/').pop() }).join(','))" +
+      '  }) });' +
+      '</script>',
+    (url) => {
+      sent.push(url.split('/').pop()!);
+      return ok(url, [['content-type', 'text/plain']]);
+    },
+  );
+  // the second fetch of p.txt is its own, as are one of it in another mode
+  // and a CORS fetch of n.txt; the no-cors one of n.txt takes its preload
+  assert.equal(
+    await doc.until((l) => l.includes('got:')),
+    'got:hello:link:p.txt,link:n.txt,fetch:p.txt,fetch:p.txt,fetch:n.txt',
+  );
+  assert.deepEqual(sent.sort(), ['n.txt', 'n.txt', 'p.txt', 'p.txt', 'p.txt']);
+});
+
+test('a preload as=fetch with no crossorigin of another origin is a no-cors request, answered opaque, which a no-cors fetch takes', async () => {
+  const sent: string[] = [];
+  const doc = await hosted(
+    '<script>' +
+      "var l = document.createElement('link'); l.rel = 'preload'; l.as = 'fetch'; l.href = 'https://other.test/o.txt'; document.head.append(l);" +
+      "l.onerror = function () { console.log('got:error') };" +
+      "l.onload = function () { fetch('https://other.test/o.txt', { mode: 'no-cors', credentials: 'include' }).then(function (r) { return r.text().then(function (t) {" +
+      "  console.log('got:' + r.type + ':' + JSON.stringify(t) + ':' + performance.getEntriesByType('resource').length) }) }) };" +
+      '</script>',
+    (url) => {
+      sent.push(url);
+      return ok(url);
+    },
+  );
+  assert.equal(await doc.until((l) => l.includes('got:')), 'got:opaque:"":1');
+  assert.deepEqual(sent, ['https://other.test/o.txt']);
+});

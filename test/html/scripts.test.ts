@@ -63,6 +63,7 @@ import { HtmlSource } from '../../src/html/dom.js';
 import { webmStream } from '../webm-fixture.js';
 import type { HtmlGLCommand, HtmlWebGL } from '../../src/html/webgl.js';
 import type { ScriptsOptions } from '../../src/html/scripts/runner.js';
+import type { HtmlNavigationSource } from '../../src/html/popups.js';
 import type {
   LoadedScript,
   ValueModule,
@@ -119,6 +120,8 @@ interface Hosted {
   view: HtmlViewNode;
   logs: string[];
   links: string[];
+  /** What sent each tab the page opened there (`navigate`'s source). */
+  tabs: (HtmlNavigationSource | undefined)[];
   submitted: FormSubmission[];
   timeouts: number;
   fetched: FetchRequest[];
@@ -203,6 +206,10 @@ async function hosted(
     timeout?: number;
     /** Whether the document came from a prefetch. */
     prefetched?: boolean;
+    /** The headers the document's response came with. */
+    headers?: [string, string][];
+    /** The document that sent the window to this one. */
+    sentBy?: HtmlNavigationSource;
   } = {},
 ): Promise<Hosted> {
   const scale = options.scale ?? 1;
@@ -210,6 +217,7 @@ async function hosted(
   const out = {
     logs: [] as string[],
     links: [] as string[],
+    tabs: [] as (HtmlNavigationSource | undefined)[],
     submitted: [] as FormSubmission[],
     timeouts: 0,
     fetched: [] as FetchRequest[],
@@ -242,7 +250,10 @@ async function hosted(
       out.pane?.scrollTo?.({ x, y });
       node?.oweScrollDown?.(y);
     },
-    navigate: (url) => void out.links.push(url),
+    navigate: (url, how, _post, _name, source) => {
+      out.links.push(url);
+      if (how === 'tab') out.tabs.push(source);
+    },
     reload: () => {},
     go: () => {},
     log: (level, text) => void out.logs.push(`${level}: ${text}`),
@@ -270,6 +281,8 @@ async function hosted(
     serviceWorkers: options.serviceWorkers,
     promptToUnload: options.prompt,
     prefetched: options.prefetched,
+    headers: options.headers,
+    sentBy: options.sentBy,
   };
   function Page() {
     const app = useApp();
@@ -15736,6 +15749,33 @@ test('a form or a link to _blank spends the activation of the window it is in, a
   assert.equal(await pressed('$("a").click()'), 'true|false', 'a link');
 });
 
+test('window.open with noopener spends the activation too, and hands the tab whether it had one', async () => {
+  // a new window, whichever (HTML 7.3.1.7); and its first document scrolls
+  // to a text directive only behind the activation (URL Fragment Text
+  // Directives, 3.5.4): a second open in the same press had none, which WPT's
+  // scroll-to-text-fragment-security reads
+  const doc = await hosted(
+    '<p id="out"></p><input type="button" id="b" value="go"><script>' +
+      'document.getElementById("b").onclick = function () {' +
+      '  var r = [navigator.userActivation.isActive];' +
+      '  window.open("next.html", "_blank", "noopener");' +
+      '  r.push(navigator.userActivation.isActive);' +
+      '  window.open("again.html", "_blank", "noopener");' +
+      '  document.getElementById("out").textContent = r.join("|");' +
+      '};' +
+      '</script>',
+  );
+  await userEvent.click(screen.getByRole('button') as DrawnNode);
+  assert.equal(doc.text('out'), 'true|false');
+  assert.deepEqual(
+    doc.tabs.map((s) => [s?.origin, s?.user]),
+    [
+      ['https://example.test', true],
+      ['https://example.test', false],
+    ],
+  );
+});
+
 test('a response resolves at its headers and its body arrives as the network hands it on, and an abort or a cancel lets the network go', async () => {
   let release!: () => void;
   const held = new Promise<void>((resolve) => (release = resolve));
@@ -21389,6 +21429,51 @@ metric(
     assert.equal(await differing(doc, 'late', 'ref2'), 0, 'written in');
   },
 );
+
+test("a text directive scrolls the document as it loads only behind a user's activation, and nothing does where its policy holds it at its top", async () => {
+  // URL Fragment Text Directives, 3.5.4: the host's own navigation is the
+  // user's, and a window another document sent here scrolls only where an
+  // activation was behind that (WPT's scroll-to-text-fragment-security);
+  // `force-load-at-top` keeps it at its top, its element's fragment too
+  // (3.5.5, WPT's force-load-at-top)
+  const page =
+    '<!DOCTYPE html><body style="margin: 0">' +
+    '<div style="height: 1000px"></div><p id="t" style="margin: 0">Target</p>' +
+    '<div style="height: 1000px"></div><p id="out"></p><script>' +
+    'addEventListener("load", function () { requestAnimationFrame(function () {' +
+    ' document.getElementById("out").textContent = String(scrollY > 0); }); });' +
+    '</script></body>';
+  const scrolls = async (
+    url: string,
+    options: { sentBy?: HtmlNavigationSource; headers?: [string, string][] },
+  ) => {
+    const doc = await hosted(page, { url, pane: 300, ...options });
+    const out = await settled(doc, 'out', (t) => t !== '');
+    cleanup();
+    return out;
+  };
+  const text = `${PAGE}#:~:text=Target`;
+  const other = 'https://other.test';
+  assert.equal(await scrolls(text, {}), 'true', "the host's own navigation");
+  assert.equal(
+    await scrolls(text, { sentBy: { origin: other, user: false } }),
+    'false',
+    'no activation behind it',
+  );
+  assert.equal(
+    await scrolls(text, { sentBy: { origin: other, user: true } }),
+    'true',
+    'an activation, into a window with no opener',
+  );
+  const atTop: [string, string][] = [['document-policy', 'force-load-at-top']];
+  assert.equal(await scrolls(text, { headers: atTop }), 'false', 'its top');
+  assert.equal(await scrolls(`${PAGE}#t`, {}), 'true', 'an element');
+  assert.equal(
+    await scrolls(`${PAGE}#t`, { headers: atTop }),
+    'false',
+    'its element held at its top too',
+  );
+});
 
 test('a navigation to a text directive scrolls the text it names into view, centred, over where an initial target put the page', async () => {
   // URL Fragment Text Directives 3.5.1 (WPT

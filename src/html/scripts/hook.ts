@@ -428,6 +428,9 @@ export function useScripts(
     get navigationTiming() {
       return latest.current.navigationTiming;
     },
+    get sentBy() {
+      return latest.current.sentBy;
+    },
     get workers() {
       return latest.current.workers;
     },

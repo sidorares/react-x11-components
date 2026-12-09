@@ -62287,9 +62287,18 @@ export function installDom(
       // says, centred in view (URL Fragment Text Directives, 3.5.1, "scroll
       // a range into view": `block: center`), over where an initial target
       // put the page, which then moves it no more
-      const text = navigated ? wrap(Number(call('textFragment'))) : null;
+      // -1 where the document's policy keeps it at its top as it loads,
+      // which scrolls it to neither (Document Policy's `force-load-at-top`)
+      const found = navigated ? Number(call('textFragment')) : 0;
+      const text = found > 0 ? wrap(found) : null;
       if (text) text.scrollIntoView({ block: 'center', inline: 'nearest' });
-      else if (at.includes('#') && navigated && !G.scrollX && !G.scrollY) {
+      else if (
+        found >= 0 &&
+        at.includes('#') &&
+        navigated &&
+        !G.scrollX &&
+        !G.scrollY
+      ) {
         scrollToFragment(document, at);
       }
     } else if (state === 'complete') {
@@ -63023,6 +63032,110 @@ export function installDom(
     siblings.set(id, made);
     return made;
   };
+  /**
+   * A window of another origin's that this realm reaches by a name the host
+   * gives it (HTML 7.2.3): what crosses origins and no more, and no element
+   * it is in. `post` is the
+   * name a message to it goes by (`postAcross`), `go` what sends it
+   * elsewhere, `length` how many frames its document holds and `at` the one
+   * at an index, and `up` what its `parent` and its `top` are.
+   */
+  const crossWindowOf = (opts: {
+    post: number;
+    go: (url: Any) => void;
+    length: () => number;
+    at?: (index: number) => Any;
+    up: (key: 'parent' | 'top', self: Any) => Any;
+  }): Any => {
+    const blocked = (): Any =>
+      new DOMException(
+        `Blocked a frame with origin "${location.origin}" from accessing a cross-origin frame.`,
+        'SecurityError',
+      );
+    // its `location` sends it elsewhere and says nothing (HTML 7.2.3.4):
+    // a read of `href` throws, which is how YouTube's embed tells that its
+    // top is of another origin before it reads a property of it
+    const place = acrossOnly(opts.go);
+    const allowed: Any = {
+      postMessage: postAcross(opts.post),
+      closed: false,
+      get length() {
+        return opts.length();
+      },
+      opener: null,
+      close() {},
+      focus() {},
+      blur() {},
+    };
+    const window: Any = new Proxy(
+      {},
+      {
+        get(_t, key) {
+          if (key === 'window' || key === 'self' || key === 'frames') {
+            return window;
+          }
+          // a frame of its document's, by index, as a window of another
+          // origin is reached (HTML 7.2.3.3, "CrossOriginGetOwnProperty")
+          if (
+            opts.at &&
+            typeof key === 'string' &&
+            /^(0|[1-9]\d*)$/.test(key)
+          ) {
+            const at = opts.at(Number(key));
+            if (at !== undefined) return at;
+          }
+          if (key === 'parent' || key === 'top') return opts.up(key, window);
+          if (key === 'location') return place;
+          if (Object.prototype.hasOwnProperty.call(allowed, key)) {
+            return allowed[key as string];
+          }
+          if (
+            key === 'then' ||
+            key === Symbol.toStringTag ||
+            key === Symbol.hasInstance ||
+            key === Symbol.isConcatSpreadable
+          ) {
+            return undefined;
+          }
+          throw blocked();
+        },
+        set(_t, key, value) {
+          if (key === 'location') {
+            opts.go(value);
+            return true;
+          }
+          throw blocked();
+        },
+        has: (_t, key) =>
+          key in allowed ||
+          key === 'window' ||
+          key === 'self' ||
+          key === 'parent' ||
+          key === 'top' ||
+          key === 'location',
+        ownKeys: () => Reflect.ownKeys(allowed),
+        getOwnPropertyDescriptor(_t, key) {
+          const found = Reflect.getOwnPropertyDescriptor(allowed, key);
+          if (found) found.configurable = true;
+          return found;
+        },
+        defineProperty() {
+          throw blocked();
+        },
+        deleteProperty() {
+          throw blocked();
+        },
+        getPrototypeOf: () => null,
+        preventExtensions: () => false,
+      },
+    );
+    proxiedFrames.set(window, null);
+    return window;
+  };
+  /** The window above a parent of another origin's, where the host has said
+   *  it is the top (`__linkTop`): null where the parent is the top, or what
+   *  is above it is not known here. */
+  let aboveParent: Any = null;
   // this realm is a frame's: its parent and its top are the page's, behind
   // a window that posts to it with this one as the source
   entry('__linkParent', () => {
@@ -63030,87 +63143,19 @@ export function installDom(
     const frame = Number(id);
     if (cross) {
       // a parent of another origin's: what crosses origins and no more
-      // (HTML 7.2.3), and no element it is in
-      const blocked = (): Any =>
-        new DOMException(
-          `Blocked a frame with origin "${location.origin}" from accessing a cross-origin frame.`,
-          'SecurityError',
-        );
-      // its `location` sends it elsewhere and says nothing (HTML 7.2.3.4):
-      // a read of `href` throws, which is how YouTube's embed tells that its
-      // top is of another origin before it reads a property of it
-      const place = acrossOnly((v: Any) => void call('navigateTop', str(v)));
-      const allowed: Any = {
-        postMessage: postAcross(0),
-        closed: false,
+      // (HTML 7.2.3), and no element it is in. Its `top` is this realm's,
+      // which is the parent itself until the host says otherwise
+      // (`__linkTop`)
+      const navigateTop = (v: Any) => void call('navigateTop', str(v));
+      const window = crossWindowOf({
+        post: 0,
+        go: navigateTop,
         // its frames, this one's among them (`parentFrames`)
-        get length() {
-          return Number(call('parentFrames'));
-        },
-        opener: null,
-        close() {},
-        focus() {},
-        blur() {},
-      };
-      const window: Any = new Proxy(
-        {},
-        {
-          get(_t, key) {
-            if (key === 'window' || key === 'self' || key === 'frames') {
-              return window;
-            }
-            // a frame of its document's, by index, as a window of another
-            // origin is reached (HTML 7.2.3.3, "CrossOriginGetOwnProperty")
-            if (typeof key === 'string' && /^(0|[1-9]\d*)$/.test(key)) {
-              const at = siblingAt(Number(key));
-              if (at !== undefined) return at;
-            }
-            if (key === 'parent' || key === 'top') return window;
-            if (key === 'location') return place;
-            if (Object.prototype.hasOwnProperty.call(allowed, key)) {
-              return allowed[key as string];
-            }
-            if (
-              key === 'then' ||
-              key === Symbol.toStringTag ||
-              key === Symbol.hasInstance ||
-              key === Symbol.isConcatSpreadable
-            ) {
-              return undefined;
-            }
-            throw blocked();
-          },
-          set(_t, key, value) {
-            if (key === 'location') {
-              call('navigateTop', str(value));
-              return true;
-            }
-            throw blocked();
-          },
-          has: (_t, key) =>
-            key in allowed ||
-            key === 'window' ||
-            key === 'self' ||
-            key === 'parent' ||
-            key === 'top' ||
-            key === 'location',
-          ownKeys: () => Reflect.ownKeys(allowed),
-          getOwnPropertyDescriptor(_t, key) {
-            const found = Reflect.getOwnPropertyDescriptor(allowed, key);
-            if (found) found.configurable = true;
-            return found;
-          },
-          defineProperty() {
-            throw blocked();
-          },
-          deleteProperty() {
-            throw blocked();
-          },
-          getPrototypeOf: () => null,
-          preventExtensions: () => false,
-        },
-      );
-      proxiedFrames.set(window, null);
+        length: () => Number(call('parentFrames')),
+        at: siblingAt,
+        up: (key, self) => (key === 'top' ? topWindow : (aboveParent ?? self)),
+      });
+      aboveParent = null;
       parentLink = { global: null, window, frame };
       parentWindow = window;
       topWindow = window;
@@ -63146,6 +63191,75 @@ export function installDom(
     frameElementNow = () => global.__frameElement(frame);
     return true;
   });
+  /** What this realm calls the document at the top of its frames, where it
+   *  reaches it past a parent of another origin's (`realmAt`), and what that
+   *  one adds to a realm's number to name a realm below it it has no frame
+   *  for. The host's numbers too (`popups.ts`). */
+  const TOP_REALM = 2 ** 29;
+  const DEEP_REALM = 2 ** 28;
+  // the top of this realm's frames, where its parent is of another origin
+  // and is not it (HTML 7.2.3): of this realm's origin-domain, its global,
+  // handed here, and a message to it is from this realm by its number
+  // there; of another, a window that posts to it through the host. `under`
+  // where the parent is the top's own frame, which is then its `parent`
+  entry('__linkTop', () => {
+    const [same, number, under] = input();
+    let window: Any;
+    if (same) {
+      const global = handed();
+      const from = DEEP_REALM + Number(number);
+      window = new Proxy(
+        {},
+        keptWindowTraps({
+          get(_t, key) {
+            if (key === 'postMessage') {
+              return deliverInto(global, from, TOP_REALM);
+            }
+            // the top's `window`, `self` and `top` are it, as here
+            const value = Reflect.get(global, key, global);
+            return value === global ? window : value;
+          },
+          set: (_t, key, value) => Reflect.set(global, key, value, global),
+          has: (_t, key) => key in global,
+          ownKeys: () => Reflect.ownKeys(global),
+          getOwnPropertyDescriptor: (_t, key) =>
+            Reflect.getOwnPropertyDescriptor(global, key),
+          defineProperty: (_t, key, descriptor) =>
+            Reflect.defineProperty(global, key, descriptor),
+          deleteProperty: (_t, key) => Reflect.deleteProperty(global, key),
+          getPrototypeOf: () => Object.getPrototypeOf(global),
+          preventExtensions: () => false,
+        }),
+      );
+      proxiedFrames.set(window, null);
+    } else {
+      window = crossWindowOf({
+        post: TOP_REALM,
+        go: (v: Any) => void call('navigateTop', str(v)),
+        length: () => Number(call('topFrames')),
+        up: (_key, self) => self,
+      });
+    }
+    topWindow = window;
+    aboveParent = under ? window : null;
+    return true;
+  });
+  /** The windows of the realms below this one it has no frame for, which a
+   *  message from one is from (`DEEP_REALM`), each made once. */
+  const deepWindows = new Map<number, Any>();
+  const deepWindowOf = (name: number): Any => {
+    let made = deepWindows.get(name);
+    if (!made) {
+      made = crossWindowOf({
+        post: name,
+        go: () => {},
+        length: () => 0,
+        up: (key, self) => (key === 'top' ? topWindow : self),
+      });
+      deepWindows.set(name, made);
+    }
+    return made;
+  };
   /** A message of another realm's told here, as a task of its own: `from`
    *  is what this realm calls that one. */
   const tellMessage = (
@@ -63163,7 +63277,11 @@ export function installDom(
           ? (parentLink?.window ?? null)
           : from >= SIBLING
             ? siblingOf(from - SIBLING)
-            : frameProxyOf(wrap(from));
+            : from === TOP_REALM
+              ? topWindow
+              : from >= DEEP_REALM
+                ? deepWindowOf(from)
+                : frameProxyOf(wrap(from));
     setTimer(
       () => {
         const ev = deliveredMessage(type, { data, origin, source, ports });

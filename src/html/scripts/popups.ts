@@ -67,6 +67,23 @@ declare const TextDecoder: new () => { decode(bytes: Uint8Array): string };
  *  that frame as its sibling (`realmAt`), which the facade adds too. */
 const SIBLING = 2 ** 30;
 
+/** What a realm calls the document at the top of its frames, which it
+ *  reaches past a parent of another origin's (`ScriptRunner.linkTop`), and
+ *  what that one adds to a realm's number to call a realm below it it has
+ *  no frame for. The facade's numbers too (`__linkTop`). */
+const TOP_REALM = 2 ** 29;
+const DEEP_REALM = 2 ** 28;
+
+/** The realm of `number` among `top`'s frames', however deep. */
+function realmNumbered(top: ScriptRunner, number: number): ScriptRunner | null {
+  for (const child of top.frameRealms()) {
+    if (child.realmNumber === number) return child;
+    const found = realmNumbered(child, number);
+    if (found) return found;
+  }
+  return null;
+}
+
 /** What the host's ops ask of a page's windows (`DomHost.windows`). */
 export interface WindowOps {
   /** A new window with an opener, and its number, or 0 where the host
@@ -129,6 +146,9 @@ export interface PopupAsk {
   name: string;
   features: HtmlPopupFeatures & { noreferrer?: boolean };
   post?: FramePost | null;
+  /** Whether a user's activation was behind it, as the page had it before
+   *  the window spent it: absent, as the host has it now. */
+  user?: boolean;
 }
 
 /** A runner made for a document the host asked for. */
@@ -462,6 +482,7 @@ function relinkFrames(parent: ScriptRunner): void {
     if (same !== !child.host.foreignParent) {
       child.host.foreignParent = !same;
       parent.engine.link(child.engine, from, !same, true);
+      child.linkTop();
     }
     relinkFrames(child);
   }
@@ -611,7 +632,11 @@ export class Popup implements HtmlPopup {
     opener: ScriptRunner | null,
   ) {
     this.id = id;
-    this._source = opener?.host.navigationSource();
+    const source = opener?.host.navigationSource();
+    this._source =
+      source && typeof ask.user === 'boolean'
+        ? { ...source, user: ask.user }
+        : source;
     this.serviceKeeper = opener?.serviceKeeper ?? null;
     this.creatorClient = opener?.host.serviceClient ?? null;
     this._url = ask.url;
@@ -924,6 +949,18 @@ export function windowOps(
         ? { runner: there, from: SIBLING + parent.from }
         : null;
     }
+    // the top of this one's frames, and a realm below the top that this
+    // one is, each by what the other calls it
+    if (name === TOP_REALM) {
+      const top = runner.topmost;
+      return top === runner
+        ? null
+        : { runner: top, from: DEEP_REALM + runner.realmNumber };
+    }
+    if (name >= DEEP_REALM) {
+      const there = realmNumbered(runner, name - DEEP_REALM);
+      return there && { runner: there, from: TOP_REALM };
+    }
     if (name > 0) {
       const there = runner.frameRealm(name);
       return there && { runner: there, from: 0 };
@@ -975,7 +1012,15 @@ export function windowOps(
     // has to keep them stays here, in a group of its own
     if (alone) {
       if (runner.host.popupSandbox) apart({ ...ask, name: '' });
-      else runner.seams.navigate(ask.url, 'tab', ask.post ?? null, '');
+      else {
+        runner.seams.navigate(
+          ask.url,
+          'tab',
+          ask.post ?? null,
+          '',
+          runner.host.tabSource(ask.user),
+        );
+      }
       return 0;
     }
     const from = slotOf(runner);
