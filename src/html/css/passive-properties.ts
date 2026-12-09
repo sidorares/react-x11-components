@@ -401,6 +401,10 @@ const countFromOneComputed = (v: string, ctx: UnitContext): string => {
   return String(Math.max(1, Math.round(n ?? 1)));
 };
 
+/** What an axis of `overscroll-behavior` takes (CSS Overscroll Behavior
+ *  1, 3), its logical longhands and its shorthand included. */
+export const OVERSCROLL_KEYWORDS = ['contain', 'none', 'auto', 'chain'];
+
 const BLEND_MODES = [
   'normal',
   'multiply',
@@ -611,8 +615,10 @@ export const PASSIVE: Record<string, PassiveProperty> = Object.assign(
       );
     }),
     'overflow-anchor': own('auto', keyword('auto', 'none')),
-    'overscroll-behavior-x': own('auto', keyword('contain', 'none', 'auto')),
-    'overscroll-behavior-y': own('auto', keyword('contain', 'none', 'auto')),
+    // what a scroll that reaches the edge does past it (CSS Overscroll
+    // Behavior 1, 3): `chain` is a value of its own, which Chromium takes
+    'overscroll-behavior-x': own('auto', keyword(...OVERSCROLL_KEYWORDS)),
+    'overscroll-behavior-y': own('auto', keyword(...OVERSCROLL_KEYWORDS)),
     page: own('auto', (v) => {
       const w = v.trim();
       if (/^auto$/i.test(w)) return 'auto';

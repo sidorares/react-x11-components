@@ -7968,6 +7968,9 @@ axis the box does not scroll along.
 `overlay`, the legacy name, is `auto`.
 `overflow-inline` and `overflow-block` are `overflow-x` and `overflow-y` by
 the box's writing mode.
+`overscroll-behavior-inline` and `-block` are `overscroll-behavior-x` and
+`-y` the same way, `chain` is a value of each, and `overscroll-behavior` sets
+both axes and reads back as one where they agree.
 `overflow-clip-margin` moves the edge `clip` and paint containment cut at: out
 from the box it names by its length, or in where the length is negative, the
 rounded corners moving out as a browser's do.
@@ -10754,8 +10757,7 @@ Two limits.
 `grid` and `grid-template` read as nothing, since a grid's tracks resolve to
 what a layout came to and a box does not say.
 So do `mask` and `border-image`, whose images a style keeps in no form a page
-can read, and what a style holds nothing of: `overscroll-behavior`, `offset`,
-`marker`, the `text-emphasis` shorthand and `font-synthesis`, the
+can read, and what a style holds nothing of: `offset`, `marker`, the `text-emphasis` shorthand and `font-synthesis`, the
 `corner-*-shape` pairs, and the `-webkit-` spellings.
 
 What `getComputedStyle` reads back for `color`, `background-color`, the
