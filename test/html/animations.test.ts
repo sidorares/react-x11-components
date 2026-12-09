@@ -591,7 +591,12 @@ test('an animation whose start is what the window shows already starts at once, 
  * A document whose animations' clock is held, and says how long each frame
  * it asks for waits: `next()` runs the frame asked for soonest, at its time.
  */
-async function asking(t: TestContext, source: string) {
+async function asking(
+  t: TestContext,
+  source: string,
+  /** More of `<Html>`'s props. */
+  props: Record<string, unknown> = {},
+) {
   let time = 0;
   const armed = new Map<object, { step: () => void; at: number }>();
   const waits: number[] = [];
@@ -605,7 +610,7 @@ async function asking(t: TestContext, source: string) {
   t.mock.method(animationClock, 'disarm', (handle: object) => {
     armed.delete(handle);
   });
-  const { node } = await render(source);
+  const { node } = await render(source, 400, props);
   await act();
   return {
     node,
@@ -638,6 +643,27 @@ test('a slow fade asks for its next frame a level of opacity on, and not a frame
   assert.strictEqual(await doc.next(), 1000);
   assert.strictEqual(round(styleOf(doc.node, 'a').opacity * 255), 254);
   assert.strictEqual(doc.wait(), 1000, 'and the next a second on');
+});
+
+/** An animation that hides its element from end to end, which changes
+ *  nothing anyone sees and is paced to the end of its iteration. */
+const HIDING =
+  '<style>@keyframes gone { from, to { display: none } }' +
+  '#a { animation: gone 1s infinite }</style><p id="a">x</p>';
+
+test('an animation that changes nothing anyone sees waits for the end of its iteration where no page hears what it tells', async (t) => {
+  const doc = await asking(t, HIDING);
+  assert.strictEqual(doc.wait(), 1000);
+});
+
+test('an animation paced to the end of its iteration has a frame as it starts where a page hears what it tells, which tells its start', async (t) => {
+  // CSS Animations 1, 4.2: animationstart is told at the frame after the
+  // animation starts. One that hides its element changes nothing anyone
+  // sees, and its first frame after the paint that started it waited for
+  // the end of its iteration, a second later (WPT's css-animations
+  // display-none-dont-cancel)
+  const doc = await asking(t, HIDING, { _cssEventsHeard: () => true });
+  assert.ok(doc.wait() <= 16, `a frame from now, not ${doc.wait()}`);
 });
 
 test('a slow scale asks for its next frame an eighth of a pixel on, as far from where it scales about as the box reaches', async (t) => {

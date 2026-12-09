@@ -9653,7 +9653,16 @@ the timeline's own to wake for. **Its events come of its frames**, so the
 end of the iteration it is in is due whatever it draws (`iterationEdge`),
 and one that started at a paint with no frame due has one at once
 (`startPending`): an animation of empty keyframes, which `pace` answers no
-frame for, told no `animationstart` or `animationend` at all.
+frame for, told no `animationstart` or `animationend` at all. So does one
+paced to the end of its iteration, where a page hears what it tells
+(`eventsHeard`): an animation that hides its element from end to end told
+its start a second late.
+A `display`, a `content-visibility` and an `overlay` an animation runs are
+the end that is not `none`, `hidden` or `none` from its first moment to its
+last (`visibilityLike`, as `discreteField` is for a transition), and an
+animation that makes its `::before` `display: none` is the page's still
+(`_unboxedPseudo`): **anything that lists a pseudo-element's animations
+finds its style where it has no box**.
 
 **An animation in what draws nothing runs no frame** (`_drawsNothing`,
 through `_skipLifted`): one whose box and every box in it are `visibility`
