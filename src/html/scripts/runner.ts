@@ -660,7 +660,13 @@ export class ScriptRunner {
     }
     this._attachService();
     if (_link) {
-      _link.parent.engine.link(this.engine, this._frameId(), foreign);
+      _link.parent.engine.link(
+        this.engine,
+        this._frameId(),
+        foreign,
+        false,
+        this.nestedFrame,
+      );
       this.linkTop();
     }
     // what the host runs in every document before its own scripts
@@ -712,6 +718,14 @@ export class ScriptRunner {
       this.realmNumber,
       link.parent.parentRealm?.runner === top,
     );
+  }
+
+  /** Whether this document's frame is in a frame's document of its parent
+   *  realm, one with no realm of its own, rather than in that realm's own
+   *  document: that document's window is this one's parent. */
+  get nestedFrame(): boolean {
+    const link = this._link;
+    return !!link && link.parent.host.inFrameDocument(link.frame);
   }
 
   /** The frame's element, where this document is a frame's. */
