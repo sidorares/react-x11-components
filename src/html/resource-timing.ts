@@ -44,6 +44,10 @@ export interface ResourceClock {
   revalidated?: boolean;
   /** No response came: a network error, or what a policy refused. */
   failed?: boolean;
+  /** Answered by a preload the document made, whose own fetch is the one
+   *  its entry tells of (HTML 4.6.7.12, "consume a preloaded resource"):
+   *  no fetch of its own, and no entry. */
+  preloaded?: boolean;
 }
 
 /** What the request was, which the entry is read under. */
@@ -335,7 +339,7 @@ export function resourceEntry(
   clock: ResourceClock,
   context: ResourceContext,
 ): ResourceEntryRecord | null {
-  if (!/^https?:/i.test(context.name)) return null;
+  if (clock.preloaded || !/^https?:/i.test(context.name)) return null;
   const { origin } = context;
   const navigate = context.mode === 'navigate';
   const hops = clock.hops.filter((h) => !h.preflight);

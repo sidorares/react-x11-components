@@ -922,6 +922,11 @@ const NOT_MODULE_DESTINATIONS = new Set([
   'xslt',
 ]);
 
+/** A request's preload key (HTML 4.6.7.12): what a preload and the request
+ *  that consumes it agree on. */
+const preloadKey = (request: PageRequest): string =>
+  `${request.url} ${request.destination ?? ''} ${request.mode} ${request.credentials}`;
+
 /** What a page's request says of itself to its resource timing entry. */
 const timingOf = (request: PageRequest): Omit<ResourceContext, 'origin'> => ({
   name: request.url,
@@ -3889,6 +3894,11 @@ export class DomHost {
   >();
   /** The bodies being handed to the page a chunk at a time (`_pump`). */
   private _bodies = new Map<number, AsyncIterator<Uint8Array>>();
+  /** The document's map of preloaded resources (HTML 4.6.7.12), of the
+   *  preloads it fetches itself, `as=fetch` and `as=track`: each response,
+   *  by its preload key, until a request of the same key takes it
+   *  (`_takePreload`), or the document goes. */
+  private _preloads = new Map<string, Promise<FetchResponse>>();
   /** What a page's request whose body is still arriving has been timed at,
    *  for its resource timing entry once the body ends. */
   private _fetchClocks = new Map<
@@ -6531,6 +6541,11 @@ export class DomHost {
   dispose(): void {
     this._disposed = true;
     this._s.observing.delete(this);
+    // a preload nothing took goes with its document
+    for (const made of this._preloads.values()) {
+      made.then(release, () => {});
+    }
+    this._preloads.clear();
     // a page's own notifications go with it (Notifications API, 2.4)
     for (const shown of this._shown.values()) closeShown(shown);
     this._shown.clear();
@@ -16925,8 +16940,8 @@ export class DomHost {
     // a preload is of an `as` some preload is for, its `type` one that
     // takes, and else nothing: no request and no event (HTML 4.6.7.12).
     // `fetch` and `track` are the page's own requests, timed with the
-    // link for their initiator; a fetch's in CORS, a track's as its
-    // element's would be with no `crossorigin`
+    // link for their initiator, each by its `crossorigin` as its element's
+    // would be
     if (!/(?:^|\s)modulepreload(?:\s|$)/i.test(rel)) {
       const as = hostPreload(el);
       if (!as) return;
@@ -16939,21 +16954,35 @@ export class DomHost {
       const cors = el.attribs.crossorigin;
       const withCredentials =
         cors !== undefined && cors.toLowerCase() === 'use-credentials';
-      this._fetchFor(
-        {
-          url,
-          method: 'GET',
-          headers: [],
-          body: null,
-          mode: as === 'fetch' || cors !== undefined ? 'cors' : 'no-cors',
-          credentials: withCredentials ? 'include' : 'same-origin',
-          destination: as === 'fetch' ? '' : 'track',
-          initiator: 'link',
-        },
-        new AbortController().signal,
-      ).then(
+      // and timed, so the page reads its resource timing entry, the link
+      // its initiator (Resource Timing 2; WPT's `supported-as-values`). Its
+      // response is the document's preloaded resource, which the first
+      // request of the same key takes rather than fetching again
+      // (`_takePreload`): the page's `fetch` of what it preloaded is one
+      // download, and one entry
+      // a potential-CORS request, by its `crossorigin` (HTML 2.5.4): with
+      // none, `no-cors` and credentials included, which only a `fetch()` of
+      // the same mode takes, as in every browser
+      const request: PageRequest = {
+        url,
+        method: 'GET',
+        headers: [],
+        body: null,
+        mode: cors !== undefined ? 'cors' : 'no-cors',
+        credentials:
+          cors === undefined || withCredentials ? 'include' : 'same-origin',
+        redirect: 'follow',
+        destination: as === 'fetch' ? '' : 'track',
+        initiator: 'link',
+      };
+      const key = preloadKey(request);
+      const made = this._timedFetch(request);
+      // where one of the same key is on its way already, this is the one
+      // a request takes, and that one's response goes
+      this._preloads.get(key)?.then(release, () => {});
+      this._preloads.set(key, made);
+      made.then(
         (response) => {
-          release(response);
           const { status } = response;
           tell(
             status === 0 || (status >= 200 && status < 300) ? 'load' : 'error',
@@ -19871,6 +19900,16 @@ export class DomHost {
     clock: ResourceClock | null = null,
   ): Promise<FetchResponse> {
     this._checkRequest(request);
+    const preloaded = this._takePreload(request);
+    if (preloaded) {
+      try {
+        const response = await preloaded;
+        if (clock) clock.preloaded = true;
+        return response;
+      } catch {
+        // a preload that came to nothing leaves the request its own fetch
+      }
+    }
     // a controlled client's request goes to its worker before CORS asks
     // anything of it (Fetch 4.3, "HTTP fetch")
     if (this.serviceClient?.controlled && /^https?:/i.test(request.url)) {
@@ -19888,6 +19927,22 @@ export class DomHost {
       step = hops.next(this._stamped(clock, step.value, sent, answered));
     }
     return step.value;
+  }
+
+  /**
+   * The response of a preload of the request's key the document made, which
+   * it takes, once (HTML 4.6.7.12, "consume a preloaded resource"): a `GET`
+   * of the same URL, destination, mode and credentials mode, with no
+   * integrity of its own to hold the preload's to. Null for none.
+   */
+  private _takePreload(request: PageRequest): Promise<FetchResponse> | null {
+    if (!this._preloads.size || request.method !== 'GET') return null;
+    if (request.integrity || request.initiator === 'link') return null;
+    const key = preloadKey(request);
+    const made = this._preloads.get(key);
+    if (!made) return null;
+    this._preloads.delete(key);
+    return made;
   }
 
   /** What no page's request may be, whichever way it is waited for. */
