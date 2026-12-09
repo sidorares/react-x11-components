@@ -2997,6 +2997,28 @@ it takes spaces, on the line and a place to break after each, which its
 own way of laying out finds of spaces alone (`layoutBreakSpaces`), so they
 are swapped there too, each run of them apart from the spaces beside it.
 
+**A `break-spaces` paragraph's lines are found by probes the pass keeps
+none of** (`breakSpacesEnd`, `ProbeMemo`): each probe is laid out by the
+engine and not through `TextLayoutCache`, which keeps every layout a pass
+makes, and a line is taken from the probe before where one of its lines
+starts where the next line does; a probe with a space glued lays out only
+to just past it. Through the cache, Speedometer's TipTap editor, a book in
+ProseMirror's `break-spaces`, kept a 2048-character shaped window for each
+line and ran its tab out of heap. **Anything new that lays text out only to
+measure it goes to the engine, not the cache**, and `test/html/break-spaces.test.ts`
+holds the remembered lines to fresh probes (`breakSpacesMemosOn`).
+
+**A text's narrowest is its widest piece wherever UAX #14 alone says where
+it breaks** (`exactWords`, `widestPiece`, `lineRuns`): `pre-wrap` as much
+as `normal`, since its spaces hang, through a hyphen or a question mark, and
+through an inline box with no room of its own, a line read as one text so a
+word that runs through `<b>` stays whole. Probed, a long ProseMirror
+document at its least width was a line a word, tens of thousands of
+CoreText layouts, and held Speedometer's TipTap task past its time on a Mac.
+**Anything new `widestPiece` takes is a character the `linebreak` package
+breaks as ntk does**: CJK and a dictionary's letters are `word-break.ts`'s
+and another breaker's, and stay with the probe.
+
 **A line breaks between the words a dictionary finds in Thai, Lao, Khmer
 and Myanmar, and the engine finds none** (`DICTIONARY_LETTERS`,
 `breakOpportunities`, CSS Text 3, 5.1). UAX #14 reads their letters as SA,
@@ -5801,7 +5823,12 @@ closes a way out a DOM binding opens by accident:
   copies a script carries `inert` over** (`_copiedScripts`, HTML's cloning
   steps), or a copy of what `innerHTML` made runs. On Node the context
   runs the microtasks queued so far as the inner script ends, as it does
-  for a worker's `importScripts`. One with a `src`, and a module, is handed
+  for a worker's `importScripts`. An entry the host makes from inside an
+  op runs none: it is called as a function (`_entryFunction`), never run
+  as a script, since every `runInContext` checkpoints, and a `focusin` a
+  `focus()` told ran a custom element's `connectedCallback` inside its own
+  constructor. **Anything new that enters the page from inside one of its
+  ops goes through `call`**. One with a `src`, and a module, is handed
   to the runner in the same op (`scriptConnected`), since a script made by
   a script and set `async` false runs in the order it went in
   (`forceAsync`, `inOrder`, `_runInOrder`), and the document's order is
@@ -8145,12 +8172,24 @@ not before. Three things are load-bearing:
 - **A frame put back in the document is a new navigable** (`_frameIn`,
   `_discardNavigable`, HTML 4.8.5's removing and insertion steps): what it
   showed is let go and its attributes are loaded again, a move by
-  `appendChild` as much as a removal and an insertion. `_frames` keeps a
-  frame taken out until then, so **anything new that asks a frame's document
-  of a frame that may be out of the document asks `holdsNavigable` in the
-  realm**, which is also what a window's `parent` and `top` go by. The
-  realm's window proxies are by frame and not by navigable, so a window held
-  across a move is the new document's: the engines hand out a new one.
+  `appendChild` as much as a removal and an insertion. A frame taken out at
+  the end of a task loses its navigable, and leaves `DomShared.frameList`,
+  as does one in a document no frame shows any more (`_framesLeft`,
+  `_frameOnShow`): the list is strong, and through `frames` and `runs` held
+  the host, the runner and the realm of every frame a page ever took out,
+  since the page realm's ids keep the element and its document for good —
+  Speedometer makes a frame an iteration, and its tab ran out of heap. So
+  **anything new that keeps a frame's document, host or runner by something
+  that outlives the frame lets go of it as the frame's navigable goes or its
+  host is disposed** (`DomHost.dispose` clears `runs` and the style gate, a
+  runner's dispose its session arrival's closure), and **no closure a
+  runner hands something longer-lived is made in a scope that holds a seat
+  or a frame** (`_watchSeats`, `incumbentEngine`). **Anything new that asks
+  a frame's document of a frame that may be out of the document asks
+  `holdsNavigable` in the realm**, which is also what a window's `parent`
+  and `top` go by. The realm's window proxies are by frame and not by
+  navigable, so a window held across a move is the new document's: the
+  engines hand out a new one.
 
 **A read of `document.fonts` styles nothing for what a script put in it.** A
 face a script adds changes what every family reads, so the document is styled

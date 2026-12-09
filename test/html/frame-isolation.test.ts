@@ -1712,6 +1712,46 @@ test('a sandbox asks nobody for the clipboard either, whatever the page hands th
   assert.deepEqual(asked, []);
 });
 
+test('a frame taken out of the document leaves the list of frames, and lets go of what it showed', () => {
+  // HTML 4.8.5, the iframe's removing steps: its navigable is destroyed.
+  // The list is strong, and through the document it showed held the host,
+  // the runner and the realm of every frame a page ever took out:
+  // Speedometer makes one an iteration, and its tab ran out of heap
+  const host = hostOf(APP, {
+    handle: { refresh() {} },
+  } as unknown as Partial<HostSeams>);
+  const body = new Element('body', {});
+  host.document.children.push(body);
+  body.parent = host.document;
+  const make = (): [Element, Document] => {
+    const frame = new Element('iframe', {});
+    body.children.push(frame);
+    frame.parent = body;
+    const shown = new Document([]);
+    host.shared.frames.set(frame, shown);
+    host.shared.frameOf.set(shown, frame);
+    host.shared.frameList.add(frame);
+    return [frame, shown];
+  };
+  const [gone, was] = make();
+  const [kept, shows] = make();
+  // a frame in the document a frame showed, which goes with it
+  const inner = new Element('iframe', {});
+  was.children.push(inner);
+  inner.parent = was;
+  const innerShows = new Document([]);
+  host.shared.frames.set(inner, innerShows);
+  host.shared.frameOf.set(innerShows, inner);
+  host.shared.frameList.add(inner);
+  host.bridge('remove', host.idOf(gone));
+  host.settled();
+  assert.equal(host.shared.frameList.has(gone), false);
+  assert.equal(host.shared.frames.get(gone), undefined);
+  assert.equal(host.shared.frameList.has(inner), false);
+  assert.equal(host.shared.frameList.has(kept), true);
+  assert.equal(host.shared.frames.get(kept), shows);
+});
+
 test("a feature of the top document is no opaque frame's for sharing its `null`", () => {
   const frameOf = (allow: string | null): DomHost => {
     const host = new DomHost(

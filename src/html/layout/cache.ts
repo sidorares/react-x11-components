@@ -58,7 +58,7 @@ function readsNoneAsSome(engine: FontsLike): boolean {
  * else about such a block's lines changes. What the layout is kept by is
  * what was asked for.
  */
-function sizedFor(
+export function sizedFor(
   engine: FontsLike,
   content: DocumentRun[],
   style: Record<string, unknown>,

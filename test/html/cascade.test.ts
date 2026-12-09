@@ -2246,6 +2246,80 @@ test('two elements alike are styled by what each :has() finds after it, and shar
   assert.notStrictEqual(colour('two'), HAS_MATCHED);
 });
 
+test("a data-* attribute and an input's value no rule reads share a style, and one a rule reads does not", async () => {
+  // TodoMVC's rows each have a `data-id` and an `<input value=title>`:
+  // kept in the key, no row shared a style, and Speedometer's jQuery steps
+  // ran into the task's ceiling styling 500 elements a render
+  const { node } = await render(
+    `<style>
+       [data-p="2"] { color: rgb(255, 0, 0) }
+       li[data-k="b"] span { color: rgb(0, 0, 255) }
+       .w { width: attr(data-w px) }
+     </style><ul>` +
+      '<li data-id="1"><span>a</span><input value="one"></li>' +
+      '<li data-id="2"><span>b</span><input value="two"></li>' +
+      '<li data-p="1">c</li><li data-p="2">d</li>' +
+      '<li data-k="a"><span>e</span></li><li data-k="b"><span>f</span></li>' +
+      '<li class="w" data-w="20">g</li><li class="w" data-w="30">h</li>' +
+      '</ul>',
+  );
+  const el = view(node);
+  const styles = (el as unknown as { _tree: { styles: Map<Element, unknown> } })
+    ._tree.styles;
+  const find = (name: string, value: string, child?: string): Element => {
+    const walk = (n: Element): Element | null => {
+      if (n.attribs?.[name] === value) {
+        return child
+          ? (n.children.find((c) => (c as Element).name === child) as Element)
+          : n;
+      }
+      for (const c of n.children ?? []) {
+        const f = walk(c as Element);
+        if (f) return f;
+      }
+      return null;
+    };
+    return walk(el.document as unknown as Element)!;
+  };
+  const style = (name: string, value: string, child?: string) =>
+    (styles.get(find(name, value, child)) as { style: ComputedStyle }).style;
+  assert.ok(
+    style('data-id', '1') === style('data-id', '2'),
+    'an unread data-id',
+  );
+  assert.ok(
+    style('data-id', '1', 'span') === style('data-id', '2', 'span'),
+    'and what it holds',
+  );
+  assert.ok(
+    style('value', 'one') === style('value', 'two'),
+    "and an input's unread value",
+  );
+  assert.notStrictEqual(style('data-p', '1').color, style('data-p', '2').color);
+  assert.notStrictEqual(
+    style('data-k', 'a', 'span').color,
+    style('data-k', 'b', 'span').color,
+  );
+  assert.notDeepStrictEqual(
+    style('data-w', '20').width,
+    style('data-w', '30').width,
+  );
+  const read = await render(
+    '<style>input[value="x"] { color: rgb(0, 128, 0) }</style>' +
+      '<input value="x"><input value="y">',
+  );
+  const page = view(read.node);
+  const inputs = (
+    page as unknown as {
+      _tree: { styles: Map<Element, { style: ComputedStyle }> };
+    }
+  )._tree.styles;
+  const colours = [...inputs]
+    .filter(([e]) => e.name === 'input')
+    .map(([, s]) => s.style.color);
+  assert.notStrictEqual(colours[0], colours[1]);
+});
+
 test('a pseudo-element no rule gives a content to is none, whatever reaches it', async () => {
   // Tailwind's `*, ::before, ::after` reaches both of every element's
   const count = async (css: string) => {

@@ -844,6 +844,7 @@ export class ScriptEngine {
   /** The entries, compiled for this context, so that an `import()` in what
    *  they run is this document's (`_dynamic`). */
   private readonly _entries = new Map<string, VmScript>();
+  private readonly _entryFunctions = new Map<string, () => unknown>();
   /** The callback every script compiled into the context has, and the
    *  context itself: a page's `import()`, resolved against the document. */
   private readonly _importer: (
@@ -981,6 +982,22 @@ export class ScriptEngine {
       this._entries.set(name, script);
     }
     return script;
+  }
+
+  /** An entry's function, called from inside another entry (`call`): the
+   *  facade defines each on the global before any page code runs, not
+   *  writable and not configurable, so what the global holds is its own. */
+  private _entryFunction(name: string): () => unknown {
+    let fn = this._entryFunctions.get(name);
+    if (!fn) {
+      const found = (this._context as Record<string, unknown>)[name];
+      if (typeof found !== 'function') {
+        throw new ReferenceError(`${name} is not defined`);
+      }
+      fn = found as () => unknown;
+      this._entryFunctions.set(name, fn);
+    }
+    return fn;
   }
 
   /**
@@ -1972,12 +1989,26 @@ export class ScriptEngine {
       this._options.log('error', 'The page broke its script engine.');
       return undefined;
     }
+    // An entry the host makes from inside one of this realm's (a `focus()`
+    // telling `focusin`, an op that dispatches an event) is a call and no
+    // script of its own: under `microtaskMode: 'afterEvaluate'`, Node runs
+    // the context's microtasks as every `runInContext` returns, however
+    // deep, so a nested one ran the page's microtasks with its script still
+    // on the stack, where HTML runs none until the stack is empty (8.1.4.4,
+    // "clean up after running script"). The custom element backup queue is
+    // one, and an element's `connectedCallback` ran in the middle of its
+    // own constructor: Speedometer's TodoMVC web components app, whose
+    // topbar focuses its input as it is connected. The outer entry's
+    // timeout covers it. `__drain` is there to run them, so it never is.
+    const nested = this._depth > 0 && name !== '__drain';
     const mark = this._enter();
     try {
-      const out = this._entry(name).runInContext(this._context, {
-        timeout: this._ceiling,
-        ...UNDECORATED,
-      });
+      const out = nested
+        ? this._entryFunction(name)()
+        : this._entry(name).runInContext(this._context, {
+            timeout: this._ceiling,
+            ...UNDECORATED,
+          });
       // Only a primitive comes back. An entry answers one by design; a
       // function or object is a page value the host has no business
       // holding, so it is dropped, the mirror of the bridge's own guard.

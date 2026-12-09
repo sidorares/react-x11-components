@@ -3070,6 +3070,12 @@ export function setStyleGate(document: Document, gate: StyleGate): void {
   STYLE_GATES.set(document, gate);
 }
 
+/** A document's gate let go of, as the host that set it goes: the
+ *  document may outlive it in another realm's hands. */
+export function clearStyleGate(document: Document): void {
+  STYLE_GATES.delete(document);
+}
+
 /** A document's gate, for its cascade to ask of `style` attributes. */
 export function styleGateOf(document: Document): StyleGate | null {
   return STYLE_GATES.get(document) ?? null;

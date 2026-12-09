@@ -101,7 +101,9 @@ import {
   breakOpportunities,
   movesBreaks,
 } from './word-break.js';
+import LineBreaker from 'linebreak';
 import { languageOf } from '../css/cascade.js';
+import { sizedFor } from './cache.js';
 import { openTypeLanguage } from './opentype-language.js';
 import {
   spacesItself,
@@ -781,6 +783,85 @@ export function uncutWidth(fonts: FontsLike, layout: TextLayoutLike): number {
   widest = 0;
   for (const line of whole.lines) widest = Math.max(widest, line.width);
   WIDEST_WORD_LINE.set(layout, widest);
+  return widest;
+}
+
+/** The runs of one line of a layout, as it was laid out from them: null
+ *  where they are no longer kept. */
+export function lineRuns(
+  layout: TextLayoutLike,
+  index: number,
+): TextRun[] | null {
+  const held = LAYOUT_RUNS.get(layout);
+  const line = layout.lines[index];
+  if (!held || !line || (held.length > 0 && typeof held[0] === 'number')) {
+    return null;
+  }
+  const out: TextRun[] = [];
+  let from = 0;
+  for (const run of held as TextRun[]) {
+    const to = from + run.text.length;
+    const start = Math.max(line.start, from);
+    const end = Math.min(line.end, to);
+    if (end > start) {
+      out.push(
+        start === from && end === to
+          ? run
+          : { ...run, text: run.text.slice(start - from, end - from) },
+      );
+    }
+    from = to;
+    if (from >= line.end) break;
+  }
+  return out;
+}
+
+/**
+ * The widest piece some runs break into where UAX #14 lets a line break,
+ * as the `linebreak` package has it, which is the breaker ntk breaks every
+ * line with: laid out once, with a line feed at each such place and the
+ * white space before one, which hangs, taken out (`widestWord`'s way).
+ * Null where something else says where the text breaks: a soft hyphen,
+ * which a break draws a hyphen at, and any letter past the Latin, Greek,
+ * Cyrillic and Armenian scripts, the punctuation and the symbols: ideographs,
+ * kana and their hyphens are moved by `line-break` (`word-break.ts`), and a
+ * dictionary's letters are another breaker's.
+ *
+ * A text with a hyphen or a question mark in it is no text of spaces alone
+ * (`spaceBreaksOnly`), nor one a `<strong>` runs through with no room of
+ * its own, and each was probed a line a word: a long ProseMirror document,
+ * at its least width in a flex item's automatic minimum, tens of thousands
+ * of layouts, which held Speedometer's TipTap task past its time on a Mac.
+ */
+export function widestPiece(fonts: FontsLike, runs: TextRun[]): number | null {
+  let text = '';
+  for (const run of runs) {
+    for (let i = 0; i < run.text.length; i += 1) {
+      const c = run.text.charCodeAt(i);
+      if (c === 0xad || (c >= 0x590 && (c < 0x1e00 || c > 0x2bff))) {
+        return null;
+      }
+    }
+    text += run.text;
+  }
+  if (!text) return 0;
+  const cut = new Set<number>();
+  const breaker = new LineBreaker(text);
+  for (let bk = breaker.nextBreak(); bk; bk = breaker.nextBreak()) {
+    if (bk.position < text.length) cut.add(bk.position);
+  }
+  let at = 0;
+  const pieces = runs.map((run) => {
+    let out = '';
+    for (let i = 0; i < run.text.length; i += 1, at += 1) {
+      if (cut.has(at)) out += '\n';
+      out += run.text[i];
+    }
+    return { ...run, text: out.replace(/[ \t\u200b]+/g, '\n') };
+  });
+  const words = fonts.layout(pieces, {}, { fit: PARAGRAPH_FIT });
+  let widest = 0;
+  for (const line of words.lines) widest = Math.max(widest, line.width);
   return widest;
 }
 
@@ -3554,6 +3635,25 @@ function layoutChunked(
  *  as much each time a line reaches that far. */
 const BREAK_SPACES_WINDOW = 2048;
 
+/** The least a line after the first is looked for over
+ *  (`layoutBreakSpaces`). */
+const BREAK_SPACES_SMALLEST = 128;
+
+/** Whether a `break-spaces` paragraph's lines are taken from the probe
+ *  before (`ProbeMemo`): off, for a test to hold them to fresh probes. */
+let probeMemos = true;
+export function breakSpacesMemosOn(on: boolean): void {
+  probeMemos = on;
+}
+
+/** The last probe `breakSpacesEnd` laid out with no space glued: where it
+ *  started and ended in the paragraph, and its lines. */
+interface ProbeMemo {
+  from: number;
+  to: number;
+  lines: readonly { start: number; end: number; width: number }[];
+}
+
 /**
  * A paragraph whose text keeps its spaces as `break-spaces` does (CSS Text
  * 3, 4.1.3, `ComputedStyle.breakSpaces`), laid out a line at a time. Its
@@ -3593,10 +3693,31 @@ function layoutBreakSpaces(
   const lines: LineBox[] = [];
   let widest = 0;
   let y = 0;
+  let window = BREAK_SPACES_WINDOW;
+  // the lines a probe laid out past the one it was for, which the next
+  // lines take where they start where one of them does; not where the text
+  // is reordered, whose lines are the paragraph's to set
+  const memo: ProbeMemo | null =
+    !probeMemos || RTL_TEXT.test(textOfItems(items))
+      ? null
+      : { from: -1, to: -1, lines: [] };
   for (let from = 0; from < total;) {
-    const to = breakSpacesEnd(items, runs, starts, total, from, fonts, base, {
-      ...options,
-    });
+    const to = breakSpacesEnd(
+      items,
+      runs,
+      starts,
+      total,
+      from,
+      fonts,
+      base,
+      { ...options },
+      window,
+      memo,
+    );
+    // the next line is laid out over twice as much as this one held, and
+    // more where it reaches that far: a paragraph of 2048 characters a
+    // line laid each line's whole window out to set sixty of them
+    window = Math.max(BREAK_SPACES_SMALLEST, 2 * (to - from));
     // the line alone, its kept spaces as no-break spaces, and the spans
     // its text has in the document
     const own = sliceRuns(runs, from, to).slice();
@@ -3960,7 +4081,20 @@ function breakSpacesEnd(
   fonts: FontsLike,
   base: Record<string, unknown>,
   options: Parameters<FontsLike['layout']>[2] & { maxWidth: number },
+  first: number = BREAK_SPACES_WINDOW,
+  memo: ProbeMemo | null = null,
 ): number {
+  // A probe is laid out by the engine and not through the pass's cache
+  // (`TextLayoutCache`), which keeps every layout a pass makes until the
+  // next: each line's probe is a text no other line asks for, and a long
+  // `break-spaces` document — ProseMirror's editor is one, Speedometer's
+  // TipTap editor a book of Proust in it — kept a shaped window of it for
+  // every line, gigabytes, and the tab ran out of its heap.
+  const engine = fonts.engine;
+  const probeLayout = (probe: TextRun[]): ReturnType<FontsLike['layout']> =>
+    engine
+      ? sizedFor(engine, probe as DocumentRun[], base, options)
+      : fonts.layout(probe, base, options);
   const keeps = (at: number): boolean => {
     const k = runIndexAt(starts, at);
     return (
@@ -3969,25 +4103,52 @@ function breakSpacesEnd(
     );
   };
   const glued = new Set<number>();
-  let window = BREAK_SPACES_WINDOW;
+  let window = first;
   let fallback = -1;
   for (let tries = 0; tries < 16; tries += 1) {
-    const to = Math.min(total, from + window);
-    let probe = sliceRuns(runs, from, to);
-    if (glued.size) {
-      const at = runStarts(probe);
-      probe = replacedAt(
-        probe,
-        at,
-        [...glued].map((g) => g - from).sort((a, b) => a - b),
-        '\u00a0',
-      );
+    // a probe with a space glued asks only whether the line breaks before
+    // the word it is glued to, which the text to just past it says: laid
+    // out to the window, a paragraph at its narrowest, a word a line, laid
+    // a window out twice a line
+    const to = Math.min(total, glued.size ? fallback + 1 : from + window);
+    // a line the last probe set already, from here, short of where that
+    // probe stopped or with nothing after it: a paragraph laid out a word
+    // a line, at its narrowest, probed a window a word
+    const known =
+      !glued.size && memo && memo.from >= 0 && memo.from <= from
+        ? memo.lines.find(
+            (l) =>
+              memo.from + l.start === from &&
+              (memo.from + l.end < memo.to || memo.to >= total),
+          )
+        : undefined;
+    let line: { end: number; width: number } | undefined;
+    if (known) {
+      line = { end: memo!.from + known.end - from, width: known.width };
+    } else {
+      let probe = sliceRuns(runs, from, to);
+      if (glued.size) {
+        const at = runStarts(probe);
+        probe = replacedAt(
+          probe,
+          at,
+          [...glued].map((g) => g - from).sort((a, b) => a - b),
+          '\u00a0',
+        );
+      }
+      const lines = probeLayout(probe).lines;
+      line = lines[0];
+      if (memo && !glued.size) {
+        memo.from = from;
+        memo.to = to;
+        memo.lines = lines;
+      }
     }
-    const line = fonts.layout(probe, base, options).lines[0];
     if (!line) return total;
     const end = from + line.end;
     // a line that reaches as far as was laid out may reach further
-    if (end >= to && to < total && line.end > 0) {
+    const reach = known ? memo!.to : to;
+    if (!glued.size && end >= reach && reach < total && line.end > 0) {
       window *= 2;
       continue;
     }

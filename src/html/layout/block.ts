@@ -232,6 +232,8 @@ import {
   lineHeightMultiplier,
   overflowStyleOf,
   spaceBreaksOnly,
+  lineRuns,
+  widestPiece,
   strutOf,
   uncutWidth,
   widestWord,
@@ -9581,12 +9583,24 @@ function exactWords(box: Box, fonts: FontsLike): number | null {
   const style = box.style;
   // a line that does not wrap is one word, as wide as the line
   const whole = style.whiteSpace === 'nowrap';
-  if ((style.whiteSpace !== 'normal' && !whole) || style.textIndent !== 0) {
+  // `pre-wrap` keeps its spaces and hangs them where a line ends (CSS Text
+  // 3, 4.1.3), so its narrowest is its widest word as `normal`'s is: a tab
+  // or a line feed is no space to `spaceBreaksOnly`, which refuses them.
+  // Probed, a long ProseMirror document at its least width was a line a
+  // word, laid out a line at a time — tens of thousands of layouts, which
+  // held Speedometer's TipTap task past its time on a Mac
+  if (
+    (style.whiteSpace !== 'normal' &&
+      style.whiteSpace !== 'pre-wrap' &&
+      !whole) ||
+    style.textIndent !== 0
+  ) {
     return null;
   }
   let widest = 0;
   if (box.lines) {
     let last: object | null = null;
+    const pieces: TextRun[] = [];
     for (const line of box.lines) {
       if (whole) {
         // what is on it stays on it, as wide as it is laid out where that
@@ -9601,19 +9615,49 @@ function exactWords(box: Box, fonts: FontsLike): number | null {
         widest = Math.max(widest, uncut);
         continue;
       }
-      if (line.atomics.length || line.edges?.length) return null;
-      for (const text of line.texts) {
-        if (text.layout === last) continue;
-        last = text.layout;
-        const anywhere = breaksBetweenLetters(style);
-        if (anywhere !== 'anywhere' && !spaceBreaksOnly(text.layout)) {
-          return null;
+      if (line.atomics.length) return null;
+      const anywhere = breaksBetweenLetters(style);
+      if (
+        !line.edges?.length &&
+        (anywhere === 'anywhere' ||
+          line.texts.every((text) => spaceBreaksOnly(text.layout)))
+      ) {
+        for (const text of line.texts) {
+          if (text.layout === last) continue;
+          last = text.layout;
+          widest = Math.max(
+            widest,
+            widestWord(fonts, text.layout, true, anywhere),
+          );
         }
-        widest = Math.max(
-          widest,
-          widestWord(fonts, text.layout, true, anywhere),
-        );
+        continue;
       }
+      // Its words otherwise, read off the line's own text where UAX #14
+      // alone says where it breaks: inline boxes with no room of their own
+      // run through it, and a word may run through one — `ab<b>cd</b>` is
+      // one word (CSS Text 3, 5.1) — so the line is one text, and a line
+      // ends where its words do. `break-all`, `keep-all` and `line-break`
+      // move where it breaks.
+      if (
+        anywhere ||
+        style.wordBreak !== 'normal' ||
+        style.lineBreak !== 'auto'
+      ) {
+        return null;
+      }
+      for (const edge of line.edges ?? []) if (edge.width !== 0) return null;
+      for (const text of line.texts) {
+        const runs = lineRuns(text.layout, text.layoutLine);
+        if (!runs) return null;
+        pieces.push(...runs);
+      }
+      if (pieces.length)
+        pieces.push({ ...pieces[pieces.length - 1], text: '\n' });
+    }
+    if (pieces.length) {
+      const piece = widestPiece(fonts, pieces);
+      if (piece === null) return null;
+      widest = Math.max(widest, piece);
     }
   }
   for (const child of box.children) {

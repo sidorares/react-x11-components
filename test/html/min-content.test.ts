@@ -647,3 +647,76 @@ test('a row of many items comes to its narrowest with none of them laid out at i
     `${answered} boxes laid out, where a probe laid out ${byProbe}`,
   );
 });
+
+test('a text that breaks at punctuation, or through boxes with no room of their own, comes to what a probe finds', async () => {
+  // a long ProseMirror document, `pre-wrap` with `<strong>`s and `?` in
+  // it, was probed a line a word at its least width in a flex item's
+  // automatic minimum: tens of thousands of layouts, which held
+  // Speedometer's TipTap task past its time on a Mac
+  const words = [
+    'a',
+    'quiet',
+    'Combray',
+    'mot-clé',
+    'and/or',
+    'well?',
+    'yes!',
+    'x',
+    '™',
+    'inoubliable,',
+    '(see',
+    'it)',
+    '42%',
+    '$5',
+  ];
+  let answeredAny = 0;
+  for (let seed = FROM; seed < FROM + Math.ceil(SEEDS / 4); seed += 1) {
+    const random = mulberry32(seed * 104729);
+    const pick = (): string => words[Math.floor(random() * words.length)];
+    const ids: string[] = [];
+    let source = '<style>body{margin:0;font:14px sans-serif}</style>';
+    for (let p = 0; p < 6; p += 1) {
+      let text = '';
+      const n = 3 + Math.floor(random() * 25);
+      for (let k = 0; k < n; k += 1) {
+        const word = pick();
+        const roll = random();
+        // a box around a word, and one a word runs through
+        text +=
+          roll < 0.15
+            ? `<strong>${word}</strong>`
+            : roll < 0.25
+              ? `${word.slice(0, 2)}<b>${word.slice(2)}</b>`
+              : roll < 0.3
+                ? `<em>${word}</em>,`
+                : word;
+        text += random() < 0.1 ? '  ' : ' ';
+      }
+      const ws = random() < 0.5 ? 'pre-wrap' : 'normal';
+      ids.push(`i${p}`);
+      source +=
+        `<div style="display:flex;width:${Math.floor(random() * 200)}px">` +
+        `<div id="i${p}"><p style="white-space:${ws};margin:0">${text}</p></div>` +
+        '<div style="flex:none;width:30px"></div></div>';
+    }
+    const widths = async (exactly: boolean): Promise<number[]> => {
+      answerMinContentExactly(exactly);
+      const { node } = await render(source, 400);
+      const out = ids.map((id) => boxOf(view(node), id).width);
+      await cleanup();
+      return out;
+    };
+    const before = minContentsExact();
+    const answered = await widths(true);
+    answeredAny += minContentsExact() - before;
+    const probed = await widths(false);
+    answerMinContentExactly(true);
+    for (let i = 0; i < ids.length; i += 1) {
+      assert.ok(
+        Math.abs(answered[i] - probed[i]) < 0.01,
+        `seed ${seed}, #${ids[i]}: ${answered[i]} answered, ${probed[i]} probed`,
+      );
+    }
+  }
+  assert.ok(answeredAny > 0, 'none was answered');
+});

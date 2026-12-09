@@ -262,6 +262,11 @@ interface FrameSeat {
 }
 
 /** One document's scripts: its engine, its host, and where it has got to. */
+/** The engine whose code is running, for the host (`registerEntries`): of
+ *  the module and of no runner, whose constructor's scope an arrow there
+ *  shares, and kept the last runner made, and its realm, for good. */
+const incumbentEngine = (): object | null => ScriptEngine.incumbent;
+
 /** `openApart` with what makes a runner, for a document that may have none:
  *  a top-level document's sandbox with no `allow-scripts` has no chunk of this
  *  to reach but through `loadScriptRuntime`. */
@@ -509,7 +514,7 @@ export class ScriptRunner {
       overflow: () => this._letGo(),
     });
     this.host.entries = this.engine;
-    registerEntries(this.engine, this.host, () => ScriptEngine.incumbent);
+    registerEntries(this.engine, this.host, incumbentEngine);
     this.host.letGo = () => this._letGo();
     // a kept document's timers wait what they had left once it is shown
     this.engine.onThaw = () => this.host.resumeTimers();
@@ -980,13 +985,21 @@ export class ScriptRunner {
         ),
       });
       this._seats.set(document, seat);
-      this._seatsWatched ??= this.host.onFrames(() => this._dropFrames());
+      this._seatsWatched ??= this._watchSeats();
     }
     seat.views.push(view);
     seat.last = view;
     if (seat.sheets.length) view.adopt?.(seat.sheets);
     this._tellViews();
     return seat.runner;
+  }
+
+  /** Be told as a frame's document comes or goes, to drop the seats of
+   *  those gone (`_dropFrames`). Made here and not in `bindFrame`, whose
+   *  scope the listener would share: it held the first frame's seat, and
+   *  its runner and realm with it, for as long as this runner lived. */
+  private _watchSeats(): () => void {
+    return this.host.onFrames(() => this._dropFrames());
   }
 
   /** A view of a frame's document is gone (`bindFrame`). */
@@ -1823,6 +1836,13 @@ export class ScriptRunner {
     this._disposed = true;
     if (this._link) this._link.parent.engine.unlink(this._frameId());
     if (this._scrollOwed) clearTimeout(this._scrollOwed);
+    // the session reads what it was left with as the next document comes,
+    // and outlives this runner: what it reads is a value, not this
+    const arrival = this.host.arrival;
+    if (arrival?.referrerPolicy) {
+      const policy = arrival.referrerPolicy();
+      arrival.referrerPolicy = () => policy;
+    }
     this.host.dispose();
     this.engine.dispose();
   }
