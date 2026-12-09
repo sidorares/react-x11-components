@@ -38,7 +38,12 @@ export function unitsPerEmOf(face: unknown): number {
  * face's `vhea` and `vmtx` tables; null where it has neither, or carries no
  * file to read them from. fontkit's own `advanceHeight` reads `vhea`'s
  * version as 16 bits where it is a Fixed, so every field after it a field
- * late, and the count of metrics 0: every advance it answers is 0.
+ * late, and the count of metrics 0: every advance it answers is 0, in
+ * every font with a `vhea` (CSSHWOrientationTest.otf, WPT's, among them).
+ * Fixed upstream by foliojs/fontkit#419, which windowkit/fontkit's master
+ * has and its v2.0.4-windowkit.5, the release ntk 8.30.3 vendors, does
+ * not: once ntk vendors a release with it, this reads `advanceHeight`
+ * instead and the reach for `vhea` and `vmtx` goes.
  */
 export function verticalAdvanceOf(face: unknown, glyph: number): number | null {
   if (!face || typeof face !== 'object') return null;

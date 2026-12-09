@@ -12151,7 +12151,9 @@ things are load-bearing.
   (`cellLengthOf`), as Blink and Gecko step an upright glyph. fontkit reads
   `vhea`'s version as 16 bits where it is a Fixed, so every field after it
   a field late and every advance it answers 0, and `font-tables.ts` reads
-  the two tables from their bytes.
+  the two tables from their bytes. foliojs/fontkit#419 fixed it, which
+  windowkit/fontkit's master has and no release of the fork ntk vendors
+  yet: **once ntk vendors one, read `advanceHeight` and drop the reach**.
 - **What `text-combine-upright` combines is one upright cell, drawn as
   an upright character is** (`combinedItem`, `combinedGlyph`): its text
   stays one run, spaced to an em along the line and held together
