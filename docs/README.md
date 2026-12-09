@@ -58,8 +58,9 @@ parts.
 ## Design documents
 
 - [Waiting on upstream](upstream-waits.md) — workarounds and known
-  limitations that wait for a release elsewhere (Bun, appkit, css-select,
-  Node, werift, core): what to check and what to change once each ships.
+  limitations that wait for a release of an external runtime or library
+  (Bun, Node, css-select, werift, typescript-eslint): what to check and what
+  to change once each ships.
 - [Office documents](prd-office-documents.md) — design: where `<Pdf>` left
   docx, pptx and xlsx, which parser each should stand on and what was measured
   of the alternatives, why reading comes before writing, and the order of work

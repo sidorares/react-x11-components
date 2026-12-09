@@ -993,11 +993,11 @@ it up. **The floor is a running one and moves often** — every move since
 Do not reach back for a `github:` spec to get at unreleased core — cut a core
 release instead.
 
-**Every wait on a release elsewhere is indexed in
+**Every wait on an external release is indexed in
 `docs/upstream-waits.md`**: what we work around or leave broken until a
-runtime, a library, core or a bridge ships a fix, and what to do when it
-does. Add an entry when you file one, and go through the list when you move a
-floor or a runtime.
+runtime or a library outside our own stack ships a fix, and what to do when
+it does. Add an entry when you file one, and go through the list when you
+move a dependency or a runtime.
 
 **A component's docs page should not restate the floor.** Say what that
 change needed and why — "the Cocoa glyph-run seams landed in 2.4.0 and 2.5.0"

@@ -1,7 +1,9 @@
 # Waiting on upstream
 
-Workarounds and known limitations here that wait for a release somewhere
-else: a runtime, a library, react-x11 core or one of its bridges. Each entry
+Workarounds and known limitations here that wait for a release of an
+external runtime or library. Our own stack — react-x11, ntk, node-x11,
+x11-dri, @windowkit — is not listed: what waits on it is fixed there and
+recorded with the floor that brings it (AGENTS.md). Each entry
 says what we see, what was filed, what we do in the meantime, and what to
 check, and what to change, once the fix ships.
 
@@ -51,45 +53,6 @@ the example browser under Bun (`bun examples/browser/browser`, then
 `https://mozilla.github.io/krakenbenchmark.mozilla.org/kraken-1.1/driver.html`):
 imaging should be near Chrome's. Nothing in the tree has to be undone.
 
-### appkit: a click in letter-spaced text lands half a gap off
-
-Not filed yet. Noted in
-[windowkit/appkit#154](https://github.com/windowkit/appkit/issues/154), whose
-fix covered the caret alone.
-
-**What we see.** On macOS, `layoutIndexAt` uses
-`CTLineGetStringIndexForPosition`, and in text with `letter-spacing` the
-boundary between two letters is off by up to the spacing. A click near a
-letter's edge puts the caret on the wrong side of it.
-
-**Workaround: none.**
-
-**Next step.** File it on windowkit/appkit, with a test beside #154's.
-
-## Released upstream, our move is owed
-
-### appkit's four CoreText text fixes: move the react-x11 floor to `^3.12.0`
-
-Four differences between CoreText's text and ntk's were filed and fixed on
-windowkit/appkit, and all of them ship in appkit 0.37.1:
-
-| Behaviour                                                                                   | Issue                                                  | Fix                                                                | WPT it affects                                                                                                                                                      |
-| ------------------------------------------------------------------------------------------- | ------------------------------------------------------ | ------------------------------------------------------------------ | ------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
-| Font smoothing on in `drawLayout` and `ctxDrawGlyphs` dilated every glyph past its edges    | [#151](https://github.com/windowkit/appkit/issues/151) | #155, and #160 for the whole-pixel snapping #155 brought in 0.37.0 | css-view-transitions `massive-element-*`, `*-is-inline`, `inline-element-size`, `content-with-inline-child`; css-anchor-position `position-area-*-inline-container` |
-| A right- or centre-aligned line ending in a no-break space was set past its width           | [#152](https://github.com/windowkit/appkit/issues/152) | #156                                                               | css-view-transitions/inline-with-offset-from-containing-block                                                                                                       |
-| A word wider than the line was cut mid-word: `createLayout` had no `overflowWrap: 'normal'` | [#153](https://github.com/windowkit/appkit/issues/153) | #157                                                               | css-anchor-position/position-anchor-001                                                                                                                             |
-| A caret in letter-spaced text sat in the middle of the gap                                  | [#154](https://github.com/windowkit/appkit/issues/154) | #158                                                               | css-highlight-api/highlight-text                                                                                                                                    |
-
-react-x11 3.12.0 requires appkit `^0.37.1` and hands ntk's `overflowWrap`
-option on to it
-([sidorares/react-x11#1117](https://github.com/sidorares/react-x11/pull/1117)).
-`<Html>` already passes `overflowWrap` to `fonts.layout`, so nothing in
-`src/` changes.
-
-**What is owed.** Move both react-x11 specs in `package.json` to `^3.12.0`,
-add the floor bullet in AGENTS.md ("Current status: core is released"), and
-run those WPT tests on macOS.
-
 ## Recorded in AGENTS.md
 
 These waits are described where the code they shape is described. They're
@@ -109,9 +72,3 @@ listed here so this page is the one index.
 - **werift**: `recycleAnyKind`, `dataFirst` and `restartsWithIceChars` reach
   into werift with no issue filed yet. File each and name it there. See
   "Talking to the desktop, and optional dependencies".
-- **ntk**: the `<foreignObject>` hook in `SvgView` is asked for at run time,
-  and the tests stand in for it (`withForeignObjects`) until the floor's ntk
-  carries it. See "What a `<foreignObject>` holds".
-- **react-x11 core**: a `<Frame>` pane on a Mac has no drop transport and no
-  `beginDrag`, so `<Html>` answers drags itself (`droppable`). It goes when
-  core gives a pane both. See "A document's drag is a layer over core's".
