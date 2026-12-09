@@ -5328,6 +5328,16 @@ response it is of** (`__resourceTiming` ahead of `__fetched`, and of
 `getEntriesByName` once its `fetch` settled reads it there. Anything new
 that sends a page's request goes through `_stamped`, or it makes no entry.
 
+**A preload the host fetches is the document's preloaded resource, taken
+once** (`_preloads`, `_takePreload`, HTML 4.6.7.12): an `as=fetch` or
+`as=track` preload is a potential-CORS request by its `crossorigin`, timed
+with the link for its initiator, and its response waits by its preload key
+— URL, destination, mode and credentials mode — for the first page request
+of the same key, which takes it with no request and no entry of its own
+(`ResourceClock.preloaded`): one download, one entry. **Anything new the
+host preloads goes in `_preloads` the same way**, or a page that fetches
+what it preloaded is two downloads and two entries.
+
 **What a frame's container sends it to is an entry of the container's
 document** (`_loadFrame`'s clock, stamped a hop at a time by
 `_navigationFetch` through its `nextHop`), its initiator the element's local
@@ -5481,7 +5491,11 @@ each styled all of the page again. Six things are load-bearing:
   scripts run (`adopt`), so a frame's classic scripts still run after its
   parse, in order, and its `document.write` is the fragment the host puts
   after the script. An `async` script queued behind one of them waits for
-  that pass, as it always did.
+  that pass, as it always did. **What preparing a script does goes in that
+  pass too, in its place** (`_preparedLater`): an import map registered and
+  an inline module's graph fetched at once took the base before a
+  `<base>` an earlier script put in. Anything new the runner does as it
+  prepares a parser's script goes through it.
 - **A frame's document a script opened is read as it is written, by a
   parser of its own** (`DomHost._frameWrite`, HTML 8.4.2 and 8.4.3): a
   yielding `HtmlSource` per document, whose inline scripts run inside the
@@ -5527,8 +5541,9 @@ preload scanner. From each script the parse waits at, and on into what a
 stream adds while it waits, htmlparser2's tokenizer reads the input
 (`HtmlSource.unread`), builds no tree, and finds stand-ins for the
 elements the parse will make — an `<img>` (in a stand-in `<picture>` with
-the sources before it), a `<video poster>`, an image `<input>`, a `<link>`
-and a `<script>` — each with the `<base href>`, the `<meta name=referrer>`
+the sources before it), a `<video poster>`, an image `<input>`, a `<link>`,
+a `<script>` and a `<style>`'s `@import`s (`Speculated.imported`, read with
+the cascade's `importHead` as the `<style>` closes) — each with the `<base href>`, the `<meta name=referrer>`
 and the `<meta http-equiv=Content-Security-Policy>` it met before it. WPT
 writes its cases after a script it holds and a `document.write('<plaintext>')`,
 so only the scan ever sees them. Five things are load-bearing.
@@ -6232,9 +6247,17 @@ closes a way out a DOM binding opens by accident:
   off `Event.prototype` to shadow it on the event, and found none. What the
   facade keeps of an instance is no enumerable key of it either, since a
   browser's own enumerable keys are its `[LegacyUnforgeable]` attributes
-  alone: a node's are hidden as its wrapper is made, and an event's are
+  alone: a node's are behind a private field, and an event's are
   defined unenumerable as it is made (`keptBy`), as hiding them after is a
   reconfiguration V8 takes its slow path for, some fifteen times the cost.
+  A node's wrapper is made for every node a page first walks to, so even
+  `defineProperty` on a fresh object is too dear there, 0.17 µs a field:
+  **what a wrapper keeps of its node goes in `NodeState`**, stamped on by
+  `NodeSlot` and read through an accessor on the prototype, never as a
+  field of the wrapper (`docs/design-node-wrappers.md`). And **an op that
+  hands out nodes in bulk answers through `_handOut`**, which tells what
+  each node it numbers first is, so `idList` wraps them with no `info` op
+  each.
   WPT's dispatcher sends what a remote context's function comes to as JSON,
   and with an event's target one of its fields, the `pageshow` event every
   back-forward cache test awaits came round to the window's `window` and
@@ -6908,6 +6931,18 @@ closes a way out a DOM binding opens by accident:
   `SecurityError`, not `undefined`, since the window is not same origin.
   **`SIBLING` is written in the facade and in `popups.ts`, and the two must
   agree.**
+- **And its top is the host's to say** (`ScriptRunner.linkTop`,
+  `__linkTop`): a window of another origin says nothing of what is above it,
+  so behind a parent of another origin that is not the top, the parent's
+  stub would answer `top` with itself, and a deep frame's
+  `top.postMessage` went to the frame between, which IntersectionObserver's
+  nested-frame tests wait on. Of the frame's origin-domain the top is handed
+  its global, as a parent is; of another, it is a window that posts to
+  `TOP_REALM`. The top calls such a frame `DEEP_REALM` plus its realm's
+  number (`realmNumber`), since it has no frame for it, and answers it
+  through a window of another origin whatever its origin. **Those two are
+  written in the facade and in `popups.ts` too**, and anything new that links
+  a frame to its parent calls `linkTop` after, as `relinkFrames` does.
 - **A frame's `Location` answers by origin-domain at each reach**
   (`locationAcross`, HTML 7.2.3.4): one proxy over the frame's location
   object, which forwards everything while the frame's document is of this

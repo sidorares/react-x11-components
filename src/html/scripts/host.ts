@@ -926,6 +926,11 @@ const NOT_MODULE_DESTINATIONS = new Set([
   'xslt',
 ]);
 
+/** A request's preload key (HTML 4.6.7.12): what a preload and the request
+ *  that consumes it agree on. */
+const preloadKey = (request: PageRequest): string =>
+  `${request.url} ${request.destination ?? ''} ${request.mode} ${request.credentials}`;
+
 /** What a page's request says of itself to its resource timing entry. */
 const timingOf = (request: PageRequest): Omit<ResourceContext, 'origin'> => ({
   name: request.url,
@@ -3893,6 +3898,11 @@ export class DomHost {
   >();
   /** The bodies being handed to the page a chunk at a time (`_pump`). */
   private _bodies = new Map<number, AsyncIterator<Uint8Array>>();
+  /** The document's map of preloaded resources (HTML 4.6.7.12), of the
+   *  preloads it fetches itself, `as=fetch` and `as=track`: each response,
+   *  by its preload key, until a request of the same key takes it
+   *  (`_takePreload`), or the document goes. */
+  private _preloads = new Map<string, Promise<FetchResponse>>();
   /** What a page's request whose body is still arriving has been timed at,
    *  for its resource timing entry once the body ends. */
   private _fetchClocks = new Map<
@@ -4132,6 +4142,54 @@ export class DomHost {
   /** Told what a promise a remote debugging client awaited came to, by
    *  the id it asked with (`ScriptRunner.evaluateScript`). */
   remoteSettled: ((id: number, json: string) => void) | null = null;
+
+  /** What a node is, for the wrapper a page is handed of it: its type and
+   *  its name, and an element's namespace where it was made in one. */
+  private _infoOf(node: AnyNode): string {
+    if (node instanceof Element) {
+      // a namespace the element was made in, where it says one: `~`
+      // for none
+      const ns = node.namespace ?? foreignNamespace(node);
+      return ns === undefined
+        ? `1|${node.name}`
+        : `1|${node.name}\u0000${ns || '~'}`;
+    }
+    if (node instanceof Text) {
+      return CDATA_SECTIONS.has(node) ? '4|#cdata-section' : '3|#text';
+    }
+    if (node instanceof ProcessingInstruction && !isDoctype(node)) {
+      return `7|${node.name.slice(1)}`;
+    }
+    if (node instanceof ShadowRoot) return '11|#shadow-root';
+    if (node instanceof Comment) return '8|#comment';
+    if (this._isDocument(node)) {
+      const type = this._xml.get(node as Document);
+      return type ? `9|#document\u0000${type}` : '9|#document';
+    }
+    if (node instanceof Document) return '11|#document-fragment';
+    if (isDoctype(node)) return `10|${this._doctypeOf(node)[0]}`;
+    return '3|#text';
+  }
+
+  /** Nodes as a list answer: their ids, and after a `;` what each node
+   *  numbered here for the first time is (`_infoOf`), as `id:length:info`,
+   *  so a page makes its wrapper without asking (`idList`). A node numbered
+   *  before is asked about as it is wrapped, if it is not yet. */
+  private _handOut(nodes: readonly AnyNode[]): string {
+    let ids = '';
+    let infos = '';
+    for (let i = 0; i < nodes.length; i += 1) {
+      const node = nodes[i];
+      const fresh = !this._ids.has(node);
+      const id = this.idOf(node);
+      ids += i ? `,${id}` : `${id}`;
+      if (fresh) {
+        const info = this._infoOf(node);
+        infos += `${id}:${info.length}:${info}`;
+      }
+    }
+    return infos ? `${ids};${infos}` : ids;
+  }
 
   /** A node's id, made the first time it is asked for. */
   idOf(node: AnyNode | null | undefined): number {
@@ -5069,8 +5127,10 @@ export class DomHost {
     // the page's: its first `<base href>` as the tree stands now, which a
     // script may have changed since `<Html>` last read it (HTML 2.4.1,
     // "dynamic changes to base URLs"), against the address it came from
+    // — and where `<Html>` has worked none out yet, as a frame's realm has
+    // none while the document it was written comes in, still its tree's:
+    // an import map after a `<base href>` resolves against it
     const fallback = this._fallbackBase(doc);
-    if (doc === this.document && !this._handle.base) return own;
     const base = DomUtils.findOne(
       (el) =>
         el.name === 'base' && el.attribs.href !== undefined && !isForeign(el),
@@ -6485,6 +6545,11 @@ export class DomHost {
   dispose(): void {
     this._disposed = true;
     this._s.observing.delete(this);
+    // a preload nothing took goes with its document
+    for (const made of this._preloads.values()) {
+      made.then(release, () => {});
+    }
+    this._preloads.clear();
     // a page's own notifications go with it (Notifications API, 2.4)
     for (const shown of this._shown.values()) closeShown(shown);
     this._shown.clear();
@@ -7414,32 +7479,8 @@ export class DomHost {
     }
     switch (op) {
       // --- the tree
-      case 'info': {
-        const node = this._node(a);
-        if (node instanceof Element) {
-          // a namespace the element was made in, where it says one: `~`
-          // for none
-          const ns = node.namespace ?? foreignNamespace(node);
-          return ns === undefined
-            ? `1|${node.name}`
-            : `1|${node.name}\u0000${ns || '~'}`;
-        }
-        if (node instanceof Text) {
-          return CDATA_SECTIONS.has(node) ? '4|#cdata-section' : '3|#text';
-        }
-        if (node instanceof ProcessingInstruction && !isDoctype(node)) {
-          return `7|${node.name.slice(1)}`;
-        }
-        if (node instanceof ShadowRoot) return '11|#shadow-root';
-        if (node instanceof Comment) return '8|#comment';
-        if (this._isDocument(node)) {
-          const type = this._xml.get(node as Document);
-          return type ? `9|#document\u0000${type}` : '9|#document';
-        }
-        if (node instanceof Document) return '11|#document-fragment';
-        if (isDoctype(node)) return `10|${this._doctypeOf(node)[0]}`;
-        return '3|#text';
-      }
+      case 'info':
+        return this._infoOf(this._node(a));
       case 'parent': {
         const node = this._node(a);
         return this._isDocument(node) ? 0 : this.idOf(node.parent);
@@ -7521,7 +7562,7 @@ export class DomHost {
           b === 'elements'
             ? node.children.filter((k) => k instanceof Element)
             : node.children;
-        return kids.map((k) => this.idOf(k)).join(',');
+        return this._handOut(kids);
       }
       case 'first':
       case 'last': {
@@ -8654,9 +8695,7 @@ export class DomHost {
         try {
           const query = this._query(selector, root);
           if (c) {
-            return selectAll(query, root as Element, options)
-              .map((el) => this.idOf(el))
-              .join(',');
+            return this._handOut(selectAll(query, root as Element, options));
           }
           return this.idOf(selectOne(query, root as Element, options));
         } catch (error) {
@@ -8739,22 +8778,21 @@ export class DomHost {
           if (el.name === lower) return namespaceOf(el) === HTML_NAMESPACE;
           return el.name === raw && namespaceOf(el) !== HTML_NAMESPACE;
         };
-        return elementsIn(root, matches)
-          .map((el) => this.idOf(el))
-          .join(',');
+        return this._handOut(elementsIn(root, matches));
       }
       case 'byTagNS': {
         const root = this._node(a) as ParentNode;
         const ns = text(b);
         const name = text(c);
-        return elementsIn(
-          root,
-          (el) =>
-            (ns === '*' || namespaceOf(el) === ns) &&
-            (name === '*' || el.name.slice(el.name.indexOf(':') + 1) === name),
-        )
-          .map((el) => this.idOf(el))
-          .join(',');
+        return this._handOut(
+          elementsIn(
+            root,
+            (el) =>
+              (ns === '*' || namespaceOf(el) === ns) &&
+              (name === '*' ||
+                el.name.slice(el.name.indexOf(':') + 1) === name),
+          ),
+        );
       }
       // the namespace a prefix reaches at a node
       case 'lookupNamespace':
@@ -8820,12 +8858,12 @@ export class DomHost {
           .filter(Boolean);
         const root = this._node(a) as ParentNode;
         if (!wanted.length) return '';
-        return elementsIn(root, (el) => {
-          const has = (el.attribs.class ?? '').split(/[\t\n\f\r ]+/);
-          return wanted.every((w) => has.includes(w));
-        })
-          .map((el) => this.idOf(el))
-          .join(',');
+        return this._handOut(
+          elementsIn(root, (el) => {
+            const has = (el.attribs.class ?? '').split(/[\t\n\f\r ]+/);
+            return wanted.every((w) => has.includes(w));
+          }),
+        );
       }
 
       // --- the sheets
@@ -11947,6 +11985,13 @@ export class DomHost {
       // number there, which a message to it is addressed by (`realmAt`)
       case 'parentFrames':
         return this._parentFrames().length;
+      // and of the document at the top of them, which a frame reaches past a
+      // parent of another origin's (`__linkTop`)
+      case 'topFrames': {
+        let top: DomHost = this;
+        while (top.frameParent) top = top.frameParent;
+        return top === this ? 0 : top.frames().length;
+      }
       // a frame beside this one's sent elsewhere, as the parent sends it,
       // but by no sandbox, which navigates no navigable but its own and
       // those in it (HTML 7.6.5, the sandboxed navigation flag)
@@ -16935,8 +16980,8 @@ export class DomHost {
     // a preload is of an `as` some preload is for, its `type` one that
     // takes, and else nothing: no request and no event (HTML 4.6.7.12).
     // `fetch` and `track` are the page's own requests, timed with the
-    // link for their initiator; a fetch's in CORS, a track's as its
-    // element's would be with no `crossorigin`
+    // link for their initiator, each by its `crossorigin` as its element's
+    // would be
     if (!/(?:^|\s)modulepreload(?:\s|$)/i.test(rel)) {
       const as = hostPreload(el);
       if (!as) return;
@@ -16949,21 +16994,35 @@ export class DomHost {
       const cors = el.attribs.crossorigin;
       const withCredentials =
         cors !== undefined && cors.toLowerCase() === 'use-credentials';
-      this._fetchFor(
-        {
-          url,
-          method: 'GET',
-          headers: [],
-          body: null,
-          mode: as === 'fetch' || cors !== undefined ? 'cors' : 'no-cors',
-          credentials: withCredentials ? 'include' : 'same-origin',
-          destination: as === 'fetch' ? '' : 'track',
-          initiator: 'link',
-        },
-        new AbortController().signal,
-      ).then(
+      // and timed, so the page reads its resource timing entry, the link
+      // its initiator (Resource Timing 2; WPT's `supported-as-values`). Its
+      // response is the document's preloaded resource, which the first
+      // request of the same key takes rather than fetching again
+      // (`_takePreload`): the page's `fetch` of what it preloaded is one
+      // download, and one entry
+      // a potential-CORS request, by its `crossorigin` (HTML 2.5.4): with
+      // none, `no-cors` and credentials included, which only a `fetch()` of
+      // the same mode takes, as in every browser
+      const request: PageRequest = {
+        url,
+        method: 'GET',
+        headers: [],
+        body: null,
+        mode: cors !== undefined ? 'cors' : 'no-cors',
+        credentials:
+          cors === undefined || withCredentials ? 'include' : 'same-origin',
+        redirect: 'follow',
+        destination: as === 'fetch' ? '' : 'track',
+        initiator: 'link',
+      };
+      const key = preloadKey(request);
+      const made = this._timedFetch(request);
+      // where one of the same key is on its way already, this is the one
+      // a request takes, and that one's response goes
+      this._preloads.get(key)?.then(release, () => {});
+      this._preloads.set(key, made);
+      made.then(
         (response) => {
-          release(response);
           const { status } = response;
           tell(
             status === 0 || (status >= 200 && status < 300) ? 'load' : 'error',
@@ -19881,6 +19940,16 @@ export class DomHost {
     clock: ResourceClock | null = null,
   ): Promise<FetchResponse> {
     this._checkRequest(request);
+    const preloaded = this._takePreload(request);
+    if (preloaded) {
+      try {
+        const response = await preloaded;
+        if (clock) clock.preloaded = true;
+        return response;
+      } catch {
+        // a preload that came to nothing leaves the request its own fetch
+      }
+    }
     // a controlled client's request goes to its worker before CORS asks
     // anything of it (Fetch 4.3, "HTTP fetch")
     if (this.serviceClient?.controlled && /^https?:/i.test(request.url)) {
@@ -19898,6 +19967,22 @@ export class DomHost {
       step = hops.next(this._stamped(clock, step.value, sent, answered));
     }
     return step.value;
+  }
+
+  /**
+   * The response of a preload of the request's key the document made, which
+   * it takes, once (HTML 4.6.7.12, "consume a preloaded resource"): a `GET`
+   * of the same URL, destination, mode and credentials mode, with no
+   * integrity of its own to hold the preload's to. Null for none.
+   */
+  private _takePreload(request: PageRequest): Promise<FetchResponse> | null {
+    if (!this._preloads.size || request.method !== 'GET') return null;
+    if (request.integrity || request.initiator === 'link') return null;
+    const key = preloadKey(request);
+    const made = this._preloads.get(key);
+    if (!made) return null;
+    this._preloads.delete(key);
+    return made;
   }
 
   /** What no page's request may be, whichever way it is waited for. */

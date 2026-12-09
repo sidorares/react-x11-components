@@ -1170,6 +1170,11 @@ charset }` — the `<script>` is the request's `element`, and the root
 type="importmap">`) names what a bare specifier, `react`, resolves to, by
   prefix and by scope, against the document's base URL. `import.meta.resolve`
   answers through it, and `HTMLScriptElement.supports('importmap')` is true.
+  Its keys are URLs where they look like them, the later of two that come
+  to one URL kept, and a key's prefix matches only a specifier that is a
+  special URL, so `data:text/` names `data:text/` and nothing after it.
+  A key mapped to nothing, or a prefix whose rest goes back above it, is a
+  `TypeError`, and no scope gives way to the top-level imports past it.
   A second map, from the parser or a page's script, is merged into the first
   as HTML has it: a key the first has keeps the first's address, and a rule
   that would change what a module already resolved to is dropped. So an
@@ -6058,6 +6063,14 @@ The order is HTML's and UI Events', and three places in it are worth knowing:
   joshwcomeau.com waited behind a preload that was never told, and every
   later update of the page with it. A preload of anything else is asked for
   nothing and told nothing, as nothing waits on one.
+- **A `<link rel=preload as=fetch>` or `as=track` is the document's own
+  request**, a potential-CORS one by its `crossorigin`, timed with the link
+  for its initiator, and told by its `load` or its `error`.
+  Its response waits for the first `fetch()` or `XMLHttpRequest` of the same
+  URL, destination, mode and credentials mode, which takes it with no
+  request and no resource timing entry of its own, as every browser does.
+  A preload with no `crossorigin` is `no-cors`, so a default `fetch()`, which
+  is CORS, does not take it.
 - **A `<link rel=prefetch>` a script puts in is the document's own
   request**, sent as a `fetch` is, no-cors, and held to its policies at
   each hop, and told by its `load` or its `error`. WPT's security-features
@@ -6284,7 +6297,11 @@ It asks only for what the parse would, and as it would:
 - an `<img>`, the candidate its `srcset` or its `<picture>` chooses, and not
   one that loads lazily;
 - a `<video poster>` and an image `<input>`;
-- a `<link rel=stylesheet>`, and a `<link rel=preload as=style>`;
+- a `<link rel=stylesheet>`, and a `<link rel=preload as=style>`, but not a
+  sheet that styles nothing as it is, of `media=print` or an alternate one,
+  which the parse asks for once it gets there;
+- a sheet a `<style>` imports in the `@import`s it opens with, read as the
+  cascade reads them, with the `<style>` the element that asks;
 - a `<script src>` of a type that runs, and no `nomodule` one.
 
 Each goes by the first `<base href>` before it, and the `<meta name=referrer>`

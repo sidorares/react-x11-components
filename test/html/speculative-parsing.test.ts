@@ -66,7 +66,8 @@ function scan(
 
 /** Each found element as its name and what it names. */
 function named(found: Speculated[]): string[] {
-  return found.map(({ element: el }) => {
+  return found.map(({ element: el, imported }) => {
+    if (imported !== undefined) return `${el.name}:${imported}`;
     const a = el.attribs;
     const what =
       a.src ?? a.href ?? a['xlink:href'] ?? a.srcset ?? a.poster ?? '';
@@ -103,7 +104,7 @@ nodeTest('what an element reads as text names nothing', () => {
     named(
       scan(
         "<script>document.write('<img src=w.png>')</script>" +
-          '<style>@import "x.css"; /* <img src=s.png> */</style>' +
+          '<style>/* <img src=s.png> */</style>' +
           '<title><img src=t.png></title><body><xmp><script src=x.js></script></xmp>' +
           '<textarea><img src=ta.png></textarea><iframe><img src=if.png></iframe>' +
           '<noembed><img src=ne.png></noembed><noframes><img src=nf.png></noframes>' +
@@ -265,9 +266,51 @@ nodeTest(
   },
 );
 
+nodeTest(
+  'a <style> names the sheets it opens by importing, as the cascade reads them',
+  () => {
+    assert.deepEqual(
+      named(
+        scan(
+          // WPT's preloader-css-import variants: no quote, no semicolon,
+          // no space before the end tag, single quotes; and `@charset` and
+          // `@layer` before them, as a sheet may open with
+          '<style>\n@import url(a.css);\n</style>' +
+            '<style>\n@import url("b.css")\n</style>' +
+            '<style>@import url("c.css")</style>' +
+            "<style>@charset 'utf-8'; @layer x; /* c */ @import url('d.css'); @import \"e.css\" layer(y) screen;</style>",
+        ),
+      ),
+      [
+        'style:a.css',
+        'style:b.css',
+        'style:c.css',
+        'style:d.css',
+        'style:e.css',
+      ],
+    );
+    assert.deepEqual(
+      named(
+        scan(
+          // an import after a rule is none, nor one under media that holds
+          // nowhere; a `<style>` of another type, or of `print`, is no
+          // sheet; and a drawing's or a template's is not asked for here
+          '<style>p { color: red } @import "after-rule.css";</style>' +
+            '<style>@import "print.css" print;</style>' +
+            '<style type="text/plain">@import "plain.css";</style>' +
+            '<style media=print>@import "media.css";</style>' +
+            '<template><style>@import "template.css";</style></template>' +
+            '<body><svg><style>@import "svg.css";</style></svg>',
+        ),
+      ),
+      [],
+    );
+  },
+);
+
 nodeTest('a stream cut anywhere finds what the whole does', () => {
   const after =
-    '<link rel=stylesheet href="s.css"><template><img src=t.png></template>' +
+    '<link rel=stylesheet href="s.css"><style>@import "i.css";</style><template><img src=t.png></template>' +
     '<body><svg><image href=x.png></image></svg><img srcset="a.png 1x, b.png 2x"><script src="z.js"></script>';
   const whole = named(scan(after));
   const length = after.length + 40;
@@ -447,6 +490,32 @@ test('nothing the parse would not ask for is asked for speculatively', async () 
     { held },
   );
   assert.deepEqual(doc.speculated(), []);
+});
+
+test('a <style>’s import is asked for while the parse waits, by the <style>, and a print sheet is left to the parse', async () => {
+  const held = new Held();
+  const doc = await hosted(
+    HEAD +
+      '<link rel=stylesheet media=print href=print.css>' +
+      '<link rel=stylesheet href=screen.css>' +
+      '<style>@import url("imported.css");</style>',
+    { held },
+  );
+  assert.deepEqual(doc.speculated().sort(), [
+    'stylesheet imported.css',
+    'stylesheet screen.css',
+  ]);
+  const imported = doc.asked.find((r) => r.url.endsWith('imported.css'))!;
+  assert.equal(tagOf(imported.element), 'style', 'a style asks for it');
+  const before = doc.asked.length;
+  await held.release(SLOW);
+  assert.deepEqual(
+    doc.asked
+      .slice(before)
+      .map((r) => r.url.replace(/^https:\/\/example\.test\/dir\//, '')),
+    ['print.css'],
+    'the import is the store’s already, and the parse asks for the print sheet itself',
+  );
 });
 
 test('a preload is asked for ahead of the parse as what it preloads', async () => {

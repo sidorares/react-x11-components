@@ -648,8 +648,23 @@ export function installDom(
     'write',
     'assignSlot',
   ]);
-  const idList = (s: Any): number[] =>
-    typeof s === 'string' && s ? s.split(',').map(Number) : [];
+  /** The ids of a list answer, whose nodes the host numbered for the first
+   *  time come with what each is (`_handOut`): their wrappers are made from
+   *  that, with no `info` asked. */
+  const idList = (s: Any): number[] => {
+    if (typeof s !== 'string' || !s) return [];
+    const semi = s.indexOf(';');
+    if (semi < 0) return s.split(',').map(Number);
+    for (let at = semi + 1; at < s.length;) {
+      const colon = s.indexOf(':', at);
+      const id = Number(s.slice(at, colon));
+      const second = s.indexOf(':', colon + 1);
+      const length = Number(s.slice(colon + 1, second));
+      at = second + 1 + length;
+      if (!wrappers.has(id)) wrapAs(id, s.slice(second + 1, at));
+    }
+    return s.slice(0, semi).split(',').map(Number);
+  };
 
   // --- errors ------------------------------------------------------------------
 
@@ -10267,12 +10282,46 @@ export function installDom(
   const HIDDEN: PropertyDescriptor = Object.assign(Object.create(null), {
     enumerable: false,
   });
+  /** What a wrapper keeps of its node, in one record no page can reach. */
+  interface NodeState {
+    id: number;
+    name: string;
+    ns: string | null | undefined;
+    listeners: Record<string, Listener[]> | null;
+    handlers: Record<string, Any> | null;
+  }
+  /** A constructor that hands back what it is given, so a class under it
+   *  adds its private field to an object no constructor made: a wrapper's
+   *  fields defined unenumerable one at a time took V8's slow path for
+   *  each, and were 0.9 µs of every node a page first walked to. */
+  class Stamped {
+    constructor(o: Any) {
+      return o;
+    }
+  }
+  class NodeSlot extends Stamped {
+    #state: NodeState;
+    constructor(o: Any, state: NodeState) {
+      super(o);
+      this.#state = state;
+    }
+    static of(o: Any): NodeState | undefined {
+      return o !== null && typeof o === 'object' && #state in o
+        ? (o as NodeSlot).#state
+        : undefined;
+    }
+  }
+  const nodeStateOf = NodeSlot.of;
   /** The wrapper of a node id, made the first time it is asked for. */
   const wrap = (id: number): Any => {
     if (!id) return null;
-    let node = wrappers.get(id);
+    const node = wrappers.get(id);
     if (node) return node;
-    const info = String(call('info', id));
+    return wrapAs(id, String(call('info', id)));
+  };
+  /** The wrapper of a node id, from what the host says the node is. */
+  const wrapAs = (id: number, info: string): Any => {
+    let node: Any;
     const bar = info.indexOf('|');
     const type = Number(info.slice(0, bar));
     let name = info.slice(bar + 1);
@@ -10325,13 +10374,17 @@ export function installDom(
       noteCanvas();
     if (!svgSeen && Kind.prototype instanceof SVGElement) svgSeen = true;
     node = Object.create(Kind.prototype);
-    Object.assign(node, new EventTarget());
-    node._id = id;
-    node._name = name;
-    if (type === 1) node._ns = ns;
-    if (type === 9) node._type = ns ?? null;
+    const slot: NodeState = {
+      id,
+      name,
+      ns: type === 1 ? ns : undefined,
+      listeners: null,
+      handlers: null,
+    };
+    new NodeSlot(node, slot);
     // what a class's fields would have set, which no constructor ran for
     if (Kind === Document || Kind === XMLDocument) {
+      node._type = ns ?? null;
       node._ready = 'loading';
       node._current = null;
       node._pageShowing = false;
@@ -10344,14 +10397,17 @@ export function installDom(
     // `<video-js>` with `Object.keys(el).forEach(k => tech[k] = el[k])`, and
     // copied here `_id` made its new `<video>` the same node as the player,
     // so Brightcove's player threw HierarchyRequestError and the page showed
-    // its error screen (villagecinemas.com.au)
-    // (through what was taken before page code ran, with a descriptor that
-    // inherits nothing a page put on `Object.prototype`)
-    for (const key of REFLECT.ownKeys(node)) {
-      REFLECT.defineProperty(node, key, HIDDEN);
-    }
+    // its error screen (villagecinemas.com.au). What every wrapper keeps is
+    // behind `#state`, which no key reaches; a document's own fields are
+    // hidden one at a time (through what was taken before page code ran,
+    // with a descriptor that inherits nothing a page put on
+    // `Object.prototype`), which is no cost for so few
     if (Kind === Document || Kind === XMLDocument) {
+      for (const key of REFLECT.ownKeys(node)) {
+        REFLECT.defineProperty(node, key, HIDDEN);
+      }
       node = new Proxy(node, DOC_PROXY);
+      new NodeSlot(node, slot);
     } else if (
       type === 1 &&
       (Kind === ELEMENT_CLASSES.form || Kind === ELEMENT_CLASSES.select)
@@ -10361,6 +10417,7 @@ export function installDom(
         target,
         Kind === ELEMENT_CLASSES.form ? FORM_PROXY : SELECT_PROXY,
       );
+      new NodeSlot(node, slot);
       INDEXED_SELF.set(target, node);
     }
     wrappers.set(id, node);
@@ -10800,8 +10857,12 @@ export function installDom(
     static readonly DOCUMENT_POSITION_CONTAINS = 8;
     static readonly DOCUMENT_POSITION_CONTAINED_BY = 16;
     static readonly DOCUMENT_POSITION_IMPLEMENTATION_SPECIFIC = 32;
-    _id = 0;
-    _name = '';
+    get _id(): number {
+      return nodeStateOf(this)?.id as number;
+    }
+    get _name(): string {
+      return nodeStateOf(this)?.name as string;
+    }
     constructor() {
       super();
       throw new TypeError('Illegal constructor');
@@ -11030,6 +11091,32 @@ export function installDom(
     return fragment;
   };
 
+  // a wrapper's listeners and handlers are in its state, made the first
+  // time something asks: most nodes a page walks are never listened to
+  REFLECT.defineProperty(Node.prototype, '_listeners', {
+    __proto__: null,
+    get(this: Any) {
+      const state = nodeStateOf(this);
+      return state ? (state.listeners ??= Object.create(null)) : undefined;
+    },
+    set(this: Any, value: Any) {
+      const state = nodeStateOf(this);
+      if (state) state.listeners = value;
+    },
+    configurable: true,
+  } as PropertyDescriptor);
+  REFLECT.defineProperty(Node.prototype, '_handlers', {
+    __proto__: null,
+    get(this: Any) {
+      const state = nodeStateOf(this);
+      return state ? (state.handlers ??= Object.create(null)) : undefined;
+    },
+    set(this: Any, value: Any) {
+      const state = nodeStateOf(this);
+      if (state) state.handlers = value;
+    },
+    configurable: true,
+  } as PropertyDescriptor);
   /** ParentNode (DOM 4.2.6): what an element, a document and a fragment
    *  have of their children. */
   class ParentNode extends Node {
@@ -12510,7 +12597,9 @@ export function installDom(
     _style: Any;
     /** The namespace the element was made in, where one was named: none
      *  is HTML's, as the parser makes every element here. */
-    _ns: string | null | undefined;
+    get _ns(): string | null | undefined {
+      return nodeStateOf(this)?.ns;
+    }
     /** Its qualified name, upper-cased where it is HTML's in an HTML
      *  document (DOM 4.9). */
     get tagName(): string {
@@ -62853,6 +62942,110 @@ export function installDom(
     siblings.set(id, made);
     return made;
   };
+  /**
+   * A window of another origin's that this realm reaches by a name the host
+   * gives it (HTML 7.2.3): what crosses origins and no more, and no element
+   * it is in. `post` is the
+   * name a message to it goes by (`postAcross`), `go` what sends it
+   * elsewhere, `length` how many frames its document holds and `at` the one
+   * at an index, and `up` what its `parent` and its `top` are.
+   */
+  const crossWindowOf = (opts: {
+    post: number;
+    go: (url: Any) => void;
+    length: () => number;
+    at?: (index: number) => Any;
+    up: (key: 'parent' | 'top', self: Any) => Any;
+  }): Any => {
+    const blocked = (): Any =>
+      new DOMException(
+        `Blocked a frame with origin "${location.origin}" from accessing a cross-origin frame.`,
+        'SecurityError',
+      );
+    // its `location` sends it elsewhere and says nothing (HTML 7.2.3.4):
+    // a read of `href` throws, which is how YouTube's embed tells that its
+    // top is of another origin before it reads a property of it
+    const place = acrossOnly(opts.go);
+    const allowed: Any = {
+      postMessage: postAcross(opts.post),
+      closed: false,
+      get length() {
+        return opts.length();
+      },
+      opener: null,
+      close() {},
+      focus() {},
+      blur() {},
+    };
+    const window: Any = new Proxy(
+      {},
+      {
+        get(_t, key) {
+          if (key === 'window' || key === 'self' || key === 'frames') {
+            return window;
+          }
+          // a frame of its document's, by index, as a window of another
+          // origin is reached (HTML 7.2.3.3, "CrossOriginGetOwnProperty")
+          if (
+            opts.at &&
+            typeof key === 'string' &&
+            /^(0|[1-9]\d*)$/.test(key)
+          ) {
+            const at = opts.at(Number(key));
+            if (at !== undefined) return at;
+          }
+          if (key === 'parent' || key === 'top') return opts.up(key, window);
+          if (key === 'location') return place;
+          if (Object.prototype.hasOwnProperty.call(allowed, key)) {
+            return allowed[key as string];
+          }
+          if (
+            key === 'then' ||
+            key === Symbol.toStringTag ||
+            key === Symbol.hasInstance ||
+            key === Symbol.isConcatSpreadable
+          ) {
+            return undefined;
+          }
+          throw blocked();
+        },
+        set(_t, key, value) {
+          if (key === 'location') {
+            opts.go(value);
+            return true;
+          }
+          throw blocked();
+        },
+        has: (_t, key) =>
+          key in allowed ||
+          key === 'window' ||
+          key === 'self' ||
+          key === 'parent' ||
+          key === 'top' ||
+          key === 'location',
+        ownKeys: () => Reflect.ownKeys(allowed),
+        getOwnPropertyDescriptor(_t, key) {
+          const found = Reflect.getOwnPropertyDescriptor(allowed, key);
+          if (found) found.configurable = true;
+          return found;
+        },
+        defineProperty() {
+          throw blocked();
+        },
+        deleteProperty() {
+          throw blocked();
+        },
+        getPrototypeOf: () => null,
+        preventExtensions: () => false,
+      },
+    );
+    proxiedFrames.set(window, null);
+    return window;
+  };
+  /** The window above a parent of another origin's, where the host has said
+   *  it is the top (`__linkTop`): null where the parent is the top, or what
+   *  is above it is not known here. */
+  let aboveParent: Any = null;
   // this realm is a frame's: its parent and its top are the page's, behind
   // a window that posts to it with this one as the source
   entry('__linkParent', () => {
@@ -62860,87 +63053,19 @@ export function installDom(
     const frame = Number(id);
     if (cross) {
       // a parent of another origin's: what crosses origins and no more
-      // (HTML 7.2.3), and no element it is in
-      const blocked = (): Any =>
-        new DOMException(
-          `Blocked a frame with origin "${location.origin}" from accessing a cross-origin frame.`,
-          'SecurityError',
-        );
-      // its `location` sends it elsewhere and says nothing (HTML 7.2.3.4):
-      // a read of `href` throws, which is how YouTube's embed tells that its
-      // top is of another origin before it reads a property of it
-      const place = acrossOnly((v: Any) => void call('navigateTop', str(v)));
-      const allowed: Any = {
-        postMessage: postAcross(0),
-        closed: false,
+      // (HTML 7.2.3), and no element it is in. Its `top` is this realm's,
+      // which is the parent itself until the host says otherwise
+      // (`__linkTop`)
+      const navigateTop = (v: Any) => void call('navigateTop', str(v));
+      const window = crossWindowOf({
+        post: 0,
+        go: navigateTop,
         // its frames, this one's among them (`parentFrames`)
-        get length() {
-          return Number(call('parentFrames'));
-        },
-        opener: null,
-        close() {},
-        focus() {},
-        blur() {},
-      };
-      const window: Any = new Proxy(
-        {},
-        {
-          get(_t, key) {
-            if (key === 'window' || key === 'self' || key === 'frames') {
-              return window;
-            }
-            // a frame of its document's, by index, as a window of another
-            // origin is reached (HTML 7.2.3.3, "CrossOriginGetOwnProperty")
-            if (typeof key === 'string' && /^(0|[1-9]\d*)$/.test(key)) {
-              const at = siblingAt(Number(key));
-              if (at !== undefined) return at;
-            }
-            if (key === 'parent' || key === 'top') return window;
-            if (key === 'location') return place;
-            if (Object.prototype.hasOwnProperty.call(allowed, key)) {
-              return allowed[key as string];
-            }
-            if (
-              key === 'then' ||
-              key === Symbol.toStringTag ||
-              key === Symbol.hasInstance ||
-              key === Symbol.isConcatSpreadable
-            ) {
-              return undefined;
-            }
-            throw blocked();
-          },
-          set(_t, key, value) {
-            if (key === 'location') {
-              call('navigateTop', str(value));
-              return true;
-            }
-            throw blocked();
-          },
-          has: (_t, key) =>
-            key in allowed ||
-            key === 'window' ||
-            key === 'self' ||
-            key === 'parent' ||
-            key === 'top' ||
-            key === 'location',
-          ownKeys: () => Reflect.ownKeys(allowed),
-          getOwnPropertyDescriptor(_t, key) {
-            const found = Reflect.getOwnPropertyDescriptor(allowed, key);
-            if (found) found.configurable = true;
-            return found;
-          },
-          defineProperty() {
-            throw blocked();
-          },
-          deleteProperty() {
-            throw blocked();
-          },
-          getPrototypeOf: () => null,
-          preventExtensions: () => false,
-        },
-      );
-      proxiedFrames.set(window, null);
+        length: () => Number(call('parentFrames')),
+        at: siblingAt,
+        up: (key, self) => (key === 'top' ? topWindow : (aboveParent ?? self)),
+      });
+      aboveParent = null;
       parentLink = { global: null, window, frame };
       parentWindow = window;
       topWindow = window;
@@ -62976,6 +63101,75 @@ export function installDom(
     frameElementNow = () => global.__frameElement(frame);
     return true;
   });
+  /** What this realm calls the document at the top of its frames, where it
+   *  reaches it past a parent of another origin's (`realmAt`), and what that
+   *  one adds to a realm's number to name a realm below it it has no frame
+   *  for. The host's numbers too (`popups.ts`). */
+  const TOP_REALM = 2 ** 29;
+  const DEEP_REALM = 2 ** 28;
+  // the top of this realm's frames, where its parent is of another origin
+  // and is not it (HTML 7.2.3): of this realm's origin-domain, its global,
+  // handed here, and a message to it is from this realm by its number
+  // there; of another, a window that posts to it through the host. `under`
+  // where the parent is the top's own frame, which is then its `parent`
+  entry('__linkTop', () => {
+    const [same, number, under] = input();
+    let window: Any;
+    if (same) {
+      const global = handed();
+      const from = DEEP_REALM + Number(number);
+      window = new Proxy(
+        {},
+        keptWindowTraps({
+          get(_t, key) {
+            if (key === 'postMessage') {
+              return deliverInto(global, from, TOP_REALM);
+            }
+            // the top's `window`, `self` and `top` are it, as here
+            const value = Reflect.get(global, key, global);
+            return value === global ? window : value;
+          },
+          set: (_t, key, value) => Reflect.set(global, key, value, global),
+          has: (_t, key) => key in global,
+          ownKeys: () => Reflect.ownKeys(global),
+          getOwnPropertyDescriptor: (_t, key) =>
+            Reflect.getOwnPropertyDescriptor(global, key),
+          defineProperty: (_t, key, descriptor) =>
+            Reflect.defineProperty(global, key, descriptor),
+          deleteProperty: (_t, key) => Reflect.deleteProperty(global, key),
+          getPrototypeOf: () => Object.getPrototypeOf(global),
+          preventExtensions: () => false,
+        }),
+      );
+      proxiedFrames.set(window, null);
+    } else {
+      window = crossWindowOf({
+        post: TOP_REALM,
+        go: (v: Any) => void call('navigateTop', str(v)),
+        length: () => Number(call('topFrames')),
+        up: (_key, self) => self,
+      });
+    }
+    topWindow = window;
+    aboveParent = under ? window : null;
+    return true;
+  });
+  /** The windows of the realms below this one it has no frame for, which a
+   *  message from one is from (`DEEP_REALM`), each made once. */
+  const deepWindows = new Map<number, Any>();
+  const deepWindowOf = (name: number): Any => {
+    let made = deepWindows.get(name);
+    if (!made) {
+      made = crossWindowOf({
+        post: name,
+        go: () => {},
+        length: () => 0,
+        up: (key, self) => (key === 'top' ? topWindow : self),
+      });
+      deepWindows.set(name, made);
+    }
+    return made;
+  };
   /** A message of another realm's told here, as a task of its own: `from`
    *  is what this realm calls that one. */
   const tellMessage = (
@@ -62993,7 +63187,11 @@ export function installDom(
           ? (parentLink?.window ?? null)
           : from >= SIBLING
             ? siblingOf(from - SIBLING)
-            : frameProxyOf(wrap(from));
+            : from === TOP_REALM
+              ? topWindow
+              : from >= DEEP_REALM
+                ? deepWindowOf(from)
+                : frameProxyOf(wrap(from));
     setTimer(
       () => {
         const ev = deliveredMessage(type, { data, origin, source, ports });
