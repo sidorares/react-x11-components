@@ -270,6 +270,35 @@ metric(
 );
 
 metric(
+  'an mprescripts stands at its base’s start edge, on its baseline, and takes no room',
+  async () => {
+    // where every engine places it (WPT's subsup-6): it had stood after the
+    // base, where the first postscript is
+    const space = '<mspace width=30px height=15px depth=15px />';
+    const { node } = await render(
+      '<math><mmultiscripts><mspace id=b width=30px height=15px depth=15px />' +
+        `<mspace id=after width=30px height=15px depth=15px />${space}<mprescripts id=m />` +
+        '</mmultiscripts></math><math><mmultiscripts>' +
+        `<mspace id=c width=30px height=15px depth=15px /><mprescripts id=n />${space}${space}` +
+        '</mmultiscripts></math>',
+    );
+    for (const [base, pre] of [
+      ['b', 'm'],
+      ['c', 'n'],
+    ]) {
+      const b = boxIn(node, base);
+      const m = boxIn(node, pre);
+      assert.ok(Math.abs(m.x - b.x) < 0.01, `${pre} at ${m.x}, ${base} ${b.x}`);
+      assert.ok(Math.abs(m.y - (b.y + 15)) < 0.01, `${pre} on the baseline`);
+      assert.equal(m.width, 0);
+    }
+    // the first postscript right after the base, the prescripts before it
+    const after = boxIn(node, 'after');
+    assert.ok(Math.abs(after.x - right(boxIn(node, 'b'))) < 0.01);
+  },
+);
+
+metric(
   'siblings alike in every attribute are styled by where they stand',
   async () => {
     // an `<mroot>`'s base and its index are two `<mn>`s with no attribute,
