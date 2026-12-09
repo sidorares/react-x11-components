@@ -47,6 +47,7 @@ import {
   requestMatches,
 } from './csp.js';
 import type { CspPolicyEntry, CspRequest } from './csp.js';
+import { importHead, sheetConditions } from './css/parse.js';
 import { referrerPolicyOfMeta } from './referrer.js';
 
 /** An element the parse has yet to make, as the speculative parse found it,
@@ -60,6 +61,13 @@ export interface Speculated {
    * after the `<source>`s before it, which is what it chooses among.
    */
   element: Element;
+  /**
+   * For a `<style>`, the URL of a sheet it opens by importing, as written:
+   * an `@import` before any rule, which a browser's preload scanner reads
+   * from the `<style>`'s text and asks for as the parse will. The element is
+   * a stand-in for the `<style>`, so the request says a style asked.
+   */
+  imported?: string;
   /** The first `<base href>` the input had before it, as written: null for
    *  none, or where the document had a base already, which stands. */
   base: string | null;
@@ -93,6 +101,9 @@ interface Open {
   template: 'shadow' | 'inert' | null;
   /** The stand-in `<picture>` its `<source>`s and its `<img>` go in. */
   picture: Element | null;
+  /** A `<style>` of HTML's whose text is a sheet: its attributes, and its
+   *  text so far, read for the imports it opens with as it closes. */
+  style: { attribs: Record<string, string>; text: string } | null;
 }
 
 /** The elements whose text the tokenizer reads to their end tag, in which
@@ -244,7 +255,13 @@ class SpeculativeParser extends Parser {
     }
     const frame = frameOf(name, around, parent?.name, attribs);
     const html = around === NOT_FOREIGN;
-    const entry: Open = { name, frame, template: null, picture: null };
+    const entry: Open = {
+      name,
+      frame,
+      template: null,
+      picture: null,
+      style: null,
+    };
     if (html && name === 'template') {
       const mode = (attribs.shadowrootmode ?? '').toLowerCase();
       entry.template =
@@ -303,6 +320,11 @@ class SpeculativeParser extends Parser {
       case 'picture':
         entry.picture = new Element('picture', { ...attribs });
         return;
+      case 'style':
+        // a sheet's, by its `type` and its `media`: its imports are asked
+        // for as it closes, which is where what it opens with is known
+        if (styleSheetOf(attribs)) entry.style = { attribs, text: '' };
+        return;
       case 'source':
         if (parent?.picture) adopt(parent.picture, new Element(name, attribs));
         return;
@@ -351,6 +373,7 @@ class SpeculativeParser extends Parser {
 
   private _end(): void {
     const entry = this._open.pop();
+    if (entry?.style) this._imports(entry.style);
     if (entry?.name === 'head' && entry.frame === NOT_FOREIGN) {
       this._inHead = false;
     }
@@ -359,13 +382,49 @@ class SpeculativeParser extends Parser {
     if (entry.template === 'inert') this._inert -= 1;
   }
 
-  /** Text that is no element's raw text, which ends the `<head>`. */
+  /** Text, a `<style>`'s kept for its imports, and text that is no
+   *  element's raw text ending the `<head>`. */
   private _text(text: string): void {
-    if (!this._inHead || this._priming) return;
     const top = this._open[this._open.length - 1];
+    if (top?.style) top.style.text += text;
+    if (!this._inHead || this._priming) return;
     if (top && (RAW.has(top.name) || top.frame !== NOT_FOREIGN)) return;
     if (/[^\t\n\f\r ]/.test(text)) this._inHead = false;
   }
+
+  /**
+   * The sheets a `<style>` brings in by the `@import`s it opens with, each
+   * asked for as the parse will ask for it once the `<style>` is in
+   * (`importHead`, the cascade's own reading of what a sheet opens with):
+   * not one whose media can hold nowhere here, which nothing asks for.
+   */
+  private _imports(style: {
+    attribs: Record<string, string>;
+    text: string;
+  }): void {
+    for (const step of importHead(style.text, null)) {
+      if (!('url' in step) || step.conditions === false) continue;
+      this.found.push({
+        element: new Element('style', { ...style.attribs }),
+        imported: step.url,
+        base: this._base,
+        referrerPolicy: this._referrer,
+        policies: this._policies,
+      });
+    }
+  }
+}
+
+/** Whether a `<style>` with these attributes is a sheet: a CSS one, under
+ *  a `media` that can hold somewhere here (HTML 4.2.6, "update a style
+ *  block"). */
+function styleSheetOf(attribs: Record<string, string>): boolean {
+  const type = attribs.type;
+  if (type !== undefined && type !== '') {
+    const essence = type.split(';')[0].trim().toLowerCase();
+    if (essence !== 'text/css') return false;
+  }
+  return sheetConditions(attribs.media ?? '') !== false;
 }
 
 /** What the parser reads of htmlparser2's tokenizer (`dom.ts`). */
