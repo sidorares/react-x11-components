@@ -2611,3 +2611,54 @@ metric("a box's own transform in a vertical flow is the page's", async () => {
     cleanup();
   }
 });
+
+metric(
+  'a vertical scroller reaches where a transform draws what it holds, from the origin its flex directions put it at',
+  async () => {
+    // WPT's css-overflow/scrollable-overflow-transform-unreachable-region:
+    // scaled by a tenth about its middle and moved up and left, the box
+    // reaches 8px past the scroller's left and 2 past its right, 16px past
+    // its top and 4 past its bottom, of which only what is past the scroll
+    // origin's other side scrolls
+    const cases: [string, string, number, number][] = [
+      ['display:flow-root;writing-mode:vertical-lr', 'lr', 102, 204],
+      ['display:flow-root;writing-mode:vertical-rl', 'rl', 108, 204],
+      // a reversed row starts at the bottom of a vertical line
+      [
+        'display:flex;writing-mode:vertical-lr;flex-direction:row-reverse',
+        'lr-row-reverse',
+        102,
+        216,
+      ],
+      // and wrap-reverse moves the cross start of vertical-rl to the left
+      [
+        'display:flex;writing-mode:vertical-rl;flex-wrap:wrap-reverse',
+        'rl-wrap-reverse',
+        102,
+        204,
+      ],
+    ];
+    const { node } = await render(
+      PAGE +
+        '<style>.w{width:100px;height:200px;overflow:scroll;' +
+        'scrollbar-width:none;margin-bottom:20px}' +
+        '.i{width:100px;height:200px;' +
+        'transform:translate(-3px,-6px) scale(1.1)}</style>' +
+        cases
+          .map(
+            ([style, id]) =>
+              `<div class="w" id="${id}" style="${style}"><div class="i"></div></div>`,
+          )
+          .join(''),
+    );
+    const el = view(node);
+    for (const [, id, width, height] of cases) {
+      const state = el.scrollStateOf(findById(el.document, id)!)!;
+      assert.deepEqual(
+        [Math.round(state.width), Math.round(state.height)],
+        [width, height],
+        id,
+      );
+    }
+  },
+);
