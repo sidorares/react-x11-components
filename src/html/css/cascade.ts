@@ -200,7 +200,6 @@ import {
   copyComputedStyle,
   CONTAIN_LAYOUT,
   CONTAIN_SIZE,
-  MARKER_NUMERIC,
   decorate,
   inherit,
   initialAtZoom,
@@ -1417,17 +1416,138 @@ export interface SelectionStyle {
   shadow?: { shadows: BoxShadow[]; color: string } | null;
 }
 
-/** The properties of a highlight's `text-decoration`, which it draws over
- *  the text it lights (CSS Pseudo 4, 3.6). */
-/** The properties a `::marker` rule says how its digits are set with, which
- *  the user agent's `tabular-nums` then gives way to (`markerStyle`). */
-const SETS_NUMERIC = new Set([
-  'font-variant-numeric',
-  'font-variant',
-  'font',
+/**
+ * What applies to a `::marker` (CSS Pseudo 4, 4.3): the font, `white-space`,
+ * `color`, `content` and the animation and transition properties, and the
+ * text properties Chromium adds to them (its `valid_for_marker`), with
+ * `-webkit-text-fill-color` and its kin, which Gecko takes. A rule's other
+ * declarations, an animation's frames of them among them, are dropped from
+ * a marker's cascade, so `position`, `float`, `opacity` and `list-style`
+ * read their initial values there (WPT's marker-supported-properties).
+ */
+const MARKER_TAKES = new Set([
   'all',
+  'color',
+  'content',
+  'cursor',
+  'direction',
+  'font',
+  'font-family',
+  'font-feature-settings',
+  'font-kerning',
+  'font-language-override',
+  'font-optical-sizing',
+  'font-palette',
+  'font-size',
+  'font-size-adjust',
+  'font-stretch',
+  'font-style',
+  'font-synthesis',
+  'font-synthesis-position',
+  'font-synthesis-small-caps',
+  'font-synthesis-style',
+  'font-synthesis-weight',
+  'font-variant',
+  'font-variant-alternates',
+  'font-variant-caps',
+  'font-variant-east-asian',
+  'font-variant-emoji',
+  'font-variant-ligatures',
+  'font-variant-numeric',
+  'font-variant-position',
+  'font-variation-settings',
+  'font-weight',
+  'hyphens',
+  '-webkit-hyphens',
+  'letter-spacing',
+  'line-break',
+  'line-height',
+  'overflow-wrap',
+  'word-wrap',
+  'quotes',
+  'tab-size',
+  'text-combine-upright',
+  'text-decoration-skip-ink',
+  'text-decoration-skip-spaces',
+  'text-emphasis',
+  'text-emphasis-color',
+  'text-emphasis-position',
+  'text-emphasis-style',
+  'text-orientation',
+  'text-shadow',
+  'text-transform',
+  'text-wrap',
+  'text-wrap-mode',
+  'text-wrap-style',
+  'unicode-bidi',
+  'white-space',
+  'white-space-collapse',
+  'word-break',
+  'word-spacing',
+  '-webkit-text-fill-color',
+  '-webkit-text-stroke',
+  '-webkit-text-stroke-color',
+  '-webkit-text-stroke-width',
 ]);
 
+/** Whether a declaration of `prop` applies to a `::marker` (`MARKER_TAKES`):
+ *  a custom property does, and the animation and transition properties
+ *  under any name. */
+function markerTakes(prop: string): boolean {
+  const name = standardName(prop.toLowerCase());
+  return (
+    name.startsWith('--') ||
+    name.startsWith('animation') ||
+    name.startsWith('transition') ||
+    MARKER_TAKES.has(name)
+  );
+}
+
+/** A marker's candidates with what does not apply to it dropped
+ *  (`markerTakes`): a candidate that takes one declaration (`only`) takes it
+ *  where it applies, and is dropped where it does not. */
+function forMarker(candidates: Candidate[]): Candidate[] {
+  const out: Candidate[] = [];
+  for (const c of candidates) {
+    if (c.only >= 0) {
+      const d = c.declarations[c.only];
+      if (d && markerTakes(d.prop))
+        out.push({ ...c, declarations: [d], only: 0 });
+    } else if (c.declarations.every((d) => markerTakes(d.prop))) {
+      out.push(c);
+    } else {
+      out.push({
+        ...c,
+        declarations: c.declarations.filter((d) => markerTakes(d.prop)),
+      });
+    }
+  }
+  return out;
+}
+
+/**
+ * The HTML style sheet's `::marker` rule (HTML 15.3.8, CSS Lists 3, 3.1.1):
+ * a marker's direction isolated, its case its own, so an item in capitals
+ * has no marker in them, its digits as wide as one another, which the
+ * numbers of a list line up by, and no indent. A `text-indent` applies to
+ * no marker (`MARKER_TAKES`), so it is never another.
+ */
+const MARKER_SHEET: Candidate = {
+  origin: Origin.UserAgent,
+  context: 0,
+  tree: null,
+  layer: null,
+  specificity: 1,
+  order: -1,
+  declarations: parseDeclarations(
+    'unicode-bidi: isolate; font-variant-numeric: tabular-nums;' +
+      ' text-transform: none; text-indent: 0',
+  ),
+  only: -1,
+};
+
+/** The properties of a highlight's `text-decoration`, which it draws over
+ *  the text it lights (CSS Pseudo 4, 3.6). */
 const DECORATION_PROPS = new Set([
   'text-decoration',
   'text-decoration-line',
@@ -10482,54 +10602,45 @@ export class Cascade {
     of?: 'before' | 'after',
   ): ComputedStyle | null {
     const index = this._pseudo[of ? (`${of}-marker` as const) : 'marker'];
-    if (!index.size || !index.reaches(el)) return null;
-    const candidates: Candidate[] = [];
-    this._matchInto(index, el, candidates);
-    if (!candidates.length) return null;
-    candidates.sort(byCascade);
-    const out = this._computeStyle(el, style, false, candidates);
-    // what a rule sets of what the HTML style sheet's `::marker` rule does,
-    // which those below stand in for: a `revert` goes back to that sheet,
-    // and so sets none of it (CSS Cascade 4, 7.3.3)
-    const sets = (props: (prop: string) => boolean): boolean =>
-      candidates.some((c) =>
-        c.declarations.some(
-          (d) => props(d.prop) && d.value.trim().toLowerCase() !== 'revert',
-        ),
-      );
-    // a marker's direction is its own unless a rule says otherwise (the
-    // HTML style sheet's `::marker { unicode-bidi: isolate }`)
-    if (!sets((p) => p === 'unicode-bidi')) out.unicodeBidi = 'isolate';
-    // and its case is its own: the same sheet's `text-transform: none`
-    // (CSS Lists 3, 3.1.1), so an item in capitals has no marker in them
-    if (!sets((p) => p === 'text-transform')) out.textTransform = 'none';
-    // and its digits are as wide as one another: the same sheet's
-    // `font-variant-numeric: tabular-nums`, which the numbers of a list
-    // line up by, unless a rule says how its digits are set
-    if (!sets((p) => SETS_NUMERIC.has(p))) {
-      out.fontVariantNumeric = MARKER_NUMERIC;
-    }
-    // and it is set in from nowhere: the same sheet's `text-indent: 0`
-    if (!sets((p) => p === 'text-indent')) out.textIndent = 0;
-    return out;
+    // an item's own marker runs its animations and transitions, as a
+    // `::before` does, a script's as much as its rules'; a `::before`'s or
+    // an `::after`'s is drawn at rest
+    const target = of ? null : 'marker';
+    const scripted = target !== null && !!this.scripts?.of(el, target);
+    const matched: Candidate[] = [];
+    if (index.size && index.reaches(el)) this._matchInto(index, el, matched);
+    if (!matched.length && !scripted) return null;
+    return this._markerOf(el, style, matched, target);
   }
 
   /**
    * A `::marker`'s computed style as `getComputedStyle` reads it: its rules'
    * (`markerStyle`), or where none reaches it the style it would be made
    * with all the same — its element's inherited, under the HTML style
-   * sheet's `::marker` rule, whose `unicode-bidi`, `text-transform` and
-   * `font-variant-numeric` `markerStyle` stands in for.
+   * sheet's `::marker` rule.
    */
   markerComputedStyle(el: Element, style: ComputedStyle): ComputedStyle {
-    const own = this.markerStyle(el, style);
-    if (own) return own;
-    const out = this._computeStyle(el, style, false, []);
-    out.unicodeBidi = 'isolate';
-    out.textTransform = 'none';
-    out.fontVariantNumeric = MARKER_NUMERIC;
-    out.textIndent = 0;
-    return out;
+    return (
+      this.markerStyle(el, style) ?? this._markerOf(el, style, [], 'marker')
+    );
+  }
+
+  /**
+   * A marker's style from the rules that reach it, what applies to a marker
+   * of them (`forMarker`), under the HTML style sheet's `::marker` rule
+   * (`MARKER_SHEET`): a user agent's, which a rule's `revert` goes back to
+   * (CSS Cascade 4, 7.3.3) and an animation goes over.
+   */
+  private _markerOf(
+    el: Element,
+    style: ComputedStyle,
+    matched: Candidate[],
+    target: string | null,
+  ): ComputedStyle {
+    const candidates = forMarker(matched);
+    candidates.push(MARKER_SHEET);
+    candidates.sort(byCascade);
+    return this._computeStyle(el, style, false, candidates, false, target);
   }
 
   /** Whether any rule styles a `::selection`: a document with none draws
@@ -11179,10 +11290,11 @@ export class Cascade {
     /** Whether the style is the element's own, and not that of one of its
      *  pseudo-elements. */
     own = false,
-    /** Which of the element's animations run: its own (''), a `::before`'s
-     *  or an `::after`'s. Null for a style whose animations do not run, and
-     *  are drawn at rest: a marker's, a first letter's or line's, and an
-     *  element's that `rootStyle` made up. */
+    /** Which of the element's animations run: its own (''), a `::before`'s,
+     *  an `::after`'s, a `::backdrop`'s or a `::marker`'s. Null for a style
+     *  whose animations do not run, and are drawn at rest: a `::before`'s
+     *  marker, a first letter's or line's, and an element's that
+     *  `rootStyle` made up. */
     target: string | null = null,
   ): ComputedStyle {
     // which sides of the viewport it reads, noted on the style
@@ -11404,6 +11516,10 @@ export class Cascade {
     } else if (timeline?.hasScripts(el, target!)) {
       // a script's last animation of it is over
       timeline.noteScripts(el, target!, null);
+    }
+    // and of a marker's frames, what applies to a marker (`markerTakes`)
+    if (layers && target === 'marker') {
+      layers = layers.map((l) => l.filter((d) => markerTakes(d.prop)));
     }
     if (layers) {
       style = this._cascadeStyle(

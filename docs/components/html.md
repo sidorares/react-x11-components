@@ -3057,6 +3057,9 @@ frame, and one no effect targets any more at once. `getAnimations()` lists
 the element's own, a pseudo-element's where `pseudoElement` names one —
 CSS 2's single-colon four taken as theirs, and a SyntaxError for what names
 none — and with `subtree` its pseudo-elements' and its descendants';
+the pseudo-elements a script's animation is drawn on are `::before`,
+`::after`, `::backdrop`, `::marker` and a view transition's;
+one of infinite duration holds its first iteration for good;
 `document.getAnimations()` and a shadow root's list those whose targets are
 in them and no other tree; and `document.timeline` answers from the realm's
 animations. Under `animate={false}` one that fills
@@ -3513,8 +3516,8 @@ closes it unless that is cancelled.
 `close()` and `requestClose()` close one, `toggle` and `close` come in tasks
 of their own, and the focus goes back to what had it.
 Taking a modal dialog out of the document takes it out of the top layer.
-One thing is not as a browser has it: a `::backdrop`'s animations are drawn
-at rest.
+A `::backdrop`'s animations and transitions run, a script's as much as its
+rules'.
 
 **A close request closes the last group of the window's close watchers**
 (HTML 6.10).
@@ -6527,6 +6530,17 @@ A marker's digits are as wide as one another, the same sheet's
 `font-variant-numeric: tabular-nums`, so the numbers down a list end in a
 line, unless a `::marker` rule sets `font-variant-numeric`, `font-variant` or
 `font`.
+A `::marker` rule takes what applies to a marker alone (CSS Pseudo 4, 4.3):
+the font, `color`, `content`, `white-space`, the animation and transition
+properties, and the text properties Chromium adds to them, `letter-spacing`,
+`text-shadow`, `text-emphasis` and their kin.
+A `position`, a `float`, an `opacity` or a `list-style` in one, or in a
+frame of its animation, is dropped, and reads its initial value on the
+marker, as in Chromium; `-webkit-text-fill-color` is taken, as Gecko takes
+it.
+A marker's animations and transitions run, a script's as much as its rules',
+over the user agent's `::marker` rule: an item whose marker animates is
+built again at each frame of it, since a marker is drawn in its item's box.
 A list item counts with the `list-item` counter, which `<ol>`, `<ul>` and
 `<menu>` reset, and which `start`, `value`, `reversed` and `type` set as HTML
 has them: an `<ol reversed>` counts down to 1.

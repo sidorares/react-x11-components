@@ -6,16 +6,17 @@
 // sets. WPT's `web-animations/` holds the rest.
 import assert from 'node:assert/strict';
 import { afterEach, test as nodeTest } from 'node:test';
-import { cleanup } from 'react-x11/test';
+import { act, cleanup } from 'react-x11/test';
 
 import { preloadHtmlScripts } from '../../src/html/index.js';
 import { SCRIPTS_CONTAINED } from '../../src/html/scripts/engine.js';
-import { scriptedPage } from './harness.js';
+import { FONTS, pixelsIn, scriptedPage } from './harness.js';
 
 afterEach(cleanup);
 await preloadHtmlScripts();
 
 const test = SCRIPTS_CONTAINED ? nodeTest : nodeTest.skip;
+const drawn = SCRIPTS_CONTAINED && FONTS ? nodeTest : nodeTest.skip;
 
 /** What a function of the page's comes to, through JSON. */
 async function inPage(code: string): Promise<unknown> {
@@ -249,4 +250,122 @@ test("a keyframe sets no container's name or type, which are not animatable, fro
     'PASS PASS inline-size 1',
     ' PASS inline-size 0.5',
   ]);
+});
+
+test("a script's animation of a ::marker or a ::backdrop runs, a marker's of what applies to a marker alone", async () => {
+  // WPT's css-pseudo/marker-animate and backdrop-animate: an `opacity`
+  // does not apply to a marker (CSS Pseudo 4, 4.3)
+  const page = await scriptedPage(
+    `<ul style="color: rgb(0, 128, 0)"><li id="i">x</li></ul>
+    <dialog id="d">d</dialog><script>
+    var i = document.getElementById('i');
+    var d = document.getElementById('d');
+    d.showModal();
+    var m = i.animate(
+      [{ color: 'rgb(0, 100, 200)', opacity: 0.2 },
+       { color: 'rgb(200, 0, 100)', opacity: 0.8 }],
+      { duration: 2000, delay: -1000, pseudoElement: '::marker' });
+    var marker = getComputedStyle(i, '::marker');
+    var out = [marker.color, marker.opacity];
+    m.cancel();
+    out.push(marker.color);
+    d.animate(
+      [{ backgroundColor: 'rgb(0, 100, 200)' },
+       { backgroundColor: 'rgb(200, 0, 100)' }],
+      { duration: 2000, delay: -1000, pseudoElement: '::backdrop' });
+    out.push(getComputedStyle(d, '::backdrop').backgroundColor);
+    console.log('out ' + JSON.stringify(out));</script>`,
+  );
+  const out = JSON.parse(await page.until('out'));
+  page.result.unmount();
+  assert.deepEqual(out, [
+    'rgb(100, 50, 150)',
+    '1',
+    'rgb(0, 128, 0)',
+    'rgb(100, 50, 150)',
+  ]);
+});
+
+test('a ::marker takes what applies to it alone, and runs its animations and transitions', async () => {
+  // WPT's css-pseudo/parsing/marker-supported-properties and its
+  // -in-animation twin: a layout or list property is the item's, and reads
+  // its initial value on the marker
+  const page = await scriptedPage(
+    `<style>
+    .p::marker { position: absolute; float: right; list-style-position: inside;
+      opacity: 0.5; color: rgb(255, 0, 0); letter-spacing: 3px }
+    .a::marker { animation: a 2s -1s paused linear }
+    @keyframes a { from { color: rgb(0, 100, 200); opacity: 0.2 }
+      to { color: rgb(200, 0, 100); opacity: 0.8 } }
+    .t::marker { transition: color 2s -1s linear; color: rgb(0, 100, 200) }
+    .t.to::marker { color: rgb(200, 0, 100) }
+    </style>
+    <ul><li id="p" class="p">p</li><li id="a" class="a">a</li><li id="t" class="t">t</li></ul>
+    <script>
+    var p = getComputedStyle(document.getElementById('p'), '::marker');
+    var a = getComputedStyle(document.getElementById('a'), '::marker');
+    var t = document.getElementById('t');
+    var out = [p.position, p.float, p.listStylePosition, p.opacity, p.color,
+      p.letterSpacing, a.color, a.opacity, getComputedStyle(t, '::marker').color];
+    t.classList.add('to');
+    out.push(getComputedStyle(t, '::marker').color);
+    console.log('out ' + JSON.stringify(out));</script>`,
+  );
+  const out = JSON.parse(await page.until('out'));
+  page.result.unmount();
+  assert.deepEqual(out, [
+    'static',
+    'none',
+    'outside',
+    '1',
+    'rgb(255, 0, 0)',
+    '3px',
+    'rgb(100, 50, 150)',
+    '1',
+    'rgb(0, 100, 200)',
+    'rgb(100, 50, 150)',
+  ]);
+});
+
+drawn(
+  "a marker a script's animation colours is drawn in that colour",
+  async () => {
+    // WPT's css-pseudo/marker-animate-002: the item was built before the
+    // script ran, and a marker is drawn in its item's box
+    const page = await scriptedPage(
+      `<ul style="margin: 0; padding-left: 40px; color: #000; font: 20px/30px sans-serif">
+    <li id="i">x</li></ul><script>
+    document.getElementById('i').animate(
+      { color: ['#00ff00', '#00ff00'], opacity: [0.1, 0.1] },
+      { pseudoElement: '::marker', duration: Infinity });
+    console.log('out');</script>`,
+    );
+    await page.until('out');
+    const green = (d: Uint8ClampedArray) => {
+      let n = 0;
+      for (let i = 0; i < d.length; i += 4) {
+        if (d[i + 1] > 200 && d[i] < 80 && d[i + 2] < 80) n += 1;
+      }
+      return n;
+    };
+    let seen = 0;
+    for (let turn = 0; turn < 50 && !seen; turn += 1) {
+      await act(() => new Promise((go) => setImmediate(go)));
+      seen = green(
+        await pixelsIn(page.result.ctx, { x: 0, y: 0, width: 40, height: 30 }),
+      );
+    }
+    page.result.unmount();
+    assert.ok(seen > 0, 'the marker is drawn green');
+  },
+);
+
+test('an animation of infinite duration holds its first frame', async () => {
+  // its duration crosses to the host as JSON's null, which was refused,
+  // and the animation drew nothing (WPT's marker-animate-002)
+  const out = await inPage(
+    `e.animate({ marginLeft: ['7px', '20px'] }, { duration: Infinity });
+     return [getComputedStyle(e).marginLeft];`,
+  );
+  assert.deepEqual(out, ['7px']);
 });
