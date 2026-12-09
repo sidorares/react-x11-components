@@ -260,6 +260,9 @@ function FrameDocument({
   const session = sessionOf(frame);
   /** What the document's sandbox takes from it, which only the host knows. */
   const sandbox = host.shared.sandboxes.get(document) ?? 0;
+  // a document of the page realm's has its own policies held to its styles,
+  // before its view first styles it (`frameStylePolicies`): made once
+  if (!realm) host.frameStylePolicies(document);
   const seams: ScriptsOptions = {
     ...outer,
     // what its own response said of it — its policies, its sandbox — and
