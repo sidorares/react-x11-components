@@ -203,6 +203,65 @@ test('a stylesheet handed back by the seam reaches the cascade', async () => {
   void result;
 });
 
+test('the first titled sheet names the preferred set, and a sheet titled otherwise applies nothing: a style element as much as a link', async () => {
+  const coloursOf = async (head: string) => {
+    await renderX11(
+      h(
+        'box',
+        { style: { width: 300, flexDirection: 'column' } },
+        h(Html, {
+          source: `${head}<p>one</p><div>two</div>`,
+          partial: false,
+          onResource: (r: { url: string; kind: string }) =>
+            r.kind === 'stylesheet'
+              ? { kind: 'stylesheet' as const, text: 'div { color: #0000ff }' }
+              : null,
+          'data-testname': 'doc',
+        }),
+      ),
+      { backend: 'mock' },
+    );
+    await new Promise((r) => setTimeout(r, 20));
+    const el = view(screen.getByTestName('doc') as DrawnNode);
+    const tree = (
+      el as unknown as {
+        _tree: { root: { children: { style: { color: string } }[] } };
+      }
+    )._tree;
+    return tree.root.children.map((b) => b.style.color).join(' ');
+  };
+  const green = '#008000';
+  // the first titled sheet's title is the preferred set, whatever is after it
+  assert.strictEqual(
+    await coloursOf(
+      '<style title="a">p { color: #008000 }</style>' +
+        '<style title="b">p { color: #ff0000 } div { color: #ff0000 }</style>' +
+        '<style title="a">div { color: #008000 }</style>',
+    ),
+    `${green} ${green}`,
+  );
+  // a sheet with no title is in every set
+  assert.strictEqual(
+    await coloursOf(
+      '<style title="a">p { color: #008000 }</style>' +
+        '<style title="b">div { color: #ff0000 }</style>' +
+        '<style>div { color: #008000 }</style>',
+    ),
+    `${green} ${green}`,
+  );
+  // a titled link names it as much as a style element does, and an
+  // alternate one names nothing
+  assert.strictEqual(
+    await coloursOf(
+      '<link rel="alternate stylesheet" title="b" href="x.css">' +
+        '<link rel="stylesheet" title="c" href="y.css">' +
+        '<style>p { color: #008000 }</style>' +
+        '<style title="b">p { color: #ff0000 }</style>',
+    ),
+    `${green} #0000ff`,
+  );
+});
+
 test('a disabled link asks for nothing, and an alternate sheet with a title is asked for and applies nothing', async () => {
   const colourOf = async (link: string) => {
     const asked: string[] = [];

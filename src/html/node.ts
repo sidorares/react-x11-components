@@ -4993,8 +4993,9 @@ export class HtmlViewNode extends Node {
     this._styledAt = this._scale;
     const look = this._deviceLook();
     const facts = this._source.facts();
-    // the document's sheets, and after them the host's
-    const read = this._readSheets(facts.sheets);
+    // the document's sheets of its preferred set, and after them the host's
+    const all = this._readSheets(facts.sheets);
+    const read = inPreferredSet(all);
     // Each shadow tree's, which style it alone (CSS Scoping 1, 3.2): the
     // trees whose sheets read alike — a component stamped out on every
     // card of a page — are one set of rules, parsed and indexed once.
@@ -5217,7 +5218,7 @@ export class HtmlViewNode extends Node {
         cascade: this._cascade,
       };
     }
-    this._noteSheetsInForce(read, shadowOwn);
+    this._noteSheetsInForce(read, shadowOwn, all);
     // the trees as they are now, which a kept cascade was made for others of
     this._cascade.bindShadows(shadowKeys, shadowOwners);
     // Set on a kept cascade as on a new one: a change of it is a restyle
@@ -6109,6 +6110,10 @@ export class HtmlViewNode extends Node {
   private _noteSheetsInForce(
     read: readonly SheetText[],
     shadows: readonly [string, SheetText[]][],
+    /** The document's sheets of every set, those of the alternate ones
+     *  (`inPreferredSet`) read and styling nothing, whose `load` is told
+     *  all the same, as a browser tells it. */
+    all: readonly SheetText[] = read,
   ): void {
     const kept = this._sheetsRead;
     const inForce = new Map<Element, SheetInForce>();
@@ -6122,6 +6127,11 @@ export class HtmlViewNode extends Node {
       }
     };
     note(read, kept?.imports);
+    for (const sheet of all) {
+      if (!inForce.has(sheet.element)) {
+        inForce.set(sheet.element, { href: sheet.href, imports: [] });
+      }
+    }
     for (const [key, own] of shadows) note(own, kept?.shadows.get(key));
     this._sheetsInForce = inForce;
   }
@@ -18983,7 +18993,7 @@ export class HtmlViewNode extends Node {
     const extras = this._extraSheets(this._props().stylesheet);
     return this._sameSheets(
       kept,
-      this._readSheets(this._source.facts().sheets),
+      inPreferredSet(this._readSheets(this._source.facts().sheets)),
       extras,
     );
   }
@@ -27453,6 +27463,36 @@ const CASCADE_TAGS = new Set(['style', 'link', 'meta', 'base']);
  * change of scheme. Anything new read of these elements joins this, or a
  * change of it leaves the document as it was.
  */
+/**
+ * A document's sheets that style it (CSSOM 6.1, "preferred CSS style sheet
+ * set name"): a sheet with no title always, and of those with one, those of
+ * the first title a sheet has, the preferred set; any other title's is an
+ * alternate set, which nothing chooses here. A `<link rel=alternate>` that
+ * styles the document is one a script enabled (`linkApplies`), whatever its
+ * title, and a constructed sheet has none.
+ */
+function inPreferredSet(read: SheetText[]): SheetText[] {
+  let preferred: string | null = null;
+  let left = false;
+  const kept = read.filter((sheet) => {
+    const el = sheet.element;
+    if (!el || sheet.constructed) return true;
+    const title = attr(el, 'title') ?? '';
+    if (!title) return true;
+    if (
+      tagOf(el) === 'link' &&
+      relTokens(attr(el, 'rel')).includes('alternate')
+    ) {
+      return true;
+    }
+    preferred ??= title;
+    if (title === preferred) return true;
+    left = true;
+    return false;
+  });
+  return left ? kept : read;
+}
+
 function changesCascade(
   el: Element,
   name: string,
@@ -27463,6 +27503,7 @@ function changesCascade(
       return (
         (name === 'media' ||
           name === 'type' ||
+          name === 'title' ||
           name === '-rx-sheet-disabled') &&
         isStyleOrScript(el)
       );
