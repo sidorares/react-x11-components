@@ -1133,6 +1133,11 @@ export interface HandleInternals {
     element: Element | null,
     subtree: boolean,
   ): CssTransitionInfo[];
+  /** A CSS transition's longhand and the computed values it runs between,
+   *  by its run's key (`HtmlViewNode.cssTransitionFramesOf`). */
+  cssTransitionFrames(
+    key: number,
+  ): { property: string; from: string; to: string } | null;
   /** A page set where a CSS transition is, and whether its effect fills
    *  forwards (`HtmlViewNode.seekTransition`). */
   seekTransition(key: number, currentTime: number, holds?: boolean): void;
@@ -11400,6 +11405,12 @@ export class DomHost {
         return JSON.stringify(
           list.map((x) => ({ ...x, element: this.idOf(x.element) })),
         );
+      }
+      // a CSS transition's two keyframes, by its run's key
+      case 'cssTransitionFrames': {
+        this.flush();
+        const frames = this._handle.cssTransitionFrames?.(Number(a)) ?? null;
+        return frames ? JSON.stringify(frames) : '';
       }
       // what a media element whose `srcObject` is a stream shows and plays:
       // its first live video track's source and its first live audio

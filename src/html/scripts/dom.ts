@@ -6432,18 +6432,50 @@ export function installDom(
         composite: frame.composite,
       };
       for (const [prop, value] of Object.entries(frame.values)) {
-        const name = prop.startsWith('--')
-          ? prop
-          : prop === 'float'
-            ? 'cssFloat'
-            : prop === 'offset'
-              ? 'cssOffset'
-              : prop.replace(/-([a-z])/g, (_, c) => c.toUpperCase());
-        out[name] = value;
+        out[keyframeName(prop)] = value;
       }
       return out;
     });
   };
+
+  /**
+   * A CSS transition's keyframes (CSS Transitions 2, 4): one at 0 of the
+   * value it runs from and one at 1 of the value it runs to, each `linear`
+   * — the transition's timing function is its effect's easing — and of no
+   * composite operation of its own. Asked of the host once, by the run's
+   * key, so a target the page took away leaves them as they were.
+   */
+  const transitionKeyframes = (effect: Any): Any[] => {
+    if (!effect._transitionFrames) {
+      const raw = str(call('cssTransitionFrames', effect._transition));
+      if (!raw) return [];
+      const { property, from, to } = JSON.parse(raw);
+      const name = keyframeName(property);
+      effect._transitionFrames = [
+        [0, from],
+        [1, to],
+      ].map(([offset, value]) => ({
+        offset,
+        computedOffset: offset,
+        easing: 'linear',
+        composite: 'auto',
+        [name]: value,
+      }));
+    }
+    return effect._transitionFrames.map((f: Any) => ({ ...f }));
+  };
+
+  /** A property's name as a keyframe has it: a custom property's as it
+   *  is, `float` and `offset` as `cssFloat` and `cssOffset`, the rest in
+   *  camel case. */
+  const keyframeName = (prop: string): string =>
+    prop.startsWith('--')
+      ? prop
+      : prop === 'float'
+        ? 'cssFloat'
+        : prop === 'offset'
+          ? 'cssOffset'
+          : prop.replace(/-([a-z])/g, (_, c) => c.toUpperCase());
 
   /** The pseudo-elements an effect can name, and the functional ones by
    *  their name before the parenthesis. */
@@ -6570,8 +6602,15 @@ export function installDom(
     /** The CSS animation it is of, where it is one's: its name and its
      *  pseudo-element's key, by which the host answers its keyframes. */
     _css: { name: string; pseudo: string } | null = null;
+    /** The CSS transition it is of, where it is one's: its run's key, by
+     *  which the host answers its two keyframes, and what it answered,
+     *  which no later change of the run's can move (a transition turned
+     *  back or sent elsewhere is a run of its own). */
+    _transition = 0;
+    _transitionFrames: Any[] | null = null;
     getKeyframes(): Any[] {
       if (this._css) return cssKeyframes(this);
+      if (this._transition) return transitionKeyframes(this);
       return this._frames.map((f) =>
         f.offset !== null && typeof f.offset === 'object'
           ? {
@@ -6606,6 +6645,7 @@ export function installDom(
     }
     setKeyframes(keyframes: Any): void {
       this._frames = keyframesOf(keyframes);
+      this._transition = 0;
       this._framesJson = null;
       this._animation?._changed();
       removeReplacedSoon();
@@ -9926,12 +9966,16 @@ export function installDom(
     for (const info of list) {
       let t = cssTransitionObjects.get(info.key);
       if (!t) {
+        // whose timing function is its effect's easing, its keyframes being
+        // linear (CSS Transitions 2, 4)
         const effect = new KeyframeEffect(wrap(info.element), null, {
           duration: info.duration,
           delay: info.delay,
+          easing: info.easing,
           fill: 'backwards',
           pseudoElement: info.pseudo || null,
         });
+        effect._transition = info.key;
         t = new CSSTransition(effect, documentTimeline);
         t._property = info.property;
         t._key = info.key;

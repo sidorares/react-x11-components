@@ -23926,6 +23926,60 @@ test('getAnimations() lists a CSS transition under way as a CSSTransition, befor
   );
 });
 
+test("a CSS transition's effect lists the two keyframes it runs between, and its timing function is the effect's easing", async () => {
+  // CSS Transitions 2, 4: getKeyframes() of a CSSTransition's effect is a
+  // frame at 0 of the computed value it runs from and one at 1 of the one
+  // it runs to, each linear, where it listed none; a custom property's is
+  // its text, '' for none, and a target taken away leaves them as they
+  // were (WPT's KeyframeEffect-getKeyframes.tentative,
+  // -width-and-height-transition, custom-property-and-allow-discrete,
+  // unregistered-custom-property-transition and
+  // AnimationEffect-getComputedTiming.tentative)
+  const doc = await hosted(
+    '<style>#t { width: 100px; left: 0px; transition: width 10s steps(2, end), left 10s }' +
+      ' #c { transition: --x 10s allow-discrete; --x: a }</style>' +
+      '<p id="t">t</p><p id="c">c</p><p id="out"></p><script>' +
+      'var t = document.getElementById("t"), c = document.getElementById("c"); getComputedStyle(t).width; getComputedStyle(c).color;' +
+      't.style.width = "200px"; t.style.left = "var(--nothing, 30px)"; c.style.setProperty("--x", "unset");' +
+      'var list = t.getAnimations(), w = list.find(function (a) { return a.transitionProperty === "width"; });' +
+      'var l = list.find(function (a) { return a.transitionProperty === "left"; }), x = c.getAnimations()[0];' +
+      'var frames = w.effect.getKeyframes(); l.effect.target = null;' +
+      'var r = [frames.length, JSON.stringify(frames), w.effect.getTiming().easing, w.effect.getComputedTiming().easing,' +
+      '  JSON.stringify(l.effect.getKeyframes().map(function (f) { return f.left; })),' +
+      '  JSON.stringify(x.effect.getKeyframes().map(function (f) { return f["--x"]; }))];' +
+      'w.effect.setKeyframes([{ width: "1px" }]); r.push(w.effect.getKeyframes().length);' +
+      "document.getElementById('out').textContent = JSON.stringify(r);</script>",
+  );
+  assert.deepEqual(
+    JSON.parse(doc.text('out')),
+    [
+      2,
+      JSON.stringify([
+        {
+          offset: 0,
+          computedOffset: 0,
+          easing: 'linear',
+          composite: 'auto',
+          width: '100px',
+        },
+        {
+          offset: 1,
+          computedOffset: 1,
+          easing: 'linear',
+          composite: 'auto',
+          width: '200px',
+        },
+      ]),
+      'steps(2)',
+      'steps(2)',
+      '["0px","30px"]',
+      '["a",""]',
+      1,
+    ],
+    doc.logs.join('\n'),
+  );
+});
+
 test('a CSS animation a page holds reads the timeline its style names now, a name found or lost since it was listed', async () => {
   const doc = await hosted(
     '<style>@keyframes k { from { opacity: 0 } to { opacity: 1 } }' +
