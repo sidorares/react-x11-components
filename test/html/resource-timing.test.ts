@@ -4,6 +4,7 @@
 // what another origin lets a page see — and the buffer a page reads.
 import { afterEach, test as nodeTest } from 'node:test';
 import assert from 'node:assert/strict';
+import { createHash } from 'node:crypto';
 import React from 'react';
 import { act, cleanup, renderX11 } from 'react-x11/test';
 
@@ -12,6 +13,7 @@ import type { ResourceRequest } from '../../src/html/index.js';
 import {
   contentEncodingOf,
   minimizedMimeType,
+  navigationFields,
   resourceEntry,
 } from '../../src/html/resource-timing.js';
 import type { ResourceClock } from '../../src/html/resource-timing.js';
@@ -187,6 +189,46 @@ nodeTest('only a fetch over HTTP makes an entry', () => {
   );
 });
 
+nodeTest(
+  'a navigation entry tells of its own response, and of its redirects only where all are of its origin',
+  () => {
+    const hop = (url: string, sent: number, status: number) => ({
+      url,
+      sent,
+      answered: sent + 5,
+      status,
+      headers: [] as [string, string][],
+    });
+    const clock = (first: string): ResourceClock => ({
+      start: 2,
+      hops: [hop(first, 3, 302), hop(`${ORIGIN}/page`, 10, 200)],
+      end: 20,
+      bytes: 50,
+    });
+    const own = navigationFields(clock(`${ORIGIN}/old`), ORIGIN)!;
+    assert.deepEqual(
+      [own.redirectCount, own.redirectStart, own.redirectEnd],
+      [1, 2, 8],
+    );
+    assert.deepEqual(
+      [own.fetchStart, own.requestStart, own.responseStart, own.responseEnd],
+      [10, 10, 15, 20],
+    );
+    assert.equal(own.nextHopProtocol, 'http/1.1');
+    assert.equal(own.encodedBodySize, 50);
+    assert.ok(own.transferSize > own.encodedBodySize);
+    // one through another origin: its own response all the same, and none
+    // of the redirect
+    const away = navigationFields(clock('https://other.test/old'), ORIGIN)!;
+    assert.deepEqual(
+      [away.redirectCount, away.redirectStart, away.redirectEnd],
+      [0, 0, 0],
+    );
+    assert.equal(away.responseStart, 15);
+    assert.equal(navigationFields({ start: 1, hops: [] }, ORIGIN), null);
+  },
+);
+
 nodeTest('a type is minimized as Fetch has it', () => {
   const of = (value: string) => minimizedMimeType([['content-type', value]]);
   assert.equal(of('application/x-javascript'), 'text/javascript');
@@ -217,7 +259,8 @@ nodeTest('a coding is named, or many, or one not known', () => {
 async function hosted(
   body: string,
   answer: (url: string) => FetchResponse,
-  resource?: (request: ResourceRequest) => void,
+  /** What the host answers a resource with: nothing where it says none. */
+  resource?: (request: ResourceRequest) => unknown,
 ) {
   const logs: string[] = [];
   await renderX11(
@@ -225,10 +268,8 @@ async function hosted(
       source: `<!doctype html><html><head></head><body>${body}</body></html>`,
       partial: false,
       baseUrl: PAGE,
-      onResource: (request: ResourceRequest) => {
-        resource?.(request);
-        return null;
-      },
+      onResource: (request: ResourceRequest) =>
+        (resource?.(request) ?? null) as null,
       scripts: {
         log: (level: string, text: string) => void logs.push(text),
         fetch: async (request: FetchRequest) => answer(request.url),
@@ -413,4 +454,85 @@ test('a preload as=fetch with no crossorigin of another origin is a no-cors requ
   );
   assert.equal(await doc.until((l) => l.includes('got:')), 'got:opaque:"":1');
   assert.deepEqual(sent, ['https://other.test/o.txt']);
+});
+
+/** A page whose scripts and fonts the test answers, counting each URL's
+ *  requests: a script's text, a font's bytes, or nothing for a URL the
+ *  test refuses, as a host answers a 404. */
+async function preloading(body: string, refused: string[] = []) {
+  const asked: string[] = [];
+  const doc = await hosted(
+    body,
+    (url) => ok(url),
+    (request) => {
+      if (request.kind !== 'script' && request.kind !== 'font') return null;
+      const name = request.url.split('/').pop()!;
+      asked.push(name);
+      if (refused.includes(name)) return null;
+      return request.kind === 'script'
+        ? { kind: 'script', text: SCRIPT }
+        : { kind: 'font', bytes: new Uint8Array(4) };
+    },
+  );
+  return { doc, asked };
+}
+
+const SCRIPT = "console.log('ran')";
+const SCRIPT_SRI = `sha256-${createHash('sha256').update(SCRIPT).digest('base64')}`;
+const PRELOAD =
+  "function preload(href, as, attrs) { var l = document.createElement('link'); l.rel = 'preload'; l.as = as; l.href = href; Object.assign(l, attrs || {}); document.head.append(l); return new Promise(function (go) { l.onload = function () { go('load') }; l.onerror = function () { go('error') } }) }" +
+  "function run(src, attrs) { var s = document.createElement('script'); s.src = src; Object.assign(s, attrs || {}); document.body.append(s); return new Promise(function (go) { s.onload = function () { go('load') }; s.onerror = function () { go('error') } }) }";
+
+test('a script a preload preloaded is taken by the script of its key: one request, where a script naming another integrity asks again', async () => {
+  const { doc, asked } = await preloading(
+    '<script>' +
+      PRELOAD +
+      "Promise.all([preload('a.js', 'script'), preload('b.js', 'script')])" +
+      // a.js is taken whole; b.js's script names integrity its preload did
+      // not, and is a request of its own (HTML 4.6.7.12)
+      `.then(function () { return run('a.js') }).then(function () { return run('b.js', { integrity: '${SCRIPT_SRI}' }) })` +
+      ".then(function (outcome) { console.log('done:' + outcome) });" +
+      '</script>',
+  );
+  assert.equal(
+    await doc.until((l) => l.includes('done:')),
+    'ran ran done:load',
+  );
+  assert.deepEqual(asked.sort(), ['a.js', 'b.js', 'b.js']);
+});
+
+test('a font preload is taken by a face only where its crossorigin makes it the CORS request a font is', async () => {
+  const { doc, asked } = await preloading(
+    '<script>' +
+      PRELOAD +
+      "Promise.all([preload('c.ttf', 'font', { crossOrigin: 'anonymous' }), preload('n.ttf', 'font'), preload('u.ttf', 'font', { crossOrigin: 'use-credentials' })])" +
+      ".then(function () { return Promise.all(['c', 'n', 'u'].map(function (f) { return new FontFace(f, 'url(' + f + '.ttf)').load().catch(function () {}) })) })" +
+      ".then(function () { console.log('done') });" +
+      '</script>',
+  );
+  await doc.until((l) => l.includes('done'));
+  // a font is `anonymous` CORS (CSS Fonts 4, 4.8.2): a preload with no
+  // `crossorigin` is `no-cors`, and one `use-credentials` sends cookies
+  assert.deepEqual(asked.sort(), ['c.ttf', 'n.ttf', 'n.ttf', 'u.ttf', 'u.ttf']);
+});
+
+test('a preload that fails, or fails its integrity, is a network error to what takes it, which asks for nothing', async () => {
+  const { doc, asked } = await preloading(
+    '<script>' +
+      PRELOAD +
+      "Promise.all([preload('w.js', 'script', { integrity: 'sha256-wrongwrongwrongwrongwrongwrongwrongvalue=' }), preload('gone.js', 'script'), preload('r.js', 'script', { integrity: '" +
+      SCRIPT_SRI +
+      "' })])" +
+      ".then(function (preloads) { return Promise.all([run('w.js'), run('gone.js'), run('r.js', { integrity: '" +
+      SCRIPT_SRI +
+      "' })]).then(function (runs) { console.log('done:' + preloads + ':' + runs) }) });" +
+      '</script>',
+    ['gone.js'],
+  );
+  // the one whose integrity holds runs, from its preload
+  assert.equal(
+    await doc.until((l) => l.includes('done:')),
+    'Failed to load the script https://example.test/dir/w.js. Failed to load the script https://example.test/dir/gone.js. ran done:error,error,load:error,error,load',
+  );
+  assert.deepEqual(asked.sort(), ['gone.js', 'r.js', 'w.js']);
 });

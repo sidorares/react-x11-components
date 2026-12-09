@@ -375,6 +375,46 @@ test('a frame in a document with no script of its own loads, runs and is drawn, 
   );
 });
 
+test("a frame in a frame's document with no script of its own has that document's window for its parent, and its own address for its src's base", async () => {
+  // WPT's iframe_sandbox_navigate_ancestor-2: the parent window's location
+  // sends the frame between elsewhere, not the page
+  const sendParent = script(
+    `window.onload = function () {` +
+      ` console.log('parent', parent === top, parent.location.pathname);` +
+      ` parent.location.href = "data:text/html,\\u003cscript\\u003eparent.postMessage('sent', '*')\\u003c/script\\u003e"; };`,
+  );
+  const s = await scene(
+    `<iframe src="${APP}dir/a"></iframe>` +
+      script(`onmessage = function (e) { console.log('heard', e.data); }`),
+    {
+      [`${APP}dir/a`]: `<p>no script</p><iframe src="b"></iframe>`,
+      [`${APP}dir/b`]: sendParent,
+    },
+  );
+  assert.equal(await until(s, 'parent'), 'false /dir/a');
+  assert.equal(await until(s, 'heard'), 'sent');
+  assert.deepEqual(s.navigated, []);
+});
+
+test('a sandboxed frame may not send the frame its document is in elsewhere', async () => {
+  // WPT's iframe_sandbox_navigate_ancestor-1 (HTML 7.4.2.3, "allowed by
+  // sandboxing to navigate"): its parent is of no origin, and is a window of
+  // another origin's to it
+  const s = await scene(
+    `<iframe sandbox="allow-scripts" src="${APP}a"></iframe>`,
+    {
+      [`${APP}a`]: `<p>no script</p><iframe src="${APP}b"></iframe>`,
+      [`${APP}b`]: script(
+        `window.onload = function () { try { parent.location.href = '${APP}c'; console.log('sent'); } catch (e) { console.log('refused', e.name); } };`,
+      ),
+    },
+  );
+  assert.equal(await until(s, 'refused'), 'SecurityError');
+  await settle(100);
+  assert.ok(!s.asked.some((r) => r.url === `${APP}c`));
+  assert.deepEqual(s.navigated, []);
+});
+
 /** Whether a document holds the inner frame's `#deep`. */
 function findDeep(doc: Document): boolean {
   const walk = (nodes: unknown[]): boolean =>

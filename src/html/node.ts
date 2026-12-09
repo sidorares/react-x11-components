@@ -651,6 +651,7 @@ import { inReadingOrder } from './reading.js';
 import type { BareField, ControlRect, CoverAnswer } from './controls.js';
 import { decodesImageType } from './image-types.js';
 import { ResourceStore } from './resources.js';
+import { answeredBytes, sriMatches } from './sri.js';
 import { AnimatedImage } from './animated.js';
 import type {
   AudioSource,
@@ -1802,6 +1803,14 @@ export class HtmlViewNode extends Node {
     // a `::backdrop`'s, which it has where its element is in the top layer
     if (pseudo === 'backdrop') {
       return this._backdropOf(tree, el)?.style ?? UNRENDERED;
+    }
+    // a `::marker`'s, which its item's box has where a rule gave it one;
+    // one drawn in its item's style had no style of its own to start from
+    if (pseudo === 'marker') {
+      const box = this._boxOf(tree, el);
+      const marker = box?.marker;
+      if (!marker) return UNRENDERED;
+      return marker.style && marker.style !== box.style ? marker.style : null;
     }
     if (
       pseudo !== 'before' &&
@@ -3985,10 +3994,22 @@ export class HtmlViewNode extends Node {
     } catch {
       answer = null;
     }
-    Promise.resolve(answer).then(
-      (result) => settle(!!result),
-      () => settle(false),
-    );
+    // a body that is not what the link's `integrity` says is a network
+    // error (SRI 3.3.5), as an opaque one is wherever it names a hash: a
+    // link of another origin with no `crossorigin` is `no-cors`
+    const integrity = attr(el, 'integrity') ?? '';
+    const eligible =
+      !!cors || !base || originOf(request.url) === originOf(base);
+    Promise.resolve(answer)
+      .then((result) =>
+        result && integrity
+          ? sriMatches(integrity, answeredBytes(result), eligible)
+          : !!result,
+      )
+      .then(
+        (ok) => settle(ok),
+        () => settle(false),
+      );
   }
 
   /** What a script's or a font's preload came to, as the store's states. */
@@ -4041,6 +4062,8 @@ export class HtmlViewNode extends Node {
     if (!this._props().onImage) return;
     const chooses = choosesSource(el);
     if (chooses && inDocument(el, this._source.document)) {
+      // `_update` chooses for it now, whatever it was due out of the document
+      this._imagesDue.delete(el);
       this._imagesOwed.add(el);
       return;
     }
@@ -4427,6 +4450,33 @@ export class HtmlViewNode extends Node {
       src: corsOfKey(this._imageShown.get(el) ?? '').url,
       response: url ? this._resources.response(url) : null,
     };
+  }
+
+  /**
+   * The URL "update the image data" selects for an `<img>` now, as the
+   * current request's (HTML 4.8.4.3.4), which `currentSrc` reads once the
+   * update's microtask has run: its `src`, or the source its `srcset` or
+   * its `<picture>` chooses — the one chosen, where nothing has changed
+   * since, and else what would be, which chooses nothing (`speculate`), so
+   * what is drawn is as `_update` chooses it. '' where it selects none,
+   * and for a lazy image that waits for the viewport, whose request is not
+   * made, as Chrome has it: HTML sets its URL all the same.
+   */
+  imageSelected(el: Element): string {
+    const keyed = (url: string | null | undefined): string =>
+      !url ||
+      ((this._props().scripting ?? false) &&
+        loadsLazily(el) &&
+        this._resources.state(url) === null)
+        ? ''
+        : corsOfKey(this._resources.keyOf(url)).url;
+    if (!choosesSource(el)) return keyed(imageUrlOf(el));
+    const owed = this._imagesOwed.has(el) || this._imagesDue.has(el);
+    const chosen = owed ? undefined : this._images.chosen(el);
+    if (chosen !== undefined) return keyed(chosen?.url);
+    const width = this._laidOutWidth > 0 ? this._laidOutWidth : this.abs.width;
+    const env = this._sourceEnv(width || 1, this._viewportHeight());
+    return keyed(this._images.speculate(el, env));
   }
 
   /**
@@ -5087,8 +5137,9 @@ export class HtmlViewNode extends Node {
     this._styledAt = this._scale;
     const look = this._deviceLook();
     const facts = this._source.facts();
-    // the document's sheets, and after them the host's
-    const read = this._readSheets(facts.sheets);
+    // the document's sheets of its preferred set, and after them the host's
+    const all = this._readSheets(facts.sheets);
+    const read = inPreferredSet(all);
     // Each shadow tree's, which style it alone (CSS Scoping 1, 3.2): the
     // trees whose sheets read alike — a component stamped out on every
     // card of a page — are one set of rules, parsed and indexed once.
@@ -5311,7 +5362,7 @@ export class HtmlViewNode extends Node {
         cascade: this._cascade,
       };
     }
-    this._noteSheetsInForce(read, shadowOwn);
+    this._noteSheetsInForce(read, shadowOwn, all);
     // the trees as they are now, which a kept cascade was made for others of
     this._cascade.bindShadows(shadowKeys, shadowOwners);
     // Set on a kept cascade as on a new one: a change of it is a restyle
@@ -6203,6 +6254,10 @@ export class HtmlViewNode extends Node {
   private _noteSheetsInForce(
     read: readonly SheetText[],
     shadows: readonly [string, SheetText[]][],
+    /** The document's sheets of every set, those of the alternate ones
+     *  (`inPreferredSet`) read and styling nothing, whose `load` is told
+     *  all the same, as a browser tells it. */
+    all: readonly SheetText[] = read,
   ): void {
     const kept = this._sheetsRead;
     const inForce = new Map<Element, SheetInForce>();
@@ -6216,6 +6271,11 @@ export class HtmlViewNode extends Node {
       }
     };
     note(read, kept?.imports);
+    for (const sheet of all) {
+      if (!inForce.has(sheet.element)) {
+        inForce.set(sheet.element, { href: sheet.href, imports: [] });
+      }
+    }
     for (const [key, own] of shadows) note(own, kept?.shadows.get(key));
     this._sheetsInForce = inForce;
   }
@@ -9288,6 +9348,16 @@ export class HtmlViewNode extends Node {
       if (!pseudo.startsWith('view-transition')) {
         this._timeline.oweScripts(element, pseudo);
       }
+    }
+    // a `::marker`'s is drawn in its item's box, which no frame restyles
+    // in place: built again, as a frame of it is (`_animationReach`)
+    if (touched.includes('marker')) {
+      this._invalidate(
+        Stale.Boxes,
+        new Set([element]),
+        true,
+        new Set([element]),
+      );
     }
     this._scheduleFrame();
   }
@@ -15265,7 +15335,12 @@ export class HtmlViewNode extends Node {
     element: Element,
     style: ComputedStyle,
   ): Record<string, string> {
-    const own = this._cascade!.markerComputedStyle(element, style);
+    // worked out at this moment where its element animates, as a
+    // `::before`'s is: a page reads it straight after `animate()`
+    const cascade = this._cascade!;
+    const own = this._atNow(element, () =>
+      cascade.markerComputedStyle(element, style),
+    );
     const read = cssomStyle(own, this._scale, null);
     const inside = style.listStylePosition === 'inside';
     read.display = inside ? 'inline' : 'block';
@@ -16431,26 +16506,36 @@ export class HtmlViewNode extends Node {
    * box is restyled with its element's though the element's own style is
    * what it was. One whose style the tree does not hold — it is under
    * `display: none` now — has no animation, but for one in a subtree
-   * `content-visibility` skips, which is displayed.
+   * `content-visibility` skips, which is displayed. And the items whose
+   * `::marker` animates: a marker is no box of its own but a part of its
+   * item's, which a restyle in place leaves as it was built, so a frame
+   * builds the item again.
    */
   private _animationReach(tree: BoxTree): {
     reach: Set<Element>;
     generated: boolean;
+    markers: Set<Element>;
   } {
     const reach = new Set<Element>();
+    const markers = new Set<Element>();
     let generated = false;
-    if (!this._animating()) return { reach, generated };
-    for (const { el, inherits, generated: pseudo } of this._timeline.live(
-      this._skipLifted,
-    )) {
+    if (!this._animating()) return { reach, generated, markers };
+    for (const {
+      el,
+      inherits,
+      generated: pseudo,
+      targets,
+    } of this._timeline.live(this._skipLifted)) {
       const element = el as Element;
       if (!tree.styles.has(element)) {
         this._timeline.drop(element, '');
         this._timeline.drop(element, 'before');
         this._timeline.drop(element, 'after');
+        this._timeline.drop(element, 'marker');
         this._timeline.dropScripts(element);
         continue;
       }
+      if (targets.includes('marker')) markers.add(element);
       generated ||= pseudo;
       // and, where what changes is not inherited, the children that take
       // a property of theirs as `inherit` (`INHERITS_EXPLICITLY`), down
@@ -16466,7 +16551,7 @@ export class HtmlViewNode extends Node {
         }
       }
     }
-    return { reach, generated };
+    return { reach, generated, markers };
   }
 
   /** The elements a build that keeps styles styles again, and every one an
@@ -17398,7 +17483,7 @@ export class HtmlViewNode extends Node {
     // layout, which places them where the transitions have come to
     if (this._anchoredTimeline.live().length) this._invalidate(Stale.Layout);
     const claims = this._claims;
-    const { reach, generated } = this._animationReach(tree);
+    const { reach, generated, markers } = this._animationReach(tree);
     // the one pass whose scroll-driven timelines are where the layout has
     // them, which decides what their animations owe the page
     this._timeline.framing = true;
@@ -17413,6 +17498,8 @@ export class HtmlViewNode extends Node {
       ) {
         this._rebuildFrame(reach);
       }
+      // an animated marker is drawn in its item's box, built again
+      if (markers.size) this._invalidate(Stale.Boxes, markers, true, markers);
     } finally {
       this._timeline.framing = false;
     }
@@ -19080,7 +19167,7 @@ export class HtmlViewNode extends Node {
     const extras = this._extraSheets(this._props().stylesheet);
     return this._sameSheets(
       kept,
-      this._readSheets(this._source.facts().sheets),
+      inPreferredSet(this._readSheets(this._source.facts().sheets)),
       extras,
     );
   }
@@ -27550,6 +27637,36 @@ const CASCADE_TAGS = new Set(['style', 'link', 'meta', 'base']);
  * change of scheme. Anything new read of these elements joins this, or a
  * change of it leaves the document as it was.
  */
+/**
+ * A document's sheets that style it (CSSOM 6.1, "preferred CSS style sheet
+ * set name"): a sheet with no title always, and of those with one, those of
+ * the first title a sheet has, the preferred set; any other title's is an
+ * alternate set, which nothing chooses here. A `<link rel=alternate>` that
+ * styles the document is one a script enabled (`linkApplies`), whatever its
+ * title, and a constructed sheet has none.
+ */
+function inPreferredSet(read: SheetText[]): SheetText[] {
+  let preferred: string | null = null;
+  let left = false;
+  const kept = read.filter((sheet) => {
+    const el = sheet.element;
+    if (!el || sheet.constructed) return true;
+    const title = attr(el, 'title') ?? '';
+    if (!title) return true;
+    if (
+      tagOf(el) === 'link' &&
+      relTokens(attr(el, 'rel')).includes('alternate')
+    ) {
+      return true;
+    }
+    preferred ??= title;
+    if (title === preferred) return true;
+    left = true;
+    return false;
+  });
+  return left ? kept : read;
+}
+
 function changesCascade(
   el: Element,
   name: string,
@@ -27560,6 +27677,7 @@ function changesCascade(
       return (
         (name === 'media' ||
           name === 'type' ||
+          name === 'title' ||
           name === '-rx-sheet-disabled') &&
         isStyleOrScript(el)
       );

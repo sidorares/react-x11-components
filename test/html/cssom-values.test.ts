@@ -893,6 +893,30 @@ test("an element's offsets are read in its own CSS pixels, its effective zoom ta
   assert.deepEqual(out, [30, 10, 30, 10]);
 });
 
+test("an element's client box and its scroll are read and set in its own CSS pixels, its effective zoom taken off", async () => {
+  // CSS Viewport 1, 5, as its offsets are: a scroller under `zoom: 4` is as
+  // wide, and scrolls as far, as one with none, and what a zoomed child of
+  // it holds is twice as far (WPT's cssom-view/client-props-zoom and
+  // scroll-zoom), where each read four times what was set
+  const out = await inPage(
+    '<style>.s { width: 50px; height: 50px; overflow: scroll; scrollbar-width: none }' +
+      ' .c { width: 100px; height: 120px }</style>' +
+      '<div class="s" id="p"><div class="c"></div></div>' +
+      '<div class="s" id="z" style="zoom: 4"><div class="c"></div></div>' +
+      '<div class="s" id="w"><div class="c" style="zoom: 2"></div></div>' +
+      '<div id="k" style="zoom: 2; width: 16px; height: 8px; border: 1px solid"></div>',
+    `var p = document.getElementById('p');
+     var z = document.getElementById('z');
+     var w = document.getElementById('w');
+     var k = document.getElementById('k');
+     z.scrollTo(30, 40);
+     return [z.clientWidth, z.clientHeight, z.scrollWidth, z.scrollHeight,
+       z.scrollLeft, z.scrollTop, p.scrollHeight, w.scrollHeight,
+       k.clientWidth, k.clientHeight, k.clientTop];`,
+  );
+  assert.deepEqual(out, [50, 50, 100, 120, 30, 40, 120, 240, 16, 8, 1]);
+});
+
 test('setProperty takes its priority in any case and refuses any other, and reads null and undefined as WebIDL converts them', async () => {
   const out = await inPage(
     '<div id="e"></div>',

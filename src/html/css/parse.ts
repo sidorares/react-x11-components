@@ -4207,9 +4207,12 @@ const GENERIC_FAMILIES = new Set([
 /** The properties a keyframe does not set: the animation's own, and a
  *  transition's (CSS Animations 1, 3), and a container's, which are not
  *  animatable (CSS Conditional 5, 3.1 and 3.2): an animation that set
- *  `container-type` would change what its own queries ask. */
+ *  `container-type` would change what its own queries ask. Nor what sets
+ *  the direction and the writing mode, under any name, which are not
+ *  animatable either (CSS Writing Modes 4, 2.1–2.2, 5.1 and 9.1), as
+ *  Chromium leaves them out of what an animation affects. */
 const NOT_IN_KEYFRAMES =
-  /^(?:(?:-webkit-)?(?:animation|transition)(?:-|$)|container(?:-name|-type)?$)/;
+  /^(?:(?:-webkit-)?(?:animation|transition)(?:-|$)|container(?:-name|-type)?$|direction$|unicode-bidi$|text-combine-upright$|(?:-(?:webkit|epub|ms)-)?(?:writing-mode|text-orientation)$)/;
 
 /**
  * One property's value in a keyframe a page's script hands an animation

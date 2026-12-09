@@ -4745,12 +4745,18 @@ thousand, and each read would walk the ancestors.
 
 **A `::marker` reads as its own style, not its item's** (`_markerComputed`,
 `Cascade.markerComputedStyle`): its rules', or with none the style it would
-be made with, under the HTML sheet's `::marker` rule, whose `unicode-bidi`,
-`text-transform`, `font-variant-numeric` and `text-indent` `markerStyle`
-stands in for. Its `display` is `inline` inside and `block` outside, as
+be made with, under the HTML sheet's `::marker` rule, a user agent's
+candidate (`MARKER_SHEET`) that a `revert` goes back to and an animation goes
+over. Its `display` is `inline` inside and `block` outside, as
 Chrome answers, and an outside one's size is its box's, `auto` where it has
 none. **A pseudo-element a page may name to `getComputedStyle` joins
 `computedPseudo`**, or the host hands the element's own style back for it.
+**What a marker's rules and animations set is what applies to a marker**
+(`markerTakes`, Chromium's `valid_for_marker`): anything new a marker is drawn
+by joins `MARKER_TAKES`, or its rule is dropped. And **a marker's animations
+run on the `'marker'` target, and a frame builds its item again**
+(`_animationReach`'s `markers`): a marker is no box, so no restyle in place
+reaches it.
 
 **An alignment is two things, what layout reads and what a page reads.**
 `alignItems` and its five kin hold one keyword of each kind, which
@@ -5337,6 +5343,16 @@ response it is of** (`__resourceTiming` ahead of `__fetched`, and of
 `getEntriesByName` once its `fetch` settled reads it there. Anything new
 that sends a page's request goes through `_stamped`, or it makes no entry.
 
+**A navigation entry's fetch is the host's to time**
+(`HtmlScripts.navigationTiming`, `navigationFields`): the clock
+`HtmlNetwork.document` stamps a hop at a time, read by the host's
+`navigationTiming` op as a resource timing entry of the final response,
+with the redirects before it counted and timed only where every one was of
+the document's origin. Asked again as the parse and the load get where they
+go (`fetchTimed`), since a body may still be arriving as the realm starts.
+**A frame's realm is handed none of the page's** (`frames.ts`), as it is
+handed none of the page's `headers`, or its entry tells of the page's fetch.
+
 **A preload the host fetches is the document's preloaded resource, taken
 once** (`_preloads`, `_takePreload`, HTML 4.6.7.12): an `as=fetch` or
 `as=track` preload is a potential-CORS request by its `crossorigin`, timed
@@ -5346,6 +5362,26 @@ of the same key, which takes it with no request and no entry of its own
 (`ResourceClock.preloaded`): one download, one entry. **Anything new the
 host preloads goes in `_preloads` the same way**, or a page that fetches
 what it preloaded is two downloads and two entries.
+
+**A preload `<Html>` asks for itself is the document's preloaded resource
+too** (`preloaded`, `preloadKeyOf` in `scripts/scripted.ts`): a script's
+and a font's, kept by its preload key for the first script or face of the
+key, which takes it, through the engine's `load` seam and `onResource`
+alike. Four things are load-bearing. **A preload's mode is its link's
+`crossorigin`, never the request's `cors`**: `<Html>` asks for every font of
+another origin by CORS (`fontAllowed`), so read from the request a
+`no-cors` font preload took the face's place. **A request that names other
+integrity than the preload's makes its own**, and a preload whose body
+fails its own `integrity` comes to nothing, which what takes it is handed:
+an `integrity` the link names is checked in `preloaded` where scripts run
+and in `_askPreload` where they do not. **What came to nothing is handed
+on, but for the speculative parse's**, which is refused until the realm is
+up and under a policy: kept, the element and what takes it found a refusal,
+and on a runner's cold first page its font never loaded. And **the map is
+made ahead of the document**, since the speculative parse asks before the
+handle has one, and is the first document's it meets. **Anything new
+`<Html>` preloads by the engine's seams goes through `preloaded`**, or a page
+that uses what it preloaded is two downloads and two entries.
 
 **What a frame's container sends it to is an entry of the container's
 document** (`_loadFrame`'s clock, stamped a hop at a time by
@@ -6160,6 +6196,22 @@ closes a way out a DOM binding opens by accident:
   (`isImage`): its `src` is asked for and told as an `<img>`'s, and its
   `type` coming to `image` asks for it, so **anything that tells an image's
   outcome asks `isImage`**, never `name === 'img'`.
+- **`currentSrc` is what "update the image data" selected, a microtask
+  after the change that ran it** (HTML 4.8.4.3.4; `__imageUpdate`,
+  `imageSelected`). The host tells the page's realm of each relevant
+  mutation (4.8.4.3.8) as it happens (`_imageUpdateOwed`), and the realm
+  holds what `currentSrc` last read until a microtask of its own, queued
+  then, reads it again: so a page's microtask queued after the change finds
+  the new URL, and one queued before it the old. A `src` the store has, and
+  no `src` at all, are told at once, as the update sets them before it
+  awaits a stable state. **Anything new that is a relevant mutation of an
+  `<img>` calls `_imageUpdateOwed` beside its `askImage`**, and a child put
+  into or taken out of a `<picture>` is one for the `<img>`s it changes
+  (`_pictureMutated`): an `<img>` that comes or goes, and every `<img>`
+  after a `<source>` that does. What is selected is HTML's, the URL while
+  it is on its way as Firefox has it, but for a lazy image that waits for
+  the viewport, which reads `''` as in Chrome, since its request is not
+  made.
 - **A `<link rel=preload>` a script puts in is asked for, to hear `load` or
   `error`** (`_preloadLink`), and for no more: what it fetched goes through the
   network's cache to whatever asks next. `as=style`, `image`, `script` and
@@ -7107,7 +7159,7 @@ closes a way out a DOM binding opens by accident:
   source `ImageSources` chose, which carry the mode, and never by its `src`,
   or it reads another request's answer. And **a key with a mode in it never
   reaches a host or a page**: the store asks for the URL with `cors`, and
-  `imageState` answers `currentSrc` without it.
+  `imageSelected` answers `currentSrc` without it.
   **A `url()`'s request URL modifiers ride in the same key**
   (`requestKeyed`): its CORS mode, its referrer policy and its integrity
   metadata, each after a mark of its own, which the store asks the host by
@@ -7251,6 +7303,16 @@ closes a way out a DOM binding opens by accident:
   not: an `about:blank` or a `srcdoc` there would be of its origin, and the host
   knows only this realm's to give, so its frame would run as the page's.
   **Anything new that loads a frame asks `_loadsFrame`**, not `_inDocument`.
+  Such a frame's `src` resolves against the document it is in (`_frameSrc`),
+  and its `parent` is that document's window and not the realm's own
+  (`__frameParent`): of its origin-domain, the realm's window for that
+  document; of another, a window of another origin's (`nestedFrame`) whose
+  `location` sends that frame elsewhere (`navigateParent`), refused where
+  the frame is sandboxed, and whose `parent` is the realm's. A frame with a
+  realm of its own handed the realm's global for its parent sent the whole
+  page elsewhere where it meant the frame it was in. **Anything new that
+  links a frame to its parent asks where its element is**, not which realm
+  holds it.
 - **A fragment navigation tells `popstate` at once** (`navigateTo`'s commit,
   HTML 7.4.2.3.3): with the new entry's state, a same-URL one too, before the
   scroll and before the `hashchange` a task on, which only a changed fragment
@@ -12225,6 +12287,14 @@ things are load-bearing.
   ideographs. The frame's own draw leaves the upright cells
   out (`drawSideways`): **anything new that draws a frame's text leaves
   them out too**, or they are drawn twice, once on their sides.
+  An em is a cell's length where its face says none: one with a `vmtx` is
+  as long as the vertical advances of the glyphs its `vert` layout came to
+  (`cellLengthOf`), as Blink and Gecko step an upright glyph. fontkit reads
+  `vhea`'s version as 16 bits where it is a Fixed, so every field after it
+  a field late and every advance it answers 0, and `font-tables.ts` reads
+  the two tables from their bytes. foliojs/fontkit#419 fixed it, which
+  windowkit/fontkit's master has and no release of the fork ntk vendors
+  yet: **once ntk vendors one, read `advanceHeight` and drop the reach**.
 - **What `text-combine-upright` combines is one upright cell, drawn as
   an upright character is** (`combinedItem`, `combinedGlyph`): its text
   stays one run, spaced to an em along the line and held together
@@ -12608,11 +12678,13 @@ the box's lines (`paintMathMarks`). Seven things are load-bearing.
   its role asks behind one.**
 - **The constants are the first available font's MATH table**
   (`math-table.ts`), read through the fontkit font an ntk face carries
-  (`fk._getTableStream`, which inflates a WOFF's): no engine here reads the
-  table, and a face that carries no fontkit font, CoreText's or
-  DirectWrite's, is measured by MathML Core's fallbacks and stretches
-  nothing. That reach is the one this keeps into a library's privates; a
-  public way for ntk to hand over a table's bytes would retire it.
+  (`fk._getTableStream`, which inflates a WOFF's, in `font-tables.ts`): no
+  engine here reads the table, and a face that carries no fontkit font,
+  CoreText's or DirectWrite's, is measured by MathML Core's fallbacks and
+  stretches nothing. That reach is the one this keeps into a library's
+  privates, and a table anything else reads from a face's bytes, its
+  `vmtx` among them, goes through `tableBytesOf` there; a public way for
+  ntk to hand over a table's bytes would retire it.
 - **A formula asks for its face whatever text it holds** (a space added to
   what `WebFonts.request` is handed where `tree.mathml`), since a formula of
   `<mspace>`s is measured by its font's table all the same, and **a face's

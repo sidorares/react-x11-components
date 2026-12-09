@@ -458,7 +458,8 @@ test('nothing of the host is reachable from a page', async () => {
   const doc = await hosted(
     // the script after what it reaches for, which the parser has met
     '<p id="out"></p><p id="reached"></p>' +
-      '<button id="b" onclick="import(\'fs\').catch(refused(\'attribute\'))">b</button>' +
+      "<button id=\"b\" onclick=\"import('fs').catch(refused('attribute'));" +
+      " import('./none.js').catch(refused('attribute url'))\">b</button>" +
       '<script>' +
       'var r = [];' +
       "r.push(this.constructor.constructor('return typeof process')());" +
@@ -483,6 +484,12 @@ test('nothing of the host is reachable from a page', async () => {
       "(0, eval)(\"import('fs').catch(refused('eval'))\");" +
       "new Function(\"return import('fs')\")().catch(refused('function'));" +
       "setTimeout(\"import('fs').catch(refused('timer'))\", 0);" +
+      // and one that resolves, against the base of the script whose code it
+      // is, and is fetched under its options, which find no module
+      "import('./none.js').catch(refused('script url'));" +
+      "(0, eval)(\"import('./none.js').catch(refused('eval url'))\");" +
+      "new Function(\"return import('./none.js')\")().catch(refused('function url'));" +
+      "setTimeout(\"import('./none.js').catch(refused('timer url'))\", 0);" +
       "document.getElementById('b').click();" +
       '</script>',
   );
@@ -506,13 +513,10 @@ test('nothing of the host is reachable from a page', async () => {
   );
   assert.equal(
     doc.text('reached'),
-    [
-      'attribute:true:undefined',
-      'eval:true:undefined',
-      'function:true:undefined',
-      'script:true:undefined',
-      'timer:true:undefined',
-    ].join(','),
+    ['attribute', 'eval', 'function', 'script', 'timer']
+      .flatMap((how) => [`${how}:true:undefined`, `${how} url:true:undefined`])
+      .sort()
+      .join(','),
   );
 });
 
@@ -24033,25 +24037,48 @@ test('a page with nothing listening for CSS events is not taken for one that hea
   assert.strictEqual(marked.runner()?.host.cssEventsHeard, true);
 });
 
-test('an animation that changes nothing anyone sees still starts, goes round and ends, and tells the page so', async () => {
+/** A page whose empty `<div>` runs `animation` on empty keyframes, and
+ *  writes what it heard once its `animationend` comes. */
+const EMPTY_ANIMATION = (animation: string): string =>
+  '<p id="out"></p><script>' +
+  'var log = [], s = document.createElement("style"); document.head.appendChild(s);' +
+  's.sheet.insertRule("@keyframes empty {}");' +
+  'var d = document.createElement("div"); document.body.appendChild(d);' +
+  '["start", "iteration", "end"].forEach(function (w) {' +
+  '  d["onwebkitanimation" + w] = function (e) { log.push(e.type); }; });' +
+  'addEventListener("animationend", function (e) { log.push("window:" + e.type);' +
+  '  document.getElementById("out").textContent = log.join(" "); });' +
+  `d.style.animation = "${animation}";` +
+  '</script>';
+
+test('an animation that changes nothing anyone sees still starts, goes round and ends, and tells the page so', async (t) => {
   // WPT's dom/events/webkit-animation-*-event: empty keyframes on an empty
-  // div, which nothing asked the animations of, told no event at all
-  const doc = await hosted(
-    '<p id="out"></p><script>' +
-      'var log = [], s = document.createElement("style"); document.head.appendChild(s);' +
-      's.sheet.insertRule("@keyframes empty {}");' +
-      'var d = document.createElement("div"); document.body.appendChild(d);' +
-      '["start", "iteration", "end"].forEach(function (w) {' +
-      '  d["onwebkitanimation" + w] = function (e) { log.push(e.type); }; });' +
-      'addEventListener("animationend", function (e) { log.push("window:" + e.type);' +
-      '  document.getElementById("out").textContent = log.join(" "); });' +
-      'd.style.animation = "empty 20ms 2";' +
-      '</script>',
-  );
+  // div, which nothing asked the animations of, told no event at all. Its
+  // clock is held, a frame at a time, so a frame lands in its second
+  // iteration: on the wall clock a slow runner's frame came after both,
+  // which is the case below
+  const clock = holdClock(t, animationClock);
+  const doc = await hosted(EMPTY_ANIMATION('empty 40ms 2'));
+  for (let i = 0; i < 10 && clock.pending; i += 1) await frames(clock, 1);
   await settled(doc, 'out', (t) => t !== '');
   assert.equal(
     doc.text('out'),
     'webkitAnimationStart webkitAnimationIteration webkitAnimationEnd window:animationend',
+  );
+});
+
+test('a frame that comes after the whole of an animation tells its start and its end, and no iteration', async (t) => {
+  // CSS Animations 2's event table: from before the active phase to after
+  // it is an animationstart and an animationend, whatever iterations went
+  // by between two frames
+  const clock = holdClock(t, animationClock);
+  const doc = await hosted(EMPTY_ANIMATION('empty 40ms 2'));
+  clock.pass(200);
+  await frames(clock, 1);
+  await settled(doc, 'out', (t) => t !== '');
+  assert.equal(
+    doc.text('out'),
+    'webkitAnimationStart webkitAnimationEnd window:animationend',
   );
 });
 

@@ -265,8 +265,18 @@ when:
   `back_forward` for a step through the history, and `navigate` for
   anything else. Its `domInteractive`, `domContentLoadedEvent…`,
   `domComplete` and `loadEvent…` are when its parse and its load got
-  there. The network's times and sizes are 0, since no host says them. A
-  frame whose document has no realm of its own has a `performance` of its
+  there.
+  Its fetch's times and sizes are what the host timed the fetch that
+  brought the document at (`HtmlScripts.navigationTiming`, which
+  `HtmlNetwork`'s `document` and `html` answer as `timing`), read as a
+  resource timing entry's are; its redirects are counted and timed only
+  where every one was of the document's origin.
+  A host that says nothing leaves them 0, and so does a frame's document,
+  which no host fetch of the page's is.
+  `performance.timing` is the one legacy `PerformanceTiming`, each time the
+  entry's since the epoch, and `performance.toJSON()` holds it and
+  `performance.navigation` by their own `toJSON`.
+  A frame whose document has no realm of its own has a `performance` of its
   own, whose navigation entry is its document's and whose marks and
   measures are the page's.
 - **What a document fetches over HTTP is a resource timing entry**
@@ -342,6 +352,12 @@ Chrome asks for it, and is told its `load` while it styles nothing: pages
 load their CSS late as `media="print"` with an `onload` that sets the media
 it is for, and it styles the document from there. Its queries are read as
 an `@media` block's are, below.
+The first `<style>` or `<link rel=stylesheet>` with a title names the
+document's preferred style sheet set (CSSOM 6.2), and one titled otherwise
+styles nothing, as in every browser, though a `<link>` of it is asked for
+and told its `load`.
+A sheet with no title is in every set, and a titled `rel="alternate
+stylesheet"` in none until a script enables it.
 
 A stylesheet may be handed over as bytes instead, with the charset the
 protocol named if it named one: `{ kind: 'stylesheet', bytes, charset }`.
@@ -3051,6 +3067,9 @@ frame, and one no effect targets any more at once. `getAnimations()` lists
 the element's own, a pseudo-element's where `pseudoElement` names one —
 CSS 2's single-colon four taken as theirs, and a SyntaxError for what names
 none — and with `subtree` its pseudo-elements' and its descendants';
+the pseudo-elements a script's animation is drawn on are `::before`,
+`::after`, `::backdrop`, `::marker` and a view transition's;
+one of infinite duration holds its first iteration for good;
 `document.getAnimations()` and a shadow root's list those whose targets are
 in them and no other tree; and `document.timeline` answers from the realm's
 animations. Under `animate={false}` one that fills
@@ -3507,8 +3526,8 @@ closes it unless that is cancelled.
 `close()` and `requestClose()` close one, `toggle` and `close` come in tasks
 of their own, and the focus goes back to what had it.
 Taking a modal dialog out of the document takes it out of the top layer.
-One thing is not as a browser has it: a `::backdrop`'s animations are drawn
-at rest.
+A `::backdrop`'s animations and transitions run, a script's as much as its
+rules'.
 
 **A close request closes the last group of the window's close watchers**
 (HTML 6.10).
@@ -3545,9 +3564,14 @@ host declined it, on an image in the document and on one in no document —
 `new Image()`, a copy, what `innerHTML` made on an element of its own — so a
 preload, and the test a page makes for a format, finish. Until then
 `complete` is false; once it has come `naturalWidth` and `naturalHeight` are
-its size at the density it was chosen at, `currentSrc` is the URL it asked
-for, and `decode()` resolves, or rejects with an `EncodingError` where there
-is nothing to show. Which image is `onResource`'s to answer as ever: an
+its size at the density it was chosen at, and `decode()` resolves, or rejects
+with an `EncodingError` where there is nothing to show.
+`currentSrc` is the URL its `src`, its `srcset` or its `<picture>` selects,
+from a microtask after the change that selected it, as HTML has it: a
+microtask a page queues after setting a `src`, or after putting the `<img>`
+in a `<picture>`, reads the new URL, while the image is on its way as well,
+as in Firefox, where Chrome answers nothing until it has come.
+An image the document has already, and no `src` at all, read at once. Which image is `onResource`'s to answer as ever: an
 image out of the document is asked for like any other, with its `<img>` the
 request's `element`, and the document's `load` waits for it, as HTML has
 it. Setting a `src` to what it was loads it again, and of two set in one
@@ -6105,6 +6129,20 @@ The order is HTML's and UI Events', and three places in it are worth knowing:
   request and no resource timing entry of its own, as every browser does.
   A preload with no `crossorigin` is `no-cors`, so a default `fetch()`, which
   is CORS, does not take it.
+- **A `<link rel=preload as=script>` or `as=font` is taken by what it
+  preloads**, where scripts run: the script, or the face, of the same URL
+  and mode is answered with what the preload fetched, and asks the host for
+  nothing and makes no resource timing entry of its own.
+  A preload's mode is its `crossorigin`, `no-cors` where it has none, and a
+  font is `anonymous` CORS whatever asks for it, so a font preload with no
+  `crossorigin` is taken by nothing, as in Firefox; Chrome's counts differ in
+  WPT's preload-resource-match only because it asks for no font an empty
+  element names.
+  A request that names other integrity than the preload's makes its own.
+  A preload whose body fails its `integrity`, or whose host answered nothing,
+  is a network error to what takes it as well, which asks again for nothing.
+  What the speculative parse asked for and came to nothing is no preload, and
+  the element asks for its own.
 - **A `Link` header's `rel=preload` is a `<link rel=preload>`**: the
   response's headers (`headers`, or `scripts.headers`) are read for them, a
   frame's included, and each is asked for as the element would be, before
@@ -6529,6 +6567,17 @@ A marker's digits are as wide as one another, the same sheet's
 `font-variant-numeric: tabular-nums`, so the numbers down a list end in a
 line, unless a `::marker` rule sets `font-variant-numeric`, `font-variant` or
 `font`.
+A `::marker` rule takes what applies to a marker alone (CSS Pseudo 4, 4.3):
+the font, `color`, `content`, `white-space`, the animation and transition
+properties, and the text properties Chromium adds to them, `letter-spacing`,
+`text-shadow`, `text-emphasis` and their kin.
+A `position`, a `float`, an `opacity` or a `list-style` in one, or in a
+frame of its animation, is dropped, and reads its initial value on the
+marker, as in Chromium; `-webkit-text-fill-color` is taken, as Gecko takes
+it.
+A marker's animations and transitions run, a script's as much as its rules',
+over the user agent's `::marker` rule: an item whose marker animates is
+built again at each frame of it, since a marker is drawn in its item's box.
 A list item counts with the `list-item` counter, which `<ol>`, `<ul>` and
 `<menu>` reset, and which `start`, `value`, `reversed` and `type` set as HTML
 has them: an `<ol reversed>` counts down to 1.
@@ -10246,6 +10295,10 @@ a zoom or a transform draws the frame at.
 `getComputedStyle` answers as an unzoomed element's, as Chrome does, while
 `getBoundingClientRect` answers what is drawn; and a container query reads its
 container in the container's CSS pixels.
+An element's offsets, its client box and its scroll are its own CSS pixels,
+its effective zoom taken off, as Chrome and Firefox read them: a scroller under
+`zoom: 4` is as wide, and scrolls as far, as one with none, and a `scrollTo`
+on it is in the same pixels.
 
 **Logical properties:**
 

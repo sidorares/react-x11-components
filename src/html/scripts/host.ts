@@ -202,6 +202,8 @@ import {
   forgetParsedForms,
   isSvgImage,
   forgetUnended,
+  choosesSource,
+  imageUrlOf,
 } from '../dom.js';
 import { scrollMarkerState } from '../scroll-target-group.js';
 import {
@@ -345,7 +347,11 @@ import {
 } from './speculation-rules.js';
 import type { SpeculationRuleSet } from './speculation-rules.js';
 import type { AgentCluster } from './agent-cluster.js';
-import { resourceEntry, serverTimingOf } from '../resource-timing.js';
+import {
+  navigationFields,
+  resourceEntry,
+  serverTimingOf,
+} from '../resource-timing.js';
 import type {
   ResourceClock,
   ResourceContext,
@@ -1220,6 +1226,9 @@ export interface HandleInternals {
   /** What a page's script changed of an `<img>`, or the one it made, is
    *  asked for and watched (`HtmlViewNode.askImage`). */
   askImage(element: Element): void;
+  /** The URL "update the image data" selects for an `<img>` now
+   *  (`HtmlViewNode.imageSelected`). */
+  imageSelected(element: Element): string;
   /** An `<img>`'s decoded pixels, straight RGBA, or null where it has no
    *  raster in (`HtmlViewNode.imagePixels`). */
   imagePixels?(
@@ -4598,6 +4607,9 @@ export class DomHost {
   /** Whether the document came from a prefetch, which its navigation
    *  entry's `deliveryType` says (`HtmlScripts.prefetched`). */
   prefetched = false;
+  /** What the fetch that brought the document was timed at
+   *  (`HtmlScripts.navigationTiming`), for its navigation entry. */
+  navigationTiming: ResourceClock | null = null;
   /** Whether the document around this one's frame is of another origin:
    *  what the frame's element is, and all it reaches, is refused it. */
   foreignParent = false;
@@ -10327,6 +10339,14 @@ export class DomHost {
           serverTimingOf(this._responseHeaders.get(doc) ?? []),
         );
       }
+      case 'navigationTiming': {
+        // what the fetch that brought the document says of itself, for its
+        // navigation entry (Navigation Timing 2, 4): the page's own
+        const clock =
+          this._node(a) === this.document ? this.navigationTiming : null;
+        const fields = clock && navigationFields(clock, this._origin());
+        return fields ? JSON.stringify(fields) : '';
+      }
       case 'deliveryType':
         // how the document's own response came (Navigation Timing 2,
         // Speculation Rules): a frame's is none of this
@@ -10862,9 +10882,14 @@ export class DomHost {
       // a scroll container in the document: where it is scrolled to, how
       // far it can be and its scrollport, in CSS pixels, or '' for an
       // element that is none (`HtmlHandle.scrollState`)
+      // in the element's own CSS pixels, with its effective zoom taken off,
+      // as its offsets are (CSS Viewport 1, 5: a scroller `zoom: 4` scrolls
+      // as far, and is as wide, as one with none)
       case 'scrollState': {
         this.flush();
-        const s = this._handle.scrollState(this._element(a));
+        const el = this._element(a);
+        const s = this._handle.scrollState(el);
+        const z = this._zoomOf(el);
         return s
           ? [
               s.x,
@@ -10875,14 +10900,27 @@ export class DomHost {
               s.clientHeight,
               s.clientTop,
               s.clientLeft,
-            ].join(',')
+            ]
+              .map((v) => v / z)
+              .join(',')
           : '';
       }
       case 'clientBox': {
         this.flush();
-        const r = this._handle.clientBox?.(this._element(a));
+        const el = this._element(a);
+        const r = this._handle.clientBox?.(el);
+        const z = this._zoomOf(el);
         return r
-          ? `${r.width},${r.height},${r.top},${r.left},${r.scrollWidth ?? r.width},${r.scrollHeight ?? r.height}`
+          ? [
+              r.width,
+              r.height,
+              r.top,
+              r.left,
+              r.scrollWidth ?? r.width,
+              r.scrollHeight ?? r.height,
+            ]
+              .map((v) => v / z)
+              .join(',')
           : '';
       }
       // `checkVisibility`, by whether to ask the opacity and the visibility
@@ -10918,16 +10956,21 @@ export class DomHost {
       }
       case 'scrollElement': {
         this.flush();
-        this._fragmentOwed.delete(this._ownerOf(this._element(a)));
-        const x = typeof b === 'number' && Number.isFinite(b) ? b : undefined;
-        const y = typeof c === 'number' && Number.isFinite(c) ? c : undefined;
+        const el = this._element(a);
+        this._fragmentOwed.delete(this._ownerOf(el));
+        // a page's offsets are the element's own CSS pixels (`scrollState`)
+        const z = this._zoomOf(el);
+        const x =
+          typeof b === 'number' && Number.isFinite(b) ? b * z : undefined;
+        const y =
+          typeof c === 'number' && Number.isFinite(c) ? c * z : undefined;
         const to = this._handle.scrollElementTo(
-          this._element(a),
+          el,
           { x, y },
           d === true,
           typeof d === 'number' ? this._element(d) : null,
         );
-        return to ? `${to.x},${to.y}` : '';
+        return to ? `${to.x / z},${to.y / z}` : '';
       }
       case 'scrollTo': {
         // where the root makes the viewport a snap container, where the
@@ -11880,6 +11923,10 @@ export class DomHost {
       case 'image': {
         const el = this._node(a) as Element;
         if (b === 'clean') return this._imageClean(el);
+        // what "update the image data" selects now, as its microtask runs
+        if (b === 'selected') {
+          return this._imageDrawn(el)?.imageSelected?.(el) ?? '';
+        }
         if (b === 'pixels') {
           // as `w,h|base64`, or '' where there is no raster to draw. Never
           // an image of another origin that no CORS let through: the
@@ -12030,6 +12077,27 @@ export class DomHost {
       // address of and may not read: a frame of another origin only behind a
       // gesture, as Chromium keeps a frame from taking a page away, and a
       // sandboxed one as its flags say (HTML 7.4.2.3)
+      // the document a frame of this realm's is in sent elsewhere, where it
+      // is a frame's of the parent realm with no realm of its own: the
+      // parent window's `location` (HTML 7.2.3.4). A frame's sandbox lets
+      // it navigate no ancestor but the top (7.4.2.3, "allowed by
+      // sandboxing to navigate"), and a `javascript:` URL goes nowhere up
+      case 'navigateParent': {
+        const to = this._resolve(text(a));
+        const parent = this.frameParent;
+        if (!parent || /^javascript:/i.test(to)) return null;
+        const frame = parent._frameOf.get(this.document);
+        const around = frame && parent._frameOf.get(parent._ownerOf(frame));
+        if (!around) return null;
+        if (this.sandbox & SB_NAVIGATION) {
+          throw new DomError(
+            'SecurityError',
+            `Blocked a frame from navigating its parent to '${to}'.`,
+          );
+        }
+        parent.navigateFrameFrom(around, to, null);
+        return null;
+      }
       case 'navigateTop': {
         const to = this._resolve(text(a));
         const parent = this.frameParent;
@@ -13105,13 +13173,17 @@ export class DomHost {
         imageStateMoved(name!, oldValue, target.attribs[name!] ?? null)
       ) {
         this._imageDrawn(target)?.askImage?.(target);
+        this._imageUpdateOwed(target);
       }
       // a `<source>` before an `<img>` in a `<picture>` says which image it
       // shows, so its attributes are the `<img>`'s relevant mutations too
       // (HTML 4.8.4.3.8), connected or not
       if (target instanceof Element && SOURCE_ATTRIBUTES.has(name!)) {
         const img = pictureImageAfter(target);
-        if (img) this._imageDrawn(img)?.askImage?.(img);
+        if (img) {
+          this._imageDrawn(img)?.askImage?.(img);
+          this._imageUpdateOwed(img);
+        }
       }
       // a script given a `src` it did not have, connected and not started,
       // is prepared (HTML 4.12.1, "has a src attribute set where
@@ -13583,6 +13655,9 @@ export class DomHost {
     }
     if (added.length && !this._moving) this._hideNonces(added);
     if (added.length || removed.length) this._styleBlockChanged(parent);
+    if (added.length || removed.length) {
+      this._pictureMutated(parent, added, removed, next);
+    }
     if (added.length) this._optionsInserted(added);
     if (anyNoneSelected()) this._optionsListChanged(parent, added, removed);
     if (anySelectedContent()) this._selectedTouched(parent, added, removed);
@@ -14112,7 +14187,80 @@ export class DomHost {
         continue;
       }
       this._imageDrawn(el)?.askImage?.(el);
+      this._imageUpdateOwed(el);
     }
+  }
+
+  /**
+   * An `<img>` had a relevant mutation (HTML 4.8.4.3.8): "update the image
+   * data" runs for it a microtask later, which is when `currentSrc` reads
+   * what it selects (`__imageUpdate`). Told to the page's realm at each
+   * change, since each update takes the place of any before it, and the
+   * realm holds `currentSrc` where it was until then: the microtask is the
+   * page's, ahead of any it queues after the change. But a `src` in the
+   * list of available images, which no `srcset` or `<picture>` chooses
+   * past, is the current request's URL at once, before the update awaits
+   * a stable state (4.8.4.3.4), and the realm is handed it; and so is no
+   * URL, where there is no `src` to select, as the three engines clear it,
+   * which HTML has a task do.
+   */
+  private _imageUpdateOwed(el: Element): void {
+    if (!this.entries) return;
+    const drawn = this._imageDrawn(el);
+    const now =
+      !choosesSource(el) &&
+      (!imageUrlOf(el) || drawn?.imageState?.(el)?.available)
+        ? (drawn?.imageSelected?.(el) ?? '')
+        : null;
+    // every one, since each takes the place of the one before it
+    this.entries.call('__imageUpdate', [this.idOf(el), now]);
+  }
+
+  /**
+   * The `<img>`s a child put into or taken out of a `<picture>` changes the
+   * source of (HTML 4.8.4.3.8, relevant mutations): an `<img>` that comes
+   * to be one's child or stops being, and every `<img>` after a `<source>`
+   * that comes into one or goes, each asked for again and updated.
+   */
+  private _pictureMutated(
+    parent: ParentNode,
+    added: readonly AnyNode[],
+    removed: readonly AnyNode[],
+    next: AnyNode | null,
+  ): void {
+    if (!(parent instanceof Element) || tagOf(parent) !== 'picture') return;
+    const touched = new Set<Element>();
+    const kids = parent.children;
+    // the `<img>`s after a place: a `<source>` changes only those it is a
+    // previous sibling of, or was
+    const after = (from: number): void => {
+      for (let i = Math.max(0, from); i < kids.length; i += 1) {
+        const kid = kids[i];
+        if (kid instanceof Element && tagOf(kid) === 'img') touched.add(kid);
+      }
+    };
+    for (const node of added) {
+      if (!(node instanceof Element)) continue;
+      if (tagOf(node) === 'img') touched.add(node);
+      else if (tagOf(node) === 'source') after(kids.indexOf(node) + 1);
+    }
+    for (const node of removed) {
+      if (!(node instanceof Element)) continue;
+      if (tagOf(node) === 'img') touched.add(node);
+      else if (tagOf(node) === 'source' && next) after(kids.indexOf(next));
+    }
+    for (const img of touched) {
+      this._imageDrawn(img)?.askImage?.(img);
+      this._imageUpdateOwed(img);
+    }
+  }
+
+  /** An element's effective zoom (CSS Viewport 1, 5.3), which what a page
+   *  reads of its box in its own CSS pixels is divided by: 1 where the
+   *  handle cannot say. */
+  private _zoomOf(el: Element): number {
+    const z = this._handle.effectiveZoom?.(el) ?? 1;
+    return z > 0 && Number.isFinite(z) ? z : 1;
   }
 
   /**
@@ -15082,6 +15230,12 @@ export class DomHost {
     return this._sameOrigin(this._frameAt.get(frame) ?? 'about:blank');
   }
 
+  /** Whether a frame's element is in a document of this realm's that a
+   *  frame shows, rather than in this realm's own (`nestedFrame`). */
+  inFrameDocument(frame: Element): boolean {
+    return this._ownerOf(frame) !== this.document;
+  }
+
   /** The flags a document loaded in a frame now has: what the document the
    *  frame is in has, and what its `sandbox` says. An attribute changed after
    *  a load is read at the next (HTML 4.8.5). */
@@ -15235,7 +15389,9 @@ export class DomHost {
     if (!raw || raw === 'about:blank' || /^javascript:/i.test(raw)) {
       return null;
     }
-    return this._resolve(raw);
+    // against the document the frame is in, a frame's of this realm's as
+    // much as this one
+    return this._resolve(raw, frame);
   }
 
   /**
