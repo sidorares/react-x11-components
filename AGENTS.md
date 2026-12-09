@@ -5328,6 +5328,16 @@ response it is of** (`__resourceTiming` ahead of `__fetched`, and of
 `getEntriesByName` once its `fetch` settled reads it there. Anything new
 that sends a page's request goes through `_stamped`, or it makes no entry.
 
+**A preload the host fetches is the document's preloaded resource, taken
+once** (`_preloads`, `_takePreload`, HTML 4.6.7.12): an `as=fetch` or
+`as=track` preload is a potential-CORS request by its `crossorigin`, timed
+with the link for its initiator, and its response waits by its preload key
+— URL, destination, mode and credentials mode — for the first page request
+of the same key, which takes it with no request and no entry of its own
+(`ResourceClock.preloaded`): one download, one entry. **Anything new the
+host preloads goes in `_preloads` the same way**, or a page that fetches
+what it preloaded is two downloads and two entries.
+
 **A paint timing entry is marked by what the host says the document
 painted** (`paint-timing.ts`, `HtmlViewNode.paintTiming`, Paint Timing 1,
 4.1). The realm asks at each rendering opportunity until its first

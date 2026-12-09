@@ -6056,6 +6056,14 @@ The order is HTML's and UI Events', and three places in it are worth knowing:
   joshwcomeau.com waited behind a preload that was never told, and every
   later update of the page with it. A preload of anything else is asked for
   nothing and told nothing, as nothing waits on one.
+- **A `<link rel=preload as=fetch>` or `as=track` is the document's own
+  request**, a potential-CORS one by its `crossorigin`, timed with the link
+  for its initiator, and told by its `load` or its `error`.
+  Its response waits for the first `fetch()` or `XMLHttpRequest` of the same
+  URL, destination, mode and credentials mode, which takes it with no
+  request and no resource timing entry of its own, as every browser does.
+  A preload with no `crossorigin` is `no-cors`, so a default `fetch()`, which
+  is CORS, does not take it.
 - **A `<link rel=prefetch>` a script puts in is the document's own
   request**, sent as a `fetch` is, no-cors, and held to its policies at
   each hop, and told by its `load` or its `error`. WPT's security-features
