@@ -15833,9 +15833,11 @@ export class DomHost {
    * returns, an inline one at once and one with a source once it is here,
    * the parse waiting for it (`_frameDrive`). False where the document is
    * none this can parse into, which then takes its markup whole at `close`
-   * (`fillDocument`).
+   * (`fillDocument`), and `'realm'` where that document will take a realm
+   * of its own as its writing ends (`_writtenLive`), which the page ends at
+   * the end of the task that wrote it if no `close` does.
    */
-  private _frameWrite(doc: Document, markup: string): boolean {
+  private _frameWrite(doc: Document, markup: string): boolean | 'realm' {
     // the realm's own, reopened once its parse ended, where the runner runs
     // its scripts as the realm's (`runOwnScript`); and a frame's of it
     if (doc === this.document) {
@@ -15850,7 +15852,7 @@ export class DomHost {
       // whose scripts that realm runs, as globals of its own: run here,
       // with the frame's window for their names, a `var` one declares is
       // the function's and gone for the next (`_writtenLive`)
-      if (this._takesRealmWritten(doc)) return false;
+      if (this._takesRealmWritten(doc)) return 'realm';
       const source = new HtmlSource();
       source.setScripting(true);
       source.setDocument(true, true);
