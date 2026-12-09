@@ -66,9 +66,8 @@ export function frameTurn(frame: Box): WritingMode {
  *  (`reflectFrame`) moves what it holds after it is laid out, and a block
  *  in its flow, or a grid's item, in its flow or placed in its area, is
  *  moved whole with its own frame, as an absolute or a fixed box is, which
- *  is placed after the flow was put back (`placedAfterReflection`); a float
- *  is placed from where the flow put back across put it, which a frame of
- *  its own does not yet follow, so it is laid out turned with the flow. */
+ *  is placed after the flow was put back (`placedAfterReflection`), and a
+ *  float, which is put back across with its frame (`floatsPutBack`). */
 export function holdsTurnBack(
   mode: WritingMode,
   style: ComputedStyle,
@@ -76,8 +75,8 @@ export function holdsTurnBack(
 ): boolean {
   if (mode === 'horizontal-tb') return false;
   if (!reflects(mode)) return true;
-  if (style.float !== 'none') return false;
   return (
+    style.float !== 'none' ||
     (into.kind === 'flex' && into.style.grid) ||
     style.position === 'static' ||
     style.position === 'relative' ||
