@@ -1161,7 +1161,10 @@ test('a scroll that brings an area into view lines it up as its scroll-snap-alig
   );
 });
 
-test('the viewport snaps under the scroll keys and the wheel where the root makes it a snap container', async () => {
+test('the viewport snaps under the scroll keys and the wheel where the root makes it a snap container', async (t) => {
+  // the wheel's rest is held (`snapClock`): a runner slow enough to spend
+  // its 60ms inside the notch's `act` found the pane snapped already
+  const clock = holdClock(t, snapClock);
   const sections = Array.from(
     { length: 4 },
     (_, i) => `<section id="s${i}"></section>`,
@@ -1191,10 +1194,10 @@ test('the viewport snaps under the scroll keys and the wheel where the root make
   // a notch of the wheel moves the pane, and once it rests it snaps on
   await wheel(node, 50, 50);
   assert.equal(pane.scrollY, 48, 'as it turns');
-  await act(() => new Promise((ok) => setTimeout(ok, 150)));
+  await clock.finish();
   assert.equal(pane.scrollY, 300, 'where it rested');
   await wheel(node, 50, 50, -1);
-  await act(() => new Promise((ok) => setTimeout(ok, 150)));
+  await clock.finish();
   assert.equal(pane.scrollY, 0, 'and back');
 });
 
