@@ -377,6 +377,7 @@ import {
   selectednessSettles,
   setSelectedAttribute,
   setSelectedness,
+  inputType,
   shownText,
 } from '../form.js';
 import type { Bridge, Primitive } from './dom.js';
@@ -1372,6 +1373,9 @@ export interface HandleInternals {
   /** The DOM boundary point nearest a logical window point, as
    *  `caretPositionFromPoint` answers (`HtmlViewNode.textPointAt`). */
   textPointAt(x: number, y: number): { node: AnyNode; offset: number } | null;
+  /** Where a press at a logical window point would put a text field's
+   *  caret, an offset into what it shows; null where it has no widget. */
+  controlIndexAt(element: Element, x: number, y: number): number | null;
   /** Where the text between two DOM boundary points is drawn, in
    *  `elementRect`'s coordinates (`HtmlViewNode.textRects`). */
   textRects(
@@ -3124,6 +3128,20 @@ function withDeclaration(
 }
 
 const SVG_NAMESPACE = 'http://www.w3.org/2000/svg';
+
+/** The input types that are text fields, whose caret is in their text. */
+const CARET_FIELD_TYPES = new Set([
+  'text',
+  'search',
+  'url',
+  'tel',
+  'email',
+  'password',
+  'number',
+]);
+
+/** SVG's text content elements, whose caret is in the text they draw. */
+const SVG_TEXT_CONTENT = new Set(['text', 'tspan', 'textPath', 'textpath']);
 
 /** What an `IntersectionObserver` measures for an element: the element, or
  *  for what is inside an inline `<svg>`, the outermost `<svg>`, whose box
@@ -7891,10 +7909,12 @@ export class DomHost {
         const x = Number(a);
         const y = Number(b);
         if (!(x >= 0 && y >= 0 && x < v.width && y < v.height)) return '';
-        const at = this._handle.textPointAt?.(
-          v.left + x * v.zoom,
-          v.top + y * v.zoom,
-        );
+        const px = v.left + x * v.zoom;
+        const py = v.top + y * v.zoom;
+        const hit = this._handle.elementAt(px, py);
+        const caret = hit && this._caretOn(hit, px, py, c === 'range');
+        if (caret) return `${this.idOf(caret.node)},${caret.offset}`;
+        const at = this._handle.textPointAt?.(px, py);
         return at ? `${this.idOf(at.node)},${at.offset}` : '';
       }
       // the page's custom highlights (`CSS.highlights`), as JSON: each one's
@@ -14012,6 +14032,43 @@ export class DomHost {
       }
       this._imageDrawn(el)?.askImage?.(el);
     }
+  }
+
+  /**
+   * The caret a press at a logical window point would put on the element
+   * the hit test found there, where that is no text the document draws
+   * (CSSOM View 6, "caretPositionFromPoint", whose position is the one a
+   * click makes): in a text field its own text, an offset into what it
+   * shows where its widget says, and 0 for `caretRangeFromPoint` (`range`),
+   * as Gecko answers both; for a media element its place in its parent,
+   * its controls being a shadow tree of the user agent's that the point is
+   * retargeted out of; and for a canvas or what an inline drawing draws but
+   * its text, the element itself at 0. Null for anything else, which is
+   * the text nearest the point.
+   */
+  private _caretOn(
+    el: Element,
+    x: number,
+    y: number,
+    range: boolean,
+  ): { node: AnyNode; offset: number } | null {
+    const tag = tagOf(el);
+    if (
+      tag === 'textarea' ||
+      (tag === 'input' && CARET_FIELD_TYPES.has(inputType(el)))
+    ) {
+      if (range) return { node: el, offset: 0 };
+      const offset = this._handle.controlIndexAt?.(el, x, y);
+      return { node: el, offset: offset ?? 0 };
+    }
+    if ((tag === 'audio' || tag === 'video') && el.parent) {
+      return { node: el.parent, offset: el.parent.children.indexOf(el) };
+    }
+    if (tag === 'canvas') return { node: el, offset: 0 };
+    if (namespaceOf(el) === SVG_NAMESPACE && !SVG_TEXT_CONTENT.has(el.name)) {
+      return { node: el, offset: 0 };
+    }
+    return null;
   }
 
   private _drawing(node: AnyNode): HtmlHandle | null {
