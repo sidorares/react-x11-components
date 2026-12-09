@@ -12153,8 +12153,8 @@ export class Cascade {
     // (CSS Writing Modes 4, 6.4), and is read before the declaration that
     // sets it wherever that comes later in cascade order — `margin-block:
     // 8px` in a rule ahead of the one that makes the element `vertical-rl`
-    // was its top and bottom margins. Applied again in their places below,
-    // which comes to what this does, but the direction. And where the
+    // was its top and bottom margins. Not applied again in their places
+    // below: what wins is in force from here on. And where the
     // element has a `dir`: its direction is a presentational hint, after the
     // user agent's rules, and the user agent's margins and paddings are
     // logical (HTML 15.3.7), so a `<ul dir="rtl">` was indented on the left.
@@ -12169,6 +12169,15 @@ export class Cascade {
         for (const d of pick(c)) {
           if (MAPPING_PROPS.has(d.prop)) {
             this._apply(style, parentStyle, d, ctxParent);
+          } else if (d.prop === 'all') {
+            // which sets the writing mode as well, in its place, and not
+            // the direction (CSS Cascade 4, 3.2)
+            this._apply(
+              style,
+              parentStyle,
+              { ...d, prop: 'writing-mode' },
+              ctxParent,
+            );
           }
         }
       }
@@ -12326,14 +12335,21 @@ export class Cascade {
       authored = !fromUserAgent(c.origin);
       for (const d of pick(c)) {
         if (d.prop === 'font-size' || d.custom) continue;
-        // the one that wins is in force already
-        if (mapped && d.prop === 'direction') continue;
+        // the one that wins is in force already, the writing mode as much
+        // as the direction: applied again in its place, an author's
+        // `writing-mode` held the element's logical properties to itself
+        // until a later `!important` one, the user agent's on `<math>`
+        // among them, took it back
+        if (mapped && MAPPING_PROPS.has(d.prop)) continue;
         this._apply(
           style,
           parentStyle,
           d,
           d.prop === 'line-height' ? ctxLine : ctx,
         );
+        if (mapped && d.prop === 'all') {
+          style.writingMode = writingAhead as typeof style.writingMode;
+        }
         if (scoped && ANIMATION_NAMES.has(d.prop)) animationTree = c.tree;
         if (scoped && TREE_SCOPED.has(d.prop)) noteTree(style, d, c.tree);
       }
