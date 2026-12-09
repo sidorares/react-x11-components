@@ -10599,6 +10599,44 @@ test('elementsFromPoint lists every box under the point, the topmost first, and 
   );
 });
 
+test("a point of elementFromPoint is of the asked document's viewport: a frame's in the frame, and none of a document no frame shows or one with no root", async () => {
+  const { text, logs } = await hostedFrames(
+    '<style>body{margin:0} #page{position:absolute;left:0;top:0;width:40px;height:40px}</style>' +
+      '<div id="page"></div>' +
+      '<iframe id="f" style="position:absolute;left:100px;top:0;width:60px;height:60px;border:0"' +
+      ' srcdoc="<style>body{margin:0} #in{width:20px;height:20px}</style><div id=in></div>"></iframe>' +
+      '<iframe id="g" style="position:absolute;left:200px;top:0;width:60px;height:60px;border:0"></iframe>' +
+      '<p id="out" style="position:absolute;top:100px"></p><script>' +
+      // the frame's view lays its document out after the frame's `load`, so
+      // what is hit there is asked for once something is
+      'function report() {' +
+      '  var r = [], fd = document.getElementById("f").contentDocument;' +
+      '  if (!fd.elementFromPoint(5, 5)) return requestAnimationFrame(report);' +
+      '  var ids = function (els) { return els.map(function (e) { return e.id || e.localName; }).join(","); };' +
+      '  var at = fd.elementFromPoint(5, 5);' +
+      '  r.push(at && at.id, ids(fd.elementsFromPoint(5, 5)), fd.elementFromPoint(5, 500), fd.elementsFromPoint(500, 5).length);' +
+      '  r.push(document.elementFromPoint(5, 5).id);' +
+      '  var gd = document.getElementById("g").contentDocument;' +
+      '  gd.removeChild(gd.documentElement);' +
+      '  r.push(gd.elementFromPoint(1, 1), gd.elementsFromPoint(1, 1).length);' +
+      '  var none = document.implementation.createHTMLDocument("x");' +
+      '  r.push(none.elementFromPoint(0, 0), none.elementsFromPoint(0, 0).length);' +
+      '  document.getElementById("out").textContent = r.join("|");' +
+      '}' +
+      'onload = report;' +
+      '</script>',
+    {},
+  );
+  assert.equal(
+    await until(
+      () => text('page', 'out'),
+      (t) => t !== '',
+    ),
+    'in|in,body,html||0|page||0||0',
+    logs.join('\n'),
+  );
+});
+
 test("a trusted event no listener has is heard by its legacy name, and a script's is not", async () => {
   const doc = await hosted(
     '<style>@keyframes k{from{opacity:0}to{opacity:1}}' +

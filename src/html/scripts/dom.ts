@@ -11484,8 +11484,10 @@ export function installDom(
   /** What a point hits, as the DOM has it: the element a slotted text is
    *  a child of, which the boxes say is its slot (a slot that shows what
    *  was assigned to it holds no text of its own), or null. */
-  const hitAt = (x: number, y: number): Any => {
-    const hit = wrap(Number(call('at', Number(x), Number(y))));
+  const hitAt = (x: number, y: number, scope?: Any): Any => {
+    const hit = wrap(
+      Number(call('at', Number(x), Number(y), pointDocumentId(scope))),
+    );
     if (hit instanceof HTMLSlotElement && hit.assignedNodes().length) {
       return (hit.getRootNode() as Any)?.host ?? hit;
     }
@@ -11570,18 +11572,29 @@ export function installDom(
     if (!out.every((root) => root instanceof ShadowRoot)) throw bad();
     return out;
   };
+  /** The document a point of `elementFromPoint` is in the viewport of:
+   *  the one asked, or a shadow root's node document, as its id, which the
+   *  host hit-tests in the view that draws it, and answers nothing for
+   *  where none does (CSSOM View 6, step 1). 0 is the realm's own. */
+  const pointDocumentId = (scope: Any): number => {
+    const doc = scope instanceof ShadowRoot ? scope.ownerDocument : scope;
+    return doc && doc !== document ? doc._id : 0;
+  };
   /** DocumentOrShadowRoot's `elementFromPoint` (CSSOM View 6): what is
    *  hit, retargeted against the document or shadow root asked. */
   const elementFromPointIn = (scope: Any, x: number, y: number): Any =>
-    retargetTo(hitAt(x, y), scope);
+    retargetTo(hitAt(x, y, scope), scope);
   /** And `elementsFromPoint`: each element from what is hit out, up the
    *  flat tree, retargeted, each once. */
   const elementsFromPointIn = (scope: Any, x: number, y: number): Any[] => {
     const out: Any[] = [];
-    const hit = hitAt(x, y);
+    const hit = hitAt(x, y, scope);
+    if (!hit) return out;
     // what the host finds under the point, the topmost first, where it can
     // say: every box there, painted over or not (CSSOM View 6)
-    const all = String(call('atAll', Number(x), Number(y)) ?? '');
+    const all = String(
+      call('atAll', Number(x), Number(y), pointDocumentId(scope)) ?? '',
+    );
     if (all) {
       const ids = all.split(',').map(Number);
       const els = [hit, ...ids.map((id) => wrap(id))];
