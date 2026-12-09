@@ -537,7 +537,7 @@ export class ScriptRunner {
             },
         );
       },
-      base: () => this.host.url,
+      base: () => this.host.documentBaseUrl(),
       entered: holdAnimationClock,
       left: releaseAnimationClock,
       // kept frozen with too much waiting
@@ -1276,12 +1276,15 @@ export class ScriptRunner {
       if (!this._preparedLater(request, prepare)) prepare();
     }
     if (request.src) {
+      queued.base = request.src;
       queued.source = request.src.startsWith('blob:')
         ? Promise.resolve(this._blobSource(request.src))
         : this._scriptFrom(request.src, request.element, module).then(
             (judged) => {
               queued.muted = judged?.muted ?? false;
               queued.policy = judged?.policy;
+              // a script's base URL is where its response landed
+              if (judged) queued.base = judged.url;
               return judged && judged.text;
             },
           );
@@ -2023,6 +2026,7 @@ export class ScriptRunner {
           element: request.element,
           policy: queued.policy ?? '',
         } satisfies ModuleOptions,
+        queued.base,
       );
       return;
     }
@@ -2060,6 +2064,14 @@ export class ScriptRunner {
         element,
         queued.muted,
         request.src ? null : inlineAt(request.element),
+        undefined,
+        {
+          url: queued.base,
+          options: {
+            element: request.element,
+            policy: queued.policy ?? '',
+          } satisfies ModuleOptions,
+        },
       );
     } finally {
       if (request.src) this.host.ignoreWrites--;

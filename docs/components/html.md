@@ -1150,7 +1150,15 @@ charset }` — the `<script>` is the request's `element`, and the root
   root `<script>`'s `crossorigin`, `referrerpolicy` and nonce, or the
   `Referrer-Policy` a module's own response set, for what that module
   imports, and `referrer` names the importing module, whose URL, the base URL
-  of an inline one, its `Referer` is made from. A JSON or a text module — `import data from './a.json' with
+  of an inline one, its `Referer` is made from.
+  A classic script's `import()`, its `eval`'s and the functions it makes,
+  resolves against the script's base URL and is fetched under its fetch
+  options, its nonce among them, whenever it runs: an inline one's base is
+  the document's as it was prepared, and one from a file is where its
+  response landed, as a module is. An event handler's and a string
+  timer's resolve against the document's base now, so a string timer's
+  `import()` does not take the base or the nonce of the script that set it.
+  A JSON or a text module — `import data from './a.json' with
 { type: 'json' }`, and `type: 'text'` (the Import Text proposal),
   statically or with `import()`, in a window or a worker — is asked for with
   `type: 'json'` or `'text'` as well, which `HtmlNetwork` asks for with the
