@@ -9472,6 +9472,10 @@ rounded corners grown along with it — a focus ring, an avatar's ring, and
 Tailwind UI's `-outline-offset-1` hairline over an image's edge.
 An inline box's is drawn round each of its fragments; `invert` is drawn in the
 text's colour.
+A negative offset brings the outline in no further than twice its width
+across, in each dimension and for each fragment on its own: past that it is
+that wide, centred on the box (CSS UI 4, 5.4), so an outline with any offset
+is drawn.
 `outline-offset` computes as a line width does, its sign kept
 (csswg-drafts#12906): under a device pixel is one, and anything more is the
 whole device pixels in it, as `outline-width` is.

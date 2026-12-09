@@ -993,11 +993,13 @@ function boundsOf(
   }
   // and so is an outline
   if (own && box.style.outlineStyle !== 'none') {
-    const reach = Math.max(0, box.style.outlineOffset + box.style.outlineWidth);
-    x1 = Math.min(x1, box.x - reach);
-    y1 = Math.min(y1, box.y - reach);
-    x2 = Math.max(x2, box.x + box.width + reach);
-    y2 = Math.max(y2, box.y + box.height + reach);
+    const [gx, gy] = outlineGrowth(box.style, box.width, box.height);
+    const rx = Math.max(0, gx);
+    const ry = Math.max(0, gy);
+    x1 = Math.min(x1, box.x - rx);
+    y1 = Math.min(y1, box.y - ry);
+    x2 = Math.max(x2, box.x + box.width + rx);
+    y2 = Math.max(y2, box.y + box.height + ry);
   }
   // and a border drawn as a shape, which may reach past the border box,
   // with the shadows cast from it
@@ -1458,7 +1460,7 @@ function inlineInkOutsets(
   const out = shadows ? shadowOutsets(shadows) : null;
   const ring =
     style.outlineStyle !== 'none' && style.outlineWidth > 0
-      ? Math.max(0, style.outlineOffset + style.outlineWidth)
+      ? outlineReach(style)
       : 0;
   if (!ring) return out;
   return {
@@ -10773,11 +10775,13 @@ function walkInk(
         height += out.top + out.bottom;
       }
       if (outlined) {
-        const grow = Math.max(0, style.outlineOffset + style.outlineWidth);
-        x -= grow;
-        y -= grow;
-        width += 2 * grow;
-        height += 2 * grow;
+        const [gx, gy] = outlineGrowth(style, at.width, at.height);
+        const rx = Math.max(0, gx);
+        const ry = Math.max(0, gy);
+        x -= rx;
+        y -= ry;
+        width += 2 * rx;
+        height += 2 * ry;
       }
       const own = { x, y, width, height };
       if (meets(own, reach) && found(own, reach)) return true;
@@ -10954,17 +10958,19 @@ function unmaskedInk(box: Box): { ink: Rect | null; whole: boolean } {
   };
   if (hasRect(box)) {
     const out = box.style.boxShadow ? shadowOutsets(box.style.boxShadow) : null;
-    const reach =
+    const [gx, gy] =
       box.style.outlineStyle !== 'none'
-        ? Math.max(0, box.style.outlineOffset + box.style.outlineWidth)
-        : 0;
-    const left = Math.max(out?.left ?? 0, reach);
-    const top = Math.max(out?.top ?? 0, reach);
+        ? outlineGrowth(box.style, box.width, box.height)
+        : [0, 0];
+    const rx = Math.max(0, gx);
+    const ry = Math.max(0, gy);
+    const left = Math.max(out?.left ?? 0, rx);
+    const top = Math.max(out?.top ?? 0, ry);
     add(
       box.x - left,
       box.y - top,
-      box.width + left + Math.max(out?.right ?? 0, reach),
-      box.height + top + Math.max(out?.bottom ?? 0, reach),
+      box.width + left + Math.max(out?.right ?? 0, rx),
+      box.height + top + Math.max(out?.bottom ?? 0, ry),
     );
   }
   const lines = box.lines;
@@ -14365,22 +14371,22 @@ function outlineMeets(box: Box, rect: Rect): boolean {
   const s = box.style;
   if (s.outlineStyle === 'none' || !(s.outlineWidth > 0)) return false;
   if (s.visibility !== 'visible') return false;
-  const grow = s.outlineOffset + s.outlineWidth;
   const top = frameY(box);
   const height = frameHeight(box);
+  const [gx, gy] = outlineGrowth(s, box.width, height);
   const outer = {
-    x: box.x - grow,
-    y: top - grow,
-    width: box.width + 2 * grow,
-    height: height + 2 * grow,
+    x: box.x - gx,
+    y: top - gy,
+    width: box.width + 2 * gx,
+    height: height + 2 * gy,
   };
   if (!meets(outer, rect)) return false;
-  const off = s.outlineOffset;
+  const w = s.outlineWidth;
   return !(
-    rect.x >= box.x - off &&
-    rect.y >= top - off &&
-    rect.x + rect.width <= box.x + box.width + off &&
-    rect.y + rect.height <= top + height + off
+    rect.x >= outer.x + w &&
+    rect.y >= outer.y + w &&
+    rect.x + rect.width <= outer.x + outer.width - w &&
+    rect.y + rect.height <= outer.y + outer.height - w
   );
 }
 
@@ -17244,6 +17250,35 @@ function steppedTile(
 }
 
 /**
+ * How far an outline's outer edge is out from the border box it rings, on
+ * each axis: its offset and its width together, but where a negative
+ * offset would bring the outer edge in to less than twice the width across
+ * a dimension, the ring is that wide there, centred on the box (CSS UI 4,
+ * 5.4), so an outline drawn with any offset is drawn. Each dimension on its
+ * own, and each of an inline box's fragments, a shape of its own, on its
+ * own. Negative where the ring is inside the box.
+ */
+export function outlineGrowth(
+  style: ComputedStyle,
+  width: number,
+  height: number,
+): [x: number, y: number] {
+  const w = style.outlineWidth;
+  const grow = style.outlineOffset + w;
+  const along = (size: number): number =>
+    style.outlineOffset < 0 && size + 2 * grow < 2 * w ? w - size / 2 : grow;
+  return [along(width), along(height)];
+}
+
+/** How far past a shape of `style`'s an outline may reach, whatever the
+ *  shape's size: its offset and width together, or, where a negative offset
+ *  may meet `outlineGrowth`'s floor, its width. */
+function outlineReach(style: ComputedStyle): number {
+  const w = style.outlineWidth;
+  return style.outlineOffset < 0 ? Math.max(0, w) : style.outlineOffset + w;
+}
+
+/**
  * A box's outline (CSS 2.1 18.4, CSS UI 4 5): a border of its own width,
  * style and colour round the border box grown by `outline-offset` — which
  * a negative offset brings inside it, as Tailwind UI's `-outline-offset-1`
@@ -17259,19 +17294,23 @@ function paintOutline(
   const s = box.style;
   const width = s.outlineWidth;
   if (!(width > 0) || s.visibility !== 'visible') return;
-  const grow = s.outlineOffset + width;
   const height = frameHeight(box);
-  const w = box.width + 2 * grow;
-  const h = height + 2 * grow;
+  // no smaller across than twice its width, however far in its offset
+  // brings it (`outlineGrowth`)
+  const [gx, gy] = outlineGrowth(s, box.width, height);
+  const w = box.width + 2 * gx;
+  const h = height + 2 * gy;
   if (!(w > 0 && h > 0)) return;
   const corners = cornersOf(s, box.width, height);
   const kind = s.outlineStyle === 'auto' ? 'solid' : s.outlineStyle;
   // a shaped corner by its own share of the distance (`shapedBy`), the
   // shapes going with the style the ring is painted in
-  const grown = (r: number, i: number): number =>
-    r > 0
-      ? Math.max(0, r + grow * (corners ? shapedBy(corners, i, grow > 0) : 1))
-      : 0;
+  const grownBy =
+    (grow: number) =>
+    (r: number, i: number): number =>
+      r > 0
+        ? Math.max(0, r + grow * (corners ? shapedBy(corners, i, grow > 0) : 1))
+        : 0;
   const ring = copyStyle(s);
   ring.borderTopStyle = kind;
   ring.borderRightStyle = kind;
@@ -17282,27 +17321,26 @@ function paintOutline(
   ring.borderBottomColor = s.outlineColor;
   ring.borderLeftColor = s.outlineColor;
   ring.borderRadius = corners
-    ? (corners.x.map(grown) as ComputedStyle['borderRadius'])
+    ? (corners.x.map(grownBy(gx)) as ComputedStyle['borderRadius'])
     : [0, 0, 0, 0];
   ring.borderRadiusY = corners
-    ? (corners.y.map(grown) as ComputedStyle['borderRadius'])
+    ? (corners.y.map(grownBy(gy)) as ComputedStyle['borderRadius'])
     : null;
   if (corners?.shape) {
     // a shaped corner's curve moved out with the outline (`movedEdge`),
     // which radii of the ring's own cannot say
-    const out = [-grow, -grow, -grow, -grow];
     RING_CORNERS.set(ring, {
-      x: corners.x.map(grown) as Corners['x'],
-      y: corners.y.map(grown) as Corners['y'],
+      x: corners.x.map(grownBy(gx)) as Corners['x'],
+      y: corners.y.map(grownBy(gy)) as Corners['y'],
       shape: corners.shape,
-      edge: movedEdge(corners, out, out),
+      edge: movedEdge(corners, [-gx, -gx, -gx, -gx], [-gy, -gy, -gy, -gy]),
     });
   }
   paintBorders(
     ctx,
     {
-      x: box.x - grow,
-      y: frameY(box) - grow,
+      x: box.x - gx,
+      y: frameY(box) - gy,
       width: w,
       height: h,
       captionTop: 0,

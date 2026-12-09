@@ -972,6 +972,40 @@ test('a layer of background-clip: border-area is painted where a border shape is
   assert.strictEqual(two(90, 90), null);
 });
 
+metric(
+  'a negative outline-offset brings the outline in no further than twice its width across, in each dimension',
+  async () => {
+    // CSS UI 4, 5.4: an outline drawn with any offset is drawn, its outer
+    // edge no smaller across than twice its width, centred on the box (WPT's
+    // outline-013 to -015 and negative-outline-offset). It was not drawn at
+    // all, its outer edge coming to less than nothing.
+    const { result } = await render(
+      '<style>body{margin:0}div{background:#ff0000;' +
+        'outline:solid 50px #00ff00}</style>' +
+        '<div style="width:100px;height:100px;outline-offset:-150px"></div>' +
+        // a wide box: in to its middle down, and across by the offset
+        '<div style="width:300px;height:100px;margin-top:20px;' +
+        'outline-offset:-60px"></div>',
+    );
+    const at = async (x: number, y: number) => [
+      ...(await pixelsIn(result.ctx, { x, y, width: 1, height: 1 })).slice(
+        0,
+        3,
+      ),
+    ];
+    const green = [0, 255, 0];
+    const red = [255, 0, 0];
+    assert.deepStrictEqual(await at(50, 50), green, 'the square, all of it');
+    assert.deepStrictEqual(await at(2, 2), green, 'its corner');
+    // 300 by 100 brought in by 10 across and floored at 100 down: a ring 280
+    // by 100 from 10, 120, whose middle is 180 by 0
+    assert.deepStrictEqual(await at(5, 170), red, 'past it across');
+    assert.deepStrictEqual(await at(15, 170), green, 'its left band');
+    assert.deepStrictEqual(await at(150, 125), green, 'its top band');
+    assert.deepStrictEqual(await at(150, 215), green, 'its bottom band');
+  },
+);
+
 test("a replaced element's picture is cut at its border shape's inner edge, as what a box holds is", async () => {
   // a border box of 120 at 0,0: circle(50%) on the half-border box is
   // radius 55 about 60,60, stroked from 50 to 60, and the image in the
