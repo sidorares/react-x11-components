@@ -5347,6 +5347,14 @@ of the same key, which takes it with no request and no entry of its own
 host preloads goes in `_preloads` the same way**, or a page that fetches
 what it preloaded is two downloads and two entries.
 
+**What a frame's container sends it to is an entry of the container's
+document** (`_loadFrame`'s clock, stamped a hop at a time by
+`_navigationFetch` through its `nextHop`), its initiator the element's local
+name, in `navigate` mode, told once the body is in. A navigation the frame's
+own document makes — a `location` it sets, a refresh — makes none
+(`_frameSent`). A hop the network follows is known by where it went and no
+headers, so a redirect of another origin passes no timing allow check.
+
 **A paint timing entry is marked by what the host says the document
 painted** (`paint-timing.ts`, `HtmlViewNode.paintTiming`, Paint Timing 1,
 4.1). The realm asks at each rendering opportunity until its first
