@@ -205,3 +205,27 @@ for (const [what, order] of [
     assert.deepEqual(out.pixel, [0, 255, 0, 255]);
   });
 }
+
+// chart.js gives every axis title a width to fit, and the first one sent
+// the canvas on in the realm for good: a text that fits its width is set
+// as one with none (HTML 4.12.5.1.15), which the host draws as a browser
+// does. Only one wider than its width, which the host fits otherwise, goes
+// on in the realm. The host's surface here reads back as nothing, so a
+// canvas still recorded reads transparent, and one gone on in the realm
+// reads what it drew.
+test('a text that fits the width it is given leaves the canvas on the host, and one wider than it does not', async () => {
+  const out = (await inNativePage(
+    `var read = function (maxWidth) {
+       var c = document.createElement('canvas'); c.width = 40; c.height = 30;
+       var x = c.getContext('2d');
+       x.font = '10px sans-serif';
+       x.fillText('ab', 0, 20, maxWidth);
+       x.fillStyle = 'rgb(255, 0, 0)';
+       x.fillRect(30, 0, 10, 10);
+       return Array.from(x.getImageData(35, 5, 1, 1).data);
+     };
+     return { fits: read(500), wider: read(2) };`,
+  )) as Record<string, number[]>;
+  assert.deepEqual(out.fits, [0, 0, 0, 0], 'still on the host');
+  assert.deepEqual(out.wider, [255, 0, 0, 255], 'gone on in the realm');
+});
