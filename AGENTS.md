@@ -2348,7 +2348,16 @@ one algorithm a host that delegates its focus and a dialog are asked by, and
 the focus in an element goes through them**, never a selector of what might
 be focusable, which took a hidden `autofocus` textarea and a button in a
 closed dialog. A script's `focus()` of an element in no document does
-nothing, and leaves the focus where it was.
+nothing, and leaves the focus where it was; nor does one of an element that
+is not being rendered (`_renderedForFocus`), which a `focus()` had put the
+focus on, owed, to wait for a widget that never came. What has no box is
+rendered where it is relevant canvas fallback content — under a canvas
+that has one, in the flat tree, with `display: none` between counting only
+where the canvas's document runs no scripts and the canvas shows its
+fallback — where it is an `<area>`, and where the outermost `<svg>` around
+it has one, a drawing's element and the HTML in its `<foreignObject>`
+among them. **Anything new that has the focus taken by what has no box of
+the document's says so there.**
 
 **A focus told is owed until something takes it** (`Forms.owe`,
 `settleFocus`). A control has no widget until a render after it is laid out,
@@ -5337,6 +5346,14 @@ of the same key, which takes it with no request and no entry of its own
 (`ResourceClock.preloaded`): one download, one entry. **Anything new the
 host preloads goes in `_preloads` the same way**, or a page that fetches
 what it preloaded is two downloads and two entries.
+
+**What a frame's container sends it to is an entry of the container's
+document** (`_loadFrame`'s clock, stamped a hop at a time by
+`_navigationFetch` through its `nextHop`), its initiator the element's local
+name, in `navigate` mode, told once the body is in. A navigation the frame's
+own document makes — a `location` it sets, a refresh — makes none
+(`_frameSent`). A hop the network follows is known by where it went and no
+headers, so a redirect of another origin passes no timing allow check.
 
 **A paint timing entry is marked by what the host says the document
 painted** (`paint-timing.ts`, `HtmlViewNode.paintTiming`, Paint Timing 1,
@@ -11970,8 +11987,11 @@ box was moved by is cleared for every box the layout visits
 it no longer has.
 And **a box drawn through a matrix reaches its scroll container where the
 matrix draws it** (`reachOf`): by its border box and all it holds, mapped
-through `placedMatrix`, since a turn, a scale or a skew moves no box. What
-is kept of how far a container reaches (`extentOf`) is forgotten only by a
+through `placedMatrix`, since a turn, a scale or a skew moves no box. In a
+vertical scroller's frame too (`subtreeBounds`), where the matrix is in the
+frame's axes (`turnTransforms`), and a vertical flex scroller's origin is
+read from the flex box its frame is (`endOrigins`), since the root is a
+block around it. What is kept of how far a container reaches (`extentOf`) is forgotten only by a
 layout, so **anything new that changes a transform without one calls
 `forgetExtentsAround`**, as a restyle in place does, or `scrollWidth` reads
 where the box was drawn before.
@@ -12166,6 +12186,13 @@ things are load-bearing.
   that reads such a box's sides or sizes for the page turns them back**
   (`pageSides`, as `getComputedStyle` does; a widget's rect through the
   frame's matrix, as `controlRectsOf` does).
+  Its own transforms are turned with it (`turnTransforms`): the frame draws
+  the box through its turn, so a transform kept as written moved and
+  scaled the box along the page's other axis. Each function is rewritten
+  as the one the turn makes of it, never wrapped in the turn and its
+  inverse, since a percentage in a translation has to stay of the side of
+  the box it was of. **Anything new a style holds that moves or scales a
+  box along a physical axis is turned there too.**
 - **The gate is the tree's** (`BoxTree.vertical`, set by the builder):
   `framed.any` is set from it as a layout, a paint or an anchor walk of a
   tree begins (`layoutDocument`, `paintDocument`, `paintCapture`,

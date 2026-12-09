@@ -271,8 +271,10 @@ when:
   measures are the page's.
 - **What a document fetches over HTTP is a resource timing entry**
   (Resource Timing 2): a `PerformanceResourceTiming` for each `fetch`,
-  `XMLHttpRequest`, beacon and `EventSource` of the page's, and for each
-  image, stylesheet, font and script its host fetched for it, in
+  `XMLHttpRequest`, beacon and `EventSource` of the page's, for each
+  image, stylesheet, font and script its host fetched for it, and for the
+  document each `<iframe>`, `<frame>`, `<object>` and `<embed>` it holds was
+  sent to by its own attribute, told once that document's body is in, in
   `performance.getEntriesByType("resource")` and to a `PerformanceObserver`
   of `resource`. The buffer is 250 entries until
   `setResourceTimingBufferSize` says other, and `resourcetimingbufferfull`
@@ -3555,6 +3557,9 @@ request's `element`, and the document's `load` waits for it, as HTML has
 it. Setting a `src` to what it was loads it again, and of two set in one
 task only the last is told. What is in a `<template>` asks for nothing, nor
 does a document nothing draws.
+An SVG `<image>` has the same `decode()`, waiting for what its `href` or
+`xlink:href` names, as Blink and WebKit have it, and a new `href` takes
+its request over as a new `src` takes an `<img>`'s.
 
 **A media element is `:muted`** (Selectors 4, 12.3) where its `muted`
 attribute says or a script set `muted`, which holds whatever the attribute
@@ -5934,6 +5939,10 @@ or two away on a page still loading. A key typed until then reaches the page
 at that element, and does what it does on a link or a button; only text typed
 at a field whose widget is still to come is heard and not typed. A press
 elsewhere takes such a focus back, as it takes any.
+What is not being rendered takes none: a `hidden` button, what is under
+`display: none`, and what a canvas holds where the canvas has no box. What
+a rendered canvas holds does, as relevant canvas fallback content, and so
+does an element of a drawing whose `<svg>` is rendered.
 
 Tab goes by the document as it stands, so a Tab straight after a script put
 something focusable in reaches it.
@@ -7441,6 +7450,7 @@ row group's is placed in the row's own box; a gradient is placed so as much as
 an image is, and is drawn level with the page in a table a vertical writing
 mode turns.
 A `<col>` and a `<colgroup>` measure as that box, as CSS Tables 3 assigns it: `offsetWidth`, `getBoundingClientRect()` and `getClientRects()` read its columns across the rows, where they read nothing.
+A table's client box is its wrapper's, as Firefox reads it: `clientWidth` and `clientHeight` are its `offsetWidth` and `offsetHeight`, its captions and its grid's border in them, `clientTop` and `clientLeft` are 0, and its scroll size is no less.
 `border-spacing` takes a length for the rows as well as the columns, and a
 table's `width` includes its borders, as HTML's rendering rules give every
 table `box-sizing: border-box`.
@@ -7879,6 +7889,12 @@ left out but the slices before a width or an outset, so
 `none 1 / 1 / 1px stretch` reads `1 / / 1px`.
 A value with a math function in it is kept as written, the cascade's to
 judge.
+`outline` is read the same way (CSS UI 4, 5): a width, a style but `hidden`,
+or `auto`, and a colour, each once and in any order, set as its three
+longhands and read back from them, so `outline: dashed` reads `dashed` and
+leaves the width `medium`; `invert` is no colour of it, as no engine takes
+it, and `outline-offset` is one length of either sign or `inset`, `-0` as
+`0px`.
 The longhands are kept as the shorthand sets them, set alone as much as
 through it: `border-image-slice: fill 1 2% 3 4%` is `1 2% 3 4% fill`,
 `border-image-repeat: space space` is `space`, and the four sides of a slice,
@@ -9511,6 +9527,10 @@ rounded corners grown along with it — a focus ring, an avatar's ring, and
 Tailwind UI's `-outline-offset-1` hairline over an image's edge.
 An inline box's is drawn round each of its fragments; `invert` is drawn in the
 text's colour.
+A negative offset brings the outline in no further than twice its width
+across, in each dimension and for each fragment on its own: past that it is
+that wide, centred on the box (CSS UI 4, 5.4), so an outline with any offset
+is drawn.
 `outline-offset` computes as a line width does, its sign kept
 (csswg-drafts#12906): under a device pixel is one, and anything more is the
 whole device pixels in it, as `outline-width` is.
@@ -10024,6 +10044,7 @@ An opening quote in a text of its own before the letter — `<q>`'s — takes th
 letter's style too.
 A list item's marker is no part of it: the letter is the first after the
 marker, an inside marker written as a string included.
+In Dutch, by the language the text is in, `ij` and `IJ` are one letter.
 
 **First lines:** `::first-line` (and `:first-line`) gives the first formatted
 line of a block its colour and background.

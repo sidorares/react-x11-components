@@ -622,6 +622,31 @@ test('decode() rejects where a src takes over its request, or its document is no
   ]);
 });
 
+test("an SVG image's decode() waits for what its href names, and rejects where there is none or a new href takes over", async () => {
+  const page = await show(
+    '<script>var e = function (x) { return x.name; };' +
+      'var svg = function () { return document.createElementNS("http://www.w3.org/2000/svg", "image"); };' +
+      'var i = svg(); i.setAttribute("href", "a.png");' +
+      'i.decode().then(function () { log("href decoded"); }, function (x) { log("href no", e(x)); });' +
+      'var x = svg(); x.setAttributeNS("http://www.w3.org/1999/xlink", "xlink:href", "a.png");' +
+      'x.decode().then(function () { log("xlink decoded"); }, function (x) { log("xlink no", e(x)); });' +
+      'svg().decode().then(function () { log("none no"); }, function (x) { log("none", e(x)); });' +
+      'var b = svg(); b.setAttribute("href", "none.png");' +
+      'b.decode().then(function () { log("broken no"); }, function (x) { log("broken", e(x)); });' +
+      'var t = svg(); t.setAttribute("href", "a.png"); var first = t.decode(); t.setAttribute("href", "c.png");' +
+      'first.then(function () { log("taken no"); }, function (x) { log("taken", e(x)); });' +
+      '</script>',
+    { 'a.png': RED_PNG, 'c.png': RED_PNG },
+  );
+  assert.deepEqual([...(await logged(page, 5))].sort(), [
+    'broken EncodingError',
+    'href decoded',
+    'none EncodingError',
+    'taken EncodingError',
+    'xlink decoded',
+  ]);
+});
+
 test('decode() called on an image that came resolves, whatever src is set to straight after', async () => {
   const page = await show(
     '<script>var i = new Image();' +

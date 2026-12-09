@@ -12853,7 +12853,9 @@ export function installDom(
       }
       // the attribute is the nonce again, whatever a script set (HTML 2.6.3)
       if (n === 'nonce') nonces.delete(this);
-      if (this instanceof HTMLImageElement) imageRequestChanged(this, n);
+      if (this instanceof HTMLImageElement || this instanceof SVGImageElement) {
+        imageRequestChanged(this, n);
+      }
       // a `<track>`'s `src` changed loads its cues again (4.8.11.11.3)
       if (n === 'src' && this instanceof HTMLTrackElement) {
         textTracksOf?.srcChanged(this);
@@ -12922,7 +12924,9 @@ export function installDom(
       // has none of
       this._unprefixedSpaces?.delete(n);
       this._attrSpaces?.delete(n);
-      if (this instanceof HTMLImageElement) imageRequestChanged(this, n);
+      if (this instanceof HTMLImageElement || this instanceof SVGImageElement) {
+        imageRequestChanged(this, n);
+      }
       if (popoverWas !== undefined) popoverAttributeChanged(this, popoverWas);
       // a missing `loading` is eager: a lazy media element goes on
       if (n === 'loading' && this instanceof HTMLMediaElement) {
@@ -14654,7 +14658,13 @@ export function installDom(
   class SVGGElement extends SVGGraphicsElement {}
   class SVGDefsElement extends SVGGraphicsElement {}
   class SVGSwitchElement extends SVGGraphicsElement {}
-  class SVGImageElement extends SVGGraphicsElement {}
+  class SVGImageElement extends SVGGraphicsElement {
+    /** `decode()`, as an `<img>`'s (`decodeImage`): Blink and WebKit have
+     *  it on an SVG `<image>` too. */
+    decode(): Promise<void> {
+      return decodeImage(this);
+    }
+  }
   class SVGUseElement extends SVGGraphicsElement {}
   class SVGForeignObjectElement extends SVGGraphicsElement {}
   class SVGAElement extends SVGGraphicsElement {}
@@ -15436,73 +15446,10 @@ export function installDom(
       return call('image', this._id, 'selected') as string;
     }
     /**
-     * `decode()` (HTML 4.8.4.3): a microtask on, a document that is not
-     * fully active, or a request already broken, rejects; otherwise it waits
-     * for the current request to come, and rejects where the document stops
-     * being fully active or "update the image data" takes another request
-     * first (`imageRequestChanged`): a `src` set straight after it rejects
-     * the decode of the image before it.
+     * `decode()` (HTML 4.8.4.3), as `decodeImage` has it.
      */
     decode(): Promise<void> {
-      // what the request is as it is called: one a later `src` takes over
-      // runs its update a microtask after this one would have looked
-      const asked = imageRequests.get(this) ?? 0;
-      const came =
-        this.complete && call('image', this._id, 'available') === true;
-      return new Promise((resolve, reject) => {
-        const fail = (): void =>
-          reject(
-            new DOMException(
-              'The source image cannot be decoded.',
-              'EncodingError',
-            ),
-          );
-        queueMicrotask(() => {
-          const doc = this.ownerDocument;
-          if (!documentFullyActive(doc)) {
-            fail();
-            return;
-          }
-          // a request that had come as it was called is decoded, whatever
-          // takes its place after (WPT's image-decode-with-quick-attach:
-          // the cached image in an empty picture)
-          if (came) {
-            resolve();
-            return;
-          }
-          if ((imageRequests.get(this) ?? 0) !== asked) {
-            fail();
-            return;
-          }
-          let done = false;
-          const pending = imageDecodesWaiting.get(this) ?? new Set();
-          imageDecodesWaiting.set(this, pending);
-          const finish = (ok: boolean): void => {
-            if (done) return;
-            done = true;
-            pending.delete(abort);
-            this.removeEventListener('load', settle);
-            this.removeEventListener('error', settle);
-            if (
-              ok &&
-              this.ownerDocument === doc &&
-              documentFullyActive(doc) &&
-              call('image', this._id, 'available') === true
-            ) {
-              resolve();
-            } else fail();
-          };
-          const abort = (): void => finish(false);
-          const settle = (): void => finish(true);
-          pending.add(abort);
-          if (this.complete) {
-            settle();
-            return;
-          }
-          this.addEventListener('load', settle);
-          this.addEventListener('error', settle);
-        });
-      });
+      return decodeImage(this);
     }
   }
   /** The `<img>`s whose "update the image data" is owed a microtask on,
@@ -15513,6 +15460,77 @@ export function installDom(
    *  ("if another instance of this algorithm … was started after this
    *  instance", HTML 4.8.4.3.4). */
   const imageUpdateRuns = new WeakMap<Any, number>();
+  /**
+   * `decode()` (HTML 4.8.4.3), an `<img>`'s and an SVG `<image>`'s: a
+   * microtask on, a document that is not fully active, or a request already
+   * broken, rejects; otherwise it waits for the current request to come,
+   * and rejects where the document stops being fully active or "update the
+   * image data" takes another request first (`imageRequestChanged`): a
+   * `src` set straight after it rejects the decode of the image before it.
+   */
+  const decodeImage = (img: Any): Promise<void> => {
+    const complete = (): boolean => call('image', img._id, 'complete') === true;
+    const available = (): boolean =>
+      call('image', img._id, 'available') === true;
+    // what the request is as it is called: one a later `src` takes over
+    // runs its update a microtask after this one would have looked
+    const asked = imageRequests.get(img) ?? 0;
+    const came = complete() && available();
+    return new Promise((resolve, reject) => {
+      const fail = (): void =>
+        reject(
+          new DOMException(
+            'The source image cannot be decoded.',
+            'EncodingError',
+          ),
+        );
+      queueMicrotask(() => {
+        const doc = img.ownerDocument;
+        if (!documentFullyActive(doc)) {
+          fail();
+          return;
+        }
+        // a request that had come as it was called is decoded, whatever
+        // takes its place after (WPT's image-decode-with-quick-attach: the
+        // cached image in an empty picture)
+        if (came) {
+          resolve();
+          return;
+        }
+        if ((imageRequests.get(img) ?? 0) !== asked) {
+          fail();
+          return;
+        }
+        let done = false;
+        const pending = imageDecodesWaiting.get(img) ?? new Set();
+        imageDecodesWaiting.set(img, pending);
+        const finish = (ok: boolean): void => {
+          if (done) return;
+          done = true;
+          pending.delete(abort);
+          img.removeEventListener('load', settle);
+          img.removeEventListener('error', settle);
+          if (
+            ok &&
+            img.ownerDocument === doc &&
+            documentFullyActive(doc) &&
+            available()
+          ) {
+            resolve();
+          } else fail();
+        };
+        const abort = (): void => finish(false);
+        const settle = (): void => finish(true);
+        pending.add(abort);
+        if (complete()) {
+          settle();
+          return;
+        }
+        img.addEventListener('load', settle);
+        img.addEventListener('error', settle);
+      });
+    });
+  };
   /** The decodes an image waits on, each rejected where its request is
    *  changed before it comes (`decode()`). */
   const imageDecodesWaiting = new WeakMap<Any, Set<() => void>>();
@@ -15529,9 +15547,15 @@ export function installDom(
     'referrerpolicy',
   ]);
   /** An image whose current request is taken over: what waited on the one
-   *  before rejects (`decode()`). */
+   *  before rejects (`decode()`). An SVG `<image>`'s is its `href`. */
   const imageRequestChanged = (img: Any, name: string): void => {
-    if (!IMAGE_REQUEST_ATTRIBUTES.has(name)) return;
+    if (
+      img instanceof SVGImageElement
+        ? name !== 'href' && name !== 'xlink:href'
+        : !IMAGE_REQUEST_ATTRIBUTES.has(name)
+    ) {
+      return;
+    }
     imageRequests.set(img, (imageRequests.get(img) ?? 0) + 1);
     const pending = imageDecodesWaiting.get(img);
     if (!pending?.size) return;
