@@ -202,6 +202,8 @@ import {
   forgetParsedForms,
   isSvgImage,
   forgetUnended,
+  choosesSource,
+  imageUrlOf,
 } from '../dom.js';
 import { scrollMarkerState } from '../scroll-target-group.js';
 import {
@@ -1220,6 +1222,9 @@ export interface HandleInternals {
   /** What a page's script changed of an `<img>`, or the one it made, is
    *  asked for and watched (`HtmlViewNode.askImage`). */
   askImage(element: Element): void;
+  /** The URL "update the image data" selects for an `<img>` now
+   *  (`HtmlViewNode.imageSelected`). */
+  imageSelected(element: Element): string;
   /** An `<img>`'s decoded pixels, straight RGBA, or null where it has no
    *  raster in (`HtmlViewNode.imagePixels`). */
   imagePixels?(
@@ -11903,6 +11908,10 @@ export class DomHost {
       case 'image': {
         const el = this._node(a) as Element;
         if (b === 'clean') return this._imageClean(el);
+        // what "update the image data" selects now, as its microtask runs
+        if (b === 'selected') {
+          return this._imageDrawn(el)?.imageSelected?.(el) ?? '';
+        }
         if (b === 'pixels') {
           // as `w,h|base64`, or '' where there is no raster to draw. Never
           // an image of another origin that no CORS let through: the
@@ -13149,13 +13158,17 @@ export class DomHost {
         imageStateMoved(name!, oldValue, target.attribs[name!] ?? null)
       ) {
         this._imageDrawn(target)?.askImage?.(target);
+        this._imageUpdateOwed(target);
       }
       // a `<source>` before an `<img>` in a `<picture>` says which image it
       // shows, so its attributes are the `<img>`'s relevant mutations too
       // (HTML 4.8.4.3.8), connected or not
       if (target instanceof Element && SOURCE_ATTRIBUTES.has(name!)) {
         const img = pictureImageAfter(target);
-        if (img) this._imageDrawn(img)?.askImage?.(img);
+        if (img) {
+          this._imageDrawn(img)?.askImage?.(img);
+          this._imageUpdateOwed(img);
+        }
       }
       // a script given a `src` it did not have, connected and not started,
       // is prepared (HTML 4.12.1, "has a src attribute set where
@@ -13627,6 +13640,9 @@ export class DomHost {
     }
     if (added.length && !this._moving) this._hideNonces(added);
     if (added.length || removed.length) this._styleBlockChanged(parent);
+    if (added.length || removed.length) {
+      this._pictureMutated(parent, added, removed, next);
+    }
     if (added.length) this._optionsInserted(added);
     if (anyNoneSelected()) this._optionsListChanged(parent, added, removed);
     if (anySelectedContent()) this._selectedTouched(parent, added, removed);
@@ -14156,6 +14172,71 @@ export class DomHost {
         continue;
       }
       this._imageDrawn(el)?.askImage?.(el);
+      this._imageUpdateOwed(el);
+    }
+  }
+
+  /**
+   * An `<img>` had a relevant mutation (HTML 4.8.4.3.8): "update the image
+   * data" runs for it a microtask later, which is when `currentSrc` reads
+   * what it selects (`__imageUpdate`). Told to the page's realm at each
+   * change, since each update takes the place of any before it, and the
+   * realm holds `currentSrc` where it was until then: the microtask is the
+   * page's, ahead of any it queues after the change. But a `src` in the
+   * list of available images, which no `srcset` or `<picture>` chooses
+   * past, is the current request's URL at once, before the update awaits
+   * a stable state (4.8.4.3.4), and the realm is handed it; and so is no
+   * URL, where there is no `src` to select, as the three engines clear it,
+   * which HTML has a task do.
+   */
+  private _imageUpdateOwed(el: Element): void {
+    if (!this.entries) return;
+    const drawn = this._imageDrawn(el);
+    const now =
+      !choosesSource(el) &&
+      (!imageUrlOf(el) || drawn?.imageState?.(el)?.available)
+        ? (drawn?.imageSelected?.(el) ?? '')
+        : null;
+    // every one, since each takes the place of the one before it
+    this.entries.call('__imageUpdate', [this.idOf(el), now]);
+  }
+
+  /**
+   * The `<img>`s a child put into or taken out of a `<picture>` changes the
+   * source of (HTML 4.8.4.3.8, relevant mutations): an `<img>` that comes
+   * to be one's child or stops being, and every `<img>` after a `<source>`
+   * that comes into one or goes, each asked for again and updated.
+   */
+  private _pictureMutated(
+    parent: ParentNode,
+    added: readonly AnyNode[],
+    removed: readonly AnyNode[],
+    next: AnyNode | null,
+  ): void {
+    if (!(parent instanceof Element) || tagOf(parent) !== 'picture') return;
+    const touched = new Set<Element>();
+    const kids = parent.children;
+    // the `<img>`s after a place: a `<source>` changes only those it is a
+    // previous sibling of, or was
+    const after = (from: number): void => {
+      for (let i = Math.max(0, from); i < kids.length; i += 1) {
+        const kid = kids[i];
+        if (kid instanceof Element && tagOf(kid) === 'img') touched.add(kid);
+      }
+    };
+    for (const node of added) {
+      if (!(node instanceof Element)) continue;
+      if (tagOf(node) === 'img') touched.add(node);
+      else if (tagOf(node) === 'source') after(kids.indexOf(node) + 1);
+    }
+    for (const node of removed) {
+      if (!(node instanceof Element)) continue;
+      if (tagOf(node) === 'img') touched.add(node);
+      else if (tagOf(node) === 'source' && next) after(kids.indexOf(next));
+    }
+    for (const img of touched) {
+      this._imageDrawn(img)?.askImage?.(img);
+      this._imageUpdateOwed(img);
     }
   }
 

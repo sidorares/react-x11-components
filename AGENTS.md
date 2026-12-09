@@ -6170,6 +6170,22 @@ closes a way out a DOM binding opens by accident:
   (`isImage`): its `src` is asked for and told as an `<img>`'s, and its
   `type` coming to `image` asks for it, so **anything that tells an image's
   outcome asks `isImage`**, never `name === 'img'`.
+- **`currentSrc` is what "update the image data" selected, a microtask
+  after the change that ran it** (HTML 4.8.4.3.4; `__imageUpdate`,
+  `imageSelected`). The host tells the page's realm of each relevant
+  mutation (4.8.4.3.8) as it happens (`_imageUpdateOwed`), and the realm
+  holds what `currentSrc` last read until a microtask of its own, queued
+  then, reads it again: so a page's microtask queued after the change finds
+  the new URL, and one queued before it the old. A `src` the store has, and
+  no `src` at all, are told at once, as the update sets them before it
+  awaits a stable state. **Anything new that is a relevant mutation of an
+  `<img>` calls `_imageUpdateOwed` beside its `askImage`**, and a child put
+  into or taken out of a `<picture>` is one for the `<img>`s it changes
+  (`_pictureMutated`): an `<img>` that comes or goes, and every `<img>`
+  after a `<source>` that does. What is selected is HTML's, the URL while
+  it is on its way as Firefox has it, but for a lazy image that waits for
+  the viewport, which reads `''` as in Chrome, since its request is not
+  made.
 - **A `<link rel=preload>` a script puts in is asked for, to hear `load` or
   `error`** (`_preloadLink`), and for no more: what it fetched goes through the
   network's cache to whatever asks next. `as=style`, `image`, `script` and
@@ -7117,7 +7133,7 @@ closes a way out a DOM binding opens by accident:
   source `ImageSources` chose, which carry the mode, and never by its `src`,
   or it reads another request's answer. And **a key with a mode in it never
   reaches a host or a page**: the store asks for the URL with `cors`, and
-  `imageState` answers `currentSrc` without it.
+  `imageSelected` answers `currentSrc` without it.
   **A `url()`'s request URL modifiers ride in the same key**
   (`requestKeyed`): its CORS mode, its referrer policy and its integrity
   metadata, each after a mark of its own, which the store asks the host by
