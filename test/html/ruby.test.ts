@@ -275,6 +275,24 @@ metric('auto marks Chinese under its text, and Japanese over it', async () => {
   assert.equal(below('ja'), false);
 });
 
+test('a ruby with nothing in it makes no line, and what is positioned in it stands at the line it would have been on', async () => {
+  // a column is the atomic stand-in for the inline boxes of CSS Ruby, so
+  // one that came to nothing holds no line, as an empty inline box does
+  // not (WPT's contain-paint-005 and -006); one with text in it does
+  const { node } = await render(
+    '<style>body{margin:0;font:20px/1 sans-serif}' +
+      'rb::after{content:"x";position:absolute}</style>' +
+      '<div id="empty"><ruby><rb></rb></ruby></div>' +
+      '<div id="full"><ruby><rb>x</rb></ruby></div>',
+  );
+  const el = view(node);
+  assert.equal(boxIn(el, 'empty').height, 0);
+  assert.equal(boxIn(el, 'full').height, 20);
+  // and its column, which the `::after` is placed from, at the div's top
+  const column = columnsIn(boxIn(el, 'empty'))[0];
+  assert.equal(column.y, boxIn(el, 'empty').y);
+});
+
 test('text-emphasis sets its style and its colour, in either order', async () => {
   const { node } = await render(
     '<p id=a style="text-emphasis: red open triangle">x</p><p id=b style="text-emphasis: none">y</p>',
