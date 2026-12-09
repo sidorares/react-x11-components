@@ -1641,6 +1641,48 @@ test('another origin is a number: a frame with no script of its own stays out of
   assert.equal(await s.until('attacked'), 'true []');
 });
 
+test("another origin is a number: a frame behind a parent of another origin gets nothing of the top through top, whatever it replaces, where one of the top's origin finds its global by the same reach", async () => {
+  // what `top` is behind a parent of another origin is the host's to say
+  // (`ScriptRunner.linkTop`): a frame of the top's origin-domain is handed
+  // its global, and any other a window that posts to it by number
+  const s = await scene(
+    page(`
+      ${VICTIM}
+      const f = document.createElement('iframe');
+      f.src = '${PROVIDER}between';
+      document.body.append(f);
+    `),
+    {
+      [`${PROVIDER}between`]: page(`
+        for (const src of ['${APP}own', 'https://third.test/other']) {
+          const f = document.createElement('iframe');
+          f.src = src;
+          document.body.append(f);
+        }
+      `),
+      [`${APP}own`]: page(STEAL('top', 'console.log')),
+      ['https://third.test/other']: page(STEAL('top', 'console.log')),
+    },
+    { popups: { unblocked: true } },
+  );
+  const own = `[frame ${PROVIDER}between] [frame ${APP}own]`;
+  const other = `[frame ${PROVIDER}between] [frame https://third.test/other]`;
+  // the control: the same reach finds the top's global and its document
+  const found = JSON.parse(
+    (await s.until(`${own} attacked`)).replace(/^(true|false) /, ''),
+  ) as string[];
+  assert.ok(
+    found.includes('plain:global') && found.includes('plain:title'),
+    found.join(','),
+  );
+  const theirs = await s.until(`${other} attacked`);
+  assert.ok(/^(true|false) \[\]$/.test(theirs), theirs);
+  assert.ok(
+    !s.logs.some((l) => l.startsWith(other) && l.includes('victim-')),
+    s.logs.join('\n'),
+  );
+});
+
 /** A frame of the page's site, on another host: another origin, which
  *  `document.domain` can make of one origin-domain with the page. */
 const SUB = 'https://www.app.test/';
