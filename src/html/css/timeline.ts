@@ -1184,6 +1184,34 @@ export class AnimationTimeline {
     return out;
   }
 
+  /**
+   * Whether anything an element's animations make of it, or its
+   * pseudo-elements', can have moved at the time the styles are computed
+   * at (`now`): one is due (its `next` is not after it), a script changed
+   * one, or a page sought one. Each says when it next changes as it is
+   * sampled, so where none is due its style comes out as the last sample
+   * left it, and a build need not ask it again. A page's task holds the
+   * clock (`holdAnimationClock`), and a script that forces a layout fifty
+   * times in one, as Speedometer's NewsSite steps do, had every link a
+   * transition ran on styled again at each, at the same time. One on a
+   * scroll's timeline is always due.
+   */
+  due(el: object): boolean {
+    if (this._sought.size && this._sought.has(el)) return true;
+    const now = this.now;
+    for (const all of [this._targets, this._transitions, this._scripts]) {
+      const targets = all.get(el);
+      if (!targets) continue;
+      for (const target of targets.values()) {
+        if (target.next <= now) return true;
+        // one on a scroll's timeline moves as the scroll does, which no
+        // `next` says
+        if ((target as Target).scrolled) return true;
+      }
+    }
+    return false;
+  }
+
   /** When an animation next changes, on the timeline; null where none
    *  will without a style change. One `skip` names is not counted
    *  (`live`). */

@@ -6760,7 +6760,7 @@ export class HtmlViewNode extends Node {
                 this._animating()
                   ? new Set([
                       ...seeds,
-                      ...this._animationReach(this._tree!).reach,
+                      ...this._animationReach(this._tree!, false).reach,
                     ])
                   : seeds,
                 always,
@@ -16311,7 +16311,13 @@ export class HtmlViewNode extends Node {
    * `display: none` now — has no animation, but for one in a subtree
    * `content-visibility` skips, which is displayed.
    */
-  private _animationReach(tree: BoxTree): {
+  private _animationReach(
+    tree: BoxTree,
+    /** Whether an element none of whose animations is due (`due`) is
+     *  reached too: not by a build, whose styles are where the last sample
+     *  left them, at the clock the build is at. */
+    notDue = true,
+  ): {
     reach: Set<Element>;
     generated: boolean;
   } {
@@ -16329,6 +16335,7 @@ export class HtmlViewNode extends Node {
         this._timeline.dropScripts(element);
         continue;
       }
+      if (!notDue && !this._timeline.due(element)) continue;
       generated ||= pseudo;
       // and, where what changes is not inherited, the children that take
       // a property of theirs as `inherit` (`INHERITS_EXPLICITLY`), down
