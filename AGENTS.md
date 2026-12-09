@@ -4387,9 +4387,13 @@ which starved its `<video>` of frames. Five things keep it to the bars, and
 
 - **A refresh keeps the scan where no change is to what it reads**
   (`HtmlSource.touch`'s `changes`, `changesFacts`): an attribute of an
-  element the scan reads none of, and a text in no `<style>` or `<title>`.
+  element the scan reads none of, an `<input>`'s but its `type` and its
+  `src`, a text in no `<style>` or `<title>`, and a child put in or taken
+  out that holds nothing the scan reads (`holdsFacts`) — a list a script
+  fills a row at a time, and a checkbox ticked, scanned the whole document
+  at each, a sixth of what Speedometer's TodoMVC steps took.
   **Anything new `scanElements` reads joins `FACT_TAGS`**, or what reads it
-  in `changesFacts`.
+  in `changesFacts` and `holdsFacts`.
 - **`boundsAfterMove` works out whole a box around what moved whose bounds
   are not what it holds** (`boundsNotHeld`: a matrix, a filter, a clip
   path), and goes on up from it, where it gave up and the tree was walked.

@@ -234,6 +234,55 @@ test('the document reports its stylesheets, scripts and resources in one pass', 
   assert.strictEqual(facts.resources.length, 2);
 });
 
+test('a row put in or taken out keeps the scan, and one that holds what it reads does not', () => {
+  // a list a page's script fills a row at a time scanned the whole
+  // document at each row (TodoMVC's, Speedometer's)
+  const source = new HtmlSource();
+  source.setSource(
+    '<style>li{color:red}</style><ul id="list"><li>one</li></ul>',
+    true,
+  );
+  const list = source.document.children.find(
+    (n): n is Element => (n as Element).attribs?.id === 'list',
+  )!;
+  const put = (child: Element): void => {
+    appendChild(list, child);
+    source.touch(true, [
+      {
+        type: 'childList',
+        target: list,
+        addedNodes: [child],
+        removedNodes: [],
+      },
+    ]);
+  };
+  const facts = source.facts();
+  put(createElement('li', {}, [createElement('span')]));
+  assert.strictEqual(source.facts(), facts, 'a row of nothing it reads');
+  const img = createElement('img', { src: 'x.png' });
+  put(createElement('li', {}, [img]));
+  const after = source.facts();
+  assert.notStrictEqual(after, facts, 'a row with an image in it');
+  assert.ok(after.resources.includes(img));
+  put(createElement('style', {}, []));
+  assert.strictEqual(source.facts().sheets.length, 2, 'a sheet put in');
+  // and a checkbox ticked, which is no image button
+  const box = createElement('input', { type: 'checkbox' });
+  put(box);
+  const ticked = source.facts();
+  const tell = (name: string): void =>
+    source.touch(true, [
+      { type: 'attributes', target: box, attributeName: name },
+    ]);
+  box.attribs.checked = '';
+  tell('checked');
+  assert.strictEqual(source.facts(), ticked, 'a checkbox ticked');
+  box.attribs.type = 'image';
+  box.attribs.src = 'b.png';
+  tell('type');
+  assert.ok(source.facts().resources.includes(box), 'an image button');
+});
+
 test("a <template>'s content is none of the document's: no sheet, script, resource, title or base", () => {
   // an inert fragment (HTML 4.12.3), out of the document until a script
   // stamps it in; the walk goes on past it
