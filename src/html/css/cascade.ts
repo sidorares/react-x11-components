@@ -260,6 +260,7 @@ import {
   substitute,
   resolveIdentFunctions,
   substituteIn,
+  customReadsOf,
   validVars,
 } from './vars.js';
 import type { IfEnvironment, Registration } from './vars.js';
@@ -12765,9 +12766,24 @@ export class Cascade {
       // noted for the declaration as well, since one applied again once
       // the properties have come to their initial values finds no unit
       let noted = UNIT_CYCLES.get(style);
-      const cyclic =
-        this._unitCycle(d, style.custom, !!ctx.rootElement) ??
-        (noted?.get(d.prop)?.size ? [...noted.get(d.prop)!] : null);
+      const root = !!ctx.rootElement;
+      let cyclic = this._unitCycle(d.prop, d.value, style.custom, root);
+      // what the names written say it could read, held to what it reads:
+      // an `attr()` reads what its attribute holds, and a fallback is read
+      // only where it is taken
+      if ((cyclic || ATTR_IN.test(d.value)) && style.custom) {
+        const env = this._declarationEnv(d, parentStyle);
+        const read = customReadsOf(d.value, style.custom, env);
+        cyclic = read.size
+          ? this._unitCycle(
+              d.prop,
+              [...read].map((name) => `var(${name})`).join(' '),
+              style.custom,
+              root,
+            )
+          : null;
+      }
+      cyclic ??= noted?.get(d.prop)?.size ? [...noted.get(d.prop)!] : null;
       if (cyclic) {
         if (!noted) UNIT_CYCLES.set(style, (noted = new Map()));
         let names = noted.get(d.prop);
@@ -12793,26 +12809,11 @@ export class Cascade {
       if (OFFSET_PATH_SET.has(d.prop)) computeOffsetShape(style, ctx);
       return;
     }
-    let env = hasInherit(d.value)
-      ? this._inheritEnv(parentStyle, d.prop)
-      : this._ifEnv;
-    if (ATTR_IN.test(d.value)) {
-      env = {
-        ...env,
-        attribute: this._attributeOf,
-        property: env.property ?? standardName(d.prop),
-        randomsEarly: { n: 0 },
-      };
-    }
-    if (hasRandomItem(d.value)) {
-      env = {
-        ...env,
-        property: env.property ?? standardName(d.prop),
-        randomItem: this._randomItem,
-        randomItems: { n: 0 },
-      };
-    }
-    let value = substituteIn(d.value, style.custom, env);
+    let value = substituteIn(
+      d.value,
+      style.custom,
+      this._declarationEnv(d, parentStyle),
+    );
     // after the `var()`s, so one that brings a tree-counting function in
     // counts the element that reads it and not the one that set it
     if (value !== null && hasTreeCounting(value)) value = this._counted(value);
@@ -12845,6 +12846,35 @@ export class Cascade {
     if (OFFSET_PATH_SET.has(d.prop)) computeOffsetShape(style, ctx);
   }
 
+  /** What a declaration's `var()`s, `attr()`s and the rest are
+   *  substituted in: the parent's for an `inherit()`, the element's
+   *  attributes for an `attr()`, and a count of its randoms. */
+  private _declarationEnv(
+    d: Declaration,
+    parentStyle: ComputedStyle,
+  ): IfEnvironment {
+    let env = hasInherit(d.value)
+      ? this._inheritEnv(parentStyle, d.prop)
+      : this._ifEnv;
+    if (ATTR_IN.test(d.value)) {
+      env = {
+        ...env,
+        attribute: this._attributeOf,
+        property: env.property ?? standardName(d.prop),
+        randomsEarly: { n: 0 },
+      };
+    }
+    if (hasRandomItem(d.value)) {
+      env = {
+        ...env,
+        property: env.property ?? standardName(d.prop),
+        randomItem: this._randomItem,
+        randomItems: { n: 0 },
+      };
+    }
+    return env;
+  }
+
   /**
    * The custom properties a `font-size`, a `font` or a `line-height` reads
    * that are in a cycle with it (CSS Properties and Values 1, 2.5), a
@@ -12856,7 +12886,8 @@ export class Cascade {
    * that inherits a computed value holds none of the units. Null for none.
    */
   private _unitCycle(
-    d: Declaration,
+    prop: string,
+    text: string,
     custom: CustomProps | null,
     root: boolean,
   ): string[] | null {
@@ -12867,7 +12898,7 @@ export class Cascade {
     const valueOf = (name: string): string | undefined =>
       declared?.get(name) ?? custom.get(name);
     const units =
-      d.prop === 'line-height'
+      prop === 'line-height'
         ? root
           ? LINE_CYCLE_ROOT
           : LINE_CYCLE
@@ -12933,7 +12964,7 @@ export class Cascade {
         if (value !== undefined) walk(value, seen);
       }
     };
-    walk(d.value, new Set());
+    walk(text, new Set());
     return out;
   }
 
