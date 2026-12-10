@@ -2038,9 +2038,12 @@ function multiscriptsContent(
     offset += wide;
   }
   placed.push({ box: kids[0], m: base, at: offset, up: 0 });
+  // the `<mprescripts>` at the base's start edge, on its baseline, taking
+  // no room, as every engine places it (WPT's subsup-6): after the base, it
+  // was where the first postscript is
   if (prescriptsAt > 0) {
     const m = layoutChild(kids[prescriptsAt], ctx, avail, null);
-    placed.push({ box: kids[prescriptsAt], m, at: offset + base.width, up: 0 });
+    placed.push({ box: kids[prescriptsAt], m, at: offset, up: 0 });
   }
   offset += base.width;
   let width = offset;
