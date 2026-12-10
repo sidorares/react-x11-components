@@ -1451,6 +1451,11 @@ export interface BoxTree {
    *  in such a box's layer (`brokenZIndex`, paint.ts). A box a restyle in
    *  place gives a `z-index` stays positioned, so the flag covers it. */
   positionedInline: boolean;
+  /** Whether a box of it is a `::scroll-button()`, which the element view
+   *  works the state of out after each layout (`_noteScrollButtons`): the
+   *  UA's sheet styles one in every document, and a walk of the tree after
+   *  every layout found none in nearly all of them. */
+  scrollButtons?: boolean;
   /** Whether any box has an `anchor-name`: where none has, no positioned
    *  box looks for an anchor (`layoutPositioned`). */
   anchors: boolean;
@@ -1704,6 +1709,7 @@ interface SubtreeBuild {
     | 'tilted'
     | 'readingFlow'
     | 'positionedInline'
+    | 'scrollButtons'
     | 'anchors'
     | 'negative'
     | 'trims'
@@ -2668,6 +2674,7 @@ export function buildSubtrees(
     tilted: flag('tilted'),
     readingFlow: flag('readingFlow'),
     positionedInline: flag('positionedInline'),
+    scrollButtons: flag('scrollButtons'),
     anchors: flag('anchors'),
     negative: flag('negative'),
     trims: flag('trims'),
@@ -3853,6 +3860,7 @@ class Builder {
   private _turnBack = new Map<Box, ComputedStyle['writingMode']>();
   private _readingFlow = false;
   private _positionedInline = false;
+  private _scrollButtonsMade = false;
   private _anchors = false;
   private _trims = false;
   private _negative = false;
@@ -4281,6 +4289,7 @@ class Builder {
         tilted: this._tilted,
         readingFlow: this._readingFlow,
         positionedInline: this._positionedInline,
+        scrollButtons: this._scrollButtonsMade,
         anchors: this._anchors,
         negative: this._negative,
         trims: this._trims,
@@ -4371,6 +4380,7 @@ class Builder {
       ...(this._quirks && { quirks: true }),
       readingFlow: this._readingFlow || rootStyle.readingFlow !== 'normal',
       positionedInline: this._positionedInline,
+      scrollButtons: this._scrollButtonsMade,
       anchors: this._anchors || rootStyle.anchorNames !== null,
       negative: this._negative,
       trims: this._trims,
@@ -5512,6 +5522,7 @@ class Builder {
         buttonStyle,
       );
       button.pseudo = 'scroll-button';
+      this._scrollButtonsMade = true;
       GENERATED_FROM.set(button, el);
       into.append(button);
       placeInFlow(button, buttonStyle, into);

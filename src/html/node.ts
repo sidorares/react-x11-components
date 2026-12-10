@@ -40,7 +40,7 @@ import { INTRINSIC_AUTO, REMEMBERING, forget } from './layout/remembered.js';
 import { rememberSize } from './layout/block.js';
 import { connected as elementConnected } from './layout/boxes.js';
 import { mathTableOf } from './math-table.js';
-import { isMathMLElement, topLayerOf } from './dom.js';
+import { isMathMLElement, modalBlockerOf, topLayerOf } from './dom.js';
 import { repaintWatch } from './repaint-watch.js';
 import { setNativeApp } from './native-canvas.js';
 import {
@@ -1968,6 +1968,13 @@ export class HtmlViewNode extends Node {
   /** The faces `_warmFaces` has asked the font matcher for, and of which
    *  fonts. */
   private _warmedFaces = new Set<string>();
+  /** The focusables the last report of the stops found, which the next
+   *  tree's are found from (`focusCandidates`). */
+  private _candidates: Candidates | null = null;
+  /** The text styles whose faces were asked for already, by the object: a
+   *  build keeps most of a tree's styles, and making each a key again was
+   *  a walk of every style at every build. */
+  private _warmedStyles = new WeakSet<ComputedStyle>();
   private _warmedFor: unknown = null;
   /** How stale the boxes are, read and set through `_stale`. */
   private _staleness: Stale = Stale.Everything;
@@ -5134,9 +5141,12 @@ export class HtmlViewNode extends Node {
     if (this._warmedFor !== fonts) {
       this._warmedFor = fonts;
       this._warmedFaces.clear();
+      this._warmedStyles = new WeakSet();
     }
     let faces: Map<string, { weight: number; style: string }[]> | null = null;
     for (const style of tree.textStyles) {
+      if (this._warmedStyles.has(style)) continue;
+      this._warmedStyles.add(style);
       const key = `${style.fontFamily}|${style.fontWeight}|${style.fontStyle}`;
       if (this._warmedFaces.has(key)) continue;
       this._warmedFaces.add(key);
@@ -10020,7 +10030,9 @@ export class HtmlViewNode extends Node {
     const tree = this._tree;
     const report = this._props().onFocusStops;
     if (!tree || !report) return;
-    let { stops: all, boxes } = focusCandidates(tree);
+    const candidates = focusCandidates(tree, this._candidates);
+    this._candidates = candidates;
+    let { stops: all, boxes } = candidates;
     // in the order a container's `reading-flow` reads its items in, where
     // one does, which is layout's to say
     if (tree.readingFlow) ({ stops: all, boxes } = inReadingOrder(all, boxes));
@@ -14869,7 +14881,7 @@ export class HtmlViewNode extends Node {
    */
   private _noteScrollButtons(): void {
     const tree = this._tree;
-    if (!tree || !this._cascade?.hasScrollButtons) return;
+    if (!tree?.scrollButtons || !this._cascade?.hasScrollButtons) return;
     const hosts = new Set<Element>();
     const walk = (box: Box): void => {
       for (const child of box.children) {
@@ -25773,29 +25785,67 @@ interface Candidates {
   stops: FocusStop[];
   boxes: Box[];
   byElement: Map<Element, Box>;
+  /** The modal dialog that blocked the document as these were found. */
+  blocker: Element | null;
+  /** What each focusable box came to: its stop, or null where it is
+   *  inert. */
+  answers: Map<Box, FocusStop | null>;
 }
 
 const CANDIDATES = new WeakMap<BoxTree, Candidates>();
 
-function focusCandidates(tree: BoxTree): Candidates {
+/**
+ * A tree's focusables, found once a tree. A box a subtree build kept takes
+ * whether it is inert from what `before`, the last tree's, found of it,
+ * where the same dialog blocks the document: its element is the one it
+ * was, and what is around it in the flat tree is, since a change there
+ * builds what it holds again. Whether it is tabbable is read again, since a
+ * `tabindex` changes it with no build (`_restyleChanged`). Found again, a
+ * menu shown at the top of a page of links asked every link whether it was
+ * inert.
+ */
+function focusCandidates(
+  tree: BoxTree,
+  before: Candidates | null = null,
+): Candidates {
   let found = CANDIDATES.get(tree);
   if (found) return found;
-  found = { stops: [], boxes: [], byElement: new Map() };
+  const any = tree.focusables[0]?.el;
+  const blocker = any ? modalBlockerOf(any) : null;
+  const kept = before && before.blocker === blocker ? before.answers : null;
+  found = {
+    stops: [],
+    boxes: [],
+    byElement: new Map(),
+    blocker,
+    answers: new Map(),
+  };
   // one test for all of them, which keeps what it worked out: asked of each
   // apart, every focusable walked to the root, and a page of controls
   // (TodoMVC's hundred rows, each a checkbox and a button) walked it a
   // control at every build
-  const inert = inertTest();
+  let inert: ((el: Element) => boolean) | null = null;
   for (const box of tree.focusables) {
     const el = box.el;
-    if (!el || found.byElement.has(el) || inert(el)) continue;
+    if (!el || found.byElement.has(el)) continue;
+    let stop = kept?.get(box);
+    if (stop) {
+      const tabbable = isTabbable(el);
+      if (stop.tabbable !== tabbable) stop = { ...stop, tabbable };
+    } else if (stop === undefined) {
+      stop = (inert ??= inertTest())(el)
+        ? null
+        : {
+            element: el,
+            tabbable: isTabbable(el),
+            widget: box.kind === 'replaced' && WIDGETS.has(box.replaced),
+          };
+    }
+    found.answers.set(box, stop);
+    if (!stop) continue;
     found.byElement.set(el, box);
     found.boxes.push(box);
-    found.stops.push({
-      element: el,
-      tabbable: isTabbable(el),
-      widget: box.kind === 'replaced' && WIDGETS.has(box.replaced),
-    });
+    found.stops.push(stop);
   }
   CANDIDATES.set(tree, found);
   return found;
