@@ -2820,15 +2820,17 @@ function slowLayouts(
   times = 1,
   spend: (ms: number) => void = spin,
 ): () => void {
-  const node = view as unknown as { _update(target: number): void };
+  const node = view as unknown as {
+    _update(target: number, boxesOnly?: boolean): void;
+  };
   const update = node._update;
   let left = times;
-  node._update = function (this: unknown, target: number) {
+  node._update = function (this: unknown, target: number, boxesOnly?: boolean) {
     if (left > 0) {
       left -= 1;
       spend(ms);
     }
-    return update.call(this, target);
+    return update.call(this, target, boxesOnly);
   };
   return () => void (left = 0);
 }
@@ -12391,6 +12393,100 @@ test('focus() leaves the focus where it was on what is not rendered, but for wha
   );
 });
 
+test('focus() styles and builds what changed and lays nothing out: the layout is owed to the end of the task, once, whatever how many times the page focuses', async () => {
+  // Being rendered is a question of style and boxes (HTML 6.6.2), as a
+  // browser updates its style and layout tree for a focus() and lays out
+  // nothing. jQuery's TodoMVC fills its list with `.html()` and focuses its
+  // field at every render, and each laid out the whole list: half of what
+  // its Speedometer steps took
+  const doc = await hosted(
+    '<p id="out">-</p><input id="field"><ul id="list"></ul>' +
+      '<button id="gone" hidden>g</button>',
+  );
+  await settle();
+  // focused already, as a TodoMVC's field is from its first render: a focus
+  // that moves brings its element into view, which is a layout
+  doc.run('document.getElementById("field").focus();');
+  await settle();
+  const view = doc.view as unknown as {
+    _update(target: number, boxesOnly?: boolean): void;
+  };
+  const update = view._update;
+  const calls: boolean[] = [];
+  view._update = function (this: unknown, target: number, boxesOnly?: boolean) {
+    calls.push(!!boxesOnly);
+    update.call(this, target, boxesOnly);
+  };
+  doc.run(
+    'var list = document.getElementById("list"), field = document.getElementById("field");' +
+      'var r = [];' +
+      'for (var i = 0; i < 20; i += 1) {' +
+      '  list.innerHTML += "<li>row " + i + "</li>";' +
+      '  field.focus();' +
+      '}' +
+      'document.getElementById("gone").focus();' +
+      'r.push(document.activeElement.id, list.children.length);' +
+      'document.getElementById("out").textContent = r.join(" ");',
+  );
+  const during = calls.slice();
+  await settle();
+  view._update = update;
+  assert.equal(doc.text('out'), 'field 20', doc.logs.join('\n'));
+  assert.ok(during.length >= 20, 'each focus() brings the boxes up to date');
+  assert.ok(
+    during.every((only) => only),
+    'and none of them lays the document out',
+  );
+  assert.ok(
+    calls.length > during.length && !calls[during.length],
+    'the layout comes once the task is over',
+  );
+  // and laid out as a whole layout from the start would lay it out
+  const rect = doc.view.elementRect(findById(doc.view.document, 'list')!);
+  assert.ok(rect && rect.height > 0, 'the list is laid out');
+});
+
+test('a caret moved by an edit the frame is to lay out is repainted once it is laid out, and moves lay nothing out', async () => {
+  // TipTap moves its caret at every edit of a step, and each move laid the
+  // book out to place the caret, where the build was owed to the frame
+  const doc = await hosted('<div id="e" contenteditable>abc</div>');
+  await settle();
+  doc.run(
+    'var e = document.getElementById("e"); e.focus();' +
+      'getSelection().collapse(e.firstChild, 3);',
+  );
+  await settle();
+  const view = doc.view as unknown as {
+    _update(target: number, boxesOnly?: boolean): void;
+    _caretDrawn: { x: number } | null;
+  };
+  const before = view._caretDrawn;
+  assert.ok(before, 'the caret is drawn');
+  const update = view._update;
+  let laid = 0;
+  view._update = function (this: unknown, target: number, boxesOnly?: boolean) {
+    if (!boxesOnly) laid += 1;
+    update.call(this, target, boxesOnly);
+  };
+  // as ProseMirror edits: the text, and the selection after it
+  doc.run(
+    'var t = document.getElementById("e").firstChild;' +
+      'for (var i = 0; i < 10; i += 1) {' +
+      '  t.data += "x"; getSelection().collapse(t, t.length);' +
+      '}',
+  );
+  const during = laid;
+  await settle();
+  view._update = update;
+  assert.equal(during, 0, 'no move laid the document out');
+  assert.ok(laid > 0, 'the frame did');
+  const after = view._caretDrawn;
+  assert.ok(
+    after && after.x > before.x,
+    'and the caret is drawn where it went',
+  );
+});
+
 test("a worker's time starts with it, after its page's, where both read the process's clock", async () => {
   const doc = await hosted(
     `<p id="out"></p><script>
@@ -19820,16 +19916,16 @@ test('a page that asks document.fonts about each face it adds styles nothing for
   );
   await settle();
   const view = doc.view as unknown as {
-    _update(width: number): void;
+    _update(width: number, boxesOnly?: boolean): void;
     fontFaces(): unknown[];
   };
   const update = view._update;
   const fontFaces = view.fontFaces;
   let updates = 0;
   let reads = 0;
-  view._update = function (this: unknown, width: number) {
+  view._update = function (this: unknown, width: number, boxesOnly?: boolean) {
     updates += 1;
-    update.call(this, width);
+    update.call(this, width, boxesOnly);
   };
   view.fontFaces = function (this: unknown) {
     reads += 1;

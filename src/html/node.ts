@@ -6243,6 +6243,52 @@ export class HtmlViewNode extends Node {
    * document finds. Reported once for each thing that went wrong, and tried
    * again only when something changes, or the width does.
    */
+  /** A build that left its layout owed (`_prepareBoxes`), and what it said
+   *  of how it was made: null where the boxes are laid out. */
+  private _unlaid: { builtApart: boolean; wasLaidAt: number } | null = null;
+
+  /** Whether the layout `_unlaid` owes is asked for already. */
+  private _unlaidAsked = false;
+
+  /** The layout a build that left it owed owes, at the end of the turn. */
+  private _layOutUnlaid(): void {
+    if (this._unlaidAsked) return;
+    this._unlaidAsked = true;
+    const go = (): void => {
+      this._unlaidAsked = false;
+      if (this._unlaid && !this.destroyed) this._prepare(this.abs.width || 1);
+    };
+    if (timers.queueMicrotask) timers.queueMicrotask(go);
+    else void Promise.resolve().then(go);
+  }
+
+  /**
+   * Bring the styles and the boxes up to date, and leave a layout owed
+   * where only that is left (`_update`'s `boxesOnly`): for a read that asks
+   * what is styled and built and nothing of where it is. The compared
+   * build owed to the frame stays owed, to the layout that claims it.
+   */
+  private _prepareBoxes(width: number): void {
+    // held aside, so that nothing in the build asks for it to be made and
+    // laid out (`_stale`), and put back where the layout is still owed
+    const compared = this._compared;
+    this._compared = null;
+    const target = Math.max(1, Math.floor(width));
+    this._followScale();
+    if (this._failedAt === target && this._staleness === Stale.Nothing) {
+      if (compared) this._claimCompared(compared);
+      return;
+    }
+    try {
+      this._counted(() => this._update(target, true));
+      this._failedAt = -1;
+    } catch (error) {
+      this._fail(error, target);
+    }
+    if (compared && this._unlaid && !this._compared) this._compared = compared;
+    else if (compared) this._claimCompared(compared);
+  }
+
   private _prepare(width: number): void {
     // a compared build owed to the frame is this build (`_buildCompared`),
     // and claims what it changed once it is made
@@ -6252,6 +6298,7 @@ export class HtmlViewNode extends Node {
     this._followScale();
     if (this._failedAt === target && this._stale === Stale.Nothing) {
       if (compared) this._claimCompared(compared);
+      this._caretOwed = false;
       return;
     }
     try {
@@ -6261,6 +6308,10 @@ export class HtmlViewNode extends Node {
       this._fail(error, target);
     }
     if (compared) this._claimCompared(compared);
+    if (this._caretOwed && !this._compared) {
+      this._caretOwed = false;
+      this._repaintCaret();
+    }
     this._lifecycle();
     this._seekTargetText();
   }
@@ -6622,7 +6673,7 @@ export class HtmlViewNode extends Node {
     );
   }
 
-  private _update(target: number): void {
+  private _update(target: number, boxesOnly = false): void {
     // the app that draws, before the page's scripts ask whether a canvas may
     // be drawn on its native context
     setNativeApp(this.app);
@@ -6952,14 +7003,21 @@ export class HtmlViewNode extends Node {
      *  change reached, and the width the document was laid out at before. */
     let builtApart = false;
     let wasLaidAt = -2;
+    // what a build that left its layout owed (`_prepareBoxes`) said of how
+    // it was made, which the layout it owed reads
+    const carried = this._unlaid;
+    this._unlaid = null;
     // what the passes below move down their floats starts from the top
     beginForward();
     /** The elements the last pass's container queries answered otherwise
      *  for (`DESCENDING_PASSES`). */
     let lastQueried: Set<Element> | null = null;
     for (let pass = 0; ; pass += 1) {
-      builtApart = false;
+      builtApart = pass === 0 && !!carried?.builtApart;
+      if (pass === 0 && carried) wasLaidAt = carried.wasLaidAt;
+      let built = false;
       if (this._stale >= Stale.Boxes || !this._tree) {
+        built = true;
         const look = this._deviceLook();
         // A build a pointer move asked for styles the elements the move
         // reached, and takes every other element's from the tree it replaces
@@ -7130,6 +7188,23 @@ export class HtmlViewNode extends Node {
         (this._laidOutWidth !== target ||
           viewportMoved ||
           this._stale >= Stale.Layout);
+      // A read that asks only what is styled and built — whether an element
+      // is being rendered, for a `focus()` — leaves the layout owed, as a
+      // browser updates its style and layout tree for one and lays out
+      // nothing: jQuery's TodoMVC focuses its field at every render, and
+      // each laid out the whole list. Not where a container query answers
+      // a style from a layout. Laid out once the turn is over
+      // (`_layOutUnlaid`), so nothing outside it ever finds boxes with no
+      // place: a press, a paint, core's text accessors.
+      if (boxesOnly && laysOut && pass === 0 && !cascade.readsContainers) {
+        this._unlaid = built
+          ? { builtApart, wasLaidAt }
+          : (carried ?? { builtApart: false, wasLaidAt: -2 });
+        if (this._stale > Stale.Layout) this._stale = Stale.Layout;
+        if (askShapes.size) this._askShapes(askShapes);
+        this._layOutUnlaid();
+        return;
+      }
       if (this._tree && laysOut) {
         const laidOutAt = this._laidOutWidth;
         if (crossing) this._crossedTree = this._tree;
@@ -10364,7 +10439,9 @@ export class HtmlViewNode extends Node {
   selectPoints(
     points: { sc: AnyNode; so: number; ec: AnyNode; eo: number } | null,
   ): void {
-    this._prepare(this.abs.width || 1);
+    // what a point is in the document's text is the boxes', and where they
+    // are is the frame's: ProseMirror sets the selection at every edit
+    this._prepareBoxes(this.abs.width || 1);
     const tree = this._tree;
     // the selection is the surface's around the document, `<Html>`'s
     // selectable box, which this is a part of
@@ -10490,6 +10567,10 @@ export class HtmlViewNode extends Node {
    *  half, in window pixels: what its next change repaints. */
   private _caretDrawn: Rect | null = null;
 
+  /** Whether the caret is to be repainted once the compared build owed to
+   *  the frame is laid out and claimed (`_repaintCaret`). */
+  private _caretOwed = false;
+
   /** Where the page's selection is collapsed, or null where it is not: a
    *  caret, where an editing host that holds it has the focus. */
   setCaret(point: { node: AnyNode; offset: number } | null): void {
@@ -10549,6 +10630,14 @@ export class HtmlViewNode extends Node {
    * caret then.
    */
   private _repaintCaret(): void {
+    // A compared build owed to the frame claims what it changed once it is
+    // laid out (`_claimCompared`), and the caret is placed after it: asked
+    // here, the build was laid out for the caret's sake, and TipTap moved
+    // its caret at every edit of a step, each a layout of the book.
+    if (this._compared) {
+      this._caretOwed = true;
+      return;
+    }
     const was = this._caretDrawn;
     const now =
       this._caretShown() && this._stale === Stale.Nothing
@@ -19527,9 +19616,13 @@ export class HtmlViewNode extends Node {
     pseudo: 0 | 1 | 2,
   ): boolean {
     const before = this._tree;
+    // a build since the compare began that left its layout owed
+    // (`_unlaid`) is one the compare goes on across: what it compares is
+    // what was drawn, before either
+    const across = !!this._compared && !!this._unlaid;
     if (
       !before ||
-      this._laidOutWidth < 0 ||
+      (this._laidOutWidth < 0 && !across) ||
       this._lifted.size !== 0 ||
       this._shadowsLifted.size !== 0 ||
       this._anyLive() ||
@@ -19567,7 +19660,7 @@ export class HtmlViewNode extends Node {
         width: this._laidOutWidth,
         size: [this._documentWidth, this._documentHeight],
       };
-    } else if (this._compared.before !== before) {
+    } else if (this._compared.before !== before && !across) {
       return false;
     }
     this._invalidate(
@@ -20143,7 +20236,7 @@ export class HtmlViewNode extends Node {
       contentVisibilityAuto?: boolean;
     },
   ): boolean {
-    this._prepare(this.abs.width || 1);
+    this._prepareBoxes(this.abs.width || 1);
     const tree = this._tree;
     const style = this._styledNow(element);
     if (!tree || !style) return false;
