@@ -1136,7 +1136,10 @@ class WeriftTransceiver implements RTCTransceiverLike {
 }
 
 /** The configuration werift is handed for a page's: its certificates
- *  those `generateCertificate` made, by their numbers. */
+ *  those `generateCertificate` made, by their numbers, and with none, one
+ *  of its own, as a browser makes for each connection. werift's default is
+ *  one for the process, so every page's connections had one fingerprint,
+ *  and an answer from another peer read as the same peer's. */
 function configOf(
   request: RTCConnectRequest,
   w: WeriftModule,
@@ -1146,7 +1149,9 @@ function configOf(
     .map((id) => certificates.get(id))
     .filter((c): c is WCertificate => !!c);
   return {
-    ...(chosen.length ? { certificates: chosen } : {}),
+    ...(chosen.length
+      ? { certificates: chosen }
+      : { certificateScope: 'standard' }),
     iceServers: request.iceServers.map((s) => ({
       urls: s.urls,
       ...(s.username !== undefined ? { username: s.username } : {}),

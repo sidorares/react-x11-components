@@ -921,10 +921,24 @@ test('a certificate generateCertificate makes is the one a connection offers', a
     var offer = await pc.createOffer();
     log('offered', offer.sdp.toLowerCase().indexOf('a=fingerprint:' + fp.algorithm + ' ' + fp.value.toLowerCase()) >= 0);
     pc.close();
+    var fingerprintOf = async () => {
+      var other = new RTCPeerConnection();
+      other.addTransceiver('audio');
+      var sdp = (await other.createOffer()).sdp;
+      other.close();
+      return sdp.match(/a=fingerprint:\\S+ (\\S+)/)[1];
+    };
+    var first = await fingerprintOf();
+    var second = await fingerprintOf();
+    log('own', first !== second);
     log('done');
   `);
   assert.ok(logs.includes('certificate|true|true|sha-256'), logs.join('\n'));
   assert.ok(logs.includes('offered|true'), logs.join('\n'));
+  // With none handed in, each connection has a certificate of its own, as
+  // in a browser, and not werift's one for the process: an answer from
+  // another peer then says so by its fingerprint (werift#927).
+  assert.ok(logs.includes('own|true'), logs.join('\n'));
 });
 
 test('a transceiver stopped by a remote offer, or taken away by its rollback, is stopped as WebRTC 1.0 has it', async () => {
