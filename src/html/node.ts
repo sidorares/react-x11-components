@@ -23573,6 +23573,48 @@ export class HtmlViewNode extends Node {
     return '';
   }
 
+  /**
+   * The old state of a cross-document view transition, handed out as the
+   * document goes (CSS View Transitions 2, "outbound post-capture steps"):
+   * the pictures captured, which the view that draws the document shown in
+   * its place takes by the number answered (`transitionInbound`), and this
+   * one no longer has. Null where nothing was captured. What nobody takes
+   * goes once a new document could no longer run it.
+   */
+  transitionOutbound(): number | null {
+    const run = this._vt;
+    if (!run || run.phase !== 'old') return null;
+    this._vt = null;
+    run.timeline.onCssEvent = null;
+    if (run.timer !== null) {
+      animationClock.disarm(run.timer);
+      run.timer = null;
+    }
+    const token = ++handedOutLast;
+    const expiry = animationClock.arm(() => {
+      if (HANDED_OUT.get(token)?.run === run) HANDED_OUT.delete(token);
+      run.dispose();
+    }, HANDED_OUT_MS);
+    HANDED_OUT.set(token, { run, expiry });
+    return token;
+  }
+
+  /** The old state another view handed out (`transitionOutbound`), as
+   *  this one's: its rendering suppressed, drawing the picture held of the
+   *  document that went, until its new state is captured against it. */
+  transitionInbound(token: number): boolean {
+    const handed = HANDED_OUT.get(token);
+    if (!handed) return false;
+    HANDED_OUT.delete(token);
+    animationClock.disarm(handed.expiry);
+    const run = handed.run;
+    if (this._vt) this.transitionEnd(null);
+    this._vt = run;
+    run.timeline.onCssEvent = () => this._oweCssEvents();
+    this.invalidate(true, this, 'animation');
+    return true;
+  }
+
   /** Whether a view transition suppresses the document's rendering (CSS
    *  View Transitions 1, 7.4): its old state captured and its new not yet.
    *  What the document draws is then the picture held of it, no animation
@@ -29071,6 +29113,19 @@ export const animationClock = {
     timers.clearTimeout?.(handle);
   },
 };
+
+/** The old states of cross-document view transitions handed out by the
+ *  views of documents that went (`transitionOutbound`), by number, until
+ *  the view of the document shown in each one's place takes it. */
+const HANDED_OUT = new Map<
+  number,
+  { run: ViewTransitionRun; expiry: unknown }
+>();
+let handedOutLast = 0;
+/** How long one waits to be taken: the four seconds a new document has to
+ *  be revealed in and still run the transition (`INBOUND_TIMEOUT`), and a
+ *  second more. */
+const HANDED_OUT_MS = 5000;
 
 /** How many page tasks are running, nested, and the clock they replaced
  *  (`holdAnimationClock`). */

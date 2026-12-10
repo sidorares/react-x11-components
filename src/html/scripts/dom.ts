@@ -7870,10 +7870,15 @@ export function installDom(
       // that one opted in, was of its origin, captured in time and was
       // not skipped first (CSS View Transitions 2, "resolve inbound
       // cross-document view-transition"); and it opts in itself
-      const params = call('vtInbound');
+      const handed = call('vtInbound');
+      // a frame's document that went is of this one's origin where the
+      // host hands its params on, which it marks: a frame's document has no
+      // session, and its activation no entry it came from to say so
+      const framed = typeof handed === 'string' && handed.startsWith('frame:');
+      const params = framed ? handed.slice('frame:'.length) : handed;
       // and only of its own origin, which a sandbox's opaque one is not
       const types =
-        typeof params === 'string' && navigation.activation?.from
+        typeof params === 'string' && (framed || navigation.activation?.from)
           ? navigationTypes()
           : null;
       if (types && !activeOf(document)) {
@@ -7883,6 +7888,10 @@ export function installDom(
           types,
           params === '0x0' ? null : params,
         );
+      } else if (typeof params === 'string') {
+        // what was handed to it goes, pictures and all, where it starts no
+        // transition with them: a view holding them draws nothing else
+        call('vtEnd', document._id, null);
       }
     } catch {
       viewTransition = null;
@@ -54099,6 +54108,19 @@ export function installDom(
           destination,
           apiEntryOf(s, currentOf(s)),
           type,
+        );
+      }
+    } else if (swap.frame === true && swap.url) {
+      // a frame's document, which no session says the next of: the page
+      // around it says what the frame shows in its place, and an entry of
+      // no list stands for it where it is of this document's origin
+      const to = seedEntry(swap, false);
+      if (entryOrigin(to) === entryOrigin(currentOf(s))) {
+        activation = new NavigationActivation(
+          TOKEN,
+          looseEntryOf(s, to),
+          apiEntryOf(s, currentOf(s)),
+          str(swap.type) || 'push',
         );
       }
     }

@@ -2080,6 +2080,9 @@ export function makeHtmlHandle(
       nodeRef.current?.cssKeyframesOf(element, pseudo, name) ?? null,
     transitionCaptureOld: (scope) =>
       nodeRef.current?.transitionCaptureOld(scope) ?? '',
+    transitionOutbound: () => nodeRef.current?.transitionOutbound() ?? null,
+    transitionInbound: (token) =>
+      nodeRef.current?.transitionInbound(token) ?? false,
     transitionCaptureNew: (scope) =>
       nodeRef.current?.transitionCaptureNew(scope) ?? '',
     transitionRemaining: (scope) =>
