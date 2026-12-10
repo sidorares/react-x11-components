@@ -2123,3 +2123,40 @@ test('an answer may list a codec supported here that the offer did not, which is
     assert.ok(logs.includes(line), `missing ${line}:\n${logs.join('\n')}`);
   }
 });
+
+test('early media: what the answerer sends on an m-section the offer added is received before the answer is set', async () => {
+  // WPT's rtp-stats-lifetime: the first m-section only sends, so no
+  // description has yet told werift the id of the MID, nor a payload type
+  const logs = await run(`
+    ${CALL}
+    var pc1 = new RTCPeerConnection(), pc2 = new RTCPeerConnection();
+    pc1.addTransceiver('video', { direction: 'sendonly' });
+    await call(pc1, pc2);
+    pc1.addTransceiver('video', { direction: 'recvonly' });
+    await pc1.setLocalDescription();
+    await pc2.setRemoteDescription(pc1.localDescription);
+    var canvas = document.createElement('canvas');
+    canvas.width = 160; canvas.height = 120;
+    document.documentElement.appendChild(canvas);
+    var g = canvas.getContext('2d'), n = 0;
+    var timer = setInterval(function () {
+      n++; g.fillStyle = 'rgb(' + (n * 20 % 255) + ',0,0)'; g.fillRect(0, 0, 160, 120);
+    }, 50);
+    var t = pc2.getTransceivers()[1];
+    await t.sender.replaceTrack(canvas.captureStream().getVideoTracks()[0]);
+    t.direction = 'sendonly';
+    await pc2.setLocalDescription();
+    var end = Date.now() + 15000, got = null;
+    while (!got && Date.now() < end) {
+      got = [...(await pc1.getStats()).values()].find(function (s) { return s.type === 'inbound-rtp'; });
+      if (!got) await new Promise(function (r) { setTimeout(r, 50); });
+    }
+    log('early', pc1.signalingState, got ? got.mid : 'none', got ? got.packetsReceived > 0 : false);
+    clearInterval(timer);
+    pc1.close(); pc2.close();
+    log('done');
+  `);
+  for (const line of ['early|have-local-offer|1|true', 'done']) {
+    assert.ok(logs.includes(line), `missing ${line}:\n${logs.join('\n')}`);
+  }
+});
