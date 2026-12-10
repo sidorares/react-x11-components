@@ -41,7 +41,12 @@ import type {
   SubgridNames,
   WrittenTrack,
 } from '../css/style.js';
-import { CONTAIN_LAYOUT, CONTAIN_PAINT } from '../css/style.js';
+import {
+  CONTAIN_INLINE_SIZE,
+  CONTAIN_LAYOUT,
+  CONTAIN_PAINT,
+  CONTAIN_SIZE,
+} from '../css/style.js';
 import {
   Box,
   GRID_AREA_WIDTH,
@@ -63,6 +68,7 @@ import {
   heightGiven,
   heightInArea,
   heightThroughRatio,
+  intrinsicContained,
   itemsTakeHeight,
   keepLaid,
   laidWholeAround,
@@ -599,7 +605,21 @@ export function layoutGrid(
     return narrowest < widest;
   };
   // a height of the grid's own, which the rows' `repeat()` counts against
-  const definite = percentBaseInside(box);
+  let definite = percentBaseInside(box);
+  // Under size containment, what it comes to with nothing in it (CSS
+  // Containment 2, 3.2): its width is that already, and so is its height,
+  // or its `contain-intrinsic-height`, within its limits, which its items
+  // are then laid out in, their rows' percentages of it. As `auto`, a row
+  // `50%` of a `height: min-content` grid was as tall as what was in it
+  const bare =
+    !sub && contained(box, CONTAIN_SIZE | CONTAIN_INLINE_SIZE)
+      ? emptyGrid(box, contentWidth, definite, ctx)
+      : undefined;
+  if (bare && !Number.isFinite(definite) && contained(box, CONTAIN_SIZE)) {
+    const held =
+      (intrinsicContained(box, 'height') ?? bare.height) + box.verticalExtra;
+    definite = Math.max(0, clampHeight(box, held, held) - box.verticalExtra);
+  }
   // A grid is no narrower at its widest than at its narrowest, which is not
   // given where a height reaches its items: its columns at their narrowest
   // make the rows taller, what wraps there being on more lines, and a ratio
@@ -1036,6 +1056,7 @@ export function layoutGrid(
     atNarrowest,
     mirror: rtl ? mirror : undefined,
     subgridded: sub ? { cols: !!sub.cols, rows: !!sub.rows } : undefined,
+    empty: bare,
     lanes: {
       cols: widths.map((w, i) => [lefts[i], lefts[i] + w]),
       rows: heights.map((h, i) => [tops[i], tops[i] + h]),
@@ -1493,6 +1514,9 @@ function planGrid(
   /** The width its columns' `repeat()` is counted against: `contentWidth`,
    *  but none for a probe of its narrowest. */
   counted = contentWidth,
+  /** Whether this is a plan of no items, for what the grid comes to empty
+   *  (`emptyGrid`), which orders nothing it holds. */
+  bare = false,
 ): Plan {
   const style = box.style;
   for (const child of boxes) {
@@ -1505,7 +1529,7 @@ function planGrid(
     resolveEdges(child, 0);
   }
   // placed, and painted, in `order`
-  inOrder(box, boxes);
+  if (!bare) inOrder(box, boxes);
   // the gaps: a percentage of the grid's content size along them, and of
   // nothing where that is not known yet (CSS Box Alignment 3, 8.3); a
   // subgrid's `normal` is its parent's
@@ -2506,6 +2530,63 @@ export function extent(
 ): number {
   const last = Math.min(sizes.length, from + count) - 1;
   return last < from ? 0 : at[last] + sizes[last] - at[from];
+}
+
+/**
+ * The content size a size-contained grid comes to as though it held no
+ * items (CSS Containment 2, 3.2): its explicit tracks — a `repeat()`
+ * counted as for any grid, an `auto-fit` one's tracks collapsed, as no item
+ * is in them — sized with nothing in them in the room it is laid out in,
+ * and the gaps between. So a column `minmax(50px, 100px)` is 50 at the
+ * grid's narrowest and 100 at its widest, and one its content sizes is
+ * nothing. What it holds is still placed and laid out in the tracks the
+ * grid's own layout sizes with it, as Blink and Gecko lay it out (WPT's
+ * contain-size-grid-003, whose items size an `auto` column the grid is no
+ * wider for).
+ */
+function emptyGrid(
+  box: Box,
+  contentWidth: number,
+  definite: number,
+  ctx: LayoutContext,
+): { width: number; height: number } {
+  const narrowest = ctx.probing && contentWidth === MIN_CONTENT_PROBE;
+  const own = Number.isFinite(definite);
+  const plan = planGrid(
+    box,
+    [],
+    contentWidth,
+    definite,
+    null,
+    narrowest ? NaN : contentWidth,
+    true,
+  );
+  const across = sizeTracks(
+    plan.cols.map((track) => sizing(track, narrowest ? NaN : contentWidth)),
+    [],
+    {
+      available: contentWidth,
+      least: leastWidthInside(box),
+      gap: plan.colGap,
+      stretch: false,
+    },
+  );
+  const down = sizeTracks(
+    plan.rows.map((track) => sizing(track, definite)),
+    [],
+    {
+      available: own ? definite : Infinity,
+      least: own ? 0 : leastHeight(box),
+      gap: plan.rowGap,
+      stretch: false,
+    },
+  );
+  const sum = (sizes: number[], gap: number): number => {
+    let total = gap * Math.max(0, sizes.length - 1);
+    for (const size of sizes) total += size;
+    return total;
+  };
+  return { width: sum(across, plan.colGap), height: sum(down, plan.rowGap) };
 }
 
 /** How wide a grid's tracks come at their narrowest, for a layout of it with
