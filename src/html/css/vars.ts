@@ -324,6 +324,29 @@ export function substituteIn(
  *  in a URL. Where nothing tainted was read, which is every substitution in
  *  a document with no `attr()`, it is `substitute` once; where something
  *  was, it is made again, noting where each tainted value went. */
+/**
+ * The custom properties `value` reads as it is substituted, an `attr()`'s
+ * value's and a fallback's only where it is taken: what a cycle with the
+ * property it is a declaration of is made of (CSS Values 5, 7.3), where
+ * the names written in it say what it could read.
+ */
+export function customReadsOf(
+  value: string,
+  props: CustomProps,
+  env: IfEnvironment | null,
+): Set<string> {
+  const read = new Set<string>();
+  substitute(
+    value,
+    (name) => {
+      read.add(name);
+      return props.read(name);
+    },
+    env,
+  );
+  return read;
+}
+
 function substituteUntainted(
   value: string,
   props: CustomProps | null,
@@ -926,14 +949,18 @@ function attrValueIn(
   if (!head) return fallback(true);
   const { name, prefix, syntax, unit, number } = head;
   const typed = syntax !== null || number || unit !== null;
+  // a missing attribute with no fallback is the empty string only where
+  // no type is given: an explicit `raw-string` makes the declaration
+  // invalid, as every other type does (CSS Values 5, 7.7)
+  const missing = (): string | null => fallback(typed || head.raw);
   let namespace: string | null = null;
   if (prefix) {
     const declared = namespaceOfPrefix(prefix);
-    if (declared === undefined) return fallback(typed);
+    if (declared === undefined) return missing();
     namespace = declared;
   }
   const raw = env.attribute!(unescapeName(name), namespace);
-  if (raw === undefined) return fallback(typed);
+  if (raw === undefined) return missing();
   taints += 1;
   // an attribute whose value reads itself, through others or not, has none,
   // and nor has any it reads itself through
@@ -997,6 +1024,7 @@ function attrHead(text: string): {
   syntax: string | null;
   unit: string | null;
   number: boolean;
+  raw: boolean;
 } | null {
   const m =
     /^\s*(?:((?:[\w-]|[^\x00-\x7f]|\\.)*)\|)?((?:[\w-]|[^\x00-\x7f]|\\.)+)\s*([\s\S]*)$/.exec(
@@ -1012,18 +1040,26 @@ function attrHead(text: string): {
     if (end < 0) end = typeText.length;
     const syntax = typeText.slice(5, end).trim();
     if (!validSyntax(syntax) || /<url>/i.test(syntax)) return null;
-    return { name, prefix, syntax, unit: null, number: false };
+    return { name, prefix, syntax, unit: null, number: false, raw: false };
   }
   if (/^number$/i.test(typeText)) {
-    return { name, prefix, syntax: null, unit: null, number: true };
+    return { name, prefix, syntax: null, unit: null, number: true, raw: false };
   }
   if (!typeText || /^raw-string$/i.test(typeText)) {
-    return { name, prefix, syntax: null, unit: null, number: false };
+    const raw = !!typeText;
+    return { name, prefix, syntax: null, unit: null, number: false, raw };
   }
   // an ident is a unit, which only a unit's name is the type of; and
   // anything else is no type
   if (!/^(?:%|-?[a-z_][\w-]*)$/i.test(typeText)) return null;
-  return { name, prefix, syntax: null, unit: typeText, number: false };
+  return {
+    name,
+    prefix,
+    syntax: null,
+    unit: typeText,
+    number: false,
+    raw: false,
+  };
 }
 
 /**

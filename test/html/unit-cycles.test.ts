@@ -47,3 +47,23 @@ test('a registered property in a unit of the font, read by the font, is a cycle'
     '20px 3px 20px 3px 5px 30px 0px 32px 40px',
   );
 });
+
+test('a cycle with the font is what the declaration reads, through an attribute and not an unused fallback', async () => {
+  const page = await scriptedPage(
+    '<style>@property --len { syntax: "<length>"; inherits: false;' +
+      ' initial-value: 4px }' +
+      ':root { font-size: 16px } #p { font-size: 20px }' +
+      '#a { --len: 3em; font-size: attr(data-a type(*)) }' +
+      '#b { --len: 3em; font-size: attr(data-b type(<length>), var(--len)) }' +
+      '#c { --len: 3em; font-size: attr(data-missing type(*), var(--len)) }' +
+      '</style>' +
+      '<div id="p"><div id="a" data-a="var(--len)"></div>' +
+      '<div id="b" data-b="5px"></div><div id="c"></div></div>' +
+      '<script>function s(id) { return getComputedStyle(' +
+      'document.getElementById(id)).fontSize; }' +
+      'console.log("reads " + [s("a"), s("b"), s("c")].join(" "));</script>',
+  );
+  // the attribute's `var()` is read, and is a cycle; a fallback that is
+  // not taken reads nothing; one that is taken is a cycle again
+  assert.equal(await page.until('reads'), '20px 5px 20px');
+});
