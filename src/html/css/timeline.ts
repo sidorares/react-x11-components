@@ -318,6 +318,9 @@ export class AnimationTimeline {
    * a fade of 100ms was over before the menu was first drawn.
    */
   startsAtPaint = false;
+  /** Whether a page hears the CSS events the animations tell, which come
+   *  of their frames (`startPending`). */
+  eventsHeard: (() => boolean) | null = null;
   /** When the longest waiting of them was made, Infinity where none waits:
    *  one a paint does not show for long starts anyway (`startPending`). */
   pendingSince = Infinity;
@@ -1888,8 +1891,12 @@ export class AnimationTimeline {
           any = true;
           // one that changes nothing anyone sees had no frame to come while
           // it waited (`pace`): its first is due now, which tells its
-          // `animationstart` and works out when the next is
-          if (target.next === Infinity) target.next = now;
+          // `animationstart` and works out when the next is — and so is
+          // one paced to the end of its iteration (`iterationEdge`) where a
+          // page hears what it tells, which is told of a frame
+          if (target.next === Infinity || this.eventsHeard?.()) {
+            target.next = Math.min(target.next, now);
+          }
         }
       }
     }

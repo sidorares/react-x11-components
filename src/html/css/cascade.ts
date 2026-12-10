@@ -11996,7 +11996,7 @@ export class Cascade {
         }
         if (!flips && anchored) Object.assign(computed, anchored.patch);
         if (flips) {
-          const at = discrete(a, b, q);
+          const at = visibilityLike(fields[0], a, b, q) ?? discrete(a, b, q);
           for (const key of fields) computed[key] = at[key];
           const end = (at === a ? a : b) as unknown as ComputedStyle;
           Object.assign(computed, anchorsOf(fields, end));
@@ -16913,4 +16913,32 @@ export function keepComputedStyles(on: boolean): void {
 let computedReused = 0;
 export function computedStylesReused(): number {
   return computedReused;
+}
+
+/**
+ * Which end a property that goes over as `visibility` does is at, `q` of
+ * the way between two frames: `display` the end that is not `none` (CSS
+ * Display 4, 2.8), `content-visibility` the one that is not `hidden` (CSS
+ * Containment 2, 4) and `overlay` the one that is `auto` (CSS Position 4,
+ * 3.2), all the way between them, and each end itself at its end and past
+ * it; null where neither end, or both, is the one it leaves, and the value
+ * goes over at the half-way point as any discrete one does. An animation
+ * from `none` to `block` is `block` from its first moment to its last.
+ */
+function visibilityLike<T extends Record<string, unknown>>(
+  field: string,
+  a: T,
+  b: T,
+  q: number,
+): T | null {
+  const off =
+    field === 'display' || field === 'overlay'
+      ? 'none'
+      : field === 'contentVisibility'
+        ? 'hidden'
+        : undefined;
+  if (off === undefined || (a[field] === off) === (b[field] === off)) {
+    return null;
+  }
+  return q <= 0 ? a : q >= 1 ? b : a[field] === off ? b : a;
 }

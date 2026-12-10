@@ -15752,6 +15752,7 @@ export class HtmlViewNode extends Node {
     // page hears (`_oweCssEvents`)
     timeline.startsAtPaint = true;
     timeline.holdsEnds = !!this._props().onCssEventsOwed;
+    timeline.eventsHeard ??= () => !!this._props().cssEventsHeard?.();
     return timeline;
   }
 
@@ -20693,6 +20694,19 @@ export class HtmlViewNode extends Node {
     );
   }
 
+  /** The style of an element's `::before` or `::after` that has no box,
+   *  its rules' and its animations', or undefined where it generates none. */
+  private _unboxedPseudo(
+    el: Element,
+    pseudo: 'before' | 'after',
+  ): ComputedStyle | undefined {
+    const own = this._tree?.styles.get(el)?.style;
+    const cascade = this._cascade;
+    if (!own || !cascade) return undefined;
+    const style = cascade.pseudoStyleFor(el, pseudo, own);
+    return style && style.display === 'none' ? style : undefined;
+  }
+
   cssAnimationsOf(
     element: Element | null,
     subtree: boolean,
@@ -20784,12 +20798,16 @@ export class HtmlViewNode extends Node {
       if (!within(el)) continue;
       // the style the animation is of: the element's, its `::before`'s or
       // `::after`'s, or a box of a view transition's tree
+      // — one its animation makes `display: none` has no box, and is the
+      // animation's all the same (CSS Animations 2, 3), so its style is
+      // worked out for the read
       const style =
         a.pseudo === ''
           ? (tree.styles.get(el)?.style ??
             (inSkipped(tree, el) ? this._styleOf(el) : undefined))
           : a.pseudo === 'before' || a.pseudo === 'after'
-            ? generatedStyle(this._pseudoBoxOf(tree, el, a.pseudo))
+            ? (generatedStyle(this._pseudoBoxOf(tree, el, a.pseudo)) ??
+              this._unboxedPseudo(el, a.pseudo))
             : transitionBoxes.get(a)?.style;
       if (!style) continue;
       const lists = style.animations;

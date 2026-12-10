@@ -24189,6 +24189,32 @@ test('a frame that comes after the whole of an animation tells its start and its
   );
 });
 
+test("an animation runs display as the end that is not none, and one that hides its ::before is the page's still", async () => {
+  // CSS Display 4, 2.8: display runs from none to another value as that
+  // value from its first moment to its last, where it went over at the
+  // half-way point; and one that hides its ::before was no animation of the
+  // page's once the ::before had no box (WPT's css-animations
+  // display-none-dont-cancel, display-none-to-display-block-dont-cancel,
+  // display-interpolation and web-animations/responsive
+  // animation-on-pseudo-to-display-none)
+  const doc = await hosted(
+    '<style>#b::before { content: "x" } @keyframes vanish { to { display: none } }' +
+      ' #b.v::before { animation: vanish 1s forwards steps(1, jump-end) } #b.l::before { content: "y" }</style>' +
+      '<p id="b">b</p><p id="c">c</p><p id="out"></p><script>' +
+      'var r = [], b = document.getElementById("b"), c = document.getElementById("c");' +
+      'var x = c.animate({ display: ["none", "block"] }, { duration: 10, fill: "both" }); x.pause();' +
+      '[0, 1, 9, 10].forEach(function (at) { x.currentTime = at; r.push(getComputedStyle(c).display); });' +
+      'x.cancel(); b.classList.add("v"); var v = b.getAnimations({ subtree: true })[0]; v.finish(); b.classList.add("l");' +
+      'r.push(document.getAnimations().length, document.getAnimations()[0] === v, getComputedStyle(b, "::before").content);' +
+      "document.getElementById('out').textContent = JSON.stringify(r);</script>",
+  );
+  assert.deepEqual(
+    JSON.parse(doc.text('out')),
+    ['none', 'block', 'block', 'block', 1, true, '"y"'],
+    doc.logs.join('\n'),
+  );
+});
+
 test('a CSS animation tells the page as it starts, goes round, ends and is cancelled, and follows what a page does to it', async () => {
   const doc = await hosted(
     '<style>@keyframes k { to { opacity: 0 } }</style>' +
