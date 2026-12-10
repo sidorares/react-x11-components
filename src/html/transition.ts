@@ -73,6 +73,10 @@ export interface TransitionEntry {
   classes: readonly string[];
   old: OldImage | null;
   el: Element | null;
+  /** The pseudo-element of `el` it captures, where it captures one and
+   *  not the element: a `::backdrop` with a name of its own (CSS View
+   *  Transitions 1, 3.5: a pseudo-element participates as an element). */
+  pseudo: 'backdrop' | null;
   /** Where the new element was the last time it was laid out. */
   now: Placement | null;
   /** The `@keyframes` its group runs from where its element was, where it
@@ -162,11 +166,19 @@ export function placedAfter(m: Placed, n: Placed): Placed {
  * is around it, and none for `none`, as Chromium takes it.
  */
 export function containingGroups(
-  named: readonly { name: string; el: Element; group: string }[],
+  named: readonly {
+    name: string;
+    el: Element;
+    group: string;
+    pseudo?: string | null;
+  }[],
   parentOf: (el: Element) => Element | null,
 ): Map<string, string | null> {
+  // a pseudo-element is no ancestor of anything: an element's capture is
+  // what what it holds nests in, and a `::backdrop` nests where its
+  // element would, from the element's parent
   const by = new Map<Element, { name: string; group: string }>();
-  for (const n of named) by.set(n.el, n);
+  for (const n of named) if (!n.pseudo) by.set(n.el, n);
   const out = new Map<string, string | null>();
   for (const { name, el, group } of named) {
     let nearest: string | null = null;
@@ -273,7 +285,7 @@ export class ViewTransitionRun {
     this.phase = 'live';
     for (const entry of this.entries.values()) {
       const el = entry.el;
-      if (!el) continue;
+      if (!el || entry.pseudo) continue;
       CAPTURED_NEW.set(el, (CAPTURED_NEW.get(el) ?? 0) + 1);
       this._holding.push(el);
     }
@@ -296,6 +308,8 @@ export class ViewTransitionRun {
 /** The name each element captured by `auto` or `match-element` takes, by
  *  its identity (CSS View Transitions 2, 3.1). */
 const ELEMENT_NAMES = new WeakMap<object, string>();
+/** And each `::backdrop`'s, by its element's: an identity of its own. */
+const BACKDROP_NAMES = new WeakMap<object, string>();
 let elementNames = 0;
 
 /**
@@ -308,6 +322,9 @@ export function captureName(
   el: Element,
   style: ComputedStyle,
   scopeTree: object | null = null,
+  /** The pseudo-element of `el` whose name it is, which an `id` names
+   *  nothing of. */
+  pseudo: 'backdrop' | null = null,
 ): string | null {
   const name = style.viewTransitionName;
   if (name === 'none') return null;
@@ -323,13 +340,14 @@ export function captureName(
     // `id`, and never the `id` itself, which a rule names — where the rule
     // is of the element's own tree: through `::part()` it is the element's
     // (CSS View Transitions 2, 3.1)
-    if (name === 'auto' && id && shadowRootAround(el) === tree) {
+    if (name === 'auto' && id && !pseudo && shadowRootAround(el) === tree) {
       return `-ua-id-${id}`;
     }
-    let made = ELEMENT_NAMES.get(el);
+    const names = pseudo ? BACKDROP_NAMES : ELEMENT_NAMES;
+    let made = names.get(el);
     if (!made) {
       made = `-ua-element-${++elementNames}`;
-      ELEMENT_NAMES.set(el, made);
+      names.set(el, made);
     }
     return made;
   }

@@ -431,3 +431,38 @@ test('under a transition that captured the root, the live page is drawn nowhere,
   assert.equal(await colourAt(page, 20, 20), '#ffffff');
   page.result.unmount();
 });
+
+test("a dialog's ::backdrop with a name of its own is captured, and drawn by its group", async () => {
+  // the backdrop is a box of its own in the top layer, beside its dialog's,
+  // which a name captures as it captures an element: its group, moved to
+  // one side, draws it there, and it is drawn nowhere where it is laid out
+  const page = await scriptedPage(
+    `<style>
+       #page { width: 200px; height: 80px }
+       #target { width: 40px; height: 40px; background: #00ff00; border: 0;
+                 margin: 0; padding: 0; outline: none;
+                 view-transition-name: dialog }
+       #target::backdrop { width: 40px; height: 40px; background: #808080;
+                           view-transition-name: backdrop }
+       html::view-transition-group(root) { animation-duration: 300s }
+       html::view-transition-group(backdrop) { position: fixed; top: 0; left: 100px }
+       html::view-transition-new(backdrop), html::view-transition-new(dialog) {
+         animation: none; opacity: 1 }
+     </style>
+     <div id="page"></div>
+     <dialog id="target"></dialog>
+     <script>
+       onload = function () { requestAnimationFrame(function () { requestAnimationFrame(function () {
+         document.startViewTransition(function () {
+           document.getElementById('target').showModal();
+         }).ready.then(function () {
+           requestAnimationFrame(function () { console.log('ready'); });
+         });
+       }); }); };
+     </script>`,
+  );
+  await page.until('ready');
+  assert.equal(await colourAt(page, 120, 20), '#808080');
+  assert.equal(await colourAt(page, 20, 20), '#00ff00');
+  page.result.unmount();
+});

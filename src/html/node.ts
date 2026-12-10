@@ -23520,10 +23520,10 @@ export class HtmlViewNode extends Node {
     const run = new ViewTransitionRun(scope);
     const parents = containingGroups(named, flatParentOf);
     const boxes = new Set(named.map((n) => n.box));
-    for (const { name, el, box, classes } of named) {
+    for (const { name, el, pseudo, box, classes } of named) {
       const others = new Set(boxes);
       others.delete(box);
-      const root = isRootElement(el);
+      const root = !pseudo && isRootElement(el);
       const placement = root
         ? this._viewportPlacement(box)
         : this._placementOf(box, scopeBox ?? null);
@@ -23554,6 +23554,7 @@ export class HtmlViewNode extends Node {
         classes,
         old,
         el: null,
+        pseudo,
         now: null,
         anim: null,
         oldParent: parents.get(name) ?? null,
@@ -23605,7 +23606,7 @@ export class HtmlViewNode extends Node {
       return named;
     }
     const parents = containingGroups(named, flatParentOf);
-    for (const { name, el, box, classes } of named) {
+    for (const { name, el, pseudo, box, classes } of named) {
       let entry = run.entries.get(name);
       if (!entry) {
         entry = {
@@ -23613,6 +23614,7 @@ export class HtmlViewNode extends Node {
           classes,
           old: null,
           el: null,
+          pseudo,
           now: null,
           anim: null,
           oldParent: null,
@@ -23623,10 +23625,12 @@ export class HtmlViewNode extends Node {
       }
       entry.newParent = parents.get(name) ?? null;
       entry.el = el;
+      entry.pseudo = pseudo;
       entry.classes = classes;
-      entry.now = isRootElement(el)
-        ? this._viewportPlacement(box)
-        : this._placementOf(box, scopeBox ?? null);
+      entry.now =
+        !pseudo && isRootElement(el)
+          ? this._viewportPlacement(box)
+          : this._placementOf(box, scopeBox ?? null);
     }
     const s = this._scale;
     let index = 0;
@@ -23733,7 +23737,7 @@ export class HtmlViewNode extends Node {
       if (scope && !boxes.get(scope)) return null;
       for (const entry of run.entries.values()) {
         if (!entry.el) continue;
-        const box = boxes.get(entry.el);
+        const box = captureBox(boxes, entry.el, entry.pseudo);
         if (!box || COLUMN_PIECES.has(box)) return null;
       }
     }
@@ -23764,11 +23768,12 @@ export class HtmlViewNode extends Node {
       if (run.scope && !scopeBox) continue;
       for (const entry of run.entries.values()) {
         const el = entry.el;
-        const box = el && boxes.get(el);
+        const box = el && captureBox(boxes, el, entry.pseudo);
         if (!box || !entry.now || COLUMN_PIECES.has(box)) continue;
-        const now = isRootElement(el)
-          ? this._viewportPlacement(box)
-          : this._placementOf(box, scopeBox ?? null);
+        const now =
+          !entry.pseudo && isRootElement(el)
+            ? this._viewportPlacement(box)
+            : this._placementOf(box, scopeBox ?? null);
         if (samePlacement(now, entry.now)) continue;
         entry.now = now;
         moved = true;
@@ -23814,6 +23819,7 @@ export class HtmlViewNode extends Node {
     | {
         name: string;
         el: Element;
+        pseudo: 'backdrop' | null;
         box: Box;
         classes: string[];
         group: string;
@@ -23823,6 +23829,7 @@ export class HtmlViewNode extends Node {
     const out: {
       name: string;
       el: Element;
+      pseudo: 'backdrop' | null;
       box: Box;
       classes: string[];
       group: string;
@@ -23832,24 +23839,44 @@ export class HtmlViewNode extends Node {
     // was started on an element, and the document's otherwise
     const names = scope ? shadowRootAround(scope) : null;
     for (const [el, { style }] of tree.styles) {
-      const name = captureName(el, style, names);
-      if (name === null) continue;
       // in the transition's scope, and in no scope inside it: an element
       // with `view-transition-scope: all` keeps its names, its own among
       // them, from a transition started outside it (CSS View Transitions 2,
       // 4)
-      if (!inTransitionScope(el, scope, tree)) continue;
+      const name = captureName(el, style, names);
       const box = boxes.get(el);
-      // one broken across columns is not captured (7.4)
-      if (!box || COLUMN_PIECES.has(box)) continue;
-      if (seen.has(name)) return name;
-      seen.add(name);
+      if (name !== null && inTransitionScope(el, scope, tree)) {
+        // one broken across columns is not captured (7.4)
+        if (box && !COLUMN_PIECES.has(box)) {
+          if (seen.has(name)) return name;
+          seen.add(name);
+          out.push({
+            name,
+            el,
+            pseudo: null,
+            box,
+            classes: captureClasses(style, names),
+            group: style.viewTransitionGroup,
+          });
+        }
+      }
+      // and its `::backdrop`, in the top layer beside it, by a name of its
+      // own: a pseudo-element is captured as an element is (CSS View
+      // Transitions 1, 3.5), and Chromium captures a backdrop so
+      // (`dialog-in-top-layer-during-transition-*`)
+      const backdrop = box?.topLayer ? backdropBeside(box, el) : null;
+      if (!backdrop || !inTransitionScope(el, scope, tree)) continue;
+      const own = captureName(el, backdrop.style, names, 'backdrop');
+      if (own === null) continue;
+      if (seen.has(own)) return own;
+      seen.add(own);
       out.push({
-        name,
+        name: own,
         el,
-        box,
-        classes: captureClasses(style, names),
-        group: style.viewTransitionGroup,
+        pseudo: 'backdrop',
+        box: backdrop,
+        classes: captureClasses(backdrop.style, names),
+        group: backdrop.style.viewTransitionGroup,
       });
     }
     return capturesInPaintOrder(out);
@@ -23872,7 +23899,7 @@ export class HtmlViewNode extends Node {
     for (const run of this._runs()) {
       if (run.phase !== 'live') continue;
       for (const entry of run.entries.values()) {
-        const box = entry.el && boxes.get(entry.el);
+        const box = entry.el && captureBox(boxes, entry.el, entry.pseudo);
         if (box) out.add(box);
       }
     }
@@ -23893,7 +23920,7 @@ export class HtmlViewNode extends Node {
    *  draws the canvas in. */
   private _rootCaptured(run: ViewTransitionRun): boolean {
     for (const entry of run.entries.values()) {
-      if (entry.el && isRootElement(entry.el)) return true;
+      if (entry.el && !entry.pseudo && isRootElement(entry.el)) return true;
     }
     return false;
   }
@@ -24440,9 +24467,10 @@ export class HtmlViewNode extends Node {
     }
     const el = entry.el;
     if (!el) return null;
+    const pseudo = entry.pseudo;
     return (ctx, x, y, w, h, damage, lighter) => {
-      const root = isRootElement(el);
-      const own = this._firstBoxesOf(tree).get(el) ?? null;
+      const root = !pseudo && isRootElement(el);
+      const own = captureBox(this._firstBoxesOf(tree), el, pseudo);
       if (!own) return;
       const others = this._capturedBoxes(tree);
       others.delete(own);
@@ -30672,6 +30700,17 @@ function backdropBeside(box: Box | null | undefined, el: Element): Box | null {
   return null;
 }
 
+/** The box a view transition's capture of `el` draws: the element's own,
+ *  or its `::backdrop`'s where the capture is of that. */
+function captureBox(
+  first: ReadonlyMap<Element, Box>,
+  el: Element,
+  pseudo: 'backdrop' | null,
+): Box | null {
+  const box = first.get(el) ?? null;
+  return pseudo === 'backdrop' ? backdropBeside(box, el) : box;
+}
+
 /** Where a box draws, in document coordinates: its ink bounds, or for an
  *  inline box or a run of text, which are drawn on their block's lines and
  *  have none of their own, the block's. */
@@ -31312,13 +31351,13 @@ function topOf(node: AnyNode): AnyNode {
  * element is under them all. Where one's place cannot be told, they stay in
  * tree order.
  */
-function capturesInPaintOrder<T extends { el: Element; box: Box }>(
-  named: T[],
-): T[] {
+function capturesInPaintOrder<
+  T extends { el: Element; pseudo: string | null; box: Box },
+>(named: T[]): T[] {
   if (named.length < 2) return named;
   const keys = new Map<T, number[]>();
   for (const n of named) {
-    const key = isRootElement(n.el) ? [] : paintOrderOf(n.box);
+    const key = !n.pseudo && isRootElement(n.el) ? [] : paintOrderOf(n.box);
     if (!key) return named;
     keys.set(n, key);
   }
