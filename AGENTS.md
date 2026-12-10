@@ -4465,6 +4465,28 @@ which starved its `<video>` of frames. Five things keep it to the bars, and
   root holds**, or a length a page writes on a box out of the flow leaves it
   undone.
 
+**A build of subtrees that took out and put in only boxes out of the flow
+is laid out the same way** (`_apartBuilt`, `layoutApart`'s `made`). A box
+positioned absolutely or fixed is a rebuild root of its own where its parent
+lays out no lines and holds no anonymous box (`placedApart`), so the build
+stops at it rather than at the in-flow block around it; and where every box
+the build replaced and every box it made is such a box, nothing around them
+is forgotten (`_forgetOwed`) and the layout lays out the new ones alone,
+each placed where the flow put the box it replaced (its `staticPosition`,
+in a block) or by an inset on each axis. NewsSite's navigation opens a
+`position: absolute` list and turns the bars of an arrow beside it fifty
+times a step, and each built the label around the bars and laid out every
+flex row of the bar. Three things are load-bearing. **What is left to be
+forgotten is forgotten before any layout of the whole document**
+(`_forgetMade`), or that layout keeps the block around a new box and never
+lays it out, since a kept block's boxes out of the flow are counted and not
+laid out (`keptPositionedIn`). **The ink is worked out whole after it**
+(`computePaintBounds`), not carried up as a length's is (`boundsAfterMove`):
+a box taken out, or made smaller, leaves the boxes around it inked as far as
+it reached, and paint's lists of their children (`buildChildIndexes`) still
+holding it. And **a new box with nothing to place it by is refused**: in a
+flex box or a grid, where its own size places it, it needs the insets.
+
 **The order of the layers is worked out once for a tree, and a build brings
 it up to date** (`LAYERS_HELD`, `stackAfterLayout`, `carryLayers`).
 `hoistNegative` and `stackLayers` read styles and the tree's shape, which no
