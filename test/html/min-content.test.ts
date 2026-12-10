@@ -19,6 +19,7 @@ import {
 import { MAX_CONTENT_DOCUMENT, MAX_CONTENT_WIDTHS } from './max-contents.js';
 import { MIN_CONTENT_DOCUMENT, MIN_CONTENT_WIDTHS } from './min-contents.js';
 import { mulberry32 } from '../mulberry32.js';
+import type { FontsLike } from '../../src/html/layout/inline.js';
 
 afterEach(cleanup);
 afterEach(() => answerMinContentExactly(true));
@@ -719,4 +720,58 @@ test('a text that breaks at punctuation, or through boxes with no room of their 
     }
   }
   assert.ok(answeredAny > 0, 'none was answered');
+});
+
+test("a flex item's automatic minimum lays out no word of a paragraph its lines hold", async () => {
+  // asked only whether the item's content at its narrowest is wider than
+  // the item, a line that holds its words within its box answers for them
+  // (`boundingWords`): Speedometer's TipTap, a book in a flex item, laid
+  // every paragraph out again a word a line at each step. No hyphen here:
+  // under `break-word` a line that ends at one is taken for a word cut
+  const words = ['a', 'quiet', 'Combray', 'well?', 'inoubliable,'];
+  const random = mulberry32(7919);
+  let paragraphs = '';
+  for (let p = 0; p < 12; p += 1) {
+    let text = '';
+    for (let k = 0; k < 30; k += 1) {
+      const word = words[Math.floor(random() * words.length)];
+      text += (k % 7 === 3 ? `<strong>${word}</strong>` : word) + ' ';
+    }
+    paragraphs += `<p style="margin:0">${text}</p>`;
+  }
+  const icon = '<svg width="24" height="24" viewBox="0 0 24 24"></svg>';
+  // TipTap's page: the editor scrolls, in a column, in a row (`body`'s)
+  const source =
+    '<style>body{margin:0;font:14px sans-serif}' +
+    '#page{display:flex;height:400px;padding:5px}' +
+    '#app{flex:1;display:flex;flex-direction:column}' +
+    '#ed{flex:1;overflow:auto;padding:2px 5px}' +
+    '#controls{display:flex}#controls button{display:flex;align-items:center}' +
+    '.pm{white-space:pre-wrap;word-wrap:break-word}</style>' +
+    '<div id="page"><div id="app"><div id="controls">' +
+    // an icon in a flex box is replaced, and may be wider than it was
+    // drawn: what the item drew is no answer, and its minimum asks what its
+    // content comes to at its narrowest
+    `<button>${icon}Create</button><button>${icon}Long</button></div>` +
+    `<div id="ed"><div class="pm">${paragraphs}</div></div></div></div>`;
+  // what the engine lays out, counted at its font manager's class
+  const first = await render('<p>x</p>', 100);
+  const manager = Object.getPrototypeOf(
+    (first.result.app as unknown as { fonts: FontsLike }).fonts,
+  ) as FontsLike;
+  await cleanup();
+  const layout = manager.layout;
+  let apart = 0;
+  manager.layout = function (this: FontsLike, runs, style, options) {
+    // a paragraph's words apart: a line feed among them
+    const text = runs.map((run) => run.text).join('');
+    if (text.includes('\n') && text.includes('Combray')) apart += 1;
+    return layout.call(this, runs, style, options);
+  };
+  try {
+    await render(source, 500);
+  } finally {
+    manager.layout = layout;
+  }
+  assert.strictEqual(apart, 0, `${apart} paragraphs laid out a word a line`);
 });

@@ -4157,6 +4157,20 @@ Chromium's, written by `scripts/conformance/min-contents.ts`). So **anything new
 it answers joins that document**, whose cases are sized boxes rather than text,
 and regenerated rather than written.
 
+**An automatic minimum asks only whether the content is wider than the
+item** (`boundingWords`, `lineHoldsItsWords`): along a row, where nothing
+works a minimum out of it, a line laid out within its box, cut by no
+`text-overflow` and by no `break-word`, answers for its words with its
+width, so its paragraph is not laid out again a word a line. What that
+comes to is an upper bound, and nothing keeps it: where it is no wider than
+the item the item holds, and where it is wider the box is asked again
+without it, since a line held within its box may be what is wider and no
+word. Speedometer's TipTap is a book in a flex item whose controls hold
+icons, which make what the item drew no answer, and every step laid the
+book out a word a line: a third of what its steps took. **Anything new that
+keeps a min-content width asks that `wordsBounded` is off**, or a line's
+width is kept for a word's.
+
 **What an item gives is Chromium's, and not quite what CSS Flexbox 9.9.1
 says** (`itemAt`, by way of `itemAtNarrowest`). Its width, or its content at its narrowest. A basis
 that is a length then has a say along a line that does not wrap: an item that
