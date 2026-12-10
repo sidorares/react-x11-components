@@ -25725,6 +25725,97 @@ test('a scroll timeline, and a CSS animation on one, are where the last frame ha
   );
 });
 
+test('a scroll timeline whose source can scroll nothing now is inactive as getAnimations() lists its animations', async () => {
+  // web-animations-1's getAnimations brings the style and the layout up to
+  // date: WPT's get-animations-inactive-timeline. One still active keeps
+  // the last frame's time until the next
+  const doc = await hosted(
+    '<style>@keyframes k { from { opacity: 0 } to { opacity: 1 } }' +
+      ' #s { overflow-x: scroll; width: 100px; height: 100px; scroll-timeline-name: --t } #c { height: 500px }' +
+      ' #a { height: 10px; animation: k 1s linear; animation-timeline: --t }</style>' +
+      '<div id="s"><div id="c"></div><div id="a"></div></div><p id="out"></p><script>' +
+      'var r = [], s = document.getElementById("s"), c = document.getElementById("c");' +
+      'function frame(fn) { requestAnimationFrame(function () { setTimeout(fn, 30); }); }' +
+      'frame(function () {' +
+      '  var tl = document.getAnimations()[0].timeline;' +
+      '  r.push(String(tl.currentTime));' +
+      '  s.scrollTop = 200; r.push(String(document.getAnimations()[0].timeline.currentTime));' +
+      '  c.style.display = "none"; r.push(String(document.getAnimations()[0].timeline.currentTime));' +
+      '  document.getElementById("out").textContent = JSON.stringify(r);' +
+      '});' +
+      '</script>',
+  );
+  const text = await settled(doc, 'out', (t) => t !== '', 6000);
+  assert.deepEqual(
+    JSON.parse(text || 'null'),
+    ['0%', '0%', 'null'],
+    doc.logs.join('\n'),
+  );
+});
+
+test('a CSS animation on a view timeline whose subject comes later is pending until a frame has its timeline, and is drawn where it has it then', async () => {
+  // WPT's view-timeline-subject-in-shadow-root-with-timeline-scope: the
+  // subject is in a shadow root a script attaches after the animation's
+  // first style, so the first style read its timeline as none
+  const doc = await hosted(
+    '<style>@keyframes x { from { width: 0 } to { width: 100px } }' +
+      ' #c { timeline-scope: --p } #h { width: 100px; height: 100px }' +
+      ' #h::part(s) { width: 100%; height: 100%; overflow: scroll }' +
+      ' #h::part(v) { position: relative; top: 25%; height: 50%; view-timeline: --p block }' +
+      ' #t { position: absolute; width: 10px; height: 10px; animation: x linear; animation-timeline: --p }</style>' +
+      '<div id="c"><div id="h"></div><div id="t"></div></div><p id="out"></p><script>' +
+      'var t = document.getElementById("t");' +
+      'requestAnimationFrame(function () { setTimeout(function () {' +
+      '  document.getElementById("h").attachShadow({ mode: "open" }).innerHTML =' +
+      '    \'<div part="s"><div part="v"></div></div>\';' +
+      '  var a = document.getAnimations()[0];' +
+      '  a.ready.then(function () {' +
+      '    document.getElementById("out").textContent = getComputedStyle(t).width;' +
+      '  });' +
+      '}, 30); });' +
+      '</script>',
+  );
+  assert.equal(
+    await settled(doc, 'out', (t) => t !== '', 6000),
+    '50px',
+    doc.logs.join('\n'),
+  );
+});
+
+test('a CSS animation on a view timeline of a shape in an inline svg is listed, and runs as its shape is seen', async () => {
+  // WPT's svg-graphics-element-001: the shape has no box, and is seen
+  // where it is drawn in its drawing
+  const doc = await hosted(
+    '<style>@keyframes k { from { stroke: rgb(0, 0, 254) } to { stroke: rgb(0, 128, 0) } }' +
+      ' #l { animation: k auto linear both; animation-timeline: view(); animation-range: exit-crossing }' +
+      ' body { margin: 0 } #s { overflow: auto; height: 200px }</style>' +
+      '<div id="s"><svg width="100" height="3000" stroke="red" stroke-width="5">' +
+      '<path id="l" d="M 50 0 V 3000"></path></svg><div style="height: 200px"></div></div>' +
+      '<p id="out"></p><script>' +
+      'var r = [], l = document.getElementById("l"), s = document.getElementById("s");' +
+      'function frame(fn) { requestAnimationFrame(function () { setTimeout(fn, 30); }); }' +
+      'frame(function () {' +
+      '  var a = l.getAnimations()[0];' +
+      '  r.push(l.getAnimations().length);' +
+      '  a.ready.then(function () {' +
+      '    r.push(getComputedStyle(l).stroke);' +
+      '    s.scrollTop = 0.5 * (s.scrollHeight - s.clientHeight);' +
+      '    frame(function () {' +
+      '      r.push(getComputedStyle(l).stroke);' +
+      '      document.getElementById("out").textContent = JSON.stringify(r);' +
+      '    });' +
+      '  });' +
+      '});' +
+      '</script>',
+  );
+  const text = await settled(doc, 'out', (t) => t !== '', 6000);
+  assert.deepEqual(
+    JSON.parse(text || 'null'),
+    [1, 'rgb(0, 0, 254)', 'rgb(0, 64, 127)'],
+    doc.logs.join('\n'),
+  );
+});
+
 test('a CSS animation of 0s on a scroll timeline is an iteration of no length, where auto fills the timeline', async () => {
   const doc = await hosted(
     '<style>@keyframes k { from { opacity: 0 } to { opacity: 1 } }' +

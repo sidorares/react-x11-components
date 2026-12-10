@@ -130,6 +130,11 @@ export interface Running {
   /** Whether it is new and waits, held at its start, for the paint that
    *  first shows it (`AnimationTimeline.startsAtPaint`). */
   pending?: boolean;
+  /** On a scroll's timeline: whether a frame has sampled it, where the
+   *  layout has its timeline (`framing`), active. Until one has, it is
+   *  play-pending, as a browser's is until its next frame, and a frame is
+   *  asked for (`HtmlViewNode.cssAnimationsOf`). */
+  framed?: boolean;
   /** What a page's `updateTiming()` set on its effect, over the style's
    *  longhands (`AnimationTimeline.timeAnimation`). */
   timing?: TimingOverride;
@@ -484,6 +489,11 @@ export class AnimationTimeline {
           scrolled.progress.push(p);
         }
         if (ref.kind === 'none') continue;
+        // a frame that has its timeline active starts it; one inactive
+        // keeps it pending, as an animation's pending play task waits for
+        // its timeline (Web Animations 2, 4.4.4)
+        if (this.framing && p) run.framed = true;
+        else if (!run.framed && !this.framing) timed = Math.min(timed, now);
         // its time: the timeline's from its start time, or where it is
         // held — paused by its play state or by the page
         const s = (run.scroll ??= {
