@@ -85,7 +85,20 @@ export interface Bitmap {
   width: number;
   height: number;
   /** Native canvas spike: where a draw is recorded instead of rasterized. */
-  rec?: unknown[][] | null;
+  rec?: {
+    fill(
+      cmds: number[],
+      m: number[],
+      rule: string,
+      sid: number | undefined,
+    ): void;
+    stroke(
+      cmds: number[],
+      m: number[],
+      st: unknown[],
+      sid: number | undefined,
+    ): void;
+  } | null;
 }
 
 /** How a fill or a stroke is drawn: its paint, the alpha over it, the
@@ -2839,7 +2852,7 @@ export function installRaster(
     pathOf: (p) => (p && typeof p === 'object' ? (PATHS.get(p) ?? null) : null),
     fill(target, path, m, rule, draw) {
       if (target.rec) {
-        target.rec.push(['F', path.cmds, m, rule, draw.sid]);
+        target.rec.fill(path.cmds, m, rule, draw.sid);
         return null;
       }
       const [l, t, r, b] = regionOf(target, draw);
@@ -2853,8 +2866,7 @@ export function installRaster(
     },
     stroke(target, path, m, style, draw) {
       if (target.rec) {
-        target.rec.push([
-          'S',
+        target.rec.stroke(
           path.cmds,
           m,
           [
@@ -2866,7 +2878,7 @@ export function installRaster(
             style.dashOffset,
           ],
           draw.sid,
-        ]);
+        );
         return null;
       }
       const [l, t, r, b] = regionOf(target, draw);

@@ -11,6 +11,7 @@ import { afterEach, test as nodeTest } from 'node:test';
 import { cleanup } from 'react-x11/test';
 import * as ntk from 'react-x11/ntk';
 
+import { NativeCanvas, decodeBatch } from '../../src/html/native-canvas.js';
 import { preloadHtmlScripts } from '../../src/html/index.js';
 import { SCRIPTS_CONTAINED } from '../../src/html/scripts/engine.js';
 import { scriptedPage } from './harness.js';
@@ -228,4 +229,103 @@ test('a text that fits the width it is given leaves the canvas on the host, and 
   )) as Record<string, number[]>;
   assert.deepEqual(out.fits, [0, 0, 0, 0], 'still on the host');
   assert.deepEqual(out.wider, [255, 0, 0, 255], 'gone on in the realm');
+});
+
+// A batch goes to the host as numbers for what a frame is mostly made of
+// and JSON for the rest (`NativeRec` in scripts/dom.ts, `decodeBatch` in
+// native-canvas.ts, written against each other). This holds the two to one
+// another: what the page drew is what the host reads, in the order it was
+// drawn, every field of it.
+test('what a native canvas draws reaches the host as it was drawn', async () => {
+  const batches: Array<[string, string]> = [];
+  const run = NativeCanvas.prototype.run;
+  NativeCanvas.prototype.run = function (
+    this: NativeCanvas,
+    size: string,
+    json: string,
+    nums = '',
+  ) {
+    batches.push([json, nums]);
+    return run.call(this, size, json, nums);
+  };
+  try {
+    const out = (await inNativePage(
+      `var c = document.createElement('canvas'); c.width = 40; c.height = 30;
+       var x = c.getContext('2d');
+       x.fillStyle = 'rgb(255, 0, 0)';
+       x.fillRect(1, 2, 3, 4);
+       x.beginPath(); x.moveTo(1, 1); x.lineTo(9, 1); x.quadraticCurveTo(9, 9, 1, 9);
+       x.bezierCurveTo(0, 5, 0, 4, 1, 1); x.closePath();
+       x.fill('evenodd');
+       x.setTransform(2, 0, 0, 2, 3, 4);
+       x.setLineDash([2, 1, 3]); x.lineDashOffset = 1.5;
+       x.lineCap = 'round'; x.lineJoin = 'bevel'; x.lineWidth = 0.75; x.miterLimit = 4;
+       x.strokeStyle = 'rgb(0, 0, 255)';
+       x.stroke();
+       x.resetTransform();
+       x.clearRect(0, 0, 5, 5);
+       x.beginPath(); x.rect(0, 0, 10, 10); x.clip();
+       x.fillRect(2, 2, 2, 2);
+       await new Promise(function (r) { setTimeout(r, 0); });
+       return 1;`,
+    )) as Record<string, unknown>;
+    assert.equal(out.failed, undefined, String(out.failed));
+  } finally {
+    NativeCanvas.prototype.run = run;
+  }
+  const cmds = batches.flatMap(([json, nums]) => decodeBatch(json, nums));
+  const kinds = cmds.map((c) => c[0]).filter((k) => k !== 'D');
+  assert.deepEqual(kinds, ['FR', 'F', 'S', 'CR', 'K', 'FR']);
+  const plain = (c: unknown[]) =>
+    JSON.parse(
+      JSON.stringify(c, (_k, v) =>
+        v instanceof Float64Array ? Array.from(v) : v,
+      ),
+    );
+  const [fr, fill, stroke, cr, , fr2] = cmds
+    .filter((c) => c[0] !== 'D')
+    .map(plain);
+  assert.deepEqual(fr.slice(0, 5), ['FR', 1, 2, 3, 4]);
+  assert.equal(typeof fr[5], 'number');
+  assert.equal(fill[3], 'evenodd');
+  assert.deepEqual(fill[2], [1, 0, 0, 1, 0, 0]);
+  // M L Q C Z, as the realm's path holds them
+  assert.deepEqual(
+    fill[1].filter((_: number, i: number) => [0, 3, 6, 11, 18].includes(i)),
+    [0, 1, 2, 3, 4],
+  );
+  assert.deepEqual(fill[1].slice(1, 3), [1, 1]);
+  assert.deepEqual(stroke[1], fill[1]);
+  assert.deepEqual(stroke[2], [1, 0, 0, 1, 0, 0]);
+  assert.deepEqual(stroke[3], [
+    0.75,
+    'round',
+    'bevel',
+    4,
+    [2, 1, 3, 2, 1, 3],
+    1.5,
+  ]);
+  assert.deepEqual(cr.slice(0, 5), ['CR', 0, 0, 5, 5]);
+  assert.deepEqual(fr2.slice(0, 5), ['FR', 2, 2, 2, 2]);
+  // each draw names a draw state the host was told of
+  const defined = new Set(cmds.filter((c) => c[0] === 'D').map((c) => c[1]));
+  for (const c of [fr, fill, stroke, fr2])
+    assert.ok(defined.has(c[c.length - 1]), `${c[0]} names a state`);
+});
+
+test('a batch the realm could have spoiled is read as far as it holds', () => {
+  const nums = (values: number[]) =>
+    String.fromCharCode(...new Uint16Array(new Float64Array(values).buffer));
+  // a fill whose count runs past the end, after a good clear
+  assert.deepEqual(
+    decodeBatch('[]', nums([5, 1, 7, 0, 1, 0, 0, 1, 0, 0, 99, 0])),
+    [['X']],
+  );
+  // a code nobody knows ends it; a side command with nothing beside it too
+  assert.deepEqual(decodeBatch('[]', nums([5, 42, 5])), [['X']]);
+  assert.deepEqual(decodeBatch('[]', nums([6, 5])), []);
+  assert.deepEqual(decodeBatch('not json', nums([5])), [['X']]);
+  // an odd number of bytes, and none
+  assert.deepEqual(decodeBatch('[]', nums([5]) + 'x'), [['X']]);
+  assert.deepEqual(decodeBatch('[["X"]]', ''), [['X']]);
 });

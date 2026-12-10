@@ -79,10 +79,23 @@ would append to a per-canvas command list instead.
   `new Surface(app, …)` and its `getContext('2d')`
   (`BackendContext2D` over `ctxFillPath` etc.). `run(commands)` replays
   them; `read(x, y, w, h)` answers straight RGBA; `resize` and `dispose`.
-- **The wire.** One JSON string a flush. Paths cross as the numeric command
-  arrays `PathData.cmds` already is. Gradients, patterns and images are
+- **The wire.** Numbers for what a frame is mostly made of, JSON for the
+  rest (`NativeRec` in `scripts/dom.ts` writes it, `decodeBatch` here reads
+  it). A fill, a stroke, a rectangle filled or cleared and a clear are
+  written as `Float64`s as they are drawn — a code, the draw state's id, the
+  matrix, the stroke's settings, the path's count and its points — and cross
+  as a string of two-byte units that is their bytes, which the realm makes
+  with `String.fromCharCode` and the host reads with
+  `Buffer.from(…, 'utf16le')`; a JS string holds any code unit, lone
+  surrogates included, so nothing is lost. Clips, draw states, text, images
+  and pixels are commands as before, sent as JSON beside the numbers, each
+  where a side code stands among them. Gradients, patterns and images are
   registered once and named by id; a `drawImage` of another native canvas is
-  a surface-to-surface draw on the host with no pixels crossing.
+  a surface-to-surface draw on the host with no pixels crossing. The host
+  reads a spoiled batch as far as it holds together. As JSON, a Charts-chartjs
+  run sent 171 MB to stringify in the realm and parse on the host; as
+  numbers it is 115 MB with neither, and the run went from 2.58–2.66 to
+  2.91–3.01 (M5 Pro, ITER=10, interleaved pairs).
 - **The replay is a draw list where the context runs one**
   (`ListBatch`, react-x11 3.13's `ctx.drawList` over @windowkit/appkit
   0.38's `ctxDrawList`). A frame's fills, strokes and clears are written

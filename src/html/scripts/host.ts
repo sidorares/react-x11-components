@@ -9320,7 +9320,7 @@ export class DomHost {
       case 'nativeRun': {
         const [nid, element, w, h] = text(a).split(',').map(Number);
         const n = this._native(nid);
-        n.run(`${w},${h}`, text(b));
+        n.run(`${w},${h}`, text(b), text(c));
         const dirty = n.takeDirty();
         if (element) {
           const el = this._element(element);

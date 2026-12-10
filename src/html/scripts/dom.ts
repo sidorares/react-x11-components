@@ -20866,7 +20866,7 @@ export function installDom(
      *  bitmap itself is bytes; this is the part of it a page can tell. */
     wide?: { of: Uint8ClampedArray; f: Float32Array } | null;
     /** SPIKE: commands for the host's native context, where there is one. */
-    rec?: Any[][] | null;
+    rec?: NativeRec | null;
     nid?: number;
     /** The clips the host was told of, by id: what a canvas that goes on
      *  in JavaScript (`nativeBail`) is cut by, made again from them. */
@@ -21052,15 +21052,138 @@ export function installDom(
     canvas instanceof OffscreenCanvas
       ? !!(canvas._placeholder || canvas._route)
       : !placeholders.has(canvas);
+  /**
+   * What a native canvas has drawn since it was last sent, for the host's
+   * context (`NativeCanvas.run`, which reads it back). The draws a frame is
+   * made of — fills, strokes, rectangles filled and cleared, the canvas
+   * cleared — are written as numbers as they are drawn, and go to the host
+   * as a string of two-byte units that is their bytes: written as JSON, the
+   * numbers of a chart's scatter were more of a frame's time to stringify
+   * here and parse there than its replay was to draw. Anything else (a
+   * clip, a draw state, a text, an image) is a command as before, sent as
+   * JSON beside them, with a `NR_SIDE` where it goes in the order.
+   *
+   * The codes and the layout are `native-canvas.ts`'s `decodeBatch`, which
+   * reads them; the two are written against each other.
+   */
+  const NR_FILL = 1; // sid rule m×6 n cmds×n
+  const NR_STROKE = 2; // sid m×6 width cap join miter offset k dash×k n cmds×n
+  const NR_FILL_RECT = 3; // sid x y w h
+  const NR_CLEAR_RECT = 4; // sid x y w h
+  const NR_CLEAR = 5;
+  const NR_SIDE = 6;
+  const NR_CAPS = ['butt', 'round', 'square'];
+  const NR_JOINS = ['miter', 'round', 'bevel'];
+  class NativeRec {
+    private nums = new Float64Array(1024);
+    private n = 0;
+    private side: Any[][] = [];
+    /** How many commands were recorded. */
+    length = 0;
+    private room(k: number): Float64Array {
+      if (this.n + k > this.nums.length) {
+        const next = new Float64Array(
+          Math.max(this.nums.length * 2, this.n + k),
+        );
+        next.set(this.nums.subarray(0, this.n));
+        this.nums = next;
+      }
+      return this.nums;
+    }
+    private path(b: Float64Array, cmds: number[]): void {
+      let n = this.n;
+      b[n++] = cmds.length;
+      for (let i = 0; i < cmds.length; i++) b[n++] = cmds[i];
+      this.n = n;
+    }
+    private matrix(b: Float64Array, m: number[]): void {
+      for (let i = 0; i < 6; i++) b[this.n++] = m[i];
+    }
+    fill(
+      cmds: number[],
+      m: number[],
+      rule: string,
+      sid: number | undefined,
+    ): void {
+      const b = this.room(10 + cmds.length);
+      b[this.n++] = NR_FILL;
+      b[this.n++] = sid ?? NaN;
+      b[this.n++] = rule === 'evenodd' ? 1 : 0;
+      this.matrix(b, m);
+      this.path(b, cmds);
+      this.length += 1;
+    }
+    /** `st` is `[width, cap, join, miterLimit, dash, dashOffset]`. */
+    stroke(
+      cmds: number[],
+      m: number[],
+      st: Any[],
+      sid: number | undefined,
+    ): void {
+      const cap = NR_CAPS.indexOf(st[1]);
+      const join = NR_JOINS.indexOf(st[2]);
+      const dash: number[] = st[4];
+      if (cap < 0 || join < 0 || !Array.isArray(dash)) {
+        this.push(['S', cmds.slice(), m, st, sid]);
+        return;
+      }
+      const b = this.room(15 + dash.length + cmds.length);
+      b[this.n++] = NR_STROKE;
+      b[this.n++] = sid ?? NaN;
+      this.matrix(b, m);
+      b[this.n++] = st[0];
+      b[this.n++] = cap;
+      b[this.n++] = join;
+      b[this.n++] = st[3];
+      b[this.n++] = st[5];
+      b[this.n++] = dash.length;
+      for (let i = 0; i < dash.length; i++) b[this.n++] = dash[i];
+      this.path(b, cmds);
+      this.length += 1;
+    }
+    push(c: Any[]): void {
+      const code =
+        c[0] === 'FR'
+          ? NR_FILL_RECT
+          : c[0] === 'CR'
+            ? NR_CLEAR_RECT
+            : c[0] === 'X'
+              ? NR_CLEAR
+              : NR_SIDE;
+      const b = this.room(6);
+      b[this.n++] = code;
+      if (code === NR_FILL_RECT || code === NR_CLEAR_RECT) {
+        // [_, x, y, w, h, sid]
+        b[this.n++] = c[5];
+        for (let i = 1; i < 5; i++) b[this.n++] = c[i];
+      } else if (code === NR_SIDE) this.side.push(c);
+      this.length += 1;
+    }
+    /** The numbers as a string, and the other commands as JSON. */
+    take(): [string, string] {
+      const units = new Uint16Array(this.nums.buffer, 0, this.n * 4);
+      const parts: string[] = [];
+      for (let i = 0; i < units.length; i += 8192) {
+        parts.push(
+          String.fromCharCode.apply(
+            null,
+            units.subarray(i, i + 8192) as unknown as number[],
+          ),
+        );
+      }
+      return [parts.join(''), JSON.stringify(this.side)];
+    }
+  }
   /** SPIKE: send what a native canvas has recorded. */
   const flushNative = (canvas: Any, state: CanvasState): void => {
     if (!state.rec?.length) return;
-    const cmds = state.rec;
-    state.rec = [];
+    const [nums, side] = state.rec.take();
+    state.rec = new NativeRec();
     call(
       'nativeRun',
       `${state.nid},${canvas instanceof OffscreenCanvas ? 0 : idOf(canvas)},${state.width},${state.height}`,
-      JSON.stringify(cmds),
+      side,
+      nums,
     );
   };
   const nativeDirty = (canvas: Any): void => {
@@ -23949,7 +24072,7 @@ export function installDom(
       settings?.colorSpace === 'srgb' &&
       call('nativeCanvas') === true
     ) {
-      state.rec = [];
+      state.rec = new NativeRec();
       nativeIds += 1;
       state.nid = nativeIds;
     }
