@@ -12126,6 +12126,24 @@ one's transition joins those params**, never a global of either realm. An
 outbound transition's `ready` is marked handled: its realm is torn down
 as it is skipped, and a rejection from a disposed realm reaches the
 host's own `unhandledRejection`.
+**The pictures cross as a number in those params**
+(`HtmlViewNode.transitionOutbound`, `transitionInbound`): the old view
+hands out its captured run, held in the process by that number, and the
+new view takes it as its own, its rendering suppressed until its new
+state is captured against it. Each view captured into its own run before
+this, and the new document's transition drew nothing of the old. What no
+view takes goes after `HANDED_OUT_MS`, and a new document that starts no
+transition lets go of what it was handed (`vtEnd`).
+**A frame's documents share no session, so what crosses is kept by the
+frame element** (`DomShared.frameTransitions`): each document a frame shows
+has a session of its own, which the next does not share. The page realm's
+runner disposes a frame's document that another took the place of with a
+swap that says so (`_dropFrames`, `PageSwap.frame`), so its `pageswap` has
+an activation where the two are of one origin, and the host checks the
+origin again as the new document takes it, marking it `frame:` for the new
+document's reveal, whose activation has no entry it came from to say so.
+**Anything new a frame's document hands the next goes by `ownFrame`
+before `arrival`.**
 **A navigation that went by another origin on its way is told to the
 document it leaves as one to another origin** (`crossedOrigins`), with
 no activation and so no transition, wherever it lands: **anything new that

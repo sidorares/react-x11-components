@@ -1220,6 +1220,15 @@ export interface HandleInternals {
       }[]
     | null;
   transitionCaptureOld(scope?: Element | null): string;
+  /** The document's old state, captured for a cross-document view
+   *  transition, handed out as the document goes: a number the view that
+   *  draws the document shown in its place takes it by
+   *  (`transitionInbound`), or null where none was captured
+   *  (`HtmlViewNode.transitionOutbound`). */
+  transitionOutbound(): number | null;
+  /** The old state another view handed out, taken as this one's: what its
+   *  new state is captured against (`HtmlViewNode.transitionInbound`). */
+  transitionInbound(token: number): boolean;
   transitionCaptureNew(scope?: Element | null): string;
   transitionRemaining(scope?: Element | null): number | null;
   transitionEnd(scope?: Element | null): void;
@@ -3740,7 +3749,22 @@ export interface FrameSource {
   policy: ReferrerPolicy;
 }
 
+/** How long the document shown in a frame in place of one that went may
+ *  take to be revealed and still run its view transition, as a tab's has
+ *  (`INBOUND_TIMEOUT` in `./session.ts`): Chromium's four seconds. */
+const FRAME_INBOUND_MS = 4000;
+
 export class DomShared {
+  /** A frame's document that went captured its old state for a
+   *  cross-document view transition (`vtOutbound`): what the document shown
+   *  in the frame in its place takes as it is revealed (`vtInbound`) — the
+   *  origin it was of, its snapshot containing block's size, the number the
+   *  view of the new one takes its pictures by, and when. A frame has no
+   *  session for it to go in, as a tab's documents have. */
+  readonly frameTransitions = new WeakMap<
+    Element,
+    { origin: string; size: string; token: number | null; at: number }
+  >();
   /** What each frame's document reads as `document.referrer`: the
    *  referrer its request was made with, or none (`_frameLoaded`). */
   readonly referrers = new WeakMap<Document, string>();
@@ -4152,6 +4176,10 @@ export class DomHost {
    *  the host keeps one (`HtmlSessionHistory`): set before the page's
    *  realm is made, which reads it as it starts. */
   arrival: SessionArrival | null = null;
+  /** The frame this document is shown in, where its realm is a frame's:
+   *  what a cross-document view transition in the frame is kept by
+   *  (`DomShared.frameTransitions`). */
+  ownFrame: Element | null = null;
   /**
    * What may scroll the document to a text directive in its URL as it
    * loads (URL Fragment Text Directives, 3.5.4), as its runner seeds it:
@@ -12498,13 +12526,50 @@ export class DomHost {
       // snapshot containing block's size, for the document shown in its
       // place — or '' for none — and what this one is handed of the one
       // before it (CSS View Transitions 2, "inbound view transition params")
-      case 'vtOutbound':
-        if (this.arrival) {
-          outboundParams(this.arrival, typeof a === 'string' && a ? a : null);
-        }
+      // The pictures go with it: the view of the document that goes hands
+      // them out, and the view of the one shown in its place takes them.
+      case 'vtOutbound': {
+        const size = typeof a === 'string' && a ? a : null;
+        const handle = this._handle as Partial<HandleInternals> | null;
+        const token = size ? (handle?.transitionOutbound?.() ?? null) : null;
+        // a frame's by its element, which the document shown in the frame
+        // in its place is in: each document a frame shows has a session
+        // of its own, which the next does not share
+        if (this.ownFrame) {
+          if (size && !this.originless) {
+            this.shared.frameTransitions.set(this.ownFrame, {
+              origin: this.origin,
+              size,
+              token,
+              at: Date.now(),
+            });
+          } else this.shared.frameTransitions.delete(this.ownFrame);
+        } else if (this.arrival) outboundParams(this.arrival, size, token);
         return null;
-      case 'vtInbound':
-        return this.arrival ? inboundParams(this.arrival) : null;
+      }
+      case 'vtInbound': {
+        let taken: { size: string; token: number | null } | null = null;
+        if (this.ownFrame) {
+          // of the frame's own document before it, and of this one's origin,
+          // which a frame's document carries no activation to say
+          const kept = this.shared.frameTransitions.get(this.ownFrame);
+          this.shared.frameTransitions.delete(this.ownFrame);
+          if (
+            kept &&
+            kept.origin === this.origin &&
+            !this.originless &&
+            Date.now() - kept.at <= FRAME_INBOUND_MS
+          ) {
+            taken = kept;
+          }
+        } else if (this.arrival) taken = inboundParams(this.arrival);
+        if (!taken) return null;
+        const handle = this._handle as Partial<HandleInternals> | null;
+        if (taken.token !== null) handle?.transitionInbound?.(taken.token);
+        // marked where it is a frame's, whose activation has no entry it
+        // came from to say it was of this origin
+        return this.ownFrame ? `frame:${taken.size}` : taken.size;
+      }
       case 'sessionPlan': {
         if (!this.arrival) return null;
         const plan = JSON.parse(text(a)) as Record<string, unknown> | null;

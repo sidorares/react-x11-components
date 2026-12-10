@@ -188,6 +188,9 @@ export interface PageSwap {
   key?: string;
   id?: string;
   navState?: string | null;
+  /** The document shown in place of a frame's, which has no session: what
+   *  the page around it says the frame shows now (`_dropFrames`). */
+  frame?: boolean;
 }
 
 /** What a runner is made with: the options, the handle, and where the
@@ -380,6 +383,7 @@ export class ScriptRunner {
       _link?.parent.host.top,
     );
     this.host.arrival = arrival;
+    this.host.ownFrame = _link?.frame ?? null;
     // what may scroll it to a text directive in its URL as it loads (URL
     // Fragment Text Directives, 3.5.4): what the document that planned the
     // navigation here handed it, or the one that sent its window here — a
@@ -1141,12 +1145,21 @@ export class ScriptRunner {
    *  never in the middle of one of its ops. */
   private _dropFrames(): void {
     if (!this._seats.size) return;
-    const shown = new Set(this.host.frames().map((f) => f.document));
+    const frames = this.host.frames();
+    const shown = new Set(frames.map((f) => f.document));
     for (const [document, seat] of this._seats) {
       if (shown.has(document)) continue;
       this._seats.delete(document);
-      if (this.engine.running) queueMicrotask(() => seat.runner.dispose());
-      else seat.runner.dispose();
+      // where the frame shows another document in its place, its `pageswap`
+      // is told of that one, which a cross-document view transition in the
+      // frame starts from (CSS View Transitions 2)
+      const frame = seat.runner._link?.frame;
+      const next = frame && frames.find((f) => f.frame === frame);
+      const swap: PageSwap | null = next
+        ? { url: next.url, type: 'push', frame: true }
+        : null;
+      if (this.engine.running) queueMicrotask(() => seat.runner.dispose(swap));
+      else seat.runner.dispose(swap);
     }
   }
 
