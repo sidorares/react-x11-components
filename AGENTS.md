@@ -2708,7 +2708,10 @@ page that reads nothing there pays nothing. Four things are load-bearing.
 the offsets, a client box, a used style, a scroll container's state and
 its scroll. **Nothing else does**: a hit test, the focus, `checkVisibility`,
 the text and a widget find no box there, and no walk of the document's
-reaches one. **A scroll of a scroller in it is kept as any is**
+reaches one. Nor does a scroll into view, which went by the read's rect and
+scrolled the page to it: **what scrolls to an element asks `hiddenFromUser`
+first** (CSSOM View 7.1), as `scrollIntoView`, and the fragment's scroll
+through it, do. **A scroll of a scroller in it is kept as any is**
 (`_scrollSkipped`, `_scrollOffsets`), which the tree's next layout
 applies. And **`innerText` of what it skips is `''`**, not the text
 content an element nothing renders answers.

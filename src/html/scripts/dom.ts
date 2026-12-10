@@ -13456,8 +13456,9 @@ export function installDom(
     ): void {
       // what a `content-visibility: auto` element skips is laid out to be
       // scrolled to, and the element relevant to the user (CSS Containment
-      // 2, 4.1.1)
-      call('revealSkipped', this._id);
+      // 2, 4.1.1); what `hidden` skips is not available to the user
+      // agent's features, and nothing scrolls (CSSOM View 7.1, step 2)
+      if (call('revealSkipped', this._id) === true) return;
       const place = (
         how: string,
         top: number,
