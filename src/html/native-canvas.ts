@@ -306,11 +306,123 @@ function mix(h: number, v: unknown): number {
     for (let i = 0; i < v.length; i++) h = mix(h, v[i]);
     return Math.imul(h ^ v.length, 16777619);
   }
+  // a path or a matrix `decodeBatch` read: as the same numbers in an array
+  if (v instanceof Float64Array) {
+    for (let i = 0; i < v.length; i++) {
+      scratch[0] = v[i];
+      h = Math.imul(h ^ words[0], 16777619);
+      h = Math.imul(h ^ words[1], 16777619);
+    }
+    return Math.imul(h ^ v.length, 16777619);
+  }
   if (v && typeof v === 'object') {
     for (const k in v as Any) h = mix(mix(h, k), (v as Any)[k]);
     return h;
   }
   return Math.imul(h ^ (v === true ? 1 : v === false ? 2 : 3), 16777619);
+}
+
+// What the realm sends a batch as (`NativeRec` in scripts/dom.ts, which
+// writes it; the two are written against each other): a fill, a stroke, a
+// rectangle filled or cleared and a clear as numbers, and the commands that
+// are not numbers as JSON, each where an `NR_SIDE` stands among the numbers.
+const NR_FILL = 1; // sid rule m×6 n cmds×n
+const NR_STROKE = 2; // sid m×6 width cap join miter offset k dash×k n cmds×n
+const NR_FILL_RECT = 3; // sid x y w h
+const NR_CLEAR_RECT = 4; // sid x y w h
+const NR_CLEAR = 5;
+const NR_SIDE = 6;
+const NR_CAPS = ['butt', 'round', 'square'];
+const NR_JOINS = ['miter', 'round', 'bevel'];
+
+/**
+ * A batch as the commands `plan` and `one2` take. `nums` is the numbers'
+ * bytes as two-byte units; a path and a matrix are views on them rather than
+ * copies. A batch with no numbers is its JSON alone. What a page could have
+ * made of the string — the realm's `String.fromCharCode` is its own to
+ * replace — reads as far as it holds together and no further: a code this
+ * does not know, or a count that runs past the end, ends the batch there.
+ */
+export function decodeBatch(json: string, nums: string): Any[][] {
+  let side: unknown;
+  try {
+    side = JSON.parse(json || '[]');
+  } catch {
+    side = [];
+  }
+  const others = Array.isArray(side) ? (side as Any[][]) : [];
+  if (!nums) return others.filter((c) => Array.isArray(c));
+  const bytes = Buffer.from(nums, 'utf16le') as Uint8Array;
+  const f = new Float64Array(bytes.length >> 3);
+  new Uint8Array(f.buffer).set(bytes.subarray(0, f.length * 8));
+  const out: Any[][] = [];
+  let next = 0;
+  const end = f.length;
+  const count = (at: number): number => {
+    const k = f[at];
+    return at < end && Number.isInteger(k) && k >= 0 && at + 1 + k <= end
+      ? k
+      : -1;
+  };
+  let i = 0;
+  while (i < end) {
+    const code = f[i];
+    if (code === NR_FILL) {
+      if (i + 10 > end) break;
+      const n = count(i + 9);
+      if (n < 0) break;
+      out.push([
+        'F',
+        f.subarray(i + 10, i + 10 + n),
+        f.subarray(i + 3, i + 9),
+        f[i + 2] === 1 ? 'evenodd' : 'nonzero',
+        f[i + 1],
+      ]);
+      i += 10 + n;
+    } else if (code === NR_STROKE) {
+      if (i + 15 > end) break;
+      const k = count(i + 13);
+      if (k < 0) break;
+      const n = count(i + 14 + k);
+      if (n < 0) break;
+      const at = i + 15 + k;
+      out.push([
+        'S',
+        f.subarray(at, at + n),
+        f.subarray(i + 2, i + 8),
+        [
+          f[i + 8],
+          NR_CAPS[f[i + 9]] ?? 'butt',
+          NR_JOINS[f[i + 10]] ?? 'miter',
+          f[i + 11],
+          Array.from(f.subarray(i + 14, i + 14 + k)),
+          f[i + 12],
+        ],
+        f[i + 1],
+      ]);
+      i = at + n;
+    } else if (code === NR_FILL_RECT || code === NR_CLEAR_RECT) {
+      if (i + 6 > end) break;
+      out.push([
+        code === NR_FILL_RECT ? 'FR' : 'CR',
+        f[i + 2],
+        f[i + 3],
+        f[i + 4],
+        f[i + 5],
+        f[i + 1],
+      ]);
+      i += 6;
+    } else if (code === NR_CLEAR) {
+      out.push(['X']);
+      i += 1;
+    } else if (code === NR_SIDE) {
+      const c = others[next++];
+      if (!Array.isArray(c)) break;
+      out.push(c);
+      i += 1;
+    } else break;
+  }
+  return out;
 }
 
 /** react-x11's `LayerSurface` (3.1), which a layer shows as it is. */
@@ -464,7 +576,7 @@ export class NativeCanvas {
   width = 0;
   height = 0;
   /** Batches that came before there was an app to draw them with. */
-  pending: Array<[string, string]> = [];
+  pending: Array<[string, string, string]> = [];
   readonly images = new Map<number, unknown>();
   readonly clips = new Map<number, Clip>();
   version = 0;
@@ -483,21 +595,26 @@ export class NativeCanvas {
     this.pending = [];
   }
 
-  /** A batch: the canvas's size, and the commands as JSON. */
-  run(size: string, json: string): void {
+  /** A batch: the canvas's size, and its commands as the realm sends them
+   *  (`decodeBatch`): the ones that are not numbers as JSON, and the
+   *  numbers as a string of their bytes. */
+  run(size: string, json: string, nums = ''): void {
     if (this.dropped) return;
     if (!this.surface) {
       this.dirty = null;
-      this.pending.push([size, json]);
-      if (this.pending.length > 400) this.absorb(this.pending.shift()![1]);
+      this.pending.push([size, json, nums]);
+      if (this.pending.length > 400) {
+        const [, j, n] = this.pending.shift()!;
+        this.absorb(j, n);
+      }
       return;
     }
-    this.play(size, json);
+    this.play(size, json, nums);
   }
 
   /** The definitions in a batch nobody will draw. */
-  private absorb(json: string): void {
-    for (const c of JSON.parse(json) as Any[][]) {
+  private absorb(json: string, nums: string): void {
+    for (const c of decodeBatch(json, nums)) {
       if (c[0] === 'K') {
         this.clipHash.set(c[1], mix(7, [c[2], c[3], c[4]]));
         this.clips.set(c[1], classify(c[2], c[3], c[4]));
@@ -512,7 +629,7 @@ export class NativeCanvas {
     if (!nativeApp || !this.pending.length) return null;
     const batches = this.pending;
     this.pending = [];
-    for (const [size, json] of batches) this.play(size, json);
+    for (const [size, json, nums] of batches) this.play(size, json, nums);
     return this.surface;
   }
 
@@ -736,7 +853,7 @@ export class NativeCanvas {
   private unknown = false;
   private counter = 0;
 
-  private play(size: string, json: string): void {
+  private play(size: string, json: string, nums = ''): void {
     const [w, h] = size.split(',').map(Number);
     if (
       w !== this.width ||
@@ -749,7 +866,7 @@ export class NativeCanvas {
     const layer = this.layer;
     const ctx0 = this.ctx;
     if (!ctx0 && !layer) return;
-    const cmds: Any[][] = JSON.parse(json);
+    const cmds = decodeBatch(json, nums);
     this.unknown = false;
     const plan = this.plan(cmds, w, h);
     // where this frame differs from the last, if it can be told
