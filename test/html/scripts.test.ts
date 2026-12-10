@@ -12393,7 +12393,7 @@ test('focus() leaves the focus where it was on what is not rendered, but for wha
   );
 });
 
-test('focus() styles and builds what changed and lays nothing out: the layout is owed to the end of the task, once, whatever how many times the page focuses', async () => {
+test('focus() builds nothing a change cannot reach, styles and builds what it can, and lays nothing out: the layout is owed to the end of the task', async () => {
   // Being rendered is a question of style and boxes (HTML 6.6.2), as a
   // browser updates its style and layout tree for a focus() and lays out
   // nothing. jQuery's TodoMVC fills its list with `.html()` and focuses its
@@ -12401,7 +12401,7 @@ test('focus() styles and builds what changed and lays nothing out: the layout is
   // its Speedometer steps took
   const doc = await hosted(
     '<p id="out">-</p><input id="field"><ul id="list"></ul>' +
-      '<button id="gone" hidden>g</button>',
+      '<button id="gone" hidden>g</button><div id="box"><button id="b">b</button></div>',
   );
   await settle();
   // focused already, as a TodoMVC's field is from its first render: a focus
@@ -12424,7 +12424,10 @@ test('focus() styles and builds what changed and lays nothing out: the layout is
       '  list.innerHTML += "<li>row " + i + "</li>";' +
       '  field.focus();' +
       '}' +
+      'var unreached = r.length;' +
       'document.getElementById("gone").focus();' +
+      'document.getElementById("box").style.display = "none";' +
+      'document.getElementById("b").focus();' +
       'r.push(document.activeElement.id, list.children.length);' +
       'document.getElementById("out").textContent = r.join(" ");',
   );
@@ -12432,7 +12435,12 @@ test('focus() styles and builds what changed and lays nothing out: the layout is
   await settle();
   view._update = update;
   assert.equal(doc.text('out'), 'field 20', doc.logs.join('\n'));
-  assert.ok(during.length >= 20, 'each focus() brings the boxes up to date');
+  // the field is above nothing the list's changes reach, and asks for no
+  // build; the button a change hid is built, and found not rendered
+  assert.ok(
+    during.length >= 1 && during.length <= 3,
+    `only the hidden button's focus builds: ${during.length}`,
+  );
   assert.ok(
     during.every((only) => only),
     'and none of them lays the document out',

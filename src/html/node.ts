@@ -6243,6 +6243,45 @@ export class HtmlViewNode extends Node {
    * document finds. Reported once for each thing that went wrong, and tried
    * again only when something changes, or the width does.
    */
+  /**
+   * Whether the build that is owed leaves `element` and every element above
+   * it in the flat tree as they are: where every change it is for said what
+   * it restyles (`_restyleOnly`) and builds (`_buildSeeds`, `_buildAlways`,
+   * `_buildTails`), none of them is among it, and nothing wider is owed —
+   * another cascade, sheets, faces, a width or what a read asks to be set
+   * again. Its style and whether it has a box are then what the boxes there
+   * are say: a change that styles nothing above an element styles nothing
+   * of it either, and one that builds no subtree it is in leaves its box.
+   */
+  private _unaffectedByOwed(element: Element): boolean {
+    const tree = this._tree;
+    const seeds = this._buildSeeds;
+    const restyle = this._restyleOnly;
+    if (
+      !tree ||
+      !seeds ||
+      !restyle ||
+      this._staleness !== Stale.Boxes ||
+      this._sheetsOwed ||
+      this._facesOwed ||
+      this._owedAsk ||
+      this._styledWith !== this._cascade ||
+      this._styledWidth !== Math.max(1, Math.floor(this.abs.width || 1)) ||
+      !tree.styles.has(element)
+    ) {
+      return false;
+    }
+    const always = this._buildAlways;
+    const tails = this._buildTails;
+    for (let at: Element | null = element; at; at = flatParentOf(at)) {
+      if (seeds.has(at) || restyle.has(at) || always?.has(at)) return false;
+      if (tails && at.parent && tails.has(at.parent as ParentNode)) {
+        return false;
+      }
+    }
+    return true;
+  }
+
   /** A build that left its layout owed (`_prepareBoxes`), and what it said
    *  of how it was made: null where the boxes are laid out. */
   private _unlaid: { builtApart: boolean; wasLaidAt: number } | null = null;
@@ -20236,7 +20275,12 @@ export class HtmlViewNode extends Node {
       contentVisibilityAuto?: boolean;
     },
   ): boolean {
-    this._prepareBoxes(this.abs.width || 1);
+    // what a build that is owed cannot change is answered from the boxes
+    // there are: jQuery's TodoMVC fills its list and focuses its field at
+    // every render, and each focus built the list for a field outside it
+    if (!this._unaffectedByOwed(element)) {
+      this._prepareBoxes(this.abs.width || 1);
+    }
     const tree = this._tree;
     const style = this._styledNow(element);
     if (!tree || !style) return false;

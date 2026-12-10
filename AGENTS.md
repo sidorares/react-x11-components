@@ -3412,6 +3412,15 @@ reads boxes and not places, from a page's op, asks `_prepareBoxes`**; anything
 that reads a place asks `_prepare` or `_settle`, as before. Not where a
 container query answers a style from a layout (`readsContainers`).
 
+**And a `focus()` asks nothing of a build that cannot reach its element**
+(`_unaffectedByOwed`): where every change owed said what it restyles and
+builds, and neither the element nor anything above it in the flat tree is
+among them, whether it is rendered is what the boxes there are say. jQuery's
+TodoMVC focuses its field at every render of its list, and each built the
+list for a field outside it. **Anything new a change can reach an element by
+— a seed, a restyle, a tail — is in one of the sets that answers**, or a
+`focus()` finds an element rendered that a change hid.
+
 **A caret is placed after the compared build it waits for**
 (`_repaintCaret`, `_caretOwed`): its rect is the layout's, and asked for while
 a build was owed to the frame it laid the document out for the caret's sake.
