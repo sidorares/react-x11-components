@@ -1963,7 +1963,10 @@ metric(
         '<ul class="list" id="list"><li>one</li><li>two</li>' +
         '<li>three</li></ul></div></div>' +
         '<div class="row" id="beside"><p>beside it</p></div></nav>' +
-        '<p id="after">after</p></body></html>',
+        // a page that goes on past where the list reaches: a list that
+        // reached the document's foot is no box to lay out alone, since the
+        // document may be shorter without it
+        '<p id="after" style="height: 400px">after</p></body></html>',
       320,
     );
     const el = view(node);
