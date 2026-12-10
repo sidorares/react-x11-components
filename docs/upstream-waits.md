@@ -53,6 +53,31 @@ the example browser under Bun (`bun examples/browser/browser`, then
 `https://mozilla.github.io/krakenbenchmark.mozilla.org/kraken-1.1/driver.html`):
 imaging should be near Chrome's. Nothing in the tree has to be undone.
 
+### werift: an answer from another peer makes no new DTLS association
+
+Filed as [shinyoshiaki/werift-webrtc#927](https://github.com/shinyoshiaki/werift-webrtc/issues/927)
+(werift 0.29.3, December 2026). werift's maintainer planned the fix in
+[#929](https://github.com/shinyoshiaki/werift-webrtc/issues/929).
+
+**What we see.** A page renegotiates, and the answer comes from another
+peer, with its own ICE credentials and certificate. RFC 8842 (3.1, 5.4) has
+that make a new DTLS association, and an SCTP association over it. werift
+refuses the answer: "Changing the fingerprint of a connected DTLS
+association is unsupported". WPT's `webrtc/protocol/handover-datachannel`
+fails on it, as it does in Chrome and Edge.
+
+**Workaround: none.** The adapter gives each connection a certificate of its
+own, as a browser does (`certificateScope: "standard"`, in `configOf`), so
+the new peer's answer has a fingerprint of its own. With werift's default,
+one certificate for the process, the fingerprint never changed. werift then
+took the answer, restarted ICE toward the new peer, and kept the old DTLS
+association, which never connected to it. A fix that goes by the
+fingerprint needs both.
+
+**Once fixed.** Run `handover-datachannel.html`: the second answerer's
+channel should reach the offerer and carry a message. Take the row for it
+out of the werift table in `docs/prd-webrtc.md`.
+
 ## Recorded in AGENTS.md
 
 These waits are described where the code they shape is described. They're
