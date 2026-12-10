@@ -553,7 +553,12 @@ import {
 } from './layout/inline.js';
 import type { DocumentRun, FontsLike } from './layout/inline.js';
 import type { SvgMeasure } from './scripts/svg-geometry.js';
-import { bboxOf, strokeBoxOf, svgElementAt } from './scripts/svg-geometry.js';
+import {
+  bboxOf,
+  drawnBox,
+  strokeBoxOf,
+  svgElementAt,
+} from './scripts/svg-geometry.js';
 import { ShapeAnimations } from './css/shape-animations.js';
 import type { TextRun } from '../richtext/index.js';
 // Through the inline module rather than a second cache: the offsets table for
@@ -7117,7 +7122,12 @@ export class HtmlViewNode extends Node {
           apart = !!built;
           const tree = built || boxes();
           // but for those `content-visibility` skips, which are displayed
-          const skipped = (el: object): boolean => inSkipped(tree, el);
+          // and a drawing's elements, which no build styles: their
+          // animations are a read's (`_styleOf`)
+          const skipped = (el: object): boolean =>
+            inSkipped(tree, el) ||
+            (!tree.styles.has(el as Element) &&
+              drawingAround(el as Element) !== null);
           timeline?.endPass(skipped);
           // and one that keeps styles ends the transitions of the elements
           // it left out, taken out of the document
@@ -12436,16 +12446,28 @@ export class HtmlViewNode extends Node {
   ): Map<Element, ComputedStyle> {
     const at = treeGeneration();
     const kept = this._unboxed;
+    // and where the pane and the scroll containers are scrolled to, where
+    // an animation runs: one on a scroll's timeline, a drawing's shape's
+    // among them, is somewhere else after any scroll
+    const scrolled = this._timeline.empty ? '' : this._scrolledTo();
     if (
       kept?.tree === tree &&
       kept.cascade === cascade &&
       kept.at === at &&
-      kept.geometry === this._geometry
+      kept.geometry === this._geometry &&
+      kept.scrolled === scrolled
     ) {
       return kept.styles;
     }
     const styles = new Map<Element, ComputedStyle>();
-    this._unboxed = { tree, cascade, at, geometry: this._geometry, styles };
+    this._unboxed = {
+      tree,
+      cascade,
+      at,
+      geometry: this._geometry,
+      scrolled,
+      styles,
+    };
     return styles;
   }
 
@@ -12454,6 +12476,7 @@ export class HtmlViewNode extends Node {
     cascade: Cascade;
     at: number;
     geometry: number;
+    scrolled: string;
     styles: Map<Element, ComputedStyle>;
   } | null = null;
 
@@ -16394,9 +16417,19 @@ export class HtmlViewNode extends Node {
     // a `::before`'s or an `::after`'s own timeline is from its box, which
     // is in the element's: `scroll(nearest)` on one in a scroll container
     // is the container's
-    const box = declaredBy
+    let box = declaredBy
       ? this._pseudoBoxOf(tree, subject, declaredBy)
       : this._firstBoxesOf(tree).get(subject);
+    // a shape in an inline `<svg>` has no box of the document's: it is seen
+    // where it is drawn in its outermost `<svg>`, whose box finds its
+    // scroller (`_shapeInDrawing`)
+    let shape: ShapeRect | null = null;
+    if (!box && !declaredBy) {
+      const found = this._shapeInDrawing(tree, subject);
+      if (!found) return null;
+      box = found.box;
+      shape = found.rect;
+    }
     if (!box) return null;
     const source = this._timelineSource(box, scrollerKind, axis);
     if (!source) return null;
@@ -16426,6 +16459,7 @@ export class HtmlViewNode extends Node {
       inset,
       port.offset,
       port.max,
+      shape,
     );
     const from = viewEdgeAt({ name: 'cover', offset: 0 }, place);
     const to = viewEdgeAt({ name: 'cover', offset: { pct: 100 } }, place);
@@ -16437,6 +16471,86 @@ export class HtmlViewNode extends Node {
       view: true,
     };
   };
+
+  /**
+   * The box of the outermost `<svg>` a shape is drawn in, and where the
+   * shape is drawn from that box's corner, in device pixels: a view
+   * timeline's subject that has no box of its own. Measured against the
+   * drawing's box as laid out, so nothing is laid out for it, which a
+   * style being worked out cannot afford. Null where it is in no drawing
+   * with a box, or is drawn nowhere.
+   */
+  private _shapeInDrawing(
+    tree: BoxTree,
+    el: Element,
+  ): { box: Box; rect: ShapeRect } | null {
+    const svg = drawingAround(el);
+    const box = svg && this._firstBoxesOf(tree).get(svg);
+    // measuring it reads its style, whose animations ask this again: that
+    // one is inactive, and the style asked for first comes after it
+    if (!svg || !box || this._measuringShape) return null;
+    this._measuringShape = true;
+    try {
+      return this._shapeRect(el, svg, box);
+    } finally {
+      this._measuringShape = false;
+    }
+  }
+
+  private _measuringShape = false;
+
+  private _shapeRect(
+    el: Element,
+    svg: Element,
+    box: Box,
+  ): { box: Box; rect: ShapeRect } | null {
+    const s = this._scale;
+    const own = this._svgMeasureNow();
+    // what the drawing's box's style says of its relative units, and no
+    // style of what is in it: working one out would sample its animations,
+    // which are what asks this
+    const style = box.style;
+    const zoom = this._scale * style.effectiveZoom;
+    const measure: SvgMeasure = {
+      ...own,
+      fontSize: (at) => {
+        for (let up: AnyNode | null = at; up && isElement(up); up = up.parent) {
+          const px = parseFloat(up.attribs['font-size'] ?? '');
+          if (Number.isFinite(px)) return px;
+          if (up === svg) break;
+        }
+        return style.fontSize / zoom;
+      },
+      unit: (_at, unit) => {
+        const px = this._cascade?.unitLength(style, unit);
+        return typeof px === 'number' ? px / zoom : null;
+      },
+      pathData: () => null,
+      // the drawing's content box from its border box's corner, in CSS
+      // pixels, and not where the page has it
+      box: (at) =>
+        at === svg
+          ? {
+              x: (box.contentX - box.x) / s,
+              y: (box.contentY - box.y) / s,
+              width: box.contentWidth / s,
+              height: box.contentHeight / s,
+            }
+          : null,
+      place: () => null,
+    };
+    const drawn = drawnBox(el, measure);
+    if (!drawn) return null;
+    return {
+      box,
+      rect: {
+        x: drawn.x * s,
+        y: drawn.y * s,
+        width: drawn.width * s,
+        height: drawn.height * s,
+      },
+    };
+  }
 
   /** An element's `::before`'s or `::after`'s style, where it has a box
    *  (`namedTimeline`'s pseudo-elements). */
@@ -16465,6 +16579,9 @@ export class HtmlViewNode extends Node {
     inset: readonly [Len, Len],
     scrolled?: number,
     scrollMax?: number,
+    /** Where a shape is drawn in `box`, its drawing's (`_shapeInDrawing`),
+     *  which is the subject's place there. */
+    shape: ShapeRect | null = null,
   ): ViewPlace {
     const sticky = stickyReach(box, scroller, down);
     const tree = this._tree;
@@ -16495,12 +16612,19 @@ export class HtmlViewNode extends Node {
       box.kind === 'inline' && this._tree
         ? (this._fragmentsOf(this._tree, box)?.all ?? box)
         : box;
-    const laid = {
-      x: own.x - dx,
-      y: own.y - dy,
-      width: own.width,
-      height: own.height,
-    };
+    const laid = shape
+      ? {
+          x: own.x - dx + shape.x,
+          y: own.y - dy + shape.y,
+          width: shape.width,
+          height: shape.height,
+        }
+      : {
+          x: own.x - dx,
+          y: own.y - dy,
+          width: own.width,
+          height: own.height,
+        };
     const rect = tree?.vertical ? onPage(box, laid) : laid;
     const at = (down ? rect.y : rect.x) - shift - portStart;
     const size = down ? rect.height : rect.width;
@@ -16622,7 +16746,11 @@ export class HtmlViewNode extends Node {
   ): { source: Element | null; axis: 'x' | 'y' } | undefined {
     this._prepare(this.abs.width || 1);
     const tree = this._tree;
-    const box = tree && this._firstBoxesOf(tree).get(element);
+    // a shape's is its drawing's (`_shapeInDrawing`)
+    const box =
+      tree &&
+      (this._firstBoxesOf(tree).get(element) ??
+        this._shapeInDrawing(tree, element)?.box);
     if (!box) return undefined;
     const found = this._timelineSource(box, 'nearest', axis)!;
     return {
@@ -16676,7 +16804,15 @@ export class HtmlViewNode extends Node {
   ): { enters: number; leaves: number; start: number; end: number } | null {
     this._prepare(this.abs.width || 1);
     const tree = this._tree;
-    const box = tree && this._firstBoxesOf(tree).get(element);
+    if (!tree) return null;
+    // a shape is seen where it is drawn in its drawing (`_shapeInDrawing`)
+    let box = this._firstBoxesOf(tree).get(element);
+    let shape: ShapeRect | null = null;
+    if (!box) {
+      const found = this._shapeInDrawing(tree, element);
+      box = found?.box;
+      shape = found?.rect ?? null;
+    }
     if (!box) return null;
     const { scroller, reversed } = this._timelineSource(
       box,
@@ -16696,6 +16832,9 @@ export class HtmlViewNode extends Node {
         insets[0] === null ? AUTO : insets[0] * s,
         insets[1] === null ? AUTO : insets[1] * s,
       ],
+      undefined,
+      undefined,
+      shape,
     );
     const at = (name: RangeName, pct: number): number =>
       viewEdgeAt({ name, offset: { pct } }, place) / s;
@@ -16793,6 +16932,15 @@ export class HtmlViewNode extends Node {
       targets,
     } of this._timeline.live(this._skipLifted)) {
       const element = el as Element;
+      // a drawing's element, which no build styles, is a read's to sample
+      // (`_styleOf`), and no frame restyles it
+      if (
+        !tree.styles.has(element) &&
+        drawingAround(element) &&
+        inDocument(element, this._source.document)
+      ) {
+        continue;
+      }
       if (!tree.styles.has(element)) {
         this._timeline.drop(element, '');
         this._timeline.drop(element, 'before');
@@ -21010,7 +21158,9 @@ export class HtmlViewNode extends Node {
       const style =
         a.pseudo === ''
           ? (tree.styles.get(el)?.style ??
-            (inSkipped(tree, el) ? this._styleOf(el) : undefined))
+            (inSkipped(tree, el) || drawingAround(el)
+              ? this._styleOf(el)
+              : undefined))
           : a.pseudo === 'before' || a.pseudo === 'after'
             ? (generatedStyle(this._pseudoBoxOf(tree, el, a.pseudo)) ??
               this._unboxedPseudo(el, a.pseudo))
@@ -21106,7 +21256,13 @@ export class HtmlViewNode extends Node {
             a.run.trig.state !== 'finished'),
         stylePaused: at(lists.playStates) === 'paused',
         ...(a.run.pagePaused !== undefined ? { pageSet: true } : null),
-        ...(a.run.pending ? { waiting: true } : null),
+        ...(a.run.pending ||
+        (!a.run.framed &&
+          (timeline.kind === 'scroll' || timeline.kind === 'view') &&
+          // a drawing's element, which no frame styles, waits for none
+          tree.styles.has(el))
+          ? { waiting: true }
+          : null),
         ...(a.run.trig?.acted ? { acted: a.run.trig.acted } : null),
         ...(a.run.pageCancelled ? { cancelled: true } : null),
         currentTime:
@@ -25941,6 +26097,15 @@ function scanTimelines(
     if (under) found = timeline;
   }
   return found;
+}
+
+/** Where a shape is drawn from its drawing's box's corner, in device
+ *  pixels (`HtmlViewNode._shapeInDrawing`). */
+interface ShapeRect {
+  x: number;
+  y: number;
+  width: number;
+  height: number;
 }
 
 /** A length in device pixels on a grid of a 64th of one, as Blink's

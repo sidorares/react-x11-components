@@ -7170,6 +7170,14 @@ export function installDom(
       if (this._snapped === undefined) this._snap();
       return this._snapped;
     }
+    /** Its snapshot taken again where it would be inactive now, and left
+     *  as the last frame had it otherwise (`animationsOf`). */
+    _inactiveNow(): void {
+      if (this._snapped === undefined || this._time() === null) return;
+      const was = this._snapped;
+      this._snapped = this._measure();
+      if (this._time() !== null) this._snapped = was;
+    }
     get source(): Any {
       return this._source;
     }
@@ -8222,6 +8230,12 @@ export function installDom(
     const lost = Number(call('focusFixup'));
     if (lost) wrap(lost)?.blur?.();
   };
+  const cssWaiting = (): boolean => {
+    for (const css of cssAnimationObjects.values()) {
+      if (css._waiting) return true;
+    }
+    return false;
+  };
   /** The next frame, where something waits for one. */
   const nextFrame = (): void => {
     if (frameTimer) return;
@@ -8234,7 +8248,10 @@ export function installDom(
       scrollOwed ||
       scrollsOwed ||
       cssOwed ||
-      framesWaiting()
+      framesWaiting() ||
+      // a CSS animation the cascade holds play-pending, which a frame
+      // brings to where the cascade started it (`applyCss`)
+      cssWaiting()
     ) {
       wantFrame();
     } else if (scrollLinked.size) {
@@ -9779,7 +9796,9 @@ export function installDom(
       a._waiting = true;
       a._styledPaused = !!info.stylePaused;
       a._start = null;
-      a._hold = info.currentTime;
+      // on a scroll's timeline it has no time of the clock's: its start is
+      // aligned to its range as the cascade starts it
+      a._hold = info.scroll ? null : info.currentTime;
       a._reschedule();
       // and is looked at again at the next frame (`runFrame`)
       wantFrame();
@@ -10059,7 +10078,19 @@ export function installDom(
   /** The animations running on `target`, or on what it holds as well, in
    *  their composite order: the CSS transitions first, then the CSS
    *  animations, then a script's (CSS Transitions 2, 4.1). */
-  const animationsOf = (target: Any, subtree: boolean): Any[] => [
+  const animationsOf = (target: Any, subtree: boolean): Any[] => {
+    const all = listedAnimationsOf(target, subtree);
+    // a scroll timeline that has gone inactive since the last frame is
+    // inactive as they are listed, as the style and layout listing them
+    // brings it up to date (web-animations-1's getAnimations): its source
+    // can scroll nothing now. One still active keeps the last frame's time
+    for (const a of all) {
+      const tl = a._timeline;
+      if (tl instanceof ScrollTimeline) tl._inactiveNow();
+    }
+    return all;
+  };
+  const listedAnimationsOf = (target: Any, subtree: boolean): Any[] => [
     ...cssTransitionsOf(target, subtree),
     ...cssAnimationsOf(target, subtree),
     ...[...liveAnimations]
