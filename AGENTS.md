@@ -6497,6 +6497,13 @@ closes a way out a DOM binding opens by accident:
   selector against the whole document, so `el.querySelectorAll('.a .b')`
   found nothing whose `.a` was above `el`. **A page's selector goes
   through `_query`**, which compiles it as the DOM does and keeps it.
+  And **what it finds is walked by `firstUnder` and `allUnder`**, in the
+  order css-select walks, with no call a level: TodoMVC's scripts find a
+  todo by `[data-id="…"]` from the document, through a page of thousands
+  of elements, and the recursive walk was most of what a query cost. A
+  lone `data-` attribute with a value is a lookup of the attribute
+  (`QUERY_DATA`), since css-select matches its value with its case; an
+  attribute it lists as matched without one is no such lookup.
 - **A document's mode is its parser's** (`isQuirksDocument`, HTML
   13.2.6.4.1): a document with no doctype, or an old one, is in quirks mode,
   which `compatMode` says and which makes the body, not the root, the
