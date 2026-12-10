@@ -14394,6 +14394,10 @@ export function installDom(
     set style(v: Any) {
       this.style.cssText = v;
     }
+    // ElementCSSInlineStyle's, as an HTML element's and an SVG element's
+    get attributeStyleMap(): Any {
+      return styleMapOf(this.style);
+    }
     get dataset(): Any {
       return (this._dataset ??= datasetOf(this));
     }
