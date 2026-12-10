@@ -12092,6 +12092,23 @@ draws as its new state, whatever its name has come to since
 (`capturedAsNew`): a new image is one picture, and what it holds is not
 sorted into a 3D rendering context outside it.
 
+**A frame is in the pictures of a transition of the document around it,
+and its mount shows nothing while one runs** (`framePicture`,
+`HtmlViewNode.paintPicture`, `EmbeddedRect.veiled`). What a host mounts
+over a frame is beside the document and drawn over everything the
+document draws, the top layer included, so a transition of the page had
+the frame's live document over its own pictures. So while the document
+has a transition, each frame's rect is reported `veiled` — opacity 0, and
+input still reaching it, since a page's frames take presses under a
+transition's pseudo-elements in a browser — and a frame's box draws the
+document the host mounted over it, by that document's view
+(`Embedded.viewOf`), in every capture and in every paint of the
+transition's tree. **A frame's picture is what its view's paint draws**:
+`paintPicture` paints as `_paint` does, its own transition's tree and the
+picture its own suppressed rendering holds included, and nothing of what
+the window's paint keeps. Only the document's own transition veils its
+frames; one started on an element leaves them as they are.
+
 **Between the two captures the document's rendering is suppressed**
 (7.4): the realm runs no frame (`renderingSuppressed`, beside
 `renderOpportunitiesBlocked`), and the element draws the picture of the

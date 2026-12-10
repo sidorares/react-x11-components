@@ -1672,6 +1672,7 @@ function HtmlDocument(props: InternalHtmlProps): ReactElement {
     onSounds: sounds.onSounds,
     onMediaEvent: props._onMediaEvent,
     onEmbedded: props.renderEmbedded ? embedded.onEmbedded : undefined,
+    embeddedView: props.renderEmbedded ? embedded.viewOf : undefined,
     onFocusStops: stops.onFocusStops,
     watchStops: stops.watch,
     onViewportOverflow,

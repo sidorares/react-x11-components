@@ -3325,6 +3325,10 @@ until its animations are over, when it is finished.
   around its fragments, and it is captured alone: its text is laid out and
   painted apart from the lines it is on, as an inline box an inset moves
   is, so the block around it is captured without it.
+  A frame in it is captured as its document is drawn, its own transition
+  included, and what the host mounted over it shows nothing until the
+  transition is over, since the transition is drawn over everything; it
+  still takes the input that reaches it, as a browser's frames do.
 - **The tree.** `::view-transition`, in the top layer over everything, holds
   a group for each name, in the order the names were found: the old
   state's, the root's first, then the new state's, each state's in the
