@@ -9809,6 +9809,11 @@ back, and one under way on them runs on beneath. A transition on what a
 layer carries goes on one as an animation does (`liftOf`): one iteration
 from where it starts to where it ends, held at its start through its
 delay.
+A page's `CSSTransition` is a run by its key, and its effect asks the host
+for the run's two ends as `getComputedStyle` reads them
+(`cssTransitionFramesOf`), once: a run is never changed, only replaced, so
+**anything new a page reads of a transition's effect is read by the key**,
+and a target the page took away changes none of it.
 
 **A logical property runs on the physical ones it stands for, by the
 element's writing mode and direction** (CSS Logical Properties 1, 4). A

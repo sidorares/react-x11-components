@@ -160,6 +160,7 @@ import type { HtmlDrop } from './drag.js';
 import type { HtmlFile } from './files.js';
 import {
   alphaOf,
+  colorFieldsOf,
   cursorKeyword,
   inkColor,
   isTransparent,
@@ -20964,6 +20965,44 @@ export class HtmlViewNode extends Node {
         // waiting for the paint that first shows it, it has not begun
         currentTime: run.pending ? 0 : now - run.created,
       }));
+  }
+
+  /**
+   * A CSS transition's two keyframes, as `getKeyframes()` lists them (CSS
+   * Transitions 2, 4): its longhand, and the computed values it runs from
+   * and to — the reversing-adjusted start where it turned back — each read
+   * as `getComputedStyle` reads the property, a custom property's as its
+   * text, '' where it has none. Null where no transition has the key.
+   */
+  cssTransitionFramesOf(
+    key: number,
+  ): { property: string; from: string; to: string } | null {
+    const found = this._timeline.cssTransitions().find((t) => t.key === key);
+    const cascade = this._cascade;
+    if (!found || !cascade) return null;
+    const { el, pseudo, run, field } = found;
+    if (field.startsWith('--')) {
+      const text = (v: unknown): string =>
+        typeof v === 'string'
+          ? v
+          : v === null || v === undefined
+            ? ''
+            : String(v);
+      return { property: run.property, from: text(run.from), to: text(run.to) };
+    }
+    const element = el as Element;
+    const own = this._styleOf(element);
+    if (!own) return null;
+    const style =
+      pseudo === 'before' || pseudo === 'after'
+        ? (cascade.pseudoComputedStyle(element, pseudo, own) ?? own)
+        : own;
+    const read = (value: unknown): string => {
+      const copy = copyStyle(style);
+      Object.assign(copy, colorFieldsOf(field, value) ?? { [field]: value });
+      return cssomStyle(copy, this._scale, null, true)[run.property] ?? '';
+    };
+    return { property: run.property, from: read(run.from), to: read(run.to) };
   }
 
   /**

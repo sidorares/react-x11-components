@@ -1564,14 +1564,22 @@ export class AnimationTimeline {
     pseudo: string;
     run: Transit;
     key: number;
+    /** The field of the style it runs on, a custom property's name. */
+    field: string;
   }[] {
-    const out: { el: object; pseudo: string; run: Transit; key: number }[] = [];
+    const out: {
+      el: object;
+      pseudo: string;
+      run: Transit;
+      key: number;
+      field: string;
+    }[] = [];
     const now = this.now;
     for (const [el, states] of this._transitions) {
       for (const [pseudo, state] of states) {
-        for (const run of state.running.values()) {
+        for (const [field, run] of state.running) {
           if (now >= run.start + run.duration && !run.holds) continue;
-          out.push({ el, pseudo, run, key: transitKey(run) });
+          out.push({ el, pseudo, run, key: transitKey(run), field });
         }
       }
     }

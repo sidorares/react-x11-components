@@ -2056,6 +2056,8 @@ export function makeHtmlHandle(
       nodeRef.current?.cssAnimationsOf(element, subtree) ?? [],
     cssTransitions: (element, subtree) =>
       nodeRef.current?.cssTransitionsOf(element, subtree) ?? [],
+    cssTransitionFrames: (key) =>
+      nodeRef.current?.cssTransitionFramesOf(key) ?? null,
     seekTransition: (key, currentTime, holds) =>
       nodeRef.current?.seekTransition(key, currentTime, holds),
     seekAnimation: (key, currentTime, paused, overrides) =>
