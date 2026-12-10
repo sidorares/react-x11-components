@@ -1,7 +1,9 @@
 # Building only what changed
 
 > **Status: phase 1 built, phase 2 for blocks in a block's flow, and
-> phase 3: a stream's chunk builds the ends of what it touched.**
+> phase 3: a stream's chunk builds the ends of what it touched. Phase 4,
+> a change that costs what it changed wherever it is in the document, is
+> designed and not built.**
 > Written 2026-10-25, from the fifteen pages `htmlpagejs.mjs` loads with
 > their scripts running, on react-x11's macOS backend at 2x. Every number
 > here is from those loads unless it says otherwise.
@@ -462,3 +464,162 @@ drawings and sprites among them, and holds every step to the same chunks
 styled, built and scanned whole: every box, line, list, style and bound,
 and what the scan found. `STREAM_SEEDS` sweeps more of them, and
 `STREAM_FROM` starts at one.
+
+## Phase 4: a change that costs what it changed, wherever it is
+
+> Written 2026-12-11, from Speedometer 3.1's NewsSite-Next and a
+> reproduction of it, on react-x11's macOS backend, Node 24.
+
+Phases 1 to 3 made a change build only the subtrees it reached and lay out
+only the blocks they moved. What is left grows with the document anyway:
+splicing the new subtree into the tree touches every entry after it in
+every list, every text offset after it, and every box in the compare that
+finds what to repaint. A change of a dozen boxes costs a walk of thousands.
+
+### What a change costs today
+
+NewsSite-Next's steps each toggle its navigation's dropdown 50 times, a
+checkbox whose `:checked ~ ul` shows a menu of links, and read
+`getBoundingClientRect` after each. That is some 2.4 ms a toggle, and more
+than half of the suite's time. `scripts/bench/html-toggle.mjs` (to be added
+with the first step) is the same menu over a document of _K_ articles,
+toggled a few hundred times, on the production build:
+
+| articles | elements | ms a toggle |
+| -------- | -------- | ----------- |
+| 25       | 236      | 0.90        |
+| 100      | 836      | 1.69        |
+| 400      | 3,236    | 5.42        |
+
+So a toggle is some 0.75 ms and 1.45 µs an element. Its profile at 400
+articles, 620 toggles, 3.4 s in all:
+
+| what                                                                                  |    ms | a toggle |
+| ------------------------------------------------------------------------------------- | ----: | -------: |
+| the lists, the styles and the text nodes filtered whole (`atOrAbove`, `connected`, …) | 1,200 |     1.94 |
+| the damage: every box's place copied before the build and compared after              |   590 |     0.95 |
+| the ink: `computePaintBounds` from the root                                           |   404 |     0.65 |
+| every text offset after the splice moved (`shiftBox`, `shiftLines`)                   |   310 |     0.50 |
+| the layout proper: the menu, the blocks around it, the positioned boxes               |   270 |     0.44 |
+| the faces warmed (`_warmFaces`), the focus stops, the scroll buttons                  |   250 |     0.40 |
+| the subtree built (`runSubtree`)                                                      |    70 |     0.11 |
+
+The menu itself, built and laid out, is a tenth of a toggle. The rest is
+whole-document work, in five kinds.
+
+### Where it grows with the document
+
+- **A list is filtered, not spliced.** `buildSubtrees` makes each of the
+  tree's lists again: it keeps every entry whose box is outside the
+  rebuilt subtrees, by walking up from it (`insideAny`, `goneElement`,
+  `undrawn`, `outOfFlat`, each memoised in a map for the build), and puts
+  the new subtree's entries where they go. `styles` is made again in the
+  document's order, `textStyles` copied, `textBoxes` sorted. The old
+  subtree's entries are one run of each list, since a subtree is a run of
+  the document's order, so all of this finds a run it could have been
+  told.
+- **A text offset is absolute.** Every box's `textStart` and `textEnd`,
+  and every kept line's, is a place in the document's text, so text added
+  or taken out before them moves all of them (`shiftBox`, `shiftLines`).
+- **The damage is a diff of the whole tree.** `_buildCompared` copies the
+  place, size, ink and style of every box before the build, and
+  `_claimCompared` walks every box after it to find what moved. But the
+  only boxes that can differ are the ones built, the ones the layout laid
+  out, and the ones it moved: the layout knows which, and says nothing.
+- **The ink is walked from the root.** A layout that kept blocks walks the
+  ink of what it did not lay out from the records it kept (`KeptInk`), but
+  still visits every kept block at the frontier, a few hundred records for
+  a page of articles, to add them up again.
+- **A few walks a build of the tree's new parts.** `_warmFaces` makes a
+  string key for every text style of the tree at every build, the focus
+  stops are found again from every focusable, and the scroll buttons from
+  every box.
+
+And one that adds to the rest: **a menu shown is built twice.** It is a
+boxless root that comes out drawn (`display: none` to `block`), so its
+parent is to be built instead: the build says so (`widen`) and gives up
+after setting itself up, and starts again from the parent
+(`SubtreeRoots.wider`). Of 220 toggles, 330 builds, 110 of them given up.
+Hiding it builds once.
+
+### The design
+
+Each step stands alone, keeps `test/html/subtree-build.test.ts` holding
+the tree to a whole build as it does now, and goes in only on an
+interleaved A/B of the toggle bench and of NewsSite-Next. They are in the
+order of what each saves for what it risks.
+
+1. **Warm only what is new.** `_warmFaces` is handed the text styles of the
+   subtrees a build made, and remembers a style by its object before it
+   makes a key. The focus stops and the scroll buttons are asked again only
+   where a build made or dropped a focusable or a scroller, which the
+   splice can say.
+
+2. **Damage from what the layout touched.** The layout notes each box it
+   laid out or moved, with where it was (`FLOW_PLACE` is most of that
+   already), and the build notes the subtrees it replaced. The claim is
+   their old and new ink, outermost first, through the matrices around
+   them. No whole-tree copy is made; `COMPARED_BUILD_MOST` goes. What still
+   claims the whole element — another width, another document size, a layer
+   lifted — is unchanged.
+
+3. **Ink upward from what changed.** A box's ink is its own and its
+   children's, so after a build and a layout only the boxes on the way up
+   from what changed are worked out again, each from its children's ink as
+   it stands, whatever their number. `computePaintBounds` from the root stays
+   for a whole build, a scroll and anything that moves boxes outside a
+   layout. A box taken out shrinks the ink of the boxes around it as soon as
+   they are worked out again, which is what makes the root walk necessary
+   today.
+
+4. **Lists spliced by order.** Every box gets an order label as it is
+   built: a number that increases in the document's order, with gaps
+   between neighbours (order maintenance, as Dietz and Sleator's list
+   labels). A subtree built in place of another takes labels between the
+   box before it and the box after it, and the rare build that runs out of
+   room labels the tree again. Each list then finds the old subtree's run
+   by binary search on the labels of its first and last box, and splices
+   the new run in, which is a copy in native code. `styles` stays a map and
+   stops being made again: what read the document's order from its
+   iteration (`order` in `node.ts`, three places) reads the labels instead.
+   The entries a script moved out of a root to where nothing draws them
+   are the old run's, since their old boxes were in the old subtree, so
+   `goneElement` and `undrawn` have nothing left to find.
+
+5. **Offsets moved lazily.** The tree keeps a log of the shifts its
+   splices made, each where it starts and how far it moves, and a box or a
+   block's lines note how much of the log they have taken. `textStart`,
+   `textEnd` and a line's offsets become accessors that take what is new
+   in the log when they are read, and the log is applied to everything and
+   emptied once it is long. A box nobody reads after a toggle is never
+   moved; one that is, is moved once. This is the step with the most
+   readers (some 230 places read an offset), so it is last, and it goes in
+   only if the accessors cost nothing in a layout of the whole document.
+
+6. **A menu shown is built once.** A hidden element that comes out drawn
+   makes its parent's end a tail in the same build, as a child put in
+   does, where nothing around the parent refuses one; only then does it
+   start again wider. The build it gives up costs its setup, the id index
+   of the document among it, and goes.
+
+### What it should come to
+
+With steps 1 to 4, the toggle bench's whole-document work drops from some
+4.4 ms of 5.4 at 400 articles to the offsets' half a millisecond, and with
+step 5 to none: a toggle should cost about what it does at 25 articles,
+wherever it is. For NewsSite-Next, whose 2.4 ms a toggle the bench's line
+puts at some 1,100 elements, that is some 1.5 ms of its 2.4 ms a toggle,
+150 toggles an iteration: a third of the suite, and NewsSite-Nuxt is the
+same page. That is an estimate from the profile, and each step's A/B is
+what says what it was.
+
+### What it is held to
+
+`test/html/subtree-build.test.ts` stays the judge: it holds every list,
+style, offset, line and bound a subtree build leaves to a whole build's,
+over generated documents and changes, so none of these steps changes what
+it expects. Two things are added. The fuzz reads its offsets through the
+accessors of step 5 and compares the log applied with the log not yet
+applied. And the toggle bench at 25 and 400 articles is a metric test: a
+toggle at 400 articles costs no more than twice one at 25 on the same
+machine, which fails at the first whole-document walk anyone adds.
