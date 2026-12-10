@@ -1663,7 +1663,7 @@ async function mounted(style: Record<string, unknown>) {
   const inner = el as unknown as {
     _laidOutWidth: number;
     _documentHeight: number;
-    _update(target: number): void;
+    _update(target: number, boxesOnly?: boolean): void;
     measureContent(c: Record<string, unknown>): {
       width: number;
       height: number;
@@ -1671,9 +1671,13 @@ async function mounted(style: Record<string, unknown>) {
   };
   const updates: number[] = [];
   const update = inner._update;
-  inner._update = function (this: unknown, target: number) {
+  inner._update = function (
+    this: unknown,
+    target: number,
+    boxesOnly?: boolean,
+  ) {
     updates.push(target);
-    return update.call(this, target);
+    return update.call(this, target, boxesOnly);
   };
   const change = (): void => {
     const p = findById(el.document, 'p')!;

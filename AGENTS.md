@@ -3395,6 +3395,29 @@ the layout calls `_settle`**, and anything that answers core or a pointer does
 not. `FontFaceSet` is told as a face settles, as before: what a page reads
 after `ready` goes through `_settle`, so it is neither early nor late.
 
+**A read that asks what is styled and built, and nothing of where it is,
+leaves the layout owed** (`_prepareBoxes`, `_update`'s `boxesOnly`): whether
+an element is being rendered, for a `focus()` (`checkVisibility`), and where a
+page's selection is in the document's text (`selectPoints`), as a browser
+updates its style and layout tree for those and lays out nothing. jQuery's
+TodoMVC fills its list with `.html()` and focuses its field at every render,
+and each laid the whole list out: half of what its steps took. The layout is
+owed to the end of the turn (`_layOutUnlaid`, a microtask), so **nothing
+outside the turn ever finds boxes that have no place**: a press's hit test, a
+paint and core's text accessors read the tree without asking. What the build
+said of how it was made (`_unlaid`) is the layout's to read, and a compared
+build owed to the frame goes on across it (`_buildCompared`'s `across`), so
+the frame repaints what changed and not the whole element. **Anything new that
+reads boxes and not places, from a page's op, asks `_prepareBoxes`**; anything
+that reads a place asks `_prepare` or `_settle`, as before. Not where a
+container query answers a style from a layout (`readsContainers`).
+
+**A caret is placed after the compared build it waits for**
+(`_repaintCaret`, `_caretOwed`): its rect is the layout's, and asked for while
+a build was owed to the frame it laid the document out for the caret's sake.
+TipTap moves its caret at every edit of a step, each a layout of the book. It
+is repainted once the build is claimed (`_prepare`).
+
 **So a host is told nothing from inside a layout that it may read the
 document back from** (`_reportViewport`, a microtask later). A read settles,
 and a settle in the middle of `_update` lays the document out again at
