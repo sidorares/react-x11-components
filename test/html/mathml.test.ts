@@ -5,7 +5,9 @@
 // markup in STIX Two Math, where that face is installed.
 import { afterEach, test } from 'node:test';
 import assert from 'node:assert/strict';
-import { existsSync, readFileSync } from 'node:fs';
+import { existsSync, mkdtempSync, readFileSync, writeFileSync } from 'node:fs';
+import { tmpdir } from 'node:os';
+import { join } from 'node:path';
 import React from 'react';
 import { cleanup, renderX11, screen } from 'react-x11/test';
 import type { DrawnNode } from 'react-x11';
@@ -17,7 +19,7 @@ import {
   MATH_ROLES,
 } from '../../src/html/layout/math-boxes.js';
 import { mathFontScale } from '../../src/html/css/mathml.js';
-import { parseMathTable } from '../../src/html/math-table.js';
+import { VALUE_NAMES, parseMathTable } from '../../src/html/math-table.js';
 import { FONTS, boxOf, metric, render, view } from './harness.js';
 
 afterEach(cleanup);
@@ -266,6 +268,99 @@ metric(
     assert.ok(sub.x >= right(base) - 0.01 && sup.x >= right(base) - 0.01);
     assert.ok(bottom(sub) > bottom(base), 'the subscript hangs below');
     assert.ok(sup.y < base.y, 'the superscript reaches above');
+  },
+);
+
+/**
+ * The harness's sans-serif face with a MATH table spliced into it whose
+ * MathConstants are `values`, in font units, and 0 elsewhere: a face whose
+ * table says what a test asks of it, which neither a Mac's Arial (none) nor
+ * CI's DejaVu Sans (its own) does. Written once a set of values, beside the
+ * system's temporary files; null where the harness has no face.
+ */
+function faceWithMathTable(
+  values: Partial<Record<(typeof VALUE_NAMES)[number], number>>,
+): { path: string; unitsPerEm: number } | null {
+  const from = FONTS?.['sans-serif'];
+  if (!from) return null;
+  const font = readFileSync(from);
+  const tables: { tag: string; bytes: Buffer }[] = [];
+  let unitsPerEm = 1000;
+  for (let i = 0; i < font.readUInt16BE(4); i += 1) {
+    const record = 12 + i * 16;
+    const tag = font.toString('latin1', record, record + 4);
+    const at = font.readUInt32BE(record + 8);
+    const bytes = font.subarray(at, at + font.readUInt32BE(record + 12));
+    if (tag === 'head') unitsPerEm = bytes.readUInt16BE(18);
+    if (tag !== 'MATH') tables.push({ tag, bytes });
+  }
+  // a header, and MathConstants: two percentages, two heights, the values
+  // as MathValueRecords and the degree's raise
+  const math = Buffer.alloc(10 + 8 + VALUE_NAMES.length * 4 + 2);
+  math.writeUInt16BE(1, 0);
+  math.writeUInt16BE(10, 4);
+  math.writeInt16BE(70, 10);
+  math.writeInt16BE(50, 12);
+  VALUE_NAMES.forEach((name, i) => {
+    math.writeInt16BE(values[name] ?? 0, 18 + i * 4);
+  });
+  tables.push({ tag: 'MATH', bytes: math });
+  tables.sort((a, b) => (a.tag < b.tag ? -1 : 1));
+  const pad = (n: number) => (n + 3) & ~3;
+  let size = 12 + tables.length * 16;
+  for (const t of tables) size += pad(t.bytes.length);
+  const out = Buffer.alloc(size);
+  font.copy(out, 0, 0, 4);
+  const selector = Math.floor(Math.log2(tables.length));
+  out.writeUInt16BE(tables.length, 4);
+  out.writeUInt16BE(2 ** selector * 16, 6);
+  out.writeUInt16BE(selector, 8);
+  out.writeUInt16BE(tables.length * 16 - 2 ** selector * 16, 10);
+  let at = 12 + tables.length * 16;
+  tables.forEach((t, i) => {
+    const record = 12 + i * 16;
+    out.write(t.tag, record, 'latin1');
+    out.writeUInt32BE(at, record + 8);
+    out.writeUInt32BE(t.bytes.length, record + 12);
+    t.bytes.copy(out, at);
+    at += pad(t.bytes.length);
+  });
+  const path = join(mkdtempSync(join(tmpdir(), 'math-face-')), 'math.ttf');
+  writeFileSync(path, out);
+  return { path, unitsPerEm };
+}
+
+metric(
+  'a script of a base stretched along the line is its StretchStack gap from it: the one below for an underscript, above for an overscript',
+  async () => {
+    // OpenType's StretchStackGapBelowMin is the gap below the stretched
+    // base, which is the underscript's, and StretchStackGapAboveMin the
+    // overscript's: the two had been swapped (WPT's underover-parameters-2)
+    const face = faceWithMathTable({
+      stretchStackGapBelowMin: 600,
+      stretchStackGapAboveMin: 200,
+    })!;
+    await renderX11(
+      h(
+        'box',
+        { style: { width: 400, flexDirection: 'column' } },
+        h(Html, {
+          source:
+            '<!doctype html><body style="margin:0"><math style="font-size:20px">' +
+            '<munder><mo id=a>&#x2192;</mo><mspace id=u depth=1em width=3em /></munder>' +
+            '<mover><mo id=b>&#x2192;</mo><mspace id=o height=1em width=3em /></mover></math>',
+          partial: false,
+          'data-testname': 'doc',
+        }),
+      ),
+      { width: 440, height: 300, fonts: { ...FONTS!, math: face.path } },
+    );
+    const node = screen.getByTestName('doc') as DrawnNode;
+    const s = 20 / face.unitsPerEm;
+    const under = boxIn(node, 'u').y - bottom(boxIn(node, 'a'));
+    const over = boxIn(node, 'b').y - bottom(boxIn(node, 'o'));
+    assert.ok(Math.abs(under - 600 * s) < 0.5, `under the base by ${under}`);
+    assert.ok(Math.abs(over - 200 * s) < 0.5, `over the base by ${over}`);
   },
 );
 
