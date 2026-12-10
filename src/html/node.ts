@@ -653,7 +653,6 @@ import {
   inertTest,
   isEditable,
   isEditingHost,
-  isInert,
   isPlace,
   isTabbable,
   tabindexStays,
@@ -25754,9 +25753,14 @@ function focusCandidates(tree: BoxTree): Candidates {
   let found = CANDIDATES.get(tree);
   if (found) return found;
   found = { stops: [], boxes: [], byElement: new Map() };
+  // one test for all of them, which keeps what it worked out: asked of each
+  // apart, every focusable walked to the root, and a page of controls
+  // (TodoMVC's hundred rows, each a checkbox and a button) walked it a
+  // control at every build
+  const inert = inertTest();
   for (const box of tree.focusables) {
     const el = box.el;
-    if (!el || found.byElement.has(el) || isInert(el)) continue;
+    if (!el || found.byElement.has(el) || inert(el)) continue;
     found.byElement.set(el, box);
     found.boxes.push(box);
     found.stops.push({
