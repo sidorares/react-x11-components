@@ -499,6 +499,14 @@ export class Box {
    *  what tells a layout kept for reuse (`layoutOwn`) from one a probe has
    *  laid over since. */
   layoutSerial = 0;
+  /** The compare of builds this box was last copied into
+   *  (`ComparedBoxes.stamp`, in the element view), and its row there: a
+   *  row is the box's only where the stamp is the compare's. */
+  compareStamp = 0;
+  compareRow = 0;
+  /** How far the walk of the compare that is `compareStamp` got with it:
+   *  1 seen, 2 seen and walked into. */
+  compareVisit = 0;
   /** What a replaced box is: the resource seam and the control host both
    *  key on this rather than re-reading the tag. */
   replaced: ReplacedKind = 'none';
