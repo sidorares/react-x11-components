@@ -35239,6 +35239,14 @@ export function installDom(
         ) {
           continue;
         }
+        // `@layer a, b;` ranks its layers where it stands, ahead of their
+        // blocks (CSS Cascade 5, 6.4.2)
+        if (rule instanceof CSSLayerStatementRule) {
+          for (const part of [...(rule.nameList ?? [])].map(str)) {
+            enter(part, layer, path);
+          }
+          continue;
+        }
         if (rule instanceof CSSLayerBlockRule) {
           const names = str(rule.name)
             .split(',')
