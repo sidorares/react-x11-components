@@ -121,6 +121,7 @@ import {
   updatePositionVisibility,
   scrollStateOf,
   scrolledBy,
+  ownScroll,
   viewportOf,
   wantedScroll,
   wantedScrollTop,
@@ -2402,6 +2403,11 @@ function layoutDocumentPass(
   };
 }
 
+/** How far across a box reaches, its border box or what it inks. */
+function reachAcross(box: Box): number {
+  return Math.max(box.x + box.width, box.boundsX + box.boundsWidth);
+}
+
 /**
  * A layout of the boxes out of the flow in `roots` alone, each against its
  * containing block where the last layout left it, and of nothing else: a
@@ -2426,9 +2432,11 @@ function layoutDocumentPass(
  * whose layouts read more than a box's containing block; boxes set aside;
  * a containing block that is an inline box or a grid; a box between the
  * containing block and the root that an offset moves; a sticky box in a
- * root; and a root that reached the document's foot, which may be shorter
- * now.
+ * root; a root that reached the document's foot, which may be shorter
+ * now; and one that reached past the viewport across, before or now,
+ * which the document's width is of.
  */
+
 export function layoutApart(
   tree: BoxTree,
   roots: readonly Box[],
@@ -2459,12 +2467,22 @@ export function layoutApart(
   const containing = new Map<Box, Box>();
   /** How far down each box out of the flow in a root reached, before. */
   const before = new Map<Box, number>();
+  /** And how far across, which the document's width is of. */
+  const beforeRight = new Map<Box, number>();
   for (const root of roots) {
     if (!root.outOfFlow || !root.parent) return null;
     const cb = containingBlockFor(root) ?? tree.root;
     if (cb.kind === 'inline' || GRID_TRACKS.has(cb)) return null;
     for (let at: Box | null = root.parent; at && at !== cb; at = at.parent) {
       if (at.style.position !== 'static' || transformed(at.style)) return null;
+    }
+    // a scroll container from it up to its containing block, that one
+    // included, moves it by where it is scrolled to, which the layout of it
+    // alone would leave out (`applyScrollOffsetsIn`)
+    for (let at: Box | null = root.parent; at; at = at.parent) {
+      const [sx, sy] = ownScroll(at);
+      if (sx || sy) return null;
+      if (at === cb) break;
     }
     containing.set(root, cb);
     const fresh = made?.has(root) === true;
@@ -2477,6 +2495,7 @@ export function layoutApart(
           box,
           fresh ? -Infinity : (OUT_OF_FLOW_REACH.get(box) ?? NaN),
         );
+        if (!fresh) beforeRight.set(box, reachAcross(box));
       }
       for (const child of box.children) stack.push(child);
     }
@@ -2535,9 +2554,21 @@ export function layoutApart(
     if (!(old < was.height)) return null;
     height = Math.max(height, now);
   }
+  // and its width, which a box laid out alone moves only where it reached
+  // past the viewport before or reaches past it now: the document is laid
+  // out whole for that, where what else reaches across is measured. A
+  // build's new roots replaced boxes whose reach is not known, so in a
+  // document wider than its viewport they do too
+  const across = viewportWidth + 0.5;
+  if (made && was.width > across) return null;
+  for (const { box } of ctx.positioned) {
+    if (box.style.position === 'fixed') continue;
+    if ((beforeRight.get(box) ?? -Infinity) > across) return null;
+    if (reachAcross(box) > across) return null;
+  }
   const read = ctx.readViewportHeight === true || was.readsViewportHeight;
   return {
-    width: viewportWidth,
+    width: was.width,
     height,
     readsViewportHeight: read,
     partial: false,

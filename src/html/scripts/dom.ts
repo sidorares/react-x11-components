@@ -3373,6 +3373,23 @@ export function installDom(
           at += 1;
           return inner;
         }
+        // a sign() or an abs() of what comes to one value of a unit that
+        // resolves is that value's, as simplification has it (CSS Values
+        // 4, 10.12); one of a percentage, or of what does not come to one
+        // value, has no form Typed OM holds
+        const signed = /^(sign|abs)\($/i.exec(t);
+        if (signed) {
+          const of = args();
+          if (of.length !== 1) fail();
+          const v = folded(of[0]);
+          if (!v) return fail();
+          return signed[1].toLowerCase() === 'sign'
+            ? {
+                k: 'v',
+                v: new CSSUnitValue(Math.sign(v._value) + 0, 'number'),
+              }
+            : { k: 'v', v: new CSSUnitValue(Math.abs(v._value), v._unitName) };
+        }
         const fn = /^(min|max|clamp)\($/i.exec(t);
         if (fn) {
           const kind = fn[1].toLowerCase() as 'min' | 'max' | 'clamp';
@@ -3381,6 +3398,47 @@ export function installDom(
           return { k: kind, of };
         }
         return { k: 'v', v: unitValue(t) };
+      };
+      /** What a node comes to as one value, in its kind's canonical unit,
+       *  where every value in it is of a unit that resolves: null where
+       *  one is a percentage or a relative length, or kinds do not add. */
+      const folded = (n: Node): Any => {
+        if (n.k === 'v') {
+          const [kind, factor] = UNITS[n.v._unitName];
+          if (kind === 'number') return n.v;
+          if (kind === 'percent' || factor === null) return null;
+          return convertUnit(n.v, CANONICAL[kind]);
+        }
+        if (n.k === 'neg' || n.k === 'inv') {
+          const v = folded(n.of);
+          if (!v) return null;
+          if (n.k === 'neg') return new CSSUnitValue(-v._value, v._unitName);
+          return v._unitName === 'number' && v._value !== 0
+            ? new CSSUnitValue(1 / v._value, 'number')
+            : null;
+        }
+        const values: Any[] = (n.of as Node[]).map(folded);
+        if (values.some((v) => !v)) return null;
+        if (n.k === 'product') {
+          const units = values.filter((v) => v._unitName !== 'number');
+          if (units.length > 1) return null;
+          return new CSSUnitValue(
+            values.reduce((p: number, v: Any) => p * v._value, 1),
+            units[0]?._unitName ?? 'number',
+          );
+        }
+        const unit = values[0]._unitName;
+        if (values.some((v) => v._unitName !== unit)) return null;
+        const xs = values.map((v) => v._value);
+        const value =
+          n.k === 'sum'
+            ? xs.reduce((a, b) => a + b, 0)
+            : n.k === 'min'
+              ? Math.min(...xs)
+              : n.k === 'max'
+                ? Math.max(...xs)
+                : Math.max(xs[0], Math.min(xs[1], xs[2]));
+        return new CSSUnitValue(value, unit);
       };
       /** A sum's or a product's terms flattened, and the plain unit values
        *  among them that can be put together, put together. */
@@ -3481,7 +3539,7 @@ export function installDom(
         if (peek() !== undefined) return fail();
         return value;
       }
-      if (!/^(calc|min|max|clamp)\($/i.test(first)) return fail();
+      if (!/^(calc|min|max|clamp|sign|abs)\($/i.test(first)) return fail();
       const tree = term();
       if (peek() !== undefined) return fail();
       try {

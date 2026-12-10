@@ -24843,6 +24843,25 @@ test('CSS numeric values are made, added, converted and parsed as CSS Typed OM h
   );
 });
 
+test('CSSNumericValue.parse() folds a sign() and an abs() of what comes to one value, and refuses one of a percentage', async () => {
+  // CSS Values 4, 10.12: a math function whose argument resolves is its
+  // value. WPT's view-timeline-range sets a range of
+  // "contain calc(sign(1000px - 1px) * 20px)"
+  const doc = await hosted(
+    '<p id="out"></p><script>' +
+      'var r = [];' +
+      'for (var t of ["calc(sign(1000px - 1px) * 20px)", "sign(-2in)", "calc(abs(1px - 1in))", "abs(-3px)", "sign(10%)", "calc(sign(1em) * 2px)"]) {' +
+      '  try { r.push(String(CSSNumericValue.parse(t))); } catch (e) { r.push(e.name); }' +
+      '}' +
+      "document.getElementById('out').textContent = r.join('|');" +
+      '</script>',
+  );
+  assert.equal(
+    await settled(doc, 'out', (t) => t !== ''),
+    'calc(20px)|calc(-1)|calc(95px)|calc(3px)|SyntaxError|SyntaxError',
+  );
+});
+
 test('an element’s computedStyleMap() reifies its computed values: an inset of auto stays auto on a positioned box, a length is a CSSUnitValue and a name a CSSKeywordValue', async () => {
   const doc = await hosted(
     '<style>#a { position: absolute; width: 30px; margin-left: 10%; display: block; --x: 1px 2px }</style>' +

@@ -407,6 +407,62 @@ metric(
 );
 
 metric(
+  'a box out of the flow built and laid out alone in a container scrolled from its start is moved by the scroll',
+  async () => {
+    // the container is its containing block, whose scroll moves what it
+    // holds: the layout of the box alone is the container's to refuse.
+    // A scroll-driven animation starting builds the box again, and it was
+    // laid out where no scroll had it (WPT's
+    // scroll-animation-initial-offset)
+    const { result, node } = await render(
+      '<style>body{margin:0}' +
+        '#s{position:relative;height:40px;overflow:auto}' +
+        '#a{position:absolute;left:0;width:10px;height:10px;background:#888}' +
+        '#a.f{display:flex}</style>' +
+        '<div id="s"><div id="a"></div><div style="height:200px"></div></div>' +
+        '<p>after</p>',
+      300,
+    );
+    const el = view(node);
+    el.scrollElementTo(byId(el, 's'), { y: 30 });
+    await snapshot(result, el);
+    const at = () => el.elementRect(byId(el, 'a'))?.y;
+    assert.strictEqual(at(), -30, 'where the scroll has it');
+    el.touchDocument([setAttr(byId(el, 'a'), 'class', 'f')]);
+    const drawn = await snapshot(result, el);
+    assert.strictEqual(at(), -30, 'where the scroll has it, built again');
+    assert.strictEqual(bytesApart(drawn, await rebuilt(result, el)), 0);
+  },
+);
+
+metric(
+  'a box out of the flow laid out alone keeps the document as wide as the root reaches',
+  async () => {
+    // an `<html>` whose padding takes it past the window is the width of
+    // the viewport's scrollable overflow, which a box laid out alone
+    // leaves as it was
+    const { result, node } = await render(
+      '<!doctype html><html style="min-width:100%;padding-right:100px">' +
+        '<body style="margin:0"><div id="a" style="position:absolute;' +
+        'top:0;left:0;width:10px;height:10px"></div><p>words</p>',
+      300,
+    );
+    const el = view(node);
+    await snapshot(result, el);
+    assert.strictEqual(el.documentSize().width, 400);
+    el.touchDocument([
+      setAttr(
+        byId(el, 'a'),
+        'style',
+        'position:absolute;top:0;left:0;width:30px;height:10px',
+      ),
+    ]);
+    await snapshot(result, el);
+    assert.strictEqual(el.documentSize().width, 400);
+  },
+);
+
+metric(
   'a flex item a layout keeps and then lays out again takes its offsets off what it holds once',
   async () => {
     // kept as the last layout had it, its content is measured where it is
