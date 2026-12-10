@@ -2078,3 +2078,48 @@ test('a remote track a description muted unmutes again with the first packet onc
   assert.ok(logs.includes('inactive|unmute,mute|true'), logs.join('\n'));
   assert.ok(logs.includes('again|unmute,mute,unmute|false'), logs.join('\n'));
 });
+
+test('an answer may list a codec supported here that the offer did not, which is sent; one supported nowhere here is refused', async () => {
+  // RFC 8829, 5.3.1: an answer "MAY include formats that are locally
+  // supported but not present in the offer" (WPT's additional-codecs)
+  const logs = await run(`
+    ${CALL}
+    function only(sdp, from, to) {
+      return sdp.split('\\r\\n').map(function (l) {
+        return l.indexOf('m=audio') === 0 ? l + ' 0' : l;
+      }).join('\\r\\n').split(from).join(to);
+    }
+    var pc1 = new RTCPeerConnection(), pc2 = new RTCPeerConnection();
+    var t = pc1.addTransceiver('audio');
+    var opus = RTCRtpSender.getCapabilities('audio').codecs.find(function (c) {
+      return c.mimeType === 'audio/opus';
+    });
+    t.setCodecPreferences([opus]);
+    await pc1.setLocalDescription();
+    log('offered', pc1.localDescription.sdp.indexOf('PCMU') < 0);
+    await pc2.setRemoteDescription({ type: 'offer', sdp: only(pc1.localDescription.sdp, 'opus', 'no-such-codec') });
+    await pc2.setLocalDescription();
+    var answer = pc2.localDescription.sdp;
+    log('answered', answer.indexOf('PCMU') > 0, answer.indexOf('opus') < 0);
+    var refused = answer.split('PCMU').join('no-such-codec');
+    try {
+      await pc1.setRemoteDescription({ type: 'answer', sdp: refused });
+      log('refused', 'no');
+    } catch (e) {
+      log('refused', e.name, pc1.signalingState);
+    }
+    await pc1.setRemoteDescription({ type: 'answer', sdp: answer });
+    log('set', pc1.signalingState, t.sender.getParameters().codecs[0].mimeType);
+    pc1.close(); pc2.close();
+    log('done');
+  `);
+  for (const line of [
+    'offered|true',
+    'answered|true|true',
+    'refused|InvalidAccessError|have-local-offer',
+    'set|stable|audio/PCMU',
+    'done',
+  ]) {
+    assert.ok(logs.includes(line), `missing ${line}:\n${logs.join('\n')}`);
+  }
+});
