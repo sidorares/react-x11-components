@@ -1297,6 +1297,15 @@ function answerLines(
   return out.join('\r\n');
 }
 
+/** What of werift's receiver early media is decoded through. */
+interface EarlyReceiver {
+  codecs: Record<number, unknown>;
+  prepareReceive(
+    params: { codecs: WCodec[]; encodings: [] },
+    staging: { deferConflicts: boolean },
+  ): void;
+}
+
 /**
  * Routes a packet by its MID where nothing else names it (RFC 8843, 9.2).
  * werift's router reads a packet's SSRC, or its rid, and drops one that
@@ -1304,7 +1313,9 @@ function answerLines(
  * `a=ssrc` lines, as WPT's simulcast harness makes from a browser's, has
  * every packet dropped. A packet of an unknown SSRC that names the MID of a
  * receiving transceiver, and no rid, is routed to that receiver as werift
- * routes a rid it heard, its SSRC kept as one learned from a packet.
+ * routes a rid it heard, its SSRC kept as one learned from a packet. That
+ * holds before the answer too, for early media: the MID is read by the id
+ * this side offered it at, and the receiver decodes what it offered.
  * werift has no public way to do this, so this wraps its router's
  * `routeRtp`; a werift without the fields routes as before.
  */
@@ -1346,13 +1357,38 @@ function routeByMid(pc: WPeer): void {
   )
     return;
   const decoder = new TextDecoder();
+  // the ids of the MID and the rid in what this side offered, by its text:
+  // werift maps an extension's id only as it registers a receiver from a
+  // remote description, so before an answer that first receives — early
+  // media, the answerer sending as its answer goes out (JSEP 5.10) — it
+  // reads no MID; the answer has to use the ids the offer gave them
+  let offered: { sdp: string; mid: number; rid: number } | null = null;
+  const offeredIds = (): { mid: number; rid: number } => {
+    const sdp =
+      pc.pendingLocalDescription?.sdp ?? pc.currentLocalDescription?.sdp ?? '';
+    if (offered?.sdp !== sdp) {
+      const idOf = (uri: string): number => {
+        const m = new RegExp(
+          `^a=extmap:(\\d+)(?:/\\w+)? ${uri}\\s*$`,
+          'm',
+        ).exec(sdp);
+        return m ? Number(m[1]) : -1;
+      };
+      offered = { sdp, mid: idOf(MID_URI), rid: idOf(RID_URI) };
+    }
+    return offered;
+  };
   router.routeRtp = (packet, ...rest) => {
     const { ssrc, extensions } = packet.header;
     if (!(ssrc in router.ssrcTable!)) {
       let mid: string | null = null;
       let rid = false;
       for (const e of extensions) {
-        const uri = router.extIdUriMap![e.id];
+        let uri = router.extIdUriMap![e.id];
+        if (uri === undefined) {
+          const ids = offeredIds();
+          uri = e.id === ids.mid ? MID_URI : e.id === ids.rid ? RID_URI : '';
+        }
         if (uri === MID_URI) mid = decoder.decode(e.payload);
         else if (uri === RID_URI) rid = true;
       }
@@ -1371,6 +1407,22 @@ function routeByMid(pc: WPeer): void {
               )
           : undefined;
       if (t) {
+        // a receiver decodes only the payload types a remote description
+        // gave it, so before its first answer it decoded nothing: what it
+        // offered stands in for them, staged as werift stages a pending
+        // description's, which the answer replaces
+        const receiver = (t as unknown as { receiver?: EarlyReceiver })
+          .receiver;
+        if (
+          receiver?.codecs &&
+          typeof receiver.prepareReceive === 'function' &&
+          Object.keys(receiver.codecs).length === 0
+        ) {
+          receiver.prepareReceive(
+            { codecs: t.codecs, encodings: [] },
+            { deferConflicts: true },
+          );
+        }
         router.registerRtpReceiverBySsrc!(t, {
           encodings: [{ ssrc }],
           codecs: t.codecs,

@@ -2078,3 +2078,85 @@ test('a remote track a description muted unmutes again with the first packet onc
   assert.ok(logs.includes('inactive|unmute,mute|true'), logs.join('\n'));
   assert.ok(logs.includes('again|unmute,mute,unmute|false'), logs.join('\n'));
 });
+
+test('an answer may list a codec supported here that the offer did not, which is sent; one supported nowhere here is refused', async () => {
+  // RFC 8829, 5.3.1: an answer "MAY include formats that are locally
+  // supported but not present in the offer" (WPT's additional-codecs)
+  const logs = await run(`
+    ${CALL}
+    function only(sdp, from, to) {
+      return sdp.split('\\r\\n').map(function (l) {
+        return l.indexOf('m=audio') === 0 ? l + ' 0' : l;
+      }).join('\\r\\n').split(from).join(to);
+    }
+    var pc1 = new RTCPeerConnection(), pc2 = new RTCPeerConnection();
+    var t = pc1.addTransceiver('audio');
+    var opus = RTCRtpSender.getCapabilities('audio').codecs.find(function (c) {
+      return c.mimeType === 'audio/opus';
+    });
+    t.setCodecPreferences([opus]);
+    await pc1.setLocalDescription();
+    log('offered', pc1.localDescription.sdp.indexOf('PCMU') < 0);
+    await pc2.setRemoteDescription({ type: 'offer', sdp: only(pc1.localDescription.sdp, 'opus', 'no-such-codec') });
+    await pc2.setLocalDescription();
+    var answer = pc2.localDescription.sdp;
+    log('answered', answer.indexOf('PCMU') > 0, answer.indexOf('opus') < 0);
+    var refused = answer.split('PCMU').join('no-such-codec');
+    try {
+      await pc1.setRemoteDescription({ type: 'answer', sdp: refused });
+      log('refused', 'no');
+    } catch (e) {
+      log('refused', e.name, pc1.signalingState);
+    }
+    await pc1.setRemoteDescription({ type: 'answer', sdp: answer });
+    log('set', pc1.signalingState, t.sender.getParameters().codecs[0].mimeType);
+    pc1.close(); pc2.close();
+    log('done');
+  `);
+  for (const line of [
+    'offered|true',
+    'answered|true|true',
+    'refused|InvalidAccessError|have-local-offer',
+    'set|stable|audio/PCMU',
+    'done',
+  ]) {
+    assert.ok(logs.includes(line), `missing ${line}:\n${logs.join('\n')}`);
+  }
+});
+
+test('early media: what the answerer sends on an m-section the offer added is received before the answer is set', async () => {
+  // WPT's rtp-stats-lifetime: the first m-section only sends, so no
+  // description has yet told werift the id of the MID, nor a payload type
+  const logs = await run(`
+    ${CALL}
+    var pc1 = new RTCPeerConnection(), pc2 = new RTCPeerConnection();
+    pc1.addTransceiver('video', { direction: 'sendonly' });
+    await call(pc1, pc2);
+    pc1.addTransceiver('video', { direction: 'recvonly' });
+    await pc1.setLocalDescription();
+    await pc2.setRemoteDescription(pc1.localDescription);
+    var canvas = document.createElement('canvas');
+    canvas.width = 160; canvas.height = 120;
+    document.documentElement.appendChild(canvas);
+    var g = canvas.getContext('2d'), n = 0;
+    var timer = setInterval(function () {
+      n++; g.fillStyle = 'rgb(' + (n * 20 % 255) + ',0,0)'; g.fillRect(0, 0, 160, 120);
+    }, 50);
+    var t = pc2.getTransceivers()[1];
+    await t.sender.replaceTrack(canvas.captureStream().getVideoTracks()[0]);
+    t.direction = 'sendonly';
+    await pc2.setLocalDescription();
+    var end = Date.now() + 15000, got = null;
+    while (!got && Date.now() < end) {
+      got = [...(await pc1.getStats()).values()].find(function (s) { return s.type === 'inbound-rtp'; });
+      if (!got) await new Promise(function (r) { setTimeout(r, 50); });
+    }
+    log('early', pc1.signalingState, got ? got.mid : 'none', got ? got.packetsReceived > 0 : false);
+    clearInterval(timer);
+    pc1.close(); pc2.close();
+    log('done');
+  `);
+  for (const line of ['early|have-local-offer|1|true', 'done']) {
+    assert.ok(logs.includes(line), `missing ${line}:\n${logs.join('\n')}`);
+  }
+});
