@@ -8286,6 +8286,35 @@ test('a row whose transition a starting style starts works its style out', async
   );
 });
 
+test('a style that reads an attribute through attr() is kept for no other build, and none of its siblings take it', async () => {
+  // an `attr()` in a `style` attribute is no rule's, so the `data-*`
+  // attribute it reads is in no sharing key, and a style worked out from
+  // one is the element's alone: WPT's attr-pseudo-elem-invalidation read
+  // the font size its `data-foo` had before the change
+  const pad = 'padding-left: attr(data-pad type(<length>), 1px)';
+  const { result, node } = await render(
+    '<style>body{margin:0}</style>' +
+      `<ul id="list"><li id="a" style="${pad}" data-pad="4px">a</li>` +
+      `<li id="b" style="${pad}" data-pad="8px">b</li></ul>`,
+    300,
+  );
+  const el = view(node);
+  await snapshot(result, el);
+  const a = byId(el, 'a');
+  const b = byId(el, 'b');
+  assert.strictEqual(el.computedStyle(a)!['padding-left'], '4px');
+  assert.strictEqual(el.computedStyle(b)!['padding-left'], '8px');
+  const oldValue = a.attribs['data-pad'];
+  a.attribs['data-pad'] = '12px';
+  el.touchDocument([
+    { type: 'attributes', target: a, attributeName: 'data-pad', oldValue },
+  ]);
+  await snapshot(result, el);
+  assert.strictEqual(el.computedStyle(a)!['padding-left'], '12px');
+  assert.strictEqual(el.computedStyle(b)!['padding-left'], '8px');
+  await cleanup();
+});
+
 test('a change that cannot move the fragment’s element keeps it, and one that can finds it again', async () => {
   // a page that routes by its fragment (`#/`, TodoMVC's) looked its
   // element up with a walk of the whole document at every change

@@ -6151,7 +6151,16 @@ export class Cascade {
   private _attributeOf = (
     name: string,
     namespace?: string | null,
-  ): string | undefined => attributeIn(this._styling, name, namespace);
+  ): string | undefined => {
+    this._attributeRead = true;
+    return attributeIn(this._styling, name, namespace);
+  };
+  /** Whether the style being worked out read one of its element's
+   *  attributes through an `attr()`. One in a `style` attribute is no
+   *  rule's, so `readsAttribute` does not know the `data-*` attribute it
+   *  reads, which is then in no sharing key: such a style is kept for no
+   *  other element and for no later build (`_computedFor`). */
+  private _attributeRead = false;
   private _lh = false;
   /** Whether a declaration anywhere may be a `revert` or a `revert-layer`,
    *  which only then have what they roll back to kept to hand
@@ -9917,7 +9926,11 @@ export class Cascade {
           ),
           key: this._nextShareKey++,
         };
-        if (!this._running(shared.style, el) && !this._containerUnitRead) {
+        if (
+          !this._running(shared.style, el) &&
+          !this._containerUnitRead &&
+          !this._attributeRead
+        ) {
           this._sharedByMatch.set(key, shared);
         }
       }
@@ -9938,7 +9951,11 @@ export class Cascade {
         ),
         key: this._nextShareKey++,
       };
-      if (!this._running(shared.style, el) && !this._containerUnitRead) {
+      if (
+        !this._running(shared.style, el) &&
+        !this._containerUnitRead &&
+        !this._attributeRead
+      ) {
         this._shared.set(key, shared);
       }
     }
@@ -9958,8 +9975,11 @@ export class Cascade {
    * Only a style that read nothing but those is kept: none that holds a
    * length of the viewport, of the root's font, of a face or of a
    * container, which are noted on it and move apart from them; none that
-   * animates, which a timeline keeps by the element; one with transitions
-   * only for an element new to the document, which starts none; and of
+   * read an attribute through an `attr()` (`_attributeRead`), since a
+   * `data-*` one only a `style` attribute reads is in no key; none that
+   * animates, which
+   * a timeline keeps by the element; one with transitions only for an
+   * element new to the document, which starts none; and of
    * no element whose style reads its state or what it holds (`_keepsNone`).
    * `scale` and the page's scheme are in the key, as everything else a
    * style is worked out from is this cascade's.
@@ -9973,6 +9993,7 @@ export class Cascade {
     tag: string,
   ): ComputedStyle {
     this._containerUnitRead = false;
+    this._attributeRead = false;
     const timeline = this.timeline;
     const keeps =
       computedKeptOn &&
@@ -10015,6 +10036,7 @@ export class Cascade {
     if (
       keeps &&
       !this._containerUnitRead &&
+      !this._attributeRead &&
       style.animations === NO_ANIMATIONS &&
       (fresh || style.transitions === NO_TRANSITIONS) &&
       style.contentVisibility !== 'auto' &&

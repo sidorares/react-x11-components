@@ -11413,9 +11413,12 @@ again at each build, and a list a script fills a row at a time — TodoMVC's,
 new elements after every action — had each kind of element in a row worked
 out at each: a fifth of building the rows. Four things are load-bearing.
 **Only a style that read nothing else is kept**: none noted as reading the
-viewport, the root's font, a face or a container, none that animates, one
-with transitions only for an element new to the document under no
-`@starting-style` rule, and of no element `_keepsNone` names, whose style
+viewport, the root's font, a face or a container, none that read an
+attribute through an `attr()` (`_attributeRead`: one in a `style` attribute is
+no rule's, so the `data-*` attribute it reads is in no key, and WPT's
+attr-pseudo-elem-invalidation read a style from before its change), none that
+animates, one with transitions only for an element new to the document under
+no `@starting-style` rule, and of no element `_keepsNone` names, whose style
 reads its state or what it holds. **Anything new a style's computation reads
 of the element or the document joins the key or `_keepsNone`**, or a row
 takes a style of another. **An element is handed a copy**
