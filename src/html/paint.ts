@@ -1799,10 +1799,23 @@ export function paintDocument(
     backdrop,
     hold: held?.hold ?? null,
   };
+  // a view transition that captured the root element has all of the
+  // document in its images, which its tree draws in the top layer: the
+  // root element's box is a child of the box that stands for the initial
+  // containing block, whose flow would paint what it holds (7.4: a
+  // captured element is not rendered where it is laid out)
+  const rootCaptured =
+    !!options.captured?.size &&
+    tree.root.children.some(
+      (child) =>
+        options.captured!.has(child) && !!child.el && isRootElement(child.el),
+    );
   const paintRoot = (on: PaintContext, at: PaintOptions): void => {
     if (canvas && !options.noCanvas && !filtered) {
       paintCanvas(on, canvas, tree, { ...at, backdrop }, rootOpacity(tree));
     }
+    // but for a backdrop, which is the page under a box its image holds
+    if (rootCaptured && !options.backdrop) return;
     // the scroll containers' bars where each is in the paint order, but in
     // a backdrop, which is the page under a box
     const outer = bars;

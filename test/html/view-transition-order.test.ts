@@ -398,3 +398,36 @@ test("what the root's images leave of the viewport is the canvas, as an opaque w
   assert.equal(await colourAt(page, 60, 20), '#121212');
   page.result.unmount();
 });
+
+test('under a transition that captured the root, the live page is drawn nowhere, wherever its images go', async () => {
+  // the root's new image is hidden and its old one shown, so the live page
+  // under them is the canvas's and nothing more, wherever a sheet adopted
+  // after `ready` moves the old image (WPT's modify-style-via-cssom)
+  const page = await scriptedPage(
+    `<style>
+       #box { width: 40px; height: 40px; background: #00ff00 }
+       html::view-transition-group(root) { animation-duration: 300s }
+       html::view-transition-new(root) { animation: none; opacity: 0 }
+       html::view-transition-old(root) { animation: none; opacity: 1 }
+     </style>
+     <div id="box"></div>
+     <script>
+       onload = function () { requestAnimationFrame(function () { requestAnimationFrame(function () {
+         document.startViewTransition(function () {
+           document.getElementById('box').style.background = '#0000ff';
+         }).ready.then(function () { requestAnimationFrame(function () { requestAnimationFrame(function () {
+           var sheet = new CSSStyleSheet();
+           sheet.replaceSync('::view-transition-old(root) { transform: translateX(60px) }');
+           document.adoptedStyleSheets = [sheet];
+           requestAnimationFrame(function () { console.log('ready'); });
+         }); }); });
+       }); }); };
+     </script>`,
+  );
+  await page.until('ready');
+  // the old image's green where the sheet moved it, and nothing where the
+  // box is, which the live page's paint had drawn there, blue
+  assert.equal(await colourAt(page, 80, 20), '#00ff00');
+  assert.equal(await colourAt(page, 20, 20), '#ffffff');
+  page.result.unmount();
+});

@@ -43,7 +43,8 @@
 //   anything else a page sends to a new tab, loads its address in a top-level
 //   `<Html scripts>` of its own, with its own session history, laid out
 //   beside the test's window where nothing is drawn, at the size its features
-//   ask for. Its navigations are its own, as the test's are, and what its
+//   ask for. Its navigations are its own, as the test's are, a link
+//   activated in it among them, and what its
 //   harness reports is not the test's. One with an opener is linked to it
 //   (`scripts.popups`), as wptrunner lets every popup through; one with
 //   `noopener` has none. WPT's remote contexts (`/common/dispatcher/`) open
@@ -902,6 +903,10 @@ function Tab(props: {
       onSubmit: (submission) => {
         if (/^_blank$/i.test(submission.target)) props.open(submission.url);
       },
+      // a link activated in a window the test opened goes where it says, as
+      // that window's own navigation: only the test's window keeps its
+      // document, or the harness that reports for it would go
+      ...(!main && { onLink: (href: string) => load(href) }),
       scripts,
       onLoaded: () => {
         if (!main) return;

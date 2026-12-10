@@ -424,6 +424,34 @@ test('a cross-document view transition reaches the next document only where the 
   );
 });
 
+test('an @view-transition in a layer ranks by where `@layer a, b;` first named the layer, ahead of where its block stands', async () => {
+  // `@layer off, on;` puts `on` last, so its opt-in wins over `off`'s
+  // later block; ranked by the blocks alone, `off` came last and won
+  const LAYERED =
+    '<style>@layer off, on;' +
+    '@layer on { @view-transition { navigation: auto } }' +
+    '@layer off { @view-transition { navigation: none } }</style>';
+  const REVEAL =
+    '<script>onpagereveal = function (e) {' +
+    '  console.log("reveal " + fileOf(location.href) + " " + !!e.viewTransition);' +
+    '};</script>';
+  const doc = await tab(
+    {
+      'a.html': `${LAYERED}<p>a</p>${VIEW}${REVEAL}`,
+      'b.html': `${LAYERED}<p>b</p>${VIEW}${REVEAL}`,
+    },
+    `${SITE}a.html`,
+  );
+  await logged(doc, 'reveal ', 1);
+  doc.run('location.href = "b.html";');
+  const reveals = await logged(doc, 'reveal ', 2);
+  assert.deepEqual(
+    reveals,
+    ['a.html false', 'b.html true'],
+    doc.logs.join('\n'),
+  );
+});
+
 test('a navigation that went by another origin on its way starts no cross-document view transition, and its document hears no activation', async () => {
   const OPT = '<style>@view-transition { navigation: auto }</style>';
   const PAGE =
