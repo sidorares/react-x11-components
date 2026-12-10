@@ -1792,12 +1792,13 @@ const QUERY_DATA =
  * css-select's `selectOne` walks (domutils' `findOne`, over the root's
  * children), with no call a level and no adapter between. A page's query is
  * asked thousands of times a load, and the walk was most of what one cost.
+ * What a `<template>` holds is its content's, and no descendant of it.
  */
 function firstUnder(
   root: AnyNode,
   test: (el: Element) => boolean,
 ): Element | null {
-  if (!hasChildren(root)) return null;
+  if (!hasChildren(root) || isTemplate(root)) return null;
   const lists: ChildNode[][] = [root.children];
   const at: number[] = [0];
   while (lists.length) {
@@ -1812,7 +1813,7 @@ function firstUnder(
     at[top] = i + 1;
     const node = list[i];
     if (isTag(node) && test(node)) return node;
-    if (hasChildren(node) && node.children.length > 0) {
+    if (hasChildren(node) && node.children.length > 0 && !isTemplate(node)) {
       lists.push(node.children);
       at.push(0);
     }
@@ -1824,7 +1825,7 @@ function firstUnder(
  *  css-select's `selectAll` walks (domutils' `findAll`). */
 function allUnder(root: AnyNode, test: (el: Element) => boolean): Element[] {
   const found: Element[] = [];
-  if (!hasChildren(root)) return found;
+  if (!hasChildren(root) || isTemplate(root)) return found;
   const lists: ChildNode[][] = [root.children];
   const at: number[] = [0];
   while (lists.length) {
@@ -1839,7 +1840,7 @@ function allUnder(root: AnyNode, test: (el: Element) => boolean): Element[] {
     at[top] = i + 1;
     const node = list[i];
     if (isTag(node) && test(node)) found.push(node);
-    if (hasChildren(node) && node.children.length > 0) {
+    if (hasChildren(node) && node.children.length > 0 && !isTemplate(node)) {
       lists.push(node.children);
       at.push(0);
     }

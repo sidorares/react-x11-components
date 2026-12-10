@@ -1034,3 +1034,33 @@ test('a query finds what the DOM finds, by data- attribute and by any selector, 
   assert.deepEqual(bad, []);
   assert.ok(count > 40, `${count} elements with a data-id`);
 });
+
+test('a query finds nothing a <template> holds, from around it or from the template, and its content finds it', async () => {
+  // what a template holds is its content's, which `firstUnder` and
+  // `allUnder` keep in the template's own list of children: walked as any
+  // element's, a clone's nested template answered for the element after it
+  // (WPT's custom-elements/registries/Document-importNode)
+  const out = await inPage(
+    `var template = document.createElement('template');
+     template.innerHTML = '<div><i class="x" id="in"></i></div>' +
+       '<template><i class="x" id="deep"></i></template><i class="x" id="out"></i>';
+     var clone = document.importNode(template.content, true);
+     var box = document.getElementById('box');
+     box.appendChild(template);
+     var nested = clone.querySelector('template');
+     var ids = function (list) {
+       return Array.prototype.map.call(list, function (el) { return el.id; }).join(',');
+     };
+     return [
+       ids(clone.querySelectorAll('.x')),
+       clone.querySelector('#out') === null ? '' : 'out',
+       clone.querySelector('.x:not(#in)').id,
+       ids(nested.querySelectorAll('.x')),
+       nested.querySelector('.x'),
+       ids(nested.content.querySelectorAll('.x')),
+       ids(box.querySelectorAll('.x')),
+       box.querySelector('i'),
+     ];`,
+  );
+  assert.deepEqual(out, ['in,out', 'out', 'out', '', null, 'deep', '', null]);
+});
