@@ -976,3 +976,61 @@ test('an event is set up by initEvent and refused by dispatchEvent while it is d
     'TypeError',
   ]);
 });
+
+test('a query finds what the DOM finds, by data- attribute and by any selector, in tree order', async () => {
+  // a `[data-…="…"]` is a lookup of the attribute, and every query a walk
+  // of what the root holds (`firstUnder`, `allUnder`): held here to a
+  // filter of `getElementsByTagName`, which is tree order by definition,
+  // over a generated document of nested elements whose values differ in
+  // case, from the document and from an element in it
+  const out = await inPage(
+    `var seed = 12345;
+     function next() { seed = (seed * 16807) % 2147483647; return seed / 2147483647; }
+     var values = ['a', 'A', 'b', 'a b', ''];
+     var tags = ['div', 'span', 'p', 'li', 'b'];
+     function grow(parent, depth) {
+       var n = 2 + Math.floor(next() * 3);
+       for (var i = 0; i < n; i++) {
+         var el = document.createElement(tags[Math.floor(next() * tags.length)]);
+         if (next() < 0.6) el.setAttribute('data-id', values[Math.floor(next() * values.length)]);
+         if (next() < 0.2) el.setAttribute('data-other', 'a');
+         if (next() < 0.3) parent.appendChild(document.createTextNode('t'));
+         parent.appendChild(el);
+         if (depth < 4) grow(el, depth + 1);
+       }
+     }
+     var box = document.getElementById('box');
+     grow(box, 0);
+     var bad = [];
+     var roots = [document, box, box.firstElementChild];
+     var selectors = [
+       ['[data-id="a"]', 'data-id', 'a'],
+       ["[data-id='A']", 'data-id', 'A'],
+       ['[ DATA-ID = "a b" ]', 'data-id', 'a b'],
+       ['[data-id=""]', 'data-id', ''],
+       ['[data-id=a]', 'data-id', 'a'],
+       ['[data-other="a"]', 'data-other', 'a'],
+       ['span[data-id="b"]', 'data-id', 'b', 'SPAN'],
+     ];
+     roots.forEach(function (root, r) {
+       var all = Array.prototype.slice.call(
+         (root === document ? document : root).getElementsByTagName('*'));
+       selectors.forEach(function (s) {
+         var want = all.filter(function (el) {
+           return el.getAttribute(s[1]) === s[2] && (!s[3] || el.tagName === s[3]);
+         });
+         var got = Array.prototype.slice.call(root.querySelectorAll(s[0]));
+         var one = root.querySelector(s[0]);
+         var same = got.length === want.length &&
+           got.every(function (el, i) { return el === want[i]; });
+         if (!same || one !== (want[0] || null)) {
+           bad.push(r + ' ' + s[0] + ' ' + got.length + '/' + want.length);
+         }
+       });
+     });
+     return [bad, document.querySelectorAll('[data-id]').length];`,
+  );
+  const [bad, count] = out as [string[], number];
+  assert.deepEqual(bad, []);
+  assert.ok(count > 40, `${count} elements with a data-id`);
+});

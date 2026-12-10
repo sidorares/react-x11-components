@@ -78,7 +78,7 @@ import {
   ProcessingInstruction,
   Text,
 } from 'domhandler';
-import { isTag } from 'domhandler';
+import { hasChildren, isTag } from 'domhandler';
 import type { AnyNode, ChildNode, ParentNode } from 'domhandler';
 import type { Rect } from 'react-x11';
 
@@ -1780,6 +1780,72 @@ function computedPseudo(b: Primitive): ComputedPseudo {
  *  between them, which a vertical tab is none of: `foo\v` is no selector. */
 const QUERY_TYPES =
   /^[ \t\n\r\f]*[a-z][a-z0-9]*(?:[ \t\n\r\f]*,[ \t\n\r\f]*[a-z][a-z0-9]*)*[ \t\n\r\f]*$/i;
+
+/** A selector of one `data-` attribute equal to a value with no escape in
+ *  it (`_query`): a `data-` value is matched with its case in HTML, as
+ *  css-select matches every attribute it does not list. */
+const QUERY_DATA =
+  /^[ \t\n\r\f]*\[[ \t\n\r\f]*(data-[a-z0-9_-]+)[ \t\n\r\f]*=[ \t\n\r\f]*(?:"([^"\\\n]*)"|'([^'\\\n]*)')[ \t\n\r\f]*\][ \t\n\r\f]*$/i;
+
+/**
+ * The first element `root` holds that `test` takes, in tree order: what
+ * css-select's `selectOne` walks (domutils' `findOne`, over the root's
+ * children), with no call a level and no adapter between. A page's query is
+ * asked thousands of times a load, and the walk was most of what one cost.
+ */
+function firstUnder(
+  root: AnyNode,
+  test: (el: Element) => boolean,
+): Element | null {
+  if (!hasChildren(root)) return null;
+  const lists: ChildNode[][] = [root.children];
+  const at: number[] = [0];
+  while (lists.length) {
+    const top = lists.length - 1;
+    const list = lists[top];
+    const i = at[top];
+    if (i >= list.length) {
+      lists.pop();
+      at.pop();
+      continue;
+    }
+    at[top] = i + 1;
+    const node = list[i];
+    if (isTag(node) && test(node)) return node;
+    if (hasChildren(node) && node.children.length > 0) {
+      lists.push(node.children);
+      at.push(0);
+    }
+  }
+  return null;
+}
+
+/** Every element `root` holds that `test` takes, in tree order: what
+ *  css-select's `selectAll` walks (domutils' `findAll`). */
+function allUnder(root: AnyNode, test: (el: Element) => boolean): Element[] {
+  const found: Element[] = [];
+  if (!hasChildren(root)) return found;
+  const lists: ChildNode[][] = [root.children];
+  const at: number[] = [0];
+  while (lists.length) {
+    const top = lists.length - 1;
+    const list = lists[top];
+    const i = at[top];
+    if (i >= list.length) {
+      lists.pop();
+      at.pop();
+      continue;
+    }
+    at[top] = i + 1;
+    const node = list[i];
+    if (isTag(node) && test(node)) found.push(node);
+    if (hasChildren(node) && node.children.length > 0) {
+      lists.push(node.children);
+      at.push(0);
+    }
+  }
+  return found;
+}
 
 /** A selector that names the node a query is asked from (`_query`). */
 const QUERY_SCOPED = /:scope(?![\w-])/i;
@@ -8870,10 +8936,20 @@ export class DomHost {
         if (selector === null) return c ? '' : 0;
         try {
           const query = this._query(selector, root);
-          if (c) {
-            return this._handOut(selectAll(query, root as Element, options));
+          // one that tests the siblings after the root is css-select's to
+          // walk (`prepareContext`); any other is a walk of what the root
+          // holds, in the order css-select walks it
+          if (
+            (query as { shouldTestNextSiblings?: boolean })
+              .shouldTestNextSiblings
+          ) {
+            if (c) {
+              return this._handOut(selectAll(query, root as Element, options));
+            }
+            return this.idOf(selectOne(query, root as Element, options));
           }
-          return this.idOf(selectOne(query, root as Element, options));
+          if (c) return this._handOut(allUnder(root, query));
+          return this.idOf(firstUnder(root, query));
         } catch (error) {
           throw new DomError(
             'SyntaxError',
@@ -14050,6 +14126,18 @@ export class DomHost {
       if (queries.size >= KEPT_QUERIES) queries.clear();
       queries.set(selector, types);
       return types;
+    }
+    // and one attribute of `data-` with a value, a lookup of the attribute:
+    // TodoMVC's scripts find a todo by `[data-id="…"]` from the document at
+    // each of Speedometer's steps, through every element of a page of them
+    const data = keeps && !xml ? QUERY_DATA.exec(selector) : null;
+    if (data) {
+      const name = data[1].toLowerCase();
+      const value = data[2] ?? data[3];
+      const equals = (el: Element): boolean => el.attribs[name] === value;
+      if (queries.size >= KEPT_QUERIES) queries.clear();
+      queries.set(selector, equals);
+      return equals;
     }
     // an argument css-select takes as any text is the parser's to refuse, as
     // a sheet's is, and an `An+B` css-select reads more of than CSS does
