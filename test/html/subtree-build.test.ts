@@ -29,6 +29,7 @@ import { inkKept, layersWalked } from '../../src/html/paint.js';
 import { attachShadow, shadowRootOf } from '../../src/html/dom.js';
 import {
   boxOf,
+  bytesApart,
   fillsOf,
   FONTS,
   h,
@@ -36,6 +37,7 @@ import {
   pathOf,
   render,
   renderScrolled,
+  snapshot,
   solidPng,
   treeLines,
   view,
@@ -1929,6 +1931,94 @@ metric(
       line < 0 && lines.length === whole.length,
       `line ${line}\nkept  ${lines[line]}\nwhole ${whole[line]}`,
     );
+  },
+);
+
+metric(
+  'a dropdown out of the flow opened and closed is built and laid out alone, and the flex rows around it are kept, where a layout of all new boxes puts them',
+  async () => {
+    // NewsSite's navigation opens a `position: absolute` list and turns the
+    // bars of an arrow beside it from a checkbox, fifty times a step: each
+    // built the label the bars are in, and laid out every flex row of the
+    // navigation bar around the list, which nothing out of the flow sizes
+    const { node, result } = await render(
+      '<!doctype html><html><head><style>body { margin: 0; font-size: 14px }' +
+        'nav { display: flex; align-items: center; gap: 8px;' +
+        ' background: #222222; color: #ffffff }' +
+        '.row { display: flex; flex-direction: column }' +
+        '.dd { display: flex; flex-direction: column; position: relative }' +
+        'label { display: flex; gap: 4px }' +
+        '.icon { display: block; position: relative; width: 12px;' +
+        ' height: 12px }' +
+        '.bar { display: block; position: absolute; width: 10px;' +
+        ' height: 2px; background: #00aa00 }' +
+        '#t:checked ~ label .bar { width: 6px; background: #0000aa }' +
+        '.list { display: none; position: absolute; top: 100%; left: 0;' +
+        ' margin: 0; min-width: 80px; background: #aa0000 }' +
+        '#t:checked ~ .list { display: flex; flex-direction: column }' +
+        '</style></head><body><nav><div class="row"><div class="dd">' +
+        '<input type="checkbox" id="t"><label id="l">More' +
+        '<span class="icon"><span class="bar"></span>' +
+        '<span class="bar"></span></span></label>' +
+        '<ul class="list" id="list"><li>one</li><li>two</li>' +
+        '<li>three</li></ul></div></div>' +
+        '<div class="row" id="beside"><p>beside it</p></div></nav>' +
+        '<p id="after">after</p></body></html>',
+      320,
+    );
+    const el = view(node);
+    await act();
+    const internals = el as unknown as {
+      _tree: BoxTree;
+      _firstBoxesOf(tree: BoxTree): Map<Element, Box>;
+      _invalidate(stale: number): void;
+    };
+    const byId = (id: string): Element =>
+      elementsUnder(el.document as unknown as Element).find(
+        (e) => e.attribs.id === id,
+      )!;
+    const serials = (ids: readonly string[]): number[] =>
+      ids.map(
+        (id) =>
+          internals._firstBoxesOf(internals._tree).get(byId(id))!.layoutSerial,
+      );
+    const toggle = byId('t');
+    const around = ['l', 'beside', 'after'];
+    for (const step of ['open', 'closed', 'open again']) {
+      const kept = serials(around);
+      const was = 'checked' in toggle.attribs ? '' : null;
+      if (was === null) toggle.attribs.checked = '';
+      else delete toggle.attribs.checked;
+      const layouts = boxLayoutsMade();
+      el.touchDocument([
+        {
+          type: 'attributes',
+          target: toggle,
+          attributeName: 'checked',
+          oldValue: was,
+        },
+      ]);
+      el.elementRect(byId('after'));
+      const made = boxLayoutsMade() - layouts;
+      assert.deepStrictEqual(
+        serials(around),
+        kept,
+        `${step}: what is around the list was laid out again`,
+      );
+      assert.ok(made <= 16, `${step}: ${made} boxes laid out`);
+      const lines = treeLines(internals._tree);
+      const drawn = await snapshot(result, el);
+      internals._invalidate(2);
+      await act();
+      const whole = treeLines(internals._tree);
+      const line = lines.findIndex((one, i) => one !== whole[i]);
+      assert.ok(
+        line < 0 && lines.length === whole.length,
+        `${step}: line ${line}\nkept  ${lines[line]}\nwhole ${whole[line]}`,
+      );
+      const apart = bytesApart(drawn, await snapshot(result, el));
+      assert.strictEqual(apart, 0, `${step}: ${apart} bytes drawn otherwise`);
+    }
   },
 );
 

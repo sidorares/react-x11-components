@@ -2065,8 +2065,17 @@ export class HtmlViewNode extends Node {
    *  that layout read it (`LayoutResult.readsViewportHeight`). */
   private _laidOutUnder = -1;
   /** The boxes out of the flow an owed layout lays out alone, for the
-   *  tree it was owed in (`_layoutOwed`, `layoutApart`). */
-  private _apartOwed: { tree: BoxTree; roots: readonly Box[] } | null = null;
+   *  tree it was owed in (`_layoutOwed`, `layoutApart`), and of those the
+   *  ones a build of subtrees has just made (`_apartBuilt`). */
+  private _apartOwed: {
+    tree: BoxTree;
+    roots: readonly Box[];
+    made?: ReadonlySet<Box>;
+  } | null = null;
+  /** The boxes whose sizes, and those of what holds them, a build of
+   *  subtrees left to be forgotten by a layout of the whole document, which
+   *  a layout of what it built alone has no need of (`_apartBuilt`). */
+  private _forgetOwed: Box[] | null = null;
   private _layoutReadsViewport = false;
   /** Whether core is asking for this element's size right now — inside
    *  its layout pass, where a node must not ask to be measured again. */
@@ -3085,6 +3094,85 @@ export class HtmlViewNode extends Node {
       this.invalidateMeasure('content');
       this.invalidate(true, this, 'content');
     }
+  }
+
+  /**
+   * The boxes a build of subtrees put in, where all it took out and put in
+   * is boxes out of the flow at the top of what it built (CSS 2.1, 9.6:
+   * nothing in the flow is sized or placed by them), straight in a block
+   * of an element's that lays no lines out: each the new box of one it
+   * replaced, which takes where the flow put that one, or placed by an
+   * inset on each axis, where it had none, and nothing it replaced reached
+   * the document's foot, which may be nearer now. Null where it is
+   * anything else, for the whole document to be laid out.
+   */
+  private _apartBuilt(built: SubtreesBuilt): Box[] | null {
+    const placed = (box: Box): boolean =>
+      box.outOfFlow &&
+      !box.topLayer &&
+      (box.style.position === 'absolute' || box.style.position === 'fixed');
+    const foot = this._documentHeight;
+    const roots: Box[] = [];
+    for (let i = 0; i < built.replaced.length; i += 1) {
+      const parent = built.parents[i];
+      if (
+        !parent.el ||
+        (parent.kind !== 'block' && parent.kind !== 'flex') ||
+        parent.lines?.length
+      ) {
+        return null;
+      }
+      const olds = new Map<Element, Box>();
+      for (const box of built.replaced[i]) {
+        if (!box.outOfFlow) continue;
+        // what it held, and it, reached no further than what stays
+        if (box.style.position !== 'fixed') {
+          const reach = OUT_OF_FLOW_REACH.get(box);
+          if (reach === undefined || !(reach < foot)) return null;
+        }
+        if (box.parent !== null) continue;
+        if (!placed(box) || !box.el || box.pseudo) return null;
+        olds.set(box.el, box);
+      }
+      // the old boxes at the top, all of them out of the flow
+      for (const box of built.replaced[i]) {
+        if (box.parent === null && !olds.has(box.el!)) return null;
+      }
+    }
+    for (const box of built.added) {
+      if (!placed(box) || !box.el || box.pseudo) return null;
+      let was: Box | undefined;
+      for (let i = 0; i < built.replaced.length; i += 1) {
+        if (built.parents[i] !== box.parent) continue;
+        for (const old of built.replaced[i]) {
+          if (old.parent === null && old.el === box.el) was = old;
+        }
+      }
+      // where a flex box or a grid aligns it, the box's own size places it
+      const at = box.parent!.kind === 'block' ? was?.staticPosition : null;
+      if (at && at.from === box.parent) {
+        box.staticPosition = { ...at };
+      } else {
+        const s = box.style;
+        if (
+          (s.top === AUTO && s.bottom === AUTO) ||
+          (s.left === AUTO && s.right === AUTO)
+        ) {
+          return null;
+        }
+      }
+      roots.push(box);
+    }
+    return roots;
+  }
+
+  /** Forget the sizes a build of subtrees left for a layout of the whole
+   *  document to forget (`_forgetOwed`). */
+  private _forgetMade(): void {
+    const owed = this._forgetOwed;
+    if (!owed) return;
+    this._forgetOwed = null;
+    for (const box of owed) forgetSizes(box);
   }
 
   /** Each box in `roots` as the last layout left it, for an owed layout's
@@ -7093,30 +7181,36 @@ export class HtmlViewNode extends Node {
         // the path down to them, which grows with the page.
         const owed = this._apartOwed;
         this._apartOwed = null;
-        const result =
-          (owed &&
-            owed.tree === this._tree &&
-            !stop &&
-            !question &&
-            !this._questioned &&
-            !viewportMoved &&
-            laidOutAt === target &&
-            this._laidOutUnder === viewport &&
-            layoutApart(
-              this._tree,
-              owed.roots,
-              this._layoutFonts(),
-              target,
-              viewport,
-              this._scale,
-              {
-                width: this._documentWidth,
-                height: this._documentHeight,
-                readsViewportHeight: this._layoutReadsViewport,
-                partial: this._partial,
-              },
-            )) ||
-          layoutDocument(
+        let result =
+          owed &&
+          owed.tree === this._tree &&
+          !stop &&
+          !question &&
+          !this._questioned &&
+          !viewportMoved &&
+          (owed.made ? builtApart && wasLaidAt : laidOutAt) === target &&
+          this._laidOutUnder === viewport
+            ? layoutApart(
+                this._tree,
+                owed.roots,
+                this._layoutFonts(),
+                target,
+                viewport,
+                this._scale,
+                {
+                  width: this._documentWidth,
+                  height: this._documentHeight,
+                  readsViewportHeight: this._layoutReadsViewport,
+                  partial: this._partial,
+                },
+                owed.made,
+              )
+            : null;
+        if (result) {
+          this._forgetOwed = null;
+        } else {
+          this._forgetMade();
+          result = layoutDocument(
             this._tree,
             this._layoutFonts(),
             target,
@@ -7126,6 +7220,7 @@ export class HtmlViewNode extends Node {
             stop?.above,
             stop?.reach,
           );
+        }
         this._questioned = question;
         this._sizedTree = question ? null : this._tree;
         // the sticky boxes the viewport keeps, where the pane is scrolled to
@@ -18764,9 +18859,27 @@ export class HtmlViewNode extends Node {
         }
       }
     }
-    // what the boxes around each new one measured of the old, for their
-    // lives, is measured again
-    for (const box of built.made) forgetSizes(box);
+    // What the boxes around each new one measured of the old, for their
+    // lives, is measured again — but where all the build took out and put
+    // in is out of the flow, which nothing around it measured: what it put
+    // in is laid out alone (`layoutApart`), and forgotten only for a layout
+    // of the whole document, which reaches no box in a block it keeps.
+    // NewsSite's dropdown, `position: absolute`, laid out every flex row of
+    // its navigation bar again at every one of the fifty times a step opened
+    // or closed it.
+    const apart = this._forgetOwed ? null : this._apartBuilt(built);
+    if (apart) {
+      this._apartOwed = {
+        tree: built.tree,
+        roots: apart,
+        made: new Set(apart),
+      };
+      this._forgetOwed = built.made;
+    } else {
+      this._apartOwed = null;
+      this._forgetMade();
+      for (const box of built.made) forgetSizes(box);
+    }
     {
       const els = new Set<Element>();
       for (const box of built.made) if (box.el) els.add(box.el);

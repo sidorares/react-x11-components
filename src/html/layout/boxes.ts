@@ -1967,6 +1967,7 @@ export function buildSubtrees(
           tree.anonymous,
           reads,
           touched,
+          old.box.outOfFlow,
         );
       }
       // As many list items as it had, numbering nothing, and nothing else
@@ -3369,11 +3370,33 @@ export function canRebuild(
   // and block-level: an inline-block is in the line around it, whose word
   // a `capitalize` carries into it
   if (!isBlockLevel(box)) return false;
-  if (box.outOfFlow || box.isFloat || box.topLayer) return false;
+  if (box.isFloat || box.topLayer) return false;
+  if (box.outOfFlow && !placedApart(box, parent)) return false;
   if (box.style.overlay === 'auto') return false;
   if (parent.kind !== 'block' && parent.kind !== 'flex') return false;
   const tag = tagOf(el);
   return tag !== 'html' && tag !== 'body';
+}
+
+/**
+ * Whether a box out of the flow is a root a build can make apart from its
+ * siblings, as an in-flow block is (`canRebuild`): one positioned absolutely
+ * or fixed, in a block of an element's that lays out no lines, beside no
+ * anonymous box — so that no run of inline content is around it, which
+ * would hold a space before it from its line's end (`after`'s `held`), or
+ * wrap it with what it is beside (`fixUp`), and what it holds starts and
+ * ends a block's line of its own. NewsSite's dropdown, and the bars of the
+ * arrow beside it, made every build of them a build of the label they are in,
+ * and the layout after it laid out each flex row of the navigation bar.
+ */
+function placedApart(box: Box, parent: Box): boolean {
+  const position = box.style.position;
+  if (position !== 'absolute' && position !== 'fixed') return false;
+  if (!parent.el || parent.pseudo || parent.lines?.length) return false;
+  for (const kid of parent.children) {
+    if (!kid.el || (!kid.outOfFlow && !isBlockLevel(kid))) return false;
+  }
+  return true;
 }
 
 /**
@@ -4060,6 +4083,9 @@ class Builder {
     anonymous: AnonymousStyle,
     reads: readonly CounterRead[] | null,
     touched: ReadonlySet<string> | null,
+    /** Whether the box it replaces is out of the flow (`placedApart`),
+     *  which the new one then has to be as well, or else in it. */
+    out = false,
   ): SubtreeBuild | null {
     const cascade = this._options.cascade;
     const holder = new Box(parent.kind, null, parent.style);
@@ -4085,7 +4111,8 @@ class Builder {
       box.el !== el ||
       (box.kind !== 'block' && box.kind !== 'flex') ||
       !isBlockLevel(box) ||
-      box.outOfFlow ||
+      box.outOfFlow !== out ||
+      (out && !placedApart(box, parent)) ||
       box.isFloat ||
       box.topLayer ||
       !this._apart()

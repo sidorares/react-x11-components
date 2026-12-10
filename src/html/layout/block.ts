@@ -2437,6 +2437,10 @@ export function layoutApart(
   viewportHeight: number,
   scale: number,
   was: LayoutResult,
+  /** Roots a build of subtrees has just made (`HtmlViewNode._subtreeBuild`),
+   *  whose boxes reached nowhere before: the boxes they replace, and what
+   *  those held, are the caller's to have held to `was`. */
+  made?: ReadonlySet<Box>,
 ): LayoutResult | null {
   if (
     tree.anchors ||
@@ -2463,12 +2467,16 @@ export function layoutApart(
       if (at.style.position !== 'static' || transformed(at.style)) return null;
     }
     containing.set(root, cb);
+    const fresh = made?.has(root) === true;
     const stack: Box[] = [root];
     while (stack.length) {
       const box = stack.pop()!;
       if (box.style.position === 'sticky') return null;
       if (box.outOfFlow) {
-        before.set(box, OUT_OF_FLOW_REACH.get(box) ?? NaN);
+        before.set(
+          box,
+          fresh ? -Infinity : (OUT_OF_FLOW_REACH.get(box) ?? NaN),
+        );
       }
       for (const child of box.children) stack.push(child);
     }
@@ -2507,8 +2515,12 @@ export function layoutApart(
   for (const root of roots) {
     applyRelativeOffsets(root, viewportWidth, viewportHeight, fonts);
     applyScrollOffsetsIn(tree, root, translate);
-    if (!boundsAfterMove(root, tree.movedInline, done)) return null;
+    if (!made && !boundsAfterMove(root, tree.movedInline, done)) return null;
   }
+  // what a build took out, or made smaller, inked boxes around it that it
+  // no longer does: the ink is worked out whole, which also makes paint's
+  // lists of the children it changed again
+  if (made) computePaintBounds(tree.root, tree.movedInline);
   stackAfterLayout(tree, layerMarks.moved !== marks, false);
   // the document's foot, which only a box that reaches past what else
   // does can move, as `layoutDocument` reads it
