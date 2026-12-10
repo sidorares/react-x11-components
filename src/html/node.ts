@@ -171,7 +171,13 @@ import {
   cssomTransform,
   filterText,
 } from './computed.js';
-import { SVG_PROPERTIES, presentsProperty } from './css/svg-properties.js';
+import {
+  MARKER_LONGHANDS,
+  SVG_PROPERTIES,
+  animateSvgValue,
+  presentsProperty,
+  svgStepsOf,
+} from './css/svg-properties.js';
 import type { SvgUnits } from './css/svg-properties.js';
 import { substitute } from './css/vars.js';
 import type { UsedBox } from './computed.js';
@@ -11562,7 +11568,13 @@ export class HtmlViewNode extends Node {
    * (`svg-properties.ts`), which no computed style keeps: from the rules,
    * its `style` and, on an SVG element, its presentation attributes under
    * both, each inherited or set back to its initial value as the property
-   * is, up the flat tree. Asked only as a page reads one.
+   * is, up the flat tree. What its animations set is over the author's
+   * normal declarations and under their important ones (CSS Cascade 5,
+   * 6.1): the frames the cascade found around each animation's progress
+   * (`svgStepsOf`), worked out here against the parent and the units as
+   * they are now and run as the property's kind runs, so a frame of
+   * `inherit` or in `em` follows what it reads. Asked only as a page reads
+   * one.
    */
   svgComputed(element: Element): Record<string, string> | null {
     const cascade = this._cascade;
@@ -11576,7 +11588,8 @@ export class HtmlViewNode extends Node {
       if (kept) return kept;
       const up = flatParentOf(el);
       const parent = up && isElement(up) ? of(up) : initial;
-      const style = this._styleOf(el);
+      // at the time a page sought it, or its script's animation is at
+      const style = this._styledNow(el);
       const scale = this._scale * (style?.effectiveZoom ?? 1);
       const color = style?.color ?? '#000000';
       let root: Element = el;
@@ -11595,14 +11608,18 @@ export class HtmlViewNode extends Node {
         color,
         colorText: (c) => cssomColor(c, null, color, null),
       };
-      const won: Record<string, string> = {};
-      const take = (name: string, value: string, attribute: boolean): void => {
+      // a declaration's value as it is kept, a CSS-wide keyword marked
+      const parse = (
+        name: string,
+        value: string,
+        attribute: boolean,
+      ): string | undefined => {
         const property = SVG_PROPERTIES[name];
-        if (!property) return;
+        if (!property) return undefined;
         let v = value.trim();
         if (/\bvar\(/i.test(v)) {
           const done = substitute(v, style?.custom ?? null);
-          if (done === null) return;
+          if (done === null) return undefined;
           v = done.trim();
         }
         const word = v.toLowerCase();
@@ -11610,47 +11627,85 @@ export class HtmlViewNode extends Node {
           !attribute &&
           /^(inherit|initial|unset|revert|revert-layer|revert-rule)$/.test(word)
         ) {
-          won[name] = `\u0000${word}`;
-          return;
+          return `\u0000${word}`;
         }
         const read = attribute
           ? (property.attribute ?? property.specified)
           : property.specified;
-        const specified = read(v);
-        if (specified !== null) won[name] = specified;
+        return read(v) ?? undefined;
+      };
+      // and what it computes to
+      const resolve = (name: string, w: string | undefined): string => {
+        const property = SVG_PROPERTIES[name];
+        const inherit = property.inherited ? parent[name] : property.initial;
+        if (w === undefined) return inherit;
+        if (w[0] !== '\u0000') return property.computed(w, units);
+        const word = w.slice(1);
+        return word === 'inherit'
+          ? parent[name]
+          : word === 'initial'
+            ? property.initial
+            : inherit;
+      };
+      const won: Record<string, string> = {};
+      const take = (
+        into: Record<string, string>,
+        name: string,
+        value: string,
+        attribute: boolean,
+      ): void => {
+        const w = parse(name, value, attribute);
+        if (w !== undefined) into[name] = w;
       };
       if (namespaceOf(el) === 'http://www.w3.org/2000/svg') {
         const tag = tagOf(el);
         for (const name in el.attribs) {
           if (name in SVG_PROPERTIES && presentsProperty(tag, name)) {
-            take(name, el.attribs[name], true);
+            take(won, name, el.attribs[name], true);
           }
         }
       }
+      const declare = (
+        into: Record<string, string>,
+        list: readonly { prop: string; value: string }[],
+      ): void => {
+        for (const d of list) {
+          const name = d.prop.toLowerCase();
+          if (name === 'marker') {
+            for (const side of MARKER_LONGHANDS)
+              take(into, side, d.value, false);
+          } else take(into, name, d.value, false);
+        }
+      };
       const { normal, important } = cascade.declarationsOf(el);
-      for (const d of [...normal, ...important]) {
-        const name = d.prop.toLowerCase();
-        if (name === 'marker') {
-          for (const side of ['marker-start', 'marker-mid', 'marker-end']) {
-            take(side, d.value, false);
-          }
-        } else take(name, d.value, false);
-      }
+      declare(won, normal);
       const out: Record<string, string> = {};
-      for (const name in SVG_PROPERTIES) {
-        const property = SVG_PROPERTIES[name];
-        const w = won[name];
-        const inherit = property.inherited ? parent[name] : property.initial;
-        if (w === undefined) out[name] = inherit;
-        else if (w[0] === '\u0000') {
-          const word = w.slice(1);
-          out[name] =
-            word === 'inherit'
-              ? parent[name]
-              : word === 'initial'
-                ? property.initial
-                : inherit;
-        } else out[name] = property.computed(w, units);
+      for (const name in SVG_PROPERTIES) out[name] = resolve(name, won[name]);
+      for (const step of (style && svgStepsOf(style)) ?? []) {
+        const under = out[step.prop];
+        // a frame's value, computed; what is under the animation where the
+        // frame leaves the property out, or sets it to nothing it takes
+        const end = (text: string | null): string | null => {
+          const w = text === null ? undefined : parse(step.prop, text, false);
+          return w === undefined ? null : resolve(step.prop, w);
+        };
+        const a = end(step.from);
+        const b = end(step.to);
+        out[step.prop] = animateSvgValue(
+          step.prop,
+          under,
+          a ?? under,
+          a === null ? 'replace' : step.fromMode,
+          b ?? under,
+          b === null ? 'replace' : step.toMode,
+          step.q,
+          units.colorText,
+        );
+      }
+      if (important.length) {
+        const over: Record<string, string> = {};
+        declare(over, important);
+        for (const name in over) out[name] = resolve(name, over[name]);
       }
       memo.set(el, out);
       return out;
