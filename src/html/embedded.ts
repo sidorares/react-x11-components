@@ -96,6 +96,25 @@ export function useEmbedded(
     }
     return ref;
   };
+  /** One function for the life of the component: it is a prop of the
+   *  element, which a new one would repaint whole at every render. */
+  const viewOf = React.useCallback((element: Element): HtmlViewNode | null => {
+    const id = ids.get(element);
+    if (id === undefined) return null;
+    for (const [port, of] of ports) {
+      if (of !== `${id}`) continue;
+      // the first document's view in what the host mounted, depth first
+      const stack: Node[] = [port as unknown as Node];
+      while (stack.length) {
+        const at = stack.pop()!;
+        if (isView(at)) return at;
+        for (let i = at.children.length - 1; i >= 0; i--) {
+          stack.push(at.children[i]!);
+        }
+      }
+    }
+    return null;
+  }, []);
   return {
     onEmbedded,
     contains: (node) => {
@@ -116,23 +135,7 @@ export function useEmbedded(
       }
       return null;
     },
-    viewOf: (element) => {
-      const id = ids.get(element);
-      if (id === undefined) return null;
-      for (const [port, of] of ports) {
-        if (of !== `${id}`) continue;
-        // the first document's view in what the host mounted, depth first
-        const stack: Node[] = [port as unknown as Node];
-        while (stack.length) {
-          const at = stack.pop()!;
-          if (isView(at)) return at;
-          for (let i = at.children.length - 1; i >= 0; i--) {
-            stack.push(at.children[i]!);
-          }
-        }
-      }
-      return null;
-    },
+    viewOf,
     render: () => {
       if (!renderEmbedded) return [];
       const out: ReactNode[] = [];
