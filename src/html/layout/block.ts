@@ -9392,8 +9392,10 @@ export function narrowestOf(
     }
   }
   const parent = child.parent;
+  // an upper bound is kept by nothing (`boundingWords`)
   if (
     given === null &&
+    !wordsBounded &&
     parent !== null &&
     (flexItems(parent) || parent.style.grid)
   ) {
@@ -9648,6 +9650,7 @@ function exactWords(box: Box, fonts: FontsLike): number | null {
   if (box.lines) {
     let last: object | null = null;
     const pieces: TextRun[] = [];
+    let at = 0;
     for (const line of box.lines) {
       if (whole) {
         // what is on it stays on it, as wide as it is laid out where that
@@ -9663,6 +9666,15 @@ function exactWords(box: Box, fonts: FontsLike): number | null {
         continue;
       }
       if (line.atomics.length) return null;
+      // asked only whether it is wider than the item it is in
+      // (`boundingWords`), a line that holds all its words within the box
+      // says none of them is wider than it is, and no word is laid out
+      if (wordsBounded && lineHoldsItsWords(box, line, at)) {
+        widest = Math.max(widest, line.width);
+        at += 1;
+        continue;
+      }
+      at += 1;
       const anywhere = breaksBetweenLetters(style);
       if (
         !line.edges?.length &&
@@ -9720,6 +9732,68 @@ function exactWords(box: Box, fonts: FontsLike): number | null {
     widest = Math.max(widest, contribution);
   }
   return widest;
+}
+
+/** Whether `exactWords` is asked only whether a box's content is wider
+ *  than the item it is in (`boundingWords`): a line that holds its words
+ *  then answers with its own width, which no word on it is wider than. */
+let wordsBounded = false;
+
+/**
+ * `fn` with each line that holds all its words within its box answering
+ * for them with its width (`lineHoldsItsWords`): an upper bound of the
+ * box's min-content width, which says only that it is no wider. A flex item's automatic minimum asks only whether
+ * its content at its narrowest is wider than it is (`autoMinimums`), and
+ * a long ProseMirror document laid every paragraph out again a word a
+ * line, after laying it out to fit, at each of TipTap's Speedometer steps.
+ */
+export function boundingWords<T>(fn: () => T): T {
+  const was = wordsBounded;
+  wordsBounded = true;
+  try {
+    return fn();
+  } finally {
+    wordsBounded = was;
+  }
+}
+
+/**
+ * Whether a line of a box holds every word on it within the box's content
+ * box: it is no wider, and was cut neither by `text-overflow` nor in the
+ * middle of a word, as `overflow-wrap: break-word` cuts one no line holds
+ * (CSS Text 3, 5.5), which leaves the line narrow and the word as wide.
+ * Where a word may be cut so, a line that ends with no white space on
+ * either side of where it ends is taken for one cut, a hyphen's included.
+ */
+function lineHoldsItsWords(box: Box, line: LineBox, index: number): boolean {
+  if (!(line.width <= box.contentWidth + 0.01)) return false;
+  if (CUT_LINES.has(line) || line.texts.some((t) => cutByEngine(t.layout))) {
+    return false;
+  }
+  if (box.style.overflowWrap !== 'break-word') return true;
+  const next = box.lines![index + 1];
+  if (!next) return true;
+  const end = lastCharOf(line);
+  const start = firstCharOf(next);
+  if (end === null || start === null) return false;
+  return /\s/.test(end) || /\s/.test(start);
+}
+
+/** The last character of a line's text, or null where it has none to say. */
+function lastCharOf(line: LineBox): string | null {
+  const text = line.texts[line.texts.length - 1];
+  if (!text) return null;
+  const runs = lineRuns(text.layout, text.layoutLine);
+  const run = runs?.[runs.length - 1];
+  return run?.text ? run.text[run.text.length - 1] : null;
+}
+
+/** The first character of a line's text, or null where it has none. */
+function firstCharOf(line: LineBox): string | null {
+  const text = line.texts[0];
+  if (!text) return null;
+  const runs = lineRuns(text.layout, text.layoutLine);
+  return runs?.[0]?.text ? runs[0].text[0] : null;
 }
 
 /** How wide a line is as a min-content width reads it: one cut short by
