@@ -12088,6 +12088,21 @@ it is laid out after the flow, against the strip, by which time
 cuts an out-of-flow box into columns after the flow calls it after**, or
 the box stands in one column past the foot of the outer one.
 
+**A positioned box is in the columns by its containing block, never by
+where it stands in the box tree** (`inColumns`). The columns move a box out
+of the flow with the line its static position is on, which leaves it a
+strip place, though it is laid out against the multicol container after:
+a box positioned in it took that for a containing block in the strip, and
+was cut into a column a column away. So anything new that asks whether a
+box is in the columns asks `inColumns`, which climbs past such a box. An
+inline anchor in the columns is the rectangle around its fragments where
+the columns put them to a box outside them (`columnedInlineRect`), and
+unfragmented to one in the strip, as a block anchor is. And **lines a cut
+puts in more than one column are painted a column's rows at a time**
+(`rowsIn`, `COLUMN_LINES`), as the columns' own flow marks them: a
+paragraph's layout is drawn whole from its first line otherwise, its later
+lines under the first column with it.
+
 **A gap's rules are worked out in one place and drawn in another**
 (`src/html/gap-rules.ts`, `paintGapRules`; CSS Gap Decorations 1). What a
 container's layout left — a grid's `GRID_TRACKS`, a grid lanes container's

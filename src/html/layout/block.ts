@@ -11644,16 +11644,22 @@ const EDGE_OF: Record<InsetSide, number> = {
 function anchorRect(anchor: Box, box: Box, ctx: LayoutContext): CbRect {
   const pieces =
     anchor.kind === 'inline' && anchor.cut ? CUT_PIECES.get(anchor) : undefined;
-  const rect = pieces
-    ? brokenInlineRect(anchor, pieces, box, ctx)
-    : anchor.kind === 'inline'
-      ? inlineContainingBlock(anchor, box, ctx)
-      : {
-          x: anchor.x,
-          y: anchor.y,
-          width: anchor.width,
-          height: anchor.height,
-        };
+  const placed =
+    !pieces && anchor.kind === 'inline' && columned.any
+      ? columnedInlineRect(anchor, box, ctx)
+      : null;
+  const rect =
+    placed ??
+    (pieces
+      ? brokenInlineRect(anchor, pieces, box, ctx)
+      : anchor.kind === 'inline'
+        ? inlineContainingBlock(anchor, box, ctx)
+        : {
+            x: anchor.x,
+            y: anchor.y,
+            width: anchor.width,
+            height: anchor.height,
+          });
   // a box laid out in the strip of columns its anchor is in too sees the
   // anchor unfragmented, where the strip had it (CSS Anchor Positioning
   // 1, 2); one outside them, the rectangle around its pieces
@@ -12625,7 +12631,25 @@ function inColumns(box: Box, containing: Box): ReturnType<typeof stripOf> {
   // an inline box's rectangle is its fragments' where the strip had them
   // (`inlineContainingBlock`), and only the columns are wanted of it, to
   // cut the box into (WPT's css-break/out-of-flow-in-multicolumn-048)
-  return stripOf(containing);
+  const strip = stripOf(containing);
+  if (!strip) return null;
+  // and a containing block that is itself positioned against something
+  // outside the columns is in none of them, wherever it stands in the box
+  // tree: the columns moved it to its static position, and it was laid out
+  // against the multicol container after (WPT's anchor-position-inline-004,
+  // whose `::before` boxes went into the strip with it)
+  for (
+    let at: Box | null = containing;
+    at && at !== strip.geometry.container;
+    at = at.parent
+  ) {
+    const p = at.style.position;
+    if (at.kind === 'inline' || (p !== 'absolute' && p !== 'fixed')) continue;
+    const holder = containingBlockFor(at);
+    const outer = holder ? inColumns(at, holder) : null;
+    return outer && outer.geometry === strip.geometry ? strip : null;
+  }
+  return strip;
 }
 
 /** A box's padding box where the strip of the columns it is in had its
@@ -13914,6 +13938,44 @@ function brokenInlineRect(
     );
   }
   if (x2 < x1) return inlineContainingBlock(anchor, box, ctx);
+  return { x: x1, y: y1, width: x2 - x1, height: y2 - y1 };
+}
+
+/**
+ * The rectangle of an inline anchor in a multicol container's columns, as
+ * a box laid out outside those columns sees it: around its fragments where
+ * the columns put them (CSS Anchor Positioning 1, 2: the anchor's border
+ * boxes after fragmentation, united). Null where the box is laid out in the
+ * same strip, which sees the anchor unfragmented (`inlineContainingBlock`),
+ * or where the anchor is in no columns (WPT's anchor-position-inline-004).
+ */
+function columnedInlineRect(
+  anchor: Box,
+  box: Box,
+  ctx: LayoutContext,
+): CbRect | null {
+  const anchorStrip = stripOf(anchor);
+  if (!anchorStrip) return null;
+  const holder = containingBlockFor(box);
+  const boxStrip = holder ? inColumns(box, holder) : null;
+  if (boxStrip && boxStrip.geometry === anchorStrip.geometry) return null;
+  let block = anchor.parent;
+  while (block && block.kind === 'inline') block = block.parent;
+  const face = ctx.fonts ? faceExtentOf(ctx.fonts, anchor.style) : null;
+  let x1 = Infinity;
+  let y1 = Infinity;
+  let x2 = -Infinity;
+  let y2 = -Infinity;
+  for (const line of block?.lines ?? []) {
+    const span = spanOn(line, anchor);
+    if (!span) continue;
+    const [top, bottom] = fragmentRow(line, anchor, face, false);
+    x1 = Math.min(x1, span[0]);
+    y1 = Math.min(y1, top);
+    x2 = Math.max(x2, span[1]);
+    y2 = Math.max(y2, bottom);
+  }
+  if (x2 < x1) return null;
   return { x: x1, y: y1, width: x2 - x1, height: y2 - y1 };
 }
 
