@@ -563,6 +563,14 @@ export interface PaintOptions {
    *  (`x`, `y`) and what it draws past its border box with it, under the
    *  paint's damage. Null where there is nothing to draw. */
   transitionImage?(box: Box): TransitionDraw | null;
+  /** What a frame's box draws of the document the host mounted over it:
+   *  set while a view transition of the document holds the frames, whose
+   *  mounts show nothing then, so that what the transition captures and
+   *  draws has them in it. It draws the frame's document with its
+   *  viewport's corner at (`x`, `y`), in device pixels. */
+  framePicture?(
+    box: Box,
+  ): ((ctx: PaintContext, x: number, y: number) => void) | null;
   /** Which of a scroll container's bars a page's `::-webkit-scrollbar`
    *  hides (`Cascade.scrollbarHidden`). */
   scrollbarHidden?(box: Box): { x: boolean; y: boolean };
@@ -7257,6 +7265,9 @@ function paintContent(
     // a canvas the host has a picture of, drawn as an image is
     else if (box.replaced === 'frame' && options.imageFor(box)) {
       paintImage(ctx, box, options);
+    } else if (box.replaced === 'frame' && options.framePicture) {
+      const draw = options.framePicture(box);
+      if (draw) paintFramePicture(ctx, box, options, draw);
     }
     const lit = options.litReplaced?.get(box);
     if (lit) paintReplacedHighlights(ctx, box, options, lit);
@@ -19649,6 +19660,30 @@ function paintImage(ctx: PaintContext, box: Box, options: PaintOptions): void {
     ctx.fillRect(x, y + h - t, w, t);
     ctx.fillRect(x, y, t, h);
     ctx.fillRect(x + w - t, y, t, h);
+  }
+}
+
+/** A frame's document drawn in its box (`PaintOptions.framePicture`), cut
+ *  to its content box, which is its viewport. */
+function paintFramePicture(
+  ctx: PaintContext,
+  box: Box,
+  options: PaintOptions,
+  draw: (ctx: PaintContext, x: number, y: number) => void,
+): void {
+  const x = Math.round(box.contentX + options.originX);
+  const y = Math.round(box.contentY + options.originY);
+  const w = Math.round(box.contentX + options.originX + box.contentWidth) - x;
+  const h = Math.round(box.contentY + options.originY + box.contentHeight) - y;
+  if (w <= 0 || h <= 0 || !ctx.save || !ctx.rect || !ctx.clip) return;
+  ctx.save();
+  try {
+    ctx.beginPath?.();
+    ctx.rect(x, y, w, h);
+    ctx.clip();
+    draw(ctx, x, y);
+  } finally {
+    ctx.restore!();
   }
 }
 

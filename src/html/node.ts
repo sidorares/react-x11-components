@@ -766,6 +766,15 @@ export interface ScriptRequest {
   element: Element;
 }
 
+/** A document's view another draws a picture of (`paintPicture`): only
+ *  what that asks, since a prop of the element is matched structurally
+ *  against its declaration in what a build emits, and a class with private
+ *  members is not. */
+export interface FramePictureView {
+  readonly destroyed: boolean;
+  paintPicture(ctx: PaintContext, x: number, y: number): void;
+}
+
 export interface HtmlViewProps {
   source: string;
   /** A tree to draw in place of parsing `source` (`HtmlSource.adopt`). */
@@ -819,6 +828,10 @@ export interface HtmlViewProps {
    * moments as `onMedia`.
    */
   onEmbedded?: (rects: EmbeddedRect[]) => void;
+  /** The document's view the host mounted over an embedded element, where
+   *  it mounted one (`Embedded.viewOf`): what a view transition of this
+   *  document draws a frame from while its mount shows nothing. */
+  embeddedView?: (element: Element) => FramePictureView | null;
   /**
    * The document's focusable areas, in the order Tab reaches them
    * (`focus.ts`): reported after a layout or a restyle that changed which
@@ -9155,9 +9168,71 @@ export class HtmlViewNode extends Node {
         drawn?.over,
       );
     });
-    if (sameEmbedded(rects, this._embedded)) return;
-    this._embedded = rects;
-    report(rects);
+    // A view transition of the document holds its frames in its pictures,
+    // which are drawn in the top layer over everything the document draws:
+    // their mounts, over the document, show nothing until it is over, and
+    // what the transition captures and draws has each frame's document in
+    // it (`framePicture`). The frames' documents go on as they were.
+    const held = this._vt
+      ? rects.map((r) => ({ ...r, veiled: true as const }))
+      : rects;
+    if (sameEmbedded(held, this._embedded)) return;
+    this._embedded = held;
+    report(held);
+  }
+
+  /** What a frame's box draws while a view transition of the document
+   *  holds the frames (`PaintOptions.framePicture`): the document the host
+   *  mounted over it, drawn by its view. */
+  private readonly _framePicture = (
+    box: Box,
+  ): ((ctx: PaintContext, x: number, y: number) => void) | null => {
+    const el = box.el;
+    const view = el ? this._props().embeddedView?.(el) : null;
+    if (!view || (view as unknown) === this || view.destroyed) return null;
+    return (ctx, x, y) => view.paintPicture(ctx, x, y);
+  };
+
+  /**
+   * The document as it is drawn, with its viewport's corner at (`x`, `y`)
+   * on `ctx`, in device pixels, and nothing else of the paint: what a
+   * view transition of the document around this one's frame captures and
+   * draws of it, while the frame's mount shows nothing. Where its own
+   * transition holds its rendering, the picture it holds.
+   */
+  paintPicture(ctx: PaintContext, x: number, y: number): void {
+    const held = this._vt?.phase === 'old' ? this._vt.held : null;
+    if (held) {
+      ctx.drawImage?.(held, x, y);
+      return;
+    }
+    const tree = this._tree;
+    if (!tree) return;
+    // as `_paint` draws it — its own view transition's tree and all — moved
+    // to (`x`, `y`): what its layers are lifted onto on a Mac, and what a
+    // window's paint keeps of a box, are no part of a picture
+    const vt = this._vt?.phase === 'live' ? this._vt : null;
+    const live = this._anyLive();
+    const base = this._paintOptions(null, null);
+    const viewport = this._viewport() ?? this.abs;
+    const dx = x - viewport.x;
+    const dy = y - viewport.y;
+    paintDocument(ctx, tree, {
+      ...base,
+      originX: base.originX + dx,
+      originY: base.originY + dy,
+      canvas: base.canvas && {
+        ...base.canvas,
+        x: base.canvas.x + dx,
+        y: base.canvas.y + dy,
+      },
+      viewport: { ...viewport, x, y },
+      selection: null,
+      captured: live ? this._capturedBoxes(tree) : null,
+      noCanvas: !!vt && this._rootCaptured(vt),
+      groundCanvas: !!vt && this._rootCaptured(vt) && this._groundsRoot(),
+      transitionImage: live ? this._transitionImage : undefined,
+    });
   }
 
   /** A mounted rect as it shows now: cut by the boxes fixed to the
@@ -23566,6 +23641,8 @@ export class HtmlViewNode extends Node {
     if (!scope) {
       run.held = this._captureSurface(tree, null, new Set())?.surface ?? null;
       this._vt = run;
+      // its frames' mounts show nothing while it holds them
+      this._publishEmbedded();
     } else {
       this._scopedVts.set(scope, run);
     }
@@ -23742,7 +23819,11 @@ export class HtmlViewNode extends Node {
     const run = this._runOf(scope);
     if (!run) return;
     if (scope) this._scopedVts.delete(scope);
-    else this._vt = null;
+    else {
+      this._vt = null;
+      // and its frames' mounts show their documents again
+      this._publishEmbedded();
+    }
     this._cssEventsLeft.push(...run.timeline.takeCssEvents());
     if (this._cssEventsLeft.length) this._oweCssEvents();
     if (run.timer !== null) {
@@ -24098,7 +24179,13 @@ export class HtmlViewNode extends Node {
     /** Painted at `density`, more pixels than its ink is wide. */
     dense?: boolean;
   } | null {
-    const base = this._paintOptions(null, null);
+    // a frame in it is drawn from its document, whose mount shows nothing
+    // while the transition holds it, whether or not one does yet: the old
+    // state is captured before it does
+    const base = {
+      ...this._paintOptions(null, null),
+      ...(this._props().embeddedView && { framePicture: this._framePicture }),
+    };
     const viewport = this._viewport() ?? this.abs;
     // where the pane's offsets have the document now (`_placementOf`)
     const origin = this._scrolledOrigin();
@@ -24774,6 +24861,8 @@ export class HtmlViewNode extends Node {
       litReplaced: this._litReplaced(),
       scrollbarHidden: this._barsHidden,
       reframe: AnimatedImage.reframe,
+      framePicture:
+        this._vt && this._props().embeddedView ? this._framePicture : undefined,
       imageFor: (box) => {
         if (box.replaced === 'frame') {
           if (box.el && tagOf(box.el) === 'canvas') setNativeApp(this.app);
@@ -26586,6 +26675,7 @@ function sameEmbedded(a: EmbeddedRect[], b: EmbeddedRect[]): boolean {
       p.clipRadius !== q.clipRadius ||
       p.opacity !== q.opacity ||
       p.hidden !== q.hidden ||
+      p.veiled !== q.veiled ||
       p.zoom !== q.zoom ||
       p.atViewport !== q.atViewport ||
       p.held !== q.held ||
