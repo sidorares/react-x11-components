@@ -1504,6 +1504,14 @@ function HtmlDocument(props: InternalHtmlProps): ReactElement {
   // how far across the viewport's scrollable overflow reaches past the
   // element's width, which a box of no size marks for the pane around it
   const [scrollReach, setScrollReach] = React.useState(0);
+  // the pane reaches that far from the layout pass after the box marking it
+  // mounts, and a scroll across held until it does is handed over at a
+  // paint (`_releaseHeldScroll`): one that came before the box, which a
+  // busy thread has, found the pane short and gave up, and nothing painted
+  // the element again to try once it reached
+  React.useLayoutEffect(() => {
+    if (scrollReach > 0) viewNode.current?.reachMarked();
+  }, [scrollReach]);
   // What a document's markup opens and closes in its top layer — its
   // popovers and dialogs, by `popovertarget`, `commandfor`, a dialog's form,
   // a press outside, Escape — where no script engine runs it, whose DOM

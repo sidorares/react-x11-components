@@ -83,6 +83,10 @@ async function tab(
     remount?: boolean;
     /** The responses that redirected a navigation to each address. */
     redirects?: Record<string, string[]>;
+    /** Whether the window is hidden, where a test minimizes it. */
+    visibility?: ScriptsOptions['visibility'];
+    /** A script's source, where a test holds one back. */
+    load?: ScriptsOptions['load'];
   } = {},
 ): Promise<Tab> {
   const session =
@@ -124,9 +128,10 @@ async function tab(
     fetch: async () => {
       throw new Error('no network');
     },
-    load: async () => null,
+    load: options.load ?? (async () => null),
     onTimeout: () => {},
     session: options.session === false ? null : session,
+    visibility: options.visibility,
   };
   function Page(props: { url: string; n: number }) {
     const handle = useHtmlHandle();
@@ -420,6 +425,71 @@ test('a cross-document view transition reaches the next document only where the 
       'a.html null',
       'd.html null',
     ],
+    doc.logs.join('\n'),
+  );
+});
+
+test('a document hidden before it is revealed has no cross-document view transition, though it is shown again by then', async () => {
+  // WPT css-view-transitions/navigation/hide-before-reveal: the window is
+  // minimized and restored while the new document's rendering is blocked,
+  // and its reveal came with a transition, since it was visible again then
+  const OPT = '<style>@view-transition { navigation: auto; types: t1 }</style>';
+  const HELD =
+    '<script type="module" blocking="render" src="wait.js"></script>';
+  const REVEAL =
+    '<script>onpagereveal = function (e) {' +
+    '  console.log("reveal " + fileOf(location.href) + " " + (e.viewTransition ? "vt" : "null"));' +
+    '};</script>';
+  let hidden = false;
+  const watchers = new Set<() => void>();
+  const setHidden = (to: boolean) => {
+    hidden = to;
+    for (const w of watchers) w();
+  };
+  const held: Array<() => void> = [];
+  const doc = await tab(
+    {
+      'a.html': `${OPT}<p>a</p>${VIEW}${REVEAL}`,
+      // the same, whose first rendering waits for a script the test holds
+      'b.html': `${OPT}${HELD}<p>b</p>${VIEW}${REVEAL}`,
+      'c.html': `${OPT}${HELD}<p>c</p>${VIEW}${REVEAL}`,
+    },
+    `${SITE}a.html`,
+    {
+      visibility: {
+        hidden: () => hidden,
+        watch: (listener) => {
+          watchers.add(listener);
+          return () => watchers.delete(listener);
+        },
+      },
+      load: (url) =>
+        url.endsWith('wait.js')
+          ? new Promise((resolve) => held.push(() => resolve('')))
+          : Promise.resolve(null),
+    },
+  );
+  await logged(doc, 'reveal ', 1);
+  const release = async () => {
+    for (let i = 0; i < 150 && !held.length; i++) await settle(20);
+    held.shift()?.();
+  };
+  // hidden and shown again while its rendering is held
+  doc.run('location.href = "b.html";');
+  for (let i = 0; i < 150 && !held.length; i++) await settle(20);
+  await act(async () => setHidden(true));
+  await settle(30);
+  await act(async () => setHidden(false));
+  await settle(30);
+  await release();
+  await logged(doc, 'reveal ', 2);
+  // held the same, and never hidden: its transition stands
+  doc.run('location.href = "c.html";');
+  await release();
+  const reveals = await logged(doc, 'reveal ', 3);
+  assert.deepEqual(
+    reveals,
+    ['a.html null', 'b.html null', 'c.html vt'],
     doc.logs.join('\n'),
   );
 });

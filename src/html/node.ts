@@ -9909,6 +9909,15 @@ export class HtmlViewNode extends Node {
     this._heldFromY = pane.scrollY;
   }
 
+  /** The box marking how far the viewport's overflow reaches has mounted:
+   *  a scroll across held for the pane to reach that far is handed over at
+   *  the paint after the layout pass that gives the pane its width. */
+  reachMarked(): void {
+    if (this._owedScrollX !== null || this.heldScrollX() !== null) {
+      this.invalidate(false, this, 'scroll');
+    }
+  }
+
   /** The scroll down `oweScrollDown` keeps, in device pixels, or null. */
   private _heldScrollY: number | null = null;
   /** Where the pane was when it was held: one that moved since took it, or
