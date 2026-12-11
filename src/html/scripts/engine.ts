@@ -763,6 +763,46 @@ const CONTEXT_OPTIONS: VmCreateContextOptions = {
  */
 const UNDECORATED = { displayErrors: false } as const;
 
+/** How many watchdogs entries have started, for a test to count them. */
+let watchdogs = 0;
+export function watchdogsStarted(): number {
+  return watchdogs;
+}
+
+/** A context of nothing, whose one script calls the host back: host work
+ *  run under a single watchdog (`underWatchdog`). */
+let watchdogHost: { context: VmContext; script: VmScript } | null = null;
+let watchdogRun: (() => void) | null = null;
+
+/**
+ * Run `run` under one runtime watchdog of `timeout` ms: an entry it makes
+ * with no timeout of its own is stopped by this one, which throws
+ * `ERR_SCRIPT_EXECUTION_TIMEOUT` out of here, through no `finally` of what
+ * was running. The runtime stops the isolate, whichever context it is in.
+ */
+function underWatchdog(run: () => void, timeout: number): void {
+  watchdogs += 1;
+  if (!watchdogHost) {
+    const context = vm.createContext({
+      __run: () => watchdogRun?.(),
+    }) as VmContext;
+    watchdogHost = {
+      context,
+      script: new vm.Script('__run()', { filename: 'engine:__watchdog' }),
+    };
+  }
+  const outer = watchdogRun;
+  watchdogRun = run;
+  try {
+    watchdogHost.script.runInContext(watchdogHost.context, {
+      timeout,
+      ...UNDECORATED,
+    });
+  } finally {
+    watchdogRun = outer;
+  }
+}
+
 /** Whether a context's global keeps a script's `var`s: Bun 1.4's
  *  `DONT_CONTEXTIFY` context loses them, where Node's keeps them. */
 let dontContextifyKeepsVars: boolean | null = null;
@@ -2038,12 +2078,37 @@ export class ScriptEngine {
 
   /** Run an entry of the facade's with its input, and answer what it
    *  answered: a primitive, or undefined where it was stopped or failed. */
-  call(name: string, input: unknown): Primitive {
+  call(name: string, input: unknown, bare = false): Primitive {
     if (this._broken || this._disposed) return undefined;
     if (this._held) {
       this._hold(name, input, () => void this.call(name, input));
       return undefined;
     }
+    // A task, and the drain pass after it, under one watchdog (`_underOne`):
+    // the runtime starts and joins a thread for each `timeout`, some 55 µs on
+    // a Mac where an entry with none is 0.3, and a page with a frame of its
+    // own origin entered each realm three times over after every task.
+    // NewsSite-Next made 17,562 of them in ten iterations, some 70 ms of its
+    // 569 an iteration.
+    if (!bare && !ScriptEngine._batching && !ScriptEngine._entered.length) {
+      let out: Primitive;
+      ScriptEngine._underOne(this._turnCeiling(), () => {
+        out = this._run(name, input, false);
+      });
+      return out;
+    }
+    return this._run(name, input, bare);
+  }
+
+  /** How long a turn of host work may run under one watchdog: a task's
+   *  ceiling, and a page's time past it, in which another task of the turn
+   *  may start with none of its own (`_run`). */
+  private _turnCeiling(): number {
+    return this._ceiling + this._options.timeout;
+  }
+
+  /** `call` of an entry under whatever watchdog is outside it, or its own. */
+  private _run(name: string, input: unknown, bare: boolean): Primitive {
     try {
       (this._context as Record<string, unknown>).__in = JSON.stringify(input);
     } catch {
@@ -2064,14 +2129,29 @@ export class ScriptEngine {
     // topbar focuses its input as it is connected. The outer entry's
     // timeout covers it. `__drain` is there to run them, so it never is.
     const nested = this._depth > 0 && name !== '__drain';
+    // An entry made while another realm's is running is under that one's
+    // watchdog, and starts none of its own: Speedometer's runner dispatches
+    // every click and key into the TodoMVC frame's realm from inside its own
+    // entry, 2,500 of them in three iterations of one app.
+    // and one made inside a turn under one watchdog starts none of its own,
+    // while the turn has a task's ceiling of it left: a turn of many tasks
+    // gives the late ones their own, so each still runs a ceiling at least
+    const under =
+      ScriptEngine._entered.length > 0 ||
+      ((bare || ScriptEngine._batching) &&
+        ScriptEngine._watchdogEnd - taskClock.now() >= this._ceiling);
     const mark = this._enter();
+    // where the watchdog outside stops it, no `finally` here runs: the entry
+    // that one is in puts it back as it leaves (`_leave`)
+    if (under) ScriptEngine._bare.push({ realm: this, mark });
     try {
+      if (!under && !nested) watchdogs += 1;
       const out = nested
         ? this._entryFunction(name)()
-        : this._entry(name).runInContext(this._context, {
-            timeout: this._ceiling,
-            ...UNDECORATED,
-          });
+        : this._entry(name).runInContext(
+            this._context,
+            under ? UNDECORATED : { timeout: this._ceiling, ...UNDECORATED },
+          );
       // Only a primitive comes back. An entry answers one by design; a
       // function or object is a page value the host has no business
       // holding, so it is dropped, the mirror of the bridge's own guard.
@@ -2102,10 +2182,15 @@ export class ScriptEngine {
       }
       return undefined;
     } finally {
+      if (under) ScriptEngine._bare.pop();
       this._leave(mark);
       if (!this._depth && !this._disposed) this._options.settled();
     }
   }
+
+  /** The entries under way that run under a watchdog outside them (`call`),
+   *  innermost last, with what they began with. */
+  private static _bare: { realm: ScriptEngine; mark: EntryMark }[] = [];
 
   /** The engines entered, outermost first, of every realm in the process:
    *  one realm's code that calls into another's objects enters nothing of
@@ -2276,6 +2361,7 @@ export class ScriptEngine {
       ops: this._ops,
       page: this._inPage,
       entered: ScriptEngine._entered.length,
+      bare: ScriptEngine._bare.length,
     };
     ScriptEngine._entered.push(this);
     if (this._depth++ === 0) {
@@ -2293,6 +2379,17 @@ export class ScriptEngine {
    *  ran none of their `finally`s. An op that never returned was stopped
    *  half way through what it did (`interruptedSince`). */
   private _leave(mark: EntryMark): void {
+    // what ran under this entry's watchdog with none of its own and never
+    // came back, stopped by it: put back, and cut, as its own would have
+    // cut it
+    while (ScriptEngine._bare.length > mark.bare) {
+      const stopped = ScriptEngine._bare.pop()!;
+      stopped.realm._leave(stopped.mark);
+      stopped.realm._cut();
+      if (!stopped.realm._depth && !stopped.realm._disposed) {
+        stopped.realm._options.settled();
+      }
+    }
     if (this._ops > mark.ops) this._interrupted = true;
     this._ops = mark.ops;
     this._depth = mark.depth;
@@ -2309,7 +2406,12 @@ export class ScriptEngine {
         !ScriptEngine._drainingRealms &&
         !this._disposed
       ) {
-        this._drainRealms();
+        // in a turn under one watchdog, at the turn's end and under it
+        // (`_underOne`): HTML's checkpoint after a task runs every realm's
+        // jobs before the next task, which a pass a host microtask later let
+        // host work come between
+        if (ScriptEngine._batching) ScriptEngine._owedDrains.add(this._realms);
+        else this._drainRealms();
       }
     }
   }
@@ -2449,36 +2551,118 @@ export class ScriptEngine {
     }
   }
 
-  /** Enter each of the realms an entry may have left a job in. A few turns,
-   *  since a job of one can queue another's. */
+  /** Enter each of the realms an entry may have left a job in, a host
+   *  microtask on: what an entry outside a turn left (a script's, a
+   *  module's), which no turn's end drains (`_underOne`). */
   private _drainRealms(): void {
     if (this._realmsOwed) return;
     this._realmsOwed = true;
-    void Promise.resolve().then(() => this.drainOwed());
+    void Promise.resolve().then(() => {
+      this._realmsOwed = false;
+      if (this._disposed) return;
+      ScriptEngine._owedDrains.add(this._realms);
+      ScriptEngine._underOne(this._turnCeiling(), () => {});
+    });
+  }
+
+  /** Whether host work is running under one watchdog (`_underOne`), which
+   *  every entry it makes runs under. */
+  private static _batching = false;
+
+  /** When the watchdog of the turn under way stops it, by `taskClock`. */
+  private static _watchdogEnd = 0;
+
+  /** The realm sets a task of the turn under way left jobs in, drained at
+   *  the turn's end (`_leave`). */
+  private static _owedDrains = new Set<Set<ScriptEngine>>();
+
+  /**
+   * Run host work that makes a run of entries — the timers due together,
+   * the events one input dispatches, the `load` of each sheet a restyle
+   * applied — under one watchdog, each entry a task of its own with none of
+   * its own watchdog (`call`'s `under`). Where the watchdog stops one, the
+   * host work around it is stopped too, through no `finally` of its own,
+   * and what it stopped is put back and cut. Run as it is where a turn or an
+   * entry is under way already, whose watchdog it is under.
+   */
+  batched(fn: () => void): void {
+    if (
+      this._disposed ||
+      ScriptEngine._batching ||
+      ScriptEngine._entered.length > 0
+    ) {
+      fn();
+      return;
+    }
+    ScriptEngine._underOne(this._turnCeiling(), fn);
+  }
+
+  /** `fn`, and the realms its tasks left jobs in drained `REALM_TURNS`
+   *  times over, under one watchdog of `timeout` ms (`underWatchdog`). */
+  private static _underOne(timeout: number, fn: () => void): void {
+    const from = ScriptEngine._bare.length;
+    ScriptEngine._batching = true;
+    ScriptEngine._watchdogEnd = taskClock.now() + timeout;
+    try {
+      underWatchdog(() => {
+        fn();
+        ScriptEngine._drainOwed();
+      }, timeout);
+    } catch (error) {
+      if (ownData(error, 'code') !== TIMEOUT) throw error;
+      // stopped where no entry outside it puts back what it stopped
+      while (ScriptEngine._bare.length > from) {
+        const stopped = ScriptEngine._bare.pop()!;
+        stopped.realm._leave(stopped.mark);
+        stopped.realm._cut();
+        if (!stopped.realm._depth && !stopped.realm._disposed) {
+          stopped.realm._options.settled();
+        }
+      }
+      // and what was owed waits for the next entry of its realms
+      ScriptEngine._drainingRealms = false;
+      ScriptEngine._owedDrains.clear();
+    } finally {
+      ScriptEngine._batching = false;
+      ScriptEngine._watchdogEnd = 0;
+    }
   }
 
   /**
-   * Enter the realms now where an entry owed that, rather than a microtask
-   * later: the host runs the next task of this realm, and a browser's
-   * microtask checkpoint after this one, which same-origin windows share,
-   * comes first. Two timers due together ran back to back with the drain
-   * after both, so an opener awaiting a popup's `hashchange` went on only
-   * once the popup's next traversal had run too (WPT's
-   * `navigate-history-traversal-during-onnavigate`, under load).
+   * What the tasks of the turn under way owe the realms they reached,
+   * drained now, under the turn's watchdog, where the host is about to run
+   * the next of them: HTML's checkpoint after each task, which same-origin
+   * windows share, comes before it. Drained at the turn's end alone, two
+   * timers due together ran with the drain after both, so an opener
+   * awaiting a popup's `hashchange` went on only once the popup's next
+   * traversal had run too (WPT's `navigate-history-traversal-during-
+   * onnavigate`, under load).
    */
   drainOwed(): void {
-    if (!this._realmsOwed || ScriptEngine._drainingRealms) return;
-    this._realmsOwed = false;
+    if (
+      ScriptEngine._batching &&
+      !ScriptEngine._drainingRealms &&
+      ScriptEngine._owedDrains.size
+    ) {
+      ScriptEngine._drainOwed();
+    }
+  }
+
+  /** The drain passes the turn under way owes (`_owedDrains`), each realm
+   *  `REALM_TURNS` times, since a job of one can queue another's. */
+  private static _drainOwed(): void {
     ScriptEngine._drainingRealms = true;
-    try {
+    for (const realms of ScriptEngine._owedDrains) {
+      ScriptEngine._owedDrains.delete(realms);
       for (let turn = 0; turn < REALM_TURNS; turn += 1) {
-        for (const realm of this._realms) {
-          if (!realm._disposed && !realm.running) realm.call('__drain', null);
+        for (const realm of realms) {
+          if (!realm._disposed && !realm.running) {
+            realm.call('__drain', null, true);
+          }
         }
       }
-    } finally {
-      ScriptEngine._drainingRealms = false;
     }
+    ScriptEngine._drainingRealms = false;
   }
 
   /** A promise of the page's rejected and nothing caught it: told in the
@@ -2655,6 +2839,8 @@ interface EntryMark {
   page: boolean;
   /** How many engines were entered (`ScriptEngine.incumbent`). */
   entered: number;
+  /** How many entries ran under a watchdog outside them (`_bare`). */
+  bare: number;
 }
 
 /** A blob URL, which a module may be imported from (`_blobModule`). */
