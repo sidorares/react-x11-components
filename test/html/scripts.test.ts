@@ -1083,6 +1083,71 @@ test("a script written into a frame's document it opened runs as write reads it,
   ]);
 });
 
+test("a script in a declarative shadow root runs, in a written frame's document, a loaded one's and the page's", async () => {
+  // WPT custom-elements/registries/Element-customElementRegistry-exceptions:
+  // a document whose one script is in a shadow root was taken for one with
+  // none, and its script never ran
+  const dsd = (who: string, log: string) =>
+    `<div id="host"><template shadowrootmode="open"><script>` +
+    `${log}("${who} " + !!document.getElementById("host").shadowRoot);` +
+    `</script></template></div>`;
+  const { text, logs } = await hostedFrames(
+    '<p id="out"></p><script>' +
+      'var r = []; window.log = function (s) { r.push(s); };' +
+      'addEventListener("load", function () { setTimeout(function () {' +
+      '  document.getElementById("out").textContent = r.sort().join("|"); }, 50); });' +
+      '</script>' +
+      `<iframe srcdoc='${dsd('loaded', 'top.log')}'></iframe>` +
+      dsd('page', 'log') +
+      '<iframe id="w"></iframe><script>' +
+      'var d = document.getElementById("w").contentDocument; d.open();' +
+      `d.write('${dsd('written', 'top.log').replace(/<\//g, '<\\/')}'); d.close();` +
+      '</script>',
+    {},
+  );
+  assert.deepEqual(
+    (
+      await until(
+        () => text('page', 'out'),
+        (t) => t !== '',
+      )
+    ).split('|'),
+    ['loaded true', 'page true', 'written true'],
+    logs.join('\n'),
+  );
+});
+
+test("a frame's window finds its document's elements by id and name, whether or not its document runs a script", async () => {
+  // a frame's document with no script has no realm of its own, and its
+  // window, which the page's realm makes, had no named properties
+  const { text, logs } = await hostedFrames(
+    '<p id="out"></p>' +
+      '<iframe id="a" srcdoc="<div id=host></div><img name=pic>"></iframe>' +
+      '<iframe id="b" srcdoc="<div id=host></div><script>var x = 1;</script>"></iframe>' +
+      '<iframe id="c"></iframe><script>' +
+      'var d = document.getElementById("c").contentDocument; d.open();' +
+      'd.write("<div id=host></div>"); d.close();' +
+      'addEventListener("load", function () {' +
+      '  document.getElementById("out").textContent = ["a", "b", "c"].map(function (id) {' +
+      '    var w = document.getElementById(id).contentWindow;' +
+      '    return id + " " + (w.host === w.document.getElementById("host")) + " " +' +
+      '      ("host" in w) + " " + (id === "a" ? w.pic === w.document.images[0] : "-");' +
+      '  }).join("|"); });' +
+      '</script>',
+    {},
+  );
+  assert.deepEqual(
+    (
+      await until(
+        () => text('page', 'out'),
+        (t) => t !== '',
+      )
+    ).split('|'),
+    ['a true true true', 'b true true -', 'c true true -'],
+    logs.join('\n'),
+  );
+});
+
 test("a drawing's script runs from its href, the parse waiting for it, and an empty href runs nothing", async () => {
   const doc = await hosted(
     '<p id="out"></p><script>var r = [];</script>' +

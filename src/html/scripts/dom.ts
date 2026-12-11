@@ -19047,6 +19047,14 @@ export function installDom(
     // knows of its sandbox
     return workerLocation ? origin : str(call('documentOrigin'));
   };
+  /** What a window's named properties (HTML 7.2.2.3) are found by: a link
+   *  of its prototype chain, under `base`, that looks a name up in the
+   *  document `docOf` gives and an index up in `framesOf`. The realm's own
+   *  window has one, and so does a frame's window this realm makes, whose
+   *  document may run no script of its own; null where the runtime refuses
+   *  the proxy (`namedAccessWorks`). Set below, with what it reads. */
+  let windowNames:
+    ((base: Any, docOf: () => Any, framesOf: () => Any[]) => Any) | null = null;
   /** The window each frame's document has (HTML 7.2.2), made as it is
    *  first reached. */
   const frameWindows = new WeakMap<object, Any>();
@@ -19539,7 +19547,18 @@ export function installDom(
         ? 0
         : setTimer(handler, timeoutOf(ms), args, repeat, true, owner);
     };
-    win = Object.create(Window.prototype);
+    // its named properties are its document's, as the realm's own window's
+    // are the page's: a frame's document with no script runs in no realm
+    // of its own, and this is the only window it has
+    win = Object.create(
+      namedAccess && windowNames
+        ? windowNames(
+            Window.prototype,
+            () => current,
+            () => childFramesOf(current),
+          )
+        : Window.prototype,
+    );
     for (const [name, value] of realmGlobals) {
       Object.defineProperty(win, name, {
         value,
@@ -60398,8 +60417,8 @@ export function installDom(
   // the window defines, and every `var` and function a page declares,
   // shadows it, as in a browser. A worker's global has none, and nor does
   // a window where the runtime refuses the proxy (`namedAccessWorks`).
-  if (namedAccess) {
-    const lookup = (key: string | symbol, receiver: Any = G): Any => {
+  windowNames = (base: Any, docOf: () => Any, framesOf: () => Any[]): Any => {
+    const lookup = (key: string | symbol, receiver: Any = null): Any => {
       if (namesUnheard) return undefined;
       if (typeof key !== 'string' || !key || workerLocation) return undefined;
       // an index is a frame's window, ahead of any name, and only on the
@@ -60411,10 +60430,12 @@ export function installDom(
         receiver !== named &&
         `${+key}` === key
       ) {
-        const frame = windowFrames()[+key];
+        const frame = framesOf()[+key];
         if (frame) return frame.contentWindow;
       }
-      const found = idList(call('named', key, document._id)).map(wrap);
+      const doc = docOf();
+      if (!doc) return undefined;
+      const found = idList(call('named', key, doc._id)).map(wrap);
       if (!found.length) return undefined;
       // a child navigable by its target name, which an `<object>` and an
       // `<embed>` that hold a document have as an `<iframe>` and a
@@ -60440,7 +60461,7 @@ export function installDom(
     // realm's as it starts, and a handler inherits no trap from
     // `Object.prototype` (`namesUnheard`)
     const { get: getOf, getOwnPropertyDescriptor: ownOf, has: hasIn } = Reflect;
-    const named: Any = new Proxy(Object.create(Object.getPrototypeOf(G)), {
+    const named: Any = new Proxy(Object.create(base), {
       __proto__: null,
       has: (target: Any, key: string | symbol) =>
         hasIn(target, key) || lookup(key) !== undefined,
@@ -60457,7 +60478,13 @@ export function installDom(
           : { value, writable: true, enumerable: false, configurable: true };
       },
     } as Any);
-    Object.setPrototypeOf(G, named);
+    return named;
+  };
+  if (namedAccess) {
+    Object.setPrototypeOf(
+      G,
+      windowNames(Object.getPrototypeOf(G), () => document, windowFrames),
+    );
   }
 
   /** WebTransport's entries, registered once `entry` is there. */

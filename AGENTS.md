@@ -8355,10 +8355,15 @@ not before. Three things are load-bearing:
   a script there declares is its function's. It is left for a host with
   `frames: false`. **`hasScripts` asks `tagOf` and `isStyleOrScript`**, since
   an XML document's scripts have a namespace and a prefix, and a `<script>` in
-  no namespace is no script. **What a script writes into a frame's document
-  with a script in it takes a realm as `close()` ends the writing**
-  (`DomHost._writtenLive`): the same document, in `DomShared.realms` from
-  then on, its view mounted again with a runner (`FramePage`'s key says
+  no namespace is no script, **and it looks into shadow roots**: a declarative
+  shadow root's script runs as the parser meets it, and a document whose one
+  script was in one took no realm and ran nothing. **A frame's window the
+  page realm makes finds its document's elements by name** (`windowNames`),
+  through the proxy the realm's own window finds the page's by: it is the
+  only window a document with no realm has. **What a script writes into a
+  frame's document with a script in it takes a realm as `close()` ends the
+  writing** (`DomHost._writtenLive`): the same document, in
+  `DomShared.realms` from then on, its view mounted again with a runner (`FramePage`'s key says
   whether it is a realm's), which runs its scripts and tells its frame's
   `load`. Filled as the page realm's, it ran nothing: WPT's security-features
   harness writes its message listener into an `about:blank` that way, and

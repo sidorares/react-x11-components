@@ -2259,15 +2259,24 @@ function titleOf(doc: ParentNode): Element | null {
 const HTML_NAMESPACE = 'http://www.w3.org/1999/xhtml';
 
 /** Whether an HTML document has a script that runs: a classic one or a
- *  module, inline or not. */
+ *  module, inline or not, in its shadow trees as much as in its own. A
+ *  declarative shadow root's script runs as the parser meets it, and a
+ *  document whose one script was in one was taken for one with none, which
+ *  no realm of its own was made for. */
 function hasScripts(doc: Document): boolean {
-  return !!DomUtils.findOne(
-    (el) =>
-      tagOf(el) === 'script' &&
-      isStyleOrScript(el) &&
-      (isClassicScriptType(scriptTypeOf(el)) || scriptTypeOf(el) === 'module'),
-    doc.children,
-  );
+  const runs = (el: Element) =>
+    tagOf(el) === 'script' &&
+    isStyleOrScript(el) &&
+    (isClassicScriptType(scriptTypeOf(el)) || scriptTypeOf(el) === 'module');
+  const stack: AnyNode[] = [...doc.children];
+  for (let node = stack.pop(); node; node = stack.pop()) {
+    if (!isTag(node)) continue;
+    if (runs(node)) return true;
+    stack.push(...node.children);
+    const root = shadowRootOf(node);
+    if (root) stack.push(...root.children);
+  }
+  return false;
 }
 
 /** How long a user's press or key lets a page do what takes one: the realm's
