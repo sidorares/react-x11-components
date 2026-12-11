@@ -1987,7 +1987,7 @@ export class HtmlViewNode extends Node {
   /** The text styles whose faces were asked for already, by the object: a
    *  build keeps most of a tree's styles, and making each a key again was
    *  a walk of every style at every build. */
-  private _warmedStyles = new WeakSet<ComputedStyle>();
+  private _warmedStyles = new WeakMap<ComputedStyle, string>();
   private _warmedFor: unknown = null;
   /** How stale the boxes are, read and set through `_stale`. */
   private _staleness: Stale = Stale.Everything;
@@ -5154,13 +5154,15 @@ export class HtmlViewNode extends Node {
     if (this._warmedFor !== fonts) {
       this._warmedFor = fonts;
       this._warmedFaces.clear();
-      this._warmedStyles = new WeakSet();
+      this._warmedStyles = new WeakMap();
     }
     let faces: Map<string, { weight: number; style: string }[]> | null = null;
     for (const style of tree.textStyles) {
-      if (this._warmedStyles.has(style)) continue;
-      this._warmedStyles.add(style);
+      // by what it asked for when it was warmed: a face that arrives
+      // changes the family lists of the styles where they are
       const key = `${style.fontFamily}|${style.fontWeight}|${style.fontStyle}`;
+      if (this._warmedStyles.get(style) === key) continue;
+      this._warmedStyles.set(style, key);
       if (this._warmedFaces.has(key)) continue;
       this._warmedFaces.add(key);
       faces ??= new Map();
