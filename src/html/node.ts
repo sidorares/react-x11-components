@@ -6784,6 +6784,23 @@ export class HtmlViewNode extends Node {
       this._laidOutWidth === target &&
       !viewportMoved
     ) {
+      // a document no layout of which reads the viewport's height is not
+      // laid out again as it grows taller, and a custom highlight's style,
+      // worked out as it is painted, reads it all the same: a `vh`, and a
+      // `cqh` with no container around it. So the cascade hears of the
+      // height here, which moves `highlightGeneration` (WPT's custom-
+      // highlight-dynamic-container-metrics-001, an `<iframe>` its page
+      // made taller after its width had been laid out). Elements that read
+      // the height are no layout's, so nothing is restyled for it.
+      const cascade = this._cascade;
+      if (
+        cascade &&
+        cascade.viewportHeight !== viewport &&
+        !this._readsViewportHeight() &&
+        cascade.hasHighlights
+      ) {
+        cascade.viewportHeight = viewport;
+      }
       return;
     }
     this._geometry += 1;
