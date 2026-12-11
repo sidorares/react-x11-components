@@ -20973,12 +20973,9 @@ export function installDom(
     sm?: {
       map: Map<string, number>;
       next: number;
-      style?: Any;
-      m?: Any;
-      nc?: Any;
-      a?: number;
-      o?: string;
-      id?: number;
+      /** The last two draw states named, the newest first: a chart fills
+       *  each point in one colour and strokes it in another. */
+      last: { style: Any; m: Any; nc: Any; a: number; o: string; id: number }[];
     };
   }
   let nativeIds = 0;
@@ -21051,6 +21048,29 @@ export function installDom(
       sized: `${w},${h}`,
     };
   };
+  /** A canvas's size as `canvasState` read it last, and when. */
+  const canvasSizes = new WeakMap<
+    object,
+    { at: number; width: number; height: number }
+  >();
+  /** A canvas's `width` and `height`. They are two reads of the host, and
+   *  a chart asks for its canvas's state a few times a draw, so they are
+   *  read again only once an attribute could have been set: `svgEpoch`
+   *  moves at every op but a read, and at every task. */
+  const canvasSizeNow = (
+    canvas: Any,
+  ): { at: number; width: number; height: number } => {
+    let sized = canvasSizes.get(canvas);
+    if (!sized || sized.at !== svgEpoch) {
+      sized = {
+        at: svgEpoch,
+        width: canvasSize(canvas, 'width', 300),
+        height: canvasSize(canvas, 'height', 150),
+      };
+      canvasSizes.set(canvas, sized);
+    }
+    return sized;
+  };
   /** A canvas's bitmap, made anew — cleared — where its size changed; an
    *  `OffscreenCanvas`'s, made as it is first drawn on or read. */
   const canvasState = (canvas: Any): CanvasState => {
@@ -21062,8 +21082,7 @@ export function installDom(
       }
       return state;
     }
-    const width = canvasSize(canvas, 'width', 300);
-    const height = canvasSize(canvas, 'height', 150);
+    const { width, height } = canvasSizeNow(canvas);
     let state = canvases.get(canvas);
     if (!state) {
       state = newCanvasState(width, height);
@@ -22690,22 +22709,26 @@ export function installDom(
       const memo: NonNullable<CanvasState['sm']> = (state.sm ??= {
         map: new Map(),
         next: 0,
+        last: [],
       });
       const st = this._state;
       const m = this._matrix;
       const nc = this._nclip;
       const a = st.globalAlpha;
       const o = st.globalCompositeOperation;
-      if (
-        memo.id !== undefined &&
-        (style === null || typeof style === 'string') &&
-        memo.style === style &&
-        memo.m === m &&
-        memo.nc === nc &&
-        memo.a === a &&
-        memo.o === o
-      ) {
-        return memo.id;
+      const plain = style === null || typeof style === 'string';
+      if (plain) {
+        for (const e of memo.last) {
+          if (
+            e.style === style &&
+            e.m === m &&
+            e.nc === nc &&
+            e.a === a &&
+            e.o === o
+          ) {
+            return e.id;
+          }
+        }
       }
       const desc =
         style === null
@@ -22718,6 +22741,8 @@ export function installDom(
       if (id === undefined) {
         if (memo.map.size >= 2048) {
           memo.map.clear();
+          // the host forgets every id it was told of
+          memo.last = [];
           state.rec!.push(['DX']);
         }
         memo.next += 1;
@@ -22725,14 +22750,10 @@ export function installDom(
         memo.map.set(key, id);
         state.rec!.push(['D', id, desc, a, o, m, nc]);
       }
-      if (style === null || typeof style === 'string') {
-        memo.style = style;
-        memo.m = m;
-        memo.nc = nc;
-        memo.a = a;
-        memo.o = o;
-        memo.id = id;
-      } else memo.id = undefined;
+      if (plain) {
+        memo.last.unshift({ style, m, nc, a, o, id });
+        if (memo.last.length > 2) memo.last.pop();
+      }
       return id;
     }
     /** How anything is drawn, whatever it is painted with: the alpha, the
@@ -24796,13 +24817,13 @@ export function installDom(
 
   class HTMLCanvasElement extends HTMLElement {
     get width(): number {
-      return canvasSize(this, 'width', 300);
+      return canvasSizeNow(this).width;
     }
     set width(v: Any) {
       resizeCanvas(this, 'width', v);
     }
     get height(): number {
-      return canvasSize(this, 'height', 150);
+      return canvasSizeNow(this).height;
     }
     set height(v: Any) {
       resizeCanvas(this, 'height', v);

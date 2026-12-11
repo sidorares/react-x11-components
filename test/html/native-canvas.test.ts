@@ -313,6 +313,68 @@ test('what a native canvas draws reaches the host as it was drawn', async () => 
     assert.ok(defined.has(c[c.length - 1]), `${c[0]} names a state`);
 });
 
+test('each draw names the draw state it was made in, a fill and a stroke in turn', async () => {
+  // the realm names the last two states without asking again (`_sid`): a
+  // chart fills a point in one colour and strokes it in another
+  const batches: Array<[string, string]> = [];
+  const run = NativeCanvas.prototype.run;
+  NativeCanvas.prototype.run = function (
+    this: NativeCanvas,
+    size: string,
+    json: string,
+    nums = '',
+  ) {
+    batches.push([json, nums]);
+    return run.call(this, size, json, nums);
+  };
+  try {
+    const out = (await inNativePage(
+      `var c = document.createElement('canvas'); c.width = 40; c.height = 30;
+       var x = c.getContext('2d');
+       for (var i = 0; i < 6; i += 1) {
+         x.beginPath(); x.arc(5 + i * 5, 5, 2, 0, Math.PI * 2);
+         x.fillStyle = 'rgb(255, 0, 0)'; x.fill();
+         x.strokeStyle = 'rgb(0, 0, 255)'; x.stroke();
+         if (i === 3) x.translate(0, 10);
+         x.globalAlpha = i === 1 ? 0.5 : 1;
+       }
+       await new Promise(function (r) { setTimeout(r, 0); });
+       return 1;`,
+    )) as Record<string, unknown>;
+    assert.equal(out.failed, undefined, String(out.failed));
+  } finally {
+    NativeCanvas.prototype.run = run;
+  }
+  const cmds = batches.flatMap(([json, nums]) => decodeBatch(json, nums));
+  const states = new Map<unknown, unknown[]>();
+  const drawn: unknown[] = [];
+  for (const c of cmds) {
+    if (c[0] === 'D') states.set(c[1], c);
+    else if (c[0] === 'F' || c[0] === 'S') {
+      const d = states.get(c[c.length - 1]);
+      assert.ok(d, `${c[0]} names a state the host was told of`);
+      drawn.push([
+        c[0],
+        (d[2] as { rgba: number[] }).rgba.slice(0, 3).join(','),
+        d[3],
+        (d[5] as number[])[5],
+      ]);
+    }
+  }
+  const point = (a: number, ty: number) => [
+    ['F', '255,0,0', a, ty],
+    ['S', '0,0,255', a, ty],
+  ];
+  assert.deepEqual(drawn, [
+    ...point(1, 0),
+    ...point(1, 0),
+    ...point(0.5, 0),
+    ...point(1, 0),
+    ...point(1, 10),
+    ...point(1, 10),
+  ]);
+});
+
 test('a batch the realm could have spoiled is read as far as it holds', () => {
   const nums = (values: number[]) =>
     String.fromCharCode(...new Uint16Array(new Float64Array(values).buffer));
