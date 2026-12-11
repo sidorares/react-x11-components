@@ -2454,19 +2454,31 @@ export class ScriptEngine {
   private _drainRealms(): void {
     if (this._realmsOwed) return;
     this._realmsOwed = true;
-    void Promise.resolve().then(() => {
-      this._realmsOwed = false;
-      ScriptEngine._drainingRealms = true;
-      try {
-        for (let turn = 0; turn < REALM_TURNS; turn += 1) {
-          for (const realm of this._realms) {
-            if (!realm._disposed && !realm.running) realm.call('__drain', null);
-          }
+    void Promise.resolve().then(() => this.drainOwed());
+  }
+
+  /**
+   * Enter the realms now where an entry owed that, rather than a microtask
+   * later: the host runs the next task of this realm, and a browser's
+   * microtask checkpoint after this one, which same-origin windows share,
+   * comes first. Two timers due together ran back to back with the drain
+   * after both, so an opener awaiting a popup's `hashchange` went on only
+   * once the popup's next traversal had run too (WPT's
+   * `navigate-history-traversal-during-onnavigate`, under load).
+   */
+  drainOwed(): void {
+    if (!this._realmsOwed || ScriptEngine._drainingRealms) return;
+    this._realmsOwed = false;
+    ScriptEngine._drainingRealms = true;
+    try {
+      for (let turn = 0; turn < REALM_TURNS; turn += 1) {
+        for (const realm of this._realms) {
+          if (!realm._disposed && !realm.running) realm.call('__drain', null);
         }
-      } finally {
-        ScriptEngine._drainingRealms = false;
       }
-    });
+    } finally {
+      ScriptEngine._drainingRealms = false;
+    }
   }
 
   /** A promise of the page's rejected and nothing caught it: told in the

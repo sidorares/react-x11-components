@@ -7740,6 +7740,11 @@ entry into a realm with others in its set enters them after it, a few turns, and
 those entries never ask for that again (`_drainingRealms`). A same-origin frame
 joins the set as it is linked, and a window as a script first reaches it
 (`reached`), so anything that links realms goes through `link` or `reached`.
+That entry is a microtask on the host's side, so **anything that runs two of a
+realm's tasks in one turn calls `drainOwed` between them**, as `_runDue` does:
+a timer late enough to run the timers due before it ran a popup's `hashchange`
+and its next traversal back to back, and the opener awaiting the first read
+the window after the second.
 
 **`caches` is a store and one function over it** (`../cache-storage.ts`,
 `caches.ts`). What a query matches, `Vary` and a batch's all-or-none are

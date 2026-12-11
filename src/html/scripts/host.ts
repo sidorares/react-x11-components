@@ -3657,6 +3657,9 @@ export interface Entries {
   /** Whether this realm's code is running (`ScriptEngine.running`): where
    *  it is not, what calls into it is another realm's. */
   readonly running?: boolean;
+  /** Run now what a task owed the realms it reached, before the next task
+   *  (`ScriptEngine.drainOwed`). */
+  drainOwed?(): void;
   /** Whether the realm is in the back-forward cache (`ScriptEngine.frozen`). */
   readonly frozen?: boolean;
   /** A module preload's module, fetched into the realm's module map
@@ -6728,6 +6731,7 @@ export class DomHost {
     const ready = [...this._due]
       .filter(([, due]) => due.at <= own.at)
       .sort(([, a], [, b]) => a.at - b.at || a.seq - b.seq);
+    let ran = false;
     for (const [other, due] of ready) {
       // what an earlier one cleared, or re-armed, is not this one any more
       if (this._due.get(other) !== due) continue;
@@ -6735,7 +6739,11 @@ export class DomHost {
         const handle = this._timers.get(other);
         if (handle !== undefined) timerClock.disarm(handle);
       }
+      // each a task of its own: what the one before owed the realms it
+      // reached runs first, as a microtask checkpoint does
+      if (ran) this.entries?.drainOwed?.();
       due.fire();
+      ran = true;
     }
   }
 

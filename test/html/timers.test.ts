@@ -254,3 +254,41 @@ test('an idle callback waits for an idle period, which a page running timer afte
     'idle [object IdleDeadline] false true true',
   );
 });
+
+test("timers of one realm due together are tasks apart: what the first resolves of another realm's runs before the second", async (t) => {
+  // HTML 8.1.7.3: a microtask checkpoint follows each task, and windows of
+  // one origin share the event loop, so a page's `await` on a promise its
+  // frame resolves goes on before the frame's next task. Two timers due
+  // at once ran back to back, the drain of the page's microtasks after
+  // both (WPT's navigate-history-traversal-during-onnavigate, under load:
+  // the opener read its popup's index after the popup's next traversal)
+  const held = holdClock(t, timerClock);
+  const logs: string[] = [];
+  await renderX11(
+    React.createElement(Html, {
+      source:
+        '<!doctype html><body><script>' +
+        'window.go = null;' +
+        'new Promise(function (r) { window.go = r; }).then(function () {' +
+        '  console.log("saw " + frames[0].x);' +
+        '});' +
+        '</script>' +
+        '<iframe srcdoc="<script>' +
+        "setTimeout(function () { x = 'first'; parent.go(); }, 0);" +
+        "setTimeout(function () { x = 'second'; }, 0);" +
+        '</script>"></iframe>',
+      partial: false,
+      baseUrl: 'https://example.test/page.html',
+      scripts: {
+        log: (level: string, text: string) =>
+          void (level === 'log' && logs.push(text)),
+      },
+    }),
+    { backend: 'mock' },
+  );
+  for (let i = 0; i < 200 && !logs.length; i += 1) {
+    await held.frame();
+    await act(() => new Promise((r) => setTimeout(r, 0)));
+  }
+  assert.deepEqual(logs, ['saw first']);
+});
