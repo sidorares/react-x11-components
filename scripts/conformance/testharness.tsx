@@ -21,7 +21,8 @@
 //   throws nor hangs.
 // - **`test_driver`** is answered by this host: the vendor script it loads
 //   sends each command to a path the page's `fetch` reaches the host
-//   through, and the host injects the input into the in-process X server.
+//   through, and the host injects the input into the in-process X server,
+//   or sends it through XTEST under `WPT_DISPLAY` (`xvfb.ts`).
 //   `set_permission` for a camera, a microphone or a display sets what the
 //   test's fake devices answer. `get_computed_role` and `get_computed_label`
 //   name the element by its path from the document and are answered by the
@@ -69,7 +70,7 @@ import { PNG } from 'pngjs';
 import React, { useEffect, useLayoutEffect, useRef, useState } from 'react';
 import { ThemeProvider, loadFont } from 'react-x11';
 import { act, fakeVideoCodecs, renderX11 } from 'react-x11/test';
-import type { RenderX11Result } from 'react-x11/test';
+import type { RenderX11Options, RenderX11Result } from 'react-x11/test';
 import type { Element } from 'domhandler';
 
 import {
@@ -106,6 +107,7 @@ import './wpt-hosts.js';
 import { mkdtempSync } from 'node:fs';
 import { fuzzyOf } from './fuzzy.js';
 import { rootWaits } from './reftest-wait.js';
+import { connectDisplay, xtestServer } from './xvfb.js';
 import {
   DRIVER,
   MARK,
@@ -992,16 +994,38 @@ async function nativeHarness(): Promise<RenderX11Result> {
   } as unknown as RenderX11Result;
 }
 
+/** `WPT_DISPLAY=:N`: the page's window is on a real X server there — an
+ *  Xvfb, as `interop.ts --xvfb` starts one a job — in place of the
+ *  in-process one, with the same fonts, and input sent through XTEST
+ *  (`xvfb.ts`). Its pixels are pixman's, as a desktop's are. */
+async function displayHarness(display: string): Promise<RenderX11Result> {
+  const app = await connectDisplay(display, FONTS);
+  const result = await renderX11(tree(null), {
+    width: WIDTH,
+    height: HEIGHT,
+    app: app as RenderX11Options['app'],
+  });
+  const window = result.window as { id: number } | null;
+  const server = await xtestServer(
+    (app as { X: Parameters<typeof xtestServer>[0] }).X,
+    window?.id ?? 0,
+  );
+  (result as { server: unknown }).server = server;
+  return result;
+}
+
 async function show(element: React.ReactElement | null): Promise<void> {
   if (!harness) {
     // the first page is shown as the ones after it
     harness = process.env.WPT_NATIVE
       ? await nativeHarness()
-      : await renderX11(tree(null), {
-          width: WIDTH,
-          height: HEIGHT,
-          fonts: FONTS,
-        });
+      : process.env.WPT_DISPLAY
+        ? await displayHarness(process.env.WPT_DISPLAY)
+        : await renderX11(tree(null), {
+            width: WIDTH,
+            height: HEIGHT,
+            fonts: FONTS,
+          });
     // the in-process server has no platform codecs, so a page's peer
     // connections would offer no H.264, which WPT's WebRTC tests and Interop
     // 2026 count: react-x11/test's codecs stand in for VideoToolbox, Annex-B
