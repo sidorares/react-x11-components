@@ -51588,6 +51588,10 @@ export function installDom(
     } else if (typeof target.focus === 'function') {
       target.focus({ preventScroll: true });
     }
+    // and Tab goes on from the body, as the focusing steps for it leave the
+    // sequential focus navigation starting point (7.2.6.10.5), not from
+    // what had the focus before
+    call('focusStart', target._id);
     // our own reset is not a page-driven focus change
     s.focusChanged = false;
   };

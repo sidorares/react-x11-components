@@ -23707,6 +23707,9 @@ export class HtmlViewNode extends Node {
     if (this._vt) this.transitionEnd(null);
     this._vt = run;
     run.timeline.onCssEvent = () => this._oweCssEvents();
+    // its frames' mounts show nothing while it holds them, as for one this
+    // view started (`transitionCaptureOld`)
+    this._publishEmbedded();
     this.invalidate(true, this, 'animation');
     return true;
   }
