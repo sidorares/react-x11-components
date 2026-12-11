@@ -60444,7 +60444,7 @@ export function installDom(
         if (el.getAttribute('name') !== key) continue;
         const tag = el.localName;
         if (tag === 'iframe' || tag === 'frame') {
-          const frame = el.contentWindow;
+          const frame = holdsNavigable(el) ? el.contentWindow : null;
           if (frame) return frame;
         } else if (
           (tag === 'object' || tag === 'embed') &&
@@ -60454,7 +60454,16 @@ export function installDom(
           return frameProxyOf(el);
         }
       }
-      return found.length === 1 ? found[0] : collection(found);
+      // a frame is a name only as a navigable's target name: one that holds
+      // none, as in a document its frame was taken out of, is no name of
+      // the window's, but where its id is the name
+      const elements = found.filter(
+        (el) =>
+          !(el.localName === 'iframe' || el.localName === 'frame') ||
+          el.id === key,
+      );
+      if (!elements.length) return undefined;
+      return elements.length === 1 ? elements[0] : collection(elements);
     };
     // what these touch runs for every name a script looks up that the window
     // has not got, another origin's among them, so the builtins are this
