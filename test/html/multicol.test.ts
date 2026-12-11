@@ -8,6 +8,7 @@ import { Html } from '../../src/index.js';
 import { parseColor } from '../../src/html/css/values.js';
 import {
   COLUMN_BOXES,
+  COLUMN_LINES,
   COLUMN_PIECES,
   columned,
 } from '../../src/html/layout/boxes.js';
@@ -1537,6 +1538,93 @@ test('an absolutely positioned box whose containing block is broken across colum
     resolvedInsets(boxOf(el, 't') as never, 400, 600),
     [30, 55, 30, 5],
   );
+});
+
+test('a box the columns moved to its static position, and laid out against the multicol container, keeps what is positioned in it out of the columns', async () => {
+  // WPT's anchor-position-inline-004: the columns move a box out of the
+  // flow with the line it stands on, and a box positioned in it read that as
+  // its containing block being in the strip, so it was laid out there and
+  // cut into the columns: one column on from it, where it is from its
+  // corner down the strip that the columns' shift took it from
+  const { node } = await render(
+    '<style>body{margin:0}</style>' +
+      '<div style="position:relative;columns:2;column-fill:auto;' +
+      'column-gap:10px;width:170px;height:50px">' +
+      '<div style="height:80px"></div><div>x ' +
+      '<span id="t" style="position:absolute;left:20px;top:10px;width:30px;height:20px">' +
+      '<span id="c" style="position:absolute;left:5px;top:45px;width:10px;height:10px">' +
+      '</span></span></div></div>',
+    400,
+  );
+  const el = view(node);
+  const t = boxOf(el, 't');
+  const c = boxOf(el, 'c');
+  assert.deepStrictEqual([t.x, t.y], [20, 10]);
+  assert.deepStrictEqual([c.x, c.y, c.width, c.height], [25, 55, 10, 10]);
+  assert.strictEqual(COLUMN_PIECES.get(c as never), undefined);
+});
+
+test('an inline anchor broken across columns is the rectangle around its fragments to a box outside them, and unbroken to one in them', async () => {
+  // CSS Anchor Positioning 1, 2 (WPT's anchor-position-inline-004): a box
+  // laid out against the multicol container sees the anchor's fragments
+  // where the columns put them; a box in the strip sees it as the strip had
+  // it, and is cut into the columns after
+  const { node } = await render(
+    '<!doctype html><html><head><style>body{margin:0}' +
+      '#c{position:relative;columns:2;column-gap:10px;width:150px;' +
+      'column-fill:auto;height:40px;font:20px/1 monospace;orphans:1;widows:1}' +
+      '.t{position:absolute;left:anchor(--a left);top:anchor(--a top);' +
+      'right:anchor(--a right);bottom:anchor(--a bottom)}</style></head><body>' +
+      '<div id="c"><div style="height:20px"></div>' +
+      '<div style="position:relative">ab <span id="a" style="anchor-name:--a">ab ab ab</span>' +
+      '<span id="in" class="t"></span></div>' +
+      '<span id="out" class="t"></span></div></body></html>',
+    400,
+  );
+  const el = view(node);
+  const rects = el
+    .elementRects(findById(el.document, 'a') as never)!
+    .map((r) => [r.x, r.y, r.x + r.width, r.y + r.height]);
+  assert.equal(rects.length, 2, JSON.stringify(rects));
+  // one in each column
+  assert.ok(rects[1][0] > rects[0][0] && rects[1][1] < rects[0][1]);
+  const around = [
+    Math.min(...rects.map((r) => r[0])),
+    Math.min(...rects.map((r) => r[1])),
+    Math.max(...rects.map((r) => r[2])),
+    Math.max(...rects.map((r) => r[3])),
+  ].map(Math.round);
+  const out = boxOf(el, 'out');
+  assert.deepStrictEqual(
+    [out.x, out.y, out.x + out.width, out.y + out.height].map(Math.round),
+    around,
+  );
+  // and the one in them is cut into both columns
+  assert.strictEqual(COLUMN_PIECES.get(boxOf(el, 'in') as never)?.length, 2);
+});
+
+test("a positioned box cut into columns has its lines painted a column's rows at a time", async () => {
+  // a paragraph's text is one layout, drawn whole from its first line: cut
+  // into two columns, its second line was drawn under the first column with
+  // it, as the columns' own flow marks such lines not to be (`rowsOf`)
+  const { node } = await render(
+    '<style>body{margin:0}</style>' +
+      '<div style="columns:2;column-fill:auto;column-gap:10px;width:170px;height:50px">' +
+      '<div style="position:relative"><div style="height:30px"></div>' +
+      '<div id="p" style="position:absolute;top:30px;width:80px;' +
+      'line-height:20px">a<br>b</div></div></div>',
+    400,
+  );
+  const el = view(node);
+  const lines = (boxOf(el, 'p') as unknown as Box).lines!;
+  assert.deepStrictEqual(
+    lines.map((l) => [l.x, l.y]),
+    [
+      [0, 30],
+      [90, 0],
+    ],
+  );
+  assert.ok(COLUMN_LINES.has(lines), 'its lines are painted apart');
 });
 
 test('a box in a box broken across columns is cut where it ends, and holds nothing of a column past it', async () => {
