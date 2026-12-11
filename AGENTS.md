@@ -7740,6 +7740,11 @@ entry into a realm with others in its set enters them after it, a few turns, and
 those entries never ask for that again (`_drainingRealms`). A same-origin frame
 joins the set as it is linked, and a window as a script first reaches it
 (`reached`), so anything that links realms goes through `link` or `reached`.
+In a turn (below) that drain waits for the turn's end, so **anything that runs
+two of a realm's tasks in one turn calls `drainOwed` between them**, as
+`_runDue` does: a timer late enough to run the timers due before it ran a
+popup's `hashchange` and its next traversal back to back, and the opener
+awaiting the first read the window after the second.
 
 **A turn of host work runs under one watchdog** (`ScriptEngine._underOne`,
 `underWatchdog`, `docs/prd-html-scripts.md`'s "One watchdog a turn"). On

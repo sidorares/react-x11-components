@@ -2628,6 +2628,26 @@ export class ScriptEngine {
     }
   }
 
+  /**
+   * What the tasks of the turn under way owe the realms they reached,
+   * drained now, under the turn's watchdog, where the host is about to run
+   * the next of them: HTML's checkpoint after each task, which same-origin
+   * windows share, comes before it. Drained at the turn's end alone, two
+   * timers due together ran with the drain after both, so an opener
+   * awaiting a popup's `hashchange` went on only once the popup's next
+   * traversal had run too (WPT's `navigate-history-traversal-during-
+   * onnavigate`, under load).
+   */
+  drainOwed(): void {
+    if (
+      ScriptEngine._batching &&
+      !ScriptEngine._drainingRealms &&
+      ScriptEngine._owedDrains.size
+    ) {
+      ScriptEngine._drainOwed();
+    }
+  }
+
   /** The drain passes the turn under way owes (`_owedDrains`), each realm
    *  `REALM_TURNS` times, since a job of one can queue another's. */
   private static _drainOwed(): void {
