@@ -1672,6 +1672,7 @@ function HtmlDocument(props: InternalHtmlProps): ReactElement {
     onSounds: sounds.onSounds,
     onMediaEvent: props._onMediaEvent,
     onEmbedded: props.renderEmbedded ? embedded.onEmbedded : undefined,
+    embeddedView: props.renderEmbedded ? embedded.viewOf : undefined,
     onFocusStops: stops.onFocusStops,
     watchStops: stops.watch,
     onViewportOverflow,
@@ -2080,6 +2081,9 @@ export function makeHtmlHandle(
       nodeRef.current?.cssKeyframesOf(element, pseudo, name) ?? null,
     transitionCaptureOld: (scope) =>
       nodeRef.current?.transitionCaptureOld(scope) ?? '',
+    transitionOutbound: () => nodeRef.current?.transitionOutbound() ?? null,
+    transitionInbound: (token) =>
+      nodeRef.current?.transitionInbound(token) ?? false,
     transitionCaptureNew: (scope) =>
       nodeRef.current?.transitionCaptureNew(scope) ?? '',
     transitionRemaining: (scope) =>

@@ -2883,9 +2883,12 @@ opted in as it went, had been revealed, was not reloading, was not held in
 its origin — a sandbox's opaque one is not —, opts in itself, is revealed
 within four seconds of the capture, and has a viewport of the size the old
 one had. A navigation that overtakes another takes nothing of what the
-other captured. What is handed across is only that it captured: the old
-state's pictures are not carried into the new document's tree yet, so the
-transition runs on the new state alone.
+other captured.
+The old state's pictures are handed across with it, so the new document's
+transition runs from them, its rendering showing the old document until
+its new state is captured.
+A frame's documents run one too, where the page sends the frame from one
+of its origin's documents to another.
 Also not yet: where a document was scrolled to restored when it is shown
 again, and its `history.scrollRestoration`, which are its own; a traversal
 the host starts with `session.go` told as a `navigate` in the document it
@@ -3325,6 +3328,10 @@ until its animations are over, when it is finished.
   around its fragments, and it is captured alone: its text is laid out and
   painted apart from the lines it is on, as an inline box an inset moves
   is, so the block around it is captured without it.
+  A frame in it is captured as its document is drawn, its own transition
+  included, and what the host mounted over it shows nothing until the
+  transition is over, since the transition is drawn over everything; it
+  still takes the input that reaches it, as a browser's frames do.
 - **The tree.** `::view-transition`, in the top layer over everything, holds
   a group for each name, in the order the names were found: the old
   state's, the root's first, then the new state's, each state's in the
