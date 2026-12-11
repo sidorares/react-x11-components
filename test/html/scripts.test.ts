@@ -14255,6 +14255,34 @@ test('an intercepted navigation resets focus after the transition, unless focusR
   );
 });
 
+test('Tab goes on from the body after an intercepted navigation resets the focus there, not from what had it', async () => {
+  // HTML 7.2.6.10.5: the focusing steps for the body move the sequential
+  // focus navigation starting point to it, so Tab reaches the first button
+  // and not the one after what was focused (WPT's focus-reset/basic)
+  const doc = await hosted(
+    `<p id="out"></p><button id="b1">one</button><button id="b2">two</button>
+     <script>
+       navigation.onnavigate = function (e) {
+         e.intercept({ handler: function () {
+           return new Promise(function (ok) { setTimeout(ok, 0); });
+         } });
+       };
+       window.reset = async function () {
+         document.getElementById('b1').focus();
+         await navigation.navigate('#1').finished;
+         document.getElementById('out').textContent =
+           document.activeElement === document.body ? 'body' : 'x';
+       };
+     </script>`,
+  );
+  await settle();
+  await act(() => doc.run('reset()'));
+  assert.equal(await settled(doc, 'out', (t) => t !== ''), 'body');
+  await userEvent.tab();
+  await settle();
+  assert.equal(await activeIn(doc), 'b1');
+});
+
 test('the first element put in with autofocus takes the focus at a rendering step, whatever it is, and nothing put in after it does', async () => {
   // HTML 6.6.5, "flush autofocus candidates": a button is no form widget,
   // so only the document's own flush gives it the focus (WPT's

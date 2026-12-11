@@ -1219,6 +1219,10 @@ export interface HandleInternals {
         values: Record<string, string>;
       }[]
     | null;
+  /** Move the sequential focus navigation starting point (HTML 6.6.4) to
+   *  an element, as the focusing steps for it do whether or not it takes
+   *  the focus (`HtmlViewNode.startAt`). */
+  focusStartAt(element: Element | null): void;
   transitionCaptureOld(scope?: Element | null): string;
   /** The document's old state, captured for a cross-document view
    *  transition, handed out as the document goes: a number the view that
@@ -11900,6 +11904,14 @@ export class DomHost {
           this.focusCameTo(of);
         }
         this._handle.blur();
+        return null;
+      }
+      // the focusing steps ran for an element, which moves the sequential
+      // focus navigation starting point to it whether or not it took the
+      // focus (HTML 6.6.4): a focus reset's body, which takes none
+      case 'focusStart': {
+        const handle = this._handle as Partial<HandleInternals> | null;
+        handle?.focusStartAt?.(typeof a === 'number' ? this._element(a) : null);
         return null;
       }
       // a frame's document with no realm of its own: where its viewport is

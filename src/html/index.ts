@@ -2079,6 +2079,7 @@ export function makeHtmlHandle(
     cancelCss: (kind, key) => nodeRef.current?.cancelCss(kind, key),
     cssKeyframes: (element, pseudo, name) =>
       nodeRef.current?.cssKeyframesOf(element, pseudo, name) ?? null,
+    focusStartAt: (element) => nodeRef.current?.startAt(element),
     transitionCaptureOld: (scope) =>
       nodeRef.current?.transitionCaptureOld(scope) ?? '',
     transitionOutbound: () => nodeRef.current?.transitionOutbound() ?? null,
