@@ -1224,6 +1224,158 @@ too: the worker asks for more (`want`) as its realm reads, and the relay
 reads the real stream only then, so a worker that reads nothing holds the
 peer back as a page does. A worker that ends closes its sessions.
 
+## One watchdog a turn
+
+_Designed, not built (2026-12-11). Measured on a Mac, Node 24.22 and Bun 1.5,
+against master at 1bd8f91._
+
+### What it costs now
+
+Every entry from the host into a page is `runInContext` with a `timeout`,
+so a loop that asks for nothing is stopped at the ceiling (above). On Node
+the timeout is a watchdog thread started and joined for that one call: an
+entry that does nothing costs 55–60 µs with one and 0.3 µs without. Bun's
+costs 0.3 µs either way, and `breakOnSigint`, the other way Node has of
+stopping a script, costs 15 µs a call.
+
+A page with more than one realm pays the cost many times over. Speedometer
+runs each suite in a frame of the same origin, so every task is two realms.
+After any entry, `_drainRealms` enters each realm `REALM_TURNS` (3) times to
+run the jobs one realm's task left in another's queue. A run of
+NewsSite-Next with ten iterations made 17,562 timed entries. A shorter
+instrumented run, which named each entry, made 13,510:
+
+| entry           | count |
+| --------------- | ----: |
+| `__drain`       | 8,856 |
+| `__event`       | 2,101 |
+| `__timer`       | 2,001 |
+| everything else |  ~550 |
+
+By host turn, one in two is a single entry, and nearly every other one is a
+drain pass of six.
+
+NewsSite-Next, ms per iteration, the median of each run's warm iterations,
+four interleaved runs of each from `dist/`:
+
+| variant                                    | runs               | about |
+| ------------------------------------------ | ------------------ | ----: |
+| master                                     | 565, 599, 572, 563 |   569 |
+| master with no `timeout` on any entry      | 500, 520, 497, 498 |   499 |
+| `perf/html-one-watchdog`, merged to master | 550, 628, 542, 520 |   546 |
+| Bun, master (a separate set of runs)       | 378, 373, 354, 367 |   370 |
+
+So the watchdogs are some 70 ms of NewsSite-Next's 569 on Node: about 12%,
+and a third of the distance to Bun. TodoMVC-React-Complex-DOM does not move
+in any variant (214–260 ms, within its noise), which this did not look into.
+
+### What was tried
+
+`perf/html-one-watchdog` (parked on 2026-12-10, before this measurement)
+carries the watchdog on a context of its own, which no page can reach and
+whose one script calls the host back: `underWatchdog(run, timeout)`. An
+entry made inside it runs with no timeout of its own, and the carrier's
+stops it. A plain-Node check confirms the three things that rest on:
+
+- A realm entered with no timeout inside the carrier still runs its own
+  microtasks as its entry returns (`microtaskMode: 'afterEvaluate'`).
+- The carrier's timeout stops a loop in that realm, and throws
+  `ERR_SCRIPT_EXECUTION_TIMEOUT` out of the carrier, on Node and on Bun.
+- The host, the event loop and both contexts work after it. What was
+  between the carrier and the entry ran none of its `finally`s.
+
+No host object is put into a page's realm: the carrier context holds the
+one callback, and no page code runs in it.
+
+The branch puts two things under a carrier: a drain pass (one watchdog
+for six entries), and an entry made while another realm's entry is under
+way, which is under that entry's watchdog already. That takes the timed
+entries from 17,562 to 6,420 and NewsSite-Next from about 569 ms to 546.
+What is left is a watchdog for every timer and every event, and one for
+every drain pass after them.
+
+### The design
+
+**A task and the drain pass after it share one watchdog.** A top-level
+entry (`call` with nothing entered) runs under a carrier. The entry itself
+has no timeout, and the drain pass runs straight after it, inside the same
+carrier, where today it waits for a host microtask. HTML has one microtask
+queue an agent: after a task, its checkpoint runs every realm's jobs before
+the next task. So draining at once is nearer to a browser than draining a
+host microtask later, where host code in between could start another task
+first. That is 2 + 6 watchdogs a task down to 1.
+
+**Host code that makes several tasks in a row runs them under one
+carrier** (the branch's `batched`): the timers `_runDue` finds due
+together, the events one input dispatches (`pointerdown`, `mousedown`,
+`focus`, `pointerup`, `mouseup`, `click`), and the `load` each sheet a
+restyle applied gets. Each entry is still a task of its own, with its own
+drain pass, its own clock and its own `TimeoutError`; only the watchdog is
+shared. That leaves about one watchdog a host turn, some 1,500 of the
+17,562.
+
+**The budget a task has does not change.** Today a task's ceiling runs from
+its own start, and `_spent` refuses an op begun within one page time of it,
+so a cut lands inside an op only rarely. Under a shared carrier the
+watchdog runs from the carrier's start, so before each entry `call` asks
+how much of the carrier is left. Where that is less than a task's ceiling,
+the entry runs with a `timeout` of its own (a timed `runInContext` nested
+inside a timed one is a watchdog of its own on both runtimes), and `_spent`
+counts from whichever of the two ends first. A host turn of many heavy tasks
+pays a watchdog for the late ones; the cheap tasks that make up nearly all
+of them share one.
+
+**A cut is put back the way the branch does it.** An entry under a carrier
+pushes its realm and its `EntryMark` on `ScriptEngine._bare`. Whichever
+frame catches the timeout — the carrier, or the timed entry outside it —
+pops what is above its own mark, and runs `_leave` and `_cut` for each,
+then `settled` where that realm is idle. That also covers a case today's code
+may get wrong, which the tests should check first: a realm entered from
+inside another realm's op and stopped by that one's watchdog may be left
+with its `_depth` above 0.
+
+**Host code between a carrier and an entry has to survive being cut.** It
+runs no `finally`, and nothing after the cut point runs until the next
+turn. Each loop that runs under a carrier gets audited for state it changes
+before an entry and fixes after it:
+
+- `_runDue` disarms every ready timer before it fires the first. A cut in
+  the second would lose the third, which is neither armed nor run. It has
+  to take a timer out of the ready list as it fires it, and leave the rest
+  armed.
+- A dispatch of several events stops after the one that was cut, which is
+  what a browser does when a listener is stopped.
+- `_drainRealms` sets `_drainingRealms` and clears it in a `finally`. That
+  flag goes, since a drain pass is now part of a task.
+
+**Bun takes the same path.** A carrier costs 0.3 µs there, and one code
+path for both runtimes keeps a behaviour difference out of the engine. The
+branch gated on `isBun()`; this does not.
+
+### What it should come to
+
+On Node, about 60 of the 70 ms the watchdogs cost NewsSite-Next, leaving
+one watchdog a host turn. That is 569 ms to about 510, and a few per cent
+on the other suites that run timers in a frame of the page's own. Nothing on
+Bun.
+
+### What it is held to
+
+- The tests that stop a page already: `while (true)` in a script, a
+  listener, a timer, a promise loop and a module, each stopped at the
+  ceiling, with the page's next task running.
+- A loop in a drain: a frame's task resolves the page's promise, whose
+  reaction loops. It is stopped, both realms go on, and neither is left
+  entered (`running` false).
+- A loop in the second of three timers due together: the first one's
+  effects stay, the second is cut and told (`onTimeout`), and the third
+  runs at the next turn.
+- The order of jobs across realms: a frame's task resolves a page promise,
+  and its reaction runs before the next task of either realm, whatever the
+  host does in between.
+- A count: a timer firing in a page with a linked frame starts one watchdog
+  (`watchdogsStarted()`, for tests), where today it starts seven.
+
 ## What core would be asked
 
 1. **Options for a pane's process.** `<Frame>` forks its child with the
