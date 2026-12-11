@@ -1407,6 +1407,34 @@ test('a document that reads no viewport height is not laid out for one', async (
   assert.strictEqual(el.abs.height, 40);
 });
 
+test("a custom highlight's style reads the viewport's height as it comes to be, where no layout does", async () => {
+  // WPT's custom-highlight-dynamic-container-metrics-001: an `<iframe>`
+  // made wider and taller, its document reading neither in a layout. The
+  // width comes to the cascade with the layout at it, and the height, which
+  // a pass after decides, did not: a highlight's `2cqh` is worked out as it
+  // is painted, and its underline came out as thick as before. Here the
+  // first layout is before the pane has its height, and nothing after it
+  // lays the document out
+  const { el } = await renderScrolled(
+    '<style>body{margin:0}::highlight(h){text-decoration-line:underline;' +
+      'text-decoration-thickness:2cqh}</style><div id="t">Text</div>',
+    300,
+  );
+  const text = findById(el.document, 't')!.children[0];
+  await act(() =>
+    el.setHighlights([
+      {
+        name: 'h',
+        priority: 0,
+        ranges: [{ sc: text, so: 0, ec: text, eo: 4 }],
+      },
+    ]),
+  );
+  const cascade = (el as unknown as { _cascade: { viewportHeight: number } })
+    ._cascade;
+  assert.strictEqual(cascade.viewportHeight, 300 * el.scale);
+});
+
 test('a vw length follows the width of the viewport', async () => {
   // A `vw` is a number by the time the computed style holds it, so a resize
   // that crossed no `@media` breakpoint — the one kind that restyled —
