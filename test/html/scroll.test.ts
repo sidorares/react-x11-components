@@ -2991,3 +2991,33 @@ test("a scroll container's own child with no area counts by its margin box, as o
     assert.deepEqual([state.width, state.height], [width, height], `${i}`);
   });
 });
+
+test('a scroll across held where the pane was short is handed over once the box marking how far the document reaches has mounted', async () => {
+  // WPT css-view-transitions/massive-element-left-of-viewport-partially-
+  // onscreen-ref, on a busy thread: the paint that hands the pane a scroll
+  // held for it came before the box widening the pane had mounted, found
+  // the pane short and gave up, and nothing painted the element again. The
+  // box mounting asks for that paint (`reachMarked`)
+  const { el: node } = await renderScrolled(
+    '<style>body{margin:0}#w{width:3000px;height:10px;background:#00f}</style>' +
+      '<div id="w"></div>',
+    300,
+  );
+  await act();
+  const inner = node as unknown as {
+    _pane(): { scrollX: number; scale: number };
+    _heldScrollX: number | null;
+    _heldFrom: number;
+  };
+  const pane = inner._pane();
+  assert.equal(pane.scrollX, 0);
+  // what the race left: a scroll held, its one release given up
+  inner._heldScrollX = 2400 / (pane.scale || 1);
+  inner._heldFrom = pane.scrollX;
+  await act();
+  await act();
+  assert.equal(pane.scrollX, 0, 'held, with nothing to paint the element');
+  await act(() => node.reachMarked());
+  await act();
+  assert.equal(pane.scrollX, 2400, 'taken at the paint the box asked for');
+});

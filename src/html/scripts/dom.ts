@@ -7860,6 +7860,12 @@ export function installDom(
    *  start no outbound view transition (CSS View Transitions 2, "can
    *  initiate outbound view transition"). */
   let revealed = false;
+  /** Whether the document was hidden before it was revealed, which takes
+   *  its inbound cross-document view transition away for good, shown again
+   *  or not (CSS View Transitions 2: a document hidden while its inbound
+   *  transition is pending skips it; WPT's `navigation/hide-before-reveal`
+   *  minimizes and restores the window before the reveal). */
+  let hiddenBeforeReveal = false;
   const reveal = (): void => {
     revealOwed = false;
     if (document._unloaded) return;
@@ -7878,7 +7884,9 @@ export function installDom(
       const params = framed ? handed.slice('frame:'.length) : handed;
       // and only of its own origin, which a sandbox's opaque one is not
       const types =
-        typeof params === 'string' && (framed || navigation.activation?.from)
+        typeof params === 'string' &&
+        !hiddenBeforeReveal &&
+        (framed || navigation.activation?.from)
           ? navigationTypes()
           : null;
       if (types && !activeOf(document)) {
@@ -62882,6 +62890,7 @@ export function installDom(
     for (const [d] of documentTree(document, windowTarget)) {
       if (d._unloaded || d._hidden === now) continue;
       d._hidden = now;
+      if (now && d === document && !revealed) hiddenBeforeReveal = true;
       // one not shown yet is made in that state, and hears nothing of it
       if (!d._pageShowing) continue;
       const active = now ? activeOf(d) : null;
