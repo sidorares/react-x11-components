@@ -1711,6 +1711,13 @@ export class HtmlViewNode extends Node {
   /** The `href` each `<link>` was last told a `load` or an `error` for
    *  (`_tellSheets`). */
   private _sheetTold = new WeakMap<Element, string>();
+  /** The text each `<style>` was last told a `load` or an `error` for
+   *  (`_tellSheets`): the text itself, which is the same string while the
+   *  element keeps it. A key made of it was a copy of the whole sheet at
+   *  every read of a page's layout, and a comparison of two copies:
+   *  blog.google inlines some 470 KB of CSS, and a scroll that its scripts
+   *  measure allocated 4.5 GB for it. */
+  private _styleTold = new WeakMap<Element, string>();
   /** The `<link>`s a sheet was told of at the last pass: one that has
    *  stopped being a sheet since — its `rel` no longer `stylesheet`, its
    *  `href` gone — is told again once it is one again (HTML 4.6.7, a
@@ -6493,12 +6500,11 @@ export class HtmlViewNode extends Node {
         // came to something, again for each text it is given (HTML 4.2.6,
         // "update a style block"): a loader that puts one in waits on it
         if (ref.kind === 'inline') {
-          const key = `\u0000${ref.text}`;
-          if (this._sheetTold.get(ref.element) === key) continue;
+          if (this._styleTold.get(ref.element) === ref.text) continue;
           const read = this._sheetsInForce.get(ref.element);
           const outcome = read ? this._importsOutcome(read.imports) : null;
           if (!outcome) continue;
-          this._sheetTold.set(ref.element, key);
+          this._styleTold.set(ref.element, ref.text);
           (told ??= []).push([ref.element, outcome]);
           continue;
         }
@@ -21804,7 +21810,12 @@ export class HtmlViewNode extends Node {
 
   /** After a layout: each snap container snapped to an area lined up with
    *  it again where the layout moved it, and a `mandatory` one no script
-   *  has scrolled snapped where it is. */
+   *  has scrolled snapped where it is. But not one the user is scrolling:
+   *  its gesture comes to rest where its own snap says, ahead of where it
+   *  began (`_snapUserScroll`). A page that moves a progress bar as its
+   *  carousel scrolls lays the document out at each notch of the wheel,
+   *  and blog.google's carousels were put back on the card they were last
+   *  snapped to every time, so no wheel or swipe moved one at all. */
   private _resnap(lostOnly = false): void {
     const tree = this._tree;
     if (!tree || !this._cascade?.snaps) return;
@@ -21829,6 +21840,7 @@ export class HtmlViewNode extends Node {
         return !restsAt(snap, box, axis, axis === 'x' ? x : y);
       });
     for (const [el, keys] of this._snapped) {
+      if (this._userScrolls.has(el)) continue;
       if (el === this._source.document) {
         const snap = this._viewportSnap();
         const pane = this._pane();
@@ -21882,7 +21894,10 @@ export class HtmlViewNode extends Node {
     // not a script scrolled it — the viewport too, where the root is one
     if (lostOnly) return;
     const doc = this._source.document;
-    const viewport = this._snapped.has(doc) ? null : this._viewportSnap();
+    const viewport =
+      this._snapped.has(doc) || this._userScrolls.has(doc)
+        ? null
+        : this._viewportSnap();
     const pane = viewport?.style.scrollSnapType?.mandatory && this._pane();
     if (viewport && pane) {
       const at = snapTo(viewport, pane.scrollX, pane.scrollY);
@@ -21892,7 +21907,11 @@ export class HtmlViewNode extends Node {
     }
     for (const box of snapContainersIn(tree.root)) {
       const el = box.el!;
-      if (this._snapped.has(el) || !box.style.scrollSnapType!.mandatory) {
+      if (
+        this._snapped.has(el) ||
+        this._userScrolls.has(el) ||
+        !box.style.scrollSnapType!.mandatory
+      ) {
         continue;
       }
       const snap = this._snapContainerOf(box);
@@ -24775,8 +24794,16 @@ export class HtmlViewNode extends Node {
         if (!element || this._resources.image(url)) return;
         // never from inside the paint: the store may answer at once
         // late: no build is under way to read it, so its arrival is told
-        const ask = () =>
+        const ask = () => {
+          // another box's ask got it since this paint, answered at once,
+          // and told the boxes it knew of then, not this one: the second
+          // icon a sprite draws stayed empty
+          if (this._resources.image(url)) {
+            this._imagePainted(new Set([element]));
+            return;
+          }
           this._resources.request({ url, kind: 'image', element }, true, true);
+        };
         if (timers.queueMicrotask) timers.queueMicrotask(ask);
         else void Promise.resolve().then(ask);
       },

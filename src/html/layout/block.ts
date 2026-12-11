@@ -9770,13 +9770,24 @@ function lineHoldsItsWords(box: Box, line: LineBox, index: number): boolean {
   if (CUT_LINES.has(line) || line.texts.some((t) => cutByEngine(t.layout))) {
     return false;
   }
-  if (box.style.overflowWrap !== 'break-word') return true;
+  return !cutMidWord(box, index);
+}
+
+/**
+ * Whether `overflow-wrap: break-word` may have cut the word a box's line
+ * ends in, to hold what no line held whole (CSS Text 3, 5.5): the line ends
+ * with no white space on either side of where it ends. Such a cut is no
+ * part of the box's min-content width, which keeps the word whole, so the
+ * line is narrower than what it holds. Where it cannot tell, it says so.
+ */
+function cutMidWord(box: Box, index: number): boolean {
+  if (box.style.overflowWrap !== 'break-word') return false;
   const next = box.lines![index + 1];
-  if (!next) return true;
-  const end = lastCharOf(line);
+  if (!next) return false;
+  const end = lastCharOf(box.lines![index]);
   const start = firstCharOf(next);
-  if (end === null || start === null) return false;
-  return /\s/.test(end) || /\s/.test(start);
+  if (end === null || start === null) return true;
+  return !(/\s/.test(end) || /\s/.test(start));
 }
 
 /** The last character of a line's text, or null where it has none to say. */
@@ -10040,6 +10051,15 @@ export function intrinsicWidth(
       widest = Math.max(widest, width + (line.floats ?? 0));
     }
     widest = Math.max(widest, box.floatRow);
+    // a line that `overflow-wrap: break-word` cut in the middle of a word
+    // is narrower than the word, which a flex item's automatic minimum
+    // keeps whole: an item shrunk until its label broke a letter apart,
+    // blog.google's "Newsletter", drew no wider than it was
+    if (seen && !seen.cut && box.style.overflowWrap === 'break-word') {
+      for (let i = 0; i < lines.length - 1 && !seen.cut; i += 1) {
+        if (cutMidWord(box, i)) seen.cut = true;
+      }
+    }
     // a line `text-overflow` cut short is wider than this finds it, an
     // anonymous block's by its container's
     if (seen && !seen.cut && overflowStyleOf(box).textOverflow === 'ellipsis') {

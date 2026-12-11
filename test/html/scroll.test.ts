@@ -884,6 +884,42 @@ test('a scroll with a direction snaps ahead of where it began: scrollBy, a scrol
   assert.equal(y(), 80, 'ahead, where it rested');
 });
 
+test('a layout while the wheel turns a snap container leaves it where the wheel has it, and it snaps ahead once it rests', async (t) => {
+  // blog.google's carousels move a progress bar as they scroll, which lays
+  // the document out at each notch: re-snapped to the card it was last
+  // snapped to, the carousel went back at every notch, and no wheel or
+  // swipe moved it at all
+  const clock = holdClock(t, snapClock);
+  const cards = Array.from(
+    { length: 4 },
+    (_, i) => `<div class="c" id="c${i}"></div>`,
+  ).join('');
+  const { el: node } = await renderScrolled(
+    '<style>body{margin:0}#s{display:flex;width:200px;overflow-x:auto;' +
+      'scroll-snap-type:x mandatory}.c{flex:0 0 150px;height:50px;' +
+      'scroll-snap-align:start}#bar{height:4px}</style>' +
+      `<div id="s">${cards}</div><div id="bar"></div>`,
+    300,
+    400,
+    { animate: false },
+  );
+  const list = el(node, 's');
+  const x = () => node.scrollStateOf(list)?.x;
+  const rect = node.elementRect(list)!;
+  node.wheelAt({ x: rect.x + 10, y: rect.y + 10 });
+  await act(async () => node.scrollBy({ x: 30 }));
+  assert.equal(x(), 30, 'as it turns');
+  // the page's script answers the scroll with a change that lays it out
+  await act(async () => {
+    el(node, 'bar').attribs.style = 'width:30px';
+    node.touchDocument(null);
+  });
+  await act();
+  assert.equal(x(), 30, 'still where the wheel has it');
+  await clock.finish();
+  assert.equal(x(), 150, 'ahead, at the next card');
+});
+
 test('a page key in a snap container rests within a page where a snap position is, so that it skips no area, and goes farther where none is', async () => {
   // CSS Scroll Snap 1, "choosing snap positions": a scroll by a page takes
   // a place within a snapport of where it began before any farther, as

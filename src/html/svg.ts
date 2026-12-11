@@ -528,6 +528,58 @@ function dataElement(url: string): Element | null {
  *  group. */
 const DATA_URL_REF = /url\(\s*(['"]?)(data:image\/svg\+xml[^'")]*)\1\s*\)/gi;
 
+/**
+ * The SVG documents a drawing's `<use>` names an element of by a URL of its
+ * own — an icon sprite, `<use href="/icons.svg#arrow">` — as the document
+ * has them: by the document the drawing is in, then by the URL before the
+ * fragment as the `href` writes it, which the document's resource store
+ * resolves and asks for as an image (SVG 2, 5.6: a `<use>` may reference
+ * an element of another document). An entry is the image the store decoded,
+ * whose ids the element is found by. Set as a paint finds the image in
+ * (`noteExternalDocument`), which is what tells the drawings it was not.
+ */
+const EXTERNAL = new WeakMap<AnyNode, Map<string, SvgDrawing>>();
+/** Moves as a document comes to hold an external document it did not:
+ *  each drawing is read again, as one that `<use>`s it may draw it now. */
+let externalGeneration = 0;
+
+/**
+ * Where a `<use>` names an element of another document: its `href` as the
+ * URL of the document and the id its fragment names. Null for one into its
+ * own document, `#id`, or with no fragment, which names no element.
+ */
+export function externalHref(use: Element): { url: string; id: string } | null {
+  const href = (use.attribs.href ?? use.attribs['xlink:href'] ?? '').trim();
+  if (!href || href.startsWith('#')) return null;
+  const hash = href.indexOf('#');
+  if (hash <= 0 || hash === href.length - 1) return null;
+  const url = href.slice(0, hash);
+  // what a `data:` URL holds is read where it stands (`dataElement`)
+  if (/^data:/i.test(url)) return null;
+  return { url, id: decodedId(href.slice(hash + 1)) };
+}
+
+/** The document `url` names, as `root`'s document has it, or undefined. */
+function externalDocument(root: Element, url: string): SvgDrawing | undefined {
+  return EXTERNAL.get(documentOf(root))?.get(url);
+}
+
+/** Note that `root`'s document holds `drawing` at `url`, as a `<use>`
+ *  writes it: true where it is news, which reads every drawing again. */
+export function noteExternalDocument(
+  root: Element,
+  url: string,
+  drawing: SvgDrawing,
+): boolean {
+  const doc = documentOf(root);
+  let docs = EXTERNAL.get(doc);
+  if (!docs) EXTERNAL.set(doc, (docs = new Map()));
+  if (docs.get(url) === drawing) return false;
+  docs.set(url, drawing);
+  externalGeneration += 1;
+  return true;
+}
+
 /** Base64 as Latin-1 text, which a drawing's ASCII is. */
 function fromBase64(b64: string): string {
   const digits =
@@ -1355,6 +1407,41 @@ export class SvgDrawing {
 
   private _maskNamed:
     { mask: Element; ids: Map<string, Element> } | null | undefined = undefined;
+
+  private _ids: Map<string, Element> | null = null;
+
+  /** Its document's elements by their ids, the first of an id taking it:
+   *  what a `<use>` in another document finds by a fragment of this one's
+   *  URL. An image is never changed once it is read, so this is read once. */
+  ids(): Map<string, Element> {
+    return (this._ids ??= idsUnder(this._root));
+  }
+
+  private _external: string[] | null = null;
+  private _externalEnd: End | null = null;
+
+  /** The URLs of the documents its `<use>`s name an element of
+   *  (`externalHref`), as they write them: what its paint asks for. */
+  externalDocuments(): readonly string[] {
+    if (this._external && this._externalEnd && !moved(this._externalEnd)) {
+      return this._external;
+    }
+    const found = new Set<string>();
+    const stack: Element[] = [this._root];
+    for (let el = stack.pop(); el; el = stack.pop()) {
+      for (const child of el.children) {
+        if (child.type !== 'tag') continue;
+        const tag = child as Element;
+        if (isUse(tag)) {
+          const ext = externalHref(tag);
+          if (ext) found.add(ext.url);
+        }
+        stack.push(tag);
+      }
+    }
+    this._externalEnd = endOf(this._root);
+    return (this._external = [...found]);
+  }
 
   /**
    * The `<mask>` an SVG image's URL names by its fragment, with its
@@ -2307,6 +2394,33 @@ function drawnFrom(root: Element): DrawnFrom {
       ends.push(endOf(target));
     }
   };
+  /** An element of another document, what it names found among `ids`. */
+  const readIn = (el: Element, ids: Map<string, Element>): void => {
+    const local = localName(el.name);
+    if (local === 'text' || local === 'foreignobject' || local === 'image') {
+      refused = true;
+      return;
+    }
+    text += `<${el.name}`;
+    for (const attr in el.attribs) text += `\0${attr}\0${el.attribs[attr]}`;
+    urlIds(el.name, el.attribs, (id) => {
+      const target = ids.get(id);
+      if (target && !seen.has(target)) {
+        seen.add(target);
+        readIn(target, ids);
+      }
+    });
+    const used = isUse(el) ? useHref(el) : null;
+    const target = used !== null ? ids.get(used) : undefined;
+    if (target && !seen.has(target)) {
+      seen.add(target);
+      readIn(target, ids);
+    }
+    for (const child of el.children) {
+      if (child.type === 'tag') readIn(child as Element, ids);
+    }
+    text += '>';
+  };
   const read = (el: Element): void => {
     const local = localName(el.name);
     // an `<image>` is drawn from what arrives after the paint that asked
@@ -2320,6 +2434,23 @@ function drawnFrom(root: Element): DrawnFrom {
     urlIds(el.name, el.attribs, name);
     const used = isUse(el) ? useHref(el) : null;
     if (used !== null) name(used);
+    else if (isUse(el)) {
+      // one into another document draws what that document has, which is
+      // never changed once read, and nothing until it is in: no raster
+      // stands for one not in, and what lands reads every drawing again
+      const ext = externalHref(el);
+      if (ext) {
+        const doc = externalDocument(root, ext.url);
+        const target = doc?.ids().get(ext.id);
+        if (!doc) refused = true;
+        else if (target && !seen.has(target)) {
+          seen.add(target);
+          text += `\0${ext.url}`;
+          // what it names by a `url(#…)` is of its own document
+          readIn(target, doc.ids());
+        }
+      }
+    }
     for (const child of el.children) {
       if (child.type === 'tag') read(child as Element);
     }
@@ -2466,6 +2597,8 @@ function imageLook(scheme: 'light' | 'dark', scale: number): RootLook {
  *  document's, and outlives the box trees built over it. */
 let INLINE = new WeakMap<Element, SvgDrawing>();
 let inlineAt = -1;
+/** `externalGeneration` when the drawings were last made new. */
+let externalAt = -1;
 
 /** What an inline drawing last looked for outside its root, wherever it did
  *  (`noteNamed`). By the element and not the `SvgDrawing`, which a refresh
@@ -2517,10 +2650,11 @@ function noteNamed(root: Element, named: Named): void {
  */
 export function inlineDrawing(el: Element): SvgDrawing {
   const whole = untoldGeneration();
-  if (whole !== inlineAt) {
+  if (whole !== inlineAt || externalGeneration !== externalAt) {
     INLINE = new WeakMap();
     NAMED = new WeakMap();
     inlineAt = whole;
+    externalAt = externalGeneration;
   }
   const at = mutationGeneration();
   let drawing = INLINE.get(el);
@@ -3352,6 +3486,8 @@ function needsExpanding(root: Element): boolean {
       if (child.type !== 'tag') continue;
       const tag = child as Element;
       if (localName(tag.name) === 'use') {
+        // one into another document draws what is in no tree `SvgView` has
+        if (externalHref(tag)) return true;
         const id = useHref(tag);
         if (id !== null) {
           ids ??= idsUnder(root);
@@ -3762,6 +3898,20 @@ function copyTree(
   const diagonal = (): number =>
     viewport ? Math.sqrt((viewport[0] ** 2 + viewport[1] ** 2) / 2) : 0;
   let ids: Map<string, Element> | null = null;
+  /** Where what is being copied is of another document, a `<use>`'s into
+   *  an icon sprite: that document's elements by their ids, which what it
+   *  names is found among first, and the element the `<use>` drew, what
+   *  is copied with it. */
+  let foreign: Map<string, Element> | null = null;
+  let foreignTop: Element | null = null;
+  /** Whether `el` is `foreignTop` or in it: copied with it already. */
+  const inForeignTop = (el: Element): boolean => {
+    for (let at: Element | null = el; at; at = at.parent as Element | null) {
+      if (at === foreignTop) return true;
+      if (at.type !== 'tag') return false;
+    }
+    return false;
+  };
   /** Whether the element being copied is in a `<symbol>`, whose viewport
    *  is the one each `<use>` of it is in, which the copy does not know. */
   let inSymbol = false;
@@ -3817,13 +3967,52 @@ function copyTree(
     /** The `<use>`'s font size, which the copy inherits. */
     size: number,
   ): Element | null => {
+    if (depth >= USE_DEPTH) return null;
     const id = useHref(use);
-    if (id === null || depth >= USE_DEPTH) return null;
+    const ext = id === null ? externalHref(use) : null;
+    if (id === null && !ext) return null;
     ids ??= idsUnder(root);
-    const inside = ids.get(id);
-    const target = inside ?? elementById(documentOf(root), id);
-    if (!inside) named.set(id, target);
+    let inside: Element | undefined;
+    let target: Element | null;
+    /** The ids of the document the target is in, where it is another. */
+    let from: Map<string, Element> | null = null;
+    if (ext) {
+      // an icon sprite's, which draws nothing until it is in
+      from = externalDocument(root, ext.url)?.ids() ?? null;
+      target = from?.get(ext.id) ?? null;
+    } else if (foreign?.has(id!)) {
+      // one in another document into its own
+      from = foreign;
+      target = foreign.get(id!)!;
+    } else {
+      inside = ids.get(id!);
+      target = inside ?? elementById(documentOf(root), id!);
+      if (!inside) named.set(id!, target);
+    }
     if (!target) return null;
+    const wasForeign = foreign;
+    const wasTop = foreignTop;
+    if (from) {
+      foreign = from;
+      foreignTop = target;
+    }
+    try {
+      return expandTo(use, target, inside, resolve, depth, hidden, own, size);
+    } finally {
+      foreign = wasForeign;
+      foreignTop = wasTop;
+    }
+  };
+  const expandTo = (
+    use: Element,
+    target: Element,
+    inside: Element | undefined,
+    resolve: boolean,
+    depth: number,
+    hidden: boolean,
+    own: ShapeStyle | undefined,
+    size: number,
+  ): Element | null => {
     const symbol = localName(target.name) === 'symbol';
     const box = symbol ? viewBoxOf(target) : null;
     const kept = symbol ? symbolOwn(target) : null;
@@ -4195,11 +4384,14 @@ function copyTree(
   ): void => {
     if (id === null || brought.has(id) || depth >= USE_DEPTH) return;
     ids ??= idsUnder(root);
-    if (ids.has(id) || root.attribs.id === id) return;
+    const there = foreign?.get(id);
+    // what a sprite's symbol holds is copied with it
+    if (there && inForeignTop(there)) return;
+    if (!there && (ids.has(id) || root.attribs.id === id)) return;
     brought.set(id, null);
     const data = fromData.get(id);
-    const target = data ?? elementById(documentOf(root), id);
-    if (!data) named.set(id, target);
+    const target = data ?? there ?? elementById(documentOf(root), id);
+    if (!data && !there) named.set(id, target);
     if (!target) return;
     // a marker's lengths are of the viewport it makes, not the root's
     const own = resolve && localName(target.name) !== 'marker';
@@ -4312,7 +4504,9 @@ function copyTree(
     ) {
       readReferences(attribs, (id) => {
         ids ??= idsUnder(root);
-        return ids.get(id) ?? elementById(documentOf(root), id);
+        return (
+          foreign?.get(id) ?? ids.get(id) ?? elementById(documentOf(root), id)
+        );
       });
     }
     // what it names outside the root, which comes with it

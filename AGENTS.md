@@ -9405,8 +9405,21 @@ one into a colour.
 fragment names is brought into the copy's `<defs>` under an id no page
 writes (`-rx-data-`), and the reference rewritten to it, since `SvgView`
 looks a reference up in the tree it is given alone. A drawing that holds
-one is copied (`refersOutside`). One into a document that has to be fetched
-names nothing yet.
+one is copied (`refersOutside`).
+
+**A `<use>` into a document of its own URL draws what the store has of it**
+(`externalHref`, `noteExternalDocument`, `externalSprites` in `paint.ts`): a
+paint asks for the URL before the fragment as an image, and once the store
+holds its `SvgDrawing` notes it for the drawing's document, which moves
+`externalGeneration` and makes every inline drawing new. `copyTree` copies the
+element the fragment names, finding what it names by a `url(#…)` or a `<use>`
+among that document's ids first (`foreign`), and `drawnFrom` reads it into the
+raster's key, refusing a raster while it is not in. Two things are
+load-bearing. **Anything new that looks an id up while copying asks `foreign`
+first**, or a sprite's gradient is no paint server. And **an `askImage` whose
+image landed between the paint and its microtask repaints its box**: another
+box's ask answered at once tells only the boxes it knew of, and the second
+icon a sprite draws stayed empty.
 
 **A percentage in the copy is of the viewport it is drawn in** (`viewport`
 in `copyTree`): `SvgView` reads one in a shape as the number before it, so

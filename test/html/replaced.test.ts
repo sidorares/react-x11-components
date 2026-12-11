@@ -2985,6 +2985,44 @@ metric(
 );
 
 metric(
+  'a <use> draws a symbol of an icon sprite of its own URL once it is in',
+  async () => {
+    // SVG 2, 5.6: an element of another document, as blog.google draws
+    // every icon (`<use href="/static/icons.svg#arrow-forward">`), which
+    // drew nothing at all. What the symbol names by a `url(#…)` is of the
+    // sprite: its clip path inside it, and a gradient outside it
+    const sprite = svgBytes(
+      '<svg xmlns="http://www.w3.org/2000/svg">' +
+        '<defs><linearGradient id="g"><stop offset="0" stop-color="#00ff00"/>' +
+        '<stop offset="1" stop-color="#00ff00"/></linearGradient></defs>' +
+        '<symbol id="red" viewBox="0 0 2 2"><g clip-path="url(#k)">' +
+        '<rect width="2" height="2" fill="currentColor"/></g>' +
+        '<defs><clipPath id="k"><rect width="1" height="2"/></clipPath></defs>' +
+        '</symbol>' +
+        '<symbol id="green" viewBox="0 0 2 2">' +
+        '<rect width="2" height="2" fill="url(#g)"/></symbol></svg>',
+    );
+    const { result } = await renderWithBytes(
+      '<style>body{margin:0;color:#ff0000}svg{display:block}</style>' +
+        '<svg width="20" height="20"><use href="icons.svg#green"/></svg>' +
+        '<svg width="20" height="20"><use href="icons.svg#red"/></svg>' +
+        '<svg width="20" height="20"><use href="icons.svg#none"/></svg>',
+      { 'icons.svg': sprite },
+    );
+    // the sprite is asked for by the paint, and lands after it
+    await act(() => new Promise((ok) => setTimeout(ok, 20)));
+    await act();
+    const ctx = result.ctx;
+    await expectPixel(ctx, 10, 10, '#00ff00', {
+      message: "the sprite's gradient",
+    });
+    await expectPixel(ctx, 5, 30, '#ff0000', { message: 'currentColor' });
+    await expectPixel(ctx, 15, 30, '#ffffff', { message: 'clipped away' });
+    await expectPixel(ctx, 10, 50, '#ffffff', { message: 'no such symbol' });
+  },
+);
+
+metric(
   'a <use> finds the element a document that is still arriving brings later',
   async () => {
     // a sprite at the end of the body, after the icons that use it
