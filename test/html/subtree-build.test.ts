@@ -3315,6 +3315,23 @@ function moving(next: () => number, depth: number): Element {
   return el;
 }
 
+/** Each box's ink bounds, in the order a walk of the tree meets them. */
+function inkLines(tree: BoxTree): string[] {
+  const out: string[] = [];
+  const walk = (box: Box, depth: number): void => {
+    if (box.kind !== 'text' && box.kind !== 'break') {
+      const r = (n: number) => (Number.isFinite(n) ? n.toFixed(3) : String(n));
+      out.push(
+        `${'  '.repeat(depth)}${box.kind} ${box.el?.name ?? ''} ` +
+          `${r(box.boundsX)},${r(box.boundsY)} ${r(box.boundsWidth)}x${r(box.boundsHeight)}`,
+      );
+    }
+    for (const child of box.children) walk(child, depth + 1);
+  };
+  walk(tree.root, 0);
+  return out;
+}
+
 metric(
   'a layout keeps blocks that hold sticky, relative, transformed and scrolled boxes, and places them and keeps their ink as a layout of all new boxes does',
   async () => {
@@ -3441,6 +3458,7 @@ metric(
           if (after.get(e) === serial) stickyKept += 1;
         }
         const kept = treeLines(internals._tree);
+        const keptInk = inkLines(internals._tree);
         internals._invalidate(2);
         await act();
         const whole = treeLines(internals._tree);
@@ -3449,6 +3467,14 @@ metric(
           at < 0 && kept.length === whole.length,
           `seed ${seed}, step ${step} (${what}): line ${at}\n` +
             `kept  ${kept[at]}\nwhole ${whole[at]}\n${markup}`,
+        );
+        // and the ink a walk kept is the ink a walk of all of it finds
+        const wholeInk = inkLines(internals._tree);
+        const inkAt = keptInk.findIndex((line, i) => line !== wholeInk[i]);
+        assert.ok(
+          inkAt < 0 && keptInk.length === wholeInk.length,
+          `seed ${seed}, step ${step} (${what}): ink ${inkAt}\n` +
+            `kept  ${keptInk[inkAt]}\nwhole ${wholeInk[inkAt]}\n${markup}`,
         );
       }
       result.unmount();

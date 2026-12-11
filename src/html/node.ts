@@ -40,7 +40,7 @@ import { INTRINSIC_AUTO, REMEMBERING, forget } from './layout/remembered.js';
 import { rememberSize } from './layout/block.js';
 import { connected as elementConnected } from './layout/boxes.js';
 import { mathTableOf } from './math-table.js';
-import { isMathMLElement, topLayerOf } from './dom.js';
+import { isMathMLElement, modalBlockerOf, topLayerOf } from './dom.js';
 import { repaintWatch } from './repaint-watch.js';
 import { setNativeApp } from './native-canvas.js';
 import {
@@ -1988,6 +1988,13 @@ export class HtmlViewNode extends Node {
   /** The faces `_warmFaces` has asked the font matcher for, and of which
    *  fonts. */
   private _warmedFaces = new Set<string>();
+  /** The focusables the last report of the stops found, which the next
+   *  tree's are found from (`focusCandidates`). */
+  private _candidates: Candidates | null = null;
+  /** The text styles whose faces were asked for already, by the object: a
+   *  build keeps most of a tree's styles, and making each a key again was
+   *  a walk of every style at every build. */
+  private _warmedStyles = new WeakMap<ComputedStyle, string>();
   private _warmedFor: unknown = null;
   /** How stale the boxes are, read and set through `_stale`. */
   private _staleness: Stale = Stale.Everything;
@@ -5154,10 +5161,15 @@ export class HtmlViewNode extends Node {
     if (this._warmedFor !== fonts) {
       this._warmedFor = fonts;
       this._warmedFaces.clear();
+      this._warmedStyles = new WeakMap();
     }
     let faces: Map<string, { weight: number; style: string }[]> | null = null;
     for (const style of tree.textStyles) {
+      // by what it asked for when it was warmed: a face that arrives
+      // changes the family lists of the styles where they are
       const key = `${style.fontFamily}|${style.fontWeight}|${style.fontStyle}`;
+      if (this._warmedStyles.get(style) === key) continue;
+      this._warmedStyles.set(style, key);
       if (this._warmedFaces.has(key)) continue;
       this._warmedFaces.add(key);
       faces ??= new Map();
@@ -10101,7 +10113,9 @@ export class HtmlViewNode extends Node {
     const tree = this._tree;
     const report = this._props().onFocusStops;
     if (!tree || !report) return;
-    let { stops: all, boxes } = focusCandidates(tree);
+    const candidates = focusCandidates(tree, this._candidates);
+    this._candidates = candidates;
+    let { stops: all, boxes } = candidates;
     // in the order a container's `reading-flow` reads its items in, where
     // one does, which is layout's to say
     if (tree.readingFlow) ({ stops: all, boxes } = inReadingOrder(all, boxes));
@@ -14950,7 +14964,7 @@ export class HtmlViewNode extends Node {
    */
   private _noteScrollButtons(): void {
     const tree = this._tree;
-    if (!tree || !this._cascade?.hasScrollButtons) return;
+    if (!tree?.scrollButtons || !this._cascade?.hasScrollButtons) return;
     const hosts = new Set<Element>();
     const walk = (box: Box): void => {
       for (const child of box.children) {
@@ -19900,22 +19914,11 @@ export class HtmlViewNode extends Node {
     if (!this._compared) {
       if (this._staleness !== Stale.Nothing) return false;
       // where each box was, what it reached and in what style
-      const was = new Map<Box, ComparedBox>();
+      const was = new ComparedBoxes();
       const stack: Box[] = [before.root];
       while (stack.length) {
         const box = stack.pop()!;
-        was.set(box, {
-          x: box.x,
-          y: box.y,
-          width: box.width,
-          height: box.height,
-          boundsX: box.boundsX,
-          boundsY: box.boundsY,
-          boundsWidth: box.boundsWidth,
-          boundsHeight: box.boundsHeight,
-          style: box.style,
-          parent: box.parent,
-        });
+        was.add(box);
         if (was.size > COMPARED_BUILD_MOST) return false;
         for (let i = box.children.length - 1; i >= 0; i -= 1) {
           stack.push(box.children[i]);
@@ -20023,8 +20026,9 @@ export class HtmlViewNode extends Node {
         at = at.parent;
       }
       if (!at) return false;
-      const old = was.get(at);
-      if (old) {
+      const row = was.rowOf(at);
+      if (row >= 0) {
+        const old = was.at(row);
         const ink = drawnFrom(at, old, old.parent);
         if (ink) inks.push(ink);
       }
@@ -20032,37 +20036,32 @@ export class HtmlViewNode extends Node {
       if (ink) inks.push(ink);
       return inks.length <= COMPARED_INKS_MOST;
     };
-    const seen = new Set<Box>();
-    const walked = new Set<Box>();
+    // a pass of its own, since a compare goes on across builds (`across`)
+    const pass = was.walk();
     const walk: Box[] = [after.root];
     while (walk.length) {
       const box = walk.pop()!;
-      seen.add(box);
-      const old = was.get(box);
-      if (
-        !old ||
-        old.style !== box.style ||
-        old.x !== box.x ||
-        old.y !== box.y ||
-        old.width !== box.width ||
-        old.height !== box.height ||
-        old.boundsX !== box.boundsX ||
-        old.boundsY !== box.boundsY ||
-        old.boundsWidth !== box.boundsWidth ||
-        old.boundsHeight !== box.boundsHeight
-      ) {
+      const row = was.rowOf(box);
+      box.compareVisit = row >= 0 ? pass : 0;
+      if (row < 0 || !was.same(row, box)) {
         if (box === after.root || !claim(box)) {
           whole();
           return;
         }
         continue;
       }
-      walked.add(box);
+      box.compareVisit = pass + 1;
       for (const child of box.children) walk.push(child);
     }
     // what went, where what held it stayed
-    for (const [box, old] of was) {
-      if (seen.has(box) || !old.parent || !walked.has(old.parent)) continue;
+    for (let row = 0; row < was.size; row += 1) {
+      const box = was.boxes[row];
+      // seen, or walked into: in the tree after
+      if (box.compareVisit >= pass) continue;
+      const parent = was.parents[row];
+      if (!parent || parent.compareVisit !== pass + 1) continue;
+      if (parent.compareStamp !== was.stamp) continue;
+      const old = was.at(row);
       const ink = drawnFrom(box, old, old.parent);
       if (ink) inks.push(ink);
       if (inks.length > COMPARED_INKS_MOST) {
@@ -25934,29 +25933,67 @@ interface Candidates {
   stops: FocusStop[];
   boxes: Box[];
   byElement: Map<Element, Box>;
+  /** The modal dialog that blocked the document as these were found. */
+  blocker: Element | null;
+  /** What each focusable box came to: its stop, or null where it is
+   *  inert. */
+  answers: Map<Box, FocusStop | null>;
 }
 
 const CANDIDATES = new WeakMap<BoxTree, Candidates>();
 
-function focusCandidates(tree: BoxTree): Candidates {
+/**
+ * A tree's focusables, found once a tree. A box a subtree build kept takes
+ * whether it is inert from what `before`, the last tree's, found of it,
+ * where the same dialog blocks the document: its element is the one it
+ * was, and what is around it in the flat tree is, since a change there
+ * builds what it holds again. Whether it is tabbable is read again, since a
+ * `tabindex` changes it with no build (`_restyleChanged`). Found again, a
+ * menu shown at the top of a page of links asked every link whether it was
+ * inert.
+ */
+function focusCandidates(
+  tree: BoxTree,
+  before: Candidates | null = null,
+): Candidates {
   let found = CANDIDATES.get(tree);
   if (found) return found;
-  found = { stops: [], boxes: [], byElement: new Map() };
+  const any = tree.focusables[0]?.el;
+  const blocker = any ? modalBlockerOf(any) : null;
+  const kept = before && before.blocker === blocker ? before.answers : null;
+  found = {
+    stops: [],
+    boxes: [],
+    byElement: new Map(),
+    blocker,
+    answers: new Map(),
+  };
   // one test for all of them, which keeps what it worked out: asked of each
   // apart, every focusable walked to the root, and a page of controls
   // (TodoMVC's hundred rows, each a checkbox and a button) walked it a
   // control at every build
-  const inert = inertTest();
+  let inert: ((el: Element) => boolean) | null = null;
   for (const box of tree.focusables) {
     const el = box.el;
-    if (!el || found.byElement.has(el) || inert(el)) continue;
+    if (!el || found.byElement.has(el)) continue;
+    let stop = kept?.get(box);
+    if (stop) {
+      const tabbable = isTabbable(el);
+      if (stop.tabbable !== tabbable) stop = { ...stop, tabbable };
+    } else if (stop === undefined) {
+      stop = (inert ??= inertTest())(el)
+        ? null
+        : {
+            element: el,
+            tabbable: isTabbable(el),
+            widget: box.kind === 'replaced' && WIDGETS.has(box.replaced),
+          };
+    }
+    found.answers.set(box, stop);
+    if (!stop) continue;
     found.byElement.set(el, box);
     found.boxes.push(box);
-    found.stops.push({
-      element: el,
-      tabbable: isTabbable(el),
-      widget: box.kind === 'replaced' && WIDGETS.has(box.replaced),
-    });
+    found.stops.push(stop);
   }
   CANDIDATES.set(tree, found);
   return found;
@@ -28501,9 +28538,116 @@ interface ComparedBox {
  *  (`_buildCompared`). */
 interface PendingCompare {
   before: BoxTree;
-  was: Map<Box, ComparedBox>;
+  was: ComparedBoxes;
   width: number;
   size: [number, number];
+}
+
+/** The compares made, which tells one's rows from another's on a box. */
+let comparedStamps = 0;
+/** How many boxes the last compare held, which the next is made room for:
+ *  grown from nothing, a compare of thousands copied its rows a dozen
+ *  times. */
+let comparedLast = 0;
+
+/**
+ * Where each box of a tree was, what it reached, in what style and held by
+ * what, before a build that is compared with it (`_buildCompared`): a row a
+ * box, in arrays, the box knowing its row (`Box.compareRow`). An object a
+ * box in a map was most of what a compare cost: a page of 3,000 boxes made
+ * 3,000 objects at every build, and looked each up again after it.
+ */
+class ComparedBoxes {
+  readonly stamp = ++comparedStamps;
+  readonly boxes: Box[] = [];
+  readonly styles: ComputedStyle[] = [];
+  readonly parents: (Box | null)[] = [];
+  private _nums = new Float64Array(8 * Math.max(comparedLast, 64));
+  /** The walks of it so far, each two values of `Box.compareVisit`. */
+  private _walks = 0;
+
+  constructor() {
+    // this compare's size is the next one's guess
+    comparedLast = 0;
+  }
+
+  get size(): number {
+    return this.boxes.length;
+  }
+
+  add(box: Box): void {
+    const row = this.boxes.length;
+    if (8 * (row + 1) > this._nums.length) {
+      const grown = new Float64Array(this._nums.length * 2);
+      grown.set(this._nums);
+      this._nums = grown;
+    }
+    const n = this._nums;
+    const i = 8 * row;
+    n[i] = box.x;
+    n[i + 1] = box.y;
+    n[i + 2] = box.width;
+    n[i + 3] = box.height;
+    n[i + 4] = box.boundsX;
+    n[i + 5] = box.boundsY;
+    n[i + 6] = box.boundsWidth;
+    n[i + 7] = box.boundsHeight;
+    this.boxes.push(box);
+    this.styles.push(box.style);
+    this.parents.push(box.parent);
+    box.compareStamp = this.stamp;
+    box.compareRow = row;
+    box.compareVisit = 0;
+    if (row >= comparedLast) comparedLast = row + 1;
+  }
+
+  /** The box's row, or -1 where it was not in the tree. */
+  rowOf(box: Box): number {
+    return box.compareStamp === this.stamp ? box.compareRow : -1;
+  }
+
+  /** Whether the box is where it was, as large, reaching as far and in the
+   *  same style. */
+  same(row: number, box: Box): boolean {
+    const n = this._nums;
+    const i = 8 * row;
+    return (
+      this.styles[row] === box.style &&
+      n[i] === box.x &&
+      n[i + 1] === box.y &&
+      n[i + 2] === box.width &&
+      n[i + 3] === box.height &&
+      n[i + 4] === box.boundsX &&
+      n[i + 5] === box.boundsY &&
+      n[i + 6] === box.boundsWidth &&
+      n[i + 7] === box.boundsHeight
+    );
+  }
+
+  /** A row as it was, for the few a compare claims. */
+  at(row: number): ComparedBox {
+    const n = this._nums;
+    const i = 8 * row;
+    return {
+      x: n[i],
+      y: n[i + 1],
+      width: n[i + 2],
+      height: n[i + 3],
+      boundsX: n[i + 4],
+      boundsY: n[i + 5],
+      boundsWidth: n[i + 6],
+      boundsHeight: n[i + 7],
+      style: this.styles[row],
+      parent: this.parents[row],
+    };
+  }
+
+  /** A new walk: the value `Box.compareVisit` takes for a box it sees, and
+   *  one more for a box it walks into, both above every earlier walk's. */
+  walk(): number {
+    this._walks += 1;
+    return 2 * this._walks + 1;
+  }
 }
 
 /** The most boxes a tree may have for a build to be compared with it, past

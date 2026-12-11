@@ -923,7 +923,12 @@ function frontierBounds(
     inkKeptCount += 1;
     return was.reach;
   }
-  const reach = boundsOf(box, moved, null, false, false);
+  // and down from one that was laid out, as far as the blocks the layout
+  // kept in it, whose records stand: nothing in it moves after the flow,
+  // so each block under it is a frontier as much as it is. Walked with
+  // nothing held, a menu shown in a page's header walked every box of the
+  // page, the header's parent being laid out again around it.
+  const reach = boundsOf(box, moved, held, inKept, false);
   if (was === undefined) {
     KEPT_INK.set(box, {
       x: box.x,

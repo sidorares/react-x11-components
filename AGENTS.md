@@ -4432,6 +4432,10 @@ and how far it reached, and a later walk keeps that block's ink where a
 layout kept the block or one around it, its border box is where it was,
 and no sticky box is around it (`frontierBounds`). With the sticky boxes
 kept, a bare layout of joshwcomeau.com's article went from 4 ms to 0.8.
+A block it cannot keep it walks with the records still held, down to the
+blocks the layout kept in it: a menu shown in a page's header lays the
+header's parent out again, and walked with nothing held, every toggle
+walked every box of the page.
 Three things are load-bearing. **Anything new that makes a box one the
 passes move joins `movesAfterFlow`, and anything that makes one so in
 place calls `noteMoving`**, as a restyle in place does, or a layout that
