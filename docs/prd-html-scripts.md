@@ -1226,8 +1226,8 @@ peer back as a page does. A worker that ends closes its sessions.
 
 ## One watchdog a turn
 
-_Designed, not built (2026-12-11). Measured on a Mac, Node 24.22 and Bun 1.5,
-against master at 1bd8f91._
+_Designed and built (2026-12-11). Measured on a Mac, Node 24.22 and Bun 1.5,
+against master at 1bd8f91; "What it came to" below is the build._
 
 ### What it costs now
 
@@ -1316,14 +1316,15 @@ shared. That leaves about one watchdog a host turn, some 1,500 of the
 
 **The budget a task has does not change.** Today a task's ceiling runs from
 its own start, and `_spent` refuses an op begun within one page time of it,
-so a cut lands inside an op only rarely. Under a shared carrier the
-watchdog runs from the carrier's start, so before each entry `call` asks
-how much of the carrier is left. Where that is less than a task's ceiling,
-the entry runs with a `timeout` of its own (a timed `runInContext` nested
-inside a timed one is a watchdog of its own on both runtimes), and `_spent`
-counts from whichever of the two ends first. A host turn of many heavy tasks
-pays a watchdog for the late ones; the cheap tasks that make up nearly all
-of them share one.
+so a cut lands inside an op only rarely. A turn's watchdog is set at a
+ceiling and one page time (`_turnCeiling`), and an entry in it starts none
+of its own only while a ceiling of the turn is left (`_watchdogEnd`). So
+every task still has a ceiling at least, a turn's tasks share one watchdog
+for as long as the turn is within a page time of its start, which a turn of
+cheap tasks always is, and a late task of a long turn takes its own (a timed
+`runInContext` nested inside a timed one is a watchdog of its own on both
+runtimes). A loop that asks for nothing is stopped at a ceiling and a page
+time at the most, where it was a ceiling.
 
 **A cut is put back the way the branch does it.** An entry under a carrier
 pushes its realm and its `EntryMark` on `ScriptEngine._bare`. Whichever
@@ -1339,34 +1340,53 @@ runs no `finally`, and nothing after the cut point runs until the next
 turn. Each loop that runs under a carrier gets audited for state it changes
 before an entry and fixes after it:
 
-- `_runDue` disarms every ready timer before it fires the first. A cut in
-  the second would lose the third, which is neither armed nor run. It has
-  to take a timer out of the ready list as it fires it, and leave the rest
-  armed.
+- `_runDue` disarms a timer only as it fires it, and `fire` puts the
+  timer's state right before its task begins, so a timer the watchdog stops
+  leaves the ones after it armed for their own turns. (The first version of
+  this design said otherwise; reading the loop again settled it.)
 - A dispatch of several events stops after the one that was cut, which is
   what a browser does when a listener is stopped.
-- `_drainRealms` sets `_drainingRealms` and clears it in a `finally`. That
-  flag goes, since a drain pass is now part of a task.
+- `_drainOwed` sets `_drainingRealms` and clears it as it ends; a turn the
+  watchdog stops clears it, and drops what it owed, for the realms' next
+  entry to drain.
+- A job that runs away in a realm's microtask queue takes the process down
+  with Node's "async hook stack has become corrupted" wherever async hooks
+  are on, with this watchdog as with one an entry: a loop in a task is
+  stopped cleanly either way. That is the next thing to put right.
 
 **Bun takes the same path.** A carrier costs 0.3 µs there, and one code
 path for both runtimes keeps a behaviour difference out of the engine. The
 branch gated on `isBun()`; this does not.
 
-### What it should come to
+### What it came to
 
-On Node, about 60 of the 70 ms the watchdogs cost NewsSite-Next, leaving
-one watchdog a host turn. That is 569 ms to about 510, and a few per cent
-on the other suites that run timers in a frame of the page's own. Nothing on
-Bun.
+NewsSite-Next and TodoMVC-React-Complex-DOM, ms per iteration, four
+interleaved runs of each from `dist/`:
+
+| suite         | variant            | runs               |
+| ------------- | ------------------ | ------------------ |
+| NewsSite      | Node, master       | 568, 562, 558, 550 |
+| NewsSite      | Node, this         | 528, 498, 496, 504 |
+| NewsSite      | Node, no `timeout` | 481, 493, 486, 473 |
+| NewsSite      | Bun, master        | 396, 384, 364, 375 |
+| NewsSite      | Bun, this          | 355, 369, 364, 360 |
+| TodoMVC React | Node, master       | 218, 226, 214, 215 |
+| TodoMVC React | Node, this         | 214, 208, 209, 210 |
+
+On Node, NewsSite-Next goes from about 560 to about 500, every run of this
+under every run of master: 59 of the 76 ms that no `timeout` at all would
+take off. A timer in a page with a frame of its own origin starts one
+watchdog, its drain pass included, where it started seven
+(`watchdogsStarted`). Nothing moves on Bun but noise.
 
 ### What it is held to
 
 - The tests that stop a page already: `while (true)` in a script, a
   listener, a timer, a promise loop and a module, each stopped at the
   ceiling, with the page's next task running.
-- A loop in a drain: a frame's task resolves the page's promise, whose
-  reaction loops. It is stopped, both realms go on, and neither is left
-  entered (`running` false).
+- A loop in a listener of a frame, dispatched from the page's task, under
+  the page's watchdog: stopped, and both realms go on. A loop in a job of a
+  drain is not tested, since it takes the process down (above).
 - A loop in the second of three timers due together: the first one's
   effects stay, the second is cut and told (`onTimeout`), and the third
   runs at the next turn.

@@ -104,6 +104,9 @@ export interface ScriptProps {
    *  (`ScriptRunner.blocked`): an internal prop of `<Html>`'s, whose
    *  presence makes the parse yield to the page's scripts. */
   _onParserBlocked?: (script: Element) => void;
+  /** Host work that tells the page several things in a row, run under one
+   *  watchdog (`ScriptRunner.batched`): an internal prop of `<Html>`'s. */
+  _batched?: (fn: () => void) => void;
   onDomEvent?: (event: HtmlDomEvent) => boolean | void;
   /** Whether a page listens for what a pointer's moves make. */
   movesHeard?: () => boolean;
@@ -720,6 +723,10 @@ export function useScripts(
     if (runner.current) runner.current.loaded();
     else early.current.loaded = true;
   }, []);
+  const batched = useCallback((fn: () => void) => {
+    if (runner.current) runner.current.batched(fn);
+    else fn();
+  }, []);
   const onDomEvent = useCallback((event: HtmlDomEvent) => {
     const go = runner.current?.dispatch(event) ?? true;
     return go ? undefined : false;
@@ -846,6 +853,7 @@ export function useScripts(
     onParsed,
     onLoaded,
     _onParserBlocked: onParserBlocked,
+    _batched: batched,
     onDomEvent,
     movesHeard,
     navigateFrame,

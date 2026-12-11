@@ -944,6 +944,9 @@ export interface HtmlViewProps {
    *  `<link rel=preload>`, once the sheet arrived or failed. Once an
    *  `href`. */
   onSheet?: (element: Element, outcome: 'load' | 'error') => void;
+  /** Host work that tells the page several things in a row, run under one
+   *  watchdog where the page's scripts run (`ScriptRunner.batched`). */
+  batched?: (fn: () => void) => void;
   style?: Style | Style[];
 }
 
@@ -6582,9 +6585,16 @@ export class HtmlViewNode extends Node {
     const doc = this._source.document;
     void Promise.resolve().then(() => {
       if (this._source.document !== doc || this.destroyed) return;
-      for (const [element, outcome] of events) {
-        this._props().onSheet?.(element, outcome);
-      }
+      // a `<style>`'s `load` for each a component wrote, which a page of
+      // them is hundreds of: one watchdog for all of them
+      const tell = (): void => {
+        for (const [element, outcome] of events) {
+          this._props().onSheet?.(element, outcome);
+        }
+      };
+      const batched = this._props().batched;
+      if (batched && events.length > 1) batched(tell);
+      else tell();
     });
   }
 

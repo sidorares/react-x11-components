@@ -1710,6 +1710,7 @@ function HtmlDocument(props: InternalHtmlProps): ReactElement {
     onParserBlocked: lifecycle.onParserBlocked,
     onLayout: lifecycle.onLayout,
     onSheet: onDomEvent ? handleSheet : undefined,
+    batched: props._batched,
     ref: viewRef as React.Ref<unknown>,
     // grown with the component, where an application grows it: the root's
     // background covers the whole of it, as a page's covers the window
