@@ -3630,6 +3630,9 @@ type Pseudos = Record<
 /** What an entry into the page answers: the engine's `call`. */
 export interface Entries {
   call(entry: string, input: unknown): Primitive;
+  /** Host work that makes several entries in a row, run under one watchdog
+   *  (`ScriptEngine.batched`). */
+  batched?(fn: () => void): void;
   /** How long the task under way may still wait on an op, in ms
    *  (`ScriptEngine.waitLeft`). */
   readonly waitLeft?: number;
@@ -6728,15 +6731,22 @@ export class DomHost {
     const ready = [...this._due]
       .filter(([, due]) => due.at <= own.at)
       .sort(([, a], [, b]) => a.at - b.at || a.seq - b.seq);
-    for (const [other, due] of ready) {
-      // what an earlier one cleared, or re-armed, is not this one any more
-      if (this._due.get(other) !== due) continue;
-      if (other !== id) {
-        const handle = this._timers.get(other);
-        if (handle !== undefined) timerClock.disarm(handle);
+    // under one watchdog between them. A timer is disarmed only as it fires,
+    // and its state is put right before its task begins (`fire`), so one the
+    // watchdog stops leaves the ones after it armed for their own turns
+    const run = (): void => {
+      for (const [other, due] of ready) {
+        // what an earlier one cleared, or re-armed, is not this one any more
+        if (this._due.get(other) !== due) continue;
+        if (other !== id) {
+          const handle = this._timers.get(other);
+          if (handle !== undefined) timerClock.disarm(handle);
+        }
+        due.fire();
       }
-      due.fire();
-    }
+    };
+    if (ready.length > 1 && this.entries?.batched) this.entries.batched(run);
+    else run();
   }
 
   /**

@@ -7741,6 +7741,34 @@ those entries never ask for that again (`_drainingRealms`). A same-origin frame
 joins the set as it is linked, and a window as a script first reaches it
 (`reached`), so anything that links realms goes through `link` or `reached`.
 
+**A turn of host work runs under one watchdog** (`ScriptEngine._underOne`,
+`underWatchdog`, `docs/prd-html-scripts.md`'s "One watchdog a turn"). On
+Node the `timeout` of a `runInContext` is a thread started and joined for
+that one call, some 55 µs on a Mac where an entry with none is 0.3, and a
+page with a frame of its own origin drained each realm three times over
+after every task: NewsSite-Next made 17,562 watchdogs in ten iterations,
+some 70 ms of its 569 an iteration. So a top-level entry runs on a context
+no page reaches, whose one timed script calls the host back, and the entry
+and the drain pass after it run under it with no timeout of their own
+(`call`'s `under`, `_drainOwed`); the timers due together, and anything
+`batched` runs, share it between their tasks. An entry made while another
+is running is under that one's watchdog. Three things are load-bearing.
+**A task still has a ceiling of its own**: the turn's watchdog is set at a
+ceiling and a page's time (`_turnCeiling`), and an entry starts none of its
+own only while a ceiling of it is left (`_watchdogEnd`), so a late task of a
+long turn takes its own. **Where the watchdog stops an entry, no `finally`
+under it runs**: the entry or the turn that catches it puts back each entry
+that never came back (`_bare`, by `EntryMark.bare`) and cuts its realm, so
+**anything new that enters a realm goes through `call`, or puts what it
+began on `_bare`**. And **host work under a turn leaves nothing half done
+before an entry**: `_runDue` disarms a timer only as it fires it, and
+`fire` puts its state right before the task begins, so a timer the watchdog
+stops leaves the ones after it armed. A job that runs away in a realm's
+microtask queue takes the process down with Node's "async hook stack has
+become corrupted" wherever async hooks are on, whichever watchdog stops it,
+as it did with a watchdog an entry: that is the next thing to put right
+here. Bun takes the same path, where a watchdog costs nothing.
+
 **`caches` is a store and one function over it** (`../cache-storage.ts`,
 `caches.ts`). What a query matches, `Vary` and a batch's all-or-none are
 `askCaches`, whichever realm or thread asked, so a store only files entries by a

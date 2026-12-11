@@ -1592,6 +1592,13 @@ export class ScriptRunner {
     this._advance('complete');
   }
 
+  /** Host work that tells the page several things in a row, under one
+   *  watchdog (`ScriptEngine.batched`). */
+  batched(fn: () => void): void {
+    if (this._disposed) fn();
+    else this.engine.batched(fn);
+  }
+
   /** What `<Html>` told of, dispatched in the page: whether its default
    *  goes on. */
   dispatch(event: HtmlDomEvent): boolean {

@@ -56,6 +56,7 @@ import {
   ScriptEngine,
   namedAccessWorks,
   taskClock,
+  watchdogsStarted,
 } from '../../src/html/scripts/engine.js';
 import { DomHost } from '../../src/html/scripts/host.js';
 import { PageWorkers } from '../../src/html/scripts/workers.js';
@@ -2854,6 +2855,144 @@ test("an iframe's sandbox is a token list of the tokens HTML has", async () => {
     text,
     'true|0|true|true|false|allow-scripts allow-forms|true|allow-popups|true',
   );
+});
+
+test("a frame's listener that runs away under the page's dispatch is stopped by the page's watchdog, and both go on", async () => {
+  // an entry made while another runs is under that one's watchdog, and
+  // starts none of its own (`ScriptEngine._bare`): stopped by it, it is put
+  // back, and its realm and the page's are cut
+  let timeouts = 0;
+  const { text } = await hostedFrames(
+    '<p id="out">-</p>' +
+      '<iframe id="f" srcdoc="<p id=in>-</p><script>' +
+      'document.addEventListener(&quot;spin&quot;, function () { for (;;) {} });' +
+      'document.addEventListener(&quot;mark&quot;, function () {' +
+      '  document.getElementById(&quot;in&quot;).textContent = &quot;again&quot;; });' +
+      '</script>"></iframe>' +
+      '<script>var f = document.getElementById("f");' +
+      'f.onload = function () {' +
+      '  setTimeout(function () {' +
+      '    f.contentDocument.dispatchEvent(new Event("spin"));' +
+      '  }, 0);' +
+      '  setTimeout(function () {' +
+      '    f.contentDocument.dispatchEvent(new Event("mark"));' +
+      '    document.getElementById("out").textContent = "after " +' +
+      '      f.contentDocument.getElementById("in").textContent;' +
+      '  }, 100);' +
+      '};</script>',
+    {},
+    false,
+    {},
+    {},
+    { timeout: 100, onTimeout: () => void (timeouts += 1) },
+  );
+  assert.equal(
+    await until(
+      () => text('page', 'out'),
+      (t) => t !== '-',
+      10_000,
+    ),
+    'after again',
+  );
+  assert.ok(timeouts >= 1, 'the run away was stopped');
+});
+
+test('a timer that runs away among timers due together is stopped, and the ones before and after it run', async () => {
+  // the timers due together run under one watchdog (`DomHost._runDue`,
+  // `ScriptEngine.batched`): the one it stops is cut, and the next is still
+  // armed for its own turn
+  let timeouts = 0;
+  const { text } = await hostedFrames(
+    '<p id="out">-</p><script>var log = [];' +
+      'setTimeout(function () { log.push("a"); }, 0);' +
+      'setTimeout(function () { for (;;) {} }, 0);' +
+      'setTimeout(function () { log.push("c");' +
+      '  document.getElementById("out").textContent = log.join(); }, 0);' +
+      '</script>',
+    {},
+    false,
+    {},
+    {},
+    { timeout: 100, onTimeout: () => void (timeouts += 1) },
+  );
+  assert.equal(
+    await until(
+      () => text('page', 'out'),
+      (t) => t !== '-',
+      10_000,
+    ),
+    'a,c',
+  );
+  assert.ok(timeouts >= 1, 'the run away was stopped');
+});
+
+test("a frame's task that settles the page's promise has the page's reaction run before the next task of either", async () => {
+  // a task's drain pass runs at its end, under its watchdog
+  // (`ScriptEngine._drainOwed`), as HTML's checkpoint runs every realm's
+  // jobs before the next task
+  const { text } = await hostedFrames(
+    '<p id="out">-</p>' +
+      '<script>var settle; var seen = [];' +
+      'new Promise(function (go) { settle = go; })' +
+      '  .then(function () { seen.push("job"); });</script>' +
+      '<iframe src="frame.html"></iframe>',
+    {
+      'frame.html':
+        '<script>setTimeout(function () { parent.settle();' +
+        '  setTimeout(function () {' +
+        '    parent.document.getElementById("out").textContent =' +
+        '      parent.seen.join() || "none"; }, 0); }, 10);</script>',
+    },
+  );
+  assert.equal(
+    await until(
+      () => text('page', 'out'),
+      (t) => t !== '-',
+      10_000,
+    ),
+    'job',
+  );
+});
+
+test('a timer in a page with a frame of its own origin starts one watchdog, its drain pass included', async () => {
+  // where each entry took a watchdog of its own, a timer took seven: its
+  // own, and one for each of the six entries its drain pass makes
+  let from = -1;
+  let to = -1;
+  const { text } = await hostedFrames(
+    '<p id="out">-</p><iframe src="frame.html"></iframe>' +
+      '<script>onload = function () {' +
+      '  frames[0].document;' +
+      '  console.log("start");' +
+      '  var left = 20;' +
+      '  (function next() {' +
+      '    if (--left) return void setTimeout(next, 5);' +
+      '    console.log("end");' +
+      '    document.getElementById("out").textContent = "done";' +
+      '  })();' +
+      '};</script>',
+    { 'frame.html': '<script>var x = 1;</script>' },
+    false,
+    {},
+    {},
+    {
+      log: (_level: string, text: string) => {
+        if (text === 'start') from = watchdogsStarted();
+        if (text === 'end') to = watchdogsStarted();
+      },
+    },
+  );
+  assert.equal(
+    await until(
+      () => text('page', 'out'),
+      (t) => t !== '-',
+      10_000,
+    ),
+    'done',
+  );
+  assert.ok(from >= 0 && to > from, `start ${from}, end ${to}`);
+  // 19 timers, and what else the page's frames ask between them
+  assert.ok(to - from <= 25, `${to - from} watchdogs for 19 timers`);
 });
 
 test('a script that runs away is stopped, and the page goes on', async () => {
@@ -27955,6 +28094,8 @@ async function hostedFrames(
   statuses: Record<string, number[]> = {},
   /** Headers a file is answered with besides its type. */
   headers: Record<string, [string, string][]> = {},
+  /** Seams the page's and its frames' realms are given besides. */
+  extra: Partial<ScriptsOptions> = {},
 ): Promise<{
   text: (where: string, id: string) => string;
   logs: string[];
@@ -28024,6 +28165,7 @@ async function hostedFrames(
     onTimeout: () => {},
     drawsFrames: true,
     framesFollowed: followed,
+    ...extra,
   };
   let runner: (() => ScriptRunner | null) | undefined;
   function Page() {
