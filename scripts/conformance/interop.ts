@@ -5,7 +5,12 @@
 //
 //   npx tsx scripts/conformance/interop.ts <wpt root> <wpt-metadata root>
 //     [--jobs N] [--out dir] [--chunk N] [--only area,area] [--memory 4G]
-//     [--driver harness|cdp]
+//     [--driver harness|cdp] [--xvfb]
+//
+// `--xvfb` starts an Xvfb for each job and runs its children against it
+// (`WPT_DISPLAY`, `xvfb.ts`), in place of the in-process X server each child
+// otherwise runs: pixman's pixels, as a desktop's are, and no X server in
+// the child's own process.
 //
 // `--driver cdp` runs each chunk through `cdp.ts` in place of
 // `testharness.tsx`: in the example browser, driven over its DevTools
@@ -45,6 +50,7 @@ import {
 import { join, relative, resolve } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import YAML from 'yaml';
+import { startXvfb } from './xvfb.js';
 
 const args = process.argv.slice(2);
 const flag = (name: string, fallback: string) => {
@@ -60,6 +66,8 @@ const chunkSize = Number(flag('--chunk', '20'));
 const only = flag('--only', '').split(',').filter(Boolean);
 const memory = flag('--memory', '4G');
 const driver = flag('--driver', 'harness');
+const xvfb = args.includes('--xvfb');
+if (xvfb) args.splice(args.indexOf('--xvfb'), 1);
 if (driver !== 'harness' && driver !== 'cdp') {
   console.error(`--driver ${driver}: harness or cdp`);
   process.exit(2);
@@ -187,7 +195,7 @@ function residentBytes(pid: number): number {
   return Number.isFinite(kb) ? kb * 1024 : 0;
 }
 
-function runChunk(chunk: string[]): Promise<void> {
+function runChunk(chunk: string[], display?: string): Promise<void> {
   const id = serial++;
   const list = join(out, 'chunks', `${id}.txt`);
   const result = join(out, 'chunks', `${id}.jsonl`);
@@ -225,6 +233,7 @@ function runChunk(chunk: string[]): Promise<void> {
           ...process.env,
           REACT_X11_THREADED: '0',
           NODE_EXTRA_CA_CERTS: join(WPT, 'tools/certs/cacert.pem'),
+          ...(display ? { WPT_DISPLAY: display } : {}),
         },
       },
     );
@@ -282,14 +291,27 @@ function runChunk(chunk: string[]): Promise<void> {
   });
 }
 
-async function worker(): Promise<void> {
+/** The display of each job's Xvfb, where `--xvfb` starts one: the first
+ *  numbers from :200 up with no server on them. */
+const servers: Array<{ display: string; kill(): void }> = [];
+if (xvfb) {
+  for (let n = 200; servers.length < jobs; n++) {
+    if (existsSync(`/tmp/.X11-unix/X${n}`)) continue;
+    const child = await startXvfb(n);
+    servers.push({ display: `:${n}`, kill: () => child.kill() });
+  }
+  process.on('exit', () => servers.forEach((s) => s.kill()));
+}
+
+async function worker(job: number): Promise<void> {
   for (let chunk = queue.shift(); chunk; chunk = queue.shift()) {
-    await runChunk(chunk);
+    await runChunk(chunk, servers[job]?.display);
   }
 }
 
 const started = Date.now();
-await Promise.all(Array.from({ length: jobs }, worker));
+await Promise.all(Array.from({ length: jobs }, (_, job) => worker(job)));
+servers.forEach((s) => s.kill());
 process.stdout.write('\n');
 
 const lines: string[] = [];
