@@ -9287,8 +9287,12 @@ The sprite may come after the icons, at the end of the body, and in a document
 that is still arriving (`partial`) an icon is drawn again as more of its
 symbol arrives, as a drawing is as more of itself does.
 What the element itself refers to from outside its symbol, a gradient by
-`url()`, is not followed, and nothing is fetched for a `<use>` of another
-document's.
+`url()`, is not followed.
+A `<use>` of another document's element, `<use href="/icons.svg#arrow">`, is
+drawn once that document is in: a paint asks for it through `onResource` as
+an image, and its arrival draws the icon, what the symbol names by a `url()`
+found in the sprite (SVG 2, 5.6).
+The document's rules do not reach what such a `<use>` copies.
 An SVG image's root `background-color`, in its `style`, covers the whole
 image, as a browser paints it over the canvas.
 An SVG image's fragment that is an `svgView()`, or the id of a `<view>`, puts

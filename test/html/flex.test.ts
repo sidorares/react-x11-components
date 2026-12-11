@@ -5007,6 +5007,29 @@ test('an item of a width of its content has an automatic minimum', async () => {
   assert.strictEqual(boxOf(el, 'b').width, 26);
 });
 
+metric(
+  "an item's automatic minimum keeps a word `overflow-wrap: break-word` would cut whole",
+  async () => {
+    // break-word's cuts are no part of a min-content width (CSS Text 3,
+    // 5.5): shrunk until the engine cut the word, the item drew no wider than
+    // it was and took that for its narrowest — blog.google's Newsletter
+    // button broke "Newsl" from "etter". Held, it is as wide as the word,
+    // which `width: min-content` measures, and the item beside it shrinks
+    const { node } = await render(
+      '<style>body{margin:0;font:18px sans-serif;overflow-wrap:break-word}</style>' +
+        '<div style="display:flex;width:120px;gap:8px">' +
+        '<i style="width:200px"></i><div id="a">Newsletter</div></div>' +
+        '<div id="word" style="width:min-content">Newsletter</div>',
+      400,
+    );
+    const el = view(node);
+    const word = boxOf(el, 'word').width;
+    assert.ok(word > 60, `a word: ${word}`);
+    assert.ok(Math.abs(boxOf(el, 'a').width - word) < 0.01);
+    assert.strictEqual(linesOf(el, 'a').length, 1);
+  },
+);
+
 test('a column that wraps at its max-height is as tall as its tallest line', async () => {
   // broken into lines by the maximum, and no taller than what is on them
   // (CSS Flexbox 9.3 and 9.2, step 4), where it was the maximum as soon as a

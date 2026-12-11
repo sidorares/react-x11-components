@@ -258,6 +258,7 @@ import {
   atDensity,
   concreteSize,
   inlineDrawing,
+  noteExternalDocument,
   quotedFamilies,
   shapesMaskImage,
   svgImagePlace,
@@ -19895,7 +19896,11 @@ function paintSvg(ctx: PaintContext, box: Box, options: PaintOptions): void {
       : inkColor(value, style.color);
   // a user unit is a CSS pixel, zoomed as the box's lengths are
   const scale = (options.scale ?? 1) * style.effectiveZoom;
-  const drawing = inlineDrawing(box.el);
+  let drawing = inlineDrawing(box.el);
+  // the documents its `<use>`s name an element of, an icon sprite's, asked
+  // for where they are not in, whose arrival paints the box again; one that
+  // is in for the first time makes the drawings new, which may draw it now
+  if (externalSprites(drawing, box, options)) drawing = inlineDrawing(box.el);
   const fill = paint(style.fill);
   const stroke = paint(style.stroke);
   const shapes = options.shapeStyler?.(box) ?? null;
@@ -19983,6 +19988,32 @@ function paintSvg(ctx: PaintContext, box: Box, options: PaintOptions): void {
 }
 
 const NO_CUT: DrawingCut = { x: false, y: false };
+
+/**
+ * Ask for the documents a drawing's `<use>`s name an element of by a URL of
+ * their own (`externalHref`), as images, and note each that is in for the
+ * drawing's document (`noteExternalDocument`): true where one is news. An
+ * icon sprite, `<use href="/icons.svg#arrow">`, drew nothing at all, and a
+ * page of a hundred icons drawn from one was a page of empty boxes.
+ */
+function externalSprites(
+  drawing: SvgDrawing,
+  box: Box,
+  options: PaintOptions,
+): boolean {
+  const urls = drawing.externalDocuments();
+  if (!urls.length || !box.el) return false;
+  let news = false;
+  for (const url of urls) {
+    const loaded = options.backgroundImageFor?.(url, box);
+    if (loaded?.image instanceof SvgDrawing) {
+      if (noteExternalDocument(box.el, url, loaded.image)) news = true;
+    } else if (!loaded && !options.imageFailed?.(url)) {
+      options.askImage?.(url, box);
+    }
+  }
+  return news;
+}
 
 /**
  * What draws the image layers of a drawing's elements' CSS masks
