@@ -3898,6 +3898,10 @@ export class DomShared {
  *  longer one after 1ms. */
 const LONGEST_WAIT = 2 ** 31 - 1;
 
+/** How many of the scheduler's urgent tasks go ahead of the timers in one
+ *  turn of the clock (`_runUrgent`). */
+const URGENT_RUNS = 64;
+
 /**
  * The clock a page's timers run on: every `setTimeout` and `setInterval` the
  * page's realm makes comes to the `timer` op, and the op arms it here. One
@@ -3943,10 +3947,11 @@ export class DomHost {
   private _adoptedSheets = new Map<number, AdoptedSheet>();
   private _timers = new Map<number, unknown>();
   /** When each timer armed now comes due, and its step, by its id: what a
-   *  freeze takes off the clock (`pauseTimers`). */
+   *  freeze takes off the clock (`pauseTimers`). An urgent one is a task of
+   *  the page's scheduler that goes ahead of a timer's (`_runDue`). */
   private _due = new Map<
     number,
-    { at: number; fire: () => void; seq: number }
+    { at: number; fire: () => void; seq: number; urgent: boolean }
   >();
   /** What each timer had left as the document was frozen, while it is. */
   private _paused: Map<number, number> | null = null;
@@ -6671,14 +6676,19 @@ export class DomHost {
     this._leaving = true;
   }
 
-  private _arm(id: number, fire: () => void, ms: number): void {
+  private _arm(id: number, fire: () => void, ms: number, urgent = false): void {
     if (this._paused) {
       // armed while frozen, by a task under way as the document went
       this._paused.set(id, ms);
-      this._due.set(id, { at: 0, fire, seq: ++this._dueSeq });
+      this._due.set(id, { at: 0, fire, seq: ++this._dueSeq, urgent });
       return;
     }
-    this._due.set(id, { at: timerClock.now() + ms, fire, seq: ++this._dueSeq });
+    this._due.set(id, {
+      at: timerClock.now() + ms,
+      fire,
+      seq: ++this._dueSeq,
+      urgent,
+    });
     this._armClock(id, ms);
   }
 
@@ -6719,14 +6729,51 @@ export class DomHost {
     const ready = [...this._due]
       .filter(([, due]) => due.at <= own.at)
       .sort(([, a], [, b]) => a.at - b.at || a.seq - b.seq);
+    const urgent = { left: URGENT_RUNS };
     for (const [other, due] of ready) {
+      this._runUrgent(id, urgent);
       // what an earlier one cleared, or re-armed, is not this one any more
       if (this._due.get(other) !== due) continue;
-      if (other !== id) {
-        const handle = this._timers.get(other);
-        if (handle !== undefined) timerClock.disarm(handle);
+      this._fireDue(id, other, due);
+    }
+    this._runUrgent(id, urgent);
+  }
+
+  private _fireDue(id: number, other: number, due: { fire: () => void }): void {
+    if (other !== id) {
+      const handle = this._timers.get(other);
+      if (handle !== undefined) timerClock.disarm(handle);
+    }
+    due.fire();
+  }
+
+  /**
+   * The page's scheduler's tasks that go ahead of a timer's, each due now,
+   * in the order they were armed: a continuation of `scheduler.yield()` of
+   * user-visible priority or above, and a user-blocking task (Prioritized
+   * Task Scheduling, as Chromium's task queues rank them above a timer's).
+   * A timer task that yields three times runs its three continuations
+   * before the two timers due after it, as WPT's `yield-priority-timers`
+   * holds; armed on the clock as any timer is, they waited behind them.
+   * Looked for again after each, since one queues the next as it runs,
+   * and no more than `URGENT_RUNS` of them a turn: a page that yields in a
+   * loop would hold the thread from everything else, and past them each
+   * waits on its clock as a timer does.
+   */
+  private _runUrgent(id: number, urgent: { left: number }): void {
+    // a frozen document's wait for its thaw (`pauseTimers`)
+    while (!this._paused && urgent.left > 0) {
+      const now = timerClock.now();
+      let next: [number, { at: number; fire: () => void; seq: number }] | null =
+        null;
+      for (const entry of this._due) {
+        const due = entry[1];
+        if (!due.urgent || due.at > now) continue;
+        if (!next || due.seq < next[1].seq) next = entry;
       }
-      due.fire();
+      if (!next) return;
+      urgent.left -= 1;
+      this._fireDue(id, next[0], next[1]);
     }
   }
 
@@ -6756,7 +6803,7 @@ export class DomHost {
     this._paused = null;
     for (const [id, left] of paused) {
       const due = this._due.get(id);
-      if (due) this._arm(id, due.fire, left);
+      if (due) this._arm(id, due.fire, left, due.urgent);
     }
   }
 
@@ -12619,6 +12666,7 @@ export class DomHost {
       case 'timer': {
         const id = Number(a);
         const repeat = !!c;
+        const urgent = !!d && !repeat;
         // what the page's realm clamped already, by the timer's nesting
         // level (HTML 8.6), and an interval's repeats past five levels
         const ms = Math.max(0, Number(b) || 0);
@@ -12635,7 +12683,7 @@ export class DomHost {
           }
           this.entries?.call('__timer', [id]);
         };
-        this._arm(id, fire, ms);
+        this._arm(id, fire, ms, urgent);
         return null;
       }
       case 'clearTimer': {
