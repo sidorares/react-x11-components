@@ -24315,6 +24315,34 @@ test('getAnimations() lists a CSS transition under way as a CSSTransition, befor
   );
 });
 
+test('a page that seeks an animation or a transition of an element reads what its box takes as the seek has it', async () => {
+  // A read takes an inset or a size from the element's box, where layout
+  // put it (`_usedBox`), and a seek of the element's own animation was laid
+  // out at the next frame: a CSS animation of `left` sought half way read
+  // the left it had, and a transition finished read where it was (WPT's
+  // css-animations missing-values-first-keyframe and -last-keyframe,
+  // css-transitions animations/change-duration-during-transition,
+  // transition-timing-function and transition-after-animation-001)
+  const doc = await hosted(
+    '<style>@keyframes move { 50% { left: 0 } 100% { left: 0 } }' +
+      ' #a { position: relative; left: 200px; width: 10px; height: 10px; animation: move 2s paused linear }' +
+      ' #b { position: absolute; top: 40px; left: 0px; width: 10px; height: 10px; transition: left 1s -0.75s linear }' +
+      ' #c { width: 10px; height: 10px; transition: height 10s linear }</style>' +
+      '<div id="a"></div><div id="b"></div><div id="c"></div><p id="out"></p><script>' +
+      'var r = [], a = document.getElementById("a"), b = document.getElementById("b"), c = document.getElementById("c");' +
+      'a.getAnimations()[0].currentTime = 500; r.push(getComputedStyle(a).left);' +
+      'getComputedStyle(b).left; b.style.left = "400px"; r.push(getComputedStyle(b).left);' +
+      'b.getAnimations()[0].finish(); r.push(getComputedStyle(b).left);' +
+      'getComputedStyle(c).height; c.style.height = "110px"; var t = c.getAnimations()[0]; t.currentTime = 5000; r.push(getComputedStyle(c).height);' +
+      "document.getElementById('out').textContent = JSON.stringify(r);</script>",
+  );
+  assert.deepEqual(
+    JSON.parse(doc.text('out')),
+    ['100px', '300px', '400px', '60px'],
+    doc.logs.join('\n'),
+  );
+});
+
 test("a CSS transition's effect lists the two keyframes it runs between, and its timing function is the effect's easing", async () => {
   // CSS Transitions 2, 4: getKeyframes() of a CSSTransition's effect is a
   // frame at 0 of the computed value it runs from and one at 1 of the one

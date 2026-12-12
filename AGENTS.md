@@ -2251,6 +2251,12 @@ asks for comes later; a query of a container around the element reads the
 container's laid-out size and its custom properties, so a container sought
 since its last style whose style now lays out otherwise, or holds other
 custom properties, is styled and laid out again before the read.
+So is the element itself where the page sought one of its own animations
+or transitions (`sought`, which a transition's seek sets too), since what a
+read takes from its box — an inset, a size — is where layout put it: a CSS
+animation of `left` sought half way read the left before the seek. A
+script's animation of the element is not laid out so, which a frame does,
+or every read of it would be a layout.
 **Anything new a page reads of an element's style asks it first**, as
 `computedStyle` and `customProperty` do, or a query under a container whose
 animation the page moved answers for where the animation was.

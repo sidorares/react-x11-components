@@ -1295,6 +1295,8 @@ export class AnimationTimeline {
      *  Properties and Values 1, 2.6). */
     registered: (name: string) => Registration | null = () => null,
   ): ComputedStyle {
+    // styled again, with whatever a page sought of its transitions
+    if (this._sought.size) this._sought.delete(el);
     const fields = transitionFields(after.transitions, after);
     let states = this._transitions.get(el);
     let state = states?.get(pseudo);
@@ -2178,6 +2180,8 @@ export class AnimationTimeline {
           if (phase) this._phases.set(moved, phase);
           state.running.set(field, moved);
           state.next = 0;
+          // which a read asks for before the next frame (`sought`)
+          this._sought.add(el);
           return el;
         }
       }
