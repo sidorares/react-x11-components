@@ -17600,10 +17600,7 @@ export class HtmlViewNode extends Node {
         };
         // one scrolled out of the viewport is drawn by nobody, and a
         // layer of it is a raster kept for nothing
-        if (
-          box.boundsX !== Infinity &&
-          !rectWithin(ink, shown)
-        ) {
+        if (box.boundsX !== Infinity && !rectWithin(ink, shown)) {
           continue;
         }
       }
