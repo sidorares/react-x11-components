@@ -61,6 +61,36 @@ test("a context's filter takes a filter list or none, as written, and ignores an
   ]);
 });
 
+test('a canvas set to a size through its attributes is that size at once, and cleared', async () => {
+  // the size is kept between draws (`canvasSizeNow`): each way an
+  // attribute is set has to be read at the next draw of the same task
+  const out = await inPage(
+    `var seen = [];
+     var note = function () {
+       x.fillStyle = 'red'; x.fillRect(0, 0, 1, 1);
+       seen.push([c.width, c.height, x.getImageData(0, 0, c.width, c.height).data.length]);
+       x.fillRect(0, 0, 1, 1);
+     };
+     note();
+     c.setAttribute('width', '20'); note();
+     c.removeAttribute('height'); note();
+     c.setAttributeNS(null, 'height', '7'); note();
+     c.getAttributeNode('width').value = '9'; note();
+     c.toggleAttribute('width'); note();
+     c.setAttribute('height', '8'); seen.push(at(0, 0));
+     return seen;`,
+  );
+  assert.deepEqual(out, [
+    [100, 50, 100 * 50 * 4],
+    [20, 50, 20 * 50 * 4],
+    [20, 150, 20 * 150 * 4],
+    [20, 7, 20 * 7 * 4],
+    [9, 7, 9 * 7 * 4],
+    [300, 7, 300 * 7 * 4],
+    [0, 0, 0, 0],
+  ]);
+});
+
 test('drawImage composites a canvas under the operator, as a fill does', async () => {
   const out = (await inPage(
     `var d = document.createElement('canvas'); d.width = 100; d.height = 50;

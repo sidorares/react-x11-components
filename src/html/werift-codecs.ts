@@ -3,7 +3,9 @@
 // codecs, made inside its transceiver manager, so the adapter narrows what
 // werift made there (`keepPreferredCodecs`); the rest is the remote SDP,
 // which is put as werift reads it before it is handed over
-// (`asWeriftReads`).
+// (`asWeriftReads`). And a remote answer is paired with every codec
+// supported, as JSEP has it, where werift paired it with what was offered
+// alone (`answersWithUnoffered`).
 // docs/prd-webrtc.md has the table, with the werift issue for each.
 //
 // None of it changes an offer that nothing asked to change: a transceiver
@@ -182,10 +184,141 @@ interface WTransceiverManager {
    *  a first offer's codecs from. */
   filterCodecsByDirection?(kind: string, direction: string): WCodecLike[];
   refreshAnswerCodecs(t: ResolvedTransceiver, remote: unknown): void;
+  /** werift's configuration: the codecs it supports, by kind. */
+  config?: { codecs?: Record<string, WCodecLike[] | undefined> };
   planRemoteRtpCodecs(
     remote: { type?: string },
     find: (media: unknown, index: number) => object | undefined,
   ): Map<number, WCodecLike[]>;
+}
+
+/** A transceiver with an offer of its own outstanding. */
+interface OfferedTransceiver {
+  kind?: string;
+  pendingLocalOfferCodecs?: WCodecLike[];
+}
+
+/** The MIME types of the codecs that carry media, lower-cased. */
+function primaryTypes(codecs: { mimeType: string }[]): Set<string> {
+  return new Set(
+    codecs
+      .filter((c) => !AUXILIARY.has(nameOf(c)))
+      .map((c) => c.mimeType.toLowerCase()),
+  );
+}
+
+/**
+ * The codecs an answer to an offer may pair with: what was offered, then
+ * each codec supported (`configured`) of a MIME type the offer did not
+ * list, with the rtx that carries it. JSEP lets an answer list "formats that
+ * are locally supported but not present in the offer" (RFC 8829, 5.3.1),
+ * and a browser sends with one: werift pairs an answer with what it offered
+ * alone, and refuses one that lists only another as having no codec in
+ * common.
+ */
+function withUnoffered(
+  offered: WCodecLike[],
+  configured: WCodecLike[],
+): WCodecLike[] {
+  const listed = primaryTypes(offered);
+  const added = configured.filter(
+    (c) => !AUXILIARY.has(nameOf(c)) && !listed.has(c.mimeType.toLowerCase()),
+  );
+  if (!added.length) return offered;
+  const pts = new Set(offered.map((c) => c.payloadType));
+  const media = added.filter((c) => !pts.has(c.payloadType));
+  const carried = new Set(media.map((c) => c.payloadType));
+  const rtx = configured.filter(
+    (c) =>
+      nameOf(c) === 'rtx' &&
+      !pts.has(c.payloadType) &&
+      carries(c).every((pt) => carried.has(pt)),
+  );
+  return [...offered, ...media, ...rtx];
+}
+
+/** werift's peer connection, what of it an answer is set through. */
+interface WPeerWithTransceivers {
+  setRemoteDescription(description: { type?: string }): Promise<unknown>;
+  getTransceivers(): OfferedTransceiver[];
+}
+
+/** werift's session description manager, the check a remote answer goes
+ *  through before it is applied. */
+interface WSdpManager {
+  pendingLocalDescription?: {
+    media: { kind: string; port: number; rtp: { codecs: WCodecLike[] } }[];
+  };
+  assertRemoteAnswerCodecs(remote: {
+    type?: string;
+    media: { kind: string; port: number; rtp: { codecs: WCodecLike[] } }[];
+  }): void;
+}
+
+/**
+ * Lets a remote answer list a codec supported here that the offer did not
+ * (`withUnoffered`): werift refuses, before it applies an answer, one whose
+ * m-section has no codec of the offer's. The check is werift's still, with
+ * the codecs configured for each kind counted as offered.
+ */
+function answersWithUnoffered(pc: unknown, tm: WTransceiverManager): void {
+  const sdp = (pc as { sdpManager?: WSdpManager }).sdpManager;
+  const peer = pc as WPeerWithTransceivers;
+  if (
+    !sdp ||
+    typeof sdp.assertRemoteAnswerCodecs !== 'function' ||
+    typeof peer.setRemoteDescription !== 'function' ||
+    typeof peer.getTransceivers !== 'function'
+  )
+    return;
+  // what werift pairs an answer with, and checks it has codecs in, is each
+  // transceiver's offered codecs: widened while the answer is set, and put
+  // back where werift did not take them up
+  const set = peer.setRemoteDescription;
+  peer.setRemoteDescription = async function (description) {
+    const type = description?.type;
+    if (type !== 'answer' && type !== 'pranswer')
+      return set.call(this, description);
+    const widened: {
+      t: OfferedTransceiver;
+      to: WCodecLike[];
+      was: WCodecLike[];
+    }[] = [];
+    for (const t of peer.getTransceivers()) {
+      const was = t.pendingLocalOfferCodecs;
+      const supported = t.kind ? tm.config?.codecs?.[t.kind] : undefined;
+      if (!was || !supported) continue;
+      const to = withUnoffered(was, supported);
+      if (to === was) continue;
+      t.pendingLocalOfferCodecs = to;
+      widened.push({ t, to, was });
+    }
+    try {
+      return await set.call(this, description);
+    } finally {
+      for (const { t, to, was } of widened) {
+        if (t.pendingLocalOfferCodecs === to) t.pendingLocalOfferCodecs = was;
+      }
+    }
+  };
+  const check = sdp.assertRemoteAnswerCodecs;
+  sdp.assertRemoteAnswerCodecs = function (remote) {
+    const offer = this.pendingLocalDescription;
+    const configured = tm.config?.codecs;
+    if (!offer || !configured) return check.call(this, remote);
+    const media = offer.media.map((m) => {
+      const supported = configured[m.kind];
+      if (!supported || m.port === 0) return m;
+      const codecs = withUnoffered(m.rtp.codecs, supported);
+      return codecs === m.rtp.codecs ? m : { ...m, rtp: { ...m.rtp, codecs } };
+    });
+    this.pendingLocalDescription = { ...offer, media };
+    try {
+      return check.call(this, remote);
+    } finally {
+      this.pendingLocalDescription = offer;
+    }
+  };
 }
 
 /**
@@ -205,6 +338,7 @@ export function keepPreferredCodecs(pc: unknown): void {
     typeof tm.planRemoteRtpCodecs !== 'function'
   )
     return;
+  answersWithUnoffered(pc, tm);
   const assign = tm.assignTransceiverCodecs;
   const refresh = tm.refreshAnswerCodecs;
   const plan = tm.planRemoteRtpCodecs;

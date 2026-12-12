@@ -3462,12 +3462,23 @@ export function cutIntoColumns(
   // what it holds cut as it is, each piece in the column it reaches down
   // the strip: its in-flow boxes, and its lines a line at a time (what is
   // out of the flow in it is laid out after it, and cut by itself)
-  for (const line of box.lines ?? []) {
+  // — and, where they went to more than one column, painted a row of
+  // each layout at a time, as the columns' own flow has them (`rowsOf`):
+  // a layout is drawn whole from its first line otherwise, and its lines
+  // in a later column with it (WPT's anchor-position-inline-004)
+  const lines = box.lines ?? [];
+  const columnOf = new Map<LineBox, number>();
+  for (const line of lines) {
     let k = 0;
     while (k + 1 < MOST_COLUMNS && topOf(k + 1) <= held(line.y) + EPS) {
       k += 1;
     }
+    columnOf.set(line, k);
     shiftLine(line, geometry.dx(k), geometry.dy(k));
+  }
+  if (new Set(columnOf.values()).size > 1) {
+    COLUMN_LINES.add(lines);
+    rowsIn(lines, (line) => columnOf.get(line));
   }
   for (const child of box.children) {
     if (child.outOfFlow || child.kind === 'text' || child.kind === 'break') {
@@ -4064,11 +4075,22 @@ function rowsOf(
   gathered: Gathered,
   lanes?: Map<Unit, LanePlace>,
 ): void {
+  rowsIn(lines, (line) => {
+    const unit = gathered.lines.get(line);
+    return unit ? (lanes?.get(unit)?.first ?? unit.group.column) : undefined;
+  });
+}
+
+/** `rowsOf`, with the column each line went to said by `columnOf`, or
+ *  none where it went to none. */
+function rowsIn(
+  lines: LineBox[],
+  columnOf: (line: LineBox) => number | undefined,
+): void {
   const byLayout = new Map<LineText['layout'], Map<number, LineText[]>>();
   for (const line of lines) {
-    const unit = gathered.lines.get(line);
-    if (!unit) continue;
-    const c = lanes?.get(unit)?.first ?? unit.group.column;
+    const c = columnOf(line);
+    if (c === undefined) continue;
     for (const text of line.texts) {
       let columns = byLayout.get(text.layout);
       if (!columns) byLayout.set(text.layout, (columns = new Map()));

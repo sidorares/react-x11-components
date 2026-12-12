@@ -620,6 +620,54 @@ test('contain: size lays a box out as though it held nothing', async () => {
   assert.deepStrictEqual(size('f'), [80, 40]);
 });
 
+test('a size-contained grid is as large as its tracks with nothing in them, and lays its items out in that', async () => {
+  // CSS Containment 2, 3.2, as Blink, Gecko and WebKit size one (WPT's
+  // contain-size-grid-002 to -006): its explicit tracks and gaps are there
+  // with no items, a `minmax()` at its narrowest at the grid's narrowest
+  // and at its widest at its widest, a track its content sizes nothing
+  // and an `auto-fill` counted against its limits; its items still size
+  // the tracks they are laid out in, and a row's percentage is of the
+  // height it came to
+  const { node } = await render(
+    '<style>body{margin:0}.g{display:inline-grid;contain:size;' +
+      'vertical-align:top;font:10px/1 monospace}</style>' +
+      '<div><div id="fixed" class="g" style="grid:50px/100px"></div></div>' +
+      '<div><div id="gaps" class="g" style="grid:40px 40px/auto 80px;' +
+      'gap:20px"></div></div>' +
+      '<div><div id="widest" class="g" style="grid:minmax(40px,60px)/' +
+      'minmax(50px,100px)"></div></div>' +
+      '<div><div id="narrowest" class="g" style="grid:minmax(40px,60px)/' +
+      'minmax(50px,100px);width:min-content;height:min-content"></div></div>' +
+      '<div><div id="repeat" class="g" style="grid:repeat(auto-fill,40px)/' +
+      'repeat(auto-fill,40px);min-width:55px;min-height:55px"></div></div>' +
+      '<div><div id="items" class="g" style="grid:auto 50px/100px auto">' +
+      '<i id="i1">X</i><i id="i2">XXXX</i><i>X</i><i>X</i></div></div>' +
+      '<div><div id="percent" class="g" style="grid:50%/200%;' +
+      'height:min-content;width:min-content"><i id="p1">XXXX</i></div></div>' +
+      '<div><div id="given" class="g" style="grid:50px/100px;' +
+      'contain-intrinsic-size:30px 20px"></div></div>',
+  );
+  const el = view(node);
+  const size = (id: string) => [boxOf(el, id).width, boxOf(el, id).height];
+  assert.deepStrictEqual(size('fixed'), [100, 50]);
+  assert.deepStrictEqual(size('gaps'), [100, 100], 'an auto column is none');
+  assert.deepStrictEqual(size('widest'), [100, 60]);
+  assert.deepStrictEqual(size('narrowest'), [50, 60]);
+  assert.deepStrictEqual(size('repeat'), [80, 80], 'two at its least');
+  assert.deepStrictEqual(size('items'), [100, 50], 'no wider for its items');
+  // which size the rows and columns they are in all the same: an `auto`
+  // column as wide as its text, past the grid, and an `auto` row as tall
+  const i2 = boxOf(el, 'i2');
+  assert.strictEqual(i2.x - boxOf(el, 'items').x, 100);
+  assert.ok(i2.width > 20, `${i2.width}`);
+  assert.strictEqual(boxOf(el, 'i1').height, 10);
+  // a row of half of nothing, stretched to nothing, whatever it holds
+  assert.deepStrictEqual(size('percent'), [0, 0]);
+  assert.strictEqual(boxOf(el, 'p1').height, 0);
+  // and its contain-intrinsic-size in place of its tracks
+  assert.deepStrictEqual(size('given'), [30, 20]);
+});
+
 test('a size-contained list box is as tall as its contain-intrinsic-size, and keeps its rows where it has none', async () => {
   // its rows are its height with no options in it, which the length takes
   // the place of under size containment, as Blink sizes one

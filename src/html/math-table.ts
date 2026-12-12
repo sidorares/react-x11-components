@@ -13,7 +13,7 @@
 import { tableBytesOf, unitsPerEmOf } from './font-tables.js';
 
 /** The constants of MathConstants, in font units, in the table's order. */
-const VALUE_NAMES = [
+export const VALUE_NAMES = [
   'mathLeading',
   'axisHeight',
   'accentBaseHeight',

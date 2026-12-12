@@ -17,6 +17,8 @@
 // the difference between a 3 ms and a 300 ms first paint on a document with
 // a framework stylesheet attached.
 import { forgivenSelector } from './forgiving.js';
+import { SVG_PROPERTIES, noteSvgSteps } from './svg-properties.js';
+import type { SvgStep } from './svg-properties.js';
 import { drawingMask, INLINE_MASK, isShapeMask } from './shape-masks.js';
 import { compile } from 'css-select';
 import * as DomUtils from 'domutils';
@@ -258,6 +260,7 @@ import {
   substitute,
   resolveIdentFunctions,
   substituteIn,
+  customReadsOf,
   validVars,
 } from './vars.js';
 import type { IfEnvironment, Registration } from './vars.js';
@@ -6149,7 +6152,16 @@ export class Cascade {
   private _attributeOf = (
     name: string,
     namespace?: string | null,
-  ): string | undefined => attributeIn(this._styling, name, namespace);
+  ): string | undefined => {
+    this._attributeRead = true;
+    return attributeIn(this._styling, name, namespace);
+  };
+  /** Whether the style being worked out read one of its element's
+   *  attributes through an `attr()`. One in a `style` attribute is no
+   *  rule's, so `readsAttribute` does not know the `data-*` attribute it
+   *  reads, which is then in no sharing key: such a style is kept for no
+   *  other element and for no later build (`_computedFor`). */
+  private _attributeRead = false;
   private _lh = false;
   /** Whether a declaration anywhere may be a `revert` or a `revert-layer`,
    *  which only then have what they roll back to kept to hand
@@ -9915,7 +9927,11 @@ export class Cascade {
           ),
           key: this._nextShareKey++,
         };
-        if (!this._running(shared.style, el) && !this._containerUnitRead) {
+        if (
+          !this._running(shared.style, el) &&
+          !this._containerUnitRead &&
+          !this._attributeRead
+        ) {
           this._sharedByMatch.set(key, shared);
         }
       }
@@ -9936,7 +9952,11 @@ export class Cascade {
         ),
         key: this._nextShareKey++,
       };
-      if (!this._running(shared.style, el) && !this._containerUnitRead) {
+      if (
+        !this._running(shared.style, el) &&
+        !this._containerUnitRead &&
+        !this._attributeRead
+      ) {
         this._shared.set(key, shared);
       }
     }
@@ -9956,8 +9976,11 @@ export class Cascade {
    * Only a style that read nothing but those is kept: none that holds a
    * length of the viewport, of the root's font, of a face or of a
    * container, which are noted on it and move apart from them; none that
-   * animates, which a timeline keeps by the element; one with transitions
-   * only for an element new to the document, which starts none; and of
+   * read an attribute through an `attr()` (`_attributeRead`), since a
+   * `data-*` one only a `style` attribute reads is in no key; none that
+   * animates, which
+   * a timeline keeps by the element; one with transitions only for an
+   * element new to the document, which starts none; and of
    * no element whose style reads its state or what it holds (`_keepsNone`).
    * `scale` and the page's scheme are in the key, as everything else a
    * style is worked out from is this cascade's.
@@ -9971,6 +9994,7 @@ export class Cascade {
     tag: string,
   ): ComputedStyle {
     this._containerUnitRead = false;
+    this._attributeRead = false;
     const timeline = this.timeline;
     const keeps =
       computedKeptOn &&
@@ -10013,6 +10037,7 @@ export class Cascade {
     if (
       keeps &&
       !this._containerUnitRead &&
+      !this._attributeRead &&
       style.animations === NO_ANIMATIONS &&
       (fresh || style.transitions === NO_TRANSITIONS) &&
       style.contentVisibility !== 'auto' &&
@@ -11435,6 +11460,8 @@ export class Cascade {
     // origin; and what they make of the element as `will-change` would
     let layers: Declaration[][] | null = null;
     let willChange = 0;
+    // and the frames of SVG's properties among them (`SvgStep`)
+    const svgSteps: SvgStep[] = [];
     if (
       style.animations === NO_ANIMATIONS ||
       !this._anyKeyframes ||
@@ -11462,6 +11489,7 @@ export class Cascade {
           own,
           style,
           samples,
+          svgSteps,
         );
         // its next frame is when what they draw next changes
         timeline.pace(el, target!, timeline.now + this._unchangedFor);
@@ -11505,6 +11533,7 @@ export class Cascade {
           own,
           under,
           sampling.samples,
+          target === 'marker' ? null : svgSteps,
         );
         unchanged = this._unchangedFor;
         layers = layers ? [...layers, ...declarations] : declarations;
@@ -11700,6 +11729,7 @@ export class Cascade {
     // which faces of the document's own families this family, weight and
     // slant ask for — known only now, with all three computed
     this._families?.note(style);
+    if (svgSteps.length && target !== 'marker') noteSvgSteps(style, svgSteps);
     return style;
   }
 
@@ -11773,6 +11803,9 @@ export class Cascade {
     own: boolean,
     base: ComputedStyle,
     samples: readonly Sample[],
+    /** Where the frames of SVG's properties are gathered, which no field
+     *  of the style holds as `getComputedStyle` reads them (`SvgStep`). */
+    svg: SvgStep[] | null = null,
   ): Declaration[][] {
     // how long from now what they draw changes by nothing anyone sees
     // (`_unchangedFor`), and how far from where a transform turns or scales
@@ -11824,6 +11857,16 @@ export class Cascade {
       )) {
         const span = spanAt(frames, progress, easing);
         const { from, to, q } = span;
+        if (svg && SVG_PROPERTIES[prop]) {
+          svg.push({
+            prop,
+            from: from?.declaration.value ?? null,
+            fromMode: from?.frame.composite ?? sample.composite ?? 'replace',
+            to: to?.declaration.value ?? null,
+            toMode: to?.frame.composite ?? sample.composite ?? 'replace',
+            q,
+          });
+        }
         // a registered custom property of a type that interpolates runs
         // as that type (`registered-mix.ts`)
         const syntax = prop.startsWith('--')
@@ -11976,7 +12019,7 @@ export class Cascade {
         }
         if (!flips && anchored) Object.assign(computed, anchored.patch);
         if (flips) {
-          const at = discrete(a, b, q);
+          const at = visibilityLike(fields[0], a, b, q) ?? discrete(a, b, q);
           for (const key of fields) computed[key] = at[key];
           const end = (at === a ? a : b) as unknown as ComputedStyle;
           Object.assign(computed, anchorsOf(fields, end));
@@ -12739,9 +12782,24 @@ export class Cascade {
       // noted for the declaration as well, since one applied again once
       // the properties have come to their initial values finds no unit
       let noted = UNIT_CYCLES.get(style);
-      const cyclic =
-        this._unitCycle(d, style.custom, !!ctx.rootElement) ??
-        (noted?.get(d.prop)?.size ? [...noted.get(d.prop)!] : null);
+      const root = !!ctx.rootElement;
+      let cyclic = this._unitCycle(d.prop, d.value, style.custom, root);
+      // what the names written say it could read, held to what it reads:
+      // an `attr()` reads what its attribute holds, and a fallback is read
+      // only where it is taken
+      if ((cyclic || ATTR_IN.test(d.value)) && style.custom) {
+        const env = this._declarationEnv(d, parentStyle);
+        const read = customReadsOf(d.value, style.custom, env);
+        cyclic = read.size
+          ? this._unitCycle(
+              d.prop,
+              [...read].map((name) => `var(${name})`).join(' '),
+              style.custom,
+              root,
+            )
+          : null;
+      }
+      cyclic ??= noted?.get(d.prop)?.size ? [...noted.get(d.prop)!] : null;
       if (cyclic) {
         if (!noted) UNIT_CYCLES.set(style, (noted = new Map()));
         let names = noted.get(d.prop);
@@ -12767,26 +12825,11 @@ export class Cascade {
       if (OFFSET_PATH_SET.has(d.prop)) computeOffsetShape(style, ctx);
       return;
     }
-    let env = hasInherit(d.value)
-      ? this._inheritEnv(parentStyle, d.prop)
-      : this._ifEnv;
-    if (ATTR_IN.test(d.value)) {
-      env = {
-        ...env,
-        attribute: this._attributeOf,
-        property: env.property ?? standardName(d.prop),
-        randomsEarly: { n: 0 },
-      };
-    }
-    if (hasRandomItem(d.value)) {
-      env = {
-        ...env,
-        property: env.property ?? standardName(d.prop),
-        randomItem: this._randomItem,
-        randomItems: { n: 0 },
-      };
-    }
-    let value = substituteIn(d.value, style.custom, env);
+    let value = substituteIn(
+      d.value,
+      style.custom,
+      this._declarationEnv(d, parentStyle),
+    );
     // after the `var()`s, so one that brings a tree-counting function in
     // counts the element that reads it and not the one that set it
     if (value !== null && hasTreeCounting(value)) value = this._counted(value);
@@ -12819,6 +12862,35 @@ export class Cascade {
     if (OFFSET_PATH_SET.has(d.prop)) computeOffsetShape(style, ctx);
   }
 
+  /** What a declaration's `var()`s, `attr()`s and the rest are
+   *  substituted in: the parent's for an `inherit()`, the element's
+   *  attributes for an `attr()`, and a count of its randoms. */
+  private _declarationEnv(
+    d: Declaration,
+    parentStyle: ComputedStyle,
+  ): IfEnvironment {
+    let env = hasInherit(d.value)
+      ? this._inheritEnv(parentStyle, d.prop)
+      : this._ifEnv;
+    if (ATTR_IN.test(d.value)) {
+      env = {
+        ...env,
+        attribute: this._attributeOf,
+        property: env.property ?? standardName(d.prop),
+        randomsEarly: { n: 0 },
+      };
+    }
+    if (hasRandomItem(d.value)) {
+      env = {
+        ...env,
+        property: env.property ?? standardName(d.prop),
+        randomItem: this._randomItem,
+        randomItems: { n: 0 },
+      };
+    }
+    return env;
+  }
+
   /**
    * The custom properties a `font-size`, a `font` or a `line-height` reads
    * that are in a cycle with it (CSS Properties and Values 1, 2.5), a
@@ -12830,7 +12902,8 @@ export class Cascade {
    * that inherits a computed value holds none of the units. Null for none.
    */
   private _unitCycle(
-    d: Declaration,
+    prop: string,
+    text: string,
     custom: CustomProps | null,
     root: boolean,
   ): string[] | null {
@@ -12841,7 +12914,7 @@ export class Cascade {
     const valueOf = (name: string): string | undefined =>
       declared?.get(name) ?? custom.get(name);
     const units =
-      d.prop === 'line-height'
+      prop === 'line-height'
         ? root
           ? LINE_CYCLE_ROOT
           : LINE_CYCLE
@@ -12907,7 +12980,7 @@ export class Cascade {
         if (value !== undefined) walk(value, seen);
       }
     };
-    walk(d.value, new Set());
+    walk(text, new Set());
     return out;
   }
 
@@ -16909,4 +16982,32 @@ export function keepComputedStyles(on: boolean): void {
 let computedReused = 0;
 export function computedStylesReused(): number {
   return computedReused;
+}
+
+/**
+ * Which end a property that goes over as `visibility` does is at, `q` of
+ * the way between two frames: `display` the end that is not `none` (CSS
+ * Display 4, 2.8), `content-visibility` the one that is not `hidden` (CSS
+ * Containment 2, 4) and `overlay` the one that is `auto` (CSS Position 4,
+ * 3.2), all the way between them, and each end itself at its end and past
+ * it; null where neither end, or both, is the one it leaves, and the value
+ * goes over at the half-way point as any discrete one does. An animation
+ * from `none` to `block` is `block` from its first moment to its last.
+ */
+function visibilityLike<T extends Record<string, unknown>>(
+  field: string,
+  a: T,
+  b: T,
+  q: number,
+): T | null {
+  const off =
+    field === 'display' || field === 'overlay'
+      ? 'none'
+      : field === 'contentVisibility'
+        ? 'hidden'
+        : undefined;
+  if (off === undefined || (a[field] === off) === (b[field] === off)) {
+    return null;
+  }
+  return q <= 0 ? a : q >= 1 ? b : a[field] === off ? b : a;
 }

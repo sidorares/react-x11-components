@@ -134,6 +134,7 @@ import {
   inFront,
   invertProjection,
   project,
+  projectRect,
   projectionAfter,
   projectionMoved,
   tangentAt,
@@ -258,6 +259,7 @@ import {
   atDensity,
   concreteSize,
   inlineDrawing,
+  noteExternalDocument,
   quotedFamilies,
   shapesMaskImage,
   svgImagePlace,
@@ -563,6 +565,14 @@ export interface PaintOptions {
    *  (`x`, `y`) and what it draws past its border box with it, under the
    *  paint's damage. Null where there is nothing to draw. */
   transitionImage?(box: Box): TransitionDraw | null;
+  /** What a frame's box draws of the document the host mounted over it:
+   *  set while a view transition of the document holds the frames, whose
+   *  mounts show nothing then, so that what the transition captures and
+   *  draws has them in it. It draws the frame's document with its
+   *  viewport's corner at (`x`, `y`), in device pixels. */
+  framePicture?(
+    box: Box,
+  ): ((ctx: PaintContext, x: number, y: number) => void) | null;
   /** Which of a scroll container's bars a page's `::-webkit-scrollbar`
    *  hides (`Cascade.scrollbarHidden`). */
   scrollbarHidden?(box: Box): { x: boolean; y: boolean };
@@ -914,7 +924,12 @@ function frontierBounds(
     inkKeptCount += 1;
     return was.reach;
   }
-  const reach = boundsOf(box, moved, null, false, false);
+  // and down from one that was laid out, as far as the blocks the layout
+  // kept in it, whose records stand: nothing in it moves after the flow,
+  // so each block under it is a frontier as much as it is. Walked with
+  // nothing held, a menu shown in a page's header walked every box of the
+  // page, the header's parent being laid out again around it.
+  const reach = boundsOf(box, moved, held, inKept, false);
   if (was === undefined) {
     KEPT_INK.set(box, {
       x: box.x,
@@ -1799,10 +1814,23 @@ export function paintDocument(
     backdrop,
     hold: held?.hold ?? null,
   };
+  // a view transition that captured the root element has all of the
+  // document in its images, which its tree draws in the top layer: the
+  // root element's box is a child of the box that stands for the initial
+  // containing block, whose flow would paint what it holds (7.4: a
+  // captured element is not rendered where it is laid out)
+  const rootCaptured =
+    !!options.captured?.size &&
+    tree.root.children.some(
+      (child) =>
+        options.captured!.has(child) && !!child.el && isRootElement(child.el),
+    );
   const paintRoot = (on: PaintContext, at: PaintOptions): void => {
     if (canvas && !options.noCanvas && !filtered) {
       paintCanvas(on, canvas, tree, { ...at, backdrop }, rootOpacity(tree));
     }
+    // but for a backdrop, which is the page under a box its image holds
+    if (rootCaptured && !options.backdrop) return;
     // the scroll containers' bars where each is in the paint order, but in
     // a backdrop, which is the page under a box
     const outer = bars;
@@ -3590,6 +3618,9 @@ function paintProjected(
     reach && outer
       ? mapRect(outer, reach.x, reach.y, reach.width, reach.height)
       : reach;
+  // nothing of it lands in the damage: the tiles would all miss, and a
+  // hero scrolled out of the viewport is not drawn again for a strip
+  if (bound && !meetsProjected(total, box, options, bound)) return;
   const tolerance = TILE_ERROR * (options.scale ?? 1);
   ctx.save();
   try {
@@ -3839,6 +3870,24 @@ function drawProjected(
     ctx.restore();
   }
   ctx.restore();
+}
+
+/** Whether any of a box drawn through `p` lands in `bound`. */
+function meetsProjected(
+  p: Projection,
+  box: Box,
+  options: PaintOptions,
+  bound: Rect,
+): boolean {
+  const own = ownBounds(box);
+  const at = projectRect(
+    p,
+    own.x + options.originX,
+    own.y + options.originY,
+    own.width,
+    own.height,
+  );
+  return at.width > 0 && at.height > 0 && meets(at, bound);
 }
 
 /** What a tile is (`tileFit`): none of the surface, or cut in two across
@@ -4826,6 +4875,9 @@ function spriteKey(
     if (id === undefined) STYLER_IDS.set(lit.styler, (id = ++stylerIds));
     selected += ` h${id}:${from}-${to}`;
   }
+  // The projection is not in it: a box drawn through one is painted on
+  // the surface as it was laid out, and the tiles are the paint's. A
+  // scroll that only changes the projection keeps the raster.
   const kind = through ? 'turned' : 'group';
   return `${kind} ${fractionX} ${fractionY} ${options.scale ?? 1} ${selected}`;
 }
@@ -7244,6 +7296,9 @@ function paintContent(
     // a canvas the host has a picture of, drawn as an image is
     else if (box.replaced === 'frame' && options.imageFor(box)) {
       paintImage(ctx, box, options);
+    } else if (box.replaced === 'frame' && options.framePicture) {
+      const draw = options.framePicture(box);
+      if (draw) paintFramePicture(ctx, box, options, draw);
     }
     const lit = options.litReplaced?.get(box);
     if (lit) paintReplacedHighlights(ctx, box, options, lit);
@@ -19639,6 +19694,30 @@ function paintImage(ctx: PaintContext, box: Box, options: PaintOptions): void {
   }
 }
 
+/** A frame's document drawn in its box (`PaintOptions.framePicture`), cut
+ *  to its content box, which is its viewport. */
+function paintFramePicture(
+  ctx: PaintContext,
+  box: Box,
+  options: PaintOptions,
+  draw: (ctx: PaintContext, x: number, y: number) => void,
+): void {
+  const x = Math.round(box.contentX + options.originX);
+  const y = Math.round(box.contentY + options.originY);
+  const w = Math.round(box.contentX + options.originX + box.contentWidth) - x;
+  const h = Math.round(box.contentY + options.originY + box.contentHeight) - y;
+  if (w <= 0 || h <= 0 || !ctx.save || !ctx.rect || !ctx.clip) return;
+  ctx.save();
+  try {
+    ctx.beginPath?.();
+    ctx.rect(x, y, w, h);
+    ctx.clip();
+    draw(ctx, x, y);
+  } finally {
+    ctx.restore!();
+  }
+}
+
 /** How far a view transition's image may be from its picture's size and
  *  still be drawn at that size (`paintTransitionImage`). */
 const SNAP_SCALED = 0.01;
@@ -19847,7 +19926,11 @@ function paintSvg(ctx: PaintContext, box: Box, options: PaintOptions): void {
       : inkColor(value, style.color);
   // a user unit is a CSS pixel, zoomed as the box's lengths are
   const scale = (options.scale ?? 1) * style.effectiveZoom;
-  const drawing = inlineDrawing(box.el);
+  let drawing = inlineDrawing(box.el);
+  // the documents its `<use>`s name an element of, an icon sprite's, asked
+  // for where they are not in, whose arrival paints the box again; one that
+  // is in for the first time makes the drawings new, which may draw it now
+  if (externalSprites(drawing, box, options)) drawing = inlineDrawing(box.el);
   const fill = paint(style.fill);
   const stroke = paint(style.stroke);
   const shapes = options.shapeStyler?.(box) ?? null;
@@ -19935,6 +20018,32 @@ function paintSvg(ctx: PaintContext, box: Box, options: PaintOptions): void {
 }
 
 const NO_CUT: DrawingCut = { x: false, y: false };
+
+/**
+ * Ask for the documents a drawing's `<use>`s name an element of by a URL of
+ * their own (`externalHref`), as images, and note each that is in for the
+ * drawing's document (`noteExternalDocument`): true where one is news. An
+ * icon sprite, `<use href="/icons.svg#arrow">`, drew nothing at all, and a
+ * page of a hundred icons drawn from one was a page of empty boxes.
+ */
+function externalSprites(
+  drawing: SvgDrawing,
+  box: Box,
+  options: PaintOptions,
+): boolean {
+  const urls = drawing.externalDocuments();
+  if (!urls.length || !box.el) return false;
+  let news = false;
+  for (const url of urls) {
+    const loaded = options.backgroundImageFor?.(url, box);
+    if (loaded?.image instanceof SvgDrawing) {
+      if (noteExternalDocument(box.el, url, loaded.image)) news = true;
+    } else if (!loaded && !options.imageFailed?.(url)) {
+      options.askImage?.(url, box);
+    }
+  }
+  return news;
+}
 
 /**
  * What draws the image layers of a drawing's elements' CSS masks
