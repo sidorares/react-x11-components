@@ -10026,7 +10026,12 @@ made from.**
 (`INHERITS_EXPLICITLY`, noted as a declaration of `inherit` is applied,
 read by `_animationReach`): a frame restyles what holds an animated element
 only where the property inherits, so `height: inherit` under a parent whose
-height ran kept the height it started at, after the end too.
+height ran kept the height it started at, after the end too. A frame
+restyles in place up to an eighth of the document, as a viewport restyle
+does (`_makeFrame`): a scroll-driven custom property on a list of 320
+reached every child, and 300 was a rebuild of every box of the page. One
+whose ink is out of the pane and that hands nothing on waits until a
+scroll brings it back.
 
 **An element taken out of the document has no transition and no
 animation left** (`_takenOut`, from the change records a refresh is told,
@@ -11071,7 +11076,20 @@ with none (`stillLiftOf`), because on macOS the document draws it a tile
 at a time, and CoreGraphics' medium interpolation resamples the whole
 surface a tile is cut from for each one, at every paint that reaches it:
 Zen Garden 219's tilted sidebar was most of every frame there, and a
-browser gives every box with a 3D transform a layer anyway. Three
+browser gives every box with a 3D transform a layer anyway. One a scroll
+or a view drives goes over the same way (`scrollLiftOf`): the document
+restyles it, and the layer takes the matrix of that restyle; it stays out
+of `_liftedTargets`, so its frames are the clock's. A part out of the
+plane is cut to the pane, and to the side of a sticky header painted
+over it (`_cutTiltedPart`): the header is as wide as the pane and meets
+its scrollbar, which a part keeps clear of, so the presenter turns the
+header down and with it every earlier part the header overlaps. Cut to
+below the header, chrome.dev's teaser cards stay on a layer while they
+pass under the site header. The cut leaves a few device pixels, so the
+padded extents the presenter tests do not meet. A live
+ancestor refuses a lift, but one whose animation a scroll drives does
+not: the stack of those cards stays live for as long as a scroll can
+still turn them. Three
 things are load-bearing. A part out of the plane is a layer of the
 window's alone (`liftableBox`'s `within`): in a parent's layer it would be
 seen in the parent's plane, which a perspective outside the parent does not
@@ -12368,7 +12386,7 @@ draws nothing, since a pinned rect is repainted at every frame and past
 three quarters of the viewport the scroll is a repaint. Docusaurus keeps
 its menu's backdrop, fixed over the viewport and hidden, in its sticky
 navbar, and every Docusaurus page repainted its whole pane at each notch
-of the wheel. **The scroll keys are `<Html>`'s root's**, since clicking a
+of the wheel. What is told is what of that ink the viewport shows. **The scroll keys are `<Html>`'s root's**, since clicking a
 document focuses it and core runs `defaultKeyDown` on the focused node
 alone: `scrollForKey` chains from the focused link or the last press out
 to the pane. And **a container's bars are painted at its place in the
@@ -12421,7 +12439,9 @@ told as a change of `-rx-scroll-marker`, an attribute nothing has, which
 new that moves what a group's targets are scrolled to without one of those
 calls `_noteScrollMarkers`**, or a link stays lit for a section that has
 gone. It is gated on a rule that tests one of the three
-(`Cascade.markerSensitive`), so a page with none walks nothing.
+(`Cascade.markerSensitive`), so a page with none walks nothing. The ids a
+fragment names are indexed once a tree, each hash link keeps the element
+it named, and a pass that moved nothing the markers read leaves them.
 
 **`float` and `clear` of `inline-start` and `inline-end` keep the keyword
 for a page and the side for layout** (CSS Logical Properties 1, 2.1):

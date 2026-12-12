@@ -526,6 +526,7 @@ import {
   shadowLiftOf,
   shadowPartOf,
   shadowsCovered,
+  scrollLiftOf,
   stillLiftOf,
 } from './sprites.js';
 import type {
@@ -5883,6 +5884,13 @@ export class HtmlViewNode extends Node {
     if (!tree || !viewport) return null;
     if (hasFixedBackground(tree)) return [viewport];
     const out: Rect[] = [];
+    // what of a pinned rect the viewport shows: ink a 3D transform threw
+    // past it is no part of what the copy drags, and a pin larger than
+    // the viewport made every scroll a repaint
+    const pin = (rect: Rect): void => {
+      const cut = rectWithin(rect, viewport);
+      if (cut) out.push(cut);
+    };
     // laid out against the viewport at the document's top, and drawn at the
     // viewport (`atViewport`) — but for one that draws nothing, which the
     // copy drags nothing of. A pinned rect costs more than its area: core
@@ -5897,7 +5905,7 @@ export class HtmlViewNode extends Node {
       if (!(box.boundsWidth > 0 && box.boundsHeight > 0)) continue;
       const ink = drawnInkOf(box);
       if (!ink) continue;
-      out.push({
+      pin({
         x: viewport.x + ink.x,
         y: viewport.y + ink.y,
         width: ink.width,
@@ -5913,10 +5921,10 @@ export class HtmlViewNode extends Node {
     // copy put where it lands as it is caught or let go.
     if (VIEWPORT_STICKY.has(tree)) {
       this._followViewport();
-      out.push(...this._stuckDrawn);
+      for (const rect of this._stuckDrawn) pin(rect);
       for (const rect of this._heldRects(tree)) {
         if (!this._stuckDrawn.some((was) => sameRect(was, rect))) {
-          out.push(rect);
+          pin(rect);
         }
       }
     }
@@ -5925,10 +5933,10 @@ export class HtmlViewNode extends Node {
     // it was drawn, and where it is drawn now.
     if (tree.anchors && anchorScrollsOf(tree.root).size) {
       this._followViewport();
-      out.push(...this._anchoredDrawn);
+      for (const rect of this._anchoredDrawn) pin(rect);
       for (const rect of this._anchoredRects(tree)) {
         if (!this._anchoredDrawn.some((was) => sameRect(was, rect))) {
-          out.push(rect);
+          pin(rect);
         }
       }
     }
@@ -14806,6 +14814,19 @@ export class HtmlViewNode extends Node {
         if (!gens) by.set(around.el, (gens = {}));
         gens[around.pseudo] = (gens[around.pseudo] ?? 0) + 1;
       }
+      // a part a scroll drives is restyled here, and the layer takes the
+      // matrix of that restyle: kept by the stamp it had, the offer would
+      // hold the last one
+      const driven = box.el ?? GENERATED_FROM.get(box);
+      const which: Pseudo =
+        box.pseudo === 'before' || box.pseudo === 'after' ? box.pseudo : '';
+      if (driven && this._timeline.drivenByScroll(driven, which)) {
+        reoffer = true;
+        const by = carriedChange(was, style) ? this._partMoves : this._partGens;
+        let gens = by.get(driven);
+        if (!gens) by.set(driven, (gens = {}));
+        gens[which] = (gens[which] ?? 0) + 1;
+      }
       if (
         (box.el && moving.has(box.el) && box.kind !== 'text') ||
         movingBoxes.has(box)
@@ -15038,10 +15059,26 @@ export class HtmlViewNode extends Node {
    * keeps nothing (`_markers`).
    */
   private _markers = new Set<Element>();
+  /** Where the document was when the markers were last worked out: a
+   *  scroll that moved nothing they read leaves them as they were. */
+  private _markersAt = '';
+  /** Each hash link's target, by the href and the tree it was found in. */
+  private readonly _markerTargets = new WeakMap<
+    Element,
+    { href: string; at: number; target: Element | null }
+  >();
   private _noteScrollMarkers(): void {
     const tree = this._tree;
     if (!tree) return;
     if (!this._cascade?.markerSensitive && !this._markers.size) return;
+    const viewport = this._viewportInDocument();
+    const at = `${treeGeneration()}:${this._geometry}:${
+      viewport
+        ? `${viewport.x},${viewport.y},${viewport.width},${viewport.height}`
+        : ''
+    }:${this._documentWidth},${this._documentHeight}`;
+    if (at === this._markersAt && this._markers.size) return;
+    this._markersAt = at;
     const groups = this._cascade?.markerSensitive
       ? scrollTargetGroups(tree.root)
       : [];
@@ -15049,21 +15086,31 @@ export class HtmlViewNode extends Node {
     const document = this._source.document;
     const page = (this._props().baseUrl ?? '').split('#')[0]!;
     const base = this._urls.base ?? page;
+    const generation = treeGeneration();
     const targetOf = (link: Element): Element | null => {
       const href = (link.attribs.href ?? '').trim();
-      const hash = href.indexOf('#');
-      if (hash < 0) return null;
-      if (hash > 0) {
-        // a link to this document by its address, with a fragment
-        const to = base ? resolveUrl(href.slice(0, hash), base) : null;
-        if (!to || to.split('#')[0] !== page) return null;
+      const kept = this._markerTargets.get(link);
+      if (kept && kept.href === href && kept.at === generation) {
+        return kept.target;
       }
-      return indicatedElement(document, href.slice(hash + 1));
+      const hash = href.indexOf('#');
+      let target: Element | null = null;
+      if (hash >= 0) {
+        let ours = true;
+        if (hash > 0) {
+          // a link to this document by its address, with a fragment
+          const to = base ? resolveUrl(href.slice(0, hash), base) : null;
+          ours = !!to && to.split('#')[0] === page;
+        }
+        if (ours) target = indicatedElement(document, href.slice(hash + 1));
+      }
+      this._markerTargets.set(link, { href, at: generation, target });
+      return target;
     };
     const first = this._firstBoxesOf(tree);
     const geometry: MarkerGeometry = {
       boxOf: (el) => first.get(el) ?? null,
-      viewport: this._viewportInDocument(),
+      viewport,
       documentWidth: this._documentWidth,
       documentHeight: this._documentHeight,
     };
@@ -15965,13 +16012,33 @@ export class HtmlViewNode extends Node {
       width: Math.ceil(r.width) + 1,
       height: Math.ceil(r.height) + 1,
     });
-    if (inks.length > 6) {
-      let all = inks[0];
-      for (const r of inks) all = unionRect(all, r);
-      this.invalidate(false, place(all), reason);
+    // what of each is on the window: a restyle of a box the pane has
+    // scrolled past is no claim of the whole document, which a scroll
+    // blit's ledger takes as a repaint of the window
+    const window = this.root?.abs;
+    const shown =
+      window && window.height > 0
+        ? {
+            x: window.x,
+            y: window.y,
+            width: window.width,
+            height: window.height,
+          }
+        : null;
+    const clipped: Rect[] = [];
+    for (const r of inks) {
+      const placed = place(r);
+      const cut = shown ? rectWithin(placed, shown) : placed;
+      if (cut) clipped.push(cut);
+    }
+    if (!clipped.length) return;
+    if (clipped.length > 6) {
+      let all = clipped[0];
+      for (const r of clipped) all = unionRect(all, r);
+      this.invalidate(false, all, reason);
       return;
     }
-    for (const r of inks) this.invalidate(false, place(r), reason);
+    for (const r of clipped) this.invalidate(false, r, reason);
   }
 
   /**
@@ -17094,6 +17161,8 @@ export class HtmlViewNode extends Node {
     const markers = new Set<Element>();
     let generated = false;
     if (!this._animating()) return { reach, generated, markers };
+    const shown = this._viewportInDocument();
+    const first = shown ? this._firstBoxesOf(tree) : null;
     for (const {
       el,
       inherits,
@@ -17120,6 +17189,28 @@ export class HtmlViewNode extends Node {
       }
       if (!notDue && !this._timeline.due(element)) continue;
       if (targets.includes('marker')) markers.add(element);
+      // one whose ink is out of the viewport and that hands nothing on
+      // changes nothing anyone sees: a hero scrolled past is restyled
+      // again when a scroll brings it back (`restyleScrolled`)
+      if (shown && !inherits && first) {
+        const box = first.get(element);
+        if (
+          box &&
+          box.boundsX !== Infinity &&
+          !drawnAtViewport(box) &&
+          !rectWithin(
+            {
+              x: box.boundsX,
+              y: box.boundsY,
+              width: box.boundsWidth,
+              height: box.boundsHeight,
+            },
+            shown,
+          )
+        ) {
+          continue;
+        }
+      }
       generated ||= pseudo;
       // and, where what changes is not inherited, the children that take
       // a property of theirs as `inherit` (`INHERITS_EXPLICITLY`), down
@@ -17494,7 +17585,29 @@ export class HtmlViewNode extends Node {
     // no animation of its own is moving: still, and drawn by the render
     // server through its whole matrix (`stillLiftOf`)
     for (const box of tilted) {
-      const lift = stillLiftOf(host, box);
+      if (viewport && !drawnAtViewport(box)) {
+        const shown = {
+          x: viewport.x - this.abs.x,
+          y: viewport.y - this.abs.y,
+          width: viewport.width,
+          height: viewport.height,
+        };
+        const ink = {
+          x: box.boundsX,
+          y: box.boundsY,
+          width: box.boundsWidth,
+          height: box.boundsHeight,
+        };
+        // one scrolled out of the viewport is drawn by nobody, and a
+        // layer of it is a raster kept for nothing
+        if (
+          box.boundsX !== Infinity &&
+          !rectWithin(ink, shown)
+        ) {
+          continue;
+        }
+      }
+      const lift = stillLiftOf(host, box) ?? scrollLiftOf(host, box);
       if (lift) lifts.push(lift);
     }
     // and each canvas whose frames are in a layer surface, which shows
@@ -17648,6 +17761,46 @@ export class HtmlViewNode extends Node {
         room -= 1;
       }
     }
+    // A part out of the plane is cut to the pane that shows it, and to the
+    // side of a sticky header painted over it: the header is as wide as the
+    // pane and meets its scrollbar, which a part keeps clear of, so the
+    // presenter turns the header down and with it every earlier part the
+    // header overlaps. Cut to below the header, the card's layer and the
+    // header in the bitmap do not meet, and the card stays on its layer.
+    // chrome.dev's teaser cards were drawn a tile at a time for as long as
+    // they passed under the site header.
+    const uncut: {
+      part: Part;
+      clip: Rect | null;
+      clipRadius: number;
+      over: Rect;
+      extent: Rect;
+    }[] = [];
+    if (viewport) {
+      const shown = {
+        x: viewport.x - this.abs.x,
+        y: viewport.y - this.abs.y,
+        width: viewport.width,
+        height: viewport.height,
+      };
+      for (const entry of made) {
+        if (
+          entry.parent ||
+          entry.part.atViewport ||
+          entry.part.transform.length !== 16
+        ) {
+          continue;
+        }
+        uncut.push({
+          part: entry.part,
+          clip: entry.part.clip,
+          clipRadius: entry.part.clipRadius,
+          over: entry.part.over,
+          extent: entry.part.extent,
+        });
+        this._cutTiltedPart(entry.part, shown);
+      }
+    }
     // What the document paints after a part, asked from the last painted
     // to the first: those it keeps are layers over the ones before them,
     // and the presenter takes the earlier ones off their layers in the
@@ -17735,6 +17888,12 @@ export class HtmlViewNode extends Node {
         describeShadows(part, key, this.abs.x, this.abs.y, now),
       );
     }
+    for (const was of uncut) {
+      was.part.clip = was.clip;
+      was.part.clipRadius = was.clipRadius;
+      was.part.over = was.over;
+      was.part.extent = was.extent;
+    }
     return out;
   }
 
@@ -17821,8 +17980,10 @@ export class HtmlViewNode extends Node {
     this._lifted = next;
     this._liftedTargets = new Map();
     for (const { el, pseudo, clocked } of next.values()) {
-      // a clocked part's animation stays on the document's clock
-      if (clocked) continue;
+      // a clocked part's animation stays on the document's clock, and so
+      // does one a scroll drives: its time is the scroll's, which no
+      // layer has
+      if (clocked || this._timeline.drivenByScroll(el, pseudo)) continue;
       let lifted = this._liftedTargets.get(el);
       if (!lifted) this._liftedTargets.set(el, (lifted = new Set()));
       lifted.add(pseudo);
@@ -17910,6 +18071,67 @@ export class HtmlViewNode extends Node {
     } finally {
       this._followingLifted = false;
     }
+  }
+
+  /** Cut a part out of the plane to `shown`, the pane in the document's
+   *  coordinates, and to the largest rectangle of that which no later
+   *  coverer meets where the coverer takes an edge of it. */
+  private _cutTiltedPart(part: Part, shown: Rect): void {
+    // `clip` and `extent` are in the space of the part's translation;
+    // `over` is in the document's. The pane and the coverers are asked
+    // in the document's.
+    const ox = part.over.x - part.extent.x;
+    const oy = part.over.y - part.extent.y;
+    const toDoc = (r: Rect): Rect => ({
+      x: r.x + ox,
+      y: r.y + oy,
+      width: r.width,
+      height: r.height,
+    });
+    const fromDoc = (r: Rect): Rect => ({
+      x: r.x - ox,
+      y: r.y - oy,
+      width: r.width,
+      height: r.height,
+    });
+    const start = part.clip
+      ? rectWithin(toDoc(part.clip), shown)
+      : rectWithin(part.over, shown);
+    if (!start) {
+      const empty = { x: shown.x, y: shown.y, width: 0, height: 0 };
+      part.clip = fromDoc(empty);
+      part.clipRadius = 0;
+      part.over = empty;
+      part.extent = fromDoc(empty);
+      return;
+    }
+    let clip = start;
+    for (let n = 0; n < 4; n += 1) {
+      const over = coverersAfter(part.lift.box, clip, part.fixedOver);
+      if (!over?.length) break;
+      let cut = false;
+      for (const box of over) {
+        const ink = this._inkOf(box, true);
+        // the presenter pads a part's reach out to whole pixels and two
+        // device pixels past that for antialiasing, so a clip that only
+        // meets the header at an edge still overlaps it there
+        const padded = ink && {
+          x: ink.x - 4,
+          y: ink.y - 4,
+          width: ink.width + 8,
+          height: ink.height + 8,
+        };
+        const next = padded && cutAway(clip, padded);
+        if (!next || sameRect(next, clip)) continue;
+        clip = next;
+        cut = true;
+      }
+      if (!cut) break;
+    }
+    part.clip = fromDoc(clip);
+    part.clipRadius = 0;
+    part.over = clip;
+    part.extent = rectWithin(part.extent, fromDoc(clip)) ?? fromDoc(clip);
   }
 
   /** The boxes `tree` turns out of the plane, an element's or a
@@ -18072,15 +18294,23 @@ export class HtmlViewNode extends Node {
     // them, which decides what their animations owe the page
     this._timeline.framing = true;
     try {
-      if (
-        reach.size &&
-        !this._restyleInPlace(
-          reach,
-          (el) => this._timeline.isLive(el),
-          generated ? HOVER_PSEUDO_GENERATED : HOVER_PSEUDO_NONE,
-        )
-      ) {
-        this._rebuildFrame(reach);
+      if (reach.size) {
+        // an eighth of the document, as a viewport restyle already takes:
+        // a scroll-driven animation of a custom property reaches what
+        // inherits it, and 300 was a rebuild of every box of the page
+        const limit = Math.max(HOVER_RESTYLE_LIMIT, tree.styles.size >> 3);
+        const grown = withDescendants(reach, limit);
+        if (
+          !this._restyleInPlace(
+            grown ?? EMPTY_SET,
+            (el) => this._timeline.isLive(el),
+            generated ? HOVER_PSEUDO_GENERATED : HOVER_PSEUDO_NONE,
+            limit,
+            grown ? null : reach,
+          )
+        ) {
+          this._rebuildFrame(reach);
+        }
       }
       // an animated marker is drawn in its item's box, built again
       if (markers.size) this._invalidate(Stale.Boxes, markers, true, markers);
@@ -19849,7 +20079,10 @@ export class HtmlViewNode extends Node {
       // a restyle in place takes, followed down from them: a `:has()` that
       // anchors at the root puts the root among them for a change to a
       // `<script>` in the head (`_restyleInPlace`'s `from`)
-      const reach = withDescendants(scope.own, HOVER_RESTYLE_LIMIT);
+      const limit = this._tree
+        ? Math.max(HOVER_RESTYLE_LIMIT, this._tree.styles.size >> 3)
+        : HOVER_RESTYLE_LIMIT;
+      const reach = withDescendants(scope.own, limit);
       // what is laid out apart from all around it is built again and
       // repainted where it was and is (`_rebuildFrame`), where it cannot
       // be restyled here
@@ -19863,7 +20096,7 @@ export class HtmlViewNode extends Node {
           reach ?? EMPTY_SET,
           (el) => scope.own.has(el),
           scope.pseudo,
-          HOVER_RESTYLE_LIMIT,
+          limit,
           reach ? null : scope.own,
           // a box's lengths, and not a text's size: a root's is every
           // `rem`'s, which a build follows (`_rootMoved`)
@@ -25942,6 +26175,59 @@ function unionRect(a: Rect, b: Rect): Rect {
     width: Math.max(a.x + a.width, b.x + b.width) - x,
     height: Math.max(a.y + a.height, b.y + b.height) - y,
   };
+}
+
+/** The largest piece of `rect` that `cover` does not meet, where `cover`
+ *  takes an edge of it. Null where `cover` sits in the middle and no one
+ *  rectangle is left, and `rect` itself where they do not meet. */
+function cutAway(rect: Rect, cover: Rect): Rect | null {
+  if (!rectWithin(rect, cover)) return rect;
+  const pieces: Rect[] = [];
+  if (cover.y > rect.y) {
+    pieces.push({
+      x: rect.x,
+      y: rect.y,
+      width: rect.width,
+      height: cover.y - rect.y,
+    });
+  }
+  const coverBottom = cover.y + cover.height;
+  const rectBottom = rect.y + rect.height;
+  if (coverBottom < rectBottom) {
+    pieces.push({
+      x: rect.x,
+      y: coverBottom,
+      width: rect.width,
+      height: rectBottom - coverBottom,
+    });
+  }
+  if (cover.x > rect.x) {
+    pieces.push({
+      x: rect.x,
+      y: rect.y,
+      width: cover.x - rect.x,
+      height: rect.height,
+    });
+  }
+  const coverRight = cover.x + cover.width;
+  const rectRight = rect.x + rect.width;
+  if (coverRight < rectRight) {
+    pieces.push({
+      x: coverRight,
+      y: rect.y,
+      width: rectRight - coverRight,
+      height: rect.height,
+    });
+  }
+  let best: Rect | null = null;
+  for (const piece of pieces) {
+    if (!(piece.width > 0 && piece.height > 0)) continue;
+    if (rectWithin(piece, cover)) continue;
+    if (!best || piece.width * piece.height > best.width * best.height) {
+      best = piece;
+    }
+  }
+  return best;
 }
 
 function textOf(el: Element): string {
