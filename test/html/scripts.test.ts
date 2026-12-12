@@ -5643,6 +5643,39 @@ test("a worker's navigator.locks are its page's: the two contend for one lock, a
   );
 });
 
+test("navigator.locks is an accessor of the navigator's interface, each navigator's own LockManager, and a removed frame's refuses before it reads a name", async () => {
+  // WPT's web-locks/secure-context and idlharness: `locks` was the
+  // navigator's own property; and non-fully-active, where a removed
+  // frame's lock manager granted what it was asked
+  const doc = await hosted(
+    '<p id="out"></p><script>' +
+      'onload = function () {' +
+      '  var r = [], d = Object.getOwnPropertyDescriptor(Navigator.prototype, "locks");' +
+      '  r.push(Object.prototype.hasOwnProperty.call(navigator, "locks"), typeof d.get, d.enumerable);' +
+      '  r.push(["request", "query"].map(function (k) { return Object.getOwnPropertyDescriptor(LockManager.prototype, k).enumerable; }).join());' +
+      '  r.push(navigator.locks === navigator.locks, navigator.locks instanceof LockManager);' +
+      '  try { d.get.call({}); r.push("read"); } catch (e) { r.push(e.name); }' +
+      '  var f = document.body.appendChild(document.createElement("iframe"));' +
+      '  var locks = f.contentWindow.navigator.locks;' +
+      '  r.push(locks !== navigator.locks);' +
+      '  f.remove();' +
+      '  function said(p) { return p.then(function () { return "ran"; }, function (e) { return e.name; }); }' +
+      '  Promise.all([' +
+      '    said(locks.request("foo", function () {})),' +
+      '    said(locks.request("-", function () {})),' +
+      '    said(locks.query()),' +
+      '    navigator.locks.query().then(function (q) { return typeof q.held; })' +
+      '  ]).then(function (a) { r.push(a.join()); document.getElementById("out").textContent = r.join("|"); });' +
+      '};' +
+      '</script>',
+  );
+  assert.equal(
+    await settled(doc, 'out', (t) => t !== ''),
+    'false|function|true|true,true|true|true|TypeError|true|InvalidStateError,InvalidStateError,InvalidStateError,object',
+    doc.logs.join('\n'),
+  );
+});
+
 test('an XMLHttpRequest aborted while its body arrives fires abort, one whose body is lost fires error, and neither leaves a rejection', async () => {
   // Google's sign-in page aborts a request whose body is on the way, and
   // the body's read rejected with nothing to catch it
