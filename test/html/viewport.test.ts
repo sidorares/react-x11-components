@@ -1094,6 +1094,38 @@ test('what draws nothing inside a sticky box or a fixed one is no part of what t
   );
 });
 
+test('a sticky box whose ink a 3D transform throws past the viewport is pinned only where the viewport shows it', async () => {
+  // chrome.dev's hero is stuck at the top and turns decorations out of the
+  // plane; their ink reached past the pane, and every scroll of it was a
+  // repaint of the window
+  const { el } = await renderScrolled(
+    '<style>body{margin:0}#hero{position:sticky;top:0;height:180px;' +
+      'background:#00f;perspective:400px}' +
+      '#tilt{width:80px;height:80px;background:#f00;' +
+      'transform:rotateY(50deg) translateZ(80px)}' +
+      '</style><div id="hero"><div id="tilt"></div></div>' +
+      '<div style="height:2000px"></div>',
+    200,
+  );
+  await act(async () => paneOf(el).scrollTo(40));
+  const rects = (
+    el as unknown as { viewportFixedRects(): FixedRect[] | null }
+  ).viewportFixedRects();
+  assert.ok(rects?.length, 'the hero is pinned');
+  const pane = (
+    paneOf(el) as unknown as { contentBox(): FixedRect }
+  ).contentBox();
+  for (const rect of rects) {
+    assert.ok(
+      rect.x >= pane.x &&
+        rect.y >= pane.y &&
+        rect.x + rect.width <= pane.x + pane.width + 1 &&
+        rect.y + rect.height <= pane.y + pane.height + 1,
+      `pinned inside the viewport: ${JSON.stringify({ rects, pane })}`,
+    );
+  }
+});
+
 test('a sticky box keeps inside its containing block by its own margins, not by those its children take through its edges', async () => {
   // github.blog's contents list ends on an item whose 64px bottom margin
   // collapses through the list's foot: held by that margin, it stopped

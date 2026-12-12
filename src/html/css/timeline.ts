@@ -1120,6 +1120,13 @@ export class AnimationTimeline {
     return this._targets.has(el) || this._transitions.has(el);
   }
 
+  /** Whether an animation of an element's, or of a pseudo-element's,
+   *  runs on a scroll's or a view's timeline, whose time is the scroll's
+   *  and no clock's. */
+  drivenByScroll(el: object, pseudo = ''): boolean {
+    return !!this._targets.get(el)?.get(pseudo)?.scrolled;
+  }
+
   /** Whether an animation of an element's, or of a pseudo-element of its,
    *  changes as time passes — of `pseudo`'s alone where it is given, ''
    *  for the element's own. */

@@ -134,6 +134,7 @@ import {
   inFront,
   invertProjection,
   project,
+  projectRect,
   projectionAfter,
   projectionMoved,
   tangentAt,
@@ -3617,6 +3618,9 @@ function paintProjected(
     reach && outer
       ? mapRect(outer, reach.x, reach.y, reach.width, reach.height)
       : reach;
+  // nothing of it lands in the damage: the tiles would all miss, and a
+  // hero scrolled out of the viewport is not drawn again for a strip
+  if (bound && !meetsProjected(total, box, options, bound)) return;
   const tolerance = TILE_ERROR * (options.scale ?? 1);
   ctx.save();
   try {
@@ -3866,6 +3870,24 @@ function drawProjected(
     ctx.restore();
   }
   ctx.restore();
+}
+
+/** Whether any of a box drawn through `p` lands in `bound`. */
+function meetsProjected(
+  p: Projection,
+  box: Box,
+  options: PaintOptions,
+  bound: Rect,
+): boolean {
+  const own = ownBounds(box);
+  const at = projectRect(
+    p,
+    own.x + options.originX,
+    own.y + options.originY,
+    own.width,
+    own.height,
+  );
+  return at.width > 0 && at.height > 0 && meets(at, bound);
 }
 
 /** What a tile is (`tileFit`): none of the surface, or cut in two across
@@ -4853,6 +4875,9 @@ function spriteKey(
     if (id === undefined) STYLER_IDS.set(lit.styler, (id = ++stylerIds));
     selected += ` h${id}:${from}-${to}`;
   }
+  // The projection is not in it: a box drawn through one is painted on
+  // the surface as it was laid out, and the tiles are the paint's. A
+  // scroll that only changes the projection keeps the raster.
   const kind = through ? 'turned' : 'group';
   return `${kind} ${fractionX} ${fractionY} ${options.scale ?? 1} ${selected}`;
 }

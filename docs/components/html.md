@@ -8647,7 +8647,15 @@ A `::before`'s and an `::after`'s animations run; a marker's, a first letter's
 and a first line's are drawn at rest, as below.
 
 A frame restyles the elements an animation is under way on, and what they hold
-where it animates an inherited property.
+where it animates an inherited property — up to an eighth of the document, as
+a viewport restyle already takes, past which the build of all of it costs
+less. One whose ink is out of the pane and that hands nothing on waits until a
+scroll brings it back.
+A box turned out of the plane is offered as a layer cut to the pane, and to
+below a sticky header painted over it, so the header can stay in the bitmap
+and the card stay on its layer while it passes under the header. The cut
+leaves a few device pixels, so the padded extents a layer is tested at do
+not meet.
 Where all it changes is what a hover may change in place — a colour, an
 opacity, a visibility, a transform, a `z-index` — it repaints their ink and
 nothing else, an element's box and a `::before`'s or an `::after`'s alike.
@@ -8947,6 +8955,11 @@ perspective shows it, as a part with no animation: the document draws such a
 box a tile at a time through its perspective at every paint that reaches it,
 and the render server draws the layer through the whole matrix on the GPU — as
 a browser gives every box with a 3D transform a layer of its own.
+One a scroll or a view drives goes on a layer the same way: the document
+restyles it at each scroll, and the layer takes the matrix of that restyle,
+its raster kept while all that changed is the transform or the opacity. One
+whose animation sets what a layer cannot carry paints the layer again at each
+frame, rather than tiling the projection.
 Zen Garden 219 tilts its sidebar `rotateY(40deg)` in a `perspective: 1000px`,
 and the marquees inside it repaint it at every frame.
 Not where a corner of the box goes behind the viewer, at rest or on the way,
@@ -11518,6 +11531,8 @@ A fixed box that draws nothing — faded to nothing, or hidden with nothing in
 it shown — is left out, since the copy drags nothing of it: GitHub's page-load
 bar, fixed across the top of every page at `opacity: 0`, made every scroll
 under a contents list stuck at `top: 0` a repaint.
+What of a pinned rect the viewport shows is what is told: ink a 3D transform
+threw past the viewport is no part of what the copy drags.
 A form control in a fixed box has its widget kept there too, by a position the
 component registers with core (`registerPosition`), which moves it with the
 box in the frame the pane scrolls, as core keeps a sticky header; the widget
@@ -11949,7 +11964,9 @@ more than half a scrollport behind.
 The view works it out after each layout and each scroll, the pane's
 included, and tells a change as one of `-rx-scroll-marker`, an attribute
 nothing has (`noteScrollMarkers`), and only a document with a rule that
-tests one of the three pays for it.
+tests one of the three pays for it. The ids and the names a fragment finds
+are indexed once a tree, each hash link keeps the element it named, and a
+scroll that moved nothing the markers read leaves them as they were.
 Not here: the scroller's current scroll target, so a link pressed is active
 where its target ends up rather than at once, a smooth scroll's eventual
 place, and the axes of a vertical writing mode, which are read as the page

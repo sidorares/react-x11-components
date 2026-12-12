@@ -1024,16 +1024,9 @@ export function indicatedElement(
   fragment: string,
 ): Element | null {
   if (!fragment) return null;
-  const find = (name: string): Element | null => {
-    let anchor: Element | null = null;
-    for (const el of elementsIn(document)) {
-      if (attr(el, 'id') === name) return el;
-      if (!anchor && tagOf(el) === 'a' && attr(el, 'name') === name) {
-        anchor = el;
-      }
-    }
-    return anchor;
-  };
+  const index = indicatedIndex(document);
+  const find = (name: string): Element | null =>
+    index.ids.get(name) ?? index.names.get(name) ?? null;
   const found = find(fragment);
   if (found) return found;
   let decoded: string;
@@ -1044,6 +1037,38 @@ export function indicatedElement(
   }
   return decoded === fragment ? null : find(decoded);
 }
+
+/** A document's ids, and the names of its `<a>`s, as `indicatedElement`
+ *  looks them up: one walk of it, the first time a fragment is asked for
+ *  after the tree moved (`treeGeneration`). A table of contents of a
+ *  hundred links asked this of every link at every scroll, and each ask
+ *  walked the document. */
+function indicatedIndex(document: AnyNode): {
+  ids: Map<string, Element>;
+  names: Map<string, Element>;
+} {
+  let kept = INDICATED.get(document);
+  const at = treeGeneration();
+  if (kept && kept.at === at) return kept;
+  const ids = new Map<string, Element>();
+  const names = new Map<string, Element>();
+  for (const el of elementsIn(document)) {
+    const id = attr(el, 'id');
+    if (id && !ids.has(id)) ids.set(id, el);
+    if (tagOf(el) === 'a') {
+      const name = attr(el, 'name');
+      if (name && !names.has(name)) names.set(name, el);
+    }
+  }
+  kept = { at, ids, names };
+  INDICATED.set(document, kept);
+  return kept;
+}
+
+const INDICATED = new WeakMap<
+  object,
+  { at: number; ids: Map<string, Element>; names: Map<string, Element> }
+>();
 
 // --- shadow trees ------------------------------------------------------------
 //
