@@ -521,6 +521,86 @@ test('nothing of the host is reachable from a page', async () => {
   );
 });
 
+test('nothing of the host is reachable from a scheduled task or a yield’s continuation, the scheduling state the host carries for them included', async () => {
+  // what `scheduler.yield()` inherits rides the host's AsyncLocalStorage
+  // (`schedulingStore`), which on Node 20 and 22 is written onto each of
+  // the page's promises as a symbol-keyed property: so from inside a task
+  // and a continuation, the promises there, their symbols' values, the
+  // scheduler, a controller and its signal are walked, and every object's
+  // `constructor.constructor` asked for `process`. The control is the walk
+  // itself: it reaches the page's own `Function`, which answers, and a
+  // symbol-keyed value is a primitive or the page's
+  const doc = await hosted(
+    '<p id="out"></p>' +
+      '<script>' +
+      'var bad = [], walked = 0, symbols = 0, seen = new Set();' +
+      'function isObject(v) { return v !== null && (typeof v === "object" || typeof v === "function"); }' +
+      'function check(v, path) {' +
+      '  if (!isObject(v) || seen.has(v) || v === globalThis) return false;' +
+      '  seen.add(v); walked++;' +
+      '  var made; try { made = v.constructor && v.constructor.constructor; } catch (e) { return true; }' +
+      '  if (typeof made === "function") {' +
+      '    var t; try { t = made("return typeof process")(); } catch (e) { t = "threw"; }' +
+      '    if (t !== "undefined" && t !== "threw") bad.push(path + ":" + t);' +
+      '  }' +
+      '  return true;' +
+      '}' +
+      'function walk(root, path, depth) {' +
+      '  if (!check(root, path) || depth === 0) return;' +
+      '  var keys; try { keys = Reflect.ownKeys(root); } catch (e) { return; }' +
+      '  for (var i = 0; i < keys.length; i++) {' +
+      '    var k = keys[i], d; try { d = Object.getOwnPropertyDescriptor(root, k); } catch (e) { continue; }' +
+      '    if (!d) continue;' +
+      '    if (typeof k === "symbol" && "value" in d) {' +
+      '      symbols++;' +
+      '      if (isObject(d.value)) walk(d.value, path + "[symbol]", depth);' +
+      '    }' +
+      '    var name = path + "." + String(k);' +
+      '    if ("value" in d) walk(d.value, name, depth - 1);' +
+      '    if (d.get) walk(d.get, name + "/get", depth - 1);' +
+      '    if (d.set) walk(d.set, name + "/set", depth - 1);' +
+      '  }' +
+      '  walk(Object.getPrototypeOf(root), path + ".__proto__", depth - 1);' +
+      '}' +
+      'var controller = new TaskController({ priority: "background" });' +
+      'var roots = [["scheduler", scheduler], ["TaskController", TaskController], ["TaskSignal", TaskSignal],' +
+      '  ["controller", controller], ["signal", controller.signal]];' +
+      'var posted = scheduler.postTask(async function () {' +
+      '  roots.push(["task", [arguments, Promise.resolve(1), (async function () {})()]]);' +
+      '  var yielded = scheduler.yield();' +
+      '  roots.push(["yield", yielded]);' +
+      '  await yielded;' +
+      '  roots.push(["continuation", [arguments, Promise.resolve(2), (async function () {})(), Promise.resolve().then(function () {})]]);' +
+      '}, { signal: controller.signal });' +
+      'roots.push(["posted", posted]);' +
+      'posted.then(function () {' +
+      '  roots.forEach(function (root) { walk(root[1], root[0], 4); });' +
+      // the control: the page's own Function, which the walk reaches
+      '  var control = (function () {}).constructor("return typeof process")();' +
+      '  document.getElementById("out").textContent =' +
+      '    JSON.stringify({ bad: bad, reached: walked > 100, control: control, roots: roots.map(function (r) { return r[0]; }) });' +
+      '});' +
+      '</script>',
+  );
+  await waitFor(() => assert.notEqual(doc.text('out'), ''));
+  assert.deepEqual(JSON.parse(doc.text('out')), {
+    bad: [],
+    reached: true,
+    control: 'undefined',
+    roots: [
+      'scheduler',
+      'TaskController',
+      'TaskSignal',
+      'controller',
+      'signal',
+      'posted',
+      'task',
+      'yield',
+      'continuation',
+    ],
+  });
+});
+
 test('a facade function stringifies as native code; a page function as its source', async () => {
   // Web IDL 3.6, and every engine: a built-in reports
   // `function name() { [native code] }`. The DOM here is JavaScript in this
