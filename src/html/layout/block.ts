@@ -14823,8 +14823,12 @@ export function rememberSize(box: Box): void {
   if (!autoBlock) forget(el, 'block');
   if (!autoInline && !autoBlock) return;
   if (!containmentApplies(box, CONTAIN_SIZE) || skipsItsContents(box)) return;
-  const width = Math.max(0, box.width - box.horizontalExtra);
-  const height = Math.max(0, box.height - box.verticalExtra);
+  // a box columns took apart is the size it was laid out at, all its
+  // fragments' (csswg-drafts#7598, WPT's contain-intrinsic-size/auto-010),
+  // and not the rect that takes its pieces in, columns and gaps across
+  const whole = columned.any && COLUMN_PIECES.has(box) ? stripOf(box) : null;
+  const width = Math.max(0, (whole ?? box).width - box.horizontalExtra);
+  const height = Math.max(0, (whole ?? box).height - box.verticalExtra);
   remember(el, {
     inline: autoInline ? (inline ? width : height) : undefined,
     block: autoBlock ? (inline ? height : width) : undefined,
