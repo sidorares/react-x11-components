@@ -157,7 +157,10 @@ JavaScript thread. A PNG, a JPEG or a WebP of 8 KB or more is decoded on a
 worker thread under Node too, and is laid out meanwhile at the size its
 file's header says, as a browser lays out an image whose bytes are in:
 what follows it is where it will be, and the picture is drawn when it has
-been decoded. Bytes nothing decodes are drawn as a declined image is.
+been decoded. A still image decoded from the same bytes is kept for the
+process, up to 48 MB, and a later document that reads those bytes takes
+that picture rather than decoding it again. Bytes nothing decodes are drawn
+as a declined image is.
 Return `{ kind: 'image', image, width, height }` instead to hand over an
 image the host decoded itself. Either may say where the image came from
 (`ImageOrigin`): `url`, where a redirect took it, `headers`, its response's,
@@ -872,7 +875,9 @@ font inside it — its tables out of their Brotli stream, and `glyf`, `loca`
 and `hmtx` put back from the form the format stores them in (WOFF 2.0, 5) —
 which every engine reads. Nothing asks which engine it is. What is rebuilt
 is the font and not the file it was made from: the outlines are the same
-points, packed again. A collection (`ttcf`) is not rebuilt, and neither is
+points, packed again. A WOFF2 rebuilt once is kept for the process, up to
+16 MB of the fonts it holds, so a later document that brings the same file
+does not rebuild it. A collection (`ttcf`) is not rebuilt, and neither is
 anything on a runtime with no Brotli — node and Bun both have one — and
 such a source is one that did not load.
 

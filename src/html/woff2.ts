@@ -37,6 +37,8 @@
 // have none or none where it must, and a transform the format does not
 // define. fontkit reads all of these, so the check is this module's.
 
+import { bytesKey, keepFontFile, takeFontFile } from './media-cache.js';
+
 const SIGNATURE = 0x774f4632; // 'wOF2'
 const TTCF = 0x74746366;
 
@@ -107,13 +109,19 @@ export interface Woff2Read {
 /** Read a WOFF2 with node's Brotli, telling a file that breaks the
  *  format's rules from one this only cannot rebuild. */
 export async function readWoff2(bytes: Uint8Array): Promise<Woff2Read> {
+  const key = bytesKey(bytes);
+  const held = takeFontFile(key);
+  if (held) return held;
   const inflate = isWoff2(bytes) ? await nodeBrotli() : null;
   if (!inflate) return { sfnt: null, invalid: false };
+  let read: Woff2Read;
   try {
-    return { sfnt: rebuild(bytes, inflate), invalid: false };
+    read = { sfnt: rebuild(bytes, inflate), invalid: false };
   } catch {
-    return { sfnt: null, invalid: true };
+    read = { sfnt: null, invalid: true };
   }
+  keepFontFile(key, read);
+  return read;
 }
 
 /** The sfnt a WOFF2 file holds (`woff2ToSfnt`), read with node's Brotli;

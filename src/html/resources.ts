@@ -53,6 +53,13 @@ import type { Element } from 'domhandler';
 import { corsAllows, originOf } from './scripts/fetch-hops.js';
 import { referrerPolicyOfHeaders } from './referrer.js';
 import type { ReferrerPolicy } from './referrer.js';
+import {
+  bytesKey,
+  decodedImagePending,
+  holdDecodedImage,
+  keepDecodedImage,
+  takeDecodedImage,
+} from './media-cache.js';
 
 /** What the host is asked for. */
 export interface ResourceRequest {
@@ -1290,6 +1297,33 @@ function pngStills(): Promise<DecodePng> {
  * back `{ image, width, height }` and never reaches this.
  */
 function decodeImage(bytes: Uint8Array): ImageLike | Promise<ImageLike> | null {
+  const key = bytesKey(bytes);
+  const held = takeDecodedImage(key);
+  if (held) return held as ImageLike;
+  const pending = decodedImagePending(key);
+  if (pending) return pending as Promise<ImageLike>;
+  const decoded = decodeImageBytes(bytes);
+  if (isPromise(decoded)) {
+    const ready = decoded.then((image) => {
+      rememberImage(key, image);
+      return image;
+    });
+    holdDecodedImage(key, ready);
+    return ready;
+  }
+  if (decoded) rememberImage(key, decoded);
+  return decoded;
+}
+
+function rememberImage(key: string, image: ImageLike): void {
+  const raster = rasterOf(image);
+  if (!raster) return;
+  keepDecodedImage(key, image, raster.width * raster.height * 4);
+}
+
+function decodeImageBytes(
+  bytes: Uint8Array,
+): ImageLike | Promise<ImageLike> | null {
   try {
     const gif = readGif(bytes);
     if (gif) {
