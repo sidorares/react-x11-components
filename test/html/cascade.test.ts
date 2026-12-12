@@ -3852,3 +3852,25 @@ test('an element’s language is its lang on an HTML, SVG or MathML element, and
   DomUtils.appendChild(find('c') as never, other);
   assert.strictEqual(languageOf(other as unknown as Element), 'nl');
 });
+
+test('display: contents on a MathML element computes to none, as on what is replaced', async () => {
+  // a MathML element's children are placed by its own layout, and have no
+  // box around them to be handed to (MathML Core, 2.1.1; WPT's MathML
+  // display-contents): it had kept `contents`, its children drawn in the
+  // row around it
+  const { node } = await render(
+    '<!doctype html><math id=m style="display:contents"><mi>x</mi></math>' +
+      '<math><mrow id=r style="display:contents"><mi>y</mi></mrow>' +
+      '<mi id=i style="display:contents">z</mi></math>' +
+      '<div id=d style="display:contents">w</div>',
+  );
+  const el = view(node);
+  const display = (id: string) =>
+    el.computedStyle(findById(el.document, id)!)!.display;
+  assert.deepStrictEqual(['m', 'r', 'i', 'd'].map(display), [
+    'none',
+    'none',
+    'none',
+    'contents',
+  ]);
+});

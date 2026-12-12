@@ -12461,12 +12461,14 @@ export class Cascade {
     if (own && root && style.display === 'contents') style.display = 'block';
     // and where it has no meaning it is `none` (Appendix B): what is
     // replaced, a form control and a break have no contents to hand on,
-    // and an `<object>`'s or an `<audio>`'s fallback is no such thing
+    // and an `<object>`'s or an `<audio>`'s fallback is no such thing; nor
+    // has a MathML element, whose children its own layout places (MathML
+    // Core, 2.1.1), as Blink, Gecko and WebKit compute it
     else if (
       own &&
       style.display === 'contents' &&
-      el.name.length <= 8 &&
-      CONTENTS_IS_NONE.has(tagOf(el))
+      ((el.name.length <= 8 && CONTENTS_IS_NONE.has(tagOf(el))) ||
+        isMathMLElement(el))
     ) {
       style.display = 'none';
     }
