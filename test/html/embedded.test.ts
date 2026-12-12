@@ -2651,3 +2651,48 @@ scripted(
     await until('after null null');
   },
 );
+
+for (const scale of [1, 2]) {
+  scripted(
+    `a view transition of the page holds its frames in its pictures, and their mounts show nothing until it is over, at ${scale}x`,
+    async () => {
+      const { paints, until } = await framing(
+        `<style>
+          ::view-transition-group(root) { animation-duration: 300s }
+          ::view-transition-new(root) { animation: unset; opacity: 0 }
+          ::view-transition-old(root) { animation: unset; opacity: 1 }
+        </style>
+        <iframe id="f" src="frame.html"></iframe>
+        <script>
+          var f = document.getElementById('f');
+          f.onload = async function () {
+            var vt = document.startViewTransition(function () {});
+            await vt.ready;
+            // drawn by the frame's document now, and in no picture of it
+            f.contentDocument.body.style.background = '#0000ff';
+            console.log('held');
+            // and over a while later, the frame's mount showing it again
+            setTimeout(function () {
+              vt.skipTransition();
+              vt.finished.then(function () { console.log('over'); });
+            }, 1500);
+          };
+        </script>`,
+        {
+          'frame.html': {
+            type: 'text/html',
+            body: '<body style="margin:0;background:#ff8000"></body>',
+          },
+        },
+        { scale },
+      );
+      await until('held');
+      // the page's old picture, which has the frame as it was captured,
+      // over everything: the frame's mount shows nothing of its document
+      await paints(100 * scale, 50 * scale, '#ff8000', 'the frame as captured');
+      await paints(100 * scale, 250 * scale, '#ffffff', 'the page below it');
+      await until('over');
+      await paints(100 * scale, 50 * scale, '#0000ff', 'the frame as it is');
+    },
+  );
+}

@@ -78,7 +78,7 @@ import {
   ProcessingInstruction,
   Text,
 } from 'domhandler';
-import { isTag } from 'domhandler';
+import { hasChildren, isTag } from 'domhandler';
 import type { AnyNode, ChildNode, ParentNode } from 'domhandler';
 import type { Rect } from 'react-x11';
 
@@ -475,6 +475,7 @@ import {
   reportEndpointsOf,
   runningScriptAt,
 } from './csp-host.js';
+import { FrameStylePolicies } from './frame-styles.js';
 import type { CspViolation, CspWhere } from './csp-host.js';
 import { directiveFor, evalMatches, upgradedUrl } from '../csp.js';
 import type { CspPolicy } from '../csp.js';
@@ -1133,6 +1134,11 @@ export interface HandleInternals {
     element: Element | null,
     subtree: boolean,
   ): CssTransitionInfo[];
+  /** A CSS transition's longhand and the computed values it runs between,
+   *  by its run's key (`HtmlViewNode.cssTransitionFramesOf`). */
+  cssTransitionFrames(
+    key: number,
+  ): { property: string; from: string; to: string } | null;
   /** A page set where a CSS transition is, and whether its effect fills
    *  forwards (`HtmlViewNode.seekTransition`). */
   seekTransition(key: number, currentTime: number, holds?: boolean): void;
@@ -1213,7 +1219,20 @@ export interface HandleInternals {
         values: Record<string, string>;
       }[]
     | null;
+  /** Move the sequential focus navigation starting point (HTML 6.6.4) to
+   *  an element, as the focusing steps for it do whether or not it takes
+   *  the focus (`HtmlViewNode.startAt`). */
+  focusStartAt(element: Element | null): void;
   transitionCaptureOld(scope?: Element | null): string;
+  /** The document's old state, captured for a cross-document view
+   *  transition, handed out as the document goes: a number the view that
+   *  draws the document shown in its place takes it by
+   *  (`transitionInbound`), or null where none was captured
+   *  (`HtmlViewNode.transitionOutbound`). */
+  transitionOutbound(): number | null;
+  /** The old state another view handed out, taken as this one's: what its
+   *  new state is captured against (`HtmlViewNode.transitionInbound`). */
+  transitionInbound(token: number): boolean;
   transitionCaptureNew(scope?: Element | null): string;
   transitionRemaining(scope?: Element | null): number | null;
   transitionEnd(scope?: Element | null): void;
@@ -1360,6 +1379,9 @@ export interface HandleInternals {
   /** Make what skips an element relevant at once, as a focus does
    *  (`HtmlViewNode.revealSkipped`). */
   revealSkipped?(element: Element): boolean;
+  /** Whether what a `content-visibility` other than `auto` skips holds an
+   *  element (`HtmlViewNode.hiddenFromUser`). */
+  hiddenFromUser?(element: Element): boolean;
   /** The resize step's last remembered sizes (`HtmlViewNode.rememberSizes`). */
   rememberSizes?(): void;
   /** What the document has painted, as Paint Timing marks it: 0 nothing,
@@ -1772,6 +1794,73 @@ function computedPseudo(b: Primitive): ComputedPseudo {
 const QUERY_TYPES =
   /^[ \t\n\r\f]*[a-z][a-z0-9]*(?:[ \t\n\r\f]*,[ \t\n\r\f]*[a-z][a-z0-9]*)*[ \t\n\r\f]*$/i;
 
+/** A selector of one `data-` attribute equal to a value with no escape in
+ *  it (`_query`): a `data-` value is matched with its case in HTML, as
+ *  css-select matches every attribute it does not list. */
+const QUERY_DATA =
+  /^[ \t\n\r\f]*\[[ \t\n\r\f]*(data-[a-z0-9_-]+)[ \t\n\r\f]*=[ \t\n\r\f]*(?:"([^"\\\n]*)"|'([^'\\\n]*)')[ \t\n\r\f]*\][ \t\n\r\f]*$/i;
+
+/**
+ * The first element `root` holds that `test` takes, in tree order: what
+ * css-select's `selectOne` walks (domutils' `findOne`, over the root's
+ * children), with no call a level and no adapter between. A page's query is
+ * asked thousands of times a load, and the walk was most of what one cost.
+ * What a `<template>` holds is its content's, and no descendant of it.
+ */
+function firstUnder(
+  root: AnyNode,
+  test: (el: Element) => boolean,
+): Element | null {
+  if (!hasChildren(root) || isTemplate(root)) return null;
+  const lists: ChildNode[][] = [root.children];
+  const at: number[] = [0];
+  while (lists.length) {
+    const top = lists.length - 1;
+    const list = lists[top];
+    const i = at[top];
+    if (i >= list.length) {
+      lists.pop();
+      at.pop();
+      continue;
+    }
+    at[top] = i + 1;
+    const node = list[i];
+    if (isTag(node) && test(node)) return node;
+    if (hasChildren(node) && node.children.length > 0 && !isTemplate(node)) {
+      lists.push(node.children);
+      at.push(0);
+    }
+  }
+  return null;
+}
+
+/** Every element `root` holds that `test` takes, in tree order: what
+ *  css-select's `selectAll` walks (domutils' `findAll`). */
+function allUnder(root: AnyNode, test: (el: Element) => boolean): Element[] {
+  const found: Element[] = [];
+  if (!hasChildren(root) || isTemplate(root)) return found;
+  const lists: ChildNode[][] = [root.children];
+  const at: number[] = [0];
+  while (lists.length) {
+    const top = lists.length - 1;
+    const list = lists[top];
+    const i = at[top];
+    if (i >= list.length) {
+      lists.pop();
+      at.pop();
+      continue;
+    }
+    at[top] = i + 1;
+    const node = list[i];
+    if (isTag(node) && test(node)) found.push(node);
+    if (hasChildren(node) && node.children.length > 0 && !isTemplate(node)) {
+      lists.push(node.children);
+      at.push(0);
+    }
+  }
+  return found;
+}
+
 /** A selector that names the node a query is asked from (`_query`). */
 const QUERY_SCOPED = /:scope(?![\w-])/i;
 
@@ -2170,15 +2259,24 @@ function titleOf(doc: ParentNode): Element | null {
 const HTML_NAMESPACE = 'http://www.w3.org/1999/xhtml';
 
 /** Whether an HTML document has a script that runs: a classic one or a
- *  module, inline or not. */
+ *  module, inline or not, in its shadow trees as much as in its own. A
+ *  declarative shadow root's script runs as the parser meets it, and a
+ *  document whose one script was in one was taken for one with none, which
+ *  no realm of its own was made for. */
 function hasScripts(doc: Document): boolean {
-  return !!DomUtils.findOne(
-    (el) =>
-      tagOf(el) === 'script' &&
-      isStyleOrScript(el) &&
-      (isClassicScriptType(scriptTypeOf(el)) || scriptTypeOf(el) === 'module'),
-    doc.children,
-  );
+  const runs = (el: Element) =>
+    tagOf(el) === 'script' &&
+    isStyleOrScript(el) &&
+    (isClassicScriptType(scriptTypeOf(el)) || scriptTypeOf(el) === 'module');
+  const stack: AnyNode[] = [...doc.children];
+  for (let node = stack.pop(); node; node = stack.pop()) {
+    if (!isTag(node)) continue;
+    if (runs(node)) return true;
+    stack.push(...node.children);
+    const root = shadowRootOf(node);
+    if (root) stack.push(...root.children);
+  }
+  return false;
 }
 
 /** How long a user's press or key lets a page do what takes one: the realm's
@@ -3532,6 +3630,9 @@ type Pseudos = Record<
 /** What an entry into the page answers: the engine's `call`. */
 export interface Entries {
   call(entry: string, input: unknown): Primitive;
+  /** Host work that makes several entries in a row, run under one watchdog
+   *  (`ScriptEngine.batched`). */
+  batched?(fn: () => void): void;
   /** How long the task under way may still wait on an op, in ms
    *  (`ScriptEngine.waitLeft`). */
   readonly waitLeft?: number;
@@ -3559,6 +3660,9 @@ export interface Entries {
   /** Whether this realm's code is running (`ScriptEngine.running`): where
    *  it is not, what calls into it is another realm's. */
   readonly running?: boolean;
+  /** Run now what a task owed the realms it reached, before the next task
+   *  (`ScriptEngine.drainOwed`). */
+  drainOwed?(): void;
   /** Whether the realm is in the back-forward cache (`ScriptEngine.frozen`). */
   readonly frozen?: boolean;
   /** A module preload's module, fetched into the realm's module map
@@ -3664,7 +3768,22 @@ export interface FrameSource {
   policy: ReferrerPolicy;
 }
 
+/** How long the document shown in a frame in place of one that went may
+ *  take to be revealed and still run its view transition, as a tab's has
+ *  (`INBOUND_TIMEOUT` in `./session.ts`): Chromium's four seconds. */
+const FRAME_INBOUND_MS = 4000;
+
 export class DomShared {
+  /** A frame's document that went captured its old state for a
+   *  cross-document view transition (`vtOutbound`): what the document shown
+   *  in the frame in its place takes as it is revealed (`vtInbound`) — the
+   *  origin it was of, its snapshot containing block's size, the number the
+   *  view of the new one takes its pictures by, and when. A frame has no
+   *  session for it to go in, as a tab's documents have. */
+  readonly frameTransitions = new WeakMap<
+    Element,
+    { origin: string; size: string; token: number | null; at: number }
+  >();
   /** What each frame's document reads as `document.referrer`: the
    *  referrer its request was made with, or none (`_frameLoaded`). */
   readonly referrers = new WeakMap<Document, string>();
@@ -4076,6 +4195,10 @@ export class DomHost {
    *  the host keeps one (`HtmlSessionHistory`): set before the page's
    *  realm is made, which reads it as it starts. */
   arrival: SessionArrival | null = null;
+  /** The frame this document is shown in, where its realm is a frame's:
+   *  what a cross-document view transition in the frame is kept by
+   *  (`DomShared.frameTransitions`). */
+  ownFrame: Element | null = null;
   /**
    * What may scroll the document to a text directive in its URL as it
    * loads (URL Fragment Text Directives, 3.5.4), as its runner seeds it:
@@ -6611,15 +6734,27 @@ export class DomHost {
     const ready = [...this._due]
       .filter(([, due]) => due.at <= own.at)
       .sort(([, a], [, b]) => a.at - b.at || a.seq - b.seq);
-    for (const [other, due] of ready) {
-      // what an earlier one cleared, or re-armed, is not this one any more
-      if (this._due.get(other) !== due) continue;
-      if (other !== id) {
-        const handle = this._timers.get(other);
-        if (handle !== undefined) timerClock.disarm(handle);
+    // under one watchdog between them. A timer is disarmed only as it fires,
+    // and its state is put right before its task begins (`fire`), so one the
+    // watchdog stops leaves the ones after it armed for their own turns
+    const run = (): void => {
+      let ran = false;
+      for (const [other, due] of ready) {
+        // what an earlier one cleared, or re-armed, is not this one any more
+        if (this._due.get(other) !== due) continue;
+        if (other !== id) {
+          const handle = this._timers.get(other);
+          if (handle !== undefined) timerClock.disarm(handle);
+        }
+        // each a task of its own: what the one before owed the realms it
+        // reached runs first, as a microtask checkpoint does
+        if (ran) this.entries?.drainOwed?.();
+        due.fire();
+        ran = true;
       }
-      due.fire();
-    }
+    };
+    if (ready.length > 1 && this.entries?.batched) this.entries.batched(run);
+    else run();
   }
 
   /**
@@ -8861,10 +8996,20 @@ export class DomHost {
         if (selector === null) return c ? '' : 0;
         try {
           const query = this._query(selector, root);
-          if (c) {
-            return this._handOut(selectAll(query, root as Element, options));
+          // one that tests the siblings after the root is css-select's to
+          // walk (`prepareContext`); any other is a walk of what the root
+          // holds, in the order css-select walks it
+          if (
+            (query as { shouldTestNextSiblings?: boolean })
+              .shouldTestNextSiblings
+          ) {
+            if (c) {
+              return this._handOut(selectAll(query, root as Element, options));
+            }
+            return this.idOf(selectOne(query, root as Element, options));
           }
-          return this.idOf(selectOne(query, root as Element, options));
+          if (c) return this._handOut(allUnder(root, query));
+          return this.idOf(firstUnder(root, query));
         } catch (error) {
           throw new DomError(
             'SyntaxError',
@@ -9311,7 +9456,7 @@ export class DomHost {
       case 'nativeRun': {
         const [nid, element, w, h] = text(a).split(',').map(Number);
         const n = this._native(nid);
-        n.run(`${w},${h}`, text(b));
+        n.run(`${w},${h}`, text(b), text(c));
         const dirty = n.takeDirty();
         if (element) {
           const el = this._element(element);
@@ -10536,11 +10681,14 @@ export class DomHost {
       // watch them, which has a frame asked for after a paint that moved
       // them (`renderingMoved`), the frame being where they are told
       // what skips an element made relevant to the user, as a focus or a
-      // scroll into view does
+      // scroll into view does; true where what still skips it is no
+      // `auto`'s, which a scroll into view does nothing for
+      // (`HtmlViewNode.hiddenFromUser`)
       case 'revealSkipped': {
         this.flush();
-        this._handle.revealSkipped?.(this._element(a));
-        return '';
+        const el = this._element(a);
+        this._handle.revealSkipped?.(el);
+        return this._handle.hiddenFromUser?.(el) ?? false;
       }
       // which `content-visibility: auto` elements are relevant to the user,
       // at the rendering update's intersection steps
@@ -11401,6 +11549,12 @@ export class DomHost {
           list.map((x) => ({ ...x, element: this.idOf(x.element) })),
         );
       }
+      // a CSS transition's two keyframes, by its run's key
+      case 'cssTransitionFrames': {
+        this.flush();
+        const frames = this._handle.cssTransitionFrames?.(Number(a)) ?? null;
+        return frames ? JSON.stringify(frames) : '';
+      }
       // what a media element whose `srcObject` is a stream shows and plays:
       // its first live video track's source and its first live audio
       // track's, each a number, negative where the page disabled the track
@@ -11777,6 +11931,14 @@ export class DomHost {
           this.focusCameTo(of);
         }
         this._handle.blur();
+        return null;
+      }
+      // the focusing steps ran for an element, which moves the sequential
+      // focus navigation starting point to it whether or not it took the
+      // focus (HTML 6.6.4): a focus reset's body, which takes none
+      case 'focusStart': {
+        const handle = this._handle as Partial<HandleInternals> | null;
+        handle?.focusStartAt?.(typeof a === 'number' ? this._element(a) : null);
         return null;
       }
       // a frame's document with no realm of its own: where its viewport is
@@ -12403,13 +12565,50 @@ export class DomHost {
       // snapshot containing block's size, for the document shown in its
       // place — or '' for none — and what this one is handed of the one
       // before it (CSS View Transitions 2, "inbound view transition params")
-      case 'vtOutbound':
-        if (this.arrival) {
-          outboundParams(this.arrival, typeof a === 'string' && a ? a : null);
-        }
+      // The pictures go with it: the view of the document that goes hands
+      // them out, and the view of the one shown in its place takes them.
+      case 'vtOutbound': {
+        const size = typeof a === 'string' && a ? a : null;
+        const handle = this._handle as Partial<HandleInternals> | null;
+        const token = size ? (handle?.transitionOutbound?.() ?? null) : null;
+        // a frame's by its element, which the document shown in the frame
+        // in its place is in: each document a frame shows has a session
+        // of its own, which the next does not share
+        if (this.ownFrame) {
+          if (size && !this.originless) {
+            this.shared.frameTransitions.set(this.ownFrame, {
+              origin: this.origin,
+              size,
+              token,
+              at: Date.now(),
+            });
+          } else this.shared.frameTransitions.delete(this.ownFrame);
+        } else if (this.arrival) outboundParams(this.arrival, size, token);
         return null;
-      case 'vtInbound':
-        return this.arrival ? inboundParams(this.arrival) : null;
+      }
+      case 'vtInbound': {
+        let taken: { size: string; token: number | null } | null = null;
+        if (this.ownFrame) {
+          // of the frame's own document before it, and of this one's origin,
+          // which a frame's document carries no activation to say
+          const kept = this.shared.frameTransitions.get(this.ownFrame);
+          this.shared.frameTransitions.delete(this.ownFrame);
+          if (
+            kept &&
+            kept.origin === this.origin &&
+            !this.originless &&
+            Date.now() - kept.at <= FRAME_INBOUND_MS
+          ) {
+            taken = kept;
+          }
+        } else if (this.arrival) taken = inboundParams(this.arrival);
+        if (!taken) return null;
+        const handle = this._handle as Partial<HandleInternals> | null;
+        if (taken.token !== null) handle?.transitionInbound?.(taken.token);
+        // marked where it is a frame's, whose activation has no entry it
+        // came from to say it was of this origin
+        return this.ownFrame ? `frame:${taken.size}` : taken.size;
+      }
       case 'sessionPlan': {
         if (!this.arrival) return null;
         const plan = JSON.parse(text(a)) as Record<string, unknown> | null;
@@ -14032,6 +14231,18 @@ export class DomHost {
       if (queries.size >= KEPT_QUERIES) queries.clear();
       queries.set(selector, types);
       return types;
+    }
+    // and one attribute of `data-` with a value, a lookup of the attribute:
+    // TodoMVC's scripts find a todo by `[data-id="…"]` from the document at
+    // each of Speedometer's steps, through every element of a page of them
+    const data = keeps && !xml ? QUERY_DATA.exec(selector) : null;
+    if (data) {
+      const name = data[1].toLowerCase();
+      const value = data[2] ?? data[3];
+      const equals = (el: Element): boolean => el.attribs[name] === value;
+      if (queries.size >= KEPT_QUERIES) queries.clear();
+      queries.set(selector, equals);
+      return equals;
     }
     // an argument css-select takes as any text is the parser's to refuse, as
     // a sheet's is, and an `An+B` css-select reads more of than CSS does
@@ -16142,12 +16353,15 @@ export class DomHost {
     loaded: () => void,
   ): void {
     const host = /^[a-z]+:\/\/([^/]*)/i.exec(url)?.[1] ?? url;
+    const page = this._documentOf(
+      `<!doctype html><body style="font:14px sans-serif;color:#666;margin:16px">${escapeText(host)} ${what}`,
+      true,
+    );
+    // the browser's own, which no page's policies hold back
+    this._ownPages.add(page);
     this._frameLoaded(
       frame,
-      this._documentOf(
-        `<!doctype html><body style="font:14px sans-serif;color:#666;margin:16px">${escapeText(host)} ${what}`,
-        true,
-      ),
+      page,
       'about:blank',
       'text/html',
       false,
@@ -17658,6 +17872,65 @@ export class DomHost {
   }
   /** The `style` attribute each element's CSSOM last wrote. */
   private _styleByCssom = new WeakMap<Element, string>();
+  /** The policies of each document this realm holds that runs in no realm
+   *  of its own, which its view's styles are put to (`frameStylePolicies`). */
+  private readonly _framePolicies = new WeakMap<Document, FrameStylePolicies>();
+  /** The pages the host shows in a frame itself, a refused one's
+   *  (`_frameErrorPage`), which have no policies of a page's. */
+  private readonly _ownPages = new WeakSet<Document>();
+  /** Whether any document has had its policies made, which the questions
+   *  of an element's style ask before looking for its document's. */
+  private _framePoliciesMade = false;
+  /**
+   * The policies of a frame's document this realm holds, which runs in no
+   * realm of its own, made once (`FrameStylePolicies`): those it inherits
+   * from this document where it is local (CSP 3, 4.2.1, as `throughWorker`'s
+   * requests have it), its response's and its head's. Its view's cascade
+   * asks them of its `style` attributes, and its scan of its `<style>`s, as
+   * this document's ask this host's, and so does what a page reads of its
+   * styles with no view (`_frameComputed`): without them a `<meta>` a page
+   * wrote into a frame's `about:blank` held back none of its styles. Null
+   * for a document that is no such frame's.
+   */
+  frameStylePolicies(doc: Document): FrameStylePolicies | null {
+    const made = this._framePolicies.get(doc);
+    if (made) return made;
+    const frame = this._frameOf.get(doc);
+    if (doc === this.document || !frame || this._ownPages.has(doc)) return null;
+    // a document with a realm of its own is that realm's host's to gate
+    if (styleGateOf(doc)) return null;
+    // where it came from, whose policies it holds whatever `document.open`
+    // has made of its address since (`frameAddressOf`)
+    const url = this.frameAddressOf(frame) ?? 'about:blank';
+    const local = /^(about:|blob:|data:)/i.test(url);
+    if (local) this.cspScan();
+    const policies = new FrameStylePolicies(doc, {
+      url: () => url,
+      origin: () => (local ? this._cspSelf() : originOf(url) || 'null'),
+      referrer: () => this.url,
+      status: () => (/^https?:/i.test(url) ? 200 : 0),
+      tell: (v, target) => this._tellViolation(v, target),
+      send: (to, body, type) => this._sendReport(to, body, type),
+      headers: this.responseHeadersOf(doc),
+      inherited: local ? this.csp : null,
+      nonceOf: (el) => this.nonceOf(el),
+      cssomWrote: (el) => this._styleByCssom.get(el),
+    });
+    this._framePolicies.set(doc, policies);
+    this._framePoliciesMade = true;
+    setStyleGate(doc, policies.gate);
+    return policies;
+  }
+  /** The policies of the frame's document an element is in, where it is in
+   *  one this realm holds (`frameStylePolicies`): none looked for on a page
+   *  that has had no frame. */
+  private _framePoliciesOf(el: Element): FrameStylePolicies | null {
+    if (!this._framePoliciesMade && !this._s.frameList.size) return null;
+    const root = shadowIncludingRoot(el);
+    return root === this.document || !(root instanceof Document)
+      ? null
+      : this.frameStylePolicies(root);
+  }
   /** Whether a `<style>`'s text may style the document (HTML 4.2.6,
    *  "update a style block"; `style-src-elem`), or an element's `style`
    *  attribute (`style-src-attr`): what CSSOM wrote there may. */
@@ -17666,13 +17939,20 @@ export class DomHost {
    *  block is then never parsed (CSSOM 6.7.1, HTML's `style` attribute). */
   private _inlineStyle(el: Element): string | undefined {
     const text = el.attribs.style;
-    if (text === undefined || !this.csp.policies.length) return text;
+    if (text === undefined) return text;
+    const frame = this._framePoliciesOf(el);
+    if (frame) {
+      return frame.allows(el, text, 'style attribute') ? text : undefined;
+    }
+    if (!this.csp.policies.length) return text;
     return this._styleAllowed(el, text, 'style attribute') ? text : undefined;
   }
 
   /** Whether a `<style>` makes a sheet, which one its document's policies
    *  refuse does not. */
   private _styleSheetAllowed(el: Element): boolean {
+    const frame = this._framePoliciesOf(el);
+    if (frame) return frame.allows(el, DomUtils.textContent(el), 'style');
     return (
       !this.csp.policies.length ||
       this._styleAllowed(el, DomUtils.textContent(el), 'style')
@@ -17848,6 +18128,9 @@ export class DomHost {
     while (top.parent) top = top.parent;
     const doc = top as Document;
     if (!this._frameOf.has(doc)) return null;
+    // what its policies let style it: its `<style>`s, and its elements'
+    // `style` attributes, which the cascade asks as it styles each
+    const policies = this.frameStylePolicies(doc);
     // its sheets, each under its `media` as the document's are, and none
     // of another type, disabled, or whose `media` holds nowhere here, as
     // `print` does (HTML 4.2.6): a page sets a frame's `media` and reads
@@ -17868,7 +18151,9 @@ export class DomHost {
         (e.name === 'style' &&
           isStyleOrScript(e) &&
           styleIsCss(e) &&
-          !sheetDisabled(e)) ||
+          !sheetDisabled(e) &&
+          (!policies ||
+            policies.allows(e, DomUtils.textContent(e), 'style'))) ||
         (e.name === 'link' &&
           !isForeign(e) &&
           relTokens(e.attribs.rel).includes('stylesheet') &&
@@ -17936,6 +18221,7 @@ export class DomHost {
       this._frameStyles.set(doc, kept);
     }
     const { cascade, timeline } = kept;
+    cascade.styleGate = policies?.gate ?? null;
     // its animations, at the time it is read, where no view draws it: one
     // starts as it is first styled, since nothing paints it. Where a view
     // does, they run on the view's timeline, which a page's seek reaches,

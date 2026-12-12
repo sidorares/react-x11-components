@@ -53,6 +53,7 @@ import {
   sizedWidth,
   clampWidth,
   contentSizedWidth,
+  boundingWords,
   exactMinContent,
   intrinsicWidth,
   measureIntrinsicWidth,
@@ -3204,9 +3205,21 @@ function autoMinimums(
         continue;
       }
       // within what a ratio makes of its least and greatest heights (4.5's
-      // content size suggestion)
+      // content size suggestion) — asked, where nothing works it out of it,
+      // only whether it is wider than the item (`boundingWords`): a line
+      // that holds its words within it says none of them is wider
+      const plain = !ofAuto && ratioBasis(box) === null && !style.aspectRatio;
       least = worked(
-        transferredWidth(box, leastAcross(box, ctx, laid, containingWidth)),
+        transferredWidth(
+          box,
+          leastAcross(
+            box,
+            ctx,
+            laid,
+            containingWidth,
+            plain ? laid.main : undefined,
+          ),
+        ),
       );
       const extra = style.boxSizing === 'border-box' ? 0 : box.horizontalExtra;
       if (style.maxWidth !== 'none') {
@@ -4205,13 +4218,29 @@ const EXACT = 1024;
 
 /** An item's min-content width, its border box's, taken the once: its
  *  content's, whatever width it has of its own (`keywordWidth`'s too). */
-function minContentOf(box: Box, ctx: LayoutContext, laid: Laid): number {
+function minContentOf(
+  box: Box,
+  ctx: LayoutContext,
+  laid: Laid,
+  /** Asked only whether it is wider than this: an answer no wider is an
+   *  upper bound, and kept by nothing (`boundingWords`). */
+  bound?: number,
+): number {
   // what a height its row gives it makes of what it holds is that height's
   // alone (`heightGiven`), and kept by it
   const given = narrowestAtHeight(box, ctx);
   if (given !== null) {
     laid.width = NaN;
     return given;
+  }
+  if (box.intrinsicMinContent < 0 && bound !== undefined && ctx.fonts) {
+    const fonts = ctx.fonts;
+    const most = boundingWords(() =>
+      exactMinContent(box, fonts, ctx.stopping, true),
+    );
+    // past the item, the line that held its words may be what is wider,
+    // and not a word: no answer, and the box is asked as any is
+    if (most !== null && most <= bound + 0.01) return most;
   }
   if (box.intrinsicMinContent < 0) {
     const exact = ctx.fonts
@@ -4234,10 +4263,21 @@ function leastAcross(
   ctx: LayoutContext,
   laid: Laid,
   containingWidth: number,
+  bound?: number,
 ): number {
-  const least = minContentOf(box, ctx, laid);
+  let least = minContentOf(box, ctx, laid, bound);
   resolveEdges(box, containingWidth);
-  return least + percentPadding(box);
+  const padding = percentPadding(box);
+  // a bound that its padding takes past the item is no answer: what is
+  // kept is exact, and anything else is asked again with none
+  if (
+    bound !== undefined &&
+    box.intrinsicMinContent < 0 &&
+    least + padding > bound + 0.01
+  ) {
+    least = minContentOf(box, ctx, laid);
+  }
+  return least + padding;
 }
 
 /** How far down a laid-out box's content reaches inside its content box:

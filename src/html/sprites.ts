@@ -30,6 +30,8 @@
 // animation goes over too where a perspective shows it, as a part with
 // none (`stillLiftOf`): the render server draws it through the matrix on
 // the GPU, where the document draws it a tile at a time at every paint.
+// One a scroll drives goes over the same way (`scrollLiftOf`): the
+// document restyles it, and the layer takes the matrix of that restyle.
 //
 // The frames go over as values the document computed: the element's style
 // is sampled at times through one cycle of its animation — two iterations
@@ -409,6 +411,78 @@ export function stillLiftOf(host: SpriteHost, box: Box): Lift | null {
 }
 
 /**
+ * A box turned out of the plane whose own animation a scroll drives, as a
+ * part with no animation: the document restyles it at each scroll, and
+ * the layer takes the matrix that restyle made, where the document drew
+ * the box a tile at a time through the new projection. The raster stays
+ * while all that changed is the transform or the opacity, which the
+ * layer carries. Null for a box whose animation a clock drives — that is
+ * `liftOf`'s, where the layer can carry it — and where `stillLiftOf` is.
+ * `clocked` where the animation sets what a layer cannot carry, so the
+ * document paints the layer again at each frame rather than tiling the
+ * projection.
+ */
+export function scrollLiftOf(host: SpriteHost, box: Box): Lift | null {
+  const placed = placedMatrix(box);
+  if (!placed || placed.length !== 9) return null;
+  const which = box.pseudo;
+  if (
+    which === 'first-letter' ||
+    which === 'backdrop' ||
+    which === 'scroll-marker' ||
+    which === 'scroll-marker-group' ||
+    which === 'scroll-button' ||
+    which === 'details-content' ||
+    which === 'view-transition'
+  ) {
+    return null;
+  }
+  const pseudo: Pseudo = which ?? '';
+  const el = pseudo ? GENERATED_FROM.get(box) : box.el;
+  if (!el) return null;
+  const own = pseudo ? host.pseudoBox(el, pseudo) : host.boxes.get(el);
+  if (own !== box || !host.timeline.isLive(el, pseudo)) return null;
+  if (!host.timeline.drivenByScroll(el, pseudo)) return null;
+  if (host.cascade.scripts?.has(el)) return null;
+  return {
+    el,
+    pseudo,
+    box,
+    tracks: [],
+    id: 'scroll',
+    moves: false,
+    clocked: scrollDraws(host, el, pseudo, box.style),
+  };
+}
+
+/** Whether a scroll-driven animation, or a transition beside it, sets
+ *  what a layer cannot carry, so the document has to paint the layer
+ *  again at each frame. */
+function scrollDraws(
+  host: SpriteHost,
+  el: Element,
+  pseudo: Pseudo,
+  style: ComputedStyle,
+): boolean {
+  const animations = style.animations;
+  for (const name of animations.names) {
+    if (name === null) continue;
+    const rule = host.cascade.keyframes(name, animationTree(animations));
+    if (!rule) continue;
+    for (const prop of tracksOf(rule).keys()) {
+      if (!LIFTABLE.has(prop)) return true;
+    }
+  }
+  const transits = host.timeline.transitsOf(el, pseudo);
+  if (transits) {
+    for (const field of transits.keys()) {
+      if (field !== 'visibility' && !LIFTABLE.has(field)) return true;
+    }
+  }
+  return false;
+}
+
+/**
  * A box as a part with no animation, whatever it draws: one the document
  * paints over a part (`HtmlViewNode.sprites`), whose layer then stands
  * over the other's, as the document draws it over the other — or the other
@@ -566,8 +640,18 @@ function liftableBox(
     if (style.filter !== null && !(shadowed && shadowsOnly(style.filter))) {
       return false;
     }
-    // its own: a pseudo-element's beside the box is no ancestor of it
-    if (at.el && host.timeline.isLive(at.el, '')) return false;
+    // its own: a pseudo-element's beside the box is no ancestor of it.
+    // One a scroll drives may stay live for as long as the scroll can
+    // still move it, and a card under such a stack would never go on a
+    // layer: its raster follows a restyle of what it inherits, and its
+    // matrix the place its ancestors leave it.
+    if (
+      at.el &&
+      host.timeline.isLive(at.el, '') &&
+      !host.timeline.drivenByScroll(at.el, '')
+    ) {
+      return false;
+    }
   }
   return true;
 }
@@ -1058,6 +1142,12 @@ export function partOf(
           parent: parentStyle,
           // a loop's rest is the style it has, wherever it is
           rest: known!.rest === known!.style ? box.style : known!.rest,
+          // a still or a scroll-driven part's matrix is its rest's: kept
+          // from the style it had, the layer would hold the last one
+          layer:
+            known!.rest === known!.style && box.style !== known!.style
+              ? undefined
+              : known!.layer,
         }
     : {
         id: lift.id,

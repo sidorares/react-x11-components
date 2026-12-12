@@ -1904,8 +1904,10 @@ function underOverContent(
       least = k(c, 'lowerLimitBaselineDropMin');
       gap = k(c, 'lowerLimitGapMin');
     } else if (stretchyInline) {
+      // the gap below the stretched base, which is the underscript's, and
+      // the one above it the overscript's (OpenType's MathConstants)
       least = k(c, 'stretchStackBottomShiftDown');
-      gap = k(c, 'stretchStackGapAboveMin');
+      gap = k(c, 'stretchStackGapBelowMin');
     } else {
       gap = accentunder ? 0 : k(c, 'underbarVerticalGap');
       extra = k(c, 'underbarExtraDescender');
@@ -1932,7 +1934,7 @@ function underOverContent(
       gap = k(c, 'upperLimitGapMin');
     } else if (stretchyInline) {
       least = k(c, 'stretchStackTopShiftUp');
-      gap = k(c, 'stretchStackGapBelowMin');
+      gap = k(c, 'stretchStackGapAboveMin');
     } else {
       // an accent's bottom at least the face's accent base height up, and
       // a limit a gap above the base's ink
@@ -2049,9 +2051,12 @@ function multiscriptsContent(
     offset += wide;
   }
   placed.push({ box: kids[0], m: base, at: offset, up: 0 });
+  // the `<mprescripts>` at the base's start edge, on its baseline, taking
+  // no room, as every engine places it (WPT's subsup-6): after the base, it
+  // was where the first postscript is
   if (prescriptsAt > 0) {
     const m = layoutChild(kids[prescriptsAt], ctx, avail, null);
-    placed.push({ box: kids[prescriptsAt], m, at: offset + base.width, up: 0 });
+    placed.push({ box: kids[prescriptsAt], m, at: offset, up: 0 });
   }
   offset += base.width;
   let width = offset;
