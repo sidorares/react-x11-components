@@ -206,6 +206,18 @@ test('an unparsed value holds its strings and references, and serializes them as
   ]);
 });
 
+test('a MathML element has an attributeStyleMap over its style, as an HTML and an SVG element have', async () => {
+  // ElementCSSInlineStyle is a mixin of MathMLElement's too (MathML Core
+  // 2.1.4): it had `style` alone, and WPT's MathML attributeStyleMap tests
+  // found no map on any of its elements
+  const out = await inPage(
+    "(function () { var m = document.createElementNS('http://www.w3.org/1998/Math/MathML', 'mi'); var map = m.attributeStyleMap; map.set('color', 'rgb(0, 255, 0)'); map.set('margin-left', CSS.px(10)); var read = [map.constructor.name, m.style.color, m.style.marginLeft, map.get('margin-left').unit, map === m.attributeStyleMap]; map.clear(); read.push(m.style.color === '', 'attributeStyleMap' in MathMLElement.prototype); return read.join('|'); })()",
+  );
+  assert.deepEqual(out, [
+    'StylePropertyMap|rgb(0, 255, 0)|10px|px|true|true|true',
+  ]);
+});
+
 test('an element’s attributeStyleMap reads and writes its style, held to what each property takes', async () => {
   const out = await inPage(
     "(function () { e.style.cssText = 'width: 10px; transition-duration: 1s, 2s; --foo: auto; margin: 1px'; var m = e.attributeStyleMap; return [m.get('WIDTH'), m.getAll('transition-duration').length, m.get('--foo').constructor.name, m.get('margin').constructor.name, [...m.keys()].join()].join('|'); })()",

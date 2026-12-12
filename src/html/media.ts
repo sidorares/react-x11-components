@@ -465,6 +465,13 @@ export interface EmbeddedRect {
   opacity?: number;
   hidden?: boolean;
   /**
+   * Set while a view transition of the document holds the frame in its
+   * pictures, which the transition draws over everything: what is mounted
+   * shows nothing, and still takes the input that reaches the element, as
+   * a browser's frames do under a transition's pseudo-elements.
+   */
+  veiled?: true;
+  /**
    * Set where the element is in a box fixed to the viewport: the rect is
    * where layout put it, at the document's top, and what is mounted goes in
    * a box core keeps where the viewport is (`AT_VIEWPORT`), as a widget's

@@ -252,6 +252,27 @@ test("a keyframe sets no container's name or type, which are not animatable, fro
   ]);
 });
 
+test('a keyframe sets no contain, which is not animatable, from a sheet or a script', async () => {
+  // CSS Containment 2, 2; WPT's contain-animation-001, a paused animation
+  // whose first frame says `contain: none` over a `contain: strict` box
+  const page = await scriptedPage(
+    '<style>@keyframes bad { from { contain: none; opacity: 0.5 } }' +
+      ' .s { contain: strict; animation: bad 1s paused }</style>' +
+      '<div id="a" class="s"></div><div id="b" style="contain: strict"></div>' +
+      '<script>' +
+      'document.getElementById("b").animate({ contain: ["none", "none"],' +
+      ' opacity: [0.5, 0.5] }, { duration: 1000 }).pause();' +
+      'console.log("out " + JSON.stringify(["a", "b"].map(function (id) {' +
+      ' var s = getComputedStyle(document.getElementById(id));' +
+      ' return [s.contain, s.opacity].join(" "); })));' +
+      '</script>',
+  );
+  assert.deepEqual(JSON.parse(await page.until('out')), [
+    'strict 0.5',
+    'strict 0.5',
+  ]);
+});
+
 test("a script's animation of a ::marker or a ::backdrop runs, a marker's of what applies to a marker alone", async () => {
   // WPT's css-pseudo/marker-animate and backdrop-animate: an `opacity`
   // does not apply to a marker (CSS Pseudo 4, 4.3)

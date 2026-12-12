@@ -407,6 +407,62 @@ metric(
 );
 
 metric(
+  'a box out of the flow built and laid out alone in a container scrolled from its start is moved by the scroll',
+  async () => {
+    // the container is its containing block, whose scroll moves what it
+    // holds: the layout of the box alone is the container's to refuse.
+    // A scroll-driven animation starting builds the box again, and it was
+    // laid out where no scroll had it (WPT's
+    // scroll-animation-initial-offset)
+    const { result, node } = await render(
+      '<style>body{margin:0}' +
+        '#s{position:relative;height:40px;overflow:auto}' +
+        '#a{position:absolute;left:0;width:10px;height:10px;background:#888}' +
+        '#a.f{display:flex}</style>' +
+        '<div id="s"><div id="a"></div><div style="height:200px"></div></div>' +
+        '<p>after</p>',
+      300,
+    );
+    const el = view(node);
+    el.scrollElementTo(byId(el, 's'), { y: 30 });
+    await snapshot(result, el);
+    const at = () => el.elementRect(byId(el, 'a'))?.y;
+    assert.strictEqual(at(), -30, 'where the scroll has it');
+    el.touchDocument([setAttr(byId(el, 'a'), 'class', 'f')]);
+    const drawn = await snapshot(result, el);
+    assert.strictEqual(at(), -30, 'where the scroll has it, built again');
+    assert.strictEqual(bytesApart(drawn, await rebuilt(result, el)), 0);
+  },
+);
+
+metric(
+  'a box out of the flow laid out alone keeps the document as wide as the root reaches',
+  async () => {
+    // an `<html>` whose padding takes it past the window is the width of
+    // the viewport's scrollable overflow, which a box laid out alone
+    // leaves as it was
+    const { result, node } = await render(
+      '<!doctype html><html style="min-width:100%;padding-right:100px">' +
+        '<body style="margin:0"><div id="a" style="position:absolute;' +
+        'top:0;left:0;width:10px;height:10px"></div><p>words</p>',
+      300,
+    );
+    const el = view(node);
+    await snapshot(result, el);
+    assert.strictEqual(el.documentSize().width, 400);
+    el.touchDocument([
+      setAttr(
+        byId(el, 'a'),
+        'style',
+        'position:absolute;top:0;left:0;width:30px;height:10px',
+      ),
+    ]);
+    await snapshot(result, el);
+    assert.strictEqual(el.documentSize().width, 400);
+  },
+);
+
+metric(
   'a flex item a layout keeps and then lays out again takes its offsets off what it holds once',
   async () => {
     // kept as the last layout had it, its content is measured where it is
@@ -8284,6 +8340,35 @@ test('a row whose transition a starting style starts works its style out', async
     computed.slice(1).every((n) => n >= 1),
     `styles worked out a row: ${computed}`,
   );
+});
+
+test('a style that reads an attribute through attr() is kept for no other build, and none of its siblings take it', async () => {
+  // an `attr()` in a `style` attribute is no rule's, so the `data-*`
+  // attribute it reads is in no sharing key, and a style worked out from
+  // one is the element's alone: WPT's attr-pseudo-elem-invalidation read
+  // the font size its `data-foo` had before the change
+  const pad = 'padding-left: attr(data-pad type(<length>), 1px)';
+  const { result, node } = await render(
+    '<style>body{margin:0}</style>' +
+      `<ul id="list"><li id="a" style="${pad}" data-pad="4px">a</li>` +
+      `<li id="b" style="${pad}" data-pad="8px">b</li></ul>`,
+    300,
+  );
+  const el = view(node);
+  await snapshot(result, el);
+  const a = byId(el, 'a');
+  const b = byId(el, 'b');
+  assert.strictEqual(el.computedStyle(a)!['padding-left'], '4px');
+  assert.strictEqual(el.computedStyle(b)!['padding-left'], '8px');
+  const oldValue = a.attribs['data-pad'];
+  a.attribs['data-pad'] = '12px';
+  el.touchDocument([
+    { type: 'attributes', target: a, attributeName: 'data-pad', oldValue },
+  ]);
+  await snapshot(result, el);
+  assert.strictEqual(el.computedStyle(a)!['padding-left'], '12px');
+  assert.strictEqual(el.computedStyle(b)!['padding-left'], '8px');
+  await cleanup();
 });
 
 test('a change that cannot move the fragment’s element keeps it, and one that can finds it again', async () => {

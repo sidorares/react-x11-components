@@ -1094,6 +1094,38 @@ test('what draws nothing inside a sticky box or a fixed one is no part of what t
   );
 });
 
+test('a sticky box whose ink a 3D transform throws past the viewport is pinned only where the viewport shows it', async () => {
+  // chrome.dev's hero is stuck at the top and turns decorations out of the
+  // plane; their ink reached past the pane, and every scroll of it was a
+  // repaint of the window
+  const { el } = await renderScrolled(
+    '<style>body{margin:0}#hero{position:sticky;top:0;height:180px;' +
+      'background:#00f;perspective:400px}' +
+      '#tilt{width:80px;height:80px;background:#f00;' +
+      'transform:rotateY(50deg) translateZ(80px)}' +
+      '</style><div id="hero"><div id="tilt"></div></div>' +
+      '<div style="height:2000px"></div>',
+    200,
+  );
+  await act(async () => paneOf(el).scrollTo(40));
+  const rects = (
+    el as unknown as { viewportFixedRects(): FixedRect[] | null }
+  ).viewportFixedRects();
+  assert.ok(rects?.length, 'the hero is pinned');
+  const pane = (
+    paneOf(el) as unknown as { contentBox(): FixedRect }
+  ).contentBox();
+  for (const rect of rects) {
+    assert.ok(
+      rect.x >= pane.x &&
+        rect.y >= pane.y &&
+        rect.x + rect.width <= pane.x + pane.width + 1 &&
+        rect.y + rect.height <= pane.y + pane.height + 1,
+      `pinned inside the viewport: ${JSON.stringify({ rects, pane })}`,
+    );
+  }
+});
+
 test('a sticky box keeps inside its containing block by its own margins, not by those its children take through its edges', async () => {
   // github.blog's contents list ends on an item whose 64px bottom margin
   // collapses through the list's foot: held by that margin, it stopped
@@ -1405,6 +1437,34 @@ test('a document that reads no viewport height is not laid out for one', async (
   assert.strictEqual(under(), before, 'not laid out again');
   assert.strictEqual(boxOf(el, 'a').height, 40);
   assert.strictEqual(el.abs.height, 40);
+});
+
+test("a custom highlight's style reads the viewport's height as it comes to be, where no layout does", async () => {
+  // WPT's custom-highlight-dynamic-container-metrics-001: an `<iframe>`
+  // made wider and taller, its document reading neither in a layout. The
+  // width comes to the cascade with the layout at it, and the height, which
+  // a pass after decides, did not: a highlight's `2cqh` is worked out as it
+  // is painted, and its underline came out as thick as before. Here the
+  // first layout is before the pane has its height, and nothing after it
+  // lays the document out
+  const { el } = await renderScrolled(
+    '<style>body{margin:0}::highlight(h){text-decoration-line:underline;' +
+      'text-decoration-thickness:2cqh}</style><div id="t">Text</div>',
+    300,
+  );
+  const text = findById(el.document, 't')!.children[0];
+  await act(() =>
+    el.setHighlights([
+      {
+        name: 'h',
+        priority: 0,
+        ranges: [{ sc: text, so: 0, ec: text, eo: 4 }],
+      },
+    ]),
+  );
+  const cascade = (el as unknown as { _cascade: { viewportHeight: number } })
+    ._cascade;
+  assert.strictEqual(cascade.viewportHeight, 300 * el.scale);
 });
 
 test('a vw length follows the width of the viewport', async () => {

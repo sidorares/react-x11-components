@@ -2708,7 +2708,10 @@ page that reads nothing there pays nothing. Four things are load-bearing.
 the offsets, a client box, a used style, a scroll container's state and
 its scroll. **Nothing else does**: a hit test, the focus, `checkVisibility`,
 the text and a widget find no box there, and no walk of the document's
-reaches one. **A scroll of a scroller in it is kept as any is**
+reaches one. Nor does a scroll into view, which went by the read's rect and
+scrolled the page to it: **what scrolls to an element asks `hiddenFromUser`
+first** (CSSOM View 7.1), as `scrollIntoView`, and the fragment's scroll
+through it, do. **A scroll of a scroller in it is kept as any is**
 (`_scrollSkipped`, `_scrollOffsets`), which the tree's next layout
 applies. And **`innerText` of what it skips is `''`**, not the text
 content an element nothing renders answers.
@@ -2718,6 +2721,16 @@ content an element nothing renders answers.
 canvas and a frame undrawn, and nothing is mounted over its box
 (`skipsPicture`): a video's player, a frame's document, which goes on
 running unseen.
+
+**A size-contained grid is its tracks with nothing in them** (`emptyGrid`,
+CSS Containment 2, 3.2), and not nothing: its explicit tracks and gaps
+sized with no items, its `contain-intrinsic-size` in their place where it
+gives one.
+That height is the definite one its items are laid out in, its rows'
+percentages of it, and its items still size the tracks they are in, as
+Blink, Gecko and WebKit lay one out.
+**Anything that sizes a size-contained box as though it held nothing reads a
+grid's `GRID_TRACKS` `empty`**, as `intrinsicWidth` and `finishHeight` do.
 
 **An input button the page styles is a `<button>`, not a widget.** One the
 page gives a border, a ground or `appearance: none` (`styledControl`) is
@@ -3381,6 +3394,38 @@ the rendering update asks at every frame lays out at most, never
 the layout calls `_settle`**, and anything that answers core or a pointer does
 not. `FontFaceSet` is told as a face settles, as before: what a page reads
 after `ready` goes through `_settle`, so it is neither early nor late.
+
+**A read that asks what is styled and built, and nothing of where it is,
+leaves the layout owed** (`_prepareBoxes`, `_update`'s `boxesOnly`): whether
+an element is being rendered, for a `focus()` (`checkVisibility`), and where a
+page's selection is in the document's text (`selectPoints`), as a browser
+updates its style and layout tree for those and lays out nothing. jQuery's
+TodoMVC fills its list with `.html()` and focuses its field at every render,
+and each laid the whole list out: half of what its steps took. The layout is
+owed to the end of the turn (`_layOutUnlaid`, a microtask), so **nothing
+outside the turn ever finds boxes that have no place**: a press's hit test, a
+paint and core's text accessors read the tree without asking. What the build
+said of how it was made (`_unlaid`) is the layout's to read, and a compared
+build owed to the frame goes on across it (`_buildCompared`'s `across`), so
+the frame repaints what changed and not the whole element. **Anything new that
+reads boxes and not places, from a page's op, asks `_prepareBoxes`**; anything
+that reads a place asks `_prepare` or `_settle`, as before. Not where a
+container query answers a style from a layout (`readsContainers`).
+
+**And a `focus()` asks nothing of a build that cannot reach its element**
+(`_unaffectedByOwed`): where every change owed said what it restyles and
+builds, and neither the element nor anything above it in the flat tree is
+among them, whether it is rendered is what the boxes there are say. jQuery's
+TodoMVC focuses its field at every render of its list, and each built the
+list for a field outside it. **Anything new a change can reach an element by
+— a seed, a restyle, a tail — is in one of the sets that answers**, or a
+`focus()` finds an element rendered that a change hid.
+
+**A caret is placed after the compared build it waits for**
+(`_repaintCaret`, `_caretOwed`): its rect is the layout's, and asked for while
+a build was owed to the frame it laid the document out for the caret's sake.
+TipTap moves its caret at every edit of a step, each a layout of the book. It
+is repainted once the build is claimed (`_prepare`).
 
 **So a host is told nothing from inside a layout that it may read the
 document back from** (`_reportViewport`, a microtask later). A read settles,
@@ -4112,6 +4157,20 @@ Chromium's, written by `scripts/conformance/min-contents.ts`). So **anything new
 it answers joins that document**, whose cases are sized boxes rather than text,
 and regenerated rather than written.
 
+**An automatic minimum asks only whether the content is wider than the
+item** (`boundingWords`, `lineHoldsItsWords`): along a row, where nothing
+works a minimum out of it, a line laid out within its box, cut by no
+`text-overflow` and by no `break-word`, answers for its words with its
+width, so its paragraph is not laid out again a word a line. What that
+comes to is an upper bound, and nothing keeps it: where it is no wider than
+the item the item holds, and where it is wider the box is asked again
+without it, since a line held within its box may be what is wider and no
+word. Speedometer's TipTap is a book in a flex item whose controls hold
+icons, which make what the item drew no answer, and every step laid the
+book out a word a line: a third of what its steps took. **Anything new that
+keeps a min-content width asks that `wordsBounded` is off**, or a line's
+width is kept for a word's.
+
 **What an item gives is Chromium's, and not quite what CSS Flexbox 9.9.1
 says** (`itemAt`, by way of `itemAtNarrowest`). Its width, or its content at its narrowest. A basis
 that is a length then has a say along a line that does not wrap: an item that
@@ -4373,6 +4432,10 @@ and how far it reached, and a later walk keeps that block's ink where a
 layout kept the block or one around it, its border box is where it was,
 and no sticky box is around it (`frontierBounds`). With the sticky boxes
 kept, a bare layout of joshwcomeau.com's article went from 4 ms to 0.8.
+A block it cannot keep it walks with the records still held, down to the
+blocks the layout kept in it: a menu shown in a page's header lays the
+header's parent out again, and walked with nothing held, every toggle
+walked every box of the page.
 Three things are load-bearing. **Anything new that makes a box one the
 passes move joins `movesAfterFlow`, and anything that makes one so in
 place calls `noteMoving`**, as a restyle in place does, or a layout that
@@ -4451,6 +4514,28 @@ which starved its `<video>` of frames. Five things keep it to the bars, and
   new a layout does after the flow is done in `layoutApart` too, for what a
   root holds**, or a length a page writes on a box out of the flow leaves it
   undone.
+
+**A build of subtrees that took out and put in only boxes out of the flow
+is laid out the same way** (`_apartBuilt`, `layoutApart`'s `made`). A box
+positioned absolutely or fixed is a rebuild root of its own where its parent
+lays out no lines and holds no anonymous box (`placedApart`), so the build
+stops at it rather than at the in-flow block around it; and where every box
+the build replaced and every box it made is such a box, nothing around them
+is forgotten (`_forgetOwed`) and the layout lays out the new ones alone,
+each placed where the flow put the box it replaced (its `staticPosition`,
+in a block) or by an inset on each axis. NewsSite's navigation opens a
+`position: absolute` list and turns the bars of an arrow beside it fifty
+times a step, and each built the label around the bars and laid out every
+flex row of the bar. Three things are load-bearing. **What is left to be
+forgotten is forgotten before any layout of the whole document**
+(`_forgetMade`), or that layout keeps the block around a new box and never
+lays it out, since a kept block's boxes out of the flow are counted and not
+laid out (`keptPositionedIn`). **The ink is worked out whole after it**
+(`computePaintBounds`), not carried up as a length's is (`boundsAfterMove`):
+a box taken out, or made smaller, leaves the boxes around it inked as far as
+it reached, and paint's lists of their children (`buildChildIndexes`) still
+holding it. And **a new box with nothing to place it by is refused**: in a
+flex box or a grid, where its own size places it, it needs the insets.
 
 **The order of the layers is worked out once for a tree, and a build brings
 it up to date** (`LAYERS_HELD`, `stackAfterLayout`, `carryLayers`).
@@ -6416,6 +6501,13 @@ closes a way out a DOM binding opens by accident:
   selector against the whole document, so `el.querySelectorAll('.a .b')`
   found nothing whose `.a` was above `el`. **A page's selector goes
   through `_query`**, which compiles it as the DOM does and keeps it.
+  And **what it finds is walked by `firstUnder` and `allUnder`**, in the
+  order css-select walks, with no call a level: TodoMVC's scripts find a
+  todo by `[data-id="…"]` from the document, through a page of thousands
+  of elements, and the recursive walk was most of what a query cost. A
+  lone `data-` attribute with a value is a lookup of the attribute
+  (`QUERY_DATA`), since css-select matches its value with its case; an
+  attribute it lists as matched without one is no such lookup.
 - **A document's mode is its parser's** (`isQuirksDocument`, HTML
   13.2.6.4.1): a document with no doctype, or an old one, is in quirks mode,
   which `compatMode` says and which makes the body, not the root, the
@@ -7658,6 +7750,39 @@ entry into a realm with others in its set enters them after it, a few turns, and
 those entries never ask for that again (`_drainingRealms`). A same-origin frame
 joins the set as it is linked, and a window as a script first reaches it
 (`reached`), so anything that links realms goes through `link` or `reached`.
+In a turn (below) that drain waits for the turn's end, so **anything that runs
+two of a realm's tasks in one turn calls `drainOwed` between them**, as
+`_runDue` does: a timer late enough to run the timers due before it ran a
+popup's `hashchange` and its next traversal back to back, and the opener
+awaiting the first read the window after the second.
+
+**A turn of host work runs under one watchdog** (`ScriptEngine._underOne`,
+`underWatchdog`, `docs/prd-html-scripts.md`'s "One watchdog a turn"). On
+Node the `timeout` of a `runInContext` is a thread started and joined for
+that one call, some 55 µs on a Mac where an entry with none is 0.3, and a
+page with a frame of its own origin drained each realm three times over
+after every task: NewsSite-Next made 17,562 watchdogs in ten iterations,
+some 70 ms of its 569 an iteration. So a top-level entry runs on a context
+no page reaches, whose one timed script calls the host back, and the entry
+and the drain pass after it run under it with no timeout of their own
+(`call`'s `under`, `_drainOwed`); the timers due together, and anything
+`batched` runs, share it between their tasks. An entry made while another
+is running is under that one's watchdog. Three things are load-bearing.
+**A task still has a ceiling of its own**: the turn's watchdog is set at a
+ceiling and a page's time (`_turnCeiling`), and an entry starts none of its
+own only while a ceiling of it is left (`_watchdogEnd`), so a late task of a
+long turn takes its own. **Where the watchdog stops an entry, no `finally`
+under it runs**: the entry or the turn that catches it puts back each entry
+that never came back (`_bare`, by `EntryMark.bare`) and cuts its realm, so
+**anything new that enters a realm goes through `call`, or puts what it
+began on `_bare`**. And **host work under a turn leaves nothing half done
+before an entry**: `_runDue` disarms a timer only as it fires it, and
+`fire` puts its state right before the task begins, so a timer the watchdog
+stops leaves the ones after it armed. A job that runs away in a realm's
+microtask queue takes the process down with Node's "async hook stack has
+become corrupted" wherever async hooks are on, whichever watchdog stops it,
+as it did with a watchdog an entry: that is the next thing to put right
+here. Bun takes the same path, where a watchdog costs nothing.
 
 **`caches` is a store and one function over it** (`../cache-storage.ts`,
 `caches.ts`). What a query matches, `Vary` and a batch's all-or-none are
@@ -8273,10 +8398,15 @@ not before. Three things are load-bearing:
   a script there declares is its function's. It is left for a host with
   `frames: false`. **`hasScripts` asks `tagOf` and `isStyleOrScript`**, since
   an XML document's scripts have a namespace and a prefix, and a `<script>` in
-  no namespace is no script. **What a script writes into a frame's document
-  with a script in it takes a realm as `close()` ends the writing**
-  (`DomHost._writtenLive`): the same document, in `DomShared.realms` from
-  then on, its view mounted again with a runner (`FramePage`'s key says
+  no namespace is no script, **and it looks into shadow roots**: a declarative
+  shadow root's script runs as the parser meets it, and a document whose one
+  script was in one took no realm and ran nothing. **A frame's window the
+  page realm makes finds its document's elements by name** (`windowNames`),
+  through the proxy the realm's own window finds the page's by: it is the
+  only window a document with no realm has. **What a script writes into a
+  frame's document with a script in it takes a realm as `close()` ends the
+  writing** (`DomHost._writtenLive`): the same document, in
+  `DomShared.realms` from then on, its view mounted again with a runner (`FramePage`'s key says
   whether it is a realm's), which runs its scripts and tells its frame's
   `load`. Filled as the page realm's, it ran nothing: WPT's security-features
   harness writes its message listener into an `about:blank` that way, and
@@ -8345,6 +8475,16 @@ not before. Three things are load-bearing:
   an `integrity` ran nothing: every WPT test that puts a remote executor in a
   frame of another origin timed out. **Anything new a frame's script asks of
   the page's seams that differs by document is handed its document's.**
+- **A frame's document of the page realm's has policies of its own**
+  (`frameStylePolicies`, `scripts/frame-styles.ts`): those it inherits where
+  it is local, its response's and its head's `<meta>`s, which its styles are
+  held to wherever they are worked out — its view's cascade and scan, through
+  the gate `setStyleGate` hands them, and the host's own `_frameComputed` and
+  CSSOM reads. The host's policies are its own document's alone, so a
+  `<meta>` a page wrote into a frame's `about:blank` held back none of its
+  styles. **Anything new that works out a style for such a document asks
+  `frameStylePolicies`**, and a page the host shows in a frame itself (a
+  refused one's) is in `_ownPages`, which no page's policies reach.
 - **What a same-origin frame's realm made is of no class here**, so
   `instanceof` says no of what a page hands its frame's window: a `Request`
   was read as a URL and lost its method and body (`requestIn`). Anything new
@@ -9106,6 +9246,16 @@ which `HtmlViewNode.svgComputed` works out from the rules, the `style` and
 the presentation attributes up the flat tree, and `el.style` keeps each in
 the form `src/html/css/svg-properties.ts` gives it. A property added there is
 in both.
+What an animation sets of one is gathered as the cascade works the style out
+(`SvgStep`, by the style, which is the element's alone): the frames around
+its progress as written, which `svgComputed` computes against the parent and
+the units as they are then and runs by the property's `kind`
+(`animateSvgValue`), so a frame of `inherit` or in `em` follows a change it
+reads.
+**A property added there says how it runs**, or it goes over at the
+half-way point, and anything that reads one of them for a page goes through
+`svgComputed`, which brings the element to the time a page sought
+(`_styledNow`).
 
 **What is inside an inline `<svg>` has no boxes, and a cascade of its
 own.** An `<svg>` is one replaced box, so the builder never reaches a
@@ -9307,8 +9457,21 @@ one into a colour.
 fragment names is brought into the copy's `<defs>` under an id no page
 writes (`-rx-data-`), and the reference rewritten to it, since `SvgView`
 looks a reference up in the tree it is given alone. A drawing that holds
-one is copied (`refersOutside`). One into a document that has to be fetched
-names nothing yet.
+one is copied (`refersOutside`).
+
+**A `<use>` into a document of its own URL draws what the store has of it**
+(`externalHref`, `noteExternalDocument`, `externalSprites` in `paint.ts`): a
+paint asks for the URL before the fragment as an image, and once the store
+holds its `SvgDrawing` notes it for the drawing's document, which moves
+`externalGeneration` and makes every inline drawing new. `copyTree` copies the
+element the fragment names, finding what it names by a `url(#…)` or a `<use>`
+among that document's ids first (`foreign`), and `drawnFrom` reads it into the
+raster's key, refusing a raster while it is not in. Two things are
+load-bearing. **Anything new that looks an id up while copying asks `foreign`
+first**, or a sprite's gradient is no paint server. And **an `askImage` whose
+image landed between the paint and its microtask repaints its box**: another
+box's ask answered at once tells only the boxes it knew of, and the second
+icon a sprite draws stayed empty.
 
 **A percentage in the copy is of the viewport it is drawn in** (`viewport`
 in `copyTree`): `SvgView` reads one in a shape as the number before it, so
@@ -9663,7 +9826,16 @@ the timeline's own to wake for. **Its events come of its frames**, so the
 end of the iteration it is in is due whatever it draws (`iterationEdge`),
 and one that started at a paint with no frame due has one at once
 (`startPending`): an animation of empty keyframes, which `pace` answers no
-frame for, told no `animationstart` or `animationend` at all.
+frame for, told no `animationstart` or `animationend` at all. So does one
+paced to the end of its iteration, where a page hears what it tells
+(`eventsHeard`): an animation that hides its element from end to end told
+its start a second late.
+A `display`, a `content-visibility` and an `overlay` an animation runs are
+the end that is not `none`, `hidden` or `none` from its first moment to its
+last (`visibilityLike`, as `discreteField` is for a transition), and an
+animation that makes its `::before` `display: none` is the page's still
+(`_unboxedPseudo`): **anything that lists a pseudo-element's animations
+finds its style where it has no box**.
 
 **An animation in what draws nothing runs no frame** (`_drawsNothing`,
 through `_skipLifted`): one whose box and every box in it are `visibility`
@@ -9786,6 +9958,11 @@ back, and one under way on them runs on beneath. A transition on what a
 layer carries goes on one as an animation does (`liftOf`): one iteration
 from where it starts to where it ends, held at its start through its
 delay.
+A page's `CSSTransition` is a run by its key, and its effect asks the host
+for the run's two ends as `getComputedStyle` reads them
+(`cssTransitionFramesOf`), once: a run is never changed, only replaced, so
+**anything new a page reads of a transition's effect is read by the key**,
+and a target the page took away changes none of it.
 
 **A logical property runs on the physical ones it stands for, by the
 element's writing mode and direction** (CSS Logical Properties 1, 4). A
@@ -9859,7 +10036,12 @@ made from.**
 (`INHERITS_EXPLICITLY`, noted as a declaration of `inherit` is applied,
 read by `_animationReach`): a frame restyles what holds an animated element
 only where the property inherits, so `height: inherit` under a parent whose
-height ran kept the height it started at, after the end too.
+height ran kept the height it started at, after the end too. A frame
+restyles in place up to an eighth of the document, as a viewport restyle
+does (`_makeFrame`): a scroll-driven custom property on a list of 320
+reached every child, and 300 was a rebuild of every box of the page. One
+whose ink is out of the pane and that hands nothing on waits until a
+scroll brings it back.
 
 **An element taken out of the document has no transition and no
 animation left** (`_takenOut`, from the change records a refresh is told,
@@ -10904,7 +11086,20 @@ with none (`stillLiftOf`), because on macOS the document draws it a tile
 at a time, and CoreGraphics' medium interpolation resamples the whole
 surface a tile is cut from for each one, at every paint that reaches it:
 Zen Garden 219's tilted sidebar was most of every frame there, and a
-browser gives every box with a 3D transform a layer anyway. Three
+browser gives every box with a 3D transform a layer anyway. One a scroll
+or a view drives goes over the same way (`scrollLiftOf`): the document
+restyles it, and the layer takes the matrix of that restyle; it stays out
+of `_liftedTargets`, so its frames are the clock's. A part out of the
+plane is cut to the pane, and to the side of a sticky header painted
+over it (`_cutTiltedPart`): the header is as wide as the pane and meets
+its scrollbar, which a part keeps clear of, so the presenter turns the
+header down and with it every earlier part the header overlaps. Cut to
+below the header, chrome.dev's teaser cards stay on a layer while they
+pass under the site header. The cut leaves a few device pixels, so the
+padded extents the presenter tests do not meet. A live
+ancestor refuses a lift, but one whose animation a scroll drives does
+not: the stack of those cards stays live for as long as a scroll can
+still turn them. Three
 things are load-bearing. A part out of the plane is a layer of the
 window's alone (`liftableBox`'s `within`): in a parent's layer it would be
 seen in the parent's plane, which a perspective outside the parent does not
@@ -11354,9 +11549,12 @@ again at each build, and a list a script fills a row at a time — TodoMVC's,
 new elements after every action — had each kind of element in a row worked
 out at each: a fifth of building the rows. Four things are load-bearing.
 **Only a style that read nothing else is kept**: none noted as reading the
-viewport, the root's font, a face or a container, none that animates, one
-with transitions only for an element new to the document under no
-`@starting-style` rule, and of no element `_keepsNone` names, whose style
+viewport, the root's font, a face or a container, none that read an
+attribute through an `attr()` (`_attributeRead`: one in a `style` attribute is
+no rule's, so the `data-*` attribute it reads is in no key, and WPT's
+attr-pseudo-elem-invalidation read a style from before its change), none that
+animates, one with transitions only for an element new to the document under
+no `@starting-style` rule, and of no element `_keepsNone` names, whose style
 reads its state or what it holds. **Anything new a style's computation reads
 of the element or the document joins the key or `_keepsNone`**, or a row
 takes a style of another. **An element is handed a copy**
@@ -11918,6 +12116,21 @@ it is laid out after the flow, against the strip, by which time
 cuts an out-of-flow box into columns after the flow calls it after**, or
 the box stands in one column past the foot of the outer one.
 
+**A positioned box is in the columns by its containing block, never by
+where it stands in the box tree** (`inColumns`). The columns move a box out
+of the flow with the line its static position is on, which leaves it a
+strip place, though it is laid out against the multicol container after:
+a box positioned in it took that for a containing block in the strip, and
+was cut into a column a column away. So anything new that asks whether a
+box is in the columns asks `inColumns`, which climbs past such a box. An
+inline anchor in the columns is the rectangle around its fragments where
+the columns put them to a box outside them (`columnedInlineRect`), and
+unfragmented to one in the strip, as a block anchor is. And **lines a cut
+puts in more than one column are painted a column's rows at a time**
+(`rowsIn`, `COLUMN_LINES`), as the columns' own flow marks them: a
+paragraph's layout is drawn whole from its first line otherwise, its later
+lines under the first column with it.
+
 **A gap's rules are worked out in one place and drawn in another**
 (`src/html/gap-rules.ts`, `paintGapRules`; CSS Gap Decorations 1). What a
 container's layout left — a grid's `GRID_TRACKS`, a grid lanes container's
@@ -11977,6 +12190,23 @@ draws as its new state, whatever its name has come to since
 (`capturedAsNew`): a new image is one picture, and what it holds is not
 sorted into a 3D rendering context outside it.
 
+**A frame is in the pictures of a transition of the document around it,
+and its mount shows nothing while one runs** (`framePicture`,
+`HtmlViewNode.paintPicture`, `EmbeddedRect.veiled`). What a host mounts
+over a frame is beside the document and drawn over everything the
+document draws, the top layer included, so a transition of the page had
+the frame's live document over its own pictures. So while the document
+has a transition, each frame's rect is reported `veiled` — opacity 0, and
+input still reaching it, since a page's frames take presses under a
+transition's pseudo-elements in a browser — and a frame's box draws the
+document the host mounted over it, by that document's view
+(`Embedded.viewOf`), in every capture and in every paint of the
+transition's tree. **A frame's picture is what its view's paint draws**:
+`paintPicture` paints as `_paint` does, its own transition's tree and the
+picture its own suppressed rendering holds included, and nothing of what
+the window's paint keeps. Only the document's own transition veils its
+frames; one started on an element leaves them as they are.
+
 **Between the two captures the document's rendering is suppressed**
 (7.4): the realm runs no frame (`renderingSuppressed`, beside
 `renderOpportunitiesBlocked`), and the element draws the picture of the
@@ -12011,6 +12241,24 @@ one's transition joins those params**, never a global of either realm. An
 outbound transition's `ready` is marked handled: its realm is torn down
 as it is skipped, and a rejection from a disposed realm reaches the
 host's own `unhandledRejection`.
+**The pictures cross as a number in those params**
+(`HtmlViewNode.transitionOutbound`, `transitionInbound`): the old view
+hands out its captured run, held in the process by that number, and the
+new view takes it as its own, its rendering suppressed until its new
+state is captured against it. Each view captured into its own run before
+this, and the new document's transition drew nothing of the old. What no
+view takes goes after `HANDED_OUT_MS`, and a new document that starts no
+transition lets go of what it was handed (`vtEnd`).
+**A frame's documents share no session, so what crosses is kept by the
+frame element** (`DomShared.frameTransitions`): each document a frame shows
+has a session of its own, which the next does not share. The page realm's
+runner disposes a frame's document that another took the place of with a
+swap that says so (`_dropFrames`, `PageSwap.frame`), so its `pageswap` has
+an activation where the two are of one origin, and the host checks the
+origin again as the new document takes it, marking it `frame:` for the new
+document's reveal, whose activation has no entry it came from to say so.
+**Anything new a frame's document hands the next goes by `ownFrame`
+before `arrival`.**
 **A navigation that went by another origin on its way is told to the
 document it leaves as one to another origin** (`crossedOrigins`), with
 no activation and so no transition, wherever it lands: **anything new that
@@ -12148,7 +12396,7 @@ draws nothing, since a pinned rect is repainted at every frame and past
 three quarters of the viewport the scroll is a repaint. Docusaurus keeps
 its menu's backdrop, fixed over the viewport and hidden, in its sticky
 navbar, and every Docusaurus page repainted its whole pane at each notch
-of the wheel. **The scroll keys are `<Html>`'s root's**, since clicking a
+of the wheel. What is told is what of that ink the viewport shows. **The scroll keys are `<Html>`'s root's**, since clicking a
 document focuses it and core runs `defaultKeyDown` on the focused node
 alone: `scrollForKey` chains from the focused link or the last press out
 to the pane. And **a container's bars are painted at its place in the
@@ -12201,7 +12449,9 @@ told as a change of `-rx-scroll-marker`, an attribute nothing has, which
 new that moves what a group's targets are scrolled to without one of those
 calls `_noteScrollMarkers`**, or a link stays lit for a section that has
 gone. It is gated on a rule that tests one of the three
-(`Cascade.markerSensitive`), so a page with none walks nothing.
+(`Cascade.markerSensitive`), so a page with none walks nothing. The ids a
+fragment names are indexed once a tree, each hash link keeps the element
+it named, and a pass that moved nothing the markers read leaves them.
 
 **`float` and `clear` of `inline-start` and `inline-end` keep the keyword
 for a page and the side for layout** (CSS Logical Properties 1, 2.1):

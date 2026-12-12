@@ -1504,6 +1504,14 @@ function HtmlDocument(props: InternalHtmlProps): ReactElement {
   // how far across the viewport's scrollable overflow reaches past the
   // element's width, which a box of no size marks for the pane around it
   const [scrollReach, setScrollReach] = React.useState(0);
+  // the pane reaches that far from the layout pass after the box marking it
+  // mounts, and a scroll across held until it does is handed over at a
+  // paint (`_releaseHeldScroll`): one that came before the box, which a
+  // busy thread has, found the pane short and gave up, and nothing painted
+  // the element again to try once it reached
+  React.useLayoutEffect(() => {
+    if (scrollReach > 0) viewNode.current?.reachMarked();
+  }, [scrollReach]);
   // What a document's markup opens and closes in its top layer — its
   // popovers and dialogs, by `popovertarget`, `commandfor`, a dialog's form,
   // a press outside, Escape — where no script engine runs it, whose DOM
@@ -1672,6 +1680,7 @@ function HtmlDocument(props: InternalHtmlProps): ReactElement {
     onSounds: sounds.onSounds,
     onMediaEvent: props._onMediaEvent,
     onEmbedded: props.renderEmbedded ? embedded.onEmbedded : undefined,
+    embeddedView: props.renderEmbedded ? embedded.viewOf : undefined,
     onFocusStops: stops.onFocusStops,
     watchStops: stops.watch,
     onViewportOverflow,
@@ -1701,6 +1710,7 @@ function HtmlDocument(props: InternalHtmlProps): ReactElement {
     onParserBlocked: lifecycle.onParserBlocked,
     onLayout: lifecycle.onLayout,
     onSheet: onDomEvent ? handleSheet : undefined,
+    batched: props._batched,
     ref: viewRef as React.Ref<unknown>,
     // grown with the component, where an application grows it: the root's
     // background covers the whole of it, as a page's covers the window
@@ -1992,6 +2002,8 @@ export function makeHtmlHandle(
     updateContentVisibility: () => nodeRef.current?.updateContentVisibility(),
     revealSkipped: (element: Element) =>
       nodeRef.current?.revealSkipped(element) ?? false,
+    hiddenFromUser: (element: Element) =>
+      nodeRef.current?.hiddenFromUser(element) ?? false,
     rememberSizes: () => nodeRef.current?.rememberSizes(),
     paintTiming: () => nodeRef.current?.paintTiming() ?? null,
     contentCandidates: () => nodeRef.current?.contentCandidates() ?? [],
@@ -2054,6 +2066,8 @@ export function makeHtmlHandle(
       nodeRef.current?.cssAnimationsOf(element, subtree) ?? [],
     cssTransitions: (element, subtree) =>
       nodeRef.current?.cssTransitionsOf(element, subtree) ?? [],
+    cssTransitionFrames: (key) =>
+      nodeRef.current?.cssTransitionFramesOf(key) ?? null,
     seekTransition: (key, currentTime, holds) =>
       nodeRef.current?.seekTransition(key, currentTime, holds),
     seekAnimation: (key, currentTime, paused, overrides) =>
@@ -2074,8 +2088,12 @@ export function makeHtmlHandle(
     cancelCss: (kind, key) => nodeRef.current?.cancelCss(kind, key),
     cssKeyframes: (element, pseudo, name) =>
       nodeRef.current?.cssKeyframesOf(element, pseudo, name) ?? null,
+    focusStartAt: (element) => nodeRef.current?.startAt(element),
     transitionCaptureOld: (scope) =>
       nodeRef.current?.transitionCaptureOld(scope) ?? '',
+    transitionOutbound: () => nodeRef.current?.transitionOutbound() ?? null,
+    transitionInbound: (token) =>
+      nodeRef.current?.transitionInbound(token) ?? false,
     transitionCaptureNew: (scope) =>
       nodeRef.current?.transitionCaptureNew(scope) ?? '',
     transitionRemaining: (scope) =>

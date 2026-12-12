@@ -413,6 +413,9 @@ export class Box {
   style: ComputedStyle;
   parent: Box | null = null;
   children: Box[] = [];
+  /** What a build of subtrees last marked the box with (`boxMarks`):
+   *  built by it, or moved by it in the document's text. */
+  mark = 0;
 
   /** Border-box, in document coordinates, after layout. */
   x = 0;
@@ -499,6 +502,14 @@ export class Box {
    *  what tells a layout kept for reuse (`layoutOwn`) from one a probe has
    *  laid over since. */
   layoutSerial = 0;
+  /** The compare of builds this box was last copied into
+   *  (`ComparedBoxes.stamp`, in the element view), and its row there: a
+   *  row is the box's only where the stamp is the compare's. */
+  compareStamp = 0;
+  compareRow = 0;
+  /** How far the walk of the compare that is `compareStamp` got with it:
+   *  1 seen, 2 seen and walked into. */
+  compareVisit = 0;
   /** What a replaced box is: the resource seam and the control host both
    *  key on this rather than re-reading the tag. */
   replaced: ReplacedKind = 'none';
@@ -884,6 +895,12 @@ export interface GridTracks {
    *  past their ends: a line an absolutely positioned box names past one is
    *  that end (CSS Grid 2, 9). */
   subgridded?: { cols: boolean; rows: boolean };
+  /** Under size containment, the content size the grid comes to as though
+   *  it held no items (CSS Containment 2, 3.2): its tracks sized with
+   *  nothing in them, and the gaps between, where its
+   *  `contain-intrinsic-size` gives it none (`intrinsicWidth`,
+   *  `finishHeight`). */
+  empty?: { width: number; height: number };
   lanes: {
     cols: [number, number][];
     rows: [number, number][];
@@ -1445,6 +1462,11 @@ export interface BoxTree {
    *  in such a box's layer (`brokenZIndex`, paint.ts). A box a restyle in
    *  place gives a `z-index` stays positioned, so the flag covers it. */
   positionedInline: boolean;
+  /** Whether a box of it is a `::scroll-button()`, which the element view
+   *  works the state of out after each layout (`_noteScrollButtons`): the
+   *  UA's sheet styles one in every document, and a walk of the tree after
+   *  every layout found none in nearly all of them. */
+  scrollButtons?: boolean;
   /** Whether any box has an `anchor-name`: where none has, no positioned
    *  box looks for an anchor (`layoutPositioned`). */
   anchors: boolean;
@@ -1698,6 +1720,7 @@ interface SubtreeBuild {
     | 'tilted'
     | 'readingFlow'
     | 'positionedInline'
+    | 'scrollButtons'
     | 'anchors'
     | 'negative'
     | 'trims'
@@ -1967,6 +1990,7 @@ export function buildSubtrees(
           tree.anonymous,
           reads,
           touched,
+          old.box.outOfFlow,
         );
       }
       // As many list items as it had, numbering nothing, and nothing else
@@ -2035,7 +2059,7 @@ export function buildSubtrees(
     cascade.stylesOf = outer;
   }
   if (found.wider) return null;
-  if (counting) {
+  if (counting && readsCounters(tree)) {
     // where a counter a box after them reads is made: before the roots,
     // or in what they are in, it counts what they hold
     const around = new Set<Box>();
@@ -2227,14 +2251,18 @@ export function buildSubtrees(
   const keptText = atEnd
     ? null
     : tree.textBoxes.filter((box) => !inside(box.textStart));
-  const made = new Set<Box>();
+  // what was built and what was shifted, marked on the boxes (`Box.mark`):
+  // two sets that took every box of the document at every build
+  const madeMark = ++boxMarks;
+  const shiftMark = ++boxMarks;
+  const isMade = (at: Box): boolean => at.mark === madeMark;
   built.forEach(({ boxes, textBoxes }, i) => {
     const base = bases[i];
     const stack = [...boxes, ...textBoxes];
     while (stack.length) {
       const at = stack.pop()!;
-      if (made.has(at)) continue;
-      made.add(at);
+      if (isMade(at)) continue;
+      at.mark = madeMark;
       if (at.textEnd > at.textStart) {
         at.textStart += base;
         at.textEnd += base;
@@ -2242,11 +2270,10 @@ export function buildSubtrees(
       for (const child of at.children) stack.push(child);
     }
   });
-  const shifted = new Set<Box>();
   const pass = ++shiftPasses;
   const shiftBox = (at: Box): void => {
-    if (made.has(at) || shifted.has(at)) return;
-    shifted.add(at);
+    if (at.mark === madeMark || at.mark === shiftMark) return;
+    at.mark = shiftMark;
     if (at.textEnd > at.textStart && at.textStart >= olds[0].end) {
       const by = moved(at.textStart) - at.textStart;
       at.textStart += by;
@@ -2308,7 +2335,7 @@ export function buildSubtrees(
     const stack = [tree.root];
     while (stack.length) {
       const at = stack.pop()!;
-      if (made.has(at)) continue;
+      if (isMade(at)) continue;
       shiftBox(at);
       for (const child of at.children) stack.push(child);
     }
@@ -2339,39 +2366,86 @@ export function buildSubtrees(
   };
   // under an element of `display: none`, as the styles are now, or in what
   // no build styles: a `<template>` has no style to say so
-  const undrawnKnown = new Map<Element, boolean>();
   const noneHere = (at: Element): boolean =>
     NON_RENDERED.has(tagOf(at)) ||
     (fresh.get(at)?.style ?? tree.styles.get(at)?.style)?.display === 'none';
-  const undrawn = (el: Element): boolean =>
-    atOrAbove(el, noneHere, undrawnKnown);
   // in what a root or a tail builds (`insideRoot`), a root's answer kept
   // for the elements under it
   const plainRoots = new Set<Element>();
   for (const o of olds) if (!o.tail) plainRoots.add(o.el!);
   const tailRoots = olds.filter((o) => o.tail);
-  const plainKnown = new Map<Element, boolean>();
-  const isPlainRoot = (at: Element): boolean => plainRoots.has(at);
+  // at or under what a host holds and no slot takes, which no build reaches
+  const unslotted = (at: Element): boolean =>
+    !flatParentOf(at) && !!at.parent && isElement(at.parent);
+  // What is at or above an element in the flat tree, all three asked in
+  // one walk and kept for the element: an element under `display: none`
+  // (`UNDRAWN_ABOVE`), a root (`ROOT_ABOVE`), and what no slot takes
+  // (`UNSLOTTED_ABOVE`). Each kept apart, each list's every entry filled
+  // a map of its own with the document's every element.
+  const aboveKnown = new Map<Element, number>();
+  const above = (el: Element): number => {
+    const path: Element[] = [];
+    let bits = 0;
+    for (let at: Element | null = el; at; at = flatParentOf(at)) {
+      const was = aboveKnown.get(at);
+      if (was !== undefined) {
+        bits = was;
+        break;
+      }
+      path.push(at);
+    }
+    for (let i = path.length - 1; i >= 0; i -= 1) {
+      const at = path[i];
+      if (noneHere(at)) bits |= UNDRAWN_ABOVE;
+      if (plainRoots.has(at)) bits |= ROOT_ABOVE;
+      if (unslotted(at)) bits |= UNSLOTTED_ABOVE;
+      aboveKnown.set(at, bits);
+    }
+    return bits;
+  };
+  const undrawn = (el: Element): boolean => (above(el) & UNDRAWN_ABOVE) !== 0;
   const insideAny = (node: ChildNode): boolean => {
     const holder = isElement(node) ? node : node.parent;
     if (
       plainRoots.size &&
       holder &&
       isElement(holder) &&
-      atOrAbove(holder as Element, isPlainRoot, plainKnown)
+      (above(holder as Element) & ROOT_ABOVE) !== 0
     ) {
       return true;
     }
     return tailRoots.some((o) => insideRoot(node, o));
   };
-  // at or under what a host holds and no slot takes, which no build reaches
-  const unslottedKnown = new Map<Element, boolean>();
-  const unslotted = (at: Element): boolean =>
-    !flatParentOf(at) && !!at.parent && isElement(at.parent);
   const outOfFlat = (el: Element): boolean =>
-    atOrAbove(el, unslotted, unslottedKnown);
+    (above(el) & UNSLOTTED_ABOVE) !== 0;
+  // in a document, each element asked once: a walk to the top for each
+  // entry of each list was a walk of the document's depth an element
+  const connectedKnown = new Map<object, boolean>();
+  const isConnected = (el: Element): boolean => {
+    const path: object[] = [];
+    let at: { parent: unknown } = el;
+    let answer: boolean | undefined;
+    for (;;) {
+      const was = connectedKnown.get(at);
+      if (was !== undefined) {
+        answer = was;
+        break;
+      }
+      path.push(at);
+      if (!at.parent) break;
+      at = at.parent as { parent: unknown };
+    }
+    if (answer === undefined) {
+      answer =
+        at instanceof ShadowRoot
+          ? isConnected(at.host)
+          : (at as { type?: string }).type === 'root';
+    }
+    for (const node of path) connectedKnown.set(node, answer);
+    return answer;
+  };
   const goneElement = (el: Element): boolean =>
-    goneSet.has(el) || !connected(el) || insideAny(el) || outOfFlat(el);
+    goneSet.has(el) || !isConnected(el) || insideAny(el) || outOfFlat(el);
   // and from a list, one no box is made for now: what a script moved out of
   // a root to under an element of `display: none`
   const goneEntry = (el: Element): boolean => goneElement(el) || undrawn(el);
@@ -2447,7 +2521,7 @@ export function buildSubtrees(
     const holder = node.parent as Element | null;
     if (
       !holder ||
-      !connected(node as unknown as Element) ||
+      !isConnected(node as unknown as Element) ||
       insideAny(node) ||
       (isElement(holder) && outOfFlat(holder)) ||
       olds.some(
@@ -2584,10 +2658,14 @@ export function buildSubtrees(
       nextTail += 1;
     }
   };
+  const rootAt = new Map<Element, number>();
+  olds.forEach((o, i) => {
+    if (!o.tail && !rootAt.has(o.el!)) rootAt.set(o.el!, i);
+  });
   for (const [el, entry] of atEnd ? [] : tree.styles) {
     placeUnboxed(styles, el);
     tailHere(el);
-    const at = olds.findIndex((o) => !o.tail && o.el === el);
+    const at = rootAt.get(el) ?? -1;
     if (at >= 0) {
       for (const [k, v] of built[at].styles) styles.set(k, v);
       continue;
@@ -2661,6 +2739,7 @@ export function buildSubtrees(
     tilted: flag('tilted'),
     readingFlow: flag('readingFlow'),
     positionedInline: flag('positionedInline'),
+    scrollButtons: flag('scrollButtons'),
     anchors: flag('anchors'),
     negative: flag('negative'),
     trims: flag('trims'),
@@ -2670,6 +2749,13 @@ export function buildSubtrees(
     mathml: flag('mathml'),
     reversed: !!tree.reversed || built.some((b) => b.reversed),
   };
+  // whether any box reads a counter, carried by what was built
+  if (COUNTER_READERS.get(tree) === false) {
+    COUNTER_READERS.set(
+      next,
+      built.some((b) => b.boxes.some((box) => holdsReader(box))),
+    );
+  }
   // what layout forgets the sizes of: each new box, and what holds a tail,
   // whose content is another
   const forget: Box[] = [];
@@ -2742,6 +2828,10 @@ function firstPlaced(lines: readonly LineBox[]): LineBox | undefined {
  *  at every build a page's scripts made. */
 let shiftPasses = 0;
 
+/** The marks a build of subtrees sets on boxes (`Box.mark`), one new pair
+ *  a build. */
+let boxMarks = 0;
+
 /** A box's range in the document's text from its own text and its
  *  children's ranges, which are theirs already (`assignSubtreeRanges`). */
 function rangeOfChildren(box: Box): void {
@@ -2794,6 +2884,11 @@ function textNodeAt(sources: readonly TextSource[], at: number): number {
  * to the top of the document for each was most of the build of a sparkle
  * in a long article.
  */
+/** The bits of what is at or above an element (`buildSubtrees`). */
+const UNDRAWN_ABOVE = 1;
+const ROOT_ABOVE = 2;
+const UNSLOTTED_ABOVE = 4;
+
 function atOrAbove(
   el: Element | null,
   test: (at: Element) => boolean,
@@ -2889,6 +2984,34 @@ function boxesAfter(
     }
   }
   return null;
+}
+
+/** Whether any box of a tree reads a counter or a quote's depth
+ *  (`readsCounter`), kept by the tree and carried to the next a build of
+ *  subtrees makes by what it built (`buildSubtrees`). A list that gains or
+ *  loses items asks what after it reads one, which was a walk of all of the
+ *  document after it at every toggle of a menu, on a page with no numbered
+ *  list at all. A restyle in place changes no `content` or marker. */
+const COUNTER_READERS = new WeakMap<BoxTree, boolean>();
+
+function readsCounters(tree: BoxTree): boolean {
+  let known = COUNTER_READERS.get(tree);
+  if (known === undefined) {
+    known = holdsReader(tree.root);
+    COUNTER_READERS.set(tree, known);
+  }
+  return known;
+}
+
+/** Whether `root` or any box in it reads a counter. */
+function holdsReader(root: Box): boolean {
+  const stack = [root];
+  while (stack.length) {
+    const box = stack.pop()!;
+    if (readsCounter(box)) return true;
+    for (const child of box.children) stack.push(child);
+  }
+  return false;
 }
 
 /** Whether a box is a list item's own: what an item holds as text carries
@@ -3104,6 +3227,37 @@ function holdDroppedText(
   olds: readonly SubtreeRoot[],
   textBoxes: readonly Box[],
 ): void {
+  // A root with text has its text in one run of the text boxes, which are
+  // in the order of the text, so what the fix-up dropped from it is next to
+  // that run, either side of it: found from there, a toggle of a menu asked
+  // every text box of the document whose root it was in.
+  if (olds.every((o) => o.end > o.start)) {
+    for (const o of olds) {
+      const under = (box: Box): boolean => {
+        for (let at = box.parent; at; at = at.parent) {
+          if (at === o.box) return true;
+        }
+        return false;
+      };
+      const held = (box: Box): void => {
+        if (o.boxes.has(box)) return;
+        o.start = Math.min(o.start, box.textStart);
+        o.end = Math.max(o.end, box.textEnd);
+      };
+      const from = textBoxAt(textBoxes, o.start);
+      for (let k = from - 1; k >= 0 && under(textBoxes[k]); k -= 1) {
+        held(textBoxes[k]);
+      }
+      let k = from;
+      for (; k < textBoxes.length && textBoxes[k].textStart < o.end; k += 1) {
+        if (under(textBoxes[k])) held(textBoxes[k]);
+      }
+      for (; k < textBoxes.length && under(textBoxes[k]); k += 1) {
+        held(textBoxes[k]);
+      }
+    }
+    return;
+  }
   const rootOf = new Map<Box, SubtreeRoot | null>();
   for (const old of olds) rootOf.set(old.box, old);
   const above: Box[] = [];
@@ -3369,11 +3523,33 @@ export function canRebuild(
   // and block-level: an inline-block is in the line around it, whose word
   // a `capitalize` carries into it
   if (!isBlockLevel(box)) return false;
-  if (box.outOfFlow || box.isFloat || box.topLayer) return false;
+  if (box.isFloat || box.topLayer) return false;
+  if (box.outOfFlow && !placedApart(box, parent)) return false;
   if (box.style.overlay === 'auto') return false;
   if (parent.kind !== 'block' && parent.kind !== 'flex') return false;
   const tag = tagOf(el);
   return tag !== 'html' && tag !== 'body';
+}
+
+/**
+ * Whether a box out of the flow is a root a build can make apart from its
+ * siblings, as an in-flow block is (`canRebuild`): one positioned absolutely
+ * or fixed, in a block of an element's that lays out no lines, beside no
+ * anonymous box — so that no run of inline content is around it, which
+ * would hold a space before it from its line's end (`after`'s `held`), or
+ * wrap it with what it is beside (`fixUp`), and what it holds starts and
+ * ends a block's line of its own. NewsSite's dropdown, and the bars of the
+ * arrow beside it, made every build of them a build of the label they are in,
+ * and the layout after it laid out each flex row of the navigation bar.
+ */
+function placedApart(box: Box, parent: Box): boolean {
+  const position = box.style.position;
+  if (position !== 'absolute' && position !== 'fixed') return false;
+  if (!parent.el || parent.pseudo || parent.lines?.length) return false;
+  for (const kid of parent.children) {
+    if (!kid.el || (!kid.outOfFlow && !isBlockLevel(kid))) return false;
+  }
+  return true;
 }
 
 /**
@@ -3824,6 +4000,7 @@ class Builder {
   private _turnBack = new Map<Box, ComputedStyle['writingMode']>();
   private _readingFlow = false;
   private _positionedInline = false;
+  private _scrollButtonsMade = false;
   private _anchors = false;
   private _trims = false;
   private _negative = false;
@@ -4060,6 +4237,9 @@ class Builder {
     anonymous: AnonymousStyle,
     reads: readonly CounterRead[] | null,
     touched: ReadonlySet<string> | null,
+    /** Whether the box it replaces is out of the flow (`placedApart`),
+     *  which the new one then has to be as well, or else in it. */
+    out = false,
   ): SubtreeBuild | null {
     const cascade = this._options.cascade;
     const holder = new Box(parent.kind, null, parent.style);
@@ -4085,7 +4265,8 @@ class Builder {
       box.el !== el ||
       (box.kind !== 'block' && box.kind !== 'flex') ||
       !isBlockLevel(box) ||
-      box.outOfFlow ||
+      box.outOfFlow !== out ||
+      (out && !placedApart(box, parent)) ||
       box.isFloat ||
       box.topLayer ||
       !this._apart()
@@ -4248,6 +4429,7 @@ class Builder {
         tilted: this._tilted,
         readingFlow: this._readingFlow,
         positionedInline: this._positionedInline,
+        scrollButtons: this._scrollButtonsMade,
         anchors: this._anchors,
         negative: this._negative,
         trims: this._trims,
@@ -4338,6 +4520,7 @@ class Builder {
       ...(this._quirks && { quirks: true }),
       readingFlow: this._readingFlow || rootStyle.readingFlow !== 'normal',
       positionedInline: this._positionedInline,
+      scrollButtons: this._scrollButtonsMade,
       anchors: this._anchors || rootStyle.anchorNames !== null,
       negative: this._negative,
       trims: this._trims,
@@ -5479,6 +5662,7 @@ class Builder {
         buttonStyle,
       );
       button.pseudo = 'scroll-button';
+      this._scrollButtonsMade = true;
       GENERATED_FROM.set(button, el);
       into.append(button);
       placeInFlow(button, buttonStyle, into);
