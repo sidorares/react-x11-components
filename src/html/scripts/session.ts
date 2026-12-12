@@ -885,3 +885,42 @@ export function liveSession(
     }
   };
 }
+
+/** Each frame's session history across the documents it shows, kept on
+ *  the frame so every view of it — drawn or held — and the host that loads
+ *  its documents share one history. */
+const FRAME_SESSIONS = new WeakMap<object, HtmlSessionHistory>();
+
+export function frameSessionOf(frame: object): HtmlSessionHistory {
+  let session = FRAME_SESSIONS.get(frame);
+  if (!session) {
+    session = new HtmlSessionHistory();
+    FRAME_SESSIONS.set(frame, session);
+  }
+  return session;
+}
+
+/** The documents with no realm of their own — a navigated `about:blank`, a
+ *  `srcdoc` — that a frame's session has taken as its next entry. */
+const BARE_SHOWN = new WeakSet<object>();
+
+/**
+ * A document with no realm of its own, which nothing calls `arriveAt` for,
+ * is the next entry of its frame's session, once: as the host puts it in the
+ * frame, before anything the page does next can navigate the frame on from
+ * it, and else as its view first shows it. The frame's first `about:blank`
+ * is skipped, since it is not an entry the Navigation API shows (HTML
+ * 7.4.1): its session has no entries yet.
+ */
+export function showBare(
+  frame: object,
+  doc: object,
+  url: string,
+  referrerPolicy: () => string,
+): void {
+  if (BARE_SHOWN.has(doc)) return;
+  const session = frameSessionOf(frame);
+  if (session.entries.length === 0) return;
+  BARE_SHOWN.add(doc);
+  session.show(url, referrerPolicy);
+}
