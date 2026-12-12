@@ -68,3 +68,73 @@ scripted(
     page.unmount();
   },
 );
+
+scripted(
+  "a policy a page writes into a frame's about:blank holds back the frame's styles, and what a page reads of them",
+  async () => {
+    // A frame's document with no script in it is the page realm's, and its
+    // styles are worked out by the page's host, with no view of its own
+    // (`_frameComputed`): its `<meta>` had held back none of them, so every
+    // "blocked" case of WPT's MathML style-src-attr-meta and
+    // style-src-elem-meta applied the style it refused
+    const page = await policed(
+      '',
+      `<script>
+         function frame(policy) {
+           var f = document.createElement('iframe');
+           document.body.appendChild(f);
+           var d = f.contentDocument;
+           d.open();
+           d.write('<!doctype html><html><head>' + (policy
+             ? '<meta http-equiv="Content-Security-Policy" content="' + policy + '">'
+             : '') + '</head><body><p id="p">x</p><i id="i">y</i></body></html>');
+           d.close();
+           var p = d.getElementById('p');
+           p.setAttribute('style', 'color: rgb(0, 128, 0)');
+           var s = d.createElement('style');
+           s.textContent = 'i { color: rgb(0, 128, 0) }';
+           d.head.appendChild(s);
+           var green = 'rgb(0, 128, 0)';
+           var w = f.contentWindow;
+           return [w.getComputedStyle(p).color === green,
+             w.getComputedStyle(d.getElementById('i')).color === green,
+             p.style.color].join(',');
+         }
+         console.log('out ' + [frame(''), frame("style-src 'none'"),
+           frame("style-src-attr 'none'"), frame("style-src-elem 'none'")].join('|'));
+       </script>`,
+    );
+    assert.equal(
+      await page.until('out'),
+      'true,true,rgb(0, 128, 0)|false,false,|false,true,|true,false,rgb(0, 128, 0)',
+    );
+    page.unmount();
+  },
+);
+
+scripted(
+  "a frame's about:blank holds the policies of the page that made it",
+  async () => {
+    // A local document's policy container is its creator's (CSP 3, 4.2.1):
+    // the page's `style-src 'none'` holds back what a page writes into its
+    // frame's `about:blank` as it holds back the page's own
+    const page = await policed(
+      `<meta http-equiv="Content-Security-Policy" content="style-src-attr 'none'">`,
+      `<script>
+         var f = document.createElement('iframe');
+         document.body.appendChild(f);
+         var d = f.contentDocument;
+         d.open();
+         d.write('<!doctype html><p id="p">x</p>');
+         d.close();
+         var p = d.getElementById('p');
+         p.setAttribute('style', 'color: rgb(0, 128, 0)');
+         console.log('out ' + [
+           f.contentWindow.getComputedStyle(p).color === 'rgb(0, 128, 0)',
+           p.style.length].join(','));
+       </script>`,
+    );
+    assert.equal(await page.until('out'), 'false,0');
+    page.unmount();
+  },
+);
