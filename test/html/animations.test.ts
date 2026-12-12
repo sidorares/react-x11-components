@@ -5658,6 +5658,26 @@ metric(
 );
 
 metric(
+  'an element of a drawing runs the animation its style attribute names, as one a rule names',
+  async (t) => {
+    // WPT's css-animations svg-transform-animation and -zoom: an
+    // `animation` in a shape's `style` reached no shape cascade, which only
+    // a rule or a transform in its `style` brought it to, so the rect stood
+    // where its attributes put it
+    const doc = await running(
+      t,
+      '<style>body { margin: 0; background: #fff }' +
+        '@keyframes m { from, to { transform: translate(50px, 20px) } }</style>' +
+        '<svg width="100" height="50" viewBox="0 0 100 50">' +
+        '<rect style="animation: m 2s infinite" width="20" height="20" fill="#00ff00"/></svg>',
+      100,
+    );
+    assert.deepStrictEqual(await pixelAt(doc, 5, 5), [255, 255, 255]);
+    assert.deepStrictEqual(await pixelAt(doc, 60, 30), [0, 255, 0]);
+  },
+);
+
+metric(
   'an element of a drawing runs its rotate, scale and translate, before its transform',
   async (t) => {
     // WPT's rotate-animation-on-svg and scale-animation-on-svg: only a

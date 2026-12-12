@@ -15290,7 +15290,7 @@ function shapeClipAttribute(el: Element): string | undefined {
 }
 
 const INLINE_MOTION =
-  /(?:^|[;\s])(?:transform(?:-origin|-box)?|translate|rotate|scale)\s*:/i;
+  /(?:^|[;\s])(?:transform(?:-origin|-box)?|translate|rotate|scale|animation(?:-[a-z-]+)?)\s*:/i;
 
 /** An element's presentation attributes of a shape's properties that have
  *  a `var()` in them, as declarations to substitute, or null for none. One

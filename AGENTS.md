@@ -9337,6 +9337,10 @@ one under way says when it next changes**, and is asked again then
 of the document's reaches it. And **the root's animations are its box's**,
 which the document runs, so the root is never sampled here. Anything new a
 drawing's animation sets joins `mix`, or goes from frame to frame half way.
+An element no rule reaches is resolved where its `style` says how it moves
+(`INLINE_MOTION`), an `animation` among it: **anything new a shape's
+`style` can set that `SvgView` does not draw joins `INLINE_MOTION`**, or it
+is read only where a rule happens to reach the element too.
 
 **A `transform` attribute is the cascade's where `SvgView` would draw it
 otherwise** (`presentedMotion`, `underAttributes`). SvgView reads no
