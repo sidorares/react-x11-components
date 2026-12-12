@@ -723,13 +723,13 @@ function nodeOf(page: Page): HtmlViewNode {
 function countLayouts(page: Page): () => number {
   const inner = nodeOf(page) as unknown as {
     _stale: number;
-    _update(target: number): void;
+    _update(target: number, boxesOnly?: boolean): void;
   };
   const update = inner._update;
   let laid = 0;
-  inner._update = function (target) {
+  inner._update = function (target, boxesOnly) {
     if (inner._stale !== 0) laid += 1;
-    update.call(inner, target);
+    update.call(inner, target, boxesOnly);
   };
   return () => laid;
 }

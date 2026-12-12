@@ -3373,6 +3373,23 @@ export function installDom(
           at += 1;
           return inner;
         }
+        // a sign() or an abs() of what comes to one value of a unit that
+        // resolves is that value's, as simplification has it (CSS Values
+        // 4, 10.12); one of a percentage, or of what does not come to one
+        // value, has no form Typed OM holds
+        const signed = /^(sign|abs)\($/i.exec(t);
+        if (signed) {
+          const of = args();
+          if (of.length !== 1) fail();
+          const v = folded(of[0]);
+          if (!v) return fail();
+          return signed[1].toLowerCase() === 'sign'
+            ? {
+                k: 'v',
+                v: new CSSUnitValue(Math.sign(v._value) + 0, 'number'),
+              }
+            : { k: 'v', v: new CSSUnitValue(Math.abs(v._value), v._unitName) };
+        }
         const fn = /^(min|max|clamp)\($/i.exec(t);
         if (fn) {
           const kind = fn[1].toLowerCase() as 'min' | 'max' | 'clamp';
@@ -3381,6 +3398,47 @@ export function installDom(
           return { k: kind, of };
         }
         return { k: 'v', v: unitValue(t) };
+      };
+      /** What a node comes to as one value, in its kind's canonical unit,
+       *  where every value in it is of a unit that resolves: null where
+       *  one is a percentage or a relative length, or kinds do not add. */
+      const folded = (n: Node): Any => {
+        if (n.k === 'v') {
+          const [kind, factor] = UNITS[n.v._unitName];
+          if (kind === 'number') return n.v;
+          if (kind === 'percent' || factor === null) return null;
+          return convertUnit(n.v, CANONICAL[kind]);
+        }
+        if (n.k === 'neg' || n.k === 'inv') {
+          const v = folded(n.of);
+          if (!v) return null;
+          if (n.k === 'neg') return new CSSUnitValue(-v._value, v._unitName);
+          return v._unitName === 'number' && v._value !== 0
+            ? new CSSUnitValue(1 / v._value, 'number')
+            : null;
+        }
+        const values: Any[] = (n.of as Node[]).map(folded);
+        if (values.some((v) => !v)) return null;
+        if (n.k === 'product') {
+          const units = values.filter((v) => v._unitName !== 'number');
+          if (units.length > 1) return null;
+          return new CSSUnitValue(
+            values.reduce((p: number, v: Any) => p * v._value, 1),
+            units[0]?._unitName ?? 'number',
+          );
+        }
+        const unit = values[0]._unitName;
+        if (values.some((v) => v._unitName !== unit)) return null;
+        const xs = values.map((v) => v._value);
+        const value =
+          n.k === 'sum'
+            ? xs.reduce((a, b) => a + b, 0)
+            : n.k === 'min'
+              ? Math.min(...xs)
+              : n.k === 'max'
+                ? Math.max(...xs)
+                : Math.max(xs[0], Math.min(xs[1], xs[2]));
+        return new CSSUnitValue(value, unit);
       };
       /** A sum's or a product's terms flattened, and the plain unit values
        *  among them that can be put together, put together. */
@@ -3481,7 +3539,7 @@ export function installDom(
         if (peek() !== undefined) return fail();
         return value;
       }
-      if (!/^(calc|min|max|clamp)\($/i.test(first)) return fail();
+      if (!/^(calc|min|max|clamp|sign|abs)\($/i.test(first)) return fail();
       const tree = term();
       if (peek() !== undefined) return fail();
       try {
@@ -6432,18 +6490,50 @@ export function installDom(
         composite: frame.composite,
       };
       for (const [prop, value] of Object.entries(frame.values)) {
-        const name = prop.startsWith('--')
-          ? prop
-          : prop === 'float'
-            ? 'cssFloat'
-            : prop === 'offset'
-              ? 'cssOffset'
-              : prop.replace(/-([a-z])/g, (_, c) => c.toUpperCase());
-        out[name] = value;
+        out[keyframeName(prop)] = value;
       }
       return out;
     });
   };
+
+  /**
+   * A CSS transition's keyframes (CSS Transitions 2, 4): one at 0 of the
+   * value it runs from and one at 1 of the value it runs to, each `linear`
+   * — the transition's timing function is its effect's easing — and of no
+   * composite operation of its own. Asked of the host once, by the run's
+   * key, so a target the page took away leaves them as they were.
+   */
+  const transitionKeyframes = (effect: Any): Any[] => {
+    if (!effect._transitionFrames) {
+      const raw = str(call('cssTransitionFrames', effect._transition));
+      if (!raw) return [];
+      const { property, from, to } = JSON.parse(raw);
+      const name = keyframeName(property);
+      effect._transitionFrames = [
+        [0, from],
+        [1, to],
+      ].map(([offset, value]) => ({
+        offset,
+        computedOffset: offset,
+        easing: 'linear',
+        composite: 'auto',
+        [name]: value,
+      }));
+    }
+    return effect._transitionFrames.map((f: Any) => ({ ...f }));
+  };
+
+  /** A property's name as a keyframe has it: a custom property's as it
+   *  is, `float` and `offset` as `cssFloat` and `cssOffset`, the rest in
+   *  camel case. */
+  const keyframeName = (prop: string): string =>
+    prop.startsWith('--')
+      ? prop
+      : prop === 'float'
+        ? 'cssFloat'
+        : prop === 'offset'
+          ? 'cssOffset'
+          : prop.replace(/-([a-z])/g, (_, c) => c.toUpperCase());
 
   /** The pseudo-elements an effect can name, and the functional ones by
    *  their name before the parenthesis. */
@@ -6570,8 +6660,15 @@ export function installDom(
     /** The CSS animation it is of, where it is one's: its name and its
      *  pseudo-element's key, by which the host answers its keyframes. */
     _css: { name: string; pseudo: string } | null = null;
+    /** The CSS transition it is of, where it is one's: its run's key, by
+     *  which the host answers its two keyframes, and what it answered,
+     *  which no later change of the run's can move (a transition turned
+     *  back or sent elsewhere is a run of its own). */
+    _transition = 0;
+    _transitionFrames: Any[] | null = null;
     getKeyframes(): Any[] {
       if (this._css) return cssKeyframes(this);
+      if (this._transition) return transitionKeyframes(this);
       return this._frames.map((f) =>
         f.offset !== null && typeof f.offset === 'object'
           ? {
@@ -6606,6 +6703,7 @@ export function installDom(
     }
     setKeyframes(keyframes: Any): void {
       this._frames = keyframesOf(keyframes);
+      this._transition = 0;
       this._framesJson = null;
       this._animation?._changed();
       removeReplacedSoon();
@@ -7071,6 +7169,14 @@ export function installDom(
     _snapshot(): Any {
       if (this._snapped === undefined) this._snap();
       return this._snapped;
+    }
+    /** Its snapshot taken again where it would be inactive now, and left
+     *  as the last frame had it otherwise (`animationsOf`). */
+    _inactiveNow(): void {
+      if (this._snapped === undefined || this._time() === null) return;
+      const was = this._snapped;
+      this._snapped = this._measure();
+      if (this._time() !== null) this._snapped = was;
     }
     get source(): Any {
       return this._source;
@@ -7754,6 +7860,12 @@ export function installDom(
    *  start no outbound view transition (CSS View Transitions 2, "can
    *  initiate outbound view transition"). */
   let revealed = false;
+  /** Whether the document was hidden before it was revealed, which takes
+   *  its inbound cross-document view transition away for good, shown again
+   *  or not (CSS View Transitions 2: a document hidden while its inbound
+   *  transition is pending skips it; WPT's `navigation/hide-before-reveal`
+   *  minimizes and restores the window before the reveal). */
+  let hiddenBeforeReveal = false;
   const reveal = (): void => {
     revealOwed = false;
     if (document._unloaded) return;
@@ -7764,10 +7876,17 @@ export function installDom(
       // that one opted in, was of its origin, captured in time and was
       // not skipped first (CSS View Transitions 2, "resolve inbound
       // cross-document view-transition"); and it opts in itself
-      const params = call('vtInbound');
+      const handed = call('vtInbound');
+      // a frame's document that went is of this one's origin where the
+      // host hands its params on, which it marks: a frame's document has no
+      // session, and its activation no entry it came from to say so
+      const framed = typeof handed === 'string' && handed.startsWith('frame:');
+      const params = framed ? handed.slice('frame:'.length) : handed;
       // and only of its own origin, which a sandbox's opaque one is not
       const types =
-        typeof params === 'string' && navigation.activation?.from
+        typeof params === 'string' &&
+        !hiddenBeforeReveal &&
+        (framed || navigation.activation?.from)
           ? navigationTypes()
           : null;
       if (types && !activeOf(document)) {
@@ -7777,6 +7896,10 @@ export function installDom(
           types,
           params === '0x0' ? null : params,
         );
+      } else if (typeof params === 'string') {
+        // what was handed to it goes, pictures and all, where it starts no
+        // transition with them: a view holding them draws nothing else
+        call('vtEnd', document._id, null);
       }
     } catch {
       viewTransition = null;
@@ -8124,6 +8247,12 @@ export function installDom(
     const lost = Number(call('focusFixup'));
     if (lost) wrap(lost)?.blur?.();
   };
+  const cssWaiting = (): boolean => {
+    for (const css of cssAnimationObjects.values()) {
+      if (css._waiting) return true;
+    }
+    return false;
+  };
   /** The next frame, where something waits for one. */
   const nextFrame = (): void => {
     if (frameTimer) return;
@@ -8136,7 +8265,10 @@ export function installDom(
       scrollOwed ||
       scrollsOwed ||
       cssOwed ||
-      framesWaiting()
+      framesWaiting() ||
+      // a CSS animation the cascade holds play-pending, which a frame
+      // brings to where the cascade started it (`applyCss`)
+      cssWaiting()
     ) {
       wantFrame();
     } else if (scrollLinked.size) {
@@ -9681,7 +9813,9 @@ export function installDom(
       a._waiting = true;
       a._styledPaused = !!info.stylePaused;
       a._start = null;
-      a._hold = info.currentTime;
+      // on a scroll's timeline it has no time of the clock's: its start is
+      // aligned to its range as the cascade starts it
+      a._hold = info.scroll ? null : info.currentTime;
       a._reschedule();
       // and is looked at again at the next frame (`runFrame`)
       wantFrame();
@@ -9926,12 +10060,16 @@ export function installDom(
     for (const info of list) {
       let t = cssTransitionObjects.get(info.key);
       if (!t) {
+        // whose timing function is its effect's easing, its keyframes being
+        // linear (CSS Transitions 2, 4)
         const effect = new KeyframeEffect(wrap(info.element), null, {
           duration: info.duration,
           delay: info.delay,
+          easing: info.easing,
           fill: 'backwards',
           pseudoElement: info.pseudo || null,
         });
+        effect._transition = info.key;
         t = new CSSTransition(effect, documentTimeline);
         t._property = info.property;
         t._key = info.key;
@@ -9957,7 +10095,19 @@ export function installDom(
   /** The animations running on `target`, or on what it holds as well, in
    *  their composite order: the CSS transitions first, then the CSS
    *  animations, then a script's (CSS Transitions 2, 4.1). */
-  const animationsOf = (target: Any, subtree: boolean): Any[] => [
+  const animationsOf = (target: Any, subtree: boolean): Any[] => {
+    const all = listedAnimationsOf(target, subtree);
+    // a scroll timeline that has gone inactive since the last frame is
+    // inactive as they are listed, as the style and layout listing them
+    // brings it up to date (web-animations-1's getAnimations): its source
+    // can scroll nothing now. One still active keeps the last frame's time
+    for (const a of all) {
+      const tl = a._timeline;
+      if (tl instanceof ScrollTimeline) tl._inactiveNow();
+    }
+    return all;
+  };
+  const listedAnimationsOf = (target: Any, subtree: boolean): Any[] => [
     ...cssTransitionsOf(target, subtree),
     ...cssAnimationsOf(target, subtree),
     ...[...liveAnimations]
@@ -13456,8 +13606,9 @@ export function installDom(
     ): void {
       // what a `content-visibility: auto` element skips is laid out to be
       // scrolled to, and the element relevant to the user (CSS Containment
-      // 2, 4.1.1)
-      call('revealSkipped', this._id);
+      // 2, 4.1.1); what `hidden` skips is not available to the user
+      // agent's features, and nothing scrolls (CSSOM View 7.1, step 2)
+      if (call('revealSkipped', this._id) === true) return;
       const place = (
         how: string,
         top: number,
@@ -14393,6 +14544,10 @@ export function installDom(
     }
     set style(v: Any) {
       this.style.cssText = v;
+    }
+    // ElementCSSInlineStyle's, as an HTML element's and an SVG element's
+    get attributeStyleMap(): Any {
+      return styleMapOf(this.style);
     }
     get dataset(): Any {
       return (this._dataset ??= datasetOf(this));
@@ -18900,6 +19055,14 @@ export function installDom(
     // knows of its sandbox
     return workerLocation ? origin : str(call('documentOrigin'));
   };
+  /** What a window's named properties (HTML 7.2.2.3) are found by: a link
+   *  of its prototype chain, under `base`, that looks a name up in the
+   *  document `docOf` gives and an index up in `framesOf`. The realm's own
+   *  window has one, and so does a frame's window this realm makes, whose
+   *  document may run no script of its own; null where the runtime refuses
+   *  the proxy (`namedAccessWorks`). Set below, with what it reads. */
+  let windowNames:
+    ((base: Any, docOf: () => Any, framesOf: () => Any[]) => Any) | null = null;
   /** The window each frame's document has (HTML 7.2.2), made as it is
    *  first reached. */
   const frameWindows = new WeakMap<object, Any>();
@@ -19392,7 +19555,18 @@ export function installDom(
         ? 0
         : setTimer(handler, timeoutOf(ms), args, repeat, true, owner);
     };
-    win = Object.create(Window.prototype);
+    // its named properties are its document's, as the realm's own window's
+    // are the page's: a frame's document with no script runs in no realm
+    // of its own, and this is the only window it has
+    win = Object.create(
+      namedAccess && windowNames
+        ? windowNames(
+            Window.prototype,
+            () => current,
+            () => childFramesOf(current),
+          )
+        : Window.prototype,
+    );
     for (const [name, value] of realmGlobals) {
       Object.defineProperty(win, name, {
         value,
@@ -20817,7 +20991,7 @@ export function installDom(
      *  bitmap itself is bytes; this is the part of it a page can tell. */
     wide?: { of: Uint8ClampedArray; f: Float32Array } | null;
     /** SPIKE: commands for the host's native context, where there is one. */
-    rec?: Any[][] | null;
+    rec?: NativeRec | null;
     nid?: number;
     /** The clips the host was told of, by id: what a canvas that goes on
      *  in JavaScript (`nativeBail`) is cut by, made again from them. */
@@ -20826,12 +21000,9 @@ export function installDom(
     sm?: {
       map: Map<string, number>;
       next: number;
-      style?: Any;
-      m?: Any;
-      nc?: Any;
-      a?: number;
-      o?: string;
-      id?: number;
+      /** The last two draw states named, the newest first: a chart fills
+       *  each point in one colour and strokes it in another. */
+      last: { style: Any; m: Any; nc: Any; a: number; o: string; id: number }[];
     };
   }
   let nativeIds = 0;
@@ -20904,6 +21075,29 @@ export function installDom(
       sized: `${w},${h}`,
     };
   };
+  /** A canvas's size as `canvasState` read it last, and when. */
+  const canvasSizes = new WeakMap<
+    object,
+    { at: number; width: number; height: number }
+  >();
+  /** A canvas's `width` and `height`. They are two reads of the host, and
+   *  a chart asks for its canvas's state a few times a draw, so they are
+   *  read again only once an attribute could have been set: `svgEpoch`
+   *  moves at every op but a read, and at every task. */
+  const canvasSizeNow = (
+    canvas: Any,
+  ): { at: number; width: number; height: number } => {
+    let sized = canvasSizes.get(canvas);
+    if (!sized || sized.at !== svgEpoch) {
+      sized = {
+        at: svgEpoch,
+        width: canvasSize(canvas, 'width', 300),
+        height: canvasSize(canvas, 'height', 150),
+      };
+      canvasSizes.set(canvas, sized);
+    }
+    return sized;
+  };
   /** A canvas's bitmap, made anew — cleared — where its size changed; an
    *  `OffscreenCanvas`'s, made as it is first drawn on or read. */
   const canvasState = (canvas: Any): CanvasState => {
@@ -20915,8 +21109,7 @@ export function installDom(
       }
       return state;
     }
-    const width = canvasSize(canvas, 'width', 300);
-    const height = canvasSize(canvas, 'height', 150);
+    const { width, height } = canvasSizeNow(canvas);
     let state = canvases.get(canvas);
     if (!state) {
       state = newCanvasState(width, height);
@@ -21003,15 +21196,138 @@ export function installDom(
     canvas instanceof OffscreenCanvas
       ? !!(canvas._placeholder || canvas._route)
       : !placeholders.has(canvas);
+  /**
+   * What a native canvas has drawn since it was last sent, for the host's
+   * context (`NativeCanvas.run`, which reads it back). The draws a frame is
+   * made of — fills, strokes, rectangles filled and cleared, the canvas
+   * cleared — are written as numbers as they are drawn, and go to the host
+   * as a string of two-byte units that is their bytes: written as JSON, the
+   * numbers of a chart's scatter were more of a frame's time to stringify
+   * here and parse there than its replay was to draw. Anything else (a
+   * clip, a draw state, a text, an image) is a command as before, sent as
+   * JSON beside them, with a `NR_SIDE` where it goes in the order.
+   *
+   * The codes and the layout are `native-canvas.ts`'s `decodeBatch`, which
+   * reads them; the two are written against each other.
+   */
+  const NR_FILL = 1; // sid rule m×6 n cmds×n
+  const NR_STROKE = 2; // sid m×6 width cap join miter offset k dash×k n cmds×n
+  const NR_FILL_RECT = 3; // sid x y w h
+  const NR_CLEAR_RECT = 4; // sid x y w h
+  const NR_CLEAR = 5;
+  const NR_SIDE = 6;
+  const NR_CAPS = ['butt', 'round', 'square'];
+  const NR_JOINS = ['miter', 'round', 'bevel'];
+  class NativeRec {
+    private nums = new Float64Array(1024);
+    private n = 0;
+    private side: Any[][] = [];
+    /** How many commands were recorded. */
+    length = 0;
+    private room(k: number): Float64Array {
+      if (this.n + k > this.nums.length) {
+        const next = new Float64Array(
+          Math.max(this.nums.length * 2, this.n + k),
+        );
+        next.set(this.nums.subarray(0, this.n));
+        this.nums = next;
+      }
+      return this.nums;
+    }
+    private path(b: Float64Array, cmds: number[]): void {
+      let n = this.n;
+      b[n++] = cmds.length;
+      for (let i = 0; i < cmds.length; i++) b[n++] = cmds[i];
+      this.n = n;
+    }
+    private matrix(b: Float64Array, m: number[]): void {
+      for (let i = 0; i < 6; i++) b[this.n++] = m[i];
+    }
+    fill(
+      cmds: number[],
+      m: number[],
+      rule: string,
+      sid: number | undefined,
+    ): void {
+      const b = this.room(10 + cmds.length);
+      b[this.n++] = NR_FILL;
+      b[this.n++] = sid ?? NaN;
+      b[this.n++] = rule === 'evenodd' ? 1 : 0;
+      this.matrix(b, m);
+      this.path(b, cmds);
+      this.length += 1;
+    }
+    /** `st` is `[width, cap, join, miterLimit, dash, dashOffset]`. */
+    stroke(
+      cmds: number[],
+      m: number[],
+      st: Any[],
+      sid: number | undefined,
+    ): void {
+      const cap = NR_CAPS.indexOf(st[1]);
+      const join = NR_JOINS.indexOf(st[2]);
+      const dash: number[] = st[4];
+      if (cap < 0 || join < 0 || !Array.isArray(dash)) {
+        this.push(['S', cmds.slice(), m, st, sid]);
+        return;
+      }
+      const b = this.room(15 + dash.length + cmds.length);
+      b[this.n++] = NR_STROKE;
+      b[this.n++] = sid ?? NaN;
+      this.matrix(b, m);
+      b[this.n++] = st[0];
+      b[this.n++] = cap;
+      b[this.n++] = join;
+      b[this.n++] = st[3];
+      b[this.n++] = st[5];
+      b[this.n++] = dash.length;
+      for (let i = 0; i < dash.length; i++) b[this.n++] = dash[i];
+      this.path(b, cmds);
+      this.length += 1;
+    }
+    push(c: Any[]): void {
+      const code =
+        c[0] === 'FR'
+          ? NR_FILL_RECT
+          : c[0] === 'CR'
+            ? NR_CLEAR_RECT
+            : c[0] === 'X'
+              ? NR_CLEAR
+              : NR_SIDE;
+      const b = this.room(6);
+      b[this.n++] = code;
+      if (code === NR_FILL_RECT || code === NR_CLEAR_RECT) {
+        // [_, x, y, w, h, sid]
+        b[this.n++] = c[5];
+        for (let i = 1; i < 5; i++) b[this.n++] = c[i];
+      } else if (code === NR_SIDE) this.side.push(c);
+      this.length += 1;
+    }
+    /** The numbers as a string, and the other commands as JSON. */
+    take(): [string, string] {
+      const units = new Uint16Array(this.nums.buffer, 0, this.n * 4);
+      const parts: string[] = [];
+      for (let i = 0; i < units.length; i += 8192) {
+        parts.push(
+          String.fromCharCode.apply(
+            null,
+            units.subarray(i, i + 8192) as unknown as number[],
+          ),
+        );
+      }
+      return [parts.join(''), JSON.stringify(this.side)];
+    }
+  }
   /** SPIKE: send what a native canvas has recorded. */
   const flushNative = (canvas: Any, state: CanvasState): void => {
     if (!state.rec?.length) return;
-    const cmds = state.rec;
-    state.rec = [];
+    const [nums, side] = state.rec.take();
+    state.rec = new NativeRec();
     call(
       'nativeRun',
       `${state.nid},${canvas instanceof OffscreenCanvas ? 0 : idOf(canvas)},${state.width},${state.height}`,
-      JSON.stringify(cmds),
+      side,
+      nums,
     );
   };
   const nativeDirty = (canvas: Any): void => {
@@ -22420,22 +22736,26 @@ export function installDom(
       const memo: NonNullable<CanvasState['sm']> = (state.sm ??= {
         map: new Map(),
         next: 0,
+        last: [],
       });
       const st = this._state;
       const m = this._matrix;
       const nc = this._nclip;
       const a = st.globalAlpha;
       const o = st.globalCompositeOperation;
-      if (
-        memo.id !== undefined &&
-        (style === null || typeof style === 'string') &&
-        memo.style === style &&
-        memo.m === m &&
-        memo.nc === nc &&
-        memo.a === a &&
-        memo.o === o
-      ) {
-        return memo.id;
+      const plain = style === null || typeof style === 'string';
+      if (plain) {
+        for (const e of memo.last) {
+          if (
+            e.style === style &&
+            e.m === m &&
+            e.nc === nc &&
+            e.a === a &&
+            e.o === o
+          ) {
+            return e.id;
+          }
+        }
       }
       const desc =
         style === null
@@ -22448,6 +22768,8 @@ export function installDom(
       if (id === undefined) {
         if (memo.map.size >= 2048) {
           memo.map.clear();
+          // the host forgets every id it was told of
+          memo.last = [];
           state.rec!.push(['DX']);
         }
         memo.next += 1;
@@ -22455,14 +22777,10 @@ export function installDom(
         memo.map.set(key, id);
         state.rec!.push(['D', id, desc, a, o, m, nc]);
       }
-      if (style === null || typeof style === 'string') {
-        memo.style = style;
-        memo.m = m;
-        memo.nc = nc;
-        memo.a = a;
-        memo.o = o;
-        memo.id = id;
-      } else memo.id = undefined;
+      if (plain) {
+        memo.last.unshift({ style, m, nc, a, o, id });
+        if (memo.last.length > 2) memo.last.pop();
+      }
       return id;
     }
     /** How anything is drawn, whatever it is painted with: the alpha, the
@@ -23900,7 +24218,7 @@ export function installDom(
       settings?.colorSpace === 'srgb' &&
       call('nativeCanvas') === true
     ) {
-      state.rec = [];
+      state.rec = new NativeRec();
       nativeIds += 1;
       state.nid = nativeIds;
     }
@@ -24526,13 +24844,13 @@ export function installDom(
 
   class HTMLCanvasElement extends HTMLElement {
     get width(): number {
-      return canvasSize(this, 'width', 300);
+      return canvasSizeNow(this).width;
     }
     set width(v: Any) {
       resizeCanvas(this, 'width', v);
     }
     get height(): number {
-      return canvasSize(this, 'height', 150);
+      return canvasSizeNow(this).height;
     }
     set height(v: Any) {
       resizeCanvas(this, 'height', v);
@@ -32727,26 +33045,32 @@ export function installDom(
       // its own, which runs the scripts it closes as the realm's
       // (`DomHost._frameWrite`), and else what is written is its markup at
       // `close`, as a frame's document's is
-      if (this._written != null) {
-        if (this._parsing !== false) {
-          this._parsing = call('frameWrite', this._id, text) === true;
-          if (this._parsing) return;
+      const intoOpened = (opened: Any): void => {
+        if (opened._parsing !== false) {
+          opened._parsing = call('frameWrite', opened._id, text) === true;
+          if (opened._parsing) return;
         }
-        this._written += text;
+        opened._written += text;
+      };
+      if (this._written != null) {
+        intoOpened(this);
         return;
       }
       const wrote = call('write', text);
       if (wrote === true) return;
       // no insertion point, the parse over, and nothing running that holds
       // the ignore-destructive-writes counter: the write opens the
-      // document, which replaces what it held (HTML 8.4.3)
+      // document, which replaces what it held, and what it writes is
+      // inserted into the input stream the open made, which its parser
+      // reads there and then (HTML 8.4.3): a script in it runs before
+      // `write` returns, whether or not anything ever calls `close`
       if (wrote === 'open' && this._ready !== 'loading') {
         this.open();
         // `open` did nothing where `window.stop()` aborted the parser
         // (`open` set it, which the narrowing above does not see)
         const opened: Any = this;
         if (opened._written == null) return;
-        opened._written += text;
+        intoOpened(opened);
         return;
       }
       bridge(
@@ -34970,6 +35294,14 @@ export function installDom(
           (rule instanceof CSSSupportsRule &&
             call('supports', str(rule.conditionText ?? '')) !== true)
         ) {
+          continue;
+        }
+        // `@layer a, b;` ranks its layers where it stands, ahead of their
+        // blocks (CSS Cascade 5, 6.4.2)
+        if (rule instanceof CSSLayerStatementRule) {
+          for (const part of [...(rule.nameList ?? [])].map(str)) {
+            enter(part, layer, path);
+          }
           continue;
         }
         if (rule instanceof CSSLayerBlockRule) {
@@ -51322,6 +51654,10 @@ export function installDom(
     } else if (typeof target.focus === 'function') {
       target.focus({ preventScroll: true });
     }
+    // and Tab goes on from the body, as the focusing steps for it leave the
+    // sequential focus navigation starting point (7.2.6.10.5), not from
+    // what had the focus before
+    call('focusStart', target._id);
     // our own reset is not a page-driven focus change
     s.focusChanged = false;
   };
@@ -53847,6 +54183,19 @@ export function installDom(
           destination,
           apiEntryOf(s, currentOf(s)),
           type,
+        );
+      }
+    } else if (swap.frame === true && swap.url) {
+      // a frame's document, which no session says the next of: the page
+      // around it says what the frame shows in its place, and an entry of
+      // no list stands for it where it is of this document's origin
+      const to = seedEntry(swap, false);
+      if (entryOrigin(to) === entryOrigin(currentOf(s))) {
+        activation = new NavigationActivation(
+          TOKEN,
+          looseEntryOf(s, to),
+          apiEntryOf(s, currentOf(s)),
+          str(swap.type) || 'push',
         );
       }
     }
@@ -60120,8 +60469,8 @@ export function installDom(
   // the window defines, and every `var` and function a page declares,
   // shadows it, as in a browser. A worker's global has none, and nor does
   // a window where the runtime refuses the proxy (`namedAccessWorks`).
-  if (namedAccess) {
-    const lookup = (key: string | symbol, receiver: Any = G): Any => {
+  windowNames = (base: Any, docOf: () => Any, framesOf: () => Any[]): Any => {
+    const lookup = (key: string | symbol, receiver: Any = null): Any => {
       if (namesUnheard) return undefined;
       if (typeof key !== 'string' || !key || workerLocation) return undefined;
       // an index is a frame's window, ahead of any name, and only on the
@@ -60133,10 +60482,12 @@ export function installDom(
         receiver !== named &&
         `${+key}` === key
       ) {
-        const frame = windowFrames()[+key];
+        const frame = framesOf()[+key];
         if (frame) return frame.contentWindow;
       }
-      const found = idList(call('named', key, document._id)).map(wrap);
+      const doc = docOf();
+      if (!doc) return undefined;
+      const found = idList(call('named', key, doc._id)).map(wrap);
       if (!found.length) return undefined;
       // a child navigable by its target name, which an `<object>` and an
       // `<embed>` that hold a document have as an `<iframe>` and a
@@ -60145,7 +60496,7 @@ export function installDom(
         if (el.getAttribute('name') !== key) continue;
         const tag = el.localName;
         if (tag === 'iframe' || tag === 'frame') {
-          const frame = el.contentWindow;
+          const frame = holdsNavigable(el) ? el.contentWindow : null;
           if (frame) return frame;
         } else if (
           (tag === 'object' || tag === 'embed') &&
@@ -60155,14 +60506,23 @@ export function installDom(
           return frameProxyOf(el);
         }
       }
-      return found.length === 1 ? found[0] : collection(found);
+      // a frame is a name only as a navigable's target name: one that holds
+      // none, as in a document its frame was taken out of, is no name of
+      // the window's, but where its id is the name
+      const elements = found.filter(
+        (el) =>
+          !(el.localName === 'iframe' || el.localName === 'frame') ||
+          el.id === key,
+      );
+      if (!elements.length) return undefined;
+      return elements.length === 1 ? elements[0] : collection(elements);
     };
     // what these touch runs for every name a script looks up that the window
     // has not got, another origin's among them, so the builtins are this
     // realm's as it starts, and a handler inherits no trap from
     // `Object.prototype` (`namesUnheard`)
     const { get: getOf, getOwnPropertyDescriptor: ownOf, has: hasIn } = Reflect;
-    const named: Any = new Proxy(Object.create(Object.getPrototypeOf(G)), {
+    const named: Any = new Proxy(Object.create(base), {
       __proto__: null,
       has: (target: Any, key: string | symbol) =>
         hasIn(target, key) || lookup(key) !== undefined,
@@ -60179,7 +60539,13 @@ export function installDom(
           : { value, writable: true, enumerable: false, configurable: true };
       },
     } as Any);
-    Object.setPrototypeOf(G, named);
+    return named;
+  };
+  if (namedAccess) {
+    Object.setPrototypeOf(
+      G,
+      windowNames(Object.getPrototypeOf(G), () => document, windowFrames),
+    );
   }
 
   /** WebTransport's entries, registered once `entry` is there. */
@@ -62547,6 +62913,7 @@ export function installDom(
     for (const [d] of documentTree(document, windowTarget)) {
       if (d._unloaded || d._hidden === now) continue;
       d._hidden = now;
+      if (now && d === document && !revealed) hiddenBeforeReveal = true;
       // one not shown yet is made in that state, and hears nothing of it
       if (!d._pageShowing) continue;
       const active = now ? activeOf(d) : null;

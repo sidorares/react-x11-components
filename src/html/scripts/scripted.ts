@@ -752,6 +752,9 @@ export interface InternalHtmlProps extends HtmlProps {
    *  (`HtmlViewProps.onParserBlocked`): given, the parse yields to the
    *  page's scripts. */
   _onParserBlocked?: (script: Element) => void;
+  /** Host work that tells the page several things in a row, run under one
+   *  watchdog (`HtmlViewProps.batched`). */
+  _batched?: (fn: () => void) => void;
   /** The document's sandboxing flags (`./sandbox.ts`), which the host holds:
    *  what `<Html>` does itself that they take away — a form sent, a window a
    *  link opens, a download, `autofocus` — and that what it loads is asked for
@@ -1467,6 +1470,7 @@ export function useScriptedHtml(
     _releaseValues: releaseValues,
     _evaluateScript: evaluateScript,
     _onParserBlocked: scripts._onParserBlocked,
+    _batched: scripts._batched,
     _framed: scripts.framed,
     _movesHeard: movesHeard,
     ...(config.clipboard && {

@@ -29,6 +29,7 @@
 import React from 'react';
 import type { ReactNode } from 'react';
 import type { DrawnNode } from 'react-x11';
+import type { Node } from 'react-x11/node';
 
 import { markFrameViewport } from './frame-viewport.js';
 import { hx } from './hx.js';
@@ -49,6 +50,10 @@ export interface Embedded {
   contains(node: DrawnNode | null): boolean;
   /** The element whose mount a node is in, or null. */
   elementOf(node: DrawnNode | null): Element | null;
+  /** The document's view the host mounted over an element, where what it
+   *  mounted is one: what a view transition that captures the element
+   *  draws the frame's document from (`HtmlViewNode.paintPicture`). */
+  viewOf(element: Element): HtmlViewNode | null;
 }
 
 /** What a host gives for an embedded element: the node to mount over it,
@@ -91,6 +96,25 @@ export function useEmbedded(
     }
     return ref;
   };
+  /** One function for the life of the component: it is a prop of the
+   *  element, which a new one would repaint whole at every render. */
+  const viewOf = React.useCallback((element: Element): HtmlViewNode | null => {
+    const id = ids.get(element);
+    if (id === undefined) return null;
+    for (const [port, of] of ports) {
+      if (of !== `${id}`) continue;
+      // the first document's view in what the host mounted, depth first
+      const stack: Node[] = [port as unknown as Node];
+      while (stack.length) {
+        const at = stack.pop()!;
+        if (isView(at)) return at;
+        for (let i = at.children.length - 1; i >= 0; i--) {
+          stack.push(at.children[i]!);
+        }
+      }
+    }
+    return null;
+  }, []);
   return {
     onEmbedded,
     contains: (node) => {
@@ -111,6 +135,7 @@ export function useEmbedded(
       }
       return null;
     },
+    viewOf,
     render: () => {
       if (!renderEmbedded) return [];
       const out: ReactNode[] = [];
@@ -126,6 +151,12 @@ export function useEmbedded(
   };
 }
 
+/** Whether a node is a document's view: told by what only one has, since
+ *  this module imports the view's type alone. */
+function isView(node: Node): node is HtmlViewNode {
+  return typeof (node as Partial<HtmlViewNode>).paintPicture === 'function';
+}
+
 function mount(
   rect: EmbeddedRect,
   id: string,
@@ -136,7 +167,8 @@ function mount(
 ): ReactNode {
   const { x: left, y: top, width, height } = rect;
   const port = rect.clip ?? { x: left, y: top, width, height };
-  const opacity = rect.hidden ? 0 : rect.opacity;
+  // a frame a view transition holds shows nothing, and is still pressed
+  const opacity = rect.hidden || rect.veiled ? 0 : rect.opacity;
   const zoom = rect.zoom ?? 1;
   const node = hx(
     'box',
