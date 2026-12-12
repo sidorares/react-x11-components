@@ -306,11 +306,123 @@ function mix(h: number, v: unknown): number {
     for (let i = 0; i < v.length; i++) h = mix(h, v[i]);
     return Math.imul(h ^ v.length, 16777619);
   }
+  // a path or a matrix `decodeBatch` read: as the same numbers in an array
+  if (v instanceof Float64Array) {
+    for (let i = 0; i < v.length; i++) {
+      scratch[0] = v[i];
+      h = Math.imul(h ^ words[0], 16777619);
+      h = Math.imul(h ^ words[1], 16777619);
+    }
+    return Math.imul(h ^ v.length, 16777619);
+  }
   if (v && typeof v === 'object') {
     for (const k in v as Any) h = mix(mix(h, k), (v as Any)[k]);
     return h;
   }
   return Math.imul(h ^ (v === true ? 1 : v === false ? 2 : 3), 16777619);
+}
+
+// What the realm sends a batch as (`NativeRec` in scripts/dom.ts, which
+// writes it; the two are written against each other): a fill, a stroke, a
+// rectangle filled or cleared and a clear as numbers, and the commands that
+// are not numbers as JSON, each where an `NR_SIDE` stands among the numbers.
+const NR_FILL = 1; // sid rule m×6 n cmds×n
+const NR_STROKE = 2; // sid m×6 width cap join miter offset k dash×k n cmds×n
+const NR_FILL_RECT = 3; // sid x y w h
+const NR_CLEAR_RECT = 4; // sid x y w h
+const NR_CLEAR = 5;
+const NR_SIDE = 6;
+const NR_CAPS = ['butt', 'round', 'square'];
+const NR_JOINS = ['miter', 'round', 'bevel'];
+
+/**
+ * A batch as the commands `plan` and `one2` take. `nums` is the numbers'
+ * bytes as two-byte units; a path and a matrix are views on them rather than
+ * copies. A batch with no numbers is its JSON alone. What a page could have
+ * made of the string — the realm's `String.fromCharCode` is its own to
+ * replace — reads as far as it holds together and no further: a code this
+ * does not know, or a count that runs past the end, ends the batch there.
+ */
+export function decodeBatch(json: string, nums: string): Any[][] {
+  let side: unknown;
+  try {
+    side = JSON.parse(json || '[]');
+  } catch {
+    side = [];
+  }
+  const others = Array.isArray(side) ? (side as Any[][]) : [];
+  if (!nums) return others.filter((c) => Array.isArray(c));
+  const bytes = Buffer.from(nums, 'utf16le') as Uint8Array;
+  const f = new Float64Array(bytes.length >> 3);
+  new Uint8Array(f.buffer).set(bytes.subarray(0, f.length * 8));
+  const out: Any[][] = [];
+  let next = 0;
+  const end = f.length;
+  const count = (at: number): number => {
+    const k = f[at];
+    return at < end && Number.isInteger(k) && k >= 0 && at + 1 + k <= end
+      ? k
+      : -1;
+  };
+  let i = 0;
+  while (i < end) {
+    const code = f[i];
+    if (code === NR_FILL) {
+      if (i + 10 > end) break;
+      const n = count(i + 9);
+      if (n < 0) break;
+      out.push([
+        'F',
+        f.subarray(i + 10, i + 10 + n),
+        f.subarray(i + 3, i + 9),
+        f[i + 2] === 1 ? 'evenodd' : 'nonzero',
+        f[i + 1],
+      ]);
+      i += 10 + n;
+    } else if (code === NR_STROKE) {
+      if (i + 15 > end) break;
+      const k = count(i + 13);
+      if (k < 0) break;
+      const n = count(i + 14 + k);
+      if (n < 0) break;
+      const at = i + 15 + k;
+      out.push([
+        'S',
+        f.subarray(at, at + n),
+        f.subarray(i + 2, i + 8),
+        [
+          f[i + 8],
+          NR_CAPS[f[i + 9]] ?? 'butt',
+          NR_JOINS[f[i + 10]] ?? 'miter',
+          f[i + 11],
+          Array.from(f.subarray(i + 14, i + 14 + k)),
+          f[i + 12],
+        ],
+        f[i + 1],
+      ]);
+      i = at + n;
+    } else if (code === NR_FILL_RECT || code === NR_CLEAR_RECT) {
+      if (i + 6 > end) break;
+      out.push([
+        code === NR_FILL_RECT ? 'FR' : 'CR',
+        f[i + 2],
+        f[i + 3],
+        f[i + 4],
+        f[i + 5],
+        f[i + 1],
+      ]);
+      i += 6;
+    } else if (code === NR_CLEAR) {
+      out.push(['X']);
+      i += 1;
+    } else if (code === NR_SIDE) {
+      const c = others[next++];
+      if (!Array.isArray(c)) break;
+      out.push(c);
+      i += 1;
+    } else break;
+  }
+  return out;
 }
 
 /** react-x11's `LayerSurface` (3.1), which a layer shows as it is. */
@@ -464,7 +576,7 @@ export class NativeCanvas {
   width = 0;
   height = 0;
   /** Batches that came before there was an app to draw them with. */
-  pending: Array<[string, string]> = [];
+  pending: Array<[string, string, string]> = [];
   readonly images = new Map<number, unknown>();
   readonly clips = new Map<number, Clip>();
   version = 0;
@@ -483,21 +595,26 @@ export class NativeCanvas {
     this.pending = [];
   }
 
-  /** A batch: the canvas's size, and the commands as JSON. */
-  run(size: string, json: string): void {
+  /** A batch: the canvas's size, and its commands as the realm sends them
+   *  (`decodeBatch`): the ones that are not numbers as JSON, and the
+   *  numbers as a string of their bytes. */
+  run(size: string, json: string, nums = ''): void {
     if (this.dropped) return;
     if (!this.surface) {
       this.dirty = null;
-      this.pending.push([size, json]);
-      if (this.pending.length > 400) this.absorb(this.pending.shift()![1]);
+      this.pending.push([size, json, nums]);
+      if (this.pending.length > 400) {
+        const [, j, n] = this.pending.shift()!;
+        this.absorb(j, n);
+      }
       return;
     }
-    this.play(size, json);
+    this.play(size, json, nums);
   }
 
   /** The definitions in a batch nobody will draw. */
-  private absorb(json: string): void {
-    for (const c of JSON.parse(json) as Any[][]) {
+  private absorb(json: string, nums: string): void {
+    for (const c of decodeBatch(json, nums)) {
       if (c[0] === 'K') {
         this.clipHash.set(c[1], mix(7, [c[2], c[3], c[4]]));
         this.clips.set(c[1], classify(c[2], c[3], c[4]));
@@ -512,7 +629,7 @@ export class NativeCanvas {
     if (!nativeApp || !this.pending.length) return null;
     const batches = this.pending;
     this.pending = [];
-    for (const [size, json] of batches) this.play(size, json);
+    for (const [size, json, nums] of batches) this.play(size, json, nums);
     return this.surface;
   }
 
@@ -561,7 +678,7 @@ export class NativeCanvas {
         hash = mix(hash, this.clipHash.get(k) ?? 0);
     this.states.set(id, { desc, alpha, op, user, clips, hash });
   }
-  private state(sid: number): DrawState {
+  state(sid: number): DrawState {
     return this.states.get(sid) ?? NO_STATE;
   }
 
@@ -736,7 +853,7 @@ export class NativeCanvas {
   private unknown = false;
   private counter = 0;
 
-  private play(size: string, json: string): void {
+  private play(size: string, json: string, nums = ''): void {
     const [w, h] = size.split(',').map(Number);
     if (
       w !== this.width ||
@@ -749,7 +866,7 @@ export class NativeCanvas {
     const layer = this.layer;
     const ctx0 = this.ctx;
     if (!ctx0 && !layer) return;
-    const cmds: Any[][] = JSON.parse(json);
+    const cmds = decodeBatch(json, nums);
     this.unknown = false;
     const plan = this.plan(cmds, w, h);
     // where this frame differs from the last, if it can be told
@@ -821,6 +938,7 @@ export class NativeCanvas {
       ctx.rect(rect[0], rect[1], rect[2] - rect[0], rect[3] - rect[1]);
       ctx.clip();
     }
+    const batch = listsOn(ctx) ? (this.batch ??= new ListBatch(this)) : null;
     for (let n = 0; n < cmds.length; n++) {
       const c = cmds[n];
       if (rect) {
@@ -834,10 +952,19 @@ export class NativeCanvas {
         )
           continue;
       }
+      if (batch) {
+        if (batch.take(c)) continue;
+        batch.run(ctx);
+      }
       this.one(ctx, c);
     }
+    batch?.run(ctx);
     if (rect) ctx.restore();
   }
+
+  /** The draw list this canvas's frames are written into, where the context
+   *  runs one in a call (react-x11 3.13's `drawList`). */
+  private batch: ListBatch | null = null;
 
   private finish(
     plan: { full: boolean; bounds: number[] | null },
@@ -1183,5 +1310,440 @@ export class NativeCanvas {
 }
 
 let warned = false;
+
+/** Whether `ctx` runs a whole draw list in one call: react-x11 3.13's
+ *  `drawList` over a bridge that has the verb (`REACT_X11_NO_DRAW_LIST=1`
+ *  turns it off there). Elsewhere a frame is replayed a call at a time. */
+function listsOn(ctx: Any): boolean {
+  return (
+    ctx?.batchesDrawLists === true &&
+    typeof ctx.drawList === 'function' &&
+    !!(core as Any).DRAW_OP
+  );
+}
+
+const CAPS = ['butt', 'round', 'square'];
+const JOINS = ['miter', 'round', 'bevel'];
+let blendIndex: Map<string, number> | null = null;
+const blendOf = (op: string): number | undefined =>
+  (blendIndex ??= new Map(
+    ((core as Any).BLEND_MODES as string[]).map((name, i) => [name, i]),
+  )).get(op);
+
+const sameNumbers = (a: ArrayLike<number>, b: ArrayLike<number>): boolean => {
+  if (a.length !== b.length) return false;
+  for (let i = 0; i < a.length; i++) if (a[i] !== b[i]) return false;
+  return true;
+};
+
+/**
+ * A frame's fills, strokes and clears written as react-x11's draw list and
+ * run in one call, where replaying them made some thirty calls into the
+ * bridge a shape: a save and a restore, the transform, alpha, operator, five
+ * stroke settings and a colour, each set again for every shape whether or not
+ * it changed, and the path built once for the fill and again for the stroke.
+ *
+ * What the list writes is what `one2` does, with the calls whose values have
+ * not changed left out: the clips a draw is under go on a save of their own,
+ * kept while the next draw is under the same ones, and the transform, alpha,
+ * operator, colours and stroke settings are written when they differ from the
+ * last ones written. A path that is the one just drawn, under the same
+ * transform and clips, is drawn again rather than made again — a filled and
+ * stroked circle. The numbers are the ones `one2` hands the context, made by
+ * the same arithmetic, so the pixels are too.
+ *
+ * Text, images, pixels and gradients stay a call at a time: the list is run
+ * up to them (`run`) and goes on after. Each list is a save and a restore
+ * around what it draws, so the context is as it was after it, as after a
+ * replayed command.
+ */
+class ListBatch {
+  private buf = new Float64Array(4096);
+  private n = 0;
+  private open = false;
+  /** The clips the draws are under now, on a save of their own. */
+  private under: Clip[] = [];
+  private level = false;
+  // what was last written, null where the context's own value is in force
+  private user: Matrix | null = null;
+  private inverse: Matrix | null = null;
+  private alpha: number | null = null;
+  private blend: number | null = null;
+  private fillRgba: number[] | null = null;
+  private strokeRgba: number[] | null = null;
+  private width: number | null = null;
+  private cap: number | null = null;
+  private join: number | null = null;
+  private miter: number | null = null;
+  private dash: number[] | null = null;
+  private dashOffset: number | null = null;
+  // the path the context holds, when it is one this list made
+  private pathCmds: number[] | null = null;
+  private pathM: Matrix | null = null;
+
+  constructor(private readonly canvas: NativeCanvas) {}
+
+  /** Writes `c` into the list, or says it has to be replayed. */
+  take(c: Any[]): boolean {
+    switch (c[0]) {
+      case 'K':
+      case 'D':
+      case 'DX':
+        // told to `plan` already
+        return true;
+      case 'X': {
+        this.begin();
+        this.closeLevel();
+        this.setUser([1, 0, 0, 1, 0, 0]);
+        this.op4(OP().CLEAR_RECT, 0, 0, this.canvas.width, this.canvas.height);
+        this.pathCmds = null;
+        return true;
+      }
+      case 'CR': {
+        const [, x, y, w, h, sid] = c;
+        const { user, clips } = this.canvas.state(sid);
+        if (!invert(user)) return true;
+        this.begin();
+        this.frame(user, clips, rectBox(x, y, w, h, user));
+        this.op4(OP().CLEAR_RECT, x, y, w, h);
+        this.pathCmds = null;
+        return true;
+      }
+      case 'FR': {
+        const [, x, y, w, h, sid] = c;
+        const { desc, alpha, op, user, clips } = this.canvas.state(sid);
+        if (!desc) return true;
+        if (!desc.rgba || blendOf(op) === undefined) return false;
+        if (!invert(user)) return true;
+        this.begin();
+        this.frame(user, clips, rectBox(x, y, w, h, user));
+        this.paint(alpha, op);
+        this.fillColor(desc.rgba);
+        this.op4(OP().FILL_RECT, x, y, w, h);
+        this.pathCmds = null;
+        return true;
+      }
+      case 'F': {
+        const [, cmds, m, rule, sid] = c;
+        const { desc, alpha, op, user, clips } = this.canvas.state(sid);
+        if (!desc) return true;
+        if (!desc.rgba || blendOf(op) === undefined) return false;
+        if (!invert(user)) return true;
+        this.begin();
+        this.frame(user, clips, pathBox(cmds, m));
+        this.paint(alpha, op);
+        this.path(cmds, m);
+        this.fillColor(desc.rgba);
+        this.op1(OP().FILL, rule === 'evenodd' ? 1 : 0);
+        return true;
+      }
+      case 'S': {
+        const [, cmds, m, st, sid] = c;
+        const { desc, alpha, op, user, clips } = this.canvas.state(sid);
+        if (!desc) return true;
+        if (!desc.rgba || blendOf(op) === undefined) return false;
+        if (!Number.isFinite(st[5])) return false;
+        if (!invert(user)) return true;
+        const pb = pathBox(cmds, m);
+        if (pb) {
+          const grow =
+            st[0] *
+            Math.max(st[3], 2) *
+            Math.max(1, Math.abs(user[0]), Math.abs(user[3]));
+          pb[0] -= grow;
+          pb[1] -= grow;
+          pb[2] += grow;
+          pb[3] += grow;
+        }
+        this.begin();
+        this.frame(user, clips, pb);
+        this.paint(alpha, op);
+        this.path(cmds, m);
+        this.strokeSettings(st);
+        this.strokeColor(desc.rgba);
+        this.op0(OP().STROKE);
+        return true;
+      }
+      default:
+        return false;
+    }
+  }
+
+  /** Runs what has been written, if anything, and starts afresh. */
+  run(ctx: Any): void {
+    if (!this.open) return;
+    this.closeLevel();
+    this.op0(OP().RESTORE);
+    ctx.drawList(this.buf.subarray(0, this.n));
+    this.n = 0;
+    this.open = false;
+    this.forget();
+    this.pathCmds = null;
+  }
+
+  private begin(): void {
+    if (this.open) return;
+    this.open = true;
+    this.op0(OP().SAVE);
+  }
+
+  /** Back to the list's own save: the context's values are in force again. */
+  private forget(): void {
+    this.under = [];
+    this.user = null;
+    this.inverse = null;
+    this.alpha = null;
+    this.blend = null;
+    this.fillRgba = null;
+    this.strokeRgba = null;
+    this.width = null;
+    this.cap = null;
+    this.join = null;
+    this.miter = null;
+    this.dash = null;
+    this.dashOffset = null;
+  }
+
+  private closeLevel(): void {
+    if (!this.level) return;
+    this.op0(OP().RESTORE);
+    this.level = false;
+    this.forget();
+  }
+
+  /** The clips a draw within `box` is cut by, as `frame` applies them, and
+   *  its transform. */
+  private frame(
+    user: Matrix,
+    clips: number[] | undefined,
+    box: number[] | null,
+  ): void {
+    const under: Clip[] = [];
+    if (clips) {
+      for (const id of clips) {
+        const c = this.canvas.clips.get(id);
+        if (!c) continue;
+        if (box && holds(c, box)) continue;
+        under.push(c);
+      }
+    }
+    if (
+      under.length !== this.under.length ||
+      under.some((c, i) => c !== this.under[i])
+    ) {
+      this.closeLevel();
+      if (under.length) {
+        this.op0(OP().SAVE);
+        this.level = true;
+        this.setUser([1, 0, 0, 1, 0, 0]);
+        for (const c of under) {
+          this.op0(OP().BEGIN_PATH);
+          if (c.kind === 'rect') {
+            this.op4(
+              OP().RECT,
+              c.box[0],
+              c.box[1],
+              c.box[2] - c.box[0],
+              c.box[3] - c.box[1],
+            );
+          } else this.points(c.cmds, c.m);
+          this.op1(OP().CLIP, c.rule === 'evenodd' ? 1 : 0);
+        }
+        this.under = under;
+      }
+      this.pathCmds = null;
+    }
+    this.setUser(user);
+  }
+
+  private setUser(user: Matrix): void {
+    if (this.user && sameNumbers(this.user, user)) return;
+    this.user = user;
+    this.inverse = null;
+    this.pathCmds = null;
+    this.room(7);
+    const b = this.buf;
+    b[this.n++] = OP().SET_TRANSFORM;
+    for (let i = 0; i < 6; i++) b[this.n++] = user[i];
+  }
+
+  private paint(alpha: number, op: string): void {
+    if (alpha !== this.alpha && alpha >= 0 && alpha <= 1) {
+      this.alpha = alpha;
+      this.op1(OP().GLOBAL_ALPHA, alpha);
+    }
+    const blend = blendOf(op)!;
+    if (blend !== this.blend) {
+      this.blend = blend;
+      this.op1(OP().BLEND_MODE, blend);
+    }
+  }
+
+  /** The path of `cmds` under `m`, in the space of the transform in force,
+   *  unless it is the one the context holds. */
+  private path(cmds: number[], m: Matrix): void {
+    if (
+      this.pathCmds &&
+      this.pathM &&
+      sameNumbers(this.pathCmds, cmds) &&
+      sameNumbers(this.pathM, m)
+    ) {
+      return;
+    }
+    this.inverse ??= invert(this.user!)!;
+    this.op0(OP().BEGIN_PATH);
+    this.points(cmds, mul(this.inverse, m));
+    this.pathCmds = cmds;
+    this.pathM = m;
+  }
+
+  /** `cmds` under `t`, by `NativeCanvas.path`'s arithmetic. */
+  private points(cmds: number[], t: Matrix): void {
+    const o = OP();
+    this.room(cmds.length * 2 + 8);
+    const b = this.buf;
+    let n = this.n;
+    for (let i = 0; i < cmds.length;) {
+      switch (cmds[i]) {
+        case M:
+        case L: {
+          const x = cmds[i + 1];
+          const y = cmds[i + 2];
+          b[n++] = cmds[i] === M ? o.MOVE_TO : o.LINE_TO;
+          b[n++] = t[0] * x + t[2] * y + t[4];
+          b[n++] = t[1] * x + t[3] * y + t[5];
+          i += 3;
+          break;
+        }
+        case Q: {
+          b[n++] = o.QUAD_TO;
+          for (let k = 1; k < 5; k += 2) {
+            const x = cmds[i + k];
+            const y = cmds[i + k + 1];
+            b[n++] = t[0] * x + t[2] * y + t[4];
+            b[n++] = t[1] * x + t[3] * y + t[5];
+          }
+          i += 5;
+          break;
+        }
+        case C: {
+          b[n++] = o.CURVE_TO;
+          for (let k = 1; k < 7; k += 2) {
+            const x = cmds[i + k];
+            const y = cmds[i + k + 1];
+            b[n++] = t[0] * x + t[2] * y + t[4];
+            b[n++] = t[1] * x + t[3] * y + t[5];
+          }
+          i += 7;
+          break;
+        }
+        default:
+          b[n++] = o.CLOSE_PATH;
+          i += 1;
+      }
+    }
+    this.n = n;
+  }
+
+  private fillColor(rgba: number[]): void {
+    if (this.fillRgba && sameNumbers(this.fillRgba, rgba)) return;
+    this.fillRgba = rgba;
+    this.op4(
+      OP().FILL_COLOR,
+      rgba[0] / 255,
+      rgba[1] / 255,
+      rgba[2] / 255,
+      rgba[3] / 255,
+    );
+  }
+
+  private strokeColor(rgba: number[]): void {
+    if (this.strokeRgba && sameNumbers(this.strokeRgba, rgba)) return;
+    this.strokeRgba = rgba;
+    this.op4(
+      OP().STROKE_COLOR,
+      rgba[0] / 255,
+      rgba[1] / 255,
+      rgba[2] / 255,
+      rgba[3] / 255,
+    );
+  }
+
+  /** `[lineWidth, cap, join, miterLimit, dash, dashOffset]`, each written
+   *  where it changed; a value the context would refuse is left out, as
+   *  setting it there leaves the one in force. */
+  private strokeSettings(st: Any[]): void {
+    const o = OP();
+    const [width, cap, join, miter, dash, offset] = st;
+    if (width !== this.width && width > 0 && width < Infinity) {
+      this.width = width;
+      this.op1(o.LINE_WIDTH, width);
+    }
+    const ci = CAPS.indexOf(cap);
+    if (ci >= 0 && ci !== this.cap) {
+      this.cap = ci;
+      this.op1(o.LINE_CAP, ci);
+    }
+    const ji = JOINS.indexOf(join);
+    if (ji >= 0 && ji !== this.join) {
+      this.join = ji;
+      this.op1(o.LINE_JOIN, ji);
+    }
+    if (miter !== this.miter && miter > 0 && miter < Infinity) {
+      this.miter = miter;
+      this.op1(o.MITER_LIMIT, miter);
+    }
+    let segments = this.dash;
+    if (
+      Array.isArray(dash) &&
+      dash.every((v) => typeof v === 'number' && v >= 0 && v < Infinity)
+    ) {
+      segments = dash.length % 2 ? [...dash, ...dash] : dash;
+    }
+    if (
+      segments &&
+      (offset !== this.dashOffset ||
+        !this.dash ||
+        !sameNumbers(this.dash, segments))
+    ) {
+      this.dash = segments;
+      this.dashOffset = offset;
+      this.room(3 + segments.length);
+      const b = this.buf;
+      b[this.n++] = o.LINE_DASH;
+      b[this.n++] = segments.length;
+      b[this.n++] = offset;
+      for (const v of segments) b[this.n++] = v;
+    }
+  }
+
+  private room(k: number): void {
+    if (this.n + k <= this.buf.length) return;
+    const next = new Float64Array(Math.max(this.buf.length * 2, this.n + k));
+    next.set(this.buf.subarray(0, this.n));
+    this.buf = next;
+  }
+  private op0(op: number): void {
+    this.room(1);
+    this.buf[this.n++] = op;
+  }
+  private op1(op: number, a: number): void {
+    this.room(2);
+    this.buf[this.n++] = op;
+    this.buf[this.n++] = a;
+  }
+  private op4(op: number, a: number, b: number, c: number, d: number): void {
+    this.room(5);
+    const buf = this.buf;
+    buf[this.n++] = op;
+    buf[this.n++] = a;
+    buf[this.n++] = b;
+    buf[this.n++] = c;
+    buf[this.n++] = d;
+  }
+}
+
+/** react-x11's opcodes (3.13), read where a list is written. */
+const OP = (): Record<string, number> => (core as Any).DRAW_OP;
 
 declare const Buffer: Any;

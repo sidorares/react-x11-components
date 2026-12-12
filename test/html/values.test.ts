@@ -1822,6 +1822,27 @@ test('attr() reads an attribute into any property: as a string, a number with a 
   assert.match(drawnText(el), /\(hi\)/, 'a string in content');
 });
 
+test('an attr() of a missing attribute with no fallback is "" with no type, and invalid with raw-string', async () => {
+  // CSS Values 5, 7.7: WPT's attr-all-types. The empty string is the
+  // fallback only where no type is given
+  const { node } = await render(
+    '<body style="margin:0;font-family:monospace">' +
+      '<p id="bare" style="font-family:attr(gone)"></p>' +
+      '<p id="raw" style="font-family:attr(gone raw-string)"></p>' +
+      '<p id="kept" data-f="serif" style="font-family:attr(data-f raw-string)"></p></body>',
+  );
+  const el = view(node);
+  const family = (id: string) =>
+    el.computedStyle(findById(el.document, id)!)?.['font-family'];
+  assert.strictEqual(family('bare'), '""', 'no type: the empty string');
+  assert.strictEqual(family('raw'), 'monospace', 'raw-string: as though unset');
+  assert.strictEqual(
+    family('kept'),
+    '"serif"',
+    'raw-string: the value, a string',
+  );
+});
+
 test('an attribute in a cycle of attr()s has no value, whatever fallbacks the cycle holds: only an attr() outside it falls back', async () => {
   // CSS Values 5, 7.3: WPT's attr-cycle. Each attribute's value reads the
   // next, the last the first, each with a fallback: the cycle failed only

@@ -79,10 +79,40 @@ would append to a per-canvas command list instead.
   `new Surface(app, …)` and its `getContext('2d')`
   (`BackendContext2D` over `ctxFillPath` etc.). `run(commands)` replays
   them; `read(x, y, w, h)` answers straight RGBA; `resize` and `dispose`.
-- **The wire.** One JSON string a flush. Paths cross as the numeric command
-  arrays `PathData.cmds` already is. Gradients, patterns and images are
+- **The wire.** Numbers for what a frame is mostly made of, JSON for the
+  rest (`NativeRec` in `scripts/dom.ts` writes it, `decodeBatch` here reads
+  it). A fill, a stroke, a rectangle filled or cleared and a clear are
+  written as `Float64`s as they are drawn — a code, the draw state's id, the
+  matrix, the stroke's settings, the path's count and its points — and cross
+  as a string of two-byte units that is their bytes, which the realm makes
+  with `String.fromCharCode` and the host reads with
+  `Buffer.from(…, 'utf16le')`; a JS string holds any code unit, lone
+  surrogates included, so nothing is lost. Clips, draw states, text, images
+  and pixels are commands as before, sent as JSON beside the numbers, each
+  where a side code stands among them. Gradients, patterns and images are
   registered once and named by id; a `drawImage` of another native canvas is
-  a surface-to-surface draw on the host with no pixels crossing.
+  a surface-to-surface draw on the host with no pixels crossing. The host
+  reads a spoiled batch as far as it holds together. As JSON, a Charts-chartjs
+  run sent 171 MB to stringify in the realm and parse on the host; as
+  numbers it is 115 MB with neither, and the run went from 2.58–2.66 to
+  2.91–3.01 (M5 Pro, ITER=10, interleaved pairs).
+- **The replay is a draw list where the context runs one**
+  (`ListBatch`, react-x11 3.13's `ctx.drawList` over @windowkit/appkit
+  0.38's `ctxDrawList`). A frame's fills, strokes and clears are written
+  into one `Float64Array` and run in one call. Only the values that changed
+  are written: a draw's clips go on a save of their own and stay while the
+  next draw is under the same ones, and the transform, alpha, operator,
+  colours and stroke settings are written when they differ. A path the
+  stroke shares with the fill is made once. Replayed a call at a time, a
+  shape was some thirty calls into the bridge. Text, images, pixels and
+  gradients stay calls: the list runs up to them and starts again after.
+  The numbers are the ones the calls hand the context, by the same
+  arithmetic, and `test/html/native-canvas-list.test.ts` holds the two to
+  the same pixels. Speedometer's Charts-chartjs (M5 Pro, ITER=10, eight
+  interleaved pairs): 2.00–2.17 a call at a time, 2.35–2.52 as lists; the
+  host's replay went from 2.67 s to 1.64 s, of which 0.9 s is
+  CoreGraphics. `REACT_X11_NO_DRAW_LIST=1` turns it off, and a react-x11
+  before 3.13 never turns it on.
 - **Sync points** flush the list and read: `getImageData`, `toDataURL`,
   `toBlob`, `createImageBitmap`, a `drawImage` of a canvas whose pixels the
   realm holds, and anything that wants `state.data`. The realm mirror is

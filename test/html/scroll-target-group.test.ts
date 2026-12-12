@@ -156,6 +156,31 @@ test("targets the page scrolls are the viewport's, and a scroll of the pane move
   ]);
 });
 
+test('a hash that names an id, then an `<a>` of that name, finds the element a walk of the document would', async () => {
+  const { indicatedElement } = await import('../../src/html/dom.js');
+  const { el: node } = await renderScrolled(
+    SPY.replace(
+      '<div class="sec" id="s4"></div></div>',
+      '<div class="sec" id="s4"></div><a name="named"></a><div id="s5"></div></div>',
+    ),
+    300,
+  );
+  await settle();
+  const document = node.document;
+  assert.strictEqual(
+    indicatedElement(document, 's2'),
+    findById(document, 's2'),
+    'the id',
+  );
+  assert.strictEqual(
+    indicatedElement(document, 'named')?.attribs.name,
+    'named',
+    'the name, where no id is that',
+  );
+  assert.strictEqual(indicatedElement(document, 'nothing'), null);
+  assert.deepEqual(states(node, LINKS), ['current', 'after', 'after', 'after']);
+});
+
 test('a document with no rule for a marker state works nothing out', async () => {
   const { el: node } = await renderScrolled(
     SPY.replace(STATES, 'a{color:rgb(0,0,0)}'),

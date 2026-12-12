@@ -85,7 +85,20 @@ export interface Bitmap {
   width: number;
   height: number;
   /** Native canvas spike: where a draw is recorded instead of rasterized. */
-  rec?: unknown[][] | null;
+  rec?: {
+    fill(
+      cmds: number[],
+      m: number[],
+      rule: string,
+      sid: number | undefined,
+    ): void;
+    stroke(
+      cmds: number[],
+      m: number[],
+      st: unknown[],
+      sid: number | undefined,
+    ): void;
+  } | null;
 }
 
 /** How a fill or a stroke is drawn: its paint, the alpha over it, the
@@ -492,17 +505,14 @@ export function installRaster(
       else sweep = end - start;
       const cos = Math.cos(rotation);
       const sin = Math.sin(rotation);
-      const point = (t: number): [number, number] => {
-        const px = rx * Math.cos(t);
-        const py = ry * Math.sin(t);
-        return [x + px * cos - py * sin, y + px * sin + py * cos];
-      };
-      const deriv = (t: number): [number, number] => {
-        const px = -rx * Math.sin(t);
-        const py = ry * Math.cos(t);
-        return [px * cos - py * sin, px * sin + py * cos];
-      };
-      const [x0, y0] = point(start);
+      // the point at an angle and the tangent there, written out rather
+      // than made as closures per arc: a chart draws an arc a point
+      let c = Math.cos(start);
+      let n = Math.sin(start);
+      let px = rx * c;
+      let py = ry * n;
+      let x0 = x + px * cos - py * sin;
+      let y0 = y + px * sin + py * cos;
       if (this.has) this.lineTo(x0, y0, m);
       else this.moveTo(x0, y0, m);
       const parts = Math.max(1, Math.ceil(Math.abs(sweep) / (Math.PI / 2)));
@@ -511,19 +521,31 @@ export function installRaster(
       let t = start;
       for (let i = 0; i < parts; i += 1) {
         const t1 = t + step;
-        const p0 = point(t);
-        const p1 = point(t1);
-        const d0 = deriv(t);
-        const d1 = deriv(t1);
+        px = -rx * n;
+        py = ry * c;
+        const dx0 = px * cos - py * sin;
+        const dy0 = px * sin + py * cos;
+        c = Math.cos(t1);
+        n = Math.sin(t1);
+        px = rx * c;
+        py = ry * n;
+        const x1 = x + px * cos - py * sin;
+        const y1 = y + px * sin + py * cos;
+        px = -rx * n;
+        py = ry * c;
+        const dx1 = px * cos - py * sin;
+        const dy1 = px * sin + py * cos;
         this.cubicTo(
-          p0[0] + d0[0] * k,
-          p0[1] + d0[1] * k,
-          p1[0] - d1[0] * k,
-          p1[1] - d1[1] * k,
-          p1[0],
-          p1[1],
+          x0 + dx0 * k,
+          y0 + dy0 * k,
+          x1 - dx1 * k,
+          y1 - dy1 * k,
+          x1,
+          y1,
           m,
         );
+        x0 = x1;
+        y0 = y1;
         t = t1;
       }
     }
@@ -2839,7 +2861,7 @@ export function installRaster(
     pathOf: (p) => (p && typeof p === 'object' ? (PATHS.get(p) ?? null) : null),
     fill(target, path, m, rule, draw) {
       if (target.rec) {
-        target.rec.push(['F', path.cmds, m, rule, draw.sid]);
+        target.rec.fill(path.cmds, m, rule, draw.sid);
         return null;
       }
       const [l, t, r, b] = regionOf(target, draw);
@@ -2853,8 +2875,7 @@ export function installRaster(
     },
     stroke(target, path, m, style, draw) {
       if (target.rec) {
-        target.rec.push([
-          'S',
+        target.rec.stroke(
           path.cmds,
           m,
           [
@@ -2866,7 +2887,7 @@ export function installRaster(
             style.dashOffset,
           ],
           draw.sid,
-        ]);
+        );
         return null;
       }
       const [l, t, r, b] = regionOf(target, draw);

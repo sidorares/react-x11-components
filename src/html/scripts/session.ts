@@ -207,8 +207,14 @@ interface SessionState {
   /** What the document that went captured for a cross-document view
    *  transition into the one shown in its place (CSS View Transitions 2,
    *  "inbound view transition params"), by that one's number: its snapshot
-   *  containing block's size, and when. */
-  inbound: { doc: number; size: string; at: number } | null;
+   *  containing block's size, the number its pictures are taken by
+   *  (`HtmlViewNode.transitionOutbound`), and when. */
+  inbound: {
+    doc: number;
+    size: string;
+    token: number | null;
+    at: number;
+  } | null;
 }
 
 const STATES = new WeakMap<HtmlSessionHistory, SessionState>();
@@ -820,11 +826,15 @@ export function writeSession(
 export function outboundParams(
   arrival: SessionArrival,
   size: string | null,
+  /** The number the view of the document shown in its place takes the
+   *  pictures by (`HtmlViewNode.transitionOutbound`), or null for none. */
+  token: number | null = null,
 ): void {
   const state = stateOf(arrival.session);
   const to = state.shown;
   if (!to || to === arrival) return;
-  state.inbound = size === null ? null : { doc: to.doc, size, at: now() };
+  state.inbound =
+    size === null ? null : { doc: to.doc, size, token, at: now() };
 }
 
 /** How long the document shown in its place may take to be revealed and
@@ -836,12 +846,14 @@ const INBOUND_TIMEOUT = 4000;
  *  once (CSS View Transitions 2, "resolve inbound cross-document
  *  view-transition"): its snapshot containing block's size, or null where
  *  it captured nothing, nothing in time, or for another document. */
-export function inboundParams(arrival: SessionArrival): string | null {
+export function inboundParams(
+  arrival: SessionArrival,
+): { size: string; token: number | null } | null {
   const state = stateOf(arrival.session);
   const inbound = state.inbound;
   if (!inbound || inbound.doc !== arrival.doc) return null;
   state.inbound = null;
-  return now() - inbound.at > INBOUND_TIMEOUT ? null : inbound.size;
+  return now() - inbound.at > INBOUND_TIMEOUT ? null : inbound;
 }
 
 const now = (): number => Date.now();

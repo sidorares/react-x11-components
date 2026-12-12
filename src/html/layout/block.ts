@@ -121,6 +121,7 @@ import {
   updatePositionVisibility,
   scrollStateOf,
   scrolledBy,
+  ownScroll,
   viewportOf,
   wantedScroll,
   wantedScrollTop,
@@ -2402,6 +2403,11 @@ function layoutDocumentPass(
   };
 }
 
+/** How far across a box reaches, its border box or what it inks. */
+function reachAcross(box: Box): number {
+  return Math.max(box.x + box.width, box.boundsX + box.boundsWidth);
+}
+
 /**
  * A layout of the boxes out of the flow in `roots` alone, each against its
  * containing block where the last layout left it, and of nothing else: a
@@ -2426,9 +2432,11 @@ function layoutDocumentPass(
  * whose layouts read more than a box's containing block; boxes set aside;
  * a containing block that is an inline box or a grid; a box between the
  * containing block and the root that an offset moves; a sticky box in a
- * root; and a root that reached the document's foot, which may be shorter
- * now.
+ * root; a root that reached the document's foot, which may be shorter
+ * now; and one that reached past the viewport across, before or now,
+ * which the document's width is of.
  */
+
 export function layoutApart(
   tree: BoxTree,
   roots: readonly Box[],
@@ -2437,6 +2445,10 @@ export function layoutApart(
   viewportHeight: number,
   scale: number,
   was: LayoutResult,
+  /** Roots a build of subtrees has just made (`HtmlViewNode._subtreeBuild`),
+   *  whose boxes reached nowhere before: the boxes they replace, and what
+   *  those held, are the caller's to have held to `was`. */
+  made?: ReadonlySet<Box>,
 ): LayoutResult | null {
   if (
     tree.anchors ||
@@ -2455,6 +2467,8 @@ export function layoutApart(
   const containing = new Map<Box, Box>();
   /** How far down each box out of the flow in a root reached, before. */
   const before = new Map<Box, number>();
+  /** And how far across, which the document's width is of. */
+  const beforeRight = new Map<Box, number>();
   for (const root of roots) {
     if (!root.outOfFlow || !root.parent) return null;
     const cb = containingBlockFor(root) ?? tree.root;
@@ -2462,13 +2476,26 @@ export function layoutApart(
     for (let at: Box | null = root.parent; at && at !== cb; at = at.parent) {
       if (at.style.position !== 'static' || transformed(at.style)) return null;
     }
+    // a scroll container from it up to its containing block, that one
+    // included, moves it by where it is scrolled to, which the layout of it
+    // alone would leave out (`applyScrollOffsetsIn`)
+    for (let at: Box | null = root.parent; at; at = at.parent) {
+      const [sx, sy] = ownScroll(at);
+      if (sx || sy) return null;
+      if (at === cb) break;
+    }
     containing.set(root, cb);
+    const fresh = made?.has(root) === true;
     const stack: Box[] = [root];
     while (stack.length) {
       const box = stack.pop()!;
       if (box.style.position === 'sticky') return null;
       if (box.outOfFlow) {
-        before.set(box, OUT_OF_FLOW_REACH.get(box) ?? NaN);
+        before.set(
+          box,
+          fresh ? -Infinity : (OUT_OF_FLOW_REACH.get(box) ?? NaN),
+        );
+        if (!fresh) beforeRight.set(box, reachAcross(box));
       }
       for (const child of box.children) stack.push(child);
     }
@@ -2507,8 +2534,12 @@ export function layoutApart(
   for (const root of roots) {
     applyRelativeOffsets(root, viewportWidth, viewportHeight, fonts);
     applyScrollOffsetsIn(tree, root, translate);
-    if (!boundsAfterMove(root, tree.movedInline, done)) return null;
+    if (!made && !boundsAfterMove(root, tree.movedInline, done)) return null;
   }
+  // what a build took out, or made smaller, inked boxes around it that it
+  // no longer does: the ink is worked out whole, which also makes paint's
+  // lists of the children it changed again
+  if (made) computePaintBounds(tree.root, tree.movedInline);
   stackAfterLayout(tree, layerMarks.moved !== marks, false);
   // the document's foot, which only a box that reaches past what else
   // does can move, as `layoutDocument` reads it
@@ -2523,9 +2554,21 @@ export function layoutApart(
     if (!(old < was.height)) return null;
     height = Math.max(height, now);
   }
+  // and its width, which a box laid out alone moves only where it reached
+  // past the viewport before or reaches past it now: the document is laid
+  // out whole for that, where what else reaches across is measured. A
+  // build's new roots replaced boxes whose reach is not known, so in a
+  // document wider than its viewport they do too
+  const across = viewportWidth + 0.5;
+  if (made && was.width > across) return null;
+  for (const { box } of ctx.positioned) {
+    if (box.style.position === 'fixed') continue;
+    if ((beforeRight.get(box) ?? -Infinity) > across) return null;
+    if (reachAcross(box) > across) return null;
+  }
   const read = ctx.readViewportHeight === true || was.readsViewportHeight;
   return {
-    width: viewportWidth,
+    width: was.width,
     height,
     readsViewportHeight: read,
     partial: false,
@@ -7789,9 +7832,13 @@ function ratioMinimum(
 export const CELL_CONTENT = new WeakMap<Box, number>();
 
 export function finishHeight(box: Box, contentHeight: number): void {
-  // as though it held nothing, under size containment
+  // as though it held nothing, under size containment: but a grid's rows,
+  // which are there with nothing in them (`emptyGrid`)
   if (contained(box, CONTAIN_SIZE)) {
-    contentHeight = intrinsicContained(box, 'height') ?? 0;
+    contentHeight =
+      intrinsicContained(box, 'height') ??
+      (box.style.grid ? GRID_TRACKS.get(box)?.empty?.height : undefined) ??
+      0;
   }
   if (box.kind === 'table-cell') {
     CELL_CONTENT.set(box, contentHeight + box.verticalExtra);
@@ -9345,8 +9392,10 @@ export function narrowestOf(
     }
   }
   const parent = child.parent;
+  // an upper bound is kept by nothing (`boundingWords`)
   if (
     given === null &&
+    !wordsBounded &&
     parent !== null &&
     (flexItems(parent) || parent.style.grid)
   ) {
@@ -9601,6 +9650,7 @@ function exactWords(box: Box, fonts: FontsLike): number | null {
   if (box.lines) {
     let last: object | null = null;
     const pieces: TextRun[] = [];
+    let at = 0;
     for (const line of box.lines) {
       if (whole) {
         // what is on it stays on it, as wide as it is laid out where that
@@ -9616,6 +9666,15 @@ function exactWords(box: Box, fonts: FontsLike): number | null {
         continue;
       }
       if (line.atomics.length) return null;
+      // asked only whether it is wider than the item it is in
+      // (`boundingWords`), a line that holds all its words within the box
+      // says none of them is wider than it is, and no word is laid out
+      if (wordsBounded && lineHoldsItsWords(box, line, at)) {
+        widest = Math.max(widest, line.width);
+        at += 1;
+        continue;
+      }
+      at += 1;
       const anywhere = breaksBetweenLetters(style);
       if (
         !line.edges?.length &&
@@ -9673,6 +9732,79 @@ function exactWords(box: Box, fonts: FontsLike): number | null {
     widest = Math.max(widest, contribution);
   }
   return widest;
+}
+
+/** Whether `exactWords` is asked only whether a box's content is wider
+ *  than the item it is in (`boundingWords`): a line that holds its words
+ *  then answers with its own width, which no word on it is wider than. */
+let wordsBounded = false;
+
+/**
+ * `fn` with each line that holds all its words within its box answering
+ * for them with its width (`lineHoldsItsWords`): an upper bound of the
+ * box's min-content width, which says only that it is no wider. A flex item's automatic minimum asks only whether
+ * its content at its narrowest is wider than it is (`autoMinimums`), and
+ * a long ProseMirror document laid every paragraph out again a word a
+ * line, after laying it out to fit, at each of TipTap's Speedometer steps.
+ */
+export function boundingWords<T>(fn: () => T): T {
+  const was = wordsBounded;
+  wordsBounded = true;
+  try {
+    return fn();
+  } finally {
+    wordsBounded = was;
+  }
+}
+
+/**
+ * Whether a line of a box holds every word on it within the box's content
+ * box: it is no wider, and was cut neither by `text-overflow` nor in the
+ * middle of a word, as `overflow-wrap: break-word` cuts one no line holds
+ * (CSS Text 3, 5.5), which leaves the line narrow and the word as wide.
+ * Where a word may be cut so, a line that ends with no white space on
+ * either side of where it ends is taken for one cut, a hyphen's included.
+ */
+function lineHoldsItsWords(box: Box, line: LineBox, index: number): boolean {
+  if (!(line.width <= box.contentWidth + 0.01)) return false;
+  if (CUT_LINES.has(line) || line.texts.some((t) => cutByEngine(t.layout))) {
+    return false;
+  }
+  return !cutMidWord(box, index);
+}
+
+/**
+ * Whether `overflow-wrap: break-word` may have cut the word a box's line
+ * ends in, to hold what no line held whole (CSS Text 3, 5.5): the line ends
+ * with no white space on either side of where it ends. Such a cut is no
+ * part of the box's min-content width, which keeps the word whole, so the
+ * line is narrower than what it holds. Where it cannot tell, it says so.
+ */
+function cutMidWord(box: Box, index: number): boolean {
+  if (box.style.overflowWrap !== 'break-word') return false;
+  const next = box.lines![index + 1];
+  if (!next) return false;
+  const end = lastCharOf(box.lines![index]);
+  const start = firstCharOf(next);
+  if (end === null || start === null) return true;
+  return !(/\s/.test(end) || /\s/.test(start));
+}
+
+/** The last character of a line's text, or null where it has none to say. */
+function lastCharOf(line: LineBox): string | null {
+  const text = line.texts[line.texts.length - 1];
+  if (!text) return null;
+  const runs = lineRuns(text.layout, text.layoutLine);
+  const run = runs?.[runs.length - 1];
+  return run?.text ? run.text[run.text.length - 1] : null;
+}
+
+/** The first character of a line's text, or null where it has none. */
+function firstCharOf(line: LineBox): string | null {
+  const text = line.texts[0];
+  if (!text) return null;
+  const runs = lineRuns(text.layout, text.layoutLine);
+  return runs?.[0]?.text ? runs[0].text[0] : null;
 }
 
 /** How wide a line is as a min-content width reads it: one cut short by
@@ -9817,9 +9949,15 @@ export function intrinsicWidth(
   atWidest?: LayoutContext,
 ): number {
   // under size containment, as though it held nothing: the size
-  // `contain-intrinsic-size` gives it, or none (CSS Containment 2, 3.2)
+  // `contain-intrinsic-size` gives it, or none (CSS Containment 2, 3.2) —
+  // but a grid's tracks, and a multicol container's columns, which are
+  // there with nothing in them
   if (contained(box, CONTAIN_WIDTH)) {
-    return intrinsicContained(box, 'width') ?? columnsWide(box, 0);
+    return (
+      intrinsicContained(box, 'width') ??
+      (box.style.grid ? GRID_TRACKS.get(box)?.empty?.width : undefined) ??
+      columnsWide(box, 0)
+    );
   }
   // a formula wraps nowhere, so it is as wide at its narrowest as at its
   // widest: what its layout came to (`layout/math.ts`)
@@ -9913,6 +10051,15 @@ export function intrinsicWidth(
       widest = Math.max(widest, width + (line.floats ?? 0));
     }
     widest = Math.max(widest, box.floatRow);
+    // a line that `overflow-wrap: break-word` cut in the middle of a word
+    // is narrower than the word, which a flex item's automatic minimum
+    // keeps whole: an item shrunk until its label broke a letter apart,
+    // blog.google's "Newsletter", drew no wider than it was
+    if (seen && !seen.cut && box.style.overflowWrap === 'break-word') {
+      for (let i = 0; i < lines.length - 1 && !seen.cut; i += 1) {
+        if (cutMidWord(box, i)) seen.cut = true;
+      }
+    }
     // a line `text-overflow` cut short is wider than this finds it, an
     // anonymous block's by its container's
     if (seen && !seen.cut && overflowStyleOf(box).textOverflow === 'ellipsis') {
@@ -11497,16 +11644,22 @@ const EDGE_OF: Record<InsetSide, number> = {
 function anchorRect(anchor: Box, box: Box, ctx: LayoutContext): CbRect {
   const pieces =
     anchor.kind === 'inline' && anchor.cut ? CUT_PIECES.get(anchor) : undefined;
-  const rect = pieces
-    ? brokenInlineRect(anchor, pieces, box, ctx)
-    : anchor.kind === 'inline'
-      ? inlineContainingBlock(anchor, box, ctx)
-      : {
-          x: anchor.x,
-          y: anchor.y,
-          width: anchor.width,
-          height: anchor.height,
-        };
+  const placed =
+    !pieces && anchor.kind === 'inline' && columned.any
+      ? columnedInlineRect(anchor, box, ctx)
+      : null;
+  const rect =
+    placed ??
+    (pieces
+      ? brokenInlineRect(anchor, pieces, box, ctx)
+      : anchor.kind === 'inline'
+        ? inlineContainingBlock(anchor, box, ctx)
+        : {
+            x: anchor.x,
+            y: anchor.y,
+            width: anchor.width,
+            height: anchor.height,
+          });
   // a box laid out in the strip of columns its anchor is in too sees the
   // anchor unfragmented, where the strip had it (CSS Anchor Positioning
   // 1, 2); one outside them, the rectangle around its pieces
@@ -12478,7 +12631,25 @@ function inColumns(box: Box, containing: Box): ReturnType<typeof stripOf> {
   // an inline box's rectangle is its fragments' where the strip had them
   // (`inlineContainingBlock`), and only the columns are wanted of it, to
   // cut the box into (WPT's css-break/out-of-flow-in-multicolumn-048)
-  return stripOf(containing);
+  const strip = stripOf(containing);
+  if (!strip) return null;
+  // and a containing block that is itself positioned against something
+  // outside the columns is in none of them, wherever it stands in the box
+  // tree: the columns moved it to its static position, and it was laid out
+  // against the multicol container after (WPT's anchor-position-inline-004,
+  // whose `::before` boxes went into the strip with it)
+  for (
+    let at: Box | null = containing;
+    at && at !== strip.geometry.container;
+    at = at.parent
+  ) {
+    const p = at.style.position;
+    if (at.kind === 'inline' || (p !== 'absolute' && p !== 'fixed')) continue;
+    const holder = containingBlockFor(at);
+    const outer = holder ? inColumns(at, holder) : null;
+    return outer && outer.geometry === strip.geometry ? strip : null;
+  }
+  return strip;
 }
 
 /** A box's padding box where the strip of the columns it is in had its
@@ -13767,6 +13938,44 @@ function brokenInlineRect(
     );
   }
   if (x2 < x1) return inlineContainingBlock(anchor, box, ctx);
+  return { x: x1, y: y1, width: x2 - x1, height: y2 - y1 };
+}
+
+/**
+ * The rectangle of an inline anchor in a multicol container's columns, as
+ * a box laid out outside those columns sees it: around its fragments where
+ * the columns put them (CSS Anchor Positioning 1, 2: the anchor's border
+ * boxes after fragmentation, united). Null where the box is laid out in the
+ * same strip, which sees the anchor unfragmented (`inlineContainingBlock`),
+ * or where the anchor is in no columns (WPT's anchor-position-inline-004).
+ */
+function columnedInlineRect(
+  anchor: Box,
+  box: Box,
+  ctx: LayoutContext,
+): CbRect | null {
+  const anchorStrip = stripOf(anchor);
+  if (!anchorStrip) return null;
+  const holder = containingBlockFor(box);
+  const boxStrip = holder ? inColumns(box, holder) : null;
+  if (boxStrip && boxStrip.geometry === anchorStrip.geometry) return null;
+  let block = anchor.parent;
+  while (block && block.kind === 'inline') block = block.parent;
+  const face = ctx.fonts ? faceExtentOf(ctx.fonts, anchor.style) : null;
+  let x1 = Infinity;
+  let y1 = Infinity;
+  let x2 = -Infinity;
+  let y2 = -Infinity;
+  for (const line of block?.lines ?? []) {
+    const span = spanOn(line, anchor);
+    if (!span) continue;
+    const [top, bottom] = fragmentRow(line, anchor, face, false);
+    x1 = Math.min(x1, span[0]);
+    y1 = Math.min(y1, top);
+    x2 = Math.max(x2, span[1]);
+    y2 = Math.max(y2, bottom);
+  }
+  if (x2 < x1) return null;
   return { x: x1, y: y1, width: x2 - x1, height: y2 - y1 };
 }
 
