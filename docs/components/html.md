@@ -2264,7 +2264,14 @@ dawnWebGPU()` is one, Dawn's own `webgpu` package (an optional peer, 137 MB
   range, with temporal layers `L1T2` and `L1T3`; the `quantizer` bitrate
   mode, alpha and hardware acceleration are unsupported, since libvpx
   through libav.js sets no quantizer a frame at a time.
-  `AudioEncoder` is not there yet.
+  `AudioEncoder` encodes Opus on the same thread, in packets of any
+  multiple of 2.5 ms up to 120 (one Opus packet of several frames where
+  libopus codes no packet that long), at any rate from 3 kHz, resampled
+  to 48 kHz where it is not one of Opus's, and up to 255 channels; its
+  first output's `decoderConfig` carries libopus's `OpusHead`.
+  What libavcodec decodes comes out interleaved (`f32`), as Chromium's
+  decoders hand it, and an encoder's `configure()` codes what it holds
+  under the configuration before.
 - **Media Capabilities answers from what plays and codes here**
   (`src/html/scripts/media-capabilities.ts`), in a window and a worker:
   `decodingInfo()` of a file is what a media element's `canPlayType` says,
@@ -3870,7 +3877,17 @@ moves the second block's first line alone, up to its `<br>` or a line feed it
 keeps, in a `<span>` with that white space, where an element of its own does
 not already keep it, and leaves the rest where it was, while a `<pre>`'s
 white space, its element's, joins as the specification has it; and a delete
-never removes the `<body>`. A selection that holds a line or a line break and
+never removes the `<body>`.
+A run of white space an edit makes canonical, typed in a rich editing host or
+made by `execCommand`, is the sequence Chromium makes and Gecko follows, where
+the specification's differs: a no-break space first, alternating, and one
+last where a line ends or the count is odd, so three spaces between letters
+are `&nbsp; &nbsp;` where the specification makes a space, `&nbsp;` and a
+space.
+Under `white-space: nowrap` it is the specification's, as Chromium has it.
+WPT's `editing/whitespaces/chrome-compat` holds the browsers' sequence, and
+`editing/run` takes either.
+A selection that holds a line or a line break and
 ends in a block inside the one it starts in is deleted with that block left
 whole, the caret at its start, where the specification joins its first line
 to the line before. A paragraph inserted where the editing host is
@@ -4555,6 +4572,27 @@ in a frame of another's, refuses. The frame shows that it did, in a document of
 no origin, and hears `load`, as it would for any failure to show one. A
 service worker's answer is held to the same.
 
+**What a document may use is its Permissions Policy, worked out on the host**
+(`src/html/permissions-policy.ts`, Permissions Policy 9.7): its frame's
+`allow`, read with its allowlist, `'none'` and `'self'` and an origin as much
+as `*`, and `allowfullscreen`, up through every frame to the top, and the
+`Permissions-Policy` its response and each document around it came with.
+A frame of the page's own origin is refused what its `allow` takes from it,
+and one of another origin has what its `allow` names only for the origins the
+allowlist holds.
+A frame is held by what the frame around it may use, so a frame of the page's
+origin inside another origin's frame has only what that frame hands it, and a
+frame handed a feature hands it on by default to the frames of its own origin
+it holds.
+What `allow` says is read as the frame's navigation begins, so a page that
+changes it after changes nothing of the document that navigation brought.
+An opaque origin is held by `*` alone: `'src'` of a sandboxed frame is no
+document's, where Chromium's holds the sandbox's first document.
+`document.fullscreenEnabled` and `requestFullscreen()` ask it, beside every
+permission a policy-controlled feature decides (`navigator.permissions`,
+geolocation, the camera and microphone, wake locks, storage access) and a
+synchronous `XMLHttpRequest`.
+
 **A frame whose document is a network error shows an error page of no
 origin** — a connection that failed, a response the runtime's HTTP parser
 refuses — and hears `load`, as Chromium's does: its `contentDocument` is
@@ -4596,6 +4634,9 @@ was pasted later. What is not text on the clipboard reaches a paste as a file,
 so a picture is `clipboardData.files[0]`, `image.png`. A paste into a field or
 a host is the text alone, and what `text/html` means for the page is a
 listener's to decide.
+The chord with Shift as well, Ctrl+Shift+V (Cmd+Shift+V, or Safari's
+Cmd+Alt+Shift+V, on a Mac), is a paste as plain text: its `clipboardData`
+holds `text/plain` alone, as Chromium and Gecko hand it.
 
 `navigator.clipboard` has its gates here rather than in the seam. A write needs
 a press or a key behind it that is recent, which the host saw and not only the

@@ -5341,6 +5341,12 @@ key's route.
 An arrow up or down in a number field is the realm's alone (`numberStepKey`),
 since core's field steps nothing: the value `stepUp()` or `stepDown()` comes to,
 told as a `beforeinput`, then set, then an `input` and a `change`.
+A field a key's `keydown`, `keypress` or `beforeinput` listener hid or took
+out is typed nothing in, and a command in a field a style hid edits nothing
+(`fieldShown`), as in every engine: the focus stays until the rendering
+update's fixup, and the widget would still take the key. The host is asked
+only where the page ran an op since (`opEpoch`), so a keystroke no listener
+answered costs nothing more.
 
 **`execCommand` is the editing specification's reference implementation,
 ported, and it asks the page nothing the page could see** (`scripts/editing.ts`,
@@ -5380,6 +5386,14 @@ user and not for a script, as at a link's edge, the command is told it was
 typed (`execCommand`'s third argument), and `editing/run`, which is a
 script's, keeps the specification's answer. One step of the reference threw (an end block taken for its own
 parent) and is put right where it stands.
+A run of white space made canonical is the browsers' sequence, not the
+reference's (`canonicalSpaceSequence`): a no-break space first, alternating,
+and one last where a line ends or the count is odd. `editing/data` takes
+either, but under `white-space: nowrap`, which keeps the reference's, as
+Chromium does. The reference's sequence held at a split and the browsers'
+does not, so `insertParagraph` makes the end of the block it split canonical
+again: **anything new that splits a canonical run where a line ends does
+the same**, or the block ends in a space that collapses.
 
 **A selection is its document's, and a range in a shadow tree of that
 document is one of its ranges** (`Selection._doc`, `_holds`, `selectionOf`,
@@ -8353,12 +8367,16 @@ connection meets that first.
   `__codec`. Five things are load-bearing. **A codec runs one control
   message at a time** (`busy`): what is queued waits for the one before it
   to finish coding, and the queue size falls as each starts. **An output
-  is told a task each, to the epoch it was coded in**: a reset, a close and
-  a configure move the epoch, and an output of an earlier one is dropped
-  where it lands, or a page that resets in its output callback hears the
-  rest. **A WebCodecs codec sits on the codecs' thread** a call codes on,
+  is told a task each, to the epoch it was coded in**: a reset and a close
+  move the epoch, and an output of an earlier one is dropped where it
+  lands, or a page that resets in its output callback hears the rest; a
+  configure moves none, since an encoder's codes what it holds first
+  (`flushOnConfigure`). **A WebCodecs codec sits on the codecs' thread** a call codes on,
   opened with its configuration (`web-audio-decoder`, `web-video-decoder`,
-  `web-video-encoder`), and a page holds the thread while it has a codec
+  `web-video-encoder`, `web-audio-encoder`), and **what a call there
+  answers is moved back**, so a codec that keeps what it answers with
+  answers with a copy: the encoder's `OpusHead` went back detached, and its
+  pre-skip read as nothing. A page holds the thread while it has a codec
   and a few seconds after (`holdCodecThread`), or a page that makes one
   codec after another loads libav.js for each. A flush tells libavcodec
   its input ended, so the next input after it opens a codec of its own.
@@ -8471,7 +8489,10 @@ connection meets that first.
   `<Html>` is handed the same read (`_readClipboard`, `frames.ts`). An `<Html>`
   host's chord is the primary modifier (`clipboardChord`), which is Cmd on a
   Mac: a chord tested on `ctrlKey` did nothing there, as `stops.ts`'s Ctrl+C
-  did until this.
+  did until this. With Shift, V is a paste as plain text (`'pasteText'`): the
+  same read, and the page handed `text/plain` alone, so **anything new a
+  paste is told with goes through the filter in `clipboardKey`**, or a plain
+  paste hands a page the markup it was asked not to.
 - **What a page reads or writes of the clipboard crosses as text**
   (`clipboard.ts`, the `clipboard` op and `__clipboard`): JSON of `{ t, s }`
   and `{ t, b }`, bytes as base64, and `__clipboard` is no `HELD_ONCE`, since it
@@ -8518,6 +8539,22 @@ connection meets that first.
   `_permissionMoved`**: a host's `watch`, and a `request` a page made. A worker
   has no way to ask its page at once, so it reads a copy made as it starts
   (`WorkerThreadData.permissions`), which `permissionMoved` keeps current.
+- **A document's Permissions Policy is worked out on the host, up its frames,
+  once** (`_featureAllowed`, `_policyInherited`, `permissions-policy.ts`,
+  Permissions Policy 9.7 and 9.8). Three things are load-bearing. **What a
+  frame's `allow` says is what it said as the navigation began**
+  (`startedContainers`, taken in `_loadFrame`, handed to the document at its
+  two commits by `_takeContainer`): anything new that puts a document in a
+  frame calls `_takeContainer`, or a page sets `allow` after the load and
+  gives the document what it was refused. **An opaque origin is held by `*`
+  alone** (`allowlistMatches`), since `'null'` says nothing of which opaque
+  origin it is: two sandboxes are never one origin to a policy, and the
+  document's own `self` is told apart by `own`. And **anything that asks
+  whether a document may use a feature asks `_featureAllowed` with that
+  document**, never a frame's attributes, as `fullscreenEnabled` names its
+  own through the `featureAllowed` op: read from the frame alone, a frame of
+  the page's origin took no `'none'`, and one of another origin took any
+  naming of a feature for leave to use it.
 - **`Notification` is there with no seam, and a seam's origin is the host's**
   (`notifications.ts` twice: the seam in `src/html/`, the page's in `scripts/`).
   Leaving it out would send a page down a path no browser takes, so a host with
