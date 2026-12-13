@@ -774,11 +774,19 @@ test("a frame's document is asked for with the cookies of wherever it goes, anot
   // of another origin, same-site or not, was fetched with no cookies, its
   // request left at a page fetch's same-origin
   const other = 'https://widgets.example/frame';
+  // the page reads nothing of what another origin's frame was answered
+  // with, beside its own frame, whose document it reads
+  const read =
+    'function read(f) { try { return String(f.contentDocument && f.contentDocument.body.textContent) + "," + f.contentWindow.document.title; } catch (e) { return f.contentDocument + "," + e.name; } }';
   const s = await scene(
-    `<iframe src="${other}"></iframe><iframe src="${FRAME}"></iframe>`,
+    `<iframe id="o" src="${other}"></iframe><iframe id="m" src="${FRAME}"></iframe>` +
+      `<script>${read}` +
+      'var left = 2; function done() { if (--left) return; console.log("read " + read(document.getElementById("o")) + " " + read(document.getElementById("m"))); }' +
+      'document.getElementById("o").onload = done; document.getElementById("m").onload = done;' +
+      '</script>',
     {
-      [other]: script(`console.log('other framed', 1);`),
-      [FRAME]: script(`console.log('own framed', 1);`),
+      [other]: script(`console.log('other framed', 1);`) + 'secret',
+      [FRAME]: script(`console.log('own framed', 1);`) + 'mine',
     },
   );
   await until(s, 'other framed');
@@ -788,6 +796,7 @@ test("a frame's document is asked for with the cookies of wherever it goes, anot
     assert.equal(asked.mode, 'navigate', url);
     assert.equal(asked.credentials, 'include', url);
   }
+  assert.equal(await until(s, 'read'), 'null,SecurityError mine,');
 });
 
 test("what a sandbox's document loads is asked for as of no origin, and as the frame's", async () => {

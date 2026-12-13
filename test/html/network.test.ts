@@ -717,57 +717,131 @@ test("a frame's request carries the frame's Origin and Referer, and its own orig
   ]);
 });
 
-test("a frame's navigation carries its own origin's cookies, and of another site's frame only those SameSite lets go with a nested navigation", async (t) => {
-  const seen: string[] = [];
-  const server = createServer((req, res) => {
-    const url = new URL(req.url ?? '/', 'http://x');
-    if (url.pathname === '/set') {
-      res.writeHead(200, {
-        'set-cookie': [
-          'plain=1; Path=/',
-          'lax=1; Path=/; SameSite=Lax',
-          'strict=1; Path=/; SameSite=Strict',
-        ],
-      });
-      res.end();
-      return;
-    }
-    seen.push(req.headers.cookie ?? '-');
-    res.end('ok');
-  });
-  await new Promise<void>((resolve) => server.listen(0, '127.0.0.1', resolve));
-  t.after(() => {
-    server.closeAllConnections();
-    server.close();
-  });
-  const origin = `http://127.0.0.1:${(server.address() as AddressInfo).port}`;
-  const network = new HtmlNetwork({
-    connectTimeout: null,
-    cookies: new CookieJar(),
-  });
-  const signal = new AbortController().signal;
-  await readText((await network.document(`${origin}/set`, signal)).body);
-  // what `_loadFrame` asks for a frame's document, from a page of each site
-  const frame = (page: string) =>
-    network.fetcher(page)(
-      {
-        url: `${origin}/frame`,
-        method: 'GET',
-        headers: [],
-        body: null,
-        mode: 'navigate',
-        credentials: 'include',
-        destination: 'iframe',
+test("a frame's navigation sends and sets its own site's cookies, and another site's frame only those SameSite lets go with a nested navigation, at every hop after a cross-site one too", async () => {
+  // what `_loadFrame` asks for a frame's document: a navigation, whose
+  // credentials mode is `include` (Fetch 4.2), so the jar decides by
+  // SameSite against the page's site (RFC 6265bis 5.8.3)
+  const SET = [
+    'plain=1; Path=/',
+    'none=1; Path=/; SameSite=None; Secure',
+    'lax=1; Path=/; SameSite=Lax',
+    'strict=1; Path=/; SameSite=Strict',
+  ];
+  const run = async (jar: CookieJar) => {
+    const seen: string[] = [];
+    const network = new HtmlNetwork({
+      cookies: jar,
+      fetch: async (url, init) => {
+        const at = new URL(url);
+        // the cookies it was seeded with, and not those a response set
+        const sent = (init.headers.cookie ?? '')
+          .split('; ')
+          .filter((c) => c && !c.startsWith('got-'))
+          .join('; ');
+        seen.push(`${at.host}${at.pathname} ${sent || '-'}`);
+        const to = at.searchParams.get('to');
+        return {
+          url,
+          status: to ? 302 : 200,
+          statusText: to ? 'Found' : 'OK',
+          redirected: false,
+          headers: new Headers([
+            ...(to ? [['location', to] as [string, string]] : []),
+            // what the frame's response sets, each kind under a name of
+            // its own
+            ...SET.map((c): [string, string] => [
+              'set-cookie',
+              `got-${at.pathname.slice(1)}-${c}`,
+            ]),
+          ]),
+          body: null,
+        };
       },
-      signal,
+    });
+    jar.store('https://frames.example/', SET, {
+      http: true,
+      sameSite: true,
+      topLevel: true,
+    });
+    const signal = new AbortController().signal;
+    const frame = async (page: string, url: string) => {
+      const answer = await network.fetcher(page)(
+        {
+          url,
+          method: 'GET',
+          headers: [],
+          body: null,
+          mode: 'navigate',
+          credentials: 'include',
+          destination: 'iframe',
+        },
+        signal,
+      );
+      await answer.text?.();
+    };
+    // a same-site frame of another origin
+    await frame('https://app.frames.example/page', 'https://frames.example/a');
+    // another site's frame
+    await frame('https://page.example/inbox', 'https://frames.example/b');
+    // a same-site frame sent home by way of another site
+    await frame(
+      'https://app.frames.example/page',
+      'https://frames.example/c?to=' +
+        encodeURIComponent(
+          'https://other.example/d?to=https://frames.example/e',
+        ),
     );
-  await frame(`${origin}/page`);
-  await frame('http://page.test/inbox');
-  assert.deepEqual(seen, [
-    'plain=1; lax=1; strict=1',
-    // a nested navigation is no top-level one, so Lax stays home as much
-    // as Strict (RFC 6265bis 5.8.3)
-    'plain=1',
+    const kept = jar
+      .all()
+      .map((c) => c.name)
+      .filter((n) => n.startsWith('got-'))
+      .sort();
+    return { seen, kept };
+  };
+  const on = await run(new CookieJar());
+  assert.deepEqual(on.seen, [
+    'frames.example/a plain=1; none=1; lax=1; strict=1',
+    'frames.example/b plain=1; none=1',
+    'frames.example/c plain=1; none=1; lax=1; strict=1',
+    'other.example/d -',
+    // the hop after another site's is cross-site, whatever the page's site
+    'frames.example/e plain=1; none=1',
+  ]);
+  assert.deepEqual(on.kept, [
+    'got-a-lax',
+    'got-a-none',
+    'got-a-plain',
+    'got-a-strict',
+    'got-b-none',
+    'got-b-plain',
+    'got-c-lax',
+    'got-c-none',
+    'got-c-plain',
+    'got-c-strict',
+    'got-d-none',
+    'got-d-plain',
+    'got-e-none',
+    'got-e-plain',
+  ]);
+  // with third-party cookies off, another site's frame, and the hop after
+  // another site's, send and set none
+  const off = await run(new CookieJar({ thirdParty: false }));
+  assert.deepEqual(off.seen, [
+    'frames.example/a plain=1; none=1; lax=1; strict=1',
+    'frames.example/b -',
+    'frames.example/c plain=1; none=1; lax=1; strict=1',
+    'other.example/d -',
+    'frames.example/e -',
+  ]);
+  assert.deepEqual(off.kept, [
+    'got-a-lax',
+    'got-a-none',
+    'got-a-plain',
+    'got-a-strict',
+    'got-c-lax',
+    'got-c-none',
+    'got-c-plain',
+    'got-c-strict',
   ]);
 });
 
