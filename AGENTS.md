@@ -7907,6 +7907,13 @@ closes a way out a DOM binding opens by accident:
   (`_restore`), so another process of the profile has them, and a
   registration made again for the same scope starts with none: **anything
   new kept with a registration goes in both.**
+  The subscriptions are watched on the process's jar (`_watchCookies`, by
+  the URL each names, from the registration's scope), as they change and as
+  the record is read, and what one change of the jar tells is one
+  `cookiechange` at the active worker (`_cookieBatches`): so **anything new
+  that changes the subscriptions calls `_watchCookies`**, or the worker
+  hears nothing of them. A change made in another process of the profile is
+  that process's to tell.
 - **An opaque response stays on the host** (`_opaques`, `held`). A realm is told
   status 0 and a number, and `respondWith` and `put` hand the number back, so a
   site that answers a cross-origin `<img>` with `fetch(e.request)`, or caches one,
