@@ -5762,3 +5762,85 @@ metric(
     assert.strictEqual(v.height, h.width);
   },
 );
+
+metric(
+  'a list box at appearance: base-select draws its options as the page styles them, a checkmark before each, and still takes a press',
+  async () => {
+    // CSS UI 4's customizable select, as Chrome 158 draws one: its base
+    // look — a border of its colour, no fill, `max(24px, 1lh)` a row and its
+    // `size` rows tall — its options flex rows showing the markup they hold
+    // with a `::checkmark` first, hidden where the option is not checked.
+    // Shown as the palette's list box, each option was its label's text.
+    const changes: [string | undefined, unknown][] = [];
+    await renderX11(
+      h(
+        'box',
+        { style: { width: 400, flexDirection: 'column' } },
+        h(Html, {
+          source:
+            '<style>body{margin:0;color:#000}' +
+            '.b{appearance:base-select;font-size:16px}</style>' +
+            '<select class="b" id="l" size="4"><option id="one">One</option>' +
+            '<option id="two" selected><b id="bold">Two</b> <i>2</i></option>' +
+            '<option id="three">Three</option></select>' +
+            '<select id="plain" size="4"><option id="p"><b id="pb">P</b></option></select>',
+          partial: false,
+          onControlChange: (
+            el: { attribs: Record<string, string> },
+            v: unknown,
+          ) => void changes.push([el.attribs.id, v]),
+          'data-testname': 'doc',
+        }),
+      ),
+      { width: 440, height: 200, fonts: FONTS! },
+    );
+    const el = view(screen.getByTestName('doc') as DrawnNode);
+    const style = (id: string) => el.computedStyle(findById(el.document, id)!)!;
+    assert.strictEqual(style('l').appearance, 'base-select');
+    assert.strictEqual(style('plain').appearance, 'auto');
+    // Chrome's: four rows of 24px and its border, which is its colour's
+    const box = boxOf(el, 'l');
+    assert.strictEqual(box.height, 4 * 24 + 2);
+    assert.strictEqual(style('l')['border-top-color'], 'rgb(0, 0, 0)');
+    assert.strictEqual(style('l')['background-color'], 'rgba(0, 0, 0, 0)');
+    const option = style('two');
+    assert.strictEqual(option.display, 'flex');
+    assert.strictEqual(option['padding-left'], '8px');
+    assert.strictEqual(option['column-gap'], '8px');
+    assert.strictEqual(boxOf(el, 'two').height, 24);
+    // what an option holds is drawn, where a plain list box shows its text
+    assert.ok(boxOf(el, 'bold'), "an option's <b> has a box");
+    assert.throws(() => boxOf(el, 'pb'), 'and not in a plain list box');
+    // a checkmark first in each option, shown on the checked one alone
+    type Styled = LaidBox & { style: { visibility: string } };
+    const marks = (id: string) =>
+      (boxOf(el, id).children as Styled[]).filter(
+        (b) => b.pseudo === 'checkmark',
+      );
+    for (const [id, shown] of [
+      ['one', 'hidden'],
+      ['two', 'visible'],
+      ['three', 'hidden'],
+    ] as const) {
+      assert.strictEqual(marks(id).length, 1, `${id}: one checkmark`);
+      assert.strictEqual(boxOf(el, id).children[0].pseudo, 'checkmark');
+      assert.strictEqual(marks(id)[0].style.visibility, shown, id);
+    }
+    // and a press on what an option holds selects the option
+    const target = el as unknown as DrawnNode;
+    const b = boxOf(el, 'one');
+    await act(async () => {
+      const dx = b.x + b.width / 2 - target.abs.width / 2;
+      const dy = b.y + b.height / 2 - target.abs.height / 2;
+      fireEvent.mouseDown(target, { dx, dy });
+      fireEvent.mouseUp(target, { dx, dy });
+    });
+    assert.deepStrictEqual(changes, [['l', 'One']]);
+    await act(async () => {});
+    assert.strictEqual(
+      marks('one')[0].style.visibility,
+      'visible',
+      'the checkmark follows the selection',
+    );
+  },
+);
