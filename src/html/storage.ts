@@ -46,6 +46,10 @@ export interface HtmlStorageChange {
   /** Who made it, which hears nothing of its own change: a token the host
    *  makes for each document. */
   source: string;
+  /** For a `sessionStorage` change, the window's own areas where it has
+   *  them (a window a page opened): only the documents of that window hear
+   *  it. Absent where they are the storage's. */
+  shed?: unknown;
 }
 
 /** An object store's shape, as IndexedDB keeps it across transactions. */
