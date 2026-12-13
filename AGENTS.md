@@ -6910,7 +6910,14 @@ closes a way out a DOM binding opens by accident:
   its own metrics and the guesses.
 - **A canvas's pixels are the page realm's** (`CanvasState` in `dom.ts`),
   and the host is told what changed once a task (`markCanvas`,
-  `canvasPut`). Anything new that draws on a canvas marks the rectangle it
+  `canvasPut`). **So no pixel a page may not read ever enters the realm**:
+  the host's `image` op hands over none of another origin's
+  (`_imageClean`), and that refusal is the guard, since a page reaches
+  whatever the realm holds. A canvas's taint and an `ImageBitmap`'s are
+  kept for what HTML has a page told (a `SecurityError`, a
+  `DataCloneError`), and a bitmap's state is in a slot by the bitmap
+  (`bitmapOf`, `bitmapData`), never in a field a page reads or sets.
+  Anything new that draws on a canvas marks the rectangle it
   changed, or the browser shows the canvas as it was, and one made with
   `alpha: false` keeps what it left there translucent, where marking makes
   it opaque (`opaqueWithin`). Paths are

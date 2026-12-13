@@ -1181,6 +1181,38 @@ test('a pattern and a bitmap carry where they came from, and creating one taints
   assert.equal(await seen(logs, 'bitmap'), 'SecurityError');
 });
 
+test("a bitmap's pixels and its taint are in no field a page can read or set", async () => {
+  // defence in depth: kept as fields, a page read `bitmap._pixels` and set
+  // `bitmap._tainted` itself; what keeps another origin's pixels from it is
+  // that the host hands the realm none, which this holds the facade to
+  const logs = await withImage(
+    `${OTHER}p.png`,
+    `${READS}
+    const own = document.createElement('canvas');
+    own.width = 1; own.height = 1;
+    own.getContext('2d').fillRect(0, 0, 1, 1);
+    Promise.all([createImageBitmap(image), createImageBitmap(own)]).then(([away, mine]) => {
+      console.log('keys', JSON.stringify(Object.getOwnPropertyNames(away)), JSON.stringify(Object.keys(mine)));
+      console.log('size', mine.width, mine.height);
+      away._tainted = false;
+      Object.defineProperty(away, '_pixels', { value: null });
+      const x = document.createElement('canvas').getContext('2d');
+      x.drawImage(away, 0, 0);
+      read('away', () => x.getImageData(0, 0, 1, 1));
+      const y = document.createElement('canvas').getContext('2d');
+      y.drawImage(mine, 0, 0);
+      read('mine', () => y.getImageData(0, 0, 1, 1));
+      read('brand', () => Object.getOwnPropertyDescriptor(ImageBitmap.prototype, 'width').get.call({}));
+    });
+    `,
+  );
+  assert.equal(await seen(logs, 'keys'), '[] []');
+  assert.equal(await seen(logs, 'size'), '1 1');
+  assert.equal(await seen(logs, 'away'), 'SecurityError');
+  assert.equal(await seen(logs, 'mine'), 'read');
+  assert.equal(await seen(logs, 'brand'), 'TypeError');
+});
+
 test("setting a style to another origin's pattern taints the canvas, with nothing drawn", async () => {
   const logs = await withImage(
     `${OTHER}p.png`,
