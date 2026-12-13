@@ -4565,6 +4565,27 @@ in a frame of another's, refuses. The frame shows that it did, in a document of
 no origin, and hears `load`, as it would for any failure to show one. A
 service worker's answer is held to the same.
 
+**What a document may use is its Permissions Policy, worked out on the host**
+(`src/html/permissions-policy.ts`, Permissions Policy 9.7): its frame's
+`allow`, read with its allowlist, `'none'` and `'self'` and an origin as much
+as `*`, and `allowfullscreen`, up through every frame to the top, and the
+`Permissions-Policy` its response and each document around it came with.
+A frame of the page's own origin is refused what its `allow` takes from it,
+and one of another origin has what its `allow` names only for the origins the
+allowlist holds.
+A frame is held by what the frame around it may use, so a frame of the page's
+origin inside another origin's frame has only what that frame hands it, and a
+frame handed a feature hands it on by default to the frames of its own origin
+it holds.
+What `allow` says is read as the frame's navigation begins, so a page that
+changes it after changes nothing of the document that navigation brought.
+An opaque origin is held by `*` alone: `'src'` of a sandboxed frame is no
+document's, where Chromium's holds the sandbox's first document.
+`document.fullscreenEnabled` and `requestFullscreen()` ask it, beside every
+permission a policy-controlled feature decides (`navigator.permissions`,
+geolocation, the camera and microphone, wake locks, storage access) and a
+synchronous `XMLHttpRequest`.
+
 **A frame whose document is a network error shows an error page of no
 origin** — a connection that failed, a response the runtime's HTTP parser
 refuses — and hears `load`, as Chromium's does: its `contentDocument` is

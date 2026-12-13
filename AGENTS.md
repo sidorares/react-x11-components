@@ -8525,6 +8525,22 @@ connection meets that first.
   `_permissionMoved`**: a host's `watch`, and a `request` a page made. A worker
   has no way to ask its page at once, so it reads a copy made as it starts
   (`WorkerThreadData.permissions`), which `permissionMoved` keeps current.
+- **A document's Permissions Policy is worked out on the host, up its frames,
+  once** (`_featureAllowed`, `_policyInherited`, `permissions-policy.ts`,
+  Permissions Policy 9.7 and 9.8). Three things are load-bearing. **What a
+  frame's `allow` says is what it said as the navigation began**
+  (`startedContainers`, taken in `_loadFrame`, handed to the document at its
+  two commits by `_takeContainer`): anything new that puts a document in a
+  frame calls `_takeContainer`, or a page sets `allow` after the load and
+  gives the document what it was refused. **An opaque origin is held by `*`
+  alone** (`allowlistMatches`), since `'null'` says nothing of which opaque
+  origin it is: two sandboxes are never one origin to a policy, and the
+  document's own `self` is told apart by `own`. And **anything that asks
+  whether a document may use a feature asks `_featureAllowed` with that
+  document**, never a frame's attributes, as `fullscreenEnabled` names its
+  own through the `featureAllowed` op: read from the frame alone, a frame of
+  the page's origin took no `'none'`, and one of another origin took any
+  naming of a feature for leave to use it.
 - **`Notification` is there with no seam, and a seam's origin is the host's**
   (`notifications.ts` twice: the seam in `src/html/`, the page's in `scripts/`).
   Leaving it out would send a page down a path no browser takes, so a host with
