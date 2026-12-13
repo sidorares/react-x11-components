@@ -3011,7 +3011,14 @@ line is laid out from is `laidRuns`, and what follows it is `segment`'s**:
 anything new that asks what is past the line reads the segment, or it finds
 the start's end for the paragraph's. And **order is the paragraph's levels'
 to say** (`levelPieces`), whatever a start's resolve to, so a start wrongly
-taken costs a fragment split and never an order.
+taken costs a fragment split and never an order. **A paragraph nothing in
+which reads right to left has its lines from a start too** (`lineOfStart`),
+for the engines that do not shorten such text themselves, as ntk does: one
+layout of a start of some two lines, kept where a place a line is certain
+to break is past its line's end, and the whole where it is not, after two
+tries. A second layout to check the first cost what the start saved.
+`test/html/line-starts.test.ts` holds its lines to the whole's with
+`lineStartsOn(false)`, and fails without the check.
 
 **`text-spacing-trim` asks the face for its own half-width punctuation,
 and a line start takes it back** (`spacingTrimmed`, `layout/spacing-trim.ts`,
