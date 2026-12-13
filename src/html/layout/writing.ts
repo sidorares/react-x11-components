@@ -356,6 +356,7 @@ const ITEM_FIELDS = [
 const FLEX_CONTAINER_FIELDS = [
   'flexDirection',
   'flexWrap',
+  'flexBalance',
   'columnGap',
   'columnGapNormal',
   'rowGap',
