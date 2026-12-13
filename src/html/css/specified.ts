@@ -150,6 +150,10 @@ const CHECK: UnitContext = { em: 16, rem: 16, vw: 1, vh: 1, scale: 1 };
 /** What every property takes. */
 const CSS_WIDE = /^(inherit|initial|unset|revert|revert-layer|revert-rule)$/;
 
+/** The keywords of a list of containments, in the order its grammar writes
+ *  them (CSS Containment 2, 2). */
+const CONTAIN_ORDER = ['size', 'inline-size', 'layout', 'style', 'paint'];
+
 const GEOMETRY_BOXES =
   /^(margin-box|border-box|padding-box|content-box|fill-box|stroke-box|view-box)$/i;
 
@@ -596,6 +600,23 @@ export function specifiedValue(
     const word = value.trim();
     if (CSS_WIDE.test(word.toLowerCase())) return undefined;
     return clipMarginSpecified(word);
+  }
+  // `contain`'s keywords in its grammar's order (CSS Containment 2, 2;
+  // CSSOM's canonical order), as `getComputedStyle` writes them: `layout
+  // size` is `size layout`. A list that is none of its grammar goes on
+  if (name === 'contain') {
+    const words = value
+      .trim()
+      .toLowerCase()
+      .split(/[ \t\n\r\f]+/);
+    if (
+      words.length > 1 &&
+      new Set(words).size === words.length &&
+      words.every((word) => CONTAIN_ORDER.includes(word)) &&
+      !(words.includes('size') && words.includes('inline-size'))
+    ) {
+      return CONTAIN_ORDER.filter((word) => words.includes(word)).join(' ');
+    }
   }
   // `contain-intrinsic-size` whose two halves say the same is the one
   // (CSS Sizing 4, 5.3: "5px 5px" is "5px"); anything else goes on

@@ -367,6 +367,23 @@ test('a transition sets its five longhands, and is written back from them', () =
   );
 });
 
+test("contain is written in its grammar's order", () => {
+  // CSS Containment 2, 2, as WPT's css-contain/parsing/contain-valid has it
+  assert.strictEqual(specifiedValue('contain', 'layout size'), 'size layout');
+  assert.strictEqual(specifiedValue('contain', 'paint style'), 'style paint');
+  assert.strictEqual(
+    specifiedValue('contain', 'layout paint style size'),
+    'size layout style paint',
+  );
+  assert.strictEqual(
+    specifiedValue('contain', 'Layout inline-size'),
+    'inline-size layout',
+  );
+  // and what is none of its grammar is left to what judges it, unordered
+  assert.strictEqual(specifiedValue('contain', 'size inline-size'), undefined);
+  assert.strictEqual(specifiedValue('contain', 'layout layout'), undefined);
+});
+
 test('clip is auto or a rect of four lengths, commas between all or none', () => {
   // CSS Masking 1, 6.1
   for (const bad of [
