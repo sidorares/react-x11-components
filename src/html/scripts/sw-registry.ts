@@ -32,6 +32,7 @@ import type { PageWorkersSeams } from './workers.js';
 import type { FetchRequest, FetchResponse } from './host.js';
 import { inScope, keepRegistry, registryKept } from '../service-workers.js';
 import type {
+  CookieSubscription,
   HtmlServiceWorkerRecord,
   HtmlServiceWorkerRegistry,
   HtmlServiceWorkerRequest,
@@ -169,6 +170,9 @@ interface Registration {
   origin: string;
   updateViaCache: HtmlServiceWorkerUpdateViaCache;
   preload: { enabled: boolean; header: string };
+  /** Its cookie change subscription list (Cookie Store API): the changes
+   *  its worker is woken for, each a name or null and a URL. */
+  cookies: CookieSubscription[];
   lastCheck: number;
   installing: Version | null;
   waiting: Version | null;
@@ -509,6 +513,7 @@ export class ServiceWorkerRegistry implements HtmlServiceWorkerRegistry {
       origin: record.origin,
       updateViaCache: record.updateViaCache,
       preload: record.preload,
+      cookies: record.cookies ?? [],
       lastCheck: record.lastCheck,
       installing: null,
       waiting: null,
@@ -518,6 +523,7 @@ export class ServiceWorkerRegistry implements HtmlServiceWorkerRegistry {
       stored: true,
     };
     registration.preload = record.preload;
+    registration.cookies = record.cookies ?? [];
     registration.lastCheck = record.lastCheck;
     if (record.active) {
       const was = registration.active;
@@ -609,6 +615,7 @@ export class ServiceWorkerRegistry implements HtmlServiceWorkerRegistry {
       origin,
       updateViaCache: registration.updateViaCache,
       preload: registration.preload,
+      ...(registration.cookies.length ? { cookies: registration.cookies } : {}),
       lastCheck: registration.lastCheck,
       active: record(active),
       waiting: record(waiting),
@@ -1044,6 +1051,7 @@ export class ServiceWorkerRegistry implements HtmlServiceWorkerRegistry {
         origin: originOf(job.scope),
         updateViaCache: job.updateViaCache,
         preload: { enabled: false, header: 'true' },
+        cookies: [],
         lastCheck: 0,
         installing: null,
         waiting: null,
@@ -1945,6 +1953,51 @@ export class ServiceWorkerRegistry implements HtmlServiceWorkerRegistry {
         answer({ state: registration.preload });
         return null;
       }
+      // `registration.cookies` (Cookie Store API): the realm parsed each
+      // subscription, and its URL is held here to the scope again
+      case 'cookieSubscriptions': {
+        const registration = this._byId(m.registration, origin);
+        if (!registration) {
+          answer({
+            error: {
+              name: 'InvalidStateError',
+              message: 'The registration is gone.',
+            },
+          });
+          return null;
+        }
+        const asked = (Array.isArray(m.list) ? m.list : []).map(
+          (sub): CookieSubscription => ({
+            name: sub?.name === null ? null : String(sub?.name ?? ''),
+            url: String(sub?.url ?? ''),
+          }),
+        );
+        if (asked.some((sub) => !sub.url.startsWith(registration.scope))) {
+          answer({
+            error: {
+              name: 'TypeError',
+              message: "A subscription's URL is the registration's scope's.",
+            },
+          });
+          return null;
+        }
+        const same = (a: CookieSubscription, b: CookieSubscription) =>
+          a.name === b.name && a.url === b.url;
+        if (m.what === 'subscribe') {
+          for (const sub of asked) {
+            if (!registration.cookies.some((had) => same(had, sub))) {
+              registration.cookies.push(sub);
+            }
+          }
+        } else if (m.what === 'unsubscribe') {
+          registration.cookies = registration.cookies.filter(
+            (had) => !asked.some((sub) => same(had, sub)),
+          );
+        }
+        if (m.what !== 'get') this._persist(registration);
+        answer({ list: registration.cookies });
+        return null;
+      }
     }
     return null;
   }
@@ -2222,6 +2275,13 @@ type CommonAsk =
       registration: string;
       what: 'get' | 'enable' | 'disable' | 'header';
       value?: string;
+    }
+  | {
+      op: 'cookieSubscriptions';
+      n: number;
+      registration: string;
+      what: 'get' | 'subscribe' | 'unsubscribe';
+      list: { name: string | null; url: string }[];
     };
 
 type ClientAsk =

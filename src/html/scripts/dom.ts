@@ -64202,6 +64202,13 @@ export function installDom(
         define(n, value);
         markNative(value);
       }
+      // `registration.cookies` is a window's and a service worker's
+      // (Cookie Store API, `[Exposed=(ServiceWorker,Window)]`)
+      if (!service) {
+        delete G.CookieStoreManager;
+        delete (SW.interfaces.ServiceWorkerRegistration as Any).prototype
+          .cookies;
+      }
     }
     secureGlobals(call('secureContext') === true);
     // a worker's navigator is a `WorkerNavigator` (HTML 10.3.3), which has
