@@ -1588,10 +1588,14 @@ is over, where a connection lost is made again. `CompressionStream` and `Decompr
 on the runtime's zlib, a chunk at a time, for `gzip`, `deflate`, `deflate-raw`
 and `brotli`.
 
-**`BroadcastChannel` and `navigator.locks` reach as far as a tab's realms**: the
-page and its frames. A worker's thread keeps its own, and so does each tab, which
-is a process of its own, so a channel does not cross to a worker and a lock
-excludes nothing in another tab.
+**`BroadcastChannel` and `navigator.locks` reach as far as a tab's process**: the
+page, its frames and their workers, whose channels and locks the page process
+holds, each keyed by its realm's origin, so an opaque origin's reach only
+themselves.
+Each tab is a process of its own, so a channel does not cross to another tab and
+a lock excludes nothing there.
+A worker that has called `close()` is no longer eligible for messaging: what its
+channels post goes nowhere, and they hear nothing.
 
 **`Math.sumPrecise` is the realm's where the runtime has none**, in a page, a
 frame's realm and a worker, and a runtime's own is left alone: Node has none yet
@@ -8799,9 +8803,16 @@ range's; a name of `none` in a list defines no trigger at its place.
 `getComputedStyle` reads each of them back as Chromium writes them, lengths
 resolved and a source in its canonical form.
 It is asked after each layout and each scroll, an element's or the pane's.
-An animation hears the last element in the document's order to define the
-name, but one defined inside an element whose `trigger-scope` names it, or is
-`all`, is heard only inside that element.
+An animation hears the trigger its own element defines, or the nearest
+element around it in the flat tree, short of an element whose
+`trigger-scope` names it.
+Where none does, it hears the last element in the document's order to define
+the name, but one defined inside an element whose `trigger-scope` names it,
+or is `all`, is heard only inside that element.
+That is Chrome's, read off Chrome 158: Animation Triggers 1 has every
+definition of a name attach to one trigger, which any of them activates for
+all that hear it, and Chrome lets each card of a page that defines `--t` and
+animates on it play as it comes into view.
 A script's `TimelineTrigger` is the same over a timeline it is handed, a
 document's timeline being always inside its ranges: `addAnimation()` holds an
 animation at its start until the trigger first acts, each action is what the
@@ -11979,7 +11990,10 @@ flow, `fixed` ones as well; in it is the `::scroll-marker` of
 each element the scroller holds, in the order of the tree, where a rule gives
 the marker a `content`, an item of the group where the group is a flex box
 or a grid. A marker draws its box and no text yet: `content: ""` is all
-these read. An element's `::scroll-button()`s are boxes too (4): one for
+these read.
+The group and the buttons are the scroller's, and outside it: a build of
+what is in a scroller with a group widens to the scroller, which makes the
+group again, and a tail of what holds the scroller starts after them. An element's `::scroll-button()`s are boxes too (4): one for
 each direction a rule gives a `content`, `*` naming all four and `up`,
 `left`, `right` and `down` the logical ones as a horizontal flow from left
 to right has them, siblings after the element and its `::after` and before

@@ -349,6 +349,15 @@ seams.locks = (origin, client, op, id, name, exclusive, flags) => {
   return answer?.value ?? null;
 };
 
+/** `BroadcastChannel`s, which the page process holds for every realm of the
+ *  process: a worker's meet its page's, and what another posts comes back
+ *  as a message (`bc`). A worker whose closing flag is set is no longer
+ *  eligible for messaging, so what it posts goes nowhere (HTML 9.5.1). */
+seams.broadcast = (op, id, origin, name, message) => {
+  if (op === 'post' && closing) return;
+  tell({ kind: 'bc', op, id, origin, name, message });
+};
+
 seams.opfs = (origin, op, a, b, c) => {
   const id = ++syncSeq;
   sync.postMessage({ id, opfs: [origin, op, a, b, c] });
@@ -872,6 +881,9 @@ port.on('message', (m: ToWorker) => {
     followPage();
   } else if (m.kind === 'lock') {
     engine.call(m.stolen ? '__lockStolen' : '__lockGranted', [m.id]);
+  } else if (m.kind === 'bc') {
+    // a worker whose closing flag is set hears nothing (HTML 9.5.1)
+    if (!closing) engine.call('__bcMessage', [m.id, m.message]);
   } else if (m.kind === 'fetched') {
     const pending = fetches.get(m.id);
     if (!pending) return;

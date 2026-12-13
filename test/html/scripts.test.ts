@@ -60,6 +60,11 @@ import {
 } from '../../src/html/scripts/engine.js';
 import { DomHost } from '../../src/html/scripts/host.js';
 import { PageWorkers } from '../../src/html/scripts/workers.js';
+import {
+  closeChannel,
+  openChannel,
+  postChannel,
+} from '../../src/html/scripts/page-channels.js';
 import { HtmlSource } from '../../src/html/dom.js';
 import { webmStream } from '../webm-fixture.js';
 import type { HtmlGLCommand, HtmlWebGL } from '../../src/html/webgl.js';
@@ -5920,6 +5925,147 @@ test("what a frame window's MessageChannel and BroadcastChannel make is the fram
   );
 });
 
+test("a worker's BroadcastChannels are its page's: each hears what the other posts, a worker that closed posts nothing, and another name and an opaque origin hear neither", async () => {
+  // a worker's thread had channels of its own, so a page and its worker
+  // never heard each other
+  const doc = await hosted(
+    '<p id="out"></p><script>' +
+      'var code = function (name) {' +
+      '  var c = new BroadcastChannel("x");' +
+      '  c.onmessage = function (e) {' +
+      '    if (e.data === "close") { close(); c.postMessage(name + " after close"); postMessage("closed"); return; }' +
+      '    c.postMessage(name + " echo " + e.data + " " + e.origin);' +
+      '  };' +
+      '  postMessage("ready");' +
+      '};' +
+      'function start(name) { return new Worker(URL.createObjectURL(new Blob(["(" + code + ")(" + JSON.stringify(name) + ")"], { type: "application/javascript" }))); }' +
+      'var heard = [];' +
+      'var c = new BroadcastChannel("x");' +
+      'var y = new BroadcastChannel("y");' +
+      'y.onmessage = function () { heard.push("y heard"); };' +
+      // the escape: a data: worker's origin is opaque, so its channel of
+      // the same name is none of the page's, either way
+      'var opaque = new Worker("data:application/javascript," + encodeURIComponent(' +
+      "  \"var c = new BroadcastChannel('x'); c.onmessage = function (e) { postMessage('opaque heard ' + e.data); };\" +" +
+      "  \"c.postMessage('opaque post'); postMessage('ready');\"));" +
+      'var first;' +
+      'opaque.onmessage = function (e) {' +
+      '  if (e.data !== "ready") { heard.push(e.data); return; }' +
+      '  first = start("first");' +
+      '  first.onmessage = heardFirst;' +
+      '};' +
+      'function heardFirst(e) {' +
+      '  if (e.data === "ready") c.postMessage("hi");' +
+      // what the first posted after it closed would have come before what
+      // a worker started after it posts
+      '  if (e.data === "closed") start("second").onmessage = function (e) { if (e.data === "ready") c.postMessage("hi"); };' +
+      '}' +
+      'c.onmessage = function (e) {' +
+      '  heard.push(e.data);' +
+      '  if (e.data.indexOf("first echo") === 0) c.postMessage("close");' +
+      '  if (e.data.indexOf("second echo") === 0) document.getElementById("out").textContent = heard.join("|");' +
+      '};' +
+      '</script>',
+  );
+  assert.equal(
+    await settled(doc, 'out', (t) => t !== '', 15000),
+    'first echo hi https://example.test|second echo hi https://example.test',
+    doc.logs.join('\n'),
+  );
+});
+
+test("an opaque worker's channels are told apart in the page process by the worker, never by a token its thread made: two opaque workers, and an opaque realm here with their token, hear none of each other, and a worker of a tuple origin is heard", async (t) => {
+  // every thread loads its own host.ts, whose tokens start again at h1, so
+  // an opaque worker's channel keyed by its thread's token was every other
+  // opaque worker's, and an opaque realm's of this process whose token was
+  // h1: two opaque origins on one channel
+  const ready = new Set<number>();
+  const said = new Set<number>();
+  const reports = new Map<number, string>();
+  const workers = new PageWorkers({
+    fetch: async () => {
+      throw new Error('no network');
+    },
+    log: () => {},
+    error: () => {},
+    letGo: () => {},
+    message: (id, data) => {
+      const text = JSON.parse(data) as string;
+      if (text === 'ready') ready.add(id);
+      else if (text === 'said') said.add(id);
+      else if (text.startsWith('report:')) reports.set(id, text.slice(7));
+    },
+    userAgent: 'test',
+    language: 'en-US',
+  });
+  t.after(() => workers.dispose());
+  // each worker has two channels named x, and the second keeps what it hears
+  // until its own worker's probe, which came the way anything posted before
+  // it did
+  const source =
+    "var a = new BroadcastChannel('x'), b = new BroadcastChannel('x'), heard = [];" +
+    "b.onmessage = function (e) { if (e.data === 'probe') postMessage('report:' + heard.join(',')); else heard.push(e.data); };" +
+    "onmessage = function (e) { if (e.data === 'probe') { a.postMessage('probe'); return; } a.postMessage('from ' + self.name); postMessage('said'); };" +
+    "postMessage('ready');";
+  const start = (name: string, url: string, origin: string) =>
+    workers.start({
+      url,
+      type: 'classic',
+      name,
+      origin,
+      source,
+      secure: true,
+      keySecrets: [],
+    });
+  const opaqueA = start('A', 'data:application/javascript,a', 'null');
+  const opaqueB = start('B', 'data:application/javascript,b', 'null');
+  const site = start('C', new URL('c.js', PAGE).href, new URL(PAGE).origin);
+  // what this process's realms key their channels by: an opaque one by its
+  // host's token, which a first host's is, and a tuple origin by itself
+  const heardHere: string[] = [];
+  const heardSite: string[] = [];
+  const here = { id: 1, tell: (_: number, m: string) => heardHere.push(m) };
+  const page = { id: 2, tell: (_: number, m: string) => heardSite.push(m) };
+  const siteKey = `${new URL(PAGE).origin} x`;
+  openChannel('h1 x', here);
+  openChannel(siteKey, page);
+  t.after(() => {
+    closeChannel('h1 x', here);
+    closeChannel(siteKey, page);
+  });
+  const until = async (done: () => boolean) => {
+    while (!done()) {
+      t.signal.throwIfAborted();
+      await new Promise((resolve) => setTimeout(resolve, 5));
+    }
+  };
+  const all = [opaqueA, opaqueB, site];
+  await until(() => all.every((id) => ready.has(id)));
+  for (const id of all) workers.post(id, JSON.stringify('say'));
+  postChannel('h1 x', here, '"from here"', (fn) => setTimeout(fn, 0));
+  postChannel(siteKey, page, '"from page"', (fn) => setTimeout(fn, 0));
+  await until(() => all.every((id) => said.has(id)));
+  for (const id of all) workers.post(id, JSON.stringify('probe'));
+  await until(() => all.every((id) => reports.has(id)));
+  const sorted = (list: string) => list.split(',').sort().join(',');
+  assert.deepEqual(
+    {
+      A: reports.get(opaqueA),
+      B: reports.get(opaqueB),
+      C: sorted(reports.get(site) ?? ''),
+      here: heardHere,
+      page: heardSite.map((m) => JSON.parse(m) as string),
+    },
+    {
+      A: 'from A',
+      B: 'from B',
+      C: 'from C,from page',
+      here: [],
+      page: ['from C', 'probe'],
+    },
+  );
+});
+
 test("a worker's navigator.locks are its page's: the two contend for one lock, and each reads what the other holds", async () => {
   // a worker's thread had a table of its own, so a page and its worker
   // could both hold one exclusive lock
@@ -7794,6 +7940,56 @@ test('a port crosses to a worker and back, and talks across the thread', async (
   assert.equal(
     await settled(doc, 'out', (t) => t !== '', 15000),
     '1,true|1|back q|echo p',
+    doc.logs.join('\n'),
+  );
+});
+
+test("a blob's parts are taken one at a time and converted as they are, before its options, and a slice's edges are clamped long longs", async () => {
+  // WPT's FileAPI/blob/Blob-constructor*, Blob-slice
+  const doc = await hosted(
+    '<select id="s"><option>o</option></select><p id="out"></p><script>' +
+      'var r = [], seen = [];' +
+      // what the iterator hands is converted before the next is asked for,
+      // and a part that empties the list ends it
+      'var parts = ["a", { toString: function () { parts.pop(); return "b"; } }, "c"];' +
+      'r.push(new Blob(parts).size);' +
+      // the options are read after every part
+      'try { new Blob([{ toString: function () { throw new Error("part"); } }], { get type() { seen.push("type"); return ""; } }); }' +
+      'catch (e) { r.push(e.message, seen.length); }' +
+      // a buffer sent elsewhere is no bytes, and is no throw
+      'var buffer = new ArrayBuffer(4), view = new Uint8Array(buffer);' +
+      'structuredClone(buffer, { transfer: [buffer] });' +
+      'r.push(new Blob([buffer, view]).size);' +
+      // a select is iterated by its options, as an indexed getter is
+      'r.push(new Blob(document.getElementById("s")).size);' +
+      // [Clamp] rounds to the nearest, an even one at a half
+      'var abcd = new Blob(["abcd"]);' +
+      'r.push(abcd.slice(1.5).size, abcd.slice(2.5).size, abcd.slice(0, 0.5).size, abcd.slice(-1.5).size);' +
+      'r.push(File.length);' +
+      'document.getElementById("out").textContent = r.join("|");' +
+      '</script>',
+  );
+  const text = await settled(doc, 'out', (t) => t !== '');
+  // a transfer detaches through the runtime's own `ArrayBuffer.prototype.
+  // transfer()`, which Node 20 has none of, and there the buffer is kept
+  // (`giveUp`), its four bytes and its view's
+  const detaches =
+    typeof (ArrayBuffer.prototype as { transfer?: unknown }).transfer ===
+    'function';
+  assert.equal(
+    text,
+    [
+      '2',
+      'part',
+      '0',
+      detaches ? '0' : '8',
+      String('[object HTMLOptionElement]'.length),
+      '2',
+      '2',
+      '0',
+      '2',
+      '2',
+    ].join('|'),
     doc.logs.join('\n'),
   );
 });
@@ -18552,6 +18748,44 @@ test('a FileReader reads a blob in a later task, as text, a data URL, a binary s
     '0,1,2,',
     'abort:2 loadend:2',
   ]);
+});
+
+test("File API's interfaces are as their IDL has them: operations enumerable, a reader's state on its prototype, and a blob read as a stream of text", async () => {
+  // WPT's FileAPI/idlharness*
+  const doc = await hosted(
+    '<p id="out">-</p><script>' +
+      'var r = [];' +
+      'var on = function (proto, name) { var d = Object.getOwnPropertyDescriptor(proto, name); return d ? d.enumerable : "none"; };' +
+      'r.push(["slice", "stream", "text", "arrayBuffer", "bytes", "textStream"].map(function (n) { return on(Blob.prototype, n); }).join(","));' +
+      'r.push(["readAsText", "abort", "onload"].map(function (n) { return on(FileReader.prototype, n); }).join(","));' +
+      'r.push(on(URL, "createObjectURL"), on(FileList.prototype, "item"));' +
+      'var fr = new FileReader();' +
+      'r.push(["readyState", "result", "error", "EMPTY", "DONE"].some(function (k) { return fr.hasOwnProperty(k); }), "readyState" in FileReader.prototype, fr.hasOwnProperty("DONE"), FileReader.prototype.DONE);' +
+      'try { Object.getOwnPropertyDescriptor(FileReader.prototype, "result").get.call({}); r.push("read"); } catch (e) { r.push(e.name); }' +
+      'r.push(File.length, typeof FileReaderSync);' +
+      'var reader = new Blob(["hé"]).textStream().getReader();' +
+      'reader.read().then(function (x) { r.push(x.value); document.getElementById("out").textContent = r.join("|"); });' +
+      '</script>',
+  );
+  const text = await settled(doc, 'out', (t) => t !== '-');
+  assert.equal(
+    text,
+    [
+      'true,true,true,true,true,true',
+      'true,true,true',
+      'true',
+      'true',
+      'false',
+      'true',
+      'false',
+      '2',
+      'TypeError',
+      '2',
+      // a window has none: it is a worker's
+      'undefined',
+      'hé',
+    ].join('|'),
+  );
 });
 
 test("a script whose src is a blob URL runs the blob's text, though the URL is revoked once it is in", async () => {

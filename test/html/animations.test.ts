@@ -2814,6 +2814,278 @@ test('a tilted box under a sticky header is offered cut to below the header, so 
   );
 });
 
+/** `inPane`, on a display at twice the scale. */
+async function inPane2x(source: string, width = 400) {
+  const result = await renderX11(
+    h(
+      'box',
+      {
+        'data-testname': 'pane',
+        style: { width, height: 200, overflow: 'scroll' },
+      },
+      h(Html, { source, partial: false, 'data-testname': 'doc' }),
+    ),
+    FONTS
+      ? { width: width + 40, height: 300, fonts: FONTS, scale: 2 }
+      : { backend: 'mock' as const, scale: 2 },
+  );
+  return { result, node: screen.getByTestName('doc') as DrawnNode };
+}
+
+/** Scroll the pane of a `running` document to `y`, and run what that asks. */
+async function scrollPane(
+  doc: { clock: { frame(): Promise<unknown> } },
+  y: number,
+) {
+  const pane = screen.getByTestName('pane') as DrawnNode & {
+    scrollTo(y: number): void;
+  };
+  await act(async () => pane.scrollTo(y));
+  await act();
+  for (let i = 0; i < 3; i += 1) await doc.clock.frame();
+  await act();
+}
+
+test('a box a scroll moves in the plane is a part with no animation, on a layer between the steps of the scroll too, whose matrix follows the scroll and whose raster stays', async (t) => {
+  // chrome.dev's hero: pictures a view timeline turns and moves apart in a
+  // sticky stage, each frame of which was a repaint of their ink before
+  // and after, the whole window
+  const doc = await running(
+    t,
+    '<style>body { margin: 0 }' +
+      '@keyframes slide { from { transform: translateX(0) rotate(0deg) }' +
+      ' to { transform: translateX(120px) rotate(30deg) } }' +
+      '#s { position: sticky; top: 0; height: 80px }' +
+      '#p { width: 80px; height: 40px; background: red;' +
+      ' animation: slide linear; animation-timeline: scroll(root) }' +
+      '#tall { height: 2000px }</style>' +
+      '<div id="s"><div id="p"><span>a</span><div>b</div></div></div>' +
+      '<div id="tall"></div>',
+    400,
+    inPane2x,
+  );
+  const offered = () => doc.el.sprites() as DocumentSprite[] | null;
+  await act();
+  for (let i = 0; i < 2; i += 1) await doc.clock.frame();
+  await scrollPane(doc, 200);
+  const first = offered();
+  assert.strictEqual(first?.length, 1, 'the box is a part');
+  assert.deepStrictEqual(first![0].animations, []);
+  assert.notStrictEqual(first![0].transform.length, 16, 'in the plane');
+  assert.ok(
+    samePoints(layerCorners(first![0]), drawnCorners(doc.el, 'p')),
+    'the layer draws the box where the document does',
+  );
+  doc.el.spritesLifted(new Set([first![0].key]));
+  // the scroll is still: the animation is no frame's to restyle, and the
+  // part stays a part rather than being given back until the next step
+  for (let i = 0; i < 3; i += 1) await doc.clock.frame();
+  await act();
+  const still = offered();
+  assert.strictEqual(still?.length, 1, 'still a part while the scroll rests');
+  assert.strictEqual(still![0].key, first![0].key);
+  await scrollPane(doc, 800);
+  const again = offered();
+  assert.strictEqual(again?.length, 1, 'still a part after the scroll');
+  assert.ok(
+    again![0].transform.some((v, i) => v !== first![0].transform[i]),
+    'the matrix followed the scroll',
+  );
+  assert.strictEqual(
+    again![0].version,
+    first![0].version,
+    'what it holds draws as it did, and its raster is kept',
+  );
+  assert.ok(
+    samePoints(layerCorners(again![0]), drawnCorners(doc.el, 'p')),
+    'the layer draws the box where the document does after the scroll',
+  );
+});
+
+test('a part in a sticky box the scroll holds is placed where the box is, though its own animation has stopped moving it', async (t) => {
+  // chrome.dev's header: a part kept from where it was made was drawn
+  // five steps of the scroll above the header
+  const doc = await running(
+    t,
+    '<style>body { margin: 0 }' +
+      '@keyframes turn { from { transform: rotate(0deg) } to { transform: rotate(10deg) } }' +
+      '#gap { height: 120px }' +
+      '#s { position: sticky; top: 0; height: 80px }' +
+      '#p { width: 80px; height: 40px; background: red;' +
+      ' animation: turn linear both; animation-timeline: scroll(root);' +
+      ' animation-range: 0px 20px }' +
+      '#tall { height: 2000px }</style>' +
+      '<div id="gap"></div><div id="s"><div id="p"></div></div>' +
+      '<div id="tall"></div>',
+    400,
+    inPane2x,
+  );
+  const offered = () => doc.el.sprites() as DocumentSprite[] | null;
+  await act();
+  await scrollPane(doc, 300);
+  const first = offered();
+  assert.strictEqual(first?.length, 1, 'the box is a part');
+  doc.el.spritesLifted(new Set([first![0].key]));
+  await scrollPane(doc, 700);
+  const again = offered();
+  assert.strictEqual(again?.length, 1);
+  assert.ok(
+    samePoints(layerCorners(again![0]), drawnCorners(doc.el, 'p')),
+    `the layer draws the box where the sticky box holds it: ${JSON.stringify({ layer: layerCorners(again![0]), drawn: drawnCorners(doc.el, 'p') })}`,
+  );
+});
+
+test('a tilted part under a part a scroll moves in the plane is not cut beside it, which is a layer over it', async (t) => {
+  // chrome.dev's "wrapped" banner, turned in a perspective under pictures
+  // a scroll moves, was cut beside each of them to nothing
+  const doc = await running(
+    t,
+    '<style>body { margin: 0 }' +
+      '@keyframes rise { from { transform: translateY(0) }' +
+      ' to { transform: translateY(-20px) } }' +
+      '#s { perspective: 400px; height: 80px; position: relative }' +
+      '#b { width: 120px; height: 60px; background: blue;' +
+      ' transform: rotateY(20deg) }' +
+      '#d { position: absolute; z-index: 5; left: 40px; top: 10px;' +
+      ' width: 30px; height: 30px; background: red;' +
+      ' animation: rise linear; animation-timeline: scroll(root) }' +
+      '#tall { height: 2000px }</style>' +
+      '<div id="s"><div id="b"></div><div id="d"></div></div>' +
+      '<div id="tall"></div>',
+    400,
+    inPane2x,
+  );
+  await act();
+  await scrollPane(doc, 4);
+  const sprites = (doc.el.sprites() ?? []) as DocumentSprite[];
+  const tilted = sprites.find((p) => p.transform.length === 16);
+  assert.ok(tilted, 'the tilted box is a part');
+  assert.ok(
+    sprites.some((p) => p !== tilted && p.transform.length !== 16),
+    'and the box over it',
+  );
+  const shown = (
+    screen.getByTestName('pane') as DrawnNode & {
+      contentBox(): { x: number; y: number; width: number; height: number };
+    }
+  ).contentBox();
+  const corners = layerCorners(tilted!);
+  // what of it the pane shows, which is all a cut may keep
+  const width =
+    Math.min(shown.x + shown.width, Math.max(...corners.map(([x]) => x))) -
+    Math.max(shown.x, Math.min(...corners.map(([x]) => x)));
+  assert.ok(
+    !tilted!.clip || tilted!.clip.width >= width - 2,
+    `not cut beside the box over it: clip ${JSON.stringify(tilted!.clip)} width ${width}`,
+  );
+});
+
+test('a box a scroll recolours in the plane is no part, whose raster would be painted again at every frame', async (t) => {
+  const doc = await running(
+    t,
+    '<style>body { margin: 0 }' +
+      '@keyframes tint { from { background: red } to { background: blue } }' +
+      '#p { width: 80px; height: 40px;' +
+      ' animation: tint linear; animation-timeline: scroll(root) }' +
+      '#tall { height: 2000px }</style>' +
+      '<div id="p"></div><div id="tall"></div>',
+    400,
+    inPane2x,
+  );
+  await act();
+  await scrollPane(doc, 200);
+  assert.strictEqual(doc.el.sprites(), null);
+});
+
+test('a part a scroll moves under an opaque sticky header is cut to below it, and the header stays in the bitmap', async (t) => {
+  const doc = await running(
+    t,
+    '<style>body { margin: 0 }' +
+      '@keyframes rise { from { transform: translateY(0) }' +
+      ' to { transform: translateY(-80px) } }' +
+      '#h { position: sticky; top: 0; z-index: 10; height: 24px; background: white }' +
+      '#p { width: 80px; height: 60px; background: red;' +
+      ' animation: rise linear; animation-timeline: scroll(root) }' +
+      '#tall { height: 2000px }</style>' +
+      '<div id="h"></div><div id="p"></div><div id="tall"></div>',
+    400,
+    inPane2x,
+  );
+  await act();
+  await scrollPane(doc, 10);
+  const sprites = (doc.el.sprites() ?? []) as DocumentSprite[];
+  assert.strictEqual(
+    sprites.length,
+    1,
+    'the box is a part, and the header none',
+  );
+  const [part] = sprites;
+  const abs = (doc.el as unknown as DrawnNode).abs;
+  const header = boxOf(doc.el, 'h');
+  const headerBottom = abs.y + header.y + header.height;
+  assert.ok(part.clip, 'cut');
+  assert.ok(
+    Math.abs(part.clip!.y - headerBottom) < 1,
+    `cut where the header ends: clip ${JSON.stringify(part.clip)} headerBottom ${headerBottom}`,
+  );
+});
+
+test('a part a scroll moves under a box that hides only some of it is not cut to the side of the box', async (t) => {
+  // cut to the largest piece beside what was over it, chrome.dev's red
+  // star went missing: what a cut leaves out is shown by no one
+  const doc = await running(
+    t,
+    '<style>body { margin: 0 }' +
+      '@keyframes rise { from { transform: translateY(0) }' +
+      ' to { transform: translateY(-20px) } }' +
+      '#w { position: relative }' +
+      '#c { position: absolute; z-index: 5; left: 30px; top: 10px;' +
+      ' width: 20px; height: 20px; background: white }' +
+      '#p { width: 80px; height: 60px; background: red;' +
+      ' animation: rise linear; animation-timeline: scroll(root) }' +
+      '#tall { height: 2000px }</style>' +
+      '<div id="w"><div id="p"></div><div id="c"></div></div>' +
+      '<div id="tall"></div>',
+    400,
+    inPane2x,
+  );
+  await act();
+  await scrollPane(doc, 4);
+  const sprites = (doc.el.sprites() ?? []) as DocumentSprite[];
+  const abs = (doc.el as unknown as DrawnNode).abs;
+  const p = boxOf(doc.el, 'p');
+  // what of it the pane shows, which is all a cut may keep
+  const shown = (
+    screen.getByTestName('pane') as DrawnNode & {
+      contentBox(): { x: number; y: number; width: number; height: number };
+    }
+  ).contentBox();
+  assert.ok(sprites.length > 0, 'the box is a part');
+  for (const sprite of sprites) {
+    if (!sprite.clip) continue;
+    const corners = layerCorners(sprite);
+    const right = Math.min(
+      shown.x + shown.width,
+      Math.max(...corners.map(([x]) => x)),
+    );
+    const bottom = Math.min(
+      shown.y + shown.height,
+      Math.max(...corners.map(([, y]) => y)),
+    );
+    const left = Math.max(shown.x, Math.min(...corners.map(([x]) => x)));
+    const top = Math.max(shown.y, Math.min(...corners.map(([, y]) => y)));
+    const mine = Math.abs(left - (abs.x + p.x)) < 2 && right - left > 100;
+    if (!mine) continue;
+    assert.ok(
+      sprite.clip.x <= left + 1 &&
+        sprite.clip.y <= top + 1 &&
+        sprite.clip.x + sprite.clip.width >= right - 1 &&
+        sprite.clip.y + sprite.clip.height >= bottom - 1,
+      `nothing of it cut away: clip ${JSON.stringify(sprite.clip)} part ${JSON.stringify({ left, top, right, bottom })}`,
+    );
+  }
+});
+
 test('a scroll-driven animation whose ink is out of the pane waits until a scroll brings it back', async (t) => {
   const doc = await running(
     t,
@@ -5527,6 +5799,38 @@ test('a triggered animation waits at its start, plays forwards as its subject co
   await doc.scroll(250);
   await doc.frames(5);
   assert.strictEqual(doc.opacity('card'), 0.5);
+});
+
+test('an animation hears the trigger its own element, or the nearest around it, defines before the last one of the name, as Chrome does', async (t) => {
+  // each card defines `--t` and animates on it, CSS Wrapped 2026's pattern:
+  // the one in view at load plays, and the one below waits for its own
+  const doc = await triggering(
+    t,
+    '.card{height:20px;timeline-trigger:--t view() contain;' +
+      'animation:fade 160ms linear both;' +
+      'animation-trigger:--t play-forwards play-backwards}' +
+      '#holder{timeline-trigger:--t view() contain}' +
+      '.anim{height:10px;animation:fade 160ms linear both;' +
+      'animation-trigger:--t play-forwards play-backwards}',
+    '<div class="card" id="top"></div>' +
+      // in view, under the holder's trigger: hears it, not the last card's
+      '<div id="holder"><div class="anim" id="under"></div></div>' +
+      // hears the last of the name, the card below, out of view
+      '<div class="anim" id="loose"></div>' +
+      '<div style="height:300px"></div><div class="card" id="bottom"></div>' +
+      '<div style="height:300px"></div>',
+  );
+  await doc.frames(25);
+  assert.strictEqual(doc.opacity('top'), 1, 'in view at load: played');
+  assert.strictEqual(doc.opacity('under'), 1, "its holder's trigger");
+  assert.strictEqual(doc.opacity('bottom'), 0, 'out of view: waits');
+  assert.strictEqual(doc.opacity('loose'), 0, "the last card's trigger");
+  // the bottom card comes into view, and the top one leaves
+  await doc.scroll(300);
+  await doc.frames(25);
+  assert.strictEqual(doc.opacity('bottom'), 1);
+  assert.strictEqual(doc.opacity('loose'), 1);
+  assert.strictEqual(doc.opacity('top'), 0);
 });
 
 test('a trigger pauses what it plays, and an animation hears the trigger its scope lets it see', async (t) => {

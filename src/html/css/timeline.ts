@@ -1134,6 +1134,20 @@ export class AnimationTimeline {
     return !!this._targets.get(el)?.get(pseudo)?.scrolled;
   }
 
+  /** Every element, and pseudo-element ('' for the element's own), with an
+   *  animation a scroll drives: whether it is styled again at the next
+   *  frame or not, which `live` goes by and a scroll turns on and off at
+   *  every step. */
+  scrollDriven(): { el: object; pseudo: string }[] {
+    const out: { el: object; pseudo: string }[] = [];
+    for (const [el, targets] of this._targets) {
+      for (const [pseudo, target] of targets) {
+        if (target.scrolled) out.push({ el, pseudo });
+      }
+    }
+    return out;
+  }
+
   /** Whether an animation of an element's, or of a pseudo-element of its,
    *  changes as time passes — of `pseudo`'s alone where it is given, ''
    *  for the element's own. */

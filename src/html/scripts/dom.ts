@@ -11084,8 +11084,16 @@ export function installDom(
       return itemsOf(listState(this)).length;
     }
     item(index: Any): Any {
+      if (arguments.length < 1) {
+        throw new TypeError(
+          "Failed to execute 'item' on 'FileList': 1 argument required, but only 0 present.",
+        );
+      }
       return itemsOf(listState(this))[Number(index) >>> 0] ?? null;
     }
+  }
+  for (const name of ['length', 'item']) {
+    Object.defineProperty(FileList.prototype, name, { enumerable: true });
   }
   // what an indexed getter and a `length` have, and `iterable<Node>` adds to
   // (Web IDL 3.7.10): the array's own functions, not copies of them, each a
@@ -19127,6 +19135,16 @@ export function installDom(
       }
       return !!call('validate', this._id, 0) && custom;
     }
+  }
+  // an indexed getter and a `length`, so `@@iterator` is the array's
+  // (Web IDL 3.7.10): a select is iterated by its options, a form by its
+  // controls, as `new Blob(select)` iterates one
+  for (const Kind of [HTMLSelectElement, HTMLFormElement]) {
+    Object.defineProperty(Kind.prototype, Symbol.iterator, {
+      value: Array.prototype.values,
+      writable: true,
+      configurable: true,
+    });
   }
 
   /** A frame's document, the page's own origin's, and null for another's
@@ -43936,18 +43954,72 @@ export function installDom(
    *  lowercase. */
   const blobType = (type: string): string =>
     /^[\x20-\x7e]*$/.test(type) ? type.toLowerCase() : '';
+  /** A `BlobPart` (File API 3.1), converted as Web IDL converts the union
+   *  of `BufferSource`, `Blob` and `USVString`: a blob as it is, a buffer's
+   *  bytes copied — none where it was sent elsewhere — and anything else a
+   *  string. */
+  const blobPart = (value: Any): Any => {
+    if (value instanceof Blob) return value;
+    if (value instanceof ArrayBuffer) {
+      // a buffer sent elsewhere has no bytes, and slices to nothing
+      return value.byteLength
+        ? new Uint8Array(value.slice(0))
+        : new Uint8Array(0);
+    }
+    if (ArrayBuffer.isView(value)) {
+      if (!value.buffer.byteLength) return new Uint8Array(0);
+      return new Uint8Array(
+        value.buffer.slice(
+          value.byteOffset,
+          value.byteOffset + value.byteLength,
+        ),
+      );
+    }
+    return str(value);
+  };
   /** A sequence of parts and a bag of options, each as Web IDL takes them
-   *  (File API 3.1): what is neither is a `TypeError`. */
+   *  (File API 3.1), in order: each part taken from the iterator and
+   *  converted before the next is read, then the options' members. What is
+   *  neither is a `TypeError`. */
   const blobInit = (name: string, parts: Any, options: Any): Any => {
+    const list: Any[] = [];
     if (parts !== undefined) {
       if (
         parts === null ||
-        (typeof parts !== 'object' && typeof parts !== 'function') ||
-        typeof parts[Symbol.iterator] !== 'function'
+        (typeof parts !== 'object' && typeof parts !== 'function')
       ) {
         throw new TypeError(
           `Failed to construct '${name}': The provided value cannot be converted to a sequence.`,
         );
+      }
+      const method = parts[Symbol.iterator];
+      if (typeof method !== 'function') {
+        throw new TypeError(
+          `Failed to construct '${name}': The provided value cannot be converted to a sequence.`,
+        );
+      }
+      const iterator = method.call(parts);
+      if (
+        iterator === null ||
+        (typeof iterator !== 'object' && typeof iterator !== 'function')
+      ) {
+        throw new TypeError(
+          `Failed to construct '${name}': The provided value cannot be converted to a sequence.`,
+        );
+      }
+      const next = iterator.next;
+      for (;;) {
+        const step = next.call(iterator);
+        if (
+          step === null ||
+          (typeof step !== 'object' && typeof step !== 'function')
+        ) {
+          throw new TypeError(
+            `Failed to construct '${name}': The provided value cannot be converted to a sequence.`,
+          );
+        }
+        if (step.done) break;
+        list.push(blobPart(step.value));
       }
     }
     if (
@@ -43960,18 +44032,19 @@ export function installDom(
         `Failed to construct '${name}': The provided value is not of type '${name}PropertyBag'.`,
       );
     }
-    const list = parts === undefined ? [] : Array.from(parts as Any[]);
+    const endingsGiven = options == null ? undefined : options.endings;
     const endings =
-      options?.endings === undefined ? 'transparent' : str(options.endings);
+      endingsGiven === undefined ? 'transparent' : str(endingsGiven);
     if (endings !== 'transparent' && endings !== 'native') {
       throw new TypeError(
         `Failed to construct '${name}': The provided value '${endings}' is not a valid enum value of type EndingType.`,
       );
     }
+    const typeGiven = options == null ? undefined : options.type;
     return {
       list,
       endings,
-      type: options?.type === undefined ? '' : str(options.type),
+      type: typeGiven === undefined ? '' : str(typeGiven),
     };
   };
   /** Where a blob's bytes are read from as they are asked for, a range at
@@ -44066,11 +44139,28 @@ export function installDom(
     get size(): number {
       return this._size ?? this._bytes.length;
     }
-    slice(start?: Any, end?: Any, type?: Any): Any {
+    slice(
+      start: Any = undefined,
+      end: Any = undefined,
+      type: Any = undefined,
+    ): Any {
       const size = this.size;
+      // a `[Clamp] long long` (Web IDL 3.2.4.9): rounded to the nearest,
+      // an even one at a half
       const edge = (value: Any, otherwise: number): number => {
         if (value === undefined) return otherwise;
-        const at = Math.trunc(Number(value)) || 0;
+        const n = Number(value);
+        let at = 0;
+        if (!Number.isNaN(n)) {
+          const floor = Math.floor(n);
+          at =
+            n - floor === 0.5
+              ? floor % 2 === 0
+                ? floor
+                : floor + 1
+              : Math.round(n);
+          if (!Number.isFinite(at)) at = at < 0 ? -size : size;
+        }
         return at < 0 ? Math.max(size + at, 0) : Math.min(at, size);
       };
       const from = edge(start, 0);
@@ -44101,6 +44191,10 @@ export function installDom(
         configurable: true,
       });
       return blob;
+    }
+    /** Its bytes as a stream of text, decoded as UTF-8 (File API 3.3.5). */
+    textStream(): Any {
+      return this.stream().pipeThrough(new TextDecoderStream());
     }
     stream(): Any {
       const blob = this;
@@ -44349,6 +44443,10 @@ export function installDom(
     'CanvasRenderingContext2D',
   ]);
 
+  // File API's operations of `URL`'s, enumerable as Web IDL has them
+  for (const name of ['createObjectURL', 'revokeObjectURL']) {
+    Object.defineProperty(URL, name, { enumerable: true });
+  }
   /** The blob URLs this realm made (`URL.createObjectURL`), to what they
    *  name: what a worker is started from where a library bundles one, as
    *  Parcel does, and what `fetch` reads. */
@@ -44860,7 +44958,8 @@ export function installDom(
   class File extends Blob {
     _name: string;
     _lastModified: number;
-    constructor(parts: Any, name: Any, options?: Any) {
+    // `length` 2, as the interface's is: the options are optional
+    constructor(parts: Any, name: Any, options: Any = undefined) {
       if (arguments.length < 2) {
         throw new TypeError(
           `Failed to construct 'File': 2 arguments required, but only ${arguments.length} present.`,
@@ -44884,6 +44983,42 @@ export function installDom(
   }
   idlAttributes(Blob);
   idlAttributes(File);
+  /** A blob's operations as Web IDL has them (3.7.6): enumerable, and
+   *  called on what is no blob a `TypeError`, thrown, or the promise it
+   *  returns rejected with one (`idlOperations` throws for every one). */
+  const blobOperations = (
+    Interface: Any,
+    names: readonly string[],
+    promised: readonly string[] = [],
+  ): void => {
+    const proto = Interface.prototype;
+    for (const name of names) {
+      const own = proto[name];
+      const promise = promised.includes(name);
+      const op = {
+        [name](this: Any, ...args: Any[]): Any {
+          if (!(this instanceof Interface)) {
+            const error = new TypeError('Illegal invocation');
+            if (promise) return Promise.reject(error);
+            throw error;
+          }
+          return own.apply(this, args);
+        },
+      }[name];
+      Object.defineProperty(op, 'length', { value: own.length });
+      Object.defineProperty(proto, name, {
+        value: op,
+        writable: true,
+        enumerable: true,
+        configurable: true,
+      });
+    }
+  };
+  blobOperations(
+    Blob,
+    ['slice', 'stream', 'textStream', 'text', 'arrayBuffer', 'bytes'],
+    ['text', 'arrayBuffer', 'bytes'],
+  );
 
   /** The files of the host's this realm has been told of, by the number the
    *  host knows each by, so that an input's next list has the same `File`s. */
@@ -44979,19 +45114,23 @@ export function installDom(
    * `loadend` at once, and the read's tasks after it tell nothing.
    */
   class FileReader extends EventTarget {
-    static readonly EMPTY = 0;
-    static readonly LOADING = 1;
-    static readonly DONE = 2;
-    readonly EMPTY = 0;
-    readonly LOADING = 1;
-    readonly DONE = 2;
-    readyState = 0;
-    result: Any = null;
-    error: Any = null;
+    // its state, which its attributes on the prototype read (Web IDL 3.7.6)
+    _state = 0;
+    _result: Any = null;
+    _error: Any = null;
+    get readyState(): number {
+      return this._state;
+    }
+    get result(): Any {
+      return this._result;
+    }
+    get error(): Any {
+      return this._error;
+    }
     /** Which read is under way: one an `abort()` left behind tells
      *  nothing. */
     _read = 0;
-    readAsText(blob: Any, label?: Any): void {
+    readAsText(blob: Any, label: Any = undefined): void {
       this._start('readAsText', blob, () => blobText(blob, label));
     }
     readAsDataURL(blob: Any): void {
@@ -45019,15 +45158,15 @@ export function installDom(
       this._start('readAsArrayBuffer', blob, () => blob._bytes.slice().buffer);
     }
     abort(): void {
-      if (this.readyState !== 1) {
-        this.result = null;
+      if (this._state !== 1) {
+        this._result = null;
         return;
       }
       this._read += 1;
-      this.readyState = 2;
-      this.result = null;
+      this._state = 2;
+      this._result = null;
       this._progress('abort', null);
-      if (this.readyState !== 1) this._progress('loadend', null);
+      if (this._state !== 1) this._progress('loadend', null);
     }
     _start(method: string, blob: Any, result: () => Any): void {
       if (!(blob instanceof Blob)) {
@@ -45035,16 +45174,16 @@ export function installDom(
           `Failed to execute '${method}' on 'FileReader': parameter 1 is not of type 'Blob'.`,
         );
       }
-      if (this.readyState === 1) {
+      if (this._state === 1) {
         throw new DOMException(
           `Failed to execute '${method}' on 'FileReader': The object is already busy reading Blobs.`,
           'InvalidStateError',
         );
       }
       const read = (this._read += 1);
-      this.readyState = 1;
-      this.result = null;
-      this.error = null;
+      this._state = 1;
+      this._result = null;
+      this._error = null;
       const size = blob.size;
       const step = (fn: () => void): void =>
         void setTimer(() => this._read === read && fn(), 0, [], false);
@@ -45053,14 +45192,14 @@ export function installDom(
         if (size) this._progress('progress', size, size);
       });
       step(() => {
-        this.readyState = 2;
-        this.result = result();
+        this._state = 2;
+        this._result = result();
         this._progress('load', size, size);
       });
       // in a task of its own: what a `load` listener queued runs before it,
       // as a browser checks for microtasks between one listener and the next
       step(() => {
-        if (this.readyState !== 1) this._progress('loadend', size, size);
+        if (this._state !== 1) this._progress('loadend', size, size);
       });
     }
     _progress(type: string, loaded: number | null, total = 0): void {
@@ -45087,9 +45226,73 @@ export function installDom(
       set(this: Any, fn: Any) {
         this._handlers[type] = typeof fn === 'function' ? fn : null;
       },
+      enumerable: true,
       configurable: true,
     });
   }
+  idlAttributes(FileReader);
+  // its constants on the interface and its prototype alone, and its
+  // operations brand-checked and enumerable (Web IDL 3.7.5, 3.7.6)
+  idlConstants(FileReader, { EMPTY: 0, LOADING: 1, DONE: 2 });
+  idlOperations(FileReader, {
+    readAsArrayBuffer: 1,
+    readAsBinaryString: 1,
+    readAsText: 1,
+    readAsDataURL: 1,
+  });
+  /** `FileReaderSync` (File API 7), a dedicated or a shared worker's: a
+   *  blob's bytes read at once, each way `FileReader` reads them. */
+  class FileReaderSync {
+    readAsArrayBuffer(blob: Any): ArrayBuffer {
+      return syncBlobBytes(this, blob, 'readAsArrayBuffer').slice().buffer;
+    }
+    readAsBinaryString(blob: Any): string {
+      const bytes = syncBlobBytes(this, blob, 'readAsBinaryString');
+      let out = '';
+      for (let i = 0; i < bytes.length; i += 0x8000) {
+        out += String.fromCharCode.apply(
+          null,
+          bytes.subarray(i, i + 0x8000) as Any,
+        );
+      }
+      return out;
+    }
+    readAsText(blob: Any, label: Any = undefined): string {
+      syncBlobBytes(this, blob, 'readAsText');
+      return blobText(blob, label);
+    }
+    readAsDataURL(blob: Any): string {
+      const bytes = syncBlobBytes(this, blob, 'readAsDataURL');
+      return `data:${blob.type || 'application/octet-stream'};base64,${base64OfBytes(bytes)}`;
+    }
+  }
+  /** What a `FileReaderSync` reads: its brand checked, and its argument a
+   *  `Blob`. */
+  const syncBlobBytes = (
+    reader: Any,
+    blob: Any,
+    method: string,
+  ): Uint8Array => {
+    if (!(reader instanceof FileReaderSync)) {
+      throw new TypeError('Illegal invocation');
+    }
+    if (!(blob instanceof Blob)) {
+      throw new TypeError(
+        `Failed to execute '${method}' on 'FileReaderSync': parameter 1 is not of type 'Blob'.`,
+      );
+    }
+    return blob._bytes;
+  };
+  idlOperations(FileReaderSync, {
+    readAsArrayBuffer: 1,
+    readAsBinaryString: 1,
+    readAsText: 1,
+    readAsDataURL: 1,
+  });
+  Object.defineProperty(FileReaderSync.prototype, Symbol.toStringTag, {
+    value: 'FileReaderSync',
+    configurable: true,
+  });
 
   /** `FormData` (XHR 4): name and value pairs, in order; made from a form,
    *  what the form would submit of its text, its ticked boxes and its
@@ -63663,6 +63866,9 @@ export function installDom(
       placeStorage();
       placeLocks();
     }
+    // a dedicated or a shared worker reads a blob at once
+    // (`[Exposed=(DedicatedWorker,SharedWorker)]`, File API 7)
+    if (!service) define('FileReaderSync', FileReaderSync);
     // `persist()` is a window's (`[Exposed=Window]`), and the sync access
     // handle a dedicated worker's (`[Exposed=DedicatedWorker]`)
     STORAGE.worker();

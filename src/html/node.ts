@@ -6086,10 +6086,7 @@ export class HtmlViewNode extends Node {
     }
     for (const box of moved) this._dropSprites(box, false);
     // a layer may now be over a box that moved, or hold one
-    if (this._lifted.size) {
-      this._spriteGen += 1;
-      this.spritesChanged();
-    }
+    if (this._lifted.size || this._offered.size) this._partsMovedWith(moved);
     // what is mounted beside the document is told at the paint
     this._stickyMoved = true;
   }
@@ -14821,14 +14818,17 @@ export class HtmlViewNode extends Node {
         // placed against. Kept, a progress bar painted at each of its
         // frames was placed against where its slide had been, and jumped
         // about as the slide came in.
-        const carried =
+        // And not for a box inside it that draws what it did, where it did:
+        // an anonymous block takes a new style from its element's at each
+        // of the element's frames, field for field the same, and each frame
+        // of chrome.dev's hero painted every decal's raster again for it.
+        const own =
           (box.el ?? GENERATED_FROM.get(box)) === around.el &&
-          (box.pseudo ?? '') === around.pseudo &&
-          carriedChange(was, style);
-        const by = carried ? this._partMoves : this._partGens;
-        let gens = by.get(around.el);
-        if (!gens) by.set(around.el, (gens = {}));
-        gens[around.pseudo] = (gens[around.pseudo] ?? 0) + 1;
+          (box.pseudo ?? '') === around.pseudo;
+        const carried = own
+          ? carriedChange(was, style)
+          : spriteChange(was, style) === SpriteChange.None;
+        this._bumpPart(carried ? this._partMoves : this._partGens, around);
       }
       // a part a scroll drives is restyled here, and the layer takes the
       // matrix of that restyle: kept by the stamp it had, the offer would
@@ -14838,10 +14838,10 @@ export class HtmlViewNode extends Node {
         box.pseudo === 'before' || box.pseudo === 'after' ? box.pseudo : '';
       if (driven && this._timeline.drivenByScroll(driven, which)) {
         reoffer = true;
-        const by = carriedChange(was, style) ? this._partMoves : this._partGens;
-        let gens = by.get(driven);
-        if (!gens) by.set(driven, (gens = {}));
-        gens[which] = (gens[which] ?? 0) + 1;
+        this._bumpPart(
+          carriedChange(was, style) ? this._partMoves : this._partGens,
+          { el: driven, pseudo: which },
+        );
       }
       if (
         (box.el && moving.has(box.el) && box.kind !== 'text') ||
@@ -17170,13 +17170,18 @@ export class HtmlViewNode extends Node {
     notDue = true,
   ): {
     reach: Set<Element>;
+    /** Of those, the elements whose own animations run, and what they
+     *  hand on to by `inherit` (`INHERITS_EXPLICITLY`): `reach` less what
+     *  is in it only for inheriting what one of them animates. */
+    own: Set<Element>;
     generated: boolean;
     markers: Set<Element>;
   } {
     const reach = new Set<Element>();
+    const own = new Set<Element>();
     const markers = new Set<Element>();
     let generated = false;
-    if (!this._animating()) return { reach, generated, markers };
+    if (!this._animating()) return { reach, own, generated, markers };
     // what a frame tells the page comes of its frames, so where a page
     // hears CSS events nothing out of the viewport is skipped, as nothing
     // that draws nothing is (`_drawsNothing`)
@@ -17231,6 +17236,7 @@ export class HtmlViewNode extends Node {
         }
       }
       generated ||= pseudo;
+      own.add(element);
       // and, where what changes is not inherited, the children that take
       // a property of theirs as `inherit` (`INHERITS_EXPLICITLY`), down
       // the chain of them
@@ -17241,11 +17247,12 @@ export class HtmlViewNode extends Node {
         reach.add(at);
         for (const child of at.children) {
           if (!isElement(child)) continue;
+          if (INHERITS_EXPLICITLY.has(child)) own.add(child);
           if (inherits || INHERITS_EXPLICITLY.has(child)) stack.push(child);
         }
       }
     }
-    return { reach, generated, markers };
+    return { reach, own, generated, markers };
   }
 
   /** The elements a build that keeps styles styles again, and every one an
@@ -17545,7 +17552,11 @@ export class HtmlViewNode extends Node {
     const live = animating ? this._timeline.live() : [];
     const tilted = this._tiltedBoxes(tree);
     const layered = this._layeredBoxes(tree);
-    if (!live.length && !tilted.length && !layered.length) return null;
+    // and what a scroll drives, which `live` has only right after a step
+    const driven = animating ? this._timeline.scrollDriven() : [];
+    if (!live.length && !driven.length && !tilted.length && !layered.length) {
+      return null;
+    }
     const now = animationClock.now();
     // the pane that scrolls the element, whose viewport a box fixed to it
     // is drawn at
@@ -17589,6 +17600,29 @@ export class HtmlViewNode extends Node {
     // and the boxes whose animations no layer carries, for a part of their
     // own inside a part around them (`clockedLiftOf`)
     const clocked: Box[] = [];
+    // whether a box is in the viewport, or near enough to it to be drawn:
+    // one scrolled out of it is drawn by nobody, and a layer of it is a
+    // raster kept for nothing
+    const seen = (box: Box): boolean => {
+      if (!viewport || drawnAtViewport(box) || box.boundsX === Infinity) {
+        return true;
+      }
+      const shown = {
+        x: viewport.x - this.abs.x,
+        y: viewport.y - this.abs.y,
+        width: viewport.width,
+        height: viewport.height,
+      };
+      const ink = {
+        x: box.boundsX,
+        y: box.boundsY,
+        width: box.boundsWidth,
+        height: box.boundsHeight,
+      };
+      return rectWithin(ink, shown) !== null;
+    };
+    // a few at most: each is a raster to keep
+    let scrolled = MAX_SCROLLED_PARTS;
     for (const { el, targets } of live) {
       const element = el as Element;
       for (const name of targets) {
@@ -17611,33 +17645,41 @@ export class HtmlViewNode extends Node {
         const box = name
           ? host.pseudoBox(element, name)
           : host.boxes.get(element);
-        if (box) clocked.push(box);
+        if (!box) continue;
+        // one a scroll drives is asked about below, live this frame or not
+        if (!this._timeline.drivenByScroll(element, name)) clocked.push(box);
+      }
+    }
+    // each box a scroll drives in the plane, setting only what a layer
+    // carries: on a layer, its frames claim nothing (`scrollLiftOf`). All
+    // of them, whatever this frame restyles: `live` has one only in the
+    // frame after a step of the scroll, and one given back between steps
+    // was lifted again at the next, a flash of the bitmap each time.
+    for (const { el, pseudo } of driven) {
+      if (scrolled === 0) break;
+      if (pseudo !== '' && pseudo !== 'before' && pseudo !== 'after') continue;
+      const element = el as Element;
+      const which = pseudo as Pseudo;
+      const box = which
+        ? host.pseudoBox(element, which)
+        : host.boxes.get(element);
+      if (!box || !seen(box)) continue;
+      const scroll = scrollLiftOf(host, box, true);
+      if (scroll) {
+        lifts.push(scroll);
+        scrolled -= 1;
+      } else if (live.some((l) => l.el === el && l.targets.includes(pseudo))) {
+        clocked.push(box);
       }
     }
     // and each box turned out of the plane and seen in a perspective that
     // no animation of its own is moving: still, and drawn by the render
     // server through its whole matrix (`stillLiftOf`)
     for (const box of tilted) {
-      if (viewport && !drawnAtViewport(box)) {
-        const shown = {
-          x: viewport.x - this.abs.x,
-          y: viewport.y - this.abs.y,
-          width: viewport.width,
-          height: viewport.height,
-        };
-        const ink = {
-          x: box.boundsX,
-          y: box.boundsY,
-          width: box.boundsWidth,
-          height: box.boundsHeight,
-        };
-        // one scrolled out of the viewport is drawn by nobody, and a
-        // layer of it is a raster kept for nothing
-        if (box.boundsX !== Infinity && !rectWithin(ink, shown)) {
-          continue;
-        }
-      }
-      const lift = stillLiftOf(host, box) ?? scrollLiftOf(host, box);
+      if (!seen(box)) continue;
+      // one a scroll drives first: still between two steps of the scroll,
+      // it would be a part of another kind at every other frame
+      const lift = scrollLiftOf(host, box) ?? stillLiftOf(host, box);
       if (lift) lifts.push(lift);
     }
     // and each canvas whose frames are in a layer surface, which shows
@@ -17672,8 +17714,13 @@ export class HtmlViewNode extends Node {
         `${lift.id}:${this._partGens.get(element)?.[pseudo] ?? 0}` +
         (parent ? `|${parent.key}` : '');
       const moves = this._partMoves.get(element)?.[pseudo] ?? 0;
+      // and where its box is now: a sticky box the pane's scroll holds
+      // moves with no build and no restyle, and a part kept from where it
+      // was put chrome.dev's header's layer five steps of a scroll above
+      // the header. Made again, its raster is kept (`version`).
+      const at = lift.box;
       const stamped =
-        `${stamp}|${own}~${moves}` +
+        `${stamp}|${own}~${moves}@${at.x},${at.y}` +
         (parent ? `:${serialOf(parent.part)}` : '');
       let offers = this._spriteOffers.get(element);
       if (!offers) this._spriteOffers.set(element, (offers = {}));
@@ -17748,6 +17795,56 @@ export class HtmlViewNode extends Node {
       const lift = clockedLiftOf(host, box);
       if (lift && make(lift)) clocks -= 1;
     }
+    // A part a scroll drives in the plane, and one made of what is over
+    // it, is cut to the pane that shows it and to the side of what an
+    // opaque band of a box painted after it hides — the site header — and
+    // to nothing else: a box's bounds say nothing of where it is opaque,
+    // and cut by them, chrome.dev's red star went missing. Left reaching
+    // past the pane over its scrollbar, the presenter turned such a part
+    // down, gave back the parts under it, and asked for another frame to
+    // decide the same again: a thousand frames in ten seconds. And cut
+    // here, before what covers a part is made a part of its own, the
+    // header stays in the bitmap rather than going on a layer of its own
+    // the presenter turns down for the same scrollbar.
+    const uncut: {
+      part: Part;
+      clip: Rect | null;
+      clipRadius: number;
+      over: Rect;
+      extent: Rect;
+      fixedOver?: Rect | null;
+    }[] = [];
+    const keep = (part: Part): void => {
+      uncut.push({
+        part,
+        clip: part.clip,
+        clipRadius: part.clipRadius,
+        over: part.over,
+        extent: part.extent,
+        fixedOver: part.fixedOver,
+      });
+    };
+    const flatCut = (entry: Made): void => {
+      if (!viewport || entry.parent) return;
+      if (entry.part.transform.length === 16) return;
+      if (entry.lift.id !== 'scroll' && entry.lift.id !== 'still') return;
+      keep(entry.part);
+      if (entry.part.atViewport) {
+        this._cutToViewport(entry.part, viewport);
+        return;
+      }
+      this._cutTiltedPart(
+        entry.part,
+        {
+          x: viewport.x - this.abs.x,
+          y: viewport.y - this.abs.y,
+          width: viewport.width,
+          height: viewport.height,
+        },
+        true,
+      );
+    };
+    for (const entry of made) flatCut(entry);
     // What the document paints over a part turned out of the plane, made a
     // part of its own where it can be one, so that its layer stands over
     // the other's as it is painted over it (`overLiftOf`) — or the other
@@ -17756,11 +17853,15 @@ export class HtmlViewNode extends Node {
     // sidebar. A browser gives a box a layer for the same reason. Only what
     // is over such a part, all of it or none, and no more than a few in
     // all: a layer is a raster to keep. A part in the plane the document
-    // draws as cheaply as anything over it, and is left to it.
+    // draws as cheaply as anything over it, and is left to it — but for
+    // one a scroll drives, whose every frame the document would repaint:
+    // chrome.dev's narrative comes up over its hero's pictures.
     let room = MAX_OVER_PARTS;
     for (const entry of made.slice()) {
       if (entry.parent || room === 0) continue;
-      if (entry.part.transform.length !== 16) continue;
+      if (entry.part.transform.length !== 16 && entry.lift.id !== 'scroll') {
+        continue;
+      }
       const over = coverersAfter(
         entry.lift.box,
         entry.part.over,
@@ -17787,7 +17888,9 @@ export class HtmlViewNode extends Node {
       }
       if (!covers.length || covers.length > room) continue;
       for (const lift of covers) {
-        if (!make(lift)) break;
+        const over = make(lift);
+        if (!over) break;
+        flatCut(over);
         room -= 1;
       }
     }
@@ -17799,13 +17902,6 @@ export class HtmlViewNode extends Node {
     // header in the bitmap do not meet, and the card stays on its layer.
     // chrome.dev's teaser cards were drawn a tile at a time for as long as
     // they passed under the site header.
-    const uncut: {
-      part: Part;
-      clip: Rect | null;
-      clipRadius: number;
-      over: Rect;
-      extent: Rect;
-    }[] = [];
     if (viewport) {
       const shown = {
         x: viewport.x - this.abs.x,
@@ -17813,6 +17909,14 @@ export class HtmlViewNode extends Node {
         width: viewport.width,
         height: viewport.height,
       };
+      // a part a scroll drives is a layer over this one, which the
+      // presenter takes, cut to the pane: cut by them, chrome.dev's tilted
+      // "wrapped" banner was cut beside each picture over it, to nothing.
+      // What else covers it is cut by, the header among them, whose layer
+      // the presenter turns down where it meets the pane's scrollbar.
+      const layers = new Set(
+        made.filter((m) => m.lift.id === 'scroll').map((m) => m.lift.box),
+      );
       for (const entry of made) {
         if (
           entry.parent ||
@@ -17821,14 +17925,8 @@ export class HtmlViewNode extends Node {
         ) {
           continue;
         }
-        uncut.push({
-          part: entry.part,
-          clip: entry.part.clip,
-          clipRadius: entry.part.clipRadius,
-          over: entry.part.over,
-          extent: entry.part.extent,
-        });
-        this._cutTiltedPart(entry.part, shown);
+        keep(entry.part);
+        this._cutTiltedPart(entry.part, shown, false, layers);
       }
     }
     // What the document paints after a part, asked from the last painted
@@ -17923,6 +18021,7 @@ export class HtmlViewNode extends Node {
       was.part.clipRadius = was.clipRadius;
       was.part.over = was.over;
       was.part.extent = was.extent;
+      if (was.fixedOver !== undefined) was.part.fixedOver = was.fixedOver;
     }
     return out;
   }
@@ -18103,10 +18202,34 @@ export class HtmlViewNode extends Node {
     }
   }
 
+  /** A part drawn at the viewport cut to the pane that shows it, in the
+   *  part's own coordinates, which are laid out from the viewport's
+   *  corner (`Part.atViewport`): what reaches past the pane is over its
+   *  scrollbar, which the presenter keeps a layer clear of. */
+  private _cutToViewport(part: Part, viewport: Rect): void {
+    const pane = { x: 0, y: 0, width: viewport.width, height: viewport.height };
+    const clip = rectWithin(part.clip ?? part.extent, pane) ?? {
+      ...pane,
+      width: 0,
+      height: 0,
+    };
+    part.clip = clip;
+    part.clipRadius = 0;
+    part.extent = rectWithin(part.extent, clip) ?? clip;
+    if (part.fixedOver) part.fixedOver = part.extent;
+  }
+
   /** Cut a part out of the plane to `shown`, the pane in the document's
    *  coordinates, and to the largest rectangle of that which no later
-   *  coverer meets where the coverer takes an edge of it. */
-  private _cutTiltedPart(part: Part, shown: Rect): void {
+   *  coverer meets where the coverer takes an edge of it — or, `flat`, a
+   *  part in the plane, to what is left of it beside an opaque band of a
+   *  coverer (`bandCut`). Not by `layers`, which are layers over it. */
+  private _cutTiltedPart(
+    part: Part,
+    shown: Rect,
+    flat = false,
+    layers: ReadonlySet<Box> | null = null,
+  ): void {
     // `clip` and `extent` are in the space of the part's translation;
     // `over` is in the document's. The pane and the coverers are asked
     // in the document's.
@@ -18137,10 +18260,22 @@ export class HtmlViewNode extends Node {
     }
     let clip = start;
     for (let n = 0; n < 4; n += 1) {
-      const over = coverersAfter(part.lift.box, clip, part.fixedOver);
+      const over = coverersAfter(part.lift.box, clip, part.fixedOver, layers);
       if (!over?.length) break;
       let cut = false;
       for (const box of over) {
+        if (flat) {
+          // only what an opaque fill of it hides, and only a band of it
+          // across the part (`bandCut`): what a cut leaves out has to be
+          // what the cover hides, or it is a hole nobody paints
+          for (const filled of opaqueWithin(box, clip)) {
+            const next = bandCut(clip, filled);
+            if (!next || sameRect(next, clip)) continue;
+            clip = next;
+            cut = true;
+          }
+          continue;
+        }
         const ink = this._inkOf(box, true);
         // the presenter pads a part's reach out to whole pixels and two
         // device pixels past that for antialiasing, so a clip that only
@@ -18256,6 +18391,55 @@ export class HtmlViewNode extends Node {
     return boxes;
   }
 
+  /** One more generation of a part's, in `by`: `_partGens` paints its
+   *  raster again, `_partMoves` only makes it again where it is now. */
+  private _bumpPart(
+    by: WeakMap<Element, Partial<Record<Pseudo, number>>>,
+    target: SpriteTarget,
+  ): void {
+    let gens = by.get(target.el);
+    if (!gens) by.set(target.el, (gens = {}));
+    gens[target.pseudo] = (gens[target.pseudo] ?? 0) + 1;
+  }
+
+  /**
+   * The lifted parts what the pane's scroll moved (`_placeAgainstPane`)
+   * reaches: a part in a sticky box that moved is made again where it is
+   * now, its raster kept, and the part a moved box is in paints its raster
+   * again. What lies over what is asked again at every offer. It had been
+   * every part's raster painted again: chrome.dev's hero is a sticky stage
+   * of a dozen layers, held at every step of a scroll, and every step
+   * painted all of them.
+   */
+  private _partsMovedWith(moved: readonly Box[]): void {
+    const tree = this._tree;
+    if (!tree || !moved.length) return;
+    const first = this._firstBoxesOf(tree);
+    let any = false;
+    for (const target of new Set([
+      ...this._lifted.values(),
+      ...this._offered.values(),
+    ])) {
+      const box = target.pseudo
+        ? this._pseudoBoxOf(tree, target.el, target.pseudo)
+        : first.get(target.el);
+      if (!box) continue;
+      for (const m of moved) {
+        if (holds(m, box)) {
+          this._bumpPart(this._partMoves, target);
+          any = true;
+          break;
+        }
+        if (holds(box, m)) {
+          this._bumpPart(this._partGens, target);
+          any = true;
+          break;
+        }
+      }
+    }
+    if (any) this.spritesChanged();
+  }
+
   /** The nearest lifted box around `box`, or `box` itself, and whose it
    *  is: what a change of its style is that part's raster to show. */
   private _liftedAround(box: Box): SpriteTarget | null {
@@ -18319,7 +18503,7 @@ export class HtmlViewNode extends Node {
     // layout, which places them where the transitions have come to
     if (this._anchoredTimeline.live().length) this._invalidate(Stale.Layout);
     const claims = this._claims;
-    const { reach, generated, markers } = this._animationReach(tree);
+    const { reach, own, generated, markers } = this._animationReach(tree);
     // the one pass whose scroll-driven timelines are where the layout has
     // them, which decides what their animations owe the page
     this._timeline.framing = true;
@@ -18330,17 +18514,34 @@ export class HtmlViewNode extends Node {
         // inherits it, and 300 was a rebuild of every box of the page
         const limit = Math.max(HOVER_RESTYLE_LIMIT, tree.styles.size >> 3);
         const grown = withDescendants(reach, limit);
+        // Past that, followed down from the animated elements alone, to
+        // each child whose parent's style came out other than it was: an
+        // inherited custom property a root's view-timeline animation sets
+        // to one value all through its range — chrome.dev's
+        // `--main-in-view` — reaches the whole document and changes nothing
+        // in it at nearly every frame of a scroll. Handed the whole reach,
+        // every such frame built and laid out the document, and claimed
+        // all of it in the middle of the pane's scroll blit.
         if (
           !this._restyleInPlace(
             grown ?? EMPTY_SET,
             (el) => this._timeline.isLive(el),
             generated ? HOVER_PSEUDO_GENERATED : HOVER_PSEUDO_NONE,
             limit,
-            grown ? null : reach,
+            grown ? null : own,
           )
         ) {
-          this._rebuildFrame(reach);
-        }
+          // the pane's scroll blit in this frame keeps what it can, and a
+          // build of the frame claims the whole element, which leaves it
+          // nothing: so the build waits for the frame after, once
+          // (`_scrollOwesFrame`)
+          if (this._scrollOwesFrame()) {
+            this._frameDeferred = true;
+          } else {
+            this._frameDeferred = false;
+            this._rebuildFrame(reach);
+          }
+        } else this._frameDeferred = false;
       }
       // an animated marker is drawn in its item's box, built again
       if (markers.size) this._invalidate(Stale.Boxes, markers, true, markers);
@@ -18352,6 +18553,28 @@ export class HtmlViewNode extends Node {
     }
     this._scheduleFrame();
   };
+
+  /**
+   * Whether a frame of the animations that has to build the boxes waits for
+   * the next: the pane scrolled the document since the last paint, so its
+   * scroll blit is armed for the frame this one would claim the whole
+   * element in, and a claim of the viewport leaves the blit nothing to keep
+   * (react-x11's ledger poisons it). The scroll frame blits, and the build
+   * is the frame after's, a frame late. Once: a frame put off already is
+   * built whatever scrolled, or a scroll that never stops would leave the
+   * animation where it was for as long as it went on.
+   */
+  private _scrollOwesFrame(): boolean {
+    if (this._frameDeferred) return false;
+    const pane = this._pane();
+    const placed = this._placedAt;
+    if (!pane || !placed) return false;
+    return pane.scrollX !== placed.scrollX || pane.scrollY !== placed.scrollY;
+  }
+
+  /** Whether the last frame's build waited for this one
+   *  (`_scrollOwesFrame`). */
+  private _frameDeferred = false;
 
   /** When a frame of the animations first asked for a repaint the window
    *  has not painted since, on the animation clock; -1 where none is owed
@@ -20415,8 +20638,9 @@ export class HtmlViewNode extends Node {
   private _drawnOtherwise(box: Box, inks: Rect[]): void {
     this._dropSprites(box, true);
     // a lifted box's pixels are its layer's, painted again in a frame
-    if (this._lifted.size && this._insideLifted(box)) {
-      this._spriteGen += 1;
+    const around = this._lifted.size ? this._liftedAround(box) : null;
+    if (around) {
+      this._bumpPart(this._partGens, around);
       this.spritesChanged();
       return;
     }
@@ -26262,6 +26486,37 @@ function cutAway(rect: Rect, cover: Rect): Rect | null {
   return best;
 }
 
+/**
+ * `rect` less `cover`, where `cover` lies across it from one side to the
+ * other and meets one of its edges, so that what is left is one rectangle
+ * and all that is cut away is under `cover`. `rect` itself where they do
+ * not meet, and null where what is left is no such rectangle.
+ */
+function bandCut(rect: Rect, cover: Rect): Rect | null {
+  if (!rectWithin(rect, cover)) return rect;
+  const right = rect.x + rect.width;
+  const bottom = rect.y + rect.height;
+  const coverRight = cover.x + cover.width;
+  const coverBottom = cover.y + cover.height;
+  if (cover.x <= rect.x && coverRight >= right) {
+    if (cover.y <= rect.y && coverBottom < bottom) {
+      return { ...rect, y: coverBottom, height: bottom - coverBottom };
+    }
+    if (coverBottom >= bottom && cover.y > rect.y) {
+      return { ...rect, height: cover.y - rect.y };
+    }
+  }
+  if (cover.y <= rect.y && coverBottom >= bottom) {
+    if (cover.x <= rect.x && coverRight < right) {
+      return { ...rect, x: coverRight, width: right - coverRight };
+    }
+    if (coverRight >= right && cover.x > rect.x) {
+      return { ...rect, width: cover.x - rect.x };
+    }
+  }
+  return null;
+}
+
 function textOf(el: Element): string {
   let out = '';
   for (const child of el.children) {
@@ -26398,12 +26653,28 @@ function triggerDefiners(tree: BoxTree): TriggerDefiner[] {
   return out;
 }
 
+/** Each list of definers by its elements, for `triggerFor`. */
+const DEFINERS_BY_ELEMENT = new WeakMap<
+  readonly TriggerDefiner[],
+  Map<Element, TriggerDefiner>
+>();
+
 /**
- * The element whose trigger of `name` an animation of `el`'s hears: the
- * last in the document's order to define one that `el` can see — every
- * one, but one defined inside an element whose `trigger-scope` names it
- * (or is `all`), which only what that element holds sees (CSS Animation
- * Triggers 1). Undefined for none.
+ * The element whose trigger of `name` an animation of `el`'s hears: `el`
+ * itself or the nearest element around it in the flat tree that defines
+ * one, as Chrome finds it, short of an element whose `trigger-scope` names
+ * it (or is `all`), past which what `el` is in sees nothing; else the last
+ * in the document's order to define one that `el` can see — every one, but
+ * one defined inside such a scope, which only what that element holds sees
+ * (CSS Animation Triggers 1). Undefined for none.
+ *
+ * Animation Triggers 1 has same-named triggers attach to one instance,
+ * which any of them activates for every animation that hears the name;
+ * Chrome lets a card that defines `--t` and animates on it hear its own,
+ * and the cards of a page, each `timeline-trigger: --t view()` with
+ * `animation-trigger: --t`, play one at a time as each comes into view.
+ * Read off Chrome 158 in a few documents: an element that defines the name
+ * and one under it hear that one, and anything else the last.
  */
 function triggerFor(
   tree: BoxTree,
@@ -26415,9 +26686,21 @@ function triggerFor(
     const scope = tree.styles.get(at)?.style.triggerScope;
     return scope === 'all' || (Array.isArray(scope) && scope.includes(name));
   };
+  const defines = (definer: TriggerDefiner) =>
+    definer.triggers.some((t) => t.name === name);
+  let byElement = DEFINERS_BY_ELEMENT.get(definers);
+  if (!byElement) {
+    byElement = new Map(definers.map((d) => [d.el, d]));
+    DEFINERS_BY_ELEMENT.set(definers, byElement);
+  }
+  for (let at: Element | null = el; at; at = flatParentOf(at)) {
+    const definer = byElement.get(at);
+    if (definer && defines(definer)) return definer;
+    if (scopes(at)) break;
+  }
   let found: TriggerDefiner | undefined;
   for (const definer of definers) {
-    if (!definer.triggers.some((t) => t.name === name)) continue;
+    if (!defines(definer)) continue;
     let scope: Element | null = null;
     for (let at: Element | null = definer.el; at; at = flatParentOf(at)) {
       if (scopes(at)) {
@@ -30811,6 +31094,10 @@ const MAX_OVER_PARTS = 4;
 /** No more parts than this are made of boxes whose animations the
  *  document's clock runs inside a part (`clockedLiftOf`). */
 const MAX_CLOCKED_PARTS = 4;
+
+/** The most boxes a scroll drives in the plane that go on layers of their
+ *  own in a frame (`scrollLiftOf`): chrome.dev's hero has a dozen. */
+const MAX_SCROLLED_PARTS = 24;
 
 /**
  * Whether a build that changed `roots`, each laid out apart from the rest
