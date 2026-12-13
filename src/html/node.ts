@@ -15481,12 +15481,8 @@ export class HtmlViewNode extends Node {
       (x < overX - 0.5 ? RIGHT_EDGE : 0);
     if (scrolls(style)) {
       const st = scrollStateOf(box);
-      scrollable = edges(
-        st.x,
-        st.y,
-        st.width - st.clientWidth,
-        st.height - st.clientHeight,
-      );
+      // a single-axis scroll container's clipped axis scrolls nowhere
+      scrollable = edges(st.x, st.y, maxScroll(st, 'x'), maxScroll(st, 'y'));
     } else if (box === this._tree?.root || !flatParentOf(el)) {
       // the root, which the pane the document is in scrolls
       const viewport = this._viewportInDocument();
@@ -32369,9 +32365,9 @@ function scrollButtonBits(box: Box): number {
   if (style.overflowX === 'visible' && style.overflowY === 'visible') return 0;
   const state = scrollStateOf(box);
   const left = state.x > 0.5;
-  const right = state.x < state.width - state.clientWidth - 0.5;
+  const right = state.x < maxScroll(state, 'x') - 0.5;
   const up = state.y > 0.5;
-  const down = state.y < state.height - state.clientHeight - 0.5;
+  const down = state.y < maxScroll(state, 'y') - 0.5;
   const rtl = style.direction === 'rtl';
   const mode = style.writingMode;
   let blockStart = up;

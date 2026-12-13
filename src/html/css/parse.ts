@@ -5499,13 +5499,17 @@ const STATEMENT_AT_RULES = new Set(['import', 'namespace']);
  * The named features (CSS Conditional 5, 2.2.3) this does, of the three
  * the specification lists. `anchor-position-follows-transforms`: an anchor
  * drawn through a transform is the box around it as it is drawn, as
- * Chrome 158 places against it. Not `single-axis-scroll-container`: a
- * `clip` beside an axis that scrolls is `hidden` to the layout
- * (`settleOverflow`), whatever `getComputedStyle` reads back; nor
- * `gamut-mapping`: a colour outside sRGB is clipped a channel at a time.
+ * Chrome 158 places against it. `single-axis-scroll-container`: a `clip`
+ * beside an axis that scrolls scrolls nothing on that axis (`maxScroll`),
+ * and a sticky box in it sticks to the scroller outside it there
+ * (`stickyPortOf`). Not `gamut-mapping`: a colour outside sRGB is clipped
+ * a channel at a time.
  * A name is read in any case, as Chrome reads it.
  */
-const NAMED_FEATURES = new Set(['anchor-position-follows-transforms']);
+const NAMED_FEATURES = new Set([
+  'anchor-position-follows-transforms',
+  'single-axis-scroll-container',
+]);
 
 /** The words `font-format()` and `font-tech()` take (CSS Fonts 4, 11.1). */
 const FONT_WORDS = new Set([
