@@ -3529,6 +3529,15 @@ HTML 4.13.4).
   contents are upgraded as they are connected.
 - **Constructors.** A class with no definition but a scoped one constructs
   nothing, since its `super()` looks it up in the window's registry.
+  `new HTMLElement()` throws a `TypeError`, and so does a class whose
+  element interface is not its definition's: an autonomous one's has to
+  be `HTMLElement`, a customized built-in's its local name's. A second
+  `super()` in an upgrade throws a `TypeError` too, as HTML has it now.
+- **Prefixes.** `createElementNS` makes a custom element under a prefix,
+  giving it the prefix once its constructor has returned, and a copy keeps
+  it.
+- **Ranges.** `cloneContents` and `extractContents` construct the custom
+  elements they copy, in tree order, as they return.
 - **`customelementregistry`.** An element the parser makes with the
   attribute has no registry, and so does what it holds. That holds for the
   HTML parser, and for the XML parser.
@@ -6311,6 +6320,8 @@ in the order Chromium has it, which is what WPT holds a browser to:
   the mouse's events of a tap, and `touchcancel` after the `pointercancel`
   of a pan.
   They go to what the finger first pressed, with the one touch, numbered 0.
+  A touch's `target` is retargeted where the event is heard, as the event's
+  is, so a listener outside a shadow tree reads its host.
   A `touchstart` or a `touchmove` is cancelable only where a listener on its
   way is not passive, as DOM 2.7's default makes one on the window, the
   document, its root and its body.
@@ -6332,6 +6343,10 @@ An event's `target` and `relatedTarget` are retargeted across shadow trees
 and the path goes through a slot, as DOM 2.9 has it, and a listener at a
 target hears capturing listeners first. `window.event` is the event a
 listener outside a shadow tree is in.
+A mouse event's `offsetX` and `offsetY` are from the padding edge of its
+target as it is retargeted where they are read, the host's outside a shadow
+tree, and an inline target's are from its containing block's, as Chromium
+and WebKit measure them.
 
 A key in a field is told as a `keydown`, a `keypress` where it makes a
 character and no chord does, a `beforeinput` the page can cancel and Chromium's
@@ -6514,8 +6529,11 @@ as much as its properties, and nothing for one of a document with no window.
 `onwebkitanimationend` and its three kin run for the legacy events,
 `webkitAnimationEnd` and the rest.
 
-A frame's document a page writes with `open`, `write` and `close` is parsed at
-`close`, as a document is, and the frame hears `load` a task later. `open` ends
+A frame's document a page writes with `open`, `write` and `close` is parsed as
+it is written, and the frame hears `load` a task after `close`.
+What a write puts there is in the document as `write` returns, where a page
+reads it back, but in a document whose first write has a script: that one
+takes a realm of its own, and is filled as its writing ends. `open` ends
 whatever the frame was loading, so a frame written straight after it goes in
 tells `load` once, and one opened and never closed tells none and holds up no
 `load` of the page's. `open` erases every listener and handler of the

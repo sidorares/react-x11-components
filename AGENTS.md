@@ -5301,7 +5301,10 @@ of the two passes it is in, since a target runs its capturing listeners first.
 **Anything new that dispatches goes through `dispatch`, or `runPath` with steps
 of its own**, as IndexedDB's `fireAt` does: nothing else keeps `target`,
 `composedPath()` and `window.event` true. A step's `seen` is what its listeners
-hear it as, the window for `windowTarget`. A `ToggleEvent`'s and a
+hear it as, the window for `windowTarget`. A touch event's touches are
+retargeted at each step as well (`touchesSeenAt`, a path's touch target list),
+and against the document once it is over, so a kept `Touch` names no node of a
+closed tree. A `ToggleEvent`'s and a
 `CommandEvent`'s source is handed to the path as well, and ends it where it
 retargets to the node the path would go on to, as a `relatedTarget` does, with
 no part in anything else: a button in a shadow tree commands its own host and
@@ -5556,11 +5559,16 @@ becomes, and the largest; the realm's frame asks it (`lcp`) and is handed
 the largest that frame painted first, where it beats every one before, so
 there is one entry a frame at most. A paint that brings a larger candidate
 wakes a frame (`renderingMoved`), and nothing else does: no paint is made
-for an entry. Three things are load-bearing. **The walk runs only where
+for an entry. Four things are load-bearing. **The walk runs only where
 `contentKey` moved** — the layout, a restyle in place, a scroll, an image
 told of (`ResourceStore.arrivals`) — so a still page costs a string
 compare a frame, and anything new that changes what is drawn without
-moving one of those has to move it. **The user's first press, key or wheel
+moving one of those has to move it. **Nothing a paint asks lays the
+document out**: where a layout is pending (`layoutPending`) the walk waits
+for the paint that layout makes, which asks again, and `contentKey` reads
+`_staleness`, not `_stale`, whose getter makes a compared build. Asked from
+the timer after a paint, while the page was still changing it, the walk
+laid out Speedometer's documents a toggle at a time. **The user's first press, key or wheel
 ends it** (`LCP_ENDS`, in `DomHost.dispatch`), and a script's scroll does
 not. And **its entries are no timeline's** (`lcpEntries`): an observer's
 `buffered` reads them, and `getEntries()` does not.
@@ -5694,7 +5702,10 @@ each styled all of the page again. Six things are load-bearing:
   has the documents no realm is made for, and WPT's execution-timing 070 to
   075 and 101, which write into a frame that does take one and look at what
   ran before `write` returned, wait for that realm to be made as the writing
-  starts.
+  starts. Only one whose first write has a script is such a document: held
+  for a realm, markup with none was in no tree until `close`, and a page
+  that read back what it had just written, as custom-elements'
+  `test_with_window` does, found nothing.
 - **A write with no insertion point opens the realm's own document**
   (HTML 8.4.3, "document write steps"): once its parse is over, a
   `document.write` from a timer, a promise or a module's code after its
@@ -6158,6 +6169,14 @@ closes a way out a DOM binding opens by accident:
   those members itself through the proxy, so `<input name=submit>` would take
   `submit()` from the facade's own code. **Anything new the facade reads off a
   form reads a member or a `_` field**, never a name a control could have.
+- **A `DOMException` is made by `Error` for `new.target`, and holds nothing
+  of its own** (`EXCEPTIONS`, Web IDL 3.14.1): so it is an error to
+  `Error.isError` and has a stack, while its `name`, `message` and `code`
+  are its prototype's branded getters and its interface object inherits
+  only `Function.prototype`. A subclass's state is a slot of its own too
+  (`QUOTAS`). **Anything that reads an exception's name or message reads
+  the getter**, never an own property, which a page's `defineProperty` is
+  all that makes.
 - **A list is a proxy, and is live by a count kept in the realm** (`itemsOf`,
   `LIST_PROXY`). `NodeList`, `HTMLCollection` and the lists like them are
   legacy platform objects, whose indices are own properties nobody can set,
@@ -6320,7 +6339,11 @@ closes a way out a DOM binding opens by accident:
   worked out again later. **Anything new that puts a node into the tree,
   takes one out or changes an attribute goes through `_childList`, `_adopt`
   or `_changed`**, or its custom elements hear nothing of it, and a scoped
-  registry's `define()` misses the document. `:defined` is the cascade's
+  registry's `define()` misses the document; **and the op that does it is in
+  `MUTATES`**, or what the host noted waits in its log for the next op that
+  takes notes, which may be one a constructor makes after a `define()` has
+  come to the element: `frameWrite` was not, and an element written into a
+  frame was upgraded in the middle of another element's constructor. `:defined` is the cascade's
   (`isDefinedElement`), told of an upgrade as a change of `-rx-defined`, an
   attribute no element has.
 - **A form-associated custom element is told its form owner and its being
@@ -6959,7 +6982,14 @@ closes a way out a DOM binding opens by accident:
   its own metrics and the guesses.
 - **A canvas's pixels are the page realm's** (`CanvasState` in `dom.ts`),
   and the host is told what changed once a task (`markCanvas`,
-  `canvasPut`). Anything new that draws on a canvas marks the rectangle it
+  `canvasPut`). **So no pixel a page may not read ever enters the realm**:
+  the host's `image` op hands over none of another origin's
+  (`_imageClean`), and that refusal is the guard, since a page reaches
+  whatever the realm holds. A canvas's taint and an `ImageBitmap`'s are
+  kept for what HTML has a page told (a `SecurityError`, a
+  `DataCloneError`), and a bitmap's state is in a slot by the bitmap
+  (`bitmapOf`, `bitmapData`), never in a field a page reads or sets.
+  Anything new that draws on a canvas marks the rectangle it
   changed, or the browser shows the canvas as it was, and one made with
   `alpha: false` keeps what it left there translucent, where marking makes
   it opaque (`opaqueWithin`). Paths are
@@ -8375,7 +8405,12 @@ connection meets that first.
   `HtmlStorage.tell` of each change that changed something; every host
   watches the storage and hands another document's change to its realm as
   a `StorageEvent` (`__storage`). Anything new that writes an area goes
-  through `_storage`, or no other document hears of it. `document.cookie`
+  through `_storage`, or no other document hears of it. A window a page
+  opens with an opener has `sessionStorage` of its own, a copy of its
+  opener's as it opened (`WindowSlot.session`, `DomHost.copySessionShed`),
+  and a change to it is told only in that window (`HtmlStorageChange.shed`):
+  **anything new that reads or writes a session area asks
+  `_sessionArea`**, never `storage.session()`. `document.cookie`
   and `cookieStore` are the `cookie` op, which names the document's
   address — **held to the realm's origin in the host**, since a page can
   set anything the facade reads off a document. A service worker's
@@ -11319,6 +11354,33 @@ drawn at the box's size and transformed by the render server, a second
 resampling, so edges and fine textures differ from the document's by a
 level or so: check a change here against a run with `sprites()` turned off,
 screenshot to screenshot, settled and mid-scroll.
+
+**A sticky box the viewport holds, with a part in it, is a part of its own,
+and the parts in it go in its layer** (`heldLiftOf`). Its pin made every
+step a repaint of the window: chrome.dev's hero stage is held over the
+whole viewport, and only once it is a layer does the scroll blit copy what
+is under it (`_heldRects` leaves a lifted one out). Its raster is what the
+viewport shows of it (`Lift.bound`, from the box's corner, so it is the
+same while the box is held), since a held box's ink can reach far past the
+pane. Five things are load-bearing. **The presenter lifts a part inside
+another only where it stays in the other's raster**, so a part in a held
+one is clipped to that raster and to what cuts it, the header's band
+among them, or it is turned down. **The parts in a layer are asked from
+the last painted down, as the top ones are** (`offer`'s `kids`): asked in
+the order they were made, a picture painted under another kept neither on
+a layer. **A part out of the plane may go in a held part's layer**, which
+only moves flat with its box (`liftableBox`'s `flatWithin`), its
+perspective conjugated about where its origin is in the document
+(`solidFrames`' `px`, `py`). **The held boxes are placed against the pane
+before the parts are made** (`_placeAgainstPane` in `_offerSprites`), and
+**a part is placed from the element's corner for the offsets the pane has
+now** (`_scrolledOrigin`), never `abs`: the presenter asks between a
+scroll and the pass that moves `abs`, and between it and the paint that
+places the held boxes, and either way a held layer was a step of the scroll
+off and then put back, a stutter at every step. And **a restyle in a held
+part that is no part of its own paints the held part's raster again**,
+which is a viewport-sized raster: a filtered picture in chrome.dev's hero,
+which no layer can carry, does so at every step.
 
 **A custom highlight's style is worked out as it is painted, and on ntk
 its text is drawn again, never cast.** `BoxTree.highlightStyler` asks the

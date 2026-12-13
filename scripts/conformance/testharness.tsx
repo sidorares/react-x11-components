@@ -88,11 +88,13 @@ import {
   HtmlServiceWorkers,
   HtmlSessionHistory,
   canPlayMedia,
+  defaultStorage,
   domainMatch,
   fakeMediaDevices,
   isXmlType,
   memoryClipboard,
   memoryNotifications,
+  memoryStorage,
   pathMatch,
   shadowRootOf,
   useHtmlHandle,
@@ -109,6 +111,7 @@ import type {
   HtmlPopups,
   HtmlProps,
   HtmlScripts,
+  HtmlStorage,
   ResourceClock,
   ResourceRequest,
 } from '../../src/html/index.js';
@@ -289,6 +292,33 @@ interface Current {
   notifications: HtmlNotifications;
   /** The clipboard its page reaches, a fresh one for each test. */
   clipboard: HtmlClipboard;
+  /** What its documents store (`testStorage`). */
+  storage: HtmlStorage;
+}
+
+/**
+ * A test's storage: the process's, or `WPT_PROFILE`'s, with
+ * `sessionStorage` of its own. A test's window is a top-level window of its
+ * own, whose session storage nothing before it wrote and a window it opens
+ * copies (HTML 12.2.2): shared with every test the process ran, a test that
+ * left an item in it gave it to the window the next one opened.
+ */
+function testStorage(): HtmlStorage {
+  return ownSession(PROFILE?.storage ?? defaultStorage());
+}
+
+/** A storage with `sessionStorage` of its own over `base`: a top-level
+ *  window's, which a tab a page opened with no opener is too. */
+function ownSession(base: HtmlStorage): HtmlStorage {
+  const session = memoryStorage();
+  return {
+    local: (origin) => base.local(origin),
+    session: (origin) => session.session(origin),
+    ...(base.tell && { tell: (change) => base.tell!(change) }),
+    ...(base.watch && { watch: (listener) => base.watch!(listener) }),
+    ...(base.indexedDB && { indexedDB: base.indexedDB }),
+    ...(base.caches && { caches: base.caches }),
+  };
 }
 
 let current: Current | null = null;
@@ -615,6 +645,11 @@ function Tab(props: {
 }): React.ReactElement | null {
   const handleOf = useHtmlHandle();
   const { network, page, main, popup } = props;
+  // a tab a page opened with no opener is a top-level window of its own,
+  // with its own session storage; a popup's is its opener's, copied
+  const [storage] = useState(() =>
+    main || popup ? page.storage : ownSession(page.storage),
+  );
   if (main) handle = handleOf;
   const [session] = useState(() => {
     const made = new HtmlSessionHistory(undefined, {
@@ -837,8 +872,9 @@ function Tab(props: {
       },
       // `document.cookie` is the jar the network sends with, a jar a test
       cookies: network.cookies ?? undefined,
-      // `WPT_PROFILE`: the page's storage a profile's, IndexedDB in SQLite
-      ...(PROFILE && { storage: PROFILE.storage }),
+      // the test's, its session storage its own; `WPT_PROFILE`: a
+      // profile's, IndexedDB in SQLite
+      storage,
       // WPT's WebTransport server, `./wpt serve --webtransport-h3`, over quico
       webTransport: network.webTransport,
       // WPT's pywebsocket handlers, on the ports the server chose, over the
@@ -1677,6 +1713,7 @@ async function render(
     shownWatchers: new Set(),
     notifications: memoryNotifications(),
     clipboard: memoryClipboard(),
+    storage: testStorage(),
   };
   current = page;
   let doc;
@@ -1930,6 +1967,7 @@ async function runTestharness(test: string, source: string): Promise<Outcome> {
     shownWatchers: new Set(),
     notifications: memoryNotifications(),
     clipboard: memoryClipboard(),
+    storage: testStorage(),
   };
   current = page;
   let doc;
