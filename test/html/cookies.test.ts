@@ -410,6 +410,61 @@ test('cookieStore: a list of a document’s cookies, and a cookie set by its ini
   assert.equal(j.list(page, page, 'k').length, 1);
 });
 
+test('a jar tells what changed and what went, nothing of a cookie set as it was, and a document only what it can read', () => {
+  // WPT's cookiestore/change_eventhandler_*: a window's cookieStore hears
+  // each change to its cookies, and a duplicate is no change
+  const j = jar();
+  const page = 'https://www.example.com/app/';
+  const told: string[] = [];
+  j.watch((changed, deleted) =>
+    told.push(
+      `${changed.map((c) => c.name).join(',')}/${deleted.map((c) => c.name).join(',')}`,
+    ),
+  );
+  const seen: string[] = [];
+  j.watchFor(page, page, (changed, deleted) =>
+    seen.push(
+      `${changed.map((c) => `${c.name}=${c.value}`).join(',')}/${deleted.map((c) => c.name).join(',')}`,
+    ),
+  );
+  j.store(page, ['a=1; Path=/'], HTTP);
+  // set again as it was: no change; a new expiry is one
+  j.store(page, ['a=1; Path=/'], HTTP);
+  j.store(page, ['a=1; Path=/; Max-Age=60'], HTTP);
+  // what the document cannot read: HttpOnly, another path, another host
+  j.store(page, ['h=1; Path=/; HttpOnly', 'p=1; Path=/elsewhere'], HTTP);
+  j.store('https://other.example.org/', ['o=1'], HTTP);
+  // a deletion, by an expiry past, and one of a cookie there is not
+  j.store(page, ['a=; Path=/; Max-Age=0', 'none=; Max-Age=0'], HTTP);
+  j.setFromInit(page, { name: 's', value: 'v' }, page);
+  j.setFromInit(page, { name: 's', value: 'v' }, page);
+  j.clear('www.example.com');
+  assert.deepEqual(told, [
+    'a/',
+    'a/',
+    'h,p/',
+    'o/',
+    'a/a',
+    's/',
+    'h,p,s/h,p,s',
+  ]);
+  assert.deepEqual(seen, ['a=1/', 'a=1/', '/a', 's=v/', '/s']);
+  // from a frame of another site, a Strict cookie is not one it reads
+  const framed: string[] = [];
+  j.watchFor(page, 'https://top.example.net/', (changed) =>
+    framed.push(changed.map((c) => c.name).join(',')),
+  );
+  j.store(
+    page,
+    [
+      'strict=1; Path=/; SameSite=Strict; Secure',
+      'loose=1; Path=/; SameSite=None; Secure',
+    ],
+    HTTP,
+  );
+  assert.deepEqual(framed, ['loose']);
+});
+
 test('a jar over a store reads it again when another writer changed it', () => {
   const rows = new Map<string, HtmlCookie>();
   let changed = false;
