@@ -2130,6 +2130,8 @@ export class HtmlViewNode extends Node {
     tree: BoxTree;
     roots: readonly Box[];
     made?: ReadonlySet<Box>;
+    /** What the build took boxes out of, whose children paint indexes. */
+    parents?: readonly Box[];
   } | null = null;
   /** The boxes whose sizes, and those of what holds them, a build of
    *  subtrees left to be forgotten by a layout of the whole document, which
@@ -7424,6 +7426,7 @@ export class HtmlViewNode extends Node {
                   partial: this._partial,
                 },
                 owed.made,
+                owed.parents,
               )
             : null;
         if (result) {
@@ -14753,7 +14756,7 @@ export class HtmlViewNode extends Node {
       // one a later build keeps for it (`KeptStyles`).
       this._stylesMoved();
       for (const [el, style] of changed) {
-        tree.styles.set(el, { style, inFlex: tree.styles.get(el)!.inFlex });
+        tree.styles.set(el, { ...tree.styles.get(el)!, style });
       }
       // and one a drag's layout set aside is owed its build as surely as
       // one beside a box restyled here: a page's handler that changed the
@@ -14920,7 +14923,7 @@ export class HtmlViewNode extends Node {
     }
     this._stylesMoved();
     for (const [el, style] of changed) {
-      tree.styles.set(el, { style, inFlex: tree.styles.get(el)!.inFlex });
+      tree.styles.set(el, { ...tree.styles.get(el)!, style });
     }
     for (const ink of redraw()) inks.push(ink);
     // A box that moved moves what is in it, as layout moved it the first
@@ -19997,6 +20000,7 @@ export class HtmlViewNode extends Node {
         tree: built.tree,
         roots: apart,
         made: new Set(apart),
+        parents: built.parents,
       };
       this._forgetOwed = built.made;
     } else {
