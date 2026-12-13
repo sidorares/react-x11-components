@@ -24419,7 +24419,7 @@ export function installDom(
       const state = canvasState(this._canvas);
       // the canvas is as clean as the bitmap it shows (HTML 4.12.5.2, "set
       // an ImageBitmap"), and clean again once it shows none
-      state.tainted = !!bitmap?._tainted;
+      state.tainted = !!slot?.tainted;
       if (bitmap && handOverFrame(this._canvas, bitmap)) {
         // the canvas has the frame now: what this realm keeps of its
         // bitmap is the size, and no pixels are made for it
@@ -42949,7 +42949,7 @@ export function installDom(
       }
       // nothing not of this origin leaves it (HTML 8.11.2, the transfer
       // steps of an ImageBitmap)
-      if (item instanceof ImageBitmap && item._tainted) {
+      if (item instanceof ImageBitmap && bitmapOf(item).tainted) {
         throw new DOMException(
           `ImageBitmap at index ${i} is not origin-clean and could not be transferred.`,
           'DataCloneError',
@@ -43443,7 +43443,7 @@ export function installDom(
         }
         // nothing not of this origin leaves it (HTML 8.11.2), across a
         // thread or a realm as much as within one
-        if (v._tainted) {
+        if (bitmapOf(v).tainted) {
           throw new DOMException(
             'An ImageBitmap that is not origin-clean could not be cloned.',
             'DataCloneError',
