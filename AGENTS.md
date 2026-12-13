@@ -8404,7 +8404,10 @@ connection meets that first.
   answer is made with own properties** (`Array.from`, `ownData` in
   `remake`, `defineProperty` in the codec): a page's setter on
   `Object.prototype` for an index is reached by a `push`, and WPT holds a
-  key to it. **A cursor's records read ahead are good while its
+  key to it.
+  So is what `serializeClone` gathers of an object or an array (`map`):
+  every message a worker's harness posts goes through it.
+  **A cursor's records read ahead are good while its
   transaction asks no write** (`_ahead`, `_writes`): anything new that
   writes through the host counts in `_writes`. And **a database another
   document committed to has its schema read again as a transaction starts**

@@ -43978,9 +43978,12 @@ export function installDom(
       ) {
         return { i: index, t: 'P', v: walk(v.valueOf()) };
       }
+      // the entries are made with `map`, which defines each: a `push` past
+      // the tenth reached a setter a page put on `Object.prototype` for
+      // `'10'`, as WPT's bindings-inject-keys-bypass puts one, in every
+      // message a worker's harness posted
       if (Array.isArray(v)) {
-        const e: Any[] = [];
-        for (const key of Object.keys(v)) e.push([key, walk(v[key as Any])]);
+        const e = Object.keys(v).map((key) => [key, walk(v[key as Any])]);
         return { i: index, t: 'A', l: v.length, e };
       }
       if (tag !== 'Object') {
@@ -43989,8 +43992,7 @@ export function installDom(
           'DataCloneError',
         );
       }
-      const e: Any[] = [];
-      for (const key of Object.keys(v)) e.push([key, walk(v[key])]);
+      const e = Object.keys(v).map((key) => [key, walk(v[key])]);
       return { i: index, t: 'O', e };
     };
     let body: Any;
