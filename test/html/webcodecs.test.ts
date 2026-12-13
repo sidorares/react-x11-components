@@ -14,6 +14,7 @@ import {
   loadLibAV,
   videoEncoder,
 } from '../../src/html/media-codecs.js';
+import { encoderPicture } from '../../src/html/scripts/encoder-picture.js';
 import { FONTS, findById, h } from './harness.js';
 
 afterEach(cleanup);
@@ -510,6 +511,217 @@ libavTest(
       'error EncodingError',
       'flush EncodingError',
       'closed',
+    ]);
+  },
+);
+
+test("an encoder's picture is the frame's visible rect at the size coded, RGB in BT.601 at limited range", () => {
+  // 4 by 2 of RGBA: two red pixels, two blue, over two rows alike
+  const rgba = new Uint8Array(4 * 2 * 4);
+  for (let y = 0; y < 2; y++) {
+    for (let x = 0; x < 4; x++) {
+      rgba.set(x < 2 ? [255, 0, 0, 255] : [0, 0, 255, 255], (y * 4 + x) * 4);
+    }
+  }
+  const source = {
+    format: 'RGBA',
+    width: 4,
+    height: 2,
+    layout: [{ offset: 0, stride: 16 }],
+    visible: { x: 0, y: 0, width: 4, height: 2 },
+  };
+  const picture = encoderPicture(source, rgba, 4, 2)!;
+  // Y, then one row of Cb and one of Cr, two samples each
+  assert.deepEqual(
+    [...picture],
+    [81, 81, 41, 41, 81, 81, 41, 41, 90, 240, 240, 110],
+  );
+  // BGRA is the same picture with its bytes the other way round
+  const bgra = rgba.map((v, i) =>
+    i % 4 === 3 ? v : rgba[i - (i % 4) + (2 - (i % 4))],
+  );
+  assert.deepEqual(
+    [...encoderPicture({ ...source, format: 'BGRA' }, bgra, 4, 2)!],
+    [...picture],
+  );
+  // its right half alone, scaled to 2 by 2: blue all over
+  assert.deepEqual(
+    [
+      ...encoderPicture(
+        { ...source, visible: { x: 2, y: 0, width: 2, height: 2 } },
+        rgba,
+        2,
+        2,
+      )!,
+    ],
+    [41, 41, 41, 41, 240, 110],
+  );
+  // I420 keeps its numbers, and NV12's chroma is read across
+  const i420 = Uint8Array.from([10, 20, 30, 40, 100, 200]);
+  const yuv = {
+    format: 'I420',
+    width: 2,
+    height: 2,
+    layout: [
+      { offset: 0, stride: 2 },
+      { offset: 4, stride: 1 },
+      { offset: 5, stride: 1 },
+    ],
+    visible: { x: 0, y: 0, width: 2, height: 2 },
+  };
+  assert.deepEqual([...encoderPicture(yuv, i420, 2, 2)!], [...i420]);
+  const nv12 = {
+    ...yuv,
+    format: 'NV12',
+    layout: [
+      { offset: 0, stride: 2 },
+      { offset: 4, stride: 2 },
+    ],
+  };
+  assert.deepEqual([...encoderPicture(nv12, i420, 2, 2)!], [...i420]);
+  // ten bits of I420P10 are eight
+  const p10 = new Uint8Array(12);
+  new DataView(p10.buffer).setUint16(0, 1020, true);
+  const deep = encoderPicture(
+    {
+      ...yuv,
+      format: 'I420P10',
+      layout: [
+        { offset: 0, stride: 4 },
+        { offset: 8, stride: 2 },
+        { offset: 10, stride: 2 },
+      ],
+    },
+    p10,
+    2,
+    2,
+  )!;
+  assert.equal(deep[0], 255);
+  assert.equal(encoderPicture({ ...source, format: 'XYZW' }, rgba, 4, 2), null);
+});
+
+test("a VideoEncoder's config is checked as it is given, and what libvpx does not do is unsupported", async () => {
+  const doc = await page(`
+    const r = [];
+    for (const config of [{ codec: 'vp8', width: 0, height: 4 }, { codec: ' ', width: 4, height: 4 },
+      { codec: 'vp8', width: 4, height: 4, bitrate: 0 }, { codec: 'vp8', width: 4, height: 4, displayWidth: 0 }, { width: 4, height: 4 }]) {
+      try { await VideoEncoder.isConfigSupported(config); r.push('took'); } catch (e) { r.push(e.name); }
+    }
+    for (const config of [{ codec: 'vp8', width: 64, height: 64, bitrateMode: 'quantizer' },
+      { codec: 'vp8', width: 64, height: 64, hardwareAcceleration: 'prefer-hardware' },
+      { codec: 'vp8', width: 64, height: 64, alpha: 'keep' },
+      { codec: 'vp8', width: 64, height: 64, scalabilityMode: 'L2T1' },
+      { codec: 'vp09.01.10.08', width: 64, height: 64 },
+      { codec: 'vp8', width: 100000, height: 64 }]) {
+      r.push((await VideoEncoder.isConfigSupported(config)).supported);
+    }
+    const { config } = await VideoEncoder.isConfigSupported({ codec: 'vp8', width: 64, height: 48, extra: 1, avc: { format: 'annexb' } });
+    r.push(config);
+    const encoder = new VideoEncoder({ output() {}, error: (e) => r.push('error ' + e.name) });
+    try { encoder.encode(new VideoFrame(new Uint8Array(4 * 4 * 4), { format: 'RGBA', codedWidth: 4, codedHeight: 4, timestamp: 0 })); }
+    catch (e) { r.push(e.name); }
+    encoder.configure({ codec: 'bogus', width: 4, height: 4 });
+    await encoder.flush().catch((e) => r.push('flush ' + e.name));
+    r.push(encoder.state);
+    out(r);
+  `);
+  assert.deepEqual(await said(doc), [
+    'TypeError',
+    'TypeError',
+    'TypeError',
+    'TypeError',
+    'TypeError',
+    false,
+    false,
+    false,
+    false,
+    false,
+    false,
+    {
+      codec: 'vp8',
+      width: 64,
+      height: 48,
+      hardwareAcceleration: 'no-preference',
+      alpha: 'discard',
+      bitrateMode: 'variable',
+      latencyMode: 'quality',
+      avc: { format: 'annexb' },
+    },
+    'InvalidStateError',
+    'error NotSupportedError',
+    'flush NotSupportedError',
+    'closed',
+  ]);
+});
+
+libavTest(
+  'a VideoEncoder codes VP8 on the host, says how to decode it, and keeps to its first orientation',
+  async () => {
+    const doc = await page(`
+    const r = [];
+    const frame = (timestamp, init) => {
+      const canvas = new OffscreenCanvas(32, 32);
+      const c = canvas.getContext('2d');
+      c.fillStyle = 'rgb(200, 40, 40)';
+      c.fillRect(0, 0, 32, 32);
+      return new VideoFrame(canvas, { timestamp, duration: 10, ...init });
+    };
+    const chunks = [];
+    const encoder = new VideoEncoder({
+      output: (chunk, metadata) => chunks.push([chunk, metadata]),
+      error: (e) => r.push('error ' + e.name),
+    });
+    encoder.configure({ codec: 'vp8', width: 16, height: 16, scalabilityMode: 'L1T2', displayWidth: 32, displayHeight: 16 });
+    for (let i = 0; i < 4; i++) {
+      const f = frame(i * 100, { rotation: 90 });
+      encoder.encode(f, { keyFrame: i === 0 });
+      f.close();
+    }
+    try { encoder.encode(frame(500)); } catch (e) { r.push(e.name); }
+    await encoder.flush();
+    r.push(chunks.map(([c, m]) => [c.type, c.timestamp, c.duration, m.svc.temporalLayerId]));
+    const config = chunks[0][1].decoderConfig;
+    r.push(config, chunks.slice(1).some(([, m]) => m.decoderConfig));
+    // and back through a decoder told what the encoder said
+    const decoder = new VideoDecoder({
+      output: async (f) => {
+        const rgba = new Uint8Array(f.allocationSize({ format: 'RGBA' }));
+        await f.copyTo(rgba, { format: 'RGBA' });
+        r.push([f.codedWidth, f.rotation, Math.abs(rgba[0] - 200) < 8, Math.abs(rgba[1] - 40) < 8]);
+        f.close();
+      },
+      error: (e) => r.push('decoder ' + e.name),
+    });
+    decoder.configure(config);
+    decoder.decode(chunks[0][0]);
+    await decoder.flush();
+    out(r);
+  `);
+    assert.deepEqual(await said(doc), [
+      'DataError',
+      [
+        ['key', 0, 10, 0],
+        ['delta', 100, 10, 1],
+        ['delta', 200, 10, 0],
+        ['delta', 300, 10, 1],
+      ],
+      {
+        codec: 'vp8',
+        codedWidth: 16,
+        codedHeight: 16,
+        displayAspectWidth: 32,
+        displayAspectHeight: 16,
+        colorSpace: {
+          primaries: 'smpte170m',
+          transfer: 'smpte170m',
+          matrix: 'smpte170m',
+          fullRange: false,
+        },
+        rotation: 90,
+        flip: false,
+      },
+      false,
+      [16, 90, true, true],
     ]);
   },
 );

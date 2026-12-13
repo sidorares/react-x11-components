@@ -379,6 +379,9 @@ export function installWebCodecsCodecs(
         if (s.state === 'closed') throw closed('configure');
         s.state = 'configured';
         s.keyRequired = true;
+        // an encoder's frames are of the orientation of the first it is
+        // handed after this (WebCodecs 6.5)
+        s.orientation = null;
         s.queue.push(() => {
           const epoch = s.epoch;
           s.impl?.close();
@@ -652,6 +655,8 @@ export function installWebCodecsCodecs(
   const hostImpl = (
     config: Any,
     made: (said: Any, item: Any) => Any,
+    send: (id: number, run: number, item: Any) => void = (id, run, item) =>
+      call('codec', 'decode', id, run, base64OfBytes(item.data)),
   ): Promise<Impl | Any> =>
     new P((resolve: Any) => {
       const id = ++codecs;
@@ -665,7 +670,7 @@ export function installWebCodecsCodecs(
           new P((done: Any, failed: Any) => {
             const run = ++runs;
             pending.set(run, { item, emit, done, fail: failed });
-            call('codec', 'decode', id, run, base64OfBytes(item.data));
+            send(id, run, item);
           }),
         flush: (emit) =>
           new P((done: Any, failed: Any) => {
@@ -707,7 +712,7 @@ export function installWebCodecsCodecs(
           pending.delete(said.run);
           run.fail(
             new DOMException(
-              String(said.message ?? 'Decoding failed.'),
+              String(said.message ?? 'Coding failed.'),
               'EncodingError',
             ),
           );
@@ -928,6 +933,64 @@ export function installWebCodecsCodecs(
     return vp9 && vp9.depth === 8 && vp9.profile <= 1 ? 'vp9' : null;
   };
 
+  /** The colour space a VP9 key frame's header says its pictures are in
+   *  (VP9 bitstream, 6.2 and 7.2.2), as Chromium maps one: null for a
+   *  header that says nothing, or for a chunk that is no key frame. */
+  const vp9Space = (b: Uint8Array): Any => {
+    let at = 0;
+    const read = (n: number): number => {
+      let v = 0;
+      for (let i = 0; i < n; i++, at++) {
+        v = (v << 1) | (((b[at >> 3] ?? 0) >> (7 - (at & 7))) & 1);
+      }
+      return v;
+    };
+    if (b.length < 6 || read(2) !== 2) return null;
+    const low = read(1);
+    const profile = (read(1) << 1) | low;
+    if (profile === 3) read(1);
+    // a frame shown again, and one that is not a key frame
+    if (read(1) || read(1)) return null;
+    read(2);
+    if (read(8) !== 0x49 || read(8) !== 0x83 || read(8) !== 0x42) return null;
+    if (profile >= 2) read(1);
+    const space = read(3);
+    const fullRange = space === 7 || read(1) === 1;
+    switch (space) {
+      case 1:
+      case 3:
+        return {
+          primaries: 'smpte170m',
+          transfer: 'smpte170m',
+          matrix: 'smpte170m',
+          fullRange,
+        };
+      case 2:
+        return {
+          primaries: 'bt709',
+          transfer: 'bt709',
+          matrix: 'bt709',
+          fullRange,
+        };
+      case 5:
+        return {
+          primaries: 'bt2020',
+          transfer: 'bt709',
+          matrix: 'bt2020-ncl',
+          fullRange,
+        };
+      case 7:
+        return {
+          primaries: 'bt709',
+          transfer: 'iec61966-2-1',
+          matrix: 'rgb',
+          fullRange: true,
+        };
+      default:
+        return null;
+    }
+  };
+
   /** WebCodecs 4.2, "valid VideoDecoderConfig", its members read in their
    *  order. */
   const videoDecoderConfig = (v: Any, where: string): Any => {
@@ -1052,11 +1115,19 @@ export function installWebCodecsCodecs(
     },
     open: (c: Any) => {
       const codec = hostVideoCodec(c.codec);
-      const space = {
-        primaries: c.colorSpace?.primaries ?? 'bt709',
-        transfer: c.colorSpace?.transfer ?? 'bt709',
-        matrix: c.colorSpace?.matrix ?? 'bt709',
-        fullRange: c.colorSpace?.fullRange ?? false,
+      // what the config says of a frame's colour space, else what a VP9
+      // header said, else BT.709 at limited range
+      let stream: Any = null;
+      const spaceOf = (item: Any): Any => {
+        if (codec === 'vp9' && item?.type === 'key' && item.data) {
+          stream = vp9Space(item.data) ?? stream;
+        }
+        return {
+          primaries: c.colorSpace?.primaries ?? stream?.primaries ?? 'bt709',
+          transfer: c.colorSpace?.transfer ?? stream?.transfer ?? 'bt709',
+          matrix: c.colorSpace?.matrix ?? stream?.matrix ?? 'bt709',
+          fullRange: c.colorSpace?.fullRange ?? stream?.fullRange ?? false,
+        };
       };
       // WebCodecs 9.4.5, "parse rotation", of the config's
       const turn = Math.floor(((c.rotation ?? 0) % 360) / 90 + 0.5) * 90;
@@ -1094,7 +1165,7 @@ export function installWebCodecsCodecs(
             displayHeight,
             timestamp: item?.timestamp ?? 0,
             duration: item?.duration ?? null,
-            colorSpace: space,
+            colorSpace: spaceOf(item),
             rotation: rotation === 0 ? 0 : rotation,
             flip: !!c.flip,
             metadata: {},
@@ -1120,5 +1191,367 @@ export function installWebCodecsCodecs(
     configurable: true,
   });
 
-  return { interfaces: { AudioDecoder, VideoDecoder } };
+  // --- VideoEncoder (WebCodecs 6) -------------------------------------------
+
+  /** The scalability modes libvpx codes here: temporal layers alone. */
+  const SCALABILITY: Record<string, number> = { L1T1: 1, L1T2: 2, L1T3: 3 };
+  /** The largest picture an encoder codes, as the host has it. */
+  const LARGEST = 8192;
+  const LARGEST_AREA = 8192 * 4352;
+  /** The video codec the host encodes a codec string with: VP8, and VP9's
+   *  profile 0 at 8 bits, which is I420. */
+  const hostVideoEncoderCodec = (codec: string): 'vp8' | 'vp9' | null => {
+    if (codec === 'vp8') return 'vp8';
+    const vp9 = vp9Of(codec);
+    return vp9 && vp9.depth === 8 && vp9.profile === 0 ? 'vp9' : null;
+  };
+  /** A whole number of a member typed `[EnforceRange] unsigned long long`. */
+  const enforcedLong = (v: Any, where: string, member: string): number => {
+    const n = Number(v);
+    const t = Math.trunc(n);
+    if (!Number.isFinite(n) || t < 0 || t > Number.MAX_SAFE_INTEGER) {
+      throw fail(
+        where,
+        `Failed to read the '${member}' property: Value is outside the 'unsigned long long' value range.`,
+      );
+    }
+    return t === 0 ? 0 : t;
+  };
+  /** A codec's own dictionary, such as `avc` or `hevc`: its `format`. */
+  const formatDictionary = (
+    v: Any,
+    where: string,
+    type: string,
+    allowed: string[],
+    fallback: string,
+  ): Any => {
+    const d = dictionary(v, where, type);
+    return {
+      format:
+        d.format === undefined
+          ? fallback
+          : enumOf(d.format, allowed, where, 'format'),
+    };
+  };
+
+  /** WebCodecs 6.2, "valid VideoEncoderConfig", its members read in their
+   *  order. */
+  const videoEncoderConfig = (v: Any, where: string): Any => {
+    const type = 'VideoEncoderConfig';
+    const dict = dictionary(v, where, type);
+    const alpha =
+      dict.alpha === undefined
+        ? 'discard'
+        : enumOf(dict.alpha, ['keep', 'discard'], where, 'alpha');
+    const avc =
+      dict.avc === undefined
+        ? undefined
+        : formatDictionary(
+            dict.avc,
+            where,
+            'AvcEncoderConfig',
+            ['annexb', 'avc'],
+            'avc',
+          );
+    const bitrate =
+      dict.bitrate === undefined
+        ? undefined
+        : enforcedLong(dict.bitrate, where, 'bitrate');
+    const bitrateMode =
+      dict.bitrateMode === undefined
+        ? 'variable'
+        : enumOf(
+            dict.bitrateMode,
+            ['constant', 'variable', 'quantizer'],
+            where,
+            'bitrateMode',
+          );
+    if (dict.codec === undefined) throw required(where, 'codec', type);
+    const codec = String(dict.codec);
+    const contentHint =
+      dict.contentHint === undefined ? undefined : String(dict.contentHint);
+    const displayHeight =
+      dict.displayHeight === undefined
+        ? undefined
+        : enforced(dict.displayHeight, where, 'displayHeight');
+    const displayWidth =
+      dict.displayWidth === undefined
+        ? undefined
+        : enforced(dict.displayWidth, where, 'displayWidth');
+    let framerate: number | undefined;
+    if (dict.framerate !== undefined) {
+      framerate = Number(dict.framerate);
+      if (!Number.isFinite(framerate)) {
+        throw fail(
+          where,
+          "Failed to read the 'framerate' property: The provided double value is non-finite.",
+        );
+      }
+    }
+    const hardwareAcceleration =
+      dict.hardwareAcceleration === undefined
+        ? 'no-preference'
+        : enumOf(
+            dict.hardwareAcceleration,
+            ['no-preference', 'prefer-hardware', 'prefer-software'],
+            where,
+            'hardwareAcceleration',
+          );
+    if (dict.height === undefined) throw required(where, 'height', type);
+    const height = enforced(dict.height, where, 'height');
+    const hevc =
+      dict.hevc === undefined
+        ? undefined
+        : formatDictionary(
+            dict.hevc,
+            where,
+            'HevcEncoderConfig',
+            ['annexb', 'hevc'],
+            'hevc',
+          );
+    const latencyMode =
+      dict.latencyMode === undefined
+        ? 'quality'
+        : enumOf(
+            dict.latencyMode,
+            ['quality', 'realtime'],
+            where,
+            'latencyMode',
+          );
+    const scalabilityMode =
+      dict.scalabilityMode === undefined
+        ? undefined
+        : String(dict.scalabilityMode);
+    if (dict.width === undefined) throw required(where, 'width', type);
+    const width = enforced(dict.width, where, 'width');
+    if (!codec.trim()) throw fail(where, 'Invalid codec; codec is required.');
+    if (width === 0 || height === 0) throw fail(where, 'Invalid size.');
+    if (displayWidth === 0 || displayHeight === 0) {
+      throw fail(where, 'Invalid display size.');
+    }
+    if (bitrate === 0) throw fail(where, 'Invalid bitrate.');
+    return {
+      codec,
+      width,
+      height,
+      displayWidth,
+      displayHeight,
+      bitrate,
+      framerate,
+      hardwareAcceleration,
+      alpha,
+      scalabilityMode,
+      bitrateMode,
+      latencyMode,
+      contentHint,
+      avc,
+      hevc,
+    };
+  };
+
+  /** The colour space a frame is coded in: RGB is converted with BT.601's
+   *  matrix at limited range (`encoder-picture.ts`), and YUV keeps its
+   *  own. */
+  const codedSpace = (parts: Any): Any => {
+    if (/^(RGB|BGR)/.test(String(parts.resFormat))) {
+      return {
+        primaries: 'smpte170m',
+        transfer: 'smpte170m',
+        matrix: 'smpte170m',
+        fullRange: false,
+      };
+    }
+    const c = parts.colorSpace ?? {};
+    return {
+      primaries: c.primaries ?? 'bt709',
+      transfer: c.transfer ?? 'bt709',
+      matrix: c.matrix ?? 'bt709',
+      fullRange: c.fullRange ?? false,
+    };
+  };
+
+  const VideoEncoder = codecClass({
+    name: 'VideoEncoder',
+    queueName: 'encodeQueueSize',
+    config: videoEncoderConfig,
+    clone: (c: Any) => {
+      const out: Any = { codec: c.codec, width: c.width, height: c.height };
+      for (const key of [
+        'displayWidth',
+        'displayHeight',
+        'bitrate',
+        'framerate',
+        'hardwareAcceleration',
+        'alpha',
+        'scalabilityMode',
+        'bitrateMode',
+        'latencyMode',
+        'contentHint',
+      ]) {
+        if (c[key] !== undefined) out[key] = c[key];
+      }
+      if (c.avc) out.avc = { ...c.avc };
+      if (c.hevc) out.hevc = { ...c.hevc };
+      return out;
+    },
+    supported: async (c: Any) => {
+      const codec = hostVideoEncoderCodec(c.codec);
+      if (
+        !codec ||
+        c.width > LARGEST ||
+        c.height > LARGEST ||
+        c.width * c.height > LARGEST_AREA ||
+        c.hardwareAcceleration === 'prefer-hardware' ||
+        c.alpha === 'keep' ||
+        c.bitrateMode === 'quantizer' ||
+        (c.scalabilityMode !== undefined && !SCALABILITY[c.scalabilityMode]) ||
+        (c.framerate !== undefined && !(c.framerate > 0))
+      ) {
+        return false;
+      }
+      return (await ask('supports', { kind: 'video-encoder', codec })) === true;
+    },
+    open: (c: Any) => {
+      const codec = hostVideoEncoderCodec(c.codec);
+      const framerate = Math.min(1000, c.framerate ?? 30);
+      const bitrate = Math.min(
+        1e9,
+        c.bitrate ?? Math.max(200000, Math.round(c.width * c.height * 3)),
+      );
+      // each frame by the number it was handed to the host under, which
+      // its chunk comes back with
+      const items = new Map<number, Any>();
+      let next = 0;
+      let told = false;
+      return hostImpl(
+        {
+          kind: 'video-encoder',
+          codec,
+          width: c.width,
+          height: c.height,
+          bitrate,
+          framerate,
+          layers: SCALABILITY[c.scalabilityMode] ?? 1,
+        },
+        (said: Any, run: Any) => {
+          const index = Number(said.index);
+          const item = items.get(index) ?? run;
+          items.delete(index);
+          const metadata: Any = {};
+          if (!told && item) {
+            told = true;
+            const decoderConfig: Any = {
+              codec: c.codec,
+              codedWidth: c.width,
+              codedHeight: c.height,
+              displayAspectWidth: c.displayWidth ?? c.width,
+              displayAspectHeight: c.displayHeight ?? c.height,
+              colorSpace: codedSpace(item.parts),
+            };
+            decoderConfig.rotation = Number(item.parts.rotation) || 0;
+            decoderConfig.flip = !!item.parts.flip;
+            metadata.decoderConfig = decoderConfig;
+          }
+          if (c.scalabilityMode !== undefined) {
+            metadata.svc = { temporalLayerId: Number(said.layer) || 0 };
+          }
+          return {
+            chunk: {
+              what: 'EncodedVideoChunk',
+              type: said.key ? 'key' : 'delta',
+              timestamp: item?.parts.timestamp ?? 0,
+              duration: item ? item.parts.duration : null,
+              data: bytesOfBase64(said.data),
+            },
+            metadata,
+          };
+        },
+        (id: number, run: number, item: Any) => {
+          const index = next++;
+          items.set(index, item);
+          const p = item.parts;
+          call(
+            'codec',
+            'encode',
+            id,
+            run,
+            JSON.stringify({
+              format: p.resFormat,
+              width: p.resWidth,
+              height: p.resHeight,
+              layout: p.layout,
+              visible: p.visible,
+              key: item.key,
+              index,
+              data: base64OfBytes(p.data),
+            }),
+          );
+        },
+      );
+    },
+    output: (out: Any) => [data.make(out.chunk), out.metadata],
+    drop: () => {},
+  });
+  Object.defineProperty(VideoEncoder.prototype, 'encode', {
+    value: function encode(this: Any, frame: Any, options: Any = undefined) {
+      const s = slotOf(this, 'VideoEncoder');
+      const where = "Failed to execute 'encode' on 'VideoEncoder'";
+      if (arguments.length < 1) {
+        throw new TypeError(
+          `${where}: 1 argument required, but only 0 present.`,
+        );
+      }
+      if (!isObject(frame) || !data.serializable(frame)) {
+        throw fail(where, "parameter 1 is not of type 'VideoFrame'.");
+      }
+      const opts = dictionary(options, where, 'VideoEncoderEncodeOptions');
+      const keyFrame = !!opts.keyFrame;
+      let parts: Any;
+      try {
+        parts = data.partsOf(frame);
+      } catch {
+        // WebCodecs 6.5, step 1: a frame closed is no frame
+        throw fail(where, 'The frame has been closed.');
+      }
+      if (parts.what !== 'VideoFrame') {
+        throw fail(where, "parameter 1 is not of type 'VideoFrame'.");
+      }
+      if (s.state !== 'configured') {
+        throw new DOMException(
+          `${where}: Cannot call 'encode' on ${s.state === 'closed' ? 'a closed' : 'an unconfigured'} codec.`,
+          'InvalidStateError',
+        );
+      }
+      const orientation = `${Number(parts.rotation) || 0}/${!!parts.flip}`;
+      if (s.orientation === null || s.orientation === undefined) {
+        s.orientation = orientation;
+      } else if (s.orientation !== orientation) {
+        throw new DOMException(
+          `${where}: The frame's orientation is not the first frame's since configure().`,
+          'DataError',
+        );
+      }
+      // the frame's clone: its resource is never written, so its parts
+      // hold what it shows now whatever is done with the frame
+      s.queueSize += 1;
+      s.queue.push(() => {
+        const epoch = s.epoch;
+        s.queueSize -= 1;
+        scheduleDequeue(s);
+        const ran = (async () => {
+          if (!s.impl) return;
+          await s.impl.run({ parts, key: keyFrame }, (out: Any) =>
+            tellOutput(s, epoch, out),
+          );
+        })();
+        busyWith(s, ran, epoch);
+      });
+      processQueue(s);
+    },
+    writable: true,
+    enumerable: true,
+    configurable: true,
+  });
+
+  return { interfaces: { AudioDecoder, VideoDecoder, VideoEncoder } };
 }
