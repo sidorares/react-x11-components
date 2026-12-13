@@ -8291,6 +8291,10 @@ connection meets that first.
   its track is silent with nothing failing. A node is kept by what it is
   connected to (`inputs`), never by its context, since a page makes one a
   note.
+  A context is its document's: a frame window's own constructor notes the
+  document it was made for (`constructingIn`), and **anything new a context
+  is asked checks `live` first**, which closes a context whose document is
+  no longer fully active and says so to nobody.
 - **WebCodecs' data is bytes in the page's realm, and a frame's bytes are a
   resource its clones share** (`webcodecs.ts`): `VideoFrame`, `AudioData`
   and the chunks validate, lay out, convert and copy themselves there, with

@@ -19560,6 +19560,10 @@ export function installDom(
     'EventSource',
     'MessageChannel',
     'BroadcastChannel',
+    // its audio contexts are its document's, which a frame taken out
+    // closes (`webaudio.ts`'s `live`)
+    'AudioContext',
+    'OfflineAudioContext',
   ]);
   /** The document a frame window's own constructor is making something
    *  for: what its `WebSocket` and its `EventSource` make resolves its URL
@@ -19567,8 +19571,9 @@ export function installDom(
    *  WebSocket constructor's step 2, whatwg/websockets#46; HTML 9.2.2), not
    *  the realm's under it, and the ports its `MessageChannel` makes and its
    *  `BroadcastChannel`s are that document's, so they stop once it is no
-   *  longer fully active (HTML 9.4.4, 9.5.1). Null outside one
-   *  (`windowConstructor`). */
+   *  longer fully active (HTML 9.4.4, 9.5.1), as its audio contexts are,
+   *  whose methods reject once it is not (Web Audio 1, 1.1.2). Null outside
+   *  one (`windowConstructor`). */
   let constructingIn: Any = null;
   /** The constructors a frame's window has its own of (`windowConstructor`),
    *  as they were before any page code ran. Taken with `realmGlobals`. */
@@ -19577,6 +19582,8 @@ export function installDom(
     'EventSource',
     'MessageChannel',
     'BroadcastChannel',
+    'AudioContext',
+    'OfflineAudioContext',
   ];
   let basedConstructors: [string, Any][] = [];
   /** `Ctor` as a frame window's own: the realm's, made with `docOf()` as the
@@ -64199,6 +64206,8 @@ export function installDom(
       workletRegistered: (worklet: Any, name: string) =>
         !!worklets?.registered(worklet, name),
       MessageChannel,
+      owner: () => constructingIn,
+      active: (doc: Any) => activeToTheTop(doc),
     });
     for (const name of Object.getOwnPropertyNames(audio)) {
       define(name, audio[name]);
