@@ -9793,6 +9793,19 @@ export class HtmlViewNode extends Node {
     const cascade = this._cascade;
     if (!tree || !cascade) return;
     let moved: Set<Element> | null = null;
+    // and the element itself, where a page sought one of its own: what a
+    // read takes from its box — an inset, a size — is where layout put it
+    // (`_usedBox`), so a seek of an animation of `left` read the left it
+    // had before (not a script's animation, which a frame lays out; a page
+    // reads its style as it runs, and a layout at each read would cost
+    // what the frames save)
+    if (this._timeline.sought(element)) {
+      const kept = this._styleOf(element);
+      const now = kept && this._styledNow(element);
+      if (kept && now && laidOutDiffers(kept, now)) {
+        (moved ??= new Set()).add(element);
+      }
+    }
     for (
       let at = flatParentOf(element);
       at && isElement(at);
