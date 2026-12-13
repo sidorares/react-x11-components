@@ -8459,7 +8459,13 @@ connection meets that first.
   `_sessionArea`**, never `storage.session()`. `document.cookie`
   and `cookieStore` are the `cookie` op, which names the document's
   address — **held to the realm's origin in the host**, since a page can
-  set anything the facade reads off a document. A service worker's
+  set anything the facade reads off a document.
+  An `about:blank` or `about:srcdoc` document's address is its creator's
+  there, and a top-level one's site for cookies is its creator's too
+  (`DomHost.top`), which a request says to the network
+  (`FetchRequest.site`), since the fetcher's page is the window's own
+  `about:blank`: **anything new that calls the fetch seam goes through
+  `_fetchSeam`**, or a window `window.open("")` made asks as of no site. A service worker's
   `cookieStore` is the same op over the jar its network keeps
   (`HtmlServiceWorkerNetwork.cookies`), asked across its thread and slept
   on, and held to its registration's origin again by the registry

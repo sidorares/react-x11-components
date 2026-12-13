@@ -717,6 +717,53 @@ test("a frame's request carries the frame's Origin and Referer, and its own orig
   ]);
 });
 
+test("a request's site for cookies is the one it says, where its page is a top-level about:blank whose creator's it is", async () => {
+  const jar = new CookieJar();
+  jar.store(
+    'https://app.example/',
+    [
+      'plain=1; Path=/',
+      'lax=1; Path=/; SameSite=Lax',
+      'strict=1; Path=/; SameSite=Strict',
+    ],
+    { http: true, sameSite: true, topLevel: true },
+  );
+  const seen: string[] = [];
+  const network = new HtmlNetwork({
+    cookies: jar,
+    fetch: async (url, init) => {
+      seen.push(init.headers.cookie ?? '-');
+      return {
+        url,
+        status: 200,
+        statusText: 'OK',
+        redirected: false,
+        headers: new Headers(),
+        body: null,
+      };
+    },
+  });
+  const signal = new AbortController().signal;
+  const ask = (site?: string) =>
+    network.fetcher('about:blank')(
+      {
+        url: 'https://app.example/data',
+        method: 'GET',
+        headers: [],
+        body: null,
+        credentials: 'include',
+        client: 'https://app.example/page',
+        ...(site ? { site } : {}),
+      },
+      signal,
+    );
+  // the window's page is `about:blank`, of no site, and its host says its
+  // creator's (`DomHost.top`)
+  await ask();
+  await ask('https://app.example/page');
+  assert.deepEqual(seen, ['plain=1', 'plain=1; lax=1; strict=1']);
+});
+
 test("a page's request is answered from a response kept for another query where its No-Vary-Search says the query does not vary it", async (t) => {
   const seen: string[] = [];
   const server = createServer((req, res) => {
