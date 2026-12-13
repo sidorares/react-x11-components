@@ -1183,6 +1183,49 @@ test("a VideoFrame of another origin's image is refused by every way to one, and
     `,
   );
   assert.equal(await seen(own, 'own'), 'RGBA 4');
+  await cleanup();
+  // a page that has the facade's taint check miss the image — instanceof
+  // answers no at one of its calls, each in turn, so that one of them is
+  // the check's — gets a frame of nothing, or none: the host hands over no
+  // pixels of another origin's. The page's own image, fooled the same way,
+  // is read, which shows the check was got past
+  const fooled = `let asked = 0;
+    let at = 0;
+    Object.defineProperty(HTMLImageElement, Symbol.hasInstance, {
+      value: (v) => v === image ? ++asked !== at : Object.getPrototypeOf(v) === HTMLImageElement.prototype,
+    });
+    (async () => {
+      const outcomes = [];
+      for (at = 1; at <= 8; at++) {
+        asked = 0;
+        try {
+          const frame = new VideoFrame(image, { timestamp: 0 });
+          const into = new Uint8Array(frame.allocationSize({ format: 'RGBA' }));
+          await frame.copyTo(into, { format: 'RGBA' });
+          outcomes.push('frame ' + [...into].join(','));
+        } catch (e) {
+          outcomes.push(e.name);
+        }
+      }
+      console.log('fooled', outcomes.join(' '));
+    })();
+    `;
+  // the first try fails the source's own test; the second is the check's,
+  // which the page's own image goes past to be read, and another origin's
+  // to a host that hands it no pixels; the rest meet the check
+  const ownFooled = await withImage(`${APP}p.png`, fooled);
+  assert.equal(
+    await seen(ownFooled, 'fooled'),
+    ['TypeError', ...Array(7).fill('frame 255,0,0,127')].join(' '),
+  );
+  await cleanup();
+  const awayFooled = await withImage(`${OTHER}p.png`, fooled);
+  assert.equal(
+    await seen(awayFooled, 'fooled'),
+    ['TypeError', 'InvalidStateError', ...Array(6).fill('SecurityError')].join(
+      ' ',
+    ),
+  );
 });
 
 test('a pattern and a bitmap carry where they came from, and creating one taints nothing', async () => {
