@@ -3824,8 +3824,9 @@ test('a javascript: link clicked in a window just opened, before anything draws 
 
 test('a window just opened, before anything draws it, is sent by the host to no javascript: URL, no download and no other target, whatever its realm asks', async () => {
   // the realm hands the host a link to follow only where it is a navigation
-  // of the window to another document; a page that talks the realm round,
-  // here by its `RegExp`, still finds the host follow nothing else
+  // of the window to another document; a page that talks each window's realm
+  // round, here by its `RegExp` and its `hasAttribute`, still finds the host
+  // follow nothing else
   const s = await scene(
     pressed(`
       const open = (href, attributes = {}) => {
@@ -3838,17 +3839,34 @@ test('a window just opened, before anything draws it, is sent by the host to no 
         w.document.body.append(a);
         return { w, a };
       };
-      const run = open("javascript:opener.postMessage('ran', '*')");
-      const test = run.w.RegExp.prototype.test;
-      run.w.RegExp.prototype.test = function (text) {
-        return String(text).startsWith('javascript:')
-          ? false
-          : test.call(this, text);
+      const fooled = (w, proto, name, swap) => {
+        const was = proto[name];
+        proto[name] = function (...args) {
+          return swap(args[0]) ?? was.apply(this, args);
+        };
+        return () => (proto[name] = was);
       };
+      // a javascript: URL the realm takes for none
+      const run = open("javascript:opener.postMessage('ran', '*')");
+      let undo = fooled(run.w, run.w.RegExp.prototype, 'test', (text) =>
+        String(text).startsWith('javascript:') ? false : undefined,
+      );
       run.a.click();
-      run.w.RegExp.prototype.test = test;
-      open('${APP}saved', { download: 'saved.html' }).a.click();
-      open('${APP}elsewhere', { target: 'elsewhere' }).a.click();
+      undo();
+      // a download the realm takes for a link
+      const saved = open('${APP}saved', { download: 'saved.html' });
+      undo = fooled(saved.w, saved.w.Element.prototype, 'hasAttribute',
+        (name) => (name === 'download' ? false : undefined),
+      );
+      saved.a.click();
+      undo();
+      // another target the realm takes for the window's own
+      const elsewhere = open('${APP}elsewhere', { target: 'elsewhere' });
+      undo = fooled(elsewhere.w, elsewhere.w.RegExp.prototype, 'test',
+        (text) => (text === 'elsewhere' ? true : undefined),
+      );
+      elsewhere.a.click();
+      undo();
       open('${APP}linked').a.click();
       console.log('clicked');
     `),
@@ -3870,11 +3888,12 @@ test('a window just opened, before anything draws it, is sent by the host to no 
     'the host was handed the javascript: URL to load',
   );
   assert.ok(!s.logs.some((l) => l.includes('heard')), 'the URL ran');
-  // a download saves, and sends no window anywhere
-  assert.ok(!s.requests.includes(`GET ${APP}saved`), 'the download was loaded');
-  // another target is a window of its own, which loads it once
   assert.ok(
-    s.requests.filter((r) => r === `GET ${APP}elsewhere`).length <= 1,
-    'the window holding the link went where it sends another',
+    !s.requests.includes(`GET ${APP}saved`),
+    "the host sent the download link's window to the file",
+  );
+  assert.ok(
+    !s.requests.includes(`GET ${APP}elsewhere`),
+    'the host sent the window holding the link where it sends another',
   );
 });
