@@ -5694,7 +5694,10 @@ each styled all of the page again. Six things are load-bearing:
   has the documents no realm is made for, and WPT's execution-timing 070 to
   075 and 101, which write into a frame that does take one and look at what
   ran before `write` returned, wait for that realm to be made as the writing
-  starts.
+  starts. Only one whose first write has a script is such a document: held
+  for a realm, markup with none was in no tree until `close`, and a page
+  that read back what it had just written, as custom-elements'
+  `test_with_window` does, found nothing.
 - **A write with no insertion point opens the realm's own document**
   (HTML 8.4.3, "document write steps"): once its parse is over, a
   `document.write` from a timer, a promise or a module's code after its
@@ -6323,7 +6326,11 @@ closes a way out a DOM binding opens by accident:
   worked out again later. **Anything new that puts a node into the tree,
   takes one out or changes an attribute goes through `_childList`, `_adopt`
   or `_changed`**, or its custom elements hear nothing of it, and a scoped
-  registry's `define()` misses the document. `:defined` is the cascade's
+  registry's `define()` misses the document; **and the op that does it is in
+  `MUTATES`**, or what the host noted waits in its log for the next op that
+  takes notes, which may be one a constructor makes after a `define()` has
+  come to the element: `frameWrite` was not, and an element written into a
+  frame was upgraded in the middle of another element's constructor. `:defined` is the cascade's
   (`isDefinedElement`), told of an upgrade as a change of `-rx-defined`, an
   attribute no element has.
 - **A form-associated custom element is told its form owner and its being
@@ -6962,7 +6969,14 @@ closes a way out a DOM binding opens by accident:
   its own metrics and the guesses.
 - **A canvas's pixels are the page realm's** (`CanvasState` in `dom.ts`),
   and the host is told what changed once a task (`markCanvas`,
-  `canvasPut`). Anything new that draws on a canvas marks the rectangle it
+  `canvasPut`). **So no pixel a page may not read ever enters the realm**:
+  the host's `image` op hands over none of another origin's
+  (`_imageClean`), and that refusal is the guard, since a page reaches
+  whatever the realm holds. A canvas's taint and an `ImageBitmap`'s are
+  kept for what HTML has a page told (a `SecurityError`, a
+  `DataCloneError`), and a bitmap's state is in a slot by the bitmap
+  (`bitmapOf`, `bitmapData`), never in a field a page reads or sets.
+  Anything new that draws on a canvas marks the rectangle it
   changed, or the browser shows the canvas as it was, and one made with
   `alpha: false` keeps what it left there translucent, where marking makes
   it opaque (`opaqueWithin`). Paths are
@@ -8378,7 +8392,12 @@ connection meets that first.
   `HtmlStorage.tell` of each change that changed something; every host
   watches the storage and hands another document's change to its realm as
   a `StorageEvent` (`__storage`). Anything new that writes an area goes
-  through `_storage`, or no other document hears of it. `document.cookie`
+  through `_storage`, or no other document hears of it. A window a page
+  opens with an opener has `sessionStorage` of its own, a copy of its
+  opener's as it opened (`WindowSlot.session`, `DomHost.copySessionShed`),
+  and a change to it is told only in that window (`HtmlStorageChange.shed`):
+  **anything new that reads or writes a session area asks
+  `_sessionArea`**, never `storage.session()`. `document.cookie`
   and `cookieStore` are the `cookie` op, which names the document's
   address — **held to the realm's origin in the host**, since a page can
   set anything the facade reads off a document. A service worker's
