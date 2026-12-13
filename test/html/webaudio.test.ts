@@ -172,6 +172,70 @@ test('a parameter’s values are floats, and a number past the largest float is 
   ]);
 });
 
+test('a processor registers the parameters its descriptors say, checked as Web Audio checks them, from a module of a blob URL', async () => {
+  // WPT's webaudio audioworklet-audioparam-range, -audioparam-iterable,
+  // audioworkletglobalscope-sample-rate, k-rate-audioworklet and
+  // audioworkletnode-constructor-no-coop-coep (Web Audio 1, 1.32.2.1)
+  const r = await said(`
+    const module = (code, type = 'application/javascript') =>
+      URL.createObjectURL(new Blob([code], { type }));
+    const ctx = new OfflineAudioContext(1, 128, 8000);
+    const made = (name, options) => { try { new AudioWorkletNode(ctx, name, options); return 'made'; } catch (e) { return e.name; } };
+    const r = [await settles(ctx.audioWorklet.addModule(module('registerProcessor("text", class {});', 'text/plain')))];
+    r.push(made('text'));
+    await ctx.audioWorklet.addModule(module(\`
+      const outcome = (what, f) => {
+        try { f(); } catch (e) { registerProcessor(what + ' ' + e.name, class {}); }
+      };
+      registerProcessor('params', class extends AudioWorkletProcessor {
+        static get parameterDescriptors() {
+          return new Set([{ name: 'gain', defaultValue: 0.5, minValue: 0, maxValue: 1, automationRate: 'k-rate' },
+            { name: 'half', maxValue: sampleRate / 2 }]);
+        }
+      });
+      outcome('range', () => registerProcessor('range', class {
+        static get parameterDescriptors() { return [{ name: 'x', defaultValue: 3, maxValue: 2 }]; } }));
+      outcome('twice', () => registerProcessor('twice', class {
+        static get parameterDescriptors() { return [{ name: 'x' }, { name: 'x' }]; } }));
+      outcome('number', () => registerProcessor('number', class {
+        static get parameterDescriptors() { return 4; } }));
+      outcome('nameless', () => registerProcessor('nameless', class {
+        static get parameterDescriptors() { return [{}]; } }));
+      outcome('arrow', () => registerProcessor('arrow', () => {}));
+      outcome('empty', () => registerProcessor('', class {}));
+      outcome('again', () => registerProcessor('params', class {}));
+    \`));
+    for (const name of ['range', 'twice', 'number', 'nameless', 'arrow']) r.push(made(name));
+    r.push(['range InvalidStateError', 'twice NotSupportedError', 'number TypeError',
+      'nameless TypeError', 'arrow TypeError', 'empty NotSupportedError', 'again NotSupportedError']
+      .map((name) => made(name)).join(' '));
+    const node = new AudioWorkletNode(ctx, 'params', { parameterData: { gain: 0.25, other: 3 } });
+    const gain = node.parameters.get('gain');
+    const half = node.parameters.get('half');
+    r.push([...node.parameters.keys()].join(' '), node.parameters.size,
+      [gain.defaultValue, gain.minValue, gain.maxValue, gain.automationRate, gain.value].join(' '),
+      [half.defaultValue, half.maxValue, half.automationRate].join(' '),
+      node.parameters[Symbol.iterator] === node.parameters.entries);
+    const memory = new WebAssembly.Memory({ shared: true, initial: 1, maximum: 1 });
+    r.push(made('params', { processorOptions: { buffer: memory.buffer } }),
+      made('params', { processorOptions: { a: [1, 'b'] } }));
+    out(r);
+  `);
+  assert.deepEqual(r, [
+    'AbortError',
+    'InvalidStateError',
+    ...Array(5).fill('InvalidStateError'),
+    'made made made made made made made',
+    'gain half',
+    2,
+    '0.5 0 1 k-rate 0.25',
+    '0 4000 a-rate',
+    true,
+    'DataCloneError',
+    'made',
+  ]);
+});
+
 test('a context’s suspend, resume and close settle before statechange tells of them, a task later', async () => {
   // WPT's webaudio audiocontext-suspend-resume-close (testAudioContext) and
   // suspend-after-construct: the promise first, then the state, then the
