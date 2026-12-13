@@ -8323,7 +8323,14 @@ connection meets that first.
   through `_storage`, or no other document hears of it. `document.cookie`
   and `cookieStore` are the `cookie` op, which names the document's
   address — **held to the realm's origin in the host**, since a page can
-  set anything the facade reads off a document.
+  set anything the facade reads off a document. A window's `cookieStore`
+  hears a `change` for each change to the cookies it can read, whoever made
+  it: its host watches the jar from the document's creation URL
+  (`CookieJar.watchFor`, which filters as a script's read does, `HttpOnly`
+  and all), and the realm dispatches each in a task of its own, before the
+  task that settles its own write's promise. **Anything new that changes a
+  jar's cookies tells its listeners through `_tell`, with what went
+  apart**, and a cookie set again as it was is no change.
 - **IndexedDB's API is the realm's, and its records are the host's**
   (`idb-engine.ts`, over `HtmlIndexedDB`: memory for the document, or the
   profile's `indexeddb.sqlite`). The realm keeps the schema, the

@@ -1599,6 +1599,50 @@ export function installDom(
       this._storageArea = storageArea;
     }
   }
+  /** A `CookieList` of a `CookieChangeEventInit` (Cookie Store API): each a
+   *  `CookieListItem` dictionary, of the members it has, frozen as the
+   *  attribute's `FrozenArray` is. */
+  const cookieList = (list: Any, what: string): Any[] => {
+    if (list === undefined) return Object.freeze([] as Any[]) as Any[];
+    if (list === null || typeof list !== 'object' || !list[Symbol.iterator]) {
+      throw new TypeError(`The '${what}' member is not a sequence.`);
+    }
+    const out: Any[] = [];
+    for (const item of list) {
+      if (item !== undefined && item !== null && typeof item !== 'object') {
+        throw new TypeError(`An item of '${what}' is not a dictionary.`);
+      }
+      const made: Any = {};
+      const name = item?.name;
+      if (name !== undefined) made.name = usv(name);
+      const value = item?.value;
+      if (value !== undefined) made.value = usv(value);
+      out.push(made);
+    }
+    return Object.freeze(out) as Any[];
+  };
+  /** `change` at a window's `cookieStore` (Cookie Store API): the cookies
+   *  set, by name and value, and those gone, by name. */
+  class CookieChangeEvent extends Event {
+    declare _changed: Any[];
+    declare _deleted: Any[];
+    constructor(type: Any, init?: Any) {
+      if (arguments.length < 1) {
+        throw new TypeError(
+          "Failed to construct 'CookieChangeEvent': 1 argument required, but only 0 present.",
+        );
+      }
+      super(type, init);
+      keptBy(this, '_changed', cookieList(init?.changed, 'changed'));
+      keptBy(this, '_deleted', cookieList(init?.deleted, 'deleted'));
+    }
+    get changed(): Any[] {
+      return this._changed;
+    }
+    get deleted(): Any[] {
+      return this._deleted;
+    }
+  }
   /** What only the user agent makes a `BeforeUnloadEvent` with: it has no
    *  constructor of a page's (HTML 7.4.2.4), but `createEvent`. */
   const UNLOADING = Symbol('beforeunload');
@@ -48398,9 +48442,13 @@ export function installDom(
   /**
    * `cookieStore` (Cookie Store API): the host's jar, as `document.cookie`
    * reads it, a cookie at a time and asynchronously, in a secure context.
-   * No `change` is told: nothing tells this realm of a cookie a response or
-   * another tab set.
+   * A window's hears a `change` for each change to the cookies it can read,
+   * whoever made it (`__cookieChange`), and each of its promises settles in
+   * a task queued after the `change` its own write queued.
    */
+  const cookieTask = (fn: () => void): void => {
+    setTimer(fn, 0, [], false);
+  };
   /** What a `CookieInit` a deletion makes says of itself, which no page's
    *  can. */
   const DELETING = Symbol('deleting');
@@ -48430,7 +48478,8 @@ export function installDom(
           url,
           name === undefined ? '' : JSON.stringify(name),
         );
-        ok(JSON.parse(str(list) || '[]'));
+        const found = JSON.parse(str(list) || '[]');
+        cookieTask(() => ok(found));
       });
     }
     set(nameOrInit: Any, value?: Any): Promise<void> {
@@ -48501,8 +48550,10 @@ export function installDom(
         );
         // a deletion is done whether or not there was a cookie to delete
         if (stored === true || (expires !== null && expires <= Date.now())) {
-          ok();
-        } else fail(new TypeError('The cookie was not set.'));
+          cookieTask(() => ok());
+        } else {
+          cookieTask(() => fail(new TypeError('The cookie was not set.')));
+        }
       });
     }
     delete(options: Any): Promise<void> {
@@ -48523,6 +48574,9 @@ export function installDom(
     }
   }
   handlers(CookieStore, ['change']);
+  idlAttributes(CookieChangeEvent);
+  /** This realm's `cookieStore`, which `__cookieChange` is told at. */
+  let cookieStoreOf: Any = null;
 
   /** `localStorage` and `sessionStorage`, kept by the host per origin. */
   /** Which storage a `Storage` is: the object and the proxy a page holds
@@ -60264,6 +60318,7 @@ export function installDom(
     ContentVisibilityAutoStateChangeEvent,
     StorageEvent,
     CookieStore,
+    CookieChangeEvent,
     BeforeUnloadEvent,
     PageSwapEvent,
     PageRevealEvent,
@@ -61027,7 +61082,11 @@ export function installDom(
         /^(localhost|127\.\d+\.\d+\.\d+|\[::1\])$/.test(here.hostname) ||
         here.hostname.endsWith('.localhost'))
     ) {
-      define('cookieStore', new CookieStore());
+      cookieStoreOf = new CookieStore();
+      define('cookieStore', cookieStoreOf);
+      // its `change` events, for what this document can read from its
+      // creation URL (`DomHost._cookie`'s `watch`)
+      call('cookie', 'watch', str(document.URL));
     }
   }
   const localArea = storage('local');
@@ -63993,6 +64052,9 @@ export function installDom(
       ]) {
         delete G[name];
       }
+      // `[Exposed=Window]`, as a worker's cookies change by subscription
+      // (Cookie Store API)
+      delete G.CookieChangeEvent;
       // a window's alone (`[Exposed=Window]`, Beacon 3.1)
       delete was.sendBeacon;
       const WorkerNavigator = function WorkerNavigator() {
@@ -64419,6 +64481,27 @@ export function installDom(
 
   // another document of the origin changed its storage (HTML 12.2.4): a
   // task at the window, which the document that changed it does not hear
+  // a change to the cookies this document can read, at its `cookieStore`,
+  // in a task of its own (Cookie Store API, "process cookie changes")
+  entry('__cookieChange', () => {
+    const [changedText, deletedText] = input();
+    const store = cookieStoreOf;
+    if (!store) return true;
+    const changed = (JSON.parse(str(changedText)) as [string, string][]).map(
+      ([name, value]) => ({ name, value }),
+    );
+    const deleted = (JSON.parse(str(deletedText)) as string[]).map((name) => ({
+      name,
+    }));
+    cookieTask(() => {
+      dispatch(
+        store,
+        trusted(new CookieChangeEvent('change', { changed, deleted })),
+      );
+    });
+    return true;
+  });
+
   entry('__storage', () => {
     const [kind, key, oldValue, newValue, url] = input();
     dispatch(
