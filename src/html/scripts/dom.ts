@@ -62135,6 +62135,9 @@ export function installDom(
     WritableStream,
     WritableStreamDefaultWriter,
     idbUsage: () => idbUsage(),
+    task: (fn: () => void) => {
+      setTimer(fn, 0, [], false);
+    },
   });
   storageHandles = STORAGE.handles;
   /** Whether this realm has the file system's interfaces now, where

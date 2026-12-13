@@ -8504,6 +8504,11 @@ connection meets that first.
   worker that ended holds its file for the process's life. And **the
   host's `text()` drops what is no string**, so every argument the realm
   hands the op is made a string first, or an offset comes to 0.
+  The work is done as a method is called, and what it answers settles in a
+  task (`settle`), as the spec's storage task does: settled at once, a head
+  script's chain ran before the parser had made the body. **A promise an op
+  answers is followed at once**, its outcome handed on in the task, or its
+  rejection is nobody's until then and the page is told of it.
 - **Run it on Bun too.** `test/html/scripts.test.ts` runs on Node, and
   Bun's `vm` differs in ways no probe found until the whole browser ran
   there: its `DONT_CONTEXTIFY` context drops a script's `var`s, its
