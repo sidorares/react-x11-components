@@ -6086,6 +6086,9 @@ animation frame callbacks and resize observers, which blurs it (HTML
 8.1.7.3, the focus fixup); one taken out loses it at once.
 That update asks the element itself, as the change left it, so the first
 frame after the change blurs it however late the document is redrawn.
+A focus no widget or stop has taken yet is fixed up the same way, a host its
+own `:focus` rule hides among them, and its `blur` reads the style it has
+without the focus.
 The element focused is scrolled into
 view, by the box around the document that scrolls. An element a page's
 script focuses is `:focus-visible` only where the user's last input in the
