@@ -7297,6 +7297,15 @@ closes a way out a DOM binding opens by accident:
   page may have (`_ending`), or a page that starts and ends them in a loop
   has threads without end. **Anything new that ends a thread goes through
   `end`.**
+  **A worker's global is made of the window's by taking away**: what the
+  window has that the worker's global does not is in `WINDOW_ONLY`, and its
+  `on…` handlers are cut to `WORKER_HANDLERS`, since a script tells which
+  global it is in by asking for them (`'onmessage' in self` is how WPT's
+  shared worker scripts know they are no dedicated one's). So **anything new
+  a window defines that is `[Exposed=Window]` joins `WINDOW_ONLY`**, or every
+  worker has it. Its chain is its own interface's prototype, then
+  `WorkerGlobalScope`'s, then `EventTarget`'s, straight from the global,
+  with none of the window's named properties between.
 - **A realm never holds another origin's global, or any object of that
   realm.** The facade runs in the page's realm, so a page can replace all it
   calls: `String`, `Map.prototype.get`, `WeakMap.prototype.get`. An origin
