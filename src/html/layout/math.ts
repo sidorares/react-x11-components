@@ -988,6 +988,17 @@ function layoutMathBox(
   const inner = box.width - box.horizontalExtra;
   const centred = role === 'fraction' || role === 'underover';
   settle(box, content, centred ? (inner - content.width) / 2 : 0, inner);
+  // a token's text is its own line, laid out as wide as it is, which
+  // `settle` moves nothing of: right to left, its right edge is at the
+  // content box's, the inline-start, whether the box is wider than it or it
+  // overflows the box to the left (WPT's width-height-002 and -005)
+  const room = inner - content.width;
+  if (room !== 0 && rtl(style) && (role === 'token' || role === 'operator')) {
+    const { x, y } = box;
+    translate(box, room, 0);
+    box.x = x;
+    box.y = y;
+  }
   placeOutOfFlow(box, ctx);
   const above = box.marginTop + box.borderTop + box.padTop + content.ascent;
   const below = box.height + box.marginTop + box.marginBottom - above;
