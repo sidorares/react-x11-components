@@ -16,6 +16,7 @@
 import type { AbortSignalLike } from './scripts/platform.js';
 import type { FetchRequest, FetchResponse } from './scripts/host.js';
 import type { HtmlCacheStore } from './cache-storage.js';
+import type { HtmlDocumentCookies } from './cookies.js';
 
 /** The engine, as `./scripts/runtime.ts` exports it. */
 type ScriptRuntime = typeof import('./scripts/runtime.js');
@@ -158,6 +159,9 @@ export interface HtmlServiceWorkerNetwork {
     signal: AbortSignalLike,
   ): Promise<FetchResponse>;
   readonly userAgent: string;
+  /** What a service worker's `cookieStore` reads and writes: the jar the
+   *  network sends with, or none. */
+  readonly cookies?: HtmlDocumentCookies | null;
 }
 
 /** Whether a URL is under a scope (Service Workers 1, "Scope to Registration

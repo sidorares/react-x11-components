@@ -3468,9 +3468,9 @@ until its animations are over, when it is finished.
 **A list is live, as the DOM has it.** `childNodes`, `children`,
 `getElementsByTagName`, `getElementsByClassName`, `getElementsByName`, a
 form's `elements`, a select's `options` and `selectedOptions`, a table's
-`rows` and the document's `forms`, `images`, `links` and `scripts` hold what
-the tree holds when they are read, and an attribute hands out the same list
-each time. `querySelectorAll` holds what it found. None of them is an array:
+`rows` and the document's `forms`, `images`, `links`, `anchors` and `scripts`
+hold what the tree holds when they are read, and an attribute hands out the
+same list each time. `querySelectorAll` holds what it found. None of them is an array:
 `Array.isArray` says no, `Array.prototype.slice.call` gives a plain array, and
 a `NodeList` has `forEach`, `keys`, `values` and `entries` where an
 `HTMLCollection` has only its iterator. A `<select>` itself has no indexed
@@ -3514,9 +3514,19 @@ HTML 4.13.4).
 - **Frames.** A frame's window has a registry of its own, which defines,
   upgrades and constructs in the frame's document. A custom element's
   callbacks run in whatever document it is connected in.
-- **`innerHTML`.** It upgrades what it makes in a tree of a scoped registry
-  at once, connected or not. Under the window's registry, an element is
-  upgraded as it is connected, as Chrome has it.
+- **The parser.** Past a script it waited at, and in what a script writes,
+  it constructs a custom element the page defined as it meets the start
+  tag, before what follows is parsed: the constructor sees no attributes,
+  no children and none of the document after it, its attributes come
+  after with their callbacks, and its `connectedCallback` runs before its
+  children are put in. A constructor that writes into the document, opens
+  it or closes it throws `InvalidStateError`. What a stream's later chunk
+  and a frame's document hold is upgraded once it is in.
+- **`innerHTML`.** It upgrades what it makes as it returns, wherever the
+  element's registry has its definition, connected or not and under the
+  window's registry as under a scoped one, as all four engines have it. A
+  document of no browsing context has no registry, and a template's
+  contents are upgraded as they are connected.
 - **Constructors.** A class with no definition but a scoped one constructs
   nothing, since its `super()` looks it up in the window's registry.
 - **`customelementregistry`.** An element the parser makes with the
@@ -8175,9 +8185,17 @@ containing block is outside — and one whose `overflow` scrolls is a scroll
 container (see [Scroll containers](#scroll-containers)).
 `clip` clips as `hidden` does and makes no scroll container, so it makes no
 formatting context and leaves a flex or grid item its automatic minimum;
-beside a value that scrolls, a `visible` axis is `auto` and a `clip` one
-`hidden`, though an anonymous scroll or view timeline still takes it for an
-axis the box does not scroll along.
+beside a value that scrolls, a `visible` axis is `auto`.
+A `clip` axis beside one that scrolls makes a single-axis scroll container
+(CSS Overflow 4, 3.1), as Chrome has it: `getComputedStyle` reads `clip`
+there, and nothing scrolls it on that axis — a script's `scrollTo` or
+`scrollTop`, `scrollIntoView`, the wheel and the keys — though `scrollHeight`
+still reaches its content.
+A sticky box in one sticks to the scroller outside it on that axis, the
+viewport where there is none, so a wide table's header in an `overflow-x:
+auto; overflow-y: clip` wrapper holds to the top of the page.
+An anonymous scroll or view timeline, and a snap area, take the scroller
+outside it there too.
 `clip` on one axis cuts only that one.
 `overlay`, the legacy name, is `auto`.
 `overflow-inline` and `overflow-block` are `overflow-x` and `overflow-y` by
@@ -12860,8 +12878,8 @@ a vertical line or one measured for its width.
 5's named features.**
 `anchor-position-follows-transforms` is true: an anchor drawn through a
 transform is placed against as it is drawn.
-`single-axis-scroll-container` is false, where Chrome answers true: a `clip`
-beside an axis that scrolls is `hidden` to the layout here.
+`single-axis-scroll-container` is true: a `clip` beside an axis that scrolls
+scrolls nothing on that axis, as `overflow` says above.
 `gamut-mapping` is false, as in Chrome: a colour outside sRGB is clipped a
 channel at a time.
 A name is read in any case, as Chrome reads it, and anything that is not one

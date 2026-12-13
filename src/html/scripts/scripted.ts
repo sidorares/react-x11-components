@@ -47,6 +47,7 @@ import { answeredBytes, sriMatches } from '../sri.js';
 import { originOf } from './fetch-hops.js';
 import { fireDomEvent } from '../dom-events.js';
 import { preloadCors, scriptTypeOf, tagOf } from '../dom.js';
+import type { ParserCustom } from '../dom.js';
 import type { ResourceClock, ResourceContext } from '../resource-timing.js';
 import { HTML_USER_AGENT } from '../network.js';
 import type { HtmlServiceWorkers } from '../service-workers.js';
@@ -768,6 +769,9 @@ export interface InternalHtmlProps extends HtmlProps {
   /** Host work that tells the page several things in a row, run under one
    *  watchdog (`HtmlViewProps.batched`). */
   _batched?: (fn: () => void) => void;
+  /** What constructs the page's custom elements as the parse meets their
+   *  start tags (`HtmlViewProps.parserCustom`). */
+  _parserCustom?: ParserCustom;
   /** The document's sandboxing flags (`./sandbox.ts`), which the host holds:
    *  what `<Html>` does itself that they take away — a form sent, a window a
    *  link opens, a download, `autofocus` — and that what it loads is asked for
@@ -1490,6 +1494,7 @@ export function useScriptedHtml(
     _testReport: testReport,
     _onParserBlocked: scripts._onParserBlocked,
     _batched: scripts._batched,
+    _parserCustom: scripts._parserCustom,
     _framed: scripts.framed,
     _movesHeard: movesHeard,
     ...(config.clipboard && {
