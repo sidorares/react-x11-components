@@ -6994,7 +6994,15 @@ closes a way out a DOM binding opens by accident:
   offset, and sent whole, ut2004.dev's first `clearBufferfv` was 512 MB of
   base64. Anything new with a view and an offset joins `windowed`, and an
   upload whose length WebGL 2 leaves to the image's size works it out there
-  (`imageCount`).
+  (`imageCount`). **What WebGL turns down before a driver is turned down in
+  the facade, with a GPU or none** (`vetted`): a compressed format no
+  enabled extension brought, storage of a format with no size, a type the
+  version does not take, a texture past its level's limits, a name WebGL 1
+  does not have, a read of a framebuffer with nothing where it reads. The
+  call goes no further, and `getError` hands back the first such error and
+  clears it before it asks a driver, which judges by desktop GL's rules.
+  Anything new WebGL checks before a driver goes in `vetted`, and what a
+  check reads of a call that went through is kept by `noted`.
 - **An asynchronous `XMLHttpRequest` tells what it tells in XHR's order,
   and a page's listener may end it between any two events** (`send`,
   `_receivedAll`, `_fail`). Each dispatch is followed by a check that the
