@@ -37,7 +37,7 @@ export interface Outcome {
  *  its environment; what it had written, where it did not end within `ms`. */
 export async function runTests(
   tests: string[],
-  pages: Record<string, string>,
+  pages: Record<string, string | Uint8Array>,
   ms: number,
   env: Record<string, string> = {},
 ): Promise<Outcome[]> {
@@ -46,7 +46,9 @@ export async function runTests(
     response.writeHead(body === undefined ? 404 : 200, {
       'content-type': request.url?.endsWith('.js')
         ? 'text/javascript'
-        : 'text/html',
+        : request.url?.endsWith('.ttf')
+          ? 'font/ttf'
+          : 'text/html',
     });
     response.end(body ?? '');
   });
