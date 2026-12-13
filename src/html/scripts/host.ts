@@ -168,6 +168,7 @@ import {
   ATTRIBUTE_SPACES,
   CDATA_SECTIONS,
   MADE_AS_HTML,
+  SHADOW_DISABLED,
   XML_DOCUMENTS,
   anyXmlDocuments,
   instructionSheet,
@@ -3982,6 +3983,33 @@ function treeRootOf(node: AnyNode): AnyNode {
  *  control's state. */
 const SAME_VALUE_STATEFUL = new Set(['checked', 'value', 'selected', 'open']);
 
+/** A string argument of an op, or '' for anything else. */
+const text = (v: Primitive): string => (typeof v === 'string' ? v : '');
+
+/** One op's handler (`DomHost._ops`): `this` is the host it runs on. */
+type OpHandler = (
+  this: DomHost,
+  op: string,
+  a: Primitive,
+  b: Primitive,
+  c: Primitive,
+  d: Primitive,
+) => Primitive;
+
+/** The ops' table, from entries of a name or of names that share one. */
+function opTable(
+  entries: [string | string[], OpHandler][],
+): ReadonlyMap<string, OpHandler> {
+  const table = new Map<string, OpHandler>();
+  for (const [names, handler] of entries) {
+    for (const name of typeof names === 'string' ? [names] : names) {
+      if (table.has(name)) throw new Error(`op '${name}' twice`);
+      table.set(name, handler);
+    }
+  }
+  return table;
+}
+
 export class DomHost {
   private _ids = new WeakMap<AnyNode, number>();
   private _nodes = new Map<number, AnyNode>();
@@ -5590,6 +5618,15 @@ export class DomHost {
       return media.size ? { body: false, media: [...media].join(',') } : null;
     }
     const list = made ?? [];
+    // what the parser put in a host or a shadow tree may change what a slot
+    // is assigned, signalled as a script's insertion is (`_slotsMoved`)
+    if (this._slotsWatched) {
+      const parents = new Set<AnyNode>();
+      for (const node of list) if (node.parent) parents.add(node.parent);
+      for (const parent of parents) {
+        this._slotsMoved(parent, { type: 'childList' } as HtmlChange);
+      }
+    }
     const fresh = this._custom || this._scoped ? new Set<AnyNode>(list) : null;
     let body = false;
     let next = 0;
@@ -7899,7 +7936,6 @@ export class DomHost {
     c: Primitive,
     d: Primitive,
   ): Primitive {
-    const text = (v: Primitive): string => (typeof v === 'string' ? v : '');
     // the selectedcontent updates a removal queued are done by the time the
     // page asks anything again (`_selectedPending`)
     if (this._selectedPending.size) this._selectedFlush();
@@ -7923,16 +7959,38 @@ export class DomHost {
     if (op.charCodeAt(0) === 109 && op.charCodeAt(1) === 100) {
       return this._sources().op(op, a, b);
     }
-    switch (op) {
-      // --- the tree
-      case 'info':
+    const handler = DomHost._ops.get(op);
+    if (handler === undefined) {
+      throw new DomError('NotSupportedError', `No op '${op}'.`);
+    }
+    return handler.call(this, op, a, b, c, d);
+  }
+
+  /**
+   * What each op does, by its name: `_opIn` looks the op up here. A
+   * handler a function of its own is one V8 optimizes on its own, where
+   * a `switch` of every op was too large for its optimizing compiler and
+   * compared an op's name with every case before it.
+   */
+  private static readonly _ops: ReadonlyMap<string, OpHandler> = opTable([
+    // --- the tree
+    [
+      'info',
+      function (op, a, b, c, d) {
         return this._infoOf(this._node(a));
-      case 'parent': {
+      },
+    ],
+    [
+      'parent',
+      function (op, a, b, c, d) {
         const node = this._node(a);
         return this._isDocument(node) ? 0 : this.idOf(node.parent);
-      }
-      // an event's whole path, in one answer (`event-path.ts`)
-      case 'eventPath':
+      },
+    ],
+    // an event's whole path, in one answer (`event-path.ts`)
+    [
+      'eventPath',
+      function (op, a, b, c, d) {
         return eventPath(
           this._node(a),
           b === true,
@@ -7940,51 +7998,83 @@ export class DomHost {
           (node) => this.idOf(node),
           d ? this._node(d) : null,
         );
-      // what a pointer is over and around it (`pointers.ts`), and how far
-      // up that a removal has moved it since it was last asked
-      case 'pointerChain': {
+      },
+    ],
+    // what a pointer is over and around it (`pointers.ts`), and how far
+    // up that a removal has moved it since it was last asked
+    [
+      'pointerChain',
+      function (op, a, b, c, d) {
         const chain: Element[] = [];
         let at: Element | null = b ? this._element(b) : null;
         for (; at; at = flatParentOf(at)) chain.push(at);
         this._pointerChains[a as number] = chain;
         this._pointerCut[a as number] = -1;
         return chain.map((el) => this.idOf(el)).join(',');
-      }
-      // a pointer's capture has `:hover` go with it
-      case 'pointerHover':
+      },
+    ],
+    // a pointer's capture has `:hover` go with it
+    [
+      'pointerHover',
+      function (op, a, b, c, d) {
         this._handle.hoverOn?.(a ? this._element(a) : null);
         return null;
-      case 'pointerOver': {
+      },
+    ],
+    [
+      'pointerOver',
+      function (op, a, b, c, d) {
         const cut = this._pointerCut.join(',');
         this._pointerCut = [-1, -1];
         return cut;
-      }
-      // a page came to listen for its selection's changes
-      case 'slotsHeard':
+      },
+    ],
+    // a page came to listen for its selection's changes
+    [
+      'slotsHeard',
+      function (op, a, b, c, d) {
         this._watchSlots();
         return null;
-      // the slots signalled since the last microtask asked, in order
-      case 'signalSlots': {
+      },
+    ],
+    // the slots signalled since the last microtask asked, in order
+    [
+      'signalSlots',
+      function (op, a, b, c, d) {
         const slots = this._signalSlots;
         if (!slots.length) return '';
         this._signalSlots = [];
         return slots.map((slot) => this.idOf(slot)).join(',');
-      }
-      case 'cssEventsHeard':
+      },
+    ],
+    [
+      'cssEventsHeard',
+      function (op, a, b, c, d) {
         this.cssEventsHeard = true;
         return null;
-      case 'selectionHeard':
+      },
+    ],
+    [
+      'selectionHeard',
+      function (op, a, b, c, d) {
         this._selectionHeard = true;
         this._selectionSeen = this._handle.selectionKey?.() ?? '';
         return null;
-      // a page came to listen for what a pointer's moves make
-      case 'movesHeard': {
+      },
+    ],
+    // a page came to listen for what a pointer's moves make
+    [
+      'movesHeard',
+      function (op, a, b, c, d) {
         this.movesHeard = true;
         const el = this._handle.pointerDrawn?.() ?? null;
         this._under = el;
         return el ? this.idOf(el) : 0;
-      }
-      case 'pointIn': {
+      },
+    ],
+    [
+      'pointIn',
+      function (op, a, b, c, d) {
         // a read of the layout, of what the page's script changed as well
         this.flush();
         const v = this._seams.viewport();
@@ -7995,15 +8085,25 @@ export class DomHost {
           (d as number) + v.scrollY,
         );
         return at ? `${at[0]},${at[1]}` : '';
-      }
-      // the document a node is in, and none for a document
-      case 'owner': {
+      },
+    ],
+    // the document a node is in, and none for a document
+    [
+      'owner',
+      function (op, a, b, c, d) {
         const node = this._node(a);
         return this._isDocument(node) ? 0 : this.idOf(this._ownerOf(node));
-      }
-      case 'doctype':
+      },
+    ],
+    [
+      'doctype',
+      function (op, a, b, c, d) {
         return this._doctypeOf(this._node(a)).join('\u0000');
-      case 'kids': {
+      },
+    ],
+    [
+      'kids',
+      function (op, a, b, c, d) {
         const node = this._node(a);
         if (!('children' in node) || isTemplate(node)) return '';
         const kids =
@@ -8011,43 +8111,65 @@ export class DomHost {
             ? node.children.filter((k) => k instanceof Element)
             : node.children;
         return this._handOut(kids);
-      }
-      case 'first':
-      case 'last': {
+      },
+    ],
+    [
+      ['first', 'last'],
+      function (op, a, b, c, d) {
         const node = this._node(a);
         if (!('children' in node) || !node.children.length) return 0;
         if (isTemplate(node)) return 0;
         return this.idOf(
           op === 'first' ? node.children[0] : node.children.at(-1),
         );
-      }
-      case 'next':
-      case 'prev': {
+      },
+    ],
+    [
+      ['next', 'prev'],
+      function (op, a, b, c, d) {
         let at: AnyNode | null = this._node(a);
         do {
           at = op === 'next' ? at.next : at.prev;
         } while (at && b === 'element' && !(at instanceof Element));
         return this.idOf(at);
-      }
-      // whether its shadow-including root is a document (DOM 4.4): a frame's
-      // and one a page made are documents as much as the one drawn is
-      case 'connected':
+      },
+    ],
+    // whether its shadow-including root is a document (DOM 4.4): a frame's
+    // and one a page made are documents as much as the one drawn is
+    [
+      'connected',
+      function (op, a, b, c, d) {
         return this._isDocument(shadowIncludingRoot(this._node(a)));
-      case 'contains': {
+      },
+    ],
+    [
+      'contains',
+      function (op, a, b, c, d) {
         const outer = this._node(a);
         for (let at: AnyNode | null = this._node(b); at; at = at.parent) {
           if (at === outer) return true;
         }
         return false;
-      }
-      case 'equal':
+      },
+    ],
+    [
+      'equal',
+      function (op, a, b, c, d) {
         return (
           DomUtils.getOuterHTML(this._node(a)) ===
           DomUtils.getOuterHTML(this._node(b))
         );
-      case 'position':
+      },
+    ],
+    [
+      'position',
+      function (op, a, b, c, d) {
         return this._position(this._node(a), this._node(b));
-      case 'text': {
+      },
+    ],
+    [
+      'text',
+      function (op, a, b, c, d) {
         const node = this._node(a);
         if (node instanceof Text || node instanceof Comment) return node.data;
         if (node instanceof ProcessingInstruction) return node.data;
@@ -8064,8 +8186,11 @@ export class DomHost {
           if (typeof shown === 'string') return shown;
         }
         return DomUtils.textContent(node);
-      }
-      case 'setText': {
+      },
+    ],
+    [
+      'setText',
+      function (op, a, b, c, d) {
         const node = this._node(a);
         if (node instanceof ProcessingInstruction) {
           node.data = text(b);
@@ -8078,10 +8203,13 @@ export class DomHost {
         const parent = this._parent(a);
         this._replaceAll(parent, text(b) ? [new Text(text(b))] : []);
         return null;
-      }
-      // a node made in a document — the drawn one where none is named —
-      // and an element in a namespace where one is: `~` for none
-      case 'create': {
+      },
+    ],
+    // a node made in a document — the drawn one where none is named —
+    // and an element in a namespace where one is: `~` for none
+    [
+      'create',
+      function (op, a, b, c, d) {
         let node: AnyNode;
         if (a === 'element') {
           const el = new Element(text(b), {}, []);
@@ -8108,18 +8236,24 @@ export class DomHost {
           this._owners.set(node, doc as Document);
         }
         return this.idOf(node);
-      }
-      // a custom element `createElementNS` made with a prefix, given it once
-      // its constructor has run (DOM 4.9, "create an element", 6.1.3.9): in
-      // HTML's namespace by name, as one made with a prefix is
-      case 'setPrefix': {
+      },
+    ],
+    // a custom element `createElementNS` made with a prefix, given it once
+    // its constructor has run (DOM 4.9, "create an element", 6.1.3.9): in
+    // HTML's namespace by name, as one made with a prefix is
+    [
+      'setPrefix',
+      function (op, a, b, c, d) {
         const el = this._node(a) as Element;
         el.name = `${text(b)}:${el.name.slice(el.name.indexOf(':') + 1)}`;
         el.namespace = HTML_NAMESPACE;
         MADE_AS_HTML.delete(el);
         return null;
-      }
-      case 'createDoctype': {
+      },
+    ],
+    [
+      'createDoctype',
+      function (op, a, b, c, d) {
         const name = text(a);
         const publicId = text(b);
         const systemId = text(c);
@@ -8133,22 +8267,32 @@ export class DomHost {
         const doc = d ? this._node(d) : this.document;
         if (doc !== this.document) this._owners.set(node, doc as Document);
         return this.idOf(node);
-      }
-      // an XML document, empty: what `createDocument` fills
-      case 'newXml': {
+      },
+    ],
+    // an XML document, empty: what `createDocument` fills
+    [
+      'newXml',
+      function (op, a, b, c, d) {
         const doc = new Document([]);
         this._documents.add(doc);
         markXmlDocument(doc, text(a) || 'application/xml');
         return this.idOf(doc);
-      }
-      case 'insert':
+      },
+    ],
+    [
+      'insert',
+      function (op, a, b, c, d) {
         this._insert(this._parent(a), this._node(b), c ? this._node(c) : null);
         return null;
-      // DOM 4.2.3, "move" (`moveBefore`): the node put where it goes with
-      // none of the removing and insertion steps run for it, so what it is
-      // in the top layer, its scripts, its nonce and its render-blocking
-      // stay as they were, and a custom element in it hears a move
-      case 'move':
+      },
+    ],
+    // DOM 4.2.3, "move" (`moveBefore`): the node put where it goes with
+    // none of the removing and insertion steps run for it, so what it is
+    // in the top layer, its scripts, its nonce and its render-blocking
+    // stay as they were, and a custom element in it hears a move
+    [
+      'move',
+      function (op, a, b, c, d) {
         this._moving += 1;
         try {
           this._insert(
@@ -8160,13 +8304,21 @@ export class DomHost {
           this._moving -= 1;
         }
         return null;
-      case 'replace':
+      },
+    ],
+    [
+      'replace',
+      function (op, a, b, c, d) {
         this._replace(this._parent(a), this._node(b), this._node(c));
         return null;
-      // what a parent holds replaced, as one record (DOM 4.2.6,
-      // `replaceChildren`, "replace all"): a removal and an insertion
-      // were two, which an observer told the children went and came back
-      case 'replaceChildren': {
+      },
+    ],
+    // what a parent holds replaced, as one record (DOM 4.2.6,
+    // `replaceChildren`, "replace all"): a removal and an insertion
+    // were two, which an observer told the children went and came back
+    [
+      'replaceChildren',
+      function (op, a, b, c, d) {
         const parent = this._parent(a);
         const node = b ? this._node(b) : null;
         if (node) this._validInsert(parent, node, null, false);
@@ -8179,27 +8331,36 @@ export class DomHost {
               : [node as ChildNode],
         );
         return null;
-      }
-      // a node's data changed in place, and a text split in two, as the
-      // standard has them move the ranges in them
-      case 'replaceData': {
+      },
+    ],
+    // a node's data changed in place, and a text split in two, as the
+    // standard has them move the ranges in them
+    [
+      'replaceData',
+      function (op, a, b, c, d) {
         const node = this._node(a);
         if (!(node instanceof Text || node instanceof Comment)) {
           throw new DomError('InvalidNodeTypeError', 'Not character data.');
         }
         this._replaceData(node, Number(b), Number(c), text(d));
         return null;
-      }
-      case 'splitText': {
+      },
+    ],
+    [
+      'splitText',
+      function (op, a, b, c, d) {
         const node = this._node(a);
         if (!(node instanceof Text)) {
           throw new DomError('InvalidNodeTypeError', 'Not a text.');
         }
         return this.idOf(this._splitText(node, Number(b)));
-      }
-      // a node taken into another document, out of wherever it was
-      // (`adoptNode`), and a copy of one made in it (`importNode`)
-      case 'adoptNode': {
+      },
+    ],
+    // a node taken into another document, out of wherever it was
+    // (`adoptNode`), and a copy of one made in it (`importNode`)
+    [
+      'adoptNode',
+      function (op, a, b, c, d) {
         const node = this._node(a);
         if (this._isDocument(node)) {
           throw new DomError(
@@ -8213,8 +8374,11 @@ export class DomHost {
         if (node.parent) this._take(node as ChildNode);
         this._adopt(node, this._node(b) as Document);
         return null;
-      }
-      case 'import': {
+      },
+    ],
+    [
+      'import',
+      function (op, a, b, c, d) {
         const node = this._node(a);
         if (this._isDocument(node) || node instanceof ShadowRoot) {
           throw new DomError(
@@ -8226,47 +8390,78 @@ export class DomHost {
         this._adopt(clone, this._node(c) as Document);
         if (this._custom) this._customMade(clone);
         return this.idOf(clone);
-      }
+      },
+    ],
 
-      // --- node iterators, by id: the facade's runs the filter, and the
-      // host keeps where it is, which a removal moves
-      case 'iterNew':
+    // --- node iterators, by id: the facade's runs the filter, and the
+    // host keeps where it is, which a removal moves
+    [
+      'iterNew',
+      function (op, a, b, c, d) {
         return this._iterators.make(this._node(a));
-      case 'iterDrop':
+      },
+    ],
+    [
+      'iterDrop',
+      function (op, a, b, c, d) {
         this._iterators.drop(Number(a));
         return null;
-      case 'iterGet': {
+      },
+    ],
+    [
+      'iterGet',
+      function (op, a, b, c, d) {
         const it = this._iterators.get(Number(a));
         return it
           ? `${this.idOf(it.reference.node)},${it.reference.before}`
           : '';
-      }
-      case 'iterStep': {
+      },
+    ],
+    [
+      'iterStep',
+      function (op, a, b, c, d) {
         const it = this._iterators.get(Number(a));
         return it ? this.idOf(this._iterators.step(it, b === true)) : 0;
-      }
-      case 'iterEnd': {
+      },
+    ],
+    [
+      'iterEnd',
+      function (op, a, b, c, d) {
         // the step the filter took, kept where it was accepted
         const it = this._iterators.get(Number(a));
         if (it && it.candidate && b === true) it.reference = it.candidate;
         if (it) it.candidate = null;
         return null;
-      }
+      },
+    ],
 
-      // --- ranges (`ranges.ts`), by id: the facade's `Range` holds one
-      case 'rangeNew':
+    // --- ranges (`ranges.ts`), by id: the facade's `Range` holds one
+    [
+      'rangeNew',
+      function (op, a, b, c, d) {
         return this._ranges.make(a ? this._node(a) : this.document);
-      case 'rangeDrop':
+      },
+    ],
+    [
+      'rangeDrop',
+      function (op, a, b, c, d) {
         this._ranges.drop(Number(a));
         return null;
-      case 'rangeClone': {
+      },
+    ],
+    [
+      'rangeClone',
+      function (op, a, b, c, d) {
         const r = this._ranges.get(Number(a));
         return this._ranges.add(new LiveRange(r.sc, r.so, r.ec, r.eo));
-      }
-      // where the text of a range is drawn: x, y, width and height in the
-      // document's CSS pixels a rectangle, flat, or '' where the document
-      // draws no text there (`Range.getClientRects`)
-      case 'rangeRects': {
+      },
+    ],
+    // where the text of a range is drawn: x, y, width and height in the
+    // document's CSS pixels a rectangle, flat, or '' where the document
+    // draws no text there (`Range.getClientRects`)
+    [
+      'rangeRects',
+      function (op, a, b, c, d) {
         this.flush();
         const r = this._ranges.get(Number(a));
         const rects = this._inDocument(r.sc)
@@ -8275,10 +8470,13 @@ export class DomHost {
         return rects
           ? rects.map((q) => `${q.x},${q.y},${q.width},${q.height}`).join(',')
           : '';
-      }
-      // the boundary point nearest a point of the viewport's, in CSS
-      // pixels: a node's id and an offset, or '' (`caretPositionFromPoint`)
-      case 'textAt': {
+      },
+    ],
+    // the boundary point nearest a point of the viewport's, in CSS
+    // pixels: a node's id and an offset, or '' (`caretPositionFromPoint`)
+    [
+      'textAt',
+      function (op, a, b, c, d) {
         this.flush();
         const v = this._seams.viewport();
         const x = Number(a);
@@ -8291,12 +8489,15 @@ export class DomHost {
         if (caret) return `${this.idOf(caret.node)},${caret.offset}`;
         const at = this._handle.textPointAt?.(px, py);
         return at ? `${this.idOf(at.node)},${at.offset}` : '';
-      }
-      // the page's custom highlights (`CSS.highlights`), as JSON: each one's
-      // name, priority and ranges — a live range by its id, a static one by
-      // its two points — drawn at the next flush; or, with a document's
-      // id, a frame's window's, drawn in the frame
-      case 'highlights': {
+      },
+    ],
+    // the page's custom highlights (`CSS.highlights`), as JSON: each one's
+    // name, priority and ranges — a live range by its id, a static one by
+    // its two points — drawn at the next flush; or, with a document's
+    // id, a frame's window's, drawn in the frame
+    [
+      'highlights',
+      function (op, a, b, c, d) {
         const doc = b ? (this._node(b) as Document) : this.document;
         const spec = JSON.parse(text(a)) as HighlightSpec[];
         if (spec.length) this._highlightSpecs.set(doc, spec);
@@ -8304,12 +8505,18 @@ export class DomHost {
           this._highlightSpecs.set(doc, []);
         } else this._highlightSpecs.delete(doc);
         return null;
-      }
-      case 'rangeGet': {
+      },
+    ],
+    [
+      'rangeGet',
+      function (op, a, b, c, d) {
         const r = this._ranges.get(Number(a));
         return `${this.idOf(r.sc)},${r.so},${this.idOf(r.ec)},${r.eo}`;
-      }
-      case 'rangeSet':
+      },
+    ],
+    [
+      'rangeSet',
+      function (op, a, b, c, d) {
         this._ranges.set(
           this._ranges.get(Number(a)),
           this._node(b),
@@ -8317,12 +8524,20 @@ export class DomHost {
           d === true,
         );
         return null;
-      // a selection's composed range (Selection API): made as a range is,
-      // and set by its two points, which may be in different trees
-      case 'rangeComposed':
+      },
+    ],
+    // a selection's composed range (Selection API): made as a range is,
+    // and set by its two points, which may be in different trees
+    [
+      'rangeComposed',
+      function (op, a, b, c, d) {
         this._ranges.get(Number(a)).composed = true;
         return null;
-      case 'rangeSetComposed': {
+      },
+    ],
+    [
+      'rangeSetComposed',
+      function (op, a, b, c, d) {
         const [sc, so, ec, eo, leader] = JSON.parse(text(b)) as number[];
         this._ranges.setComposed(
           this._ranges.get(Number(a)),
@@ -8333,17 +8548,24 @@ export class DomHost {
           leader ? this._ranges.get(leader) : null,
         );
         return null;
-      }
-      // where one boundary point is from another in shadow-including tree
-      // order, in any trees of a document: -1, 0 or 1
-      case 'pointOrder':
+      },
+    ],
+    // where one boundary point is from another in shadow-including tree
+    // order, in any trees of a document: -1, 0 or 1
+    [
+      'pointOrder',
+      function (op, a, b, c, d) {
         return composedCompare(
           this._node(a),
           Number(b) || 0,
           this._node(c),
           Number(d) || 0,
         );
-      case 'rangeBeside': {
+      },
+    ],
+    [
+      'rangeBeside',
+      function (op, a, b, c, d) {
         const how = text(c);
         this._ranges.setBeside(
           this._ranges.get(Number(a)),
@@ -8352,87 +8574,149 @@ export class DomHost {
           how.endsWith('After'),
         );
         return null;
-      }
-      case 'rangeSelect': {
+      },
+    ],
+    [
+      'rangeSelect',
+      function (op, a, b, c, d) {
         const r = this._ranges.get(Number(a));
         if (c === true) this._ranges.selectNodeContents(r, this._node(b));
         else this._ranges.selectNode(r, this._node(b));
         return null;
-      }
-      case 'rangeCollapse':
+      },
+    ],
+    [
+      'rangeCollapse',
+      function (op, a, b, c, d) {
         this._ranges.collapse(this._ranges.get(Number(a)), b === true);
         return null;
-      case 'rangeCompare':
+      },
+    ],
+    [
+      'rangeCompare',
+      function (op, a, b, c, d) {
         return this._ranges.compare(
           this._ranges.get(Number(a)),
           Number(b),
           this._ranges.get(Number(c)),
         );
-      case 'rangeCommon':
+      },
+    ],
+    [
+      'rangeCommon',
+      function (op, a, b, c, d) {
         return this.idOf(
           this._ranges.commonAncestor(this._ranges.get(Number(a))),
         );
-      case 'rangeDelete':
+      },
+    ],
+    [
+      'rangeDelete',
+      function (op, a, b, c, d) {
         this._ranges.deleteContents(this._ranges.get(Number(a)));
         return null;
-      case 'rangeContents':
+      },
+    ],
+    [
+      'rangeContents',
+      function (op, a, b, c, d) {
         return this.idOf(
           this._ranges.contents(this._ranges.get(Number(a)), b === true),
         );
-      case 'rangeInsert':
+      },
+    ],
+    [
+      'rangeInsert',
+      function (op, a, b, c, d) {
         this._ranges.insertNode(
           this._ranges.get(Number(a)),
           this._node(b) as ChildNode,
         );
         return null;
-      case 'rangeSurround':
+      },
+    ],
+    [
+      'rangeSurround',
+      function (op, a, b, c, d) {
         this._ranges.surround(
           this._ranges.get(Number(a)),
           this._node(b) as ChildNode,
         );
         return null;
-      case 'rangeText':
+      },
+    ],
+    [
+      'rangeText',
+      function (op, a, b, c, d) {
         return this._ranges.text(this._ranges.get(Number(a)));
-      case 'rangePoint':
+      },
+    ],
+    [
+      'rangePoint',
+      function (op, a, b, c, d) {
         return this._ranges.point(
           this._ranges.get(Number(a)),
           this._node(b),
           Number(c),
           d === true,
         );
-      case 'rangeIntersects':
+      },
+    ],
+    [
+      'rangeIntersects',
+      function (op, a, b, c, d) {
         return this._ranges.intersects(
           this._ranges.get(Number(a)),
           this._node(b),
         );
-      case 'remove': {
+      },
+    ],
+    [
+      'remove',
+      function (op, a, b, c, d) {
         const node = this._node(a) as ChildNode;
         if (node.parent) this._take(node);
         return null;
-      }
-      // `script.async`: forced on in a script a script made, until it is
-      // set (HTML 4.12.1)
-      case 'scriptForceAsync':
+      },
+    ],
+    // `script.async`: forced on in a script a script made, until it is
+    // set (HTML 4.12.1)
+    [
+      'scriptForceAsync',
+      function (op, a, b, c, d) {
         return this._forceAsync.get(this._element(a)) === true;
-      case 'scriptAsyncSet': {
+      },
+    ],
+    [
+      'scriptAsyncSet',
+      function (op, a, b, c, d) {
         const el = this._element(a);
         if (this._forceAsync.has(el)) this._forceAsync.set(el, false);
         return null;
-      }
-      // a script's text as a Trusted Types sink set it (`SCRIPT_TEXTS`)
-      case 'scriptText': {
+      },
+    ],
+    // a script's text as a Trusted Types sink set it (`SCRIPT_TEXTS`)
+    [
+      'scriptText',
+      function (op, a, b, c, d) {
         setScriptText(this._element(a), text(b));
         return null;
-      }
-      case 'clone': {
+      },
+    ],
+    [
+      'clone',
+      function (op, a, b, c, d) {
         const node = this._node(a);
         const clone = this._clone(node, !!b);
         if (this._custom && !this._inTemplate(node)) this._customMade(clone);
         return this.idOf(clone);
-      }
+      },
+    ],
 
-      // --- attributes
-      case 'attr': {
+    // --- attributes
+    [
+      'attr',
+      function (op, a, b, c, d) {
         const el = this._element(a);
         const name = text(b);
         if (name === 'checked' && this._isDirtyBox(el)) {
@@ -8445,8 +8729,11 @@ export class DomHost {
           if (kept !== undefined) return kept;
         }
         return el.attribs[name] ?? null;
-      }
-      case 'attrs': {
+      },
+    ],
+    [
+      'attrs',
+      function (op, a, b, c, d) {
         const el = this._element(a);
         const names = Object.keys(el.attribs);
         const kept = el.name === 'option' ? selectedDefault(el) : undefined;
@@ -8460,8 +8747,11 @@ export class DomHost {
         const listed = names.filter((n) => n !== 'checked');
         if (this._checkedDefaults.get(el) !== null) listed.push('checked');
         return listed.join('\u0000');
-      }
-      case 'setAttr': {
+      },
+    ],
+    [
+      'setAttr',
+      function (op, a, b, c, d) {
         const el = this._element(a);
         const name = text(b);
         if (name === 'checked' && this._isDirtyBox(el)) {
@@ -8498,16 +8788,19 @@ export class DomHost {
           this._frameIn(el);
         }
         return null;
-      }
-      // the namespace `setAttributeNS` gives an attribute, which no prefix
-      // around it need say, for what a selector reads of it
-      // the scripts `createContextualFragment` parsed, which run as they
-      // are put in a document as a parser's would not (DOM's Range,
-      // "unmark all scripts in fragment as already started"); a parser in
-      // its fragment scripting mode leaves their `async` forced on
-      // (whatwg/html#13079), so an external one runs as soon as it can, in
-      // no order with the rest (HTML 4.12.1.1)
-      case 'scriptsUnstarted': {
+      },
+    ],
+    // the namespace `setAttributeNS` gives an attribute, which no prefix
+    // around it need say, for what a selector reads of it
+    // the scripts `createContextualFragment` parsed, which run as they
+    // are put in a document as a parser's would not (DOM's Range,
+    // "unmark all scripts in fragment as already started"); a parser in
+    // its fragment scripting mode leaves their `async` forced on
+    // (whatwg/html#13079), so an external one runs as soon as it can, in
+    // no order with the rest (HTML 4.12.1.1)
+    [
+      'scriptsUnstarted',
+      function (op, a, b, c, d) {
         const at = this._node(a);
         const kids = 'children' in at ? at.children : [];
         for (const el of DomUtils.findAll(
@@ -8519,18 +8812,28 @@ export class DomHost {
           if (!this._forceAsync.has(el)) this._forceAsync.set(el, true);
         }
         return null;
-      }
-      // the namespace of an attribute, as its `Attr` answers it
-      case 'attrNamespace':
+      },
+    ],
+    // the namespace of an attribute, as its `Attr` answers it
+    [
+      'attrNamespace',
+      function (op, a, b, c, d) {
         return attributeNamespaceOf(this._element(a), text(b)) ?? '';
-      case 'attrSpace': {
+      },
+    ],
+    [
+      'attrSpace',
+      function (op, a, b, c, d) {
         const el = this._element(a);
         let spaces = ATTRIBUTE_SPACES.get(el);
         if (!spaces) ATTRIBUTE_SPACES.set(el, (spaces = new Map()));
         spaces.set(text(b), text(c));
         return null;
-      }
-      case 'delAttr': {
+      },
+    ],
+    [
+      'delAttr',
+      function (op, a, b, c, d) {
         const el = this._element(a);
         const name = text(b);
         if (name === 'checked' && this._isDirtyBox(el)) {
@@ -8556,34 +8859,64 @@ export class DomHost {
           }
         }
         return null;
-      }
-      case 'style':
+      },
+    ],
+    [
+      'style',
+      function (op, a, b, c, d) {
         return declarationValue(this._inlineStyle(this._element(a)), text(b));
-      case 'stylePriority':
+      },
+    ],
+    [
+      'stylePriority',
+      function (op, a, b, c, d) {
         return declarationPriority(
           this._inlineStyle(this._element(a)),
           text(b),
         );
-      case 'styleNames':
+      },
+    ],
+    [
+      'styleNames',
+      function (op, a, b, c, d) {
         return declarationNames(this._inlineStyle(this._element(a)));
-      // `style.cssText`, serialized as CSSOM serializes a block, each
-      // declaration ended: CodeMirror appends `visibility: hidden` to it
-      case 'styleText':
+      },
+    ],
+    // `style.cssText`, serialized as CSSOM serializes a block, each
+    // declaration ended: CodeMirror appends `visibility: hidden` to it
+    [
+      'styleText',
+      function (op, a, b, c, d) {
         return declarationText(this._inlineStyle(this._element(a)));
-      // an element's nonce, and one a script sets without its attribute
-      case 'nonce': {
+      },
+    ],
+    // an element's nonce, and one a script sets without its attribute
+    [
+      'nonce',
+      function (op, a, b, c, d) {
         const el = this._element(a);
         return this._nonceSlot.get(el) ?? el.attribs.nonce ?? '';
-      }
-      // a `style` CSSOM is about to write (`cssText`), which no policy
-      // holds back
-      case 'styleByCssom':
+      },
+    ],
+    // a `style` CSSOM is about to write (`cssText`), which no policy
+    // holds back
+    [
+      'styleByCssom',
+      function (op, a, b, c, d) {
         this._styleByCssom.set(this._element(a), text(b));
         return null;
-      case 'setNonce':
+      },
+    ],
+    [
+      'setNonce',
+      function (op, a, b, c, d) {
         this._nonceSlot.set(this._element(a), text(b));
         return null;
-      case 'setStyle': {
+      },
+    ],
+    [
+      'setStyle',
+      function (op, a, b, c, d) {
         const el = this._element(a);
         const oldValue = el.attribs.style ?? null;
         // a block a policy kept from being parsed holds nothing to add to
@@ -8616,16 +8949,23 @@ export class DomHost {
         if (written) this._styleByCssom.set(el, written);
         this._changed(el, 'attributes', 'style', oldValue);
         return null;
-      }
-      // the same of a rule's block, handed over as its text, which the
-      // facade writes back to the rule itself (`replaceRule`)
-      case 'blockValue':
+      },
+    ],
+    // the same of a rule's block, handed over as its text, which the
+    // facade writes back to the rule itself (`replaceRule`)
+    [
+      'blockValue',
+      function (op, a, b, c, d) {
         return c === 'font-face'
           ? faceDeclarationValue(text(a), text(b))
           : c === 'page'
             ? pageDeclarationValue(text(a), text(b))
             : declarationValue(text(a), text(b));
-      case 'blockPriority':
+      },
+    ],
+    [
+      'blockPriority',
+      function (op, a, b, c, d) {
         return c === 'font-face'
           ? ''
           : c === 'page'
@@ -8635,47 +8975,90 @@ export class DomHost {
               ? 'important'
               : ''
             : declarationPriority(text(a), text(b));
-      case 'blockNames':
+      },
+    ],
+    [
+      'blockNames',
+      function (op, a, b, c, d) {
         return b === 'font-face' || b === 'page'
           ? (b === 'page' ? pageDeclarations : faceDeclarations)(text(a))
               .map((d) => d.prop)
               .join(',')
           : declarationNames(text(a));
-      // the style fields a property sets, joined by commas, a shorthand's
-      // its longhands': what replacing an animation counts properties by
-      case 'longhands':
+      },
+    ],
+    // the style fields a property sets, joined by commas, a shorthand's
+    // its longhands': what replacing an animation counts properties by
+    [
+      'longhands',
+      function (op, a, b, c, d) {
         return fieldsOfProperty(text(a)).join(',');
-      case 'blockText':
+      },
+    ],
+    [
+      'blockText',
+      function (op, a, b, c, d) {
         return b === 'font-face' || b === 'page'
           ? serializeDeclarations(
               (b === 'page' ? pageDeclarations : faceDeclarations)(text(a)),
             )
           : declarationText(text(a));
-      case 'pageBlockSet':
+      },
+    ],
+    [
+      'pageBlockSet',
+      function (op, a, b, c, d) {
         return withPageDeclaration(text(a), text(b), text(c), d);
-      case 'faceBlockSet':
+      },
+    ],
+    [
+      'faceBlockSet',
+      function (op, a, b, c, d) {
         return withFaceDescriptor(text(a), text(b), text(c));
-      case 'blockSet':
+      },
+    ],
+    [
+      'blockSet',
+      function (op, a, b, c, d) {
         return withDeclaration(text(a), text(b), text(c), d);
-      // an `@counter-style` rule's text read as its `CSSCounterStyleRule`
-      // reads it (CSS Counter Styles 3, 9): its name and its descriptors,
-      // each serialized, or null where its name is no counter style's
-      // an `@font-feature-values` rule's parts, as JSON, or null where it
-      // is no rule (`feature-values-rule.ts`)
-      case 'featureValues': {
+      },
+    ],
+    // an `@counter-style` rule's text read as its `CSSCounterStyleRule`
+    // reads it (CSS Counter Styles 3, 9): its name and its descriptors,
+    // each serialized, or null where its name is no counter style's
+    // an `@font-feature-values` rule's parts, as JSON, or null where it
+    // is no rule (`feature-values-rule.ts`)
+    [
+      'featureValues',
+      function (op, a, b, c, d) {
         const parts = featureValuesParts(text(a));
         return parts === null ? null : JSON.stringify(parts);
-      }
-      // a rule's text from its parts, as the CSSOM serializes it
-      case 'featureValuesText':
+      },
+    ],
+    // a rule's text from its parts, as the CSSOM serializes it
+    [
+      'featureValuesText',
+      function (op, a, b, c, d) {
         return featureValuesText(JSON.parse(text(a)) as FeatureValuesParts);
-      // a prelude's families as a list serializes them, or null
-      case 'featureValuesFamilies':
+      },
+    ],
+    // a prelude's families as a list serializes them, or null
+    [
+      'featureValuesFamilies',
+      function (op, a, b, c, d) {
         return featureValuesFamilies(text(a));
-      // whether a feature type takes as many numbers
-      case 'featureValuesCount':
+      },
+    ],
+    // whether a feature type takes as many numbers
+    [
+      'featureValuesCount',
+      function (op, a, b, c, d) {
         return featureValuesCount(text(a), Number(b));
-      case 'counterStyle': {
+      },
+    ],
+    [
+      'counterStyle',
+      function (op, a, b, c, d) {
         const rule = text(a);
         const open = rule.indexOf('{');
         const close = rule.lastIndexOf('}');
@@ -8687,20 +9070,35 @@ export class DomHost {
           ),
         );
         return parts === null ? null : JSON.stringify(parts);
-      }
-      // a descriptor's value as its grammar takes it, serialized, or null
-      case 'counterStyleValue':
+      },
+    ],
+    // a descriptor's value as its grammar takes it, serialized, or null
+    [
+      'counterStyleValue',
+      function (op, a, b, c, d) {
         return counterStyleDescriptorText(text(a), text(b));
-      case 'counterStyleName':
+      },
+    ],
+    [
+      'counterStyleName',
+      function (op, a, b, c, d) {
         return counterStyleNameAllowed(text(a));
-      // whether descriptors make a rule its system can count with
-      case 'counterStyleWorks':
+      },
+    ],
+    // whether descriptors make a rule its system can count with
+    [
+      'counterStyleWorks',
+      function (op, a, b, c, d) {
         return counterStyleDescriptorsWork(JSON.parse(text(a)));
-      // a keyframe's block, without what no keyframe takes: the animation
-      // properties but its timing function and its composition (CSS
-      // Animations 1, 3; CSS Animations 2, 4), dropped as they are read,
-      // so a shorthand takes nothing it did not declare
-      case 'keyframeBlock':
+      },
+    ],
+    // a keyframe's block, without what no keyframe takes: the animation
+    // properties but its timing function and its composition (CSS
+    // Animations 1, 3; CSS Animations 2, 4), dropped as they are read,
+    // so a shorthand takes nothing it did not declare
+    [
+      'keyframeBlock',
+      function (op, a, b, c, d) {
         return serializeDeclarations(
           declarationsIn(text(a)).filter(
             (x) =>
@@ -8708,10 +9106,14 @@ export class DomHost {
               /^animation-(?:timing-function|composition)$/.test(x.prop),
           ),
         );
+      },
+    ],
 
-      // --- shadow trees, which `<Html>` draws: one attached builds the
-      // document again at the next flush, as a new tree to draw
-      case 'attachShadow': {
+    // --- shadow trees, which `<Html>` draws: one attached builds the
+    // document again at the next flush, as a new tree to draw
+    [
+      'attachShadow',
+      function (op, a, b, c, d) {
         const host = this._element(a);
         const mode = b === 'closed' ? 'closed' : 'open';
         const current = shadowRootOf(host);
@@ -8744,24 +9146,37 @@ export class DomHost {
         }
         this._tell(host, { type: 'shadowRoot', target: host });
         return this.idOf(root);
-      }
-      // an open root, or a closed one where the element's own internals ask
-      case 'shadowRoot': {
+      },
+    ],
+    // an open root, or a closed one where the element's own internals ask
+    [
+      'shadowRoot',
+      function (op, a, b, c, d) {
         const root = shadowRootOf(this._element(a));
         return root && (root.mode === 'open' || b === true)
           ? this.idOf(root)
           : 0;
-      }
-      case 'shadowHost':
+      },
+    ],
+    [
+      'shadowHost',
+      function (op, a, b, c, d) {
         return this.idOf((this._node(a) as ShadowRoot).host);
-      // a shadow root's `clonable` and `serializable`
-      case 'shadowFlags': {
+      },
+    ],
+    // a shadow root's `clonable` and `serializable`
+    [
+      'shadowFlags',
+      function (op, a, b, c, d) {
         const root = this._node(a) as ShadowRoot;
         return `${root.clonable ? 1 : 0}${root.serializable ? 1 : 0}${root.slotAssignment === 'manual' ? 1 : 0}`;
-      }
-      // `slot.assign(...nodes)`: the slot's manually assigned nodes, which
-      // a root whose slot assignment is manual draws (HTML 4.12.4)
-      case 'assignSlot': {
+      },
+    ],
+    // `slot.assign(...nodes)`: the slot's manually assigned nodes, which
+    // a root whose slot assignment is manual draws (HTML 4.12.4)
+    [
+      'assignSlot',
+      function (op, a, b, c, d) {
         const slot = this._element(a);
         const nodes = text(b)
           ? text(b)
@@ -8772,19 +9187,36 @@ export class DomHost {
         assignToSlot(slot, nodes);
         this._slotsMoved(slot);
         for (const was of before) if (was) this._slotsMoved(was);
+        // and drawn: the flat tree of each host whose slot it moved is
+        // another, which no node's place says, so its boxes are built again
+        // as for a shadow tree attached, where its fallback stayed drawn
+        const hosts = new Set<Element>();
+        for (const at of [slot, ...before]) {
+          const host = at ? shadowRootAround(at)?.host : null;
+          if (host) hosts.add(host);
+        }
+        for (const host of hosts) {
+          this._tell(host, { type: 'shadowRoot', target: host });
+        }
         return null;
-      }
-      // the slot a node is assigned to (DOM 4.2.2.3), where its tree is
-      // open, or whatever its tree where the flat tree is asked for
-      case 'assignedSlot': {
+      },
+    ],
+    // the slot a node is assigned to (DOM 4.2.2.3), where its tree is
+    // open, or whatever its tree where the flat tree is asked for
+    [
+      'assignedSlot',
+      function (op, a, b, c, d) {
         const slot = assignedSlot(this._node(a) as ChildNode);
         if (!slot) return 0;
         if (b !== true && shadowRootAround(slot)?.mode !== 'open') return 0;
         return this.idOf(slot);
-      }
-      // what a slot is assigned, its own children for a fallback where it
-      // is asked to flatten, and the slots in that, theirs
-      case 'assignedNodes': {
+      },
+    ],
+    // what a slot is assigned, its own children for a fallback where it
+    // is asked to flatten, and the slots in that, theirs
+    [
+      'assignedNodes',
+      function (op, a, b, c, d) {
         const out: ChildNode[] = [];
         const add = (slot: Element, flatten: boolean): void => {
           const root = shadowRootAround(slot);
@@ -8803,36 +9235,54 @@ export class DomHost {
         };
         add(this._element(a), b === true);
         return out.map((n) => this.idOf(n)).join(',');
-      }
-      case 'shadowMode':
+      },
+    ],
+    [
+      'shadowMode',
+      function (op, a, b, c, d) {
         return (this._node(a) as ShadowRoot).mode;
-      case 'shadowDelegates':
+      },
+    ],
+    [
+      'shadowDelegates',
+      function (op, a, b, c, d) {
         return (this._node(a) as ShadowRoot).delegatesFocus;
-      // whether an element is a focusable area of itself (HTML 6.6.2):
-      // what a host that delegates its focus hands it to, and what a
-      // dialog's focusing steps look for in it. One that is not rendered is
-      // none, as `hidden` makes it, or a closed dialog around it: 2 for one
-      // Tab reaches too, which is all a dialog's steps take, 1 for one it
-      // does not, 0 for none
-      // HTML 8.1.7.3, the focus fixup: what had the focus and lost what
-      // took it for it, where it is no focusable area now — one disabled,
-      // hidden or no longer focusable — to be blurred
-      // — or one whose stop still has it, since what the report of stops
-      // says comes with a render of `<Html>`, which a frame does not wait
-      // for: asked of the stop's element now, a frame finds it as the change
-      // left it, wherever the render is
-      case 'focusFixup': {
+      },
+    ],
+    // whether an element is a focusable area of itself (HTML 6.6.2):
+    // what a host that delegates its focus hands it to, and what a
+    // dialog's focusing steps look for in it. One that is not rendered is
+    // none, as `hidden` makes it, or a closed dialog around it: 2 for one
+    // Tab reaches too, which is all a dialog's steps take, 1 for one it
+    // does not, 0 for none
+    // HTML 8.1.7.3, the focus fixup: what had the focus and lost what
+    // took it for it, where it is no focusable area now — one disabled,
+    // hidden or no longer focusable — to be blurred
+    // — or one whose stop still has it, since what the report of stops
+    // says comes with a render of `<Html>`, which a frame does not wait
+    // for: asked of the stop's element now, a frame finds it as the change
+    // left it, wherever the render is
+    [
+      'focusFixup',
+      function (op, a, b, c, d) {
         const el =
           this._handle.focusLost?.() ?? this._handle.focusHeld?.() ?? null;
         if (!el || this._ownerOf(el) !== this.document) return 0;
         return this._focusableArea(el, false) === 0 ? this.idOf(el) : 0;
-      }
-      case 'focusable':
+      },
+    ],
+    [
+      'focusable',
+      function (op, a, b, c, d) {
         return this._focusableArea(this._element(a), true);
-      // a dialog's focusing steps put an end to autofocus in the top-level
-      // document of their own origin (HTML 4.11.4.2): its candidates go,
-      // and its autofocus processed flag is set
-      case 'autofocusProcessed': {
+      },
+    ],
+    // a dialog's focusing steps put an end to autofocus in the top-level
+    // document of their own origin (HTML 4.11.4.2): its candidates go,
+    // and its autofocus processed flag is set
+    [
+      'autofocusProcessed',
+      function (op, a, b, c, d) {
         let top: DomHost = this;
         while (top.frameParent) top = top.frameParent;
         if (top !== this && top.origin !== this.origin) return null;
@@ -8840,19 +9290,30 @@ export class DomHost {
         top._autofocus = [];
         setAutofocusProcessed(top.document);
         return null;
-      }
-      // a declarative root whose registry is null, which the page's
-      // registries are kept by
-      case 'shadowRegistryNull':
+      },
+    ],
+    // a declarative root whose registry is null, which the page's
+    // registries are kept by
+    [
+      'shadowRegistryNull',
+      function (op, a, b, c, d) {
         return (this._node(a) as ShadowRoot).registryNull;
-      // whether the parser has made an element or a root of no registry
-      case 'registriesParsedNull':
+      },
+    ],
+    // whether the parser has made an element or a root of no registry
+    [
+      'registriesParsedNull',
+      function (op, a, b, c, d) {
         return parsedNullRegistries();
-      // whether an element has no registry where its parent would give it
-      // one: the parser wrote it with `customelementregistry` (true), or
-      // it is a top element of a template's contents, whose document has
-      // none (HTML 4.12.3) until it is adopted ('template')
-      case 'elementRegistryNull': {
+      },
+    ],
+    // whether an element has no registry where its parent would give it
+    // one: the parser wrote it with `customelementregistry` (true), or
+    // it is a top element of a template's contents, whose document has
+    // none (HTML 4.12.3) until it is adopted ('template')
+    [
+      'elementRegistryNull',
+      function (op, a, b, c, d) {
         const el = this._element(a);
         if (parsedWithNullRegistry(el)) return true;
         const parent = el.parent;
@@ -8860,14 +9321,17 @@ export class DomHost {
           (parent !== null && CONTENT_FRAGMENTS.has(parent))
           ? 'template'
           : false;
-      }
+      },
+    ],
 
-      // --- custom elements (`_custom…`)
-      // a name defined, local name `b` (its own, or the element an `is`
-      // extends), and the elements in document `c`, where one is named, it
-      // upgrades, in shadow-including tree order (HTML 4.13.4, `define()`,
-      // "upgrade particular elements within a document")
-      case 'ceDefine': {
+    // --- custom elements (`_custom…`)
+    // a name defined, local name `b` (its own, or the element an `is`
+    // extends), and the elements in document `c`, where one is named, it
+    // upgrades, in shadow-including tree order (HTML 4.13.4, `define()`,
+    // "upgrade particular elements within a document")
+    [
+      'ceDefine',
+      function (op, a, b, c, d) {
         const name = text(a);
         const local = text(b);
         (this._custom ??= { names: new Set(), log: [] }).names.add(name);
@@ -8884,25 +9348,35 @@ export class DomHost {
             found.push(this.idOf(el));
         });
         return found.join(',');
-      }
-      // the elements in a node that may be custom elements, for
-      // `customElements.upgrade()`
-      case 'ceCandidates': {
+      },
+    ],
+    // the elements in a node that may be custom elements, for
+    // `customElements.upgrade()`
+    [
+      'ceCandidates',
+      function (op, a, b, c, d) {
         const found: number[] = [];
         if (!this._custom) return '';
         this._customWalk(this._node(a), (el) => {
           if (this._customCandidate(el)) found.push(this.idOf(el));
         });
         return found.join(',');
-      }
-      // what was connected from now on, for the scoped registries the page
-      // gives nodes (`_scoped`)
-      case 'ceScoped':
+      },
+    ],
+    // what was connected from now on, for the scoped registries the page
+    // gives nodes (`_scoped`)
+    [
+      'ceScoped',
+      function (op, a, b, c, d) {
         this._scoped ??= [];
         return null;
-      // the elements and the shadow roots in a node, itself first, in
-      // shadow-including tree order: what a scoped registry's may be among
-      case 'ceTree': {
+      },
+    ],
+    // the elements and the shadow roots in a node, itself first, in
+    // shadow-including tree order: what a scoped registry's may be among
+    [
+      'ceTree',
+      function (op, a, b, c, d) {
         const found: number[] = [];
         this._customWalk(this._node(a), (el) => {
           found.push(this.idOf(el));
@@ -8910,10 +9384,13 @@ export class DomHost {
           if (root) found.push(this.idOf(root));
         });
         return found.join(',');
-      }
-      // what happened to them since the last time, as JSON: what was
-      // connected first, then what happened to the custom elements
-      case 'ceTake': {
+      },
+    ],
+    // what happened to them since the last time, as JSON: what was
+    // connected first, then what happened to the custom elements
+    [
+      'ceTake',
+      function (op, a, b, c, d) {
         const custom = this._custom;
         const scoped = this._scoped;
         if (!custom?.log.length && !scoped?.length) return '';
@@ -8921,11 +9398,14 @@ export class DomHost {
         if (custom) custom.log = [];
         if (scoped) this._scoped = [];
         return JSON.stringify(log);
-      }
-      // an element a definition made a custom element: `:defined` from now
-      // what a form-associated custom element submits: a string, entries
-      // as JSON, or null for nothing
-      case 'formValue': {
+      },
+    ],
+    // an element a definition made a custom element: `:defined` from now
+    // what a form-associated custom element submits: a string, entries
+    // as JSON, or null for nothing
+    [
+      'formValue',
+      function (op, a, b, c, d) {
         const el = this._element(a);
         const value = typeof b === 'string' ? b : null;
         setCustomFormValue(
@@ -8933,23 +9413,32 @@ export class DomHost {
           value === null ? null : c === true ? JSON.parse(value) : value,
         );
         return null;
-      }
-      // an element's `is` value (DOM 4.9): what made it a customized
-      // built-in, which a copy keeps, or the `is` it was parsed with; and
-      // the one `createElement(name, { is })` gives an element it makes
-      case 'ceIs': {
+      },
+    ],
+    // an element's `is` value (DOM 4.9): what made it a customized
+    // built-in, which a copy keeps, or the `is` it was parsed with; and
+    // the one `createElement(name, { is })` gives an element it makes
+    [
+      'ceIs',
+      function (op, a, b, c, d) {
         const el = this._element(a);
         if (typeof b === 'string') {
           setIsValue(el, b);
           return null;
         }
         return isValueOf(el) ?? null;
-      }
-      case 'ceDefined': {
+      },
+    ],
+    [
+      'ceDefined',
+      function (op, a, b, c, d) {
         const el = this._element(a);
         if (typeof c === 'string') setIsValue(el, c);
         markCustomized(el);
         if (b === true) markFormAssociated(el);
+        // a definition that disables shadow, which a declarative root the
+        // parser meets after it is refused by (HTML 13.2.6.4.4)
+        if (d === true) SHADOW_DISABLED.add(el);
         if (this._isDocument(shadowIncludingRoot(el))) {
           this._tell(el, {
             type: 'attributes',
@@ -8958,14 +9447,17 @@ export class DomHost {
           });
         }
         return null;
-      }
+      },
+    ],
 
-      // each of a list of form-associated custom elements' form owner and
-      // whether it is disabled, `owner:1` or `owner:0`, which the facade
-      // compares with what it told each callback last (HTML 4.10.17.3,
-      // "reset the form owner", and 4.13.7, `formDisabledCallback`): one op
-      // for all of them after an op that may have changed either
-      case 'faceStates': {
+    // each of a list of form-associated custom elements' form owner and
+    // whether it is disabled, `owner:1` or `owner:0`, which the facade
+    // compares with what it told each callback last (HTML 4.10.17.3,
+    // "reset the form owner", and 4.13.7, `formDisabledCallback`): one op
+    // for all of them after an op that may have changed either
+    [
+      'faceStates',
+      function (op, a, b, c, d) {
         const out: string[] = [];
         for (const id of text(a).split(',')) {
           const el = this._nodes.get(Number(id));
@@ -8978,13 +9470,16 @@ export class DomHost {
           out.push(`${this.idOf(owner)}:${isDisabled(el) ? 1 : 0}`);
         }
         return out.join(',');
-      }
+      },
+    ],
 
-      // a dialog `showModal()` opened (true), or `close()` closed (false):
-      // `:modal` and the top layer from now, told as a change of an
-      // attribute nothing has, which only `:modal` reads. Whether it is
-      // modal, given neither — taken out of the document, it is not.
-      case 'modal': {
+    // a dialog `showModal()` opened (true), or `close()` closed (false):
+    // `:modal` and the top layer from now, told as a change of an
+    // attribute nothing has, which only `:modal` reads. Whether it is
+    // modal, given neither — taken out of the document, it is not.
+    [
+      'modal',
+      function (op, a, b, c, d) {
         const el = this._element(a);
         if (
           typeof b === 'boolean' &&
@@ -8999,11 +9494,14 @@ export class DomHost {
           });
         }
         return isModal(el);
-      }
-      // an element made the fullscreen element or taken out (Fullscreen
-      // 2), told as a change of an attribute nothing has, which
-      // `:fullscreen` reads; given no `b`, whether it is fullscreen
-      case 'fullscreen': {
+      },
+    ],
+    // an element made the fullscreen element or taken out (Fullscreen
+    // 2), told as a change of an attribute nothing has, which
+    // `:fullscreen` reads; given no `b`, whether it is fullscreen
+    [
+      'fullscreen',
+      function (op, a, b, c, d) {
         const el = this._element(a);
         if (
           typeof b === 'boolean' &&
@@ -9018,13 +9516,16 @@ export class DomHost {
           });
         }
         return isFullscreen(el);
-      }
-      // a popover shown or hidden (HTML 6.12), told as a change of an
-      // attribute nothing has, which only `:popover-open` reads; given no
-      // `b`, whether it is showing — taken out of the document, it is not.
-      // Shown, `c` is what showed it, its implicit anchor element, if
-      // anything did
-      case 'popoverOpen': {
+      },
+    ],
+    // a popover shown or hidden (HTML 6.12), told as a change of an
+    // attribute nothing has, which only `:popover-open` reads; given no
+    // `b`, whether it is showing — taken out of the document, it is not.
+    // Shown, `c` is what showed it, its implicit anchor element, if
+    // anything did
+    [
+      'popoverOpen',
+      function (op, a, b, c, d) {
         const el = this._element(a);
         if (
           typeof b === 'boolean' &&
@@ -9043,13 +9544,16 @@ export class DomHost {
           });
         }
         return isPopoverOpen(el);
-      }
+      },
+    ],
 
-      // `document.write` from a script the parser met: the markup goes into
-      // the document after the script and after what it wrote before, as
-      // the parser would have read it there (HTML 8.4.3). Its scripts run,
-      // as a parser's do. False where no such script is running.
-      case 'write': {
+    // `document.write` from a script the parser met: the markup goes into
+    // the document after the script and after what it wrote before, as
+    // the parser would have read it there (HTML 8.4.3). Its scripts run,
+    // as a parser's do. False where no such script is running.
+    [
+      'write',
+      function (op, a, b, c, d) {
         const script = this.writing;
         // no insertion point: the facade opens the document, where nothing
         // running holds the counter (HTML 8.4.3, "document write steps")
@@ -9073,10 +9577,13 @@ export class DomHost {
         this._put(parent, kids, after.next);
         this._written.set(script, kids[kids.length - 1]);
         return true;
-      }
+      },
+    ],
 
-      // --- markup
-      case 'html': {
+    // --- markup
+    [
+      'html',
+      function (op, a, b, c, d) {
         const node = this._node(a);
         // in an XML document it is XML (DOM Parsing 2.2)
         if (anyXmlDocuments() && this._xml.has(this._ownerOf(node))) {
@@ -9094,11 +9601,14 @@ export class DomHost {
         return withIsWritten(node, () =>
           serializeHtml(node, b === true, this._htmlWriter(node)),
         );
-      }
-      // `getHTML()` (HTML 8.5.2): what a node holds, with the shadow trees
-      // it asks for written as the declarative templates that make them —
-      // the serializable ones where `b`, and those `c` lists
-      case 'getHTML': {
+      },
+    ],
+    // `getHTML()` (HTML 8.5.2): what a node holds, with the shadow trees
+    // it asks for written as the declarative templates that make them —
+    // the serializable ones where `b`, and those `c` lists
+    [
+      'getHTML',
+      function (op, a, b, c, d) {
         const node = this._node(a) as ParentNode;
         const nodes = (list: string) =>
           new Set<AnyNode>(
@@ -9112,8 +9622,11 @@ export class DomHost {
           false,
           this._htmlWriter(node),
         );
-      }
-      case 'setHtml': {
+      },
+    ],
+    [
+      'setHtml',
+      function (op, a, b, c, d) {
         const parent = this._parent(a);
         // `setHTMLUnsafe` takes declarative shadow roots, as the document's
         // parser does (HTML 8.5.1)
@@ -9130,8 +9643,11 @@ export class DomHost {
         );
         if (!this._inDocument(parent)) this._imagesMade(parent.children);
         return null;
-      }
-      case 'adjacent': {
+      },
+    ],
+    [
+      'adjacent',
+      function (op, a, b, c, d) {
         const node = this._node(a) as ChildNode;
         const where = text(b);
         const inside = where === 'afterbegin' || where === 'beforeend';
@@ -9159,12 +9675,19 @@ export class DomHost {
           throw new DomError('SyntaxError', `'${where}' is not a position.`);
         }
         return null;
-      }
-      case 'content':
+      },
+    ],
+    [
+      'content',
+      function (op, a, b, c, d) {
         return this.idOf(templateContent(this._element(a)));
+      },
+    ],
 
-      // --- selectors
-      case 'query': {
+    // --- selectors
+    [
+      'query',
+      function (op, a, b, c, d) {
         const root = this._node(a);
         const options = this._queryOptions();
         // a view transition's pseudo-element is no element, and nor is a
@@ -9194,8 +9717,11 @@ export class DomHost {
             `'${text(b)}' is not a valid selector: ${(error as Error).message}`,
           );
         }
-      }
-      case 'matches': {
+      },
+    ],
+    [
+      'matches',
+      function (op, a, b, c, d) {
         if (this._transitionSelector(text(b))) return false;
         const selector = this._withoutHighlights(text(b));
         if (selector === null) return false;
@@ -9208,15 +9734,21 @@ export class DomHost {
             `'${text(b)}' is not a valid selector.`,
           );
         }
-      }
-      case 'parsedForm': {
+      },
+    ],
+    [
+      'parsedForm',
+      function (op, a, b, c, d) {
         const from = this._element(a);
         const form = parsedForm(from);
         return form && this._ownerOf(form) === this._ownerOf(from)
           ? this.idOf(form)
           : 0;
-      }
-      case 'closest': {
+      },
+    ],
+    [
+      'closest',
+      function (op, a, b, c, d) {
         if (this._transitionSelector(text(b))) return 0;
         const selector = this._withoutHighlights(text(b));
         if (selector === null) return 0;
@@ -9233,8 +9765,11 @@ export class DomHost {
           );
         }
         return 0;
-      }
-      case 'named':
+      },
+    ],
+    [
+      'named',
+      function (op, a, b, c, d) {
         return (
           this._namesOf((b ? this._node(b) : this.document) as Document).get(
             text(a),
@@ -9242,9 +9777,17 @@ export class DomHost {
         )
           .map((el) => this.idOf(el))
           .join(',');
-      case 'docNames':
+      },
+    ],
+    [
+      'docNames',
+      function (op, a, b, c, d) {
         return this._documentNames(this._node(a) as Document);
-      case 'byId':
+      },
+    ],
+    [
+      'byId',
+      function (op, a, b, c, d) {
         return this.idOf(
           elementsIn(
             b ? (this._node(b) as ParentNode) : this.document,
@@ -9252,7 +9795,11 @@ export class DomHost {
             true,
           )[0],
         );
-      case 'byTag': {
+      },
+    ],
+    [
+      'byTag',
+      function (op, a, b, c, d) {
         const root = this._node(a) as ParentNode;
         const xml = this._xml.has(this._ownerOf(root) as Document);
         // in an HTML document, an HTML element by the name in ASCII lower
@@ -9269,8 +9816,11 @@ export class DomHost {
           return el.name === raw && namespaceOf(el) !== HTML_NAMESPACE;
         };
         return this._handOut(elementsIn(root, matches));
-      }
-      case 'byTagNS': {
+      },
+    ],
+    [
+      'byTagNS',
+      function (op, a, b, c, d) {
         const root = this._node(a) as ParentNode;
         const ns = text(b);
         const name = text(c);
@@ -9283,12 +9833,19 @@ export class DomHost {
                 el.name.slice(el.name.indexOf(':') + 1) === name),
           ),
         );
-      }
-      // the namespace a prefix reaches at a node
-      case 'lookupNamespace':
+      },
+    ],
+    // the namespace a prefix reaches at a node
+    [
+      'lookupNamespace',
+      function (op, a, b, c, d) {
         return namespaceFor(this._node(a), text(b));
-      // XML, parsed and serialized, and XPath over the tree
-      case 'parseXml': {
+      },
+    ],
+    // XML, parsed and serialized, and XPath over the tree
+    [
+      'parseXml',
+      function (op, a, b, c, d) {
         const xml = xmlTree(text(a));
         // an `XMLHttpRequest`'s document is none at all where the markup is
         // not well-formed (XHR 3.6.9, "document response")
@@ -9308,15 +9865,26 @@ export class DomHost {
           this.inert.add(el);
         }
         return this.idOf(doc);
-      }
-      case 'serializeXml':
+      },
+    ],
+    [
+      'serializeXml',
+      function (op, a, b, c, d) {
         return serializeXml(this._node(a), {
           doctype: (node) => this._doctypeOf(node),
           cdata: (node) => CDATA_SECTIONS.has(node),
         });
-      case 'xpathPrefixes':
+      },
+    ],
+    [
+      'xpathPrefixes',
+      function (op, a, b, c, d) {
         return JSON.stringify(prefixesIn(this._xpath(text(a))));
-      case 'xpath': {
+      },
+    ],
+    [
+      'xpath',
+      function (op, a, b, c, d) {
         const { node, attr, namespaces } = JSON.parse(text(b)) as {
           node: number;
           attr: string | null;
@@ -9341,8 +9909,11 @@ export class DomHost {
               )
             : value,
         );
-      }
-      case 'byClass': {
+      },
+    ],
+    [
+      'byClass',
+      function (op, a, b, c, d) {
         const wanted = text(b)
           .split(/[\t\n\f\r ]+/)
           .filter(Boolean);
@@ -9354,13 +9925,16 @@ export class DomHost {
             return wanted.every((w) => has.includes(w));
           }),
         );
-      }
+      },
+    ],
 
-      // --- the sheets
-      // a `<style>`'s rules, where they are not the edit the page has
-      // whether a page may read a `<link>`'s rules (CSSOM 6.1, origin
-      // -clean), by where its sheet came from: null where nothing says yet
-      case 'sheetClean': {
+    // --- the sheets
+    // a `<style>`'s rules, where they are not the edit the page has
+    // whether a page may read a `<link>`'s rules (CSSOM 6.1, origin
+    // -clean), by where its sheet came from: null where nothing says yet
+    [
+      'sheetClean',
+      function (op, a, b, c, d) {
         const el = this._element(a);
         const response = this._imageDrawn(el)?.sheetResponse?.(el);
         if (!response) return null;
@@ -9370,14 +9944,20 @@ export class DomHost {
         return [...(response.through ?? []), response.url].every((url) =>
           this._ownImage(url),
         );
-      }
-      case 'sheetRules': {
+      },
+    ],
+    [
+      'sheetRules',
+      function (op, a, b, c, d) {
         const state = this._sheetOf(this._element(a));
         return state.version === b
           ? ''
           : `${state.version}\u0000${JSON.stringify(state.rules)}`;
-      }
-      case 'sheetInsert': {
+      },
+    ],
+    [
+      'sheetInsert',
+      function (op, a, b, c, d) {
         const el = this._element(a);
         const state = this._sheetOf(el);
         // one rule, and what follows it as much a syntax error as nothing
@@ -9429,11 +10009,14 @@ export class DomHost {
         state.version = this._s.sheetVersion += 1;
         this._sheetsChanged.add(el);
         return `${was}\u0000${state.version}\u0000${rules[0]}`;
-      }
-      // a `<style>`'s or a `<link>`'s sheet disabled, or let be (CSSOM
-      // 6.1.1, `disabled`): out of the cascade while it is, told as a
-      // change of an attribute nothing has, which the cascade reads
-      case 'sheetDisabled': {
+      },
+    ],
+    // a `<style>`'s or a `<link>`'s sheet disabled, or let be (CSSOM
+    // 6.1.1, `disabled`): out of the cascade while it is, told as a
+    // change of an attribute nothing has, which the cascade reads
+    [
+      'sheetDisabled',
+      function (op, a, b, c, d) {
         const el = this._element(a);
         if (setSheetDisabled(el, b === true)) {
           this._tell(el, {
@@ -9443,8 +10026,11 @@ export class DomHost {
           });
         }
         return null;
-      }
-      case 'sheetDelete': {
+      },
+    ],
+    [
+      'sheetDelete',
+      function (op, a, b, c, d) {
         const el = this._element(a);
         const state = this._sheetOf(el);
         const index = Number(b);
@@ -9460,13 +10046,16 @@ export class DomHost {
         state.version = this._s.sheetVersion += 1;
         this._sheetsChanged.add(el);
         return `${was}\u0000${state.version}`;
-      }
-      // `CSS.supports`: as `<Html>` answers an `@supports`, a condition as
-      // it is written or, where it is no condition, in parentheses
-      // a dedicated worker, started, posted to and ended: the page's side
-      // `addModule` (`worklets.ts`): the graph fetched and run on the host,
-      // and what came of it told a task after
-      case 'worklet': {
+      },
+    ],
+    // `CSS.supports`: as `<Html>` answers an `@supports`, a condition as
+    // it is written or, where it is no condition, in parentheses
+    // a dedicated worker, started, posted to and ended: the page's side
+    // `addModule` (`worklets.ts`): the graph fetched and run on the host,
+    // and what came of it told a task after
+    [
+      'worklet',
+      function (op, a, b, c, d) {
         const ask = JSON.parse(text(a)) as {
           ask: number;
           scope: number;
@@ -9509,8 +10098,11 @@ export class DomHost {
             ]);
           });
         return null;
-      }
-      case 'workerStart': {
+      },
+    ],
+    [
+      'workerStart',
+      function (op, a, b, c, d) {
         if (!this.workers) {
           throw new DomError(
             'NotSupportedError',
@@ -9591,21 +10183,40 @@ export class DomHost {
           ...(this.csp.upgrades && { upgrades: true }),
           ...(this.prohibitsMixedContent() && { mixed: true }),
         });
-      }
-      case 'workerPost':
+      },
+    ],
+    [
+      'workerPost',
+      function (op, a, b, c, d) {
         this.workers?.post(Number(a), text(b));
         return null;
-      case 'workerEnd':
+      },
+    ],
+    [
+      'workerEnd',
+      function (op, a, b, c, d) {
         this.workers?.end(Number(a));
         return null;
-      // and the worker's
-      case 'workerPostOut':
+      },
+    ],
+    // and the worker's
+    [
+      'workerPostOut',
+      function (op, a, b, c, d) {
         this.workerScope?.post(text(a));
         return null;
-      case 'workerClose':
+      },
+    ],
+    [
+      'workerClose',
+      function (op, a, b, c, d) {
         this.workerScope?.close();
         return null;
-      case 'importScript': {
+      },
+    ],
+    [
+      'importScript',
+      function (op, a, b, c, d) {
         // fetched before this returns, and run as a script of its own
         const url = text(a);
         const code = this.workerScope?.importScript(url) ?? null;
@@ -9621,17 +10232,27 @@ export class DomHost {
             !own && originOf(landed) !== this._origin(),
           ) ?? null
         );
-      }
-      case 'workerErrorOut': {
+      },
+    ],
+    [
+      'workerErrorOut',
+      function (op, a, b, c, d) {
         const [message, filename, line, column] = JSON.parse(text(a));
         this.workerScope?.error(message, filename, line, column);
         return null;
-      }
+      },
+    ],
 
-      // SPIKE: a canvas drawn on the native context
-      case 'nativeCanvas':
+    // SPIKE: a canvas drawn on the native context
+    [
+      'nativeCanvas',
+      function (op, a, b, c, d) {
         return nativeCanvasEnabled();
-      case 'nativeRun': {
+      },
+    ],
+    [
+      'nativeRun',
+      function (op, a, b, c, d) {
         const [nid, element, w, h] = text(a).split(',').map(Number);
         const n = this._native(nid);
         n.run(`${w},${h}`, text(b), text(c));
@@ -9645,21 +10266,30 @@ export class DomHost {
               listener(el, dirty);
         }
         return null;
-      }
-      // a canvas the page goes on drawing in its own realm
-      case 'nativeDrop': {
+      },
+    ],
+    // a canvas the page goes on drawing in its own realm
+    [
+      'nativeDrop',
+      function (op, a, b, c, d) {
         const nid = Number(text(a));
         this._natives.get(nid)?.dispose();
         this._natives.delete(nid);
         return null;
-      }
-      case 'nativeRead': {
+      },
+    ],
+    [
+      'nativeRead',
+      function (op, a, b, c, d) {
         const [nid, x, y, w, h] = text(a).split(',').map(Number);
         return this._native(nid).read(x, y, w, h);
-      }
-      // a canvas's pixels, the rectangle a task changed: its bitmap's
-      // size, where the rectangle is in it, and its rows as base64
-      case 'canvasPut': {
+      },
+    ],
+    // a canvas's pixels, the rectangle a task changed: its bitmap's
+    // size, where the rectangle is in it, and its rows as base64
+    [
+      'canvasPut',
+      function (op, a, b, c, d) {
         const canvas = this._element(a);
         const [width, height, x, y, w, h] = text(b).split(',').map(Number);
         if (![width, height, x, y, w, h].every(Number.isInteger)) return null;
@@ -9693,10 +10323,13 @@ export class DomHost {
         pixels.version += 1;
         for (const listener of [...this._s.canvasListeners]) listener(canvas);
         return null;
-      }
-      // a frame a WebGL context kept (`frame-store.ts`) as the canvas's
-      // pixels, moved and not copied: the canvas's size, and the number
-      case 'canvasPutFrame': {
+      },
+    ],
+    // a frame a WebGL context kept (`frame-store.ts`) as the canvas's
+    // pixels, moved and not copied: the canvas's size, and the number
+    [
+      'canvasPutFrame',
+      function (op, a, b, c, d) {
         const canvas = this._element(a);
         const frame = takeFrame(Number(c));
         if (!frame) return null;
@@ -9743,11 +10376,14 @@ export class DomHost {
           );
         }
         return null;
-      }
-      // a bitmap as a file (`toDataURL`, `toBlob`, `convertToBlob`): its
-      // size and its straight RGBA as base64, and the PNG as base64, the
-      // one type every bitmap is had as
-      case 'encodeImage': {
+      },
+    ],
+    // a bitmap as a file (`toDataURL`, `toBlob`, `convertToBlob`): its
+    // size and its straight RGBA as base64, and the PNG as base64, the
+    // one type every bitmap is had as
+    [
+      'encodeImage',
+      function (op, a, b, c, d) {
         const [width, height] = text(a).split(',').map(Number);
         if (!(width > 0 && height > 0)) return '';
         const rgba = Buffer.from(text(b), 'base64');
@@ -9756,11 +10392,14 @@ export class DomHost {
         return Buffer.from(png.buffer, png.byteOffset, png.length).toString(
           'base64',
         );
-      }
-      // a blob's image decoded for `createImageBitmap`, through the ladder
-      // a document's images are, and the page told its size and its
-      // straight RGBA, or '' where it is no image (`__imageDecoded`)
-      case 'imageDecode': {
+      },
+    ],
+    // a blob's image decoded for `createImageBitmap`, through the ladder
+    // a document's images are, and the page told its size and its
+    // straight RGBA, or '' where it is no image (`__imageDecoded`)
+    [
+      'imageDecode',
+      function (op, a, b, c, d) {
         const id = Number(a);
         const bytes = Buffer.from(text(b), 'base64');
         const tell = (size: string, data: string) => {
@@ -9787,33 +10426,46 @@ export class DomHost {
             () => tell('', ''),
           );
         return null;
-      }
-      // a colour a page names, as straight RGBA bytes
-      // a canvas's colours, read as CSS reads one (`css/color.ts`), which
-      // keeps to its grammar where ntk's reader is lenient, and closes what
-      // the end of the text leaves open
-      case 'color': {
+      },
+    ],
+    // a colour a page names, as straight RGBA bytes
+    // a canvas's colours, read as CSS reads one (`css/color.ts`), which
+    // keeps to its grammar where ntk's reader is lenient, and closes what
+    // the end of the text leaves open
+    [
+      'color',
+      function (op, a, b, c, d) {
         const rgba = rgbaOf(canvasColorValue(text(a)));
         return rgba ? rgba.map((v) => Math.round(v * 255)).join(',') : '';
-      }
-      // and in the colour space of a canvas that is no sRGB one
-      case 'colorIn': {
+      },
+    ],
+    // and in the colour space of a canvas that is no sRGB one
+    [
+      'colorIn',
+      function (op, a, b, c, d) {
         const rgba = rgbaIn(canvasColorValue(text(a)), text(b));
         return rgba ? rgba.map((v) => Math.round(v * 255)).join(',') : '';
-      }
-      // and as a canvas reads one back (HTML 4.12.5.1.6, "serialization of
-      // a color"): a legacy sRGB colour as `#rrggbb` where it is opaque and
-      // `rgba()` where it is not, any other as CSS serializes it
-      // whether a value is one a context's `filter` takes (HTML 4.12.5.1.21):
-      // a `<filter-value-list>` or `none`, and no CSS-wide keyword
-      case 'canvasFilter':
+      },
+    ],
+    // and as a canvas reads one back (HTML 4.12.5.1.6, "serialization of
+    // a color"): a legacy sRGB colour as `#rrggbb` where it is opaque and
+    // `rgba()` where it is not, any other as CSS serializes it
+    // whether a value is one a context's `filter` takes (HTML 4.12.5.1.21):
+    // a `<filter-value-list>` or `none`, and no CSS-wide keyword
+    [
+      'canvasFilter',
+      function (op, a, b, c, d) {
         return (
           parseFilter(text(a), { em: 10, rem: 16, vw: 0, vh: 0, scale: 1 }) !==
           undefined
         );
-      // how far past what a draw paints its filter reaches, as `[left, top,
-      // right, bottom]`, or '' where the filter does nothing to it
-      case 'canvasFilterOf': {
+      },
+    ],
+    // how far past what a draw paints its filter reaches, as `[left, top,
+    // right, bottom]`, or '' where the filter does nothing to it
+    [
+      'canvasFilterOf',
+      function (op, a, b, c, d) {
         const list = parseFilter(text(a), {
           em: Number(b) || 10,
           rem: 16,
@@ -9830,13 +10482,16 @@ export class DomHost {
         return JSON.stringify(
           out ? [out.left, out.top, out.right, out.bottom] : [0, 0, 0, 0],
         );
-      }
-      // a context's filter run over the pixels a draw was painted on, in a
-      // layer of their own (HTML 4.12.5.1.21): `c` is the layer's width,
-      // its height and the context's font size, which an em is of, and `d`
-      // its straight RGBA pixels as base64. Null for a list that does
-      // nothing, which leaves the layer as it is
-      case 'canvasFilterRun': {
+      },
+    ],
+    // a context's filter run over the pixels a draw was painted on, in a
+    // layer of their own (HTML 4.12.5.1.21): `c` is the layer's width,
+    // its height and the context's font size, which an em is of, and `d`
+    // its straight RGBA pixels as base64. Null for a list that does
+    // nothing, which leaves the layer as it is
+    [
+      'canvasFilterRun',
+      function (op, a, b, c, d) {
         const [width, height, em, canvasId, lx, ly, cw, ch] = text(b)
           .split(',')
           .map(Number);
@@ -9911,37 +10566,50 @@ export class DomHost {
             'base64',
           )
         );
-      }
-      case 'canvasColor': {
+      },
+    ],
+    [
+      'canvasColor',
+      function (op, a, b, c, d) {
         const value = canvasColorValue(text(a));
         const rgba = rgbaOf(value);
         if (!rgba) return '';
         const form = colorFormText(value);
         if (form) return form;
-        const [r, g, b] = rgba.slice(0, 3).map((v) => Math.round(v * 255));
+        const [r, g, blue] = rgba.slice(0, 3).map((v) => Math.round(v * 255));
         const alpha = Math.round(rgba[3] * 255);
         if (alpha >= 255) {
-          return `#${[r, g, b].map((n) => n.toString(16).padStart(2, '0')).join('')}`;
+          return `#${[r, g, blue].map((n) => n.toString(16).padStart(2, '0')).join('')}`;
         }
-        return `rgba(${r}, ${g}, ${b}, ${canvasAlpha(alpha)})`;
-      }
-      // and as a computed style serializes it (`cssomColor`), for the
-      // editing commands, which compare colours by it
-      // what numbers a property takes, as Typed OM sets one
-      // (`typed-om-numbers.ts`)
-      case 'typedNumber':
+        return `rgba(${r}, ${g}, ${blue}, ${canvasAlpha(alpha)})`;
+      },
+    ],
+    // and as a computed style serializes it (`cssomColor`), for the
+    // editing commands, which compare colours by it
+    // what numbers a property takes, as Typed OM sets one
+    // (`typed-om-numbers.ts`)
+    [
+      'typedNumber',
+      function (op, a, b, c, d) {
         return numericTaken(text(a), text(b), c === true);
-      case 'colorText': {
+      },
+    ],
+    [
+      'colorText',
+      function (op, a, b, c, d) {
         const rgba = cssColorStraight?.(text(a).trim());
         if (!rgba) return '';
-        const [r, g, b] = rgba.slice(0, 3).map((v) => Math.round(v * 255));
+        const [r, g, blue] = rgba.slice(0, 3).map((v) => Math.round(v * 255));
         const alpha = Math.round(rgba[3] * 1000) / 1000;
         return alpha >= 1
-          ? `rgb(${r}, ${g}, ${b})`
-          : `rgba(${r}, ${g}, ${b}, ${alpha})`;
-      }
+          ? `rgb(${r}, ${g}, ${blue})`
+          : `rgba(${r}, ${g}, ${blue}, ${alpha})`;
+      },
+    ],
 
-      case 'supports': {
+    [
+      'supports',
+      function (op, a, b, c, d) {
         // what a page's text leaves open ends where it ends, as a sheet's
         // does (CSS Syntax 3, 5.4.8): `selector(::details-content:hover` is
         // the selector
@@ -9966,13 +10634,16 @@ export class DomHost {
         if (answer !== null || /^\s*\(/.test(condition))
           return answer !== false;
         return supportsCondition(`(${condition})`) !== false;
-      }
-      // what is wrong with a property a page registers, CSS Properties
-      // and Values 1, 4.1's checks of its syntax and initial value: '' for
-      // nothing
-      // an `@property` rule as CSSOM reads it, its `cssText` last, or ''
-      // for one that is no rule (`property-rule.ts`)
-      case 'propertyRule': {
+      },
+    ],
+    // what is wrong with a property a page registers, CSS Properties
+    // and Values 1, 4.1's checks of its syntax and initial value: '' for
+    // nothing
+    // an `@property` rule as CSSOM reads it, its `cssText` last, or ''
+    // for one that is no rule (`property-rule.ts`)
+    [
+      'propertyRule',
+      function (op, a, b, c, d) {
         const rule = readPropertyRule(text(a));
         return rule
           ? JSON.stringify([
@@ -9983,8 +10654,11 @@ export class DomHost {
               propertyRuleText(rule),
             ])
           : '';
-      }
-      case 'propertyRegistration': {
+      },
+    ],
+    [
+      'propertyRegistration',
+      function (op, a, b, c, d) {
         const syntax = text(a);
         const initial = text(b);
         if (!validSyntax(syntax)) {
@@ -10002,11 +10676,14 @@ export class DomHost {
           return 'The initial value provided is not computationally independent.';
         }
         return '';
-      }
-      // the reader's selection where it changed since the page last heard
-      // of it or set it: its two points as ids and offsets, '' for none,
-      // and null for no change
-      case 'documentSelection': {
+      },
+    ],
+    // the reader's selection where it changed since the page last heard
+    // of it or set it: its two points as ids and offsets, '' for none,
+    // and null for no change
+    [
+      'documentSelection',
+      function (op, a, b, c, d) {
         const points = this._handle.selectionPoints?.() ?? null;
         const key = points?.key ?? '';
         if (key === this._selectionTold) return null;
@@ -10019,11 +10696,18 @@ export class DomHost {
               points.eo,
             ])
           : '';
-      }
-      case 'selectedText':
+      },
+    ],
+    [
+      'selectedText',
+      function (op, a, b, c, d) {
         return this._handle.selectedText?.() ?? null;
-      // the page's selection, drawn as the reader's is
-      case 'setDocumentSelection': {
+      },
+    ],
+    // the page's selection, drawn as the reader's is
+    [
+      'setDocumentSelection',
+      function (op, a, b, c, d) {
         // the page's changes first: a selection is made of the text the
         // document has, and a shadow tree attached in the same task holds
         // some of it
@@ -10044,15 +10728,22 @@ export class DomHost {
         // what the page set is what it has heard of
         this._selectionTold = this._handle.selectionPoints?.()?.key ?? '';
         return null;
-      }
-      // the page's selection as its live range, by its id, or 0 for none:
-      // drawn as a caret where it is collapsed, at each flush
-      case 'documentCaret':
+      },
+    ],
+    // the page's selection as its live range, by its id, or 0 for none:
+    // drawn as a caret where it is collapsed, at each flush
+    [
+      'documentCaret',
+      function (op, a, b, c, d) {
         this._caret = Number(a) || 0;
         return null;
-      // a boundary point moved through the drawn text, as `modify` moves
-      // the selection's focus
-      case 'movePoint': {
+      },
+    ],
+    // a boundary point moved through the drawn text, as `modify` moves
+    // the selection's focus
+    [
+      'movePoint',
+      function (op, a, b, c, d) {
         // the page's changes first: a `dir` it set turns a line's boundary
         this.flush();
         const unit = text(c);
@@ -10078,12 +10769,15 @@ export class DomHost {
         return moved
           ? JSON.stringify([this.idOf(moved.node), moved.offset])
           : null;
-      }
-      // the component of a registered custom property's syntax its value
-      // is of, and the items it is of, which Typed OM reifies each of by
-      // the component's type (CSS Properties and Values 1, 6.1): '' where
-      // the property is not registered, or registered as `*`
-      case 'registeredMatch': {
+      },
+    ],
+    // the component of a registered custom property's syntax its value
+    // is of, and the items it is of, which Typed OM reifies each of by
+    // the component's type (CSS Properties and Values 1, 6.1): '' where
+    // the property is not registered, or registered as `*`
+    [
+      'registeredMatch',
+      function (op, a, b, c, d) {
         this.flush();
         const el = this._element(a);
         const handle = this._drawing(el) as Partial<HandleInternals> | null;
@@ -10096,13 +10790,20 @@ export class DomHost {
               match.items,
             ])
           : '';
-      }
-      // what the page registered, as `@property` rules, told at once
-      case 'registeredProperties':
+      },
+    ],
+    // what the page registered, as `@property` rules, told at once
+    [
+      'registeredProperties',
+      function (op, a, b, c, d) {
         this._handle.setRegisteredProperties?.(text(a));
         return null;
-      // the sheets the document adopted, each its text, in order
-      case 'adopt': {
+      },
+    ],
+    // the sheets the document adopted, each its text, in order
+    [
+      'adopt',
+      function (op, a, b, c, d) {
         const sheets: unknown = JSON.parse(text(a) || '[]');
         if (Array.isArray(sheets)) {
           const texts = sheets.map((sheet) => String(sheet));
@@ -10112,10 +10813,13 @@ export class DomHost {
           this._seams.adopt?.(texts);
         }
         return null;
-      }
-      // a sheet a shadow root adopted, by the number the realm gave it:
-      // the text every root that holds it reads, each told it changed
-      case 'adoptedSheet': {
+      },
+    ],
+    // a sheet a shadow root adopted, by the number the realm gave it:
+    // the text every root that holds it reads, each told it changed
+    [
+      'adoptedSheet',
+      function (op, a, b, c, d) {
         const sheet = this._adoptedSheets.get(Number(a));
         if (!sheet) {
           this._adoptedSheets.set(Number(a), {
@@ -10129,9 +10833,12 @@ export class DomHost {
           this._tell(root.host, { type: 'shadowRoot', target: root.host });
         }
         return null;
-      }
-      // the sheets a shadow root adopted, by those numbers, in order
-      case 'adoptShadow': {
+      },
+    ],
+    // the sheets a shadow root adopted, by those numbers, in order
+    [
+      'adoptShadow',
+      function (op, a, b, c, d) {
         const root = this._node(a) as ShadowRoot;
         for (const sheet of root.adopted) sheet.roots.delete(root);
         root.adopted = text(b)
@@ -10142,47 +10849,81 @@ export class DomHost {
         for (const sheet of root.adopted) sheet.roots.add(root);
         this._tell(root.host, { type: 'shadowRoot', target: root.host });
         return null;
-      }
-      // a sheet's text as rules, for a sheet of the page's own and what a
-      // grouping rule holds
-      // a sheet's text with its `url()`s resolved against a base of its own
-      case 'cssAbsolute':
+      },
+    ],
+    // a sheet's text as rules, for a sheet of the page's own and what a
+    // grouping rule holds
+    // a sheet's text with its `url()`s resolved against a base of its own
+    [
+      'cssAbsolute',
+      function (op, a, b, c, d) {
         return absoluteUrls(text(a), text(b));
-      // whether a style rule's selectors are what the cascade takes, as it
-      // parses a sheet (`selectorList`): a rule it drops is in no `cssRules`
-      case 'selectorValid':
+      },
+    ],
+    // whether a style rule's selectors are what the cascade takes, as it
+    // parses a sheet (`selectorList`): a rule it drops is in no `cssRules`
+    [
+      'selectorValid',
+      function (op, a, b, c, d) {
         return selectorList(text(a)) !== null;
-      // a media query list's queries as CSSOM serializes them, apart
-      // (`mediaListItems`)
-      case 'mediaItems':
+      },
+    ],
+    // a media query list's queries as CSSOM serializes them, apart
+    // (`mediaListItems`)
+    [
+      'mediaItems',
+      function (op, a, b, c, d) {
         return mediaListItems(text(a)).join('\u0001');
-      // whether an `@container`'s prelude is one, as the cascade reads it
-      // (`parseContainerPrelude`): a rule it drops is in no `cssRules`
-      case 'containerPrelude':
+      },
+    ],
+    // whether an `@container`'s prelude is one, as the cascade reads it
+    // (`parseContainerPrelude`): a rule it drops is in no `cssRules`
+    [
+      'containerPrelude',
+      function (op, a, b, c, d) {
         return parseContainerPrelude(text(a)) !== null;
-      // whether a selector's `An+B`s are what CSS reads as one
-      case 'anPlusB':
+      },
+    ],
+    // whether a selector's `An+B`s are what CSS reads as one
+    [
+      'anPlusB',
+      function (op, a, b, c, d) {
         return anPlusBValid(text(a));
-      case 'cssRules': {
+      },
+    ],
+    [
+      'cssRules',
+      function (op, a, b, c, d) {
         // with `b`, one rule and nothing after it, as `insertRule` takes it
         const dropped = { any: false };
         const rules = cssRulesOf(text(a), b === true ? dropped : undefined);
         return JSON.stringify(dropped.any ? [] : rules);
-      }
-      // a block CSS Nesting reads: its own declarations, then its rules and
-      // the runs of declarations after them (`CSSNestedDeclarations`)
-      case 'blockParts':
+      },
+    ],
+    // a block CSS Nesting reads: its own declarations, then its rules and
+    // the runs of declarations after them (`CSSNestedDeclarations`)
+    [
+      'blockParts',
+      function (op, a, b, c, d) {
         return JSON.stringify(blockParts(text(a)));
-      // an `@scope` rule's start and end (`CSSScopeRule`), or null where its
-      // prelude is none; `b` where it is nested in a style rule
-      case 'scopeRule':
+      },
+    ],
+    // an `@scope` rule's start and end (`CSSScopeRule`), or null where its
+    // prelude is none; `b` where it is nested in a style rule
+    [
+      'scopeRule',
+      function (op, a, b, c, d) {
         return JSON.stringify(scopeRuleParts(text(a), b === true));
-      // the document's sheets, in tree order: its `<style>`s and the
-      // `<link>`s that are a stylesheet
-      // the `<link>` an `<?xml-stylesheet?>` before an XML document's root
-      // stands for, where it links a sheet: its `sheet` is that one's
-      // (CSSOM's LinkStyle), or ''
-      case 'instructionSheet': {
+      },
+    ],
+    // the document's sheets, in tree order: its `<style>`s and the
+    // `<link>`s that are a stylesheet
+    // the `<link>` an `<?xml-stylesheet?>` before an XML document's root
+    // stands for, where it links a sheet: its `sheet` is that one's
+    // (CSSOM's LinkStyle), or ''
+    [
+      'instructionSheet',
+      function (op, a, b, c, d) {
         const node = this._node(a);
         const doc = node.parent;
         if (!doc || doc.type !== 'root' || !this._xml.has(doc as Document)) {
@@ -10190,13 +10931,19 @@ export class DomHost {
         }
         const link = instructionSheet(doc as Document, node);
         return link ? this.idOf(link) : '';
-      }
-      // the instruction such a `<link>` stands for, its sheet's owner, or ''
-      case 'sheetInstruction': {
+      },
+    ],
+    // the instruction such a `<link>` stands for, its sheet's owner, or ''
+    [
+      'sheetInstruction',
+      function (op, a, b, c, d) {
         const instruction = sheetInstruction(this._node(a) as Element);
         return instruction ? this.idOf(instruction) : '';
-      }
-      case 'sheets': {
+      },
+    ],
+    [
+      'sheets',
+      function (op, a, b, c, d) {
         const root = a ? (this._node(a) as ParentNode) : this.document;
         return [
           ...(this._xml.has(root as Document)
@@ -10232,12 +10979,15 @@ export class DomHost {
         ]
           .map((el) => this.idOf(el))
           .join(',');
-      }
+      },
+    ],
 
-      // --- frames
-      // whether a frame's document is its initial `about:blank`: one a
-      // `javascript:` URL made is a new one, as HTML makes it
-      case 'frameInitialBlank': {
+    // --- frames
+    // whether a frame's document is its initial `about:blank`: one a
+    // `javascript:` URL made is a new one, as HTML makes it
+    [
+      'frameInitialBlank',
+      function (op, a, b, c, d) {
         const frame = this._element(a);
         const doc = this._frames.get(frame);
         const src = (frame.attribs.src ?? '').trim();
@@ -10247,59 +10997,84 @@ export class DomHost {
           !this._frameSent.has(frame) &&
           !/^javascript:/i.test(src)
         );
-      }
-      // a document's `location.ancestorOrigins`: this one's, or that of the
-      // document a frame of this realm's shows
-      case 'ancestorOrigins': {
+      },
+    ],
+    // a document's `location.ancestorOrigins`: this one's, or that of the
+    // document a frame of this realm's shows
+    [
+      'ancestorOrigins',
+      function (op, a, b, c, d) {
         const doc = a ? this._frames.get(this._element(a)) : this.document;
         return JSON.stringify(doc ? this.ancestorOriginsOf(doc) : []);
-      }
-      // a frame's navigable's name, which its window reads and sets
-      case 'frameName': {
+      },
+    ],
+    // a frame's navigable's name, which its window reads and sets
+    [
+      'frameName',
+      function (op, a, b, c, d) {
         const frame = this._element(a);
         if (b !== undefined && b !== null) {
           this._s.frameNames.set(frame, text(b));
         }
         return this.frameName(frame);
-      }
-      case 'frameDocument': {
+      },
+    ],
+    [
+      'frameDocument',
+      function (op, a, b, c, d) {
         const doc = this._frameDocument(this._element(a));
         return doc ? this.idOf(doc) : 0;
-      }
-      // whether an `<object>` or an `<embed>` holds a document it loaded,
-      // as a child navigable, asked without loading one: an image it shows
-      // is no navigable's (HTML 4.8.6, 4.8.7)
-      // a frame put in whose post-connection steps have yet to run, which
-      // holds no navigable until they do (`_connected`)
-      // (0: whether any is)
-      case 'framePending':
+      },
+    ],
+    // whether an `<object>` or an `<embed>` holds a document it loaded,
+    // as a child navigable, asked without loading one: an image it shows
+    // is no navigable's (HTML 4.8.6, 4.8.7)
+    // a frame put in whose post-connection steps have yet to run, which
+    // holds no navigable until they do (`_connected`)
+    // (0: whether any is)
+    [
+      'framePending',
+      function (op, a, b, c, d) {
         return Number(a) === 0
           ? this._framesPending.size > 0
           : this._framesPending.has(this._element(a));
-      case 'holdsDocument': {
+      },
+    ],
+    [
+      'holdsDocument',
+      function (op, a, b, c, d) {
         const doc = this._frames.get(this._element(a));
         return !!doc && !this._s.mediaTypes.get(doc)?.startsWith('image/');
-      }
-      // the referrer policy of a document of this tree's, which a frame's
-      // session reads of the one it leaves (HTML 7.2.6.5): one the realm
-      // holds already, whose `<meta>` it could read itself
-      case 'referrerPolicyOf': {
+      },
+    ],
+    // the referrer policy of a document of this tree's, which a frame's
+    // session reads of the one it leaves (HTML 7.2.6.5): one the realm
+    // holds already, whose `<meta>` it could read itself
+    [
+      'referrerPolicyOf',
+      function (op, a, b, c, d) {
         const doc = this._node(a);
         return doc instanceof Document
           ? this.referrerPolicyOfDocument(doc)
           : '';
-      }
-      case 'frameElement': {
+      },
+    ],
+    [
+      'frameElement',
+      function (op, a, b, c, d) {
         const doc = this._node(a) as Document;
         const frame = this._frameOf.get(doc);
         // of the document around this one, which is not this one's to reach
         // where it is another origin's
         if (!frame || (doc === this.document && this.foreignParent)) return 0;
         return this.idOf(frame);
-      }
-      // where a frame's document is from, read only of this one's origin: the
-      // page may set another origin's window's `location`, and not read it
-      case 'frameLocation': {
+      },
+    ],
+    // where a frame's document is from, read only of this one's origin: the
+    // page may set another origin's window's `location`, and not read it
+    [
+      'frameLocation',
+      function (op, a, b, c, d) {
         const frame = this._element(a);
         this._frameDocument(frame);
         const at = this._frameAt.get(frame) ?? 'about:blank';
@@ -10310,8 +11085,11 @@ export class DomHost {
           );
         }
         return at;
-      }
-      case 'frameNavigate': {
+      },
+    ],
+    [
+      'frameNavigate',
+      function (op, a, b, c, d) {
         const frame = this._element(a);
         // only its own origin-domain may send it a `javascript:` URL
         // (`maySend`)
@@ -10338,21 +11116,27 @@ export class DomHost {
           this.navigateFrame(frame, text(b), null, text(c), how, source);
         } else this.navigateFrameFrom(frame, text(b), null, text(c), source);
         return null;
-      }
-      // `document.domain` set (HTML 7.5.2), which makes the document of
-      // another origin-domain than the documents of its origin that did not,
-      // and of one with those of its site that set the same (`_setDomain`)
-      case 'setDomain': {
+      },
+    ],
+    // `document.domain` set (HTML 7.5.2), which makes the document of
+    // another origin-domain than the documents of its origin that did not,
+    // and of one with those of its site that set the same (`_setDomain`)
+    [
+      'setDomain',
+      function (op, a, b, c, d) {
         const doc = this._node(a);
         return doc instanceof Document
           ? this._setDomain(doc, text(b))
           : 'opaque';
-      }
-      // whether `document.open()` may run on a document of this realm's
-      // (HTML 8.4.2): where the realm whose code reached it is of its
-      // origin, not its origin-domain — this realm while its code runs, and
-      // the window around it while another realm's code reaches in
-      case 'openAllowed': {
+      },
+    ],
+    // whether `document.open()` may run on a document of this realm's
+    // (HTML 8.4.2): where the realm whose code reached it is of its
+    // origin, not its origin-domain — this realm while its code runs, and
+    // the window around it while another realm's code reaches in
+    [
+      'openAllowed',
+      function (op, a, b, c, d) {
         const doc = this._node(a);
         const entry =
           this.entries?.running === false && this.frameParent
@@ -10361,19 +11145,25 @@ export class DomHost {
         if (entry === this || !(doc instanceof Document)) return true;
         const origin = this._originOfDocument(doc);
         return origin !== 'null' && origin === entry._origin();
-      }
-      // what `document.domain` reads: the domain it was set to, else its
-      // origin's host, and '' for an opaque origin (HTML 7.5.2)
-      case 'domain': {
+      },
+    ],
+    // what `document.domain` reads: the domain it was set to, else its
+    // origin's host, and '' for an opaque origin (HTML 7.5.2)
+    [
+      'domain',
+      function (op, a, b, c, d) {
         const doc = this._node(a);
         return doc instanceof Document ? this._effectiveDomain(doc) : '';
-      }
-      // whether a `javascript:` URL may run in a document of this realm's
-      // (HTML, "navigate to a `javascript:` URL"): where it is of one
-      // origin-domain with the document that asked — the one given, else
-      // this realm's while its code runs, and the window around it while
-      // another realm's code reaches into it
-      case 'javascriptAllowed': {
+      },
+    ],
+    // whether a `javascript:` URL may run in a document of this realm's
+    // (HTML, "navigate to a `javascript:` URL"): where it is of one
+    // origin-domain with the document that asked — the one given, else
+    // this realm's while its code runs, and the window around it while
+    // another realm's code reaches into it
+    [
+      'javascriptAllowed',
+      function (op, a, b, c, d) {
         const target = this._node(a) as Document;
         const from = b
           ? (this._node(b) as Document)
@@ -10381,21 +11171,36 @@ export class DomHost {
             ? this.frameParent.document
             : this.document;
         return this._sameOriginDomain(from, target);
-      }
-      // the document a `javascript:` URL's string makes, in the place of the
-      // one a frame of this realm's shows (`navigateToJavascript`)
-      case 'frameJavascriptDocument':
+      },
+    ],
+    // the document a `javascript:` URL's string makes, in the place of the
+    // one a frame of this realm's shows (`navigateToJavascript`)
+    [
+      'frameJavascriptDocument',
+      function (op, a, b, c, d) {
         this._javascriptFrame(this._element(a), text(b));
         return null;
-      // HTML 6.6.5, the candidates flushed at a rendering step
-      case 'autofocusFlush':
+      },
+    ],
+    // HTML 6.6.5, the candidates flushed at a rendering step
+    [
+      'autofocusFlush',
+      function (op, a, b, c, d) {
         return this._autofocusFlush();
-      case 'noteTarget':
+      },
+    ],
+    [
+      'noteTarget',
+      function (op, a, b, c, d) {
         this._noteTarget();
         return null;
-      // a document's autofocus delegate (HTML, "autofocus delegate"): the
-      // first element in it with `autofocus` that is a focusable area, or 0
-      case 'autofocusDelegate': {
+      },
+    ],
+    // a document's autofocus delegate (HTML, "autofocus delegate"): the
+    // first element in it with `autofocus` that is a focusable area, or 0
+    [
+      'autofocusDelegate',
+      function (op, a, b, c, d) {
         const found = DomUtils.findOne(
           (el) =>
             el.attribs.autofocus !== undefined &&
@@ -10404,22 +11209,28 @@ export class DomHost {
           (this._node(a) as Document).children,
         );
         return found ? this.idOf(found) : 0;
-      }
-      // a frame whose `src` or `srcdoc` changed, which its `navigate` let
-      // go (`_attributeNavigation`)
-      case 'frameAttributeGo': {
+      },
+    ],
+    // a frame whose `src` or `srcdoc` changed, which its `navigate` let
+    // go (`_attributeNavigation`)
+    [
+      'frameAttributeGo',
+      function (op, a, b, c, d) {
         const frame = this._element(a);
         this._frameSent.delete(frame);
         this._loadFrame(frame, true);
         return null;
-      }
-      // whether a step to one of this frame's entries is its to take (HTML,
-      // "apply the traverse history step": whether the window that asked is
-      // "allowed by sandboxing to navigate" each it moves), where the page's
-      // realm, which keeps the joint history, says what the step moves: a
-      // sandboxed frame may move itself, and the top window only where its
-      // flags let it navigate the top — and no other window
-      case 'stepAllowed': {
+      },
+    ],
+    // whether a step to one of this frame's entries is its to take (HTML,
+    // "apply the traverse history step": whether the window that asked is
+    // "allowed by sandboxing to navigate" each it moves), where the page's
+    // realm, which keeps the joint history, says what the step moves: a
+    // sandboxed frame may move itself, and the top window only where its
+    // flags let it navigate the top — and no other window
+    [
+      'stepAllowed',
+      function (op, a, b, c, d) {
         const parent = this.frameParent;
         const frame = parent?._frameOf.get(this.document);
         if (!this.sandbox || !parent?.entries || !frame) return true;
@@ -10442,19 +11253,25 @@ export class DomHost {
           }
         }
         return true;
-      }
-      // whether the document goes for the next one its window shows, rather
-      // than with its frame taken out of the page: a top-level one always
-      case 'replacedInPlace': {
+      },
+    ],
+    // whether the document goes for the next one its window shows, rather
+    // than with its frame taken out of the page: a top-level one always
+    [
+      'replacedInPlace',
+      function (op, a, b, c, d) {
         const parent = this.frameParent;
         if (!parent) return true;
         const frame = parent._frameOf.get(this.document);
         return !!frame && documentHolding(frame) !== null;
-      }
-      // a frame's address changed by its own history, with no navigation:
-      // never to or from another origin, since what the address says is what
-      // `frameDocument` hands a page a document by
-      case 'setFrameLocation': {
+      },
+    ],
+    // a frame's address changed by its own history, with no navigation:
+    // never to or from another origin, since what the address says is what
+    // `frameDocument` hands a page a document by
+    [
+      'setFrameLocation',
+      function (op, a, b, c, d) {
         const frame = this._element(a);
         const at = this._frameAt.get(frame) ?? 'about:blank';
         const to = text(b);
@@ -10475,25 +11292,35 @@ export class DomHost {
         }
         this._frameAt.set(frame, to);
         return null;
-      }
-      // a frame document's viewport, its window's `innerWidth`
-      case 'frameSize': {
+      },
+    ],
+    // a frame document's viewport, its window's `innerWidth`
+    [
+      'frameSize',
+      function (op, a, b, c, d) {
         const size = this._frameSize(this._node(a) as Document);
         return `${size.width} ${size.height}`;
-      }
-      // a media query, as a frame's document in this realm answers it: at
-      // its own viewport, and not the page's
-      case 'frameMedia':
+      },
+    ],
+    // a media query, as a frame's document in this realm answers it: at
+    // its own viewport, and not the page's
+    [
+      'frameMedia',
+      function (op, a, b, c, d) {
         try {
           return this._frameMedia(this._node(a) as Document, text(b));
         } catch {
           return false;
         }
-      // the viewports the facade's rendering steps run for, by the ids of
-      // their documents — this one's, 1, and frames' in this realm — a line
-      // each: the width, the height and what its media queries are
-      // answered from (`renderingMoved`)
-      case 'rendering': {
+      },
+    ],
+    // the viewports the facade's rendering steps run for, by the ids of
+    // their documents — this one's, 1, and frames' in this realm — a line
+    // each: the width, the height and what its media queries are
+    // answered from (`renderingMoved`)
+    [
+      'rendering',
+      function (op, a, b, c, d) {
         this.flush();
         const ids = text(a).split(' ').map(Number).filter(Boolean);
         const held = this._viewportHeld();
@@ -10503,14 +11330,17 @@ export class DomHost {
         this._viewports = new Map(ids.map((id, i) => [id, keys[i]]));
         this._viewportsWoken = false;
         return keys.join('\n');
-      }
-      // the rendering update's scroll steps: the targets that scrolled
-      // since the last, this document's first and then each frame's, in the
-      // order each scrolled (CSSOM View, "run the scroll steps") — each with
-      // the snap targets its `scrollsnapchanging` tells first, where they
-      // are other than it last told (CSS Scroll Snap 2, 6.1). What scrolls
-      // as these are told waits for the next.
-      case 'scrolls': {
+      },
+    ],
+    // the rendering update's scroll steps: the targets that scrolled
+    // since the last, this document's first and then each frame's, in the
+    // order each scrolled (CSSOM View, "run the scroll steps") — each with
+    // the snap targets its `scrollsnapchanging` tells first, where they
+    // are other than it last told (CSS Scroll Snap 2, 6.1). What scrolls
+    // as these are told waits for the next.
+    [
+      'scrolls',
+      function (op, a, b, c, d) {
         const pending = this._scrollsPending;
         this._scrollsPending = [];
         const told = this._inDocOrder(
@@ -10553,12 +11383,15 @@ export class DomHost {
         }
         if (told.length) this.onScrollsTold?.(told);
         return JSON.stringify(out);
-      }
-      // the rendering update's "update animations and send events": the CSS
-      // events each document this realm runs owes, its own first and then
-      // each frame's (HTML 8.1.7.3), in the order each view has them, and
-      // the ends held for them let go (`HtmlViewNode.takeCssEvents`)
-      case 'cssEvents': {
+      },
+    ],
+    // the rendering update's "update animations and send events": the CSS
+    // events each document this realm runs owes, its own first and then
+    // each frame's (HTML 8.1.7.3), in the order each view has them, and
+    // the ends held for them let go (`HtmlViewNode.takeCssEvents`)
+    [
+      'cssEvents',
+      function (op, a, b, c, d) {
         if (!this._cssOwing.size || this.cssHeld) return '';
         const owing = this._inDocOrder(
           [...this._cssOwing].map((document) => ({ document })),
@@ -10576,18 +11409,24 @@ export class DomHost {
           }
         }
         return events.length ? JSON.stringify(events) : '';
-      }
+      },
+    ],
 
-      // --- the document
-      case 'root': {
+    // --- the document
+    [
+      'root',
+      function (op, a, b, c, d) {
         // the document asked of: this one, or one a page made of its own
         const doc = a ? (this._node(a) as ParentNode) : this.document;
         return this.idOf(
           doc.children.find((k) => k instanceof Element) ?? null,
         );
-      }
-      // a document of a page's own, out of the one drawn
-      case 'newDocument': {
+      },
+    ],
+    // a document of a page's own, out of the one drawn
+    [
+      'newDocument',
+      function (op, a, b, c, d) {
         // its `<title>` the text given, where one was
         const title =
           a === null || a === undefined
@@ -10598,8 +11437,11 @@ export class DomHost {
             `<!doctype html><html><head>${title}</head><body></body></html>`,
           ),
         );
-      }
-      case 'parseDocument': {
+      },
+    ],
+    [
+      'parseDocument',
+      function (op, a, b, c, d) {
         const doc = this._documentOf(text(a));
         // a document response's bytes were in this (XHR 3.6.9)
         if (typeof c === 'string') this._s.encodings.set(doc, c);
@@ -10613,16 +11455,27 @@ export class DomHost {
           });
         }
         return this.idOf(doc);
-      }
-      // a frame's document opened for writing: what the frame was loading
-      // goes no further, and holds no `load` of the page's
-      // what a script writes into a frame's document it opened, and its
-      // end: read by a parser of the document's own (`_frameWrite`)
-      case 'frameWrite':
+      },
+    ],
+    // a frame's document opened for writing: what the frame was loading
+    // goes no further, and holds no `load` of the page's
+    // what a script writes into a frame's document it opened, and its
+    // end: read by a parser of the document's own (`_frameWrite`)
+    [
+      'frameWrite',
+      function (op, a, b, c, d) {
         return this._frameWrite(this._node(a) as Document, text(b));
-      case 'frameClose':
+      },
+    ],
+    [
+      'frameClose',
+      function (op, a, b, c, d) {
         return this._frameClose(this._node(a) as Document);
-      case 'openDocument': {
+      },
+    ],
+    [
+      'openDocument',
+      function (op, a, b, c, d) {
         this._openParsers.delete(this._node(a) as Document);
         // in no-quirks mode until what is written says otherwise (HTML
         // 8.4.2, step 14)
@@ -10633,15 +11486,22 @@ export class DomHost {
           this._frameDone(frame);
         }
         return null;
-      }
-      // the realm's own document made again of what it wrote between
-      // `open` and `close`
-      case 'fillOwn':
+      },
+    ],
+    // the realm's own document made again of what it wrote between
+    // `open` and `close`
+    [
+      'fillOwn',
+      function (op, a, b, c, d) {
         this._fill(this.document, text(a));
         return null;
-      // a page's own document made again of what it wrote between `open`
-      // and `close`
-      case 'fillDocument': {
+      },
+    ],
+    // a page's own document made again of what it wrote between `open`
+    // and `close`
+    [
+      'fillDocument',
+      function (op, a, b, c, d) {
         const doc = this._node(a);
         if (!this._documents.has(doc as Document)) {
           throw new DomError('InvalidStateError', 'Not a document of its own.');
@@ -10650,8 +11510,11 @@ export class DomHost {
         this._fill(doc as Document, text(b));
         this._wroteFrame(doc as Document);
         return null;
-      }
-      case 'serverTiming': {
+      },
+    ],
+    [
+      'serverTiming',
+      function (op, a, b, c, d) {
         // what the response a document came in said in `Server-Timing`, for
         // its navigation entry: the page's own, or a frame's this realm
         // loaded
@@ -10661,37 +11524,54 @@ export class DomHost {
         return JSON.stringify(
           serverTimingOf(this._responseHeaders.get(doc) ?? []),
         );
-      }
-      case 'navigationTiming': {
+      },
+    ],
+    [
+      'navigationTiming',
+      function (op, a, b, c, d) {
         // what the fetch that brought the document says of itself, for its
         // navigation entry (Navigation Timing 2, 4): the page's own
         const clock =
           this._node(a) === this.document ? this.navigationTiming : null;
         const fields = clock && navigationFields(clock, this._origin());
         return fields ? JSON.stringify(fields) : '';
-      }
-      case 'deliveryType':
+      },
+    ],
+    [
+      'deliveryType',
+      function (op, a, b, c, d) {
         // how the document's own response came (Navigation Timing 2,
         // Speculation Rules): a frame's is none of this
         return this._node(a) === this.document && this.prefetched
           ? 'navigational-prefetch'
           : '';
-      case 'refreshHeader': {
+      },
+    ],
+    [
+      'refreshHeader',
+      function (op, a, b, c, d) {
         // the `Refresh` header of the response a document came in: the
         // page's own, or a frame's this realm loaded
         const doc = this._node(a);
         if (doc === this.document) return this.refresh;
         if (!(doc instanceof Document)) return null;
         return headerOf(this._responseHeaders.get(doc) ?? [], 'refresh');
-      }
-      case 'lastModified':
+      },
+    ],
+    [
+      'lastModified',
+      function (op, a, b, c, d) {
         // HTML 3.1.2: the page's own response's; any other document's, and
         // one whose response says nothing, is now
         return Number(a) === this.idOf(this.document) &&
           Number.isFinite(this.lastModified)
           ? this.lastModified
           : -1;
-      case 'title': {
+      },
+    ],
+    [
+      'title',
+      function (op, a, b, c, d) {
         const title = titleOf(
           a ? (this._node(a) as ParentNode) : this.document,
         );
@@ -10703,8 +11583,11 @@ export class DomHost {
           if (kid instanceof Text) data += kid.data;
         }
         return data.replace(/[\t\n\f\r ]+/g, ' ').replace(/^ | $/g, '');
-      }
-      case 'setTitle': {
+      },
+    ],
+    [
+      'setTitle',
+      function (op, a, b, c, d) {
         const doc = b ? (this._node(b) as ParentNode) : this.document;
         // HTML 3.1.3: a drawing's own `<title>`, made where it has none; in
         // a document whose element is HTML's, the title element, or one made
@@ -10736,19 +11619,22 @@ export class DomHost {
         this._replaceAll(title, text(a) ? [new Text(text(a))] : []);
         if (doc === this.document) this._seams.title(text(a) || null);
         return null;
-      }
-      case 'disabled':
+      },
+    ],
+    [
+      'disabled',
+      function (op, a, b, c, d) {
         return isDisabled(this._element(a));
+      },
+    ],
 
-      // a view transition's steps, which the element draws (CSS View
-      // Transitions 1, 7.4 to 7.9): what is captured, by the layout what a
-      // script changed comes to; the time until its animations are over,
-      // -1 for never
-      case 'vtOld':
-      case 'vtNew':
-      case 'vtRemaining':
-      case 'vtEnd':
-      case 'vtScope': {
+    // a view transition's steps, which the element draws (CSS View
+    // Transitions 1, 7.4 to 7.9): what is captured, by the layout what a
+    // script changed comes to; the time until its animations are over,
+    // -1 for never
+    [
+      ['vtOld', 'vtNew', 'vtRemaining', 'vtEnd', 'vtScope'],
+      function (op, a, b, c, d) {
         this.flush();
         // the view that draws the document the transition is of — the
         // page's, or a frame's — or none, which answers as none would; and
@@ -10779,16 +11665,22 @@ export class DomHost {
         return capture
           ? capture.call(handle, scope)
           : this._op('transitionNames', null, null, null, null);
-      }
-      // a fetched `@import`'s text, for `CSSImportRule.styleSheet`
-      case 'importedCss': {
+      },
+    ],
+    // a fetched `@import`'s text, for `CSSImportRule.styleSheet`
+    [
+      'importedCss',
+      function (op, a, b, c, d) {
         const handle = this._handle as Partial<HandleInternals> | null;
         return handle?.importedCss?.(text(a)) ?? null;
-      }
-      // a view transition active with its types, `\u0000`-joined — or,
-      // given null, none: what `:active-view-transition` matches the root
-      // by, told as a change of an attribute nothing has
-      case 'vtActive': {
+      },
+    ],
+    // a view transition active with its types, `\u0000`-joined — or,
+    // given null, none: what `:active-view-transition` matches the root
+    // by, told as a change of an attribute nothing has
+    [
+      'vtActive',
+      function (op, a, b, c, d) {
         const doc = (a ? this._node(a) : this.document) as Document;
         // the element a transition was started on, which matches as the
         // root does for the document's
@@ -10805,10 +11697,13 @@ export class DomHost {
           });
         }
         return null;
-      }
-      // the names a view transition would capture elements by, where two
-      // elements have one: what skips it (CSS View Transitions 1, 7.3)
-      case 'transitionNames': {
+      },
+    ],
+    // the names a view transition would capture elements by, where two
+    // elements have one: what skips it (CSS View Transitions 1, 7.3)
+    [
+      'transitionNames',
+      function (op, a, b, c, d) {
         this.flush();
         const seen = new Set<string>();
         for (const el of DomUtils.findAll(() => true, this.document.children)) {
@@ -10822,19 +11717,26 @@ export class DomHost {
           seen.add(name);
         }
         return '';
-      }
+      },
+    ],
 
-      // --- layout, which answers from the tree as the page left it
-      // an element's padding and border widths, top, right, bottom, left
-      // each, in CSS pixels: what its content box is less than its border
-      // box (`ResizeObserver`)
-      // whether what the page hears of its viewport waits, which a resize
-      // observer's later passes in a frame go by (`_viewportHeld`)
-      case 'viewportHeld':
+    // --- layout, which answers from the tree as the page left it
+    // an element's padding and border widths, top, right, bottom, left
+    // each, in CSS pixels: what its content box is less than its border
+    // box (`ResizeObserver`)
+    // whether what the page hears of its viewport waits, which a resize
+    // observer's later passes in a frame go by (`_viewportHeld`)
+    [
+      'viewportHeld',
+      function (op, a, b, c, d) {
         return this._viewportHeld();
-      // and its effective zoom, which its sizes are taken off by
-      // (`ResizeObserver`, `currentCSSZoom`)
-      case 'edges': {
+      },
+    ],
+    // and its effective zoom, which its sizes are taken off by
+    // (`ResizeObserver`, `currentCSSZoom`)
+    [
+      'edges',
+      function (op, a, b, c, d) {
         this.flush();
         const element = this._element(a);
         const style = this._handle.computedStyle(element, null);
@@ -10851,33 +11753,42 @@ export class DomHost {
           n('border-left-width'),
           this._handle.effectiveZoom?.(element) ?? 1,
         ].join(',');
-      }
-      // what the boxes were laid out and scrolled as: a look of the page's
-      // observers that finds the same skips what it would find again, and
-      // one with no such key asks for it each time
-      // — and, where `a` says so, whether the page's `ResizeObserver`s
-      // watch them, which has a frame asked for after a paint that moved
-      // them (`renderingMoved`), the frame being where they are told
-      // what skips an element made relevant to the user, as a focus or a
-      // scroll into view does; true where what still skips it is no
-      // `auto`'s, which a scroll into view does nothing for
-      // (`HtmlViewNode.hiddenFromUser`)
-      case 'revealSkipped': {
+      },
+    ],
+    // what the boxes were laid out and scrolled as: a look of the page's
+    // observers that finds the same skips what it would find again, and
+    // one with no such key asks for it each time
+    // — and, where `a` says so, whether the page's `ResizeObserver`s
+    // watch them, which has a frame asked for after a paint that moved
+    // them (`renderingMoved`), the frame being where they are told
+    // what skips an element made relevant to the user, as a focus or a
+    // scroll into view does; true where what still skips it is no
+    // `auto`'s, which a scroll into view does nothing for
+    // (`HtmlViewNode.hiddenFromUser`)
+    [
+      'revealSkipped',
+      function (op, a, b, c, d) {
         this.flush();
         const el = this._element(a);
         this._handle.revealSkipped?.(el);
         return this._handle.hiddenFromUser?.(el) ?? false;
-      }
-      // which `content-visibility: auto` elements are relevant to the user,
-      // at the rendering update's intersection steps
-      case 'contentVisibility': {
+      },
+    ],
+    // which `content-visibility: auto` elements are relevant to the user,
+    // at the rendering update's intersection steps
+    [
+      'contentVisibility',
+      function (op, a, b, c, d) {
         this.flush();
         this._handle.updateContentVisibility?.();
         return '';
-      }
-      // the rendering update's last remembered sizes, before its resize
-      // observers (CSS Sizing 4, 5.4)
-      case 'rememberSizes': {
+      },
+    ],
+    // the rendering update's last remembered sizes, before its resize
+    // observers (CSS Sizing 4, 5.4)
+    [
+      'rememberSizes',
+      function (op, a, b, c, d) {
         if (!INTRINSIC_AUTO.seen && !REMEMBERING.size) return '';
         this.flush();
         this._handle.rememberSizes?.();
@@ -10890,45 +11801,60 @@ export class DomHost {
           view?.rememberSizes?.();
         }
         return '';
-      }
-      case 'geometry': {
+      },
+    ],
+    [
+      'geometry',
+      function (op, a, b, c, d) {
         if (a !== undefined) this._resizeWatched = a === true;
         if (this._looked && this._viewportHeld()) return this._looked;
         this.flush();
         this._looked = this._handle.geometryKey?.() || `new ${++this._looks}`;
         return this._looked;
-      }
-      case 'rect': {
+      },
+    ],
+    [
+      'rect',
+      function (op, a, b, c, d) {
         this.flush();
         const element = this._element(a);
         const rect =
           this._handle.elementRect(element) ?? this._foreignRect(element);
         return rect ? `${rect.x},${rect.y},${rect.width},${rect.height}` : '';
-      }
-      // each fragment, flat, four numbers a rectangle; '' where the element
-      // has one alone, or none, which `rect` answers for
-      case 'rects': {
+      },
+    ],
+    // each fragment, flat, four numbers a rectangle; '' where the element
+    // has one alone, or none, which `rect` answers for
+    [
+      'rects',
+      function (op, a, b, c, d) {
         this.flush();
         const rects = this._handle.elementRects?.(this._element(a));
         if (!rects || rects.length < 2) return '';
         return rects
           .map((r) => `${r.x},${r.y},${r.width},${r.height}`)
           .join(',');
-      }
-      // the axes a scroll of the viewport moves an element on: none for one
-      // fixed to it, or in one that is, but those a fixed box follows its
-      // anchor on (`scrollIntoView`)
-      case 'atViewport': {
+      },
+    ],
+    // the axes a scroll of the viewport moves an element on: none for one
+    // fixed to it, or in one that is, but those a fixed box follows its
+    // anchor on (`scrollIntoView`)
+    [
+      'atViewport',
+      function (op, a, b, c, d) {
         this.flush();
         const element = this._element(a);
         const moves = this._handle.viewportMoves?.(element);
         if (moves !== undefined) return moves;
         return this._handle.drawnAtViewport?.(element) === true ? '' : 'xy';
-      }
-      // whether a scroll container's scroll moves an element, which it
-      // does not for one positioned against something outside it
-      // (`scrollIntoView`)
-      case 'scrollInsets':
+      },
+    ],
+    // whether a scroll container's scroll moves an element, which it
+    // does not for one positioned against something outside it
+    // (`scrollIntoView`)
+    [
+      'scrollInsets',
+      function (op, a, b, c, d) {
         this.flush();
         return (
           this._handle.scrollInsets?.(
@@ -10936,16 +11862,24 @@ export class DomHost {
             typeof b === 'number' ? this._element(b) : null,
           ) ?? [0, 0, 0, 0, 0, 0, 0, 0]
         ).join(',');
-      case 'scrollMoves':
+      },
+    ],
+    [
+      'scrollMoves',
+      function (op, a, b, c, d) {
         this.flush();
         return (
           this._handle.scrollMoves?.(this._element(a), this._element(b)) !==
           false
         );
-      // what the page's `IntersectionObserver`s measure, all of them at
-      // once, at a frame (`_intersections`); '' for none, which stops the
-      // look after each paint
-      case 'intersections': {
+      },
+    ],
+    // what the page's `IntersectionObserver`s measure, all of them at
+    // once, at a frame (`_intersections`); '' for none, which stops the
+    // look after each paint
+    [
+      'intersections',
+      function (op, a, b, c, d) {
         this.flush();
         const query = text(a);
         if (!query) {
@@ -10957,16 +11891,19 @@ export class DomHost {
         this._intersecting = { query, answer };
         this._s.observing.add(this);
         return answer;
-      }
-      // `offsetParent` and the offsets from it, in one walk up the boxes:
-      // the parent's id, then x, y, width and height in CSS pixels, or ''
-      // for an element with no box (`HtmlHandle.offsetRect`)
-      // what a `ResizeObserver` measures of each of a list of elements (ids,
-      // comma separated) in one call, where it was three for each (`offset`,
-      // `computed` for its display and writing mode, `edges`): for each, its
-      // offset geometry, display, writing mode and edges as those ops answer
-      // them, or null where it has no offset geometry
-      case 'resizeBoxes': {
+      },
+    ],
+    // `offsetParent` and the offsets from it, in one walk up the boxes:
+    // the parent's id, then x, y, width and height in CSS pixels, or ''
+    // for an element with no box (`HtmlHandle.offsetRect`)
+    // what a `ResizeObserver` measures of each of a list of elements (ids,
+    // comma separated) in one call, where it was three for each (`offset`,
+    // `computed` for its display and writing mode, `edges`): for each, its
+    // offset geometry, display, writing mode and edges as those ops answer
+    // them, or null where it has no offset geometry
+    [
+      'resizeBoxes',
+      function (op, a, b, c, d) {
         this.flush();
         const out: Array<[string, string, string, string] | null> = [];
         for (const id of text(a).split(',')) {
@@ -11004,22 +11941,32 @@ export class DomHost {
           ]);
         }
         return JSON.stringify(out);
-      }
-      // and the element's effective zoom, which its offsets are read
-      // without (`unzoomedOffset`)
-      case 'offset': {
+      },
+    ],
+    // and the element's effective zoom, which its offsets are read
+    // without (`unzoomedOffset`)
+    [
+      'offset',
+      function (op, a, b, c, d) {
         this.flush();
         const element = this._element(a);
         const r = this._handle.offsetRect(element);
         return r
           ? `${this.idOf(r.parent)},${r.x},${r.y},${r.width},${r.height},${r.pageX},${r.pageY},${this._handle.effectiveZoom?.(element) ?? 1}`
           : '';
-      }
-      // every name a style has an attribute for, a computed style's list
-      // with what it leaves out
-      case 'styleProperties':
+      },
+    ],
+    // every name a style has an attribute for, a computed style's list
+    // with what it leaves out
+    [
+      'styleProperties',
+      function (op, a, b, c, d) {
         return styleNames().join(',');
-      case 'computed': {
+      },
+    ],
+    [
+      'computed',
+      function (op, a, b, c, d) {
         this.flush();
         const pseudo = computedPseudo(b);
         // and a file input's button, which only a document draws, for its
@@ -11071,19 +12018,34 @@ export class DomHost {
           return json && !d && handle.layoutOwed?.() ? `~${json}` : json;
         }
         return send(handle.computedStyle(this._element(a), part));
-      }
-      case 'computedShorthands':
+      },
+    ],
+    [
+      'computedShorthands',
+      function (op, a, b, c, d) {
         return JSON.stringify(COMPOSED_NAMES);
-      case 'computedSvg':
+      },
+    ],
+    [
+      'computedSvg',
+      function (op, a, b, c, d) {
         return JSON.stringify(Object.keys(SVG_PROPERTIES));
-      // the document's `medium` in CSS pixels, which its keyword sizes are
-      // worked out from
-      case 'fontMedium':
+      },
+    ],
+    // the document's `medium` in CSS pixels, which its keyword sizes are
+    // worked out from
+    [
+      'fontMedium',
+      function (op, a, b, c, d) {
         return this._handle.fontMedium?.() ?? 16;
-      // the few values of an element's computed style the editing commands
-      // read (`editing.ts`), by camel-case name: a command asks them of
-      // every node it walks, and a whole style is most of a read
-      case 'editingStyle': {
+      },
+    ],
+    // the few values of an element's computed style the editing commands
+    // read (`editing.ts`), by camel-case name: a command asks them of
+    // every node it walks, and a whole style is most of a read
+    [
+      'editingStyle',
+      function (op, a, b, c, d) {
         this.flush();
         const el = this._element(a);
         const { handle } = this._seams;
@@ -11125,12 +12087,15 @@ export class DomHost {
               ? '1'
               : '',
         });
-      }
-      // one custom property's, by its name: a theme's hundreds are no part
-      // of what `computed` sends
-      // the names of an element's custom properties, as its computed style
-      // is enumerated: asked only then, since a theme sets hundreds of them
-      case 'customNames': {
+      },
+    ],
+    // one custom property's, by its name: a theme's hundreds are no part
+    // of what `computed` sends
+    // the names of an element's custom properties, as its computed style
+    // is enumerated: asked only then, since a theme sets hundreds of them
+    [
+      'customNames',
+      function (op, a, b, c, d) {
         this.flush();
         const el = this._element(a);
         if (!this._inDocument(el)) return '';
@@ -11141,8 +12106,11 @@ export class DomHost {
             pseudo === 'before' || pseudo === 'after' ? pseudo : null,
           ) ?? []
         ).join('\n');
-      }
-      case 'customProperty': {
+      },
+    ],
+    [
+      'customProperty',
+      function (op, a, b, c, d) {
         this.flush();
         const el = this._element(a);
         const pseudo = computedPseudo(b);
@@ -11156,11 +12124,14 @@ export class DomHost {
             pseudo === 'backdrop' ? null : pseudo,
           ) ?? ''
         );
-      }
-      // what is hit at a point of a document's viewport, the realm's own or,
-      // with its id, one a frame shows (CSSOM View 6): 0 where it has no
-      // viewport, no root element, or the point is outside it
-      case 'at': {
+      },
+    ],
+    // what is hit at a point of a document's viewport, the realm's own or,
+    // with its id, one a frame shows (CSSOM View 6): 0 where it has no
+    // viewport, no root element, or the point is outside it
+    [
+      'at',
+      function (op, a, b, c, d) {
         this.flush();
         const view = this._pointView(Number(c) || 0);
         if (!view) return 0;
@@ -11171,10 +12142,13 @@ export class DomHost {
         return this.idOf(
           handle.elementAt(v.left + x * v.zoom, v.top + y * v.zoom),
         );
-      }
-      // every element under the point, the topmost first, as ids joined by
-      // commas, '' where the point is outside the viewport
-      case 'atAll': {
+      },
+    ],
+    // every element under the point, the topmost first, as ids joined by
+    // commas, '' where the point is outside the viewport
+    [
+      'atAll',
+      function (op, a, b, c, d) {
         this.flush();
         const view = this._pointView(Number(c) || 0);
         if (!view) return '';
@@ -11187,8 +12161,11 @@ export class DomHost {
           v.top + y * v.zoom,
         );
         return (all ?? []).map((el) => this.idOf(el)).join(',');
-      }
-      case 'viewport': {
+      },
+    ],
+    [
+      'viewport',
+      function (op, a, b, c, d) {
         // where it is scrolled, read after what the page changed is laid
         // out, which can scroll it: a root that became a snap container
         if (a === true) {
@@ -11197,21 +12174,27 @@ export class DomHost {
         }
         const v = this._seams.viewport();
         return `${v.width},${v.height},${v.scrollX},${v.scrollY},${v.dpr},${v.originX ?? 0},${v.originY ?? 0}`;
-      }
-      // how far the viewport's scrollable overflow reaches: the root's
-      // `scrollWidth` and `scrollHeight`, or '' where nothing answers
-      case 'documentSize': {
+      },
+    ],
+    // how far the viewport's scrollable overflow reaches: the root's
+    // `scrollWidth` and `scrollHeight`, or '' where nothing answers
+    [
+      'documentSize',
+      function (op, a, b, c, d) {
         this.flush();
         const size = this._handle.documentSize?.();
         return size ? `${size.width},${size.height}` : '';
-      }
-      // a scroll container in the document: where it is scrolled to, how
-      // far it can be and its scrollport, in CSS pixels, or '' for an
-      // element that is none (`HtmlHandle.scrollState`)
-      // in the element's own CSS pixels, with its effective zoom taken off,
-      // as its offsets are (CSS Viewport 1, 5: a scroller `zoom: 4` scrolls
-      // as far, and is as wide, as one with none)
-      case 'scrollState': {
+      },
+    ],
+    // a scroll container in the document: where it is scrolled to, how
+    // far it can be and its scrollport, in CSS pixels, or '' for an
+    // element that is none (`HtmlHandle.scrollState`)
+    // in the element's own CSS pixels, with its effective zoom taken off,
+    // as its offsets are (CSS Viewport 1, 5: a scroller `zoom: 4` scrolls
+    // as far, and is as wide, as one with none)
+    [
+      'scrollState',
+      function (op, a, b, c, d) {
         this.flush();
         const el = this._element(a);
         const s = this._handle.scrollState(el);
@@ -11230,8 +12213,11 @@ export class DomHost {
               .map((v) => v / z)
               .join(',')
           : '';
-      }
-      case 'clientBox': {
+      },
+    ],
+    [
+      'clientBox',
+      function (op, a, b, c, d) {
         this.flush();
         const el = this._element(a);
         const r = this._handle.clientBox?.(el);
@@ -11248,11 +12234,14 @@ export class DomHost {
               .map((v) => v / z)
               .join(',')
           : '';
-      }
-      // `checkVisibility`, by whether to ask the opacity and the visibility
-      // (`HtmlViewNode.checkVisibility`); a handle without it answers by
-      // whether the element has a box
-      case 'visible': {
+      },
+    ],
+    // `checkVisibility`, by whether to ask the opacity and the visibility
+    // (`HtmlViewNode.checkVisibility`); a handle without it answers by
+    // whether the element has a box
+    [
+      'visible',
+      function (op, a, b, c, d) {
         this.flush();
         const el = this._element(a);
         const asks = {
@@ -11264,13 +12253,16 @@ export class DomHost {
           this._handle.checkVisibility?.(el, asks) ??
           !!this._handle.elementRect(el)
         );
-      }
-      // and scrolled, an axis left where it is where it is not a number:
-      // by `true` for a relative scroll, or for the element a scroll into
-      // view brings into view by its id, which a snap lines up
-      // the element the URL's first text directive matched in, which a
-      // navigation to the fragment scrolls into view: 0 for none
-      case 'textFragment': {
+      },
+    ],
+    // and scrolled, an axis left where it is where it is not a number:
+    // by `true` for a relative scroll, or for the element a scroll into
+    // view brings into view by its id, which a snap lines up
+    // the element the URL's first text directive matched in, which a
+    // navigation to the fragment scrolls into view: 0 for none
+    [
+      'textFragment',
+      function (op, a, b, c, d) {
         // nothing scrolls a document its policy keeps at its top as it
         // loads, to its text or to its element (3.5.5): -1
         if (this.textDirective.atTop) return -1;
@@ -11279,8 +12271,11 @@ export class DomHost {
         // first laid out and snapped, where nothing names text
         const el = this._handle.textFragmentElement?.() ?? null;
         return el && documentHolding(el) === this.document ? this.idOf(el) : 0;
-      }
-      case 'scrollElement': {
+      },
+    ],
+    [
+      'scrollElement',
+      function (op, a, b, c, d) {
         this.flush();
         const el = this._element(a);
         this._fragmentOwed.delete(this._ownerOf(el));
@@ -11297,8 +12292,11 @@ export class DomHost {
           typeof d === 'number' ? this._element(d) : null,
         );
         return to ? `${to.x / z},${to.y / z}` : '';
-      }
-      case 'scrollTo': {
+      },
+    ],
+    [
+      'scrollTo',
+      function (op, a, b, c, d) {
         // where the root makes the viewport a snap container, where the
         // scroll comes to rest (`HtmlViewNode.snapViewport`): with the
         // element a scroll into view brings into view by its id, and
@@ -11335,68 +12333,94 @@ export class DomHost {
         };
         this._seams.scrollTo(to.x, to.y);
         return null;
-      }
-      // as the document's own `@media` rules are matched: its width, its
-      // scheme, its preference for motion
-      case 'media':
+      },
+    ],
+    // as the document's own `@media` rules are matched: its width, its
+    // scheme, its preference for motion
+    [
+      'media',
+      function (op, a, b, c, d) {
         try {
           return this._handle.matchMedia(text(a));
         } catch {
           return false;
         }
-      // a head stylesheet still on its way holds the page's first paint
-      // (`HtmlViewNode.renderBlocked`), which the animation-frame loop
-      // asks so rAF waits as it does for `blocking=render`
-      // and so does the document's render-blocking element set, and the
-      // end of its head (HTML 3.1.6): `a` is whether the parse goes on
-      case 'renderBlocked':
+      },
+    ],
+    // a head stylesheet still on its way holds the page's first paint
+    // (`HtmlViewNode.renderBlocked`), which the animation-frame loop
+    // asks so rAF waits as it does for `blocking=render`
+    // and so does the document's render-blocking element set, and the
+    // end of its head (HTML 3.1.6): `a` is whether the parse goes on
+    [
+      'renderBlocked',
+      function (op, a, b, c, d) {
         return (
           this._renderBlocking.blocked(a === true) ||
           this._handle.renderBlocked() === true
         );
-      // what the document has painted, as Paint Timing has it: what the
-      // page's frame marks its first paint and its first contentful paint
-      // by, and the host asks again after each paint until both are marked
-      // — `a` is true once it has, which asks nothing
-      case 'paintTiming': {
+      },
+    ],
+    // what the document has painted, as Paint Timing has it: what the
+    // page's frame marks its first paint and its first contentful paint
+    // by, and the host asks again after each paint until both are marked
+    // — `a` is true once it has, which asks nothing
+    [
+      'paintTiming',
+      function (op, a, b, c, d) {
         this._paintsOwed = a !== true;
         if (a === true) return null;
         const state = this._handle.paintTiming?.() ?? null;
         this._paintsSeen = state ?? 0;
         return state;
-      }
-      // Largest Contentful Paint's entry for this frame, if it has one:
-      // `[id, size, url, loadTime]`, or null
-      case 'lcp': {
+      },
+    ],
+    // Largest Contentful Paint's entry for this frame, if it has one:
+    // `[id, size, url, loadTime]`, or null
+    [
+      'lcp',
+      function (op, a, b, c, d) {
         const taken = this._lcpTake();
         return taken ? JSON.stringify(taken) : null;
-      }
-      // what a render-blocking element fetches settled
-      case 'renderUnblock': {
+      },
+    ],
+    // what a render-blocking element fetches settled
+    [
+      'renderUnblock',
+      function (op, a, b, c, d) {
         const node = this._nodes.get(Number(a));
         if (node instanceof Element) this._renderBlocking.unblock(node);
         return null;
-      }
+      },
+    ],
 
-      // a document's `@font-face` faces, `document.fonts`'s (CSS Font
-      // Loading 3), asked of the view that draws it: the page's, or a
-      // frame's
-      case 'fontFaces': {
+    // a document's `@font-face` faces, `document.fonts`'s (CSS Font
+    // Loading 3), asked of the view that draws it: the page's, or a
+    // frame's
+    [
+      'fontFaces',
+      function (op, a, b, c, d) {
         this.flush();
         return JSON.stringify(this._fontsOf(a)?.fontFaces?.() ?? []);
-      }
-      // the faces a `font` matches, by key, and whether any matched before
-      // their ranges were asked; '' for a `font` that is none
-      case 'fontMatch': {
+      },
+    ],
+    // the faces a `font` matches, by key, and whether any matched before
+    // their ranges were asked; '' for a `font` that is none
+    [
+      'fontMatch',
+      function (op, a, b, c, d) {
         const query = fontQuery(text(b));
         if (!query) return '';
         this.flush();
         const match = this._fontsOf(a)?.matchFonts?.(query, text(c));
         return JSON.stringify(match ?? { keys: [], found: false });
-      }
-      // faces loaded by key, and the page told whether each did
-      // (`__fontsLoaded`)
-      case 'fontLoad': {
+      },
+    ],
+    // faces loaded by key, and the page told whether each did
+    // (`__fontsLoaded`)
+    [
+      'fontLoad',
+      function (op, a, b, c, d) {
         const id = Number(b);
         let keys: string[] = [];
         try {
@@ -11415,17 +12439,23 @@ export class DomHost {
         if (loading) loading.then(tell, () => tell(keys.map(() => false)));
         else tell(keys.map(() => false));
         return null;
-      }
-      // a `FontFace` attribute's value, by its descriptor's grammar, in the
-      // form a browser serializes it; null where it is none (CSS Font
-      // Loading 3, 2.1: a `SyntaxError`)
-      case 'fontDescriptor': {
+      },
+    ],
+    // a `FontFace` attribute's value, by its descriptor's grammar, in the
+    // form a browser serializes it; null where it is none (CSS Font
+    // Loading 3, 2.1: a `SyntaxError`)
+    [
+      'fontDescriptor',
+      function (op, a, b, c, d) {
         const name = FONT_FACE_ATTRIBUTES[text(a)];
         return name ? (faceDescriptor(name, text(b)) ?? null) : null;
-      }
-      // a face `new FontFace` made, from what a script handed over: whether
-      // its family, its descriptors and its source can be read
-      case 'fontFaceNew': {
+      },
+    ],
+    // a face `new FontFace` made, from what a script handed over: whether
+    // its family, its descriptors and its source can be read
+    [
+      'fontFaceNew',
+      function (op, a, b, c, d) {
         const fonts = this._fontsOf(a)?.scriptFonts?.();
         const doc = this._node(a) as Document;
         const root = doc.children?.find((k) => k instanceof Element);
@@ -11448,13 +12478,20 @@ export class DomHost {
           this._faceDone(id, ok),
         );
         return true;
-      }
-      case 'fontFaceSet':
+      },
+    ],
+    [
+      'fontFaceSet',
+      function (op, a, b, c, d) {
         this._fontsOf(a)
           ?.scriptFonts?.()
           ?.setFace(Number(b), JSON.parse(text(c)) as FontFaceInit);
         return null;
-      case 'fontFaceLoad': {
+      },
+    ],
+    [
+      'fontFaceLoad',
+      function (op, a, b, c, d) {
         const id = Number(b);
         const fonts = this._fontsOf(a)?.scriptFonts?.();
         if (!fonts) {
@@ -11466,17 +12503,24 @@ export class DomHost {
           () => this._faceDone(id, false),
         );
         return null;
-      }
-      case 'fontFaceAdd':
+      },
+    ],
+    [
+      'fontFaceAdd',
+      function (op, a, b, c, d) {
         this._fontsOf(a)?.scriptFontsChanged?.(Number(b), c === true);
         return null;
-      // what a canvas's context asks of the fonts (`canvas-text.ts`): each
-      // is null where there is no text engine, and the context makes do
-      //
-      // a face of a worker's `fonts` that loaded, its bytes base64, or with
-      // none one taken out: the page's engine sets the worker's text, in the
-      // worker's faces alone (`CanvasText.forWorker`)
-      case 'canvasFace': {
+      },
+    ],
+    // what a canvas's context asks of the fonts (`canvas-text.ts`): each
+    // is null where there is no text engine, and the context makes do
+    //
+    // a face of a worker's `fonts` that loaded, its bytes base64, or with
+    // none one taken out: the page's engine sets the worker's text, in the
+    // worker's faces alone (`CanvasText.forWorker`)
+    [
+      'canvasFace',
+      function (op, a, b, c, d) {
         void this._seams.handle
           ?.canvasText?.()
           ?.face(
@@ -11488,15 +12532,21 @@ export class DomHost {
               : null,
           );
         return null;
-      }
-      case 'canvasFont': {
+      },
+    ],
+    [
+      'canvasFont',
+      function (op, a, b, c, d) {
         this.flush();
         const fonts = this._canvasFonts(a);
         if (!fonts) return null;
         const font = fonts.font(text(b), this._canvasOf(a));
         return font ? JSON.stringify(font) : '';
-      }
-      case 'canvasTextNow': {
+      },
+    ],
+    [
+      'canvasTextNow',
+      function (op, a, b, c, d) {
         const fonts = this._canvasFonts(a);
         if (!fonts) return null;
         const canvas = this._canvasOf(a);
@@ -11506,18 +12556,24 @@ export class DomHost {
         const element = canvas ?? this._documentElementOf(a);
         const language = element ? languageOf(element).replace(/,/g, '') : '';
         return `${fonts.generation},${fonts.direction(canvas)},${language}`;
-      }
-      case 'canvasMeasure': {
+      },
+    ],
+    [
+      'canvasMeasure',
+      function (op, a, b, c, d) {
         const answer = this._canvasFonts(a)?.measure(
           text(b),
           text(c),
           textSetting(text(d).split(',')),
         );
         return answer ? JSON.stringify(answer) : null;
-      }
-      // the bytes as a string of one byte a character, which crosses
-      // uncopied, where base64 would be a third more to decode
-      case 'canvasRaster': {
+      },
+    ],
+    // the bytes as a string of one byte a character, which crosses
+    // uncopied, where base64 would be a third more to decode
+    [
+      'canvasRaster',
+      function (op, a, b, c, d) {
         const [size, stroke, ...setting] = text(d).split(',');
         const raster = this._canvasFonts(a)?.raster(
           text(b),
@@ -11530,10 +12586,13 @@ export class DomHost {
         const { data, ...head } = raster;
         const bytes = Buffer.from(data.buffer, data.byteOffset, data.length);
         return `${JSON.stringify(head)}\n${bytes.toString('latin1')}`;
-      }
-      // what a page's SMIL animations set now (`smil.ts`), by element: a
-      // value, or null where an attribute is no longer animated
-      case 'smil': {
+      },
+    ],
+    // what a page's SMIL animations set now (`smil.ts`), by element: a
+    // value, or null where an attribute is no longer animated
+    [
+      'smil',
+      function (op, a, b, c, d) {
         for (const [id, attrs] of JSON.parse(text(a)) as Array<
           [number, Record<string, string | null>]
         >) {
@@ -11553,9 +12612,12 @@ export class DomHost {
           else ANIMATED.delete(el);
         }
         return null;
-      }
-      // where what an inline drawing holds is (`svg-geometry.ts`)
-      case 'svg': {
+      },
+    ],
+    // where what an inline drawing holds is (`svg-geometry.ts`)
+    [
+      'svg',
+      function (op, a, b, c, d) {
         this.flush();
         const el = this._element(a);
         const drawing = this._drawing(el);
@@ -11574,10 +12636,13 @@ export class DomHost {
         if (!measure) return '';
         const answer = svgAnswer(question, el, measure, Number(c), Number(d));
         return answer ? answer.join(',') : '';
-      }
-      // what one of a relative unit comes to for an element's length, in
-      // user units, or for no element's (`svg-dom.ts`)
-      case 'svgLength': {
+      },
+    ],
+    // what one of a relative unit comes to for an element's length, in
+    // user units, or for no element's (`svg-dom.ts`)
+    [
+      'svgLength',
+      function (op, a, b, c, d) {
         this.flush();
         const el = a ? this._element(a) : null;
         const handle = (
@@ -11586,10 +12651,13 @@ export class DomHost {
         const measure = handle?.svgMeasure?.();
         if (!measure) return '';
         return unitSize(el, text(b), text(c), measure) ?? '';
-      }
-      // the page told once none of the document's faces is on its way
-      // (`__fontsSettled`), which `document.fonts.ready` waits for
-      case 'fontsSettled': {
+      },
+    ],
+    // the page told once none of the document's faces is on its way
+    // (`__fontsSettled`), which `document.fonts.ready` waits for
+    [
+      'fontsSettled',
+      function (op, a, b, c, d) {
         const id = Number(b);
         const tell = () => {
           if (!this._disposed) this.entries?.call('__fontsSettled', [id]);
@@ -11598,13 +12666,16 @@ export class DomHost {
         if (settling) settling.then(tell, tell);
         else tell();
         return null;
-      }
+      },
+    ],
 
-      // the CSS animations under way on an element, or on what it holds,
-      // or in the whole document for 0: each with its element by its id
-      // a CSS animation's keyframes, by its element, its pseudo-element's
-      // key ('' for its own) and its name
-      case 'cssKeyframes': {
+    // the CSS animations under way on an element, or on what it holds,
+    // or in the whole document for 0: each with its element by its id
+    // a CSS animation's keyframes, by its element, its pseudo-element's
+    // key ('' for its own) and its name
+    [
+      'cssKeyframes',
+      function (op, a, b, c, d) {
         this.flush();
         const el = this._element(a);
         const handle = this._drawing(el) as Partial<HandleInternals> | null;
@@ -11615,8 +12686,11 @@ export class DomHost {
               k === 'computed' && Number.isNaN(v) ? 'nan' : v,
             )
           : '';
-      }
-      case 'cssAnimations': {
+      },
+    ],
+    [
+      'cssAnimations',
+      function (op, a, b, c, d) {
         // a page that holds an animation reads where it is, at any time
         this.cssEventsHeard = true;
         // what a script changed is styled before it is asked of
@@ -11640,25 +12714,44 @@ export class DomHost {
                   : x.timeline,
           })),
         );
-      }
-      case 'seekTransition':
+      },
+    ],
+    [
+      'seekTransition',
+      function (op, a, b, c, d) {
         this._handle.seekTransition?.(Number(a), Number(b), c === true);
         return null;
-      case 'cancelCss':
+      },
+    ],
+    [
+      'cancelCss',
+      function (op, a, b, c, d) {
         this._handle.cancelCss?.(
           a === 'animation' ? 'animation' : 'transition',
           Number(b),
         );
         return null;
-      // a page's `updateTiming()` on a CSS animation's effect
-      case 'timeAnimation':
+      },
+    ],
+    // a page's `updateTiming()` on a CSS animation's effect
+    [
+      'timeAnimation',
+      function (op, a, b, c, d) {
         this._handle.timeAnimation?.(Number(a), String(b));
         return null;
-      // and its `rangeStart` or `rangeEnd`
-      case 'rangeAnimation':
+      },
+    ],
+    // and its `rangeStart` or `rangeEnd`
+    [
+      'rangeAnimation',
+      function (op, a, b, c, d) {
         this._handle.rangeAnimation?.(Number(a), b === true, String(c));
         return null;
-      case 'timelineAnimation':
+      },
+    ],
+    [
+      'timelineAnimation',
+      function (op, a, b, c, d) {
         this._handle.timelineAnimation?.(
           Number(a),
           String(b),
@@ -11666,7 +12759,11 @@ export class DomHost {
           String(d),
         );
         return null;
-      case 'seekAnimation':
+      },
+    ],
+    [
+      'seekAnimation',
+      function (op, a, b, c, d) {
         this._handle.seekAnimation?.(
           Number(a),
           Number(b),
@@ -11674,9 +12771,13 @@ export class DomHost {
           d !== false,
         );
         return null;
-      // a view timeline's subject: how far from the scroll now each of its
-      // edges crosses each of its scrollport's, less the insets given
-      case 'viewAdjust': {
+      },
+    ],
+    // a view timeline's subject: how far from the scroll now each of its
+    // edges crosses each of its scrollport's, less the insets given
+    [
+      'viewAdjust',
+      function (op, a, b, c, d) {
         this.flush();
         const el = this._element(a);
         const handle = this._drawing(el) as Partial<HandleInternals> | null;
@@ -11684,19 +12785,25 @@ export class DomHost {
           typeof v === 'number' && Number.isFinite(v) ? v : null;
         const v = handle?.viewAdjust?.(el, b === true, [inset(c), inset(d)]);
         return v ? `${v.enters},${v.leaves},${v.start},${v.end}` : '';
-      }
-      // a page's timeline's axis against its scroller: `x` or `y`, and `r`
-      // where its scroll origin is at that axis's end
-      case 'timelineAxis': {
+      },
+    ],
+    // a page's timeline's axis against its scroller: `x` or `y`, and `r`
+    // where its scroll origin is at that axis's end
+    [
+      'timelineAxis',
+      function (op, a, b, c, d) {
         this.flush();
         const el = this._element(a);
         const handle = this._drawing(el) as Partial<HandleInternals> | null;
         return handle?.timelineAxis?.(el, String(b)) ?? '';
-      }
-      // where an anonymous timeline on an element looks for its source:
-      // its id, or none for the viewport, and the physical axis, `x` or `y`;
-      // '' for a subject with no box
-      case 'timelineSource': {
+      },
+    ],
+    // where an anonymous timeline on an element looks for its source:
+    // its id, or none for the viewport, and the physical axis, `x` or `y`;
+    // '' for a subject with no box
+    [
+      'timelineSource',
+      function (op, a, b, c, d) {
         this.flush();
         const el = this._element(a);
         const handle = this._drawing(el) as Partial<HandleInternals> | null;
@@ -11704,11 +12811,14 @@ export class DomHost {
         if (!found) return '';
         const source = found.source ? this.idOf(found.source) : '';
         return `${source},${found.axis}`;
-      }
-      // one on a scroll's timeline: `align`, `start` or `hold`, the time
-      // (null to hold it where its timeline has it) and its rate
-      // its mode with a `-` after it where it overrides no play state
-      case 'seekScrolled': {
+      },
+    ],
+    // one on a scroll's timeline: `align`, `start` or `hold`, the time
+    // (null to hold it where its timeline has it) and its rate
+    // its mode with a `-` after it where it overrides no play state
+    [
+      'seekScrolled',
+      function (op, a, b, c, d) {
         const mode = text(b).replace(/-$/, '');
         this._handle.seekScrolled?.(
           Number(a),
@@ -11718,26 +12828,35 @@ export class DomHost {
           !text(b).endsWith('-'),
         );
         return null;
-      }
-      case 'cssTransitions': {
+      },
+    ],
+    [
+      'cssTransitions',
+      function (op, a, b, c, d) {
         this.flush();
         const el = a ? this._element(a) : null;
         const list = this._handle.cssTransitions?.(el, b === true) ?? [];
         return JSON.stringify(
           list.map((x) => ({ ...x, element: this.idOf(x.element) })),
         );
-      }
-      // a CSS transition's two keyframes, by its run's key
-      case 'cssTransitionFrames': {
+      },
+    ],
+    // a CSS transition's two keyframes, by its run's key
+    [
+      'cssTransitionFrames',
+      function (op, a, b, c, d) {
         this.flush();
         const frames = this._handle.cssTransitionFrames?.(Number(a)) ?? null;
         return frames ? JSON.stringify(frames) : '';
-      }
-      // what a media element whose `srcObject` is a stream shows and plays:
-      // its first live video track's source and its first live audio
-      // track's, each a number, negative where the page disabled the track
-      // and 0 for none (`mediaStreamPlay`)
-      case 'mediaStream': {
+      },
+    ],
+    // what a media element whose `srcObject` is a stream shows and plays:
+    // its first live video track's source and its first live audio
+    // track's, each a number, negative where the page disabled the track
+    // and 0 for none (`mediaStreamPlay`)
+    [
+      'mediaStream',
+      function (op, a, b, c, d) {
         const el = this._element(a);
         const sources = this._sources();
         const shown = (n: Primitive) => {
@@ -11748,11 +12867,14 @@ export class DomHost {
         const audio = shown(c);
         this._handle.showStream?.(el, video || audio ? { video, audio } : null);
         return null;
-      }
-      // what a page asked of a media element's player — `paused`, `muted`,
-      // `volume`, `playbackRate`, or `currentTime` for a seek — kept by
-      // `<Html>` for the player it mounts over the element
-      case 'mediaState': {
+      },
+    ],
+    // what a page asked of a media element's player — `paused`, `muted`,
+    // `volume`, `playbackRate`, or `currentTime` for a seek — kept by
+    // `<Html>` for the player it mounts over the element
+    [
+      'mediaState',
+      function (op, a, b, c, d) {
         const el = this._element(a);
         const name = text(b);
         // a video has a frame to show (`mediaReady`): contentful to Paint
@@ -11812,13 +12934,16 @@ export class DomHost {
           this._handle.setMediaState(el, { [name]: c });
         }
         return null;
-      }
+      },
+    ],
 
-      // what a page's script says of one of its animations: its effect, as
-      // a JSON string the host reads (`css/scripted.ts`), and where its
-      // time is — or, with either null, that the element has it no longer
-      // — told to the `<Html>` that draws the element's document
-      case 'animation': {
+    // what a page's script says of one of its animations: its effect, as
+    // a JSON string the host reads (`css/scripted.ts`), and where its
+    // time is — or, with either null, that the element has it no longer
+    // — told to the `<Html>` that draws the element's document
+    [
+      'animation',
+      function (op, a, b, c, d) {
         const el = this._element(a);
         this._drawing(el)?.setScriptAnimation(
           el,
@@ -11827,11 +12952,14 @@ export class DomHost {
           typeof d === 'string' ? d : null,
         );
         return null;
-      }
-      // what `commitStyles` writes: the values of the properties named,
-      // with the animation at the top of the element's effect stack, or
-      // null where the element is not rendered
-      case 'animationValues': {
+      },
+    ],
+    // what `commitStyles` writes: the values of the properties named,
+    // with the animation at the top of the element's effect stack, or
+    // null where the element is not rendered
+    [
+      'animationValues',
+      function (op, a, b, c, d) {
         // of the document as the page's script left it
         this.flush();
         const el = this._element(a);
@@ -11842,12 +12970,19 @@ export class DomHost {
           Number(b),
           text(c).split('\u0000').filter(Boolean),
         );
-      }
+      },
+    ],
 
-      // --- controls and the focus, which are `<Html>`'s
-      case 'value':
+    // --- controls and the focus, which are `<Html>`'s
+    [
+      'value',
+      function (op, a, b, c, d) {
         return this._handle.controlValue(this._element(a));
-      case 'setValue': {
+      },
+    ],
+    [
+      'setValue',
+      function (op, a, b, c, d) {
         const el = this._element(a);
         // checkedness a script set is the box's from then on, and its
         // attribute only its default (HTML 4.10.5.4, "dirty checkedness")
@@ -11865,15 +13000,22 @@ export class DomHost {
         );
         if (el.name === 'select') this._selectedChanged(el);
         return set;
-      }
-      // an option's selectedness as a script sets it (HTML 4.10.10, the
-      // `selected` setter, `dirty`, and `new Option()`), a `<select>`'s by
-      // index (its `selectedIndex` setter), and what is selected: an
-      // option's own, or the ids of a select's options that are
-      // how many times a `<style>`'s children have changed
-      case 'styleBlock':
+      },
+    ],
+    // an option's selectedness as a script sets it (HTML 4.10.10, the
+    // `selected` setter, `dirty`, and `new Option()`), a `<select>`'s by
+    // index (its `selectedIndex` setter), and what is selected: an
+    // option's own, or the ids of a select's options that are
+    // how many times a `<style>`'s children have changed
+    [
+      'styleBlock',
+      function (op, a, b, c, d) {
         return this._styleBlocks.get(this._element(a)) ?? 0;
-      case 'optionSelect': {
+      },
+    ],
+    [
+      'optionSelect',
+      function (op, a, b, c, d) {
         const changes = setSelectedness(
           this._element(a),
           b === true,
@@ -11889,8 +13031,11 @@ export class DomHost {
         // the same selectedness set again shows nothing new
         if (changes.length) this._selectedChanged(this._element(a));
         return null;
-      }
-      case 'selectIndex': {
+      },
+    ],
+    [
+      'selectIndex',
+      function (op, a, b, c, d) {
         const options = optionElements(this._element(a));
         const index = Number(b);
         const changes: HtmlChange[] = [];
@@ -11909,11 +13054,18 @@ export class DomHost {
         this._toldSelectedness(changes);
         this._selectedChanged(select);
         return null;
-      }
-      // an option's text (HTML 4.10.10, `text`), as `optionLabel` reads it
-      case 'optionText':
+      },
+    ],
+    // an option's text (HTML 4.10.10, `text`), as `optionLabel` reads it
+    [
+      'optionText',
+      function (op, a, b, c, d) {
         return optionLabel(this._element(a));
-      case 'selectedness': {
+      },
+    ],
+    [
+      'selectedness',
+      function (op, a, b, c, d) {
         const el = this._element(a);
         if (el.name === 'option') return el.attribs.selected !== undefined;
         const ids = optionElements(el)
@@ -11923,25 +13075,35 @@ export class DomHost {
         // and `-` for a select a script left with none, whose first option
         // stands for nothing
         return ids === '' && noneSelected(el) ? '-' : ids;
-      }
-      // what is wrong with a control, as every flag that holds, a space
-      // between, then NUL and the first one's words, or '' for nothing;
-      // whether it is validated at all; and a script's own reason, from
-      // `setCustomValidity()`, '' taking it back
-      case 'validity': {
+      },
+    ],
+    // what is wrong with a control, as every flag that holds, a space
+    // between, then NUL and the first one's words, or '' for nothing;
+    // whether it is validated at all; and a script's own reason, from
+    // `setCustomValidity()`, '' taking it back
+    [
+      'validity',
+      function (op, a, b, c, d) {
         const wrong = constraintErrors(this._element(a));
         return wrong.length
           ? `${wrong.map((w) => w.flag).join(' ')}\u0000${wrong[0].message}`
           : '';
-      }
-      case 'willValidate':
+      },
+    ],
+    [
+      'willValidate',
+      function (op, a, b, c, d) {
         return validated(this._element(a));
-      // a form's submission planned for a frame whose first `javascript:`
-      // URL has not run: the URL's run, and the `load` its `about:blank`
-      // tells, are let go, as every engine lets them go (WPT's
-      // jsurl-navigation-then-form-submit), and the frame hears only the
-      // document the submission brings
-      case 'framePlanned': {
+      },
+    ],
+    // a form's submission planned for a frame whose first `javascript:`
+    // URL has not run: the URL's run, and the `load` its `about:blank`
+    // tells, are let go, as every engine lets them go (WPT's
+    // jsurl-navigation-then-form-submit), and the frame hears only the
+    // document the submission brings
+    [
+      'framePlanned',
+      function (op, a, b, c, d) {
         const frame = this._element(a);
         const serial = this._frameLoads.get(frame);
         if (
@@ -11953,11 +13115,14 @@ export class DomHost {
           this._frameDone(frame);
         }
         return null;
-      }
-      // the document a frame was on its way to goes no further: its window's
-      // `stop()`, or a traversal that moves it (HTML 7.2.6.10, "abort the
-      // ongoing navigation"), and its `load` is not told
-      case 'frameAbort': {
+      },
+    ],
+    // the document a frame was on its way to goes no further: its window's
+    // `stop()`, or a traversal that moves it (HTML 7.2.6.10, "abort the
+    // ongoing navigation"), and its `load` is not told
+    [
+      'frameAbort',
+      function (op, a, b, c, d) {
         const frame = this._element(a);
         const serial = this._frameLoads.get(frame);
         if (serial === undefined || this._frameFetches.get(frame) !== serial) {
@@ -11967,31 +13132,43 @@ export class DomHost {
         this._frameLoads.set(frame, serial + 1);
         this._frameDone(frame);
         return null;
-      }
-      // a field's value its markup's again, as its type comes back to a
-      // value mode (HTML 4.10.5)
-      case 'cleanValue': {
+      },
+    ],
+    // a field's value its markup's again, as its type comes back to a
+    // value mode (HTML 4.10.5)
+    [
+      'cleanValue',
+      function (op, a, b, c, d) {
         const el = this._element(a);
         if (forgetValue(el)) this._tell(el, controlChange(el));
         return null;
-      }
-      case 'customValidity': {
+      },
+    ],
+    [
+      'customValidity',
+      function (op, a, b, c, d) {
         const el = this._element(a);
         if (setCustomError(el, text(b))) this._tell(el, controlChange(el));
         return null;
-      }
-      // a box's `indeterminate`, which is in no attribute; given no `b`,
-      // what it is
-      case 'indeterminate': {
+      },
+    ],
+    // a box's `indeterminate`, which is in no attribute; given no `b`,
+    // what it is
+    [
+      'indeterminate',
+      function (op, a, b, c, d) {
         const el = this._element(a);
         if (typeof b === 'boolean' && setIndeterminate(el, b)) {
           this._tell(el, controlChange(el));
         }
         return indeterminateSet(el);
-      }
-      // a custom element's states, `:state()` from now, told as a change of
-      // an attribute nothing has, which only it reads
-      case 'customStates': {
+      },
+    ],
+    // a custom element's states, `:state()` from now, told as a change of
+    // an attribute nothing has, which only it reads
+    [
+      'customStates',
+      function (op, a, b, c, d) {
         const el = this._element(a);
         const names = text(b).split('\u0000').filter(Boolean);
         if (setCustomStates(el, names)) {
@@ -12002,36 +13179,53 @@ export class DomHost {
           });
         }
         return null;
-      }
-      // a text field's selection, as `start end direction`, or '' for
-      // what has none; and set, from offsets the page's realm clamped
-      case 'selection': {
+      },
+    ],
+    // a text field's selection, as `start end direction`, or '' for
+    // what has none; and set, from offsets the page's realm clamped
+    [
+      'selection',
+      function (op, a, b, c, d) {
         const s = this._handle.controlSelection(this._element(a));
         return s ? `${s.start} ${s.end} ${s.direction}` : '';
-      }
-      // what a text field's widget shows, which its selection is offsets
-      // into: an email's white space at its ends, which `value` takes off
-      case 'fieldText':
+      },
+    ],
+    // what a text field's widget shows, which its selection is offsets
+    // into: an email's white space at its ends, which `value` takes off
+    [
+      'fieldText',
+      function (op, a, b, c, d) {
         return shownText(this._element(a));
-      case 'setSelection':
+      },
+    ],
+    [
+      'setSelection',
+      function (op, a, b, c, d) {
         return this._handle.setControlSelection(
           this._element(a),
           Number(b),
           Number(c),
           d === 'forward' || d === 'backward' ? d : 'none',
         );
-      // a control's picker shown, `showPicker()`'s last steps (HTML
-      // 4.10.5.4): 'unrendered' for a `<select>` with no box to drop a menu
-      // from, which the page is refused, and else whether one is down
-      case 'showPicker': {
+      },
+    ],
+    // a control's picker shown, `showPicker()`'s last steps (HTML
+    // 4.10.5.4): 'unrendered' for a `<select>` with no box to drop a menu
+    // from, which the page is refused, and else whether one is down
+    [
+      'showPicker',
+      function (op, a, b, c, d) {
         this.flush();
         const el = this._element(a);
         if (el.name === 'select' && !this._handle.elementRect(el)) {
           return 'unrendered';
         }
         return this._handle.showPicker(el) ? 'shown' : 'none';
-      }
-      case 'focus': {
+      },
+    ],
+    [
+      'focus',
+      function (op, a, b, c, d) {
         this.flush();
         const el = this._element(a);
         // one in no document, and an inert one, is no focusable area, and
@@ -12109,9 +13303,12 @@ export class DomHost {
           }, 16);
         }
         return null;
-      }
-      // of the element's document's view, where it names one (`_op`)
-      case 'blur': {
+      },
+    ],
+    // of the element's document's view, where it names one (`_op`)
+    [
+      'blur',
+      function (op, a, b, c, d) {
         if (!this._opView || this._focusing === this._node(a)) {
           this._focusing = null;
         }
@@ -12124,23 +13321,32 @@ export class DomHost {
         }
         this._handle.blur();
         return null;
-      }
-      // the focusing steps ran for an element, which moves the sequential
-      // focus navigation starting point to it whether or not it took the
-      // focus (HTML 6.6.4): a focus reset's body, which takes none
-      case 'focusStart': {
+      },
+    ],
+    // the focusing steps ran for an element, which moves the sequential
+    // focus navigation starting point to it whether or not it took the
+    // focus (HTML 6.6.4): a focus reset's body, which takes none
+    [
+      'focusStart',
+      function (op, a, b, c, d) {
         const handle = this._handle as Partial<HandleInternals> | null;
         handle?.focusStartAt?.(typeof a === 'number' ? this._element(a) : null);
         return null;
-      }
-      // a frame's document with no realm of its own: where its viewport is
-      // scrolled, and a scroll of it, from the view that draws it (`_op`)
-      case 'viewScroll': {
+      },
+    ],
+    // a frame's document with no realm of its own: where its viewport is
+    // scrolled, and a scroll of it, from the view that draws it (`_op`)
+    [
+      'viewScroll',
+      function (op, a, b, c, d) {
         this.flush();
         const at = this._handle.viewportScroll?.() ?? { x: 0, y: 0 };
         return `${at.x},${at.y}`;
-      }
-      case 'viewScrollTo': {
+      },
+    ],
+    [
+      'viewScrollTo',
+      function (op, a, b, c, d) {
         this.flush();
         const target = typeof d === 'number' ? this._element(d) : null;
         this._fragmentOwed.delete(this._ownerOf(this._node(a)));
@@ -12152,8 +13358,11 @@ export class DomHost {
           relative === '1',
         );
         return null;
-      }
-      case 'active': {
+      },
+    ],
+    [
+      'active',
+      function (op, a, b, c, d) {
         // a frame's document's, from the view that draws it (`_op`), and the
         // element focused as it waits for a widget or a stop where it is
         // that document's
@@ -12176,18 +13385,28 @@ export class DomHost {
           (shadowIncludingRoot(active) !== doc || active === this._focusFixedUp)
           ? 0
           : this.idOf(active);
-      }
-      // `document.hasFocus()` (HTML 6.6.4): the focused document, or one
-      // that holds it in a frame
-      case 'hasFocus':
+      },
+    ],
+    // `document.hasFocus()` (HTML 6.6.4): the focused document, or one
+    // that holds it in a frame
+    [
+      'hasFocus',
+      function (op, a, b, c, d) {
         return this._holdsFocus(
           typeof a === 'number' ? (this._node(a) as Document) : this.document,
         );
-      case 'activate': {
+      },
+    ],
+    [
+      'activate',
+      function (op, a, b, c, d) {
         const node = this._node(a);
         return node instanceof Element && this._handle.activate(node);
-      }
-      case 'submit':
+      },
+    ],
+    [
+      'submit',
+      function (op, a, b, c, d) {
         this.flush();
         // the entry list the page's `formdata` listeners added to, where
         // the page made one
@@ -12197,7 +13416,11 @@ export class DomHost {
           typeof c === 'string' ? submittedEntries(c) : undefined,
         );
         return null;
-      case 'validate':
+      },
+    ],
+    [
+      'validate',
+      function (op, a, b, c, d) {
         // a sandbox's form is no form to send, before its `submit` is asked
         // about (HTML 4.10.21.3, step 3)
         if (c === true && this.sandbox & SB_FORMS) return false;
@@ -12206,7 +13429,11 @@ export class DomHost {
           b ? this._element(b) : null,
           c === true,
         );
-      case 'reset': {
+      },
+    ],
+    [
+      'reset',
+      function (op, a, b, c, d) {
         const form = this._element(a);
         this._handle.resetForm(form);
         if (anySelectedContent()) {
@@ -12230,43 +13457,82 @@ export class DomHost {
           this._changed(el, 'attributes', 'checked', oldValue);
         }
         return null;
-      }
+      },
+    ],
 
-      // --- the window
-      case 'log':
+    // --- the window
+    [
+      'log',
+      function (op, a, b, c, d) {
         this._seams.log(text(a), text(b));
         return null;
-      // what a remote debugging client awaited came to (`__remoteEval`)
-      case 'remoteSettled':
+      },
+    ],
+    // what a remote debugging client awaited came to (`__remoteEval`)
+    [
+      'remoteSettled',
+      function (op, a, b, c, d) {
         this.remoteSettled?.(Number(a), text(b));
         return null;
-      case 'now':
+      },
+    ],
+    [
+      'now',
+      function (op, a, b, c, d) {
         return performance.now();
-      // where `now` counts from, which the realm's `performance.timeOrigin`
-      // is: so that `timeOrigin + now()` there is this thread's clock, which
-      // werift's stats and a synchronization source are stamped with
-      case 'timeOrigin':
+      },
+    ],
+    // where `now` counts from, which the realm's `performance.timeOrigin`
+    // is: so that `timeOrigin + now()` there is this thread's clock, which
+    // werift's stats and a synchronization source are stamped with
+    [
+      'timeOrigin',
+      function (op, a, b, c, d) {
         return performance.timeOrigin;
-      case 'navigator':
+      },
+    ],
+    [
+      'navigator',
+      function (op, a, b, c, d) {
         return `${this._seams.userAgent}\u0000${this._seams.language}`;
-      // whether the page's requests reach a network, which a media element
-      // loads its source through
-      case 'hasNetwork':
+      },
+    ],
+    // whether the page's requests reach a network, which a media element
+    // loads its source through
+    [
+      'hasNetwork',
+      function (op, a, b, c, d) {
         return this._seams.network === true;
-      case 'serviceWorkers':
+      },
+    ],
+    [
+      'serviceWorkers',
+      function (op, a, b, c, d) {
         return !!this._seams.serviceWorkers;
-      // what a page's service worker objects ask of the registry, and what a
-      // worker's own realm says to it
-      case 'sw':
+      },
+    ],
+    // what a page's service worker objects ask of the registry, and what a
+    // worker's own realm says to it
+    [
+      'sw',
+      function (op, a, b, c, d) {
         if (this.serviceClient) return this.serviceClient.heard(text(a));
         this._serviceSaid(text(a));
         return null;
-      case 'cache':
+      },
+    ],
+    [
+      'cache',
+      function (op, a, b, c, d) {
         this._cacheOp(Number(a), text(b));
         return null;
-      // a body a `put` or an `addAll` hands over before its batch, as base64,
-      // or one it lets go of (`_cacheBodies`)
-      case 'cacheBody':
+      },
+    ],
+    // a body a `put` or an `addAll` hands over before its batch, as base64,
+    // or one it lets go of (`_cacheBodies`)
+    [
+      'cacheBody',
+      function (op, a, b, c, d) {
         if (typeof b === 'string') {
           this._cacheBodies.set(
             Number(a),
@@ -12274,7 +13540,11 @@ export class DomHost {
           );
         } else this._cacheBodies.delete(Number(a));
         return null;
-      case 'image': {
+      },
+    ],
+    [
+      'image',
+      function (op, a, b, c, d) {
         const el = this._node(a) as Element;
         if (b === 'clean') return this._imageClean(el);
         // what "update the image data" selects now, as its microtask runs
@@ -12296,38 +13566,64 @@ export class DomHost {
         if (!state) return b === 'complete' ? true : b === 'src' ? '' : 0;
         const read = state[text(b) as keyof typeof state];
         return typeof read === 'object' ? null : read;
-      }
-      case 'canPlayType': {
+      },
+    ],
+    [
+      'canPlayType',
+      function (op, a, b, c, d) {
         // the three answers HTML has, and none other (4.8.11.3)
         const answer = this._seams.canPlayType?.(text(a)) ?? '';
         return answer === 'probably' || answer === 'maybe' ? answer : '';
-      }
-      // a node's base URL, its document's (HTML 2.4.1): this realm's own, or
-      // another document's of it — a frame's — by the `<base>` it has
-      case 'base':
+      },
+    ],
+    // a node's base URL, its document's (HTML 2.4.1): this realm's own, or
+    // another document's of it — a frame's — by the `<base>` it has
+    [
+      'base',
+      function (op, a, b, c, d) {
         return this._documentBase(
           a ? (this._node(a) as Document) : this.document,
         );
-      case 'location':
+      },
+    ],
+    [
+      'location',
+      function (op, a, b, c, d) {
         return this.url;
-      // the document's address changed by its own history. Never to another
-      // origin: this is what every check of a document's origin reads
-      // the page's document went to a fragment of itself: its view draws
-      // `:target` and seeks the text directives there (`fragmentShown`)
-      case 'fragmentShown':
+      },
+    ],
+    // the document's address changed by its own history. Never to another
+    // origin: this is what every check of a document's origin reads
+    // the page's document went to a fragment of itself: its view draws
+    // `:target` and seeks the text directives there (`fragmentShown`)
+    [
+      'fragmentShown',
+      function (op, a, b, c, d) {
         this._seams.handle.fragmentShown?.(text(a));
         return null;
-      // the page made a canvas: an SVG `<img>` is a raster before its load
-      case 'canvasSeen':
+      },
+    ],
+    // the page made a canvas: an SVG `<img>` is a raster before its load
+    [
+      'canvasSeen',
+      function (op, a, b, c, d) {
         this._seams.handle.canvasSeen?.();
         return null;
-      // and a frame's document of this realm's with no realm of its own,
-      // told the view that draws it (`_op`), and none where none does:
-      // that view's `:target` is what a snap container in it lines up
-      case 'viewFragmentShown':
+      },
+    ],
+    // and a frame's document of this realm's with no realm of its own,
+    // told the view that draws it (`_op`), and none where none does:
+    // that view's `:target` is what a snap container in it lines up
+    [
+      'viewFragmentShown',
+      function (op, a, b, c, d) {
         if (this._opView) this._handle.fragmentShown?.(text(b));
         return null;
-      case 'setLocation': {
+      },
+    ],
+    [
+      'setLocation',
+      function (op, a, b, c, d) {
         const to = text(a);
         if (originOf(to) !== originOf(this.url)) {
           throw new DomError(
@@ -12339,8 +13635,11 @@ export class DomHost {
         // what the document's rules resolve against may have moved
         if (this._ruleSets.size) this._speculateSoon();
         return null;
-      }
-      case 'encodingParse':
+      },
+    ],
+    [
+      'encodingParse',
+      function (op, a, b, c, d) {
         // HTML's "encoding-parse a URL" of a page's `input` against a base it
         // names, in the encoding of the document `c` is, the page's where it
         // is 0, `''` where it makes no URL: the facade asks only for a URL
@@ -12361,7 +13660,11 @@ export class DomHost {
         } catch {
           return '';
         }
-      case 'resolve':
+      },
+    ],
+    [
+      'resolve',
+      function (op, a, b, c, d) {
         // against the entry settings object where `d` says so (HTML 7.2.4:
         // a `Location`'s `href`, `assign()` and `replace()`): the document
         // of the realm whose code is running, which may be another window's
@@ -12372,25 +13675,52 @@ export class DomHost {
           typeof b === 'number' && b ? this._node(b) : null,
           c === true,
         );
-      case 'mediaType':
+      },
+    ],
+    [
+      'mediaType',
+      function (op, a, b, c, d) {
         return this._s.mediaTypes.get(this._node(a) as Document) ?? '';
-      case 'quirks': {
+      },
+    ],
+    [
+      'quirks',
+      function (op, a, b, c, d) {
         // a document made to show an image, a media file or text is in
         // no-quirks mode, as a browser's is (HTML 7.5.5, 7.5.6)
         const doc = this._node(a) as Document;
         return !this._s.mediaTypes.has(doc) && isQuirksDocument(doc);
-      }
-      case 'characterSet':
+      },
+    ],
+    [
+      'characterSet',
+      function (op, a, b, c, d) {
         return this._encodingOf(
           a ? (this._node(a) as Document) : this.document,
         );
-      case 'encodingLabel':
+      },
+    ],
+    [
+      'encodingLabel',
+      function (op, a, b, c, d) {
         return encodingOf(text(a)) ?? '';
-      case 'urlPattern':
+      },
+    ],
+    [
+      'urlPattern',
+      function (op, a, b, c, d) {
         return this._urlPattern(text(a), text(b));
-      case 'textDecode':
+      },
+    ],
+    [
+      'textDecode',
+      function (op, a, b, c, d) {
         return this._textDecode(Number(a), text(b), text(c), Number(d));
-      case 'decodeResponse': {
+      },
+    ],
+    [
+      'decodeResponse',
+      function (op, a, b, c, d) {
         // by the charset it was handed, else what the bytes say of their
         // own where `c` asks: an XML declaration's, or a `<meta>`'s in the
         // first kilobyte (XHR 3.6.9), else UTF-8; marked, as `_textDecode`'s
@@ -12407,14 +13737,29 @@ export class DomHost {
         // response to be in it
         const name = (label && encodingOf(label)) || 'UTF-8';
         return `=${name}\n${decodeInEncoding(bytes, label)}`;
-      }
-      case 'formEncoding':
+      },
+    ],
+    [
+      'formEncoding',
+      function (op, a, b, c, d) {
         return formEncoding(this._element(a), this._encodingOf(this.document));
-      case 'formQuery':
+      },
+    ],
+    [
+      'formQuery',
+      function (op, a, b, c, d) {
         return urlencoded(JSON.parse(text(a)) as [string, string][], text(b));
-      case 'url':
+      },
+    ],
+    [
+      'url',
+      function (op, a, b, c, d) {
         return urlJson(text(a), text(b));
-      case 'setUrl': {
+      },
+    ],
+    [
+      'setUrl',
+      function (op, a, b, c, d) {
         try {
           const url = new URL(text(a));
           (url as unknown as Record<string, string>)[text(b)] = text(c);
@@ -12422,8 +13767,11 @@ export class DomHost {
         } catch {
           return '';
         }
-      }
-      case 'navigate':
+      },
+    ],
+    [
+      'navigate',
+      function (op, a, b, c, d) {
         this._seams.navigate(
           text(a),
           b ? 'replace' : 'here',
@@ -12432,16 +13780,20 @@ export class DomHost {
           this.navigationSource(),
         );
         return null;
-      // this frame sends the window it is in somewhere, which it has no
-      // address of and may not read: a frame of another origin only behind a
-      // gesture, as Chromium keeps a frame from taking a page away, and a
-      // sandboxed one as its flags say (HTML 7.4.2.3)
-      // the document a frame of this realm's is in sent elsewhere, where it
-      // is a frame's of the parent realm with no realm of its own: the
-      // parent window's `location` (HTML 7.2.3.4). A frame's sandbox lets
-      // it navigate no ancestor but the top (7.4.2.3, "allowed by
-      // sandboxing to navigate"), and a `javascript:` URL goes nowhere up
-      case 'navigateParent': {
+      },
+    ],
+    // this frame sends the window it is in somewhere, which it has no
+    // address of and may not read: a frame of another origin only behind a
+    // gesture, as Chromium keeps a frame from taking a page away, and a
+    // sandboxed one as its flags say (HTML 7.4.2.3)
+    // the document a frame of this realm's is in sent elsewhere, where it
+    // is a frame's of the parent realm with no realm of its own: the
+    // parent window's `location` (HTML 7.2.3.4). A frame's sandbox lets
+    // it navigate no ancestor but the top (7.4.2.3, "allowed by
+    // sandboxing to navigate"), and a `javascript:` URL goes nowhere up
+    [
+      'navigateParent',
+      function (op, a, b, c, d) {
         const to = this._resolve(text(a));
         const parent = this.frameParent;
         if (!parent || /^javascript:/i.test(to)) return null;
@@ -12456,8 +13808,11 @@ export class DomHost {
         }
         parent.navigateFrameFrom(around, to, null);
         return null;
-      }
-      case 'navigateTop': {
+      },
+    ],
+    [
+      'navigateTop',
+      function (op, a, b, c, d) {
         const to = this._resolve(text(a));
         const parent = this.frameParent;
         if (!parent || parent.frameParent || /^javascript:/i.test(to)) {
@@ -12476,26 +13831,49 @@ export class DomHost {
           user: gesture,
         });
         return null;
-      }
-      // `window.open` and what it reads (`./windows.ts`, `./popups.ts`)
-      case 'windowFeatures':
+      },
+    ],
+    // `window.open` and what it reads (`./windows.ts`, `./popups.ts`)
+    [
+      'windowFeatures',
+      function (op, a, b, c, d) {
         return JSON.stringify(parseWindowFeatures(text(a)));
-      case 'windowBase':
+      },
+    ],
+    [
+      'windowBase',
+      function (op, a, b, c, d) {
         return this._addressBase();
-      case 'windowPopups':
+      },
+    ],
+    [
+      'windowPopups',
+      function (op, a, b, c, d) {
         if (this.sandbox & SB_POPUPS) return 'sandboxed';
         return !this._seams.popups
           ? 'none'
           : this._seams.popups.unblocked
             ? 'any'
             : 'gesture';
-      case 'windowBlocked':
+      },
+    ],
+    [
+      'windowBlocked',
+      function (op, a, b, c, d) {
         this._seams.popups?.blocked?.(text(a));
         return null;
-      case 'windowOpen':
+      },
+    ],
+    [
+      'windowOpen',
+      function (op, a, b, c, d) {
         if (this.sandbox & SB_POPUPS) return 0;
         return this.windows?.open(JSON.parse(text(a)) as PopupAsk) ?? 0;
-      case 'windowTab':
+      },
+    ],
+    [
+      'windowTab',
+      function (op, a, b, c, d) {
         this._openTab(
           text(a),
           text(c),
@@ -12503,53 +13881,103 @@ export class DomHost {
           typeof d === 'boolean' ? d : undefined,
         );
         return null;
-      case 'windowFind':
+      },
+    ],
+    [
+      'windowFind',
+      function (op, a, b, c, d) {
         return this.windows?.find(text(a)) ?? 0;
-      case 'windowInitiates':
+      },
+    ],
+    [
+      'windowInitiates',
+      function (op, a, b, c, d) {
         this.windows?.initiates(Number(a));
         return null;
-      case 'windowClose':
+      },
+    ],
+    [
+      'windowClose',
+      function (op, a, b, c, d) {
         this.windows?.close(Number(a));
         return null;
-      case 'windowFocus':
+      },
+    ],
+    [
+      'windowFocus',
+      function (op, a, b, c, d) {
         this.windows?.focus(Number(a));
         if (!Number(a)) this.focusWindowOf(this.document);
         return null;
-      // a frame's window's `focus()`, of a frame of this realm's document
-      // that is no window of this realm's own
-      case 'focusDocument': {
+      },
+    ],
+    // a frame's window's `focus()`, of a frame of this realm's document
+    // that is no window of this realm's own
+    [
+      'focusDocument',
+      function (op, a, b, c, d) {
         const doc = this._s.frames.get(this._element(a));
         if (doc) this.focusWindowOf(doc);
         return null;
-      }
-      case 'windowResizeTo': {
+      },
+    ],
+    [
+      'windowResizeTo',
+      function (op, a, b, c, d) {
         // a script's `resizeTo` in this window: a popup's host updates the
         // window it shows; a top-level tab has no popup and keeps the size
         // the realm already set (`windowSize`)
         this._seams.popup?.resizeTo(Number(a) || 0, Number(b) || 0);
         return null;
-      }
-      case 'windowNavigate':
+      },
+    ],
+    [
+      'windowNavigate',
+      function (op, a, b, c, d) {
         // nothing runs a script in another window's document here, and HTML
         // has it do nothing for another origin's
         if (!/^javascript:/i.test(text(b))) {
           this.windows?.navigate(Number(a), this._resolve(text(b)), !!c);
         }
         return null;
-      case 'windowName':
+      },
+    ],
+    [
+      'windowName',
+      function (op, a, b, c, d) {
         this.windows?.named(text(a));
         return null;
-      case 'windowDisown':
+      },
+    ],
+    [
+      'windowDisown',
+      function (op, a, b, c, d) {
         this.windows?.disown();
         return null;
-      case 'windowReached':
+      },
+    ],
+    [
+      'windowReached',
+      function (op, a, b, c, d) {
         this.windows?.reached(Number(a));
         return null;
-      case 'windowOpener':
+      },
+    ],
+    [
+      'windowOpener',
+      function (op, a, b, c, d) {
         return this.windows?.openerOf(Number(a)) ?? 0;
-      case 'windowLength':
+      },
+    ],
+    [
+      'windowLength',
+      function (op, a, b, c, d) {
         return this.windows?.lengthOf(Number(a)) ?? 0;
-      case 'windowFollow': {
+      },
+    ],
+    [
+      'windowFollow',
+      function (op, a, b, c, d) {
         if (this.sandbox & SB_POPUPS) return true;
         const { noopener, noreferrer } = linkOpener(text(b), text(c));
         const made = this.windows?.follow(
@@ -12560,10 +13988,13 @@ export class DomHost {
           null,
         );
         return made ?? false;
-      }
-      // what a page writes into the `about:blank` a window opened with: read
-      // back as it is written, and the scripts in it run at the end
-      case 'writeWindow': {
+      },
+    ],
+    // what a page writes into the `about:blank` a window opened with: read
+    // back as it is written, and the scripts in it run at the end
+    [
+      'writeWindow',
+      function (op, a, b, c, d) {
         const markup = text(a);
         this.windows?.wrote();
         if (!b) this._fill(this.document, markup);
@@ -12571,33 +14002,50 @@ export class DomHost {
           this._replaceAll(this.document, this._htmlTree(markup, true));
         }
         return null;
-      }
-      case 'documentOrigin':
+      },
+    ],
+    [
+      'documentOrigin',
+      function (op, a, b, c, d) {
         return this._origin();
-      // the origin of a document of this realm's a frame shows, which its
-      // window's `origin` reads: its own, or for an `about:blank` the one it
-      // has of what made it (`_originOfDocument`)
-      case 'originOfDocument': {
+      },
+    ],
+    // the origin of a document of this realm's a frame shows, which its
+    // window's `origin` reads: its own, or for an `about:blank` the one it
+    // has of what made it (`_originOfDocument`)
+    [
+      'originOfDocument',
+      function (op, a, b, c, d) {
         const doc = this._node(a);
         return doc instanceof Document ? this._originOfDocument(doc) : 'null';
-      }
-      // the frames of the document this one's frame is in, which a parent of
-      // another origin's still answers by index (HTML 7.2.3.3): how many,
-      // and the one at an index — -1 for this document's own frame, else its
-      // number there, which a message to it is addressed by (`realmAt`)
-      case 'parentFrames':
+      },
+    ],
+    // the frames of the document this one's frame is in, which a parent of
+    // another origin's still answers by index (HTML 7.2.3.3): how many,
+    // and the one at an index — -1 for this document's own frame, else its
+    // number there, which a message to it is addressed by (`realmAt`)
+    [
+      'parentFrames',
+      function (op, a, b, c, d) {
         return this._parentFrames().length;
-      // and of the document at the top of them, which a frame reaches past a
-      // parent of another origin's (`__linkTop`)
-      case 'topFrames': {
+      },
+    ],
+    // and of the document at the top of them, which a frame reaches past a
+    // parent of another origin's (`__linkTop`)
+    [
+      'topFrames',
+      function (op, a, b, c, d) {
         let top: DomHost = this;
         while (top.frameParent) top = top.frameParent;
         return top === this ? 0 : top.frames().length;
-      }
-      // a frame beside this one's sent elsewhere, as the parent sends it,
-      // but by no sandbox, which navigates no navigable but its own and
-      // those in it (HTML 7.6.5, the sandboxed navigation flag)
-      case 'siblingNavigate': {
+      },
+    ],
+    // a frame beside this one's sent elsewhere, as the parent sends it,
+    // but by no sandbox, which navigates no navigable but its own and
+    // those in it (HTML 7.6.5, the sandboxed navigation flag)
+    [
+      'siblingNavigate',
+      function (op, a, b, c, d) {
         const parent = this.frameParent;
         const frame = parent?._nodes.get(Number(a));
         if (
@@ -12609,22 +14057,32 @@ export class DomHost {
           parent.navigateFrameFrom(frame, this._resolve(text(b)), null);
         }
         return null;
-      }
-      case 'parentFrame': {
+      },
+    ],
+    [
+      'parentFrame',
+      function (op, a, b, c, d) {
         const at = this._parentFrames()[Number(a)];
         if (!at || !this.frameParent) return 0;
         return at === this._frameOf.get(this.document)
           ? -1
           : this.frameParent.idOf(at);
-      }
-      // a navigation planned as a task, before which the document's `load`
-      // may not be told (`ScriptRunner`'s load delay)
-      case 'loadDelayed':
+      },
+    ],
+    // a navigation planned as a task, before which the document's `load`
+    // may not be told (`ScriptRunner`'s load delay)
+    [
+      'loadDelayed',
+      function (op, a, b, c, d) {
         this.onLoadDelayed?.(a === true);
         return null;
-      // this document's realm pushed an entry, and it is a frame's: a step
-      // of the history above it (`frameStepped`)
-      case 'frameStepped': {
+      },
+    ],
+    // this document's realm pushed an entry, and it is a frame's: a step
+    // of the history above it (`frameStepped`)
+    [
+      'frameStepped',
+      function (op, a, b, c, d) {
         const frame = this._frameOf.get(this.document);
         const kind = text(a);
         if (frame && this.frameParent) {
@@ -12635,65 +14093,112 @@ export class DomHost {
           );
         }
         return null;
-      }
-      // which agent cluster this document is in, and whether by its origin
-      // (HTML 7.1.2.2): what a `WebAssembly.Module` or a track a message
-      // carries is held to, and what `originAgentCluster` reads
-      case 'agentCluster':
+      },
+    ],
+    // which agent cluster this document is in, and whether by its origin
+    // (HTML 7.1.2.2): what a `WebAssembly.Module` or a track a message
+    // carries is held to, and what `originAgentCluster` reads
+    [
+      'agentCluster',
+      function (op, a, b, c, d) {
         return this._cluster.key;
-      case 'originAgentCluster':
+      },
+    ],
+    [
+      'originAgentCluster',
+      function (op, a, b, c, d) {
         return this._cluster.originKeyed;
-      // and its cross-origin isolation mode (HTML 7.1.2.1), which decides
-      // whether the realm has the `SharedArrayBuffer` constructor
-      case 'isolationMode':
+      },
+    ],
+    // and its cross-origin isolation mode (HTML 7.1.2.1), which decides
+    // whether the realm has the `SharedArrayBuffer` constructor
+    [
+      'isolationMode',
+      function (op, a, b, c, d) {
         return this._isolationMode();
-      case 'opaqueKey':
+      },
+    ],
+    [
+      'opaqueKey',
+      function (op, a, b, c, d) {
         return this.opaqueKey;
-      case 'originSite':
+      },
+    ],
+    [
+      'originSite',
+      function (op, a, b, c, d) {
         return originSite(text(a));
-      // whether the document is a top-level traversable's, which only a
-      // traversal there can be canceled in (HTML 7.2.6.10)
-      case 'topLevel':
+      },
+    ],
+    // whether the document is a top-level traversable's, which only a
+    // traversal there can be canceled in (HTML 7.2.6.10)
+    [
+      'topLevel',
+      function (op, a, b, c, d) {
         return this.frameParent === null;
-      case 'opaqueSrcdoc': {
+      },
+    ],
+    [
+      'opaqueSrcdoc',
+      function (op, a, b, c, d) {
         const frame = this._frameOf.get(this.document);
         return (
           !!frame &&
           this._frameAt.get(frame) === 'about:srcdoc' &&
           !!(this.sandbox & SB_ORIGIN)
         );
-      }
-      // a frame's document reads what its request was referred from (HTML,
-      // `document.referrer`), a frame's realm its own document's, and the
-      // page its own (`DomShared.referrers`)
-      case 'referrer': {
+      },
+    ],
+    // a frame's document reads what its request was referred from (HTML,
+    // `document.referrer`), a frame's realm its own document's, and the
+    // page its own (`DomShared.referrers`)
+    [
+      'referrer',
+      function (op, a, b, c, d) {
         const doc = a ? this._node(a) : this.document;
         if (doc === this.document && this.referrer) return this.referrer;
         return doc instanceof Document
           ? (this._s.referrers.get(doc) ?? '')
           : '';
-      }
-      // any sandbox, whatever its tokens: none lifts `document.domain`'s flag
-      // (HTML 7.1.?, "sandboxed document.domain browsing context flag")
-      case 'sandboxed':
+      },
+    ],
+    // any sandbox, whatever its tokens: none lifts `document.domain`'s flag
+    // (HTML 7.1.?, "sandboxed document.domain browsing context flag")
+    [
+      'sandboxed',
+      function (op, a, b, c, d) {
         return this.sandbox !== 0;
-      // whether a document's sandbox takes its scripts away, which disables
-      // scripting for what is in it (HTML 8.1.3, "scripting is disabled")
-      case 'scriptsSandboxed': {
+      },
+    ],
+    // whether a document's sandbox takes its scripts away, which disables
+    // scripting for what is in it (HTML 8.1.3, "scripting is disabled")
+    [
+      'scriptsSandboxed',
+      function (op, a, b, c, d) {
         const doc = this._node(a);
         return (
           doc instanceof Document &&
           ((this._s.sandboxes.get(doc) ?? 0) & SB_SCRIPTS) !== 0
         );
-      }
-      case 'frameNamed': {
+      },
+    ],
+    [
+      'frameNamed',
+      function (op, a, b, c, d) {
         const frame = navigableFor(this.document, text(a));
         return typeof frame === 'string' ? 0 : this.idOf(frame);
-      }
-      case 'handOver':
+      },
+    ],
+    [
+      'handOver',
+      function (op, a, b, c, d) {
         this._s.handed = { node: this._node(a), host: this };
         return null;
-      case 'takeNode': {
+      },
+    ],
+    [
+      'takeNode',
+      function (op, a, b, c, d) {
         const handed = this._s.handed;
         this._s.handed = null;
         if (!handed) return 0;
@@ -12706,18 +14211,29 @@ export class DomHost {
           );
         }
         return this.idOf(handed.node);
-      }
-      // what crosses to a realm of another origin, which this one holds
-      // nothing of (`ScriptEngine.link`)
-      case 'realmPost':
+      },
+    ],
+    // what crosses to a realm of another origin, which this one holds
+    // nothing of (`ScriptEngine.link`)
+    [
+      'realmPost',
+      function (op, a, b, c, d) {
         this.windows?.post(Number(a), text(b), text(c));
         return null;
-      case 'realmWire':
+      },
+    ],
+    [
+      'realmWire',
+      function (op, a, b, c, d) {
         this.windows?.wire(Number(a), text(b));
         return null;
-      // `window.open`, to where its name says (`navigableFor`): a frame of
-      // the page's, the page's own tab, or a new one
-      case 'open': {
+      },
+    ],
+    // `window.open`, to where its name says (`navigableFor`): a frame of
+    // the page's, the page's own tab, or a new one
+    [
+      'open',
+      function (op, a, b, c, d) {
         const to = navigableFor(this.document, text(b));
         if (to === 'here') {
           this._seams.navigate(
@@ -12730,18 +14246,33 @@ export class DomHost {
         } else if (to === 'tab') this._openTab(text(a), text(b), false);
         else this.navigateFrameFrom(to, text(a), null);
         return null;
-      }
-      case 'reload':
+      },
+    ],
+    [
+      'reload',
+      function (op, a, b, c, d) {
         this._seams.reload();
         return null;
-      case 'promptToUnload':
+      },
+    ],
+    [
+      'promptToUnload',
+      function (op, a, b, c, d) {
         return this._seams.promptToUnload?.() !== false;
-      // the host's session across documents, where it keeps one: what the
-      // page reads as it starts, what its own navigations make of it, and
-      // the navigation to another document it starts (`./session.ts`)
-      case 'session':
+      },
+    ],
+    // the host's session across documents, where it keeps one: what the
+    // page reads as it starts, what its own navigations make of it, and
+    // the navigation to another document it starts (`./session.ts`)
+    [
+      'session',
+      function (op, a, b, c, d) {
         return this.arrival ? JSON.stringify(sessionView(this.arrival)) : null;
-      case 'sessionWrite': {
+      },
+    ],
+    [
+      'sessionWrite',
+      function (op, a, b, c, d) {
         if (!this.arrival) return null;
         const written = JSON.parse(text(a)) as {
           entries?: unknown;
@@ -12757,14 +14288,17 @@ export class DomHost {
           Number(written.index) || 0,
         );
         return null;
-      }
-      // a cross-document view transition's old state captured, its
-      // snapshot containing block's size, for the document shown in its
-      // place — or '' for none — and what this one is handed of the one
-      // before it (CSS View Transitions 2, "inbound view transition params")
-      // The pictures go with it: the view of the document that goes hands
-      // them out, and the view of the one shown in its place takes them.
-      case 'vtOutbound': {
+      },
+    ],
+    // a cross-document view transition's old state captured, its
+    // snapshot containing block's size, for the document shown in its
+    // place — or '' for none — and what this one is handed of the one
+    // before it (CSS View Transitions 2, "inbound view transition params")
+    // The pictures go with it: the view of the document that goes hands
+    // them out, and the view of the one shown in its place takes them.
+    [
+      'vtOutbound',
+      function (op, a, b, c, d) {
         const size = typeof a === 'string' && a ? a : null;
         const handle = this._handle as Partial<HandleInternals> | null;
         const token = size ? (handle?.transitionOutbound?.() ?? null) : null;
@@ -12782,8 +14316,11 @@ export class DomHost {
           } else this.shared.frameTransitions.delete(this.ownFrame);
         } else if (this.arrival) outboundParams(this.arrival, size, token);
         return null;
-      }
-      case 'vtInbound': {
+      },
+    ],
+    [
+      'vtInbound',
+      function (op, a, b, c, d) {
         let taken: { size: string; token: number | null } | null = null;
         if (this.ownFrame) {
           // of the frame's own document before it, and of this one's origin,
@@ -12805,8 +14342,11 @@ export class DomHost {
         // marked where it is a frame's, whose activation has no entry it
         // came from to say it was of this origin
         return this.ownFrame ? `frame:${taken.size}` : taken.size;
-      }
-      case 'sessionPlan': {
+      },
+    ],
+    [
+      'sessionPlan',
+      function (op, a, b, c, d) {
         if (!this.arrival) return null;
         const plan = JSON.parse(text(a)) as Record<string, unknown> | null;
         const type = plan?.type;
@@ -12829,21 +14369,48 @@ export class DomHost {
           }),
         });
         return null;
-      }
-      case 'go':
+      },
+    ],
+    [
+      'go',
+      function (op, a, b, c, d) {
         this._seams.go(Number(a) || 0);
         return null;
-      case 'storage':
+      },
+    ],
+    [
+      'storage',
+      function (op, a, b, c, d) {
         return this._storage(text(a), text(b), text(c), text(d));
-      case 'cookie':
+      },
+    ],
+    [
+      'cookie',
+      function (op, a, b, c, d) {
         return this._cookie(text(a), text(b), text(c));
-      case 'idb':
+      },
+    ],
+    [
+      'idb',
+      function (op, a, b, c, d) {
         return this._idb(text(a), text(b), text(c), text(d));
-      case 'opfs':
+      },
+    ],
+    [
+      'opfs',
+      function (op, a, b, c, d) {
         return this._opfs(text(a), text(b), text(c), text(d));
-      case 'cacheUsage':
+      },
+    ],
+    [
+      'cacheUsage',
+      function (op, a, b, c, d) {
         return this._cacheUsage();
-      case 'timer': {
+      },
+    ],
+    [
+      'timer',
+      function (op, a, b, c, d) {
         const id = Number(a);
         const repeat = !!c;
         const urgent = !!d && !repeat;
@@ -12865,8 +14432,11 @@ export class DomHost {
         };
         this._arm(id, fire, ms, urgent);
         return null;
-      }
-      case 'clearTimer': {
+      },
+    ],
+    [
+      'clearTimer',
+      function (op, a, b, c, d) {
         const timer = this._timers.get(Number(a));
         if (timer !== undefined) {
           timerClock.disarm(timer);
@@ -12875,9 +14445,12 @@ export class DomHost {
         this._due.delete(Number(a));
         this._paused?.delete(Number(a));
         return null;
-      }
-      // --- observers
-      case 'observe': {
+      },
+    ],
+    // --- observers
+    [
+      'observe',
+      function (op, a, b, c, d) {
         let observer = this._observers.get(Number(a));
         if (!observer) {
           observer = { on: new Map(), queue: [] };
@@ -12896,17 +14469,28 @@ export class DomHost {
             : null,
         });
         return null;
-      }
-      case 'disconnect':
+      },
+    ],
+    [
+      'disconnect',
+      function (op, a, b, c, d) {
         this._observers.delete(Number(a));
         return null;
-      case 'observed':
+      },
+    ],
+    [
+      'observed',
+      function (op, a, b, c, d) {
         // the observers with records, in the order they were made
         return [...this._observers]
           .filter(([, o]) => o.queue.length)
           .map(([id]) => id)
           .join(',');
-      case 'takeRecords': {
+      },
+    ],
+    [
+      'takeRecords',
+      function (op, a, b, c, d) {
         const observer = this._observers.get(Number(a));
         if (!observer?.queue.length) return '[]';
         const queue = observer.queue;
@@ -12925,17 +14509,24 @@ export class DomHost {
             r.oldValue,
           ]),
         );
-      }
+      },
+    ],
 
-      // a page's randomness, `crypto`'s: hex, a primitive
-      case 'random':
+    // a page's randomness, `crypto`'s: hex, a primitive
+    [
+      'random',
+      function (op, a, b, c, d) {
         return hex(
           crypto.getRandomValues(
             new Uint8Array(Math.min(65536, Math.max(0, Number(a) || 0))),
           ),
         );
-      // a page's `BroadcastChannel`s, by origin and name
-      case 'bcOpen': {
+      },
+    ],
+    // a page's `BroadcastChannel`s, by origin and name
+    [
+      'bcOpen',
+      function (op, a, b, c, d) {
         // an opaque origin talks to itself, whatever else is opaque
         const key = `${this.originless ? this._token : this._origin()} ${text(b)}`;
         const end = { id: Number(a), tell: this._channelTold };
@@ -12948,8 +14539,11 @@ export class DomHost {
           this._seams.broadcast('open', end.id, origin, text(b), '');
         } else openChannel(key, end);
         return null;
-      }
-      case 'bcPost': {
+      },
+    ],
+    [
+      'bcPost',
+      function (op, a, b, c, d) {
         const channel = this._channels.get(Number(a));
         if (channel && this._seams.broadcast) {
           this._seams.broadcast('post', channel.end.id, '', '', text(b));
@@ -12959,17 +14553,23 @@ export class DomHost {
           );
         }
         return null;
-      }
-      case 'bcClose': {
+      },
+    ],
+    [
+      'bcClose',
+      function (op, a, b, c, d) {
         const channel = this._channels.get(Number(a));
         if (channel && this._seams.broadcast) {
           this._seams.broadcast('close', channel.end.id, '', '', '');
         } else if (channel) closeChannel(channel.key, channel.end);
         this._channels.delete(Number(a));
         return null;
-      }
-      // a page's `navigator.locks` (`page-channels.ts`)
-      case 'lockRequest':
+      },
+    ],
+    // a page's `navigator.locks` (`page-channels.ts`)
+    [
+      'lockRequest',
+      function (op, a, b, c, d) {
         this._holdsLocks();
         if (this._seams.locks) {
           return this._seams.locks(
@@ -12997,7 +14597,11 @@ export class DomHost {
           text(d).includes('i'),
           text(d).includes('s'),
         );
-      case 'lockRelease':
+      },
+    ],
+    [
+      'lockRelease',
+      function (op, a, b, c, d) {
         if (this.originless) return null;
         if (this._seams.locks) {
           const origin = this._origin();
@@ -13012,7 +14616,11 @@ export class DomHost {
           );
         } else releaseLock(this._origin(), Number(a), this._lockClient);
         return null;
-      case 'lockQuery':
+      },
+    ],
+    [
+      'lockQuery',
+      function (op, a, b, c, d) {
         this._holdsLocks();
         if (this._seams.locks) {
           return this._seams.locks(
@@ -13026,10 +14634,18 @@ export class DomHost {
           );
         }
         return queryLocks(this._origin());
-      case 'lockClient':
+      },
+    ],
+    [
+      'lockClient',
+      function (op, a, b, c, d) {
         return this._lockClient;
-      // a page's compression streams, on node's zlib
-      case 'zlibNew': {
+      },
+    ],
+    // a page's compression streams, on node's zlib
+    [
+      'zlibNew',
+      function (op, a, b, c, d) {
         const id = Number(a);
         const tell = (kind: string, value: unknown): void => {
           if (!this._disposed) this.entries?.call('__zlib', [id, kind, value]);
@@ -13047,8 +14663,11 @@ export class DomHost {
           }),
         );
         return null;
-      }
-      case 'zlibWrite': {
+      },
+    ],
+    [
+      'zlibWrite',
+      function (op, a, b, c, d) {
         const id = Number(a);
         this._zlibs.get(id)?.write(Buffer.from(text(b), 'base64'), () => {
           if (!this._disposed) {
@@ -13056,33 +14675,63 @@ export class DomHost {
           }
         });
         return null;
-      }
-      case 'zlibEnd':
+      },
+    ],
+    [
+      'zlibEnd',
+      function (op, a, b, c, d) {
         this._zlibs.get(Number(a))?.end();
         return null;
-      case 'zlibDrop':
+      },
+    ],
+    [
+      'zlibDrop',
+      function (op, a, b, c, d) {
         this._zlibs.get(Number(a))?.dispose();
         this._zlibs.delete(Number(a));
         return null;
-      case 'uuid':
+      },
+    ],
+    [
+      'uuid',
+      function (op, a, b, c, d) {
         return crypto.randomUUID();
-      case 'secureContext':
+      },
+    ],
+    [
+      'secureContext',
+      function (op, a, b, c, d) {
         return this._secureContext();
-      // whether a request of this document's to a URL is blocked as mixed
-      // content at its first hop, after the document's policies upgrade it,
-      // as `_hops` decides it: a beacon says so as it is queued
-      case 'mixedContentBlocked': {
+      },
+    ],
+    // whether a request of this document's to a URL is blocked as mixed
+    // content at its first hop, after the document's policies upgrade it,
+    // as `_hops` decides it: a beacon says so as it is queued
+    [
+      'mixedContentBlocked',
+      function (op, a, b, c, d) {
         this.cspScan();
         const url = this.csp.upgrades ? this.csp.upgrade(text(a)) : text(a);
         return this.prohibitsMixedContent() && insecureUrl(url);
-      }
-      // a file input: which selection it holds, what is in it, a piece of
-      // one file's bytes, its picker, and what a script set
-      case 'fileList':
+      },
+    ],
+    // a file input: which selection it holds, what is in it, a piece of
+    // one file's bytes, its picker, and what a script set
+    [
+      'fileList',
+      function (op, a, b, c, d) {
         return this._fileList(this._element(a));
-      case 'fileChunk':
+      },
+    ],
+    [
+      'fileChunk',
+      function (op, a, b, c, d) {
         return this._fileChunk(Number(a), Number(b));
-      case 'download':
+      },
+    ],
+    [
+      'download',
+      function (op, a, b, c, d) {
         if (this.sandbox & SB_DOWNLOADS) return false;
         return (
           this._handle.download?.({
@@ -13092,83 +14741,171 @@ export class DomHost {
             ...(text(d) && { type: text(d) }),
           }) ?? false
         );
-      case 'dragOut':
+      },
+    ],
+    [
+      'dragOut',
+      function (op, a, b, c, d) {
         this._dragOut = text(a);
         return null;
-      case 'pickFiles':
+      },
+    ],
+    [
+      'pickFiles',
+      function (op, a, b, c, d) {
         this._handle.pickFiles?.(this._element(a));
         return null;
-      case 'setFiles':
+      },
+    ],
+    [
+      'setFiles',
+      function (op, a, b, c, d) {
         this._setFiles(this._element(a), text(b));
         return null;
-      case 'clipboard':
+      },
+    ],
+    [
+      'clipboard',
+      function (op, a, b, c, d) {
         return this._clipboardOp(text(a), b, text(c));
-      case 'permission':
+      },
+    ],
+    [
+      'permission',
+      function (op, a, b, c, d) {
         return this._permissionState(text(a));
-      case 'permissionNames':
+      },
+    ],
+    [
+      'permissionNames',
+      function (op, a, b, c, d) {
         return JSON.stringify(PERMISSION_NAMES);
-      case 'wakeLock':
+      },
+    ],
+    [
+      'wakeLock',
+      function (op, a, b, c, d) {
         return this._wakeLock(text(a), b);
-      case 'permissionAsk':
+      },
+    ],
+    [
+      'permissionAsk',
+      function (op, a, b, c, d) {
         this._permissionAsk(Number(a), text(b));
         return null;
-      case 'notification':
+      },
+    ],
+    [
+      'notification',
+      function (op, a, b, c, d) {
         this._notificationOp(text(a), Number(b), text(c));
         return null;
-      // a page's question of its policies (`csp-page.ts`): whether a string
-      // may be compiled, WebAssembly, an `on…` attribute or a `javascript:`
-      // URL run, and what the guards are held to
-      case 'csp':
+      },
+    ],
+    // a page's question of its policies (`csp-page.ts`): whether a string
+    // may be compiled, WebAssembly, an `on…` attribute or a `javascript:`
+    // URL run, and what the guards are held to
+    [
+      'csp',
+      function (op, a, b, c, d) {
         return this._cspOp(text(a), b, c, d);
-      case 'featureAllowed':
+      },
+    ],
+    [
+      'featureAllowed',
+      function (op, a, b, c, d) {
         return this._featureAllowed(text(a));
-      // whether the document's media may not play now: its frame says so
-      // where it is hidden, and a frame around it is (`mediaHeldHidden`)
-      case 'mediaHidden':
+      },
+    ],
+    // whether the document's media may not play now: its frame says so
+    // where it is hidden, and a frame around it is (`mediaHeldHidden`)
+    [
+      'mediaHidden',
+      function (op, a, b, c, d) {
         return a === true
           ? !this._mediaWhileHidden()
           : !this._mediaWhileHidden() && this._frameHidden();
-      case 'fullyActive':
+      },
+    ],
+    [
+      'fullyActive',
+      function (op, a, b, c, d) {
         return this._fullyActive();
-      // a close request cancelled spent the user's activation it stood on,
-      // in every window of the page (`_spentInPage`)
-      case 'historyConsumed':
+      },
+    ],
+    // a close request cancelled spent the user's activation it stood on,
+    // in every window of the page (`_spentInPage`)
+    [
+      'historyConsumed',
+      function (op, a, b, c, d) {
         this._spentInPage('__historyConsumed');
         return null;
-      // an API that takes the user's activation spent it, in every window
-      // of the page (`_spentInPage`)
-      case 'activationConsumed':
+      },
+    ],
+    // an API that takes the user's activation spent it, in every window
+    // of the page (`_spentInPage`)
+    [
+      'activationConsumed',
+      function (op, a, b, c, d) {
         this._spentInPage('__activationConsumed');
         return null;
-      // a page's `crypto.subtle` (`subtle.ts`): what it asks the runtime,
-      // whose errors are told, and what opens a key
-      // a page's WebCodecs codecs (`codecs.ts`): what they code in
-      // parallel, told back through `__codec`
-      case 'codec':
+      },
+    ],
+    // a page's WebCodecs codecs (`codecs.ts`): what they code in
+    // parallel, told back through `__codec`
+    [
+      'codec',
+      function (op, a, b, c, d) {
         return this._codecs().op(text(a), b, c, d);
-      case 'crypto':
+      },
+    ],
+    // a page's `crypto.subtle` (`subtle.ts`): what it asks the runtime,
+    // whose errors are told, and what opens a key
+    [
+      'crypto',
+      function (op, a, b, c, d) {
         try {
           return this._subtle().op(text(a), b, c);
         } catch (error) {
           const e = error as Error;
           throw new DomError(e.name, e.message);
         }
-      case 'fetch':
+      },
+    ],
+    [
+      'fetch',
+      function (op, a, b, c, d) {
         this._fetch(Number(a), text(b));
         return null;
-      case 'ping':
+      },
+    ],
+    [
+      'ping',
+      function (op, a, b, c, d) {
         this._ping(text(a), text(b), text(c));
         return null;
-      case 'syncRequests':
+      },
+    ],
+    [
+      'syncRequests',
+      function (op, a, b, c, d) {
         return this._seams.fetchSync
           ? 'worker'
           : this._seams.syncNetwork
             ? 'page'
             : '';
-      case 'fetchSync':
+      },
+    ],
+    [
+      'fetchSync',
+      function (op, a, b, c, d) {
         return this._syncRequest(text(a), Number(b));
-      // a page's WebGPU, where the host has an engine (`gpu.ts`)
-      case 'gpu':
+      },
+    ],
+    // a page's WebGPU, where the host has an engine (`gpu.ts`)
+    [
+      'gpu',
+      function (op, a, b, c, d) {
         switch (text(a)) {
           case 'has':
             return this._gpu.has();
@@ -13180,42 +14917,94 @@ export class DomHost {
             return null;
         }
         return null;
-      // a page's WebGL contexts, where the host has a GL (`gl.ts`)
-      case 'glOpen':
+      },
+    ],
+    // a page's WebGL contexts, where the host has a GL (`gl.ts`)
+    [
+      'glOpen',
+      function (op, a, b, c, d) {
         return this._contexts.open(JSON.parse(text(a)) as HtmlGLOptions);
-      case 'glRun':
+      },
+    ],
+    [
+      'glRun',
+      function (op, a, b, c, d) {
         this._contexts.run(Number(a), text(b));
         return null;
-      case 'glAsk':
+      },
+    ],
+    [
+      'glAsk',
+      function (op, a, b, c, d) {
         return this._contexts.ask(Number(a), text(b));
-      case 'glResize':
+      },
+    ],
+    [
+      'glResize',
+      function (op, a, b, c, d) {
         this._contexts.resize(Number(a), Number(b), Number(c));
         return null;
-      case 'glPresent':
+      },
+    ],
+    [
+      'glPresent',
+      function (op, a, b, c, d) {
         this._contexts.present(Number(a), this._element(b));
         return null;
-      case 'glRead':
+      },
+    ],
+    [
+      'glRead',
+      function (op, a, b, c, d) {
         return this._contexts.read(Number(a));
-      // a context's frame kept for a canvas to take, rather than read out
-      // and sent as text (`frame-store.ts`)
-      case 'glSnapshot':
+      },
+    ],
+    // a context's frame kept for a canvas to take, rather than read out
+    // and sent as text (`frame-store.ts`)
+    [
+      'glSnapshot',
+      function (op, a, b, c, d) {
         return this._contexts.snapshot(Number(a));
-      case 'glDiscard':
+      },
+    ],
+    [
+      'glDiscard',
+      function (op, a, b, c, d) {
         this._contexts.discard(Number(a), Number(b));
         return null;
-      case 'glFrame':
+      },
+    ],
+    [
+      'glFrame',
+      function (op, a, b, c, d) {
         return this._contexts.frameData(Number(a), Number(b));
-      case 'glBusy':
+      },
+    ],
+    [
+      'glBusy',
+      function (op, a, b, c, d) {
         return this._seams.frameBusy?.() ? 1 : 0;
-      case 'glShip':
+      },
+    ],
+    [
+      'glShip',
+      function (op, a, b, c, d) {
         this._seams.shipFrame?.(Number(a));
         return null;
-      // a page's `MediaSource` (`mse.ts`), its bytes kept here: a clip of
-      // VP9 to be played whole (`clips.ts`), or fragmented MP4 played as
-      // it is appended (`feeds.ts`)
-      case 'mseSupports':
+      },
+    ],
+    // a page's `MediaSource` (`mse.ts`), its bytes kept here: a clip of
+    // VP9 to be played whole (`clips.ts`), or fragmented MP4 played as
+    // it is appended (`feeds.ts`)
+    [
+      'mseSupports',
+      function (op, a, b, c, d) {
         return this._feedsPlay() && feedTakes(text(a));
-      case 'mseOpen': {
+      },
+    ],
+    [
+      'mseOpen',
+      function (op, a, b, c, d) {
         const type = text(a);
         const el = this._element(b);
         const id = this._mseNext;
@@ -13230,8 +15019,11 @@ export class DomHost {
         this._mseNext += 1;
         this._mse.set(id, { feed: false, id: clip });
         return JSON.stringify({ id });
-      }
-      case 'mseAppend': {
+      },
+    ],
+    [
+      'mseAppend',
+      function (op, a, b, c, d) {
         const held = this._mse.get(Number(a));
         const bytes = Buffer.from(text(b), 'base64');
         if (!held) return JSON.stringify({ failed: true, ranges: [] });
@@ -13251,8 +15043,11 @@ export class DomHost {
             time: Number(asked.time) || 0,
           }),
         );
-      }
-      case 'mseRemove': {
+      },
+    ],
+    [
+      'mseRemove',
+      function (op, a, b, c, d) {
         const held = this._mse.get(Number(a));
         if (!held) return JSON.stringify({ ranges: [] });
         return JSON.stringify(
@@ -13260,13 +15055,19 @@ export class DomHost {
             ? this._feeds.remove(held.id, Number(b), Number(c))
             : this._clips.remove(held.id, Number(b), Number(c)),
         );
-      }
-      case 'mseAbort': {
+      },
+    ],
+    [
+      'mseAbort',
+      function (op, a, b, c, d) {
         const held = this._mse.get(Number(a));
         if (held?.feed) this._feeds.reset(held.id);
         return null;
-      }
-      case 'mseChangeType': {
+      },
+    ],
+    [
+      'mseChangeType',
+      function (op, a, b, c, d) {
         // a feed takes another type it takes, as a reset of its parser
         const held = this._mse.get(Number(a));
         if (!held?.feed || !this._feedsPlay() || !feedTakes(text(b))) {
@@ -13274,43 +15075,62 @@ export class DomHost {
         }
         this._feeds.reset(held.id);
         return true;
-      }
-      case 'mseEnd': {
+      },
+    ],
+    [
+      'mseEnd',
+      function (op, a, b, c, d) {
         const held = this._mse.get(Number(a));
         if (held?.feed) this._feeds.end(held.id);
         else if (held) this._clips.end(held.id);
         return null;
-      }
-      case 'mseClose': {
+      },
+    ],
+    [
+      'mseClose',
+      function (op, a, b, c, d) {
         const held = this._mse.get(Number(a));
         this._mse.delete(Number(a));
         if (held?.feed) this._feeds.close(held.id);
         else if (held) this._clips.close(held.id);
         return null;
-      }
-      case 'mediaFetch':
+      },
+    ],
+    [
+      'mediaFetch',
+      function (op, a, b, c, d) {
         this._mediaFetch(this._element(a), Number(b), text(c));
         return null;
-      case 'mediaDelay':
+      },
+    ],
+    [
+      'mediaDelay',
+      function (op, a, b, c, d) {
         this._mediaDelay(this._element(a), b === true);
         return null;
-      case 'mediaAbort': {
+      },
+    ],
+    [
+      'mediaAbort',
+      function (op, a, b, c, d) {
         const el = this._element(a);
         this._mediaFetches.get(el)?.abort();
         this._mediaFetches.delete(el);
         return null;
-      }
-      case 'abortFetch':
+      },
+    ],
+    [
+      'abortFetch',
+      function (op, a, b, c, d) {
         this._fetchClocks.delete(Number(a));
         this._fetches.get(Number(a))?.abort();
         this._fetches.delete(Number(a));
         void this._bodies.get(Number(a))?.return?.();
         this._bodies.delete(Number(a));
         return null;
-      default:
-        throw new DomError('NotSupportedError', `No op '${op}'.`);
-    }
-  }
+      },
+    ],
+  ]);
 
   /** Put a node, or what a fragment holds, into `parent` before `before`
    *  (DOM 4.2.3, "pre-insert"): never into itself or what it holds. */
@@ -15017,8 +16837,9 @@ export class DomHost {
     if (!this._signalSlots.includes(slot)) this._signalSlots.push(slot);
   }
 
-  /** A page came to listen for `slotchange`: what each shadow root of the
-   *  document is assigned now is what a later change is compared with. */
+  /** A page came to listen for `slotchange`, or its script attached a
+   *  shadow root: what each shadow root of the document is assigned now is
+   *  what a later change is compared with. */
   private _watchSlots(): void {
     if (this._slotsWatched) return;
     this._slotsWatched = true;

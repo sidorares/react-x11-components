@@ -817,6 +817,34 @@ test('what a script writes into a frame’s document is in it as write returns, 
   page.result.unmount();
 });
 
+test('a declarative shadow root under a custom element whose definition disables shadow is an ordinary template', async () => {
+  // HTML 13.2.6.4.4 and DOM 4.2.14, "attach a shadow root"; WPT
+  // shadow-dom/declarative/declarative-with-disabled-shadow
+  const page = await scriptedPage(
+    `<script>
+     customElements.define('no-shadow', class extends HTMLElement {
+       static get disabledFeatures() { return ['shadow']; }
+     });
+     customElements.define('with-shadow', class extends HTMLElement {});
+     </script>
+     <no-shadow id="off"><template shadowrootmode="open"><i></i></template></no-shadow>
+     <with-shadow id="on"><template shadowrootmode="open"><i></i></template></with-shadow>
+     <script>
+     var off = document.getElementById('off'), on = document.getElementById('on');
+     console.log('out ' + JSON.stringify([
+       !!off.shadowRoot, !!off.querySelector('template'),
+       !!on.shadowRoot, !!on.querySelector('template')]));
+     </script>`,
+  );
+  assert.deepEqual(JSON.parse(await page.until('out')), [
+    false,
+    true,
+    true,
+    false,
+  ]);
+  page.result.unmount();
+});
+
 test('the parser constructs a custom element its page defined as it meets the start tag, past a script and in a document.write', async () => {
   // HTML 13.2.6.1, "create an element for the token"; WPT
   // custom-elements/parser/*, microtasks-and-constructors,

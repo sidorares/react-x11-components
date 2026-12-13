@@ -900,7 +900,7 @@ test('a gradient mixes in a predefined space whose name has a digit in it', asyn
 
 test('a gradient mixes the colours of its stops as written, outside sRGB as much as in it', async () => {
   // CSS Images 4, 3.5.2: the transition is mixed from the colours, and
-  // only what it comes to is clipped. Mixed from the stops clipped to
+  // only what it comes to is mapped into sRGB. Mixed from the stops clipped to
   // sRGB, a linear red of 2 came to the middle of red and black, where it
   // is red, and lch() stops a hue apart came round the hue another way
   // (WPT's css-images/gradient/gradient-*-hue-lch and its kin)
@@ -917,8 +917,10 @@ test('a gradient mixes the colours of its stops as written, outside sRGB as much
   // linear 1 at the middle is #ff0000, where mixed from 1 and 0 it is 0.5,
   // #bc0000
   assert.deepStrictEqual(parseRgb(middle[1]), [255, 0, 0]);
-  // and the stops themselves are drawn clipped
-  assert.deepStrictEqual(parseRgb(g.stops![0][1]), [255, 0, 0]);
+  // and the stops themselves are drawn gamut mapped (CSS Color 4, 13.2):
+  // a linear red of 2 is lighter than red, so its chroma gives way to keep
+  // that lightness, as colorjs.io maps it
+  assert.deepStrictEqual(parseRgb(g.stops![0][1]), [255, 148, 132]);
 });
 
 test("a gradient's mixed stops keep a hundredth of a level", async () => {
