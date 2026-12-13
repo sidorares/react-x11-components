@@ -45,3 +45,42 @@ test("a DOMException's name, message and code are its prototype's branded getter
     'true|true|false|false|false|InvalidCharacterError|m|5|function|true|TypeError|TypeError|InvalidCharacterError: m|[object DOMException]|string|true|true|Error|true|0|2|3|false|22|true',
   );
 });
+
+test('a DOMException is made and read with no builtin a page replaced', async () => {
+  assert.equal(
+    await said(`
+      const real = { S: String, R: Reflect, N: Number };
+      window.String = () => 'forged';
+      window.Reflect = {};
+      window.Number = { isFinite: () => true };
+      let thrown, made, quota, refused;
+      // as the facade throws one from its own checks
+      thrown = new DOMException('refused', 'SecurityError');
+      try {
+        made = new DOMException({ toString: () => 'm' }, 'NotFoundError');
+        quota = new QuotaExceededError('q', { quota: 1, requested: 2 });
+      } catch (e) { made = e; }
+      try { new QuotaExceededError('', { quota: Infinity }); } catch (e) { refused = e; }
+      window.String = real.S;
+      window.Reflect = real.R;
+      window.Number = real.N;
+      console.log('out ' + JSON.stringify([
+        thrown.name, thrown.code, made.name, made.message, made.code,
+        quota.name, quota.message, quota.quota, quota.requested,
+        refused instanceof RangeError,
+      ]));
+    `),
+    JSON.stringify([
+      'SecurityError',
+      18,
+      'NotFoundError',
+      'm',
+      8,
+      'QuotaExceededError',
+      'q',
+      1,
+      2,
+      true,
+    ]),
+  );
+});

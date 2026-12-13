@@ -168,6 +168,13 @@ export function installDom(
    *  holds it hands the page the holder, and `fn.call` and a spread are
    *  the page's to replace. */
   const reflectApply: Any = Reflect.apply;
+  /** What a `DOMException` is made and kept with, taken before any page
+   *  code runs, so a page that replaced `Reflect`, `Error` or a `WeakMap`
+   *  method has none of its code run as the facade throws one. */
+  const reflectConstruct: Any = Reflect.construct;
+  const NativeError: Any = Error;
+  const weakMapGet: Any = WeakMap.prototype.get;
+  const weakMapSet: Any = WeakMap.prototype.set;
   /** The runtime's own `Uint8Array.fromBase64` and `toBase64`, or null
    *  where it has none, taken before any page code runs: what the bridge's
    *  bytes are decoded and encoded with (`bytesOfBase64`, `base64OfBytes`).
@@ -701,7 +708,7 @@ export function installDom(
     { name: string; message: string; code: number }
   >();
   const exceptionOf = (self: Any): Any => {
-    const record = EXCEPTIONS.get(self);
+    const record = reflectApply(weakMapGet, EXCEPTIONS, [self]);
     if (!record) throw new TypeError('Illegal invocation');
     return record;
   };
@@ -709,25 +716,32 @@ export function installDom(
    * `DOMException` (Web IDL 3.14.1): its interface object inherits nothing
    * but `Function.prototype`, and its prototype `Error.prototype`. An
    * instance is made by `Error` for `new.target`, so it is an error to
-   * `Error.isError` and has a stack, with no `message` of its own.
+   * `Error.isError` and has a stack, with no `message` of its own. Its
+   * arguments are converted as `DOMString`s are (Web IDL 3.2.10), by a
+   * template rather than the page's `String`, which a page may replace and
+   * the facade throws these from its own checks.
    */
   class DOMException {
     declare readonly name: string;
     declare readonly message: string;
     declare readonly code: number;
     constructor(message: Any = undefined, name: Any = undefined) {
-      const made: Any = Reflect.construct(Error, [], new.target);
-      const n = name === undefined ? 'Error' : str(name);
-      EXCEPTIONS.set(made, {
-        name: n,
-        message: message === undefined ? '' : str(message),
-        code: hasOwnCode(n) ? CODES[n] : 0,
-      });
+      const made: Any = reflectConstruct(NativeError, [], new.target);
+      const n = name === undefined ? 'Error' : `${name}`;
+      reflectApply(weakMapSet, EXCEPTIONS, [
+        made,
+        {
+          name: n,
+          message: message === undefined ? '' : `${message}`,
+          code: hasOwnCode(n) ? CODES[n] : 0,
+        },
+      ]);
       return made;
     }
   }
   const ownCode = Object.prototype.hasOwnProperty;
-  const hasOwnCode = (name: string): boolean => ownCode.call(CODES, name);
+  const hasOwnCode = (name: string): boolean =>
+    reflectApply(ownCode, CODES, [name]);
   Object.setPrototypeOf(DOMException.prototype, Error.prototype);
   for (const key of ['name', 'message', 'code'] as const) {
     const get = {
@@ -800,25 +814,29 @@ export function installDom(
     constructor(message: Any = '', options: Any = {}) {
       const limit = options?.quota;
       const asked = options?.requested;
+      // finite and not negative, asked of no builtin a page may replace
       for (const v of [limit, asked]) {
-        if (v !== undefined && (!Number.isFinite(+v) || +v < 0)) {
+        if (v !== undefined && !(+v >= 0 && +v !== Infinity)) {
           throw new RangeError('A quota is a non-negative number.');
         }
       }
       if (limit !== undefined && asked !== undefined && +asked < +limit) {
         throw new RangeError('What was requested is less than the quota.');
       }
-      super(str(message), 'QuotaExceededError');
-      QUOTAS.set(this, {
-        quota: limit === undefined ? null : +limit,
-        requested: asked === undefined ? null : +asked,
-      });
+      super(`${message}`, 'QuotaExceededError');
+      reflectApply(weakMapSet, QUOTAS, [
+        this,
+        {
+          quota: limit === undefined ? null : +limit,
+          requested: asked === undefined ? null : +asked,
+        },
+      ]);
     }
   }
   for (const key of ['quota', 'requested'] as const) {
     const get = {
       [`get ${key}`](this: Any): Any {
-        const record = QUOTAS.get(this);
+        const record = reflectApply(weakMapGet, QUOTAS, [this]);
         if (!record) throw new TypeError('Illegal invocation');
         return record[key];
       },
