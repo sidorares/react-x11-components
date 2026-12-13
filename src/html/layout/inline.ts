@@ -2918,16 +2918,39 @@ function linesOf(
             wraps(style) ? (room - tied) / style.fontSize : Infinity,
           )
         : null;
-    const laidRuns = starting ?? segment.runs;
-    let fragment = fragmentLayout(
-      fonts,
-      laidRuns,
-      lineBase,
-      style,
-      lineHeight,
-      wrapWords,
-      room - tied,
-    );
+    let laidRuns = starting ?? segment.runs;
+    // and in a paragraph nothing in which reads right to left, a start of
+    // the rest whose first line is the whole's, where one holds
+    // (`lineOfStart`)
+    let fragment =
+      !paraBidi && !onFirst && wraps(style)
+        ? lineOfStart(
+            segment.runs,
+            (runs) =>
+              fragmentLayout(
+                fonts,
+                runs,
+                lineBase,
+                style,
+                lineHeight,
+                wrapWords,
+                room - tied,
+              ),
+            (room - tied) / style.fontSize,
+          )
+        : null;
+    if (fragment) laidRuns = LAYOUT_START.get(fragment)!;
+    else {
+      fragment = fragmentLayout(
+        fonts,
+        laidRuns,
+        lineBase,
+        style,
+        lineHeight,
+        wrapWords,
+        room - tied,
+      );
+    }
     let first = fragment.lines[0];
     if (!first) {
       index = segment.nextIndex;
@@ -5576,6 +5599,71 @@ function startOf(
     const runs = runsUpTo(segment.runs, at - para);
     const { lines } = layout(runs);
     if (lines.length >= START_LINES && lines[2].end <= settled) return runs;
+  }
+  return null;
+}
+
+/** The runs a line's layout from a start was made of (`lineOfStart`). */
+const LAYOUT_START = new WeakMap<TextLayoutLike, TextRun[]>();
+
+/** Whether `lineOfStart` takes starts, which a test turns off to hold the
+ *  lines made from them to the whole's. */
+let lineStarts = true;
+export function lineStartsOn(on: boolean): void {
+  lineStarts = on;
+}
+
+/**
+ * The first line of a segment of a paragraph nothing in which reads right
+ * to left, laid out from a start of it, where the line is the whole
+ * segment's: null where the segment is short, or no start holds. A line
+ * breaks at the last place it may that leaves what is before it in the
+ * room, which it knows from the text up to the end of the word after it;
+ * a cut changes the breaks, the joining and the kerning of the word it
+ * falls in alone. So a start holds where a place a line is certain to
+ * break (`CERTAIN_BREAK`) is past its line's end. ntk shortens such text
+ * itself before it lays it out, and CoreText and DirectWrite do not: a
+ * line of a paragraph its inline boxes' leading has laid out a line at a
+ * time shaped the whole rest of it, and Speedometer's TipTap book, whose
+ * `<strong>`s are of a face of other line metrics, was 2.6 million letters
+ * a load for some 230,000. One layout of the start, and of the whole only
+ * where it does not hold, since a second layout to check the first was
+ * what the letters it saved cost.
+ */
+function lineOfStart(
+  runs: TextRun[],
+  layout: (runs: TextRun[]) => TextLayoutLike,
+  /** The room for the line, in ems. */
+  ems: number,
+): TextLayoutLike | null {
+  if (!lineStarts || !Number.isFinite(ems)) return null;
+  let rest = 0;
+  for (const run of runs) rest += run.text.length;
+  // four letters an em is two lines of Latin text, and four times as many
+  // where that falls short, while the start is half the rest at most: text
+  // with no such place a line breaks at after its first line — code, a run
+  // of ideographs — is laid out whole after two tries
+  for (
+    let length = Math.max(64, Math.ceil(ems * 4)), tries = 0;
+    length * 2 <= rest && tries < 2;
+    length *= 4, tries += 1
+  ) {
+    let start = runsUpTo(runs, length);
+    let text = '';
+    for (const run of start) text += run.text;
+    // a surrogate pair is not cut
+    const code = text.charCodeAt(text.length - 1);
+    if (code >= 0xd800 && code < 0xdc00) {
+      start = runsUpTo(runs, length + 1);
+      text = '';
+      for (const run of start) text += run.text;
+    }
+    const laid = layout(start);
+    const line = laid.lines[0];
+    if (!line) return null;
+    if (!CERTAIN_BREAK.test(text.slice(line.end))) continue;
+    LAYOUT_START.set(laid, start);
+    return laid;
   }
   return null;
 }
