@@ -49805,7 +49805,19 @@ export function installDom(
     return proxy;
   };
 
-  /** `console`, to the host's log. */
+  /** `console`, to the host's log. An array or a typed array shows its
+   *  first `SHOWN_ITEMS` and says how many more it holds, as a browser's
+   *  console folds one: shown whole, a worker's `console.log` of ten million
+   *  items made a string of each and ran its thread out of heap, which
+   *  aborts the process. */
+  const SHOWN_ITEMS = 100;
+  const showItems = (v: Any, length: number, depth: number): string => {
+    const parts: string[] = [];
+    const shown = Math.min(length, SHOWN_ITEMS);
+    for (let i = 0; i < shown; i += 1) parts.push(show(v[i], depth + 1));
+    if (length > shown) parts.push(`... ${length - shown} more items`);
+    return `[${parts.join(', ')}]`;
+  };
   const show = (v: Any, depth = 0): string => {
     if (typeof v === 'string') return depth ? JSON.stringify(v) : v;
     if (v instanceof Error) return v.stack ?? `${v.name}: ${v.message}`;
@@ -49816,18 +49828,30 @@ export function installDom(
     if (v && typeof v === 'object') {
       if (depth > 1) return Array.isArray(v) ? '[Array]' : '[Object]';
       try {
-        if (Array.isArray(v))
-          return `[${v.map((x) => show(x, depth + 1)).join(', ')}]`;
-        return `{ ${Object.keys(v)
-          .slice(0, 20)
-          .map((k) => `${k}: ${show(v[k], depth + 1)}`)
-          .join(', ')} }`;
+        if (Array.isArray(v)) return showItems(v, v.length, depth);
+        const tag = Object.prototype.toString.call(v).slice(8, -1);
+        if (/^(?:Big)?(?:Int|Uint|Float)\d+(?:Clamped)?Array$/.test(tag)) {
+          return `${tag}(${v.length}) ${showItems(v, v.length, depth)}`;
+        }
+        const keys: string[] = [];
+        for (const k in v) {
+          if (!Object.prototype.hasOwnProperty.call(v, k)) continue;
+          keys.push(`${k}: ${show(v[k], depth + 1)}`);
+          if (keys.length === 20) break;
+        }
+        return `{ ${keys.join(', ')} }`;
       } catch {
         return '[Object]';
       }
     }
     return String(v);
   };
+  /** A label, as Web IDL converts the `DOMString` the Console Standard
+   *  takes (3.2.10): `default` where none is given, a symbol a TypeError,
+   *  anything else its `toString()`, which may throw. A template converts
+   *  it, where the page's `String` may be the page's own. */
+  const labelOf = (label: Any): string =>
+    label === undefined ? 'default' : `${label}`;
   const logTo =
     (level: string) =>
     (...args: Any[]): void => {
@@ -49857,19 +49881,26 @@ export function installDom(
     assert: (ok: Any, ...args: Any[]) => {
       if (!ok) logTo('error')('Assertion failed:', ...args);
     },
-    count: (label = 'default') => {
+    count: (given?: Any) => {
+      const label = labelOf(given);
       const n = (counts.get(label) ?? 0) + 1;
       counts.set(label, n);
       logTo('log')(`${label}: ${n}`);
     },
-    countReset: (label = 'default') => counts.delete(label),
-    time: (label = 'default') => times.set(label, now()),
-    timeEnd: (label = 'default') => {
+    countReset: (given?: Any) => {
+      counts.delete(labelOf(given));
+    },
+    time: (given?: Any) => {
+      times.set(labelOf(given), now());
+    },
+    timeEnd: (given?: Any) => {
+      const label = labelOf(given);
       const from = times.get(label);
       times.delete(label);
       if (from !== undefined) logTo('log')(`${label}: ${now() - from} ms`);
     },
-    timeLog: (label = 'default') => {
+    timeLog: (given?: Any) => {
+      const label = labelOf(given);
       const from = times.get(label);
       if (from !== undefined) logTo('log')(`${label}: ${now() - from} ms`);
     },
@@ -57694,23 +57725,21 @@ export function installDom(
     }
   };
 
-  /** The elements a fragment's parse made in `root`, upgraded where a
-   *  scoped registry is theirs (HTML 13.2.6.1, "create an element for the
-   *  token", which looks a definition up in the context's registry): an
-   *  element `innerHTML` makes in a tree of its own is a custom element at
-   *  once. One whose registry is the window's is upgraded as it is
-   *  connected, as Chrome has it, where the fragment's document has no
-   *  browsing context to look one up in. */
+  /** The elements a fragment's parse made in `root`, upgraded where their
+   *  registry has a definition (HTML 13.2.6.1, "create an element for the
+   *  token", which looks a definition up in the intended parent's registry
+   *  and enqueues an upgrade where it finds one): an element `innerHTML`
+   *  makes is a custom element as the method returns, in a tree of its own
+   *  as much as in the document, as all four engines have it. A document
+   *  of no browsing context has no registry to look one up in, and a
+   *  template's contents are no part of `root`'s query. */
   const upgradeParsed = (root: Any): void => {
     if (!customElementsDefined) return;
     withReactions(() => {
       for (const el of root.querySelectorAll('*')) {
         const custom = customOf.get(el);
         if (custom && custom.state !== 'undefined') continue;
-        const registry = registryOf(el);
-        if (!registry || (!stateOf(registry).scoped && !el.isConnected)) {
-          continue;
-        }
+        if (!registryOf(el)) continue;
         const def = definitionFor(el);
         if (def) enqueueUpgrade(el, def);
       }
