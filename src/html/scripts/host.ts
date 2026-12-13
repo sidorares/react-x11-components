@@ -485,7 +485,7 @@ import type { CspViolation, CspWhere } from './csp-host.js';
 import { directiveFor, evalMatches, reportedUrl, upgradedUrl } from '../csp.js';
 import type { CspPolicy } from '../csp.js';
 import { PageWorklets } from './worklet-host.js';
-import type { HtmlDocumentCookies } from '../cookies.js';
+import type { CookieListItem, HtmlDocumentCookies } from '../cookies.js';
 import { publicSuffixList, publicSuffixNow } from '../cookies.js';
 import { MemoryStorageArea, defaultStorage } from '../storage.js';
 import { askCaches } from '../cache-storage.js';
@@ -7009,6 +7009,8 @@ export class DomHost {
     this._unwatchStorage?.();
     this._unwatchStorage = null;
     this._codecsHeld?.dispose();
+    this._unwatchCookies?.();
+    this._unwatchCookies = null;
     this._transportsMade?.dispose();
     this._transportsMade = null;
     this._socketsMade?.dispose();
@@ -21946,7 +21948,12 @@ export class DomHost {
   private _cookie(op: string, url: string, arg: string): Primitive {
     const jar = this._seams.cookies;
     if (op === 'enabled') return !!jar;
-    if (this.sandbox & SB_ORIGIN && op !== 'list' && op !== 'store') {
+    if (
+      this.sandbox & SB_ORIGIN &&
+      op !== 'list' &&
+      op !== 'store' &&
+      op !== 'watch'
+    ) {
       throw new DomError(
         'SecurityError',
         "The document is sandboxed and lacks the 'allow-same-origin' flag.",
@@ -21968,9 +21975,36 @@ export class DomHost {
       }
       case 'store':
         return averse ? false : jar.setFromInit(url, JSON.parse(arg), top);
+      // `cookieStore`'s `change` events, for the cookies a document at
+      // `url` can read, whoever changed them: watched once, from the
+      // document's creation URL, and let go as the host goes
+      case 'watch':
+        if (averse || this._unwatchCookies || !jar.watchFor) return false;
+        this._unwatchCookies = jar.watchFor(url, top, (changed, deleted) =>
+          this._cookiesChanged(changed, deleted),
+        );
+        return true;
       default:
         return null;
     }
+  }
+
+  /** What stops the jar telling this document of its cookies' changes. */
+  private _unwatchCookies: (() => void) | null = null;
+
+  /** A change to the cookies this document reads, told to its realm as a
+   *  `change` event at its `cookieStore` (Cookie Store API, "process cookie
+   *  changes"): the names and values of those set, the names of those gone.
+   *  A document that is not fully active hears none, then or later. */
+  private _cookiesChanged(
+    changed: CookieListItem[],
+    deleted: CookieListItem[],
+  ): void {
+    if (this._disposed || this.entries?.frozen) return;
+    this.entries?.call('__cookieChange', [
+      JSON.stringify(changed.map((c) => [c.name, c.value])),
+      JSON.stringify(deleted.map((c) => c.name)),
+    ]);
   }
 
   /** IndexedDB's records (`idb-engine.ts`), made as the realm first asks:
