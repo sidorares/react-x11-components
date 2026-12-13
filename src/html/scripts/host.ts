@@ -9655,12 +9655,13 @@ export class DomHost {
       'write',
       function (op, a, b, c, d) {
         const script = this.writing;
-        // no insertion point: the facade opens the document, where nothing
-        // running holds the counter (HTML 8.4.3, "document write steps")
-        if (!script?.parent) return this.ignoreWrites > 0 ? false : 'open';
         // where the parse waits at the script, into the input stream at the
-        // insertion point, which the parser reads on from, as HTML's does
+        // insertion point, which the parser reads on from, as HTML's does.
+        // The insertion point is the parser's, so a script that took itself
+        // out of the document (`document.body.innerText = ''`) still writes
+        // there, into what the parser has open
         if (
+          script &&
           this._handle.parserWrite?.(script, text(a), (inline) =>
             this._runWritten(inline),
           )
@@ -9668,6 +9669,9 @@ export class DomHost {
           this.parserInserted();
           return true;
         }
+        // no insertion point: the facade opens the document, where nothing
+        // running holds the counter (HTML 8.4.3, "document write steps")
+        if (!script?.parent) return this.ignoreWrites > 0 ? false : 'open';
         // a document parsed whole before its scripts ran — a frame's, which
         // the page's realm made — takes it as a fragment after the script
         const kids = parseFragment(text(a));

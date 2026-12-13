@@ -418,3 +418,53 @@ scripted(
     page.unmount();
   },
 );
+
+scripted(
+  'require-trusted-types-for: writeln takes TrustedHTML parts whole, holds a string to the policy as Document writeln, adds its line feed after, and checks Trusted Types before the document',
+  async () => {
+    const page = await policed(
+      `<meta http-equiv="Content-Security-Policy" content="require-trusted-types-for 'script'">${LISTEN}`,
+      `<script nonce="n">
+      var out = [];
+      var p = trustedTypes.createPolicy('p', { createHTML: function (s) { return s; } });
+      document.writeln(p.createHTML('<i id="a">a</i>'), p.createHTML('<i id="b">b</i>'));
+      out.push(JSON.stringify(document.getElementById('b').nextSibling.data));
+      try { document.writeln('<i id="plain">plain</i>'); } catch (e) { out.push(e.name); }
+      out.push(!!document.getElementById('plain'));
+      var x = document.implementation.createDocument(null, 'r', null);
+      try { x.write('s'); } catch (e) { out.push(e.name); }
+      try { x.write(p.createHTML('s')); } catch (e) { out.push(e.name); }
+      trustedTypes.createPolicy('default', { createHTML: function (s, type, sink) {
+        out.push(sink + ' ' + JSON.stringify(s)); return s.replace('>c<', '>C<'); } });
+      document.writeln('<i id="c">c</i>');
+      out.push(document.getElementById('c').textContent,
+        JSON.stringify(document.getElementById('c').nextSibling.data));
+      setTimeout(function () {
+        out.push(JSON.stringify(seen.map(function (s) { return [s[1], s[8]]; })));
+        console.log('out ' + out.join('|'));
+      }, 50);
+    </script>`,
+    );
+    assert.equal(
+      await page.until('out'),
+      [
+        '"\\n"',
+        'TypeError',
+        'false',
+        'TypeError',
+        'InvalidStateError',
+        'Document writeln "<i id=\\"c\\">c</i>"',
+        'C',
+        '"\\n"',
+        JSON.stringify([
+          [
+            'require-trusted-types-for',
+            'Document writeln|<i id="plain">plain</i>',
+          ],
+          ['require-trusted-types-for', 'Document write|s'],
+        ]),
+      ].join('|'),
+    );
+    page.unmount();
+  },
+);
