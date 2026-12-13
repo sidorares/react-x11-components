@@ -3712,3 +3712,44 @@ test('a window a page opened autofocuses what asks, whatever of the application 
   await s.press();
   assert.equal(await s.until('focused'), 'DIV');
 });
+
+test('a link followed in a window just opened, before anything draws it, takes the window where it says, as its location would', async () => {
+  // WPT's fetch/metadata/generated/element-a: a page opens a window, puts a
+  // link in its first `about:blank` and clicks it at once, before a view is
+  // mounted over the window, which is what would hand the link to the host
+  const s = await scene(
+    pressed(`
+      const linked = window.open();
+      const a = linked.document.createElement('a');
+      a.href = '${APP}linked';
+      linked.document.body.append(a);
+      a.click();
+      const located = window.open();
+      located.location.href = '${APP}located';
+      const quiet = window.open();
+      const span = quiet.document.createElement('span');
+      quiet.document.body.append(span);
+      span.click();
+      console.log('clicked');
+    `),
+    {
+      [`${APP}linked`]: page(''),
+      [`${APP}located`]: page(''),
+    },
+    // three windows on one press
+    { popups: { unblocked: true } },
+  );
+  await s.press();
+  await s.until('clicked');
+  await s.when(
+    () => s.requests.includes(`GET ${APP}linked`),
+    'the link sent its window nowhere',
+  );
+  await s.when(
+    () => s.requests.includes(`GET ${APP}located`),
+    'the location sent its window nowhere',
+  );
+  assert.equal(s.popups.length, 3);
+  // a press on what is no link sends its window nowhere
+  assert.equal(s.popups[2].url, 'about:blank');
+});

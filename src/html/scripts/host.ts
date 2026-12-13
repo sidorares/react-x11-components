@@ -4995,6 +4995,31 @@ export class DomHost {
     return { user, initiator: this._origin() };
   }
 
+  /**
+   * A link followed in a document no view draws yet — a window a page has
+   * just opened, still on its first `about:blank` — which the view would
+   * have handed the host as a press on it (`onLink`): the document's own
+   * navigation to where the link says, under the link's referrer policy
+   * (HTML 4.6.4, "follow the hyperlink"). The window's seams hold it for
+   * the view that mounts (`Popup.seams`). False where a view draws the
+   * document, and said no, or it is no link.
+   */
+  private _followUndrawn(link: Element): boolean {
+    if (this._handle.document) return false;
+    const tag = tagOf(link);
+    if (tag !== 'a' && tag !== 'area') return false;
+    const href = link.attribs.href;
+    if (href === undefined) return false;
+    const url = this._resolve(href.trim(), link, true);
+    if (!url) return false;
+    const source = this.navigationSource();
+    this._seams.navigate(url, 'here', null, undefined, {
+      ...source,
+      referrerPolicy: linkReferrerPolicy(link) || source.referrerPolicy,
+    });
+    return true;
+  }
+
   /** This document as what sends a window somewhere: its origin, and
    *  whether a user's press or key is behind it now. */
   navigationSource(): HtmlNavigationSource {
@@ -13482,7 +13507,8 @@ export class DomHost {
       'activate',
       function (op, a, b, c, d) {
         const node = this._node(a);
-        return node instanceof Element && this._handle.activate(node);
+        if (!(node instanceof Element)) return false;
+        return this._handle.activate(node) || this._followUndrawn(node);
       },
     ],
     [

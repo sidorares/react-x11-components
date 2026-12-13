@@ -6321,9 +6321,12 @@ closes a way out a DOM binding opens by accident:
   proxy over that number. Eight things are load-bearing. **A window's first document
   is made inside the op** (`Popup.seams`), before any `<Html>`, with its opener's
   seams until a view lends its own, so anything new a realm asks of its seams as
-  it starts has an answer with no view there. **What reads as a window through a
-  proxy goes through `seen`**: `popup.opener === window` needs this realm's name
-  for it, since a proxy is a realm's own. **A slot is found by what a window's
+  it starts has an answer with no view there: a link followed in it goes to its
+  seams' `navigate` (`_followUndrawn`), as a `location` does, where following a
+  link is otherwise the view's (`activate`, `onLink`), and was dropped with none.
+  **What reads as a window through a proxy goes through `seen`**: `popup.opener
+  === window` needs this realm's name for it, since a proxy is a realm's own.
+  **A slot is found by what a window's
   documents share** (`windowKey`): a host's `session`, a frame's element, so an
   opener's next document reaches its popups; `SLOTS` is by that key, and anything
   new that makes a top-level document goes through `ScriptRunner`'s constructor.
