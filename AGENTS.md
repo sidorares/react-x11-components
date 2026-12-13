@@ -5380,6 +5380,14 @@ user and not for a script, as at a link's edge, the command is told it was
 typed (`execCommand`'s third argument), and `editing/run`, which is a
 script's, keeps the specification's answer. One step of the reference threw (an end block taken for its own
 parent) and is put right where it stands.
+A run of white space made canonical is the browsers' sequence, not the
+reference's (`canonicalSpaceSequence`): a no-break space first, alternating,
+and one last where a line ends or the count is odd. `editing/data` takes
+either, but under `white-space: nowrap`, which keeps the reference's, as
+Chromium does. The reference's sequence held at a split and the browsers'
+does not, so `insertParagraph` makes the end of the block it split canonical
+again: **anything new that splits a canonical run where a line ends does
+the same**, or the block ends in a space that collapses.
 
 **A selection is its document's, and a range in a shadow tree of that
 document is one of its ranges** (`Selection._doc`, `_holds`, `selectionOf`,
