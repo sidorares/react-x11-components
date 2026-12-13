@@ -19128,6 +19128,16 @@ export function installDom(
       return !!call('validate', this._id, 0) && custom;
     }
   }
+  // an indexed getter and a `length`, so `@@iterator` is the array's
+  // (Web IDL 3.7.10): a select is iterated by its options, a form by its
+  // controls, as `new Blob(select)` iterates one
+  for (const Kind of [HTMLSelectElement, HTMLFormElement]) {
+    Object.defineProperty(Kind.prototype, Symbol.iterator, {
+      value: Array.prototype.values,
+      writable: true,
+      configurable: true,
+    });
+  }
 
   /** A frame's document, the page's own origin's, and null for another's
    *  (`frameDocument`). */
@@ -43868,18 +43878,72 @@ export function installDom(
    *  lowercase. */
   const blobType = (type: string): string =>
     /^[\x20-\x7e]*$/.test(type) ? type.toLowerCase() : '';
+  /** A `BlobPart` (File API 3.1), converted as Web IDL converts the union
+   *  of `BufferSource`, `Blob` and `USVString`: a blob as it is, a buffer's
+   *  bytes copied — none where it was sent elsewhere — and anything else a
+   *  string. */
+  const blobPart = (value: Any): Any => {
+    if (value instanceof Blob) return value;
+    if (value instanceof ArrayBuffer) {
+      // a buffer sent elsewhere has no bytes, and slices to nothing
+      return value.byteLength
+        ? new Uint8Array(value.slice(0))
+        : new Uint8Array(0);
+    }
+    if (ArrayBuffer.isView(value)) {
+      if (!value.buffer.byteLength) return new Uint8Array(0);
+      return new Uint8Array(
+        value.buffer.slice(
+          value.byteOffset,
+          value.byteOffset + value.byteLength,
+        ),
+      );
+    }
+    return str(value);
+  };
   /** A sequence of parts and a bag of options, each as Web IDL takes them
-   *  (File API 3.1): what is neither is a `TypeError`. */
+   *  (File API 3.1), in order: each part taken from the iterator and
+   *  converted before the next is read, then the options' members. What is
+   *  neither is a `TypeError`. */
   const blobInit = (name: string, parts: Any, options: Any): Any => {
+    const list: Any[] = [];
     if (parts !== undefined) {
       if (
         parts === null ||
-        (typeof parts !== 'object' && typeof parts !== 'function') ||
-        typeof parts[Symbol.iterator] !== 'function'
+        (typeof parts !== 'object' && typeof parts !== 'function')
       ) {
         throw new TypeError(
           `Failed to construct '${name}': The provided value cannot be converted to a sequence.`,
         );
+      }
+      const method = parts[Symbol.iterator];
+      if (typeof method !== 'function') {
+        throw new TypeError(
+          `Failed to construct '${name}': The provided value cannot be converted to a sequence.`,
+        );
+      }
+      const iterator = method.call(parts);
+      if (
+        iterator === null ||
+        (typeof iterator !== 'object' && typeof iterator !== 'function')
+      ) {
+        throw new TypeError(
+          `Failed to construct '${name}': The provided value cannot be converted to a sequence.`,
+        );
+      }
+      const next = iterator.next;
+      for (;;) {
+        const step = next.call(iterator);
+        if (
+          step === null ||
+          (typeof step !== 'object' && typeof step !== 'function')
+        ) {
+          throw new TypeError(
+            `Failed to construct '${name}': The provided value cannot be converted to a sequence.`,
+          );
+        }
+        if (step.done) break;
+        list.push(blobPart(step.value));
       }
     }
     if (
@@ -43892,18 +43956,19 @@ export function installDom(
         `Failed to construct '${name}': The provided value is not of type '${name}PropertyBag'.`,
       );
     }
-    const list = parts === undefined ? [] : Array.from(parts as Any[]);
+    const endingsGiven = options == null ? undefined : options.endings;
     const endings =
-      options?.endings === undefined ? 'transparent' : str(options.endings);
+      endingsGiven === undefined ? 'transparent' : str(endingsGiven);
     if (endings !== 'transparent' && endings !== 'native') {
       throw new TypeError(
         `Failed to construct '${name}': The provided value '${endings}' is not a valid enum value of type EndingType.`,
       );
     }
+    const typeGiven = options == null ? undefined : options.type;
     return {
       list,
       endings,
-      type: options?.type === undefined ? '' : str(options.type),
+      type: typeGiven === undefined ? '' : str(typeGiven),
     };
   };
   /** Where a blob's bytes are read from as they are asked for, a range at
@@ -44000,9 +44065,22 @@ export function installDom(
     }
     slice(start?: Any, end?: Any, type?: Any): Any {
       const size = this.size;
+      // a `[Clamp] long long` (Web IDL 3.2.4.9): rounded to the nearest,
+      // an even one at a half
       const edge = (value: Any, otherwise: number): number => {
         if (value === undefined) return otherwise;
-        const at = Math.trunc(Number(value)) || 0;
+        const n = Number(value);
+        let at = 0;
+        if (!Number.isNaN(n)) {
+          const floor = Math.floor(n);
+          at =
+            n - floor === 0.5
+              ? floor % 2 === 0
+                ? floor
+                : floor + 1
+              : Math.round(n);
+          if (!Number.isFinite(at)) at = at < 0 ? -size : size;
+        }
         return at < 0 ? Math.max(size + at, 0) : Math.min(at, size);
       };
       const from = edge(start, 0);
@@ -44792,7 +44870,8 @@ export function installDom(
   class File extends Blob {
     _name: string;
     _lastModified: number;
-    constructor(parts: Any, name: Any, options?: Any) {
+    // `length` 2, as the interface's is: the options are optional
+    constructor(parts: Any, name: Any, options: Any = undefined) {
       if (arguments.length < 2) {
         throw new TypeError(
           `Failed to construct 'File': 2 arguments required, but only ${arguments.length} present.`,

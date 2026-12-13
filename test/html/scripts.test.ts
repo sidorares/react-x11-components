@@ -7749,6 +7749,56 @@ test('a port crosses to a worker and back, and talks across the thread', async (
   );
 });
 
+test("a blob's parts are taken one at a time and converted as they are, before its options, and a slice's edges are clamped long longs", async () => {
+  // WPT's FileAPI/blob/Blob-constructor*, Blob-slice
+  const doc = await hosted(
+    '<select id="s"><option>o</option></select><p id="out"></p><script>' +
+      'var r = [], seen = [];' +
+      // what the iterator hands is converted before the next is asked for,
+      // and a part that empties the list ends it
+      'var parts = ["a", { toString: function () { parts.pop(); return "b"; } }, "c"];' +
+      'r.push(new Blob(parts).size);' +
+      // the options are read after every part
+      'try { new Blob([{ toString: function () { throw new Error("part"); } }], { get type() { seen.push("type"); return ""; } }); }' +
+      'catch (e) { r.push(e.message, seen.length); }' +
+      // a buffer sent elsewhere is no bytes, and is no throw
+      'var buffer = new ArrayBuffer(4), view = new Uint8Array(buffer);' +
+      'structuredClone(buffer, { transfer: [buffer] });' +
+      'r.push(new Blob([buffer, view]).size);' +
+      // a select is iterated by its options, as an indexed getter is
+      'r.push(new Blob(document.getElementById("s")).size);' +
+      // [Clamp] rounds to the nearest, an even one at a half
+      'var abcd = new Blob(["abcd"]);' +
+      'r.push(abcd.slice(1.5).size, abcd.slice(2.5).size, abcd.slice(0, 0.5).size, abcd.slice(-1.5).size);' +
+      'r.push(File.length);' +
+      'document.getElementById("out").textContent = r.join("|");' +
+      '</script>',
+  );
+  const text = await settled(doc, 'out', (t) => t !== '');
+  // a transfer detaches through the runtime's own `ArrayBuffer.prototype.
+  // transfer()`, which Node 20 has none of, and there the buffer is kept
+  // (`giveUp`), its four bytes and its view's
+  const detaches =
+    typeof (ArrayBuffer.prototype as { transfer?: unknown }).transfer ===
+    'function';
+  assert.equal(
+    text,
+    [
+      '2',
+      'part',
+      '0',
+      detaches ? '0' : '8',
+      String('[object HTMLOptionElement]'.length),
+      '2',
+      '2',
+      '0',
+      '2',
+      '2',
+    ].join('|'),
+    doc.logs.join('\n'),
+  );
+});
+
 test('blobs, files, form data and the media a page reads at rest', async () => {
   const doc = await hosted(
     '<form id="f"><input name="a" value="1"><input type="checkbox" name="b" checked>' +
