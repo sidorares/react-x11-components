@@ -338,6 +338,57 @@ test("a service worker's global is its own interface's, with no XMLHttpRequest o
   );
 });
 
+test('an undefined posted either way between a page and its worker is undefined heard, a post to a redundant worker is dropped, and setHeaderValue needs its argument', async (t) => {
+  // WPT's navigation-preload/get-state and postmessage: an undefined was
+  // null by the time it was heard, and a redundant worker's postMessage threw
+  const site = await serve(
+    {
+      '/page': `<!doctype html><p id="out"></p><script>
+        var r = [];
+        navigator.serviceWorker.onmessage = function (e) {
+          r.push('page heard ' + typeof e.data);
+          navigator.serviceWorker.getRegistration().then(function (reg) {
+            return reg.navigationPreload.setHeaderValue().then(
+              function () { r.push('set'); },
+              function (err) { r.push(err.name); });
+          }).then(function () {
+            return navigator.serviceWorker.register('/two.js');
+          }).then(function (reg) {
+            var next = reg.installing;
+            return new Promise(function (go) {
+              next.onstatechange = function () { if (next.state === 'activated') go(); };
+            });
+          }).then(function () {
+            try { first.postMessage('late'); r.push(first.state + ' dropped'); }
+            catch (err) { r.push(err.name); }
+            document.getElementById('out').textContent = r.join(', ');
+          });
+        };
+        var first;
+        navigator.serviceWorker.register('/one.js').then(function (reg) {
+          first = reg.installing;
+          return new Promise(function (go) {
+            first.onstatechange = function () { if (first.state === 'activated') go(); };
+          });
+        }).then(function () { first.postMessage(undefined); });
+        </script>`,
+      '/one.js': `self.onmessage = function (e) {
+        e.source.postMessage(e.data === undefined ? undefined : 'not undefined: ' + e.data);
+      };`,
+      '/two.js': `self.oninstall = function () { self.skipWaiting(); };`,
+    },
+    t,
+  );
+  const keeper = new HtmlServiceWorkers();
+  const network = new HtmlNetwork({ serviceWorkers: keeper });
+  const page = await show(site.url('/page'), network, keeper);
+  assert.equal(
+    await page.text('out'),
+    'page heard undefined, TypeError, redundant dropped',
+    page.logs.join('\n'),
+  );
+});
+
 test("a dedicated worker's script reaches the controller as a worker's, same-origin", async (t) => {
   // WPT's fetch/api/request/destination/fetch-destination-worker: every
   // request a worker made went to the controller as a fetch()'s, cors and
