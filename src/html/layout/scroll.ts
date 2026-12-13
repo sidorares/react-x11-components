@@ -17,6 +17,7 @@
 // not clipped by it either (CSS 2.1 11.1.1): a fixed header inside a
 // scrolling `main` stays where it is.
 import type { Element } from 'domhandler';
+import type { ComputedStyle } from '../css/style.js';
 
 import {
   CONTAIN_LAYOUT,
@@ -94,6 +95,10 @@ export interface ScrollState {
   /** The border's width at its top and its left (`clientTop`). */
   clientTop: number;
   clientLeft: number;
+  /** The axis it was written to `clip` on, beside one that scrolls: a
+   *  single-axis scroll container (CSS Overflow 4, 3.1), which no scroll
+   *  moves on that axis (`maxScroll`), though its content reaches past it. */
+  clipped?: 'x' | 'y';
 }
 
 /** A scroll container's scroll as a page reads it (`scrollLeft`,
@@ -559,6 +564,7 @@ function moveLines(
  * and `scrollTop` at its end is `scrollHeight - clientHeight`.
  */
 export function maxScroll(state: ScrollState, axis: 'x' | 'y'): number {
+  if (state.clipped === axis) return 0;
   return axis === 'x'
     ? Math.max(0, Math.round(state.width) - Math.round(state.clientWidth))
     : Math.max(0, Math.round(state.height) - Math.round(state.clientHeight));
@@ -590,8 +596,19 @@ export function scrollStateOf(box: Box): ScrollState {
     clientHeight,
     clientTop: box.borderTop,
     clientLeft: box.borderLeft,
+    ...clippedAxisOf(box.style),
   };
 }
+
+/** A single-axis scroll container's clipped axis, as `ScrollState` has it:
+ *  nothing where it scrolls on both. */
+function clippedAxisOf(style: ComputedStyle): { clipped?: 'x' | 'y' } {
+  if (!scrollsAlong(style, 'x')) return { clipped: 'x' };
+  if (!scrollsAlong(style, 'y')) return { clipped: 'y' };
+  return NOTHING;
+}
+
+const NOTHING = {};
 
 /**
  * How far a scroll container's content reaches from its padding box's

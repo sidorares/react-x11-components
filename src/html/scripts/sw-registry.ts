@@ -30,6 +30,7 @@ import {
 } from './script-origin.js';
 import type { PageWorkersSeams } from './workers.js';
 import type { FetchRequest, FetchResponse } from './host.js';
+import type { Primitive } from './dom.js';
 import { inScope, keepRegistry, registryKept } from '../service-workers.js';
 import type {
   HtmlServiceWorkerRecord,
@@ -750,9 +751,36 @@ export class ServiceWorkerRegistry implements HtmlServiceWorkerRegistry {
       script: (id, url, type) => this._importScript(id, url, type),
       exited: (id) => this._threadGone(id),
       caches: (origin, ask) => Promise.resolve(this.caches(origin, ask)),
+      cookie: (thread, op, url, arg) => this._cookie(thread, op, url, arg),
     };
     this._threads = new PageWorkers(seams, MAX_THREADS, true);
     return this._threads;
+  }
+
+  /**
+   * A service worker's `cookieStore` (Cookie Store API), through the jar the
+   * network sends with: held here to the worker's registration's origin,
+   * whatever URL its thread names, and read as its own site's, the site for
+   * cookies of a service worker being its storage key's.
+   */
+  private _cookie(
+    thread: number,
+    op: string,
+    url: string,
+    arg: string,
+  ): Primitive {
+    const none = op === 'list' ? '[]' : false;
+    const version = this._byThread.get(thread);
+    const jar = this._keeper.network?.cookies;
+    if (!version || !jar) return none;
+    const { origin, scope } = version.registration;
+    if (!/^https?:/i.test(url) || originOf(url) !== origin) return none;
+    if (op === 'list') {
+      const name = arg ? (JSON.parse(arg) as string) : undefined;
+      return JSON.stringify(jar.list(url, scope, name));
+    }
+    if (op === 'store') return jar.setFromInit(url, JSON.parse(arg), scope);
+    return none;
   }
 
   /** `caches`, for a worker with a page to go by or none. */

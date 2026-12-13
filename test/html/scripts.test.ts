@@ -9513,6 +9513,47 @@ test('a canvas has a WebGL context of either version, which keeps what a page se
   );
 });
 
+test('texImage2D and texSubImage2D take a TexImageSource and nothing that only looks like one, as Web IDL resolves their overloads', async () => {
+  // WPT's webgl/texImage2D and texSubImage2D: a window, or an object with
+  // the members an ImageData has, is a TypeError, not an upload of nothing
+  const doc = await hosted(
+    '<p id="out"></p><script>' +
+      'var r = []; var t = function (f) { try { f(); return "ok"; } catch (e) { return e.name; } };' +
+      'var fake = { get width() { throw 7; }, get height() { throw 7; }, data: new Uint8ClampedArray(10) };' +
+      'var one = document.createElement("canvas").getContext("webgl");' +
+      'var two = document.createElement("canvas").getContext("webgl2");' +
+      'var canvas = document.createElement("canvas");' +
+      '[one, two].forEach(function (gl) {' +
+      '  r.push(t(function () { gl.texImage2D(0, 0, 0, 0, 0, window); }),' +
+      '    t(function () { gl.texImage2D(0, 0, 0, 0, 0, fake); }),' +
+      '    t(function () { gl.texSubImage2D(0, 0, 0, 0, 0, 0, window); }),' +
+      '    t(function () { gl.texSubImage2D(0, 0, 0, 0, 0, 0, fake); }),' +
+      '    t(function () { gl.texImage2D(0, 0, 0, 0, 0, new ImageData(1, 1)); }),' +
+      '    t(function () { gl.texImage2D(0, 0, 0, 0, 0, canvas); }),' +
+      '    t(function () { gl.texImage2D(0, 0, 0, 1, 1, 0, 0, 0, null); }),' +
+      '    t(function () { gl.texImage2D(0, 0, 0, 1, 1, 0, 0, 0, new Uint8Array(4)); }),' +
+      '    t(function () { gl.texImage2D(0, 0, 0, 1, 1, 0, 0, 0, canvas); }),' +
+      '    t(function () { gl.texImage2D(0, 0, 0, 1, 1, 0, 0, 0, {}); }));' +
+      '});' +
+      "document.getElementById('out').textContent = r.join('|');" +
+      '</script>',
+  );
+  // a source in the long form is WebGL 2's alone
+  const each = (twoTakesSource: boolean) => [
+    'TypeError',
+    'TypeError',
+    'TypeError',
+    'TypeError',
+    'ok',
+    'ok',
+    'ok',
+    'ok',
+    twoTakesSource ? 'ok' : 'TypeError',
+    'TypeError',
+  ];
+  assert.equal(doc.text('out'), [...each(false), ...each(true)].join('|'));
+});
+
 test('a WebGL context turns down what WebGL turns down before a driver hears of it, and getError tells the first, once', async () => {
   // WPT's webgl/compressedTexImage2D, compressedTexSubImage2D,
   // texStorage-format-checks, texImage-half-float-type, texImage3D-size-limits,

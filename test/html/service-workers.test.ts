@@ -15,6 +15,7 @@ import React from 'react';
 import { act, cleanup, renderX11 } from 'react-x11/test';
 
 import {
+  CookieJar,
   Html,
   HtmlNetwork,
   HtmlProfile,
@@ -1033,6 +1034,73 @@ test("a page cannot read another origin's opaque body by writing the number it i
   const network = new HtmlNetwork({ serviceWorkers: keeper });
   const page = await show(site.url('/page'), network, keeper);
   assert.equal(await page.text('out'), 'opaque::0');
+});
+
+test("a worker's cookieStore is its page's jar, its own origin's cookies and no others, and none HttpOnly", async (t) => {
+  // WPT's cookiestore/*.serviceworker.html: a worker's host had no jar, so
+  // every set was "The cookie was not set." and every list empty
+  const site = await serve({ '/register': REGISTER }, t);
+  const other = site.url('/').replace('localhost', '127.0.0.1');
+  site.pages.set(
+    '/sw.js',
+    `self.addEventListener('fetch', function (e) {
+      if (new URL(e.request.url).pathname !== '/cookies') return;
+      e.respondWith(cookieStore.set('worker', 'w').then(function () {
+        return cookieStore.getAll();
+      }).then(function (list) {
+        var said = list.map(function (c) { return c.name + '=' + c.value; }).sort().join(' ');
+        return cookieStore.set({ name: 'away', value: 'x', domain: 'example.com' }).then(
+          function () { return said + ' away-set'; },
+          function (err) { return said + ' away-' + err.name; });
+      }).then(function (said) {
+        // past the realm's own check: a URL that says another origin's
+        var Real = self.URL;
+        self.URL = function () { return new Real(${JSON.stringify(other)}); };
+        var back = function (out) { self.URL = Real; return out; };
+        return cookieStore.getAll({ url: ${JSON.stringify(other)} }).then(
+          function (l) { return back(said + ' other:' + l.map(function (c) { return c.name; }).join(',')); },
+          function (err) { return back(said + ' other-' + err.name); });
+      }).then(function (said) {
+        return new Response(said);
+      }));
+    });`,
+  );
+  site.pages.set(
+    '/page',
+    `<!doctype html><p id="out"></p><script>
+    // a dedicated worker has none (\`[Exposed=(ServiceWorker,Window)]\`)
+    var w = new Worker(URL.createObjectURL(new Blob(
+      ['postMessage(typeof cookieStore + " " + typeof CookieStore)'],
+      { type: 'text/javascript' })));
+    var dedicated = new Promise(function (go) { w.onmessage = function (e) { go(e.data); }; });
+    fetch('/cookies').then(function (r) { return r.text(); }).then(function (text) {
+      return dedicated.then(function (d) {
+        document.getElementById('out').textContent = text + ' | ' + document.cookie + ' | ' + d;
+      });
+    });
+    </script>`,
+  );
+  const jar = new CookieJar();
+  const http = { http: true, sameSite: true };
+  jar.store(site.url('/'), ['page=p', 'hidden=h; HttpOnly'], http);
+  jar.store(other, ['secret=s'], http);
+  const keeper = new HtmlServiceWorkers();
+  const network = new HtmlNetwork({ serviceWorkers: keeper, cookies: jar });
+  await installed(site, keeper, network);
+  const page = await show(site.url('/page'), network, keeper, {
+    cookies: jar,
+  });
+  const said = await page.text('out');
+  // the control: its own origin's, set and listed, which the page reads
+  assert.match(said, /^page=p worker=w away-TypeError other/);
+  assert.match(said, /\| page=p; worker=w \| undefined undefined$/);
+  // and what it may not reach: another origin's, and an HttpOnly one
+  assert.ok(!said.includes('secret'), said);
+  assert.ok(!said.includes('hidden'), said);
+  assert.ok(
+    !jar.all().some((c) => c.name === 'away'),
+    'nothing set for another host',
+  );
 });
 
 test('a second process finds what the first registered, in the same profile, and each runs its own worker', async (t) => {
