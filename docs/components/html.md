@@ -3522,9 +3522,11 @@ HTML 4.13.4).
   children are put in. A constructor that writes into the document, opens
   it or closes it throws `InvalidStateError`. What a stream's later chunk
   and a frame's document hold is upgraded once it is in.
-- **`innerHTML`.** It upgrades what it makes in a tree of a scoped registry
-  at once, connected or not. Under the window's registry, an element is
-  upgraded as it is connected, as Chrome has it.
+- **`innerHTML`.** It upgrades what it makes as it returns, wherever the
+  element's registry has its definition, connected or not and under the
+  window's registry as under a scoped one, as all four engines have it. A
+  document of no browsing context has no registry, and a template's
+  contents are upgraded as they are connected.
 - **Constructors.** A class with no definition but a scoped one constructs
   nothing, since its `super()` looks it up in the window's registry.
 - **`customelementregistry`.** An element the parser makes with the
