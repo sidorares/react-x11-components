@@ -27673,6 +27673,20 @@ export function installDom(
      *  is none such. */
     setSinkId(id: Any): Promise<void> {
       const sink = str(id);
+      // a document `speaker-selection` is not allowed in chooses no output
+      // (Audio Output Devices API 2), and the output it plays on already
+      // is chosen as it is asked: both settled at once
+      if (call('featureAllowed', 'speaker-selection') === false) {
+        return Promise.reject(
+          new DOMException(
+            "Failed to execute 'setSinkId' on 'HTMLMediaElement': Access to the feature \"speaker-selection\" is disallowed by permissions policy.",
+            'NotAllowedError',
+          ),
+        );
+      }
+      if (sink === (mediaSinks.get(this) ?? '')) {
+        return Promise.resolve(undefined);
+      }
       if (!streamsOf) {
         return Promise.reject(
           new DOMException('There is no such device.', 'NotFoundError'),

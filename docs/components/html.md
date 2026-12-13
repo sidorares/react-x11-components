@@ -2050,6 +2050,9 @@ them, and to another peer the host can reach.
   Its first live audio track is heard while it plays, through core's
   `<audio srcObject>` or an `AudioFrames` sink, on the output `setSinkId`
   chose.
+  `setSinkId` of the output an element plays on already resolves at once,
+  and a document the `speaker-selection` feature is not allowed in is
+  refused at once with a `NotAllowedError` (Audio Output Devices API 2).
 - **A stream's `<video>` the document draws through a filter is painted by
   the document.** A player is a sibling over the document, so a video under
   a `filter`, a mask, a clip path or a turn has none, and a file's shows its
