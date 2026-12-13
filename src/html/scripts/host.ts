@@ -19939,8 +19939,12 @@ export class DomHost {
         source: this._token,
       });
     switch (op) {
-      case 'get':
-        return area.get(key);
+      // marked, as `_textDecode`'s is: a value may start with U+0001, which
+      // the bridge reads as a host error
+      case 'get': {
+        const value = area.get(key);
+        return value === null ? null : `=${value}`;
+      }
       case 'set': {
         const old = area.get(key);
         if (!area.set(key, value)) {
@@ -19965,7 +19969,7 @@ export class DomHost {
         tell(null, null, null);
         return null;
       case 'keys':
-        return area.keys().join('\u0000');
+        return JSON.stringify(area.keys());
       default:
         return null;
     }
