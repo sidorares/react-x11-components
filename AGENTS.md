@@ -7568,6 +7568,10 @@ closes a way out a DOM binding opens by accident:
   it holds and never through its `toString`. **Anything new that takes a
   string as script or as a script's URL asks `comply` first**, or a page
   under `require-trusted-types-for` runs it unchecked and reports nothing.
+  And it asks once: a sink built on another sink puts what `comply` gave it
+  past the other's check (`setParsedHtml`), since a second check refuses the
+  string a policy made and tells the default policy the other sink's name,
+  as `createContextualFragment` over `innerHTML` did.
 - **A script's `[[ScriptText]]` is what the parser closed it with or a
   Trusted Types sink set** (`SCRIPT_TEXTS` in `dom.ts`, set by the parser's
   `onclosetag` and the `scriptText` op the script sinks call; a copy has

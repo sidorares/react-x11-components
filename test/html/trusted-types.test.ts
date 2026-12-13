@@ -418,3 +418,48 @@ scripted(
     page.unmount();
   },
 );
+
+scripted(
+  'require-trusted-types-for: parseHTMLUnsafe holds its markup to Trusted Types, and createContextualFragment asks once, under its own sink name',
+  async () => {
+    const page = await policed(
+      `<meta http-equiv="Content-Security-Policy" content="require-trusted-types-for 'script'">${LISTEN}`,
+      `<p id="ctx"></p><script nonce="n">
+      var out = [];
+      var p = trustedTypes.createPolicy('p', { createHTML: function (s) { return s; } });
+      out.push(Document.parseHTMLUnsafe(p.createHTML('<b>made</b>')).body.textContent);
+      try { Document.parseHTMLUnsafe('<b>plain</b>'); } catch (e) { out.push(e.name); }
+      var range = document.createRange();
+      range.selectNodeContents(document.getElementById('ctx'));
+      out.push(range.createContextualFragment(p.createHTML('<i>frag</i>')).textContent);
+      try { range.createContextualFragment('<i>plain</i>'); } catch (e) { out.push(e.name); }
+      var asked = [];
+      trustedTypes.createPolicy('default', { createHTML: function (s, type, sink) {
+        asked.push(sink); return s + '!'; } });
+      out.push(Document.parseHTMLUnsafe('x').body.textContent,
+        range.createContextualFragment('y').textContent, asked.join(','));
+      setTimeout(function () {
+        out.push(JSON.stringify(seen.map(function (s) { return s[8]; })));
+        console.log('out ' + out.join('|'));
+      }, 50);
+    </script>`,
+    );
+    assert.equal(
+      await page.until('out'),
+      [
+        'made',
+        'TypeError',
+        'frag',
+        'TypeError',
+        'x!',
+        'y!',
+        'Document parseHTMLUnsafe,Range createContextualFragment',
+        JSON.stringify([
+          'Document parseHTMLUnsafe|<b>plain</b>',
+          'Range createContextualFragment|<i>plain</i>',
+        ]),
+      ].join('|'),
+    );
+    page.unmount();
+  },
+);
