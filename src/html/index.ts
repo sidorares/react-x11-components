@@ -51,8 +51,19 @@ import type {} from 'react-x11/jsx-runtime';
 import { useLinkClicks, useSelectionMenu } from '../richtext/index.js';
 import { useFontPrewarm } from '../internal/prewarm.js';
 import { hx } from './hx.js';
-import { attr, flatParentOf, isElement, isXmlType, tagOf } from './dom.js';
-import { focusableElement, isEditable } from './focus.js';
+import {
+  attr,
+  flatParentOf,
+  isElement,
+  isXmlType,
+  shadowRootOf,
+  tagOf,
+} from './dom.js';
+import {
+  focusableElement,
+  isEditable,
+  shadowIncludingInclusiveAncestor,
+} from './focus.js';
 import { TopLayer } from './top-layer.js';
 import { documentReferrerPolicy, referrerPolicyOf } from './referrer.js';
 import type { Document, Element, HtmlChange } from './dom.js';
@@ -2369,15 +2380,35 @@ function documentInteraction(
       const now = live.current;
       if (!now) return;
       const held = view.current?.focusedElement ?? null;
+      const keep = (el: Element): void => {
+        // and its ring as it was: a press that moves no focus changes
+        // nothing of whether it shows
+        const shows = !!view.current?.focusShows;
+        this.focus(el);
+        if (shows) view.current?.setFocus(el, true);
+      };
       let area = false;
       for (let el = at; el; el = flatParentOf(el)) {
         if (el === held) {
-          // and its ring as it was: a press that moves no focus changes
-          // nothing of whether it shows
-          const shows = !!view.current?.focusShows;
-          this.focus(el);
-          if (shows) view.current?.setFocus(el, true);
+          keep(el);
           return;
+        }
+        // a host whose root delegates its focus is focused through what in
+        // it takes the focus, whatever its own tabindex: what in it has the
+        // focus keeps it, and else its focus delegate takes it (HTML 6.6.3,
+        // "get the focusable area"), as every engine has it
+        if (shadowRootOf(el)?.delegatesFocus) {
+          if (held && shadowIncludingInclusiveAncestor(el, held)) {
+            keep(held);
+            return;
+          }
+          const delegate = view.current?.focusDelegate(el) ?? null;
+          if (delegate) {
+            area = true;
+            if (this.focus(delegate)) return;
+            break;
+          }
+          continue;
         }
         if (focusableElement(el)) {
           area = true;

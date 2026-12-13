@@ -69,6 +69,11 @@ export interface WebGLHost {
   pixelsOf(
     source: unknown,
   ): { width: number; height: number; data: Uint8Array } | null;
+  /** Whether a value is a `TexImageSource` (WebGL 2, 3.7): an image, a
+   *  canvas, a video, an `ImageBitmap`, an `ImageData`, an
+   *  `OffscreenCanvas` or a `VideoFrame`, which Web IDL takes no other
+   *  object for. */
+  isSource(value: unknown): boolean;
 }
 
 export function installWebGL(Event: unknown, host: WebGLHost): WebGLInstall {
@@ -1828,6 +1833,24 @@ export function installWebGL(Event: unknown, host: WebGLHost): WebGLInstall {
     soon(s);
     return out;
   };
+  /**
+   * Whether Web IDL's overload resolution finds no `texImage2D` or
+   * `texSubImage2D` for a call (WebGL 1, 5.14; WebGL 2, 3.7.6): its short
+   * form takes a `TexImageSource` alone, and its long one's last argument
+   * is a view, null, or in WebGL 2 an offset or a source. An object that is
+   * none of those is a `TypeError`, whatever it says of its size.
+   */
+  const unresolved = (s: Any, name: string, args: Any[]): boolean => {
+    const short = name === 'texImage2D' ? 6 : 7;
+    const long = 9;
+    if (args.length === short) return !host.isSource(args[short - 1]);
+    if (args.length !== long) return false;
+    const last = args[long - 1];
+    if (last === null || last === undefined || typeof last !== 'object') {
+      return false;
+    }
+    return !isView(last) && !(s.two && host.isSource(last));
+  };
   // --- what WebGL checks before a driver hears of a call ---------------------
   //
   // A call WebGL turns down records an error, which `getError` hands back
@@ -2050,6 +2073,7 @@ export function installWebGL(Event: unknown, host: WebGLHost): WebGLInstall {
     for (const name of Object.getOwnPropertyNames(C.prototype)) {
       const fn = Object.getOwnPropertyDescriptor(C.prototype, name)?.value;
       if (typeof fn !== 'function' || name === 'constructor') continue;
+      const uploads = name === 'texImage2D' || name === 'texSubImage2D';
       const least = LEAST[name];
       const forward = {
         [name](this: Any, ...args: Any[]) {
@@ -2057,6 +2081,11 @@ export function installWebGL(Event: unknown, host: WebGLHost): WebGLInstall {
           if (least !== undefined && args.length < least) {
             throw new TypeError(
               `Failed to execute '${name}' on '${s.two ? 'WebGL2RenderingContext' : 'WebGLRenderingContext'}': ${least} arguments required, but only ${args.length} present.`,
+            );
+          }
+          if (uploads && unresolved(s, name, args)) {
+            throw new TypeError(
+              `Failed to execute '${name}' on '${s.two ? 'WebGL2RenderingContext' : 'WebGLRenderingContext'}': Overload resolution failed.`,
             );
           }
           if (!s.lost) {
