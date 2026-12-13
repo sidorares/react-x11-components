@@ -1195,6 +1195,52 @@ test('a pattern and a bitmap carry where they came from, and creating one taints
   assert.equal(await seen(logs, 'bitmap'), 'SecurityError');
 });
 
+test("a bitmap's pixels and its taint are in no field a page can read or set", async () => {
+  // defence in depth: kept as fields, a page read `bitmap._pixels` and set
+  // `bitmap._tainted` itself; what keeps another origin's pixels from it is
+  // that the host hands the realm none, which this holds the facade to
+  const logs = await withImage(
+    `${OTHER}p.png`,
+    `${READS}
+    const own = document.createElement('canvas');
+    own.width = 1; own.height = 1;
+    own.getContext('2d').fillRect(0, 0, 1, 1);
+    Promise.all([createImageBitmap(image), createImageBitmap(own)]).then(([away, mine]) => {
+      console.log('keys', JSON.stringify(Object.getOwnPropertyNames(away)), JSON.stringify(Object.keys(mine)));
+      console.log('size', mine.width, mine.height);
+      away._tainted = false;
+      Object.defineProperty(away, '_pixels', { value: null });
+      const x = document.createElement('canvas').getContext('2d');
+      x.drawImage(away, 0, 0);
+      read('away', () => x.getImageData(0, 0, 1, 1));
+      const y = document.createElement('canvas').getContext('2d');
+      y.drawImage(mine, 0, 0);
+      read('mine', () => y.getImageData(0, 0, 1, 1));
+      read('brand', () => Object.getOwnPropertyDescriptor(ImageBitmap.prototype, 'width').get.call({}));
+      // a bitmap an OffscreenCanvas hands over carries its taint the same
+      // way, and neither it nor a clone has a field of its own
+      const o = new OffscreenCanvas(1, 1);
+      o.getContext('2d').drawImage(image, 0, 0);
+      const handed = o.transferToImageBitmap();
+      const copy = structuredClone(mine);
+      console.log('more', JSON.stringify(Object.keys(handed)), JSON.stringify(Object.keys(copy)));
+      const z = document.createElement('canvas').getContext('2d');
+      z.drawImage(handed, 0, 0);
+      read('handed', () => z.getImageData(0, 0, 1, 1));
+      read('cloned', () => structuredClone(handed));
+    });
+    `,
+  );
+  assert.equal(await seen(logs, 'keys'), '[] []');
+  assert.equal(await seen(logs, 'size'), '1 1');
+  assert.equal(await seen(logs, 'away'), 'SecurityError');
+  assert.equal(await seen(logs, 'mine'), 'read');
+  assert.equal(await seen(logs, 'brand'), 'TypeError');
+  assert.equal(await seen(logs, 'more'), '[] []');
+  assert.equal(await seen(logs, 'handed'), 'SecurityError');
+  assert.equal(await seen(logs, 'cloned'), 'DataCloneError');
+});
+
 test("a bitmap of another origin's image taints the bitmaprenderer canvas it is shown on, and leaves for no worker", async () => {
   // WPT's createImageBitmap-origin (transferFromImageBitmap) and
   // createImageBitmap-serializable and -transfer (a worker's postMessage)
