@@ -17154,13 +17154,18 @@ export class HtmlViewNode extends Node {
     notDue = true,
   ): {
     reach: Set<Element>;
+    /** Of those, the elements whose own animations run, and what they
+     *  hand on to by `inherit` (`INHERITS_EXPLICITLY`): `reach` less what
+     *  is in it only for inheriting what one of them animates. */
+    own: Set<Element>;
     generated: boolean;
     markers: Set<Element>;
   } {
     const reach = new Set<Element>();
+    const own = new Set<Element>();
     const markers = new Set<Element>();
     let generated = false;
-    if (!this._animating()) return { reach, generated, markers };
+    if (!this._animating()) return { reach, own, generated, markers };
     const shown = this._viewportInDocument();
     const first = shown ? this._firstBoxesOf(tree) : null;
     for (const {
@@ -17212,6 +17217,7 @@ export class HtmlViewNode extends Node {
         }
       }
       generated ||= pseudo;
+      own.add(element);
       // and, where what changes is not inherited, the children that take
       // a property of theirs as `inherit` (`INHERITS_EXPLICITLY`), down
       // the chain of them
@@ -17222,11 +17228,12 @@ export class HtmlViewNode extends Node {
         reach.add(at);
         for (const child of at.children) {
           if (!isElement(child)) continue;
+          if (INHERITS_EXPLICITLY.has(child)) own.add(child);
           if (inherits || INHERITS_EXPLICITLY.has(child)) stack.push(child);
         }
       }
     }
-    return { reach, generated, markers };
+    return { reach, own, generated, markers };
   }
 
   /** The elements a build that keeps styles styles again, and every one an
@@ -18286,7 +18293,7 @@ export class HtmlViewNode extends Node {
     // layout, which places them where the transitions have come to
     if (this._anchoredTimeline.live().length) this._invalidate(Stale.Layout);
     const claims = this._claims;
-    const { reach, generated, markers } = this._animationReach(tree);
+    const { reach, own, generated, markers } = this._animationReach(tree);
     // the one pass whose scroll-driven timelines are where the layout has
     // them, which decides what their animations owe the page
     this._timeline.framing = true;
@@ -18297,17 +18304,34 @@ export class HtmlViewNode extends Node {
         // inherits it, and 300 was a rebuild of every box of the page
         const limit = Math.max(HOVER_RESTYLE_LIMIT, tree.styles.size >> 3);
         const grown = withDescendants(reach, limit);
+        // Past that, followed down from the animated elements alone, to
+        // each child whose parent's style came out other than it was: an
+        // inherited custom property a root's view-timeline animation sets
+        // to one value all through its range — chrome.dev's
+        // `--main-in-view` — reaches the whole document and changes nothing
+        // in it at nearly every frame of a scroll. Handed the whole reach,
+        // every such frame built and laid out the document, and claimed
+        // all of it in the middle of the pane's scroll blit.
         if (
           !this._restyleInPlace(
             grown ?? EMPTY_SET,
             (el) => this._timeline.isLive(el),
             generated ? HOVER_PSEUDO_GENERATED : HOVER_PSEUDO_NONE,
             limit,
-            grown ? null : reach,
+            grown ? null : own,
           )
         ) {
-          this._rebuildFrame(reach);
-        }
+          // the pane's scroll blit in this frame keeps what it can, and a
+          // build of the frame claims the whole element, which leaves it
+          // nothing: so the build waits for the frame after, once
+          // (`_scrollOwesFrame`)
+          if (this._scrollOwesFrame()) {
+            this._frameDeferred = true;
+          } else {
+            this._frameDeferred = false;
+            this._rebuildFrame(reach);
+          }
+        } else this._frameDeferred = false;
       }
       // an animated marker is drawn in its item's box, built again
       if (markers.size) this._invalidate(Stale.Boxes, markers, true, markers);
@@ -18319,6 +18343,28 @@ export class HtmlViewNode extends Node {
     }
     this._scheduleFrame();
   };
+
+  /**
+   * Whether a frame of the animations that has to build the boxes waits for
+   * the next: the pane scrolled the document since the last paint, so its
+   * scroll blit is armed for the frame this one would claim the whole
+   * element in, and a claim of the viewport leaves the blit nothing to keep
+   * (react-x11's ledger poisons it). The scroll frame blits, and the build
+   * is the frame after's, a frame late. Once: a frame put off already is
+   * built whatever scrolled, or a scroll that never stops would leave the
+   * animation where it was for as long as it went on.
+   */
+  private _scrollOwesFrame(): boolean {
+    if (this._frameDeferred) return false;
+    const pane = this._pane();
+    const placed = this._placedAt;
+    if (!pane || !placed) return false;
+    return pane.scrollX !== placed.scrollX || pane.scrollY !== placed.scrollY;
+  }
+
+  /** Whether the last frame's build waited for this one
+   *  (`_scrollOwesFrame`). */
+  private _frameDeferred = false;
 
   /** When a frame of the animations first asked for a repaint the window
    *  has not painted since, on the animation clock; -1 where none is owed
