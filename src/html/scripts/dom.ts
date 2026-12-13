@@ -37032,6 +37032,9 @@ export function installDom(
           !el.isConnected ||
           popoverShowing(el) ||
           (el instanceof HTMLDialogElement && isModalDialog(el)) ||
+          // the fullscreen element ready check: its document may use the
+          // feature (Fullscreen 2, 4)
+          call('featureAllowed', 'fullscreen', el.ownerDocument._id) !== true ||
           !hasTransientActivation();
         if (refused) {
           fullscreenEvent(el, 'fullscreenerror', () =>
@@ -37058,7 +37061,12 @@ export function installDom(
       enumerable: true,
     },
     fullscreenEnabled: {
-      get: () => true,
+      /** Fullscreen 2: whether the document may use the `fullscreen`
+       *  feature, which its frames' `allow` and its response's
+       *  `Permissions-Policy` decide on the host. */
+      get(this: Any): boolean {
+        return call('featureAllowed', 'fullscreen', this._id) === true;
+      },
       configurable: true,
       enumerable: true,
     },
