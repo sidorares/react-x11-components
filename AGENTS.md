@@ -8369,6 +8369,11 @@ connection meets that first.
   document it was made for (`constructingIn`), and **anything new a context
   is asked checks `live` first**, which closes a context whose document is
   no longer fully active and says so to nobody.
+  An audio worklet's processors are made in its scope (`worklet-scope.ts`),
+  source text that closes over nothing, and the host calls in through its
+  hooks with strings and numbers and reads strings back: **anything new the
+  host asks of a worklet's scope is a hook there**, never a function or an
+  object handed in, whose `constructor.constructor` is the host's.
 - **WebCodecs' data is bytes in the page's realm, and a frame's bytes are a
   resource its clones share** (`webcodecs.ts`): `VideoFrame`, `AudioData`
   and the chunks validate, lay out, convert and copy themselves there, with
