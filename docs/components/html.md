@@ -3613,6 +3613,8 @@ does a document nothing draws.
 An SVG `<image>` has the same `decode()`, waiting for what its `href` or
 `xlink:href` names, as Blink and WebKit have it, and a new `href` takes
 its request over as a new `src` takes an `<img>`'s.
+A canvas draws one, makes a pattern of one and makes an `ImageBitmap` of one
+as of an `<img>`, tainted by another origin's as an `<img>`'s taints.
 
 **A media element is `:muted`** (Selectors 4, 12.3) where its `muted`
 attribute says or a script set `muted`, which holds whatever the attribute
