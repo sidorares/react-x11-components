@@ -27316,6 +27316,185 @@ export function installDom(
     });
   }
 
+  // --- Remote Playback --------------------------------------------------------
+  //
+  // A media element's `remote` (Remote Playback API): what a page asks to
+  // find a device to play on, and to hand the element to one. **Nothing here
+  // plays anywhere but here**: there is no list of remote devices to watch,
+  // so a page watching for one is told none is available, a prompt finds
+  // none to choose, and the state stays `disconnected`. A page that shows a
+  // cast button only where `watchAvailability` says so shows none, as a
+  // browser does with no device on the network; and nothing a page does
+  // here reaches a device or the network.
+  interface RemoteState {
+    media: Any;
+    /** The callbacks a page watches with, by the id it was handed. */
+    callbacks: Map<number, Any>;
+  }
+  const REMOTES = new WeakMap<object, RemoteState>();
+  const remotePlaybacks = new WeakMap<object, Any>();
+  /** Callback ids are unique to the realm. */
+  let remoteIds = 0;
+  let makingRemote = false;
+  class RemotePlayback extends EventTarget {
+    constructor() {
+      super();
+      if (!makingRemote) throw new TypeError('Illegal constructor');
+    }
+    get state(): string {
+      if (!REMOTES.has(this)) throw new TypeError('Illegal invocation');
+      return 'disconnected';
+    }
+    /** Resolves with an id for the callback, which is then told, a task
+     *  later, whether any device is available: none ever is. */
+    watchAvailability(callback: Any): Promise<number> {
+      const r = REMOTES.get(this);
+      const what = "Failed to execute 'watchAvailability' on 'RemotePlayback'";
+      if (!r) {
+        return Promise.reject(new TypeError(`${what}: Illegal invocation`));
+      }
+      if (typeof callback !== 'function') {
+        return Promise.reject(
+          new TypeError(
+            arguments.length < 1
+              ? `${what}: 1 argument required, but only 0 present.`
+              : `${what}: The callback provided as parameter 1 is not a function.`,
+          ),
+        );
+      }
+      if (r.media.disableRemotePlayback) {
+        return Promise.reject(
+          new DOMException(
+            `${what}: disableRemotePlayback attribute is present.`,
+            'InvalidStateError',
+          ),
+        );
+      }
+      const id = ++remoteIds;
+      r.callbacks.set(id, callback);
+      setTimer(
+        () => {
+          // a callback cancelled before its first answer hears nothing
+          if (r.callbacks.get(id) !== callback) return;
+          try {
+            callback.call(undefined, false);
+          } catch (error) {
+            report(error);
+          }
+        },
+        0,
+        [],
+        false,
+      );
+      return Promise.resolve(id);
+    }
+    /** Forgets the callback an id names, or all of them where none is
+     *  given; an id it has not got is a `NotFoundError`. */
+    cancelWatchAvailability(): Promise<void> {
+      // `optional long id`, so the operation's length is 0
+      const id = arguments[0];
+      const r = REMOTES.get(this);
+      const what =
+        "Failed to execute 'cancelWatchAvailability' on 'RemotePlayback'";
+      if (!r) {
+        return Promise.reject(new TypeError(`${what}: Illegal invocation`));
+      }
+      if (r.media.disableRemotePlayback) {
+        return Promise.reject(
+          new DOMException(
+            `${what}: disableRemotePlayback attribute is present.`,
+            'InvalidStateError',
+          ),
+        );
+      }
+      if (id === undefined) {
+        r.callbacks.clear();
+        return Promise.resolve(undefined);
+      }
+      // a `long` (Web IDL 3.2.4.6), whose conversion can throw
+      let key: number;
+      try {
+        key = +id | 0;
+      } catch (error) {
+        return Promise.reject(error);
+      }
+      if (!r.callbacks.delete(key)) {
+        return Promise.reject(
+          new DOMException(
+            `${what}: The callback id was not found.`,
+            'NotFoundError',
+          ),
+        );
+      }
+      return Promise.resolve(undefined);
+    }
+    /** Asks the user to choose a device: refused without the user's
+     *  gesture, as any popup is, and else there is no device to choose. */
+    prompt(): Promise<void> {
+      const r = REMOTES.get(this);
+      const what = "Failed to execute 'prompt' on 'RemotePlayback'";
+      if (!r) {
+        return Promise.reject(new TypeError(`${what}: Illegal invocation`));
+      }
+      if (r.media.disableRemotePlayback) {
+        return Promise.reject(
+          new DOMException(
+            `${what}: disableRemotePlayback attribute is present.`,
+            'InvalidStateError',
+          ),
+        );
+      }
+      if (!hasTransientActivation()) {
+        return Promise.reject(
+          new DOMException(
+            `${what}: RemotePlayback::prompt() requires user gesture.`,
+            'InvalidAccessError',
+          ),
+        );
+      }
+      return Promise.reject(
+        new DOMException(
+          `${what}: No remote playback devices found.`,
+          'NotFoundError',
+        ),
+      );
+    }
+  }
+  for (const type of ['connecting', 'connect', 'disconnect']) {
+    handlerProperty(RemotePlayback.prototype, type);
+  }
+  idlAttributes(RemotePlayback);
+  Object.defineProperty(RemotePlayback.prototype, Symbol.toStringTag, {
+    value: 'RemotePlayback',
+    configurable: true,
+  });
+  for (const key of [
+    'watchAvailability',
+    'cancelWatchAvailability',
+    'prompt',
+  ]) {
+    const d = Object.getOwnPropertyDescriptor(RemotePlayback.prototype, key)!;
+    Object.defineProperty(RemotePlayback.prototype, key, {
+      ...d,
+      enumerable: true,
+    });
+  }
+  /** A media element's one `RemotePlayback` (`[SameObject]`). */
+  const remotePlaybackOf = (media: Any): Any => {
+    let remote = remotePlaybacks.get(media);
+    if (!remote) {
+      makingRemote = true;
+      try {
+        remote = new RemotePlayback();
+      } finally {
+        makingRemote = false;
+      }
+      REMOTES.set(remote, { media, callbacks: new Map() });
+      remotePlaybacks.set(media, remote);
+    }
+    return remote;
+  };
+
   class HTMLMediaElement extends HTMLElement {
     static readonly NETWORK_EMPTY = 0;
     static readonly NETWORK_IDLE = 1;
@@ -27641,6 +27820,22 @@ export function installDom(
       return String(call('canPlayType', str(type)));
     }
   }
+  // where a page asks to play it on another device (Remote Playback API):
+  // an IDL attribute, so enumerable and checked
+  Object.defineProperty(HTMLMediaElement.prototype, 'remote', {
+    get: Object.defineProperty(
+      function (this: Any): Any {
+        if (!(this instanceof HTMLMediaElement)) {
+          throw new TypeError('Illegal invocation');
+        }
+        return remotePlaybackOf(this);
+      },
+      'name',
+      { value: 'get remote' },
+    ),
+    enumerable: true,
+    configurable: true,
+  });
 
   // a constant is the interface's and its prototype's (Web IDL 3.7.4):
   // `video.HAVE_NOTHING` is how a page reads one
@@ -34510,6 +34705,7 @@ export function installDom(
           'noremoteplayback',
         ]),
         defaultMuted: named('muted', FLAG),
+        disableRemotePlayback: FLAG,
       },
     ],
     [
@@ -45634,6 +45830,8 @@ export function installDom(
     'PerformanceTiming',
     // what a window's agent cluster is (HTML 7.2.2.1, `[Exposed=Window]`)
     'originAgentCluster',
+    // where a media element would play on another device
+    'RemotePlayback',
     // a media element's tracks (`text-tracks.ts`)
     'TextTrack',
     'TextTrackCue',
@@ -62191,6 +62389,7 @@ export function installDom(
     TextTrackList,
     AudioTrackList,
     VideoTrackList,
+    RemotePlayback,
     HTMLBodyElement,
     HTMLHeadElement,
     HTMLHtmlElement,
