@@ -2234,6 +2234,22 @@ dawnWebGPU()` is one, Dawn's own `webgpu` package (an optional peer, 137 MB
   uploaded to the display as it is first drawn and freed by `destroy()`
   alone, so a canvas that changes at every frame, as a WebGL stage does, made
   one of its whole size each frame and kept every one.
+- **WebCodecs' data is a page's and its dedicated worker's**
+  (`src/html/scripts/webcodecs.ts`): `VideoFrame`, `AudioData`,
+  `EncodedVideoChunk`, `EncodedAudioChunk` and `VideoColorSpace`.
+  A frame is made of bytes in any of WebCodecs' pixel formats, of an image,
+  a canvas, a bitmap, a video or another frame, and copies itself out as it
+  is laid out or converted to RGBA, RGBX, BGRA or BGRX through its colour
+  space's matrix.
+  A canvas draws one, `createImageBitmap` takes one, and WebGL uploads one.
+  An `AudioData` copies out in any sample format.
+  A clone, a frame posted within the page and one transferred share the
+  bytes, and one posted to a worker crosses as them; a shared or a service
+  worker has none of them, and no store keeps one.
+  A frame of a buffer is its visible rect, as Chromium crops it.
+  A frame of an image of another origin that no CORS let through is a
+  `SecurityError`, as `drawImage` taints for it.
+  No codec yet: `VideoDecoder` and its kin are not there.
 - **`MediaSource` streams fragmented MP4 of H.264 and AAC, and holds a clip
   of VP9** (`src/html/scripts/mse.ts`, `feeds.ts`, `clips.ts`): a media
   element opens one through its object URL. Where the host's player reads

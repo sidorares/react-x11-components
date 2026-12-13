@@ -51,6 +51,7 @@ import type { installUIEvents } from './ui-events.js';
 import type { installPointers } from './pointers.js';
 import type { installEditing } from './editing.js';
 import type { installEncodedTransform } from './encoded-transform.js';
+import type { installWebCodecs } from './webcodecs.js';
 import type { installTextTracks } from './text-tracks.js';
 import type { installStorageManager } from './storage-manager.js';
 import type { installResourceTiming } from './resource-timing.js';
@@ -123,6 +124,7 @@ export function installDom(
   resourceTimingApi: typeof installResourceTiming,
   webgpuApi: typeof installWebGPU,
   idbKeysApi: typeof installIdbKeys,
+  webcodecsApi: typeof installWebCodecs,
   namedAccess: boolean,
   inWorker: boolean,
   /** Marks what `lockStacks` made that a page can reach as a built-in's,
@@ -20435,6 +20437,10 @@ export function installDom(
           outs.map((out) => out.data),
           trackWires,
           (module: Any) => wasmBytes.get(module) ?? null,
+          (value: Any) =>
+            webCodecsOf?.serializable(value)
+              ? webCodecsOf.partsOf(value)
+              : null,
           streams,
           streamOuts.map((out) => out.kind),
           streamWires,
@@ -20443,6 +20449,11 @@ export function installDom(
         for (const out of outs) out.abort();
         for (const out of streamOuts) out.abort();
         throw error;
+      }
+      // a frame or an audio data it transfers is closed here (WebCodecs
+      // 9.4.7)
+      for (const item of listed) {
+        if (webCodecsOf?.transferable(item)) webCodecsOf.close(item);
       }
       const across = realmAcross(name);
       streamOuts.forEach((out, i) => {
@@ -21425,6 +21436,21 @@ export function installDom(
               data: new Uint8Array(data.buffer, data.byteOffset, data.length),
             }
           : null;
+      }
+      // a frame's visible rect at its display size, as `drawImage` draws it
+      // (WebCodecs 9.4.6); a closed one has none
+      if (webCodecsOf?.isFrame(source)) {
+        if (webCodecsOf.closed(source)) return null;
+        const pixels = webCodecsOf.framePixels(source);
+        return {
+          width: pixels.width,
+          height: pixels.height,
+          data: new Uint8Array(
+            pixels.data.buffer,
+            pixels.data.byteOffset,
+            pixels.data.length,
+          ),
+        };
       }
       if (
         !(
@@ -24397,7 +24423,8 @@ export function installDom(
     source instanceof HTMLVideoElement ||
     source instanceof HTMLCanvasElement ||
     source instanceof ImageBitmap ||
-    source instanceof OffscreenCanvas;
+    source instanceof OffscreenCanvas ||
+    !!webCodecsOf?.isFrame(source);
 
   /** Each `<img>`'s pixels as last drawn, by the address they were of: a
    *  page that draws one image at every frame asks the host for it once. */
@@ -24492,6 +24519,16 @@ export function installDom(
       const frame = streamFramePixels(source);
       if (!frame) return null;
       from = frame;
+    } else if (webCodecsOf?.isFrame(source)) {
+      // a frame's visible rect at its display size; a closed one throws
+      // (HTML 4.12.5.1.14, "check the usability of the image argument")
+      if (webCodecsOf.closed(source)) {
+        throw new DOMException(
+          `${where}: The VideoFrame has been closed.`,
+          'InvalidStateError',
+        );
+      }
+      from = webCodecsOf.framePixels(source);
     } else {
       return null;
     }
@@ -25365,6 +25402,13 @@ export function installDom(
           height,
         });
       }
+      // a frame, at its display size (WebCodecs 9.4.6)
+      if (webCodecsOf?.isFrame(image)) {
+        if (webCodecsOf.closed(image)) {
+          throw unusable('The VideoFrame has been closed.');
+        }
+        return made(webCodecsOf.framePixels(image));
+      }
       throw new TypeError(
         `${where}: The provided value is not of type '(Blob or HTMLCanvasElement or HTMLImageElement or HTMLVideoElement or ImageBitmap or ImageData or OffscreenCanvas or SVGImageElement or VideoFrame)'.`,
       );
@@ -25372,6 +25416,92 @@ export function installDom(
       return Promise.reject(error);
     }
   }
+
+  /**
+   * The pixels a `VideoFrame` is made of an image with (WebCodecs 9.4.2,
+   * "check the usability of the image argument"): an `InvalidStateError`
+   * for an image that is not usable, and a `SecurityError` for one that is
+   * not origin-clean, which the host says of an image or a video by its
+   * address as it says for `drawImage`, before any pixel is read. Null for
+   * what is no image source.
+   */
+  const videoFrameImage = (source: Any): Any => {
+    const where = "Failed to construct 'VideoFrame'";
+    const unusable = (why: string): Any =>
+      new DOMException(`${where}: ${why}`, 'InvalidStateError');
+    const insecure = (): Any =>
+      new DOMException(
+        `${where}: The image argument is not origin-clean.`,
+        'SecurityError',
+      );
+    let from: { data: Uint8ClampedArray; width: number; height: number };
+    let opaque = false;
+    let timestamp: number | undefined;
+    // a bitmap is known by its slot, which no page can make, and not by
+    // `instanceof`, which it can
+    const bitmap =
+      source && typeof source === 'object'
+        ? reflectApply(slotGet, bitmapSlots, [source])
+        : undefined;
+    if (bitmap) {
+      const data = bitmapData(source);
+      if (!data) throw unusable('The image source is detached.');
+      if (bitmapOf(source).tainted) throw insecure();
+      from = { data, width: bitmap.width, height: bitmap.height };
+    } else if (
+      source instanceof HTMLCanvasElement ||
+      source instanceof OffscreenCanvas
+    ) {
+      if (source instanceof OffscreenCanvas && source._detached) {
+        throw unusable('The image source is detached.');
+      }
+      const state = canvasState(source);
+      if (!state.width || !state.height) {
+        throw unusable(
+          'The image argument is a canvas element with a width or height of 0.',
+        );
+      }
+      if (!originClean(source)) throw insecure();
+      from = canvasBitmap(source);
+      opaque = state.context?._settings?.alpha === false;
+    } else if (
+      source instanceof HTMLImageElement ||
+      source instanceof SVGImageElement
+    ) {
+      if (call('image', source._id, 'complete') !== true) {
+        throw unusable('The image element contains no image data.');
+      }
+      if (!originClean(source)) throw insecure();
+      const pixels = imageElementPixels(source);
+      if (!pixels) throw unusable('The image element contains no image data.');
+      from = pixels;
+    } else if (source instanceof HTMLVideoElement) {
+      if (!(source.readyState >= 2) || !source.videoWidth) {
+        throw unusable('The provided element has not retrieved data.');
+      }
+      if (!originClean(source)) throw insecure();
+      // a stream's frame, where the host holds one; a video the platform's
+      // player shows has none this realm can read, which comes out black
+      const frame = streamFramePixels(source);
+      if (frame) {
+        from = frame;
+      } else {
+        const width = source.videoWidth;
+        const height = source.videoHeight;
+        const data = new Uint8ClampedArray(width * height * 4);
+        for (let i = 3; i < data.length; i += 4) data[i] = 255;
+        from = { data, width, height };
+      }
+      opaque = true;
+      timestamp = Math.round(Number(source.currentTime) * 1e6) || 0;
+    } else {
+      return null;
+    }
+    if (!from.width || !from.height) {
+      throw unusable('The image argument has a width or height of 0.');
+    }
+    return { ...from, opaque, timestamp };
+  };
 
   /** A canvas's `captureStream()`, once the media facade is in
    *  (`mediastream.ts`'s `captureCanvas`). */
@@ -43099,6 +43229,10 @@ export function installDom(
   /** Where another realm of this agent cluster keeps the bytes of the
    *  modules a message from it holds, while it is copied (`__message`). */
   let foreignWasm: ((module: Any) => Uint8Array | null) | null = null;
+  /** While a message from another realm of this page is cloned here: what
+   *  that realm says a frame, an audio data or a chunk of its own is, as
+   *  `partsOf` has it, or null for what is none. */
+  let foreignCodecs: ((value: Any) => Any) | null = null;
   /** The most of a page's own buffer a module keeps a copy of (`compiled`):
    *  one larger is posted nowhere, rather than held twice. */
   const WASM_KEPT = 16 * 1024 * 1024;
@@ -43115,6 +43249,9 @@ export function installDom(
     wasmBytes.set(module, bytes);
     return module;
   };
+  /** Whether `structuredCopy` copies for a store (HTML 2.7.3, `forStorage`),
+   *  which IndexedDB's clones are. */
+  let cloningForStorage = false;
   const structuredCopy = (value: Any, seen: Map<Any, Any>): Any => {
     if (value === null || typeof value !== 'object') {
       if (typeof value === 'function' || typeof value === 'symbol') {
@@ -43190,6 +43327,27 @@ export function installDom(
     const shape = GEOMETRY.serialize(value);
     if (shape) {
       out = GEOMETRY.deserialize(shape[0], shape[1]);
+      seen.set(value, out);
+      return out;
+    }
+    // one of another realm of this page's, which that realm says, made
+    // again here: the page's realms of one origin are one agent cluster
+    const foreignParts = foreignCodecs?.(value);
+    if (foreignParts && webCodecsOf) {
+      out = webCodecsOf.make(foreignParts);
+      seen.set(value, out);
+      return out;
+    }
+    // a frame, an audio data or an encoded chunk (WebCodecs 9.4.7, 9.2.6,
+    // 8.1.4): a clone over the same bytes, which no store keeps
+    if (webCodecsOf?.serializable(value)) {
+      if (cloningForStorage) {
+        throw new DOMException(
+          `A ${Object.prototype.toString.call(value).slice(8, -1)} cannot be serialized for storage.`,
+          'DataCloneError',
+        );
+      }
+      out = webCodecsOf.clone(value);
       seen.set(value, out);
       return out;
     }
@@ -43504,7 +43662,11 @@ export function installDom(
               ? 'ImageBitmap'
               : isTrack(item)
                 ? 'MediaStreamTrack'
-                : null;
+                : webCodecsOf?.transferable(item)
+                  ? webCodecsOf.isFrame(item)
+                    ? 'VideoFrame'
+                    : 'AudioData'
+                  : null;
       if (!name) return;
       if (!detachedLater && isDetached(item)) {
         throw new DOMException(
@@ -43555,7 +43717,9 @@ export function installDom(
             ? !!mediaTransfer.detached(item)
             : item instanceof ImageBitmap
               ? !bitmapData(item)
-              : false;
+              : webCodecsOf?.transferable(item)
+                ? webCodecsOf.closed(item)
+                : false;
   /** What a list transfers given up while the message was serialized, or
    *  before, found once it is (HTML 2.7.6, step 7). */
   const stillAttached = (list: Any[]): void => {
@@ -43613,6 +43777,10 @@ export function installDom(
         tracks.set(item, out);
         return mediaTransfer.adopt(out.data, out.port);
       }
+      // a frame or an audio data, over the same bytes (WebCodecs 9.4.7)
+      if (webCodecsOf?.transferable(item)) {
+        return webCodecsOf.closed(item) ? null : webCodecsOf.clone(item);
+      }
       // one closed already is refused once the message is serialized
       const data = bitmapData(item);
       return data
@@ -43640,6 +43808,8 @@ export function installDom(
         moveOffscreen(item, moved[i]);
       } else if (tracks.has(item)) {
         tracks.get(item).commit();
+      } else if (webCodecsOf?.transferable(item)) {
+        webCodecsOf.close(item);
       } else {
         detachBitmap(item);
       }
@@ -43801,6 +43971,9 @@ export function installDom(
   /** `encoded-transform.ts`'s, once the block below has made them: what a
    *  message carries an encoded frame by. */
   let encodedOf: Any = null;
+  /** `webcodecs.ts`'s, once the block below has made them: what a message
+   *  carries a `VideoFrame`, an `AudioData` or an encoded chunk by. */
+  let webCodecsOf: Any = null;
   /**
    * The agent cluster a track handed over is of, by what this realm can
    * tell of it: a window's is its site, scheme and the last two labels of
@@ -44034,6 +44207,26 @@ export function installDom(
       if (storageHandles?.is(v)) {
         return { i: index, t: 'H', d: storageHandles.data(v) };
       }
+      // a frame, an audio data or an encoded chunk, `[Serializable]` but
+      // not for storage (WebCodecs 9.4.7, 9.2.6, 8.1.4): what it is, its
+      // bytes, and the agent cluster it was posted from, which only one of
+      // that cluster makes it again in
+      if (webCodecsOf?.serializable(v)) {
+        if (!transfer) {
+          throw new DOMException(
+            `A ${tag} cannot be serialized for storage.`,
+            'DataCloneError',
+          );
+        }
+        const { data, ...rest } = webCodecsOf.partsOf(v);
+        return {
+          i: index,
+          t: 'WC',
+          m: rest,
+          b: bytesOf(data),
+          c: agentCluster(),
+        };
+      }
       // an encoded frame, which is `[Serializable]` but not for storage
       // (WebRTC Encoded Transform, 6.4), its data walked as any buffer is,
       // so two frames over one buffer share it again
@@ -44191,6 +44384,9 @@ export function installDom(
         detachOffscreen(item);
       } else if (item instanceof ImageBitmap) {
         detachBitmap(item);
+      } else if (webCodecsOf?.transferable(item)) {
+        // a frame or an audio data transferred is closed (WebCodecs 9.4.7)
+        webCodecsOf.close(item);
       }
     }
     if (!wireOf.size) return JSON.stringify(body);
@@ -44370,6 +44566,25 @@ export function installDom(
             );
           }
           out = mediaTransfer.adopt(v.d, port);
+          break;
+        }
+        case 'WC': {
+          // a frame, an audio data or a chunk made again in its agent
+          // cluster, as a module is (`J`), and elsewhere a `DataCloneError`:
+          // a shared or a service worker has none of them (WebCodecs 9.4.7)
+          const mine = agentCluster();
+          const ours =
+            !!webCodecsOf &&
+            !!across &&
+            mine !== 'x' &&
+            (across.key.startsWith('r') ? str(v.c) === mine : str(v.c) !== 'x');
+          if (!ours) {
+            throw new DOMException(
+              `A ${str(v.m?.what)} cannot be received outside its agent cluster.`,
+              'DataCloneError',
+            );
+          }
+          out = webCodecsOf.make({ ...v.m, data: bytesOfBase64(str(v.b)) });
           break;
         }
         case 'J': {
@@ -48143,10 +48358,12 @@ export function installDom(
   const idbClone = (tx: Any, value: Any): Any => {
     const was = tx._active;
     tx._active = false;
+    cloningForStorage = true;
     try {
       return structuredCopy(value, new Map());
     } finally {
       tx._active = was;
+      cloningForStorage = false;
     }
   };
   class IDBObjectStore {
@@ -63290,6 +63507,24 @@ export function installDom(
     define(name, MSE.interfaces[name]);
   }
 
+  // --- WebCodecs' data -------------------------------------------------------------
+  //
+  // `webcodecs.ts`: `VideoFrame`, `AudioData`, the encoded chunks and
+  // `VideoColorSpace`, a window's and a dedicated worker's (`Exposed=(Window,
+  // DedicatedWorker)`): a shared or a service worker's global loses them.
+  {
+    const made = webcodecsApi({
+      DOMException,
+      DOMRectReadOnly,
+      imagePixels: videoFrameImage,
+      convertPixels,
+    });
+    webCodecsOf = made;
+    for (const name of Object.getOwnPropertyNames(made.interfaces)) {
+      define(name, made.interfaces[name]);
+    }
+  }
+
   // --- text tracks ---------------------------------------------------------------
   //
   // A media element's text tracks and their cues (`text-tracks.ts`): state a
@@ -64984,6 +65219,15 @@ export function installDom(
         WINDOW_ONLY.has(key) ||
         key.startsWith('webkit')
       ) {
+        try {
+          delete (G as Any)[key];
+        } catch {}
+      }
+    }
+    // and WebCodecs', which a window and a dedicated worker have alone
+    // (`[Exposed=(Window,DedicatedWorker)]`)
+    if ((shared || service) && webCodecsOf) {
+      for (const key of Object.keys(webCodecsOf.interfaces)) {
         try {
           delete (G as Any)[key];
         } catch {}
@@ -66732,6 +66976,7 @@ export function installDom(
       trackData?: Any,
       trackWires?: Any,
       wasmOf?: Any,
+      codecsOf?: Any,
       streams?: Any,
       streamKinds?: Any,
       streamWires?: Any,
@@ -66783,12 +67028,15 @@ export function installDom(
       // a module's bytes are the sending realm's to say, and that realm is
       // of this one's agent cluster
       const before = foreignWasm;
+      const beforeCodecs = foreignCodecs;
       foreignWasm = typeof wasmOf === 'function' ? wasmOf : null;
+      foreignCodecs = typeof codecsOf === 'function' ? codecsOf : null;
       let data: Any;
       try {
         data = structuredCopy(message, seen);
       } finally {
         foreignWasm = before;
+        foreignCodecs = beforeCodecs;
       }
       tellMessage(data, str(origin), from, ports);
     },
