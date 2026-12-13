@@ -59,11 +59,15 @@ import type {
 import type { ChannelRelay } from './peers.js';
 import { FsError, opfsOp, releaseOwner } from './opfs.js';
 import {
+  closeChannel,
+  openChannel,
+  postChannel,
   queryLocks,
   releaseClient,
   releaseLock,
   requestLock,
 } from './page-channels.js';
+import type { ChannelEnd } from './page-channels.js';
 import type { HtmlCacheAnswer, HtmlCacheAsk } from '../cache-storage.js';
 
 declare const TextDecoder: new () => { decode(bytes: Uint8Array): string };
@@ -211,6 +215,18 @@ export type FromWorker =
   | { kind: 'nested'; op: 'start'; child: number; init: WorkerInit }
   | { kind: 'nested'; op: 'post'; child: number; data: string }
   | { kind: 'nested'; op: 'end'; child: number }
+  /** A `BroadcastChannel` of the worker's opened, posted to or closed
+   *  (`HostSeams.broadcast`): every channel of the process is this one's.
+   *  It opens with the worker's origin, `''` for an opaque one, and its
+   *  name. */
+  | {
+      kind: 'bc';
+      op: 'open' | 'post' | 'close';
+      id: number;
+      origin: string;
+      name: string;
+      message: string;
+    }
   | TransportAsk
   | SocketAsk
   | ChannelRelay;
@@ -227,6 +243,8 @@ export type ToWorker =
   | { kind: 'permission'; name: string; state: string }
   /** What became of a worker's notification. */
   | { kind: 'notification'; id: number; told: string }
+  /** What another channel of the worker's channel's posted. */
+  | { kind: 'bc'; id: number; message: string }
   | {
       kind: 'fetched';
       id: number;
@@ -361,6 +379,8 @@ interface Running {
   /** The clients the worker's locks went by, and their origins: let go of
    *  as its thread ends. */
   lockClients: Map<string, string>;
+  /** Its `BroadcastChannel`s, closed as its thread ends. */
+  channels: Map<number, { key: string; end: ChannelEnd }>;
   nested: {
     workers: PageWorkers;
     ids: Map<number, number>;
@@ -496,6 +516,7 @@ export class PageWorkers implements PageWorkersLike {
       sockets: null,
       nested: null,
       lockClients: new Map(),
+      channels: new Map(),
     };
     this._running.set(id, running);
     this._seams.started?.(id, init);
@@ -664,6 +685,10 @@ export class PageWorkers implements PageWorkersLike {
     if (!running) return;
     this._running.delete(id);
     for (const controller of running.fetches.values()) controller.abort();
+    for (const { key, end } of running.channels.values()) {
+      closeChannel(key, end);
+    }
+    running.channels.clear();
     running.transports?.dispose();
     running.sockets?.dispose();
     for (const shown of running.shown.values()) closeNotification(shown);
@@ -685,6 +710,47 @@ export class PageWorkers implements PageWorkersLike {
   permissionMoved(name: string, state: string): void {
     for (const running of this._running.values()) {
       running.thread.postMessage({ kind: 'permission', name, state });
+    }
+  }
+
+  /** A worker's `BroadcastChannel` op, on the process's channels, which
+   *  its page's and every other realm's of the process are on as well. */
+  private _broadcast(
+    id: number,
+    running: Running,
+    m: Extract<FromWorker, { kind: 'bc' }>,
+  ): void {
+    if (m.op === 'open') {
+      // an opaque origin talks to itself alone, and what it is is decided
+      // here, by the worker: a token its thread made is every thread's
+      // first host's
+      const key = m.origin
+        ? `${m.origin} ${m.name}`
+        : `worker:${this._uid}:${id} ${m.name}`;
+      const end: ChannelEnd = {
+        id: m.id,
+        tell: (channel, message) => {
+          if (this._running.get(id) !== running) return;
+          running.thread.postMessage({
+            kind: 'bc',
+            id: channel,
+            message,
+          } satisfies ToWorker);
+        },
+      };
+      running.channels.set(m.id, { key, end });
+      openChannel(key, end);
+      return;
+    }
+    const channel = running.channels.get(m.id);
+    if (!channel) return;
+    if (m.op === 'post') {
+      postChannel(channel.key, channel.end, m.message, (fn) =>
+        setTimeout(fn, 0),
+      );
+    } else {
+      closeChannel(channel.key, channel.end);
+      running.channels.delete(m.id);
     }
   }
 
@@ -1204,6 +1270,9 @@ export class PageWorkers implements PageWorkersLike {
         return;
       case 'notification':
         this._notification(id, running, m);
+        return;
+      case 'bc':
+        this._broadcast(id, running, m);
         return;
       case 'abort':
         running.fetches.get(m.id)?.abort();

@@ -1588,10 +1588,14 @@ is over, where a connection lost is made again. `CompressionStream` and `Decompr
 on the runtime's zlib, a chunk at a time, for `gzip`, `deflate`, `deflate-raw`
 and `brotli`.
 
-**`BroadcastChannel` and `navigator.locks` reach as far as a tab's realms**: the
-page and its frames. A worker's thread keeps its own, and so does each tab, which
-is a process of its own, so a channel does not cross to a worker and a lock
-excludes nothing in another tab.
+**`BroadcastChannel` and `navigator.locks` reach as far as a tab's process**: the
+page, its frames and their workers, whose channels and locks the page process
+holds, each keyed by its realm's origin, so an opaque origin's reach only
+themselves.
+Each tab is a process of its own, so a channel does not cross to another tab and
+a lock excludes nothing there.
+A worker that has called `close()` is no longer eligible for messaging: what its
+channels post goes nowhere, and they hear nothing.
 
 **`Math.sumPrecise` is the realm's where the runtime has none**, in a page, a
 frame's realm and a worker, and a runtime's own is left alone: Node has none yet
