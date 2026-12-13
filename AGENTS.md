@@ -5347,6 +5347,9 @@ out is typed nothing in, and a command in a field a style hid edits nothing
 update's fixup, and the widget would still take the key. The host is asked
 only where the page ran an op since (`opEpoch`), so a keystroke no listener
 answered costs nothing more.
+A text field's keys are its own, a `contenteditable` on it or around it
+whatever (`editForKey`): taken for an editing host's, they were put in the
+field as children, where every engine's widget edits its value.
 
 **`execCommand` is the editing specification's reference implementation,
 ported, and it asks the page nothing the page could see** (`scripts/editing.ts`,
@@ -5696,6 +5699,12 @@ each styled all of the page again. Six things are load-bearing:
   written markup closes is `_pending`: the rest of the write, and any later
   one, waits behind it, and it is held next, its writes going in front of
   them.
+  The insertion point is the parser's and not the script's: a script that
+  took itself out of the document still writes there (the host's `write`
+  asks `parserWrite` before it asks where the script is). A text is written
+  on only while it is just before the insertion point (`TreeHandler.ontext`).
+  domhandler grows its last text whatever a script did to it, and so wrote
+  into a text the script had taken out.
 - **`onParserBlocked` is told as `onParsed` is**: a microtask later, and
   held for the element's first layout (`useParsedOnceLaidOut`), so a head
   script measures a document laid out at its width.
@@ -8492,7 +8501,10 @@ connection meets that first.
   `<Html>` is handed the same read (`_readClipboard`, `frames.ts`). An `<Html>`
   host's chord is the primary modifier (`clipboardChord`), which is Cmd on a
   Mac: a chord tested on `ctrlKey` did nothing there, as `stops.ts`'s Ctrl+C
-  did until this.
+  did until this. With Shift, V is a paste as plain text (`'pasteText'`): the
+  same read, and the page handed `text/plain` alone, so **anything new a
+  paste is told with goes through the filter in `clipboardKey`**, or a plain
+  paste hands a page the markup it was asked not to.
 - **What a page reads or writes of the clipboard crosses as text**
   (`clipboard.ts`, the `clipboard` op and `__clipboard`): JSON of `{ t, s }`
   and `{ t, b }`, bytes as base64, and `__clipboard` is no `HELD_ONCE`, since it

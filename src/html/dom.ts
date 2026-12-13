@@ -3587,9 +3587,20 @@ class TreeHandler extends DomHandler {
   }
 
   override ontext(data: string): void {
+    // a text is written on only where it is still just before the insertion
+    // point (HTML 13.2.6.1, "insert a character"): one a script took out of
+    // the document, or put something after, while the parse waited at it is
+    // left as it is, and the text goes in a new one, where `document.write`
+    // after `document.body.innerText = ''` wrote into the text it took out
+    let last = this.lastNode;
+    if (
+      last &&
+      (last.next || last.parent !== this.tagStack[this.tagStack.length - 1])
+    ) {
+      this.lastNode = last = null;
+    }
     // a text written on to that a chunk before this one put in
     const record = this.recording;
-    const last = this.lastNode;
     if (
       record &&
       last instanceof Text &&

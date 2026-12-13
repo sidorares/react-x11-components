@@ -33940,18 +33940,29 @@ export function installDom(
      *  that runs once the parse has ended, which in a browser would replace
      *  the document — it is refused. */
     write(...parts: Any[]): void {
-      notXml(this, 'write');
-      refuseMarkupInsertion(this, 'write');
-      // each part a TrustedHTML's string, or all of them together held to
-      // Trusted Types as one (HTML 8.4.3, "document write steps")
-      const text =
+      this._writeSteps(parts, false);
+    }
+    writeln(...parts: Any[]): void {
+      this._writeSteps(parts, true);
+    }
+    /** HTML 8.4.3's "document write steps": each part a TrustedHTML's
+     *  string, or all of them together held to Trusted Types as one, under
+     *  the method's own sink name, then the line feed `writeln` adds, and
+     *  only then the checks of the document, so a string in an XML document
+     *  under Trusted Types is a TypeError and not an InvalidStateError. */
+    _writeSteps(parts: Any[], lineFeed: boolean): void {
+      const method = lineFeed ? 'writeln' : 'write';
+      let text =
         ttOf?.required && !parts.every((p) => ttOf.isHTML(p))
           ? trustedString(
               parts.map((p) => str(p)).join(''),
               'TrustedHTML',
-              'Document write',
+              `Document ${method}`,
             )
           : parts.map((p) => str(p)).join('');
+      if (lineFeed) text += '\n';
+      notXml(this, method);
+      refuseMarkupInsertion(this, method);
       if (this === document && WINDOWS?.blank()) {
         WINDOWS.write(this, text);
         return;
@@ -34022,9 +34033,6 @@ export function installDom(
         'warn',
         'document.write was ignored: only a script the parser runs as it meets it writes into the document here.',
       );
-    }
-    writeln(...parts: Any[]): void {
-      this.write(...parts, '\n');
     }
     open(...args: Any[]): Any {
       // with three arguments, its window's `open` (HTML 8.4.2, the
@@ -61390,6 +61398,15 @@ export function installDom(
   const editForKey = (target: Any, e: Any): boolean => {
     const key = String(e.key ?? '');
     const chord = e.ctrlKey || e.metaKey;
+    // a text field's keys are its own, a `contenteditable` on it or around
+    // it whatever: its widget edits its value, as every engine's does (WPT's
+    // tentative input-in-text-control-which-is-also-editing-host)
+    if (
+      target?.localName === 'textarea' ||
+      (target?.localName === 'input' && selects(target))
+    ) {
+      return false;
+    }
     const host = editingHostOf(target);
     if (!host) return false;
     const undoing = historyChord(e);

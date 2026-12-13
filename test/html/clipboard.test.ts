@@ -379,6 +379,36 @@ test('a paste in an editing host goes in as text with a beforeinput that holds i
   assert.equal(await shown.until('html'), 'aone<br>twob');
 });
 
+test('a paste as plain text, the chord with Shift, hands a page the text alone, where the chord alone hands it all', async () => {
+  const clipboard = memoryClipboard({
+    'text/plain': 'one',
+    'text/html': '<b>one</b>',
+  });
+  const shown = await page(
+    `<div id=e contenteditable></div><script>
+      const e = document.getElementById('e');
+      e.focus();
+      e.addEventListener('paste', (ev) => console.log('paste', JSON.stringify(ev.clipboardData.types), ev.clipboardData.getData('text/html')));
+      e.addEventListener('input', () => console.log('html', e.innerHTML));
+    </script>`,
+    { clipboard },
+  );
+  await shown.settle();
+  await act(async () => {
+    fireEvent.key(0x76, { modifiers: ['Control', 'Shift'] });
+  });
+  await shown.settle();
+  assert.equal(await shown.until('paste'), '["text/plain"]');
+  assert.equal(await shown.until('html'), 'one');
+  shown.logs.length = 0;
+  // the control: the chord alone offers the page every type there is
+  await shown.chord('v');
+  assert.equal(
+    await shown.until('paste'),
+    '["text/plain","text/html"] <b>one</b>',
+  );
+});
+
 test('a picture on the clipboard reaches a paste as a file', async () => {
   const bytes = new Uint8Array([0x89, 0x50, 0x4e, 0x47, 1, 2, 3]);
   const clipboard = memoryClipboard({ 'image/png': bytes });
