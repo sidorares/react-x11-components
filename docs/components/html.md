@@ -8685,6 +8685,8 @@ where it animates an inherited property — up to an eighth of the document, as
 a viewport restyle already takes, past which the build of all of it costs
 less. One whose ink is out of the pane and that hands nothing on waits until a
 scroll brings it back.
+A box of no area in the pane is in it, and where the page listens for CSS
+events nothing waits, since what it tells comes of the frames.
 A box turned out of the plane is offered as a layer cut to the pane, and to
 below a sticky header painted over it, so the header can stay in the bitmap
 and the card stay on its layer while it passes under the header. The cut
