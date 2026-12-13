@@ -260,6 +260,8 @@ import {
   concreteSize,
   inlineDrawing,
   noteExternalDocument,
+  shapeDocuments,
+  shapeMaskImages,
   quotedFamilies,
   shapesMaskImage,
   svgImagePlace,
@@ -596,6 +598,10 @@ export interface PaintOptions {
   /** Whether an image a paint asked for came to nothing: a drawing's mask
    *  layer of it is left out (`MaskImagePainter.failed`). */
   imageFailed?(url: string): boolean;
+  /** Whether a loaded image is the document's to read (`ResourceStore.
+   *  readable`): an SVG document a drawing names an element of by a `url()`
+   *  is drawn from only where it is. Absent, none is. */
+  imageReadable?(url: string): boolean;
   /** The whole element in window coordinates: the canvas the root's
    *  background covers (CSS 2.1 14.2). Absent, the root box is it. */
   canvas?: Rect;
@@ -19927,13 +19933,25 @@ function paintSvg(ctx: PaintContext, box: Box, options: PaintOptions): void {
   // a user unit is a CSS pixel, zoomed as the box's lengths are
   const scale = (options.scale ?? 1) * style.effectiveZoom;
   let drawing = inlineDrawing(box.el);
-  // the documents its `<use>`s name an element of, an icon sprite's, asked
-  // for where they are not in, whose arrival paints the box again; one that
-  // is in for the first time makes the drawings new, which may draw it now
-  if (externalSprites(drawing, box, options)) drawing = inlineDrawing(box.el);
+  const shapes = options.shapeStyler?.(box) ?? null;
+  // the documents its `<use>`s, and its elements' `url()`s, its rules' among
+  // them, name an element of, an icon sprite's, asked for where they are
+  // not in, whose arrival paints the box again; one that is in for the
+  // first time makes the drawings new, which may draw it now
+  if (externalSprites(drawing, box, options, shapeDocuments(shapes))) {
+    drawing = inlineDrawing(box.el);
+  }
+  // and the images its rules mask its elements by
+  for (const url of shapeMaskImages(shapes)) {
+    if (
+      !options.backgroundImageFor?.(url, box) &&
+      !options.imageFailed?.(url)
+    ) {
+      options.askImage?.(url, box);
+    }
+  }
   const fill = paint(style.fill);
   const stroke = paint(style.stroke);
-  const shapes = options.shapeStyler?.(box) ?? null;
   const size = style.fontSize / scale;
   const inherited = svgInherited(style);
   const units = options.drawingUnits?.() ?? null;
@@ -20030,14 +20048,20 @@ function externalSprites(
   drawing: SvgDrawing,
   box: Box,
   options: PaintOptions,
+  /** Those what the rules give its elements name (`shapeDocuments`). */
+  ruled: readonly string[] = [],
 ): boolean {
-  const urls = drawing.externalDocuments();
+  const own = drawing.externalDocuments();
+  const urls = ruled.length ? [...new Set([...own, ...ruled])] : own;
   if (!urls.length || !box.el) return false;
   let news = false;
   for (const url of urls) {
     const loaded = options.backgroundImageFor?.(url, box);
     if (loaded?.image instanceof SvgDrawing) {
-      if (noteExternalDocument(box.el, url, loaded.image)) news = true;
+      const readable = options.imageReadable?.(url) ?? false;
+      if (noteExternalDocument(box.el, url, loaded.image, readable)) {
+        news = true;
+      }
     } else if (!loaded && !options.imageFailed?.(url)) {
       options.askImage?.(url, box);
     }
@@ -20987,6 +21011,7 @@ function foreignOptions(
     selectionColor: options.selectionColor,
     imageFor: options.imageFor,
     backgroundImageFor: options.backgroundImageFor,
+    imageReadable: options.imageReadable,
     scrollbarHidden: options.scrollbarHidden,
     surface: options.surface,
     cached: options.cached,
