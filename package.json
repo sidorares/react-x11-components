@@ -296,8 +296,8 @@
   "devDependencies": {
     "@embedpdf/pdfium": "^2.15.1",
     "@eslint/js": "^9.32.0",
-    "@json-render/core": "^0.23.1",
-    "@json-render/react": "^0.23.1",
+    "@json-render/core": "^0.24.0",
+    "@json-render/react": "^0.24.0",
     "@libav.js/variant-webm-vp9": "^6.10.9",
     "@lydell/node-pty": "^1.2.0-beta.15",
     "@types/node": "^26.2.0",
