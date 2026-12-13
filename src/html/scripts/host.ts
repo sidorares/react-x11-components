@@ -8056,6 +8056,8 @@ export class DomHost {
     [
       'pointIn',
       function (op, a, b, c, d) {
+        // a read of the layout, of what the page's script changed as well
+        this.flush();
         const v = this._seams.viewport();
         const at = this._handle.pointIn?.(
           a as 'offset' | 'layer',

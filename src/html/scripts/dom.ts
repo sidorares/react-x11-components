@@ -2771,17 +2771,39 @@ export function installDom(
     event._target = doc;
     return runPath(path, event, clear);
   };
+  /** A touch event's touches, each its target retargeted against `at`
+   *  (DOM 2.9, the touch target list of a path's step): a finger on what a
+   *  closed shadow tree holds is on its host to a listener outside it. */
+  const touchesSeenAt = (event: Any, at: Any): void => {
+    for (const list of [
+      event._touches,
+      event._targetTouches,
+      event._changedTouches,
+    ]) {
+      for (const touch of list?._items ?? []) {
+        if (touch._target instanceof Node) {
+          touch._seen = retargetTo(touch._target, at);
+        }
+      }
+    }
+  };
   const runPath = (path: PathStep[], event: Any, clear: boolean): boolean => {
     event._path = path;
+    const touches = event._touches !== undefined;
     for (let i = path.length - 1; i >= 0; i -= 1) {
       const step = path[i];
+      if (touches) touchesSeenAt(event, step.at);
       invoke(step, event, step.adjusted ? AT_TARGET : CAPTURING_PHASE, true);
     }
     for (let i = 0; i < path.length; i += 1) {
       const step = path[i];
+      if (touches) touchesSeenAt(event, step.at);
       if (step.adjusted) invoke(step, event, AT_TARGET, false);
       else if (event._bubbles) invoke(step, event, BUBBLING_PHASE, false);
     }
+    // and once it is over, as from the document, which no shadow tree
+    // holds, so a touch kept leaks nothing
+    if (touches) touchesSeenAt(event, document);
     event._phase = NONE;
     event._currentTarget = null;
     event._path = [];
