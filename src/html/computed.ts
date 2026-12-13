@@ -50,7 +50,8 @@ import {
   urlOf,
   variationSettingsText,
 } from './css/style.js';
-import type { CounterChange } from './css/content.js';
+import type { ContentItem, CounterChange } from './css/content.js';
+import { CONTENT_ALT } from './css/content.js';
 import type { FilterFunction } from './css/filter.js';
 import type {
   BackgroundRepeat,
@@ -2212,6 +2213,12 @@ function areasText(areas: GridAreas | null): string {
  *  breakpoint's name in, or of an icon's. */
 function contentText(content: ComputedStyle['content']): string {
   if (typeof content === 'string') return content;
+  const alt = CONTENT_ALT.get(content);
+  const shown = contentItemsText(content);
+  return alt ? `${shown} / ${contentItemsText(alt)}` : shown;
+}
+
+function contentItemsText(content: ContentItem[]): string {
   return content
     .map((item) => {
       switch (item.kind) {
