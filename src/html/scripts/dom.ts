@@ -24421,11 +24421,6 @@ export function installDom(
    */
   const contextSettings = (options: Any): Any => {
     if (options === undefined || options === null) return DEFAULT_SETTINGS;
-    if (typeof options !== 'object' && typeof options !== 'function') {
-      throw new TypeError(
-        "Failed to execute 'getContext': The provided value is not of type 'CanvasRenderingContext2DSettings'.",
-      );
-    }
     const out: Any = { ...DEFAULT_SETTINGS };
     const alpha = options.alpha;
     if (alpha !== undefined) out.alpha = !!alpha;
@@ -24454,6 +24449,12 @@ export function installDom(
    *  kind once the canvas has one (HTML 4.12.5): a 2d context, a
    *  `bitmaprenderer` one, or a WebGL one (`webgl.ts`). */
   const contextFor = (canvas: Any, kind: string, options: Any): Any => {
+    // options that are no object are none (HTML 4.12.5, getContext's first
+    // step, and OffscreenCanvas's): `getContext('2d', 123)` is a context
+    // with the default settings, not a dictionary that failed to convert
+    if (typeof options !== 'object' && typeof options !== 'function') {
+      options = null;
+    }
     const state = canvasState(canvas);
     if (state.context) return state.kind === kind ? state.context : null;
     const settings = kind === '2d' ? contextSettings(options) : null;
