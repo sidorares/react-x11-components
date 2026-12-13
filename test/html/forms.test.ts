@@ -67,11 +67,13 @@ import {
   rebuilt,
   render,
   render2x,
+  scriptedPage,
   snapshot,
   treeOf,
   view,
 } from './harness.js';
 import type { LaidBox } from './harness.js';
+import { SCRIPTS_CONTAINED } from '../../src/html/scripts/engine.js';
 import {
   CHROME_CONTROL_STATES,
   CONTROL_STATE_PSEUDOS,
@@ -5954,5 +5956,45 @@ metric(
     const opened = () => parts('bt').some((b) => b.pseudo === 'picker');
     await press('pick');
     assert.ok(opened(), "a press on the page's button opens its picker");
+  },
+);
+
+(SCRIPTS_CONTAINED ? test : test.skip)(
+  'a select a script gives appearance: base-select in its style attribute is a customizable select, as CSS Wrapped 2026 tests for one',
+  async () => {
+    // chrome.dev/css-wrapped-2026's listbox demo turns its styles off
+    // unless a select made by script, at `base-select` through
+    // `style.cssText`, lays its options out side by side and draws the
+    // markup in them; the base look was read from the rules alone, so a
+    // style attribute's `appearance` was never seen
+    const page = await scriptedPage(
+      `<script>
+       const select = document.createElement('select');
+       select.multiple = true;
+       select.size = 2;
+       select.style.cssText =
+         'appearance: base-select; display: flex; flex-direction: row;' +
+         'position: fixed; inset-block-start: -9999px; visibility: hidden';
+       const options = ['a', 'b'].map((t) => {
+         const o = document.createElement('option');
+         const s = document.createElement('span');
+         s.textContent = t;
+         o.append(s);
+         return o;
+       });
+       select.append(...options);
+       document.body.append(select);
+       const [r1, r2] = options.map((o) => o.getBoundingClientRect());
+       const span = options[0].firstChild.getBoundingClientRect();
+       console.log('out ' + JSON.stringify({
+         row: r2.left >= r1.right - 1 && Math.abs(r1.top - r2.top) < 1,
+         span: span.width > 0 && span.height > 0,
+         display: getComputedStyle(options[0]).display,
+       }));
+       </script>`,
+    );
+    const out = JSON.parse(await page.until('out'));
+    page.result.unmount();
+    assert.deepStrictEqual(out, { row: true, span: true, display: 'flex' });
   },
 );
