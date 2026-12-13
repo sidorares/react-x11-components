@@ -524,6 +524,16 @@ import { clipboardOfWire, clipboardWire } from '../clipboard.js';
 import type { HtmlClipboard } from '../clipboard.js';
 import type { HtmlPermissions, HtmlPermissionState } from '../permissions.js';
 import { PERMISSION_NAMES, POLICY_FEATURES } from '../permissions.js';
+import {
+  allowlistMatches,
+  containerPolicy,
+  defaultAllowlist,
+  parsePermissionsPolicy,
+} from '../permissions-policy.js';
+import type {
+  ContainerAttributes,
+  PolicyDirective,
+} from '../permissions-policy.js';
 import type {
   HtmlNotification,
   HtmlNotifications,
@@ -1977,11 +1987,6 @@ type HostUrlPattern = {
     | null;
 };
 type HostUrlPatternClass = new (...args: unknown[]) => HostUrlPattern;
-
-/** The features whose default allowlist is `*` (Permissions Policy,
- *  "default allowlist"): every frame has them unless its `allow` says
- *  otherwise (`_allowLeaves`). */
-const DEFAULT_ANYWHERE = new Set(['sync-xhr', 'storage-access']);
 
 /** The elements that hold a document of their own: a frame's. */
 const FRAME_TAGS = new Set(['iframe', 'frame', 'object', 'embed']);
@@ -3913,6 +3918,17 @@ export class DomShared {
   /** Each document's sandboxing flags, where it has any (`./sandbox.ts`):
    *  kept here, by the document, where no realm can reach them. */
   readonly sandboxes = new WeakMap<Document, number>();
+  /** Each frame's container policy attributes as its last navigation
+   *  began (`_loadFrame`), until the document it brings is put in it. */
+  readonly startedContainers = new WeakMap<Element, ContainerAttributes>();
+  /** And each frame's document's, which its Permissions Policy is worked
+   *  out from (`_policyInherited`): a page that changes `allow` after the
+   *  navigation began changes nothing of the document it brought. */
+  readonly containers = new WeakMap<Document, ContainerAttributes>();
+  /** Each document's inherited policy (Permissions Policy 9.5), a feature
+   *  at a time as it is first asked, and its declared policy (9.6). */
+  readonly inheritedPolicies = new WeakMap<Document, Map<string, boolean>>();
+  readonly declaredPolicies = new WeakMap<Document, PolicyDirective>();
   /** The windows that can reach each other over this tree, once one has
    *  opened another (`./popups.ts`). */
   windows: WindowGroup | null = null;
@@ -4853,6 +4869,9 @@ export class DomHost {
   /** What the document's response says in `Server-Timing`, its metrics:
    *  what its navigation entry hands a page. */
   serverTiming: ReturnType<typeof serverTimingOf> = [];
+  /** The headers of the response this document came in, which its
+   *  declared Permissions Policy is read from (`_declaredPolicy`). */
+  documentHeaders: [string, string][] = [];
   /** Whether the document came from a prefetch, which its navigation
    *  entry's `deliveryType` says (`HtmlScripts.prefetched`). */
   prefetched = false;
@@ -14929,10 +14948,14 @@ export class DomHost {
         return this._cspOp(text(a), b, c, d);
       },
     ],
+    // whether this document, or a document of this realm's a page names,
+    // may use a policy-controlled feature (`_featureAllowed`)
     [
       'featureAllowed',
       function (op, a, b, c, d) {
-        return this._featureAllowed(text(a));
+        if (b === undefined || b === null) return this._featureAllowed(text(a));
+        const doc = this._node(b);
+        return doc instanceof Document && this._featureAllowed(text(a), doc);
       },
     ],
     // whether the document's media may not play now: its frame says so
@@ -17713,6 +17736,7 @@ export class DomHost {
     this._keepFocusIn(frame, doc);
     this._frames.set(frame, doc);
     this._frameOf.set(doc, frame);
+    this._takeContainer(frame, doc);
     this._s.sandboxes.set(doc, this._frameSandbox(frame));
     this._frameAt.set(frame, 'about:blank');
     this._s.frameList.add(frame);
@@ -17892,6 +17916,9 @@ export class DomHost {
     resumed: LazyFrame | null = null,
   ): void {
     if (!resumed && this._waitsLazily(frame, navigated, post)) return;
+    // what the document it brings may use is what the frame said as its
+    // navigation began, whatever a page sets after (Permissions Policy 9.4)
+    this._s.startedContainers.set(frame, this._containerAttributes(frame));
     const serial = (this._frameLoads.get(frame) ?? 0) + 1;
     this._frameLoads.set(frame, serial);
     this._framesLoading.add(frame);
@@ -18675,6 +18702,7 @@ export class DomHost {
     this._keepFocusIn(frame, doc);
     this._frames.set(frame, doc);
     this._frameOf.set(doc, frame);
+    this._takeContainer(frame, doc);
     this._frameAt.set(frame, address);
     this._s.frameList.add(frame);
     this._s.framesChanged();
@@ -21903,39 +21931,140 @@ export class DomHost {
     }
   }
 
-  /** Whether a feature whose default allowlist is the document's own origin
-   *  reaches this document (Permissions Policy 8.8): every document of the
-   *  top's origin, and any other whose frame names it in `allow`. */
-  private _featureAllowed(feature: string): boolean {
-    const frame = this._frameOf.get(this.document);
-    if (!frame) return true;
-    if (DEFAULT_ANYWHERE.has(feature)) return this._allowLeaves(frame, feature);
-    if (!this.originless && originOf(this.top) === this._origin()) return true;
-    return (frame.attribs.allow ?? '')
-      .split(';')
-      .some((entry) => entry.trim().split(/\s+/)[0] === feature);
+  /** Whether this document may use a policy-controlled feature
+   *  (Permissions Policy 9.10, "is feature enabled in document for origin"
+   *  with its own origin), or a document of this realm's a page asks of. */
+  private _featureAllowed(
+    feature: string,
+    doc: Document = this.document,
+  ): boolean {
+    return this._featureValue(doc, feature, null);
   }
 
-  /** Whether a frame's `allow` leaves a feature whose default allowlist is
-   *  `*` to this document (Permissions Policy, "the allow attribute"): one
-   *  that names it with an allowlist that holds none of this document's
-   *  origin, as `'none'` does, takes it away, and with none at all is
-   *  `'src'`, the frame's own. */
-  private _allowLeaves(frame: Element, feature: string): boolean {
-    for (const entry of (frame.attribs.allow ?? '').split(';')) {
-      const [name, ...list] = entry.trim().split(/\s+/);
-      if (name !== feature) continue;
-      if (!list.length) return true;
-      const origin = this.originless ? 'null' : this._origin();
-      return list.some(
-        (item) =>
-          item === '*' ||
-          item === "'src'" ||
-          (item === "'self'" && this.frameParent?.origin === origin) ||
-          (origin !== 'null' && originOf(item) === origin),
-      );
+  /**
+   * Permissions Policy 9.8, "get feature value for origin": a feature the
+   * document's inherited policy disables is disabled for every origin, and
+   * one its response declares is enabled for the origins its allowlist
+   * holds. `origin` null is the document's own, which its `self` holds
+   * whatever it is.
+   */
+  private _featureValue(
+    doc: Document,
+    feature: string,
+    origin: string | null,
+  ): boolean {
+    if (!this._policyInherited(doc, feature)) return false;
+    const declared = this._declaredPolicy(doc).get(feature);
+    if (!declared) return true;
+    return origin === null
+      ? allowlistMatches(declared, this._docOrigin(doc), true)
+      : allowlistMatches(declared, origin);
+  }
+
+  /**
+   * A document's inherited policy for a feature (Permissions Policy 9.7,
+   * "define an inherited policy for feature in container at origin"), up
+   * through every frame to the top: disabled where the document around its
+   * frame has it disabled, for itself or for this document's origin; else
+   * what the frame's `allow` says of it, as it stood when the navigation
+   * began; else its default allowlist, `'self'` the origin of the document
+   * around the frame. Kept by the document, as a document's policy is made
+   * once.
+   */
+  private _policyInherited(doc: Document, feature: string): boolean {
+    const frame = this._s.frameOf.get(doc);
+    if (!frame) return true;
+    const kept = this._s.inheritedPolicies.get(doc)?.get(feature);
+    if (kept !== undefined) return kept;
+    // a document whose frame has gone, or shows another, is no longer
+    // fully active, and has no feature
+    const parent = this._frameParent(doc);
+    const parentRealm = parent && this._realmOf(parent);
+    if (!parent || !parentRealm) return false;
+    let value: boolean;
+    const parentOrigin = parentRealm._docOrigin(parent);
+    const origin = this._docOrigin(doc);
+    if (
+      !parentRealm._featureValue(parent, feature, null) ||
+      !parentRealm._featureValue(parent, feature, origin)
+    ) {
+      value = false;
+    } else {
+      // as it stood when the navigation began, else as it stands
+      const container =
+        this._s.containers.get(doc) ?? parentRealm._containerAttributes(frame);
+      const list = containerPolicy(container, parentOrigin).get(feature);
+      value = list
+        ? allowlistMatches(list, origin)
+        : defaultAllowlist(feature) === '*' ||
+          (origin !== 'null' && origin === parentOrigin);
     }
-    return true;
+    let map = this._s.inheritedPolicies.get(doc);
+    if (!map) this._s.inheritedPolicies.set(doc, (map = new Map()));
+    map.set(feature, value);
+    return value;
+  }
+
+  /** A document's declared policy (Permissions Policy 9.6): what the
+   *  response it came in said in `Permissions-Policy`, kept by the
+   *  document. A document of no response declares nothing. */
+  private _declaredPolicy(doc: Document): PolicyDirective {
+    const kept = this._s.declaredPolicies.get(doc);
+    if (kept) return kept;
+    const own = this._s.runs.get(doc) as DomHost | undefined;
+    const parent = this._frameParent(doc);
+    const headers =
+      own && own.document === doc
+        ? own.documentHeaders
+        : parent
+          ? (this._realmOf(parent)?.responseHeadersOf(doc) ?? [])
+          : [];
+    const policy = parsePermissionsPolicy(headers, this._docOrigin(doc));
+    this._s.declaredPolicies.set(doc, policy);
+    return policy;
+  }
+
+  /** The origin of a document of this tree's, as the realm that runs it
+   *  has it: `'null'` for an opaque one, a local file's among them, since a
+   *  `file:` frame is another origin to its page. */
+  private _docOrigin(doc: Document): string {
+    const host = doc === this.document ? this : this._realmOf(doc);
+    if (!host) return 'null';
+    if (doc !== host.document) return host._originOfDocument(doc);
+    return host.originless ? 'null' : host._origin();
+  }
+
+  /** A frame's document takes the container policy attributes its
+   *  navigation began with, or those it has now, for one no navigation
+   *  brought: its first `about:blank`. */
+  private _takeContainer(frame: Element, doc: Document): void {
+    const started = this._s.startedContainers.get(frame);
+    this._s.startedContainers.delete(frame);
+    this._s.containers.set(doc, started ?? this._containerAttributes(frame));
+  }
+
+  /** What a frame's container policy is read from (Permissions Policy
+   *  9.4), and its declared origin (7.2): an opaque one where the frame,
+   *  or the document it is in, is sandboxed from its origin; that
+   *  document's for `srcdoc`; the origin of `src` where it parses to one;
+   *  else that document's. */
+  private _containerAttributes(frame: Element): ContainerAttributes {
+    const iframe = frame.name === 'iframe';
+    const ownerOrigin = this._docOrigin(this._ownerOf(frame));
+    let declared = ownerOrigin;
+    if (this._frameSandbox(frame) & SB_ORIGIN) declared = 'null';
+    else if (iframe && frame.attribs.srcdoc === undefined) {
+      const raw = frame.attribs.src;
+      if (raw !== undefined) {
+        declared = originOf(this._resolve(raw.trim(), frame, true)) || declared;
+      }
+    }
+    return {
+      iframe,
+      allow: frame.attribs.allow ?? '',
+      allowfullscreen: frame.attribs.allowfullscreen !== undefined,
+      declared,
+    };
   }
 
   /** Whether this document's frame turns `media-playback-while-not-visible`

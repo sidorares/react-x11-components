@@ -1,6 +1,7 @@
 // WebCodecs' codecs, as a page's scripts and its dedicated workers see them:
-// `AudioDecoder`, over the codec processing model every one of WebCodecs'
-// codecs shares (WebCodecs 2, "codec processing model").
+// `AudioDecoder`, `VideoDecoder`, `AudioEncoder` and `VideoEncoder`, over the
+// codec processing model every one of them shares (WebCodecs 2, "codec
+// processing model").
 //
 // **This function is source text**, as `installDom` is (`dom.ts`): the
 // engine hands it to the context through `Function.prototype.toString()`, so
@@ -15,10 +16,11 @@
 // libav.js's thread (`media-codecs.ts`). Linear PCM and G.711 are a table or
 // a scale, and are decoded here, with no host at all.
 //
-// **An output belongs to the configuration it was coded under**: a reset, a
-// close and a configure after it each move a codec's epoch, and an output of
-// an earlier one is dropped where it lands, as the specification's "if the
-// codec was reset" steps have it.
+// **An output belongs to the reset it was coded under**: a reset and a
+// close each move a codec's epoch, and an output of an earlier one is
+// dropped where it lands, as the specification's "if the codec was reset"
+// steps have it. A configure moves none, and an encoder's codes what it
+// holds before it opens the next.
 
 /** What `installDom` hands this. */
 export interface WebCodecsCodecsDeps {
@@ -220,6 +222,9 @@ export function installWebCodecsCodecs(
     output(out: Any, s: Any): Any[];
     /** What an output the page will not be handed is let go by. */
     drop(out: Any): void;
+    /** Whether a configure codes what the codec holds before it opens the
+     *  next, as an encoder's does. */
+    flushOnConfigure?: boolean;
   }
 
   /** WebCodecs 2.4, "schedule dequeue event". */
@@ -384,9 +389,15 @@ export function installWebCodecsCodecs(
         s.orientation = null;
         s.queue.push(() => {
           const epoch = s.epoch;
-          s.impl?.close();
+          const before = s.impl;
           s.impl = null;
           const opened = (async () => {
+            // an encoder's last input is coded under the configuration it
+            // was handed under
+            if (before && kind.flushOnConfigure) {
+              await before.flush((out: Any) => tellOutput(s, epoch, out));
+            }
+            before?.close();
             if (!(await kind.supported(parsed))) {
               throw new DOMException(
                 'Unsupported configuration.',
@@ -601,14 +612,22 @@ export function installWebCodecsCodecs(
     planes: Float32Array[],
     sampleRate: number,
     timestamp: number,
+    interleaved = false,
   ): Any => {
     const frames = planes[0]?.length ?? 0;
     const bytes = new Uint8Array(frames * planes.length * 4);
     const view = new Float32Array(bytes.buffer);
-    planes.forEach((plane, i) => view.set(plane, i * frames));
+    if (interleaved) {
+      const n = planes.length;
+      planes.forEach((plane, i) => {
+        for (let f = 0; f < frames; f++) view[f * n + i] = plane[f];
+      });
+    } else {
+      planes.forEach((plane, i) => view.set(plane, i * frames));
+    }
     return data.make({
       what: 'AudioData',
-      format: 'f32-planar',
+      format: interleaved ? 'f32' : 'f32-planar',
       sampleRate,
       numberOfFrames: frames,
       numberOfChannels: planes.length,
@@ -689,6 +708,7 @@ export function installWebCodecsCodecs(
       };
       listening.set(id, (kind, said) => {
         if (kind === 'opened') {
+          (impl as Any).said = said;
           resolve(impl);
           return;
         }
@@ -833,11 +853,20 @@ export function installWebCodecsCodecs(
             timestamp += Math.round((preSkip * 1e6) / 48000);
           }
           s.firstOut = false;
-          return { planes, sampleRate: said.sampleRate, timestamp };
+          return {
+            planes,
+            sampleRate: said.sampleRate,
+            timestamp,
+            interleaved: true,
+          };
         },
       );
     },
-    output: (out: Any) => [audioOf(out.planes, out.sampleRate, out.timestamp)],
+    // what libavcodec decodes comes out interleaved, as Chromium's decoders
+    // hand theirs, and what is decoded here in planes
+    output: (out: Any) => [
+      audioOf(out.planes, out.sampleRate, out.timestamp, !!out.interleaved),
+    ],
     drop: () => {},
   });
   Object.defineProperty(AudioDecoder.prototype, 'decode', {
@@ -1491,6 +1520,7 @@ export function installWebCodecsCodecs(
     },
     output: (out: Any) => [data.make(out.chunk), out.metadata],
     drop: () => {},
+    flushOnConfigure: true,
   });
   Object.defineProperty(VideoEncoder.prototype, 'encode', {
     value: function encode(this: Any, frame: Any, options: Any = undefined) {
@@ -1553,5 +1583,331 @@ export function installWebCodecsCodecs(
     configurable: true,
   });
 
-  return { interfaces: { AudioDecoder, VideoDecoder, VideoEncoder } };
+  // --- AudioEncoder (WebCodecs 5) -------------------------------------------
+
+  /** The rates and channels an Opus encoder takes here: libopus codes at
+   *  one of its rates, and what is at any other is resampled. */
+  const OPUS_LEAST_RATE = 3000;
+  const OPUS_MOST_RATE = 384000;
+  /** The packet lengths libopus makes, in microseconds, longest first: a
+   *  page's frame duration is coded in the longest that divides it. */
+  const OPUS_PACKETS = [
+    120000, 100000, 80000, 60000, 40000, 20000, 10000, 5000, 2500,
+  ];
+
+  /** WebCodecs' Opus registration, "OpusEncoderConfig", its members read in
+   *  their order and checked (valid AudioEncoderConfig, 5.2). */
+  const opusConfig = (v: Any, where: string): Any => {
+    const d = dictionary(v, where, 'OpusEncoderConfig');
+    const application =
+      d.application === undefined
+        ? 'audio'
+        : enumOf(
+            d.application,
+            ['voip', 'audio', 'lowdelay'],
+            where,
+            'application',
+          );
+    const complexity =
+      d.complexity === undefined
+        ? undefined
+        : enforced(d.complexity, where, 'complexity');
+    const format =
+      d.format === undefined
+        ? 'opus'
+        : enumOf(d.format, ['opus', 'ogg'], where, 'format');
+    const frameDuration =
+      d.frameDuration === undefined
+        ? 20000
+        : enforcedLong(d.frameDuration, where, 'frameDuration');
+    const packetlossperc =
+      d.packetlossperc === undefined
+        ? 0
+        : enforced(d.packetlossperc, where, 'packetlossperc');
+    const signal =
+      d.signal === undefined
+        ? 'auto'
+        : enumOf(d.signal, ['auto', 'music', 'voice'], where, 'signal');
+    const usedtx = d.usedtx === undefined ? false : !!d.usedtx;
+    const useinbandfec =
+      d.useinbandfec === undefined ? false : !!d.useinbandfec;
+    if (complexity !== undefined && complexity > 10) {
+      throw fail(where, 'Opus complexity is more than 10.');
+    }
+    if (packetlossperc > 100) {
+      throw fail(where, 'Opus packetlossperc is more than 100.');
+    }
+    if (
+      frameDuration < 2500 ||
+      frameDuration > 120000 ||
+      frameDuration % 2500 !== 0
+    ) {
+      throw fail(where, 'Opus frameDuration is no multiple of 2.5 ms.');
+    }
+    return {
+      application,
+      complexity,
+      format,
+      frameDuration,
+      packetlossperc,
+      signal,
+      usedtx,
+      useinbandfec,
+    };
+  };
+
+  /** WebCodecs 5.2, "valid AudioEncoderConfig", its members read in their
+   *  order. */
+  const audioEncoderConfig = (v: Any, where: string): Any => {
+    const type = 'AudioEncoderConfig';
+    const dict = dictionary(v, where, type);
+    const aac =
+      dict.aac === undefined
+        ? undefined
+        : formatDictionary(
+            dict.aac,
+            where,
+            'AacEncoderConfig',
+            ['aac', 'adts'],
+            'aac',
+          );
+    const bitrate =
+      dict.bitrate === undefined
+        ? undefined
+        : enforcedLong(dict.bitrate, where, 'bitrate');
+    const bitrateMode =
+      dict.bitrateMode === undefined
+        ? 'variable'
+        : enumOf(
+            dict.bitrateMode,
+            ['constant', 'variable'],
+            where,
+            'bitrateMode',
+          );
+    if (dict.codec === undefined) throw required(where, 'codec', type);
+    const codec = String(dict.codec);
+    if (dict.numberOfChannels === undefined) {
+      throw required(where, 'numberOfChannels', type);
+    }
+    const numberOfChannels = enforced(
+      dict.numberOfChannels,
+      where,
+      'numberOfChannels',
+    );
+    const opus =
+      dict.opus === undefined ? undefined : opusConfig(dict.opus, where);
+    if (dict.sampleRate === undefined) {
+      throw required(where, 'sampleRate', type);
+    }
+    const sampleRate = enforced(dict.sampleRate, where, 'sampleRate');
+    if (!codec.trim()) throw fail(where, 'Invalid codec; codec is required.');
+    if (sampleRate === 0) throw fail(where, 'Invalid sampleRate.');
+    if (numberOfChannels === 0) throw fail(where, 'Invalid numberOfChannels.');
+    if (bitrate === 0 || (bitrate ?? 0) > 4294967295) {
+      throw fail(where, 'Invalid bitrate.');
+    }
+    if (
+      codec === 'opus' &&
+      bitrate !== undefined &&
+      (bitrate < 6000 || bitrate > 510000 * numberOfChannels)
+    ) {
+      throw fail(where, 'Opus bitrate is out of range.');
+    }
+    return {
+      codec,
+      sampleRate,
+      numberOfChannels,
+      bitrate,
+      bitrateMode,
+      opus,
+      aac,
+    };
+  };
+
+  const AudioEncoder = codecClass({
+    name: 'AudioEncoder',
+    queueName: 'encodeQueueSize',
+    config: audioEncoderConfig,
+    clone: (c: Any) => {
+      const out: Any = {
+        codec: c.codec,
+        sampleRate: c.sampleRate,
+        numberOfChannels: c.numberOfChannels,
+      };
+      if (c.bitrate !== undefined) out.bitrate = c.bitrate;
+      out.bitrateMode = c.bitrateMode;
+      if (c.opus) out.opus = { ...c.opus, complexity: c.opus.complexity ?? 9 };
+      if (c.aac) out.aac = { ...c.aac };
+      return out;
+    },
+    supported: async (c: Any) => {
+      if (
+        c.codec !== 'opus' ||
+        c.sampleRate < OPUS_LEAST_RATE ||
+        c.sampleRate > OPUS_MOST_RATE ||
+        c.numberOfChannels > 255 ||
+        c.opus?.format === 'ogg'
+      ) {
+        return false;
+      }
+      return (
+        (await ask('supports', { kind: 'audio-encoder', codec: 'opus' })) ===
+        true
+      );
+    },
+    open: (c: Any) => {
+      const o = c.opus ?? {};
+      const packet =
+        OPUS_PACKETS.find((us) => (o.frameDuration ?? 20000) % us === 0) ??
+        20000;
+      let said: Any = null;
+      // where the encoder's packets start: the first input's timestamp
+      // after it opens, and after each flush, which opens libopus again
+      let base: number | null = null;
+      let told = false;
+      return hostImpl(
+        {
+          kind: 'audio-encoder',
+          codec: 'opus',
+          sampleRate: c.sampleRate,
+          channels: c.numberOfChannels,
+          bitrate: c.bitrate ?? Math.min(510000, 64000 * c.numberOfChannels),
+          frameMs: packet / 1000,
+          group: (o.frameDuration ?? 20000) / packet,
+          application: o.application ?? 'audio',
+          constant: c.bitrateMode === 'constant',
+          complexity: o.complexity ?? 9,
+          packetLoss: o.packetlossperc ?? 0,
+          fec: !!o.useinbandfec,
+          dtx: !!o.usedtx,
+        },
+        (out: Any) => {
+          const metadata: Any = {};
+          if (!told) {
+            told = true;
+            const decoderConfig: Any = {
+              codec: 'opus',
+              sampleRate: c.sampleRate,
+              numberOfChannels: c.numberOfChannels,
+            };
+            if (said?.description) {
+              decoderConfig.description = bytesOfBase64(
+                said.description,
+              ).slice().buffer;
+            }
+            metadata.decoderConfig = decoderConfig;
+          }
+          return {
+            chunk: {
+              what: 'EncodedAudioChunk',
+              type: 'key',
+              timestamp: Math.round((base ?? 0) + Number(out.index) * packet),
+              duration: packet * (Number(out.count) || 1),
+              data: bytesOfBase64(out.data),
+            },
+            metadata,
+          };
+        },
+        (id: number, run: number, item: Any) => {
+          base ??= item.timestamp;
+          call(
+            'codec',
+            'encode',
+            id,
+            run,
+            JSON.stringify({
+              frames: item.frames,
+              data: base64OfBytes(item.samples),
+            }),
+          );
+        },
+      ).then((impl: Any) => {
+        if (!impl || typeof impl.run !== 'function') return impl;
+        said = impl.said;
+        const flush = impl.flush;
+        impl.flush = async (emit: Any) => {
+          await flush(emit);
+          base = null;
+        };
+        return impl;
+      });
+    },
+    output: (out: Any) => [data.make(out.chunk), out.metadata],
+    drop: () => {},
+    flushOnConfigure: true,
+  });
+  Object.defineProperty(AudioEncoder.prototype, 'encode', {
+    value: function encode(this: Any, audio: Any) {
+      const s = slotOf(this, 'AudioEncoder');
+      const where = "Failed to execute 'encode' on 'AudioEncoder'";
+      if (arguments.length < 1) {
+        throw new TypeError(
+          `${where}: 1 argument required, but only 0 present.`,
+        );
+      }
+      if (!isObject(audio) || !data.serializable(audio)) {
+        throw fail(where, "parameter 1 is not of type 'AudioData'.");
+      }
+      let parts: Any;
+      try {
+        parts = data.partsOf(audio);
+      } catch {
+        // WebCodecs 5.5, step 1: data closed is no data
+        throw fail(where, 'The AudioData has been closed.');
+      }
+      if (parts.what !== 'AudioData') {
+        throw fail(where, "parameter 1 is not of type 'AudioData'.");
+      }
+      if (s.state !== 'configured') {
+        throw new DOMException(
+          `${where}: Cannot call 'encode' on ${s.state === 'closed' ? 'a closed' : 'an unconfigured'} codec.`,
+          'InvalidStateError',
+        );
+      }
+      s.queueSize += 1;
+      s.queue.push(() => {
+        const epoch = s.epoch;
+        s.queueSize -= 1;
+        scheduleDequeue(s);
+        const ran = (async () => {
+          if (!s.impl) return;
+          const c = s.config;
+          if (
+            parts.sampleRate !== c.sampleRate ||
+            parts.numberOfChannels !== c.numberOfChannels
+          ) {
+            // WebCodecs 5.5: data unlike the configuration closes the
+            // encoder with an EncodingError
+            throw new DOMException(
+              'The AudioData does not match the configuration.',
+              'EncodingError',
+            );
+          }
+          const clone = data.make(parts);
+          const samples = new Float32Array(
+            parts.numberOfFrames * parts.numberOfChannels,
+          );
+          clone.copyTo(samples, { planeIndex: 0, format: 'f32' });
+          clone.close();
+          await s.impl.run(
+            {
+              samples: new Uint8Array(samples.buffer),
+              frames: parts.numberOfFrames,
+              timestamp: parts.timestamp,
+            },
+            (out: Any) => tellOutput(s, epoch, out),
+          );
+        })();
+        busyWith(s, ran, epoch);
+      });
+      processQueue(s);
+    },
+    writable: true,
+    enumerable: true,
+    configurable: true,
+  });
+
+  return {
+    interfaces: { AudioDecoder, AudioEncoder, VideoDecoder, VideoEncoder },
+  };
 }

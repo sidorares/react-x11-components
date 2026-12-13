@@ -13,7 +13,19 @@ export function rootWaits(
       attribs?: Record<string, string>;
     }>;
   } | null,
+  crashtest = false,
 ): boolean {
   const root = doc?.children.find((c) => c.type === 'tag');
-  return /\b(reftest|test)-wait\b/.test(root?.attribs?.class ?? '');
+  return waitClass(crashtest).test(root?.attribs?.class ?? '');
+}
+
+/**
+ * The class a document's root is waited on for: `test-wait` alone for a
+ * crashtest, as wptrunner's crashtest executor reads it (`test-wait.js`
+ * run with `classname: "test-wait"`), and `reftest-wait` as well for the
+ * rest. A crashtest that says `reftest-wait` and never takes it off — as
+ * three of editing/crashtests do — has passed once it loaded.
+ */
+export function waitClass(crashtest = false): RegExp {
+  return crashtest ? /\btest-wait\b/ : /\b(reftest|test)-wait\b/;
 }
