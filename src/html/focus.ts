@@ -12,7 +12,10 @@
 // order the markup has them, into and out of the document as it goes through
 // the rest of the window, and nothing of core's focus model is rebuilt here.
 import {
+  NON_RENDERED,
+  ShadowRoot,
   attr,
+  elementsIn,
   flatChildrenOf,
   flatParentOf,
   implicitAnchorOf,
@@ -98,6 +101,49 @@ export function focusableElement(
   // asked of every element a document builds a box for, so the attribute
   // is looked for before it is parsed
   return attr(el, 'tabindex') !== undefined && tabIndexOf(el) !== null;
+}
+
+/**
+ * A shadow host's focus delegate (HTML 6.6.3, "focus delegate"), as a press
+ * on the host asks for it: what in its shadow tree is `autofocus` first,
+ * then the first focusable area in tree order, a host in it that delegates
+ * its own standing for what it delegates to. Its slotted children are the
+ * host's and no part of its tree. Null where its root keeps its focus, or
+ * nothing in it takes the focus. `shown` says whether an element is
+ * rendered and not inert, which only the view knows.
+ */
+export function focusDelegateOf(
+  host: Element,
+  shown: (el: Element) => boolean,
+): Element | null {
+  const root = shadowRootOf(host);
+  if (!root?.delegatesFocus) return null;
+  const areaOf = (el: Element): Element | null =>
+    focusableElement(el) && shown(el) ? el : focusDelegateOf(el, shown);
+  const elements = [...elementsIn(root, NON_RENDERED)];
+  for (const el of elements) {
+    if (attr(el, 'autofocus') === undefined) continue;
+    const area = areaOf(el);
+    if (area) return area;
+  }
+  for (const el of elements) {
+    const area = areaOf(el);
+    if (area) return area;
+  }
+  return null;
+}
+
+/** Whether `node` is `el` or in it, through the shadow trees between. */
+export function shadowIncludingInclusiveAncestor(
+  el: Element,
+  node: Element,
+): boolean {
+  for (let at: AnyNode | null = node; at;) {
+    if (at === el) return true;
+    const parent: AnyNode | null = at.parent;
+    at = parent instanceof ShadowRoot ? parent.host : parent;
+  }
+  return false;
 }
 
 /**

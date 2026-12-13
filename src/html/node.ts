@@ -652,9 +652,11 @@ import {
   textAreaContent,
 } from './controls.js';
 import {
+  focusDelegateOf,
   inertTest,
   isEditable,
   isEditingHost,
+  isInert,
   isPlace,
   isTabbable,
   tabindexStays,
@@ -11512,6 +11514,7 @@ export class HtmlViewNode extends Node {
       fonts: () => this._fonts(),
       cascade: () => this._cascade,
       styleOf: (element) => this._styleOf(element),
+      styled: () => this._prepareBoxes(this.abs.width || 1),
       webFonts: this._webFonts,
     });
     return this._canvasText;
@@ -21004,6 +21007,21 @@ export class HtmlViewNode extends Node {
       top: (pagePadding.y - pageBorder.y) / s,
       left: (pagePadding.x - pageBorder.x) / s,
     };
+  }
+
+  /**
+   * What takes the focus of a host whose shadow root delegates it, as a
+   * press on it or a click on its label asks (HTML 6.6.3, "focus
+   * delegate"): what in its tree is `autofocus`, else the first focusable
+   * area, rendered and not inert. Null for any other element.
+   */
+  focusDelegate(host: Element): Element | null {
+    return focusDelegateOf(
+      host,
+      (el) =>
+        !isInert(el) &&
+        this.checkVisibility(el, { opacity: false, visibility: true }),
+    );
   }
 
   /**
