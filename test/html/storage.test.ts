@@ -556,6 +556,70 @@ scripted(
   },
 );
 
+scripted(
+  "localStorage is a legacy platform object: an item shows only where nothing of its name is the object's own or its prototype's, and a define, a set and a delete by a string are its items'",
+  async () => {
+    // WPT's webstorage/defineProperty, set, symbol-props, missing_arguments,
+    // storage_key and storage_setitem
+    const [page] = await pages({
+      url: `${ORIGIN}/`,
+      scripts: { storage: memoryStorage() },
+      source:
+        '<p id="out"></p><script>var r = [];' +
+        'var s = localStorage; s.clear();' +
+        // a define by a string is an item, and no own property of the object
+        "Object.defineProperty(s, 'd', { value: { toString: function () { return 'v'; } } });" +
+        "r.push(s.getItem('d'), Object.getOwnPropertyDescriptor(s, 'd').value);" +
+        "try { Object.defineProperty(s, 'a', { get: function () {} }); r.push('accessor taken'); } catch (e) { r.push(e.name); }" +
+        // the prototype's name hides an item of it, which is set all the same
+        "Storage.prototype.p = 'proto'; s.p = 'item';" +
+        "r.push(s.p, s.getItem('p'), Object.getOwnPropertyDescriptor(s, 'p') === undefined, Object.keys(s).indexOf('p'));" +
+        'delete Storage.prototype.p;' +
+        // a symbol is the object's own property, which delete takes away
+        "var k = Symbol(); s[k] = 'sym'; r.push(s[k], delete s[k], s[k], s.length);" +
+        // any string is a key, a NUL and a U+0001 among them
+        "s.clear(); s.setItem('a\\0b', '\\u0001x'); r.push(s.length, JSON.stringify(s.key(0)), JSON.stringify(s.getItem('a\\0b')), s.getItem('a'));" +
+        // an unsigned long, modulo 2^32
+        'r.push(s.key(4294967296) === s.key(0));' +
+        "try { s.setItem('x'); r.push('one argument taken'); } catch (e) { r.push(e.name); }" +
+        "try { new StorageEvent(); r.push('no type taken'); } catch (e) { r.push(e.name); }" +
+        "r.push(new StorageEvent('t', { url: null }).url, new StorageEvent('t').key);" +
+        "document.getElementById('out').textContent = r.join(' | ');" +
+        '</script>',
+    });
+    assert.equal(
+      await until(page, 'out', (t) => t.length > 0),
+      'v | v | TypeError | proto | item | true | -1 | sym | true |  | 2 | 1 | "a\\u0000b" | "\\u0001x" |  | true | TypeError | TypeError | null | ',
+    );
+  },
+);
+
+scripted(
+  "another document's storage event comes in a task, not inside the write that told it",
+  async () => {
+    // WPT's webstorage/event_no_duplicates: a frame's EventWatcher heard
+    // the event inside its parent's setItem, before it was waiting
+    const [page] = await pages({
+      url: `${ORIGIN}/writer.html`,
+      scripts: { storage: memoryStorage() },
+      source:
+        '<p id="out"></p><iframe id="f" srcdoc="<script>window.ready = true</script>"></iframe><script>var r = [];' +
+        'function say(t) { r.push(t); document.getElementById("out").textContent = r.join(" | "); }' +
+        'onload = function () {' +
+        '  var heard = 0;' +
+        "  document.getElementById('f').contentWindow.addEventListener('storage', function (e) { heard += 1; say('heard ' + e.key); });" +
+        "  localStorage.setItem('k', String(Math.random()));" +
+        "  say('inside ' + heard);" +
+        '};' +
+        '</script>',
+    });
+    assert.equal(
+      await until(page, 'out', (t) => t.includes('heard')),
+      'inside 0 | heard k',
+    );
+  },
+);
+
 scripted('setItem past the quota throws QuotaExceededError', async () => {
   const [page] = await pages({
     url: `${ORIGIN}/`,
