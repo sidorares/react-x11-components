@@ -6376,7 +6376,11 @@ closes a way out a DOM binding opens by accident:
   its stall calls it**. The fetch is a resource timing entry of the
   element's, its local name the initiator type, told as the fetch ends
   however it ends (`timeIt`): it calls the fetch seam itself, not
-  `_fetchFor`, so its one hop is stamped on the final response.
+  `_fetchFor`, so its one hop is stamped on the final response. **A
+  `data:` or a `blob:` source is read on the host, never asked of the seam**
+  (`_mediaDataResponse`, `_blobResponse`), which refuses every scheme but
+  HTTP's, and is timed by nothing, as Resource Timing times HTTP(S) alone:
+  anything new that fetches for a media element reads those two first.
 - **A module is linked once and evaluated once** (`_linked`, `_evaluated`),
   however many `import()`s wait on it — the runtime allows each only once,
   and two concurrent imports handed a module mid-evaluation read its
