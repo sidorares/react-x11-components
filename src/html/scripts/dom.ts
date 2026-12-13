@@ -172,6 +172,13 @@ export function installDom(
    *  holds it hands the page the holder, and `fn.call` and a spread are
    *  the page's to replace. */
   const reflectApply: Any = Reflect.apply;
+  /** What a `DOMException` is made and kept with, taken before any page
+   *  code runs, so a page that replaced `Reflect`, `Error` or a `WeakMap`
+   *  method has none of its code run as the facade throws one. */
+  const reflectConstruct: Any = Reflect.construct;
+  const NativeError: Any = Error;
+  const weakMapGet: Any = WeakMap.prototype.get;
+  const weakMapSet: Any = WeakMap.prototype.set;
   /** The runtime's own `Uint8Array.fromBase64` and `toBase64`, or null
    *  where it has none, taken before any page code runs: what the bridge's
    *  bytes are decoded and encoded with (`bytesOfBase64`, `base64OfBytes`).
@@ -709,14 +716,64 @@ export function installDom(
     InvalidNodeTypeError: 24,
     DataCloneError: 25,
   };
-  class DOMException extends Error {
-    readonly code: number;
-    constructor(message = '', name = 'Error') {
-      super(message);
-      Object.defineProperty(this, 'name', { value: name, configurable: true });
-      this.code = CODES[name] ?? 0;
+  /** Each `DOMException`'s name, message and code (Web IDL 3.14.1), which
+   *  its prototype's getters read: no instance holds them as its own. */
+  const EXCEPTIONS = new WeakMap<
+    object,
+    { name: string; message: string; code: number }
+  >();
+  const exceptionOf = (self: Any): Any => {
+    const record = reflectApply(weakMapGet, EXCEPTIONS, [self]);
+    if (!record) throw new TypeError('Illegal invocation');
+    return record;
+  };
+  /**
+   * `DOMException` (Web IDL 3.14.1): its interface object inherits nothing
+   * but `Function.prototype`, and its prototype `Error.prototype`. An
+   * instance is made by `Error` for `new.target`, so it is an error to
+   * `Error.isError` and has a stack, with no `message` of its own. Its
+   * arguments are converted as `DOMString`s are (Web IDL 3.2.10), by a
+   * template rather than the page's `String`, which a page may replace and
+   * the facade throws these from its own checks.
+   */
+  class DOMException {
+    declare readonly name: string;
+    declare readonly message: string;
+    declare readonly code: number;
+    constructor(message: Any = undefined, name: Any = undefined) {
+      const made: Any = reflectConstruct(NativeError, [], new.target);
+      const n = name === undefined ? 'Error' : `${name}`;
+      reflectApply(weakMapSet, EXCEPTIONS, [
+        made,
+        {
+          name: n,
+          message: message === undefined ? '' : `${message}`,
+          code: hasOwnCode(n) ? CODES[n] : 0,
+        },
+      ]);
+      return made;
     }
   }
+  const ownCode = Object.prototype.hasOwnProperty;
+  const hasOwnCode = (name: string): boolean =>
+    reflectApply(ownCode, CODES, [name]);
+  Object.setPrototypeOf(DOMException.prototype, Error.prototype);
+  for (const key of ['name', 'message', 'code'] as const) {
+    const get = {
+      [`get ${key}`](this: Any): Any {
+        return exceptionOf(this)[key];
+      },
+    }[`get ${key}`];
+    Object.defineProperty(DOMException.prototype, key, {
+      get,
+      enumerable: true,
+      configurable: true,
+    });
+  }
+  Object.defineProperty(DOMException.prototype, Symbol.toStringTag, {
+    value: 'DOMException',
+    configurable: true,
+  });
   [
     'INDEX_SIZE_ERR',
     'DOMSTRING_SIZE_ERR',
@@ -762,24 +819,48 @@ export function installDom(
 
   /** A quota run past (Web IDL 3.14.2): a `DOMException` of its own class,
    *  which says what the quota was where that is known. */
+  const QUOTAS = new WeakMap<
+    object,
+    { quota: number | null; requested: number | null }
+  >();
   class QuotaExceededError extends DOMException {
-    readonly quota: number | null;
-    readonly requested: number | null;
+    declare readonly quota: number | null;
+    declare readonly requested: number | null;
     constructor(message: Any = '', options: Any = {}) {
-      super(str(message), 'QuotaExceededError');
       const limit = options?.quota;
       const asked = options?.requested;
+      // finite and not negative, asked of no builtin a page may replace
       for (const v of [limit, asked]) {
-        if (v !== undefined && (!Number.isFinite(+v) || +v < 0)) {
+        if (v !== undefined && !(+v >= 0 && +v !== Infinity)) {
           throw new RangeError('A quota is a non-negative number.');
         }
       }
       if (limit !== undefined && asked !== undefined && +asked < +limit) {
         throw new RangeError('What was requested is less than the quota.');
       }
-      this.quota = limit === undefined ? null : +limit;
-      this.requested = asked === undefined ? null : +asked;
+      super(`${message}`, 'QuotaExceededError');
+      reflectApply(weakMapSet, QUOTAS, [
+        this,
+        {
+          quota: limit === undefined ? null : +limit,
+          requested: asked === undefined ? null : +asked,
+        },
+      ]);
     }
+  }
+  for (const key of ['quota', 'requested'] as const) {
+    const get = {
+      [`get ${key}`](this: Any): Any {
+        const record = reflectApply(weakMapGet, QUOTAS, [this]);
+        if (!record) throw new TypeError('Illegal invocation');
+        return record[key];
+      },
+    }[`get ${key}`];
+    Object.defineProperty(QuotaExceededError.prototype, key, {
+      get,
+      enumerable: true,
+      configurable: true,
+    });
   }
 
   /** A page's exception, reported as a browser reports one it caught: on
@@ -1573,11 +1654,20 @@ export function installDom(
     _url = '';
     _storageArea: Any = null;
     constructor(type: string, init: Any = {}) {
+      if (arguments.length < 1) {
+        throw new TypeError(
+          "Failed to construct 'StorageEvent': 1 argument required, but only 0 present.",
+        );
+      }
       super(type, init);
-      this._key = init?.key ?? null;
-      this._oldValue = init?.oldValue ?? null;
-      this._newValue = init?.newValue ?? null;
-      this._url = str(init?.url ?? '');
+      // `DOMString?` members whose default is null, and a `USVString` url
+      // whose null is "null" (Web IDL 3.2.10)
+      const nullable = (v: Any): Any =>
+        v === undefined || v === null ? null : str(v);
+      this._key = nullable(init?.key);
+      this._oldValue = nullable(init?.oldValue);
+      this._newValue = nullable(init?.newValue);
+      this._url = init?.url === undefined ? '' : str(init.url);
       this._storageArea = init?.storageArea ?? null;
     }
     get key(): Any {
@@ -1605,6 +1695,11 @@ export function installDom(
       url: Any = '',
       storageArea: Any = null,
     ): void {
+      if (arguments.length < 1) {
+        throw new TypeError(
+          "Failed to execute 'initStorageEvent' on 'StorageEvent': 1 argument required, but only 0 present.",
+        );
+      }
       if ((this as Any)._phase !== NONE) return;
       (this as Any).initEvent(type, bubbles, cancelable);
       this._key = key === null ? null : str(key);
@@ -24728,13 +24823,21 @@ export function installDom(
   /** A bitmap as a file (HTML 4.12.5.1, "a serialization of the bitmap as
    *  a file"): a PNG, the one type every bitmap is had as, whatever type
    *  was asked for, made by the host (`encodeImage`). Null where there is
-   *  none, as for a bitmap of no pixels. */
+   *  none, as for a bitmap of no pixels. The PNG names no colour space, so
+   *  it is sRGB's: a bitmap stored in another (`space`) is converted as it
+   *  is written, where its own numbers were read back as sRGB's — a linear
+   *  canvas's 0.8 came back as 0.6. */
   const encodedBitmap = (
     width: number,
     height: number,
     data: Uint8ClampedArray,
+    space = 'srgb',
   ): Uint8Array | null => {
     if (!width || !height) return null;
+    if (space !== 'srgb') {
+      data = new Uint8ClampedArray(data);
+      convertPixels(data, space, 'srgb');
+    }
     const answer = call(
       'encodeImage',
       `${width},${height}`,
@@ -24908,10 +25011,11 @@ export function installDom(
         refuseTainted(state, "'convertToBlob' on 'OffscreenCanvas'");
         const { width, height } = state;
         const data = state.data.slice();
+        const space = spaceOf(this);
         return new Promise((resolve, reject) => {
           setTimer(
             () => {
-              const bytes = encodedBitmap(width, height, data);
+              const bytes = encodedBitmap(width, height, data, space);
               if (bytes) resolve(new Blob([bytes], { type: 'image/png' }));
               else {
                 reject(
@@ -25541,7 +25645,12 @@ export function installDom(
       );
       const state = canvasBitmap(this);
       refuseTainted(canvasState(this), "'toDataURL' on 'HTMLCanvasElement'");
-      const bytes = encodedBitmap(state.width, state.height, state.data);
+      const bytes = encodedBitmap(
+        state.width,
+        state.height,
+        state.data,
+        spaceOf(this),
+      );
       return bytes ? `data:image/png;base64,${base64OfBytes(bytes)}` : 'data:,';
     }
     /** The bitmap as a PNG blob, to `callback` a task later, or null for
@@ -25562,9 +25671,10 @@ export function installDom(
       refuseTainted(canvasState(this), "'toBlob' on 'HTMLCanvasElement'");
       const { width, height } = state;
       const data = state.data.slice();
+      const space = spaceOf(this);
       setTimer(
         () => {
-          const bytes = encodedBitmap(width, height, data);
+          const bytes = encodedBitmap(width, height, data, space);
           callback(bytes ? new Blob([bytes], { type: 'image/png' }) : null);
         },
         0,
@@ -49475,65 +49585,128 @@ export function installDom(
     if (!kind) throw new TypeError('Illegal invocation');
     return kind;
   };
+  /** The keys, in order, as the host lists them: JSON, since a key may be
+   *  any string, a NUL among them. */
+  /** An item's value, or null: the host marks it, as a value may start
+   *  with what the bridge reads as an error. */
+  const storageItem = (kind: 'local' | 'session', key: string): Any => {
+    const marked = call('storage', kind, 'get', key);
+    return typeof marked === 'string' ? marked.slice(1) : null;
+  };
   const storageKeys = (kind: 'local' | 'session'): string[] => {
     const s = call('storage', kind, 'keys');
-    return typeof s === 'string' && s ? s.split('\u0000') : [];
+    return typeof s === 'string' && s ? (JSON.parse(s) as string[]) : [];
+  };
+  /** An operation's required arguments, as Web IDL counts them. */
+  const storageArgs = (given: number, needs: number, op: string): void => {
+    if (given < needs) {
+      throw new TypeError(
+        `Failed to execute '${op}' on 'Storage': ${needs} argument${needs > 1 ? 's' : ''} required, but only ${given} present.`,
+      );
+    }
   };
   /** `Storage` (HTML 12.2.1): its methods on its prototype, where a page
    *  patches `setItem` to watch what is written. */
   class Storage {
     getItem(k: Any): Any {
-      return call('storage', kindOf(this), 'get', str(k)) ?? null;
+      storageArgs(arguments.length, 1, 'getItem');
+      return storageItem(kindOf(this), str(k));
     }
     setItem(k: Any, v: Any): void {
+      storageArgs(arguments.length, 2, 'setItem');
       call('storage', kindOf(this), 'set', str(k), str(v));
     }
     removeItem(k: Any): void {
+      storageArgs(arguments.length, 1, 'removeItem');
       call('storage', kindOf(this), 'remove', str(k));
     }
     clear(): void {
       call('storage', kindOf(this), 'clear');
     }
     key(i: Any): Any {
-      return storageKeys(kindOf(this))[Number(i)] ?? null;
+      storageArgs(arguments.length, 1, 'key');
+      // an `unsigned long` (Web IDL 3.2.4.6): modulo 2^32
+      return storageKeys(kindOf(this))[Number(i) >>> 0] ?? null;
     }
     get length(): number {
       return storageKeys(kindOf(this)).length;
     }
   }
   /** `localStorage` and `sessionStorage`: a `Storage` whose other
-   *  properties are its items, as a browser's is. */
+   *  properties are its items, as Web IDL has a legacy platform object
+   *  with named properties (3.9): an item is an own property of the
+   *  object only where nothing of that name is its own or on its
+   *  prototype chain (the named property visibility algorithm, since
+   *  `Storage` has no `[LegacyOverrideBuiltIns]`), and what a page sets,
+   *  defines or deletes by a string goes to the items. */
   const storage = (kind: 'local' | 'session'): Any => {
     const target = Object.create(Storage.prototype);
     storageKinds.set(target, kind);
-    const item = (key: string): Any =>
-      call('storage', kind, 'get', key) ?? undefined;
-    const proxy = new Proxy(target, {
+    const item = (key: string): Any => storageItem(kind, key) ?? undefined;
+    /** Whether an item of the name shows as the object's own property. */
+    const visible = (t: Any, key: PropertyKey): key is string =>
+      typeof key === 'string' &&
+      !Object.prototype.hasOwnProperty.call(t, key) &&
+      !(key in Object.getPrototypeOf(t)) &&
+      item(key) !== undefined;
+    const proxy: Any = new Proxy(target, {
       get(t, key, receiver) {
         if (typeof key !== 'string' || key in t) {
           return Reflect.get(t, key, receiver);
         }
         return item(key);
       },
-      set(t, key, value) {
-        if (typeof key !== 'string') return Reflect.set(t, key, value);
+      set(t, key, value, receiver) {
+        // a named setter where the object is the receiver ([[Set]], 3.9.2)
+        if (typeof key !== 'string' || receiver !== proxy) {
+          return Reflect.set(t, key, value, receiver);
+        }
         call('storage', kind, 'set', key, str(value));
         return true;
       },
       has(t, key) {
         return key in t || (typeof key === 'string' && item(key) !== undefined);
       },
-      deleteProperty(_t, key) {
-        if (typeof key === 'string') call('storage', kind, 'remove', key);
+      defineProperty(t, key, desc) {
+        // [[DefineOwnProperty]] (3.9.3): a string not the object's own
+        // is an item, defined by its value, and no accessor
+        if (
+          typeof key !== 'string' ||
+          Object.prototype.hasOwnProperty.call(t, key)
+        ) {
+          return Reflect.defineProperty(t, key, desc);
+        }
+        if (!('value' in desc) || 'get' in desc || 'set' in desc) return false;
+        call('storage', kind, 'set', key, str(desc.value));
         return true;
       },
-      ownKeys: () => storageKeys(kind),
-      getOwnPropertyDescriptor(_t, key) {
-        if (typeof key !== 'string') return undefined;
-        const value = item(key);
-        return value === undefined
-          ? undefined
-          : { value, writable: true, enumerable: true, configurable: true };
+      deleteProperty(t, key) {
+        // [[Delete]] (3.9.4): the deleter where the item shows, and the
+        // object's own property otherwise
+        if (visible(t, key)) {
+          call('storage', kind, 'remove', key);
+          return true;
+        }
+        return Reflect.deleteProperty(t, key);
+      },
+      ownKeys(t) {
+        // the items that show, then the object's own (3.9.6)
+        const own = Reflect.ownKeys(t);
+        const names = storageKeys(kind).filter((key) => visible(t, key));
+        return [
+          ...names,
+          ...own.filter((key) => typeof key === 'string'),
+          ...own.filter((key) => typeof key !== 'string'),
+        ];
+      },
+      getOwnPropertyDescriptor(t, key) {
+        if (!visible(t, key)) return Reflect.getOwnPropertyDescriptor(t, key);
+        return {
+          value: item(key),
+          writable: true,
+          enumerable: true,
+          configurable: true,
+        };
       },
     });
     storageKinds.set(proxy, kind);
@@ -65665,17 +65838,25 @@ export function installDom(
 
   // another document of the origin changed its storage (HTML 12.2.4): a
   // task at the window, which the document that changed it does not hear
+  // in a task of its own (HTML 12.2.1, "broadcast": queue a global task),
+  // where it was told inside the op of the document that changed it
   entry('__storage', () => {
     const [kind, key, oldValue, newValue, url] = input();
-    dispatch(
-      windowTarget,
-      new StorageEvent('storage', {
-        key,
-        oldValue,
-        newValue,
-        url,
-        storageArea: kind === 'session' ? sessionArea : localArea,
-      }),
+    setTimer(
+      () =>
+        dispatch(
+          windowTarget,
+          new StorageEvent('storage', {
+            key,
+            oldValue,
+            newValue,
+            url,
+            storageArea: kind === 'session' ? sessionArea : localArea,
+          }),
+        ),
+      0,
+      [],
+      false,
     );
     return true;
   });
