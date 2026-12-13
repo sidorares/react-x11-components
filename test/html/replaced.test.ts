@@ -3114,7 +3114,7 @@ metric(
           },
         }),
       ),
-      { width: 440, height: 400, fonts: FONTS },
+      { width: 440, height: 400, fonts: FONTS ?? undefined },
     );
     // the documents are asked for by the paint, and land after it
     await act(() => new Promise((ok) => setTimeout(ok, 20)));
