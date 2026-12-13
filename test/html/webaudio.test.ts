@@ -1,0 +1,141 @@
+// Web Audio (`src/html/scripts/webaudio.ts`): the whole API, silent, as a
+// page's scripts see it — its contexts and nodes, their errors, and what
+// their document's being discarded does to them.
+import assert from 'node:assert/strict';
+import { afterEach, test as nodeTest } from 'node:test';
+import { act, cleanup, renderX11 } from 'react-x11/test';
+
+import { Html, useHtmlHandle } from '../../src/html/index.js';
+import { preloadHtmlScripts } from '../../src/html/scripts/hook.js';
+import { SCRIPTS_CONTAINED } from '../../src/html/scripts/engine.js';
+import { FONTS, findById, h } from './harness.js';
+
+afterEach(cleanup);
+await preloadHtmlScripts();
+
+const test = SCRIPTS_CONTAINED ? nodeTest : nodeTest.skip;
+
+function textOf(node: { children?: unknown[]; data?: string } | null): string {
+  if (!node) return '';
+  if (typeof node.data === 'string') return node.data;
+  return (node.children ?? []).map((n) => textOf(n as never)).join('');
+}
+
+/** What a document whose script is `code` said through `out(value)`, as
+ *  JSON. */
+async function said(code: string): Promise<unknown> {
+  let handle!: ReturnType<typeof useHtmlHandle>;
+  function Doc() {
+    handle = useHtmlHandle();
+    return h(Html, {
+      source:
+        '<body><p id="out"></p><script>' +
+        'function out(v) { document.getElementById("out").textContent = JSON.stringify(v); }' +
+        'function name(f) { try { f(); return "none"; } catch (e) { return e.name; } }' +
+        'function settles(p) { return p.then(function () { return "resolved"; },' +
+        '  function (e) { return e.name; }); }' +
+        '(async function () { try {' +
+        code +
+        '} catch (e) { out("threw " + e.name + ": " + e.message); } })();' +
+        '</script></body>',
+      partial: false,
+      ref: handle.ref,
+      baseUrl: 'https://example.test/',
+      scripts: {},
+    });
+  }
+  await renderX11(
+    h(Doc),
+    FONTS ? { width: 320, height: 200, fonts: FONTS } : { backend: 'mock' },
+  );
+  const deadline = Date.now() + 8000;
+  for (;;) {
+    await act(() => new Promise((r) => setTimeout(r, 15)));
+    const text = textOf(findById(handle.document, 'out') as never);
+    if (text) return JSON.parse(text);
+    assert.ok(Date.now() < deadline, 'the page said nothing');
+  }
+}
+
+test('a context’s suspend, resume and close settle before statechange tells of them, a task later', async () => {
+  // WPT's webaudio audiocontext-suspend-resume-close (testAudioContext) and
+  // suspend-after-construct: the promise first, then the state, then the
+  // event in a task of its own (Web Audio 1, 1.2.3)
+  const r = await said(`
+    const ctx = new AudioContext();
+    const r = [];
+    let told = 0;
+    const telling = (n) => new Promise((go) => {
+      ctx.onstatechange = () => { r.push('statechange ' + ctx.state); if (++told === n) go(); };
+    });
+    const changes = telling(2);
+    const resume = ctx.resume().then(() => r.push('resumed ' + ctx.state));
+    const suspend = ctx.suspend().then(() => r.push('suspended ' + ctx.state));
+    await resume; await suspend; await changes;
+    const closed = telling(3);
+    const close = ctx.close().then(() => r.push('closed ' + ctx.state));
+    // a second close is refused at once, before the first is done
+    r.push(await settles(ctx.close()), await settles(ctx.resume()));
+    await close; await closed;
+    out(r);
+  `);
+  assert.deepEqual(r, [
+    'resumed running',
+    'suspended suspended',
+    // the change to running is told once the suspension is done, as it
+    // was the task before it that made it
+    'statechange suspended',
+    'statechange suspended',
+    'InvalidStateError',
+    'InvalidStateError',
+    'closed closed',
+    'statechange closed',
+  ]);
+});
+
+test('an offline context runs, suspends where it was asked to, resumes, and ends a quantum on, closed after its promise and before complete', async () => {
+  // WPT's webaudio current-time-block-size, audiocontext-suspend-resume and
+  // audiocontext-suspend-resume-close (testOfflineAudioContext)
+  const r = await said(`
+    const ctx = new OfflineAudioContext(1, 1000, 12800);
+    const r = [];
+    ctx.onstatechange = () => r.push('statechange ' + ctx.state + ' ' + ctx.currentTime * 12800);
+    ctx.oncomplete = () => r.push('complete ' + ctx.state);
+    // before it renders: resume refused, a suspension of no time a TypeError
+    r.push(await settles(ctx.resume()), await settles(ctx.suspend()),
+      await settles(ctx.suspend(-1)), await settles(ctx.suspend(1000 / 12800)));
+    const at = ctx.suspend(200 / 12800).then(() => {
+      r.push('suspended at ' + ctx.currentTime * 12800 + ' ' + ctx.state);
+      // the same quantum twice, and one gone by
+      return Promise.all([settles(ctx.suspend(256 / 12800)), settles(ctx.suspend(0))]);
+    }).then((two) => { r.push(two.join(' ')); return ctx.resume(); })
+      .then(() => r.push('resumed ' + ctx.state));
+    const rendered = ctx.startRendering().then((b) => r.push('rendered ' + b.length + ' ' + ctx.state));
+    r.push(ctx.state);
+    await at; await rendered;
+    await new Promise((go) => setTimeout(go, 0));
+    r.push(ctx.currentTime * 12800, await settles(ctx.resume()), await settles(ctx.suspend(0)),
+      await settles(ctx.startRendering()));
+    out(r);
+  `);
+  assert.deepEqual(r, [
+    'InvalidStateError',
+    'TypeError',
+    'InvalidStateError',
+    'InvalidStateError',
+    'suspended',
+    'statechange running 0',
+    'suspended at 256 suspended',
+    'InvalidStateError InvalidStateError',
+    'statechange suspended 256',
+    'resumed running',
+    'statechange running 256',
+    'complete closed',
+    'rendered 1000 closed',
+    'statechange closed 1024',
+    1024,
+    'InvalidStateError',
+    'InvalidStateError',
+    'InvalidStateError',
+  ]);
+});

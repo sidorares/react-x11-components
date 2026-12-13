@@ -2133,7 +2133,8 @@ them, and to another peer the host can reach.
   samples the host keeps while it is asked, and its frequency data Web
   Audio's windowed transform, smoothed. Nothing else on a path is
   rendered, an `OfflineAudioContext` renders silence, its `length` frames
-  of it a task after `startRendering`, with `complete`,
+  of it a task after `startRendering`, with `complete`, stopping where
+  `suspend(time)` asked it to until `resume()`,
   `decodeAudioData` reads WAV and gives anything else the `EncodingError` a
   browser gives what it cannot decode, and nothing is heard, since core has
   no audio output.
