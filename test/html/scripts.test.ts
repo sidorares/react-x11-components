@@ -3976,6 +3976,28 @@ test('a worker starts a worker of its own, which posts to it and is terminated b
   );
 });
 
+test('a dedicated and a shared worker’s global say which they are as a string, and the window’s still says Window', async () => {
+  const dedicated = 'postMessage(String(globalThis));';
+  const shared =
+    'onconnect = function (e) { e.ports[0].postMessage(Object.prototype.toString.call(self)); };';
+  const doc = await hosted(
+    '<p id="out"></p><script>' +
+      'var got = [String(globalThis)];' +
+      'function heard(t) { got.push(t); if (got.length === 3) document.getElementById("out").textContent = got.join("|"); }' +
+      `var w = new Worker(URL.createObjectURL(new Blob([${JSON.stringify(dedicated)}], { type: "application/javascript" })));` +
+      'w.onmessage = function (e) { heard(e.data); };' +
+      `var s = new SharedWorker(URL.createObjectURL(new Blob([${JSON.stringify(shared)}], { type: "application/javascript" })));` +
+      's.port.onmessage = function (e) { heard(e.data); };' +
+      '</script>',
+  );
+  const out = (await settled(doc, 'out', (t) => t !== '', 20000)).split('|');
+  assert.equal(out[0], '[object Window]', doc.logs.join('\n'));
+  assert.deepEqual(out.slice(1).sort(), [
+    '[object DedicatedWorkerGlobalScope]',
+    '[object SharedWorkerGlobalScope]',
+  ]);
+});
+
 test('a worker is at the URL its script came from after a redirect, with the fragment it was asked for', async () => {
   const doc = await hosted(
     '<p id="out"></p><script>' +
@@ -12753,6 +12775,41 @@ test('a key typed in a text field that is contenteditable, or in one, edits its 
   );
   await settle();
   assert.equal(doc.text('out'), 'x:0|x:0|x:0');
+});
+
+test('a key whose keydown, keypress or beforeinput listener hid its field types nothing in it, and a command edits no hidden field', async () => {
+  const doc = await hosted(
+    '<!doctype html><html><body>' +
+      '<input id="down" value="v"><input id="press" value="v"><input id="before" value="v"><input id="shown" value="v">' +
+      '<pre id="out"></pre><script>' +
+      'function hideOn(id, type) { var f = document.getElementById(id);' +
+      '  f.addEventListener(type, function () { f.style.display = "none"; }); }' +
+      'hideOn("down", "keydown"); hideOn("press", "keypress"); hideOn("before", "beforeinput");' +
+      '</script></body></html>',
+  );
+  await settle();
+  for (const id of ['down', 'press', 'before', 'shown']) {
+    await act(() => doc.run(`document.getElementById("${id}").focus()`));
+    await settle();
+    const field = screen.getAllByRole('textbox').find((n) => n.focused) as
+      DrawnNode | undefined;
+    assert.ok(field, `${id}'s widget has the focus`);
+    await act(async () => fireEvent.char('x', { target: field }));
+    await settle();
+  }
+  // and a command in a field a style just hid, beside one shown
+  await act(() =>
+    doc.run(
+      'var s = document.getElementById("shown"); s.focus();' +
+        'var ran = document.execCommand("insertText", false, "y");' +
+        's.style.display = "none";' +
+        'var after = document.execCommand("insertText", false, "z");' +
+        'document.getElementById("out").textContent = ["down", "press", "before", "shown"]' +
+        '  .map(function (id) { return document.getElementById(id).value; }).join("|") + "|" + ran + "|" + after;',
+    ),
+  );
+  await settle();
+  assert.equal(doc.text('out'), 'v|v|v|vxy|true|false');
 });
 
 test('a field a script focuses before its widget is mounted has the focus from then on, and the widget takes it however late it comes', async () => {
