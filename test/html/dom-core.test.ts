@@ -778,6 +778,85 @@ test('what a script writes into a frame’s document is in it as write returns, 
   page.result.unmount();
 });
 
+test('the parser constructs a custom element its page defined as it meets the start tag, past a script and in a document.write', async () => {
+  // HTML 13.2.6.1, "create an element for the token"; WPT
+  // custom-elements/parser/*, microtasks-and-constructors,
+  // parser-constructs-custom-element-in-document-write
+  const page = await scriptedPage(
+    `<script>
+     var log = [];
+     class X extends HTMLElement {
+       static observedAttributes = ['a'];
+       constructor() {
+         super();
+         log.push('made ' + this.attributes.length + ' ' +
+           document.getElementById('box').childNodes.length + ' ' +
+           (document.getElementById('after') === null));
+       }
+       attributeChangedCallback(n, was, now) {
+         log.push('attribute ' + n + '=' + now + ' ' + this.isConnected);
+       }
+       connectedCallback() { log.push('connected ' + this.childNodes.length); }
+     }
+     customElements.define('x-p', X);
+     customElements.define('x-bad', class extends HTMLElement {
+       constructor() {
+         super();
+         // run as the constructor returns, the stack empty: the element it
+         // made has an attribute by the time it is checked
+         Promise.resolve().then(() => this.setAttribute('late', ''));
+       }
+     });
+     customElements.define('x-w', class extends HTMLElement {
+       constructor() {
+         super();
+         try { document.write('<i></i>'); } catch (e) { log.push(e.name); }
+       }
+     });
+     customElements.define('d-p', class extends HTMLDivElement {
+       constructor() { super(); log.push('built-in ' + this.attributes.length); }
+     }, { extends: 'div' });
+     // one that takes what it was to go in into itself: the insertion is
+     // aborted, and the parse goes on (WPT custom-button-abort-insertion-crash)
+     customElements.define('b-x', class extends HTMLButtonElement {
+       constructor() {
+         super();
+         window.taker = this;
+         this.appendChild(document.getElementById('f'));
+       }
+     }, { extends: 'button' });
+     </script><form id="f"><button is="b-x"></button></form><div id="box"><span></span><x-p a="1"><b></b></x-p><x-bad></x-bad><x-w></x-w><div is="d-p" title="t"></div></div><p id="after"><a name="n"></a></p>
+     <script>
+     document.write('<x-p a="2"><b></b></x-p>');
+     console.log('out ' + JSON.stringify([log,
+       document.querySelector('x-bad') instanceof HTMLUnknownElement,
+       !!document.querySelector('i'),
+       document.querySelector('[is=d-p]').title,
+       document.anchors.length,
+       taker.firstChild.id, taker.parentNode]));
+     </script>`,
+  );
+  assert.deepEqual(JSON.parse(await page.until('out')), [
+    [
+      'made 0 1 true',
+      'attribute a=1 false',
+      'connected 0',
+      'InvalidStateError',
+      'built-in 0',
+      'made 0 5 false',
+      'attribute a=2 false',
+      'connected 0',
+    ],
+    true,
+    false,
+    't',
+    1,
+    'f',
+    null,
+  ]);
+  page.result.unmount();
+});
+
 test('an input’s list is the datalist its list attribute names first in its tree, where list applies', async () => {
   // HTML 4.10.5.3.9; WPT forms/the-input-element/input-list
   const out = await inPage(

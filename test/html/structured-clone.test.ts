@@ -5,9 +5,10 @@ import { afterEach, test } from 'node:test';
 import assert from 'node:assert/strict';
 import { act, cleanup, renderX11 } from 'react-x11/test';
 import { Html, useHtmlHandle } from '../../src/html/index.js';
+import type { HtmlScripts } from '../../src/html/index.js';
 import { useScripts } from '../../src/html/scripts/hook.js';
 import type { ScriptsOptions } from '../../src/html/scripts/runner.js';
-import { h } from './harness.js';
+import { FONTS, h, scriptedPage } from './harness.js';
 
 afterEach(cleanup);
 
@@ -47,7 +48,12 @@ async function page(
         status: 200,
         statusText: 'OK',
         redirected: false,
-        headers: [['content-type', 'text/javascript']],
+        headers: [
+          [
+            'content-type',
+            request.url.endsWith('.html') ? 'text/html' : 'text/javascript',
+          ],
+        ],
         body,
       };
     },
@@ -180,4 +186,238 @@ test('a transfer list is a sequence as Web IDL converts one, a port is no pageâ€
       '|1,2,3',
     'done',
   ]);
+});
+
+// what each test page reads a transferred readable stream with: its chunks
+// and its end, joined
+const READ_ALL =
+  'function readAll(rs) { var r = rs.getReader(), got = [];' +
+  ' return (function step() { return r.read().then(function (o) {' +
+  '  if (o.done) return got.join("+"); got.push(o.value); return step(); }); })(); }' +
+  'function source() { return new ReadableStream({ start: function (c) { c.enqueue("a"); c.enqueue("b"); c.close(); } }); }';
+
+test('a ReadableStream transferred here is a new one whose chunks come through a channel of its own, and the one transferred is locked; a locked or an untransferred stream is a DataCloneError', async () => {
+  const logs = await page(
+    '<script>' +
+      READ_ALL +
+      'function tried(f) { try { f(); return "ok"; } catch (e) { return e.name; } }' +
+      'var rs = source(), copy = structuredClone(rs, { transfer: [rs] });' +
+      'var locked = new ReadableStream(); locked.getReader();' +
+      'console.log([copy !== rs, copy instanceof ReadableStream, rs.locked, copy.locked,' +
+      ' tried(function () { structuredClone(locked, { transfer: [locked] }); }),' +
+      ' tried(function () { structuredClone(rs, { transfer: [rs] }); }),' +
+      ' tried(function () { structuredClone(new ReadableStream()); }),' +
+      ' tried(function () { var t = new TransformStream(); structuredClone(t, { transfer: [t.writable, t] }); })].join());' +
+      'addEventListener("message", function (e) {' +
+      '  readAll(e.data).then(function (all) { console.log(all + " ports " + e.ports.length); console.log("done"); }); }, { once: true });' +
+      'readAll(copy).then(function (all) { console.log(all); var other = source(); postMessage(other, "*", [other]); });' +
+      '</script>',
+  );
+  assert.deepEqual(logs, [
+    'true,true,true,false,DataCloneError,DataCloneError,DataCloneError,DataCloneError',
+    'a+b',
+    'a+b ports 0',
+    'done',
+  ]);
+});
+
+test('a ReadableStream, a WritableStream and a TransformStream transferred to a worker carry their chunks across its thread', async () => {
+  const logs = await page(
+    '<script>' +
+      READ_ALL +
+      'var w = new Worker("worker.js"), sunk = [];' +
+      'var sink = new WritableStream({ write: function (chunk) { sunk.push(chunk); }, close: function () { console.log("sunk " + sunk.join("+")); } });' +
+      'var ts = new TransformStream({ transform: function (chunk, c) { c.enqueue(chunk.toUpperCase()); } });' +
+      'var got = 0;' +
+      'w.onmessage = function (e) {' +
+      '  console.log(e.data);' +
+      '  if (++got === 2) console.log("done");' +
+      '};' +
+      'var rs = source();' +
+      'w.postMessage({ rs: rs, sink: sink, ts: ts }, [rs, sink, ts]);' +
+      'console.log("locked " + [rs.locked, sink.locked, ts.readable.locked, ts.writable.locked].join());' +
+      '</script>',
+    {
+      'worker.js':
+        READ_ALL +
+        'self.onmessage = function (e) {' +
+        '  var writer = e.data.sink.getWriter();' +
+        '  writer.write(1); writer.write({ two: 2 }); writer.close();' +
+        '  var tw = e.data.ts.writable.getWriter();' +
+        '  tw.write("x"); tw.write("y"); tw.close();' +
+        '  readAll(e.data.ts.readable).then(function (all) { postMessage("through " + all); });' +
+        '  readAll(e.data.rs).then(function (all) { postMessage("worker read " + all); });' +
+        '};',
+    },
+  );
+  assert.equal(logs[0], 'locked true,true,true,true');
+  assert.deepEqual(logs.slice(1).sort(), [
+    'done',
+    'sunk 1+[object Object]',
+    'through X+Y',
+    'worker read a+b',
+  ]);
+});
+
+test('a chunk a transferred stream cannot clone errors both of its ends with a DataCloneError', async () => {
+  const logs = await page(
+    '<script>' +
+      'var cancelled;' +
+      'var rs = new ReadableStream({ start: function (c) { c.enqueue(function () {}); }, cancel: function (r) { cancelled = r; } });' +
+      'var copy = structuredClone(rs, { transfer: [rs] });' +
+      'copy.getReader().read().then(function () { console.log("read"); }, function (e) {' +
+      '  setTimeout(function () { console.log(e.name + " " + (cancelled && cancelled.name)); console.log("done"); }, 0); });' +
+      '</script>',
+  );
+  assert.deepEqual(logs, ['DataCloneError DataCloneError', 'done']);
+});
+
+test("a stream transferred to a same-origin frame's realm, and one it transfers back, carry their chunks between the two", async () => {
+  const frame = (
+    '<script>' +
+    READ_ALL +
+    'onmessage = function (e) {' +
+    '  var own = e.data instanceof ReadableStream;' +
+    '  readAll(e.data).then(function (all) {' +
+    '    parent.postMessage("frame read " + all + " " + own, "*");' +
+    '    var back = new ReadableStream({ start: function (c) { c.enqueue("z"); c.close(); } });' +
+    '    parent.postMessage(back, "*", [back]);' +
+    '  });' +
+    '};' +
+    '</script>'
+  ).replace(/"/g, '&quot;');
+  const s = await scriptedPage(
+    `<iframe srcdoc="${frame}"></iframe><script>` +
+      READ_ALL +
+      'var f = document.querySelector("iframe");' +
+      'addEventListener("message", function (e) {' +
+      '  if (typeof e.data === "string") { console.log(e.data); return; }' +
+      '  readAll(e.data).then(function (all) { console.log("from the frame " + all); });' +
+      '});' +
+      'f.onload = function () { var rs = source(); f.contentWindow.postMessage(rs, "*", [rs]); };' +
+      '</script>',
+    15000,
+  );
+  assert.equal(await s.until('frame read'), 'a+b true');
+  assert.equal(await s.until('from the frame'), 'z');
+});
+
+/** A page of `https://app.test/` whose frames are answered by `frames`, by
+ *  their URL; what it logs, and a wait for a line. */
+async function framedPage(
+  body: string,
+  frames: Record<string, string>,
+): Promise<{ until(prefix: string): Promise<string> }> {
+  const logs: string[] = [];
+  const scripts: HtmlScripts = {
+    log: (level, text) => void logs.push(`${level}: ${text}`),
+    fetch: async (request) => {
+      const url = request.url.split('#')[0];
+      const frame = frames[url];
+      return {
+        url,
+        status: frame === undefined ? 404 : 200,
+        statusText: '',
+        redirected: false,
+        headers: [['content-type', 'text/html']],
+        body: frame ?? 'missing',
+      };
+    },
+  };
+  await renderX11(
+    h(Html, {
+      source: `<!doctype html><html><body>${body}</body></html>`,
+      partial: false,
+      baseUrl: 'https://app.test/',
+      scripts,
+      style: { flexGrow: 1 },
+    }),
+    FONTS
+      ? { width: 320, height: 200, fonts: FONTS }
+      : { backend: 'mock' as const },
+  );
+  return {
+    async until(prefix) {
+      const end = Date.now() + 15000;
+      const found = () => logs.find((l) => l.startsWith(`log: ${prefix}`));
+      while (!found() && Date.now() < end) {
+        await act(() => new Promise((r) => setTimeout(r, 10)));
+      }
+      const line = found();
+      assert.ok(line, `no "${prefix}" in:\n${logs.join('\n')}`);
+      return line.slice(`log: ${prefix}`.length).trim();
+    },
+  };
+}
+
+test("a stream posted to another origin's frame hands it its chunks as copies, and nothing of the realm that sent it, whatever builtins the frame replaced", async () => {
+  // The frame replaces every builtin the facade keeps its tables with, and
+  // looks at every object it is handed or can climb to from the stream,
+  // its reader, its results and its chunks for the sender's secret and its
+  // document. The control: a plain message carrying the secret as data is
+  // let through, and seen.
+  const frame = `<!doctype html><script>
+    const hits = [];
+    const look = (o) => {
+      try {
+        if (o === null || (typeof o !== 'object' && typeof o !== 'function')) return;
+        if (o === window) return;
+        if (o.secret === 'victim-secret') hits.push('global');
+        if (o.title === 'victim-title') hits.push('document');
+        if (o.document && o.document.title === 'victim-title') hits.push('window');
+      } catch (e) {}
+    };
+    for (const [proto, name] of [
+      [Map.prototype, 'get'], [Map.prototype, 'set'],
+      [WeakMap.prototype, 'get'], [WeakMap.prototype, 'set'],
+      [Set.prototype, 'has'], [Set.prototype, 'add'],
+    ]) {
+      const real = proto[name];
+      proto[name] = function (k, v) { look(this); look(k); look(v); return real.apply(this, arguments); };
+    }
+    onmessage = (e) => {
+      if (!(e.data instanceof ReadableStream)) {
+        parent.postMessage('control ' + e.data.secret, '*');
+        return;
+      }
+      const rs = e.data;
+      look(e.source);
+      look(rs.constructor.constructor('return this')());
+      const reader = rs.getReader();
+      const got = [];
+      const step = () => reader.read().then((r) => {
+        look(r); look(r.value); look(r.value && r.value.inner);
+        if (r.done) {
+          parent.postMessage('read ' + JSON.stringify(got) + ' own ' + (rs.constructor === ReadableStream) + ' hits ' + hits.join(), '*');
+          return;
+        }
+        got.push(r.value);
+        step();
+      });
+      step();
+    };
+  </script>`;
+  const s = await framedPage(
+    `<iframe src="https://other.test/frame"></iframe><script>
+      window.secret = 'victim-secret';
+      document.title = 'victim-title';
+      addEventListener('message', (e) => console.log(String(e.data)));
+      const f = document.querySelector('iframe');
+      f.onload = () => {
+        f.contentWindow.postMessage({ secret: 'victim-secret' }, '*');
+        const rs = new ReadableStream({ start(c) {
+          c.enqueue({ n: 1, inner: { s: 'x' }, page: window.secret });
+          c.enqueue('b');
+          c.close();
+        } });
+        f.contentWindow.postMessage(rs, '*', [rs]);
+      };
+    </script>`,
+    { 'https://other.test/frame': frame },
+  );
+  assert.equal(await s.until('control'), 'victim-secret');
+  assert.equal(
+    await s.until('read'),
+    '[{"n":1,"inner":{"s":"x"},"page":"victim-secret"},"b"] own true hits',
+  );
 });
