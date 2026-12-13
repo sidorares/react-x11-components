@@ -14154,8 +14154,6 @@ export class Cascade {
     this._matchInto(this._index, el, out, matched);
     const tree = this._scoped ? this._treeInfo(el) : this._docInfo;
     if (this._scoped) this._scopedInto(el, '', out, matched);
-    // a select's base look, over the UA sheet's (`baseSelectDeclarations`)
-    if (el.name === 'select') this._baseSelect(el, out, tree);
     // a MathML element's own, under every rule of the HTML sheet's
     const math = mathmlUserAgent(el);
     if (math) {
@@ -14237,6 +14235,10 @@ export class Cascade {
       }
       pushInline(out, declarations, tree.depth, tree.root);
     }
+    // a select's base look, over the UA sheet's (`baseSelectDeclarations`):
+    // after the inline style, whose `appearance: base-select` counts as a
+    // rule's does, as a page that sets it from a script needs
+    if (el.name === 'select') this._baseSelect(el, out, tree);
 
     out.sort(byCascade);
     dropPaletteChrome(el, out);

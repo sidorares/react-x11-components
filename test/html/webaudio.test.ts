@@ -127,3 +127,146 @@ test('a context of a frame still in the document runs as the page’s does', asy
     128,
   ]);
 });
+
+test('a context’s suspend, resume and close settle before statechange tells of them, a task later', async () => {
+  // WPT's webaudio audiocontext-suspend-resume-close (testAudioContext) and
+  // suspend-after-construct: the promise first, then the state, then the
+  // event in a task of its own (Web Audio 1, 1.2.3)
+  const r = await said(`
+    const ctx = new AudioContext();
+    const r = [];
+    let told = 0;
+    const telling = (n) => new Promise((go) => {
+      ctx.onstatechange = () => { r.push('statechange ' + ctx.state); if (++told === n) go(); };
+    });
+    const changes = telling(2);
+    const resume = ctx.resume().then(() => r.push('resumed ' + ctx.state));
+    const suspend = ctx.suspend().then(() => r.push('suspended ' + ctx.state));
+    await resume; await suspend; await changes;
+    const closed = telling(3);
+    const close = ctx.close().then(() => r.push('closed ' + ctx.state));
+    // a second close is refused at once, before the first is done
+    r.push(await settles(ctx.close()), await settles(ctx.resume()));
+    await close; await closed;
+    out(r);
+  `);
+  assert.deepEqual(r, [
+    'resumed running',
+    'suspended suspended',
+    // the change to running is told once the suspension is done, as it
+    // was the task before it that made it
+    'statechange suspended',
+    'statechange suspended',
+    'InvalidStateError',
+    'InvalidStateError',
+    'closed closed',
+    'statechange closed',
+  ]);
+});
+
+test('an offline context runs, suspends where it was asked to, resumes, and ends a quantum on, closed after its promise and before complete', async () => {
+  // WPT's webaudio current-time-block-size, audiocontext-suspend-resume and
+  // audiocontext-suspend-resume-close (testOfflineAudioContext)
+  const r = await said(`
+    const ctx = new OfflineAudioContext(1, 1000, 12800);
+    const r = [];
+    ctx.onstatechange = () => r.push('statechange ' + ctx.state + ' ' + ctx.currentTime * 12800);
+    ctx.oncomplete = () => r.push('complete ' + ctx.state);
+    // before it renders: resume refused, a suspension of no time a TypeError
+    r.push(await settles(ctx.resume()), await settles(ctx.suspend()),
+      await settles(ctx.suspend(-1)), await settles(ctx.suspend(1000 / 12800)));
+    const at = ctx.suspend(200 / 12800).then(() => {
+      r.push('suspended at ' + ctx.currentTime * 12800 + ' ' + ctx.state);
+      // the same quantum twice, and one gone by
+      return Promise.all([settles(ctx.suspend(256 / 12800)), settles(ctx.suspend(0))]);
+    }).then((two) => { r.push(two.join(' ')); return ctx.resume(); })
+      .then(() => r.push('resumed ' + ctx.state));
+    const rendered = ctx.startRendering().then((b) => r.push('rendered ' + b.length + ' ' + ctx.state));
+    r.push(ctx.state);
+    await at; await rendered;
+    await new Promise((go) => setTimeout(go, 0));
+    r.push(ctx.currentTime * 12800, await settles(ctx.resume()), await settles(ctx.suspend(0)),
+      await settles(ctx.startRendering()));
+    out(r);
+  `);
+  assert.deepEqual(r, [
+    'InvalidStateError',
+    'TypeError',
+    'InvalidStateError',
+    'InvalidStateError',
+    'suspended',
+    'statechange running 0',
+    'suspended at 256 suspended',
+    'InvalidStateError InvalidStateError',
+    'statechange suspended 256',
+    'resumed running',
+    'statechange running 256',
+    'complete closed',
+    'rendered 1000 closed',
+    'statechange closed 1024',
+    1024,
+    'InvalidStateError',
+    'InvalidStateError',
+    'InvalidStateError',
+  ]);
+});
+
+test('each node’s channel count, mode and interpretation take what Web Audio lets it, and refuse the rest with its error', async () => {
+  // WPT's webaudio destination, ctor-channelsplitter, ctor-channelmerger,
+  // ctor-dynamicscompressor, ctor-convolver, ctor-panner,
+  // ctor-stereopanner, stereopannernode-basic, audiochannelmerger-basic and
+  // ctor-offlineaudiocontext (Web Audio 1, 1.5.4)
+  const r = await said(`
+    const set = (node, key, value) => { try { node[key] = value; return node[key]; } catch (e) { return e.name; } };
+    const make = (f) => { try { f(); return 'made'; } catch (e) { return e.name; } };
+    const ac = new AudioContext();
+    const off = new OfflineAudioContext(3, 128, 8000);
+    const splitter = new ChannelSplitterNode(off, { numberOfOutputs: 4 });
+    const merger = new ChannelMergerNode(off);
+    const r = {
+      destination: [ac.destination.maxChannelCount, set(ac.destination, 'channelCount', 3),
+        set(ac.destination, 'channelCount', 0), set(ac.destination, 'channelCount', 1)],
+      offline: [off.destination.channelCount, off.destination.maxChannelCount,
+        set(off.destination, 'channelCount', 3), set(off.destination, 'channelCount', 2),
+        set(off.destination, 'channelCountMode', 'max')],
+      splitter: [splitter.channelCount, splitter.channelInterpretation,
+        set(splitter, 'channelCount', 7), set(splitter, 'channelCountMode', 'max'),
+        set(splitter, 'channelInterpretation', 'speakers'), set(splitter, 'channelInterpretation', 'bogus'),
+        make(() => new ChannelSplitterNode(off, { channelCount: 3 })),
+        make(() => new ChannelSplitterNode(off, { channelInterpretation: 'speakers' }))],
+      merger: [set(merger, 'channelCount', 3), set(merger, 'channelCountMode', 'max'),
+        make(() => new ChannelMergerNode(off, { channelCount: 2 }))],
+      stereo: [],
+      script: [],
+    };
+    for (const Node of [DynamicsCompressorNode, ConvolverNode, PannerNode, StereoPannerNode]) {
+      const node = new Node(off);
+      r.stereo.push([node.channelCountMode, set(node, 'channelCountMode', 'max'), node.channelCountMode,
+        set(node, 'channelCount', 3), set(node, 'channelCount', 1),
+        make(() => new Node(off, { channelCountMode: 'max' })),
+        make(() => new Node(off, { channelCountMode: 'bogus' }))].join(' '));
+    }
+    const script = ac.createScriptProcessor(256, 1, 1);
+    r.script.push(set(script, 'channelCount', 2), set(script, 'channelCountMode', 'max'));
+    out(r);
+  `);
+  assert.deepEqual(r, {
+    destination: [2, 'IndexSizeError', 'NotSupportedError', 1],
+    offline: [3, 3, 3, 'InvalidStateError', 'InvalidStateError'],
+    splitter: [
+      4,
+      'discrete',
+      'InvalidStateError',
+      'InvalidStateError',
+      'InvalidStateError',
+      'discrete',
+      'InvalidStateError',
+      'InvalidStateError',
+    ],
+    merger: ['InvalidStateError', 'InvalidStateError', 'InvalidStateError'],
+    stereo: Array(4).fill(
+      'clamped-max NotSupportedError clamped-max NotSupportedError 1 NotSupportedError TypeError',
+    ),
+    script: ['NotSupportedError', 'NotSupportedError'],
+  });
+});
