@@ -37905,16 +37905,19 @@ export function installDom(
   const multipartOf = (form: Any, boundary: string): Uint8Array => {
     const quoted = (s: string) =>
       s.replace(/"/g, '%22').replace(/\r/g, '%0D').replace(/\n/g, '%0A');
+    // a name's and a string's line breaks each a CRLF, and a file's name's
+    // as they are (the multipart/form-data encoding algorithm, step 1)
+    const crlf = (t: string): string => t.replace(/\r\n|\r|\n/g, '\r\n');
     const parts: Uint8Array[] = [];
     for (const [name, value] of form._entries) {
       const file = value instanceof File;
-      let head = `--${boundary}\r\nContent-Disposition: form-data; name="${quoted(name)}"`;
+      let head = `--${boundary}\r\nContent-Disposition: form-data; name="${quoted(crlf(name))}"`;
       if (file) {
         head += `; filename="${quoted(value.name)}"\r\nContent-Type: ${value.type || 'application/octet-stream'}`;
       }
       parts.push(
         utf8Bytes(`${head}\r\n\r\n`),
-        file ? value._bytes : utf8Bytes(value),
+        file ? value._bytes : utf8Bytes(crlf(value)),
         utf8Bytes('\r\n'),
       );
     }
@@ -44853,9 +44856,16 @@ export function installDom(
     }
     return out.join('\n');
   };
+  /** The encoding the next entry list is constructed in (HTML 4.10.21.4):
+   *  a form's own, which a submission sets, and UTF-8 for a script's
+   *  `new FormData(form)`. Read once by the constructor and put back, so a
+   *  list a `formdata` listener makes is UTF-8's again. */
+  let entryEncoding = 'UTF-8';
   class FormData {
     _entries: [string, Any][] = [];
     constructor(form?: Any, submitter?: Any) {
+      const encoding = entryEncoding;
+      entryEncoding = 'UTF-8';
       // `null` is no `HTMLFormElement`: only an argument left out is none
       if (form === undefined) return;
       if (!(form instanceof HTMLFormElement)) {
@@ -44963,8 +44973,9 @@ export function installDom(
         } else if (button) {
           this.append(name, el.getAttribute('value') ?? '');
         } else if (type === 'hidden' && name.toLowerCase() === '_charset_') {
-          // a script's entry list is UTF-8's, whatever the form's encoding
-          this.append(name, 'UTF-8');
+          // the encoding the list is made in: a submission's is the form's,
+          // a script's UTF-8, whatever the form says
+          this.append(name, encoding);
         } else if (el instanceof HTMLTextAreaElement) {
           this.append(name, hardWrapped(el, (el as Any).value));
         } else {
@@ -53188,6 +53199,16 @@ export function installDom(
     heldSubmissions.delete(id);
     held?.();
   };
+  /** The entry list a form submits (HTML 4.10.21.3, step 12), made in the
+   *  form's encoding, which its `_charset_` says. */
+  const submittedEntries = (form: Any, submitter: Any): Any => {
+    entryEncoding = String(call('formEncoding', form._id) ?? 'UTF-8');
+    try {
+      return new FormData(form, submitter);
+    } finally {
+      entryEncoding = 'UTF-8';
+    }
+  };
   const submitForm = (
     form: Any,
     submitter: Any,
@@ -53277,7 +53298,7 @@ export function installDom(
       const held =
         heldSubmissions.has(form._id) &&
         !(submitter instanceof HTMLInputElement && submitter.type === 'image')
-          ? new FormData(
+          ? submittedEntries(
               form,
               submitter && isSubmitButton(submitter) && submitter.form === form
                 ? submitter
@@ -53296,7 +53317,7 @@ export function installDom(
     // it; an image button's point is the host's, as before
     const image =
       submitter instanceof HTMLInputElement && submitter.type === 'image';
-    const formData = new FormData(
+    const formData = submittedEntries(
       form,
       submitter &&
         !image &&
