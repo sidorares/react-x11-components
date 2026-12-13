@@ -11678,7 +11678,12 @@ that document orders as it always did. The rules at a tree's edges —
 place asks, so one that tests the pointer or the focus builds the boxes
 again on a change of it (`Cascade._noteEdge`); and they are compiled as the
 sheets are read, so the cascade's css-select adapter exists before the
-first sheet does.
+first sheet does. **What changes a slot's assignment and no node's place —
+`assign()` — tells the view as a shadow tree attached does** (`assignSlot`),
+or the flat tree drawn is the one before it, its fallback and all; and what
+the parser puts in a host or a shadow tree goes through `_slotsMoved` as a
+script's insertion does (`parserInserted`), or its slots hear no
+`slotchange`.
 
 **A `:has()` in a `:host` compound asks what the host's shadow tree holds**
 (`_hostHas`, Selectors 4, 3.6): `:host:has(> .c)` is a child at the tree's
