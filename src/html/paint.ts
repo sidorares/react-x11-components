@@ -260,6 +260,8 @@ import {
   concreteSize,
   inlineDrawing,
   noteExternalDocument,
+  shapeDocuments,
+  shapeMaskImages,
   quotedFamilies,
   shapesMaskImage,
   svgImagePlace,
@@ -19931,13 +19933,25 @@ function paintSvg(ctx: PaintContext, box: Box, options: PaintOptions): void {
   // a user unit is a CSS pixel, zoomed as the box's lengths are
   const scale = (options.scale ?? 1) * style.effectiveZoom;
   let drawing = inlineDrawing(box.el);
-  // the documents its `<use>`s name an element of, an icon sprite's, asked
-  // for where they are not in, whose arrival paints the box again; one that
-  // is in for the first time makes the drawings new, which may draw it now
-  if (externalSprites(drawing, box, options)) drawing = inlineDrawing(box.el);
+  const shapes = options.shapeStyler?.(box) ?? null;
+  // the documents its `<use>`s, and its elements' `url()`s, its rules' among
+  // them, name an element of, an icon sprite's, asked for where they are
+  // not in, whose arrival paints the box again; one that is in for the
+  // first time makes the drawings new, which may draw it now
+  if (externalSprites(drawing, box, options, shapeDocuments(shapes))) {
+    drawing = inlineDrawing(box.el);
+  }
+  // and the images its rules mask its elements by
+  for (const url of shapeMaskImages(shapes)) {
+    if (
+      !options.backgroundImageFor?.(url, box) &&
+      !options.imageFailed?.(url)
+    ) {
+      options.askImage?.(url, box);
+    }
+  }
   const fill = paint(style.fill);
   const stroke = paint(style.stroke);
-  const shapes = options.shapeStyler?.(box) ?? null;
   const size = style.fontSize / scale;
   const inherited = svgInherited(style);
   const units = options.drawingUnits?.() ?? null;
@@ -20034,8 +20048,11 @@ function externalSprites(
   drawing: SvgDrawing,
   box: Box,
   options: PaintOptions,
+  /** Those what the rules give its elements name (`shapeDocuments`). */
+  ruled: readonly string[] = [],
 ): boolean {
-  const urls = drawing.externalDocuments();
+  const own = drawing.externalDocuments();
+  const urls = ruled.length ? [...new Set([...own, ...ruled])] : own;
   if (!urls.length || !box.el) return false;
   let news = false;
   for (const url of urls) {

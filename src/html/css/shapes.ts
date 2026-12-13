@@ -120,6 +120,32 @@ export function urlIds(
   }
 }
 
+/** A `url()` naming an element of another document by its fragment: the
+ *  document's URL in the second group, the id in the third. */
+const URL_DOCUMENT = /url\(\s*(['"]?)([^'")\s#][^'")\s#]*)#([^'")\s]+)\1\s*\)/g;
+
+/**
+ * Each element of another document a drawing's element names by a `url()`
+ * in a property that refers (`REFERRING`), as an attribute, in its `style`,
+ * or as the rules give it: the document's URL as it is written, and the id
+ * its fragment names (CSS Masking 1, 5.1; SVG 2, 13.3: a paint server, a
+ * marker, a clip path, a mask or a filter may be in another document). A
+ * `data:` URL is read where it stands, and names no document to fetch.
+ */
+export function urlDocuments(
+  attribs: Readonly<Record<string, string>>,
+  each: (url: string, id: string) => void,
+): void {
+  const read = (value: string | undefined): void => {
+    if (!value || !value.includes('url(')) return;
+    for (const m of value.matchAll(URL_DOCUMENT)) {
+      if (!/^data:/i.test(m[2])) each(m[2], m[3]);
+    }
+  };
+  for (const prop of REFERRING) read(attribs[prop]);
+  read(attribs.style);
+}
+
 /** Whether an element is a `<use>`, with a prefix or not. */
 export function isUse(el: Element): boolean {
   const name = el.name;
@@ -351,10 +377,15 @@ export interface ShapeContext {
   units: UnitContext;
 }
 
+/** A `url()` at the start of a value naming an element by its fragment,
+ *  in the drawing's document or another's: the URL in the second group. */
+const URL_PAINT = /^url\(\s*(['"]?)([^'")\s#]*#[^'")\s]+)\1\s*\)/i;
+
 /**
  * A `fill` or a `stroke` (SVG 2, 13.2): `none`, a colour, `context-fill`
- * or `context-stroke`, or a `url()` naming a gradient in the drawing, with
- * what follows it, its fallback, left off. Null for anything else. A
+ * or `context-stroke`, or a `url()` naming a gradient, in the drawing or
+ * in another document (`urlDocuments`), with what follows it, its
+ * fallback. Null for anything else. A
  * context's paint is the drawing's to resolve, against the shape a marker
  * is drawn on or the `<use>` it is in, and nothing outside either:
  * `marker path { fill: context-stroke }` is how a diagram's arrowheads
@@ -367,7 +398,7 @@ export function svgPaint(value: string): string | null {
   if (keyword === 'context-fill' || keyword === 'context-stroke') {
     return keyword;
   }
-  const url = /^url\(\s*(['"]?)(#[^'")\s]+)\1\s*\)/i.exec(v);
+  const url = URL_PAINT.exec(v);
   if (url) {
     // and the colour it falls back to where it names no paint server
     // (SVG 2, 13.2), which makes the value an error where it is none
@@ -576,10 +607,11 @@ export function shapeValue(
       // a list as written, which the copy reads (`filterListOf`)
       return value.trim() || null;
     case 'clip-path': {
-      // `none`, or the `<clipPath>` a `url()` names in the drawing
+      // `none`, or the `<clipPath>` a `url()` names, in the drawing or in
+      // another document
       if (value.toLowerCase() === 'none') return 'none';
-      const url = /^url\(\s*(['"]?)(#[^'")\s]+)\1\s*\)$/i.exec(value);
-      if (url) return `url(${url[2]})`;
+      const url = URL_PAINT.exec(value);
+      if (url && url[0].length === value.length) return `url(${url[2]})`;
       // a basic shape, which the drawing's cascade lays down in the
       // element's reference box as a `<clipPath>` of its own
       // (`Cascade.shapeStyles`, `clipCopies` in `svg.ts`)

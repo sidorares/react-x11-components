@@ -380,7 +380,10 @@ test("what a fetched stylesheet names is asked for with the sheet as its referre
       "@import url('i.css');" +
         '.x { background-image: url(x.png) }' +
         "@font-face { font-family: F; src: url('f.woff') }" +
-        '.y { fill: url(#local) }',
+        '.y { fill: url(#local) }' +
+        // and the document a drawing's paint server is in, which is asked
+        // for without its fragment
+        '.p { fill: url(paint.svg#g) }',
       [['Referrer-Policy', 'unsafe-url']],
     ],
     // a sheet that says no policy goes under the default, not its importer's
@@ -391,7 +394,9 @@ test("what a fetched stylesheet names is asked for with the sheet as its referre
       '<link rel="stylesheet" href="https://b.example/a.css">' +
       '<style>.w { background-image: url(https://a.example/w.png) }</style>' +
       '</head><body><div class="x"></div><div class="z"></div>' +
-      '<div class="w" style="font-family: F">F</div></body></html>',
+      '<div class="w" style="font-family: F">F</div>' +
+      '<svg width="20" height="20"><rect class="p" width="20" height="20"/></svg>' +
+      '</body></html>',
     400,
     {
       baseUrl: 'https://a.example/',
@@ -430,6 +435,11 @@ test("what a fetched stylesheet names is asked for with the sheet as its referre
   assert.deepEqual(
     asked.get('https://b.example/z.png'),
     of('https://b.example/i.css', 'strict-origin-when-cross-origin'),
+  );
+  await act(() => new Promise((ok) => setTimeout(ok, 20)));
+  assert.deepEqual(
+    asked.get('https://b.example/paint.svg'),
+    of('https://b.example/a.css', 'unsafe-url'),
   );
   // a sheet the document holds is the document's
   assert.deepEqual(asked.get('https://a.example/w.png'), {

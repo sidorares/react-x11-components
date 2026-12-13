@@ -5393,10 +5393,20 @@ A run of white space made canonical is the browsers' sequence, not the
 reference's (`canonicalSpaceSequence`): a no-break space first, alternating,
 and one last where a line ends or the count is odd. `editing/data` takes
 either, but under `white-space: nowrap`, which keeps the reference's, as
-Chromium does. The reference's sequence held at a split and the browsers'
-does not, so `insertParagraph` makes the end of the block it split canonical
-again: **anything new that splits a canonical run where a line ends does
-the same**, or the block ends in a space that collapses.
+Chromium does. An insertion at a caret leaves a run of no-break spaces as
+it is, where the reference rebalances the whole run first: the selection's
+deletion canonicalizes only a run with a space (0x0020) in it (`inserting`,
+`spaced`), and each insertion rebalances what the browsers do.
+`insertLineBreak` rebalances the text after its `<br>`, and `insertImage` and
+`insertHTML` the text before the element they put in.
+`insertParagraph` canonicalizes either half only where a space in it would
+collapse.
+That rebalancing is one text node's (`rebalanceInText`), as Chromium's is,
+since the reference's walk goes on over an element of no length into the run
+on its other side.
+**Anything new that splits a run, or puts an element in one, at a caret says
+which side it rebalances**, or a half starts or ends in a space that
+collapses.
 
 **A selection is its document's, and a range in a shadow tree of that
 document is one of its ranges** (`Selection._doc`, `_holds`, `selectionOf`,
@@ -6029,7 +6039,8 @@ never its document's. A `<style>`'s, and a `style` attribute's, are the
 document's. So **a host that answers a stylesheet hands back its `headers`**,
 or every sheet is of the default policy, and **anything new that asks for
 what a sheet names goes through the node's `ask`**, which is the one place
-that looks the URL up.
+that looks the URL up. A URL is noted with its fragment and without, since a
+drawing asks for the document a `url(paint.svg#g)` names without it.
 
 **The browser runs each tab's page in a `<Frame>`, and two things about a
 pane are worth knowing before the next example makes one.** A pane is a
@@ -6336,9 +6347,15 @@ closes a way out a DOM binding opens by accident:
   proxy over that number. Eight things are load-bearing. **A window's first document
   is made inside the op** (`Popup.seams`), before any `<Html>`, with its opener's
   seams until a view lends its own, so anything new a realm asks of its seams as
-  it starts has an answer with no view there. **What reads as a window through a
-  proxy goes through `seen`**: `popup.opener === window` needs this realm's name
-  for it, since a proxy is a realm's own. **A slot is found by what a window's
+  it starts has an answer with no view there: a link followed in it goes to its
+  seams' `navigate` (`_followUndrawn`), as a `location` does, where following a
+  link is otherwise the view's (`activate`, `onLink`), and was dropped with none.
+  The host follows only a navigation of the window to another document there,
+  and says so itself: a `javascript:` URL, a `download` and another target are
+  the realm's (`navigateTo`), under its policies, and handed to the seam each
+  went past them. **What reads as a window through a proxy goes through `seen`**:
+  `popup.opener === window` needs this realm's name for it, since a proxy is a
+  realm's own. **A slot is found by what a window's
   documents share** (`windowKey`): a host's `session`, a frame's element, so an
   opener's next document reaches its popups; `SLOTS` is by that key, and anything
   new that makes a top-level document goes through `ScriptRunner`'s constructor.
@@ -9881,6 +9898,28 @@ a redirect from the page's origin to another is another origin's, so
 image landed between the paint and its microtask repaints its box**: another
 box's ask answered at once tells only the boxes it knew of, and the second
 icon a sprite draws stayed empty.
+
+**A `url()` of another document's element in a `fill`, a `stroke`, a
+`clip-path`, a `filter`, a `marker` or a `mask` is a `<use>`'s sprite again**
+(`urlDocuments`, CSS Masking 1, 5.1): asked for by the paint, from an
+attribute, a `style` and a rule alike (`shapeDocuments`; no rule gives a
+marker, which the shape cascade does not read), and once in, the
+element it names brought into the copy under an id of its own, as a `data:`
+document's is (`dataRefs`, run again after the rules are written in). Three
+things are load-bearing. **Only a document the page may read is drawn from**
+(`readableDocument`, over `ResourceStore.readable`): of its origin by every
+address its way went through, or let through by CORS, as browsers load one.
+Another origin's names nothing, as an id the page's own document lacks does,
+and a redirect from the page's origin to another is another origin's, as for
+a `<use>` above. **What resolves an id in the copy knows the ids the
+copy brings in** (`readReferences`' `find` asks `fromData` first): a rule's
+`fill:url(…);` ends in a `;`, which sends it there, and a gradient brought in
+came to its fallback. And **the images a rule masks a drawing's elements by
+are asked for as the drawing is painted** (`shapeMaskImages`), whatever its
+elements draw: one filled with a paint server that is not there draws
+nothing, and its mask was asked for by nothing. All of it is still the paint's
+to ask, so a drawing nothing has painted, below the fold, has asked for
+nothing, where a browser fetches what a style names.
 
 **A percentage in the copy is of the viewport it is drawn in** (`viewport`
 in `copyTree`): `SvgView` reads one in a shape as the number before it, so

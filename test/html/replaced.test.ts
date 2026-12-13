@@ -3084,6 +3084,162 @@ metric(
 );
 
 metric(
+  'a shape fills and clips with what a url() names in another document, once it is in',
+  async () => {
+    // CSS Masking 1, 5.1 and SVG 2, 13.3: a paint server or a clip path may
+    // be in another document, which is asked for as a `<use>`'s sprite is
+    // (WPT's referrer-policy/css-integration/svg asks for each), from an
+    // attribute, a `style` and a rule alike
+    const paints = svgBytes(
+      '<svg xmlns="http://www.w3.org/2000/svg"><defs>' +
+        '<linearGradient id="g"><stop offset="0" stop-color="#00ff00"/>' +
+        '<stop offset="1" stop-color="#00ff00"/></linearGradient>' +
+        '<clipPath id="k"><rect width="10" height="20"/></clipPath>' +
+        '</defs></svg>',
+    );
+    const { result } = await renderWithBytes(
+      '<style>body{margin:0}svg{display:block}' +
+        '.ruled{fill:url(paints.svg#g)}</style>' +
+        '<svg width="20" height="20"><rect width="20" height="20" fill="url(paints.svg#g)"/></svg>' +
+        '<svg width="20" height="20"><rect width="20" height="20" style="fill:url(paints.svg#g)"/></svg>' +
+        '<svg width="20" height="20"><rect class="ruled" width="20" height="20"/></svg>' +
+        '<svg width="20" height="20"><rect width="20" height="20" fill="#ff0000" clip-path="url(paints.svg#k)"/></svg>',
+      { 'paints.svg': paints },
+    );
+    // the document is asked for by the paint, and lands after it
+    await act(() => new Promise((ok) => setTimeout(ok, 20)));
+    await act();
+    const ctx = result.ctx;
+    await expectPixel(ctx, 10, 10, '#00ff00', { message: 'an attribute' });
+    await expectPixel(ctx, 10, 30, '#00ff00', { message: 'a style' });
+    await expectPixel(ctx, 10, 50, '#00ff00', { message: 'a rule' });
+    await expectPixel(ctx, 5, 70, '#ff0000', { message: 'inside the clip' });
+    await expectPixel(ctx, 15, 70, '#ffffff', { message: 'clipped away' });
+  },
+);
+
+metric(
+  "a paint server, a clip and a mask of another origin's document draw nothing, nor one its own origin redirected to another, beside its own",
+  async () => {
+    // browsers load an SVG resource document a url() names only from the
+    // page's origin or with CORS, by where its response landed: another
+    // origin's names nothing, as a reference to an id the page's own
+    // document does not have names nothing
+    const paints = svgBytes(
+      '<svg xmlns="http://www.w3.org/2000/svg"><defs>' +
+        '<linearGradient id="g"><stop offset="0" stop-color="#00ff00"/>' +
+        '<stop offset="1" stop-color="#00ff00"/></linearGradient>' +
+        '<clipPath id="k"><rect width="10" height="20"/></clipPath>' +
+        '<mask id="m"><rect width="10" height="20" fill="#ffffff"/></mask>' +
+        '</defs></svg>',
+    );
+    const OWN = 'https://app.test/';
+    const OTHER = 'https://other.test/';
+    const answers: Record<string, { url: string; redirects?: string[] }> = {
+      [`${OWN}paints.svg`]: { url: `${OWN}paints.svg` },
+      [`${OTHER}paints.svg`]: { url: `${OTHER}paints.svg` },
+      // asked for at the page's origin, and answered from another's
+      [`${OWN}away.svg`]: {
+        url: `${OTHER}paints.svg`,
+        redirects: [`${OWN}away.svg`],
+      },
+    };
+    // a column of a fill, a clip and a mask, each over red where it names
+    // something and draws nothing over it
+    const column = (url: string): string =>
+      '<div><svg width="20" height="20"><rect width="20" height="20" fill="#ff0000"/>' +
+      `<rect width="20" height="20" fill="url(${url}#g)"/></svg>` +
+      `<svg width="20" height="20"><rect width="20" height="20" fill="#0000ff" clip-path="url(${url}#k)"/></svg>` +
+      `<svg width="20" height="20"><rect width="20" height="20" fill="#0000ff" mask="url(${url}#m)"/></svg></div>`;
+    const result = await renderX11(
+      h(
+        'box',
+        { style: { width: 400, flexDirection: 'column' } },
+        h(Html, {
+          source:
+            '<style>body{margin:0}svg{display:block}</style>' +
+            '<div style="display:flex">' +
+            column('paints.svg') +
+            column(`${OTHER}paints.svg`) +
+            column('away.svg') +
+            // what names an id the page's own document does not have
+            column('') +
+            '</div>',
+          baseUrl: OWN,
+          partial: false,
+          onResource: (r: { url: string; kind: string }) => {
+            const answer = answers[r.url];
+            return r.kind === 'image' && answer
+              ? { kind: 'image' as const, bytes: paints, ...answer }
+              : null;
+          },
+        }),
+      ),
+      { width: 440, height: 400, fonts: FONTS ?? undefined },
+    );
+    // the documents are asked for by the paint, and land after it
+    await act(() => new Promise((ok) => setTimeout(ok, 20)));
+    await act();
+    const ctx = result.ctx;
+    // its own origin's: the gradient covers the red, the clip and the mask
+    // keep the left half
+    await expectPixel(ctx, 10, 10, '#00ff00', { message: 'its own paint' });
+    await expectPixel(ctx, 5, 30, '#0000ff', { message: 'its own clip' });
+    await expectPixel(ctx, 15, 30, '#ffffff', { message: 'its own clip cut' });
+    await expectPixel(ctx, 5, 50, '#0000ff', { message: 'its own mask' });
+    await expectPixel(ctx, 15, 50, '#ffffff', { message: 'its own mask hid' });
+    // the others are as the column of references to nothing, at x 60
+    const nothing = await pixelsIn(ctx, { x: 60, y: 0, width: 20, height: 60 });
+    for (const [x, what] of [
+      [20, 'another origin'],
+      [40, 'a redirect to another origin'],
+    ] as const) {
+      const drawn = await pixelsIn(ctx, { x, y: 0, width: 20, height: 60 });
+      for (const [y, part] of [
+        [10, 'paint server'],
+        [30, 'clip'],
+        [50, 'mask'],
+      ] as const) {
+        for (const at of [5, 15]) {
+          const i = (y * 20 + at) * 4;
+          assert.deepEqual(
+            [...drawn.slice(i, i + 3)],
+            [...nothing.slice(i, i + 3)],
+            `${what}'s ${part} drew what it names, at ${at},${y}`,
+          );
+        }
+      }
+    }
+  },
+);
+
+metric(
+  'a drawing asks for the image a rule masks its element by, though the element draws nothing',
+  async () => {
+    // a browser fetches what a style names; this asks as the drawing is
+    // painted, which an element filled with a paint server that is not
+    // there asked by nothing (WPT's referrer-policy/css-integration/svg)
+    const asked: string[] = [];
+    const images = new Proxy({} as Record<string, Uint8Array>, {
+      get: (_, key) => {
+        if (typeof key === 'string') asked.push(key);
+        return undefined;
+      },
+    });
+    await renderWithBytes(
+      '<style>body{margin:0}svg{display:block}' +
+        'path{fill:url(nothing.svg#x);mask-image:url(masked.png)}</style>' +
+        '<svg width="20" height="20"><path d="M0 0H20V20H0z"/></svg>',
+      images,
+    );
+    await act(() => new Promise((ok) => setTimeout(ok, 20)));
+    await act();
+    assert.ok(asked.includes('masked.png'), asked.join(' '));
+    assert.ok(asked.includes('nothing.svg'), asked.join(' '));
+  },
+);
+
+metric(
   'a <use> finds the element a document that is still arriving brings later',
   async () => {
     // a sprite at the end of the body, after the icons that use it

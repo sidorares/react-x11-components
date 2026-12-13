@@ -33,6 +33,7 @@ import {
   GEOMETRY_OF,
   isUse,
   quotedFamilies,
+  urlDocuments,
   urlIds,
   useHref,
 } from './css/shapes.js';
@@ -528,6 +529,23 @@ function dataElement(url: string): Element | null {
  *  group. */
 const DATA_URL_REF = /url\(\s*(['"]?)(data:image\/svg\+xml[^'")]*)\1\s*\)/gi;
 
+/** A `url()` of an element of another document: its URL in the second
+ *  group, the id its fragment names in the third (`urlDocuments`). */
+const EXTERNAL_URL_REF =
+  /url\(\s*(['"]?)([^'")\s#][^'")\s#]*)#([^'")\s]+)\1\s*\)/g;
+
+/** The properties a `url()` of another document's element is read in. */
+const EXTERNAL_REFERRING = [
+  'fill',
+  'stroke',
+  'marker-start',
+  'marker-mid',
+  'marker-end',
+  'clip-path',
+  'mask',
+  'filter',
+];
+
 /**
  * The SVG documents a drawing's `<use>` names an element of by a URL of its
  * own — an icon sprite, `<use href="/icons.svg#arrow">` — as the document
@@ -577,6 +595,41 @@ function readableDocument(
   const kept = EXTERNAL.get(documentOf(root))?.get(url);
   if (!kept) return undefined;
   return kept.readable ? kept.drawing : null;
+}
+
+/** The documents what the rules give a drawing's elements names an
+ *  element of by a `url()` (`urlDocuments`), as they write them: what its
+ *  paint asks for beside its own (`SvgDrawing.externalDocuments`). */
+export function shapeDocuments(shapes: ShapeStyles | null): string[] {
+  if (!shapes?.key.includes('url(')) return [];
+  const found = new Set<string>();
+  for (const style of shapes.of.values()) {
+    urlDocuments(style, (url) => void found.add(url));
+  }
+  return [...found];
+}
+
+/** The images what the rules give a drawing's elements mask by
+ *  (`MASK_LAYERS`): asked for as the drawing is painted, whatever its
+ *  elements come to draw, as a browser fetches an image a style names. One
+ *  whose element draws nothing — a `fill` naming no paint server — was
+ *  asked for by nothing. */
+export function shapeMaskImages(shapes: ShapeStyles | null): string[] {
+  if (!shapes?.key.includes(MASK_LAYERS)) return [];
+  const found = new Set<string>();
+  for (const style of shapes.of.values()) {
+    const value = style.mask;
+    if (!value?.startsWith(MASK_LAYERS)) continue;
+    try {
+      const spec = JSON.parse(value.slice(MASK_LAYERS.length)) as ShapeMask;
+      for (const layer of spec.layers) {
+        if (layer.image) found.add(layer.image);
+      }
+    } catch {
+      // a mask that does not read masks with nothing to ask for
+    }
+  }
+  return [...found];
 }
 
 /** Note that `root`'s document holds `drawing` at `url`, as a `<use>`
@@ -1439,12 +1492,15 @@ export class SvgDrawing {
   private _externalEnd: End | null = null;
 
   /** The URLs of the documents its `<use>`s name an element of
-   *  (`externalHref`), as they write them: what its paint asks for. */
+   *  (`externalHref`), and its elements by a `url()` (`urlDocuments`), as
+   *  they write them: what its paint asks for. */
   externalDocuments(): readonly string[] {
     if (this._external && this._externalEnd && !moved(this._externalEnd)) {
       return this._external;
     }
     const found = new Set<string>();
+    const add = (url: string): void => void found.add(url);
+    urlDocuments(this._root.attribs, add);
     const stack: Element[] = [this._root];
     for (let el = stack.pop(); el; el = stack.pop()) {
       for (const child of el.children) {
@@ -1454,6 +1510,7 @@ export class SvgDrawing {
           const ext = externalHref(tag);
           if (ext) found.add(ext.url);
         }
+        urlDocuments(tag.attribs, add);
         stack.push(tag);
       }
     }
@@ -2450,6 +2507,23 @@ function drawnFrom(root: Element): DrawnFrom {
     text += `<${el.name}`;
     for (const attr in el.attribs) text += `\0${attr}\0${el.attribs[attr]}`;
     urlIds(el.name, el.attribs, name);
+    // what it names of another document by a `url()`, as a `<use>` below:
+    // nothing until that document is in, and no raster stands for that
+    urlDocuments(el.attribs, (url, id) => {
+      const doc = readableDocument(root, url);
+      if (doc === undefined) {
+        refused = true;
+        return;
+      }
+      text += `\0${url}`;
+      // one the document may not read names nothing, and never will
+      if (!doc) return;
+      const target = doc.ids().get(decodedId(id));
+      if (target && !seen.has(target)) {
+        seen.add(target);
+        readIn(target, doc.ids());
+      }
+    });
     const used = isUse(el) ? useHref(el) : null;
     if (used !== null) name(used);
     else if (isUse(el)) {
@@ -3652,14 +3726,15 @@ function refersOutside(root: Element): boolean {
   const stack: Element[] = [root];
   for (let el = stack.pop(); el && !outside; el = stack.pop()) {
     urlIds(el.name, el.attribs, name);
-    // and a `url()` into a `data:` document, which the copy brings in
-    // (`dataRefs`)
+    // and a `url()` into a `data:` document, or into one of a URL of its
+    // own, which the copy brings in (`dataRefs`)
     for (const key in el.attribs) {
       const value = el.attribs[key];
       if (value.includes('url(') && value.includes('data:image/svg+xml')) {
         outside = true;
       }
     }
+    urlDocuments(el.attribs, () => void (outside = true));
     // what a `<foreignObject>` holds is HTML, and not the drawing's
     if (localName(el.name) === 'foreignobject') continue;
     for (const child of el.children) {
@@ -4380,20 +4455,44 @@ function copyTree(
    *  is given alone (WPT's clip-path-url-reference-data-uri-svg-element,
    *  svg-data-uri-filter-resource). */
   const dataRefs = (attribs: Record<string, string>): void => {
+    const named = (target: Element | null | undefined, whole: string) => {
+      if (!target) return whole;
+      let id = dataIds.get(target);
+      if (!id) {
+        id = `-rx-data-${dataIds.size}`;
+        dataIds.set(target, id);
+        fromData.set(id, target);
+      }
+      return `url(#${id})`;
+    };
     for (const name in attribs) {
       const value = attribs[name];
-      if (!value.includes('data:image/svg+xml')) continue;
-      attribs[name] = value.replace(DATA_URL_REF, (whole, _q, url: string) => {
-        const target = dataElement(url);
-        if (!target) return whole;
-        let id = dataIds.get(target);
-        if (!id) {
-          id = `-rx-data-${dataIds.size}`;
-          dataIds.set(target, id);
-          fromData.set(id, target);
-        }
-        return `url(#${id})`;
-      });
+      if (!value.includes('url(')) continue;
+      if (value.includes('data:image/svg+xml')) {
+        attribs[name] = value.replace(DATA_URL_REF, (whole, _q, url: string) =>
+          named(dataElement(url), whole),
+        );
+      }
+    }
+    // and what a `url()` names of a document of a URL of its own, once it is
+    // in (`noteExternalDocument`), as a `<use>` of one draws it (WPT's
+    // referrer-policy/css-integration/svg asks for each such document)
+    let refers = false;
+    urlDocuments(attribs, () => void (refers = true));
+    if (!refers) return;
+    for (const name of [...EXTERNAL_REFERRING, 'style']) {
+      const value = attribs[name];
+      if (!value || !value.includes('url(')) continue;
+      attribs[name] = value.replace(
+        EXTERNAL_URL_REF,
+        (whole, _q, url: string, id: string) =>
+          named(
+            /^data:/i.test(url)
+              ? null
+              : readableDocument(root, url)?.ids().get(decodedId(id)),
+            whole,
+          ),
+      );
     }
   };
   const bring = (
@@ -4483,6 +4582,8 @@ function copyTree(
         maskCopied(clipCopied(own), resolve, depth, inherited, styles),
       );
       placeBy(attribs, own, localName(el.name), el === root);
+      // and what the rules name of another document by a `url()`
+      dataRefs(attribs);
     }
     // what its animations set now, over its attributes and its rules
     if (animated) animatedAttribs(attribs, el);
@@ -4525,8 +4626,12 @@ function copyTree(
     ) {
       readReferences(attribs, (id) => {
         ids ??= idsUnder(root);
+        // what the copy brings in under an id of its own (`dataRefs`) too
         return (
-          foreign?.get(id) ?? ids.get(id) ?? elementById(documentOf(root), id)
+          fromData.get(id) ??
+          foreign?.get(id) ??
+          ids.get(id) ??
+          elementById(documentOf(root), id)
         );
       });
     }
