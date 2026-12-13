@@ -1794,6 +1794,68 @@ test("storage access is the host's to decide: a top-level or same-site document 
   assert.equal(top.bridge('storageAccess', 'request', made, 6), 'invalid');
 });
 
+test('storage access is granted for a site in a page, and the same site in another page is asked again', async () => {
+  // the `storage-access` permission is the pair (top-level site, embedded
+  // site), Storage Access API 4: a host keyed by the embedded origin alone
+  // answered `granted` for the widget in every page the user had said yes
+  // to it in one of
+  const kept = new Map<string, HtmlPermissionState>();
+  const asked: string[] = [];
+  const permissions = {
+    state: (name: string, origin: string, topLevel?: string) =>
+      kept.get(`${name} ${origin} ${topLevel ?? '-'}`) ?? 'prompt',
+    request: async (name: string, origin: string, topLevel?: string) => {
+      asked.push(`${origin} in ${topLevel ?? '-'}`);
+      kept.set(`${name} ${origin} ${topLevel ?? '-'}`, 'granted');
+      return 'granted' as HtmlPermissionState;
+    },
+  };
+  const widget = 'https://widgets.example.org';
+  /** The widget framed in a page at `page`, with a page host its parent. */
+  const framedIn = (page: string): DomHost => {
+    const top = hostOf(page, { permissions });
+    const host = new DomHost(
+      new Document([]),
+      {
+        handle: {},
+        log() {},
+        fetch: async () => {
+          throw new Error('no network');
+        },
+        permissions,
+      } as unknown as HostSeams,
+      `${widget}/frame`,
+      new DomShared(),
+      page,
+    );
+    host.frameParent = top;
+    return host;
+  };
+  const press = (host: DomHost): void => {
+    (host as unknown as { _activatedAt: number })._activatedAt = Date.now();
+  };
+  const inA = framedIn('https://a.example/page');
+  press(inA);
+  assert.equal(inA.bridge('storageAccess', 'request', 1, 1), 'asking');
+  await new Promise((go) => setTimeout(go, 0));
+  assert.deepEqual(asked, [`${widget} in https://a.example`]);
+  // a later document of the widget in the same page has it from the grant
+  const againInA = framedIn('https://a.example/other');
+  assert.equal(againInA.bridge('storageAccess', 'request', 1, 2), 'granted');
+  // in another page it is no previous grant: refused with no press, and
+  // asked again, naming that page, with one
+  const inB = framedIn('https://b.example/page');
+  assert.equal(inB.bridge('permission', 'storage-access'), 'prompt');
+  assert.equal(inB.bridge('storageAccess', 'has', 1, 0), false);
+  assert.equal(inB.bridge('storageAccess', 'request', 1, 3), 'denied');
+  press(inB);
+  assert.equal(inB.bridge('storageAccess', 'request', 1, 4), 'asking');
+  assert.deepEqual(asked, [
+    `${widget} in https://a.example`,
+    `${widget} in https://b.example`,
+  ]);
+});
+
 test('a document at a data: address has nothing of its own, and a file: page keeps its store', () => {
   const data = hostOf('data:text/html,x');
   assert.equal(data.originless, true);

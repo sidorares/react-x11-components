@@ -21491,9 +21491,13 @@ export class DomHost {
     const media = name === 'camera' || name === 'microphone';
     const device = media && seams.mediaDevices;
     if (media && !device) return 'denied';
+    // a permission of a pair of sites is asked with the top-level one
+    // (`HtmlPermissions.state`)
     const asked =
       (device ? device.permission?.(name, origin) : undefined) ??
-      seams.permissions?.state(name, origin);
+      (name === 'storage-access'
+        ? seams.permissions?.state(name, origin, originOf(this.top))
+        : seams.permissions?.state(name, origin));
     if (asked) return asked;
     if (device) return 'prompt';
     if (name === 'notifications') {
@@ -21558,9 +21562,12 @@ export class DomHost {
     const previous = this._permissionState('storage-access');
     if (previous === 'granted') return granted();
     if (previous === 'denied' || !this._transientlyActive()) return 'denied';
+    // the user is asked about this site in the top-level one, and what they
+    // say is kept by the two (Storage Access API 4)
     const asked = this._seams.permissions?.request(
       'storage-access',
       this._origin(),
+      topOrigin,
     );
     if (!asked) return 'denied';
     const tell = (state: string): void => {

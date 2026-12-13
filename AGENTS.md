@@ -8483,7 +8483,11 @@ connection meets that first.
   `storage-access` permission, asked of a host's seam only behind a press or
   a key the host saw (`_transientlyActive`), never on the realm's say. A
   sandbox without `allow-storage-access-by-user-activation` asks for
-  nothing, and what a user refused reads as `prompt` to a page. The grant
+  nothing, and what a user refused reads as `prompt` to a page. **The
+  permission is a pair of sites**: the host asks a seam's `state` and
+  `request` for it with the top-level origin as well, and a host keeps the
+  answer by both, or the user's yes to a site's frame in one page answers
+  for it in every page. The grant
   sets the window's flag and changes no cookie: this jar sends third-party
   cookies unless a host makes it with `thirdParty: false`, and none does, so
   **what the flag unblocks is to be built with the first host that blocks
