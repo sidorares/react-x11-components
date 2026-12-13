@@ -50533,6 +50533,332 @@ export function installDom(
       makingPermissions = false;
     }
   };
+  // --- Geolocation ----------------------------------------------------------------
+  //
+  // `navigator.geolocation` (Geolocation API) with no position source: no
+  // host hands one, so a request is answered by what refuses it first — a
+  // context that is not secure, a document the `geolocation` feature does not
+  // reach, a permission not granted, each `PERMISSION_DENIED` — and then by a
+  // `timeout` of 0, `TIMEOUT`, and else `POSITION_UNAVAILABLE`. Nothing of the
+  // machine reaches a page, and nobody is asked, since nothing would come of
+  // a yes.
+  let makingGeolocation = false;
+  const GEO_ERRORS = new WeakMap<object, { code: number; message: string }>();
+  const geoInvocation = (): TypeError => new TypeError('Illegal invocation');
+  class GeolocationPositionError {
+    constructor() {
+      if (!makingGeolocation) throw new TypeError('Illegal constructor');
+    }
+    get code(): number {
+      const e = GEO_ERRORS.get(this);
+      if (!e) throw geoInvocation();
+      return e.code;
+    }
+    get message(): string {
+      const e = GEO_ERRORS.get(this);
+      if (!e) throw geoInvocation();
+      return e.message;
+    }
+  }
+  for (const [name, value] of [
+    ['PERMISSION_DENIED', 1],
+    ['POSITION_UNAVAILABLE', 2],
+    ['TIMEOUT', 3],
+  ] as const) {
+    for (const on of [
+      GeolocationPositionError,
+      GeolocationPositionError.prototype,
+    ]) {
+      Object.defineProperty(on, name, { value, enumerable: true });
+    }
+  }
+  // what a position source would hand a page, which none does here: there,
+  // so a page that looks for them finds the interfaces a browser has
+  const GEO_POSITIONS = new WeakMap<object, Any>();
+  class GeolocationPosition {
+    constructor() {
+      if (!makingGeolocation) throw new TypeError('Illegal constructor');
+    }
+    get coords(): Any {
+      const p = GEO_POSITIONS.get(this);
+      if (!p) throw geoInvocation();
+      return p.coords;
+    }
+    get timestamp(): number {
+      const p = GEO_POSITIONS.get(this);
+      if (!p) throw geoInvocation();
+      return p.timestamp;
+    }
+    toJSON(): Any {
+      const p = GEO_POSITIONS.get(this);
+      if (!p) throw geoInvocation();
+      return { coords: p.coords.toJSON(), timestamp: p.timestamp };
+    }
+  }
+  const COORDINATES = [
+    'accuracy',
+    'latitude',
+    'longitude',
+    'altitude',
+    'altitudeAccuracy',
+    'heading',
+    'speed',
+  ] as const;
+  class GeolocationCoordinates {
+    constructor() {
+      if (!makingGeolocation) throw new TypeError('Illegal constructor');
+    }
+    toJSON(): Any {
+      const c = GEO_POSITIONS.get(this);
+      if (!c) throw geoInvocation();
+      const out: Any = {};
+      for (const name of COORDINATES) out[name] = c[name];
+      return out;
+    }
+  }
+  for (const name of COORDINATES) {
+    const get = function (this: Any) {
+      const c = GEO_POSITIONS.get(this);
+      if (!c) throw geoInvocation();
+      return c[name];
+    };
+    Object.defineProperty(get, 'name', { value: `get ${name}` });
+    Object.defineProperty(GeolocationCoordinates.prototype, name, {
+      get,
+      enumerable: true,
+      configurable: true,
+    });
+  }
+  const geoError = (code: number, message: string): Any => {
+    makingGeolocation = true;
+    try {
+      const error = new GeolocationPositionError();
+      GEO_ERRORS.set(error, { code, message });
+      return error;
+    } finally {
+      makingGeolocation = false;
+    }
+  };
+  /** A `[Clamp] unsigned long` (Web IDL 3.2.4.8): NaN is 0, the rest held
+   *  to the range and rounded to the nearest, an even one at a half. */
+  const clampedUnsigned = (v: Any): number => {
+    const n = Math.min(Math.max(Number(v), 0), 4294967295);
+    if (Number.isNaN(n)) return 0;
+    const floor = Math.floor(n);
+    const rest = n - floor;
+    if (rest !== 0.5) return Math.round(n);
+    return floor % 2 === 0 ? floor : floor + 1;
+  };
+  /** `PositionOptions`, converted as Web IDL converts a dictionary: its
+   *  members in order, each read once. */
+  const positionOptions = (v: Any, where: string): Any => {
+    if (
+      v !== undefined &&
+      v !== null &&
+      typeof v !== 'object' &&
+      typeof v !== 'function'
+    ) {
+      throw new TypeError(
+        `Failed to execute '${where}' on 'Geolocation': The provided value is not of type 'PositionOptions'.`,
+      );
+    }
+    const at = (name: string): Any => (v == null ? undefined : v[name]);
+    const high = at('enableHighAccuracy');
+    const age = at('maximumAge');
+    const timeout = at('timeout');
+    return {
+      enableHighAccuracy: !!high,
+      maximumAge: age === undefined ? 0 : clampedUnsigned(age),
+      timeout: timeout === undefined ? 4294967295 : clampedUnsigned(timeout),
+    };
+  };
+  const positionCallback = (
+    v: Any,
+    where: string,
+    n: number,
+    nullable: boolean,
+  ): Any => {
+    if (nullable && (v === undefined || v === null)) return null;
+    if (typeof v !== 'function') {
+      throw new TypeError(
+        `Failed to execute '${where}' on 'Geolocation': parameter ${n} is not of type 'Function'.`,
+      );
+    }
+    return v;
+  };
+  /** Each `Geolocation`'s document, and the watches a realm has made. */
+  const GEO_DOCS = new WeakMap<object, Any>();
+  const geoWatches = new Set<number>();
+  let geoWatchNext = 0;
+  /** "Call back with error": the page's callback, its throw reported. */
+  const geoCallBack = (callback: Any, code: number, message: string): void => {
+    if (!callback) return;
+    try {
+      callback.call(undefined, geoError(code, message));
+    } catch (error) {
+      report(error);
+    }
+  };
+  const geoActive = (doc: Any): boolean =>
+    !!doc &&
+    !doc._unloaded &&
+    (doc === document ? call('fullyActive') !== false : activeToTheTop(doc));
+  /** "Request a position", in a task: what refuses it first, or, with no
+   *  position source, what comes of acquiring none. */
+  const requestPosition = (
+    doc: Any,
+    errorCallback: Any,
+    options: Any,
+    watchId: number,
+  ): void => {
+    setTimer(
+      () => {
+        if (watchId && !geoWatches.has(watchId)) return;
+        if (!geoActive(doc)) return;
+        if (call('secureContext') !== true) {
+          geoCallBack(errorCallback, 1, 'Only secure origins are allowed.');
+          return;
+        }
+        if (call('featureAllowed', 'geolocation') !== true) {
+          geoCallBack(
+            errorCallback,
+            1,
+            'Geolocation has been disabled in this document by permissions policy.',
+          );
+          return;
+        }
+        if (permissionState('geolocation') !== 'granted') {
+          geoCallBack(errorCallback, 1, 'User denied Geolocation');
+          return;
+        }
+        if (options.timeout === 0) {
+          geoCallBack(errorCallback, 3, 'Timeout expired');
+          return;
+        }
+        geoCallBack(errorCallback, 2, 'Position unavailable');
+      },
+      0,
+      [],
+      false,
+    );
+  };
+  class Geolocation {
+    constructor() {
+      if (!makingGeolocation) throw new TypeError('Illegal constructor');
+    }
+    getCurrentPosition(
+      success: Any,
+      error: Any = null,
+      options: Any = undefined,
+    ): undefined {
+      if (!GEO_DOCS.has(this)) throw geoInvocation();
+      if (arguments.length < 1) {
+        throw new TypeError(
+          "Failed to execute 'getCurrentPosition' on 'Geolocation': 1 argument required, but only 0 present.",
+        );
+      }
+      positionCallback(success, 'getCurrentPosition', 1, false);
+      const onError = positionCallback(error, 'getCurrentPosition', 2, true);
+      const opts = positionOptions(options, 'getCurrentPosition');
+      const doc = GEO_DOCS.get(this);
+      if (!geoActive(doc)) {
+        geoCallBack(onError, 2, 'Document is not fully active');
+        return undefined;
+      }
+      requestPosition(doc, onError, opts, 0);
+      return undefined;
+    }
+    watchPosition(
+      success: Any,
+      error: Any = null,
+      options: Any = undefined,
+    ): number {
+      if (!GEO_DOCS.has(this)) throw geoInvocation();
+      if (arguments.length < 1) {
+        throw new TypeError(
+          "Failed to execute 'watchPosition' on 'Geolocation': 1 argument required, but only 0 present.",
+        );
+      }
+      positionCallback(success, 'watchPosition', 1, false);
+      const onError = positionCallback(error, 'watchPosition', 2, true);
+      const opts = positionOptions(options, 'watchPosition');
+      const doc = GEO_DOCS.get(this);
+      if (!geoActive(doc)) return 0;
+      const id = (geoWatchNext += 1);
+      geoWatches.add(id);
+      requestPosition(doc, onError, opts, id);
+      return id;
+    }
+    clearWatch(watchId: Any): undefined {
+      if (!GEO_DOCS.has(this)) throw geoInvocation();
+      if (arguments.length < 1) {
+        throw new TypeError(
+          "Failed to execute 'clearWatch' on 'Geolocation': 1 argument required, but only 0 present.",
+        );
+      }
+      // a `long`, as Web IDL converts one with no `[EnforceRange]`
+      const n = Number(watchId);
+      geoWatches.delete(Number.isFinite(n) ? Math.trunc(n) | 0 : 0);
+      return undefined;
+    }
+  }
+  for (const Kind of [
+    Geolocation,
+    GeolocationPosition,
+    GeolocationCoordinates,
+    GeolocationPositionError,
+  ]) {
+    Object.defineProperty(Kind.prototype, Symbol.toStringTag, {
+      value: Kind.name,
+      configurable: true,
+    });
+    for (const key of Object.getOwnPropertyNames(Kind.prototype)) {
+      if (key === 'constructor') continue;
+      const d = Object.getOwnPropertyDescriptor(Kind.prototype, key)!;
+      if (d.configurable === false) continue;
+      Object.defineProperty(Kind.prototype, key, { ...d, enumerable: true });
+    }
+  }
+  /** Each navigator's `geolocation` for the document it is that of now
+   *  (`[SameObject]`): a navigator a frame's window keeps across documents
+   *  has one for each. */
+  const geolocations = new WeakMap<object, Map<Any, Any>>();
+  const geolocationOf = (nav: object): Any => {
+    const doc = NAVIGATOR_DOCS.get(nav)?.() ?? document;
+    let byDoc = geolocations.get(nav);
+    if (!byDoc) {
+      byDoc = new Map();
+      geolocations.set(nav, byDoc);
+    }
+    let made = byDoc.get(doc);
+    if (!made) {
+      makingGeolocation = true;
+      try {
+        made = new Geolocation();
+      } finally {
+        makingGeolocation = false;
+      }
+      GEO_DOCS.set(made, doc);
+      byDoc.set(doc, made);
+    }
+    return made;
+  };
+  /** `geolocation` is `Navigator`'s attribute, on the prototype the
+   *  navigator has now, as `storage` is. */
+  const placeGeolocation = (): void => {
+    const proto = Object.getPrototypeOf(navigator);
+    const target = proto === Object.prototype ? navigator : proto;
+    const get = function (this: Any) {
+      if (!NAVIGATOR_DOCS.has(this)) throw new TypeError('Illegal invocation');
+      return geolocationOf(this);
+    };
+    Object.defineProperty(get, 'name', { value: 'get geolocation' });
+    Object.defineProperty(target, 'geolocation', {
+      get,
+      enumerable: true,
+      configurable: true,
+    });
+  };
   // --- the Async Clipboard API ---------------------------------------------------
   //
   // `clipboard.ts`, what it reads and writes the host's (`scripts.clipboard`,
@@ -60682,6 +61008,15 @@ export function installDom(
   placeStorage();
   placeLocks();
   placeWakeLock();
+  // and `geolocation`, a window's, whose interfaces are too: those of a
+  // position `[SecureContext]` (Geolocation API)
+  placeGeolocation();
+  define('Geolocation', Geolocation);
+  define('GeolocationPositionError', GeolocationPositionError);
+  if (call('secureContext') === true) {
+    define('GeolocationPosition', GeolocationPosition);
+    define('GeolocationCoordinates', GeolocationCoordinates);
+  }
   // `gpu` is `Navigator`'s too, [SecureContext], and only where the host
   // has an engine: with none, `'gpu' in navigator` is false, as in Firefox on
   // Linux (`webgpu.ts`)
@@ -63183,6 +63518,16 @@ export function installDom(
       const was = Object.getPrototypeOf(navigator);
       delete was.storage;
       delete was.locks;
+      // `[Exposed=Window]`, as its interfaces are (Geolocation API)
+      delete was.geolocation;
+      for (const name of [
+        'Geolocation',
+        'GeolocationPosition',
+        'GeolocationCoordinates',
+        'GeolocationPositionError',
+      ]) {
+        delete G[name];
+      }
       // a window's alone (`[Exposed=Window]`, Beacon 3.1)
       delete was.sendBeacon;
       const WorkerNavigator = function WorkerNavigator() {
