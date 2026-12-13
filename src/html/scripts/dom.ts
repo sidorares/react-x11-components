@@ -55471,6 +55471,18 @@ export function installDom(
     return '';
   };
 
+  /** Whether a target names the navigable an element's document is shown
+   *  in (HTML 7.3.1.7, "find a navigable by target name", its first step):
+   *  a link or a form aimed at its own window's name goes there, as one
+   *  aimed at `_self` does. */
+  const namesOwnNavigable = (el: Any, target: string): boolean => {
+    if (!target || target.startsWith('_')) return false;
+    const doc = el?.ownerDocument;
+    if (!doc || doc === document) return target === windowName;
+    const win = windowOfDocument(doc);
+    return !!win && str(win.name) === target;
+  };
+
   const followLink = (anchor: Any, userInitiated: boolean): boolean => {
     if (!linkHasHref(anchor)) return true;
     // a link in a document no longer fully active, one its frame has
@@ -55503,7 +55515,7 @@ export function installDom(
     }
     auditLink(anchor);
     const target = linkTargetOf(anchor);
-    if (!/^(|_self)$/i.test(target)) {
+    if (!/^(|_self)$/i.test(target) && !namesOwnNavigable(anchor, target)) {
       // a frame of this document's that the target names hears it as its
       // own navigation; a window of its group goes where it is sent, and
       // any other is the host's to choose
@@ -55708,12 +55720,14 @@ export function installDom(
     const target = (attr('formtarget', 'target') ?? '').trim();
     const method = (attr('formmethod', 'method') ?? '').trim().toLowerCase();
     const action = attr('formaction', 'action');
+    // aimed at its own navigable: `_self`, none, or its window's name
+    const self = /^(|_self)$/i.test(target) || namesOwnNavigable(form, target);
     // a form in a frame's document of this realm's navigates that frame,
     // its own navigable, where it targets itself (HTML 4.10.21.3, "the
     // form's node navigable"), as a link in it does (`sessionOfElement`)
     const owner = form.ownerDocument;
     const inFrame =
-      owner && owner !== document && /^(|_self)$/i.test(target)
+      owner && owner !== document && self
         ? wrap(Number(call('frameElement', owner._id)))
         : null;
     let url = action
@@ -55730,7 +55744,7 @@ export function installDom(
     const framed =
       inFrame && ownSession !== pageSession.session
         ? { frame: inFrame, session: ownSession }
-        : /^(|_self)$/i.test(target)
+        : self
           ? null
           : namedFrame(target);
     // a dialog's form closes the dialog around it, its return value the
@@ -55756,7 +55770,10 @@ export function installDom(
       if (heldSubmissions.has(form._id)) heldSubmissions.set(form._id, run);
       else run();
     };
-    if ((!/^(|_self)$/i.test(target) && !framed) || /^javascript:/i.test(url)) {
+    // a `javascript:` action is planned as any navigation of this
+    // document's is, its script run in it as a link's (`navigateTo`)
+    const javascript = JAVASCRIPT_URL.test(url);
+    if (!self && !framed) {
       // its entry list as it is now, where it is held: what a listener sets
       // after its submit() is in no entry of it. An image button's point is
       // the host's to add.
@@ -55795,7 +55812,9 @@ export function installDom(
       formData.append(submitter.name, submitter.value ?? '');
     }
     const post = method === 'post';
-    if (!post) {
+    // the action as it is for a `javascript:` URL, GET or POST (HTML
+    // 4.10.21.3, its scheme's "plan to navigate to parsed action")
+    if (!post && !javascript) {
       // the action's query is the entry list, empty or not (HTML
       // 4.10.21.3, "mutate action URL")
       const hash = url.indexOf('#');
@@ -55842,6 +55861,9 @@ export function installDom(
           // a GET into a frame its session sends there; a POST, the host
           hostFollows: !framed || post,
           form: { formData: post ? formData : null },
+          // whose script a `javascript:` action runs as: the form's
+          // document, which it is held to the policies of
+          initiator: javascript ? form.ownerDocument : undefined,
         });
         // an image button's entries are the point it was pressed at,
         // which only the host has

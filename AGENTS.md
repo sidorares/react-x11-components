@@ -5143,6 +5143,12 @@ what submits holds its wrapper or the proxy over it), the last held going as
 it ends: so a `submit()` in a click handler gives way to the button's own
 whatever frame each is aimed at. **Anything new that submits a form goes
 through `submitForm`'s `go`**, or a listener's submission is not held.
+A `javascript:` action is planned as any is, its URL as written, GET or
+POST, and goes through `navigateTo` as a link's does, so its script runs in
+the form's document under its Trusted Types and CSP checks: handed to the
+host, it ran nowhere. A link or a form whose target is its own window's
+name is aimed at `_self` (`namesOwnNavigable`, HTML 7.3.1.7): taken for
+another window, its `javascript:` URL went past those checks.
 
 **What happens to a document is told before what it does**
 (`onDomEvent`, `dom-events.ts`), and a host's `false` stops it — the seam a
