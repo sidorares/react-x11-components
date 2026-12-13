@@ -241,6 +241,70 @@ scripted(
 );
 
 scripted(
+  "require-trusted-types-for: a form's javascript: action, and a link aimed at its window's own name, are held to it as a navigation of the document is",
+  async () => {
+    const page = await policed(
+      `<meta http-equiv="Content-Security-Policy" content="require-trusted-types-for 'script'">${LISTEN}`,
+      `<form id="f" action="javascript:go('form')"></form>
+      <a id="a" href="javascript:go('link')" target="me">x</a>
+      <script nonce="n">
+      var out = [], f = document.getElementById('f'), a = document.getElementById('a');
+      window.go = function (w) { out.push('ran ' + w); };
+      window.went = function (w) { out.push('rewritten ' + w); };
+      window.name = 'me';
+      // a state, never a time: what a task or two later brings
+      var until = function (test, then) {
+        (function look() { if (test()) then(); else setTimeout(look, 10); })();
+      };
+      // no default policy: both refused, and told
+      f.submit();
+      a.click();
+      until(function () { return seen.length === 2; }, function () {
+        trustedTypes.createPolicy('default', { createScript: function (s, t, sink) {
+          return s.replace('go', 'went'); } });
+        f.submit();
+        a.click();
+        until(function () { return out.length === 2; }, function () {
+          out.sort();
+          out.push(JSON.stringify(seen.map(function (v) { return v[8]; }).sort()));
+          console.log('out ' + out.join('|'));
+        });
+      });
+    </script>`,
+    );
+    assert.equal(
+      await page.until('out'),
+      [
+        'rewritten form',
+        'rewritten link',
+        JSON.stringify([
+          "Location href|go('form')",
+          "Location href|go('link')",
+        ]),
+      ].join('|'),
+    );
+    page.unmount();
+  },
+);
+
+scripted(
+  "a form's javascript: action runs its script in the form's document",
+  async () => {
+    const page = await policed(
+      '',
+      `<form id="f" action="javascript:go('form')"><input name="x" value="1"></form>
+      <script>
+      window.go = function (w) { console.log('out ' + w); };
+      document.getElementById('f').submit();
+    </script>`,
+    );
+    // its action as it is, a GET's with no entry list for a query
+    assert.equal(await page.until('out'), 'form');
+    page.unmount();
+  },
+);
+
+scripted(
   'require-trusted-types-for: a script is held to it as it is prepared, before its type is read, under a policy the running script just brought, and one the default policy emptied never runs',
   async () => {
     // no policy in the markup: the first case brings it from a script
@@ -348,6 +412,101 @@ scripted(
           'Function|(\n) {\nreturn 1\n}',
           'Function|function* anonymous(\n) {\nyield 1\n}',
           'Location href|go()',
+        ]),
+      ].join('|'),
+    );
+    page.unmount();
+  },
+);
+
+scripted(
+  'require-trusted-types-for: parseHTMLUnsafe holds its markup to Trusted Types, and createContextualFragment asks once, under its own sink name',
+  async () => {
+    const page = await policed(
+      `<meta http-equiv="Content-Security-Policy" content="require-trusted-types-for 'script'">${LISTEN}`,
+      `<p id="ctx"></p><script nonce="n">
+      var out = [];
+      var p = trustedTypes.createPolicy('p', { createHTML: function (s) { return s; } });
+      out.push(Document.parseHTMLUnsafe(p.createHTML('<b>made</b>')).body.textContent);
+      try { Document.parseHTMLUnsafe('<b>plain</b>'); } catch (e) { out.push(e.name); }
+      var range = document.createRange();
+      range.selectNodeContents(document.getElementById('ctx'));
+      out.push(range.createContextualFragment(p.createHTML('<i>frag</i>')).textContent);
+      try { range.createContextualFragment('<i>plain</i>'); } catch (e) { out.push(e.name); }
+      var asked = [];
+      trustedTypes.createPolicy('default', { createHTML: function (s, type, sink) {
+        asked.push(sink); return s + '!'; } });
+      out.push(Document.parseHTMLUnsafe('x').body.textContent,
+        range.createContextualFragment('y').textContent, asked.join(','));
+      setTimeout(function () {
+        out.push(JSON.stringify(seen.map(function (s) { return s[8]; })));
+        console.log('out ' + out.join('|'));
+      }, 50);
+    </script>`,
+    );
+    assert.equal(
+      await page.until('out'),
+      [
+        'made',
+        'TypeError',
+        'frag',
+        'TypeError',
+        'x!',
+        'y!',
+        'Document parseHTMLUnsafe,Range createContextualFragment',
+        JSON.stringify([
+          'Document parseHTMLUnsafe|<b>plain</b>',
+          'Range createContextualFragment|<i>plain</i>',
+        ]),
+      ].join('|'),
+    );
+    page.unmount();
+  },
+);
+
+scripted(
+  'require-trusted-types-for: writeln takes TrustedHTML parts whole, holds a string to the policy as Document writeln, adds its line feed after, and checks Trusted Types before the document',
+  async () => {
+    const page = await policed(
+      `<meta http-equiv="Content-Security-Policy" content="require-trusted-types-for 'script'">${LISTEN}`,
+      `<script nonce="n">
+      var out = [];
+      var p = trustedTypes.createPolicy('p', { createHTML: function (s) { return s; } });
+      document.writeln(p.createHTML('<i id="a">a</i>'), p.createHTML('<i id="b">b</i>'));
+      out.push(JSON.stringify(document.getElementById('b').nextSibling.data));
+      try { document.writeln('<i id="plain">plain</i>'); } catch (e) { out.push(e.name); }
+      out.push(!!document.getElementById('plain'));
+      var x = document.implementation.createDocument(null, 'r', null);
+      try { x.write('s'); } catch (e) { out.push(e.name); }
+      try { x.write(p.createHTML('s')); } catch (e) { out.push(e.name); }
+      trustedTypes.createPolicy('default', { createHTML: function (s, type, sink) {
+        out.push(sink + ' ' + JSON.stringify(s)); return s.replace('>c<', '>C<'); } });
+      document.writeln('<i id="c">c</i>');
+      out.push(document.getElementById('c').textContent,
+        JSON.stringify(document.getElementById('c').nextSibling.data));
+      setTimeout(function () {
+        out.push(JSON.stringify(seen.map(function (s) { return [s[1], s[8]]; })));
+        console.log('out ' + out.join('|'));
+      }, 50);
+    </script>`,
+    );
+    assert.equal(
+      await page.until('out'),
+      [
+        '"\\n"',
+        'TypeError',
+        'false',
+        'TypeError',
+        'InvalidStateError',
+        'Document writeln "<i id=\\"c\\">c</i>"',
+        'C',
+        '"\\n"',
+        JSON.stringify([
+          [
+            'require-trusted-types-for',
+            'Document writeln|<i id="plain">plain</i>',
+          ],
+          ['require-trusted-types-for', 'Document write|s'],
         ]),
       ].join('|'),
     );

@@ -39,6 +39,7 @@
 // is with no libav.js.
 
 import { toI420 } from './media-devices.js';
+import { opusJoin } from './opus-packets.js';
 import type { MediaVideoFrame } from './media-devices.js';
 import { h264Profile, platform, platformRow } from './platform-codecs.js';
 import type {
@@ -82,6 +83,9 @@ interface LibAVInstance {
   readonly AVMEDIA_TYPE_AUDIO?: number;
   avcodec_find_decoder_by_name?(name: string): Promise<number>;
   AVCodecContext_codec_id?(ctx: number): Promise<number>;
+  AVCodecContext_extradata?(ctx: number): Promise<number>;
+  AVCodecContext_extradata_size?(ctx: number): Promise<number>;
+  copyout_u8?(at: number, length: number): Promise<Uint8Array>;
   readonly AV_LOG_QUIET?: number;
   av_log_set_level?(level: number): Promise<void>;
   ff_init_encoder(
@@ -990,7 +994,10 @@ export interface WebVideoConfig {
 /** Either of WebCodecs' configurations a codec on the thread is opened
  *  with. */
 export type WebCodecConfig =
-  WebAudioConfig | WebVideoConfig | WebVideoEncoderConfig;
+  | WebAudioConfig
+  | WebVideoConfig
+  | WebVideoEncoderConfig
+  | WebAudioEncoderConfig;
 
 /** A picture one of WebCodecs' video decoders decoded: its planes in one
  *  buffer, laid out as WebCodecs' `PlaneLayout` has it. */
@@ -1286,6 +1293,273 @@ class LibAVWebVideoEncoder implements WebVideoEncoderLike {
   }
 }
 
+// --- WebCodecs' audio encoders ---------------------------------------------
+
+/** What a page's `AudioEncoder` is configured with, as the host hands it
+ *  on: libopus's options, the rate it codes at — one of Opus's — and the
+ *  rate the page's samples are at, which they are resampled from. */
+export interface WebAudioEncoderConfig {
+  codec: 'opus';
+  /** The rate libopus codes at, and the rate a page hands samples at. */
+  sampleRate: number;
+  inputRate: number;
+  channels: number;
+  bitrate: number;
+  /** A packet's length, as libopus takes it: 2.5 to 120. */
+  frameMs: number;
+  /** How many of them a chunk is, where a page asked for a length libopus
+   *  does not code (`opus-packets.ts`). */
+  group: number;
+  application: 'voip' | 'audio' | 'lowdelay';
+  constant: boolean;
+  complexity: number;
+  packetLoss: number;
+  fec: boolean;
+  dtx: boolean;
+}
+
+/** A packet one of WebCodecs' audio encoders made: the number of libopus's
+ *  first packet in it since the encoder was opened, which says where it
+ *  starts, and how many of them it is, which says how long it lasts. */
+export interface WebAudioChunk {
+  data: Uint8Array;
+  index: number;
+  count: number;
+}
+
+export interface WebAudioEncoderLike {
+  /** Opens it: its description (an `OpusHead`), or why it would not open. */
+  open(): Promise<Uint8Array | string>;
+  /** Codes samples interleaved, `frames` of them a channel, as they come:
+   *  the packets they completed. */
+  encode(samples: Float32Array, frames: number): Promise<WebAudioChunk[]>;
+  /** Codes what it holds, padded to a packet, and ends libopus's input. */
+  flush(): Promise<WebAudioChunk[]>;
+  close(): void;
+}
+
+/** One of WebCodecs' audio encoders over libav.js's libopus. What a page
+ *  hands it is resampled to the rate libopus codes at where the two differ,
+ *  linearly, and cut into packets of the configured length; a packet DTX
+ *  leaves empty is no packet, as a browser sends none. */
+class LibAVWebAudioEncoder implements WebAudioEncoderLike {
+  private _open: Promise<[number, number, number, number] | string> | null =
+    null;
+  private _closed = false;
+  private _head: Uint8Array | null = null;
+  /** Samples held for the next packet, interleaved, at the coding rate. */
+  private _held = new Float32Array(0);
+  private _fed = 0;
+  private _packets = 0;
+  /** libopus's packets for the chunk being made, where a chunk is more
+   *  than one. */
+  private _group: { data: Uint8Array; index: number }[] = [];
+  /** Where resampling is in the page's samples, and the last of them. */
+  private _at = 0;
+  private _last: Float32Array | null = null;
+
+  constructor(
+    private readonly _libav: LibAVInstance,
+    private readonly _config: WebAudioEncoderConfig,
+  ) {}
+
+  /** Mono and stereo have their layouts; more channels than two are coded
+   *  apart, with no layout, under Opus's channel mapping family 255. */
+  private get _layout(): number {
+    const channels = this._config.channels;
+    return channels === 1 ? 4 : channels === 2 ? 3 : 0;
+  }
+
+  open(): Promise<Uint8Array | string> {
+    const libav = this._libav;
+    const c = this._config;
+    this._open ??= serial(async () => {
+      this._fed = 0;
+      this._packets = 0;
+      this._group = [];
+      this._held = new Float32Array(0);
+      const [, ctx, frame, pkt, size] = await libav.ff_init_encoder('libopus', {
+        ctx: {
+          sample_rate: c.sampleRate,
+          channel_layout: this._layout,
+          channels: c.channels,
+          sample_fmt: libav.AV_SAMPLE_FMT_FLT,
+          bit_rate: c.bitrate,
+        },
+        time_base: [1, c.sampleRate],
+        options: {
+          frame_duration: String(c.frameMs),
+          application: c.application,
+          vbr: c.constant ? 'off' : 'on',
+          compression_level: String(c.complexity),
+          packet_loss: String(c.packetLoss),
+          fec: c.fec ? '1' : '0',
+          dtx: c.dtx ? '1' : '0',
+          ...(c.channels > 2 ? { mapping_family: '255' } : {}),
+        },
+      });
+      if (libav.AVCodecContext_extradata && libav.copyout_u8) {
+        const at = await libav.AVCodecContext_extradata(ctx);
+        const length = await libav.AVCodecContext_extradata_size!(ctx);
+        this._head = at && length ? await libav.copyout_u8(at, length) : null;
+      }
+      return [ctx, frame, pkt, size] as [number, number, number, number];
+    }).catch((error: Error) => String(error?.message ?? error));
+    // a copy: what a call on the thread answers is moved back, and the
+    // pre-skip is read from this one at the end (`_delay`)
+    return this._open.then((o) =>
+      typeof o === 'string' ? o : (this._head?.slice() ?? new Uint8Array(0)),
+    );
+  }
+
+  /** libopus's lookahead at the coding rate, which its first packet starts
+   *  that far before: the `OpusHead`'s pre-skip, which is at 48 kHz. */
+  private _delay(): number {
+    const head = this._head;
+    if (!head || head.byteLength < 12) return 0;
+    const preSkip = head[10] | (head[11] << 8);
+    return Math.round((preSkip * this._config.sampleRate) / 48000);
+  }
+
+  /** The page's samples at the coding rate. */
+  private _resample(samples: Float32Array, frames: number): Float32Array {
+    const c = this._config;
+    if (c.inputRate === c.sampleRate) return samples;
+    const ch = c.channels;
+    const step = c.inputRate / c.sampleRate;
+    const last = this._last ?? samples.subarray(0, ch);
+    const out: number[] = [];
+    // `_at` is where the next sample out is, counted from the last sample
+    // of the call before (-1 before the first)
+    let at = this._at;
+    while (at < frames - 1) {
+      const i = Math.floor(at);
+      const w = at - i;
+      for (let k = 0; k < ch; k++) {
+        const a = i < 0 ? last[k] : samples[i * ch + k];
+        const b = samples[(i + 1) * ch + k];
+        out.push(a + (b - a) * w);
+      }
+      at += step;
+    }
+    this._at = at - frames;
+    this._last = samples.slice((frames - 1) * ch, frames * ch);
+    return Float32Array.from(out);
+  }
+
+  private async _feed(
+    samples: Float32Array,
+    fin: boolean,
+  ): Promise<WebAudioChunk[]> {
+    const failed = await this.open();
+    if (typeof failed === 'string') throw new Error(failed);
+    const ready = await this._open!;
+    if (typeof ready === 'string' || this._closed) return [];
+    const [ctx, f, p, size] = ready;
+    const c = this._config;
+    const ch = c.channels;
+    // at the end, silence enough that what libopus makes of what is held
+    // and of its lookahead is whole chunks, as long as the page asked:
+    // FFmpeg pads the last packet's samples and codes its lookahead after
+    let pad = 0;
+    const group = Math.max(1, c.group);
+    if (fin && group > 1) {
+      const fed = this._fed + (this._held.length + samples.length) / ch;
+      const ahead = fed + this._delay();
+      const made = Math.ceil(ahead / size);
+      const whole = Math.ceil(made / group) * group;
+      pad = Math.max(0, (whole - 1) * size + 1 - ahead) * ch;
+    }
+    const held = new Float32Array(this._held.length + samples.length + pad);
+    held.set(this._held);
+    held.set(samples, this._held.length);
+    const frames: LibAVFrame[] = [];
+    let at = 0;
+    const take = (n: number) => {
+      frames.push({
+        data: held.slice(at * ch, (at + n) * ch),
+        format: this._libav.AV_SAMPLE_FMT_FLT,
+        channel_layout: this._layout,
+        channels: ch,
+        sample_rate: c.sampleRate,
+        nb_samples: n,
+        pts: this._fed,
+      });
+      this._fed += n;
+      at += n;
+    };
+    const total = held.length / ch;
+    while (total - at >= size) take(size);
+    if (fin && total - at > 0) take(total - at);
+    this._held = held.slice(at * ch);
+    const packets = await serial(() =>
+      this._libav.ff_encode_multi(ctx, f, p, frames, fin),
+    );
+    const out: WebAudioChunk[] = [];
+    const emit = (part: { data: Uint8Array; index: number }[]) => {
+      // a packet DTX left empty is two bytes at most
+      if (c.dtx && part.every((p) => p.data.byteLength <= 2)) return;
+      const joined = opusJoin(part.map((p) => p.data));
+      if (joined) {
+        out.push({ data: joined, index: part[0].index, count: part.length });
+        return;
+      }
+      // packets of two configurations are no one packet: each goes alone
+      for (const p of part) out.push({ ...p, count: 1 });
+    };
+    for (const packet of packets) {
+      this._group.push({ data: packet.data, index: this._packets++ });
+      if (this._group.length >= group) emit(this._group.splice(0));
+    }
+    if (fin && this._group.length) emit(this._group.splice(0));
+    return out;
+  }
+
+  encode(samples: Float32Array, frames: number): Promise<WebAudioChunk[]> {
+    return this._feed(this._resample(samples, frames), false);
+  }
+
+  async flush(): Promise<WebAudioChunk[]> {
+    if (!this._open) return [];
+    const out = await this._feed(new Float32Array(0), true);
+    this._at = 0;
+    this._last = null;
+    this._release();
+    return out;
+  }
+
+  private _release(): void {
+    const open = this._open;
+    this._open = null;
+    void open?.then((o) => {
+      if (typeof o !== 'string') {
+        void serial(() => this._libav.ff_free_encoder(o[0], o[1], o[2]));
+      }
+    });
+  }
+
+  close(): void {
+    if (this._closed) return;
+    this._closed = true;
+    this._release();
+  }
+}
+
+/** One of WebCodecs' audio encoders, on the codecs' thread where one can
+ *  be made, else here: null where libav.js is not installed. */
+export async function webAudioEncoder(
+  config: WebAudioEncoderConfig,
+): Promise<WebAudioEncoderLike | null> {
+  const there = await onThread(
+    'web-audio-encoder',
+    config,
+    (t, id) => new ThreadWebAudioEncoder(t, id),
+  );
+  if (there) return there;
+  const libav = await loadLibAV();
+  return libav ? new LibAVWebAudioEncoder(libav, config) : null;
+}
+
 /** One of WebCodecs' video encoders, on the codecs' thread where one can
  *  be made, else here: null where libav.js is not installed. */
 export async function webVideoEncoder(
@@ -1348,7 +1622,8 @@ export type CodecKind =
   | 'audio-decoder'
   | 'web-audio-decoder'
   | 'web-video-decoder'
-  | 'web-video-encoder';
+  | 'web-video-encoder'
+  | 'web-audio-encoder';
 
 /** Any of them. */
 export type AnyCodec =
@@ -1358,7 +1633,8 @@ export type AnyCodec =
   | AudioDecoderLike
   | WebAudioDecoderLike
   | WebVideoDecoderLike
-  | WebVideoEncoderLike;
+  | WebVideoEncoderLike
+  | WebAudioEncoderLike;
 
 /** What the page's thread posts to the codecs' thread: a codec opened under
  *  a number, a call of its `encode` or `decode`, and its end. */
@@ -1401,6 +1677,9 @@ export function codecHere(
   }
   if (kind === 'web-video-encoder') {
     return new LibAVWebVideoEncoder(libav, codec as WebVideoEncoderConfig);
+  }
+  if (kind === 'web-audio-encoder') {
+    return new LibAVWebAudioEncoder(libav, codec as WebAudioEncoderConfig);
   }
   if (typeof codec !== 'string') return null;
   if (kind === 'video-encoder' || kind === 'video-decoder') {
@@ -1768,6 +2047,29 @@ class ThreadWebVideoEncoder extends ThreadCodec implements WebVideoEncoderLike {
   }
   flush(): Promise<WebVideoChunk[]> {
     return this._ask<WebVideoChunk[]>('flush', [], []);
+  }
+}
+
+/** One of WebCodecs' audio encoders on the codecs' thread. Samples it
+ *  could not code come back as nothing at all, which is an error. */
+class ThreadWebAudioEncoder extends ThreadCodec implements WebAudioEncoderLike {
+  open(): Promise<Uint8Array | string> {
+    return this._ask<Uint8Array | string>('open', [], 'The codec went away.');
+  }
+  async encode(
+    samples: Float32Array,
+    frames: number,
+  ): Promise<WebAudioChunk[]> {
+    const out = await this._ask<WebAudioChunk[] | null>(
+      'encode',
+      [samples, frames],
+      null,
+    );
+    if (!out) throw new Error('The samples did not encode.');
+    return out;
+  }
+  flush(): Promise<WebAudioChunk[]> {
+    return this._ask<WebAudioChunk[]>('flush', [], []);
   }
 }
 

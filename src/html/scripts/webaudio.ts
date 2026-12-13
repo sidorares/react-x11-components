@@ -91,6 +91,13 @@ export interface WebAudioDeps {
   ErrorEvent?: unknown;
   /** The page's `MessageChannel`, whose port an `AudioWorkletNode` has. */
   MessageChannel?: unknown;
+  /** The frame's document a frame window's own constructor is making a
+   *  context for, or null for the realm's own (`dom.ts`'s
+   *  `constructingIn`). */
+  owner?(): unknown;
+  /** Whether a frame's document is fully active all the way up (HTML
+   *  7.3.3). */
+  active?(doc: unknown): boolean;
 }
 
 export function installWebAudio(deps: WebAudioDeps): Record<string, unknown> {
@@ -115,7 +122,8 @@ export function installWebAudio(deps: WebAudioDeps): Record<string, unknown> {
   const stringify: Any = JSON.stringify;
   const F32: Any = Float32Array;
   const U8: Any = Uint8Array;
-  const { floor, max, min, exp, pow, abs, cos, sin, log10, PI } = Math;
+  const { floor, ceil, round, max, min, exp, pow, abs, cos, sin, log10, PI } =
+    Math;
   const TOKEN = Object.freeze(Object.create(null));
   /** The largest finite float, which an unbounded parameter is held to. */
   const FLT_MAX = 3.4028234663852886e38;
@@ -219,22 +227,53 @@ export function installWebAudio(deps: WebAudioDeps): Record<string, unknown> {
 
   // --- the clock -------------------------------------------------------------------
 
-  /** A context's time, in render quanta of 128 frames, while it runs. */
+  /** A context's time, in render quanta of 128 frames, while it runs: a
+   *  device's on the wall clock, and an offline one's where its render has
+   *  got to, which no clock moves. */
   const timeOf = (c: Any): number => {
-    if (c.state !== 'running') return c.time;
+    if (!c.realtime || c.state !== 'running') return c.time;
     const elapsed = (now() - c.since) / 1000;
     const frames = floor((elapsed * c.sampleRate) / 128) * 128;
     return c.time + frames / c.sampleRate;
   };
-  /** Stops or starts a context's clock where its state changes. */
+  /** Stops or starts a context's clock where its state changes, and tells
+   *  `statechange` a task later (Web Audio 1, 1.2.3), so a promise its
+   *  change resolves settles first. */
   const setState = (c: Any, state: string, told = true): void => {
     if (c.state === state) return;
     c.time = timeOf(c);
     c.since = now();
     c.state = state;
-    if (told) fire(c.self, new Event('statechange'));
+    if (told) setTimer(() => fire(c.self, new Event('statechange')), 0);
     for (const node of c.scheduled) scheduleEnd(node);
     renderAll(c);
+  };
+  /** Whether a context is closed, or will be once a `close()` asked for is
+   *  done (its control thread state, Web Audio 1, 1.2.3). */
+  const closing = (c: Any): boolean =>
+    c.state === 'closed' || c.control === 'closed';
+
+  // --- its document ------------------------------------------------------------------
+
+  /** Whether a context's document is fully active (HTML 7.3.3): the realm's
+   *  own here always, a frame's while its frame shows it, all the way up.
+   *  A context of one that is not is closed, for good, as a browser closes
+   *  a discarded document's, and tells nobody, its document being gone; so
+   *  `state` reads `closed` straight after the frame is taken out. */
+  const live = (c: Any): boolean => {
+    if (!c.owner || D.active?.(c.owner) !== false) return true;
+    if (c.state !== 'closed') setState(c, 'closed', false);
+    return false;
+  };
+  const notFullyActive = (): Any =>
+    domError('The document is not fully active.', 'InvalidStateError');
+  /** The frame's document a frame window's own constructor makes a context
+   *  for, which may be one no longer fully active already (Web Audio 1,
+   *  1.2.2 and 1.3.1, step 1). */
+  const ownerDocument = (): Any => {
+    const owner = D.owner?.() ?? null;
+    if (owner && D.active?.(owner) === false) throw notFullyActive();
+    return owner;
   };
 
   // --- parameters --------------------------------------------------------------------
@@ -476,11 +515,70 @@ export function installWebAudio(deps: WebAudioDeps): Record<string, unknown> {
     channelCount: number;
     mode: string;
     interpretation: string;
-    /** What a channel count may be set to: a fixed one, or at most. */
-    fixedCount?: boolean;
+    /** What its channel count, its mode and its interpretation may be set
+     *  to, and the error for anything else (Web Audio 1, 1.5.4): the name
+     *  of the error where it may not change from what it was made with,
+     *  `maxCount` the most it may be and `maxError` the error past it, and
+     *  `noMax` where its mode may not be `max` (a `NotSupportedError`). */
+    countFixed?: string;
     maxCount?: number;
-    fixedMode?: boolean;
+    maxError?: string;
+    modeFixed?: string;
+    noMax?: boolean;
+    interpretationFixed?: string;
   }
+
+  const MODES = ['max', 'clamped-max', 'explicit'];
+  const INTERPRETATIONS = ['speakers', 'discrete'];
+  /** A node's channel count set, as its rules have it. */
+  const setCount = (n: Any, v: Any): void => {
+    const count = +v >>> 0;
+    const shape: NodeShape = n.shape;
+    if (count === 0 || count > 32) {
+      throw domError('channelCount must be from 1 to 32.', 'NotSupportedError');
+    }
+    if (shape.countFixed && count !== n.count) {
+      throw domError(
+        `This node’s channelCount is ${n.count} and cannot change.`,
+        shape.countFixed,
+      );
+    }
+    if (shape.maxCount && count > shape.maxCount) {
+      throw domError(
+        `This node’s channelCount is at most ${shape.maxCount}.`,
+        shape.maxError ?? 'NotSupportedError',
+      );
+    }
+    n.count = count;
+  };
+  /** A node's channel count mode set, a valid one, as its rules have it. */
+  const setMode = (n: Any, mode: string): void => {
+    const shape: NodeShape = n.shape;
+    if (shape.modeFixed && mode !== n.mode) {
+      throw domError(
+        `This node’s channelCountMode is ${n.mode} and cannot change.`,
+        shape.modeFixed,
+      );
+    }
+    if (shape.noMax && mode === 'max') {
+      throw domError(
+        'This node’s channelCountMode cannot be max.',
+        'NotSupportedError',
+      );
+    }
+    n.mode = mode;
+  };
+  /** A node's channel interpretation set, a valid one. */
+  const setInterpretation = (n: Any, interpretation: string): void => {
+    const shape: NodeShape = n.shape;
+    if (shape.interpretationFixed && interpretation !== n.interpretation) {
+      throw domError(
+        `This node’s channelInterpretation is ${n.interpretation} and cannot change.`,
+        shape.interpretationFixed,
+      );
+    }
+    n.interpretation = interpretation;
+  };
 
   class AudioNode extends EventTarget {
     constructor(token: Any = undefined) {
@@ -500,64 +598,25 @@ export function installWebAudio(deps: WebAudioDeps): Record<string, unknown> {
       return slotOf(this, 'node').count;
     }
     set channelCount(v: Any) {
-      const n = slotOf(this, 'node');
-      const count = +v >>> 0;
-      if (count === 0 || count > 32) {
-        throw domError(
-          'channelCount must be from 1 to 32.',
-          'NotSupportedError',
-        );
-      }
-      if (n.shape.fixedCount && count !== n.count) {
-        throw domError(
-          `This node’s channelCount is ${n.count} and cannot change.`,
-          n.shape.inputs === 0 ? 'InvalidStateError' : 'NotSupportedError',
-        );
-      }
-      if (n.shape.maxCount && count > n.shape.maxCount) {
-        throw domError(
-          `This node’s channelCount is at most ${n.shape.maxCount}.`,
-          'NotSupportedError',
-        );
-      }
-      n.count = count;
+      setCount(slotOf(this, 'node'), v);
     }
     get channelCountMode(): string {
       return slotOf(this, 'node').mode;
     }
     set channelCountMode(v: Any) {
       const n = slotOf(this, 'node');
-      let mode: string;
-      try {
-        mode = enumOf(
-          v,
-          ['max', 'clamped-max', 'explicit'],
-          'ChannelCountMode',
-        );
-      } catch {
-        return;
-      }
-      if (n.shape.fixedMode && mode !== n.mode) {
-        throw domError(
-          'This node’s channelCountMode cannot change.',
-          'NotSupportedError',
-        );
-      }
-      n.mode = mode;
+      const mode = String(v);
+      // an invalid enum value is ignored, as a setter's is
+      if (MODES.includes(mode)) setMode(n, mode);
     }
     get channelInterpretation(): string {
       return slotOf(this, 'node').interpretation;
     }
     set channelInterpretation(v: Any) {
       const n = slotOf(this, 'node');
-      try {
-        n.interpretation = enumOf(
-          v,
-          ['speakers', 'discrete'],
-          'ChannelInterpretation',
-        );
-      } catch {
-        // an invalid enum value is ignored, as a setter's is
+      const interpretation = String(v);
+      if (INTERPRETATIONS.includes(interpretation)) {
+        setInterpretation(n, interpretation);
       }
     }
     connect(destination: Any, output: Any = 0, input: Any = 0): Any {
@@ -674,29 +733,23 @@ export function installWebAudio(deps: WebAudioDeps): Record<string, unknown> {
     apply(wmSet, slots, [self, n]);
     return n;
   };
-  /** The channel options a node's constructor takes (Web Audio 1.5.2). */
+  /** The channel options a node's constructor takes (Web Audio 1, 1.5.6):
+   *  each through its attribute's rules, and an invalid enum value the
+   *  dictionary's `TypeError`. */
   const channelOptions = (self: Any, o: Any): void => {
-    if (o.channelCount !== undefined) self.channelCount = o.channelCount;
+    const n = apply(wmGet, slots, [self]);
+    if (o.channelCount !== undefined) setCount(n, o.channelCount);
     if (o.channelCountMode !== undefined) {
-      const n = apply(wmGet, slots, [self]);
-      const mode = enumOf(
-        o.channelCountMode,
-        ['max', 'clamped-max', 'explicit'],
-        'ChannelCountMode',
-      );
-      if (n.shape.fixedMode && mode !== n.mode) {
-        throw domError(
-          'This node’s channelCountMode cannot change.',
-          'NotSupportedError',
-        );
-      }
-      n.mode = mode;
+      setMode(n, enumOf(o.channelCountMode, MODES, 'ChannelCountMode'));
     }
     if (o.channelInterpretation !== undefined) {
-      apply(wmGet, slots, [self]).interpretation = enumOf(
-        o.channelInterpretation,
-        ['speakers', 'discrete'],
-        'ChannelInterpretation',
+      setInterpretation(
+        n,
+        enumOf(
+          o.channelInterpretation,
+          INTERPRETATIONS,
+          'ChannelInterpretation',
+        ),
       );
     }
   };
@@ -714,6 +767,10 @@ export function installWebAudio(deps: WebAudioDeps): Record<string, unknown> {
     interpretation: 'speakers',
     ...more,
   });
+  /** A node that takes at most stereo — a convolver, a compressor, a
+   *  panner, a stereo panner: a count above 2, and the mode `max`, are
+   *  each a `NotSupportedError` (Web Audio 1, 1.5.4). */
+  const CLAMPED_TO_STEREO = { maxCount: 2, noMax: true };
 
   // --- scheduled sources -------------------------------------------------------------
 
@@ -1427,7 +1484,7 @@ export function installWebAudio(deps: WebAudioDeps): Record<string, unknown> {
       const n = makeNode(
         this,
         c,
-        SHAPE(1, 1, 2, 'clamped-max', { maxCount: 2 }),
+        SHAPE(1, 1, 2, 'clamped-max', CLAMPED_TO_STEREO),
         { compressor: true },
       );
       const opt = (k: string, d: number) =>
@@ -1469,7 +1526,7 @@ export function installWebAudio(deps: WebAudioDeps): Record<string, unknown> {
       const n = makeNode(
         this,
         c,
-        SHAPE(1, 1, 2, 'clamped-max', { maxCount: 2 }),
+        SHAPE(1, 1, 2, 'clamped-max', CLAMPED_TO_STEREO),
         { stereo: true },
       );
       n.pan = param(
@@ -1493,7 +1550,7 @@ export function installWebAudio(deps: WebAudioDeps): Record<string, unknown> {
       const n = makeNode(
         this,
         c,
-        SHAPE(1, 1, 2, 'clamped-max', { maxCount: 2 }),
+        SHAPE(1, 1, 2, 'clamped-max', CLAMPED_TO_STEREO),
         {
           panner: true,
           panningModel:
@@ -1668,7 +1725,10 @@ export function installWebAudio(deps: WebAudioDeps): Record<string, unknown> {
       makeNode(
         this,
         c,
-        SHAPE(inputs, 1, 1, 'explicit', { fixedCount: true, fixedMode: true }),
+        SHAPE(inputs, 1, 1, 'explicit', {
+          countFixed: 'InvalidStateError',
+          modeFixed: 'InvalidStateError',
+        }),
         { merger: true },
       );
       channelOptions(this, o);
@@ -1692,8 +1752,10 @@ export function installWebAudio(deps: WebAudioDeps): Record<string, unknown> {
         this,
         c,
         SHAPE(1, outputs, outputs, 'explicit', {
-          fixedCount: true,
-          fixedMode: true,
+          interpretation: 'discrete',
+          countFixed: 'InvalidStateError',
+          modeFixed: 'InvalidStateError',
+          interpretationFixed: 'InvalidStateError',
         }),
         {
           splitter: true,
@@ -1708,7 +1770,7 @@ export function installWebAudio(deps: WebAudioDeps): Record<string, unknown> {
       super(TOKEN);
       const c = contextOf(context, 'ConvolverNode');
       const o = dict(options, 'ConvolverOptions');
-      makeNode(this, c, SHAPE(1, 1, 2, 'clamped-max', { maxCount: 2 }), {
+      makeNode(this, c, SHAPE(1, 1, 2, 'clamped-max', CLAMPED_TO_STEREO), {
         convolver: true,
         buffer: null,
         normalize: !o.disableNormalization,
@@ -1985,8 +2047,8 @@ export function installWebAudio(deps: WebAudioDeps): Record<string, unknown> {
 
   class AudioDestinationNode extends AudioNode {
     get maxChannelCount(): number {
-      slotOf(this, 'destination');
-      return 2;
+      const n = slotOf(this, 'destination');
+      return n.context.realtime ? 2 : n.shape.channelCount;
     }
   }
 
@@ -2326,7 +2388,9 @@ export function installWebAudio(deps: WebAudioDeps): Record<string, unknown> {
       return slotOf(this, 'context').listener;
     }
     get state(): string {
-      return slotOf(this, 'context').state;
+      const c = slotOf(this, 'context');
+      live(c);
+      return c.state;
     }
     get renderQuantumSize(): number {
       slotOf(this, 'context');
@@ -2427,8 +2491,8 @@ export function installWebAudio(deps: WebAudioDeps): Record<string, unknown> {
         node,
         c,
         SHAPE(1, 1, ins || 1, 'explicit', {
-          fixedCount: true,
-          fixedMode: true,
+          countFixed: 'NotSupportedError',
+          modeFixed: 'NotSupportedError',
         }),
         {
           script: true,
@@ -2450,6 +2514,7 @@ export function installWebAudio(deps: WebAudioDeps): Record<string, unknown> {
       } catch (error) {
         return P.reject(error);
       }
+      if (!live(c)) return P.reject(notFullyActive());
       if (!(audioData instanceof ArrayBuffer)) {
         return P.reject(
           typeError(
@@ -2723,6 +2788,7 @@ export function installWebAudio(deps: WebAudioDeps): Record<string, unknown> {
     self: Any,
     sampleRate: number,
     realtime: boolean,
+    channels = 2,
   ): Any => {
     const c: Any = {
       context: true,
@@ -2738,9 +2804,22 @@ export function installWebAudio(deps: WebAudioDeps): Record<string, unknown> {
     };
     apply(wmSet, slots, [self, c]);
     const destination = new AudioDestinationNode(TOKEN);
-    makeNode(destination, c, SHAPE(1, 0, 2, 'explicit', { maxCount: 2 }), {
-      destination: true,
-    });
+    // a device's has its count from 1 to its most, and an offline one's
+    // is its channels', for good (Web Audio 1, 1.5.4, 1.10)
+    makeNode(
+      destination,
+      c,
+      SHAPE(
+        1,
+        0,
+        channels,
+        'explicit',
+        realtime
+          ? { maxCount: 2, maxError: 'IndexSizeError' }
+          : { countFixed: 'InvalidStateError', modeFixed: 'InvalidStateError' },
+      ),
+      { destination: true },
+    );
     c.destination = destination;
     const listener = new AudioListener(TOKEN);
     const l: Any = { listener: true };
@@ -2766,6 +2845,7 @@ export function installWebAudio(deps: WebAudioDeps): Record<string, unknown> {
   class AudioContext extends BaseAudioContext {
     constructor(options: Any = undefined) {
       super(TOKEN);
+      const owner = ownerDocument();
       const o = dict(options, 'AudioContextOptions');
       if (
         o.latencyHint !== undefined &&
@@ -2787,12 +2867,14 @@ export function installWebAudio(deps: WebAudioDeps): Record<string, unknown> {
         );
       }
       const c = makeContext(this, rate, true);
+      c.owner = owner;
       c.baseLatency = 128 / rate;
       // allowed to start, as a context is where a page may play: it runs
       // once the task that made it is done, and says so (Web Audio 1.2.1)
       setTimer(() => {
-        if (c.state === 'suspended' && !c.suspendedByPage)
+        if (c.state === 'suspended' && !c.suspendedByPage && !closing(c)) {
           setState(c, 'running');
+        }
       }, 0);
     }
     get baseLatency(): number {
@@ -2814,7 +2896,8 @@ export function installWebAudio(deps: WebAudioDeps): Record<string, unknown> {
       } catch (error) {
         return P.reject(error);
       }
-      if (c.state === 'closed') {
+      if (!live(c)) return P.reject(notFullyActive());
+      if (closing(c)) {
         return P.reject(
           domError('The context is closed.', 'InvalidStateError'),
         );
@@ -2822,8 +2905,8 @@ export function installWebAudio(deps: WebAudioDeps): Record<string, unknown> {
       c.suspendedByPage = false;
       return new P((resolve: Any) =>
         setTimer(() => {
-          if (c.state === 'suspended') setState(c, 'running');
           resolve(undefined);
+          if (c.state === 'suspended' && !closing(c)) setState(c, 'running');
         }, 0),
       );
     }
@@ -2834,7 +2917,8 @@ export function installWebAudio(deps: WebAudioDeps): Record<string, unknown> {
       } catch (error) {
         return P.reject(error);
       }
-      if (c.state === 'closed') {
+      if (!live(c)) return P.reject(notFullyActive());
+      if (closing(c)) {
         return P.reject(
           domError('The context is closed.', 'InvalidStateError'),
         );
@@ -2842,8 +2926,8 @@ export function installWebAudio(deps: WebAudioDeps): Record<string, unknown> {
       c.suspendedByPage = true;
       return new P((resolve: Any) =>
         setTimer(() => {
-          if (c.state === 'running') setState(c, 'suspended');
           resolve(undefined);
+          if (c.state === 'running' && !closing(c)) setState(c, 'suspended');
         }, 0),
       );
     }
@@ -2854,15 +2938,17 @@ export function installWebAudio(deps: WebAudioDeps): Record<string, unknown> {
       } catch (error) {
         return P.reject(error);
       }
-      if (c.state === 'closed') {
+      if (!live(c)) return P.reject(notFullyActive());
+      if (closing(c)) {
         return P.reject(
           domError('The context is closed.', 'InvalidStateError'),
         );
       }
+      c.control = 'closed';
       return new P((resolve: Any) =>
         setTimer(() => {
-          setState(c, 'closed');
           resolve(undefined);
+          setState(c, 'closed');
         }, 0),
       );
     }
@@ -2908,11 +2994,12 @@ export function installWebAudio(deps: WebAudioDeps): Record<string, unknown> {
    */
   class OfflineAudioContext extends BaseAudioContext {
     constructor(
-      contextOptions: Any = undefined,
+      contextOptions: Any,
       length: Any = undefined,
       sampleRate: Any = undefined,
     ) {
       super(TOKEN);
+      const owner = ownerDocument();
       let channels: Any;
       let frames: Any;
       let rate: Any;
@@ -2958,10 +3045,14 @@ export function installWebAudio(deps: WebAudioDeps): Record<string, unknown> {
           'NotSupportedError',
         );
       }
-      const c = makeContext(this, hz, false);
+      const c = makeContext(this, hz, false, count);
+      c.owner = owner;
       c.length = total;
       c.channels = count;
       c.rendering = null;
+      /** Its suspensions, each a frame and what resolves its promise. */
+      c.suspends = new Map<number, Any>();
+      c.paused = false;
     }
     get length(): number {
       return slotOf(this, 'context').length;
@@ -2973,51 +3064,127 @@ export function installWebAudio(deps: WebAudioDeps): Record<string, unknown> {
       } catch (error) {
         return P.reject(error);
       }
-      if (c.rendering) {
+      if (!live(c)) return P.reject(notFullyActive());
+      if (closing(c) || c.rendering) {
         return P.reject(
           domError('The context has rendered already.', 'InvalidStateError'),
         );
       }
       c.rendering = new P((resolve: Any) => {
-        setState(c, 'running');
+        c.rendered = resolve;
+        // it runs, and says so, and only then renders (Web Audio 1, 1.3.3)
         setTimer(() => {
-          const buffer = new AudioBuffer({
-            numberOfChannels: c.channels,
-            length: c.length,
-            sampleRate: c.sampleRate,
-          });
-          c.time = c.length / c.sampleRate;
-          endRendered(c);
-          setState(c, 'closed');
-          resolve(buffer);
-          fire(
-            c.self,
-            new OfflineAudioCompletionEvent('complete', {
-              renderedBuffer: buffer,
-            }),
-          );
+          setState(c, 'running');
+          setTimer(() => renderOn(c), 0);
         }, 0);
       });
       return c.rendering;
     }
     resume(): Promise<void> {
+      let c: Any;
       try {
-        slotOf(this, 'context');
+        c = slotOf(this, 'context');
       } catch (error) {
         return P.reject(error);
       }
-      return P.resolve(undefined);
+      if (!live(c)) return P.reject(notFullyActive());
+      if (closing(c) || !c.rendering) {
+        return P.reject(
+          domError(
+            c.rendering
+              ? 'The context is closed.'
+              : 'The context has not started rendering.',
+            'InvalidStateError',
+          ),
+        );
+      }
+      return new P((resolve: Any) =>
+        setTimer(() => {
+          resolve(undefined);
+          if (!c.paused) return;
+          c.paused = false;
+          setState(c, 'running');
+          setTimer(() => renderOn(c), 0);
+        }, 0),
+      );
     }
-    suspend(suspendTime: Any = undefined): Promise<void> {
+    /** A suspension of its render at a time, rounded up to a render
+     *  quantum (Web Audio 1, 1.3.3): one of a time that has gone, or of
+     *  its end or past it, or of a quantum another suspension has, is an
+     *  `InvalidStateError`, as a context closed is; and what is no time, a
+     *  `TypeError`, as the promise's. */
+    suspend(suspendTime: Any): Promise<void> {
+      let c: Any;
+      let frame: number;
       try {
-        slotOf(this, 'context');
+        c = slotOf(this, 'context');
+        if (!live(c)) return P.reject(notFullyActive());
+        if (arguments.length < 1) {
+          throw typeError(
+            "Failed to execute 'suspend' on 'OfflineAudioContext': 1 argument required, but only 0 present.",
+          );
+        }
+        frame =
+          ceil((finite(suspendTime, 'double value') * c.sampleRate) / 128) *
+          128;
       } catch (error) {
         return P.reject(error);
       }
-      finite(suspendTime, 'double value');
-      return P.resolve(undefined);
+      const at = round(c.time * c.sampleRate);
+      const refused = closing(c)
+        ? 'The context is closed.'
+        : frame < 0
+          ? 'A suspension cannot be at a negative time.'
+          : frame < at || (frame === at && c.rendering)
+            ? `A suspension cannot be at frame ${frame}, which the render has reached.`
+            : frame >= c.length
+              ? `A suspension cannot be at frame ${frame}, at or past the end of the render.`
+              : c.suspends.has(frame)
+                ? `A suspension is at frame ${frame} already.`
+                : '';
+      if (refused) return P.reject(domError(refused, 'InvalidStateError'));
+      return new P((resolve: Any) => c.suspends.set(frame, resolve));
     }
   }
+  /**
+   * An offline context's render, from where it is to its next suspension
+   * or its end (Web Audio 1, 1.3.3). It renders silence, so all it does is
+   * move its time there and end the sources that end on the way; at a
+   * suspension it resolves its promise and is `suspended` until `resume()`,
+   * and at its end it is `closed`, hears `complete` and resolves
+   * `startRendering`'s promise with its buffer. Its time at the end is the
+   * end of the last quantum it rendered, its length rounded up to one.
+   */
+  const renderOn = (c: Any): void => {
+    if (c.state !== 'running' || c.paused) return;
+    const end = ceil(c.length / 128) * 128;
+    const at = round(c.time * c.sampleRate);
+    let next = end;
+    for (const frame of c.suspends.keys()) {
+      if (frame >= at && frame < next) next = frame;
+    }
+    c.time = next / c.sampleRate;
+    endRendered(c);
+    const suspended = c.suspends.get(next);
+    if (suspended) {
+      c.suspends.delete(next);
+      c.paused = true;
+      suspended(undefined);
+      setState(c, 'suspended');
+      return;
+    }
+    const buffer = new AudioBuffer({
+      numberOfChannels: c.channels,
+      length: c.length,
+      sampleRate: c.sampleRate,
+    });
+    setState(c, 'closed');
+    c.rendered(buffer);
+    fire(
+      c.self,
+      new OfflineAudioCompletionEvent('complete', { renderedBuffer: buffer }),
+    );
+  };
   handler(OfflineAudioContext.prototype, 'complete');
 
   idl({

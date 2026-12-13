@@ -5150,6 +5150,12 @@ what submits holds its wrapper or the proxy over it), the last held going as
 it ends: so a `submit()` in a click handler gives way to the button's own
 whatever frame each is aimed at. **Anything new that submits a form goes
 through `submitForm`'s `go`**, or a listener's submission is not held.
+A `javascript:` action is planned as any is, its URL as written, GET or
+POST, and goes through `navigateTo` as a link's does, so its script runs in
+the form's document under its Trusted Types and CSP checks: handed to the
+host, it ran nowhere. A link or a form whose target is its own window's
+name is aimed at `_self` (`namesOwnNavigable`, HTML 7.3.1.7): taken for
+another window, its `javascript:` URL went past those checks.
 
 **What happens to a document is told before what it does**
 (`onDomEvent`, `dom-events.ts`), and a host's `false` stops it — the seam a
@@ -5335,6 +5341,15 @@ key's route.
 An arrow up or down in a number field is the realm's alone (`numberStepKey`),
 since core's field steps nothing: the value `stepUp()` or `stepDown()` comes to,
 told as a `beforeinput`, then set, then an `input` and a `change`.
+A field a key's `keydown`, `keypress` or `beforeinput` listener hid or took
+out is typed nothing in, and a command in a field a style hid edits nothing
+(`fieldShown`), as in every engine: the focus stays until the rendering
+update's fixup, and the widget would still take the key. The host is asked
+only where the page ran an op since (`opEpoch`), so a keystroke no listener
+answered costs nothing more.
+A text field's keys are its own, a `contenteditable` on it or around it
+whatever (`editForKey`): taken for an editing host's, they were put in the
+field as children, where every engine's widget edits its value.
 
 **`execCommand` is the editing specification's reference implementation,
 ported, and it asks the page nothing the page could see** (`scripts/editing.ts`,
@@ -5374,6 +5389,24 @@ user and not for a script, as at a link's edge, the command is told it was
 typed (`execCommand`'s third argument), and `editing/run`, which is a
 script's, keeps the specification's answer. One step of the reference threw (an end block taken for its own
 parent) and is put right where it stands.
+A run of white space made canonical is the browsers' sequence, not the
+reference's (`canonicalSpaceSequence`): a no-break space first, alternating,
+and one last where a line ends or the count is odd. `editing/data` takes
+either, but under `white-space: nowrap`, which keeps the reference's, as
+Chromium does. An insertion at a caret leaves a run of no-break spaces as
+it is, where the reference rebalances the whole run first: the selection's
+deletion canonicalizes only a run with a space (0x0020) in it (`inserting`,
+`spaced`), and each insertion rebalances what the browsers do.
+`insertLineBreak` rebalances the text after its `<br>`, and `insertImage` and
+`insertHTML` the text before the element they put in.
+`insertParagraph` canonicalizes either half only where a space in it would
+collapse.
+That rebalancing is one text node's (`rebalanceInText`), as Chromium's is,
+since the reference's walk goes on over an element of no length into the run
+on its other side.
+**Anything new that splits a run, or puts an element in one, at a caret says
+which side it rebalances**, or a half starts or ends in a space that
+collapses.
 
 **A selection is its document's, and a range in a shadow tree of that
 document is one of its ranges** (`Selection._doc`, `_holds`, `selectionOf`,
@@ -5676,6 +5709,12 @@ each styled all of the page again. Six things are load-bearing:
   written markup closes is `_pending`: the rest of the write, and any later
   one, waits behind it, and it is held next, its writes going in front of
   them.
+  The insertion point is the parser's and not the script's: a script that
+  took itself out of the document still writes there (the host's `write`
+  asks `parserWrite` before it asks where the script is). A text is written
+  on only while it is just before the insertion point (`TreeHandler.ontext`).
+  domhandler grows its last text whatever a script did to it, and so wrote
+  into a text the script had taken out.
 - **`onParserBlocked` is told as `onParsed` is**: a microtask later, and
   held for the element's first layout (`useParsedOnceLaidOut`), so a head
   script measures a document laid out at its width.
@@ -7548,6 +7587,10 @@ closes a way out a DOM binding opens by accident:
   it holds and never through its `toString`. **Anything new that takes a
   string as script or as a script's URL asks `comply` first**, or a page
   under `require-trusted-types-for` runs it unchecked and reports nothing.
+  And it asks once: a sink built on another sink puts what `comply` gave it
+  past the other's check (`setParsedHtml`), since a second check refuses the
+  string a policy made and tells the default policy the other sink's name,
+  as `createContextualFragment` over `innerHTML` did.
 - **A script's `[[ScriptText]]` is what the parser closed it with or a
   Trusted Types sink set** (`SCRIPT_TEXTS` in `dom.ts`, set by the parser's
   `onclosetag` and the `scriptText` op the script sinks call; a copy has
@@ -8120,8 +8163,11 @@ host tells it what moved (`__wsOpen`, `__wsMessage`, `__wsSent`,
 bytes wait (`bufferedAmount()`), not when they go, so `SendWatch` asks it a
 task after a send and while some wait. **A seam's `failed` is the page's
 `error` and `close` of 1006**, every failure alike, and anything new the
-host refuses — a bad port, mixed content, `connect-src` — goes through
-`_fail`, before the seam is asked. **A seam that answers while it is
+host refuses — a bad port, `connect-src`, mixed content — goes through
+`_fail`, before the seam is asked, the policy before Mixed Content, as every
+engine asks it: WPT's Trusted Types tests end their waits on a `ws:`
+endpoint `connect-src 'none'` refuses, from secure pages and workers, and
+took no violation for mixed content. **A seam that answers while it is
 asked is told a task later** (`PageSockets._tell`, `_inOp`), or the page
 hears `open` inside the constructor that has not returned. A worker's
 sockets cross its thread as a `SocketProxy` and a `SocketRelay`
@@ -8312,6 +8358,10 @@ connection meets that first.
   its track is silent with nothing failing. A node is kept by what it is
   connected to (`inputs`), never by its context, since a page makes one a
   note.
+  A context is its document's: a frame window's own constructor notes the
+  document it was made for (`constructingIn`), and **anything new a context
+  is asked checks `live` first**, which closes a context whose document is
+  no longer fully active and says so to nobody.
   An audio worklet's processors are made in its scope (`worklet-scope.ts`),
   source text that closes over nothing, and the host calls in through its
   hooks with strings and numbers and reads strings back: **anything new the
@@ -8344,12 +8394,16 @@ connection meets that first.
   `__codec`. Five things are load-bearing. **A codec runs one control
   message at a time** (`busy`): what is queued waits for the one before it
   to finish coding, and the queue size falls as each starts. **An output
-  is told a task each, to the epoch it was coded in**: a reset, a close and
-  a configure move the epoch, and an output of an earlier one is dropped
-  where it lands, or a page that resets in its output callback hears the
-  rest. **A WebCodecs codec sits on the codecs' thread** a call codes on,
+  is told a task each, to the epoch it was coded in**: a reset and a close
+  move the epoch, and an output of an earlier one is dropped where it
+  lands, or a page that resets in its output callback hears the rest; a
+  configure moves none, since an encoder's codes what it holds first
+  (`flushOnConfigure`). **A WebCodecs codec sits on the codecs' thread** a call codes on,
   opened with its configuration (`web-audio-decoder`, `web-video-decoder`,
-  `web-video-encoder`), and a page holds the thread while it has a codec
+  `web-video-encoder`, `web-audio-encoder`), and **what a call there
+  answers is moved back**, so a codec that keeps what it answers with
+  answers with a copy: the encoder's `OpusHead` went back detached, and its
+  pre-skip read as nothing. A page holds the thread while it has a codec
   and a few seconds after (`holdCodecThread`), or a page that makes one
   codec after another loads libav.js for each. A flush tells libavcodec
   its input ended, so the next input after it opens a codec of its own.
@@ -8462,7 +8516,10 @@ connection meets that first.
   `<Html>` is handed the same read (`_readClipboard`, `frames.ts`). An `<Html>`
   host's chord is the primary modifier (`clipboardChord`), which is Cmd on a
   Mac: a chord tested on `ctrlKey` did nothing there, as `stops.ts`'s Ctrl+C
-  did until this.
+  did until this. With Shift, V is a paste as plain text (`'pasteText'`): the
+  same read, and the page handed `text/plain` alone, so **anything new a
+  paste is told with goes through the filter in `clipboardKey`**, or a plain
+  paste hands a page the markup it was asked not to.
 - **What a page reads or writes of the clipboard crosses as text**
   (`clipboard.ts`, the `clipboard` op and `__clipboard`): JSON of `{ t, s }`
   and `{ t, b }`, bytes as base64, and `__clipboard` is no `HELD_ONCE`, since it
@@ -8509,6 +8566,22 @@ connection meets that first.
   `_permissionMoved`**: a host's `watch`, and a `request` a page made. A worker
   has no way to ask its page at once, so it reads a copy made as it starts
   (`WorkerThreadData.permissions`), which `permissionMoved` keeps current.
+- **A document's Permissions Policy is worked out on the host, up its frames,
+  once** (`_featureAllowed`, `_policyInherited`, `permissions-policy.ts`,
+  Permissions Policy 9.7 and 9.8). Three things are load-bearing. **What a
+  frame's `allow` says is what it said as the navigation began**
+  (`startedContainers`, taken in `_loadFrame`, handed to the document at its
+  two commits by `_takeContainer`): anything new that puts a document in a
+  frame calls `_takeContainer`, or a page sets `allow` after the load and
+  gives the document what it was refused. **An opaque origin is held by `*`
+  alone** (`allowlistMatches`), since `'null'` says nothing of which opaque
+  origin it is: two sandboxes are never one origin to a policy, and the
+  document's own `self` is told apart by `own`. And **anything that asks
+  whether a document may use a feature asks `_featureAllowed` with that
+  document**, never a frame's attributes, as `fullscreenEnabled` names its
+  own through the `featureAllowed` op: read from the frame alone, a frame of
+  the page's origin took no `'none'`, and one of another origin took any
+  naming of a feature for leave to use it.
 - **`Notification` is there with no seam, and a seam's origin is the host's**
   (`notifications.ts` twice: the seam in `src/html/`, the page's in `scripts/`).
   Leaving it out would send a page down a path no browser takes, so a host with
@@ -8559,6 +8632,11 @@ connection meets that first.
   task that settles its own write's promise. **Anything new that changes a
   jar's cookies tells its listeners through `_tell`, with what went
   apart**, and a cookie set again as it was is no change.
+  `cookieStore` reads and writes its realm's creation URL
+  (`cookieCreationUrl`), which no `pushState` moves, as `document.cookie`
+  reads the address the document is at now; and a `CookieListItem` is a
+  name and a value and nothing else of the cookie. A sandbox's is refused at
+  the host as its `document.cookie` is.
 - **Storage access is the host's to grant** (`DomHost._storageAccess`,
   Storage Access API 3.2): `hasStorageAccess()` and `requestStorageAccess()`
   ask it, and the realm only settles their promises. A top-level or
@@ -9535,6 +9613,12 @@ A page reads it as the instruction's: the instruction's `sheet` is the
 `sheetInstruction`). Its `href` is parsed in UTF-8 whatever the document is in
 (CSSOM 6.4.2), so it is percent-encoded as UTF-8 as the `<link>` is made
 (`utf8Escaped`), which the document's encoding leaves as it is.
+An HTML document's is one too, where a script put it before the root, as
+Chromium and Firefox apply it: HTML's parser reads `<?…?>` as a comment, so
+only a script makes one there, and it holds no script, as a script's `<link>`
+holds none (`PARSER_SHEETS` is an XML document's alone). **Anything new that
+reads the prolog's instructions reads an HTML document's as well**, and
+`holdsFacts` counts one put in or taken out, or the scan never sees it.
 
 **A script asks a drawing where things are, and the attributes answer.**
 Nothing here lays out what an `<svg>` holds, so `getBBox`, `getCTM`,

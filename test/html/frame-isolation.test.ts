@@ -1736,6 +1736,13 @@ const refusal = (answer: unknown): boolean =>
 test('the host refuses a sandbox what is by origin, whatever the facade asks', () => {
   const box = SANDBOXED(FRAME);
   assert.equal(box.originless, true);
+  // its `cookieStore` as much as its `document.cookie` (Cookie Store API:
+  // an opaque origin's promises reject with a `SecurityError`)
+  assert.ok(refusal(box.bridge('cookie', 'get', FRAME, '')));
+  assert.ok(refusal(box.bridge('cookie', 'list', FRAME, '')));
+  assert.ok(
+    refusal(box.bridge('cookie', 'store', FRAME, '{"name":"a","value":"1"}')),
+  );
   assert.ok(refusal(box.bridge('storage', 'local', 'get', 'x')));
   assert.ok(refusal(box.bridge('storage', 'session', 'get', 'x')));
   assert.equal(box.bridge('storage', 'local', 'allowed'), false);
@@ -1967,19 +1974,33 @@ test('a frame taken out of the document leaves the list of frames, and lets go o
 
 test("a feature of the top document is no opaque frame's for sharing its `null`", () => {
   const frameOf = (allow: string | null): DomHost => {
-    const host = new DomHost(
+    const seams = { handle: {}, log() {} } as unknown as HostSeams;
+    const shared = new DomShared();
+    const top = new DomHost(
       new Document([]),
-      { handle: {}, log() {} } as unknown as HostSeams,
-      'data:text/html,frame',
-      undefined,
+      seams,
       'data:text/html,top',
+      shared,
     );
     const frame = new Element('iframe', allow ? { allow } : {});
-    host.shared.frameOf.set(host.document, frame);
+    top.document.children.push(frame);
+    frame.parent = top.document;
+    const host = new DomHost(
+      new Document([]),
+      seams,
+      'data:text/html,frame',
+      shared,
+      'data:text/html,top',
+    );
+    shared.frames.set(frame, host.document);
+    shared.frameOf.set(host.document, frame);
     return host;
   };
   assert.equal(frameOf(null).bridge('featureAllowed', 'camera'), false);
-  assert.equal(frameOf('camera').bridge('featureAllowed', 'camera'), true);
+  // `'src'` is the frame's declared origin, an opaque one, which holds no
+  // document: only `*` reaches an opaque origin
+  assert.equal(frameOf('camera').bridge('featureAllowed', 'camera'), false);
+  assert.equal(frameOf('camera *').bridge('featureAllowed', 'camera'), true);
 });
 
 test('a sandbox on a secure page is held to mixed content by its address, which its origin no longer says', async () => {
