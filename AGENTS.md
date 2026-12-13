@@ -13965,6 +13965,21 @@ release behaviour in the config file.
 `bump-minor-pre-major` is what keeps a `feat:` bumping the minor instead of
 jumping to 1.0.0. Stay in 0.x until the API has actually been used.
 
+**The publish checks out the commit release-please tagged, not the one that
+started the run** (`steps.release.outputs.sha`), and refuses to publish a
+`package.json` whose version is not the release's. The two commits differ
+when a release PR is merged while the run for the push before it is still
+going: that run finds the PR merged and makes the release, and its own commit
+carries the old version. v0.62.0 went that way — its run built 0.61.0, npm
+refused it, and the release commit's run found the release made and skipped
+the publish, so a tag stood on GitHub with no package behind it. A release
+left so is published from its tag by hand, through the same workflow, so
+trusted publishing still applies:
+
+```bash
+gh workflow run release-please.yml -f tag=v0.62.0
+```
+
 Two one-time setup steps, neither of which the workflow can do:
 
 1. ~~**The first publish must be manual.**~~ **Done** — `0.1.0` is on the
