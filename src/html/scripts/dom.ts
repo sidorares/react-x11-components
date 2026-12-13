@@ -1744,12 +1744,13 @@ export function installDom(
   class CookieChangeEvent extends Event {
     declare _changed: Any[];
     declare _deleted: Any[];
-    constructor(type: Any, init?: Any) {
+    constructor(type: Any, init: Any = undefined) {
       if (arguments.length < 1) {
         throw new TypeError(
           "Failed to construct 'CookieChangeEvent': 1 argument required, but only 0 present.",
         );
       }
+      // a default makes the dictionary no counted parameter (its length is 1)
       super(type, init);
       keptBy(this, '_changed', cookieList(init?.changed, 'changed'));
       keptBy(this, '_deleted', cookieList(init?.deleted, 'deleted'));
@@ -19488,7 +19489,11 @@ export function installDom(
    *  window's own (`OWN_PER_WINDOW`). Taken at the end of `installDom`. */
   let realmGlobals: [string, Any][] = [];
   /** The globals a frame's window shares that are getters on this one. */
-  const SHARED_GETTERS = new Set(['localStorage', 'sessionStorage']);
+  const SHARED_GETTERS = new Set([
+    'localStorage',
+    'sessionStorage',
+    'cookieStore',
+  ]);
   let realmGetters: [string, () => Any][] = [];
   /** The page's navigator's own members, as they were before any page code
    *  ran, which each frame's navigator has too. Taken with `realmGlobals`. */
@@ -47469,15 +47474,32 @@ export function installDom(
     return false;
   };
   /** `on…` properties for the events a class fires. */
+  /** An interface's event handler attributes, as Web IDL makes an
+   *  attribute: enumerable, its accessors named `get on…` and `set on…`. */
   const handlers = (Class: Any, types: string[]): void => {
     for (const type of types) {
+      // what is none of the interface's is refused (Web IDL 3.7.6)
+      const check = (self: Any): void => {
+        if (!(self instanceof Class)) {
+          throw new TypeError(
+            `Failed to read the 'on${type}' property from '${Class.name}': Illegal invocation`,
+          );
+        }
+      };
+      const get = function (this: Any): Any {
+        check(this);
+        return this._handlers?.[type] ?? null;
+      };
+      const set = function (this: Any, fn: Any) {
+        check(this);
+        setHandler(this, type, typeof fn === 'function' ? fn : null);
+      };
+      Object.defineProperty(get, 'name', { value: `get on${type}` });
+      Object.defineProperty(set, 'name', { value: `set on${type}` });
       Object.defineProperty(Class.prototype, `on${type}`, {
-        get(this: Any): Any {
-          return this._handlers[type] ?? null;
-        },
-        set(this: Any, fn: Any) {
-          setHandler(this, type, typeof fn === 'function' ? fn : null);
-        },
+        get,
+        set,
+        enumerable: true,
         configurable: true,
       });
     }
@@ -49668,20 +49690,75 @@ export function installDom(
   /** What a `CookieInit` a deletion makes says of itself, which no page's
    *  can. */
   const DELETING = Symbol('deleting');
+  /** What a `CookieStore` is made with, which no page has: the interface's
+   *  constructor is illegal (Cookie Store API). */
+  const TOKEN_COOKIES = Symbol('cookie store');
+  /** The cookie stores this realm made, which its operations ask for. */
+  const COOKIE_STORES = new WeakSet<object>();
+  /** The address a realm's `cookieStore` reads and writes the cookies of:
+   *  its creation URL (Cookie Store API, "settings's creation URL"), which a
+   *  `pushState` does not move. */
+  let cookieCreationUrl = '';
+  /** Leading and trailing tabs and spaces, which a cookie's name and value
+   *  are without (Cookie Store API, "normalize"); a byte order mark is no
+   *  white space here, where `trim()` takes it for one. */
+  const cookieNormal = (text: string): string =>
+    text.replace(/^[\t ]+|[\t ]+$/g, '');
+  /** The default path of an address (RFC 6265bis 5.1.4): its path up to its
+   *  last slash, or `/`. */
+  const cookieDefaultPath = (url: string): string => {
+    const path = new URL(url).pathname;
+    if (!path.startsWith('/')) return '/';
+    const last = path.lastIndexOf('/');
+    return last <= 0 ? '/' : path.slice(0, last);
+  };
+  /** A `CookieListItem` (Cookie Store API): a name and a value, and nothing
+   *  else of the cookie. */
+  const cookieItem = (c: Any): Any => ({ name: c.name, value: c.value });
   class CookieStore extends EventTarget {
+    constructor() {
+      // made with a token no page has, which is no declared parameter, so
+      // the interface's length is 0
+      if (arguments[0] !== TOKEN_COOKIES) {
+        throw new TypeError('Illegal constructor');
+      }
+      super();
+      COOKIE_STORES.add(this);
+    }
     get(options?: Any): Promise<Any> {
+      // an options dictionary that names nothing asks for no cookie
+      if (
+        arguments.length === 0 ||
+        (typeof options === 'object' &&
+          options !== null &&
+          options.name === undefined &&
+          options.url === undefined)
+      ) {
+        return Promise.reject(
+          new TypeError(
+            "Failed to execute 'get' on 'CookieStore': Options must not be empty.",
+          ),
+        );
+      }
       return this.getAll(options).then((list: Any[]) => list[0] ?? null);
     }
     getAll(options?: Any): Promise<Any> {
       return new Promise((ok, fail) => {
         let name: string | undefined;
-        let url = str(document.URL);
-        if (typeof options === 'string') name = options;
+        let url = cookieCreationUrl;
+        if (typeof options === 'string') name = cookieNormal(str(options));
         else if (options !== undefined && options !== null) {
-          if (options.name !== undefined) name = str(options.name);
+          if (options.name !== undefined)
+            name = cookieNormal(str(options.name));
           if (options.url !== undefined) {
-            const asked = new URL(str(options.url), url).href.split('#')[0];
-            if (asked !== url.split('#')[0]) {
+            const asked = new URL(str(options.url), url).href;
+            // a window's reads its own address, and a service worker's any
+            // of its origin's, which the page process holds it to again
+            if (
+              workerGlobal
+                ? new URL(asked).origin !== new URL(url).origin
+                : asked.split('#')[0] !== url.split('#')[0]
+            ) {
               fail(new TypeError("The URL must be the document's own."));
               return;
             }
@@ -49694,28 +49771,43 @@ export function installDom(
           url,
           name === undefined ? '' : JSON.stringify(name),
         );
-        const found = JSON.parse(str(list) || '[]');
+        const found = (JSON.parse(str(list) || '[]') as Any[]).map(cookieItem);
         cookieTask(() => ok(found));
       });
     }
     set(nameOrInit: Any, value?: Any): Promise<void> {
+      if (arguments.length === 0) {
+        return Promise.reject(
+          new TypeError(
+            "Failed to execute 'set' on 'CookieStore': 1 argument required, but only 0 present.",
+          ),
+        );
+      }
       return new Promise((ok, fail) => {
         const init =
           typeof nameOrInit === 'object' && nameOrInit !== null
             ? nameOrInit
             : { name: nameOrInit, value };
-        // each without the tabs and spaces around it (Cookie Store API,
-        // "normalize")
-        const trim = (text: string): string =>
-          text.replace(/^[\t ]+|[\t ]+$/g, '');
-        const name = trim(str(init.name ?? ''));
-        const v = trim(str(init.value ?? ''));
-        const host = new URL(str(document.URL)).hostname;
+        const name = cookieNormal(str(init.name ?? ''));
+        const v = cookieNormal(str(init.value ?? ''));
+        const url = cookieCreationUrl;
+        const host = new URL(url).hostname;
+        // the host parser's: ASCII in lower case, so a domain written in
+        // other letters is the host's
         const domain =
           init.domain === undefined || init.domain === null
             ? null
-            : str(init.domain);
-        const path = init.path === undefined ? '/' : str(init.path);
+            : str(init.domain).toLowerCase();
+        const written = init.path === undefined ? '/' : str(init.path);
+        const path = written === '' ? cookieDefaultPath(url) : written;
+        const maxAge =
+          init.maxAge === undefined || init.maxAge === null
+            ? null
+            : Number(init.maxAge);
+        const given =
+          init.expires === undefined || init.expires === null
+            ? null
+            : Number(init.expires);
         const bad = /[;\u0000-\u0008\u000a-\u001f\u007f]/;
         const why =
           bad.test(name) || bad.test(v)
@@ -49724,13 +49816,13 @@ export function installDom(
               ? "A cookie's name takes no '='."
               : !name && v.includes('=')
                 ? "A cookie with no name takes no '=' in its value."
-                : !name && /^__(secure|host|http)-/i.test(v)
+                : !name && /^__(secure|host|http|hosthttp)-/i.test(v)
                   ? 'A cookie with no name cannot look like a prefixed one.'
                   : /^__(host-)?http-/i.test(name)
                     ? "An __Http- cookie is HTTP's to set, and no script's."
                     : !name && !v && !init[DELETING]
                       ? 'A cookie needs a name or a value.'
-                      : name.length + v.length > 4096
+                      : utf8Bytes(name).length + utf8Bytes(v).length > 4096
                         ? 'The cookie is too large.'
                         : domain !== null &&
                             (domain.startsWith('.') ||
@@ -49744,25 +49836,35 @@ export function installDom(
                               ? "A __Host- cookie's path is '/'."
                               : !path.startsWith('/') || path.length > 1024
                                 ? "A cookie's path starts with '/'."
-                                : null;
+                                : maxAge !== null && given !== null
+                                  ? 'A cookie takes maxAge or expires, not both.'
+                                  : null;
         if (why) {
           fail(new TypeError(why));
           return;
         }
-        const expires =
-          init.expires === undefined || init.expires === null
-            ? null
-            : Number(init.expires);
+        // a max age of no more than nothing deletes it, as `Max-Age` does
+        const expires = maxAge !== null ? Date.now() + maxAge * 1000 : given;
         const sameSite = str(init.sameSite ?? 'strict');
         if (!['strict', 'lax', 'none'].includes(sameSite)) {
           fail(new TypeError(`'${sameSite}' is not a SameSite value.`));
           return;
         }
+        // a deletion of the cookie of no name goes as one of some value, or
+        // it would be no cookie at all to the jar
+        const sent = init[DELETING] && !name && !v ? 'deleted' : v;
         const stored = call(
           'cookie',
           'store',
-          str(document.URL),
-          JSON.stringify({ name, value: v, expires, domain, path, sameSite }),
+          url,
+          JSON.stringify({
+            name,
+            value: sent,
+            expires,
+            domain,
+            path,
+            sameSite,
+          }),
         );
         // a deletion is done whether or not there was a cookie to delete
         if (stored === true || (expires !== null && expires <= Date.now())) {
@@ -49772,7 +49874,20 @@ export function installDom(
         }
       });
     }
-    delete(options: Any): Promise<void> {
+    delete(options?: Any): Promise<void> {
+      // a name is required, positional or in the options (Web IDL)
+      if (
+        arguments.length === 0 ||
+        (typeof options === 'object' &&
+          options !== null &&
+          options.name === undefined)
+      ) {
+        return Promise.reject(
+          new TypeError(
+            "Failed to execute 'delete' on 'CookieStore': A name is required.",
+          ),
+        );
+      }
       const init =
         typeof options === 'object' && options !== null
           ? options
@@ -49790,6 +49905,34 @@ export function installDom(
     }
   }
   handlers(CookieStore, ['change']);
+  // the operations enumerable, with the IDL's lengths: an overload set's
+  // least (Web IDL 3.7.7)
+  for (const [name, length] of [
+    ['get', 0],
+    ['getAll', 0],
+    ['set', 1],
+    ['delete', 1],
+  ] as Array<[string, number]>) {
+    const proto = CookieStore.prototype as Any;
+    const d = Object.getOwnPropertyDescriptor(proto, name)!;
+    const run = d.value;
+    // each refuses what is no cookie store, as a rejection (Web IDL 3.7.7,
+    // an operation returning a promise)
+    const op = {
+      [name](this: Any, ...args: Any[]): Any {
+        if (!COOKIE_STORES.has(this)) {
+          return Promise.reject(
+            new TypeError(
+              `Failed to execute '${name}' on 'CookieStore': Illegal invocation`,
+            ),
+          );
+        }
+        return run.apply(this, args);
+      },
+    }[name];
+    Object.defineProperty(op, 'length', { value: length });
+    Object.defineProperty(proto, name, { ...d, value: op, enumerable: true });
+  }
   idlAttributes(CookieChangeEvent);
   /** This realm's `cookieStore`, which `__cookieChange` is told at. */
   let cookieStoreOf: Any = null;
@@ -61319,7 +61462,8 @@ export function installDom(
       name !== 'isSecureContext' &&
       name !== 'crossOriginIsolated' &&
       name !== 'localStorage' &&
-      name !== 'sessionStorage';
+      name !== 'sessionStorage' &&
+      name !== 'cookieStore';
     Object.defineProperty(G, name, {
       get,
       ...(replaceable && {
@@ -62566,11 +62710,13 @@ export function installDom(
         /^(localhost|127\.\d+\.\d+\.\d+|\[::1\])$/.test(here.hostname) ||
         here.hostname.endsWith('.localhost'))
     ) {
-      cookieStoreOf = new CookieStore();
-      define('cookieStore', cookieStoreOf);
+      cookieStoreOf = new (CookieStore as Any)(TOKEN_COOKIES);
+      cookieCreationUrl = str(document.URL);
+      // an attribute of the global, `[SameObject]`, with no setter
+      getter('cookieStore', () => cookieStoreOf);
       // its `change` events, for what this document can read from its
       // creation URL (`DomHost._cookie`'s `watch`)
-      call('cookie', 'watch', str(document.URL));
+      call('cookie', 'watch', cookieCreationUrl);
     }
   }
   const localArea = storage('local');

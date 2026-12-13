@@ -8557,6 +8557,11 @@ connection meets that first.
   task that settles its own write's promise. **Anything new that changes a
   jar's cookies tells its listeners through `_tell`, with what went
   apart**, and a cookie set again as it was is no change.
+  `cookieStore` reads and writes its realm's creation URL
+  (`cookieCreationUrl`), which no `pushState` moves, as `document.cookie`
+  reads the address the document is at now; and a `CookieListItem` is a
+  name and a value and nothing else of the cookie. A sandbox's is refused at
+  the host as its `document.cookie` is.
 - **Storage access is the host's to grant** (`DomHost._storageAccess`,
   Storage Access API 3.2): `hasStorageAccess()` and `requestStorageAccess()`
   ask it, and the realm only settles their promises. A top-level or
