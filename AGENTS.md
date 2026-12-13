@@ -5150,6 +5150,12 @@ what submits holds its wrapper or the proxy over it), the last held going as
 it ends: so a `submit()` in a click handler gives way to the button's own
 whatever frame each is aimed at. **Anything new that submits a form goes
 through `submitForm`'s `go`**, or a listener's submission is not held.
+A `javascript:` action is planned as any is, its URL as written, GET or
+POST, and goes through `navigateTo` as a link's does, so its script runs in
+the form's document under its Trusted Types and CSP checks: handed to the
+host, it ran nowhere. A link or a form whose target is its own window's
+name is aimed at `_self` (`namesOwnNavigable`, HTML 7.3.1.7): taken for
+another window, its `javascript:` URL went past those checks.
 
 **What happens to a document is told before what it does**
 (`onDomEvent`, `dom-events.ts`), and a host's `false` stops it — the seam a
@@ -5374,6 +5380,14 @@ user and not for a script, as at a link's edge, the command is told it was
 typed (`execCommand`'s third argument), and `editing/run`, which is a
 script's, keeps the specification's answer. One step of the reference threw (an end block taken for its own
 parent) and is put right where it stands.
+A run of white space made canonical is the browsers' sequence, not the
+reference's (`canonicalSpaceSequence`): a no-break space first, alternating,
+and one last where a line ends or the count is odd. `editing/data` takes
+either, but under `white-space: nowrap`, which keeps the reference's, as
+Chromium does. The reference's sequence held at a split and the browsers'
+does not, so `insertParagraph` makes the end of the block it split canonical
+again: **anything new that splits a canonical run where a line ends does
+the same**, or the block ends in a space that collapses.
 
 **A selection is its document's, and a range in a shadow tree of that
 document is one of its ranges** (`Selection._doc`, `_holds`, `selectionOf`,
@@ -8120,8 +8134,11 @@ host tells it what moved (`__wsOpen`, `__wsMessage`, `__wsSent`,
 bytes wait (`bufferedAmount()`), not when they go, so `SendWatch` asks it a
 task after a send and while some wait. **A seam's `failed` is the page's
 `error` and `close` of 1006**, every failure alike, and anything new the
-host refuses — a bad port, mixed content, `connect-src` — goes through
-`_fail`, before the seam is asked. **A seam that answers while it is
+host refuses — a bad port, `connect-src`, mixed content — goes through
+`_fail`, before the seam is asked, the policy before Mixed Content, as every
+engine asks it: WPT's Trusted Types tests end their waits on a `ws:`
+endpoint `connect-src 'none'` refuses, from secure pages and workers, and
+took no violation for mixed content. **A seam that answers while it is
 asked is told a task later** (`PageSockets._tell`, `_inOp`), or the page
 hears `open` inside the constructor that has not returned. A worker's
 sockets cross its thread as a `SocketProxy` and a `SocketRelay`
@@ -8312,6 +8329,10 @@ connection meets that first.
   its track is silent with nothing failing. A node is kept by what it is
   connected to (`inputs`), never by its context, since a page makes one a
   note.
+  A context is its document's: a frame window's own constructor notes the
+  document it was made for (`constructingIn`), and **anything new a context
+  is asked checks `live` first**, which closes a context whose document is
+  no longer fully active and says so to nobody.
 - **WebCodecs' data is bytes in the page's realm, and a frame's bytes are a
   resource its clones share** (`webcodecs.ts`): `VideoFrame`, `AudioData`
   and the chunks validate, lay out, convert and copy themselves there, with
@@ -8336,19 +8357,25 @@ connection meets that first.
   message queue, its queue size, `dequeue`, flushes and resets are the
   realm's, in the specification's order, and what it codes "in parallel"
   is asked of the host by the codec's number and told back through
-  `__codec`. Four things are load-bearing. **A codec runs one control
+  `__codec`. Five things are load-bearing. **A codec runs one control
   message at a time** (`busy`): what is queued waits for the one before it
   to finish coding, and the queue size falls as each starts. **An output
   is told a task each, to the epoch it was coded in**: a reset, a close and
   a configure move the epoch, and an output of an earlier one is dropped
   where it lands, or a page that resets in its output callback hears the
   rest. **A WebCodecs codec sits on the codecs' thread** a call codes on,
-  opened with its configuration (`web-audio-decoder`,
-  `web-video-decoder`), and a flush tells
-  libavcodec its input ended, so the next input after it opens a codec of
-  its own. And **the host reads the config again** (`configOf`): the
-  realm's JSON is a page's to forge, so nothing the host opens a codec
-  with is taken from it unchecked.
+  opened with its configuration (`web-audio-decoder`, `web-video-decoder`,
+  `web-video-encoder`), and a page holds the thread while it has a codec
+  and a few seconds after (`holdCodecThread`), or a page that makes one
+  codec after another loads libav.js for each. A flush tells libavcodec
+  its input ended, so the next input after it opens a codec of its own.
+  **The host reads the config again** (`configOf`): the realm's JSON is a
+  page's to forge, so nothing the host opens a codec with is taken from it
+  unchecked, and a frame an encoder is handed is made a picture on the
+  host (`encoder-picture.ts`), out of the page's time and out of its
+  reach. And **libvpx is opened with a time base of the frame rate**: it
+  reads its frame rate off the time base until it has seen two pictures,
+  and at 1/90000 its first key frame came out at its coarsest quantizer.
 - **`MediaSource` streams fragmented MP4 to the platform's player, and holds
   a clip of VP9 for it** (`mse.ts`, `feeds.ts`, `clips.ts`). What plays a
   page's media is a player that opens a URL and is handed no bytes, so what a
@@ -8548,6 +8575,11 @@ connection meets that first.
   task that settles its own write's promise. **Anything new that changes a
   jar's cookies tells its listeners through `_tell`, with what went
   apart**, and a cookie set again as it was is no change.
+  `cookieStore` reads and writes its realm's creation URL
+  (`cookieCreationUrl`), which no `pushState` moves, as `document.cookie`
+  reads the address the document is at now; and a `CookieListItem` is a
+  name and a value and nothing else of the cookie. A sandbox's is refused at
+  the host as its `document.cookie` is.
 - **Storage access is the host's to grant** (`DomHost._storageAccess`,
   Storage Access API 3.2): `hasStorageAccess()` and `requestStorageAccess()`
   ask it, and the realm only settles their promises. A top-level or

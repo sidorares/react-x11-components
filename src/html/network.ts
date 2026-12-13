@@ -179,7 +179,7 @@ declare const ReadableStream: new (source: {
 }) => object;
 declare const TextDecoder: new (
   label?: string,
-  options?: { fatal?: boolean },
+  options?: { fatal?: boolean; ignoreBOM?: boolean },
 ) => {
   decode(bytes: Uint8Array): string;
 };
@@ -3430,7 +3430,11 @@ function utf8Field(field: string): string {
   const bytes = new Uint8Array(field.length);
   for (let i = 0; i < field.length; i += 1) bytes[i] = field.charCodeAt(i);
   try {
-    return new TextDecoder('utf-8', { fatal: true }).decode(bytes);
+    // a byte order mark a field starts with is the name's first character,
+    // which a decoder takes off unless told to keep it
+    return new TextDecoder('utf-8', { fatal: true, ignoreBOM: true }).decode(
+      bytes,
+    );
   } catch {
     return field;
   }

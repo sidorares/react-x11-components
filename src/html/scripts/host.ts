@@ -22154,12 +22154,11 @@ export class DomHost {
         ? given
         : (this.creator ?? this.url)
       : given;
-    if (
-      this.sandbox & SB_ORIGIN &&
-      op !== 'list' &&
-      op !== 'store' &&
-      op !== 'watch'
-    ) {
+    // a sandbox's `cookieStore` is refused as its `document.cookie` is
+    // (Cookie Store API: an opaque origin's promises reject with a
+    // `SecurityError`); only the watch its realm sets up as it starts is
+    // answered, with nothing
+    if (this.sandbox & SB_ORIGIN && op !== 'watch') {
       throw new DomError(
         'SecurityError',
         "The document is sandboxed and lacks the 'allow-same-origin' flag.",

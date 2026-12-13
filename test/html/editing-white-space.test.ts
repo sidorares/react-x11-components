@@ -112,3 +112,40 @@ test('a selection’s offset in a processing instruction counts its data, and se
   );
   assert.deepEqual(out, [3, 0, 0]);
 });
+
+test('a run of white space an edit makes canonical is the browsers’ sequence, and white-space: nowrap keeps the reference’s', async () => {
+  const out = await inPage(
+    `function typed(html, offset, command, value) {
+       host.innerHTML = html;
+       var text = host.firstChild;
+       while (text.nodeType != 3) text = text.firstChild;
+       getSelection().collapse(text, offset);
+       document.execCommand(command || 'insertText', false, value === undefined ? ' ' : value);
+       return host.innerHTML;
+     }
+     var out = [
+       typed('ab', 1),
+       typed('a b', 2),
+       typed('a&nbsp; b', 3),
+       typed('a&nbsp; &nbsp;b', 4),
+       typed('a&nbsp;', 2),
+       typed('<div>a&nbsp;&nbsp;&nbsp; b</div>', 3, 'insertParagraph', ''),
+     ];
+     host.style.whiteSpace = 'nowrap';
+     out.push(typed('a&nbsp;', 2));
+     return out;`,
+  );
+  assert.deepEqual(out, [
+    'a b',
+    // a no-break space first, alternating
+    'a&nbsp; b',
+    'a&nbsp; &nbsp;b',
+    'a&nbsp; &nbsp; b',
+    // and one last where the line ends
+    'a&nbsp;&nbsp;',
+    // the run a split leaves at a block's end, made canonical again
+    '<div>a&nbsp;&nbsp;</div><div>&nbsp; b</div>',
+    // under nowrap, the reference's, as Chromium has it
+    'a &nbsp;',
+  ]);
+});

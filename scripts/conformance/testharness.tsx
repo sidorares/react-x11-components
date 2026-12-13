@@ -1381,7 +1381,10 @@ function associatedCookies(
       name: c.name,
       value: c.value,
       path: c.path,
-      domain: c.hostOnly ? c.domain : `.${c.domain}`,
+      // the cookie's domain as it is kept (WebDriver's serialized cookie),
+      // a domain cookie's as much as a host-only one's, with no dot before
+      // it: cookieListItem_attributes reads it so
+      domain: c.domain,
       secure: c.secure,
       httpOnly: c.httpOnly,
       ...(c.expires !== null && { expiry: Math.floor(c.expires / 1000) }),
