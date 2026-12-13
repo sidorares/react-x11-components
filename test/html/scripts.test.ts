@@ -5871,6 +5871,55 @@ test('a BroadcastChannel reaches the other channels of its name, a frame among t
   });
 });
 
+test("a worker's BroadcastChannels are its page's: each hears what the other posts, a worker that closed posts nothing, and another name and an opaque origin hear neither", async () => {
+  // a worker's thread had channels of its own, so a page and its worker
+  // never heard each other
+  const doc = await hosted(
+    '<p id="out"></p><script>' +
+      'var code = function (name) {' +
+      '  var c = new BroadcastChannel("x");' +
+      '  c.onmessage = function (e) {' +
+      '    if (e.data === "close") { close(); c.postMessage(name + " after close"); postMessage("closed"); return; }' +
+      '    c.postMessage(name + " echo " + e.data + " " + e.origin);' +
+      '  };' +
+      '  postMessage("ready");' +
+      '};' +
+      'function start(name) { return new Worker(URL.createObjectURL(new Blob(["(" + code + ")(" + JSON.stringify(name) + ")"], { type: "application/javascript" }))); }' +
+      'var heard = [];' +
+      'var c = new BroadcastChannel("x");' +
+      'var y = new BroadcastChannel("y");' +
+      'y.onmessage = function () { heard.push("y heard"); };' +
+      // the escape: a data: worker's origin is opaque, so its channel of
+      // the same name is none of the page's, either way
+      'var opaque = new Worker("data:application/javascript," + encodeURIComponent(' +
+      "  \"var c = new BroadcastChannel('x'); c.onmessage = function (e) { postMessage('opaque heard ' + e.data); };\" +" +
+      "  \"c.postMessage('opaque post'); postMessage('ready');\"));" +
+      'var first;' +
+      'opaque.onmessage = function (e) {' +
+      '  if (e.data !== "ready") { heard.push(e.data); return; }' +
+      '  first = start("first");' +
+      '  first.onmessage = heardFirst;' +
+      '};' +
+      'function heardFirst(e) {' +
+      '  if (e.data === "ready") c.postMessage("hi");' +
+      // what the first posted after it closed would have come before what
+      // a worker started after it posts
+      '  if (e.data === "closed") start("second").onmessage = function (e) { if (e.data === "ready") c.postMessage("hi"); };' +
+      '}' +
+      'c.onmessage = function (e) {' +
+      '  heard.push(e.data);' +
+      '  if (e.data.indexOf("first echo") === 0) c.postMessage("close");' +
+      '  if (e.data.indexOf("second echo") === 0) document.getElementById("out").textContent = heard.join("|");' +
+      '};' +
+      '</script>',
+  );
+  assert.equal(
+    await settled(doc, 'out', (t) => t !== '', 15000),
+    'first echo hi https://example.test|second echo hi https://example.test',
+    doc.logs.join('\n'),
+  );
+});
+
 test("a worker's navigator.locks are its page's: the two contend for one lock, and each reads what the other holds", async () => {
   // a worker's thread had a table of its own, so a page and its worker
   // could both hold one exclusive lock

@@ -1585,6 +1585,17 @@ export interface HostSeams {
     exclusive: boolean,
     flags: string,
   ): Primitive;
+  /** A `BroadcastChannel` op where this realm's channels are another
+   *  thread's: a worker's, whose page process holds every channel of the
+   *  process (`page-channels.ts`), so a worker's meet its page's, its
+   *  frames' and its other workers'. What another posts comes back as
+   *  `__bcMessage`. `key` is the channel's origin and name. */
+  broadcast?(
+    op: 'open' | 'post' | 'close',
+    id: number,
+    key: string,
+    message: string,
+  ): void;
   userAgent: string;
   language: string;
   /** The label of the encoding the host decoded the document from. */
@@ -12859,12 +12870,17 @@ export class DomHost {
         const key = `${this.originless ? this._token : this._origin()} ${text(b)}`;
         const end = { id: Number(a), tell: this._channelTold };
         this._channels.set(Number(a), { key, end });
-        openChannel(key, end);
+        // a worker's channels are its page process's (`HostSeams.broadcast`)
+        if (this._seams.broadcast)
+          this._seams.broadcast('open', end.id, key, '');
+        else openChannel(key, end);
         return null;
       }
       case 'bcPost': {
         const channel = this._channels.get(Number(a));
-        if (channel) {
+        if (channel && this._seams.broadcast) {
+          this._seams.broadcast('post', channel.end.id, channel.key, text(b));
+        } else if (channel) {
           postChannel(channel.key, channel.end, text(b), (fn) =>
             setTimeout(fn, 0),
           );
@@ -12873,7 +12889,9 @@ export class DomHost {
       }
       case 'bcClose': {
         const channel = this._channels.get(Number(a));
-        if (channel) closeChannel(channel.key, channel.end);
+        if (channel && this._seams.broadcast) {
+          this._seams.broadcast('close', channel.end.id, channel.key, '');
+        } else if (channel) closeChannel(channel.key, channel.end);
         this._channels.delete(Number(a));
         return null;
       }
