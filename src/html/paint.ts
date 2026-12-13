@@ -9065,8 +9065,10 @@ function paintShadows(
           { x, y, width, height },
         );
       // what of the shadow falls under the box is not drawn
-      if (covered || !ctx.clip || !ctx.rect || !ctx.save) cast();
-      else {
+      if (!ctx.clip || !ctx.rect || !ctx.save) cast();
+      else if (covered) {
+        castAround(ctx, x, y, width, height, reach, own, cast);
+      } else {
         castOutside(
           ctx,
           {
@@ -9256,6 +9258,76 @@ function castOutside(
     ctx.clip!();
     ctx.setTransform(m.a, m.b, m.c, m.d, m.e, m.f);
     if (i === 4) outline();
+    cast();
+    ctx.restore!();
+  }
+}
+
+/**
+ * `cast`, an outer shadow, drawn in the bands around `own`, the box it is
+ * cast from, where the box hides what falls under it: what it hides is not
+ * drawn and painted over. The box less its corners' radii, rounded in to
+ * whole pixels of the surface, is left out, so nothing a pixel of its edge
+ * or a corner lets through is; each band is clipped to a rectangle, which
+ * is no mask. Drawn whole, a shadow under TodoMVC's app was its full area
+ * again under the app at every paint, 43% of what its shadows drew.
+ */
+function castAround(
+  ctx: PaintContext,
+  x: number,
+  y: number,
+  width: number,
+  height: number,
+  reach: number,
+  own: { rect: Rect; corners: Corners } | null,
+  cast: () => void,
+): void {
+  const m = ctx.getTransform?.();
+  if (
+    !own ||
+    !m ||
+    !ctx.setTransform ||
+    m.b !== 0 ||
+    m.c !== 0 ||
+    !(m.a > 0 && m.d > 0)
+  ) {
+    cast();
+    return;
+  }
+  const bx = x - reach - 1;
+  const by = y - reach - 1;
+  const x0 = Math.floor(m.a * bx + m.e);
+  const y0 = Math.floor(m.d * by + m.f);
+  const x1 = Math.ceil(m.a * (bx + width + 2 * reach + 2) + m.e);
+  const y1 = Math.ceil(m.d * (by + height + 2 * reach + 2) + m.f);
+  const r = own.rect;
+  const c = own.corners;
+  const radius = Math.max(...c.x, ...c.y);
+  const clampX = (v: number) => Math.min(x1, Math.max(x0, v));
+  const clampY = (v: number) => Math.min(y1, Math.max(y0, v));
+  const hx0 = clampX(Math.ceil(m.a * (r.x + radius) + m.e));
+  const hy0 = clampY(Math.ceil(m.d * (r.y + radius) + m.f));
+  const hx1 = clampX(Math.floor(m.a * (r.x + r.width - radius) + m.e));
+  const hy1 = clampY(Math.floor(m.d * (r.y + r.height - radius) + m.f));
+  if (!(hx1 > hx0 && hy1 > hy0)) {
+    cast();
+    return;
+  }
+  // above, below, to the left and to the right of what the box hides
+  const parts: [number, number, number, number][] = [
+    [x0, y0, x1, hy0],
+    [x0, hy1, x1, y1],
+    [x0, hy0, hx0, hy1],
+    [hx1, hy0, x1, hy1],
+  ];
+  for (const [px0, py0, px1, py1] of parts) {
+    if (!(px1 > px0 && py1 > py0)) continue;
+    ctx.save!();
+    ctx.setTransform(1, 0, 0, 1, 0, 0);
+    ctx.beginPath!();
+    ctx.rect!(px0, py0, px1 - px0, py1 - py0);
+    ctx.clip!();
+    ctx.setTransform(m.a, m.b, m.c, m.d, m.e, m.f);
     cast();
     ctx.restore!();
   }
