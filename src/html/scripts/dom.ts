@@ -43810,7 +43810,8 @@ export function installDom(
       if (wire !== undefined) return { i: index, t: 'Q', w: wire };
       const stream = streamsOut.get(v);
       if (stream) {
-        return { i: index, t: 'W', k: stream.out.kind, w: stream.wires };
+        // 'ST', since an encoded frame is 'W' (a tag is one kind's alone)
+        return { i: index, t: 'ST', k: stream.out.kind, w: stream.wires };
       }
       const track = trackOut.get(v);
       if (track) {
@@ -44110,7 +44111,7 @@ export function installDom(
           // a port the message transferred, made as the message arrived
           out = byWire.get(str(v.w)) ?? null;
           break;
-        case 'W': {
+        case 'ST': {
           // a stream it transferred, made here over the ports it went as
           const ports = (Array.isArray(v.w) ? v.w : []).map((w: Any) =>
             byWire.get(str(w)),
