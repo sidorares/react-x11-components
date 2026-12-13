@@ -1605,10 +1605,17 @@ export default function Page(props: PageProps): ReactElement {
   );
   const asked = useRef(0);
   const permissionsHeard = useRef(new Set<(name: string) => void>());
+  // a permission of a pair of sites, `storage-access`, is kept, and asked
+  // about, as the frame's origin in the page's: by its origin alone, the
+  // user's yes to a widget in one page was a yes to it in every page
+  const pairedOrigin = (name: string, origin: string, topLevel?: string) =>
+    topLevel && name === 'storage-access' ? `${origin} in ${topLevel}` : origin;
   const pagePermissions = useRef<HtmlPermissions>({
-    state: sitePermission,
-    request: (name, origin) =>
+    state: (name, origin, topLevel) =>
+      sitePermission(name, pairedOrigin(name, origin, topLevel)),
+    request: (name, embedded, topLevel) =>
       new Promise((resolve) => {
+        const origin = pairedOrigin(name, embedded, topLevel);
         if (FAKE_MEDIA_UI && MEDIA_PERMISSIONS.has(name)) {
           if (sitePermission(name, origin) === 'prompt') {
             unkeptPermissions.set(`${origin} ${name}`, 'granted');

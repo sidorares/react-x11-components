@@ -33518,6 +33518,55 @@ export function installDom(
         call('hasFocus', this === document ? undefined : this._id) === true
       );
     }
+    /** Storage Access API 3.2: whether this document has access to its
+     *  unpartitioned cookies, as the host decides (`DomHost._storageAccess`),
+     *  answered in a task. */
+    hasStorageAccess(): Any {
+      if (!(this instanceof Document)) {
+        return Promise.reject(new TypeError('Illegal invocation'));
+      }
+      return new Promise((ok, fail) => {
+        const answer = call('storageAccess', 'has', this._id, 0);
+        if (answer === 'invalid') {
+          fail(
+            new DOMException(
+              'The document is not fully active.',
+              'InvalidStateError',
+            ),
+          );
+          return;
+        }
+        setTimer(() => ok(answer === true), 0, [], false);
+      });
+    }
+    /** Storage Access API 3.2: ask for that access. The host grants it to a
+     *  top-level or same-site document, to one the user granted the
+     *  `storage-access` permission to, and asks the user, behind a press
+     *  of theirs, where it is still a question. A refusal spends the
+     *  user's activation. */
+    requestStorageAccess(): Any {
+      if (!(this instanceof Document)) {
+        return Promise.reject(new TypeError('Illegal invocation'));
+      }
+      return new Promise((ok, fail) => {
+        const ask = ++storageAccessSeq;
+        const answer = call('storageAccess', 'request', this._id, ask);
+        if (answer === 'invalid') {
+          fail(
+            new DOMException(
+              'The document is not fully active.',
+              'InvalidStateError',
+            ),
+          );
+          return;
+        }
+        if (answer === 'asking') {
+          storageAccessAsks.set(ask, { ok, fail });
+          return;
+        }
+        storageAccessSettle({ ok, fail }, answer === 'granted');
+      });
+    }
     /** HTML 6.8.2: the whole document an editing host, its root element
      *  the host. Turned on, the selection goes to the document's start. */
     _designMode = false;
@@ -34364,6 +34413,7 @@ export function installDom(
           'allow-presentation',
           'allow-same-origin',
           'allow-scripts',
+          'allow-storage-access-by-user-activation',
           'allow-top-navigation',
           'allow-top-navigation-by-user-activation',
           'allow-top-navigation-to-custom-protocols',
@@ -36908,7 +36958,14 @@ export function installDom(
     Object.defineProperty(G, name, windowHandler(type));
     windowHandlerTypes.add(type);
   }
-  for (const name of ['pointerLockElement', 'exitPointerLock']) {
+  for (const name of [
+    'pointerLockElement',
+    'exitPointerLock',
+    // Storage Access API's operations (3.2), enumerable as Web IDL has
+    // them (3.7.7)
+    'hasStorageAccess',
+    'requestStorageAccess',
+  ]) {
     Object.defineProperty(Document.prototype, name, { enumerable: true });
   }
   handlerProperty(Document.prototype, 'readystatechange');
@@ -56700,6 +56757,38 @@ export function installDom(
     call('activationConsumed');
   };
 
+  /** `requestStorageAccess()`s the user is being asked about, by number. */
+  let storageAccessSeq = 0;
+  const storageAccessAsks = new Map<
+    number,
+    { ok: (v?: Any) => void; fail: (e: Any) => void }
+  >();
+  /** A request's answer, in a task: a refusal spends the user's activation
+   *  (Storage Access API 3.2, "process permission state"). */
+  const storageAccessSettle = (
+    ask: { ok: (v?: Any) => void; fail: (e: Any) => void },
+    granted: boolean,
+  ): void => {
+    setTimer(
+      () => {
+        if (granted) {
+          ask.ok(undefined);
+          return;
+        }
+        consumeActivation();
+        ask.fail(
+          new DOMException(
+            'Access to storage is not allowed.',
+            'NotAllowedError',
+          ),
+        );
+      },
+      0,
+      [],
+      false,
+    );
+  };
+
   /** A document and the documents its frames hold in this realm, each with
    *  where its window hears events, a parent before its frames: a frame
    *  with a realm of its own unloads in it, a frame's initial `about:blank`
@@ -62354,6 +62443,9 @@ export function installDom(
     WritableStream,
     WritableStreamDefaultWriter,
     idbUsage: () => idbUsage(),
+    task: (fn: () => void) => {
+      setTimer(fn, 0, [], false);
+    },
   });
   storageHandles = STORAGE.handles;
   /** Whether this realm has the file system's interfaces now, where
@@ -66125,6 +66217,16 @@ export function installDom(
   entry('__rendering', () => {
     renderingOwed = true;
     wantFrame();
+    return true;
+  });
+
+  // what the user said of a `requestStorageAccess()` they were asked about
+  entry('__storageAccess', () => {
+    const [ask, state] = input();
+    const waiting = storageAccessAsks.get(Number(ask));
+    if (!waiting) return true;
+    storageAccessAsks.delete(Number(ask));
+    storageAccessSettle(waiting, state === 'granted');
     return true;
   });
 
