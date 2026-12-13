@@ -6001,6 +6001,10 @@ document, whose selection Ctrl+A and Ctrl+C belong to, and a click on a
 link follows it. A press on what has the focus leaves it there, whether it
 had it before or a page's `mousedown` just gave it, as a page that focuses a
 button itself expects of the browsers that focus none on a click.
+A press in a shadow host whose root delegates its focus, and a click on its
+label, focus what in it has the focus already, else its focus delegate,
+whatever the host's own `tabindex`, and `blur()` on such a host blurs what in
+its shadow tree has the focus.
 Tab after a press goes on from where it landed, as from a
 link pressed or from text between links, which is HTML's sequential focus
 navigation starting point (6.6.4).

@@ -902,7 +902,9 @@ export function useForms(options: FormsOptions): Forms {
     } else if (type === 'file') {
       click(control, {}, () => pickFiles(control));
     } else if (fire('click', control, { detail: 1 })) {
-      widgets.focus(control);
+      // a host whose root delegates its focus, a form-associated custom
+      // element's among them, is focused through its focus delegate
+      widgets.focus(view.current?.focusDelegate(control) ?? control);
     }
   };
 
