@@ -18028,8 +18028,12 @@ export class DomHost {
                       : { body: null, bytes: post.body }),
                   }
                 : { url: src, method: 'GET', headers: [], body: null }),
-              // a nested navigation, which says what holds it
+              // a nested navigation, which says what holds it, and carries
+              // the cookies of wherever it goes (Fetch 4.2, a navigation
+              // request's credentials mode is `include`): left `same-origin`,
+              // a frame of another origin was fetched with none
               mode: 'navigate',
+              credentials: 'include',
               destination: frameDestination(frame),
               referrer,
               // which each redirect works it out again under
