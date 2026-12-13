@@ -216,7 +216,7 @@ export function installCsp(deps: CspDeps) {
   // violation, its body a plain object of CSPViolationReportBody's members,
   // handed to each observer that takes its type in a task after it was
   // queued, with what else was queued for it by then. The realm keeps the
-  // last 100 for an observer that asks for what came before it.
+  // last 100 of each type for an observer that asks for what came before it.
   const TOKEN = Object.freeze(Object.create(null));
   const REPORTS = new WeakMap<object, Any>();
   class Report {
@@ -270,8 +270,17 @@ export function installCsp(deps: CspDeps) {
   const queueReport = (type: string, url: string, body: Any): void => {
     const report = new Report(TOKEN);
     REPORTS.set(report, { type, url, body });
+    // a hundred of each type (Reporting API 1, "queue a report", step 7):
+    // a flood of one type pushes out none of another
     BUFFER.push(report);
-    if (BUFFER.length > 100) BUFFER.shift();
+    let same = 0;
+    for (const kept of BUFFER) if (REPORTS.get(kept).type === type) same += 1;
+    if (same > 100) {
+      BUFFER.splice(
+        BUFFER.findIndex((kept) => REPORTS.get(kept).type === type),
+        1,
+      );
+    }
     for (const o of observing) {
       if (!takes(o, report)) continue;
       o.queue.push(report);
@@ -545,6 +554,9 @@ export function installCsp(deps: CspDeps) {
   return {
     interfaces: { SecurityPolicyViolationEvent, Report, ReportingObserver },
     compiles,
+    /** A report every observer of the realm's that takes its type hears
+     *  (Reporting API 1, "queue a report"), its body a plain object. */
+    queueReport,
     violation,
     policyChanged,
     ensureWasm,

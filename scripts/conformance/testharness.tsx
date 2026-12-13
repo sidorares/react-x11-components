@@ -1106,6 +1106,15 @@ async function driver(what: string, body: string | null): Promise<string> {
     current?.cookies.clear();
     return '{}';
   }
+  if (what === 'report') {
+    const { message } = JSON.parse(body ?? '{}') as { message?: string };
+    // a driver is across a socket, and a page's next microtask is before it
+    await wait(0);
+    if (!handle?.generateTestReport(String(message ?? ''))) {
+      throw new Error('no document to report for');
+    }
+    return '{}';
+  }
   if (what === 'permission') {
     const { name, state } = JSON.parse(body ?? '{}') as {
       name?: string;

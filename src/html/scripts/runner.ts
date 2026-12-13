@@ -1781,6 +1781,12 @@ export class ScriptRunner {
       : { text: out.slice(1), threw: false };
   }
 
+  /** WebDriver's Generate Test Report for the document
+   *  (`HtmlHandle.generateTestReport`). */
+  testReport(message: string): boolean {
+    return !this._disposed && this.host.testReport(message);
+  }
+
   /**
    * Run a remote debugging client's script, or call its function, in the
    * document's realm (`HtmlHandle.evaluateScript`): what came of it as JSON

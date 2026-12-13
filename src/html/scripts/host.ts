@@ -477,7 +477,7 @@ import {
 } from './csp-host.js';
 import { FrameStylePolicies } from './frame-styles.js';
 import type { CspViolation, CspWhere } from './csp-host.js';
-import { directiveFor, evalMatches, upgradedUrl } from '../csp.js';
+import { directiveFor, evalMatches, reportedUrl, upgradedUrl } from '../csp.js';
 import type { CspPolicy } from '../csp.js';
 import { PageWorklets } from './worklet-host.js';
 import type { HtmlDocumentCookies } from '../cookies.js';
@@ -6838,6 +6838,28 @@ export class DomHost {
 
   /** The document is frozen for the back-forward cache, and its WebTransport
    *  sessions go (`PageTransports.contextCleanup`). */
+  /**
+   * WebDriver's Generate Test Report (Reporting API 1, 9.1): a report of type
+   * `test`, its body the message, heard by the document's observers and sent
+   * to its `default` endpoint where it names one. False where the document
+   * runs no scripts, or is gone.
+   */
+  testReport(message: string): boolean {
+    if (this._disposed || !this.entries) return false;
+    const url = reportedUrl(this.url);
+    const endpoint = endpointUrl(this.reportEndpoints.get('default'), this.url);
+    if (endpoint) {
+      this._sendReport(
+        endpoint,
+        JSON.stringify([
+          { type: 'test', age: 0, url, user_agent: '', body: { message } },
+        ]),
+        'application/reports+json',
+      );
+    }
+    return this.entries.call('__testReport', [message, url]) === true;
+  }
+
   contextCleanup(): void {
     this._transportsMade?.contextCleanup();
   }
