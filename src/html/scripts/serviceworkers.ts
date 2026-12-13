@@ -185,12 +185,9 @@ export function installServiceWorkers(
           "Failed to execute 'postMessage' on 'ServiceWorker': 1 argument required, but only 0 present.",
         );
       }
-      if (this._state === 'redundant') {
-        throw new DOMException(
-          "Failed to execute 'postMessage' on 'ServiceWorker': ServiceWorker is in redundant state.",
-          'InvalidStateError',
-        );
-      }
+      // dropped, and nothing thrown (Service Workers 1, 3.1.3, step 2): it
+      // threw once, and WPT's postmessage holds a browser to not throwing
+      if (this._state === 'redundant') return;
       if (!D.fullyActive()) {
         throw new DOMException(
           "Failed to execute 'postMessage' on 'ServiceWorker': The document is detached.",
@@ -248,6 +245,15 @@ export function installServiceWorkers(
       return this._ask('disable').then(() => undefined);
     }
     setHeaderValue(value: Any): Any {
+      // a `ByteString` it has to be given (Web IDL), as a rejection, the
+      // operation returning a promise
+      if (!arguments.length) {
+        return rejected(
+          new TypeError(
+            "Failed to execute 'setHeaderValue' on 'NavigationPreloadManager': 1 argument required, but only 0 present.",
+          ),
+        );
+      }
       const text = `${value}`;
       if (!/^[\t -~\u0080-ÿ]*$/.test(text)) {
         return rejected(
@@ -492,6 +498,9 @@ export function installServiceWorkers(
       source,
       ports: made.ports,
     });
+    // what was posted, `undefined` among it, which the init reads as none
+    // and makes `null` (`deliveredMessage`)
+    ev.data = made.data;
     ev.isTrusted = true;
     dispatch(container, ev);
   };
@@ -1407,6 +1416,8 @@ export function installServiceWorkers(
         source,
         ports: made.ports,
       });
+      // and here: an `undefined` posted is `undefined` heard
+      ev._data = made.data;
       D.messageOrigin(ev, origin);
       void lifetime(ev).then(done);
       return;
