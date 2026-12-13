@@ -5876,6 +5876,55 @@ test('a BroadcastChannel reaches the other channels of its name, a frame among t
   });
 });
 
+test("what a frame window's MessageChannel and BroadcastChannel make is the frame's document's: it works while the frame shows it, and posts and hears nothing once the frame is taken out", async () => {
+  // WPT's message-channels/detached-iframe, broadcastchannel/detached-iframe
+  // and multi-globals/messageport-current: the page's own constructors,
+  // shared with the frame's window, made ports and channels of the page
+  const doc = await hosted(
+    // made once the frame shows its srcdoc document: on the initial
+    // about:blank before it, they would stop as the srcdoc document came in
+    '<iframe id="f" srcdoc="<p>frame"></iframe><p id="out"></p><script>' +
+      'var f = document.getElementById("f");' +
+      'function shown() { return f.contentDocument && f.contentDocument.body && f.contentDocument.body.textContent === "frame"; }' +
+      '(function wait() { if (shown()) start(); else setTimeout(wait, 10); })();' +
+      'function start() {' +
+      '  var FM = f.contentWindow.MessageChannel, FB = f.contentWindow.BroadcastChannel;' +
+      '  var heard = [];' +
+      '  var live = new FM();' +
+      '  live.port2.onmessage = function (e) { heard.push("port " + e.data); step(); };' +
+      '  var fb = new FB("n"), pb = new BroadcastChannel("n");' +
+      '  fb.onmessage = function (e) { heard.push("frame heard " + e.data); };' +
+      '  pb.onmessage = function (e) { heard.push("page heard " + e.data); step(); };' +
+      '  live.port1.postMessage("attached");' +
+      '  fb.postMessage("attached");' +
+      '  var waiting = 2;' +
+      '  function step() {' +
+      '    if (--waiting) return;' +
+      '    f.remove();' +
+      '    live.port1.postMessage("after");' +
+      '    var made = new FM();' +
+      '    made.port2.onmessage = function (e) { heard.push("made " + e.data); };' +
+      '    made.port1.postMessage("after");' +
+      '    fb.postMessage("after");' +
+      '    pb.postMessage("after");' +
+      // what was posted above would have come ahead of these
+      '    var ctl = new MessageChannel(), pc = new BroadcastChannel("n"), ends = 2;' +
+      '    function end() { if (!--ends) document.getElementById("out").textContent = heard.join("|"); }' +
+      '    ctl.port2.onmessage = end;' +
+      '    pb.onmessage = function (e) { heard.push("page heard " + e.data); end(); };' +
+      '    ctl.port1.postMessage("end");' +
+      '    pc.postMessage("end");' +
+      '  }' +
+      '};' +
+      '</script>',
+  );
+  assert.equal(
+    await settled(doc, 'out', (t) => t !== '', 15000),
+    'port attached|page heard attached|page heard end',
+    doc.logs.join('\n'),
+  );
+});
+
 test("a worker's BroadcastChannels are its page's: each hears what the other posts, a worker that closed posts nothing, and another name and an opaque origin hear neither", async () => {
   // a worker's thread had channels of its own, so a page and its worker
   // never heard each other

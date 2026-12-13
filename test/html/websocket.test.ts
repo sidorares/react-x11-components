@@ -476,6 +476,52 @@ test('HtmlNetwork opens one handshake to a host and port at a time, each waiting
   assert.equal((await made()).length, 5);
 });
 
+test("a frame's window has a WebSocket and an EventSource of its own, which resolve their URLs against the frame's document and are no function calls", async () => {
+  const logs: string[] = [];
+  const frame =
+    '<!doctype html><base href=&quot;https://other.test/dir/&quot;><p>frame';
+  await renderX11(
+    h(Html, {
+      source:
+        `<!doctype html><html><body><iframe srcdoc="${frame}"></iframe><script>` +
+        LOG +
+        // once the frame shows its srcdoc document, and not the initial
+        // about:blank before it
+        'var f = document.querySelector("iframe");' +
+        '(function wait() { if (f.contentDocument && f.contentDocument.body && f.contentDocument.body.textContent === "frame") run(); else setTimeout(wait, 10); })();' +
+        'function run() {' +
+        '  var F = frames[0].WebSocket, out = [];' +
+        '  var ws = new F("foo"); out.push(ws.url, ws instanceof F, ws.readyState, F === WebSocket, F.length, F.name);' +
+        '  try { new F("ftp://x/"); } catch (e) { out.push(e.name); }' +
+        '  out.push(new WebSocket("foo").url);' +
+        '  try { F("foo"); } catch (e) { out.push(e.name); }' +
+        '  var E = frames[0].EventSource, es = new E("x?y");' +
+        '  out.push(es.url, es instanceof E, E === EventSource, E.length, new EventSource("x").url);' +
+        '  es.close();' +
+        '  try { E("x"); } catch (e) { out.push(e.name); }' +
+        '  log("frame", out.join(","));' +
+        '}' +
+        '</script></body></html>',
+      partial: false,
+      baseUrl: PAGE,
+      scripts: {
+        webSocket: new FakeSockets(),
+        log: (level: string, text: string) =>
+          void logs.push(`${level}: ${text}`),
+      },
+    }),
+    FONTS ? { width: 200, height: 100, fonts: FONTS } : { backend: 'mock' },
+  );
+  await waitFor(
+    () => logs.some((l) => l.startsWith('log: frame|')),
+    `no frame line in:\n${logs.join('\n')}`,
+  );
+  assert.equal(
+    logs.find((l) => l.startsWith('log: frame|')),
+    'log: frame|wss://other.test/dir/foo,true,0,false,1,WebSocket,SyntaxError,wss://example.test/foo,TypeError,https://other.test/dir/x?y,true,false,1,https://example.test/x,TypeError',
+  );
+});
+
 test("HtmlNetwork sends a URL's credentials as the handshake's Basic authorization and hands the runtime the URL without them, and nothing else carries them", async (t) => {
   /** The runtime's socket, which keeps what it was made with. */
   class Kept {

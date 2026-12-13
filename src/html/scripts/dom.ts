@@ -19256,7 +19256,59 @@ export function installDom(
     'clientInformation',
     // its tasks run only while its document is fully active
     'scheduler',
+    // its URLs resolved against its own document, and what it makes its
+    // document's (`windowConstructor`, `BASED_PER_WINDOW`)
+    'WebSocket',
+    'EventSource',
+    'MessageChannel',
+    'BroadcastChannel',
   ]);
+  /** The document a frame window's own constructor is making something
+   *  for: what its `WebSocket` and its `EventSource` make resolves its URL
+   *  against that window's document, the current settings object's (the
+   *  WebSocket constructor's step 2, whatwg/websockets#46; HTML 9.2.2), not
+   *  the realm's under it, and the ports its `MessageChannel` makes and its
+   *  `BroadcastChannel`s are that document's, so they stop once it is no
+   *  longer fully active (HTML 9.4.4, 9.5.1). Null outside one
+   *  (`windowConstructor`). */
+  let constructingIn: Any = null;
+  /** The constructors a frame's window has its own of (`windowConstructor`),
+   *  as they were before any page code ran. Taken with `realmGlobals`. */
+  const BASED_PER_WINDOW = [
+    'WebSocket',
+    'EventSource',
+    'MessageChannel',
+    'BroadcastChannel',
+  ];
+  let basedConstructors: [string, Any][] = [];
+  /** `Ctor` as a frame window's own: the realm's, made with `docOf()` as the
+   *  document its URL is resolved against. */
+  const windowConstructor = (Ctor: Any, docOf: () => Any): Any => {
+    const name = str(Ctor.name);
+    const OfWindow = function (this: Any, ...args: Any[]): Any {
+      if (!new.target) {
+        throw new TypeError(
+          `Failed to construct '${name}': Please use the 'new' operator, this DOM object constructor cannot be called as a function.`,
+        );
+      }
+      const was = constructingIn;
+      constructingIn = docOf();
+      try {
+        return Reflect.construct(Ctor, args, new.target);
+      } finally {
+        constructingIn = was;
+      }
+    } as Any;
+    Object.defineProperty(OfWindow, 'name', { value: name });
+    Object.defineProperty(OfWindow, 'length', { value: Ctor.length });
+    Object.setPrototypeOf(OfWindow, Ctor);
+    OfWindow.prototype = Object.create(Ctor.prototype, {
+      constructor: { value: OfWindow, writable: true, configurable: true },
+    });
+    Object.defineProperty(OfWindow, 'prototype', { writable: false });
+    markNative(OfWindow);
+    return OfWindow;
+  };
   const crossOrigin = (): Any =>
     new DOMException(
       `Blocked a frame with origin "${location.origin}" from accessing a cross-origin frame.`,
@@ -19956,6 +20008,16 @@ export function installDom(
       configurable: true,
       enumerable: false,
     });
+    // and its own `WebSocket` and `EventSource`, whose URLs are its
+    // document's to resolve
+    for (const [name, Ctor] of basedConstructors) {
+      Object.defineProperty(win, name, {
+        value: windowConstructor(Ctor, () => current),
+        writable: true,
+        configurable: true,
+        enumerable: false,
+      });
+    }
     // a window's own global registry (HTML 4.13.4), for the elements its
     // document makes: a frame defines its names apart from the page, and
     // they upgrade, and are made, in the document it shows
@@ -43698,6 +43760,10 @@ export function installDom(
     }
     /** What hears what this posts: its partner, or a wire's end. */
     _other: Any = null;
+    /** The frame's document it is of, where a frame window's
+     *  `MessageChannel` made it (`constructingIn`): it posts and hears
+     *  nothing once that document is not fully active. */
+    _owner: Any = constructingIn;
     _started = false;
     _closed = false;
     /** Whether a message transferred it, and where it went. */
@@ -43729,6 +43795,7 @@ export function installDom(
       const { data, moved } = cloneMoving(message, list);
       giveUp(list);
       if (doomed || this._closed || !other || other._closed) return;
+      if (this._owner && !activeToTheTop(this._owner)) return;
       // the task is the receiving port's (HTML 9.4.4, "message port post
       // message steps"): a wire's end hands it across at once, and the
       // other side queues it there, so a worker's `close()` straight after,
@@ -43747,6 +43814,7 @@ export function installDom(
         return;
       }
       if (this._closed) return;
+      if (this._owner && !activeToTheTop(this._owner)) return;
       if (!this._started || this._waiting.length) {
         this._waiting.push([data, moved]);
         if (this._started) setTimer(() => this._tellNext(), 0, [], false);
@@ -51461,7 +51529,9 @@ export function installDom(
       }
       let parsed: Any;
       try {
-        parsed = new URL(encodingParse(str(url), str(document.baseURI)));
+        parsed = new URL(
+          encodingParse(str(url), str((constructingIn ?? document).baseURI)),
+        );
       } catch {
         throw new DOMException(
           `Failed to construct 'EventSource': Cannot open an EventSource to '${str(url)}'. The URL is invalid.`,
@@ -51662,6 +51732,10 @@ export function installDom(
     _name: string;
     _id: number;
     _closed = false;
+    /** The frame's document it is of, where a frame window's constructor
+     *  made it (`constructingIn`): it is eligible for messaging only while
+     *  that document is fully active (HTML 9.5.1). */
+    _owner: Any = constructingIn;
     constructor(name: Any) {
       super();
       if (!arguments.length) {
@@ -51685,6 +51759,7 @@ export function installDom(
           'InvalidStateError',
         );
       }
+      if (this._owner && !activeToTheTop(this._owner)) return;
       call('bcPost', this._id, serializeClone(message));
     }
     close(): void {
@@ -62027,7 +62102,9 @@ export function installDom(
       Blob,
       URL,
       base: () =>
-        workerLocation ? str(workerLocation.href) : str(document.baseURI),
+        workerLocation
+          ? str(workerLocation.href)
+          : str((constructingIn ?? document).baseURI),
       fire: trusted,
       base64OfBytes,
       bytesOfBase64,
@@ -62460,6 +62537,12 @@ export function installDom(
     if (OWN_PER_WINDOW.has(name) || name.startsWith('__')) return [];
     const found = Object.getOwnPropertyDescriptor(G, name);
     return found && 'value' in found ? [[name, found.value]] : [];
+  }) as [string, Any][];
+  basedConstructors = BASED_PER_WINDOW.flatMap((name) => {
+    const found = Object.getOwnPropertyDescriptor(G, name);
+    return found && typeof found.value === 'function'
+      ? [[name, found.value]]
+      : [];
   }) as [string, Any][];
   // and its storage, a getter so that a sandbox's throws: a frame the page
   // can reach is of its origin, and so of its store
@@ -64062,7 +64145,13 @@ export function installDom(
   entry('__bcMessage', () => {
     const [id, message] = input();
     const channel = channelsOpen.get(id);
-    if (channel && !channel._closed) channel._receive(str(message));
+    if (
+      channel &&
+      !channel._closed &&
+      !(channel._owner && !activeToTheTop(channel._owner))
+    ) {
+      channel._receive(str(message));
+    }
     return true;
   });
   // what became of a lock
