@@ -172,6 +172,10 @@ export function installDom(
    *  holds it hands the page the holder, and `fn.call` and a spread are
    *  the page's to replace. */
   const reflectApply: Any = Reflect.apply;
+  /** The runtime's `Object.setPrototypeOf`, which the facade moves the
+   *  global's prototypes with once a page's refuses to (the guards at the
+   *  end of the install). */
+  const setPrototypeOwn: Any = Object.setPrototypeOf;
   /** What a `DOMException` is made and kept with, taken before any page
    *  code runs, so a page that replaced `Reflect`, `Error` or a `WeakMap`
    *  method has none of its code run as the facade throws one. */
@@ -2062,10 +2066,74 @@ export function installDom(
     const own = windowMethods.get(self ?? G);
     if (own !== undefined) return own;
     if (self._listeners !== undefined) return null;
+    // a worker's global is reached through no other realm's window, so
+    // what reads its `__global` is an object made of it, or a proxy of it,
+    // which is no window (Web IDL 3.7.7)
     const proxied =
-      windowMethods.get(self.window) ?? windowMethods.get(self.__global);
+      windowMethods.get(self.window) ??
+      (workerGlobal ? undefined : windowMethods.get(self.__global));
     if (proxied !== undefined) return proxied;
     throw new TypeError('Illegal invocation');
+  };
+  /** What a getter of the global's own is handed by a plain read of it:
+   *  the global, but in a context made over an object (`createPageContext`),
+   *  whose reads of the global go through that object. */
+  const ownReceiver: Any = (() => {
+    let seen: Any = G;
+    Object.defineProperty(G, '__receiver', {
+      get(this: Any) {
+        seen = this;
+        return 0;
+      },
+      configurable: true,
+    });
+    void G.__receiver;
+    delete G.__receiver;
+    return seen;
+  })();
+  /** What a member of the global's own acts on, as Web IDL has an attribute
+   *  and an operation of the interface the global implements take their
+   *  `this` (3.7.6, 3.7.7): null or undefined is the global, a window is
+   *  itself, and anything else — an object made of the global, a proxy of
+   *  it, `document.all` — a TypeError. */
+  const globalThisOf = (self: Any): Any => {
+    if (self === undefined || self === null || self === G) return G;
+    if (self === ownReceiver) return G;
+    if (windowMethods.has(self)) return self;
+    // another realm's proxy of this window, which reads its members for this
+    // window and not for itself (`windowProxy`), as a WindowProxy is its
+    // window to Web IDL: `w.close()` of a window a page opened
+    if (
+      (typeof self === 'object' || typeof self === 'function') &&
+      self.__window === G
+    ) {
+      return G;
+    }
+    throw new TypeError('Illegal invocation');
+  };
+  // what answers that: this window, to what reads it for this window alone,
+  // where an object made of it or a proxy of it reads it for itself
+  Object.defineProperty(G, '__window', {
+    get(this: Any) {
+      return this === G || this === ownReceiver ? G : undefined;
+    },
+    configurable: false,
+    enumerable: false,
+  });
+  /** The functions `branded` made. */
+  const brandedFns = new WeakSet<Any>();
+  /** `fn`, a getter, a setter or an operation of the global's, under the
+   *  name `name`, checking what it is called on first (`globalThisOf`). */
+  const branded = (fn: Any, name: string): Any => {
+    if (typeof fn !== 'function' || brandedFns.has(fn)) return fn;
+    const made = {
+      [name](this: Any, ...args: Any[]): Any {
+        return reflectApply(fn, globalThisOf(this), args);
+      },
+    }[name];
+    Object.defineProperty(made, 'length', { value: fn.length });
+    brandedFns.add(made);
+    return made;
   };
 
   /** DOM 2.7, "default passive value": a `touchstart`, `touchmove`,
@@ -2262,6 +2330,11 @@ export function installDom(
   /** Whether a page listens for `slotchange`, which has the host watch
    *  slot assignment (`_slotsMoved`) from then on. */
   let slotsHeard = false;
+  /** Whether a script has attached a shadow root, from which the host
+   *  watches slot assignment too (`attachShadow`): what is signalled is
+   *  taken at each microtask, and dispatched where a listener is there to
+   *  hear it by then (DOM 4.2.2.5, "signal a slot change"). */
+  let slotsTracked = false;
   /** A page came to listen for `type`. Told once, however many listen, with
    *  what the pointer is over answered, so that it hears nothing of having
    *  been there all along. */
@@ -14225,6 +14298,13 @@ export function installDom(
         ),
       );
       if (!had) setShadowRegistry(root, given === undefined ? own : given);
+      // what its slots are assigned is watched from now on, whether or not
+      // a `slotchange` listener comes: one a constructor adds after it
+      // gives the root its slots hears that change
+      if (!slotsTracked) {
+        slotsTracked = true;
+        call('slotsHeard');
+      }
       return root;
     }
     get shadowRoot(): Any {
@@ -20564,12 +20644,17 @@ export function installDom(
         return crossLinked.has(frame._id) ? postAcross(frame._id) : null;
       },
       closed: () => !frame.isConnected,
-      // what its window has not got may be one of its own frames' windows,
-      // by index or by name (HTML 7.2.3.3 and 7.2.3.4)
-      seen: (key, value) =>
-        value !== undefined || typeof key !== 'string'
-          ? value
-          : childWindowOf(frameDocumentOf(frame), key),
+      // its window read back is this proxy (`self`, `window`, `frames`),
+      // which is the window to the page, and what its window has not got
+      // may be one of its own frames' windows, by index or by name (HTML
+      // 7.2.3.3 and 7.2.3.4)
+      seen: (key, value, win) =>
+        value === win &&
+        (key === 'self' || key === 'window' || key === 'frames')
+          ? proxy
+          : value !== undefined || typeof key !== 'string'
+            ? value
+            : childWindowOf(frameDocumentOf(frame), key),
       quiet: () => false,
     });
     frameProxies.set(frame, proxy);
@@ -20668,14 +20753,21 @@ export function installDom(
     const proxy: Any = new Proxy(
       {},
       keptWindowTraps({
-        get(_t, key) {
+        // what reads through it is the window, but where it reads for
+        // something else — an object made of the proxy, a proxy of it, a
+        // receiver of a page's — which a getter of the window's is handed
+        // to refuse (`globalThisOf`)
+        get(_t, key, receiver) {
           if (key === 'postMessage') {
             const post = spec.post();
             if (post) return post;
           }
           if (key === 'closed' && spec.closed()) return true;
           const win = current();
-          if (win) return spec.seen(key, Reflect.get(win, key, win), win);
+          if (win) {
+            const by = receiver === proxy ? win : receiver;
+            return spec.seen(key, Reflect.get(win, key, by), win);
+          }
           const others = across();
           if (Object.prototype.hasOwnProperty.call(others, key)) {
             return others[key as string];
@@ -20683,9 +20775,16 @@ export function installDom(
           if (silent(key)) return undefined;
           throw crossOrigin();
         },
-        set(_t, key, value) {
+        set(_t, key, value, receiver) {
           const win = current();
-          if (win) return Reflect.set(win, key, value, win);
+          if (win) {
+            return Reflect.set(
+              win,
+              key,
+              value,
+              receiver === proxy ? win : receiver,
+            );
+          }
           if (key !== 'location') throw crossOrigin();
           across().location = value;
           return true;
@@ -44164,7 +44263,8 @@ export function installDom(
       if (wire !== undefined) return { i: index, t: 'Q', w: wire };
       const stream = streamsOut.get(v);
       if (stream) {
-        return { i: index, t: 'W', k: stream.out.kind, w: stream.wires };
+        // 'ST', since an encoded frame is 'W' (a tag is one kind's alone)
+        return { i: index, t: 'ST', k: stream.out.kind, w: stream.wires };
       }
       const track = trackOut.get(v);
       if (track) {
@@ -44486,7 +44586,7 @@ export function installDom(
           // a port the message transferred, made as the message arrived
           out = byWire.get(str(v.w)) ?? null;
           break;
-        case 'W': {
+        case 'ST': {
           // a stream it transferred, made here over the ports it went as
           const ports = (Array.isArray(v.w) ? v.w : []).map((w: Any) =>
             byWire.get(str(w)),
@@ -51784,7 +51884,9 @@ export function installDom(
    *  observer what it was queued, in the order they were made. A callback
    *  that changes the tree again queues the next. */
   const mutated = (): void => {
-    if (notifying || (!observing.size && !slotsHeard)) return;
+    if (notifying || (!observing.size && !slotsHeard && !slotsTracked)) {
+      return;
+    }
     notifying = true;
     Promise.resolve().then(() => {
       notifying = false;
@@ -51800,7 +51902,8 @@ export function installDom(
       }
       // the slots signalled up to now, taken before any callback runs
       // (DOM 4.3, "notify mutation observers", steps 2 and 3)
-      const slots = slotsHeard ? idList(call('signalSlots')) : [];
+      const signalled =
+        slotsHeard || slotsTracked ? idList(call('signalSlots')) : [];
       for (const id of observing.size ? idList(call('observed')) : []) {
         const observer = observing.get(id);
         if (!observer) continue;
@@ -51812,7 +51915,8 @@ export function installDom(
           report(e);
         }
       }
-      for (const id of slots) {
+      // a slot nobody listens for hears nothing, and costs no path
+      for (const id of slotsHeard ? signalled : []) {
         dispatch(wrap(id), trusted(new Event('slotchange', { bubbles: true })));
       }
     });
@@ -57699,6 +57803,7 @@ export function installDom(
       el._id,
       !!def.formAssociated,
       def.localName === def.name ? null : def.name,
+      !!def.disableShadow,
     );
     // its form owner reset, and what it is told of it and of its being
     // disabled after what was queued above (HTML 4.13.5, step 12)
@@ -57767,6 +57872,7 @@ export function installDom(
         el._id,
         !!def.formAssociated,
         def.localName === def.name ? null : def.name,
+        !!def.disableShadow,
       );
       watchFace(el, def, false);
       return el;
@@ -62074,7 +62180,9 @@ export function installDom(
   let frameElementNow: () => Any = () => null;
   const unforgeable = (name: string, get: () => Any): void => {
     Object.defineProperty(G, name, {
-      get,
+      // what it is called on checked as it is made, since it is never
+      // redefined after (`brandGlobal`)
+      get: branded(get, `get ${name}`),
       set: undefined,
       // a worker's global gives them up as it becomes one
       configurable: inWorker,
@@ -62093,10 +62201,10 @@ export function installDom(
   // a data property took the string in place of the location, and every
   // read of it after was the string's
   Object.defineProperty(G, 'location', {
-    get: () => workerLocation ?? location,
-    set: (v: Any) => {
+    get: branded(() => workerLocation ?? location, 'get location'),
+    set: branded((v: Any) => {
       if (!workerLocation) location.href = v;
-    },
+    }, 'set location'),
     configurable: false,
     enumerable: true,
   });
@@ -63954,7 +64062,10 @@ export function installDom(
   });
 
   // What a frame's window shares with this one (`frameWindowOf`): every
-  // global defined as a value, as it is before any page code runs.
+  // global defined as a value, as it is before any page code runs, checked
+  // as the page's are (`brandGlobal`), so the window's `fetch` is the
+  // frame's, and a frame's window is a window to it.
+  brandGlobal();
   realmGlobals = Object.getOwnPropertyNames(G).flatMap((name) => {
     if (OWN_PER_WINDOW.has(name) || name.startsWith('__')) return [];
     const found = Object.getOwnPropertyDescriptor(G, name);
@@ -65282,7 +65393,8 @@ export function installDom(
     // and what it inherits is no window's, but still `EventTarget`'s
     for (let o: Any = G; o; o = Object.getPrototypeOf(o)) {
       if (Object.getPrototypeOf(o) === Window.prototype) {
-        Object.setPrototypeOf(o, EventTarget.prototype);
+        // the runtime's own, since the page's refuses (`setPrototypeOwn`)
+        setPrototypeOwn(o, EventTarget.prototype);
         break;
       }
     }
@@ -65386,6 +65498,13 @@ export function installDom(
         }
         define(n, value);
         markNative(value);
+      }
+      // `registration.cookies` is a window's and a service worker's
+      // (Cookie Store API, `[Exposed=(ServiceWorker,Window)]`)
+      if (!service) {
+        delete G.CookieStoreManager;
+        delete (SW.interfaces.ServiceWorkerRegistration as Any).prototype
+          .cookies;
       }
     }
     secureGlobals(call('secureContext') === true);
@@ -65658,6 +65777,8 @@ export function installDom(
     // hears it (`reportOut`), but a shared worker's, which no `SharedWorker`
     // hears (HTML 10.2.4: its errors are reported to no owner)
     workerRealm = !shared;
+    // and what it defined checks what it is called on, as the window's did
+    brandGlobal();
     return true;
   });
 
@@ -67631,5 +67752,113 @@ export function installDom(
       configurable: true,
       enumerable: false,
     });
+  }
+
+  // The global's own attributes and operations check what they are called
+  // on (`globalThisOf`), each made again around the function it was: before
+  // a frame's window takes what it shares (`realmGlobals`), where the walk
+  // above marks them native, again here for what was defined since, and
+  // again as a worker's global gives up the window's (`__becomeWorker`).
+  // Each run passes over what an earlier one made.
+  function brandGlobal(): void {
+    for (const key of Object.getOwnPropertyNames(G)) {
+      if (key.startsWith('__')) continue;
+      const d = Object.getOwnPropertyDescriptor(G, key);
+      // what is not configurable was made checked (`unforgeable`)
+      if (!d || !d.configurable) continue;
+      if ('value' in d) {
+        // an operation is enumerable, where an interface or a namespace,
+        // and what the language has, are not (`define`)
+        const fn = d.value;
+        if (typeof fn !== 'function' || !d.enumerable || brandedFns.has(fn)) {
+          continue;
+        }
+        d.value = branded(fn, key);
+        markNative(d.value);
+      } else {
+        if (brandedFns.has(d.get) || brandedFns.has(d.set)) continue;
+        d.get = branded(d.get, `get ${key}`);
+        d.set = branded(d.set, `set ${key}`);
+        if (d.get) markNative(d.get);
+        if (d.set) markNative(d.set);
+      }
+      Object.defineProperty(G, key, d);
+    }
+  }
+  brandGlobal();
+
+  // The global and every object it inherits from are immutable prototype
+  // exotic objects (Web IDL 3.7.1, HTML 7.2.2): a page sets one's prototype
+  // to what it is and to nothing else, through `Object.setPrototypeOf`,
+  // `Reflect.setPrototypeOf` and `__proto__` alike. The chain is walked as
+  // it is when asked, since a worker's global gives up the window's
+  // (`__becomeWorker`, which moves it with the runtime's own).
+  {
+    const getProto: Any = Reflect.getPrototypeOf;
+    const reflectSetOwn: Any = Reflect.setPrototypeOf;
+    const protoOwn = Object.getOwnPropertyDescriptor(
+      Object.prototype,
+      '__proto__',
+    )!;
+    const protoSetOwn: Any = protoOwn.set;
+    /** Whether making `proto` the prototype of `o` moves the global's chain. */
+    const refused = (o: Any, proto: Any): boolean => {
+      if (o === null || (typeof o !== 'object' && typeof o !== 'function')) {
+        return false;
+      }
+      // what is no prototype is the runtime's own to refuse
+      if (
+        proto !== null &&
+        typeof proto !== 'object' &&
+        typeof proto !== 'function'
+      ) {
+        return false;
+      }
+      for (let p: Any = G; p !== null; p = getProto(p)) {
+        if (p === o) return getProto(o) !== proto;
+      }
+      return false;
+    };
+    const immutable = (): never => {
+      throw new TypeError(
+        'Immutable prototype object cannot have its prototype set',
+      );
+    };
+    const made = {
+      setPrototypeOf(o: Any, proto: Any): Any {
+        if (refused(o, proto)) immutable();
+        return setPrototypeOwn(o, proto);
+      },
+      reflect: {
+        setPrototypeOf(o: Any, proto: Any): boolean {
+          if (refused(o, proto)) return false;
+          return reflectSetOwn(o, proto);
+        },
+      },
+      set __proto__(proto: Any) {
+        if (refused(this, proto)) immutable();
+        reflectApply(protoSetOwn, this, [proto]);
+      },
+    };
+    const setter = Object.getOwnPropertyDescriptor(made, '__proto__')!.set;
+    for (const [holder, key, value] of [
+      [Object, 'setPrototypeOf', made.setPrototypeOf],
+      [Reflect, 'setPrototypeOf', made.reflect.setPrototypeOf],
+    ] as [Any, string, Any][]) {
+      Object.defineProperty(holder, key, {
+        value,
+        writable: true,
+        configurable: true,
+        enumerable: false,
+      });
+      markNative(value);
+    }
+    Object.defineProperty(Object.prototype, '__proto__', {
+      get: protoOwn.get,
+      set: setter,
+      configurable: true,
+      enumerable: false,
+    });
+    markNative(setter);
   }
 }

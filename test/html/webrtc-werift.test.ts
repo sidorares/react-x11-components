@@ -1697,6 +1697,71 @@ test('an RTCRtpScriptTransform on each side sees every VP8 frame in its worker, 
   }
 });
 
+test('an encoded frame and a transferred stream in one message cross to a worker and back as what they were, each by a clone tag of its own', async () => {
+  // both joined serializeClone with the tag 'W', and the stream's case came
+  // first in the reader, so a frame came out of it as a stream, and null
+  const logs = await run(`
+    ${CALL}
+    var source = [
+      'onrtctransform = function (e) {',
+      '  var t = e.transformer, port = t.options.port, posted = false;',
+      '  var r = t.readable.getReader(), w = t.writable.getWriter();',
+      '  port.onmessage = async function (m) {',
+      '    var got = await m.data.stream.getReader().read();',
+      '    port.postMessage("back:" + (m.data.frame instanceof RTCEncodedVideoFrame) + ":" + m.data.frame.type + ":" + (m.data.stream instanceof ReadableStream) + ":" + got.value);',
+      '  };',
+      '  (async function () {',
+      '    for (;;) {',
+      '      var got = await r.read();',
+      '      if (got.done) return;',
+      '      if (!posted) {',
+      '        posted = true;',
+      '        var stream = new ReadableStream({ start: function (c) { c.enqueue("there"); c.close(); } });',
+      '        port.postMessage({ frame: got.value, stream: stream }, [stream]);',
+      '      }',
+      '      w.write(got.value);',
+      '    }',
+      '  })();',
+      '};',
+    ].join('\\n');
+    var worker = new Worker(URL.createObjectURL(new Blob([source], { type: 'text/javascript' })));
+    var channel = new MessageChannel(), heard = [];
+    channel.port1.onmessage = async function (e) {
+      if (typeof e.data === 'string') { heard.push(e.data); return; }
+      var frame = e.data.frame, stream = e.data.stream;
+      heard.push('here:' + (frame instanceof RTCEncodedVideoFrame) + ':' + frame.type + ':' + (stream instanceof ReadableStream));
+      // and back, in one message, the stream unread and transferred
+      channel.port1.postMessage({ frame: frame, stream: stream }, [stream]);
+    };
+    var made = new RTCRtpScriptTransform(worker, { port: channel.port2 }, [channel.port2]);
+    var canvas = document.createElement('canvas');
+    canvas.width = 160; canvas.height = 120;
+    document.documentElement.appendChild(canvas);
+    var g = canvas.getContext('2d');
+    var n = 0;
+    var timer = setInterval(function () {
+      n++;
+      g.fillStyle = 'rgb(' + (n * 20 % 255) + ',80,120)';
+      g.fillRect(0, 0, 160, 120);
+    }, 100);
+    var pc1 = new RTCPeerConnection(), pc2 = new RTCPeerConnection();
+    pc1.addTrack(canvas.captureStream().getVideoTracks()[0]).transform = made;
+    await call(pc1, pc2);
+    await wait('back', function () { return heard.some(function (h) { return /^back:/.test(h); }); });
+    log('heard', heard.join(','));
+    clearInterval(timer);
+    worker.terminate();
+    pc1.close(); pc2.close();
+    log('done');
+  `);
+  for (const line of [
+    'heard|here:true:key:true,back:true:key:true:there',
+    'done',
+  ]) {
+    assert.ok(logs.includes(line), `missing ${line}:\n${logs.join('\n')}`);
+  }
+});
+
 test('a received video track’s settings are the size of what it last decoded, 0 by 0 before its first frame', async () => {
   const logs = await run(`
     ${CALL}

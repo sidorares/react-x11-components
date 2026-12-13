@@ -1036,6 +1036,59 @@ test("a page cannot read another origin's opaque body by writing the number it i
   assert.equal(await page.text('out'), 'opaque::0');
 });
 
+test("a registration's cookie change subscriptions are kept with it, held to its scope, and gone with it", async (t) => {
+  // WPT's cookiestore/cookieStoreManager_getSubscriptions_*,
+  // cookieStore_subscribe_arguments and the subscriptions' reset:
+  // registration.cookies was undefined
+  const site = await serve(
+    {
+      '/register': REGISTER,
+      '/sw.js': '',
+      '/page': `<!doctype html><p id="out"></p><script>
+      var out = [];
+      var said = function (sub) { return ('name' in sub ? sub.name : '-') + '@' + sub.url.replace(location.origin, ''); };
+      var w = new Worker(URL.createObjectURL(new Blob(
+        ['postMessage(typeof CookieStoreManager + " " + ("ServiceWorkerRegistration" in self && "cookies" in ServiceWorkerRegistration.prototype))'],
+        { type: 'text/javascript' })));
+      var dedicated = new Promise(function (go) { w.onmessage = function (e) { go(e.data); }; });
+      navigator.serviceWorker.ready.then(function (r) {
+        out.push(r.cookies === r.cookies, r.cookies.constructor.name);
+        return r.cookies.subscribe([{ name: ' a\\t' }, { url: r.scope + 'sub' }, {}, { name: ' a\\t' }]).then(function () {
+          return r.cookies.subscribe([{ url: 'https://example.com/' }]).then(function () { out.push('elsewhere taken'); },
+            function (e) { out.push('elsewhere ' + e.name); });
+        }).then(function () {
+          return r.cookies.unsubscribe([{}]);
+        }).then(function () {
+          return r.cookies.getSubscriptions();
+        }).then(function (subs) {
+          out.push(subs.map(said).join(','));
+          return dedicated;
+        }).then(function (d) {
+          out.push(d);
+          return r.unregister();
+        }).then(function () {
+          return navigator.serviceWorker.register('/sw.js');
+        }).then(function (again) {
+          return again.cookies.getSubscriptions();
+        }).then(function (subs) {
+          out.push('again ' + subs.length);
+          document.getElementById('out').textContent = out.join(' | ');
+        });
+      }).catch(function (e) { document.getElementById('out').textContent = 'threw ' + e; });
+      </script>`,
+    },
+    t,
+  );
+  const keeper = new HtmlServiceWorkers();
+  const network = new HtmlNetwork({ serviceWorkers: keeper });
+  await installed(site, keeper, network);
+  const page = await show(site.url('/page'), network, keeper);
+  assert.equal(
+    await page.text('out'),
+    'true | CookieStoreManager | elsewhere TypeError | a@/,-@/sub | undefined false | again 0',
+  );
+});
+
 test("a worker's cookieStore is its page's jar, its own origin's cookies and no others, and none HttpOnly", async (t) => {
   // WPT's cookiestore/*.serviceworker.html: a worker's host had no jar, so
   // every set was "The cookie was not set." and every list empty
