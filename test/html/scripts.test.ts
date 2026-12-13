@@ -18505,6 +18505,44 @@ test('a FileReader reads a blob in a later task, as text, a data URL, a binary s
   ]);
 });
 
+test("File API's interfaces are as their IDL has them: operations enumerable, a reader's state on its prototype, and a blob read as a stream of text", async () => {
+  // WPT's FileAPI/idlharness*
+  const doc = await hosted(
+    '<p id="out">-</p><script>' +
+      'var r = [];' +
+      'var on = function (proto, name) { var d = Object.getOwnPropertyDescriptor(proto, name); return d ? d.enumerable : "none"; };' +
+      'r.push(["slice", "stream", "text", "arrayBuffer", "bytes", "textStream"].map(function (n) { return on(Blob.prototype, n); }).join(","));' +
+      'r.push(["readAsText", "abort", "onload"].map(function (n) { return on(FileReader.prototype, n); }).join(","));' +
+      'r.push(on(URL, "createObjectURL"), on(FileList.prototype, "item"));' +
+      'var fr = new FileReader();' +
+      'r.push(["readyState", "result", "error", "EMPTY", "DONE"].some(function (k) { return fr.hasOwnProperty(k); }), "readyState" in FileReader.prototype, fr.hasOwnProperty("DONE"), FileReader.prototype.DONE);' +
+      'try { Object.getOwnPropertyDescriptor(FileReader.prototype, "result").get.call({}); r.push("read"); } catch (e) { r.push(e.name); }' +
+      'r.push(File.length, typeof FileReaderSync);' +
+      'var reader = new Blob(["hé"]).textStream().getReader();' +
+      'reader.read().then(function (x) { r.push(x.value); document.getElementById("out").textContent = r.join("|"); });' +
+      '</script>',
+  );
+  const text = await settled(doc, 'out', (t) => t !== '-');
+  assert.equal(
+    text,
+    [
+      'true,true,true,true,true,true',
+      'true,true,true',
+      'true',
+      'true',
+      'false',
+      'true',
+      'false',
+      '2',
+      'TypeError',
+      '2',
+      // a window has none: it is a worker's
+      'undefined',
+      'hé',
+    ].join('|'),
+  );
+});
+
 test("a script whose src is a blob URL runs the blob's text, though the URL is revoked once it is in", async () => {
   // as in Chrome: ZoomInfo's tag fetches its next script and runs it so
   const doc = await hosted(
