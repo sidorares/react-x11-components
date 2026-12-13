@@ -6366,7 +6366,11 @@ closes a way out a DOM binding opens by accident:
   come to the element: `frameWrite` was not, and an element written into a
   frame was upgraded in the middle of another element's constructor. `:defined` is the cascade's
   (`isDefinedElement`), told of an upgrade as a change of `-rx-defined`, an
-  attribute no element has.
+  attribute no element has. A constructor gives its element NewTarget's
+  prototype, which may be no node's, and a node's id is an accessor on
+  `Node.prototype`: **what the facade tells the host of an element once its
+  constructor has run uses the id it read before** (`upgrade`,
+  `constructCustom`).
 - **A form-associated custom element is told its form owner and its being
   disabled by what they come to, not by what moved them** (`faceWatched`,
   HTML 4.10.17.3 and 4.13.7). HTML resets a control's form owner in the
@@ -8493,6 +8497,13 @@ connection meets that first.
   on, and held to its registration's origin again by the registry
   (`ServiceWorkerRegistry._cookie`): **anything new a worker's thread asks of the
   jar is checked in the page process**, whatever its own host checked.
+  A window's `cookieStore` hears a `change` for each change to the cookies it can read, whoever made
+  it: its host watches the jar from the document's creation URL
+  (`CookieJar.watchFor`, which filters as a script's read does, `HttpOnly`
+  and all), and the realm dispatches each in a task of its own, before the
+  task that settles its own write's promise. **Anything new that changes a
+  jar's cookies tells its listeners through `_tell`, with what went
+  apart**, and a cookie set again as it was is no change.
 - **IndexedDB's API is the realm's, and its records are the host's**
   (`idb-engine.ts`, over `HtmlIndexedDB`: memory for the document, or the
   profile's `indexeddb.sqlite`). The realm keeps the schema, the
