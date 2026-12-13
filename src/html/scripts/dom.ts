@@ -24768,13 +24768,21 @@ export function installDom(
   /** A bitmap as a file (HTML 4.12.5.1, "a serialization of the bitmap as
    *  a file"): a PNG, the one type every bitmap is had as, whatever type
    *  was asked for, made by the host (`encodeImage`). Null where there is
-   *  none, as for a bitmap of no pixels. */
+   *  none, as for a bitmap of no pixels. The PNG names no colour space, so
+   *  it is sRGB's: a bitmap stored in another (`space`) is converted as it
+   *  is written, where its own numbers were read back as sRGB's — a linear
+   *  canvas's 0.8 came back as 0.6. */
   const encodedBitmap = (
     width: number,
     height: number,
     data: Uint8ClampedArray,
+    space = 'srgb',
   ): Uint8Array | null => {
     if (!width || !height) return null;
+    if (space !== 'srgb') {
+      data = new Uint8ClampedArray(data);
+      convertPixels(data, space, 'srgb');
+    }
     const answer = call(
       'encodeImage',
       `${width},${height}`,
@@ -24948,10 +24956,11 @@ export function installDom(
         refuseTainted(state, "'convertToBlob' on 'OffscreenCanvas'");
         const { width, height } = state;
         const data = state.data.slice();
+        const space = spaceOf(this);
         return new Promise((resolve, reject) => {
           setTimer(
             () => {
-              const bytes = encodedBitmap(width, height, data);
+              const bytes = encodedBitmap(width, height, data, space);
               if (bytes) resolve(new Blob([bytes], { type: 'image/png' }));
               else {
                 reject(
@@ -25488,7 +25497,12 @@ export function installDom(
       );
       const state = canvasBitmap(this);
       refuseTainted(canvasState(this), "'toDataURL' on 'HTMLCanvasElement'");
-      const bytes = encodedBitmap(state.width, state.height, state.data);
+      const bytes = encodedBitmap(
+        state.width,
+        state.height,
+        state.data,
+        spaceOf(this),
+      );
       return bytes ? `data:image/png;base64,${base64OfBytes(bytes)}` : 'data:,';
     }
     /** The bitmap as a PNG blob, to `callback` a task later, or null for
@@ -25509,9 +25523,10 @@ export function installDom(
       refuseTainted(canvasState(this), "'toBlob' on 'HTMLCanvasElement'");
       const { width, height } = state;
       const data = state.data.slice();
+      const space = spaceOf(this);
       setTimer(
         () => {
-          const bytes = encodedBitmap(width, height, data);
+          const bytes = encodedBitmap(width, height, data, space);
           callback(bytes ? new Blob([bytes], { type: 'image/png' }) : null);
         },
         0,
