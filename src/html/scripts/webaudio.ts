@@ -95,7 +95,8 @@ export function installWebAudio(deps: WebAudioDeps): Record<string, unknown> {
   const stringify: Any = JSON.stringify;
   const F32: Any = Float32Array;
   const U8: Any = Uint8Array;
-  const { floor, max, min, exp, pow, abs, cos, sin, log10, PI } = Math;
+  const { floor, ceil, round, max, min, exp, pow, abs, cos, sin, log10, PI } =
+    Math;
   const TOKEN = Object.freeze(Object.create(null));
   /** The largest finite float, which an unbounded parameter is held to. */
   const FLT_MAX = 3.4028234663852886e38;
@@ -199,23 +200,31 @@ export function installWebAudio(deps: WebAudioDeps): Record<string, unknown> {
 
   // --- the clock -------------------------------------------------------------------
 
-  /** A context's time, in render quanta of 128 frames, while it runs. */
+  /** A context's time, in render quanta of 128 frames, while it runs: a
+   *  device's on the wall clock, and an offline one's where its render has
+   *  got to, which no clock moves. */
   const timeOf = (c: Any): number => {
-    if (c.state !== 'running') return c.time;
+    if (!c.realtime || c.state !== 'running') return c.time;
     const elapsed = (now() - c.since) / 1000;
     const frames = floor((elapsed * c.sampleRate) / 128) * 128;
     return c.time + frames / c.sampleRate;
   };
-  /** Stops or starts a context's clock where its state changes. */
+  /** Stops or starts a context's clock where its state changes, and tells
+   *  `statechange` a task later (Web Audio 1, 1.2.3), so a promise its
+   *  change resolves settles first. */
   const setState = (c: Any, state: string, told = true): void => {
     if (c.state === state) return;
     c.time = timeOf(c);
     c.since = now();
     c.state = state;
-    if (told) fire(c.self, new Event('statechange'));
+    if (told) setTimer(() => fire(c.self, new Event('statechange')), 0);
     for (const node of c.scheduled) scheduleEnd(node);
     renderAll(c);
   };
+  /** Whether a context is closed, or will be once a `close()` asked for is
+   *  done (its control thread state, Web Audio 1, 1.2.3). */
+  const closing = (c: Any): boolean =>
+    c.state === 'closed' || c.control === 'closed';
 
   // --- its document ------------------------------------------------------------------
 
@@ -2761,8 +2770,9 @@ export function installWebAudio(deps: WebAudioDeps): Record<string, unknown> {
       // allowed to start, as a context is where a page may play: it runs
       // once the task that made it is done, and says so (Web Audio 1.2.1)
       setTimer(() => {
-        if (c.state === 'suspended' && !c.suspendedByPage)
+        if (c.state === 'suspended' && !c.suspendedByPage && !closing(c)) {
           setState(c, 'running');
+        }
       }, 0);
     }
     get baseLatency(): number {
@@ -2785,7 +2795,7 @@ export function installWebAudio(deps: WebAudioDeps): Record<string, unknown> {
         return P.reject(error);
       }
       if (!live(c)) return P.reject(notFullyActive());
-      if (c.state === 'closed') {
+      if (closing(c)) {
         return P.reject(
           domError('The context is closed.', 'InvalidStateError'),
         );
@@ -2793,8 +2803,8 @@ export function installWebAudio(deps: WebAudioDeps): Record<string, unknown> {
       c.suspendedByPage = false;
       return new P((resolve: Any) =>
         setTimer(() => {
-          if (c.state === 'suspended') setState(c, 'running');
           resolve(undefined);
+          if (c.state === 'suspended' && !closing(c)) setState(c, 'running');
         }, 0),
       );
     }
@@ -2806,7 +2816,7 @@ export function installWebAudio(deps: WebAudioDeps): Record<string, unknown> {
         return P.reject(error);
       }
       if (!live(c)) return P.reject(notFullyActive());
-      if (c.state === 'closed') {
+      if (closing(c)) {
         return P.reject(
           domError('The context is closed.', 'InvalidStateError'),
         );
@@ -2814,8 +2824,8 @@ export function installWebAudio(deps: WebAudioDeps): Record<string, unknown> {
       c.suspendedByPage = true;
       return new P((resolve: Any) =>
         setTimer(() => {
-          if (c.state === 'running') setState(c, 'suspended');
           resolve(undefined);
+          if (c.state === 'running' && !closing(c)) setState(c, 'suspended');
         }, 0),
       );
     }
@@ -2827,15 +2837,16 @@ export function installWebAudio(deps: WebAudioDeps): Record<string, unknown> {
         return P.reject(error);
       }
       if (!live(c)) return P.reject(notFullyActive());
-      if (c.state === 'closed') {
+      if (closing(c)) {
         return P.reject(
           domError('The context is closed.', 'InvalidStateError'),
         );
       }
+      c.control = 'closed';
       return new P((resolve: Any) =>
         setTimer(() => {
-          setState(c, 'closed');
           resolve(undefined);
+          setState(c, 'closed');
         }, 0),
       );
     }
@@ -2881,7 +2892,7 @@ export function installWebAudio(deps: WebAudioDeps): Record<string, unknown> {
    */
   class OfflineAudioContext extends BaseAudioContext {
     constructor(
-      contextOptions: Any = undefined,
+      contextOptions: Any,
       length: Any = undefined,
       sampleRate: Any = undefined,
     ) {
@@ -2937,6 +2948,9 @@ export function installWebAudio(deps: WebAudioDeps): Record<string, unknown> {
       c.length = total;
       c.channels = count;
       c.rendering = null;
+      /** Its suspensions, each a frame and what resolves its promise. */
+      c.suspends = new Map<number, Any>();
+      c.paused = false;
     }
     get length(): number {
       return slotOf(this, 'context').length;
@@ -2949,29 +2963,17 @@ export function installWebAudio(deps: WebAudioDeps): Record<string, unknown> {
         return P.reject(error);
       }
       if (!live(c)) return P.reject(notFullyActive());
-      if (c.rendering) {
+      if (closing(c) || c.rendering) {
         return P.reject(
           domError('The context has rendered already.', 'InvalidStateError'),
         );
       }
       c.rendering = new P((resolve: Any) => {
-        setState(c, 'running');
+        c.rendered = resolve;
+        // it runs, and says so, and only then renders (Web Audio 1, 1.3.3)
         setTimer(() => {
-          const buffer = new AudioBuffer({
-            numberOfChannels: c.channels,
-            length: c.length,
-            sampleRate: c.sampleRate,
-          });
-          c.time = c.length / c.sampleRate;
-          endRendered(c);
-          setState(c, 'closed');
-          resolve(buffer);
-          fire(
-            c.self,
-            new OfflineAudioCompletionEvent('complete', {
-              renderedBuffer: buffer,
-            }),
-          );
+          setState(c, 'running');
+          setTimer(() => renderOn(c), 0);
         }, 0);
       });
       return c.rendering;
@@ -2984,20 +2986,103 @@ export function installWebAudio(deps: WebAudioDeps): Record<string, unknown> {
         return P.reject(error);
       }
       if (!live(c)) return P.reject(notFullyActive());
-      return P.resolve(undefined);
+      if (closing(c) || !c.rendering) {
+        return P.reject(
+          domError(
+            c.rendering
+              ? 'The context is closed.'
+              : 'The context has not started rendering.',
+            'InvalidStateError',
+          ),
+        );
+      }
+      return new P((resolve: Any) =>
+        setTimer(() => {
+          resolve(undefined);
+          if (!c.paused) return;
+          c.paused = false;
+          setState(c, 'running');
+          setTimer(() => renderOn(c), 0);
+        }, 0),
+      );
     }
-    suspend(suspendTime: Any = undefined): Promise<void> {
+    /** A suspension of its render at a time, rounded up to a render
+     *  quantum (Web Audio 1, 1.3.3): one of a time that has gone, or of
+     *  its end or past it, or of a quantum another suspension has, is an
+     *  `InvalidStateError`, as a context closed is; and what is no time, a
+     *  `TypeError`, as the promise's. */
+    suspend(suspendTime: Any): Promise<void> {
       let c: Any;
+      let frame: number;
       try {
         c = slotOf(this, 'context');
+        if (!live(c)) return P.reject(notFullyActive());
+        if (arguments.length < 1) {
+          throw typeError(
+            "Failed to execute 'suspend' on 'OfflineAudioContext': 1 argument required, but only 0 present.",
+          );
+        }
+        frame =
+          ceil((finite(suspendTime, 'double value') * c.sampleRate) / 128) *
+          128;
       } catch (error) {
         return P.reject(error);
       }
-      if (!live(c)) return P.reject(notFullyActive());
-      finite(suspendTime, 'double value');
-      return P.resolve(undefined);
+      const at = round(c.time * c.sampleRate);
+      const refused = closing(c)
+        ? 'The context is closed.'
+        : frame < 0
+          ? 'A suspension cannot be at a negative time.'
+          : frame < at || (frame === at && c.rendering)
+            ? `A suspension cannot be at frame ${frame}, which the render has reached.`
+            : frame >= c.length
+              ? `A suspension cannot be at frame ${frame}, at or past the end of the render.`
+              : c.suspends.has(frame)
+                ? `A suspension is at frame ${frame} already.`
+                : '';
+      if (refused) return P.reject(domError(refused, 'InvalidStateError'));
+      return new P((resolve: Any) => c.suspends.set(frame, resolve));
     }
   }
+  /**
+   * An offline context's render, from where it is to its next suspension
+   * or its end (Web Audio 1, 1.3.3). It renders silence, so all it does is
+   * move its time there and end the sources that end on the way; at a
+   * suspension it resolves its promise and is `suspended` until `resume()`,
+   * and at its end it is `closed`, hears `complete` and resolves
+   * `startRendering`'s promise with its buffer. Its time at the end is the
+   * end of the last quantum it rendered, its length rounded up to one.
+   */
+  const renderOn = (c: Any): void => {
+    if (c.state !== 'running' || c.paused) return;
+    const end = ceil(c.length / 128) * 128;
+    const at = round(c.time * c.sampleRate);
+    let next = end;
+    for (const frame of c.suspends.keys()) {
+      if (frame >= at && frame < next) next = frame;
+    }
+    c.time = next / c.sampleRate;
+    endRendered(c);
+    const suspended = c.suspends.get(next);
+    if (suspended) {
+      c.suspends.delete(next);
+      c.paused = true;
+      suspended(undefined);
+      setState(c, 'suspended');
+      return;
+    }
+    const buffer = new AudioBuffer({
+      numberOfChannels: c.channels,
+      length: c.length,
+      sampleRate: c.sampleRate,
+    });
+    setState(c, 'closed');
+    c.rendered(buffer);
+    fire(
+      c.self,
+      new OfflineAudioCompletionEvent('complete', { renderedBuffer: buffer }),
+    );
+  };
   handler(OfflineAudioContext.prototype, 'complete');
 
   idl({

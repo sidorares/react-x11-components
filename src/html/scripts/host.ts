@@ -9655,12 +9655,13 @@ export class DomHost {
       'write',
       function (op, a, b, c, d) {
         const script = this.writing;
-        // no insertion point: the facade opens the document, where nothing
-        // running holds the counter (HTML 8.4.3, "document write steps")
-        if (!script?.parent) return this.ignoreWrites > 0 ? false : 'open';
         // where the parse waits at the script, into the input stream at the
-        // insertion point, which the parser reads on from, as HTML's does
+        // insertion point, which the parser reads on from, as HTML's does.
+        // The insertion point is the parser's, so a script that took itself
+        // out of the document (`document.body.innerText = ''`) still writes
+        // there, into what the parser has open
         if (
+          script &&
           this._handle.parserWrite?.(script, text(a), (inline) =>
             this._runWritten(inline),
           )
@@ -9668,6 +9669,9 @@ export class DomHost {
           this.parserInserted();
           return true;
         }
+        // no insertion point: the facade opens the document, where nothing
+        // running holds the counter (HTML 8.4.3, "document write steps")
+        if (!script?.parent) return this.ignoreWrites > 0 ? false : 'open';
         // a document parsed whole before its scripts ran — a frame's, which
         // the page's realm made — takes it as a fragment after the script
         const kids = parseFragment(text(a));
@@ -11018,15 +11022,19 @@ export class DomHost {
     ],
     // the document's sheets, in tree order: its `<style>`s and the
     // `<link>`s that are a stylesheet
-    // the `<link>` an `<?xml-stylesheet?>` before an XML document's root
-    // stands for, where it links a sheet: its `sheet` is that one's
+    // the `<link>` an `<?xml-stylesheet?>` before a document's root stands
+    // for, an HTML document's as much as an XML one's, where it links a
+    // sheet: its `sheet` is that one's
     // (CSSOM's LinkStyle), or ''
     [
       'instructionSheet',
       function (op, a, b, c, d) {
         const node = this._node(a);
         const doc = node.parent;
-        if (!doc || doc.type !== 'root' || !this._xml.has(doc as Document)) {
+        if (
+          !doc ||
+          (!this._isDocument(doc) && !this._xml.has(doc as Document))
+        ) {
           return '';
         }
         const link = instructionSheet(doc as Document, node);
@@ -11046,7 +11054,7 @@ export class DomHost {
       function (op, a, b, c, d) {
         const root = a ? (this._node(a) as ParentNode) : this.document;
         return [
-          ...(this._xml.has(root as Document)
+          ...(this._isDocument(root) || this._xml.has(root as Document)
             ? instructionSheets(root as Document)
             : []),
           ...DomUtils.findAll(

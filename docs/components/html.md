@@ -2133,7 +2133,8 @@ them, and to another peer the host can reach.
   samples the host keeps while it is asked, and its frequency data Web
   Audio's windowed transform, smoothed. Nothing else on a path is
   rendered, an `OfflineAudioContext` renders silence, its `length` frames
-  of it a task after `startRendering`, with `complete`,
+  of it a task after `startRendering`, with `complete`, stopping where
+  `suspend(time)` asked it to until `resume()`,
   `decodeAudioData` reads WAV and gives anything else the `EncodingError` a
   browser gives what it cannot decode, and nothing is heard, since core has
   no audio output.
@@ -13221,6 +13222,9 @@ What that changes:
 - **`<?xml-stylesheet?>` in the prolog links a sheet**, of `type="text/css"` or
   none and no `alternate="yes"`, ahead of every sheet in the document, and holds
   the scripts after it as a `<link>` does.
+  So does one a script puts before an HTML document's root, as Chromium and
+  Firefox apply it, holding no script; one an HTML document's markup writes is
+  a comment.
 
 **Scripts run**, where `scripts` is on, as HTML 13.4 has an XML parser run
 them: a `<script>` in XHTML's or SVG's namespace, in tree order, each where the

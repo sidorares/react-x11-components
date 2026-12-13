@@ -5347,6 +5347,9 @@ out is typed nothing in, and a command in a field a style hid edits nothing
 update's fixup, and the widget would still take the key. The host is asked
 only where the page ran an op since (`opEpoch`), so a keystroke no listener
 answered costs nothing more.
+A text field's keys are its own, a `contenteditable` on it or around it
+whatever (`editForKey`): taken for an editing host's, they were put in the
+field as children, where every engine's widget edits its value.
 
 **`execCommand` is the editing specification's reference implementation,
 ported, and it asks the page nothing the page could see** (`scripts/editing.ts`,
@@ -5696,6 +5699,12 @@ each styled all of the page again. Six things are load-bearing:
   written markup closes is `_pending`: the rest of the write, and any later
   one, waits behind it, and it is held next, its writes going in front of
   them.
+  The insertion point is the parser's and not the script's: a script that
+  took itself out of the document still writes there (the host's `write`
+  asks `parserWrite` before it asks where the script is). A text is written
+  on only while it is just before the insertion point (`TreeHandler.ontext`).
+  domhandler grows its last text whatever a script did to it, and so wrote
+  into a text the script had taken out.
 - **`onParserBlocked` is told as `onParsed` is**: a microtask later, and
   held for the element's first layout (`useParsedOnceLaidOut`), so a head
   script measures a document laid out at its width.
@@ -7569,6 +7578,10 @@ closes a way out a DOM binding opens by accident:
   it holds and never through its `toString`. **Anything new that takes a
   string as script or as a script's URL asks `comply` first**, or a page
   under `require-trusted-types-for` runs it unchecked and reports nothing.
+  And it asks once: a sink built on another sink puts what `comply` gave it
+  past the other's check (`setParsedHtml`), since a second check refuses the
+  string a policy made and tells the default policy the other sink's name,
+  as `createContextualFragment` over `innerHTML` did.
 - **A script's `[[ScriptText]]` is what the parser closed it with or a
   Trusted Types sink set** (`SCRIPT_TEXTS` in `dom.ts`, set by the parser's
   `onclosetag` and the `scriptText` op the script sinks call; a copy has
@@ -9586,6 +9599,12 @@ A page reads it as the instruction's: the instruction's `sheet` is the
 `sheetInstruction`). Its `href` is parsed in UTF-8 whatever the document is in
 (CSSOM 6.4.2), so it is percent-encoded as UTF-8 as the `<link>` is made
 (`utf8Escaped`), which the document's encoding leaves as it is.
+An HTML document's is one too, where a script put it before the root, as
+Chromium and Firefox apply it: HTML's parser reads `<?…?>` as a comment, so
+only a script makes one there, and it holds no script, as a script's `<link>`
+holds none (`PARSER_SHEETS` is an XML document's alone). **Anything new that
+reads the prolog's instructions reads an HTML document's as well**, and
+`holdsFacts` counts one put in or taken out, or the scan never sees it.
 
 **A script asks a drawing where things are, and the attributes answer.**
 Nothing here lays out what an `<svg>` holds, so `getBBox`, `getCTM`,

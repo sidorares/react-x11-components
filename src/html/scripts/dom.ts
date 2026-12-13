@@ -11984,8 +11984,8 @@ export function installDom(
     get target(): string {
       return this._name;
     }
-    // an `<?xml-stylesheet?>` in an XML document's prolog has the sheet it
-    // links (CSSOM's LinkStyle), the host's `<link>` for it's
+    // an `<?xml-stylesheet?>` in a document's prolog has the sheet it links
+    // (CSSOM's LinkStyle), the host's `<link>` for it's
     get sheet(): Any {
       const link = String(call('instructionSheet', this._id));
       return link ? sheetOf(wrap(Number(link))) : null;
@@ -33308,8 +33308,15 @@ export function installDom(
      *  `about:blank`, in UTF-8, as `DOMParser` makes one, but whose
      *  declarative shadow roots are attached. */
     static parseHTMLUnsafe(html: Any, options: Any = undefined): Any {
+      // held to the Trusted Types of the global this function is of, the
+      // current global, whoever calls it (whatwg/html#11778)
+      const text = trustedString(
+        html,
+        'TrustedHTML',
+        'Document parseHTMLUnsafe',
+      );
       const json = sanitizerJson(options, false, 'parseHTMLUnsafe');
-      const doc = wrap(Number(call('parseDocument', str(html), json)));
+      const doc = wrap(Number(call('parseDocument', text, json)));
       doc._ownUrl = 'about:blank';
       doc._ready = 'complete';
       return doc;
@@ -33933,18 +33940,29 @@ export function installDom(
      *  that runs once the parse has ended, which in a browser would replace
      *  the document — it is refused. */
     write(...parts: Any[]): void {
-      notXml(this, 'write');
-      refuseMarkupInsertion(this, 'write');
-      // each part a TrustedHTML's string, or all of them together held to
-      // Trusted Types as one (HTML 8.4.3, "document write steps")
-      const text =
+      this._writeSteps(parts, false);
+    }
+    writeln(...parts: Any[]): void {
+      this._writeSteps(parts, true);
+    }
+    /** HTML 8.4.3's "document write steps": each part a TrustedHTML's
+     *  string, or all of them together held to Trusted Types as one, under
+     *  the method's own sink name, then the line feed `writeln` adds, and
+     *  only then the checks of the document, so a string in an XML document
+     *  under Trusted Types is a TypeError and not an InvalidStateError. */
+    _writeSteps(parts: Any[], lineFeed: boolean): void {
+      const method = lineFeed ? 'writeln' : 'write';
+      let text =
         ttOf?.required && !parts.every((p) => ttOf.isHTML(p))
           ? trustedString(
               parts.map((p) => str(p)).join(''),
               'TrustedHTML',
-              'Document write',
+              `Document ${method}`,
             )
           : parts.map((p) => str(p)).join('');
+      if (lineFeed) text += '\n';
+      notXml(this, method);
+      refuseMarkupInsertion(this, method);
       if (this === document && WINDOWS?.blank()) {
         WINDOWS.write(this, text);
         return;
@@ -34015,9 +34033,6 @@ export function installDom(
         'warn',
         'document.write was ignored: only a script the parser runs as it meets it writes into the document here.',
       );
-    }
-    writeln(...parts: Any[]): void {
-      this.write(...parts, '\n');
     }
     open(...args: Any[]): Any {
       // with three arguments, its window's `open` (HTML 8.4.2, the
@@ -35187,7 +35202,7 @@ export function installDom(
       // where one is looked up
       if (html_ && context.localName === 'template') {
         const holder = doc.createElement('template');
-        holder.innerHTML = html;
+        setParsedHtml(holder, html);
         const content = holder.content;
         for (const top of content.children) registryUntilPut.add(top);
         while (content.firstChild) fragment.appendChild(content.firstChild);
@@ -35214,7 +35229,7 @@ export function installDom(
           context ? registryOf(context) : documentRegistryOf(doc),
         );
       }
-      holder.innerHTML = html;
+      setParsedHtml(holder, html);
       if (pinned) for (const el of holder.querySelectorAll('*')) registryOf(el);
       // and its scripts run as they are put in a document, as `innerHTML`'s
       // never do
@@ -58100,6 +58115,16 @@ export function installDom(
     });
   };
 
+  /** Markup an operation has held to Trusted Types under its own sink name
+   *  put in `el` as `innerHTML` puts it, with no second check under
+   *  `Element innerHTML`'s, which refused a string the default policy had
+   *  made of a `createContextualFragment` and told the policy the wrong
+   *  sink. */
+  const setParsedHtml = (el: Any, html: string): void => {
+    call('setHtml', el._id, html);
+    upgradeParsed(el);
+  };
+
   /** An element made a custom element by its definition (HTML 4.13.5,
    *  "upgrade an element"): the callbacks for the attributes it observes
    *  and for its being in the document queued, and its constructor run
@@ -61373,6 +61398,15 @@ export function installDom(
   const editForKey = (target: Any, e: Any): boolean => {
     const key = String(e.key ?? '');
     const chord = e.ctrlKey || e.metaKey;
+    // a text field's keys are its own, a `contenteditable` on it or around
+    // it whatever: its widget edits its value, as every engine's does (WPT's
+    // tentative input-in-text-control-which-is-also-editing-host)
+    if (
+      target?.localName === 'textarea' ||
+      (target?.localName === 'input' && selects(target))
+    ) {
+      return false;
+    }
     const host = editingHostOf(target);
     if (!host) return false;
     const undoing = historyChord(e);
