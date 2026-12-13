@@ -5504,13 +5504,15 @@ const STATEMENT_AT_RULES = new Set(['import', 'namespace']);
  * Chrome 158 places against it. `single-axis-scroll-container`: a `clip`
  * beside an axis that scrolls scrolls nothing on that axis (`maxScroll`),
  * and a sticky box in it sticks to the scroller outside it there
- * (`stickyPortOf`). Not `gamut-mapping`: a colour outside sRGB is clipped
- * a channel at a time.
+ * (`stickyPortOf`). `gamut-mapping`: a colour outside the gamut it is
+ * drawn in, sRGB or a canvas's, is mapped into it as CSS Color 4, 13.2 has
+ * it (`gamutMap`).
  * A name is read in any case, as Chrome reads it.
  */
 const NAMED_FEATURES = new Set([
   'anchor-position-follows-transforms',
   'single-axis-scroll-container',
+  'gamut-mapping',
 ]);
 
 /** The words `font-format()` and `font-tech()` take (CSS Fonts 4, 11.1). */

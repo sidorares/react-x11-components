@@ -264,6 +264,109 @@ export function installServiceWorkers(
   }
   idlAttributes(NavigationPreloadManager);
 
+  /** A `sequence<CookieStoreGetOptions>` (Cookie Store API), as Web IDL
+   *  converts one, each made the subscription it stands for: its name
+   *  normalized, or null, and its URL parsed against the realm's base, or
+   *  the registration's scope. */
+  const subscriptionsOf = (list: Any, scope: string): Any[] => {
+    if (
+      list === null ||
+      typeof list !== 'object' ||
+      typeof list[Symbol.iterator] !== 'function'
+    ) {
+      throw new TypeError(
+        'The subscriptions are not a sequence of CookieStoreGetOptions.',
+      );
+    }
+    const out: Any[] = [];
+    for (const entry of list) {
+      if (entry !== undefined && entry !== null && typeof entry !== 'object') {
+        throw new TypeError('A subscription is not a dictionary.');
+      }
+      const name = entry?.name;
+      const url = entry?.url;
+      let href = scope;
+      if (url !== undefined) {
+        try {
+          href = new D.URL(`${url}`, D.base()).href;
+        } catch {
+          throw new TypeError(`'${url}' is not a URL.`);
+        }
+      }
+      if (!href.startsWith(scope)) {
+        throw new TypeError(
+          "A subscription's URL is the registration's scope's.",
+        );
+      }
+      out.push({
+        // each without the tabs and spaces around it (Cookie Store API,
+        // "normalize")
+        name:
+          name === undefined ? null : `${name}`.replace(/^[\t ]+|[\t ]+$/g, ''),
+        url: href,
+      });
+    }
+    return out;
+  };
+
+  /** `registration.cookies` (Cookie Store API): which cookie changes its
+   *  worker is woken for, kept by the registry with the registration. */
+  /** Whether an operation of the manager's is called on one: a promise's
+   *  operation rejects where Web IDL's brand check fails. */
+  const brandless = (it: Any): Any =>
+    it instanceof CookieStoreManager
+      ? null
+      : rejected(new TypeError('Illegal invocation'));
+  class CookieStoreManager {
+    _registration: Any;
+    constructor(...made: Any[]) {
+      if (made[0] !== KEY) throw new TypeError('Illegal constructor');
+      this._registration = made[1];
+    }
+    _ask(what: string, list?: Any[]): Any {
+      return ask({
+        op: 'cookieSubscriptions',
+        registration: this._registration._id,
+        what,
+        list: list ?? [],
+      });
+    }
+    subscribe(subscriptions: Any): Any {
+      const refused = brandless(this);
+      if (refused) return refused;
+      let list: Any[];
+      try {
+        list = subscriptionsOf(subscriptions, this._registration._scope);
+      } catch (error) {
+        return rejected(error);
+      }
+      return this._ask('subscribe', list).then(() => undefined);
+    }
+    getSubscriptions(): Any {
+      const refused = brandless(this);
+      if (refused) return refused;
+      return this._ask('get').then((answer: Any) =>
+        (answer.list as Any[]).map((sub: Any) => {
+          const made: Any = {};
+          if (sub.name !== null) made.name = `${sub.name}`;
+          made.url = `${sub.url}`;
+          return made;
+        }),
+      );
+    }
+    unsubscribe(subscriptions: Any): Any {
+      const refused = brandless(this);
+      if (refused) return refused;
+      let list: Any[];
+      try {
+        list = subscriptionsOf(subscriptions, this._registration._scope);
+      } catch (error) {
+        return rejected(error);
+      }
+      return this._ask('unsubscribe', list).then(() => undefined);
+    }
+  }
+
   class ServiceWorkerRegistration extends EventTarget {
     _id = '';
     _scope = '';
@@ -272,6 +375,7 @@ export function installServiceWorkers(
     _waiting: Any = null;
     _active: Any = null;
     _preload: Any = null;
+    _cookies: Any = null;
     constructor(key?: Any) {
       if (key !== KEY) throw new TypeError('Illegal constructor');
       super();
@@ -293,6 +397,9 @@ export function installServiceWorkers(
     }
     get navigationPreload(): Any {
       return (this._preload ??= new NavigationPreloadManager(KEY, this));
+    }
+    get cookies(): Any {
+      return (this._cookies ??= new CookieStoreManager(KEY, this));
     }
     update(): Any {
       return ask({ op: 'update', registration: this._id }).then((answer: Any) =>
@@ -1387,6 +1494,7 @@ export function installServiceWorkers(
   for (const Kind of [
     ServiceWorker,
     NavigationPreloadManager,
+    CookieStoreManager,
     ServiceWorkerRegistration,
     ServiceWorkerContainer,
     ExtendableEvent,
@@ -1407,6 +1515,7 @@ export function installServiceWorkers(
       ServiceWorkerRegistration,
       ServiceWorkerContainer,
       NavigationPreloadManager,
+      CookieStoreManager,
     },
     container,
     inWorker: () => self !== null,
