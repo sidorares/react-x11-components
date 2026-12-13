@@ -2075,6 +2075,52 @@ test('largest contentful paint reports the largest text a frame paints first, on
   );
 });
 
+test('largest contentful paint lays nothing out to look for candidates, and finds them at the next paint', async () => {
+  // the host looks for candidates after each paint (`renderingMoved`); a
+  // change the page made since is a paint to come, so the look waits for
+  // it rather than laying the document out from a timer while the page is
+  // still changing it (Speedometer's steps were laid out once a toggle for
+  // this alone)
+  const doc = await hosted(
+    '<html id="root"><head><style>div { font-size: 20px }</style><script>' +
+      ROOT_NOTE +
+      'var seen = [];' +
+      'new PerformanceObserver(function (list) {' +
+      '  list.getEntries().forEach(function (e) { seen.push(e.id) });' +
+      '}).observe({ type: "largest-contentful-paint", buffered: true });' +
+      'function frames(n, then) {' +
+      '  n ? requestAnimationFrame(function () { frames(n - 1, then) }) : then();' +
+      '}' +
+      '</script></head><body><div id="a">AB</div></body></html>',
+  );
+  doc.run('frames(3, function () { note("ready") })');
+  await rootLog(doc, (l) => l.includes('ready'));
+  const view = doc.view;
+  let walkedOwed = 0;
+  const walk = view.contentCandidates.bind(view);
+  view.contentCandidates = () => {
+    if (view.layoutPending()) walkedOwed += 1;
+    return walk();
+  };
+  doc.run(
+    'var d = document.createElement("div"); d.id = "b";' +
+      'd.textContent = "ABCDEFGHIJKLMNOPQRST"; document.body.appendChild(d);',
+  );
+  assert.ok(view.layoutPending(), 'the change is a layout owed');
+  doc.runner()?.host.renderingMoved();
+  assert.equal(walkedOwed, 0, 'the walk laid the document out');
+  assert.ok(
+    view.layoutPending(),
+    'the look laid the document out ahead of the frame',
+  );
+  doc.run('frames(4, function () { note("seen:" + seen.join(",")) })');
+  assert.equal(
+    await rootLog(doc, (l) => l.includes('seen:')),
+    'ready seen:a,b',
+    doc.logs.join('\n'),
+  );
+});
+
 test('a pending head stylesheet holds animation frames until it arrives', async () => {
   const held = new HeldSheets();
   const doc = await hosted(
