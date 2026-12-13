@@ -527,6 +527,7 @@ import {
   describeShadows,
   liftOf,
   overLiftOf,
+  heldLiftOf,
   canvasLiftOf,
   clockedLiftOf,
   partOf,
@@ -5986,8 +5987,12 @@ export class HtmlViewNode extends Node {
   private _heldRects(tree: BoxTree): Rect[] {
     const boxes = VIEWPORT_STICKY.get(tree);
     if (!boxes) return NO_RECTS;
+    // but for one on a layer of its own, which the document draws nothing
+    // of, and which stays where the viewport is (`heldLiftOf`)
+    const lifted = this._liftedBoxes(tree);
     let out: Rect[] | null = null;
     for (const box of boxes) {
+      if (lifted?.has(box)) continue;
       const stuck = STUCK.get(box);
       if (!stuck || !(stuck[0] || stuck[1])) continue;
       // what of it draws: Docusaurus's navbar, stuck at the top, holds its
@@ -17567,6 +17572,11 @@ export class HtmlViewNode extends Node {
     const tree = this._tree;
     const cascade = this._cascade;
     if (!tree || !cascade) return null;
+    // the sticky boxes the viewport holds, where the pane has scrolled the
+    // document to: the presenter asks before the paint that places them,
+    // and a part offered from where the last step left one was a step of
+    // the scroll off, then put back, a jump at every step
+    this._placeAgainstPane();
     const live = animating ? this._timeline.live() : [];
     const tilted = this._tiltedBoxes(tree);
     const layered = this._layeredBoxes(tree);
@@ -17700,6 +17710,24 @@ export class HtmlViewNode extends Node {
       const lift = scrollLiftOf(host, box) ?? stillLiftOf(host, box);
       if (lift) lifts.push(lift);
     }
+    // and each sticky box the viewport holds with a part in it: a layer of
+    // what the viewport shows of it, which stays where the viewport is
+    // while the pane scrolls the document under it, with the parts in it
+    // in its layer (`heldLiftOf`). The scroll blit then copies what is
+    // under it, where the box pinned the whole of it to be repainted at
+    // every step (`viewportFixedRects`): chrome.dev's hero stage is held
+    // over the whole viewport.
+    if (viewport && lifts.length) {
+      for (const box of VIEWPORT_STICKY.get(tree) ?? NO_BOXES) {
+        const stuck = STUCK.get(box);
+        if (!stuck || !(stuck[0] || stuck[1])) continue;
+        if (!lifts.some((l) => holds(box, l.box))) continue;
+        const shown = this._heldBound(box, viewport);
+        if (!shown) continue;
+        const lift = heldLiftOf(host, box, shown);
+        if (lift) lifts.push(lift);
+      }
+    }
     // and each canvas whose frames are in a layer surface, which shows
     // them as they are (`layered`)
     for (const box of layered) {
@@ -17728,8 +17756,14 @@ export class HtmlViewNode extends Node {
       for (let at = lift.box.parent; at && !parent; at = at.parent) {
         parent = madeBoxes.get(at) ?? null;
       }
+      // and what of a held box it holds, from the box's corner: the same
+      // while the box is held, and another raster where it is let go
+      const bound = lift.bound
+        ? `#${lift.bound.x - lift.box.x},${lift.bound.y - lift.box.y},` +
+          `${lift.bound.width}x${lift.bound.height}`
+        : '';
       const own =
-        `${lift.id}:${this._partGens.get(element)?.[pseudo] ?? 0}` +
+        `${lift.id}${bound}:${this._partGens.get(element)?.[pseudo] ?? 0}` +
         (parent ? `|${parent.key}` : '');
       const moves = this._partMoves.get(element)?.[pseudo] ?? 0;
       // and where its box is now: a sticky box the pane's scroll holds
@@ -17845,7 +17879,8 @@ export class HtmlViewNode extends Node {
     const flatCut = (entry: Made): void => {
       if (!viewport || entry.parent) return;
       if (entry.part.transform.length === 16) return;
-      if (entry.lift.id !== 'scroll' && entry.lift.id !== 'still') return;
+      const id = entry.lift.id;
+      if (id !== 'scroll' && id !== 'still' && id !== 'held') return;
       keep(entry.part);
       if (entry.part.atViewport) {
         this._cutToViewport(entry.part, viewport);
@@ -17861,6 +17896,31 @@ export class HtmlViewNode extends Node {
         },
         true,
       );
+      // and the parts in a held one's layer by what cuts it: they show
+      // nowhere it does not, and the header over it covers none of them
+      const cut = entry.part.clip;
+      if (id !== 'held' || !cut) return;
+      // a kid's space is the document's less its parent's translation
+      const [tx, ty] = entry.part.translation;
+      const inKid = {
+        x: cut.x - tx,
+        y: cut.y - ty,
+        width: cut.width,
+        height: cut.height,
+      };
+      for (const kid of entry.kids) {
+        const was = kid.part.clip ?? kid.part.extent;
+        const clip = rectWithin(was, inKid);
+        if (clip && sameRect(clip, was)) continue;
+        keep(kid.part);
+        kid.part.clip = clip ?? { ...inKid, width: 0, height: 0 };
+        kid.part.clipRadius = 0;
+        kid.part.over = rectWithin(kid.part.over, cut) ?? {
+          ...cut,
+          width: 0,
+          height: 0,
+        };
+      }
     };
     for (const entry of made) flatCut(entry);
     // What the document paints over a part turned out of the plane, made a
@@ -17877,7 +17937,11 @@ export class HtmlViewNode extends Node {
     let room = MAX_OVER_PARTS;
     for (const entry of made.slice()) {
       if (entry.parent || room === 0) continue;
-      if (entry.part.transform.length !== 16 && entry.lift.id !== 'scroll') {
+      if (
+        entry.part.transform.length !== 16 &&
+        entry.lift.id !== 'scroll' &&
+        entry.lift.id !== 'held'
+      ) {
         continue;
       }
       const over = coverersAfter(
@@ -17980,19 +18044,25 @@ export class HtmlViewNode extends Node {
     kept.reverse();
     let options: PaintOptions | null = null;
     let out: (DocumentSprite | DocumentShadowSprite)[] | null = null;
+    let cornerNow: { x: number; y: number } | null = null;
     // each top part in the order it is painted, and the parts inside it
     // after it — a parent ahead of what is in its layer
     const offer = (entry: Made): void => {
       const { lift, key, part, parent } = entry;
-      if (parent && coveredAfter(tree, part, above)) return;
       this._offered.set(key, {
         el: lift.el,
         pseudo: lift.pseudo,
         clocked: lift.clocked,
       });
       const painted = (options ??= this._paintOptions(range, null));
-      // from the viewport's corner, for one the document draws there
-      const origin = part.atViewport && viewport ? viewport : this.abs;
+      // from the viewport's corner, for one the document draws there, and
+      // from the element's for the offsets the pane has now: asked between
+      // a scroll and the pass that moves `abs`, a held box's layer was a
+      // step of the scroll off, then put back
+      const origin =
+        part.atViewport && viewport
+          ? viewport
+          : (cornerNow ??= this._scrolledOrigin());
       const sprite = describe(
         part,
         key,
@@ -18021,7 +18091,22 @@ export class HtmlViewNode extends Node {
         delete (sprite as { animations?: unknown }).animations;
       }
       (out ??= []).push(sprite);
-      for (const kid of entry.kids) offer(kid);
+      // the parts in its layer, asked as the top ones are, from the last
+      // painted to the first: one is a layer over those painted before it.
+      // Asked in the order they were made, a picture of chrome.dev's hero
+      // stage painted under another kept neither on a layer.
+      const kids = entry.kids
+        .map((kid) => ({ kid, order: paintOrderOf(kid.lift.box) }))
+        .sort((a, b) =>
+          a.order && b.order ? byPaintOrder(b.order, a.order) : 0,
+        );
+      const keptKids: Made[] = [];
+      for (const { kid } of kids) {
+        if (coveredAfter(tree, kid.part, above)) continue;
+        above.add(kid.lift.box);
+        keptKids.push(kid);
+      }
+      for (let i = keptKids.length - 1; i >= 0; i -= 1) offer(keptKids[i]);
     };
     for (const top of kept) {
       if (top.made) {
@@ -18031,7 +18116,13 @@ export class HtmlViewNode extends Node {
       const { part, key } = top.shadow!;
       this._offeredShadows.set(key, part.lift.el);
       (out ??= []).push(
-        describeShadows(part, key, this.abs.x, this.abs.y, now),
+        describeShadows(
+          part,
+          key,
+          (cornerNow ??= this._scrolledOrigin()).x,
+          cornerNow.y,
+          now,
+        ),
       );
     }
     for (const was of uncut) {
@@ -18224,6 +18315,36 @@ export class HtmlViewNode extends Node {
    *  part's own coordinates, which are laid out from the viewport's
    *  corner (`Part.atViewport`): what reaches past the pane is over its
    *  scrollbar, which the presenter keeps a layer clear of. */
+  /**
+   * What the viewport shows of a sticky box it holds, in the document's
+   * coordinates, in whole device pixels from the box's corner: the same
+   * while the box is held, so the layer of it keeps its raster as the pane
+   * scrolls (`heldLiftOf`). Null where none of it shows.
+   */
+  private _heldBound(box: Box, viewport: Rect): Rect | null {
+    const ink = {
+      x: box.boundsX,
+      y: box.boundsY,
+      width: box.boundsWidth,
+      height: box.boundsHeight,
+    };
+    const shown = rectWithin(ink, {
+      x: viewport.x - this.abs.x,
+      y: viewport.y - this.abs.y,
+      width: viewport.width,
+      height: viewport.height,
+    });
+    if (!shown) return null;
+    const x = box.x + Math.floor(shown.x - box.x);
+    const y = box.y + Math.floor(shown.y - box.y);
+    return {
+      x,
+      y,
+      width: Math.ceil(shown.x + shown.width - x),
+      height: Math.ceil(shown.y + shown.height - y),
+    };
+  }
+
   private _cutToViewport(part: Part, viewport: Rect): void {
     const pane = { x: 0, y: 0, width: viewport.width, height: viewport.height };
     const clip = rectWithin(part.clip ?? part.extent, pane) ?? {
