@@ -313,6 +313,8 @@ test("a worker's global refuses a this that is no global, and keeps its prototyp
       `var w = new Worker(URL.createObjectURL(new Blob([${JSON.stringify(worker)}], { type: "text/javascript" })));` +
       'w.onmessage = function (e) { console.log("out " + e.data); };' +
       '</script>',
+    // a worker's thread is a second or more to come up on a busy machine
+    20000,
   );
   const out = await page.until('out');
   page.result.unmount();

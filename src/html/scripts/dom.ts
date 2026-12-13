@@ -62772,7 +62772,10 @@ export function installDom(
   });
 
   // What a frame's window shares with this one (`frameWindowOf`): every
-  // global defined as a value, as it is before any page code runs.
+  // global defined as a value, as it is before any page code runs, checked
+  // as the page's are (`brandGlobal`), so the window's `fetch` is the
+  // frame's, and a frame's window is a window to it.
+  brandGlobal();
   realmGlobals = Object.getOwnPropertyNames(G).flatMap((name) => {
     if (OWN_PER_WINDOW.has(name) || name.startsWith('__')) return [];
     const found = Object.getOwnPropertyDescriptor(G, name);
@@ -66275,11 +66278,11 @@ export function installDom(
   }
 
   // The global's own attributes and operations check what they are called
-  // on (`globalThisOf`), each made again around the function it was, once
-  // nothing of the facade's reads one as it is (`realmGlobals` took a
-  // frame's window's), and marked native as the walk above marks the rest.
-  // Run again as a worker's global gives up the window's (`__becomeWorker`),
-  // which passes over what it made here.
+  // on (`globalThisOf`), each made again around the function it was: before
+  // a frame's window takes what it shares (`realmGlobals`), where the walk
+  // above marks them native, again here for what was defined since, and
+  // again as a worker's global gives up the window's (`__becomeWorker`).
+  // Each run passes over what an earlier one made.
   function brandGlobal(): void {
     for (const key of Object.getOwnPropertyNames(G)) {
       if (key.startsWith('__')) continue;
