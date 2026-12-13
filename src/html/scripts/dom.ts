@@ -44497,9 +44497,12 @@ export function installDom(
       ) {
         return { i: index, t: 'P', v: walk(v.valueOf()) };
       }
+      // the entries are made with `map`, which defines each: a `push` past
+      // the tenth reached a setter a page put on `Object.prototype` for
+      // `'10'`, as WPT's bindings-inject-keys-bypass puts one, in every
+      // message a worker's harness posted
       if (Array.isArray(v)) {
-        const e: Any[] = [];
-        for (const key of Object.keys(v)) e.push([key, walk(v[key as Any])]);
+        const e = Object.keys(v).map((key) => [key, walk(v[key as Any])]);
         return { i: index, t: 'A', l: v.length, e };
       }
       if (tag !== 'Object') {
@@ -44508,8 +44511,7 @@ export function installDom(
           'DataCloneError',
         );
       }
-      const e: Any[] = [];
-      for (const key of Object.keys(v)) e.push([key, walk(v[key])]);
+      const e = Object.keys(v).map((key) => [key, walk(v[key])]);
       return { i: index, t: 'O', e };
     };
     let body: Any;
@@ -58568,14 +58570,21 @@ export function installDom(
     return map;
   };
   for (const name of ARIA_STRINGS) {
+    // the attribute it stands for, which the host's accessibility tree
+    // reads it as where the element has none of its own
+    const attribute =
+      name === 'role' ? 'role' : `aria-${name.slice(4).toLowerCase()}`;
     Object.defineProperty(ElementInternals.prototype, name, {
       get(this: Any): string | null {
         return internalsAriaOf(this).get(name) ?? null;
       },
       set(this: Any, v: Any) {
         const map = internalsAriaOf(this);
-        if (v === null || v === undefined) map.delete(name);
-        else map.set(name, str(v));
+        const value = v === null || v === undefined ? null : str(v);
+        if (value === null) map.delete(name);
+        else map.set(name, value);
+        const id = nodeStateOf(this._el)?.id;
+        if (id !== undefined) call('ariaDefault', id, attribute, value);
       },
       enumerable: true,
       configurable: true,
