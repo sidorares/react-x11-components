@@ -344,6 +344,7 @@ import {
   anonymousMade,
   awaitedIntrinsics,
   columned,
+  fittedFace,
   intrinsicsOf,
   textFade,
 } from './layout/boxes.js';
@@ -28171,8 +28172,9 @@ function fragmentHeights(box: Box, bands: Rect[], fonts: FontsLike): void {
     // with nothing on the line to say it of
     const raised = !band.width || SHIFTED_LINES.has(line);
     const baseline = line.y + line.baseline - (raised ? raiseOn(line, box) : 0);
-    const top = baseline - face.ascent - box.padTop - box.borderTop;
-    const bottom = baseline + face.descent + box.padBottom + box.borderBottom;
+    const fitted = fittedFace(face, line);
+    const top = baseline - fitted.ascent - box.padTop - box.borderTop;
+    const bottom = baseline + fitted.descent + box.padBottom + box.borderBottom;
     bands[i] = { x: band.x, y: top, width: band.width, height: bottom - top };
   }
 }

@@ -2091,3 +2091,75 @@ metric(
     for (const hyphen of none) assert.ok(!hyphen, 'and shows nothing');
   },
 );
+
+test('text-fit scales each line’s text to fill it, by one factor or a line’s own, held to its limit, and a box’s rect with it', async () => {
+  const words =
+    '<span id=s0>aaa</span> <span id=s1>bbbbbbbbb</span> <span id=s2>cc</span> <span id=s3>dddddddddddddd</span> <span id=s4>ee</span>';
+  const measure = async (css: string, html = words) => {
+    const { node } = await render(
+      `<style>body{margin:0}#c{width:200px;${css}}</style><div id=c>${html}</div>`,
+    );
+    const el = view(node);
+    const rect = (id: string) => el.elementRect(findById(el.document, id)!)!;
+    const ids = ['s0', 's1', 's2', 's3', 's4'].filter((id) =>
+      findById(el.document, id),
+    );
+    return { c: rect('c'), spans: ids.map(rect) };
+  };
+  const near = (a: number, b: number, what: string, by = 1) =>
+    assert.ok(Math.abs(a - b) <= by, `${what}: ${a} against ${b}`);
+  const end = (r: { x: number; width: number }) => r.x + r.width;
+
+  // one line: `grow` fills it, and a span is as tall as its larger text
+  const short = '<span id=s0>Fit</span> <span id=s1>me</span>';
+  const base = await measure('', short);
+  const grow = await measure('text-fit:grow', short);
+  near(end(grow.spans[1]), 200, 'grow fills its line');
+  const f = grow.spans[0].width / base.spans[0].width;
+  assert.ok(f > 4, `scaled by ${f}`);
+  near(grow.spans[0].height, base.spans[0].height * f, 'a span’s height', 2);
+  // and no more than its percentage
+  const capped = await measure('text-fit:grow 150%', short);
+  near(capped.spans[0].width, base.spans[0].width * 1.5, 'grow 150%');
+  // `shrink` leaves what fits as it is
+  const shrunkFit = await measure('text-fit:shrink', short);
+  assert.deepEqual(shrunkFit.spans, base.spans);
+
+  // two lines: `consistent` scales both by the line that fits least
+  const two = await measure('');
+  const consistent = await measure('text-fit:grow');
+  const k = consistent.spans[0].width / two.spans[0].width;
+  near(consistent.spans[3].width, two.spans[3].width * k, 'one factor', 0.5);
+  near(end(consistent.spans[4]), 200, 'the fullest line fills');
+  assert.ok(end(consistent.spans[2]) < 195, 'the other does not');
+  // `per-line` fills each line but the last, `per-line-all` the last too
+  const perLine = await measure('text-fit:grow per-line');
+  near(end(perLine.spans[2]), 200, 'per-line: the first line');
+  near(perLine.spans[3].width, two.spans[3].width, 'per-line: the last', 0.1);
+  const all = await measure('text-fit:grow per-line-all');
+  near(end(all.spans[2]), 200, 'per-line-all: the first line');
+  near(end(all.spans[4]), 200, 'per-line-all: the last line');
+  // and a line breaks where it did
+  for (const fitted of [consistent, perLine, all]) {
+    assert.deepEqual(
+      fitted.spans.map((r) => r.y > fitted.spans[0].y),
+      [false, false, false, true, true],
+    );
+  }
+
+  // a line too long for its box shrinks to it, and is as tall as its text
+  const long =
+    '<span id=s0>This line is far too long</span> <span id=s1>to fit in its box at all</span>';
+  const over = await measure('white-space:nowrap', long);
+  const shrunk = await measure('text-fit:shrink;white-space:nowrap', long);
+  near(end(shrunk.spans[1]), 200, 'shrink fits its line');
+  assert.ok(shrunk.c.height < over.c.height, 'and its line is shorter');
+
+  // a block beside a float fits nothing, as its lines' room would move
+  const floated =
+    '<div style="float:left;width:20px;height:20px"></div><span id=s0>Fit</span> <span id=s1>me</span>';
+  assert.deepEqual(
+    (await measure('text-fit:grow', floated)).spans,
+    (await measure('', floated)).spans,
+  );
+});
