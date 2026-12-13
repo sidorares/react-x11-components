@@ -11511,6 +11511,7 @@ export class HtmlViewNode extends Node {
       fonts: () => this._fonts(),
       cascade: () => this._cascade,
       styleOf: (element) => this._styleOf(element),
+      styled: () => this._prepareBoxes(this.abs.width || 1),
       webFonts: this._webFonts,
     });
     return this._canvasText;
