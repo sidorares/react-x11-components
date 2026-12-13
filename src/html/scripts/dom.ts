@@ -52,6 +52,7 @@ import type { installPointers } from './pointers.js';
 import type { installEditing } from './editing.js';
 import type { installEncodedTransform } from './encoded-transform.js';
 import type { installWebCodecs } from './webcodecs.js';
+import type { installWebCodecsCodecs } from './webcodecs-codecs.js';
 import type { installTextTracks } from './text-tracks.js';
 import type { installStorageManager } from './storage-manager.js';
 import type { installResourceTiming } from './resource-timing.js';
@@ -125,6 +126,7 @@ export function installDom(
   webgpuApi: typeof installWebGPU,
   idbKeysApi: typeof installIdbKeys,
   webcodecsApi: typeof installWebCodecs,
+  webcodecsCodecsApi: typeof installWebCodecsCodecs,
   namedAccess: boolean,
   inWorker: boolean,
   /** Marks what `lockStacks` made that a page can reach as a built-in's,
@@ -320,6 +322,7 @@ export function installDom(
       op !== 'encodeImage' &&
       op !== 'image' &&
       op !== 'crypto' &&
+      op !== 'codec' &&
       op !== 'gpu' &&
       op !== 'random' &&
       op !== 'uuid' &&
@@ -443,6 +446,7 @@ export function installDom(
    *  sets one on each element, and no list reads that attribute. */
   const KEEPS_LISTS = new Set([
     'gpu',
+    'codec',
     'info',
     'mediaType',
     'originOfDocument',
@@ -43245,6 +43249,10 @@ export function installDom(
   /** `webcodecs.ts`'s, once the block below has made them: what a message
    *  carries a `VideoFrame`, an `AudioData` or an encoded chunk by. */
   let webCodecsOf: Any = null;
+  /** `webcodecs-codecs.ts`'s, made with it, and the entries its codecs
+   *  hear the host by (`__codec`). */
+  let webCodecsCodecsOf: Any = null;
+  const codecEntries: [string, () => Primitive][] = [];
   /**
    * The agent cluster a track handed over is of, by what this realm can
    * tell of it: a window's is its site, scheme and the last two labels of
@@ -62369,6 +62377,32 @@ export function installDom(
     for (const name of Object.getOwnPropertyNames(made.interfaces)) {
       define(name, made.interfaces[name]);
     }
+    // and its codecs (`webcodecs-codecs.ts`), which the host codes for
+    // (`codecs.ts`)
+    const codecs = webcodecsCodecsApi({
+      DOMException,
+      EventTarget,
+      Event,
+      setHandler,
+      fire: (target: Any, event: Any): void => {
+        event.isTrusted = true;
+        dispatch(target, event);
+      },
+      task: (fn: () => void) => setTimer(fn, 0, [], false),
+      report: (error: Any) => report(error),
+      call: call as Any,
+      entry: (name: string, fn: () => Any) => {
+        codecEntries.push([name, fn]);
+      },
+      input: () => input(),
+      bytesOfBase64,
+      base64OfBytes,
+      data: made,
+    });
+    webCodecsCodecsOf = codecs;
+    for (const name of Object.getOwnPropertyNames(codecs.interfaces)) {
+      define(name, codecs.interfaces[name]);
+    }
   }
 
   // --- text tracks ---------------------------------------------------------------
@@ -62832,6 +62866,7 @@ export function installDom(
   };
   for (const [name, fn] of transportEntries) entry(name, fn);
   for (const [name, fn] of cryptoEntries) entry(name, fn);
+  for (const [name, fn] of codecEntries) entry(name, fn);
   for (const [name, fn] of gpuEntries) entry(name, fn);
   for (const [name, fn] of clipboardEntries) entry(name, fn);
   for (const [name, fn] of notificationEntries) entry(name, fn);
@@ -63936,7 +63971,10 @@ export function installDom(
     // and WebCodecs', which a window and a dedicated worker have alone
     // (`[Exposed=(Window,DedicatedWorker)]`)
     if ((shared || service) && webCodecsOf) {
-      for (const key of Object.keys(webCodecsOf.interfaces)) {
+      for (const key of [
+        ...Object.keys(webCodecsOf.interfaces),
+        ...Object.keys(webCodecsCodecsOf?.interfaces ?? {}),
+      ]) {
         try {
           delete (G as Any)[key];
         } catch {}

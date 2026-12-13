@@ -71,6 +71,7 @@ import { installUIEvents } from './ui-events.js';
 import { installPointers } from './pointers.js';
 import { installEditing } from './editing.js';
 import { installWebCodecs } from './webcodecs.js';
+import { installWebCodecsCodecs } from './webcodecs-codecs.js';
 import { installEncodedTransform } from './encoded-transform.js';
 import { installSmil } from './smil.js';
 import { installPathData } from './path-data.js';
@@ -489,13 +490,14 @@ const INSTALL = `(function () {
   const webgpu = (${installWebGPU.toString()});
   const idbKeys = (${installIdbKeys.toString()});
   const webcodecs = (${installWebCodecs.toString()});
+  const webcodecsCodecs = (${installWebCodecsCodecs.toString()});
   const bridge = globalThis.__bridge;
   const named = globalThis.__named === true;
   const worker = globalThis.__worker === true;
   delete globalThis.__bridge;
   delete globalThis.__named;
   delete globalThis.__worker;
-  install(bridge, webgl, raster, streams, transport, socket, media, channels, webrtc, rtcTransports, webaudio, mse, geometry, svgDom, webcrypto, transfers, clipboards, notifying, windowing, serviceWorkers, cacheStorage, uiEvents, pointers, editing, encoded, textTracks, csp, smil, storageManager, pathData, worklets, trustedTypes, sanitizer, resourceTiming, webgpu, idbKeys, webcodecs, named, worker, stackNatives);
+  install(bridge, webgl, raster, streams, transport, socket, media, channels, webrtc, rtcTransports, webaudio, mse, geometry, svgDom, webcrypto, transfers, clipboards, notifying, windowing, serviceWorkers, cacheStorage, uiEvents, pointers, editing, encoded, textTracks, csp, smil, storageManager, pathData, worklets, trustedTypes, sanitizer, resourceTiming, webgpu, idbKeys, webcodecs, webcodecsCodecs, named, worker, stackNatives);
 })()`;
 
 /**

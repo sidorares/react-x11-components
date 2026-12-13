@@ -392,6 +392,7 @@ import {
 } from '../form.js';
 import type { Bridge, Primitive } from './dom.js';
 import { PageCrypto, keySecrets } from './subtle.js';
+import { PageCodecs } from './codecs.js';
 import {
   LiveRange,
   NodeIterators,
@@ -6937,6 +6938,7 @@ export class DomHost {
     releaseOwner(this._lockClient);
     this._unwatchStorage?.();
     this._unwatchStorage = null;
+    this._codecsHeld?.dispose();
     this._transportsMade?.dispose();
     this._transportsMade = null;
     this._socketsMade?.dispose();
@@ -13075,6 +13077,10 @@ export class DomHost {
         return null;
       // a page's `crypto.subtle` (`subtle.ts`): what it asks the runtime,
       // whose errors are told, and what opens a key
+      // a page's WebCodecs codecs (`codecs.ts`): what they code in
+      // parallel, told back through `__codec`
+      case 'codec':
+        return this._codecs().op(text(a), b, c, d);
       case 'crypto':
         try {
           return this._subtle().op(text(a), b, c);
@@ -19843,6 +19849,15 @@ export class DomHost {
     return !frame || shadowIncludingRoot(frame) instanceof Document;
   }
 
+  private _codecsHeld: PageCodecs | null = null;
+  /** The host's half of a page's WebCodecs codecs, made as it is first
+   *  asked for: what it tells is held with everything else of a frozen
+   *  document's. */
+  private _codecs(): PageCodecs {
+    return (this._codecsHeld ??= new PageCodecs((id, kind, said) => {
+      if (!this._disposed) this.entries?.call('__codec', [id, kind, said]);
+    }));
+  }
   private _crypto: PageCrypto | null = null;
   /** The host's half of `crypto.subtle`, made as it is first asked for: what
    *  it tells is held with everything else of a frozen document's. */
