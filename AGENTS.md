@@ -7854,6 +7854,19 @@ with `respond(0)` after `close()`, or the reader waits for ever
 it after a change, through `scripts/conformance/testharness.tsx` and a
 list.
 
+**A stream a message transfers goes as the ports of a channel of its own**
+(Streams 9.1, `streamOut` and `streamIn` in `dom.ts`, the cross-realm
+transforms in `streams.ts`): the sending realm pipes it through the near
+end, once the message is serialized, and the far end crosses as any port
+does — made again in this realm by `cloneMoving`, handed to a linked realm
+by `deliverInto`, a wire across a thread or an origin by `serializeClone` —
+listed apart (`q`), as a track's port is, since no message event lists it.
+The ports are this realm's, which no page holds, and are driven past the
+page's methods: a chunk is posted by `portPost` and heard by the port's own
+`_tell`, never an event. So **a new way a message crosses carries a
+stream's ports where it carries a port's**, or a stream posted that way is
+a `DataCloneError`.
+
 - **A page's `CryptoKey` is a sealed string, and that string is the whole
   of the key** (`webcrypto.ts` in the page, `subtle.ts` on the host,
   docs/prd-webcrypto.md). The specification's split is the line between the
