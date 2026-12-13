@@ -38,6 +38,7 @@ import type { installDataChannels } from './datachannel.js';
 import type { installMediaStreams } from './mediastream.js';
 import type { installWebAudio } from './webaudio.js';
 import type { installMse } from './mse.js';
+import type { installMediaCapabilities } from './media-capabilities.js';
 import type { installWebRTC } from './webrtc.js';
 import type { installRtcTransports } from './rtc-transports.js';
 import type { installWebGL } from './webgl.js';
@@ -125,6 +126,7 @@ export function installDom(
   webgpuApi: typeof installWebGPU,
   idbKeysApi: typeof installIdbKeys,
   webcodecsApi: typeof installWebCodecs,
+  mediaCapabilitiesApi: typeof installMediaCapabilities,
   namedAccess: boolean,
   inWorker: boolean,
   /** Marks what `lockStacks` made that a page can reach as a built-in's,
@@ -170,6 +172,10 @@ export function installDom(
    *  holds it hands the page the holder, and `fn.call` and a spread are
    *  the page's to replace. */
   const reflectApply: Any = Reflect.apply;
+  /** The runtime's `Object.setPrototypeOf`, which the facade moves the
+   *  global's prototypes with once a page's refuses to (the guards at the
+   *  end of the install). */
+  const setPrototypeOwn: Any = Object.setPrototypeOf;
   /** What a `DOMException` is made and kept with, taken before any page
    *  code runs, so a page that replaced `Reflect`, `Error` or a `WeakMap`
    *  method has none of its code run as the facade throws one. */
@@ -1705,6 +1711,50 @@ export function installDom(
       this._storageArea = storageArea;
     }
   }
+  /** A `CookieList` of a `CookieChangeEventInit` (Cookie Store API): each a
+   *  `CookieListItem` dictionary, of the members it has, frozen as the
+   *  attribute's `FrozenArray` is. */
+  const cookieList = (list: Any, what: string): Any[] => {
+    if (list === undefined) return Object.freeze([] as Any[]) as Any[];
+    if (list === null || typeof list !== 'object' || !list[Symbol.iterator]) {
+      throw new TypeError(`The '${what}' member is not a sequence.`);
+    }
+    const out: Any[] = [];
+    for (const item of list) {
+      if (item !== undefined && item !== null && typeof item !== 'object') {
+        throw new TypeError(`An item of '${what}' is not a dictionary.`);
+      }
+      const made: Any = {};
+      const name = item?.name;
+      if (name !== undefined) made.name = usv(name);
+      const value = item?.value;
+      if (value !== undefined) made.value = usv(value);
+      out.push(made);
+    }
+    return Object.freeze(out) as Any[];
+  };
+  /** `change` at a window's `cookieStore` (Cookie Store API): the cookies
+   *  set, by name and value, and those gone, by name. */
+  class CookieChangeEvent extends Event {
+    declare _changed: Any[];
+    declare _deleted: Any[];
+    constructor(type: Any, init?: Any) {
+      if (arguments.length < 1) {
+        throw new TypeError(
+          "Failed to construct 'CookieChangeEvent': 1 argument required, but only 0 present.",
+        );
+      }
+      super(type, init);
+      keptBy(this, '_changed', cookieList(init?.changed, 'changed'));
+      keptBy(this, '_deleted', cookieList(init?.deleted, 'deleted'));
+    }
+    get changed(): Any[] {
+      return this._changed;
+    }
+    get deleted(): Any[] {
+      return this._deleted;
+    }
+  }
   /** What only the user agent makes a `BeforeUnloadEvent` with: it has no
    *  constructor of a page's (HTML 7.4.2.4), but `createEvent`. */
   const UNLOADING = Symbol('beforeunload');
@@ -2058,10 +2108,74 @@ export function installDom(
     const own = windowMethods.get(self ?? G);
     if (own !== undefined) return own;
     if (self._listeners !== undefined) return null;
+    // a worker's global is reached through no other realm's window, so
+    // what reads its `__global` is an object made of it, or a proxy of it,
+    // which is no window (Web IDL 3.7.7)
     const proxied =
-      windowMethods.get(self.window) ?? windowMethods.get(self.__global);
+      windowMethods.get(self.window) ??
+      (workerGlobal ? undefined : windowMethods.get(self.__global));
     if (proxied !== undefined) return proxied;
     throw new TypeError('Illegal invocation');
+  };
+  /** What a getter of the global's own is handed by a plain read of it:
+   *  the global, but in a context made over an object (`createPageContext`),
+   *  whose reads of the global go through that object. */
+  const ownReceiver: Any = (() => {
+    let seen: Any = G;
+    Object.defineProperty(G, '__receiver', {
+      get(this: Any) {
+        seen = this;
+        return 0;
+      },
+      configurable: true,
+    });
+    void G.__receiver;
+    delete G.__receiver;
+    return seen;
+  })();
+  /** What a member of the global's own acts on, as Web IDL has an attribute
+   *  and an operation of the interface the global implements take their
+   *  `this` (3.7.6, 3.7.7): null or undefined is the global, a window is
+   *  itself, and anything else — an object made of the global, a proxy of
+   *  it, `document.all` — a TypeError. */
+  const globalThisOf = (self: Any): Any => {
+    if (self === undefined || self === null || self === G) return G;
+    if (self === ownReceiver) return G;
+    if (windowMethods.has(self)) return self;
+    // another realm's proxy of this window, which reads its members for this
+    // window and not for itself (`windowProxy`), as a WindowProxy is its
+    // window to Web IDL: `w.close()` of a window a page opened
+    if (
+      (typeof self === 'object' || typeof self === 'function') &&
+      self.__window === G
+    ) {
+      return G;
+    }
+    throw new TypeError('Illegal invocation');
+  };
+  // what answers that: this window, to what reads it for this window alone,
+  // where an object made of it or a proxy of it reads it for itself
+  Object.defineProperty(G, '__window', {
+    get(this: Any) {
+      return this === G || this === ownReceiver ? G : undefined;
+    },
+    configurable: false,
+    enumerable: false,
+  });
+  /** The functions `branded` made. */
+  const brandedFns = new WeakSet<Any>();
+  /** `fn`, a getter, a setter or an operation of the global's, under the
+   *  name `name`, checking what it is called on first (`globalThisOf`). */
+  const branded = (fn: Any, name: string): Any => {
+    if (typeof fn !== 'function' || brandedFns.has(fn)) return fn;
+    const made = {
+      [name](this: Any, ...args: Any[]): Any {
+        return reflectApply(fn, globalThisOf(this), args);
+      },
+    }[name];
+    Object.defineProperty(made, 'length', { value: fn.length });
+    brandedFns.add(made);
+    return made;
   };
 
   /** DOM 2.7, "default passive value": a `touchstart`, `touchmove`,
@@ -2258,6 +2372,11 @@ export function installDom(
   /** Whether a page listens for `slotchange`, which has the host watch
    *  slot assignment (`_slotsMoved`) from then on. */
   let slotsHeard = false;
+  /** Whether a script has attached a shadow root, from which the host
+   *  watches slot assignment too (`attachShadow`): what is signalled is
+   *  taken at each microtask, and dispatched where a listener is there to
+   *  hear it by then (DOM 4.2.2.5, "signal a slot change"). */
+  let slotsTracked = false;
   /** A page came to listen for `type`. Told once, however many listen, with
    *  what the pointer is over answered, so that it hears nothing of having
    *  been there all along. */
@@ -14221,6 +14340,13 @@ export function installDom(
         ),
       );
       if (!had) setShadowRegistry(root, given === undefined ? own : given);
+      // what its slots are assigned is watched from now on, whether or not
+      // a `slotchange` listener comes: one a constructor adds after it
+      // gives the root its slots hears that change
+      if (!slotsTracked) {
+        slotsTracked = true;
+        call('slotsHeard');
+      }
       return root;
     }
     get shadowRoot(): Any {
@@ -20560,12 +20686,17 @@ export function installDom(
         return crossLinked.has(frame._id) ? postAcross(frame._id) : null;
       },
       closed: () => !frame.isConnected,
-      // what its window has not got may be one of its own frames' windows,
-      // by index or by name (HTML 7.2.3.3 and 7.2.3.4)
-      seen: (key, value) =>
-        value !== undefined || typeof key !== 'string'
-          ? value
-          : childWindowOf(frameDocumentOf(frame), key),
+      // its window read back is this proxy (`self`, `window`, `frames`),
+      // which is the window to the page, and what its window has not got
+      // may be one of its own frames' windows, by index or by name (HTML
+      // 7.2.3.3 and 7.2.3.4)
+      seen: (key, value, win) =>
+        value === win &&
+        (key === 'self' || key === 'window' || key === 'frames')
+          ? proxy
+          : value !== undefined || typeof key !== 'string'
+            ? value
+            : childWindowOf(frameDocumentOf(frame), key),
       quiet: () => false,
     });
     frameProxies.set(frame, proxy);
@@ -20664,14 +20795,21 @@ export function installDom(
     const proxy: Any = new Proxy(
       {},
       keptWindowTraps({
-        get(_t, key) {
+        // what reads through it is the window, but where it reads for
+        // something else — an object made of the proxy, a proxy of it, a
+        // receiver of a page's — which a getter of the window's is handed
+        // to refuse (`globalThisOf`)
+        get(_t, key, receiver) {
           if (key === 'postMessage') {
             const post = spec.post();
             if (post) return post;
           }
           if (key === 'closed' && spec.closed()) return true;
           const win = current();
-          if (win) return spec.seen(key, Reflect.get(win, key, win), win);
+          if (win) {
+            const by = receiver === proxy ? win : receiver;
+            return spec.seen(key, Reflect.get(win, key, by), win);
+          }
           const others = across();
           if (Object.prototype.hasOwnProperty.call(others, key)) {
             return others[key as string];
@@ -20679,9 +20817,16 @@ export function installDom(
           if (silent(key)) return undefined;
           throw crossOrigin();
         },
-        set(_t, key, value) {
+        set(_t, key, value, receiver) {
           const win = current();
-          if (win) return Reflect.set(win, key, value, win);
+          if (win) {
+            return Reflect.set(
+              win,
+              key,
+              value,
+              receiver === proxy ? win : receiver,
+            );
+          }
           if (key !== 'location') throw crossOrigin();
           across().location = value;
           return true;
@@ -44156,7 +44301,8 @@ export function installDom(
       if (wire !== undefined) return { i: index, t: 'Q', w: wire };
       const stream = streamsOut.get(v);
       if (stream) {
-        return { i: index, t: 'W', k: stream.out.kind, w: stream.wires };
+        // 'ST', since an encoded frame is 'W' (a tag is one kind's alone)
+        return { i: index, t: 'ST', k: stream.out.kind, w: stream.wires };
       }
       const track = trackOut.get(v);
       if (track) {
@@ -44478,7 +44624,7 @@ export function installDom(
           // a port the message transferred, made as the message arrived
           out = byWire.get(str(v.w)) ?? null;
           break;
-        case 'W': {
+        case 'ST': {
           // a stream it transferred, made here over the ports it went as
           const ports = (Array.isArray(v.w) ? v.w : []).map((w: Any) =>
             byWire.get(str(w)),
@@ -49442,9 +49588,13 @@ export function installDom(
   /**
    * `cookieStore` (Cookie Store API): the host's jar, as `document.cookie`
    * reads it, a cookie at a time and asynchronously, in a secure context.
-   * No `change` is told: nothing tells this realm of a cookie a response or
-   * another tab set.
+   * A window's hears a `change` for each change to the cookies it can read,
+   * whoever made it (`__cookieChange`), and each of its promises settles in
+   * a task queued after the `change` its own write queued.
    */
+  const cookieTask = (fn: () => void): void => {
+    setTimer(fn, 0, [], false);
+  };
   /** What a `CookieInit` a deletion makes says of itself, which no page's
    *  can. */
   const DELETING = Symbol('deleting');
@@ -49474,7 +49624,8 @@ export function installDom(
           url,
           name === undefined ? '' : JSON.stringify(name),
         );
-        ok(JSON.parse(str(list) || '[]'));
+        const found = JSON.parse(str(list) || '[]');
+        cookieTask(() => ok(found));
       });
     }
     set(nameOrInit: Any, value?: Any): Promise<void> {
@@ -49545,8 +49696,10 @@ export function installDom(
         );
         // a deletion is done whether or not there was a cookie to delete
         if (stored === true || (expires !== null && expires <= Date.now())) {
-          ok();
-        } else fail(new TypeError('The cookie was not set.'));
+          cookieTask(() => ok());
+        } else {
+          cookieTask(() => fail(new TypeError('The cookie was not set.')));
+        }
       });
     }
     delete(options: Any): Promise<void> {
@@ -49567,6 +49720,9 @@ export function installDom(
     }
   }
   handlers(CookieStore, ['change']);
+  idlAttributes(CookieChangeEvent);
+  /** This realm's `cookieStore`, which `__cookieChange` is told at. */
+  let cookieStoreOf: Any = null;
 
   /** `localStorage` and `sessionStorage`, kept by the host per origin. */
   /** Which storage a `Storage` is: the object and the proxy a page holds
@@ -51776,7 +51932,9 @@ export function installDom(
    *  observer what it was queued, in the order they were made. A callback
    *  that changes the tree again queues the next. */
   const mutated = (): void => {
-    if (notifying || (!observing.size && !slotsHeard)) return;
+    if (notifying || (!observing.size && !slotsHeard && !slotsTracked)) {
+      return;
+    }
     notifying = true;
     Promise.resolve().then(() => {
       notifying = false;
@@ -51792,7 +51950,8 @@ export function installDom(
       }
       // the slots signalled up to now, taken before any callback runs
       // (DOM 4.3, "notify mutation observers", steps 2 and 3)
-      const slots = slotsHeard ? idList(call('signalSlots')) : [];
+      const signalled =
+        slotsHeard || slotsTracked ? idList(call('signalSlots')) : [];
       for (const id of observing.size ? idList(call('observed')) : []) {
         const observer = observing.get(id);
         if (!observer) continue;
@@ -51804,7 +51963,8 @@ export function installDom(
           report(e);
         }
       }
-      for (const id of slots) {
+      // a slot nobody listens for hears nothing, and costs no path
+      for (const id of slotsHeard ? signalled : []) {
         dispatch(wrap(id), trusted(new Event('slotchange', { bubbles: true })));
       }
     });
@@ -57393,6 +57553,10 @@ export function installDom(
     );
   };
 
+  /** A constructor's definition in a window's global registry other than
+   *  this realm's own window's (`constructCustom`): the last a frame's
+   *  window this realm runs defined it with. */
+  const globalDefinitions = new WeakMap<Any, CustomDefinition>();
   /** The realm's document's throw-on-dynamic-markup-insertion counter
    *  (HTML 8.4.1): up while the parser constructs a custom element and runs
    *  its reactions (`__construct`), when `open`, `write` and `close`
@@ -57527,7 +57691,10 @@ export function installDom(
   /** Each element's form owner and whether it is disabled, as the host
    *  answers them; null where an op is refused. */
   const faceStatesOf = (els: Any[]): [Any, boolean][] | null => {
-    const raw = bridge('faceStates', els.map((el) => el._id).join(','));
+    // by its state: a page's constructor may have given it a prototype
+    // that is no node's
+    const ids = els.map((el) => nodeStateOf(el)?.id);
+    const raw = bridge('faceStates', ids.join(','));
     if (typeof raw !== 'string' || raw.charCodeAt(0) === 1) return null;
     return raw.split(',').map((pair) => {
       const colon = pair.indexOf(':');
@@ -57649,6 +57816,9 @@ export function installDom(
   const upgrade = (el: Any, def: CustomDefinition): void => {
     const custom = customFor(el);
     if (custom.state !== 'undefined') return;
+    // its constructor gives it NewTarget's prototype, which may be no
+    // node's, and what it is is read through that
+    const id = el._id;
     custom.def = def;
     custom.state = 'failed';
     for (const name of el.getAttributeNames()) {
@@ -57688,9 +57858,10 @@ export function installDom(
     custom.state = 'custom';
     call(
       'ceDefined',
-      el._id,
+      id,
       !!def.formAssociated,
       def.localName === def.name ? null : def.name,
+      !!def.disableShadow,
     );
     // its form owner reset, and what it is told of it and of its being
     // disabled after what was queued above (HTML 4.13.5, step 12)
@@ -57725,8 +57896,16 @@ export function installDom(
   const constructCustom = (target: Any): Any => {
     if (!target) return null;
     const active = activeConstructors.get(target);
-    const registry = active ? active[active.length - 1] : customElements;
-    const def = registry ? stateOf(registry).byCtor.get(target) : undefined;
+    let registry = active ? active[active.length - 1] : customElements;
+    let def = registry ? stateOf(registry).byCtor.get(target) : undefined;
+    // the current global object's registry, which for a frame's window
+    // this realm runs is the frame's: its `HTMLElement` is this realm's
+    // own, so which window `new` was called through is not to be told,
+    // and the window whose registry defines the constructor stands for it
+    if (!def && !active) {
+      def = globalDefinitions.get(target);
+      registry = def?.registry ?? null;
+    }
     if (!def) return null;
     // the interface whose constructor runs is the definition's element's
     // (HTML 3.2.3, steps 6 and 7): HTMLElement for an autonomous one, and
@@ -57751,7 +57930,6 @@ export function installDom(
       const el = wrap(
         Number(call('create', 'element', def.localName, home._id, '')),
       );
-      Object.setPrototypeOf(el, target.prototype);
       pinRegistry(el, registry);
       customOf.set(el, { state: 'custom', def, queue: [], internals: null });
       call(
@@ -57759,8 +57937,12 @@ export function installDom(
         el._id,
         !!def.formAssociated,
         def.localName === def.name ? null : def.name,
+        !!def.disableShadow,
       );
       watchFace(el, def, false);
+      // last: what the element is is read through its prototype, which a
+      // page's may not be a node's
+      protoFrom(el, target);
       return el;
     }
     const el = stack[stack.length - 1];
@@ -57771,9 +57953,22 @@ export function installDom(
         "Failed to construct 'HTMLElement': This instance is already constructed",
       );
     }
-    Object.setPrototypeOf(el, target.prototype);
+    protoFrom(el, target);
     stack[stack.length - 1] = CONSTRUCTED;
     return el;
+  };
+  /** An element given NewTarget's prototype (HTML 3.2.3, `[HTMLConstructor]`
+   *  steps 13 to 15), read once and as it is now, not as it was defined:
+   *  where that is no object it keeps the prototype of its interface,
+   *  which it was made with. */
+  const protoFrom = (el: Any, target: Any): void => {
+    const proto = target.prototype;
+    if (
+      proto !== null &&
+      (typeof proto === 'object' || typeof proto === 'function')
+    ) {
+      Object.setPrototypeOf(el, proto);
+    }
   };
 
   /** An element `createElement` makes with a definition (DOM 4.9, "create
@@ -58021,6 +58216,9 @@ export function installDom(
       }
       definitions.set(n, def);
       state.byCtor.set(ctor, def);
+      if (!state.scoped && this !== customElements) {
+        globalDefinitions.set(ctor, def);
+      }
       customElementsDefined = true;
       takesNotes = true;
       withReactions(() => {
@@ -61481,6 +61679,7 @@ export function installDom(
     ContentVisibilityAutoStateChangeEvent,
     StorageEvent,
     CookieStore,
+    CookieChangeEvent,
     BeforeUnloadEvent,
     PageSwapEvent,
     PageRevealEvent,
@@ -62066,7 +62265,9 @@ export function installDom(
   let frameElementNow: () => Any = () => null;
   const unforgeable = (name: string, get: () => Any): void => {
     Object.defineProperty(G, name, {
-      get,
+      // what it is called on checked as it is made, since it is never
+      // redefined after (`brandGlobal`)
+      get: branded(get, `get ${name}`),
       set: undefined,
       // a worker's global gives them up as it becomes one
       configurable: inWorker,
@@ -62085,10 +62286,10 @@ export function installDom(
   // a data property took the string in place of the location, and every
   // read of it after was the string's
   Object.defineProperty(G, 'location', {
-    get: () => workerLocation ?? location,
-    set: (v: Any) => {
+    get: branded(() => workerLocation ?? location, 'get location'),
+    set: branded((v: Any) => {
       if (!workerLocation) location.href = v;
-    },
+    }, 'set location'),
     configurable: false,
     enumerable: true,
   });
@@ -62247,7 +62448,11 @@ export function installDom(
         /^(localhost|127\.\d+\.\d+\.\d+|\[::1\])$/.test(here.hostname) ||
         here.hostname.endsWith('.localhost'))
     ) {
-      define('cookieStore', new CookieStore());
+      cookieStoreOf = new CookieStore();
+      define('cookieStore', cookieStoreOf);
+      // its `change` events, for what this document can read from its
+      // creation URL (`DomHost._cookie`'s `watch`)
+      call('cookie', 'watch', str(document.URL));
     }
   }
   const localArea = storage('local');
@@ -63528,6 +63733,66 @@ export function installDom(
     }
   }
 
+  /** Places `navigator.mediaCapabilities` where the navigator's interface
+   *  is now (below). */
+  let placeMediaCapabilities = (): void => {};
+
+  // --- Media Capabilities ----------------------------------------------------------
+  //
+  // `navigator.mediaCapabilities` (`media-capabilities.ts`): whether what a
+  // page would play or code plays or codes here, asked of what plays and
+  // codes it. A window's and a worker's (`[Exposed=(Window,Worker)]`).
+  {
+    const made = mediaCapabilitiesApi({
+      DOMException,
+      secure: () => call('secureContext') === true,
+      canPlay: (type: string) => String(call('canPlayType', type) ?? ''),
+      mediaSource: (type: string) => call('mseSupports', type) === true,
+      rtc: (kind: string, side: string) => {
+        const text = call('rtcCapabilities', kind, side);
+        if (typeof text !== 'string') return [];
+        try {
+          const codecs = JSON.parse(text).codecs;
+          return Array.isArray(codecs)
+            ? codecs.map((c: Any) => String(c?.mimeType))
+            : [];
+        } catch {
+          return [];
+        }
+      },
+    });
+    define('MediaCapabilities', made.MediaCapabilities);
+    markNative(made.MediaCapabilities);
+    const capabilities = new WeakMap<object, Any>();
+    const get = function (this: Any) {
+      if (!NAVIGATOR_DOCS.has(this)) throw new TypeError('Illegal invocation');
+      let c = capabilities.get(this);
+      if (!c) {
+        c = made.make();
+        capabilities.set(this, c);
+      }
+      return c;
+    };
+    Object.defineProperty(get, 'name', { value: 'get mediaCapabilities' });
+    // one a navigator (`[SameObject]`), on the prototype the navigator has
+    // now: `Navigator`'s, and a worker's `WorkerNavigator`'s once it has one
+    placeMediaCapabilities = () => {
+      const proto = Object.getPrototypeOf(navigator);
+      for (const on of [navigator, proto]) delete (on as Any).mediaCapabilities;
+      const parent = Object.getPrototypeOf(proto);
+      if (parent && parent !== Object.prototype) {
+        delete parent.mediaCapabilities;
+      }
+      const target = proto === Object.prototype ? navigator : proto;
+      Object.defineProperty(target, 'mediaCapabilities', {
+        get,
+        enumerable: true,
+        configurable: true,
+      });
+    };
+    placeMediaCapabilities();
+  }
+
   // --- text tracks ---------------------------------------------------------------
   //
   // A media element's text tracks and their cues (`text-tracks.ts`): state a
@@ -63923,7 +64188,10 @@ export function installDom(
   });
 
   // What a frame's window shares with this one (`frameWindowOf`): every
-  // global defined as a value, as it is before any page code runs.
+  // global defined as a value, as it is before any page code runs, checked
+  // as the page's are (`brandGlobal`), so the window's `fetch` is the
+  // frame's, and a frame's window is a window to it.
+  brandGlobal();
   realmGlobals = Object.getOwnPropertyNames(G).flatMap((name) => {
     if (OWN_PER_WINDOW.has(name) || name.startsWith('__')) return [];
     const found = Object.getOwnPropertyDescriptor(G, name);
@@ -65247,7 +65515,8 @@ export function installDom(
     // and what it inherits is no window's, but still `EventTarget`'s
     for (let o: Any = G; o; o = Object.getPrototypeOf(o)) {
       if (Object.getPrototypeOf(o) === Window.prototype) {
-        Object.setPrototypeOf(o, EventTarget.prototype);
+        // the runtime's own, since the page's refuses (`setPrototypeOwn`)
+        setPrototypeOwn(o, EventTarget.prototype);
         break;
       }
     }
@@ -65352,6 +65621,13 @@ export function installDom(
         define(n, value);
         markNative(value);
       }
+      // `registration.cookies` is a window's and a service worker's
+      // (Cookie Store API, `[Exposed=(ServiceWorker,Window)]`)
+      if (!service) {
+        delete G.CookieStoreManager;
+        delete (SW.interfaces.ServiceWorkerRegistration as Any).prototype
+          .cookies;
+      }
     }
     secureGlobals(call('secureContext') === true);
     // a worker's navigator is a `WorkerNavigator` (HTML 10.3.3), which has
@@ -65370,6 +65646,9 @@ export function installDom(
       ]) {
         delete G[name];
       }
+      // `[Exposed=Window]`, as a worker's cookies change by subscription
+      // (Cookie Store API)
+      delete G.CookieChangeEvent;
       // a window's alone (`[Exposed=Window]`, Beacon 3.1)
       delete was.sendBeacon;
       const WorkerNavigator = function WorkerNavigator() {
@@ -65400,6 +65679,7 @@ export function installDom(
       }
       placeStorage();
       placeLocks();
+      placeMediaCapabilities();
     }
     // a window's and a service worker's alone (Cookie Store API,
     // `[Exposed=(ServiceWorker,Window)]`), and its `onchange` a window's
@@ -65623,6 +65903,8 @@ export function installDom(
     // hears it (`reportOut`), but a shared worker's, which no `SharedWorker`
     // hears (HTML 10.2.4: its errors are reported to no owner)
     workerRealm = !shared;
+    // and what it defined checks what it is called on, as the window's did
+    brandGlobal();
     return true;
   });
 
@@ -65798,6 +66080,27 @@ export function installDom(
   entry('__rendering', () => {
     renderingOwed = true;
     wantFrame();
+    return true;
+  });
+
+  // a change to the cookies this document can read, at its `cookieStore`,
+  // in a task of its own (Cookie Store API, "process cookie changes")
+  entry('__cookieChange', () => {
+    const [changedText, deletedText] = input();
+    const store = cookieStoreOf;
+    if (!store) return true;
+    const changed = (JSON.parse(str(changedText)) as [string, string][]).map(
+      ([name, value]) => ({ name, value }),
+    );
+    const deleted = (JSON.parse(str(deletedText)) as string[]).map((name) => ({
+      name,
+    }));
+    cookieTask(() => {
+      dispatch(
+        store,
+        trusted(new CookieChangeEvent('change', { changed, deleted })),
+      );
+    });
     return true;
   });
 
@@ -67596,5 +67899,113 @@ export function installDom(
       configurable: true,
       enumerable: false,
     });
+  }
+
+  // The global's own attributes and operations check what they are called
+  // on (`globalThisOf`), each made again around the function it was: before
+  // a frame's window takes what it shares (`realmGlobals`), where the walk
+  // above marks them native, again here for what was defined since, and
+  // again as a worker's global gives up the window's (`__becomeWorker`).
+  // Each run passes over what an earlier one made.
+  function brandGlobal(): void {
+    for (const key of Object.getOwnPropertyNames(G)) {
+      if (key.startsWith('__')) continue;
+      const d = Object.getOwnPropertyDescriptor(G, key);
+      // what is not configurable was made checked (`unforgeable`)
+      if (!d || !d.configurable) continue;
+      if ('value' in d) {
+        // an operation is enumerable, where an interface or a namespace,
+        // and what the language has, are not (`define`)
+        const fn = d.value;
+        if (typeof fn !== 'function' || !d.enumerable || brandedFns.has(fn)) {
+          continue;
+        }
+        d.value = branded(fn, key);
+        markNative(d.value);
+      } else {
+        if (brandedFns.has(d.get) || brandedFns.has(d.set)) continue;
+        d.get = branded(d.get, `get ${key}`);
+        d.set = branded(d.set, `set ${key}`);
+        if (d.get) markNative(d.get);
+        if (d.set) markNative(d.set);
+      }
+      Object.defineProperty(G, key, d);
+    }
+  }
+  brandGlobal();
+
+  // The global and every object it inherits from are immutable prototype
+  // exotic objects (Web IDL 3.7.1, HTML 7.2.2): a page sets one's prototype
+  // to what it is and to nothing else, through `Object.setPrototypeOf`,
+  // `Reflect.setPrototypeOf` and `__proto__` alike. The chain is walked as
+  // it is when asked, since a worker's global gives up the window's
+  // (`__becomeWorker`, which moves it with the runtime's own).
+  {
+    const getProto: Any = Reflect.getPrototypeOf;
+    const reflectSetOwn: Any = Reflect.setPrototypeOf;
+    const protoOwn = Object.getOwnPropertyDescriptor(
+      Object.prototype,
+      '__proto__',
+    )!;
+    const protoSetOwn: Any = protoOwn.set;
+    /** Whether making `proto` the prototype of `o` moves the global's chain. */
+    const refused = (o: Any, proto: Any): boolean => {
+      if (o === null || (typeof o !== 'object' && typeof o !== 'function')) {
+        return false;
+      }
+      // what is no prototype is the runtime's own to refuse
+      if (
+        proto !== null &&
+        typeof proto !== 'object' &&
+        typeof proto !== 'function'
+      ) {
+        return false;
+      }
+      for (let p: Any = G; p !== null; p = getProto(p)) {
+        if (p === o) return getProto(o) !== proto;
+      }
+      return false;
+    };
+    const immutable = (): never => {
+      throw new TypeError(
+        'Immutable prototype object cannot have its prototype set',
+      );
+    };
+    const made = {
+      setPrototypeOf(o: Any, proto: Any): Any {
+        if (refused(o, proto)) immutable();
+        return setPrototypeOwn(o, proto);
+      },
+      reflect: {
+        setPrototypeOf(o: Any, proto: Any): boolean {
+          if (refused(o, proto)) return false;
+          return reflectSetOwn(o, proto);
+        },
+      },
+      set __proto__(proto: Any) {
+        if (refused(this, proto)) immutable();
+        reflectApply(protoSetOwn, this, [proto]);
+      },
+    };
+    const setter = Object.getOwnPropertyDescriptor(made, '__proto__')!.set;
+    for (const [holder, key, value] of [
+      [Object, 'setPrototypeOf', made.setPrototypeOf],
+      [Reflect, 'setPrototypeOf', made.reflect.setPrototypeOf],
+    ] as [Any, string, Any][]) {
+      Object.defineProperty(holder, key, {
+        value,
+        writable: true,
+        configurable: true,
+        enumerable: false,
+      });
+      markNative(value);
+    }
+    Object.defineProperty(Object.prototype, '__proto__', {
+      get: protoOwn.get,
+      set: setter,
+      configurable: true,
+      enumerable: false,
+    });
+    markNative(setter);
   }
 }

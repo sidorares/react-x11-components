@@ -527,17 +527,31 @@ test("a proxy a page put on what the window inherits keeps another origin's scri
   const { logs } = await scene(
     `
     const heard = [];
-    Object.setPrototypeOf(EventTarget.prototype, new Proxy(Object.create(Object.prototype), {
+    const watcher = new Proxy(Object.create(Object.prototype), {
       has(t, k) { heard.push(String(k)); return false; },
-    }));
-    const s = document.createElement('script');
-    s.src = '${OTHER}data.csv';
-    s.onerror = () => console.log('refused', heard.filter((k) => k.includes('alice')).length);
-    s.onload = () => console.log('ran', heard.filter((k) => k.includes('alice')).length);
-    document.body.append(s);
+    });
+    // the window's chain is immutable to the page's own builtins
+    try {
+      Object.setPrototypeOf(EventTarget.prototype, watcher);
+    } catch (e) {
+      console.log('immutable', e.name);
+    }
+    // and a same-origin frame's guards that frame's window alone
+    const f = document.createElement('iframe');
+    f.srcdoc = '<scr' + 'ipt>window.up = 1;</scr' + 'ipt>';
+    f.onload = () => {
+      f.contentWindow.Object.setPrototypeOf(EventTarget.prototype, watcher);
+      const s = document.createElement('script');
+      s.src = '${OTHER}data.csv';
+      s.onerror = () => console.log('refused', heard.filter((k) => k.includes('alice')).length);
+      s.onload = () => console.log('ran', heard.filter((k) => k.includes('alice')).length);
+      document.body.append(s);
+    };
+    document.body.append(f);
     `,
     { sources: { [`${OTHER}data.csv`]: 'alice_secret' } },
   );
+  assert.equal(await seen(logs, 'immutable'), 'TypeError');
   assert.equal(await seen(logs, 'refused'), '0');
 });
 
