@@ -45641,6 +45641,10 @@ export function installDom(
     'PerformanceTiming',
     // what a window's agent cluster is (HTML 7.2.2.1, `[Exposed=Window]`)
     'originAgentCluster',
+    // what a page says it plays (Media Session)
+    'MediaSession',
+    'MediaMetadata',
+    'ChapterInformation',
     // a media element's tracks (`text-tracks.ts`)
     'TextTrack',
     'TextTrackCue',
@@ -64243,6 +64247,399 @@ export function installDom(
     placeMediaCapabilities();
   }
 
+  // --- Media Session --------------------------------------------------------------
+  //
+  // `navigator.mediaSession` (Media Session): what a page says it plays — its
+  // metadata, its playback state, its position — and the actions it would
+  // handle. A window's alone (`WINDOW_ONLY`). Nothing here shows any of it:
+  // no platform's now-playing panel is told, and no action is ever asked of a
+  // handler, so what a page sets is kept for it to read back, and a page that
+  // offers a media key's actions offers them to nobody.
+  {
+    const MEDIA_ACTIONS = new Set([
+      'play',
+      'pause',
+      'seekbackward',
+      'seekforward',
+      'previoustrack',
+      'nexttrack',
+      'skipad',
+      'stop',
+      'seekto',
+      'togglemicrophone',
+      'togglecamera',
+      'togglescreenshare',
+      'hangup',
+      'previousslide',
+      'nextslide',
+      'enterpictureinpicture',
+      'voiceactivity',
+    ]);
+    const PLAYBACK_STATES = new Set(['none', 'paused', 'playing']);
+    const isObject = (v: Any): boolean =>
+      v !== null && (typeof v === 'object' || typeof v === 'function');
+    /** A dictionary's value (Web IDL 3.2.18): undefined and null are an
+     *  empty one, anything else not an object a `TypeError`. */
+    const dictionary = (v: Any, what: string, type: string): Any => {
+      if (v === undefined || v === null) return {};
+      if (!isObject(v)) {
+        throw new TypeError(
+          `${what}: The provided value is not of type '${type}'.`,
+        );
+      }
+      return v;
+    };
+    /** A sequence's items (Web IDL 3.2.19), read through its iterator. */
+    const sequence = (v: Any, what: string): Any[] => {
+      if (!isObject(v) || typeof v[Symbol.iterator] !== 'function') {
+        throw new TypeError(
+          `${what}: The provided value cannot be converted to a sequence.`,
+        );
+      }
+      const items: Any[] = [];
+      for (const item of v) items.push(item);
+      return items;
+    };
+    /** A `double`, which is finite. */
+    const finiteDouble = (v: Any, what: string): number => {
+      const n = +v;
+      if (n !== n || n === 1 / 0 || n === -1 / 0) {
+        throw new TypeError(
+          `${what}: The provided double value is non-finite.`,
+        );
+      }
+      return n;
+    };
+    /** "Convert artwork input" (Media Session 5.2): each image a frozen
+     *  `{ src, sizes, type }`, its `src` parsed against the realm's base
+     *  URL in UTF-8, the whole a frozen array; any image that will not
+     *  parse is a `TypeError`. */
+    const convertArtwork = (input: Any[], what: string): Any => {
+      const out: Any[] = [];
+      for (const entry of input) {
+        const image = dictionary(entry, what, 'MediaImage');
+        // a dictionary's members are read in order of their names
+        const sizes = image.sizes === undefined ? '' : str(image.sizes);
+        if (image.src === undefined) {
+          throw new TypeError(
+            `${what}: Failed to read the 'src' property from 'MediaImage': Required member is undefined.`,
+          );
+        }
+        const src = usv(image.src);
+        const type = image.type === undefined ? '' : str(image.type);
+        let href: string;
+        try {
+          href = new URL(src, str(document.baseURI)).href;
+        } catch {
+          throw new TypeError(
+            `${what}: '${src}' can't be resolved to a valid URL.`,
+          );
+        }
+        out.push(Object.freeze({ src: href, sizes, type }));
+      }
+      return Object.freeze(out);
+    };
+
+    interface ChapterState {
+      title: string;
+      startTime: number;
+      artwork: Any;
+    }
+    const CHAPTERS = new WeakMap<object, ChapterState>();
+    let makingChapter = false;
+    class ChapterInformation {
+      constructor() {
+        if (!makingChapter) throw new TypeError('Illegal constructor');
+      }
+      get title(): string {
+        return CHAPTERS.get(this)!.title;
+      }
+      get startTime(): number {
+        return CHAPTERS.get(this)!.startTime;
+      }
+      get artwork(): Any {
+        return CHAPTERS.get(this)!.artwork;
+      }
+    }
+    const chapterOf = (init: Any, what: string): Any => {
+      const d = dictionary(init, what, 'ChapterInformationInit');
+      const artwork = convertArtwork(
+        d.artwork === undefined ? [] : sequence(d.artwork, what),
+        what,
+      );
+      const startTime =
+        d.startTime === undefined ? 0 : finiteDouble(d.startTime, what);
+      const title = d.title === undefined ? '' : str(d.title);
+      makingChapter = true;
+      let chapter: Any;
+      try {
+        chapter = new ChapterInformation();
+      } finally {
+        makingChapter = false;
+      }
+      CHAPTERS.set(chapter, { title, startTime, artwork });
+      return Object.freeze(chapter);
+    };
+
+    interface MetadataState {
+      title: string;
+      artist: string;
+      album: string;
+      artwork: Any;
+      chapterInfo: Any;
+    }
+    const METADATA = new WeakMap<object, MetadataState>();
+    class MediaMetadata {
+      constructor() {
+        // `optional MediaMetadataInit init = {}`, so its length is 0
+        const init = arguments[0];
+        const what = "Failed to construct 'MediaMetadata'";
+        const d = dictionary(init, what, 'MediaMetadataInit');
+        const album = d.album === undefined ? '' : str(d.album);
+        const artist = d.artist === undefined ? '' : str(d.artist);
+        const artworkInput =
+          d.artwork === undefined ? [] : sequence(d.artwork, what);
+        const chapterInput =
+          d.chapterInfo === undefined ? [] : sequence(d.chapterInfo, what);
+        const title = d.title === undefined ? '' : str(d.title);
+        const artwork = convertArtwork(artworkInput, what);
+        const chapterInfo = Object.freeze(
+          chapterInput.map((c) => chapterOf(c, what)),
+        );
+        METADATA.set(this, { title, artist, album, artwork, chapterInfo });
+      }
+      get title(): string {
+        return METADATA.get(this)!.title;
+      }
+      set title(v: Any) {
+        METADATA.get(this)!.title = str(v);
+      }
+      get artist(): string {
+        return METADATA.get(this)!.artist;
+      }
+      set artist(v: Any) {
+        METADATA.get(this)!.artist = str(v);
+      }
+      get album(): string {
+        return METADATA.get(this)!.album;
+      }
+      set album(v: Any) {
+        METADATA.get(this)!.album = str(v);
+      }
+      get artwork(): Any {
+        return METADATA.get(this)!.artwork;
+      }
+      set artwork(v: Any) {
+        const what = "Failed to set the 'artwork' property on 'MediaMetadata'";
+        const items = sequence(v, what);
+        for (const item of items) {
+          if (!isObject(item)) {
+            throw new TypeError(
+              `${what}: The provided value is not of type 'object'.`,
+            );
+          }
+        }
+        METADATA.get(this)!.artwork = convertArtwork(items, what);
+      }
+      get chapterInfo(): Any {
+        return METADATA.get(this)!.chapterInfo;
+      }
+    }
+
+    interface SessionState {
+      metadata: Any;
+      playbackState: string;
+      handlers: Map<string, Any>;
+      position: {
+        duration: number;
+        position: number;
+        playbackRate: number;
+      } | null;
+    }
+    const SESSIONS = new WeakMap<object, SessionState>();
+    let makingSession = false;
+    class MediaSession {
+      constructor() {
+        if (!makingSession) throw new TypeError('Illegal constructor');
+      }
+      get metadata(): Any {
+        return SESSIONS.get(this)!.metadata;
+      }
+      set metadata(v: Any) {
+        if (v !== null && v !== undefined && !METADATA.has(v)) {
+          throw new TypeError(
+            "Failed to set the 'metadata' property on 'MediaSession': The provided value is not of type 'MediaMetadata'.",
+          );
+        }
+        SESSIONS.get(this)!.metadata = v ?? null;
+      }
+      get playbackState(): string {
+        return SESSIONS.get(this)!.playbackState;
+      }
+      set playbackState(v: Any) {
+        // an enumeration's attribute takes no value it does not name, and
+        // throws for none (Web IDL 3.2.20)
+        const state = str(v);
+        if (PLAYBACK_STATES.has(state)) {
+          SESSIONS.get(this)!.playbackState = state;
+        }
+      }
+      setActionHandler(action: Any, handler: Any): void {
+        const session = SESSIONS.get(this);
+        const what = "Failed to execute 'setActionHandler' on 'MediaSession'";
+        if (!session) throw new TypeError(`${what}: Illegal invocation`);
+        if (arguments.length < 2) {
+          throw new TypeError(
+            `${what}: 2 arguments required, but only ${arguments.length} present.`,
+          );
+        }
+        const name = str(action);
+        if (!MEDIA_ACTIONS.has(name)) {
+          throw new TypeError(
+            `${what}: The provided value '${name}' is not a valid enum value of type MediaSessionAction.`,
+          );
+        }
+        if (handler === null || handler === undefined) {
+          session.handlers.delete(name);
+          return;
+        }
+        if (typeof handler !== 'function') {
+          throw new TypeError(
+            `${what}: The callback provided as parameter 2 is not a function.`,
+          );
+        }
+        session.handlers.set(name, handler);
+      }
+      setPositionState(): void {
+        // `optional MediaPositionState state = {}`, so its length is 0
+        const state = arguments[0];
+        const session = SESSIONS.get(this);
+        const what = "Failed to execute 'setPositionState' on 'MediaSession'";
+        if (!session) throw new TypeError(`${what}: Illegal invocation`);
+        const d = dictionary(state, what, 'MediaPositionState');
+        // members in order of their names; `duration` is an unrestricted
+        // double, the others finite
+        const duration = d.duration === undefined ? undefined : +d.duration;
+        const playbackRate =
+          d.playbackRate === undefined
+            ? undefined
+            : finiteDouble(d.playbackRate, what);
+        const position =
+          d.position === undefined ? undefined : finiteDouble(d.position, what);
+        if (
+          duration === undefined &&
+          playbackRate === undefined &&
+          position === undefined
+        ) {
+          session.position = null;
+          return;
+        }
+        if (duration === undefined) {
+          throw new TypeError(`${what}: The duration must be provided.`);
+        }
+        if (duration < 0) {
+          throw new TypeError(
+            `${what}: The provided duration cannot be less than zero.`,
+          );
+        }
+        const at = position ?? 0;
+        if (at < 0) {
+          throw new TypeError(
+            `${what}: The provided position cannot be less than zero.`,
+          );
+        }
+        if (at > duration) {
+          throw new TypeError(
+            `${what}: The provided position cannot be greater than the duration.`,
+          );
+        }
+        const rate = playbackRate ?? 1;
+        if (rate === 0) {
+          throw new TypeError(
+            `${what}: The provided playbackRate cannot be equal to zero.`,
+          );
+        }
+        session.position = { duration, position: at, playbackRate: rate };
+      }
+      setMicrophoneActive(active: Any): Promise<void> {
+        return activeState(this, 'setMicrophoneActive', arguments.length);
+      }
+      setCameraActive(active: Any): Promise<void> {
+        return activeState(this, 'setCameraActive', arguments.length);
+      }
+      setScreenshareActive(active: Any): Promise<void> {
+        return activeState(this, 'setScreenshareActive', arguments.length);
+      }
+    }
+    /** What a call says of its microphone, its camera or its screen share,
+     *  which nothing here shows: settled at once. */
+    const activeState = (
+      session: Any,
+      method: string,
+      count: number,
+    ): Promise<void> => {
+      const what = `Failed to execute '${method}' on 'MediaSession'`;
+      if (!SESSIONS.has(session)) {
+        return Promise.reject(new TypeError(`${what}: Illegal invocation`));
+      }
+      if (count < 1) {
+        return Promise.reject(
+          new TypeError(`${what}: 1 argument required, but only 0 present.`),
+        );
+      }
+      return Promise.resolve(undefined);
+    };
+    for (const Kind of [MediaSession, MediaMetadata, ChapterInformation]) {
+      idlAttributes(Kind);
+      Object.defineProperty(Kind.prototype, Symbol.toStringTag, {
+        value: Kind.name,
+        configurable: true,
+      });
+      for (const key of Object.getOwnPropertyNames(Kind.prototype)) {
+        if (key === 'constructor') continue;
+        const d = Object.getOwnPropertyDescriptor(Kind.prototype, key)!;
+        if ('value' in d) {
+          Object.defineProperty(Kind.prototype, key, {
+            ...d,
+            enumerable: true,
+          });
+        }
+      }
+      define(Kind.name, Kind);
+      markNative(Kind);
+    }
+    const sessions = new WeakMap<object, Any>();
+    const get = function (this: Any) {
+      if (!NAVIGATOR_DOCS.has(this)) throw new TypeError('Illegal invocation');
+      let session = sessions.get(this);
+      if (!session) {
+        makingSession = true;
+        try {
+          session = new MediaSession();
+        } finally {
+          makingSession = false;
+        }
+        SESSIONS.set(session, {
+          metadata: null,
+          playbackState: 'none',
+          handlers: new Map(),
+          position: null,
+        });
+        sessions.set(this, session);
+      }
+      return session;
+    };
+    Object.defineProperty(get, 'name', { value: 'get mediaSession' });
+    // one a navigator (`[SameObject]`), on the window's navigator's
+    // interface; a worker's loses it with the rest of a window's
+    const proto = Object.getPrototypeOf(navigator);
+    Object.defineProperty(
+      proto === Object.prototype ? navigator : proto,
+      'mediaSession',
+      { get, enumerable: true, configurable: true },
+    );
+  }
+
   // --- text tracks ---------------------------------------------------------------
   //
   // A media element's text tracks and their cues (`text-tracks.ts`): state a
@@ -66108,6 +66505,8 @@ export function installDom(
       delete G.CookieChangeEvent;
       // a window's alone (`[Exposed=Window]`, Beacon 3.1)
       delete was.sendBeacon;
+      // and its media session (`[Exposed=Window]`, Media Session)
+      delete was.mediaSession;
       const WorkerNavigator = function WorkerNavigator() {
         throw new TypeError('Illegal constructor');
       } as Any;
