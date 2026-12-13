@@ -2077,6 +2077,44 @@ test("a javascript: address set on another origin's window goes to no host", asy
   );
 });
 
+test("a popup another window sends to about:blank is that window's origin and base: its opener of another origin gets nothing of it, whatever it replaces, where the window that sent it there scripts it", async () => {
+  const s = await scene(
+    pressed(`
+      self.w = window.open('${PROVIDER}side');
+      addEventListener('message', (e) => {
+        if (e.data === 'ready') { ${STEAL('self.w', 'console.log')} }
+      });
+    `),
+    {
+      [`${PROVIDER}side`]: page(`window.open('${PROVIDER}deep/init');`),
+      // the initiator: not the popup's opener, and of the popup's origin
+      [`${PROVIDER}deep/init`]: page(`
+        const side = opener;
+        side.location.href = 'about:blank';
+        const until = Date.now() + 4000;
+        (function poll() {
+          try {
+            if (side.location.href === 'about:blank' && side.document.readyState === 'complete') {
+              side.document.title = 'victim-title';
+              side.secret = 'victim-secret';
+              console.log('control', side.origin, side.document.baseURI === location.href);
+              side.opener.postMessage('ready', '*');
+              return;
+            }
+          } catch (e) {}
+          if (Date.now() < until) setTimeout(poll, 10); else console.log('control unreached');
+        })();
+      `),
+    },
+    // the popup opens the initiator with no press of its own
+    { popups: { unblocked: true } },
+  );
+  await s.press();
+  assert.equal(await s.until('control'), `${PROVIDER.slice(0, -1)} true`);
+  assert.equal(await s.until('attacked'), 'true []');
+  assert.ok(!s.logs.some((l) => /victim-/.test(l)), s.logs.join('\n'));
+});
+
 test('the same reach finds a window of one origin, so what finds nothing above can find something', async () => {
   const s = await scene(
     pressed(`

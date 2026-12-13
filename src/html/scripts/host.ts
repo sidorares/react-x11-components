@@ -445,6 +445,7 @@ import {
 } from './session.js';
 import type {
   SessionArrival,
+  SessionInitiator,
   SessionRecord,
   TextDirectiveSent,
 } from './session.js';
@@ -5356,8 +5357,20 @@ export class DomHost {
       : at;
   }
 
+  /** This document's base before any `<base>` in it (HTML 2.4.1): the one
+   *  `<Html>` was handed, but where that says no more than `about:blank`, and
+   *  the document is one a creator or a navigation's initiator made, that
+   *  one's (the about base URL), which the host does not know. */
+  private _addressBase(): string {
+    const handed = this._handle.base;
+    if (handed && !(this.creator && /^about:blank(?:[?#]|$)/i.test(handed))) {
+      return handed;
+    }
+    return this.creator ?? handed ?? this.url;
+  }
+
   private _documentBase(doc: Document): string {
-    const own = this._handle.base ?? this.creator ?? this.url;
+    const own = this._addressBase();
     // the page's: its first `<base href>` as the tree stands now, which a
     // script may have changed since `<Html>` last read it (HTML 2.4.1,
     // "dynamic changes to base URLs"), against the address it came from
@@ -12339,7 +12352,7 @@ export class DomHost {
       case 'windowFeatures':
         return JSON.stringify(parseWindowFeatures(text(a)));
       case 'windowBase':
-        return this._handle.base ?? this.creator ?? this.url;
+        return this._addressBase();
       case 'windowPopups':
         if (this.sandbox & SB_POPUPS) return 'sandboxed';
         return !this._seams.popups
@@ -12682,6 +12695,9 @@ export class DomHost {
           navState:
             typeof plan?.navState === 'string' ? plan.navState : undefined,
           textDirective: this._sendTextDirective(),
+          ...((type === 'push' || type === 'replace') && {
+            initiator: this._navigationInitiator(),
+          }),
         });
         return null;
       }
@@ -18595,6 +18611,30 @@ export class DomHost {
     return host === this || host._disposed
       ? this._resolve(url, null, strict)
       : host._resolve(url, null, strict);
+  }
+
+  /** What the document of the realm whose code is running is as it asks
+   *  for a navigation of this one's window (HTML 7.4.2.2, "navigate": the
+   *  initiator origin snapshot and the about base URL), else this one: an
+   *  `about:blank` that navigation makes takes its origin, its base, its
+   *  `document.domain` and its policies (`SessionInitiator`). Another window
+   *  of this one's origin-domain may be what asks, through its `location`. */
+  private _navigationInitiator(): SessionInitiator {
+    const running = incumbentEntries();
+    const found = running && ENTRY_HOSTS.get(running);
+    const by = found && !found._disposed ? found : this;
+    let creator: string;
+    try {
+      creator = by._documentBase(by.document);
+    } catch {
+      creator = by.url;
+    }
+    return {
+      creator,
+      creatorOrigin: by.opaqueOrigin,
+      creatorDocument: by._originRoot(by.document),
+      csp: by.csp,
+    };
   }
 
   /** The document's base URL (HTML 2.4.1), which an inline module script
