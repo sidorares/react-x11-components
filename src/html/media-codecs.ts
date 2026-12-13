@@ -79,6 +79,9 @@ interface LibAVInstance {
   readonly AV_PIX_FMT_YUV420P: number;
   readonly AV_SAMPLE_FMT_FLT: number;
   readonly AV_SAMPLE_FMT_FLTP: number;
+  readonly AVMEDIA_TYPE_AUDIO?: number;
+  avcodec_find_decoder_by_name?(name: string): Promise<number>;
+  AVCodecContext_codec_id?(ctx: number): Promise<number>;
   readonly AV_LOG_QUIET?: number;
   av_log_set_level?(level: number): Promise<void>;
   ff_init_encoder(
@@ -91,7 +94,7 @@ interface LibAVInstance {
   ): Promise<[number, number, number, number, number]>;
   ff_init_decoder(
     name: string,
-    config?: { codecpar?: Record<string, number> },
+    config?: { codecpar?: Record<string, number | Uint8Array> },
   ): Promise<[number, number, number, number]>;
   ff_encode_multi(
     ctx: number,
@@ -812,15 +815,209 @@ class G711Decoder implements AudioDecoderLike {
   close(): void {}
 }
 
+// --- WebCodecs' audio decoders ---------------------------------------------
+
+/**
+ * What a page's `AudioDecoder` is configured with, as the host hands it on
+ * (`scripts/codecs.ts`): the codecs libav.js decodes for one, Opus and FLAC,
+ * with the description its registration reads — Opus's `OpusHead`, FLAC's
+ * `fLaC` and STREAMINFO — as libavcodec's extradata.
+ */
+export interface WebAudioConfig {
+  codec: 'opus' | 'flac';
+  sampleRate: number;
+  numberOfChannels: number;
+  description: Uint8Array | null;
+}
+
+/** What one of WebCodecs' audio decoders decodes to: float planes. */
+export interface WebAudioOutput {
+  planes: Float32Array[];
+  sampleRate: number;
+}
+
+export interface WebAudioDecoderLike {
+  /** Opens the codec: an error's message where it could not be. */
+  open(): Promise<string | null>;
+  decode(data: Uint8Array): Promise<WebAudioOutput[]>;
+  /** What the codec holds, decoded, and the codec ready for more. */
+  flush(): Promise<WebAudioOutput[]>;
+  close(): void;
+}
+
+/** libavcodec's sample formats, by their numbers in `AVSampleFormat`. */
+const SAMPLE_FMT = {
+  U8: 0,
+  S16: 1,
+  S32: 2,
+  FLT: 3,
+  DBL: 4,
+  U8P: 5,
+  S16P: 6,
+  S32P: 7,
+  FLTP: 8,
+  DBLP: 9,
+};
+
+/** A decoded frame's samples as float planes, whatever format the codec
+ *  decoded them in. */
+export function floatPlanes(frame: {
+  data: unknown;
+  format: number;
+  nb_samples?: number;
+  channels?: number;
+}): Float32Array[] {
+  const n = frame.nb_samples ?? 0;
+  const scale = (f: number): number =>
+    f === SAMPLE_FMT.S16 || f === SAMPLE_FMT.S16P
+      ? 1 / 32768
+      : f === SAMPLE_FMT.S32 || f === SAMPLE_FMT.S32P
+        ? 1 / 2147483648
+        : 1;
+  const read = (array: ArrayLike<number>, i: number): number =>
+    frame.format === SAMPLE_FMT.U8 || frame.format === SAMPLE_FMT.U8P
+      ? (array[i] - 128) / 128
+      : array[i] * scale(frame.format);
+  if (Array.isArray(frame.data)) {
+    return (frame.data as ArrayLike<number>[]).map((plane) => {
+      const out = new Float32Array(n);
+      for (let i = 0; i < n; i++) out[i] = read(plane, i);
+      return out;
+    });
+  }
+  const all = frame.data as ArrayLike<number>;
+  const count =
+    frame.channels || Math.max(1, Math.round(all.length / (n || 1)));
+  const planes: Float32Array[] = [];
+  for (let c = 0; c < count; c++) {
+    const out = new Float32Array(n);
+    for (let i = 0; i < n; i++) out[i] = read(all, i * count + c);
+    planes.push(out);
+  }
+  return planes;
+}
+
+/** One of WebCodecs' audio decoders over libav.js. */
+class LibAVWebAudioDecoder implements WebAudioDecoderLike {
+  private _open: Promise<[number, number, number] | string> | null = null;
+  private _closed = false;
+
+  constructor(
+    private readonly _libav: LibAVInstance,
+    private readonly _config: WebAudioConfig,
+  ) {}
+
+  open(): Promise<string | null> {
+    const libav = this._libav;
+    const config = this._config;
+    const name = config.codec === 'opus' ? 'libopus' : 'flac';
+    this._open ??= serial(async () => {
+      // the codec's id, which its parameters have to say: libavcodec takes
+      // every field of them, and an id of nothing is no codec
+      const [, probe, probePkt, probeFrame] = await libav.ff_init_decoder(name);
+      const id = (await libav.AVCodecContext_codec_id?.(probe)) ?? 0;
+      await libav.ff_free_decoder(probe, probePkt, probeFrame);
+      const codecpar: Record<string, number | Uint8Array> = {
+        codec_type: libav.AVMEDIA_TYPE_AUDIO ?? 1,
+        codec_id: id,
+        sample_rate: config.sampleRate,
+        channels: config.numberOfChannels,
+      };
+      if (config.description) codecpar.extradata = config.description;
+      const [, c, pkt, frame] = await libav.ff_init_decoder(name, { codecpar });
+      return [c, pkt, frame] as [number, number, number];
+    }).catch((error: Error) => String(error?.message ?? error));
+    return this._open.then((o) => (typeof o === 'string' ? o : null));
+  }
+
+  private async _decode(
+    packets: { data: Uint8Array }[],
+    fin: boolean,
+  ): Promise<WebAudioOutput[]> {
+    const open = await this.open().then(() => this._open);
+    if (!open || typeof open === 'string' || this._closed) return [];
+    const [c, p, f] = open;
+    const frames = await serial(() =>
+      this._libav.ff_decode_multi(c, p, f, packets, { fin }),
+    );
+    return frames
+      .filter((frame) => (frame.nb_samples ?? 0) > 0)
+      .map((frame) => ({
+        planes: floatPlanes(frame),
+        sampleRate: frame.sample_rate ?? this._config.sampleRate,
+      }));
+  }
+
+  decode(data: Uint8Array): Promise<WebAudioOutput[]> {
+    return this._decode([{ data }], false);
+  }
+
+  async flush(): Promise<WebAudioOutput[]> {
+    const out = await this._decode([], true);
+    // a decoder that was told its input ended takes no more, so the next
+    // input after a flush has a codec of its own
+    const open = this._open;
+    this._open = null;
+    void open?.then((o) => {
+      if (typeof o !== 'string') {
+        void serial(() => this._libav.ff_free_decoder(o[0], o[1], o[2]));
+      }
+    });
+    return out;
+  }
+
+  close(): void {
+    if (this._closed) return;
+    this._closed = true;
+    const open = this._open;
+    this._open = null;
+    void open?.then((o) => {
+      if (typeof o !== 'string') {
+        void serial(() => this._libav.ff_free_decoder(o[0], o[1], o[2]));
+      }
+    });
+  }
+}
+
+/** Whether libav.js is to be had here, which is all WebCodecs' libav.js
+ *  codecs need of the host to say they are supported. */
+export async function libavAvailable(): Promise<boolean> {
+  return (await loadLibAV()) !== null;
+}
+
+/** One of WebCodecs' audio decoders, on the codecs' thread where one can
+ *  be made, else here: null where libav.js is not installed. */
+export async function webAudioDecoder(
+  config: WebAudioConfig,
+): Promise<WebAudioDecoderLike | null> {
+  const there = await onThread(
+    'web-audio-decoder',
+    config,
+    (t, id) => new ThreadWebAudioDecoder(t, id),
+  );
+  if (there) return there;
+  const libav = await loadLibAV();
+  return libav ? new LibAVWebAudioDecoder(libav, config) : null;
+}
+
 // --- the codecs' thread -----------------------------------------------------
 
-/** What a codec on the thread is. */
+/** What a codec on the thread is: one of a call's, or one of WebCodecs'
+ *  (`web-audio-decoder`), which is opened with its configuration. */
 export type CodecKind =
-  'video-encoder' | 'video-decoder' | 'audio-encoder' | 'audio-decoder';
+  | 'video-encoder'
+  | 'video-decoder'
+  | 'audio-encoder'
+  | 'audio-decoder'
+  | 'web-audio-decoder';
 
-/** Any of the four. */
+/** Any of them. */
 export type AnyCodec =
-  VideoEncoderLike | VideoDecoderLike | AudioEncoderLike | AudioDecoderLike;
+  | VideoEncoderLike
+  | VideoDecoderLike
+  | AudioEncoderLike
+  | AudioDecoderLike
+  | WebAudioDecoderLike;
 
 /** What the page's thread posts to the codecs' thread: a codec opened under
  *  a number, a call of its `encode` or `decode`, and its end. */
@@ -829,13 +1026,13 @@ export type ToCodecThread =
       op: 'open';
       id: number;
       kind: CodecKind;
-      codec: VideoCodecName | AudioCodecName;
+      codec: VideoCodecName | AudioCodecName | WebAudioConfig;
     }
   | {
       op: 'call';
       call: number;
       id: number;
-      method: 'encode' | 'decode';
+      method: CodecMethod;
       args: unknown[];
     }
   | { op: 'close'; id: number };
@@ -846,12 +1043,19 @@ export type ToCodecThread =
 export type FromCodecThread =
   { op: 'up'; libav: boolean } | { op: 'done'; call: number; result: unknown };
 
+/** What a codec on the thread is asked to do. */
+export type CodecMethod = 'encode' | 'decode' | 'open' | 'flush';
+
 /** One of libav.js's codecs, made on the thread this runs on. */
 export function codecHere(
   libav: LibAVInstance,
   kind: CodecKind,
-  codec: VideoCodecName | AudioCodecName,
+  codec: VideoCodecName | AudioCodecName | WebAudioConfig,
 ): AnyCodec | null {
+  if (kind === 'web-audio-decoder') {
+    return new LibAVWebAudioDecoder(libav, codec as WebAudioConfig);
+  }
+  if (typeof codec !== 'string') return null;
   if (kind === 'video-encoder' || kind === 'video-decoder') {
     if (codec !== 'VP8' && codec !== 'VP9') return null;
     return kind === 'video-encoder'
@@ -1005,7 +1209,7 @@ class CodecThread {
    *  undefined where the thread went before it answered. */
   call(
     id: number,
-    method: 'encode' | 'decode',
+    method: CodecMethod,
     args: unknown[],
     transfer: ArrayBuffer[],
   ): Promise<unknown> {
@@ -1084,7 +1288,7 @@ class ThreadCodec {
   ) {}
 
   protected async _ask<R>(
-    method: 'encode' | 'decode',
+    method: CodecMethod,
     args: unknown[],
     empty: R,
   ): Promise<R> {
@@ -1144,6 +1348,19 @@ class ThreadAudioDecoder extends ThreadCodec implements AudioDecoderLike {
   }
 }
 
+/** One of WebCodecs' audio decoders on the codecs' thread. */
+class ThreadWebAudioDecoder extends ThreadCodec implements WebAudioDecoderLike {
+  open(): Promise<string | null> {
+    return this._ask<string | null>('open', [], 'The codec went away.');
+  }
+  decode(data: Uint8Array): Promise<WebAudioOutput[]> {
+    return this._ask<WebAudioOutput[]>('decode', [new Uint8Array(data)], []);
+  }
+  flush(): Promise<WebAudioOutput[]> {
+    return this._ask<WebAudioOutput[]>('flush', [], []);
+  }
+}
+
 /**
  * A codec opened on the thread: what `make` makes of it, or undefined where
  * it is to be made on this thread instead. Entered at once, before anything
@@ -1152,7 +1369,7 @@ class ThreadAudioDecoder extends ThreadCodec implements AudioDecoderLike {
  */
 async function onThread<T>(
   kind: CodecKind,
-  codec: VideoCodecName | AudioCodecName,
+  codec: VideoCodecName | AudioCodecName | WebAudioConfig,
   make: (thread: CodecThread, id: number) => T,
 ): Promise<T | undefined> {
   if (codecThreads.pageThread) return undefined;

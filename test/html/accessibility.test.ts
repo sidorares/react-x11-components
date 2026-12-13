@@ -6,10 +6,11 @@
 import { afterEach, test } from 'node:test';
 import assert from 'node:assert';
 import { act, cleanup, renderX11 } from 'react-x11/test';
-import { Html, useHtmlHandle } from '../../src/html/index.js';
+import { Html, HtmlViewNode, useHtmlHandle } from '../../src/html/index.js';
 import type { HtmlHandle } from '../../src/html/index.js';
 import type { Element as DocElement } from '../../src/html/dom.js';
-import { FONTS, findById, h } from './harness.js';
+import { SCRIPTS_CONTAINED } from '../../src/html/scripts/engine.js';
+import { FONTS, findById, h, scriptedPage } from './harness.js';
 
 afterEach(cleanup);
 
@@ -298,3 +299,51 @@ test('the stops and the widgets tell core’s accessibility tree what the handle
   const roles = at.focusables().map((stop) => stop.role);
   assert.ok(roles.includes('page tab'), JSON.stringify(roles));
 });
+
+(SCRIPTS_CONTAINED ? test : test.skip)(
+  'a custom element’s internals give it a role and a name where it has no attribute of its own',
+  async () => {
+    // HTML 4.13.7.6, a custom element's default ARIA semantics; WPT
+    // custom-elements/ElementInternals-role
+    const page = await scriptedPage(
+      `<script>
+       customElements.define('my-tab', class extends HTMLElement {
+         constructor() {
+           super();
+           const internals = this.attachInternals();
+           internals.role = 'tab';
+           internals.ariaLabel = 'from internals';
+           this.internals = internals;
+         }
+       });
+       </script>
+       <my-tab id="plain"></my-tab>
+       <my-tab id="own" role="button" aria-label="its own"></my-tab>
+       <my-tab id="cleared"></my-tab>
+       <script>
+       document.getElementById('cleared').internals.role = null;
+       console.log('out ready');
+       </script>`,
+    );
+    await page.until('out');
+    let node: HtmlViewNode | null = null;
+    const find = (n: unknown): void => {
+      if (node) return;
+      if (n instanceof HtmlViewNode) node = n;
+      for (const c of (n as { children?: unknown[] }).children ?? []) find(c);
+    };
+    find((page.result as unknown as { windowNode: unknown }).windowNode);
+    const v = node as unknown as HtmlViewNode;
+    const told = (id: string) =>
+      v.accessibility(findById(v.document, id) as unknown as DocElement);
+    assert.deepStrictEqual(
+      ['plain', 'own', 'cleared'].map((id) => told(id)),
+      [
+        { role: 'tab', name: 'from internals' },
+        { role: 'button', name: 'its own' },
+        { role: 'generic', name: 'from internals' },
+      ],
+    );
+    page.result.unmount();
+  },
+);

@@ -12,6 +12,7 @@
 import { buffersOf, codecHere, loadLibAV } from './media-codecs.js';
 import type {
   AnyCodec,
+  CodecMethod,
   FromCodecThread,
   ToCodecThread,
 } from './media-codecs.js';
@@ -44,7 +45,7 @@ async function heard(m: ToCodecThread): Promise<void> {
     return;
   }
   const codec = codecs.get(m.id) as
-    | Record<'encode' | 'decode', ((...args: unknown[]) => unknown) | undefined>
+    | Record<CodecMethod, ((...args: unknown[]) => unknown) | undefined>
     | undefined;
   let result: unknown;
   try {

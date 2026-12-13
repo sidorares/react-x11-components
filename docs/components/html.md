@@ -2249,7 +2249,22 @@ dawnWebGPU()` is one, Dawn's own `webgpu` package (an optional peer, 137 MB
   A frame of a buffer is its visible rect, as Chromium crops it.
   A frame of an image of another origin that no CORS let through is a
   `SecurityError`, as `drawImage` taints for it.
-  No codec yet: `VideoDecoder` and its kin are not there.
+  `AudioDecoder` decodes linear PCM and G.711 in the page, and Opus and
+  FLAC on libav.js's thread where libav.js is installed; AAC, MP3 and
+  Vorbis are unsupported, as `isConfigSupported` says.
+  `VideoDecoder` and the encoders are not there yet.
+- **Media Capabilities answers from what plays and codes here**
+  (`src/html/scripts/media-capabilities.ts`), in a window and a worker:
+  `decodingInfo()` of a file is what a media element's `canPlayType` says,
+  of a media source what `MediaSource.isTypeSupported` says, and of a call
+  the codecs a peer connection offers, which a worker makes none of.
+  A configuration is checked first as the specification has it: one codec
+  of its kind, a frame rate past nothing, HDR members for a file or a media
+  source alone, and a VP9 string's colours fitting the colour gamut and
+  transfer function asked about.
+  `encodingInfo()` of a recording is unsupported, since nothing records,
+  and so is anything with a key system configuration, which is a secure
+  context's: `keySystemAccess` is null.
 - **`MediaSource` streams fragmented MP4 of H.264 and AAC, and holds a clip
   of VP9** (`src/html/scripts/mse.ts`, `feeds.ts`, `clips.ts`): a media
   element opens one through its object URL. Where the host's player reads
@@ -3528,8 +3543,11 @@ HTML 4.13.4).
   document by document in the order each was first associated, not the
   order the documents stand in, and each document in tree order.
 - **Frames.** A frame's window has a registry of its own, which defines,
-  upgrades and constructs in the frame's document. A custom element's
-  callbacks run in whatever document it is connected in.
+  upgrades and constructs in the frame's document, `new` on a class that
+  extends the frame's `HTMLElement` among them. A custom element's
+  callbacks run in whatever document it is connected in. An element takes
+  NewTarget's prototype as it is when the element is made, and keeps its
+  interface's where that is no object.
 - **The parser.** Past a script it waited at, and in what a script writes,
   it constructs a custom element the page defined as it meets the start
   tag, before what follows is parsed: the constructor sees no attributes,
@@ -3538,11 +3556,9 @@ HTML 4.13.4).
   children are put in. A constructor that writes into the document, opens
   it or closes it throws `InvalidStateError`. What a stream's later chunk
   and a frame's document hold is upgraded once it is in.
-- **`innerHTML`.** It upgrades what it makes as it returns, wherever the
-  element's registry has its definition, connected or not and under the
-  window's registry as under a scoped one, as all four engines have it. A
-  document of no browsing context has no registry, and a template's
-  contents are upgraded as they are connected.
+- **`innerHTML`.** It upgrades what it makes in a tree of a scoped registry
+  at once, connected or not. Under the window's registry, an element is
+  upgraded as it is connected, as Chrome has it.
 - **Constructors.** A class with no definition but a scoped one constructs
   nothing, since its `super()` looks it up in the window's registry.
   `new HTMLElement()` throws a `TypeError`, and so does a class whose
@@ -3910,6 +3926,9 @@ back what was set. A list is one frozen array while it holds the same
 elements. Nothing reads them for an accessibility tree yet. A custom
 element's `ElementInternals` has the same `role`, `aria*` and element
 references, each null until a page sets one, with no attribute behind them.
+Its `role` and its strings are the element's default semantics in what an
+assistive technology is told, where the element has no attribute of its
+own.
 
 **Slots tell a page what they were assigned** (DOM 4.2.2): a slot whose
 assigned nodes changed hears `slotchange`, bubbling, in the mutation
@@ -6068,6 +6087,9 @@ animation frame callbacks and resize observers, which blurs it (HTML
 8.1.7.3, the focus fixup); one taken out loses it at once.
 That update asks the element itself, as the change left it, so the first
 frame after the change blurs it however late the document is redrawn.
+A focus no widget or stop has taken yet is fixed up the same way, a host its
+own `:focus` rule hides among them, and its `blur` reads the style it has
+without the focus.
 The element focused is scrolled into
 view, by the box around the document that scrolls. An element a page's
 script focuses is `:focus-visible` only where the user's last input in the
@@ -6169,7 +6191,8 @@ Not yet: the document itself is one node of core's tree, and of what is in
 it only the mounted focus stops and the widgets are nodes, so an assistive
 technology walking the tree finds the links and controls on screen and not
 the headings around them; `content: … / "alt"`, CSS's alternative text, is
-not read, nor a `::marker`'s; and `text-transform: full-size-kana` is in the
+parsed, draws nothing and reads back after the content, as in Chrome, and is
+in no name yet, nor a `::marker`'s; and `text-transform: full-size-kana` is in the
 name as drawn, where browsers leave it out.
 
 ## Events before their defaults
@@ -12597,6 +12620,24 @@ option from the one last pressed. Each change is told as `input` and
 pressed, where a drop-down box shows its first. It has no widget, and the
 palette has no look for it, so one the page leaves alone is the web's. The
 keyboard does not move its selection, and an `<optgroup>` draws no label.
+
+**A list box at `appearance: base-select` is a customizable select's**
+(CSS UI 4), as Chrome 158 draws one.
+Its look is Chromium's base values over the UA sheet's: a 1px border of its
+colour, no fill, its font and colour its parent's, and `max(24px, 1lh)` a
+row, its `size` rows tall or four.
+Its options are flex rows at least 24px tall, `0.5em` padded and spaced,
+showing the markup they hold rather than their label, unless they have a
+`label`.
+Each has a `::checkmark` first, `✓` by the UA sheet, hidden where the option
+is not selected, which a page restyles as any pseudo-element.
+A checked option takes no colour of its own, a hover a tenth of the text's
+colour over it.
+It is pushed in the cascade as the UA's where the author's winning
+`appearance` is `base-select`, so a page's own rules for it win, and its
+options' rules are under an internal `:-rx-base-select`.
+A drop-down at `appearance: base-select` is the palette's widget still: its
+button and its `::picker(select)` are not drawn yet.
 
 **A meter and a progress bar are the size HTML gives them.** 5em and 10em
 wide, 1em tall, border-box, as Blink and WebKit size them; they took no room

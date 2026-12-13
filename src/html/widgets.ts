@@ -519,9 +519,11 @@ export function useForms(options: FormsOptions): Forms {
     if (!el) return;
     blurred.current = null;
     holder.current = null;
-    leave(el, null);
+    // the document's `:focus` goes before the page hears `blur`, which may
+    // read a style its focus decided
     const node = view.current;
     if (node?.focusedElement === el) node.setFocus(null);
+    leave(el, null);
   };
 
   /** The direction a field of `dir=auto` had before a change of its text
