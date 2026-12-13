@@ -1744,12 +1744,13 @@ export function installDom(
   class CookieChangeEvent extends Event {
     declare _changed: Any[];
     declare _deleted: Any[];
-    constructor(type: Any, init?: Any) {
+    constructor(type: Any, init: Any = undefined) {
       if (arguments.length < 1) {
         throw new TypeError(
           "Failed to construct 'CookieChangeEvent': 1 argument required, but only 0 present.",
         );
       }
+      // a default makes the dictionary no counted parameter (its length is 1)
       super(type, init);
       keptBy(this, '_changed', cookieList(init?.changed, 'changed'));
       keptBy(this, '_deleted', cookieList(init?.deleted, 'deleted'));
@@ -19488,7 +19489,11 @@ export function installDom(
    *  window's own (`OWN_PER_WINDOW`). Taken at the end of `installDom`. */
   let realmGlobals: [string, Any][] = [];
   /** The globals a frame's window shares that are getters on this one. */
-  const SHARED_GETTERS = new Set(['localStorage', 'sessionStorage']);
+  const SHARED_GETTERS = new Set([
+    'localStorage',
+    'sessionStorage',
+    'cookieStore',
+  ]);
   let realmGetters: [string, () => Any][] = [];
   /** The page's navigator's own members, as they were before any page code
    *  ran, which each frame's navigator has too. Taken with `realmGlobals`. */
@@ -19560,6 +19565,10 @@ export function installDom(
     'EventSource',
     'MessageChannel',
     'BroadcastChannel',
+    // its audio contexts are its document's, which a frame taken out
+    // closes (`webaudio.ts`'s `live`)
+    'AudioContext',
+    'OfflineAudioContext',
   ]);
   /** The document a frame window's own constructor is making something
    *  for: what its `WebSocket` and its `EventSource` make resolves its URL
@@ -19567,8 +19576,9 @@ export function installDom(
    *  WebSocket constructor's step 2, whatwg/websockets#46; HTML 9.2.2), not
    *  the realm's under it, and the ports its `MessageChannel` makes and its
    *  `BroadcastChannel`s are that document's, so they stop once it is no
-   *  longer fully active (HTML 9.4.4, 9.5.1). Null outside one
-   *  (`windowConstructor`). */
+   *  longer fully active (HTML 9.4.4, 9.5.1), as its audio contexts are,
+   *  whose methods reject once it is not (Web Audio 1, 1.1.2). Null outside
+   *  one (`windowConstructor`). */
   let constructingIn: Any = null;
   /** The constructors a frame's window has its own of (`windowConstructor`),
    *  as they were before any page code ran. Taken with `realmGlobals`. */
@@ -19577,6 +19587,8 @@ export function installDom(
     'EventSource',
     'MessageChannel',
     'BroadcastChannel',
+    'AudioContext',
+    'OfflineAudioContext',
   ];
   let basedConstructors: [string, Any][] = [];
   /** `Ctor` as a frame window's own: the realm's, made with `docOf()` as the
@@ -47469,15 +47481,32 @@ export function installDom(
     return false;
   };
   /** `on…` properties for the events a class fires. */
+  /** An interface's event handler attributes, as Web IDL makes an
+   *  attribute: enumerable, its accessors named `get on…` and `set on…`. */
   const handlers = (Class: Any, types: string[]): void => {
     for (const type of types) {
+      // what is none of the interface's is refused (Web IDL 3.7.6)
+      const check = (self: Any): void => {
+        if (!(self instanceof Class)) {
+          throw new TypeError(
+            `Failed to read the 'on${type}' property from '${Class.name}': Illegal invocation`,
+          );
+        }
+      };
+      const get = function (this: Any): Any {
+        check(this);
+        return this._handlers?.[type] ?? null;
+      };
+      const set = function (this: Any, fn: Any) {
+        check(this);
+        setHandler(this, type, typeof fn === 'function' ? fn : null);
+      };
+      Object.defineProperty(get, 'name', { value: `get on${type}` });
+      Object.defineProperty(set, 'name', { value: `set on${type}` });
       Object.defineProperty(Class.prototype, `on${type}`, {
-        get(this: Any): Any {
-          return this._handlers[type] ?? null;
-        },
-        set(this: Any, fn: Any) {
-          setHandler(this, type, typeof fn === 'function' ? fn : null);
-        },
+        get,
+        set,
+        enumerable: true,
         configurable: true,
       });
     }
@@ -49668,20 +49697,75 @@ export function installDom(
   /** What a `CookieInit` a deletion makes says of itself, which no page's
    *  can. */
   const DELETING = Symbol('deleting');
+  /** What a `CookieStore` is made with, which no page has: the interface's
+   *  constructor is illegal (Cookie Store API). */
+  const TOKEN_COOKIES = Symbol('cookie store');
+  /** The cookie stores this realm made, which its operations ask for. */
+  const COOKIE_STORES = new WeakSet<object>();
+  /** The address a realm's `cookieStore` reads and writes the cookies of:
+   *  its creation URL (Cookie Store API, "settings's creation URL"), which a
+   *  `pushState` does not move. */
+  let cookieCreationUrl = '';
+  /** Leading and trailing tabs and spaces, which a cookie's name and value
+   *  are without (Cookie Store API, "normalize"); a byte order mark is no
+   *  white space here, where `trim()` takes it for one. */
+  const cookieNormal = (text: string): string =>
+    text.replace(/^[\t ]+|[\t ]+$/g, '');
+  /** The default path of an address (RFC 6265bis 5.1.4): its path up to its
+   *  last slash, or `/`. */
+  const cookieDefaultPath = (url: string): string => {
+    const path = new URL(url).pathname;
+    if (!path.startsWith('/')) return '/';
+    const last = path.lastIndexOf('/');
+    return last <= 0 ? '/' : path.slice(0, last);
+  };
+  /** A `CookieListItem` (Cookie Store API): a name and a value, and nothing
+   *  else of the cookie. */
+  const cookieItem = (c: Any): Any => ({ name: c.name, value: c.value });
   class CookieStore extends EventTarget {
+    constructor() {
+      // made with a token no page has, which is no declared parameter, so
+      // the interface's length is 0
+      if (arguments[0] !== TOKEN_COOKIES) {
+        throw new TypeError('Illegal constructor');
+      }
+      super();
+      COOKIE_STORES.add(this);
+    }
     get(options?: Any): Promise<Any> {
+      // an options dictionary that names nothing asks for no cookie
+      if (
+        arguments.length === 0 ||
+        (typeof options === 'object' &&
+          options !== null &&
+          options.name === undefined &&
+          options.url === undefined)
+      ) {
+        return Promise.reject(
+          new TypeError(
+            "Failed to execute 'get' on 'CookieStore': Options must not be empty.",
+          ),
+        );
+      }
       return this.getAll(options).then((list: Any[]) => list[0] ?? null);
     }
     getAll(options?: Any): Promise<Any> {
       return new Promise((ok, fail) => {
         let name: string | undefined;
-        let url = str(document.URL);
-        if (typeof options === 'string') name = options;
+        let url = cookieCreationUrl;
+        if (typeof options === 'string') name = cookieNormal(str(options));
         else if (options !== undefined && options !== null) {
-          if (options.name !== undefined) name = str(options.name);
+          if (options.name !== undefined)
+            name = cookieNormal(str(options.name));
           if (options.url !== undefined) {
-            const asked = new URL(str(options.url), url).href.split('#')[0];
-            if (asked !== url.split('#')[0]) {
+            const asked = new URL(str(options.url), url).href;
+            // a window's reads its own address, and a service worker's any
+            // of its origin's, which the page process holds it to again
+            if (
+              workerGlobal
+                ? new URL(asked).origin !== new URL(url).origin
+                : asked.split('#')[0] !== url.split('#')[0]
+            ) {
               fail(new TypeError("The URL must be the document's own."));
               return;
             }
@@ -49694,28 +49778,43 @@ export function installDom(
           url,
           name === undefined ? '' : JSON.stringify(name),
         );
-        const found = JSON.parse(str(list) || '[]');
+        const found = (JSON.parse(str(list) || '[]') as Any[]).map(cookieItem);
         cookieTask(() => ok(found));
       });
     }
     set(nameOrInit: Any, value?: Any): Promise<void> {
+      if (arguments.length === 0) {
+        return Promise.reject(
+          new TypeError(
+            "Failed to execute 'set' on 'CookieStore': 1 argument required, but only 0 present.",
+          ),
+        );
+      }
       return new Promise((ok, fail) => {
         const init =
           typeof nameOrInit === 'object' && nameOrInit !== null
             ? nameOrInit
             : { name: nameOrInit, value };
-        // each without the tabs and spaces around it (Cookie Store API,
-        // "normalize")
-        const trim = (text: string): string =>
-          text.replace(/^[\t ]+|[\t ]+$/g, '');
-        const name = trim(str(init.name ?? ''));
-        const v = trim(str(init.value ?? ''));
-        const host = new URL(str(document.URL)).hostname;
+        const name = cookieNormal(str(init.name ?? ''));
+        const v = cookieNormal(str(init.value ?? ''));
+        const url = cookieCreationUrl;
+        const host = new URL(url).hostname;
+        // the host parser's: ASCII in lower case, so a domain written in
+        // other letters is the host's
         const domain =
           init.domain === undefined || init.domain === null
             ? null
-            : str(init.domain);
-        const path = init.path === undefined ? '/' : str(init.path);
+            : str(init.domain).toLowerCase();
+        const written = init.path === undefined ? '/' : str(init.path);
+        const path = written === '' ? cookieDefaultPath(url) : written;
+        const maxAge =
+          init.maxAge === undefined || init.maxAge === null
+            ? null
+            : Number(init.maxAge);
+        const given =
+          init.expires === undefined || init.expires === null
+            ? null
+            : Number(init.expires);
         const bad = /[;\u0000-\u0008\u000a-\u001f\u007f]/;
         const why =
           bad.test(name) || bad.test(v)
@@ -49724,13 +49823,13 @@ export function installDom(
               ? "A cookie's name takes no '='."
               : !name && v.includes('=')
                 ? "A cookie with no name takes no '=' in its value."
-                : !name && /^__(secure|host|http)-/i.test(v)
+                : !name && /^__(secure|host|http|hosthttp)-/i.test(v)
                   ? 'A cookie with no name cannot look like a prefixed one.'
                   : /^__(host-)?http-/i.test(name)
                     ? "An __Http- cookie is HTTP's to set, and no script's."
                     : !name && !v && !init[DELETING]
                       ? 'A cookie needs a name or a value.'
-                      : name.length + v.length > 4096
+                      : utf8Bytes(name).length + utf8Bytes(v).length > 4096
                         ? 'The cookie is too large.'
                         : domain !== null &&
                             (domain.startsWith('.') ||
@@ -49744,25 +49843,35 @@ export function installDom(
                               ? "A __Host- cookie's path is '/'."
                               : !path.startsWith('/') || path.length > 1024
                                 ? "A cookie's path starts with '/'."
-                                : null;
+                                : maxAge !== null && given !== null
+                                  ? 'A cookie takes maxAge or expires, not both.'
+                                  : null;
         if (why) {
           fail(new TypeError(why));
           return;
         }
-        const expires =
-          init.expires === undefined || init.expires === null
-            ? null
-            : Number(init.expires);
+        // a max age of no more than nothing deletes it, as `Max-Age` does
+        const expires = maxAge !== null ? Date.now() + maxAge * 1000 : given;
         const sameSite = str(init.sameSite ?? 'strict');
         if (!['strict', 'lax', 'none'].includes(sameSite)) {
           fail(new TypeError(`'${sameSite}' is not a SameSite value.`));
           return;
         }
+        // a deletion of the cookie of no name goes as one of some value, or
+        // it would be no cookie at all to the jar
+        const sent = init[DELETING] && !name && !v ? 'deleted' : v;
         const stored = call(
           'cookie',
           'store',
-          str(document.URL),
-          JSON.stringify({ name, value: v, expires, domain, path, sameSite }),
+          url,
+          JSON.stringify({
+            name,
+            value: sent,
+            expires,
+            domain,
+            path,
+            sameSite,
+          }),
         );
         // a deletion is done whether or not there was a cookie to delete
         if (stored === true || (expires !== null && expires <= Date.now())) {
@@ -49772,7 +49881,20 @@ export function installDom(
         }
       });
     }
-    delete(options: Any): Promise<void> {
+    delete(options?: Any): Promise<void> {
+      // a name is required, positional or in the options (Web IDL)
+      if (
+        arguments.length === 0 ||
+        (typeof options === 'object' &&
+          options !== null &&
+          options.name === undefined)
+      ) {
+        return Promise.reject(
+          new TypeError(
+            "Failed to execute 'delete' on 'CookieStore': A name is required.",
+          ),
+        );
+      }
       const init =
         typeof options === 'object' && options !== null
           ? options
@@ -49790,6 +49912,34 @@ export function installDom(
     }
   }
   handlers(CookieStore, ['change']);
+  // the operations enumerable, with the IDL's lengths: an overload set's
+  // least (Web IDL 3.7.7)
+  for (const [name, length] of [
+    ['get', 0],
+    ['getAll', 0],
+    ['set', 1],
+    ['delete', 1],
+  ] as Array<[string, number]>) {
+    const proto = CookieStore.prototype as Any;
+    const d = Object.getOwnPropertyDescriptor(proto, name)!;
+    const run = d.value;
+    // each refuses what is no cookie store, as a rejection (Web IDL 3.7.7,
+    // an operation returning a promise)
+    const op = {
+      [name](this: Any, ...args: Any[]): Any {
+        if (!COOKIE_STORES.has(this)) {
+          return Promise.reject(
+            new TypeError(
+              `Failed to execute '${name}' on 'CookieStore': Illegal invocation`,
+            ),
+          );
+        }
+        return run.apply(this, args);
+      },
+    }[name];
+    Object.defineProperty(op, 'length', { value: length });
+    Object.defineProperty(proto, name, { ...d, value: op, enumerable: true });
+  }
   idlAttributes(CookieChangeEvent);
   /** This realm's `cookieStore`, which `__cookieChange` is told at. */
   let cookieStoreOf: Any = null;
@@ -55474,6 +55624,18 @@ export function installDom(
     return '';
   };
 
+  /** Whether a target names the navigable an element's document is shown
+   *  in (HTML 7.3.1.7, "find a navigable by target name", its first step):
+   *  a link or a form aimed at its own window's name goes there, as one
+   *  aimed at `_self` does. */
+  const namesOwnNavigable = (el: Any, target: string): boolean => {
+    if (!target || target.startsWith('_')) return false;
+    const doc = el?.ownerDocument;
+    if (!doc || doc === document) return target === windowName;
+    const win = windowOfDocument(doc);
+    return !!win && str(win.name) === target;
+  };
+
   const followLink = (anchor: Any, userInitiated: boolean): boolean => {
     if (!linkHasHref(anchor)) return true;
     // a link in a document no longer fully active, one its frame has
@@ -55506,7 +55668,7 @@ export function installDom(
     }
     auditLink(anchor);
     const target = linkTargetOf(anchor);
-    if (!/^(|_self)$/i.test(target)) {
+    if (!/^(|_self)$/i.test(target) && !namesOwnNavigable(anchor, target)) {
       // a frame of this document's that the target names hears it as its
       // own navigation; a window of its group goes where it is sent, and
       // any other is the host's to choose
@@ -55711,12 +55873,14 @@ export function installDom(
     const target = (attr('formtarget', 'target') ?? '').trim();
     const method = (attr('formmethod', 'method') ?? '').trim().toLowerCase();
     const action = attr('formaction', 'action');
+    // aimed at its own navigable: `_self`, none, or its window's name
+    const self = /^(|_self)$/i.test(target) || namesOwnNavigable(form, target);
     // a form in a frame's document of this realm's navigates that frame,
     // its own navigable, where it targets itself (HTML 4.10.21.3, "the
     // form's node navigable"), as a link in it does (`sessionOfElement`)
     const owner = form.ownerDocument;
     const inFrame =
-      owner && owner !== document && /^(|_self)$/i.test(target)
+      owner && owner !== document && self
         ? wrap(Number(call('frameElement', owner._id)))
         : null;
     let url = action
@@ -55733,7 +55897,7 @@ export function installDom(
     const framed =
       inFrame && ownSession !== pageSession.session
         ? { frame: inFrame, session: ownSession }
-        : /^(|_self)$/i.test(target)
+        : self
           ? null
           : namedFrame(target);
     // a dialog's form closes the dialog around it, its return value the
@@ -55759,7 +55923,10 @@ export function installDom(
       if (heldSubmissions.has(form._id)) heldSubmissions.set(form._id, run);
       else run();
     };
-    if ((!/^(|_self)$/i.test(target) && !framed) || /^javascript:/i.test(url)) {
+    // a `javascript:` action is planned as any navigation of this
+    // document's is, its script run in it as a link's (`navigateTo`)
+    const javascript = JAVASCRIPT_URL.test(url);
+    if (!self && !framed) {
       // its entry list as it is now, where it is held: what a listener sets
       // after its submit() is in no entry of it. An image button's point is
       // the host's to add.
@@ -55798,7 +55965,9 @@ export function installDom(
       formData.append(submitter.name, submitter.value ?? '');
     }
     const post = method === 'post';
-    if (!post) {
+    // the action as it is for a `javascript:` URL, GET or POST (HTML
+    // 4.10.21.3, its scheme's "plan to navigate to parsed action")
+    if (!post && !javascript) {
       // the action's query is the entry list, empty or not (HTML
       // 4.10.21.3, "mutate action URL")
       const hash = url.indexOf('#');
@@ -55845,6 +56014,9 @@ export function installDom(
           // a GET into a frame its session sends there; a POST, the host
           hostFollows: !framed || post,
           form: { formData: post ? formData : null },
+          // whose script a `javascript:` action runs as: the form's
+          // document, which it is held to the policies of
+          initiator: javascript ? form.ownerDocument : undefined,
         });
         // an image button's entries are the point it was pressed at,
         // which only the host has
@@ -61319,7 +61491,8 @@ export function installDom(
       name !== 'isSecureContext' &&
       name !== 'crossOriginIsolated' &&
       name !== 'localStorage' &&
-      name !== 'sessionStorage';
+      name !== 'sessionStorage' &&
+      name !== 'cookieStore';
     Object.defineProperty(G, name, {
       get,
       ...(replaceable && {
@@ -62566,11 +62739,13 @@ export function installDom(
         /^(localhost|127\.\d+\.\d+\.\d+|\[::1\])$/.test(here.hostname) ||
         here.hostname.endsWith('.localhost'))
     ) {
-      cookieStoreOf = new CookieStore();
-      define('cookieStore', cookieStoreOf);
+      cookieStoreOf = new (CookieStore as Any)(TOKEN_COOKIES);
+      cookieCreationUrl = str(document.URL);
+      // an attribute of the global, `[SameObject]`, with no setter
+      getter('cookieStore', () => cookieStoreOf);
       // its `change` events, for what this document can read from its
       // creation URL (`DomHost._cookie`'s `watch`)
-      call('cookie', 'watch', str(document.URL));
+      call('cookie', 'watch', cookieCreationUrl);
     }
   }
   const localArea = storage('local');
@@ -64212,6 +64387,8 @@ export function installDom(
         worklets?.params(worklet, name) ?? [],
       serialize: (value: Any) => serializeClone(value),
       MessageChannel,
+      owner: () => constructingIn,
+      active: (doc: Any) => activeToTheTop(doc),
     });
     for (const name of Object.getOwnPropertyNames(audio)) {
       define(name, audio[name]);
@@ -65936,6 +66113,17 @@ export function installDom(
       return fn;
     };
     define('WorkerGlobalScope', scope('WorkerGlobalScope'));
+    // and its class string is its own, where the window's was left: a
+    // page's `globalThis.toString()` says which global it runs in (WPT's
+    // Trusted Types tests name their sinks by it)
+    Object.defineProperty(G, Symbol.toStringTag, {
+      value: shared
+        ? 'SharedWorkerGlobalScope'
+        : service
+          ? 'ServiceWorkerGlobalScope'
+          : 'DedicatedWorkerGlobalScope',
+      configurable: true,
+    });
     define('name', str(name));
     // a window's alone: it asks the user, who is not in a worker
     delete (NOTE.Notification as Any).requestPermission;

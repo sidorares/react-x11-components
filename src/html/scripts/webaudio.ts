@@ -78,6 +78,13 @@ export interface WebAudioDeps {
   serialize?(value: unknown): string;
   /** The page's `MessageChannel`, whose port an `AudioWorkletNode` has. */
   MessageChannel?: unknown;
+  /** The frame's document a frame window's own constructor is making a
+   *  context for, or null for the realm's own (`dom.ts`'s
+   *  `constructingIn`). */
+  owner?(): unknown;
+  /** Whether a frame's document is fully active all the way up (HTML
+   *  7.3.3). */
+  active?(doc: unknown): boolean;
 }
 
 export function installWebAudio(deps: WebAudioDeps): Record<string, unknown> {
@@ -222,6 +229,29 @@ export function installWebAudio(deps: WebAudioDeps): Record<string, unknown> {
     if (told) fire(c.self, new Event('statechange'));
     for (const node of c.scheduled) scheduleEnd(node);
     renderAll(c);
+  };
+
+  // --- its document ------------------------------------------------------------------
+
+  /** Whether a context's document is fully active (HTML 7.3.3): the realm's
+   *  own here always, a frame's while its frame shows it, all the way up.
+   *  A context of one that is not is closed, for good, as a browser closes
+   *  a discarded document's, and tells nobody, its document being gone; so
+   *  `state` reads `closed` straight after the frame is taken out. */
+  const live = (c: Any): boolean => {
+    if (!c.owner || D.active?.(c.owner) !== false) return true;
+    if (c.state !== 'closed') setState(c, 'closed', false);
+    return false;
+  };
+  const notFullyActive = (): Any =>
+    domError('The document is not fully active.', 'InvalidStateError');
+  /** The frame's document a frame window's own constructor makes a context
+   *  for, which may be one no longer fully active already (Web Audio 1,
+   *  1.2.2 and 1.3.1, step 1). */
+  const ownerDocument = (): Any => {
+    const owner = D.owner?.() ?? null;
+    if (owner && D.active?.(owner) === false) throw notFullyActive();
+    return owner;
   };
 
   // --- parameters --------------------------------------------------------------------
@@ -2313,7 +2343,9 @@ export function installWebAudio(deps: WebAudioDeps): Record<string, unknown> {
       return slotOf(this, 'context').listener;
     }
     get state(): string {
-      return slotOf(this, 'context').state;
+      const c = slotOf(this, 'context');
+      live(c);
+      return c.state;
     }
     get renderQuantumSize(): number {
       slotOf(this, 'context');
@@ -2437,6 +2469,7 @@ export function installWebAudio(deps: WebAudioDeps): Record<string, unknown> {
       } catch (error) {
         return P.reject(error);
       }
+      if (!live(c)) return P.reject(notFullyActive());
       if (!(audioData instanceof ArrayBuffer)) {
         return P.reject(
           typeError(
@@ -2711,6 +2744,7 @@ export function installWebAudio(deps: WebAudioDeps): Record<string, unknown> {
   class AudioContext extends BaseAudioContext {
     constructor(options: Any = undefined) {
       super(TOKEN);
+      const owner = ownerDocument();
       const o = dict(options, 'AudioContextOptions');
       if (
         o.latencyHint !== undefined &&
@@ -2732,6 +2766,7 @@ export function installWebAudio(deps: WebAudioDeps): Record<string, unknown> {
         );
       }
       const c = makeContext(this, rate, true);
+      c.owner = owner;
       c.baseLatency = 128 / rate;
       // allowed to start, as a context is where a page may play: it runs
       // once the task that made it is done, and says so (Web Audio 1.2.1)
@@ -2759,6 +2794,7 @@ export function installWebAudio(deps: WebAudioDeps): Record<string, unknown> {
       } catch (error) {
         return P.reject(error);
       }
+      if (!live(c)) return P.reject(notFullyActive());
       if (c.state === 'closed') {
         return P.reject(
           domError('The context is closed.', 'InvalidStateError'),
@@ -2779,6 +2815,7 @@ export function installWebAudio(deps: WebAudioDeps): Record<string, unknown> {
       } catch (error) {
         return P.reject(error);
       }
+      if (!live(c)) return P.reject(notFullyActive());
       if (c.state === 'closed') {
         return P.reject(
           domError('The context is closed.', 'InvalidStateError'),
@@ -2799,6 +2836,7 @@ export function installWebAudio(deps: WebAudioDeps): Record<string, unknown> {
       } catch (error) {
         return P.reject(error);
       }
+      if (!live(c)) return P.reject(notFullyActive());
       if (c.state === 'closed') {
         return P.reject(
           domError('The context is closed.', 'InvalidStateError'),
@@ -2858,6 +2896,7 @@ export function installWebAudio(deps: WebAudioDeps): Record<string, unknown> {
       sampleRate: Any = undefined,
     ) {
       super(TOKEN);
+      const owner = ownerDocument();
       let channels: Any;
       let frames: Any;
       let rate: Any;
@@ -2904,6 +2943,7 @@ export function installWebAudio(deps: WebAudioDeps): Record<string, unknown> {
         );
       }
       const c = makeContext(this, hz, false);
+      c.owner = owner;
       c.length = total;
       c.channels = count;
       c.rendering = null;
@@ -2918,6 +2958,7 @@ export function installWebAudio(deps: WebAudioDeps): Record<string, unknown> {
       } catch (error) {
         return P.reject(error);
       }
+      if (!live(c)) return P.reject(notFullyActive());
       if (c.rendering) {
         return P.reject(
           domError('The context has rendered already.', 'InvalidStateError'),
@@ -2946,19 +2987,23 @@ export function installWebAudio(deps: WebAudioDeps): Record<string, unknown> {
       return c.rendering;
     }
     resume(): Promise<void> {
+      let c: Any;
       try {
-        slotOf(this, 'context');
+        c = slotOf(this, 'context');
       } catch (error) {
         return P.reject(error);
       }
+      if (!live(c)) return P.reject(notFullyActive());
       return P.resolve(undefined);
     }
     suspend(suspendTime: Any = undefined): Promise<void> {
+      let c: Any;
       try {
-        slotOf(this, 'context');
+        c = slotOf(this, 'context');
       } catch (error) {
         return P.reject(error);
       }
+      if (!live(c)) return P.reject(notFullyActive());
       finite(suspendTime, 'double value');
       return P.resolve(undefined);
     }
