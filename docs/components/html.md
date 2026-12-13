@@ -9610,6 +9610,10 @@ A `<use>` of another document's element, `<use href="/icons.svg#arrow">`, is
 drawn once that document is in: a paint asks for it through `onResource` as
 an image, and its arrival draws the icon, what the symbol names by a `url()`
 found in the sprite (SVG 2, 5.6).
+Only a document of the page's origin, by every address its way went through,
+or one CORS let through, is drawn from: another origin's sprite names
+nothing, as an id the page does not have names nothing, and a redirect from
+the page's origin to another counts as another origin's.
 The document's rules do not reach what such a `<use>` copies.
 A `fill`, a `stroke`, a `clip-path`, a `filter`, a `marker` and a `mask` that
 name another document's element, `fill="url(/paints.svg#g)"`, are drawn the

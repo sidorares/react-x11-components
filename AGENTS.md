@@ -9910,9 +9910,16 @@ holds its `SvgDrawing` notes it for the drawing's document, which moves
 `externalGeneration` and makes every inline drawing new. `copyTree` copies the
 element the fragment names, finding what it names by a `url(#…)` or a `<use>`
 among that document's ids first (`foreign`), and `drawnFrom` reads it into the
-raster's key, refusing a raster while it is not in. Two things are
-load-bearing. **Anything new that looks an id up while copying asks `foreign`
-first**, or a sprite's gradient is no paint server. And **an `askImage` whose
+raster's key, refusing a raster while it is not in. Three things are
+load-bearing. **Only a document the page may read is drawn from**
+(`readableDocument`, over `ResourceStore.readable`, which `noteExternalDocument`
+keeps beside each): of its origin by every address its way went through, or
+let through by CORS, as browsers draw one. Another origin's names nothing, and
+a redirect from the page's origin to another is another origin's, so
+**anything new that finds an element of another document asks
+`readableDocument`**. **Anything new that looks an id up while copying asks
+`foreign` first**, or a sprite's gradient is no paint server. And **an
+`askImage` whose
 image landed between the paint and its microtask repaints its box**: another
 box's ask answered at once tells only the boxes it knew of, and the second
 icon a sprite draws stayed empty.
@@ -9928,10 +9935,8 @@ things are load-bearing. **Only a document the page may read is drawn from**
 (`readableDocument`, over `ResourceStore.readable`): of its origin by every
 address its way went through, or let through by CORS, as browsers load one.
 Another origin's names nothing, as an id the page's own document lacks does,
-and a redirect from the page's origin to another is another origin's. So
-**anything new that finds an element of another document for a `url()` asks
-`readableDocument`**, never `externalDocument`, which a `<use>` still asks.
-**What resolves an id in the copy knows the ids the
+and a redirect from the page's origin to another is another origin's, as for
+a `<use>` above. **What resolves an id in the copy knows the ids the
 copy brings in** (`readReferences`' `find` asks `fromData` first): a rule's
 `fill:url(…);` ends in a `;`, which sends it there, and a gradient brought in
 came to its fallback. And **the images a rule masks a drawing's elements by

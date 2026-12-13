@@ -3023,6 +3023,67 @@ metric(
 );
 
 metric(
+  "a <use> draws nothing of another origin's sprite, nor of one its own origin redirected to another, beside its own",
+  async () => {
+    // browsers draw a `<use>` of another document only from the page's
+    // origin, or with CORS, by where its response landed: another origin's
+    // names nothing, as an id the page's own document lacks does
+    const sprite = svgBytes(
+      '<svg xmlns="http://www.w3.org/2000/svg">' +
+        '<symbol id="s" viewBox="0 0 2 2">' +
+        '<rect width="2" height="2" fill="#00ff00"/></symbol></svg>',
+    );
+    const OWN = 'https://app.test/';
+    const OTHER = 'https://other.test/';
+    const answers: Record<string, { url: string; redirects?: string[] }> = {
+      [`${OWN}icons.svg`]: { url: `${OWN}icons.svg` },
+      [`${OTHER}icons.svg`]: { url: `${OTHER}icons.svg` },
+      // asked for at the page's origin, and answered from another's
+      [`${OWN}away.svg`]: {
+        url: `${OTHER}icons.svg`,
+        redirects: [`${OWN}away.svg`],
+      },
+    };
+    const icon = (url: string): string =>
+      '<svg width="20" height="20"><rect width="20" height="20" fill="#ff0000"/>' +
+      `<use href="${url}#s"/></svg>`;
+    const result = await renderX11(
+      h(
+        'box',
+        { style: { width: 400, flexDirection: 'column' } },
+        h(Html, {
+          source:
+            '<style>body{margin:0}svg{display:block}</style>' +
+            icon('icons.svg') +
+            icon(`${OTHER}icons.svg`) +
+            icon('away.svg'),
+          baseUrl: OWN,
+          partial: false,
+          onResource: (r: { url: string; kind: string }) => {
+            const answer = answers[r.url];
+            return r.kind === 'image' && answer
+              ? { kind: 'image' as const, bytes: sprite, ...answer }
+              : null;
+          },
+        }),
+      ),
+      { width: 440, height: 400, fonts: FONTS ?? undefined },
+    );
+    // the sprites are asked for by the paint, and land after it
+    await act(() => new Promise((ok) => setTimeout(ok, 20)));
+    await act();
+    const ctx = result.ctx;
+    await expectPixel(ctx, 10, 10, '#00ff00', { message: 'its own sprite' });
+    await expectPixel(ctx, 10, 30, '#ff0000', {
+      message: "another origin's sprite drew",
+    });
+    await expectPixel(ctx, 10, 50, '#ff0000', {
+      message: "a redirect to another origin's sprite drew",
+    });
+  },
+);
+
+metric(
   'a shape fills and clips with what a url() names in another document, once it is in',
   async () => {
     // CSS Masking 1, 5.1 and SVG 2, 13.3: a paint server or a clip path may

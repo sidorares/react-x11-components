@@ -580,11 +580,6 @@ export function externalHref(use: Element): { url: string; id: string } | null {
   return { url, id: decodedId(href.slice(hash + 1)) };
 }
 
-/** The document `url` names, as `root`'s document has it, or undefined. */
-function externalDocument(root: Element, url: string): SvgDrawing | undefined {
-  return EXTERNAL.get(documentOf(root))?.get(url)?.drawing;
-}
-
 /**
  * The document a `url()` names, as `root`'s document has it, where it is the
  * document's to read (`ResourceStore.readable`): of its origin by every
@@ -2537,9 +2532,11 @@ function drawnFrom(root: Element): DrawnFrom {
       // stands for one not in, and what lands reads every drawing again
       const ext = externalHref(el);
       if (ext) {
-        const doc = externalDocument(root, ext.url);
+        // one the document may not read draws nothing, and never will
+        const doc = readableDocument(root, ext.url);
         const target = doc?.ids().get(ext.id);
-        if (!doc) refused = true;
+        if (doc === undefined) refused = true;
+        else if (!doc) text += `\0${ext.url}`;
         else if (target && !seen.has(target)) {
           seen.add(target);
           text += `\0${ext.url}`;
@@ -4075,8 +4072,9 @@ function copyTree(
     /** The ids of the document the target is in, where it is another. */
     let from: Map<string, Element> | null = null;
     if (ext) {
-      // an icon sprite's, which draws nothing until it is in
-      from = externalDocument(root, ext.url)?.ids() ?? null;
+      // an icon sprite's, which draws nothing until it is in, nor ever where
+      // the document may not read it
+      from = readableDocument(root, ext.url)?.ids() ?? null;
       target = from?.get(ext.id) ?? null;
     } else if (foreign?.has(id!)) {
       // one in another document into its own
