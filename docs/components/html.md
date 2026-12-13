@@ -2293,6 +2293,15 @@ dawnWebGPU()` is one, Dawn's own `webgpu` package (an optional peer, 137 MB
   `encodingInfo()` of a recording is unsupported, since nothing records,
   and so is anything with a key system configuration, which is a secure
   context's: `keySystemAccess` is null.
+- **A media element's `remote` finds no device** (Remote Playback API, in
+  `src/html/scripts/dom.ts`): nothing here plays anywhere but here.
+  `watchAvailability()` resolves with an id and tells its callback, a task
+  later, that no device is available; `prompt()` is refused without the
+  user's gesture and finds no device with one; `state` stays
+  `disconnected`.
+  `disableRemotePlayback` refuses all three with an `InvalidStateError`.
+  So a page that shows a cast button only where a device is available shows
+  none, and nothing a page does here reaches a device or the network.
 - **`MediaSource` streams fragmented MP4 of H.264 and AAC, and holds a clip
   of VP9** (`src/html/scripts/mse.ts`, `feeds.ts`, `clips.ts`): a media
   element opens one through its object URL. Where the host's player reads
