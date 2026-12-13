@@ -1478,6 +1478,8 @@ export function implicitSubmission(
 function labelable(el: Element): boolean {
   const tag = tagOf(el);
   if (tag === 'input') return inputType(el) !== 'hidden';
+  // a form-associated custom element is labelable (HTML 4.10.2)
+  if (FORM_ASSOCIATED.has(el)) return true;
   return (
     tag === 'button' ||
     tag === 'select' ||
