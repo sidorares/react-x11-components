@@ -9581,8 +9581,8 @@ component left `none`), and in sRGB otherwise (CSS Images 4, 3.5.2).
 A transition mixed in another space, or eased by a hint between two stops, is
 drawn as many straight runs between colours worked out in that space; one stop
 fills the box with its colour.
-Stop colours are clipped to sRGB as they are read, so a transition through
-colours outside it is drawn through the clipped ones.
+A transition is mixed from its stops' colours as written, and each colour it
+comes to is gamut mapped into sRGB, as a stop's own colour is (below).
 A `radial-gradient()` is drawn the same way (CSS Images 3, 3.2): a circle or
 an ellipse, to the nearest or the furthest side or corner of its box or of the
 radii it names, centred where `at` puts it, its stops along the ray from the
@@ -10956,11 +10956,22 @@ Neither is worked out for an SVG shape's properties, nor for `zoom`.
 - `color()` in its predefined spaces.
 
 They are read here and handed to the drawing context as `#rrggbb` or `rgba()`,
-which every backend reads alike, and one outside sRGB is clipped into it.
+which every backend reads alike.
+One outside sRGB is gamut mapped into it, as CSS Color 4, 13.2 has it, where
+Chrome clips each channel: its chroma in OkLCh is brought down until clipping
+what is left moves it by less than one just noticeable difference (0.02 in
+deltaEOK), so its lightness and hue stand.
+`color(display-p3 1 0 0)` is `#ff0b0c`, and `color(srgb 1.2 0.5 -0.1)`
+`#ff9f6b` where clipping made it `#ff8000`; colorjs.io's CSS gamut mapping
+comes to the same, to the level.
+A canvas maps a colour into its own colour space, so a `display-p3` canvas
+keeps what is in P3's gamut and maps the rest into it.
+What a page reads back is not mapped: `getComputedStyle` reads the colour as
+its computed value keeps it, and `rgb()`'s channels are clamped as they are
+parsed, as is a sum of colours an animation adds past the gamut.
 A `lab()`, `lch()`, `oklab()` or `oklch()` at either end of its lightness is
 white or black whatever its chroma, and so is one within a millionth of the
-range of an end, where the clipping would make it a strong colour beside the
-white or the black.
+range of an end.
 `color-mix()` mixes in any of the spaces above, premultiplied, so a colour
 mixed with `transparent` keeps its hue: Tailwind 4's `bg-blue-500/50` is
 written that way; with no space named it mixes in `oklab`.
@@ -12914,8 +12925,8 @@ a vertical line or one measured for its width.
 transform is placed against as it is drawn.
 `single-axis-scroll-container` is true: a `clip` beside an axis that scrolls
 scrolls nothing on that axis, as `overflow` says above.
-`gamut-mapping` is false, as in Chrome: a colour outside sRGB is clipped a
-channel at a time.
+`gamut-mapping` is true, where Chrome answers false: a colour outside the
+gamut it is drawn in is mapped into it, as the colours above say.
 A name is read in any case, as Chrome reads it, and anything that is not one
 identifier is false.
 
