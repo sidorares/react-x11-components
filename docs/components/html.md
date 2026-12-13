@@ -3861,7 +3861,17 @@ moves the second block's first line alone, up to its `<br>` or a line feed it
 keeps, in a `<span>` with that white space, where an element of its own does
 not already keep it, and leaves the rest where it was, while a `<pre>`'s
 white space, its element's, joins as the specification has it; and a delete
-never removes the `<body>`. A selection that holds a line or a line break and
+never removes the `<body>`.
+A run of white space an edit makes canonical, typed in a rich editing host or
+made by `execCommand`, is the sequence Chromium makes and Gecko follows, where
+the specification's differs: a no-break space first, alternating, and one
+last where a line ends or the count is odd, so three spaces between letters
+are `&nbsp; &nbsp;` where the specification makes a space, `&nbsp;` and a
+space.
+Under `white-space: nowrap` it is the specification's, as Chromium has it.
+WPT's `editing/whitespaces/chrome-compat` holds the browsers' sequence, and
+`editing/run` takes either.
+A selection that holds a line or a line break and
 ends in a block inside the one it starts in is deleted with that block left
 whole, the caret at its start, where the specification joins its first line
 to the line before. A paragraph inserted where the editing host is
