@@ -170,6 +170,13 @@ export function installDom(
    *  holds it hands the page the holder, and `fn.call` and a spread are
    *  the page's to replace. */
   const reflectApply: Any = Reflect.apply;
+  /** What a `DOMException` is made and kept with, taken before any page
+   *  code runs, so a page that replaced `Reflect`, `Error` or a `WeakMap`
+   *  method has none of its code run as the facade throws one. */
+  const reflectConstruct: Any = Reflect.construct;
+  const NativeError: Any = Error;
+  const weakMapGet: Any = WeakMap.prototype.get;
+  const weakMapSet: Any = WeakMap.prototype.set;
   /** The runtime's own `Uint8Array.fromBase64` and `toBase64`, or null
    *  where it has none, taken before any page code runs: what the bridge's
    *  bytes are decoded and encoded with (`bytesOfBase64`, `base64OfBytes`).
@@ -649,6 +656,15 @@ export function installDom(
     'setTitle',
     'write',
     'assignSlot',
+    // what these put in or take out is noted as any insert's is, and taken
+    // as each returns: left in the host's log, an element written into a
+    // frame's document was upgraded at the next op that took notes, in
+    // the middle of another element's constructor
+    'replaceChildren',
+    'frameWrite',
+    'frameClose',
+    'fillOwn',
+    'fillDocument',
   ]);
   /** The ids of a list answer, whose nodes the host numbered for the first
    *  time come with what each is (`_handOut`): their wrappers are made from
@@ -696,14 +712,64 @@ export function installDom(
     InvalidNodeTypeError: 24,
     DataCloneError: 25,
   };
-  class DOMException extends Error {
-    readonly code: number;
-    constructor(message = '', name = 'Error') {
-      super(message);
-      Object.defineProperty(this, 'name', { value: name, configurable: true });
-      this.code = CODES[name] ?? 0;
+  /** Each `DOMException`'s name, message and code (Web IDL 3.14.1), which
+   *  its prototype's getters read: no instance holds them as its own. */
+  const EXCEPTIONS = new WeakMap<
+    object,
+    { name: string; message: string; code: number }
+  >();
+  const exceptionOf = (self: Any): Any => {
+    const record = reflectApply(weakMapGet, EXCEPTIONS, [self]);
+    if (!record) throw new TypeError('Illegal invocation');
+    return record;
+  };
+  /**
+   * `DOMException` (Web IDL 3.14.1): its interface object inherits nothing
+   * but `Function.prototype`, and its prototype `Error.prototype`. An
+   * instance is made by `Error` for `new.target`, so it is an error to
+   * `Error.isError` and has a stack, with no `message` of its own. Its
+   * arguments are converted as `DOMString`s are (Web IDL 3.2.10), by a
+   * template rather than the page's `String`, which a page may replace and
+   * the facade throws these from its own checks.
+   */
+  class DOMException {
+    declare readonly name: string;
+    declare readonly message: string;
+    declare readonly code: number;
+    constructor(message: Any = undefined, name: Any = undefined) {
+      const made: Any = reflectConstruct(NativeError, [], new.target);
+      const n = name === undefined ? 'Error' : `${name}`;
+      reflectApply(weakMapSet, EXCEPTIONS, [
+        made,
+        {
+          name: n,
+          message: message === undefined ? '' : `${message}`,
+          code: hasOwnCode(n) ? CODES[n] : 0,
+        },
+      ]);
+      return made;
     }
   }
+  const ownCode = Object.prototype.hasOwnProperty;
+  const hasOwnCode = (name: string): boolean =>
+    reflectApply(ownCode, CODES, [name]);
+  Object.setPrototypeOf(DOMException.prototype, Error.prototype);
+  for (const key of ['name', 'message', 'code'] as const) {
+    const get = {
+      [`get ${key}`](this: Any): Any {
+        return exceptionOf(this)[key];
+      },
+    }[`get ${key}`];
+    Object.defineProperty(DOMException.prototype, key, {
+      get,
+      enumerable: true,
+      configurable: true,
+    });
+  }
+  Object.defineProperty(DOMException.prototype, Symbol.toStringTag, {
+    value: 'DOMException',
+    configurable: true,
+  });
   [
     'INDEX_SIZE_ERR',
     'DOMSTRING_SIZE_ERR',
@@ -749,24 +815,48 @@ export function installDom(
 
   /** A quota run past (Web IDL 3.14.2): a `DOMException` of its own class,
    *  which says what the quota was where that is known. */
+  const QUOTAS = new WeakMap<
+    object,
+    { quota: number | null; requested: number | null }
+  >();
   class QuotaExceededError extends DOMException {
-    readonly quota: number | null;
-    readonly requested: number | null;
+    declare readonly quota: number | null;
+    declare readonly requested: number | null;
     constructor(message: Any = '', options: Any = {}) {
-      super(str(message), 'QuotaExceededError');
       const limit = options?.quota;
       const asked = options?.requested;
+      // finite and not negative, asked of no builtin a page may replace
       for (const v of [limit, asked]) {
-        if (v !== undefined && (!Number.isFinite(+v) || +v < 0)) {
+        if (v !== undefined && !(+v >= 0 && +v !== Infinity)) {
           throw new RangeError('A quota is a non-negative number.');
         }
       }
       if (limit !== undefined && asked !== undefined && +asked < +limit) {
         throw new RangeError('What was requested is less than the quota.');
       }
-      this.quota = limit === undefined ? null : +limit;
-      this.requested = asked === undefined ? null : +asked;
+      super(`${message}`, 'QuotaExceededError');
+      reflectApply(weakMapSet, QUOTAS, [
+        this,
+        {
+          quota: limit === undefined ? null : +limit,
+          requested: asked === undefined ? null : +asked,
+        },
+      ]);
     }
+  }
+  for (const key of ['quota', 'requested'] as const) {
+    const get = {
+      [`get ${key}`](this: Any): Any {
+        const record = reflectApply(weakMapGet, QUOTAS, [this]);
+        if (!record) throw new TypeError('Illegal invocation');
+        return record[key];
+      },
+    }[`get ${key}`];
+    Object.defineProperty(QuotaExceededError.prototype, key, {
+      get,
+      enumerable: true,
+      configurable: true,
+    });
   }
 
   /** A page's exception, reported as a browser reports one it caught: on
@@ -2764,17 +2854,39 @@ export function installDom(
     event._target = doc;
     return runPath(path, event, clear);
   };
+  /** A touch event's touches, each its target retargeted against `at`
+   *  (DOM 2.9, the touch target list of a path's step): a finger on what a
+   *  closed shadow tree holds is on its host to a listener outside it. */
+  const touchesSeenAt = (event: Any, at: Any): void => {
+    for (const list of [
+      event._touches,
+      event._targetTouches,
+      event._changedTouches,
+    ]) {
+      for (const touch of list?._items ?? []) {
+        if (touch._target instanceof Node) {
+          touch._seen = retargetTo(touch._target, at);
+        }
+      }
+    }
+  };
   const runPath = (path: PathStep[], event: Any, clear: boolean): boolean => {
     event._path = path;
+    const touches = event._touches !== undefined;
     for (let i = path.length - 1; i >= 0; i -= 1) {
       const step = path[i];
+      if (touches) touchesSeenAt(event, step.at);
       invoke(step, event, step.adjusted ? AT_TARGET : CAPTURING_PHASE, true);
     }
     for (let i = 0; i < path.length; i += 1) {
       const step = path[i];
+      if (touches) touchesSeenAt(event, step.at);
       if (step.adjusted) invoke(step, event, AT_TARGET, false);
       else if (event._bubbles) invoke(step, event, BUBBLING_PHASE, false);
     }
+    // and once it is over, as from the document, which no shadow tree
+    // holds, so a touch kept leaks nothing
+    if (touches) touchesSeenAt(event, document);
     event._phase = NONE;
     event._currentTarget = null;
     event._path = [];
@@ -14399,6 +14511,10 @@ export function installDom(
      *  says (`constructCustom`). Anything else is an illegal constructor,
      *  as `Node`'s is. */
     constructor() {
+      // HTML 3.2.3, step 1: HTMLElement is no custom element's constructor
+      // of its own, whatever a definition names
+      if (new.target === HTMLElement)
+        throw new TypeError('Illegal constructor');
       const made = constructCustom(new.target);
       if (!made) super();
       return made;
@@ -21289,15 +21405,12 @@ export function installDom(
           : null;
       }
       if (source instanceof ImageBitmap) {
-        return source._data
+        const data = bitmapData(source);
+        return data
           ? {
-              width: source._width,
-              height: source._height,
-              data: new Uint8Array(
-                source._data.buffer,
-                source._data.byteOffset,
-                source._data.length,
-              ),
+              width: bitmapOf(source).width,
+              height: bitmapOf(source).height,
+              data: new Uint8Array(data.buffer, data.byteOffset, data.length),
             }
           : null;
       }
@@ -21552,7 +21665,7 @@ export function installDom(
   /** Whether a source is the page's to read back once it is drawn: the host
    *  says of an image or a video, whose address it knows. */
   const originClean = (source: Any): boolean => {
-    if (source instanceof ImageBitmap) return !source._tainted;
+    if (source instanceof ImageBitmap) return !bitmapOf(source).tainted;
     if (
       source instanceof HTMLCanvasElement ||
       source instanceof OffscreenCanvas
@@ -24031,45 +24144,63 @@ export function installDom(
    * its [[Detached]]. `createImageBitmap` and `transferToImageBitmap` make
    * one; a 2d context draws it, and a `bitmaprenderer` context shows it.
    */
+  /**
+   * What an `ImageBitmap` holds, by the bitmap, in no field of it: its
+   * pixels, its size, whether it holds what is not this origin's
+   * (`originClean`), and a frame a WebGL context kept for it, where the
+   * pixels have not come here (`frame-store.ts`). A canvas it is moved to
+   * takes the frame where it is, and the pixels of a stage's frame, 13 MB
+   * at 2x, are never read into this realm. Kept as fields, a page read a
+   * bitmap's pixels and set its taint itself; the methods are taken as this
+   * runs, before any page code, as `streams.ts` takes its own.
+   */
+  interface BitmapSlot {
+    tainted: boolean;
+    width: number;
+    height: number;
+    pixels: Uint8ClampedArray | null;
+    frame: { ctx: number; id: number } | null;
+  }
+  const bitmapSlots = new WeakMap<object, BitmapSlot>();
+  const slotGet: Any = WeakMap.prototype.get;
+  const slotSet: Any = WeakMap.prototype.set;
+  /** A bitmap's slot, or a `TypeError` for what is no bitmap. */
+  const bitmapOf = (bitmap: Any): BitmapSlot => {
+    const slot = reflectApply(slotGet, bitmapSlots, [bitmap]);
+    if (!slot) throw new TypeError('Illegal invocation');
+    return slot;
+  };
+  /** A bitmap's pixels, or null once it is detached: read from the frame it
+   *  holds where it holds one, and that is let go. */
+  const bitmapData = (bitmap: Any): Uint8ClampedArray | null => {
+    const slot = bitmapOf(bitmap);
+    if (slot.pixels) return slot.pixels;
+    const frame = slot.frame;
+    if (!frame) return null;
+    slot.frame = null;
+    const text = call('glFrame', frame.ctx, frame.id);
+    slot.pixels =
+      typeof text === 'string' && text
+        ? new Uint8ClampedArray(bytesOfBase64(text))
+        : new Uint8ClampedArray(slot.width * slot.height * 4);
+    call('glDiscard', frame.ctx, frame.id);
+    return slot.pixels;
+  };
   class ImageBitmap {
-    /** Whether it holds what is not this origin's (`originClean`). */
-    _tainted = false;
-    _width = 0;
-    _height = 0;
-    /** Its pixels, once they are here. */
-    _pixels: Uint8ClampedArray | null = null;
-    /** A frame a WebGL context kept for it, where the pixels have not come
-     *  here (`frame-store.ts`): the context's number and the frame's. A
-     *  canvas it is moved to takes the frame where it is, and the pixels
-     *  of a stage's frame, 13 MB at 2x, are never read into this realm. */
-    _frame: { ctx: number; id: number } | null = null;
     constructor(key?: Any) {
       if (key !== CANVAS_KEY) throw new TypeError('Illegal constructor');
-    }
-    /** Its pixels, or null once it is detached: read from the frame it holds
-     *  where it holds one, and that is let go. */
-    get _data(): Uint8ClampedArray | null {
-      if (this._pixels) return this._pixels;
-      const frame = this._frame;
-      if (!frame) return null;
-      this._frame = null;
-      const text = call('glFrame', frame.ctx, frame.id);
-      this._pixels =
-        typeof text === 'string' && text
-          ? new Uint8ClampedArray(bytesOfBase64(text))
-          : new Uint8ClampedArray(this._width * this._height * 4);
-      call('glDiscard', frame.ctx, frame.id);
-      return this._pixels;
-    }
-    set _data(v: Uint8ClampedArray | null) {
-      this._pixels = v;
-      this._frame = null;
+      reflectApply(slotSet, bitmapSlots, [
+        this,
+        { tainted: false, width: 0, height: 0, pixels: null, frame: null },
+      ]);
     }
     get width(): number {
-      return this._pixels || this._frame ? this._width : 0;
+      const slot = bitmapOf(this);
+      return slot.pixels || slot.frame ? slot.width : 0;
     }
     get height(): number {
-      return this._pixels || this._frame ? this._height : 0;
+      const slot = bitmapOf(this);
+      return slot.pixels || slot.frame ? slot.height : 0;
     }
     close(): void {
       detachBitmap(this);
@@ -24081,9 +24212,10 @@ export function installDom(
     data: Uint8ClampedArray,
   ): Any => {
     const bitmap = new ImageBitmap(CANVAS_KEY);
-    bitmap._width = width;
-    bitmap._height = height;
-    bitmap._data = data;
+    const slot = bitmapOf(bitmap);
+    slot.width = width;
+    slot.height = height;
+    slot.pixels = data;
     return bitmap;
   };
   /** A bitmap of a frame a WebGL context kept (`frame-store.ts`). */
@@ -24094,18 +24226,20 @@ export function installDom(
     id: number,
   ): Any => {
     const bitmap = new ImageBitmap(CANVAS_KEY);
-    bitmap._width = width;
-    bitmap._height = height;
-    bitmap._frame = { ctx, id };
+    const slot = bitmapOf(bitmap);
+    slot.width = width;
+    slot.height = height;
+    slot.frame = { ctx, id };
     return bitmap;
   };
   const detachBitmap = (bitmap: Any): void => {
-    const frame = bitmap._frame;
+    const slot = bitmapOf(bitmap);
+    const frame = slot.frame;
     if (frame) call('glDiscard', frame.ctx, frame.id);
-    bitmap._pixels = null;
-    bitmap._frame = null;
-    bitmap._width = 0;
-    bitmap._height = 0;
+    slot.pixels = null;
+    slot.frame = null;
+    slot.width = 0;
+    slot.height = 0;
   };
   /**
    * A bitmap's frame given to the canvas it is moved to, as the frame and not
@@ -24114,16 +24248,12 @@ export function installDom(
    * pixels, or the canvas is shown nowhere, which take them as ever.
    */
   const handOverFrame = (canvas: Any, bitmap: Any): boolean => {
-    const frame = bitmap._frame;
+    const slot = bitmapOf(bitmap);
+    const frame = slot.frame;
     if (!frame || !canvasShown(canvas)) return false;
-    const size = [
-      bitmap._width,
-      bitmap._height,
-      0,
-      0,
-      bitmap._width,
-      bitmap._height,
-    ].join(',');
+    const size = [slot.width, slot.height, 0, 0, slot.width, slot.height].join(
+      ',',
+    );
     const route = canvas instanceof OffscreenCanvas ? canvas._route : null;
     if (route) {
       // a thread with a GPU of its own moves the pixels to the page process
@@ -24137,7 +24267,7 @@ export function installDom(
         canvas instanceof OffscreenCanvas ? canvas._placeholder : canvas;
       call('canvasPutFrame', idOf(shownIn), size, frame.id);
     }
-    bitmap._frame = null;
+    slot.frame = null;
     return true;
   };
 
@@ -24301,16 +24431,17 @@ export function installDom(
     }'`;
     let from: { data: Uint8ClampedArray; width: number; height: number };
     if (source instanceof ImageBitmap) {
-      if (!source._data) {
+      const data = bitmapData(source);
+      if (!data) {
         throw new DOMException(
           `${where}: The image source is detached.`,
           'InvalidStateError',
         );
       }
       from = {
-        data: source._data,
-        width: source._width,
-        height: source._height,
+        data,
+        width: bitmapOf(source).width,
+        height: bitmapOf(source).height,
       };
     } else if (
       source instanceof HTMLCanvasElement ||
@@ -24396,7 +24527,8 @@ export function installDom(
           `${where}: parameter 1 is not of type 'ImageBitmap'.`,
         );
       }
-      if (bitmap && !(bitmap._pixels || bitmap._frame)) {
+      const slot = bitmap ? bitmapOf(bitmap) : null;
+      if (slot && !(slot.pixels || slot.frame)) {
         throw new DOMException(
           `${where}: The input ImageBitmap has been detached`,
           'InvalidStateError',
@@ -24405,12 +24537,12 @@ export function installDom(
       const state = canvasState(this._canvas);
       // the canvas is as clean as the bitmap it shows (HTML 4.12.5.2, "set
       // an ImageBitmap"), and clean again once it shows none
-      state.tainted = !!bitmap?._tainted;
+      state.tainted = !!slot?.tainted;
       if (bitmap && handOverFrame(this._canvas, bitmap)) {
         // the canvas has the frame now: what this realm keeps of its
         // bitmap is the size, and no pixels are made for it
-        state.width = bitmap._width;
-        state.height = bitmap._height;
+        state.width = slot!.width;
+        state.height = slot!.height;
         if (state.data.length !== state.width * state.height * 4) {
           state.data = new Uint8ClampedArray(state.width * state.height * 4);
         }
@@ -24418,9 +24550,9 @@ export function installDom(
         return;
       }
       if (bitmap) {
-        state.width = bitmap._width;
-        state.height = bitmap._height;
-        state.data = bitmap._data;
+        state.width = slot!.width;
+        state.height = slot!.height;
+        state.data = bitmapData(bitmap)!;
         detachBitmap(bitmap);
       } else {
         // none: transparent, at the canvas's size
@@ -24638,13 +24770,21 @@ export function installDom(
   /** A bitmap as a file (HTML 4.12.5.1, "a serialization of the bitmap as
    *  a file"): a PNG, the one type every bitmap is had as, whatever type
    *  was asked for, made by the host (`encodeImage`). Null where there is
-   *  none, as for a bitmap of no pixels. */
+   *  none, as for a bitmap of no pixels. The PNG names no colour space, so
+   *  it is sRGB's: a bitmap stored in another (`space`) is converted as it
+   *  is written, where its own numbers were read back as sRGB's — a linear
+   *  canvas's 0.8 came back as 0.6. */
   const encodedBitmap = (
     width: number,
     height: number,
     data: Uint8ClampedArray,
+    space = 'srgb',
   ): Uint8Array | null => {
     if (!width || !height) return null;
+    if (space !== 'srgb') {
+      data = new Uint8ClampedArray(data);
+      convertPixels(data, space, 'srgb');
+    }
     const answer = call(
       'encodeImage',
       `${width},${height}`,
@@ -24783,7 +24923,7 @@ export function installDom(
             state.height,
             glRead ? new Uint8ClampedArray(glRead.data) : state.data,
           );
-      bitmap._tainted = !!state.tainted;
+      bitmapOf(bitmap).tainted = !!state.tainted;
       if (!isGl) {
         state.data = new Uint8ClampedArray(state.width * state.height * 4);
       }
@@ -24818,10 +24958,11 @@ export function installDom(
         refuseTainted(state, "'convertToBlob' on 'OffscreenCanvas'");
         const { width, height } = state;
         const data = state.data.slice();
+        const space = spaceOf(this);
         return new Promise((resolve, reject) => {
           setTimer(
             () => {
-              const bytes = encodedBitmap(width, height, data);
+              const bytes = encodedBitmap(width, height, data, space);
               if (bytes) resolve(new Blob([bytes], { type: 'image/png' }));
               else {
                 reject(
@@ -25097,7 +25238,7 @@ export function installDom(
           setTimer(
             () => {
               const bitmap = makeBitmap(cut.width, cut.height, cut.data);
-              bitmap._tainted = !originClean(image);
+              bitmapOf(bitmap).tainted = !originClean(image);
               resolve(bitmap);
             },
             0,
@@ -25150,13 +25291,14 @@ export function installDom(
         return made(image);
       }
       if (image instanceof ImageBitmap) {
-        if (!image._data) {
+        const data = bitmapData(image);
+        if (!data) {
           throw unusable('The image source is detached.');
         }
         return made({
-          data: image._data,
-          width: image._width,
-          height: image._height,
+          data,
+          width: bitmapOf(image).width,
+          height: bitmapOf(image).height,
         });
       }
       if (
@@ -25357,7 +25499,12 @@ export function installDom(
       );
       const state = canvasBitmap(this);
       refuseTainted(canvasState(this), "'toDataURL' on 'HTMLCanvasElement'");
-      const bytes = encodedBitmap(state.width, state.height, state.data);
+      const bytes = encodedBitmap(
+        state.width,
+        state.height,
+        state.data,
+        spaceOf(this),
+      );
       return bytes ? `data:image/png;base64,${base64OfBytes(bytes)}` : 'data:,';
     }
     /** The bitmap as a PNG blob, to `callback` a task later, or null for
@@ -25378,9 +25525,10 @@ export function installDom(
       refuseTainted(canvasState(this), "'toBlob' on 'HTMLCanvasElement'");
       const { width, height } = state;
       const data = state.data.slice();
+      const space = spaceOf(this);
       setTimer(
         () => {
-          const bytes = encodedBitmap(width, height, data);
+          const bytes = encodedBitmap(width, height, data, space);
           callback(bytes ? new Blob([bytes], { type: 'image/png' }) : null);
         },
         0,
@@ -33231,14 +33379,19 @@ export function installDom(
       const given = registryGiven(options, own, 'createElementNS');
       const registry = given === undefined ? own : given;
       const is = isOption(options);
-      if (
-        ns === HTML_NS &&
-        prefix === null &&
-        constructsWith(registry) &&
-        customElementsDefined
-      ) {
+      if (ns === HTML_NS && constructsWith(registry) && customElementsDefined) {
         const made = createCustom(local, is, registry, this);
-        if (made) return made;
+        if (made) {
+          // its prefix given once its constructor has returned, so the
+          // constructor sees none (DOM 4.9, "create an element", 6.1.3.9)
+          const state = prefix !== null ? nodeStateOf(made) : undefined;
+          if (state) {
+            call('setPrefix', state.id, prefix);
+            state.name = qualified;
+            state.ns = HTML_NS;
+          }
+          return made;
+        }
       }
       const el = wrap(
         Number(call('create', 'element', qualified, this._id, ns ?? '~')),
@@ -42999,20 +43152,25 @@ export function installDom(
     }
     // an `ImageBitmap` is serializable, its pixels copied (HTML 8.11.2)
     if (value instanceof ImageBitmap) {
-      if (!value._data) {
+      const data = bitmapData(value);
+      if (!data) {
         throw new DOMException(
           'An ImageBitmap is detached and could not be cloned.',
           'DataCloneError',
         );
       }
       // nothing not of this origin leaves it (HTML 8.11.2)
-      if (value._tainted) {
+      if (bitmapOf(value).tainted) {
         throw new DOMException(
           'An ImageBitmap that is not origin-clean could not be cloned.',
           'DataCloneError',
         );
       }
-      out = makeBitmap(value._width, value._height, value._data.slice());
+      out = makeBitmap(
+        bitmapOf(value).width,
+        bitmapOf(value).height,
+        data.slice(),
+      );
       seen.set(value, out);
       return out;
     }
@@ -43350,7 +43508,7 @@ export function installDom(
       }
       // nothing not of this origin leaves it (HTML 8.11.2, the transfer
       // steps of an ImageBitmap)
-      if (item instanceof ImageBitmap && item._tainted) {
+      if (item instanceof ImageBitmap && bitmapOf(item).tainted) {
         throw new DOMException(
           `ImageBitmap at index ${i} is not origin-clean and could not be transferred.`,
           'DataCloneError',
@@ -43384,7 +43542,7 @@ export function installDom(
           : isTrack(item)
             ? !!mediaTransfer.detached(item)
             : item instanceof ImageBitmap
-              ? !item._data
+              ? !bitmapData(item)
               : false;
   /** What a list transfers given up while the message was serialized, or
    *  before, found once it is (HTML 2.7.6, step 7). */
@@ -43444,8 +43602,9 @@ export function installDom(
         return mediaTransfer.adopt(out.data, out.port);
       }
       // one closed already is refused once the message is serialized
-      return item._data
-        ? makeBitmap(item._width, item._height, item._data)
+      const data = bitmapData(item);
+      return data
+        ? makeBitmap(bitmapOf(item).width, bitmapOf(item).height, data)
         : null;
     });
     let data: Any;
@@ -43834,7 +43993,8 @@ export function installDom(
         return { i: index, t: 'K', w: v._width, h: v._height, k: token };
       }
       if (v instanceof ImageBitmap) {
-        if (!v._data) {
+        const data = bitmapData(v);
+        if (!data) {
           throw new DOMException(
             'An ImageBitmap is detached and could not be cloned.',
             'DataCloneError',
@@ -43842,7 +44002,7 @@ export function installDom(
         }
         // nothing not of this origin leaves it (HTML 8.11.2), across a
         // thread or a realm as much as within one
-        if (v._tainted) {
+        if (bitmapOf(v).tainted) {
           throw new DOMException(
             'An ImageBitmap that is not origin-clean could not be cloned.',
             'DataCloneError',
@@ -43851,11 +44011,9 @@ export function installDom(
         return {
           i: index,
           t: 'I',
-          w: v._width,
-          h: v._height,
-          b: bytesOf(
-            new Uint8Array(v._data.buffer, v._data.byteOffset, v._data.length),
-          ),
+          w: bitmapOf(v).width,
+          h: bitmapOf(v).height,
+          b: bytesOf(new Uint8Array(data.buffer, data.byteOffset, data.length)),
         };
       }
       if (certificatesOf?.is(v)) {
@@ -57252,12 +57410,46 @@ export function installDom(
    *  none is, a new element of the definition — `new` called on its
    *  class, and `createElement`. Null for a constructor with no
    *  definition, whose construction is illegal. */
+  /** The element interface whose constructor a custom element's `super()`
+   *  reaches (HTML 3.2.3's active function object): the nearest of them
+   *  above NewTarget, and HTMLElement where none is, as for a NewTarget
+   *  `Reflect.construct` hands HTMLElement. */
+  let elementInterfaces: Set<Any> | null = null;
+  const interfaceUnder = (target: Any): Any => {
+    elementInterfaces ??= new Set<Any>([
+      HTMLElement,
+      HTMLUnknownElement,
+      ...Object.values(ELEMENT_CLASSES),
+    ]);
+    for (
+      let at = Object.getPrototypeOf(target), depth = 0;
+      at && depth < 64;
+      at = Object.getPrototypeOf(at), depth += 1
+    ) {
+      if (elementInterfaces.has(at)) return at;
+    }
+    return HTMLElement;
+  };
   const constructCustom = (target: Any): Any => {
     if (!target) return null;
     const active = activeConstructors.get(target);
     const registry = active ? active[active.length - 1] : customElements;
     const def = registry ? stateOf(registry).byCtor.get(target) : undefined;
     if (!def) return null;
+    // the interface whose constructor runs is the definition's element's
+    // (HTML 3.2.3, steps 6 and 7): HTMLElement for an autonomous one, and
+    // its local name's for a customized built-in
+    const runs = interfaceUnder(target);
+    if (
+      runs !==
+      (def.localName === def.name
+        ? HTMLElement
+        : (classOf(ELEMENT_CLASSES, def.localName) ?? htmlKind(def.localName)))
+    ) {
+      throw new TypeError(
+        "Failed to construct 'HTMLElement': The element's interface is not the one its definition names.",
+      );
+    }
     const stack = def.stack;
     if (!stack.length) {
       // in the document of the window whose constructor it is (HTML 3.2.3,
@@ -57280,10 +57472,11 @@ export function installDom(
       return el;
     }
     const el = stack[stack.length - 1];
+    // an already constructed marker: a TypeError, as HTML 3.2.3 has it
+    // now, where it had been an InvalidStateError
     if (el === CONSTRUCTED) {
-      throw new DOMException(
+      throw new TypeError(
         "Failed to construct 'HTMLElement': This instance is already constructed",
-        'InvalidStateError',
       );
     }
     Object.setPrototypeOf(el, target.prototype);
