@@ -62,6 +62,20 @@ export interface WebAudioDeps {
   audioWorklet?(sampleRate: number): unknown;
   /** Whether an audio worklet's scope has registered a processor's name. */
   workletRegistered?(worklet: unknown, name: string): boolean;
+  /** The parameter descriptors a processor of a name registered with. */
+  workletParams?(
+    worklet: unknown,
+    name: string,
+  ): {
+    name: string;
+    defaultValue: number;
+    minValue: number;
+    maxValue: number;
+    automationRate: string;
+  }[];
+  /** A value serialized as a message is, a `DataCloneError` for what may
+   *  not be (`dom.ts`'s `serializeClone`). */
+  serialize?(value: unknown): string;
   /** The page's `MessageChannel`, whose port an `AudioWorkletNode` has. */
   MessageChannel?: unknown;
 }
@@ -2483,10 +2497,13 @@ export function installWebAudio(deps: WebAudioDeps): Record<string, unknown> {
         apply(callback, thisArg, [v, k, this]);
       }
     }
-    [Symbol.iterator](): Any {
-      return slotOf(this, 'paramMap').entries.entries();
-    }
   }
+  // a maplike's @@iterator is its `entries` (Web IDL 3.7.11)
+  Object.defineProperty(AudioParamMap.prototype, Symbol.iterator, {
+    value: AudioParamMap.prototype.entries,
+    writable: true,
+    configurable: true,
+  });
 
   /**
    * A node over a processor an audio worklet's module registered (Web Audio
@@ -2525,9 +2542,39 @@ export function installWebAudio(deps: WebAudioDeps): Record<string, unknown> {
         workletNode: true,
       });
       channelOptions(this, o);
+      // a parameter for each descriptor its processor registered with
+      // (Web Audio 1, 1.32.3.1), each of the value `parameterData` gives it
+      n.parameters = new AudioParamMap(TOKEN);
+      const map = apply(wmGet, slots, [n.parameters]).entries;
+      for (const d of D.workletParams?.(c.worklet, processor) ?? []) {
+        const key = String(d.name);
+        map.set(
+          key,
+          param(
+            n,
+            +d.defaultValue,
+            +d.minValue,
+            +d.maxValue,
+            d.automationRate === 'k-rate' ? 'k-rate' : 'a-rate',
+          ),
+        );
+      }
+      if (o.parameterData !== undefined && o.parameterData !== null) {
+        const data = dict(o.parameterData, 'record<DOMString, double>');
+        for (const key of Object.keys(data)) {
+          const value = finite(data[key], 'double value');
+          const p = map.get(key);
+          if (p) p.value = value;
+        }
+      }
+      // what its processor is to be handed is cloned as it is made, and
+      // what cannot be — shared memory, which no realm here may share — is
+      // its constructor's DataCloneError
+      if (o.processorOptions !== undefined) {
+        n.processorOptions = D.serialize?.(o.processorOptions) ?? null;
+      }
       const Channel = D.MessageChannel;
       n.port = Channel ? new Channel().port1 : null;
-      n.parameters = new AudioParamMap(TOKEN);
     }
     get port(): Any {
       return slotOf(this, 'workletNode').port;

@@ -1,0 +1,122 @@
+// Web Audio (`src/html/scripts/webaudio.ts`): the whole API, silent, as a
+// page's scripts see it — its contexts and nodes, their errors, and what
+// their document's being discarded does to them.
+import assert from 'node:assert/strict';
+import { afterEach, test as nodeTest } from 'node:test';
+import { act, cleanup, renderX11 } from 'react-x11/test';
+
+import { Html, useHtmlHandle } from '../../src/html/index.js';
+import { preloadHtmlScripts } from '../../src/html/scripts/hook.js';
+import { SCRIPTS_CONTAINED } from '../../src/html/scripts/engine.js';
+import { FONTS, findById, h } from './harness.js';
+
+afterEach(cleanup);
+await preloadHtmlScripts();
+
+const test = SCRIPTS_CONTAINED ? nodeTest : nodeTest.skip;
+
+function textOf(node: { children?: unknown[]; data?: string } | null): string {
+  if (!node) return '';
+  if (typeof node.data === 'string') return node.data;
+  return (node.children ?? []).map((n) => textOf(n as never)).join('');
+}
+
+/** What a document whose script is `code` said through `out(value)`, as
+ *  JSON. */
+async function said(code: string): Promise<unknown> {
+  let handle!: ReturnType<typeof useHtmlHandle>;
+  function Doc() {
+    handle = useHtmlHandle();
+    return h(Html, {
+      source:
+        '<body><p id="out"></p><script>' +
+        'function out(v) { document.getElementById("out").textContent = JSON.stringify(v); }' +
+        'function name(f) { try { f(); return "none"; } catch (e) { return e.name; } }' +
+        'function settles(p) { return p.then(function () { return "resolved"; },' +
+        '  function (e) { return e.name; }); }' +
+        '(async function () { try {' +
+        code +
+        '} catch (e) { out("threw " + e.name + ": " + e.message); } })();' +
+        '</script></body>',
+      partial: false,
+      ref: handle.ref,
+      baseUrl: 'https://example.test/',
+      scripts: {},
+    });
+  }
+  await renderX11(
+    h(Doc),
+    FONTS ? { width: 320, height: 200, fonts: FONTS } : { backend: 'mock' },
+  );
+  const deadline = Date.now() + 8000;
+  for (;;) {
+    await act(() => new Promise((r) => setTimeout(r, 15)));
+    const text = textOf(findById(handle.document, 'out') as never);
+    if (text) return JSON.parse(text);
+    assert.ok(Date.now() < deadline, 'the page said nothing');
+  }
+}
+
+test('a processor registers the parameters its descriptors say, checked as Web Audio checks them, from a module of a blob URL', async () => {
+  // WPT's webaudio audioworklet-audioparam-range, -audioparam-iterable,
+  // audioworkletglobalscope-sample-rate, k-rate-audioworklet and
+  // audioworkletnode-constructor-no-coop-coep (Web Audio 1, 1.32.2.1)
+  const r = await said(`
+    const module = (code, type = 'application/javascript') =>
+      URL.createObjectURL(new Blob([code], { type }));
+    const ctx = new OfflineAudioContext(1, 128, 8000);
+    const made = (name, options) => { try { new AudioWorkletNode(ctx, name, options); return 'made'; } catch (e) { return e.name; } };
+    const r = [await settles(ctx.audioWorklet.addModule(module('registerProcessor("text", class {});', 'text/plain')))];
+    r.push(made('text'));
+    await ctx.audioWorklet.addModule(module(\`
+      const outcome = (what, f) => {
+        try { f(); } catch (e) { registerProcessor(what + ' ' + e.name, class {}); }
+      };
+      registerProcessor('params', class extends AudioWorkletProcessor {
+        static get parameterDescriptors() {
+          return new Set([{ name: 'gain', defaultValue: 0.5, minValue: 0, maxValue: 1, automationRate: 'k-rate' },
+            { name: 'half', maxValue: sampleRate / 2 }]);
+        }
+      });
+      outcome('range', () => registerProcessor('range', class {
+        static get parameterDescriptors() { return [{ name: 'x', defaultValue: 3, maxValue: 2 }]; } }));
+      outcome('twice', () => registerProcessor('twice', class {
+        static get parameterDescriptors() { return [{ name: 'x' }, { name: 'x' }]; } }));
+      outcome('number', () => registerProcessor('number', class {
+        static get parameterDescriptors() { return 4; } }));
+      outcome('nameless', () => registerProcessor('nameless', class {
+        static get parameterDescriptors() { return [{}]; } }));
+      outcome('arrow', () => registerProcessor('arrow', () => {}));
+      outcome('empty', () => registerProcessor('', class {}));
+      outcome('again', () => registerProcessor('params', class {}));
+    \`));
+    for (const name of ['range', 'twice', 'number', 'nameless', 'arrow']) r.push(made(name));
+    r.push(['range InvalidStateError', 'twice NotSupportedError', 'number TypeError',
+      'nameless TypeError', 'arrow TypeError', 'empty NotSupportedError', 'again NotSupportedError']
+      .map((name) => made(name)).join(' '));
+    const node = new AudioWorkletNode(ctx, 'params', { parameterData: { gain: 0.25, other: 3 } });
+    const gain = node.parameters.get('gain');
+    const half = node.parameters.get('half');
+    r.push([...node.parameters.keys()].join(' '), node.parameters.size,
+      [gain.defaultValue, gain.minValue, gain.maxValue, gain.automationRate, gain.value].join(' '),
+      [half.defaultValue, half.maxValue, half.automationRate].join(' '),
+      node.parameters[Symbol.iterator] === node.parameters.entries);
+    const memory = new WebAssembly.Memory({ shared: true, initial: 1, maximum: 1 });
+    r.push(made('params', { processorOptions: { buffer: memory.buffer } }),
+      made('params', { processorOptions: { a: [1, 'b'] } }));
+    out(r);
+  `);
+  assert.deepEqual(r, [
+    'AbortError',
+    'InvalidStateError',
+    ...Array(5).fill('InvalidStateError'),
+    'made made made made made made made',
+    'gain half',
+    2,
+    '0.5 0 1 k-rate 0.25',
+    '0 4000 a-rate',
+    true,
+    'DataCloneError',
+    'made',
+  ]);
+});

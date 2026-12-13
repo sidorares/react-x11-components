@@ -63,28 +63,117 @@ export type WorkletKind = 'audio' | 'paint';
 function scopeSource(kind: WorkletKind, sampleRate: number): string {
   return `(() => {
     'use strict';
+    // what the scope's own code is not to change of what it registers
+    const stringify = JSON.stringify;
+    const construct = Reflect.construct;
+    const iterator = Symbol.iterator;
+    const String_ = String;
+    const Number_ = Number;
+    const fround = Math.fround;
+    const isFinite_ = Number.isFinite;
     const names = [];
     const define = (name, value) => Object.defineProperty(globalThis, name, {
       value, writable: true, configurable: true, enumerable: false });
+    class DOMException extends Error {
+      constructor(message = '', name = 'Error') {
+        super(String_(message));
+        Object.defineProperty(this, 'name', { value: String_(name),
+          writable: true, configurable: true });
+      }
+    }
+    define('DOMException', DOMException);
+    const isConstructor = (f) => {
+      if (typeof f !== 'function') return false;
+      try { construct(function () {}, [], f); return true; } catch { return false; }
+    };
+    /** A float a descriptor names, as Web IDL converts one. */
+    const float = (v, fallback) => {
+      if (v === undefined) return fallback;
+      const n = fround(Number_(v));
+      if (!isFinite_(n)) throw new TypeError('A descriptor value is no finite float.');
+      return n;
+    };
+    /** An AudioParamDescriptor, its members read as Web IDL reads a
+     *  dictionary's: in order of their names (Web Audio 1, 1.32.4.1). */
+    const descriptor = (d) => {
+      if (d === null || (typeof d !== 'object' && typeof d !== 'function')) {
+        throw new TypeError('A parameter descriptor is no dictionary.');
+      }
+      const rateGiven = d.automationRate;
+      const automationRate = rateGiven === undefined ? 'a-rate' : String_(rateGiven);
+      if (automationRate !== 'a-rate' && automationRate !== 'k-rate') {
+        throw new TypeError('The provided value is not a valid enum value of type AutomationRate.');
+      }
+      const defaultValue = float(d.defaultValue, 0);
+      const maxValue = float(d.maxValue, 3.4028234663852886e38);
+      const minValue = float(d.minValue, -3.4028234663852886e38);
+      const nameGiven = d.name;
+      if (nameGiven === undefined) throw new TypeError('A parameter descriptor has no name.');
+      return { automationRate, defaultValue, maxValue, minValue, name: String_(nameGiven) };
+    };
     const register = (what) => function (name, definition) {
-      name = String(name);
+      name = String_(name);
       if (name === '') throw new TypeError('The name of a ' + what + ' is empty.');
       if (typeof definition !== 'function') {
         throw new TypeError('A ' + what + ' is a class.');
       }
-      if (names.includes(name)) {
+      if (names.some((entry) => entry[0] === name)) {
         throw new TypeError('A ' + what + ' named ' + name + ' is registered already.');
       }
-      names.push(name);
+      names.push([name, []]);
+    };
+    /** registerProcessor (Web Audio 1, 1.32.2.1): a name not yet had, a
+     *  constructor whose prototype is an object, and the parameters its
+     *  descriptors say, whose names are its own and whose defaults are in
+     *  their ranges. */
+    const registerProcessor = function (name, processorCtor) {
+      name = String_(name);
+      if (name === '') {
+        throw new DOMException('The name of a processor is empty.', 'NotSupportedError');
+      }
+      if (names.some((entry) => entry[0] === name)) {
+        throw new DOMException('A processor named ' + name + ' is registered already.',
+          'NotSupportedError');
+      }
+      if (!isConstructor(processorCtor)) {
+        throw new TypeError('A processor is a constructor.');
+      }
+      const prototype = processorCtor.prototype;
+      if (prototype === null || (typeof prototype !== 'object' && typeof prototype !== 'function')) {
+        throw new TypeError("A processor's prototype is an object.");
+      }
+      const given = processorCtor.parameterDescriptors;
+      const params = [];
+      if (given !== undefined) {
+        if (given === null || (typeof given !== 'object' && typeof given !== 'function') ||
+            typeof given[iterator] !== 'function') {
+          throw new TypeError("A processor's parameterDescriptors are a sequence.");
+        }
+        for (const d of given) params.push(descriptor(d));
+        for (let i = 0; i < params.length; i += 1) {
+          const p = params[i];
+          for (let j = 0; j < i; j += 1) {
+            if (params[j].name === p.name) {
+              throw new DOMException('Two parameters are named ' + p.name + '.',
+                'NotSupportedError');
+            }
+          }
+          if (p.defaultValue < p.minValue || p.defaultValue > p.maxValue) {
+            throw new DOMException('The default of ' + p.name + ' is outside its range.',
+              'InvalidStateError');
+          }
+        }
+      }
+      names.push([name, params]);
     };
     Object.defineProperty(globalThis, '__registered', {
-      value: () => JSON.stringify(names) });
+      value: () => stringify(names) });
     const nothing = () => {};
     define('console', { log: nothing, info: nothing, warn: nothing, error: nothing,
       debug: nothing, trace: nothing, assert: nothing });
     ${
       kind === 'audio'
-        ? `define('registerProcessor', register('processor'));
+        ? `define('registerProcessor', registerProcessor);
     define('AudioWorkletProcessor', class AudioWorkletProcessor {});
     define('sampleRate', ${Number(sampleRate) || 0});
     define('currentFrame', 0);
@@ -93,6 +182,56 @@ function scopeSource(kind: WorkletKind, sampleRate: number): string {
     define('devicePixelRatio', 1);`
     }
   })()`;
+}
+
+/** An `AudioParamDescriptor` a processor registered, as the host reads it
+ *  back (Web Audio 1, 1.32.4.1). */
+export interface WorkletParam {
+  name: string;
+  defaultValue: number;
+  minValue: number;
+  maxValue: number;
+  automationRate: 'a-rate' | 'k-rate';
+}
+
+/** What a scope has registered, read back from its string: each name and
+ *  a processor's parameters, and nothing a scope's code made of it that is
+ *  not that shape. */
+export function readRegistered(text: unknown): [string, WorkletParam[]][] {
+  let list: unknown;
+  try {
+    list = typeof text === 'string' ? JSON.parse(text) : [];
+  } catch {
+    return [];
+  }
+  if (!Array.isArray(list)) return [];
+  const num = (v: unknown): number =>
+    typeof v === 'number' && Number.isFinite(v) ? v : 0;
+  return list.flatMap((entry): [string, WorkletParam[]][] => {
+    // a scope before parameters said its names alone
+    if (typeof entry === 'string') return [[entry, []]];
+    if (!Array.isArray(entry) || typeof entry[0] !== 'string') return [];
+    const params = Array.isArray(entry[1]) ? entry[1] : [];
+    return [
+      [
+        entry[0],
+        params.flatMap((p: Record<string, unknown>) =>
+          p && typeof p.name === 'string'
+            ? [
+                {
+                  name: p.name,
+                  defaultValue: num(p.defaultValue),
+                  minValue: num(p.minValue),
+                  maxValue: num(p.maxValue),
+                  automationRate:
+                    p.automationRate === 'k-rate' ? 'k-rate' : 'a-rate',
+                } as WorkletParam,
+              ]
+            : [],
+        ),
+      ],
+    ];
+  });
 }
 
 /** What the host hands the worklets. */
@@ -115,7 +254,8 @@ export interface WorkletSeams {
  *  name of the error a module of it could not be compiled with. */
 export interface WorkletAdded {
   status: 'ok' | 'abort' | 'syntax';
-  names: string[];
+  /** Each name its scope has registered, with a processor's parameters. */
+  names: [string, WorkletParam[]][];
 }
 
 interface Scope {
@@ -206,16 +346,15 @@ export class PageWorklets {
   ): Promise<WorkletAdded> {
     const scope = this._scope(id, kind, sampleRate);
     const destination = `${kind}worklet`;
-    const names = (): string[] => {
+    const names = (): [string, WorkletParam[]][] => {
       try {
-        const read = (
-          new vm.Script('__registered()', {
-            importModuleDynamically: scope.refuse as never,
-          }) as VmScript
-        ).runInContext(scope.context);
-        const list =
-          typeof read === 'string' ? (JSON.parse(read) as unknown) : [];
-        return Array.isArray(list) ? list.map(String) : [];
+        return readRegistered(
+          (
+            new vm.Script('__registered()', {
+              importModuleDynamically: scope.refuse as never,
+            }) as VmScript
+          ).runInContext(scope.context),
+        );
       } catch {
         return [];
       }
