@@ -16119,6 +16119,37 @@ test('a media element loads its source where there is a network: its events, its
   assert.deepEqual(asked?.headers, [['range', 'bytes=0-']]);
 });
 
+test('a media element loads a data: or a blob: source, which no network has, and makes no resource timing entry of it', async () => {
+  const clip = mp4(3, 160, 120, 2000);
+  let binary = '';
+  for (const b of clip) binary += String.fromCharCode(b);
+  const doc = await hosted(
+    '<p id="out"></p><script>' +
+      'var r = [];' +
+      'function load(src) { return new Promise(function (res) {' +
+      '  var v = document.createElement("video"); v.preload = "auto";' +
+      '  v.oncanplaythrough = function () { res([v.readyState, v.duration, v.videoWidth, v.videoHeight]); };' +
+      '  v.onerror = function () { res(["error", v.error.code]); };' +
+      '  v.src = src; }); }' +
+      `var data = "data:video/mp4;base64,${btoa(binary)}";` +
+      'load(data).then(function (a) { r.push(a);' +
+      '  return fetch(data).then(function (b) { return b.blob(); });' +
+      '}).then(function (blob) { return load(URL.createObjectURL(blob));' +
+      '}).then(function (a) { r.push(a); return load("data:video/mp4;base64,AAAA");' +
+      '}).then(function (a) { r.push(a);' +
+      '  r.push(performance.getEntriesByType("resource").filter(function (e) {' +
+      '    return /^(data|blob):/.test(e.name); }).length);' +
+      '  document.getElementById("out").textContent = JSON.stringify(r); });' +
+      '</script>',
+    { network: true, answer: () => null },
+  );
+  assert.equal(
+    await settled(doc, 'out', (t) => t !== '', 4000),
+    JSON.stringify([[4, 3, 160, 120], [4, 3, 160, 120], ['error', 4], 0]),
+    doc.logs.join('\n'),
+  );
+});
+
 test('a media element whose source media-src refuses errors, after its violation', async () => {
   const doc = await hosted(
     '<meta http-equiv="Content-Security-Policy" content="media-src \'self\'"><p id="out"></p><script>' +
