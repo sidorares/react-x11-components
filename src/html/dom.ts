@@ -2266,6 +2266,27 @@ export class HtmlSource {
     this.document = handler.root;
   }
 
+  /** What constructs the page's custom elements as the parse meets their
+   *  start tags, which it asks only as it reads on past a script or reads
+   *  what one writes: a stream's chunk is read in `<Html>`'s render, where
+   *  no page code may run, and its custom elements are upgraded after. */
+  set custom(custom: ParserCustom | null) {
+    this._handler.custom = custom;
+  }
+
+  /** `read` with the page's custom elements constructed as the parse meets
+   *  them (`custom`). */
+  private _constructing<T>(read: () => T): T {
+    const handler = this._handler;
+    const was = handler.constructs;
+    handler.constructs = !!handler.custom;
+    try {
+      return read();
+    } finally {
+      handler.constructs = was;
+    }
+  }
+
   /** Wait at the scripts that block the parser, or not. Turned off while
    *  the parse waits, it reads on to the end of what it has without
    *  stopping. True where the tree changed. */
@@ -2645,7 +2666,9 @@ export class HtmlSource {
     if (this._pending) return true;
     for (;;) {
       const at = this._recorded(() =>
-        this._feed(this._ahead, 0, this._insertion, true),
+        this._constructing(() =>
+          this._feed(this._ahead, 0, this._insertion, true),
+        ),
       );
       if (at > 0) {
         this._ahead = this._ahead.slice(at);
@@ -2710,7 +2733,7 @@ export class HtmlSource {
       this._insertion = 0;
       return false;
     }
-    const read = this._recorded(() => this._readOn());
+    const read = this._recorded(() => this._constructing(() => this._readOn()));
     if (read) this._changed();
     return read;
   }
@@ -3469,6 +3492,12 @@ class TreeHandler extends DomHandler {
    *  takeAppended`). */
   recording: ParseRecord | null = null;
 
+  /** What constructs the page's custom elements as their start tags are
+   *  met, and whether it may now (`HtmlSource.custom`): the HTML parser's
+   *  handler asks it. */
+  custom: ParserCustom | null = null;
+  constructs = false;
+
   /** Where the next node goes where that is not the end of the current
    *  node: in front of a table, for what is foster parented, at the end of
    *  the `<html>` or the document, for a comment after the body (HTML
@@ -3537,6 +3566,27 @@ class TreeHandler extends DomHandler {
 }
 
 /**
+ * What a document's parser asks of the page's scripts as it meets the start
+ * tag of an element they defined (HTML 13.2.6.1, "create an element for the
+ * token", where "will execute script" is true): the element their
+ * definition constructs for it, given the token's attributes, and, once it
+ * is in the tree, its reactions run. Only a parse the page's scripts drive
+ * asks (`HtmlSource.constructs`).
+ */
+export interface ParserCustom {
+  /** Whether the page's scripts defined `name`, or an `is` for it. */
+  defined(name: string, is: string | undefined): boolean;
+  /** The element constructed for the start tag, null where none was. */
+  construct(
+    name: string,
+    attribs: Record<string, string>,
+    parent: ParentNode,
+  ): Element | null;
+  /** The constructed element is in the tree. */
+  inserted(el: Element): void;
+}
+
+/**
  * domhandler's handler, building what `DocumentParser` decides: an element
  * for each start tag it inserts, text and comments where it says, and the
  * one rule of HTML's tree construction about text that the parser leaves to
@@ -3590,7 +3640,11 @@ class Handler extends TreeHandler {
   override onopentag(name: string, attribs: Record<string, string>): void {
     if (name === 'p') this.paragraphs += 1;
     if (name === 'template' && this._shadowRoot(attribs)) return;
-    super.onopentag(name, attribs);
+    const made = this._constructed(name, attribs);
+    if (made) {
+      this.addNode(made);
+      this.tagStack.push(made);
+    } else super.onopentag(name, attribs);
     const opened = this.tagStack[this.tagStack.length - 1] as Element;
     if (this.marksSheets && (name === 'link' || name === 'style')) {
       PARSER_SHEETS.add(opened);
@@ -3633,6 +3687,36 @@ class Handler extends TreeHandler {
       const select = selectOf(opened);
       if (select) this._updateSelectedContents(select);
     }
+    // in the tree, its connectedCallback runs before anything is put in it
+    // (HTML 13.2.6.1, "insert an element at the adjusted insertion
+    // location")
+    if (made) this.custom!.inserted(made);
+  }
+
+  /**
+   * The element the page's definition constructs for a start tag, where
+   * its scripts defined its name and they drive this parse: an HTML
+   * element, in no template, whose intended parent is the node open or the
+   * place foster parenting puts it (HTML 13.2.6.1, "will execute script").
+   * Null for the parser to make its own.
+   */
+  private _constructed(
+    name: string,
+    attribs: Record<string, string>,
+  ): Element | null {
+    const custom = this.custom;
+    if (!custom || !this.constructs) return null;
+    if (!name.includes('-') && attribs.is === undefined) return null;
+    if (!custom.defined(name, attribs.is)) return null;
+    const stack = this.tagStack;
+    const parent = this.place?.parent ?? stack[stack.length - 1];
+    if (!parent || stack.length > MAX_DEPTH) return null;
+    const namespace = namespaceIn(parent);
+    if (namespace !== undefined && namespace !== HTML_NAMESPACE) return null;
+    for (const open of stack) {
+      if (open instanceof Element && open.name === 'template') return null;
+    }
+    return custom.construct(name, attribs, parent);
   }
 
   /** A select's selectedcontent elements made to hold copies of what its
