@@ -694,14 +694,57 @@ export function installDom(
     InvalidNodeTypeError: 24,
     DataCloneError: 25,
   };
-  class DOMException extends Error {
-    readonly code: number;
-    constructor(message = '', name = 'Error') {
-      super(message);
-      Object.defineProperty(this, 'name', { value: name, configurable: true });
-      this.code = CODES[name] ?? 0;
+  /** Each `DOMException`'s name, message and code (Web IDL 3.14.1), which
+   *  its prototype's getters read: no instance holds them as its own. */
+  const EXCEPTIONS = new WeakMap<
+    object,
+    { name: string; message: string; code: number }
+  >();
+  const exceptionOf = (self: Any): Any => {
+    const record = EXCEPTIONS.get(self);
+    if (!record) throw new TypeError('Illegal invocation');
+    return record;
+  };
+  /**
+   * `DOMException` (Web IDL 3.14.1): its interface object inherits nothing
+   * but `Function.prototype`, and its prototype `Error.prototype`. An
+   * instance is made by `Error` for `new.target`, so it is an error to
+   * `Error.isError` and has a stack, with no `message` of its own.
+   */
+  class DOMException {
+    declare readonly name: string;
+    declare readonly message: string;
+    declare readonly code: number;
+    constructor(message: Any = undefined, name: Any = undefined) {
+      const made: Any = Reflect.construct(Error, [], new.target);
+      const n = name === undefined ? 'Error' : str(name);
+      EXCEPTIONS.set(made, {
+        name: n,
+        message: message === undefined ? '' : str(message),
+        code: hasOwnCode(n) ? CODES[n] : 0,
+      });
+      return made;
     }
   }
+  const ownCode = Object.prototype.hasOwnProperty;
+  const hasOwnCode = (name: string): boolean => ownCode.call(CODES, name);
+  Object.setPrototypeOf(DOMException.prototype, Error.prototype);
+  for (const key of ['name', 'message', 'code'] as const) {
+    const get = {
+      [`get ${key}`](this: Any): Any {
+        return exceptionOf(this)[key];
+      },
+    }[`get ${key}`];
+    Object.defineProperty(DOMException.prototype, key, {
+      get,
+      enumerable: true,
+      configurable: true,
+    });
+  }
+  Object.defineProperty(DOMException.prototype, Symbol.toStringTag, {
+    value: 'DOMException',
+    configurable: true,
+  });
   [
     'INDEX_SIZE_ERR',
     'DOMSTRING_SIZE_ERR',
@@ -747,11 +790,14 @@ export function installDom(
 
   /** A quota run past (Web IDL 3.14.2): a `DOMException` of its own class,
    *  which says what the quota was where that is known. */
+  const QUOTAS = new WeakMap<
+    object,
+    { quota: number | null; requested: number | null }
+  >();
   class QuotaExceededError extends DOMException {
-    readonly quota: number | null;
-    readonly requested: number | null;
+    declare readonly quota: number | null;
+    declare readonly requested: number | null;
     constructor(message: Any = '', options: Any = {}) {
-      super(str(message), 'QuotaExceededError');
       const limit = options?.quota;
       const asked = options?.requested;
       for (const v of [limit, asked]) {
@@ -762,9 +808,26 @@ export function installDom(
       if (limit !== undefined && asked !== undefined && +asked < +limit) {
         throw new RangeError('What was requested is less than the quota.');
       }
-      this.quota = limit === undefined ? null : +limit;
-      this.requested = asked === undefined ? null : +asked;
+      super(str(message), 'QuotaExceededError');
+      QUOTAS.set(this, {
+        quota: limit === undefined ? null : +limit,
+        requested: asked === undefined ? null : +asked,
+      });
     }
+  }
+  for (const key of ['quota', 'requested'] as const) {
+    const get = {
+      [`get ${key}`](this: Any): Any {
+        const record = QUOTAS.get(this);
+        if (!record) throw new TypeError('Illegal invocation');
+        return record[key];
+      },
+    }[`get ${key}`];
+    Object.defineProperty(QuotaExceededError.prototype, key, {
+      get,
+      enumerable: true,
+      configurable: true,
+    });
   }
 
   /** A page's exception, reported as a browser reports one it caught: on

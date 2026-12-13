@@ -95,8 +95,9 @@ test('a resizable ArrayBuffer stays resizable, as far as it may grow, cloned her
 });
 
 test('an Error and a DOMException keep their kind, name and message, cloned here and sent to a worker', async () => {
+  // a DOMException's message is its prototype's getter's, never its own
   const SAID =
-    'function said(e) { return [Object.getPrototypeOf(e) === (e instanceof DOMException ? DOMException : self[e.name]).prototype, e.name, e.hasOwnProperty("message") ? e.message : "-"].join(","); }';
+    'function said(e) { return [Object.getPrototypeOf(e) === (e instanceof DOMException ? DOMException : self[e.name]).prototype, e.name, e instanceof DOMException || e.hasOwnProperty("message") ? e.message : "-"].join(","); }';
   const logs = await page(
     '<script>' +
       SAID +
