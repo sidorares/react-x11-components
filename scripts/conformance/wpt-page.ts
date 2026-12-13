@@ -74,7 +74,8 @@ export const DRIVER = `(function () {
   var internal = window.test_driver_internal;
   if (!internal) return;
   function post(what, body) {
-    return fetch('/__testdriver__/' + what, { method: 'POST', body: JSON.stringify(body || {}) })
+    // from the document's own address, which a page's <base> moves nothing of
+    return fetch(new URL('/__testdriver__/' + what, location.href).href, { method: 'POST', body: JSON.stringify(body || {}) })
       .then(function (r) { return r.text(); })
       .then(function (t) { var o = JSON.parse(t || '{}'); if (o.error) throw new Error(o.error); return o; });
   }
@@ -155,6 +156,12 @@ export const DRIVER = `(function () {
       }) });
     });
     return post('actions', { window: at, actions: out });
+  };
+  internal.set_device_posture = function (posture) {
+    return post('posture', { posture: String(posture) }).then(function () {});
+  };
+  internal.clear_device_posture = function () {
+    return post('posture', { posture: null }).then(function () {});
   };
   internal.set_permission = function (params) {
     return post('permission', { name: params.descriptor && params.descriptor.name, state: params.state }).then(function () {});

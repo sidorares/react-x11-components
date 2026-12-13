@@ -40,6 +40,7 @@ import type { installWebAudio } from './webaudio.js';
 import type { installMse } from './mse.js';
 import type { installEme } from './eme.js';
 import type { installMediaCapabilities } from './media-capabilities.js';
+import type { installNavigatorApis } from './navigator-apis.js';
 import type { installWebRTC } from './webrtc.js';
 import type { installRtcTransports } from './rtc-transports.js';
 import type { installWebGL } from './webgl.js';
@@ -131,6 +132,7 @@ export function installDom(
   webcodecsApi: typeof installWebCodecs,
   webcodecsCodecsApi: typeof installWebCodecsCodecs,
   mediaCapabilitiesApi: typeof installMediaCapabilities,
+  navigatorApisApi: typeof installNavigatorApis,
   namedAccess: boolean,
   inWorker: boolean,
   /** Marks what `lockStacks` made that a page can reach as a built-in's,
@@ -19502,6 +19504,16 @@ export function installDom(
    *  page's has, and the frame's document for what its operations ask of
    *  their window (`NAVIGATOR_DOCS`). */
   const frameNavigators = new WeakMap<object, Any>();
+  /** A frame's window's `viewport` (CSS Viewport 1), one a window. */
+  const frameViewportApis = new WeakMap<object, Any>();
+  const frameViewportApi = (win: object): Any => {
+    let made = frameViewportApis.get(win);
+    if (!made) {
+      made = NAV_APIS.viewport(() => null);
+      frameViewportApis.set(win, made);
+    }
+    return made;
+  };
   const frameNavigatorOf = (win: object, doc: () => Any): Any => {
     let made = frameNavigators.get(win);
     if (!made) {
@@ -19528,6 +19540,7 @@ export function installDom(
     'history',
     'navigation',
     'visualViewport',
+    'viewport',
     'close',
     'focus',
     'blur',
@@ -20204,6 +20217,8 @@ export function installDom(
       pageYOffset: () => frameViewport(current).scrollY,
       devicePixelRatio: () => viewport().dpr,
       visualViewport: () => visualOf(view),
+      // a frame's document is told nothing of the display's segments
+      viewport: () => frameViewportApi(win),
       crypto: () => crypto,
       navigator: () => frameNavigatorOf(win, () => current),
       clientInformation: () => frameNavigatorOf(win, () => current),
@@ -34590,6 +34605,8 @@ export function installDom(
           'decimal',
           'search',
         ]),
+        // VirtualKeyboard API (tentative): no on-screen keyboard reads it
+        virtualKeyboardPolicy: keyword(['auto', 'manual']),
       },
     ],
     [
@@ -45839,6 +45856,8 @@ export function installDom(
   /** What a page's window has that a worker's global does not
    *  (`__becomeWorker`). */
   const WINDOW_ONLY = new Set([
+    // the viewport's segments (CSS Viewport 1, `[Exposed=Window]`)
+    'viewport',
     // Paint Timing 1's entries are a window's (`[Exposed=Window]`)
     'PerformancePaintTiming',
     // Event Timing 1's (`[Exposed=Window]`)
@@ -64574,6 +64593,95 @@ export function installDom(
     placeMediaCapabilities();
   }
 
+  // --- the small navigator interfaces ---------------------------------------------
+  //
+  // `navigator-apis.ts`: each answers what a machine with nothing behind it
+  // answers, and what a host's seam says where it has one (the
+  // `navigatorApi` op).
+  const navigatorEntries: [string, () => Primitive][] = [];
+  const NAV_APIS = navigatorApisApi({
+    call: call as Any,
+    entry: (name: string, fn: () => Any) => {
+      navigatorEntries.push([name, fn]);
+    },
+    input: () => input(),
+    EventTarget,
+    Event,
+    DOMException,
+    DOMRect,
+    idlAttributes,
+    handlerProperty,
+    fire: (target: Any, event: Any) => {
+      dispatch(target, asTrusted(event));
+    },
+    task: (fn: () => void) => {
+      setTimer(fn, 0, [], false);
+    },
+    hasTransientActivation: () => hasTransientActivation(),
+    consumeActivation: () => consumeActivation(),
+    permission: (name: string) => permissionState(name),
+    docOf: (nav: Any) => {
+      const of = NAVIGATOR_DOCS.get(nav);
+      return of ? (of() ?? null) : undefined;
+    },
+    active: (doc: Any) =>
+      !!doc &&
+      !doc._unloaded &&
+      (doc === document ? call('fullyActive') !== false : activeToTheTop(doc)),
+    allowed: (feature: string, doc: Any) =>
+      call(
+        'featureAllowed',
+        feature,
+        !doc || doc === document ? undefined : idOf(doc),
+      ) === true,
+    resolve: (url: string, doc: Any) => {
+      try {
+        return new URL(url, str((doc ?? document).baseURI)).href;
+      } catch {
+        return null;
+      }
+    },
+    isMediaElement: (value: Any) =>
+      typeof HTMLMediaElement === 'function' &&
+      value instanceof HTMLMediaElement,
+    isFile: (value: Any) => value instanceof File,
+    base64OfBytes,
+    isAudioContext: (value: Any) =>
+      typeof G.BaseAudioContext === 'function' &&
+      value instanceof G.BaseAudioContext,
+    userAgent,
+  });
+  /** The navigator's members of `navigator-apis.ts`, on the prototype the
+   *  navigator has now, and its interfaces on the global, as the realm is a
+   *  window's or a worker's, secure or not. */
+  const placeNavigatorApis = (): void => {
+    const secure = call('secureContext') === true;
+    const proto = Object.getPrototypeOf(navigator);
+    NAV_APIS.place(
+      proto === Object.prototype ? navigator : proto,
+      workerGlobal,
+      secure,
+    );
+    for (const name of NAV_APIS.names) delete G[name];
+    const made = NAV_APIS.interfaces(workerGlobal, secure);
+    for (const name of Object.keys(made)) define(name, made[name]);
+  };
+  placeNavigatorApis();
+  // `window.viewport` (CSS Viewport 1), `[SameObject, Replaceable]`: a
+  // window's alone, its segments only where it is the top-level one
+  if (!inWorker) {
+    Object.defineProperty(G, 'viewport', {
+      value: NAV_APIS.viewport(() =>
+        call('navigatorApi', 'topLevel') === true
+          ? { width: G.innerWidth, height: G.innerHeight }
+          : null,
+      ),
+      writable: true,
+      enumerable: true,
+      configurable: true,
+    });
+  }
+
   // --- Media Session --------------------------------------------------------------
   //
   // `navigator.mediaSession` (Media Session): what a page says it plays — its
@@ -65719,6 +65827,7 @@ export function installDom(
   for (const [name, fn] of codecEntries) entry(name, fn);
   for (const [name, fn] of gpuEntries) entry(name, fn);
   for (const [name, fn] of clipboardEntries) entry(name, fn);
+  for (const [name, fn] of navigatorEntries) entry(name, fn);
   for (const [name, fn] of notificationEntries) entry(name, fn);
   for (const [name, fn] of serviceEntries) entry(name, fn);
   // an `<img>` had a relevant mutation (HTML 4.8.4.3.8), which the host says
@@ -67200,6 +67309,7 @@ export function installDom(
       placeStorage();
       placeLocks();
       placeMediaCapabilities();
+      placeNavigatorApis();
     }
     // a window's and a service worker's alone (Cookie Store API,
     // `[Exposed=(ServiceWorker,Window)]`), and its `onchange` a window's

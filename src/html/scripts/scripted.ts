@@ -72,6 +72,7 @@ import type { HtmlWebSocket } from '../socket.js';
 import type { HtmlClipboard, HtmlClipboardData } from '../clipboard.js';
 import type { HtmlNotifications } from '../notifications.js';
 import type { HtmlWakeLock } from '../wake-lock.js';
+import type { HtmlDevices } from '../devices.js';
 import type { HtmlNavigationSource, HtmlPopup, HtmlPopups } from '../popups.js';
 import type { HtmlPermissions } from '../permissions.js';
 import type { HtmlDocumentCookies } from '../cookies.js';
@@ -550,6 +551,14 @@ export interface HtmlScripts {
    * hands one and no `permissions` has decided, and a page is `granted`.
    */
   wakeLock?: HtmlWakeLock;
+  /**
+   * What a page's small navigator interfaces ask of the machine
+   * (`HtmlDevices`): a foldable screen's posture, the battery's status, the
+   * keyboard's layout and a share target. Default: none, so a page is told
+   * what a machine with none of them answers — a screen that does not fold,
+   * a battery that cannot be told, an empty layout, and no share target.
+   */
+  devices?: HtmlDevices;
   /**
    * What a page has been allowed (`HtmlPermissions`): what
    * `navigator.permissions.query()` and `Notification.permission` answer,
@@ -1111,6 +1120,7 @@ export function useScriptedHtml(
     clipboard: config.clipboard,
     notifications: config.notifications,
     wakeLock: config.wakeLock,
+    devices: config.devices,
     permissions: config.permissions,
     visibility: config.visibility,
     webRTC: config.webRTC ?? NO_WEBRTC,

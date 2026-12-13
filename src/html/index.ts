@@ -246,6 +246,11 @@ export type { HtmlPermissions, HtmlPermissionState } from './permissions.js';
 export { memoryNotifications, useHtmlNotifications } from './notifications.js';
 export { useHtmlWakeLock } from './wake-lock.js';
 export type { HtmlWakeLock } from './wake-lock.js';
+export type {
+  HtmlDevices,
+  HtmlBatteryStatus,
+  HtmlShareData,
+} from './devices.js';
 export { parseWindowFeatures } from './popups.js';
 export type {
   HtmlNavigationSource,
