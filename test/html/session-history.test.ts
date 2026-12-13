@@ -87,6 +87,8 @@ async function tab(
     visibility?: ScriptsOptions['visibility'];
     /** A script's source, where a test holds one back. */
     load?: ScriptsOptions['load'];
+    /** The page's requests, a frame's documents among them. */
+    fetch?: ScriptsOptions['fetch'];
   } = {},
 ): Promise<Tab> {
   const session =
@@ -125,9 +127,11 @@ async function tab(
     },
     log: (_level, text) => void out.logs.push(text),
     title: () => {},
-    fetch: async () => {
-      throw new Error('no network');
-    },
+    fetch:
+      options.fetch ??
+      (async () => {
+        throw new Error('no network');
+      }),
     load: options.load ?? (async () => null),
     onTimeout: () => {},
     session: options.session === false ? null : session,
@@ -922,4 +926,118 @@ test('history.go() called again by a document a traversal is taking away takes n
     ['go -2'],
   );
   assert.equal(doc.logs.filter((l) => l.startsWith('view ')).length, 5);
+});
+
+test('a traversal asked before a same-document navigation in the same task steps from where it was asked, and the entry that navigation made goes', async () => {
+  const doc = await tab({ 'a.html': `<p>a</p>${VIEW}` }, `${SITE}a.html`);
+  await logged(doc, 'view ', 1);
+  doc.run('history.pushState(1, "", "a1.html");');
+  doc.run('history.pushState(2, "", "a2.html");');
+  doc.run(
+    'history.back(); history.pushState(3, "", "a3.html");' +
+      'console.log("then " + location.pathname);',
+  );
+  assert.deepEqual(
+    doc.logs.filter((l) => l.startsWith('then ')),
+    ['then /a3.html'],
+    'the pushState is the document’s at once',
+  );
+  const pops = await logged(doc, 'popstate ', 1);
+  assert.equal(pops[0]?.split(' ')[0], 'a1.html', 'back from a2');
+  assert.equal(pops[0]?.split(' ').at(-1), '1');
+  doc.run('console.log("length " + history.length + " " + location.pathname);');
+  assert.deepEqual(
+    await logged(doc, 'length ', 1),
+    ['3 /a1.html'],
+    'a3 is no entry once the traversal has gone',
+  );
+});
+
+/** A tab showing a page with a frame at c1.html, whose c2.html is held
+ *  until `release`, and the frame's documents logged as they load. */
+async function framedTab(): Promise<{
+  doc: Tab;
+  fetched: string[];
+  release: () => void;
+}> {
+  const fetched: string[] = [];
+  const held: Array<() => void> = [];
+  const doc = await tab(
+    {
+      'a.html':
+        '<p>a</p><script>' +
+        'var i = document.createElement("iframe"); i.src = "c1.html";' +
+        'document.body.appendChild(i);' +
+        'i.onload = function () {' +
+        '  console.log("load " + i.contentWindow.location.pathname); };' +
+        '</script>',
+    },
+    `${SITE}a.html`,
+    {
+      fetch: async (request) => {
+        const file = new URL(request.url).pathname.slice(1);
+        fetched.push(file);
+        if (file === 'c2.html') await new Promise<void>((r) => held.push(r));
+        return {
+          url: request.url,
+          status: 200,
+          statusText: 'OK',
+          redirected: false,
+          headers: [['content-type', 'text/html']],
+          body: `<p>${file}`,
+        };
+      },
+    },
+  );
+  assert.deepEqual(await logged(doc, 'load ', 1), ['/c1.html']);
+  return {
+    doc,
+    fetched,
+    release: () => {
+      for (const go of held.splice(0)) go();
+    },
+  };
+}
+
+/** What the frame shows once its held document has come, and the frame's
+ *  loads once it has gone on to c3.html. */
+async function afterRelease(
+  doc: Tab,
+  release: () => void,
+): Promise<{ now: string; loads: string[] }> {
+  await act(async () => release());
+  await settle();
+  doc.run('console.log("now " + i.contentWindow.location.pathname);');
+  const [now = ''] = await logged(doc, 'now ', 1);
+  doc.run('i.contentWindow.location.href = "c3.html";');
+  return { now, loads: await logged(doc, 'load ', 2) };
+}
+
+test('a frame window’s stop() aborts the frame’s navigation: the document it was fetching never comes', async () => {
+  const { doc, fetched, release } = await framedTab();
+  doc.run(
+    'var w = i.contentWindow; w.location.href = "c2.html"; w.stop();' +
+      'console.log("stopped " + w.location.pathname);',
+  );
+  assert.deepEqual(await logged(doc, 'stopped ', 1), ['/c1.html']);
+  assert.ok(fetched.includes('c2.html'), 'c2.html was asked for');
+  const { now, loads } = await afterRelease(doc, release);
+  assert.equal(now, '/c1.html');
+  assert.deepEqual(loads, ['/c1.html', '/c3.html']);
+});
+
+test('a traversal of a frame’s history aborts the navigation it had under way', async () => {
+  const { doc, release } = await framedTab();
+  doc.run(
+    'i.contentWindow.history.pushState(null, "", "c1b.html");' +
+      'i.contentWindow.addEventListener("popstate", function () {' +
+      '  console.log("popped " + i.contentWindow.location.pathname); });',
+  );
+  doc.run(
+    'var w = i.contentWindow; w.location.href = "c2.html"; w.history.back();',
+  );
+  assert.deepEqual(await logged(doc, 'popped ', 1), ['/c1.html']);
+  const { now, loads } = await afterRelease(doc, release);
+  assert.equal(now, '/c1.html');
+  assert.deepEqual(loads, ['/c1.html', '/c3.html']);
 });

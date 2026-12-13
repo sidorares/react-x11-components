@@ -19363,6 +19363,22 @@ export function installDom(
   };
   /** The window of a frame's document: the realm's globals, and its own
    *  document, place, events and size. */
+  /** A frame's ongoing navigation aborted (HTML 7.2.6.10): what its
+   *  session had under way, and the document the host was fetching for it,
+   *  which then never comes. */
+  const abortFrameNavigation = (frame: Any, doc: Any): void => {
+    const made = frameSessions.get(doc);
+    if (made) {
+      const running = made.session.ongoing;
+      if (running?.event?._dispatching) running.event.preventDefault();
+      abortOngoing(made.session);
+      if (made.slot) {
+        made.slot.pending = null;
+        made.slot.to = undefined;
+      }
+    }
+    call('frameAbort', frame._id);
+  };
   const frameWindowOf = (doc: Any, frame: Any): Any => {
     let win = frameWindows.get(doc);
     if (win) return win;
@@ -19757,6 +19773,12 @@ export function installDom(
       postMessage(message: Any, options?: Any, transfer?: Any) {
         messageRequired(arguments.length, 'Window');
         postTo(target, message, options, transfer);
+      },
+      // stop document loading (HTML 7.3.1): the frame's ongoing navigation
+      // goes no further (HTML 7.2.6.10), which the page's `stop` would leave
+      // going and stop the page's instead
+      stop() {
+        abortFrameNavigation(frame, current);
       },
       // nothing of a frame's is the page's to close (HTML 7.2.2.3), and what
       // it opens the page opens
@@ -53733,13 +53755,15 @@ export function installDom(
     const changing: { s: Session; to: SessionEntry }[] = [];
     // what a navigable going to another document holds goes with it
     let skipBelow = Number.POSITIVE_INFINITY;
-    for (const { s, depth } of jointTree()) {
+    const frames: Any[] = [];
+    for (const { s, depth, frame, doc } of jointTree()) {
       if (depth > skipBelow) continue;
       skipBelow = Number.POSITIVE_INFINITY;
       if (!s || !s.ctx.active()) continue;
       const to = entryAtStep(s, step);
       if (!to || to === currentOf(s)) continue;
       changing.push({ s, to });
+      if (frame) frames.push([frame, doc]);
       if (ofAnotherDocument(s, to)) skipBelow = depth;
     }
     const its = (s: Session): TraversalAsk | null =>
@@ -53755,6 +53779,11 @@ export function installDom(
       return;
     }
     jointStep = step;
+    // each navigable the step moves has its ongoing navigation aborted (HTML
+    // 7.4.6.1, "apply the history step": it is set to "traversal"), a
+    // document a frame's `location` sent it to that has not come yet among
+    // them
+    for (const [frame, doc] of frames) abortFrameNavigation(frame, doc);
     for (const { s, to } of changing) stepNavigable(s, to, its(s));
   };
   /**
@@ -53831,6 +53860,15 @@ export function installDom(
     // on, as every engine has it (WPT's traverse-during-beforeunload)
     if (s.ctx.owner()._unloadCounter > 0) return;
     if (jointOn) {
+      // where the tree is as the step is asked for: a same-document
+      // navigation made after it, which happens at once, is the
+      // traversable's only once this traversal has gone (HTML 7.4.4, "append
+      // session history synchronous navigation steps", queued behind it), so
+      // the step is from here and what that navigation made is dropped, being
+      // no active entry by then
+      const askedSteps = jointSteps();
+      const askedLast = askedSteps[askedSteps.length - 1] ?? jointStep;
+      const askedAt = usedStep(askedSteps);
       queueTraversal(() => {
         // the document that asked, which is this realm's, has been left by
         // a traversal before this one, so this one takes no step, as
@@ -53838,11 +53876,18 @@ export function installDom(
         // asked of a frame's history by a page that stays, the two compose
         // (`cross-document-traversal-cross-document-traversal`)
         if (pageSession.session.leaving) return;
-        const steps = jointSteps();
-        const index = steps.indexOf(usedStep(steps)) + delta;
+        let steps = jointSteps();
+        let at = usedStep(steps);
+        const jumped = at > askedLast;
+        if (jumped) {
+          steps = steps.filter((step) => step <= askedLast);
+          at = askedAt;
+        }
+        const index = steps.indexOf(at) + delta;
         const step = steps[index];
         if (step !== undefined) {
           applyStep(step, null);
+          if (jumped) clearForward(askedLast, null)();
           return;
         }
         // past them, the host's own history, where it keeps one apart
