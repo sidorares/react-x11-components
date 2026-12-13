@@ -480,6 +480,9 @@ export function useScripts(
     get wakeLock() {
       return latest.current.wakeLock;
     },
+    get devices() {
+      return latest.current.devices;
+    },
     get permissions() {
       return latest.current.permissions;
     },

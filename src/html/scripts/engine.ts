@@ -82,6 +82,7 @@ import { installResourceTiming } from './resource-timing.js';
 import { installWebGPU } from './webgpu.js';
 import { installIdbKeys } from './idb-codec.js';
 import { installMediaCapabilities } from './media-capabilities.js';
+import { installNavigatorApis } from './navigator-apis.js';
 import { installCsp } from './csp-page.js';
 import { installWorklets } from './worklets.js';
 import { installTrustedTypes } from './trusted-types.js';
@@ -495,13 +496,14 @@ const INSTALL = `(function () {
   const webcodecs = (${installWebCodecs.toString()});
   const webcodecsCodecs = (${installWebCodecsCodecs.toString()});
   const mediaCapabilities = (${installMediaCapabilities.toString()});
+  const navigatorApis = (${installNavigatorApis.toString()});
   const bridge = globalThis.__bridge;
   const named = globalThis.__named === true;
   const worker = globalThis.__worker === true;
   delete globalThis.__bridge;
   delete globalThis.__named;
   delete globalThis.__worker;
-  install(bridge, webgl, raster, streams, transport, socket, media, channels, webrtc, rtcTransports, webaudio, mse, eme, geometry, svgDom, webcrypto, transfers, clipboards, notifying, windowing, serviceWorkers, cacheStorage, uiEvents, pointers, editing, encoded, textTracks, csp, smil, storageManager, pathData, worklets, trustedTypes, sanitizer, resourceTiming, webgpu, idbKeys, webcodecs, webcodecsCodecs, mediaCapabilities, named, worker, stackNatives);
+  install(bridge, webgl, raster, streams, transport, socket, media, channels, webrtc, rtcTransports, webaudio, mse, eme, geometry, svgDom, webcrypto, transfers, clipboards, notifying, windowing, serviceWorkers, cacheStorage, uiEvents, pointers, editing, encoded, textTracks, csp, smil, storageManager, pathData, worklets, trustedTypes, sanitizer, resourceTiming, webgpu, idbKeys, webcodecs, webcodecsCodecs, mediaCapabilities, navigatorApis, named, worker, stackNatives);
 })()`;
 
 /**

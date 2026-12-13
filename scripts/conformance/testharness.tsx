@@ -30,6 +30,7 @@
 //   test's fake devices answer. `get_computed_role` and `get_computed_label`
 //   name the element by its path from the document and are answered by the
 //   handle's `accessibility()`, what `<Html>` tells an assistive technology.
+//   `set_device_posture` emulates a folded screen for `devices.posture`.
 //   `get_all_cookies` and `get_named_cookie` answer from the test's jar,
 //   as WebDriver serializes a cookie; `create_window` opens a window at
 //   `about:blank` and answers its handle, and `navigate` loads an address
@@ -294,6 +295,10 @@ interface Current {
   clipboard: HtmlClipboard;
   /** What its documents store (`testStorage`). */
   storage: HtmlStorage;
+  /** The device posture `set_device_posture` emulates, or null for the
+   *  machine's (`clear_device_posture`), and what hears it move. */
+  posture: 'continuous' | 'folded' | null;
+  deviceWatchers: Set<(what: 'posture' | 'battery') => void>;
 }
 
 /**
@@ -893,6 +898,14 @@ function Tab(props: {
       notifications: page.notifications,
       // a browser keeps a screen on, which here is nobody's to keep
       wakeLock: async () => () => {},
+      // a screen that does not fold, until `set_device_posture` emulates one
+      devices: {
+        posture: () => page.posture ?? 'continuous',
+        watch: (listener) => {
+          page.deviceWatchers.add(listener);
+          return () => page.deviceWatchers.delete(listener);
+        },
+      },
       // minimized by `minimize_window`, and shown again by `set_window_rect`
       visibility: {
         hidden: () => page.hidden,
@@ -1265,6 +1278,18 @@ async function driver(what: string, body: string | null): Promise<string> {
     if (!handle?.generateTestReport(String(message ?? ''))) {
       throw new Error('no document to report for');
     }
+    return '{}';
+  }
+  if (what === 'posture') {
+    const { posture } = JSON.parse(body ?? '{}') as { posture?: unknown };
+    if (!current) throw new Error('no document');
+    if (posture !== null && posture !== 'continuous' && posture !== 'folded') {
+      throw new Error('invalid argument');
+    }
+    // a driver is across a socket, and a page's next microtask is before it
+    await wait(0);
+    current.posture = posture;
+    for (const listener of current.deviceWatchers) listener('posture');
     return '{}';
   }
   if (what === 'permission') {
@@ -1728,6 +1753,8 @@ async function render(
     notifications: memoryNotifications(),
     clipboard: memoryClipboard(),
     storage: testStorage(),
+    posture: null,
+    deviceWatchers: new Set(),
   };
   current = page;
   let doc;
@@ -1985,6 +2012,8 @@ async function runTestharness(test: string, source: string): Promise<Outcome> {
     notifications: memoryNotifications(),
     clipboard: memoryClipboard(),
     storage: testStorage(),
+    posture: null,
+    deviceWatchers: new Set(),
   };
   current = page;
   let doc;

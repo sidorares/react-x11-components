@@ -589,6 +589,12 @@ export const PASSIVE: Record<string, PassiveProperty> = Object.assign(
     // what a line shows where it wraps at a soft hyphen: the engine's own
     // pick, or the string said, which a run hands on (`DocumentRun.hyphen`)
     // a string with its escapes read: `"\2022"` is a bullet
+    // nothing forces colours here, so it adjusts nothing (CSS Color
+    // Adjustment 1, 3.1)
+    'forced-color-adjust': inherited(
+      'auto',
+      keyword('auto', 'none', 'preserve-parent-color'),
+    ),
     'hyphenate-character': inherited('auto', (v) => {
       const t = v.trim();
       if (t.toLowerCase() === 'auto') return 'auto';

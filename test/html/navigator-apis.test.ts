@@ -1,0 +1,230 @@
+// `<Html scripts>` and the small navigator interfaces (`navigator-apis.ts`):
+// what each answers on a machine with nothing behind it, what a host's
+// `devices` seam changes, and which a context that is not secure has.
+import assert from 'node:assert/strict';
+import { afterEach, test as nodeTest } from 'node:test';
+import { act, cleanup, fireEvent, renderX11, screen } from 'react-x11/test';
+import type { DrawnNode } from 'react-x11';
+
+import { Html, preloadHtmlScripts } from '../../src/html/index.js';
+import type { HtmlDevices } from '../../src/html/index.js';
+import { SCRIPTS_CONTAINED } from '../../src/html/scripts/engine.js';
+import { FONTS, h } from './harness.js';
+
+afterEach(cleanup);
+await preloadHtmlScripts();
+
+const test = SCRIPTS_CONTAINED ? nodeTest : nodeTest.skip;
+
+const PAGE = 'https://example.test/page.html';
+
+/** A page whose scripts run, and what they log. */
+async function page(
+  markup: string,
+  options: { devices?: HtmlDevices; url?: string } = {},
+) {
+  const logs: string[] = [];
+  await renderX11(
+    h(Html, {
+      source: `<!doctype html><html><body>${markup}</body></html>`,
+      partial: false,
+      baseUrl: options.url ?? PAGE,
+      'data-testname': 'doc',
+      scripts: {
+        ...(options.devices && { devices: options.devices }),
+        log: (level: string, text: string) =>
+          void logs.push(`${level}: ${text}`),
+      },
+    }),
+    FONTS ? { width: 300, height: 200, fonts: FONTS } : { backend: 'mock' },
+  );
+  const node = screen.getByTestName('doc') as DrawnNode;
+  const settle = async () => {
+    for (let i = 0; i < 4; i += 1) {
+      await act(() => new Promise((r) => setTimeout(r, 5)));
+    }
+  };
+  await settle();
+  return {
+    logs,
+    async until(prefix: string) {
+      const end = Date.now() + 5000;
+      const found = () => logs.find((l) => l.startsWith(`log: ${prefix} `));
+      while (!found() && Date.now() < end) {
+        await act(() => new Promise((r) => setTimeout(r, 5)));
+      }
+      const line = found();
+      assert.ok(line, `no "${prefix}" in:\n${logs.join('\n')}`);
+      return line.slice(`log: ${prefix} `.length).trim();
+    },
+    async press() {
+      await act(async () => {
+        fireEvent.mouseDown(node, {});
+        fireEvent.mouseUp(node, {});
+      });
+      await settle();
+    },
+  };
+}
+
+test('with nothing behind them, each answers what a machine with none of it answers', async () => {
+  const shown = await page(`<script>
+    const n = navigator;
+    console.log('cpu', n.cpuPerformance);
+    console.log('vibrate', n.vibrate(200), n.vibrate([100, 'x', 50]));
+    try { n.vibrate(); } catch (e) { console.log('no pattern', e.name); }
+    console.log('autoplay', n.getAutoplayPolicy('mediaelement'),
+      n.getAutoplayPolicy(document.createElement('video')));
+    try { n.getAutoplayPolicy('nope'); } catch (e) { console.log('bad type', e.name); }
+    const s = n.audioSession;
+    s.type = 'ambient';
+    s.type = 'nothing';
+    console.log('session', s === n.audioSession, s.type, s.state, s instanceof AudioSession);
+    const c = n.connection;
+    console.log('connection', c.type, c.effectiveType, c.downlinkMax, c.rtt, c.saveData);
+    console.log('pending', n.scheduling.isInputPending(), n.scheduling.isInputPending({ includeContinuous: true }));
+    const vk = n.virtualKeyboard;
+    console.log('keyboard on screen', vk.boundingRect.width, vk.boundingRect.height, String(vk));
+    console.log('posture', n.devicePosture.type);
+    console.log('segments', viewport.segments.length, viewport.segments[0].width === innerWidth, viewport.segments === viewport.segments);
+    n.getBattery().then((b) =>
+      console.log('battery', b.charging, b.chargingTime, b.dischargingTime, b.level, n.getBattery() === n.getBattery()));
+    n.keyboard.getLayoutMap().then((m) => console.log('layout', m instanceof KeyboardLayoutMap, m.size));
+    n.keyboard.lock(['KeyA']).then(() => console.log('lock', 'registered'));
+    console.log('hints', n.userAgentData.mobile, n.userAgentData.platform,
+      n.userAgentData.brands.every((b) => b.brand.length < 32),
+      Object.keys(n.userAgentData.toJSON()).join(','));
+    n.share({ text: 'hi' }).catch((e) => console.log('share', e.name));
+  </script>`);
+  assert.equal(await shown.until('cpu'), '0');
+  assert.equal(await shown.until('vibrate'), 'true true');
+  assert.equal(await shown.until('no pattern'), 'TypeError');
+  assert.equal(await shown.until('autoplay'), 'allowed allowed');
+  assert.equal(await shown.until('bad type'), 'TypeError');
+  assert.equal(await shown.until('session'), 'true ambient inactive true');
+  assert.equal(await shown.until('connection'), 'unknown 4g Infinity 0 false');
+  assert.equal(await shown.until('pending'), 'false false');
+  assert.equal(
+    await shown.until('keyboard on screen'),
+    '0 0 [object VirtualKeyboard]',
+  );
+  assert.equal(await shown.until('posture'), 'continuous');
+  assert.equal(await shown.until('segments'), '1 true true');
+  assert.equal(await shown.until('battery'), 'true 0 Infinity 1 true');
+  assert.equal(await shown.until('layout'), 'true 0');
+  assert.equal(await shown.until('lock'), 'registered');
+  assert.equal(
+    await shown.until('hints'),
+    'false Linux true brands,mobile,platform',
+  );
+  // no press behind it, before any share target is asked
+  assert.equal(await shown.until('share'), 'NotAllowedError');
+});
+
+test('a host that says what the machine has is told to the page', async () => {
+  let posture: 'continuous' | 'folded' = 'folded';
+  const listeners = new Set<(what: 'posture' | 'battery') => void>();
+  const shared: unknown[] = [];
+  const devices: HtmlDevices = {
+    posture: () => posture,
+    battery: () => ({
+      charging: false,
+      chargingTime: null,
+      dischargingTime: 3600,
+      level: 0.123456,
+    }),
+    keyboardLayout: () => ({ KeyA: 'q', KeyQ: 'a', Bad: '' }),
+    share: async (data) => {
+      shared.push(data);
+    },
+    watch: (listener) => {
+      listeners.add(listener);
+      return () => listeners.delete(listener);
+    },
+  };
+  const shown = await page(
+    `<script>
+    navigator.getBattery().then((b) =>
+      console.log('battery', b.charging, b.chargingTime, b.dischargingTime, b.level));
+    navigator.keyboard.getLayoutMap().then((m) =>
+      console.log('layout', m.size, m.get('KeyA'), m.has('Bad')));
+    const p = navigator.devicePosture;
+    console.log('posture', p.type);
+    p.onchange = () => console.log('moved', p.type);
+    document.addEventListener('mouseup', () => {
+      navigator.share({ title: 't', url: 'next.html' }).then(
+        () => console.log('shared', 'yes'),
+        (e) => console.log('shared', e.name));
+    }, { once: true });
+  </script>`,
+    { devices },
+  );
+  assert.equal(await shown.until('battery'), 'false Infinity 3600 0.12');
+  assert.equal(await shown.until('layout'), '2 q false');
+  assert.equal(await shown.until('posture'), 'folded');
+  posture = 'continuous';
+  await act(async () => {
+    for (const listener of listeners) listener('posture');
+  });
+  assert.equal(await shown.until('moved'), 'continuous');
+  await shown.press();
+  assert.equal(await shown.until('shared'), 'yes');
+  assert.deepEqual(shared, [
+    { title: 't', url: 'https://example.test/next.html' },
+  ]);
+});
+
+test('a share with no share target is aborted, after the checks before it', async () => {
+  const shown = await page(`<script>
+    document.addEventListener('mouseup', () => {
+      const first = navigator.share({ text: 'a' });
+      navigator.share({ text: 'b' }).catch((e) => console.log('second', e.name));
+      first.catch((e) => console.log('first', e.name));
+    }, { once: true });
+    try { navigator.canShare({ files: new File([''], 'x') }); }
+    catch (e) { console.log('files', e.name); }
+    console.log('can', navigator.canShare({ url: 'https://a.test/' }),
+      navigator.canShare({ url: 'file:///etc/passwd' }), navigator.canShare({}));
+  </script>`);
+  assert.equal(await shown.until('files'), 'TypeError');
+  assert.equal(await shown.until('can'), 'true false false');
+  await shown.press();
+  // one share at a time: the second is refused while the first is pending
+  assert.equal(await shown.until('second'), 'InvalidStateError');
+  assert.equal(await shown.until('first'), 'AbortError');
+});
+
+test('a context that is not secure has the members that are no secure context’s alone', async () => {
+  const shown = await page(
+    `<script>
+    console.log('has', ['cpuPerformance', 'keyboard', 'devicePosture',
+      'getBattery', 'share', 'userAgentData', 'virtualKeyboard']
+      .filter((k) => k in navigator).join(',') || 'none');
+    console.log('also', ['vibrate', 'connection', 'audioSession', 'scheduling',
+      'getAutoplayPolicy'].filter((k) => k in navigator).join(','));
+    console.log('globals', typeof Keyboard, typeof BatteryManager, typeof NetworkInformation);
+  </script>`,
+    { url: 'http://example.test/page.html' },
+  );
+  assert.equal(await shown.until('has'), 'none');
+  assert.equal(
+    await shown.until('also'),
+    'vibrate,connection,audioSession,scheduling,getAutoplayPolicy',
+  );
+  assert.equal(await shown.until('globals'), 'undefined undefined function');
+});
+
+test('virtualKeyboardPolicy reflects its attribute, and forced-color-adjust computes', async () => {
+  const shown = await page(`<div id="a" virtualkeyboardpolicy="MANUAL"></div>
+    <div id="b" style="forced-color-adjust: none"><span id="c"></span></div>
+    <script>
+    console.log('policy', a.virtualKeyboardPolicy, b.virtualKeyboardPolicy || '-');
+    a.virtualKeyboardPolicy = 'auto';
+    console.log('set', a.getAttribute('virtualkeyboardpolicy'));
+    console.log('adjust', getComputedStyle(b).forcedColorAdjust,
+      getComputedStyle(c).forcedColorAdjust, getComputedStyle(a).forcedColorAdjust);
+  </script>`);
+  assert.equal(await shown.until('policy'), 'manual -');
+  assert.equal(await shown.until('set'), 'auto');
+  assert.equal(await shown.until('adjust'), 'none none auto');
+});

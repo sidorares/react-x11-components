@@ -541,6 +541,7 @@ import type {
   HtmlShownNotification,
 } from '../notifications.js';
 import type { HtmlWakeLock } from '../wake-lock.js';
+import type { HtmlDevices } from '../devices.js';
 import * as ntk from 'react-x11/ntk';
 import { decodeGif } from '../gif.js';
 import {
@@ -1671,6 +1672,10 @@ export interface HostSeams {
   /** What keeps the screen on for a page that holds a screen wake lock
    *  (`HtmlScripts`' `wakeLock`). Absent, every request is refused. */
   wakeLock?: HtmlWakeLock;
+  /** What a page's small navigator interfaces ask of the machine
+   *  (`HtmlScripts`' `devices`). Absent, a page is told what a machine with
+   *  none of them answers. */
+  devices?: HtmlDevices;
   /** What a page has been allowed (`HtmlScripts`' `permissions`). Absent,
    *  nothing has, and asking refuses. */
   permissions?: HtmlPermissions;
@@ -4409,6 +4414,14 @@ export class DomHost {
     this._unwatchPermissions =
       _seams.permissions?.watch?.((name) => this._permissionMoved(name)) ??
       null;
+    this._unwatchDevices =
+      _seams.devices?.watch?.((what) => {
+        if (this._disposed) return;
+        this.entries?.call(
+          what === 'battery' ? '__battery' : '__devicePosture',
+          null,
+        );
+      }) ?? null;
     this._top = top ?? this.url;
     // a `<style>`'s text is its policies' to allow, as the scan meets it
     this._styleGate = {
@@ -7195,6 +7208,7 @@ export class DomHost {
     this._wakeLetGo();
     this._shown.clear();
     this._unwatchPermissions?.();
+    this._unwatchDevices?.();
     this._unwatchPermissions = null;
     for (const { key, end } of this._channels.values()) {
       closeChannel(key, end);
@@ -15082,6 +15096,13 @@ export class DomHost {
         return this._wakeLock(text(a), b);
       },
     ],
+    // what `navigator-apis.ts` asks of the machine (`HtmlDevices`)
+    [
+      'navigatorApi',
+      function (op, a, b, c, d) {
+        return this._navigatorApi(text(a), b, c);
+      },
+    ],
     [
       'permissionAsk',
       function (op, a, b, c, d) {
@@ -21949,6 +21970,101 @@ export class DomHost {
   }
 
   private _unwatchPermissions: (() => void) | null = null;
+  private _unwatchDevices: (() => void) | null = null;
+  /**
+   * What the page's small navigator interfaces ask (`navigator-apis.ts`),
+   * answered as JSON from the host's `devices`, or what a machine with none
+   * of them answers: null for a seam it has none of. The share target is
+   * asked only for a secure context's document that may use `web-share`,
+   * whatever the realm found, since a page can talk its realm round.
+   */
+  private _navigatorApi(what: string, a: Primitive, b: Primitive): Primitive {
+    const devices = this._seams.devices;
+    switch (what) {
+      case 'posture':
+        return JSON.stringify(devices?.posture?.() ?? 'continuous');
+      case 'battery': {
+        const status = devices?.battery?.() ?? null;
+        return status ? JSON.stringify(status) : null;
+      }
+      case 'keyboardLayout':
+        return JSON.stringify(devices?.keyboardLayout?.() ?? {});
+      case 'canShare':
+        return (
+          !!devices?.share &&
+          this._secureContext() &&
+          this._featureAllowed('web-share')
+        );
+      case 'sandboxed': {
+        const doc =
+          a === null || a === undefined ? this.document : this._node(a);
+        return (
+          doc instanceof Document && (this._s.sandboxes.get(doc) ?? 0) !== 0
+        );
+      }
+      case 'topLevel': {
+        const doc =
+          a === null || a === undefined ? this.document : this._node(a);
+        return doc instanceof Document && !this._s.frameOf.has(doc);
+      }
+      case 'uaHints': {
+        const arch = (globalThis as { process?: { arch?: string } }).process
+          ?.arch;
+        return JSON.stringify({
+          architecture: arch === 'arm64' || arch === 'arm' ? 'arm' : 'x86',
+          bitness: arch === 'ia32' || arch === 'arm' ? '32' : '64',
+        });
+      }
+      case 'share': {
+        const share = devices?.share;
+        if (
+          !share ||
+          !this._secureContext() ||
+          !this._featureAllowed('web-share')
+        ) {
+          return false;
+        }
+        let data: {
+          title?: unknown;
+          text?: unknown;
+          url?: unknown;
+          files?: { name?: unknown; type?: unknown; b?: unknown }[];
+        };
+        try {
+          data = JSON.parse(text(a)) ?? {};
+        } catch {
+          return false;
+        }
+        const id = Number(b);
+        const told = (ok: boolean, name?: string, message?: string): void => {
+          if (this._disposed) return;
+          this.entries?.call('__shared', { id, ok, name, message });
+        };
+        share(
+          {
+            ...(typeof data.title === 'string' && { title: data.title }),
+            ...(typeof data.text === 'string' && { text: data.text }),
+            ...(typeof data.url === 'string' && { url: data.url }),
+            ...(Array.isArray(data.files) &&
+              data.files.length && {
+                files: data.files.map((f) => ({
+                  name: String(f?.name ?? ''),
+                  type: String(f?.type ?? ''),
+                  bytes: bytesOf(String(f?.b ?? '')),
+                })),
+              }),
+          },
+          this._origin(),
+        ).then(
+          () => told(true),
+          (error: unknown) =>
+            told(false, (error as { name?: string })?.name, String(error)),
+        );
+        return true;
+      }
+    }
+    return null;
+  }
   /** The documents of this realm holding screen wake locks, each with how
    *  many, and what lets the screen go once none holds one (`wakeLock`). */
   private _wakeHolders = new Map<AnyNode, number>();

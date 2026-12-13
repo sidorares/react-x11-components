@@ -5808,8 +5808,17 @@ function desktopFeature(key: string, value: string | null): boolean | null {
       );
     case '-webkit-transform-3d':
       return keyword({ 1: true, 0: false }, true);
+    // a screen that does not fold (Device Posture API, 2.3), which a host's
+    // posture does not reach yet: what `navigator.devicePosture` is told
+    // moves no query
+    case 'device-posture':
+      return keyword({ continuous: true, folded: false }, true);
   }
   return (
+    // the viewport is one segment, as on a display with no fold or hinge
+    // (CSS Viewport Segments, 4)
+    numeric('horizontal-viewport-segments', 1) ??
+    numeric('vertical-viewport-segments', 1) ??
     numeric('color', 8) ??
     numeric('monochrome', 0) ??
     numeric('color-index', 0) ??

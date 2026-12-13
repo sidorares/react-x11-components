@@ -1536,6 +1536,7 @@ since this component navigates nowhere by itself:
 | `clipboard`      | none: reaches none        | The clipboard a page's `copy`, `cut`, `paste` and `navigator.clipboard` reach (`HtmlClipboard`). `useHtmlClipboard()` is the machine's. See below.                                  |
 | `notifications`  | none: reaches none        | What a page's `Notification`s reach (`HtmlNotifications`). `useHtmlNotifications()` is the desktop's. See below.                                                                    |
 | `wakeLock`       | none: refused             | What keeps the screen on while a page holds a `navigator.wakeLock` sentinel (`HtmlWakeLock`). `useHtmlWakeLock()` is core's `keepAwake`. See below.                                 |
+| `devices`        | none: a machine with none | What a page's small navigator interfaces ask of the machine (`HtmlDevices`): a screen's posture, the battery, the keyboard's layout, a share target.                                |
 | `permissions`    | none: nothing is granted  | What a page has been allowed (`HtmlPermissions`): what `navigator.permissions` and `Notification.permission` answer, and what guards a read of the clipboard. See below.            |
 | `visibility`     | none: always shown        | Whether the page's window is hidden (`HtmlVisibility`): what `document.visibilityState` answers, and a view transition under way is skipped as it is hidden.                        |
 | `webgl`          | none: draws nothing       | What a page's WebGL contexts draw through (`HtmlWebGL`). `await gpuWebGL()` is one, on the GPU through x11-dri. See below.                                                          |
@@ -5340,6 +5341,34 @@ lets the screen go itself as the page is hidden, unloaded or kept in the
 back-forward cache, whether or not the realm releases anything.
 It is a window's, in a secure context, as the specification has it: a worker has
 no `navigator.wakeLock`.
+
+### The small navigator interfaces
+
+```tsx
+<Html source={source} scripts={{ devices: { posture: () => 'folded' } }} />
+```
+
+A page that finds an interface uses it, so each of these is there, and each
+answers what a machine with nothing behind it answers, as its specification
+has it (`navigator-apis.ts`), until a host's `scripts.devices` says more.
+
+- `navigator.cpuPerformance` (CPU Performance, WICG): 0, the tier that says nothing is known of the processor.
+- `navigator.vibrate()` (Vibration API): there is nothing to vibrate, so a valid pattern answers `true`.
+- `navigator.getAutoplayPolicy()` (Autoplay Policy Detection): `allowed`, since a media element and an audio context start here with no gesture.
+- `navigator.audioSession` (Audio Session, W3C draft): `auto` and `inactive`, a type the page sets kept.
+- `navigator.virtualKeyboard` and `virtualKeyboardPolicy` (VirtualKeyboard API, tentative): no keyboard on the screen, so its rect is empty.
+- `navigator.scheduling.isInputPending()` (WICG, tentative): `false`, since input reaches a page only between its tasks.
+- `navigator.connection` (Network Information, WICG): `unknown`, with no estimate, so the fastest bucket and an unbounded `downlinkMax`.
+- `navigator.userAgentData` (User-Agent Client Hints, WICG): its brands are the products the user agent string names, with GREASE, its platform the one it names, and `getHighEntropyValues()` says the machine's architecture and nothing it does not know.
+- `navigator.keyboard` (Keyboard Lock and Keyboard Map, WICG): a lock is registered in the top-level document and holds nothing outside full screen; the layout is `devices.keyboardLayout`'s, else an empty map.
+- `navigator.devicePosture` (Device Posture API): `devices.posture`, else `continuous`.
+- `navigator.getBattery()` (Battery Status API): `devices.battery`, else the specification's default values, what a user agent answers that cannot tell.
+- `navigator.share()` and `canShare()` (Web Share API): `devices.share`, handed the data and each file's bytes after a press of the user's; with none, a share passes every check and is aborted.
+- `navigator.install()` (Web Install, tentative): every check, then aborted, since nothing here installs a web app.
+- `window.viewport` (CSS Viewport 1): one segment, the viewport, and null in a frame.
+
+The `device-posture` media feature answers `continuous` and the viewport segment features 1, whatever `devices.posture` says: a host's posture reaches the script interface and not the cascade yet, and nor does an emulated fold.
+`battery`, `keyboard-map`, `web-share` and `web-app-installation` are Permissions Policy features, so a frame of another origin has none of them without an `allow`.
 
 ### Downloads
 
