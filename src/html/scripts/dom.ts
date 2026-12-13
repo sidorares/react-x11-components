@@ -64439,6 +64439,9 @@ export function installDom(
       audioWorklet: (rate: number) => worklets?.make('audio', rate) ?? null,
       workletRegistered: (worklet: Any, name: string) =>
         !!worklets?.registered(worklet, name),
+      workletParams: (worklet: Any, name: string) =>
+        worklets?.params(worklet, name) ?? [],
+      serialize: (value: Any) => serializeClone(value),
       MessageChannel,
       owner: () => constructingIn,
       active: (doc: Any) => activeToTheTop(doc),

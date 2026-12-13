@@ -2157,9 +2157,17 @@ them, and to another peer the host can reach.
   where an enforced policy refuses the page's, and its `import()` always is.
   The promise is settled a task after the graph has run: an `AbortError`
   where a module of it did not come, a `SyntaxError` where one did not
-  compile, and resolved whatever its code threw. An `AudioWorkletNode` is
-  made only for a name the worklet's modules registered, and is silent, its
-  `port` a channel's whose other end no processor holds. No processor's
+  compile, and resolved whatever its code threw. A module of a blob URL the
+  page made is read from the page, where the blob's type is a script's.
+  `registerProcessor` checks what Web Audio checks — a name not yet had, a
+  constructor, and `parameterDescriptors` an iterable whose names are its
+  own and whose defaults are in their ranges — and throws the
+  `NotSupportedError`, `InvalidStateError` or `TypeError` it says.
+  An `AudioWorkletNode` is made only for a name the worklet's modules
+  registered, with a parameter for each descriptor, its value
+  `parameterData`'s, and its `processorOptions` cloned as it is made, so
+  shared memory is a `DataCloneError`.
+  It is silent, its `port` a channel's whose other end no processor holds. No processor's
   `process` runs, since nothing renders, and no `paint()` image is drawn,
   which the cascade reads none of; `CSS.layoutWorklet` and
   `CSS.animationWorklet` are not there, as no browser ships them.
