@@ -108,8 +108,9 @@ const JS_MIME =
 
 /** A registry's side of a document or a worker that is one of its clients. */
 export interface ServiceClientSeams {
+  /** The address it was created at, which a worker's scope is held to and
+   *  `Client.url` answers, whatever a fragment or `pushState` did since. */
   url(): string;
-  /** The address it was created at, which a worker's scope is held to. */
   type: 'window' | 'worker' | 'sharedworker';
   frameType(): 'top-level' | 'nested' | 'auxiliary' | 'none';
   /** Its origin, where its address does not say: the `about:blank` a window

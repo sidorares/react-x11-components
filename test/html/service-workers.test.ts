@@ -840,6 +840,42 @@ test("a frame the scope of a worker holds is that worker's client", async (t) =>
   assert.equal(await page.text('out'), site.url('/sw.js'));
 });
 
+test("a client's url is the address its document was created at, which a pushState, a replaceState and a fragment leave it at", async (t) => {
+  const site = await serve(
+    {
+      '/register': REGISTER,
+      '/sw.js': `self.addEventListener('message', function (e) {
+        var source = e.source;
+        e.waitUntil(clients.matchAll().then(function (all) {
+          var mine = all.filter(function (c) { return c.id === source.id; });
+          source.postMessage(source.url + ' ' + mine.map(function (c) { return c.url; }).join(','));
+        }));
+      });`,
+      '/page': `<!doctype html><p id="moved"></p><p id="out"></p><script>
+        history.pushState({}, '', '/page?pushed');
+        history.replaceState({}, '', '/page?replaced');
+        location.hash = '#fragment';
+        document.getElementById('moved').textContent = location.href;
+        navigator.serviceWorker.onmessage = function (e) {
+          document.getElementById('out').textContent = e.data;
+        };
+        navigator.serviceWorker.controller.postMessage('url');
+        </script>`,
+    },
+    t,
+  );
+  const keeper = new HtmlServiceWorkers();
+  const network = new HtmlNetwork({ serviceWorkers: keeper });
+  await installed(site, keeper, network);
+  const page = await show(site.url('/page'), network, keeper);
+  // the document did move, and its client stays where it was made
+  assert.equal(await page.text('moved'), site.url('/page?replaced#fragment'));
+  assert.equal(
+    await page.text('out'),
+    `${site.url('/page')} ${site.url('/page')}`,
+  );
+});
+
 test("a frame's redirect the network follows into a worker's scope is that worker's to answer, and the worker is asked about its script after it", async (t) => {
   // WPT's navigation-redirect and update-after-navigation-redirect: the
   // network followed the redirect to the end, and the worker whose scope
