@@ -2510,8 +2510,11 @@ const PSEUDO_ELEMENTS = new Set([
   'target-text',
   'highlight',
   'details-content',
-  // an option's mark in a customizable select (CSS UI 4)
+  // an option's mark in a customizable select, its button's icon and its
+  // drop-down's picker (CSS UI 4)
   'checkmark',
+  'picker-icon',
+  'picker',
   // a scroll container's markers and their group (CSS Overflow 5, 3)
   'scroll-marker',
   'scroll-marker-group',

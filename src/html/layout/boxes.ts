@@ -29,6 +29,9 @@ import {
   isCheckable,
   isDropDown,
   baseSelectOf,
+  isBaseDropDown,
+  BASE_SELECTS,
+  isPickerOpen,
   isInputButton,
   isText,
   inImpliedHead,
@@ -43,7 +46,7 @@ import {
   isQuirksDocument,
 } from '../dom.js';
 import { MATH_ROLES, holdsMathBoxes, mathRoleOfTag } from './math-boxes.js';
-import { optionShown } from '../form.js';
+import { optionShown, selectedOptions } from '../form.js';
 import {
   SCROLL_BUTTONS,
   ShapeCopies,
@@ -536,6 +539,8 @@ export class Box {
     | 'details-content'
     | 'view-transition'
     | 'checkmark'
+    | 'picker-icon'
+    | 'picker'
     | null = null;
 
   /**
@@ -4765,6 +4770,11 @@ class Builder {
     const role = this._mathml ? MATH_ROLES.get(into) : undefined;
     const mathOnly = holdsMathBoxes(role);
     if (role === 'space') return;
+    // a customizable drop-down is its button and its picker
+    if (owner === node && owner.name === 'select' && isBaseDropDown(owner)) {
+      this._baseDropDown(owner, into, parentStyle, parentKey);
+      return;
+    }
     // an option of a list box shows its label, its `label` or else its text,
     // as one line whatever elements it holds (HTML 15.5.15) — but in a
     // customizable select, where it shows what it holds, as Chromium's
@@ -5943,13 +5953,54 @@ class Builder {
   }
 
   /**
+   * A customizable drop-down's content (CSS UI 4), as Chromium's shadow
+   * tree has it: its first child where that is a `<button>`, which the UA
+   * sheet makes `display: contents`, or else the label of its selected
+   * option; its `::picker-icon`; and while its picker is open, its
+   * `::picker(select)`, a box in the top layer anchored to it and placed
+   * by `position-area`, holding the rest of what it holds. A closed one
+   * has no picker, and its options no boxes.
+   */
+  private _baseDropDown(
+    el: Element,
+    into: Box,
+    style: ComputedStyle,
+    key: number,
+  ): void {
+    const cascade = this._options.cascade;
+    const first = el.children.find(isElement) as Element | undefined;
+    const button = first && tagOf(first) === 'button' ? first : null;
+    if (button) this._element(button, into, style, true, key);
+    else {
+      const selected = selectedOptions(el)[0];
+      this._textNode(selected ? optionShown(selected) : '', into, style, el);
+    }
+    const icon = cascade.selectPartStyleFor(el, 'picker-icon', style);
+    if (icon) this._pseudo(el, 'picker-icon', style, into, icon);
+    if (!isPickerOpen(el)) return;
+    const picker = cascade.selectPartStyleFor(el, 'picker', style);
+    if (!picker || picker.display === 'none') return;
+    const box = new Box(boxKindFor(picker.display), null, picker);
+    box.pseudo = 'picker';
+    box.topLayer = true;
+    GENERATED_FROM.set(box, el);
+    into.append(box);
+    placeInFlow(box, picker, into);
+    this._anchors = true;
+    for (const child of el.children) {
+      if (child === button || !isElement(child)) continue;
+      this._element(child, box, picker, false, key);
+    }
+  }
+
+  /**
    * An element's `::before` or `::after`, when a rule gives it content: a
    * box of its own `display`, holding the text its `content` comes to, which
    * goes through the same white-space processing as the document's text.
    */
   private _pseudo(
     el: Element,
-    which: 'before' | 'after' | 'checkmark',
+    which: 'before' | 'after' | 'checkmark' | 'picker-icon',
     elementStyle: ComputedStyle,
     into: Box,
     /** Its style, where it is worked out apart (`checkmarkStyleFor`). */
@@ -6040,7 +6091,7 @@ class Builder {
       ? this._options.cascade.markerStyle(
           el,
           style,
-          which === 'checkmark' ? undefined : which,
+          which === 'before' || which === 'after' ? which : undefined,
         )
       : null;
     if (marker && style.listStylePosition !== 'inside') {
@@ -7820,8 +7871,10 @@ function replacedKind(el: Element, tag: string): ReplacedKind {
       return 'gauge';
     // a list box is the document's, its options boxes in a box that
     // scrolls (`settleListBox`); a drop-down box is a widget
+    // and so is a customizable drop-down, its button and its picker
+    // (`_baseDropDown`)
     case 'select':
-      return isDropDown(el) ? 'select' : 'none';
+      return isDropDown(el) && !BASE_SELECTS.has(el) ? 'select' : 'none';
     // A `<button>` is not one: its content is the document's, laid out and
     // drawn like any box's (the UA sheet's `button` rule), where an
     // `<input type=submit>` has only a value to show and is a widget.
