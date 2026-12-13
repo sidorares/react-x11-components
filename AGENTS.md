@@ -6006,7 +6006,8 @@ never its document's. A `<style>`'s, and a `style` attribute's, are the
 document's. So **a host that answers a stylesheet hands back its `headers`**,
 or every sheet is of the default policy, and **anything new that asks for
 what a sheet names goes through the node's `ask`**, which is the one place
-that looks the URL up.
+that looks the URL up. A URL is noted with its fragment and without, since a
+drawing asks for the document a `url(paint.svg#g)` names without it.
 
 **The browser runs each tab's page in a `<Frame>`, and two things about a
 pane are worth knowing before the next example makes one.** A pane is a
@@ -9818,6 +9819,23 @@ first**, or a sprite's gradient is no paint server. And **an `askImage` whose
 image landed between the paint and its microtask repaints its box**: another
 box's ask answered at once tells only the boxes it knew of, and the second
 icon a sprite draws stayed empty.
+
+**A `url()` of another document's element in a `fill`, a `stroke`, a
+`clip-path`, a `filter`, a `marker` or a `mask` is a `<use>`'s sprite again**
+(`urlDocuments`, CSS Masking 1, 5.1): asked for by the paint, from an
+attribute, a `style` and a rule alike (`shapeDocuments`; no rule gives a
+marker, which the shape cascade does not read), and once in, the
+element it names brought into the copy under an id of its own, as a `data:`
+document's is (`dataRefs`, run again after the rules are written in). Two
+things are load-bearing. **What resolves an id in the copy knows the ids the
+copy brings in** (`readReferences`' `find` asks `fromData` first): a rule's
+`fill:url(…);` ends in a `;`, which sends it there, and a gradient brought in
+came to its fallback. And **the images a rule masks a drawing's elements by
+are asked for as the drawing is painted** (`shapeMaskImages`), whatever its
+elements draw: one filled with a paint server that is not there draws
+nothing, and its mask was asked for by nothing. All of it is still the paint's
+to ask, so a drawing nothing has painted, below the fold, has asked for
+nothing, where a browser fetches what a style names.
 
 **A percentage in the copy is of the viewport it is drawn in** (`viewport`
 in `copyTree`): `SvgView` reads one in a shape as the number before it, so

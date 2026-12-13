@@ -2373,7 +2373,12 @@ export class HtmlViewNode extends Node {
     )) {
       const written = m[1] ?? m[2] ?? m[3] ?? m[4] ?? m[5];
       if (written && !written.startsWith('#')) {
-        this._sheetNamed.set(resolveUrl(written, base), named);
+        const url = resolveUrl(written, base);
+        this._sheetNamed.set(url, named);
+        // and the document a `url()` names an element of, which is asked
+        // for without its fragment (`urlDocuments`)
+        const hash = url.indexOf('#');
+        if (hash > 0) this._sheetNamed.set(url.slice(0, hash), named);
       }
     }
   }

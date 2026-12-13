@@ -9508,6 +9508,16 @@ drawn once that document is in: a paint asks for it through `onResource` as
 an image, and its arrival draws the icon, what the symbol names by a `url()`
 found in the sprite (SVG 2, 5.6).
 The document's rules do not reach what such a `<use>` copies.
+A `fill`, a `stroke`, a `clip-path`, a `filter`, a `marker` and a `mask` that
+name another document's element, `fill="url(/paints.svg#g)"`, are drawn the
+same way, from an attribute, a `style` or a rule, and a rule's ask is
+referred by its sheet (CSS Masking 1, 5.1).
+A marker is read from an attribute or a `style` alone: no rule gives a
+drawing's element a marker.
+An image a rule masks a drawing's element by is asked for as the drawing is
+painted, whatever the element draws.
+Both are asked for by the paint, so a drawing nothing has painted yet, below
+the fold, has asked for neither, where a browser fetches what a style names.
 An SVG image's root `background-color`, in its `style`, covers the whole
 image, as a browser paints it over the canvas.
 An SVG image's fragment that is an `svgView()`, or the id of a `<view>`, puts

@@ -3023,6 +3023,67 @@ metric(
 );
 
 metric(
+  'a shape fills and clips with what a url() names in another document, once it is in',
+  async () => {
+    // CSS Masking 1, 5.1 and SVG 2, 13.3: a paint server or a clip path may
+    // be in another document, which is asked for as a `<use>`'s sprite is
+    // (WPT's referrer-policy/css-integration/svg asks for each), from an
+    // attribute, a `style` and a rule alike
+    const paints = svgBytes(
+      '<svg xmlns="http://www.w3.org/2000/svg"><defs>' +
+        '<linearGradient id="g"><stop offset="0" stop-color="#00ff00"/>' +
+        '<stop offset="1" stop-color="#00ff00"/></linearGradient>' +
+        '<clipPath id="k"><rect width="10" height="20"/></clipPath>' +
+        '</defs></svg>',
+    );
+    const { result } = await renderWithBytes(
+      '<style>body{margin:0}svg{display:block}' +
+        '.ruled{fill:url(paints.svg#g)}</style>' +
+        '<svg width="20" height="20"><rect width="20" height="20" fill="url(paints.svg#g)"/></svg>' +
+        '<svg width="20" height="20"><rect width="20" height="20" style="fill:url(paints.svg#g)"/></svg>' +
+        '<svg width="20" height="20"><rect class="ruled" width="20" height="20"/></svg>' +
+        '<svg width="20" height="20"><rect width="20" height="20" fill="#ff0000" clip-path="url(paints.svg#k)"/></svg>',
+      { 'paints.svg': paints },
+    );
+    // the document is asked for by the paint, and lands after it
+    await act(() => new Promise((ok) => setTimeout(ok, 20)));
+    await act();
+    const ctx = result.ctx;
+    await expectPixel(ctx, 10, 10, '#00ff00', { message: 'an attribute' });
+    await expectPixel(ctx, 10, 30, '#00ff00', { message: 'a style' });
+    await expectPixel(ctx, 10, 50, '#00ff00', { message: 'a rule' });
+    await expectPixel(ctx, 5, 70, '#ff0000', { message: 'inside the clip' });
+    await expectPixel(ctx, 15, 70, '#ffffff', { message: 'clipped away' });
+  },
+);
+
+metric(
+  'a drawing asks for the image a rule masks its element by, though the element draws nothing',
+  async () => {
+    // a browser fetches what a style names; this asks as the drawing is
+    // painted, which an element filled with a paint server that is not
+    // there asked by nothing (WPT's referrer-policy/css-integration/svg)
+    const asked: string[] = [];
+    const images = new Proxy({} as Record<string, Uint8Array>, {
+      get: (_, key) => {
+        if (typeof key === 'string') asked.push(key);
+        return undefined;
+      },
+    });
+    await renderWithBytes(
+      '<style>body{margin:0}svg{display:block}' +
+        'path{fill:url(nothing.svg#x);mask-image:url(masked.png)}</style>' +
+        '<svg width="20" height="20"><path d="M0 0H20V20H0z"/></svg>',
+      images,
+    );
+    await act(() => new Promise((ok) => setTimeout(ok, 20)));
+    await act();
+    assert.ok(asked.includes('masked.png'), asked.join(' '));
+    assert.ok(asked.includes('nothing.svg'), asked.join(' '));
+  },
+);
+
+metric(
   'a <use> finds the element a document that is still arriving brings later',
   async () => {
     // a sprite at the end of the body, after the icons that use it
