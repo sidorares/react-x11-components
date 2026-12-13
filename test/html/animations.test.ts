@@ -2844,7 +2844,7 @@ test('a scroll-driven animation whose ink is out of the pane waits until a scrol
   assert.notStrictEqual(opacity(), start, 'restyled once it is in the pane');
 });
 
-test('a transition of a box of no height in the pane runs at its frames and ends, and one out of the pane ends where a page hears what it tells', async (t) => {
+test('a transition of a box of no height in the pane runs at its frames and ends, and ends at the next frame where a page seeks it there, and one out of the pane ends where a page hears what it tells', async (t) => {
   // an empty <div>'s ink has no area, and taken for out of the pane no
   // frame sampled it: WPT's CSSTransition-currentTime "skipping forwards"
   // waited for a transitionend that never came
@@ -2895,6 +2895,28 @@ test('a transition of a box of no height in the pane runs at its frames and ends
   await start(away);
   await away.at(400);
   assert.deepStrictEqual(ended(away), ['margin-left'], 'it ended unseen');
+  cleanup();
+  // and one a page seeks to its end, in its delay, ends at the next frame,
+  // which restyles it in place: WPT's "skipping forwards" case itself
+  const sought = await running(
+    t,
+    sheet.replace('160ms linear', '100s linear 100s') +
+      '<main id="top"><div id="a"></div><div id="tall"></div></main>',
+    400,
+    inPane,
+  );
+  await start(sought);
+  await sought.at(16);
+  const node = sought.el as unknown as {
+    cssTransitionsOf(el: unknown, subtree: boolean): { key: number }[];
+    seekTransition(key: number, time: number): void;
+  };
+  const [run] = node.cssTransitionsOf(findById(sought.el.document, 'a'), false);
+  assert.ok(run, 'a transition under way');
+  node.seekTransition(run.key, 200_000);
+  await sought.at(64);
+  assert.strictEqual(sought.style('a').marginLeft as number, 100, 'at its end');
+  assert.deepStrictEqual(ended(sought), ['margin-left'], 'it ended sought');
 });
 
 metric(
