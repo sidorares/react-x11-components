@@ -56220,6 +56220,10 @@ export function installDom(
     );
   };
 
+  /** A constructor's definition in a window's global registry other than
+   *  this realm's own window's (`constructCustom`): the last a frame's
+   *  window this realm runs defined it with. */
+  const globalDefinitions = new WeakMap<Any, CustomDefinition>();
   /** Each constructor an upgrade or a `createElement` is running, with the
    *  registry whose definition it runs: what `super()` looks its definition
    *  up in (HTML 3.2.3, the active custom element constructor map), and the
@@ -56379,6 +56383,9 @@ export function installDom(
   const upgrade = (el: Any, def: CustomDefinition): void => {
     const custom = customFor(el);
     if (custom.state !== 'undefined') return;
+    // its constructor gives it NewTarget's prototype, which may be no
+    // node's, and what it is is read through that
+    const id = el._id;
     custom.def = def;
     custom.state = 'failed';
     for (const name of el.getAttributeNames()) {
@@ -56418,7 +56425,7 @@ export function installDom(
     custom.state = 'custom';
     call(
       'ceDefined',
-      el._id,
+      id,
       !!def.formAssociated,
       def.localName === def.name ? null : def.name,
     );
@@ -56432,8 +56439,16 @@ export function installDom(
   const constructCustom = (target: Any): Any => {
     if (!target) return null;
     const active = activeConstructors.get(target);
-    const registry = active ? active[active.length - 1] : customElements;
-    const def = registry ? stateOf(registry).byCtor.get(target) : undefined;
+    let registry = active ? active[active.length - 1] : customElements;
+    let def = registry ? stateOf(registry).byCtor.get(target) : undefined;
+    // the current global object's registry, which for a frame's window
+    // this realm runs is the frame's: its `HTMLElement` is this realm's
+    // own, so which window `new` was called through is not to be told,
+    // and the window whose registry defines the constructor stands for it
+    if (!def && !active) {
+      def = globalDefinitions.get(target);
+      registry = def?.registry ?? null;
+    }
     if (!def) return null;
     const stack = def.stack;
     if (!stack.length) {
@@ -56444,7 +56459,6 @@ export function installDom(
       const el = wrap(
         Number(call('create', 'element', def.localName, home._id, '')),
       );
-      Object.setPrototypeOf(el, target.prototype);
       pinRegistry(el, registry);
       customOf.set(el, { state: 'custom', def, queue: [], internals: null });
       call(
@@ -56453,6 +56467,9 @@ export function installDom(
         !!def.formAssociated,
         def.localName === def.name ? null : def.name,
       );
+      // last: what the element is is read through its prototype, which a
+      // page's may not be a node's
+      protoFrom(el, target);
       return el;
     }
     const el = stack[stack.length - 1];
@@ -56462,9 +56479,22 @@ export function installDom(
         'InvalidStateError',
       );
     }
-    Object.setPrototypeOf(el, target.prototype);
+    protoFrom(el, target);
     stack[stack.length - 1] = CONSTRUCTED;
     return el;
+  };
+  /** An element given NewTarget's prototype (HTML 3.2.3, `[HTMLConstructor]`
+   *  steps 13 to 15), read once and as it is now, not as it was defined:
+   *  where that is no object it keeps the prototype of its interface,
+   *  which it was made with. */
+  const protoFrom = (el: Any, target: Any): void => {
+    const proto = target.prototype;
+    if (
+      proto !== null &&
+      (typeof proto === 'object' || typeof proto === 'function')
+    ) {
+      Object.setPrototypeOf(el, proto);
+    }
   };
 
   /** An element `createElement` makes with a definition (DOM 4.9, "create
@@ -56679,6 +56709,9 @@ export function installDom(
       }
       definitions.set(n, def);
       state.byCtor.set(ctor, def);
+      if (!state.scoped && this !== customElements) {
+        globalDefinitions.set(ctor, def);
+      }
       customElementsDefined = true;
       takesNotes = true;
       withReactions(() => {

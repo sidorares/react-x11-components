@@ -484,6 +484,61 @@ test('a custom element’s internals have ARIA, and its form value is submitted'
   ]);
 });
 
+test('a constructor a frame’s window defines constructs in its document, with NewTarget’s prototype as it is then', async () => {
+  // HTML 3.2.3, [HTMLConstructor]; WPT custom-elements/htmlconstructor/
+  // newtarget, enqueue-custom-element-callback-reactions-inside-another-callback
+  const page = await scriptedPage(
+    `<script>
+     var frame = document.createElement('iframe');
+     frame.srcdoc = '';
+     frame.onload = function () {
+       var w = frame.contentWindow;
+       var log = [];
+       class Parent extends w.HTMLElement {
+         connectedCallback() { log.push('begin'); this.firstChild.remove(); log.push('end'); }
+       }
+       class Child extends w.HTMLElement {
+         connectedCallback() { log.push('connected'); }
+         disconnectedCallback() { log.push('disconnected'); }
+       }
+       w.customElements.define('p-a', Parent);
+       w.customElements.define('c-a', Child);
+       var parent = new Parent();
+       parent.appendChild(new Child());
+       w.document.body.appendChild(parent);
+       // a prototype read as the element is made, and one that is no
+       // object leaves the element its interface's
+       var before = true, notObject = false;
+       var later = { later: true };
+       function T() { return Reflect.construct(w.HTMLElement, [], new.target); }
+       var P = new Proxy(T, { get: function (t, n) {
+         if (n !== 'prototype') return t[n];
+         return notObject ? null : before ? {} : later;
+       } });
+       w.customElements.define('t-p', P);
+       before = false;
+       var made = new P();
+       notObject = true;
+       var plain = new P();
+       console.log('out ' + JSON.stringify([log,
+         parent.ownerDocument === w.document,
+         Object.getPrototypeOf(made) === later,
+         Object.getPrototypeOf(plain) === HTMLElement.prototype,
+         plain.localName]));
+     };
+     document.body.appendChild(frame);
+     </script>`,
+  );
+  assert.deepEqual(JSON.parse(await page.until('out')), [
+    ['begin', 'connected', 'disconnected', 'end'],
+    true,
+    true,
+    true,
+    't-p',
+  ]);
+  page.result.unmount();
+});
+
 test('an input’s list is the datalist its list attribute names first in its tree, where list applies', async () => {
   // HTML 4.10.5.3.9; WPT forms/the-input-element/input-list
   const out = await inPage(

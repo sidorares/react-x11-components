@@ -3512,8 +3512,11 @@ HTML 4.13.4).
   document by document in the order each was first associated, not the
   order the documents stand in, and each document in tree order.
 - **Frames.** A frame's window has a registry of its own, which defines,
-  upgrades and constructs in the frame's document. A custom element's
-  callbacks run in whatever document it is connected in.
+  upgrades and constructs in the frame's document, `new` on a class that
+  extends the frame's `HTMLElement` among them. A custom element's
+  callbacks run in whatever document it is connected in. An element takes
+  NewTarget's prototype as it is when the element is made, and keeps its
+  interface's where that is no object.
 - **`innerHTML`.** It upgrades what it makes in a tree of a scoped registry
   at once, connected or not. Under the window's registry, an element is
   upgraded as it is connected, as Chrome has it.

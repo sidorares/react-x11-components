@@ -6273,7 +6273,11 @@ closes a way out a DOM binding opens by accident:
   or `_changed`**, or its custom elements hear nothing of it, and a scoped
   registry's `define()` misses the document. `:defined` is the cascade's
   (`isDefinedElement`), told of an upgrade as a change of `-rx-defined`, an
-  attribute no element has.
+  attribute no element has. A constructor gives its element NewTarget's
+  prototype, which may be no node's, and a node's id is an accessor on
+  `Node.prototype`: **what the facade tells the host of an element once its
+  constructor has run uses the id it read before** (`upgrade`,
+  `constructCustom`).
 - **`moveBefore` is the host's `move` op, which runs no removing or
   insertion steps** (DOM 4.2.3, "move"; `DomHost._moving`): an open popover,
   a modal dialog and a fullscreen element stay in the top layer, a script is
