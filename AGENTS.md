@@ -6366,7 +6366,11 @@ closes a way out a DOM binding opens by accident:
   come to the element: `frameWrite` was not, and an element written into a
   frame was upgraded in the middle of another element's constructor. `:defined` is the cascade's
   (`isDefinedElement`), told of an upgrade as a change of `-rx-defined`, an
-  attribute no element has.
+  attribute no element has. A constructor gives its element NewTarget's
+  prototype, which may be no node's, and a node's id is an accessor on
+  `Node.prototype`: **what the facade tells the host of an element once its
+  constructor has run uses the id it read before** (`upgrade`,
+  `constructCustom`).
 - **A form-associated custom element is told its form owner and its being
   disabled by what they come to, not by what moved them** (`faceWatched`,
   HTML 4.10.17.3 and 4.13.7). HTML resets a control's form owner in the
