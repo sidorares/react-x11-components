@@ -2353,10 +2353,17 @@ one algorithm a host that delegates its focus and a dialog are asked by, and
 `autofocusDelegate` what a popover is: **anything new that picks what takes
 the focus in an element goes through them**, never a selector of what might
 be focusable, which took a hidden `autofocus` textarea and a button in a
-closed dialog. A script's `focus()` of an element in no document does
-nothing, and leaves the focus where it was; nor does one of an element that
-is not being rendered (`_renderedForFocus`), which a `focus()` had put the
-focus on, owed, to wait for a widget that never came. What has no box is
+closed dialog. What the host focuses itself, a press (`pressLanded`) and a
+label's activation (`activateLabel`), asks the view's `focusDelegate`, the
+host's twin of the realm's (`focusDelegateOf`), since a declarative shadow
+root delegates its focus with no script to ask: **a change to what one
+picks goes in the other**. A host that delegates its focus is never the
+focus of a press itself, whatever its own `tabindex`: what in it has the
+focus keeps it, and else its delegate takes it. A script's `focus()` of an
+element in no document does nothing, and leaves the focus where it was;
+nor does one of an element that is not being rendered (`_renderedForFocus`),
+which a `focus()` had put the focus on, owed, to wait for a widget that
+never came. What has no box is
 rendered where it is relevant canvas fallback content — under a canvas
 that has one, in the flat tree, with `display: none` between counting only
 where the canvas's document runs no scripts and the canvas shows its

@@ -12150,6 +12150,17 @@ export function installDom(
     walk(node);
     return out;
   };
+  /** Whether `node` is in `host`'s shadow tree, or a shadow tree in it. */
+  const inShadowTreeOf = (node: Any, host: Any): boolean => {
+    for (let at = node; at;) {
+      const parent = at.parentNode;
+      if (parent instanceof ShadowRoot) {
+        if (parent.host === host) return true;
+        at = parent.host;
+      } else at = parent;
+    }
+    return false;
+  };
   /** HTML 6.6.3, "get the focusable area" of what is not a focusable area
    *  itself: for a host that delegates its focus, what in it has the focus
    *  already, else its focus delegate. */
@@ -14680,8 +14691,15 @@ export function installDom(
     }
     blur(): void {
       const doc = this.ownerDocument ?? document;
-      if (focusedIn(doc) === this) {
-        call('blur', doc === document ? undefined : this._id);
+      const focused = focusedIn(doc);
+      // a host whose root delegates its focus blurs what in its shadow
+      // tree has it, and not a slotted child of its own (HTML 6.6.4, the
+      // unfocusing steps)
+      if (
+        focused === this ||
+        (focused && delegatesFocusOf(this) && inShadowTreeOf(focused, this))
+      ) {
+        call('blur', doc === document ? undefined : focused._id);
         if (pageSession.session.ongoing) {
           pageSession.session.focusChanged = true;
         }
