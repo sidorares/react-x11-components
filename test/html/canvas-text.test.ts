@@ -41,6 +41,29 @@ const near = (a: number, b: number, by: number, what: string): void => {
   assert.ok(Math.abs(a - b) <= by, `${what}: ${a}, within ${by} of ${b}`);
 };
 
+test("a font's rem and rlh are the root's as it is styled now, and its lh is the canvas's line height", async () => {
+  // WPT's 2d.text-root-font-relative-units and parent-style-relative-units:
+  // a root restyled since the last build was read as it had been, and
+  // `lh` was a line height of the font's own
+  const p = await scriptedPage(
+    '<style>html { font-size: 5px; line-height: 7px } #k { font-size: 30px; line-height: 40px }</style>' +
+      '<canvas id="k"></canvas><script>' +
+      'var y = document.getElementById("k").getContext("2d"); var seen = [];' +
+      'var set = function (f) { y.font = f; seen.push(y.font); };' +
+      'set("2rem serif"); set("2em serif"); set("2lh/100 serif"); set("2rlh serif");' +
+      'document.documentElement.style.fontSize = "8px"; set("3rem serif");' +
+      'console.log("out " + JSON.stringify(seen));' +
+      '</script>',
+  );
+  assert.deepEqual(JSON.parse(await p.until('out')), [
+    '10px serif',
+    '60px serif',
+    '80px serif',
+    '14px serif',
+    '24px serif',
+  ]);
+});
+
 test('fillText draws at its anchor, as far as a span in the font says', async () => {
   const p = await scriptedPage(
     '<span id="s" style="font:40px sans-serif">HHH</span><script>' +

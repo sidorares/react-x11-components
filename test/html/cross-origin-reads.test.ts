@@ -1195,6 +1195,37 @@ test('a pattern and a bitmap carry where they came from, and creating one taints
   assert.equal(await seen(logs, 'bitmap'), 'SecurityError');
 });
 
+test("a bitmap of another origin's image taints the bitmaprenderer canvas it is shown on, and leaves for no worker", async () => {
+  // WPT's createImageBitmap-origin (transferFromImageBitmap) and
+  // createImageBitmap-serializable and -transfer (a worker's postMessage)
+  const logs = await withImage(
+    `${OTHER}p.png`,
+    `${READS}
+    const c = document.createElement('canvas');
+    const r = c.getContext('bitmaprenderer');
+    const worker = new Worker(URL.createObjectURL(new Blob(['onmessage = () => {};'])));
+    Promise.all([createImageBitmap(image), createImageBitmap(image), createImageBitmap(c)]).then(([shown, sent, own]) => {
+      r.transferFromImageBitmap(shown);
+      read('shown', () => c.toDataURL());
+      read('posted', () => worker.postMessage(sent));
+      read('moved', () => worker.postMessage(sent, [sent]));
+      read('kept', () => sent.width);
+      r.transferFromImageBitmap(null);
+      read('none', () => c.toDataURL());
+      read('own', () => worker.postMessage(own, [own]));
+      worker.terminate();
+    });
+    `,
+  );
+  assert.equal(await seen(logs, 'shown'), 'SecurityError');
+  assert.equal(await seen(logs, 'posted'), 'DataCloneError');
+  assert.equal(await seen(logs, 'moved'), 'DataCloneError');
+  // turned down before it was given up
+  assert.equal(await seen(logs, 'kept'), 'read');
+  assert.equal(await seen(logs, 'none'), 'read');
+  assert.equal(await seen(logs, 'own'), 'read');
+});
+
 test("setting a style to another origin's pattern taints the canvas, with nothing drawn", async () => {
   const logs = await withImage(
     `${OTHER}p.png`,

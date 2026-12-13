@@ -51,6 +51,7 @@ import {
   sourcePositionOf,
   unendedScript,
 } from '../dom.js';
+import type { ParserCustom } from '../dom.js';
 import { holdAnimationClock, releaseAnimationClock } from '../node.js';
 import type { MediaEventKind } from '../media.js';
 import type { ResourceAsker, ResourceCors } from '../resources.js';
@@ -1501,11 +1502,44 @@ export class ScriptRunner {
     this._parserInserted();
   }
 
+  /**
+   * What constructs the page's custom elements as the parser meets their
+   * start tags (HTML 13.2.6.1, "create an element for the token", "will
+   * execute script"): what the parser made before the tag is told to the
+   * page first, whose microtasks run as its entry ends (the checkpoint
+   * step 3 asks for), then the page's definition constructs the element and
+   * gives it the token's attributes (`__construct`), and once the parser
+   * has put it in the tree it is told as what the parser made, which runs
+   * its `connectedCallback` before anything is put in it.
+   */
+  readonly parserCustom: ParserCustom = {
+    defined: (name, is) => this.host.customDefined(name, is),
+    construct: (name, attribs, parent) => {
+      this._parserInserted(true);
+      // the constructor run, and once the microtasks it queued have run as
+      // its entry ended, what it made checked and given its attributes
+      const constructed = this.engine.call('__construct', [
+        name,
+        Object.entries(attribs),
+        this.host.idOf(parent),
+      ]);
+      if (constructed !== 1) return null;
+      const id = this.engine.call('__constructed', null);
+      return typeof id === 'number' && id ? this.host.elementById(id) : null;
+    },
+    inserted: () => this._parserInserted(true),
+  };
+
   /** What the parser put in the document since it was last asked, told to
    *  the page: its mutation observers and its custom elements. */
-  private _parserInserted(): void {
+  private _parserInserted(now = false): void {
     const made = this.host.parserInserted();
-    if (made) this.engine.call('__mutated', [made.body, made.media]);
+    if (made) {
+      this.engine.call(now ? '__parserInserted' : '__mutated', [
+        made.body,
+        made.media,
+      ]);
+    }
   }
 
   /** The parse ended: the scripts it met, in order, each once the sheets
