@@ -6072,6 +6072,13 @@ closes a way out a DOM binding opens by accident:
   non-configurable data property, so no page puts a setter where the host
   writes; and no entry lets a page's exception out, so the host never reads
   a page's object. An op that answered an object would be a way out.
+- **An op is an entry of `DomHost._ops`**, a function of its own that `_opIn`
+  finds by name. It was one `switch` of 514 cases: past the size V8's
+  optimizing compiler takes, it ran in Maglev and compared an op's name with
+  every case before it, some 100 ns a call where the table's lookup is 35.
+  **Anything new adds an entry, never a branch in `_opIn`**, but for a
+  family of ops a module of its own answers, which `_opIn` hands on by
+  prefix before the table, as WebTransport's and WebSocket's are.
 - **The tree changes are `<Html>`'s once a task.** An op marks the host
   dirty; the outermost entry's end refreshes (`settled`), and an op that
   asks the layout anything flushes first, since it has to answer from the
@@ -6196,6 +6203,24 @@ closes a way out a DOM binding opens by accident:
   `appendChild` over a held `getElementsByTagName` in a document of 6,000
   elements take 57 ms, where a snapshot took 1 and went on answering what the
   tree no longer held.
+- **The global's own members check what they are called on, and its prototypes
+  are immutable** (`globalThisOf`, `brandGlobal`, Web IDL 3.7.6, 3.7.7 and
+  3.7.1). An attribute or an operation of the window's, read through an object
+  made of it, a proxy of it or `document.all`, is a TypeError, and on null or
+  undefined it is the window's. The pass makes each again around the function
+  it was, once the install is over and again as a worker's global gives up the
+  window's, so **anything defined on the global later is not checked**, and
+  anything not configurable is made checked as it is defined (`branded`, as
+  `unforgeable` and `location` are). It runs before `realmGlobals` and
+  `realmGetters` are taken, so a frame's window in the page's realm shares the
+  checked functions, and is a window to them (`windowMethods`), as
+  Contentsquare and Sentry, which take the page's `fetch` from a frame, need.
+  A window proxy hands a getter what it was read for, not its window
+  (`windowProxy`'s `receiver`), or `Object.create(frame.contentWindow)` reads
+  through to the frame's global. `Object.setPrototypeOf`,
+  `Reflect.setPrototypeOf` and the `__proto__` setter refuse to move any
+  object of the global's chain, walked as it is: **the facade moves it with
+  `setPrototypeOwn`**, as `__becomeWorker` does.
 - **A page's stacks are its own frames** (`stacks.ts`). Every task is
   entered from the host, and the runtime wrote every frame into an error's
   `stack`: any page read the user's home directory and the install's
@@ -7849,6 +7874,12 @@ closes a way out a DOM binding opens by accident:
   thread is started from them (`_importScript`, `load` in the thread), so **a
   script a worker's thread loads goes through `script`**, and past `installing` an
   import it did not make is no script, as the specification has it.
+- **What a registration keeps is in its record.** Its navigation preload
+  state and its cookie change subscriptions (`registration.cookies`, Cookie
+  Store API) are saved with it (`_persist`) and read back with it
+  (`_restore`), so another process of the profile has them, and a
+  registration made again for the same scope starts with none: **anything
+  new kept with a registration goes in both.**
 - **An opaque response stays on the host** (`_opaques`, `held`). A realm is told
   status 0 and a number, and `respondWith` and `put` hand the number back, so a
   site that answers a cross-origin `<img>` with `fetch(e.request)`, or caches one,
@@ -8247,6 +8278,25 @@ connection meets that first.
   its track is silent with nothing failing. A node is kept by what it is
   connected to (`inputs`), never by its context, since a page makes one a
   note.
+- **WebCodecs' data is bytes in the page's realm, and a frame's bytes are a
+  resource its clones share** (`webcodecs.ts`): `VideoFrame`, `AudioData`
+  and the chunks validate, lay out, convert and copy themselves there, with
+  nothing of the host but an image's pixels. What a frame is made of is
+  copied tight at its size, whatever layout it came in, so every later step
+  reads one layout; a frame of a buffer is its visible rect. Four things are
+  load-bearing. **A frame of an image asks `videoFrameImage`**, which asks
+  the host's origin-clean answer before it reads a pixel, and the host's
+  `pixels` op refuses another origin's image whatever the realm asks.
+  **Anything new a message carries them by goes through
+  `webCodecsOf`**: `structuredCopy` within the realm, `serializeClone` to a
+  thread (`WC`, with the agent cluster it was posted from, as a module's
+  `J`), and a linked realm's `__message`, whose sender hands its `partsOf`
+  across (`codecsOf`), since the receiver's slots do not know the frame.
+  **A store's clone says so** (`cloningForStorage`, which IndexedDB's
+  `idbClone` sets): `structuredCopy` has no `forStorage` of its own, and a
+  frame no store may keep went into one. And **a frame transferred is
+  closed where every transfer is given up** — `cloneMoving`,
+  `serializeClone`'s list and `deliverInto` — after the copy, never before.
 - **`MediaSource` streams fragmented MP4 to the platform's player, and holds
   a clip of VP9 for it** (`mse.ts`, `feeds.ts`, `clips.ts`). What plays a
   page's media is a player that opens a URL and is handed no bytes, so what a
@@ -11653,7 +11703,12 @@ that document orders as it always did. The rules at a tree's edges —
 place asks, so one that tests the pointer or the focus builds the boxes
 again on a change of it (`Cascade._noteEdge`); and they are compiled as the
 sheets are read, so the cascade's css-select adapter exists before the
-first sheet does.
+first sheet does. **What changes a slot's assignment and no node's place —
+`assign()` — tells the view as a shadow tree attached does** (`assignSlot`),
+or the flat tree drawn is the one before it, its fallback and all; and what
+the parser puts in a host or a shadow tree goes through `_slotsMoved` as a
+script's insertion does (`parserInserted`), or its slots hear no
+`slotchange`.
 
 **A `:has()` in a `:host` compound asks what the host's shadow tree holds**
 (`_hostHas`, Selectors 4, 3.6): `:host:has(> .c)` is a child at the tree's

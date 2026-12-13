@@ -70,6 +70,7 @@ import { installDataTransfer } from './datatransfer.js';
 import { installUIEvents } from './ui-events.js';
 import { installPointers } from './pointers.js';
 import { installEditing } from './editing.js';
+import { installWebCodecs } from './webcodecs.js';
 import { installEncodedTransform } from './encoded-transform.js';
 import { installSmil } from './smil.js';
 import { installPathData } from './path-data.js';
@@ -487,13 +488,14 @@ const INSTALL = `(function () {
   const resourceTiming = (${installResourceTiming.toString()});
   const webgpu = (${installWebGPU.toString()});
   const idbKeys = (${installIdbKeys.toString()});
+  const webcodecs = (${installWebCodecs.toString()});
   const bridge = globalThis.__bridge;
   const named = globalThis.__named === true;
   const worker = globalThis.__worker === true;
   delete globalThis.__bridge;
   delete globalThis.__named;
   delete globalThis.__worker;
-  install(bridge, webgl, raster, streams, transport, socket, media, channels, webrtc, rtcTransports, webaudio, mse, geometry, svgDom, webcrypto, transfers, clipboards, notifying, windowing, serviceWorkers, cacheStorage, uiEvents, pointers, editing, encoded, textTracks, csp, smil, storageManager, pathData, worklets, trustedTypes, sanitizer, resourceTiming, webgpu, idbKeys, named, worker, stackNatives);
+  install(bridge, webgl, raster, streams, transport, socket, media, channels, webrtc, rtcTransports, webaudio, mse, geometry, svgDom, webcrypto, transfers, clipboards, notifying, windowing, serviceWorkers, cacheStorage, uiEvents, pointers, editing, encoded, textTracks, csp, smil, storageManager, pathData, worklets, trustedTypes, sanitizer, resourceTiming, webgpu, idbKeys, webcodecs, named, worker, stackNatives);
 })()`;
 
 /**
@@ -1841,8 +1843,10 @@ export class ScriptEngine {
    * name a script looks up that the window has not got: what a CSV run as a
    * script is, word by word. Nothing here can run a page's code, since a
    * proxy is told from anything else without asking it. Browsers keep a
-   * proxy off the window's own chain by making it immutable; here a page can
-   * put one there, and a polyfill may add to any of it. The window's named
+   * proxy off the window's own chain by making it immutable, and the facade
+   * does (`setPrototypeOwn`), but only against its own realm's builtins: a
+   * same-origin frame's `Object.setPrototypeOf` guards that frame's window
+   * alone, and puts one on this one's. The window's named
    * properties are the facade's proxy, which hears nothing while such a
    * script runs (`namesUnheard`).
    */

@@ -422,3 +422,22 @@ test("a stream posted to another origin's frame hands it its chunks as copies, a
     '[{"n":1,"inner":{"s":"x"},"page":"victim-secret"},"b"] own true hits',
   );
 });
+
+test("a clone tag is one kind's alone: the reader of what crosses a thread has no case twice", async () => {
+  // a tag a second kind takes is read as whichever case comes first, as an
+  // encoded frame was read as a transferred stream when both were 'W'
+  const { readFile } = await import('node:fs/promises');
+  const source = await readFile(
+    new URL('../../src/html/scripts/dom.ts', import.meta.url),
+    'utf8',
+  );
+  const start = source.indexOf('  const remake = (');
+  assert.ok(start > 0, 'no remake in dom.ts');
+  const end = source.indexOf('\n  };\n', start);
+  const cases = [
+    ...source.slice(start, end).matchAll(/^ {8}case '([^']+)':/gm),
+  ].map((m) => m[1]);
+  assert.ok(cases.length > 10, `only ${cases.length} cases found`);
+  const twice = cases.filter((c, i) => cases.indexOf(c) !== i);
+  assert.deepEqual(twice, []);
+});

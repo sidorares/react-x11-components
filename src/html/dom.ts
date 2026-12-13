@@ -527,6 +527,11 @@ export function namespaceIn(parent: AnyNode | null): string | undefined {
  *  it goes, where nothing around it says so (`namespaceOf`). */
 export const MADE_AS_HTML = new WeakSet<Element>();
 
+/** The custom elements whose definitions disable shadow
+ *  (`disabledFeatures`), which take no declarative shadow root the parser
+ *  meets once they are custom (HTML 13.2.6.4.4, "attach a shadow root"). */
+export const SHADOW_DISABLED = new WeakSet<Element>();
+
 /** Whether the parser has made a `<math>` in this process: until it has, no
  *  element the parser made is MathML's (`isMathMLElement`), and nothing
  *  walks up the tree to say so. */
@@ -3819,7 +3824,8 @@ class Handler extends TreeHandler {
       stack.length > MAX_DEPTH ||
       !isElement(host) ||
       SHADOW_ROOTS.has(host) ||
-      !canHostShadow(host)
+      !canHostShadow(host) ||
+      SHADOW_DISABLED.has(host)
     ) {
       return false;
     }
