@@ -1460,6 +1460,36 @@ scriptTest(
 );
 
 scriptTest(
+  'a last remembered size of a box columns took apart is the size it was laid out at, all its fragments',
+  async () => {
+    // csswg-drafts#7598, as WPT's contain-intrinsic-size/auto-010 holds
+    // Chromium to: 50 by 150 in two columns of 100, not the 166 by 100
+    // that takes both pieces in
+    const page = await scriptedPage(
+      `<style>#w{column-width:100px;column-gap:16px;width:max-content;
+      height:100px}#t{width:max-content;height:max-content}
+      #t::before{content:"";display:block;width:50px;height:150px}
+      .a{contain-intrinsic-size:auto 1px}.s{content-visibility:hidden}</style>
+    <div id="w"><div id="t" class="a"></div></div>
+    <script>
+      const t = document.getElementById('t');
+      const frame = () => new Promise((r) =>
+        requestAnimationFrame(() => requestAnimationFrame(r)));
+      (async () => {
+        const out = [t.getClientRects().length];
+        await frame();
+        t.classList.add('s');
+        out.push(t.clientWidth + 'x' + t.clientHeight);
+        console.log('out ' + out.join(' '));
+      })();
+    </script>`,
+    );
+    assert.strictEqual(await page.until('out'), '2 50x150');
+    page.result.unmount();
+  },
+);
+
+scriptTest(
   "a frame's document with no realm of its own remembers its sizes at the page's resize step",
   async () => {
     // its view takes none at a paint, as a document whose scripts run does

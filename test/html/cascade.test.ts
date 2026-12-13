@@ -1152,6 +1152,75 @@ test("a registered angle, number or integer computes a sign() of lengths in the 
   ]);
 });
 
+test('a logical property maps by the writing mode the element comes to, a later !important one and an all among what decides it', async () => {
+  // An author's `writing-mode` was applied again in its place after it was
+  // read ahead, so a logical property after it mapped by it until a later
+  // `!important` one took it back: MathML's user agent sheet holds `<math>`
+  // to `horizontal-tb !important`, and WPT's reset-and-logicial-property
+  // padded its block start on the left
+  const cases: [string, string, string, string, string][] = [
+    [
+      'p{writing-mode:horizontal-tb!important}',
+      'writing-mode:vertical-lr;padding-block-start:9px',
+      'padding-top',
+      'p',
+      '9px',
+    ],
+    [
+      'p{writing-mode:horizontal-tb!important}',
+      'writing-mode:vertical-lr;padding-block-start:9px',
+      'padding-left',
+      'p',
+      '0px',
+    ],
+    [
+      'p{writing-mode:vertical-lr} p.r{all:unset}',
+      'padding-block-start:9px',
+      'padding-top',
+      'p',
+      '9px',
+    ],
+    [
+      'p{all:unset} p.r{writing-mode:vertical-lr}',
+      'padding-block-start:9px',
+      'padding-left',
+      'p',
+      '9px',
+    ],
+    [
+      '',
+      'writing-mode:vertical-lr;padding-block-start:9px',
+      'padding-top',
+      'math',
+      '9px',
+    ],
+    [
+      '',
+      'writing-mode:vertical-lr;padding-block-start:9px',
+      'padding-left',
+      'math',
+      '0px',
+    ],
+  ];
+  const got: string[] = [];
+  for (const [css, style, prop, tag] of cases) {
+    const { node } = await render(
+      `<!doctype html><style>body{font-size:16px;color:#000}${css}</style><${tag} id=t class=r style="${style}">x</${tag}>`,
+    );
+    const el = view(node);
+    got.push(
+      `${tag} ${css} ${style} -> ${el.computedStyle(findById(el.document, 't')!)![prop]}`,
+    );
+    await cleanup();
+  }
+  assert.deepStrictEqual(
+    got,
+    cases.map(
+      ([css, style, , tag, want]) => `${tag} ${css} ${style} -> ${want}`,
+    ),
+  );
+});
+
 test("logical properties are the physical ones of the element's direction", async () => {
   // CSS Logical Properties 1 in the horizontal writing mode: Tailwind 4
   // writes its spacing in them, `px-4` as `padding-inline` and `mx-auto`

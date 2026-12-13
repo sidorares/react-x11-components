@@ -20,7 +20,7 @@ import {
 } from '../../src/html/layout/math-boxes.js';
 import { mathFontScale } from '../../src/html/css/mathml.js';
 import { VALUE_NAMES, parseMathTable } from '../../src/html/math-table.js';
-import { FONTS, boxOf, metric, render, view } from './harness.js';
+import { FONTS, boxOf, findById, metric, render, view } from './harness.js';
 
 afterEach(cleanup);
 
@@ -479,6 +479,34 @@ metric(
       Math.abs(centre(o) - centre(s)) < 0.5,
       `the operator centred ${centre(s) - centre(o)} above the mspace`,
     );
+  },
+);
+
+metric(
+  'a token’s text right to left ends at its content box’s right edge, whether the box is wider than it or narrower',
+  async () => {
+    // its text is a line of its own, which nothing moved to the box's
+    // inline-start: it stayed at the left (WPT's width-height-002 and -005)
+    const { node } = await render(
+      '<math dir=rtl><mtext id=w style="width:200px"><span id=a>X</span></mtext></math>' +
+        '<br><math dir=rtl><mtext id=n style="width:2px"><span id=b>XXXX</span></mtext></math>' +
+        '<br><math><mtext id=l style="width:200px"><span id=c>X</span></mtext></math>',
+    );
+    const el = view(node);
+    const rect = (id: string) => el.elementRect(findById(el.document, id)!)!;
+    for (const [token, text] of [
+      ['w', 'a'],
+      ['n', 'b'],
+    ]) {
+      const t = rect(token);
+      const r = rect(text);
+      assert.ok(
+        Math.abs(r.x + r.width - (t.x + t.width)) < 0.5,
+        `${text} ends at ${r.x + r.width}, ${token} at ${t.x + t.width}`,
+      );
+    }
+    // left to right, at its left edge
+    assert.ok(Math.abs(rect('c').x - rect('l').x) < 0.5);
   },
 );
 

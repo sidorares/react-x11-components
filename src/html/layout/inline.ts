@@ -4732,6 +4732,10 @@ function finishLine(
   // In a quirks-mode document a line with no text and no inline box with
   // an edge across it takes none: its root inline box has no line height
   // (Quirks Mode Standard 3.3), so an image alone on a line is its height.
+  // A ruby column is no atomic to CSS Ruby but the inline boxes the fix-up
+  // made it of, so one that came to nothing holds no line either, as an
+  // empty inline box does not: an empty `<rb>` made one, and what is
+  // positioned in it stood on its baseline (WPT's contain-paint-005)
   const quirky = strut !== null && QUIRK_STRUTS.has(strut);
   const held =
     strut &&
@@ -4739,6 +4743,7 @@ function finishLine(
       open.atomics.some(
         (placed) =>
           placed.box.style.display.startsWith('inline') &&
+          !emptyRubyColumn(placed.box) &&
           (!quirky ||
             placed.box.marginTop !== 0 ||
             placed.box.marginBottom !== 0),
@@ -10863,6 +10868,21 @@ function alignShift(
     default:
       return rtl ? 1 : 0;
   }
+}
+
+/** Whether a box is a ruby column the fix-up made that came to nothing:
+ *  no width, no height and no margins, which an empty ruby's inline boxes
+ *  would have been (`RUBY_COLUMNS`). */
+function emptyRubyColumn(box: Box): boolean {
+  return (
+    RUBY_COLUMNS.has(box) &&
+    box.width === 0 &&
+    box.height === 0 &&
+    box.marginLeft === 0 &&
+    box.marginRight === 0 &&
+    box.marginTop === 0 &&
+    box.marginBottom === 0
+  );
 }
 
 /**

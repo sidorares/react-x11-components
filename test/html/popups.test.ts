@@ -729,6 +729,34 @@ test('an opener that navigates keeps its popup, which reaches its next document'
   assert.equal(s.popups.length, 1, 'the popup stayed');
 });
 
+test("an opener that sets its popup's location to a relative URL sends it where the URL is from the opener, not from the popup's address", async () => {
+  const s = await scene(
+    pressed(`
+      self.w = window.open('${APP}deep/start');
+      addEventListener('message', (e) => {
+        console.log('heard', e.data);
+        // relative to the entry settings object, this page's (HTML 7.2.4),
+        // not to the popup's own address under deep/
+        if (e.data === 'start') w.location.href = 'next';
+      });
+    `),
+    {
+      [`${APP}deep/start`]: page(`opener.postMessage('start', '*');`),
+      [`${APP}next`]: page(`opener.postMessage('next', '*');`),
+      [`${APP}deep/next`]: page(`opener.postMessage('wrong', '*');`),
+    },
+  );
+  await s.press();
+  await s.when(
+    () => s.logs.some((l) => l === 'log: heard next'),
+    'the popup went where the URL is from the opener',
+  );
+  assert.ok(
+    !s.requests.includes(`GET ${APP}deep/next`),
+    'nothing went to the popup-relative address',
+  );
+});
+
 test('another origin reaches what crosses origins and nothing else', async () => {
   const s = await scene(
     pressed(`
