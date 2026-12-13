@@ -64476,6 +64476,15 @@ export function installDom(
       return null;
     }
   });
+  // WebDriver's Generate Test Report (Reporting API 1, 9.1): a report of
+  // type `test`, its body the message, for the document's observers; what
+  // its endpoint is sent is the host's (`DomHost.testReport`)
+  entry('__testReport', () => {
+    const [message, url] = input() ?? [];
+    if (!cspOf) return false;
+    cspOf.queueReport('test', str(url), { message: str(message) });
+    return true;
+  });
   // what the document's policies hold string compilation to now
   entry('__cspPolicy', () => {
     const [said] = input();
