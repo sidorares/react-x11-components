@@ -5393,10 +5393,20 @@ A run of white space made canonical is the browsers' sequence, not the
 reference's (`canonicalSpaceSequence`): a no-break space first, alternating,
 and one last where a line ends or the count is odd. `editing/data` takes
 either, but under `white-space: nowrap`, which keeps the reference's, as
-Chromium does. The reference's sequence held at a split and the browsers'
-does not, so `insertParagraph` makes the end of the block it split canonical
-again: **anything new that splits a canonical run where a line ends does
-the same**, or the block ends in a space that collapses.
+Chromium does. An insertion at a caret leaves a run of no-break spaces as
+it is, where the reference rebalances the whole run first: the selection's
+deletion canonicalizes only a run with a space (0x0020) in it (`inserting`,
+`spaced`), and each insertion rebalances what the browsers do.
+`insertLineBreak` rebalances the text after its `<br>`, and `insertImage` and
+`insertHTML` the text before the element they put in.
+`insertParagraph` canonicalizes either half only where a space in it would
+collapse.
+That rebalancing is one text node's (`rebalanceInText`), as Chromium's is,
+since the reference's walk goes on over an element of no length into the run
+on its other side.
+**Anything new that splits a run, or puts an element in one, at a caret says
+which side it rebalances**, or a half starts or ends in a space that
+collapses.
 
 **A selection is its document's, and a range in a shadow tree of that
 document is one of its ranges** (`Selection._doc`, `_holds`, `selectionOf`,
