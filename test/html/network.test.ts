@@ -717,6 +717,40 @@ test("a frame's request carries the frame's Origin and Referer, and its own orig
   ]);
 });
 
+test("a cookie's name keeps the byte order mark it starts with, which a UTF-8 decoder takes off unless told to keep it", async () => {
+  // WPT's cookiestore/encoding: `\uFEFFcookie=value` came to be `cookie`
+  const jar = new CookieJar();
+  const network = new HtmlNetwork({
+    cookies: jar,
+    fetch: async (url) => ({
+      url,
+      status: 200,
+      statusText: 'OK',
+      redirected: false,
+      // the field as fetch hands it over, a byte a character
+      headers: new Headers({
+        'set-cookie':
+          '\u00ef\u00bb\u00bfcookie=\u00ef\u00bb\u00bfvalue; Path=/',
+      }),
+      body: null,
+    }),
+  });
+  await network.fetcher('https://app.example/')(
+    {
+      url: 'https://app.example/set',
+      method: 'GET',
+      headers: [],
+      body: null,
+      credentials: 'include',
+    },
+    new AbortController().signal,
+  );
+  assert.deepEqual(
+    jar.all().map((c) => [c.name, c.value]),
+    [['\uFEFFcookie', '\uFEFFvalue']],
+  );
+});
+
 test("a page's request is answered from a response kept for another query where its No-Vary-Search says the query does not vary it", async (t) => {
   const seen: string[] = [];
   const server = createServer((req, res) => {

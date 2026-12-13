@@ -444,7 +444,7 @@ scripted(
         "document.cookie = 'sid=forged; Path=/';" +
         'r.push(document.cookie, typeof cookieStore);' +
         "cookieStore.set('store', 'v').then(function () { return cookieStore.get('store'); })" +
-        '.then(function (c) { r.push(c.name + "=" + c.value + " " + c.sameSite + " " + c.path);' +
+        '.then(function (c) { r.push(c.name + "=" + c.value + " " + Object.keys(c).join(","));' +
         "  return cookieStore.getAll(); }).then(function (all) { r.push(all.map(function (c) { return c.name; }).join(',')); " +
         "  return cookieStore.delete('store'); }).then(function () { r.push(document.cookie);" +
         "  document.getElementById('out').textContent = r.join(' | '); });" +
@@ -453,7 +453,7 @@ scripted(
     const text = await until(page, 'out', (t) => t.length > 0);
     assert.equal(
       text,
-      'true | theme=dark | theme=dark; mine=1 | object | store=v strict / | theme,mine,store | theme=dark; mine=1',
+      'true | theme=dark | theme=dark; mine=1 | object | store=v name,value | theme,mine,store | theme=dark; mine=1',
     );
     assert.equal(
       jar.header(url, { http: true, sameSite: true }),
@@ -537,6 +537,61 @@ scripted(
       await until(page, 'out', (t) => t.includes('fromhttp')),
       /done \| CookieChangeEvent true fromhttp=1\/$/,
     );
+  },
+);
+
+scripted(
+  'cookieStore takes its arguments as the API has them: its creation URL, a max age, a default path, a name normalized, a domain in any case, and an item of a name and a value',
+  async () => {
+    // WPT's cookiestore/*_arguments, creation_url, set_maxAge, set_path,
+    // set_domain_parsing and idlharness
+    const jar = new CookieJar();
+    const url = `${ORIGIN}/app/page.html`;
+    const [page] = await pages({
+      url,
+      scripts: { cookies: jar },
+      source:
+        '<p id="out"></p><script>' +
+        'var r = []; function add(x) { r.push(x); }' +
+        'function fails(p) { return p.then(function () { return "ok"; }, function (e) { return e.name; }); }' +
+        // a pushState moves no cookie: the store reads its creation URL
+        "history.pushState({}, '', '/elsewhere/');" +
+        "cookieStore.set({ name: 'a', value: '1', path: '' })" +
+        ".then(function () { return cookieStore.get(' a \t'); })" +
+        '.then(function (c) { add(JSON.stringify(c)); add(document.cookie);' +
+        "  return cookieStore.set({ name: 'm', value: '2', maxAge: 60 }); })" +
+        ".then(function () { return cookieStore.set({ name: 'm', value: '2', maxAge: 0 }); })" +
+        ".then(function () { return cookieStore.get('m'); })" +
+        '.then(function (c) { add(String(c));' +
+        "  return Promise.all([fails(cookieStore.get()), fails(cookieStore.get({})), fails(cookieStore.delete()), fails(cookieStore.set({ name: 'x', value: '1', maxAge: 1, expires: Date.now() + 1000 })), fails(cookieStore.set({ name: '__Host-x', value: '1', path: '' })), fails(cookieStore.set({ name: 'd', value: '1', domain: 'EXAMPLE.test' })), fails(cookieStore.get.call(null, 'a'))]); })" +
+        '.then(function (all) { add(all.join(","));' +
+        "  return cookieStore.set('', 'nameless'); })" +
+        ".then(function () { return cookieStore.delete(''); })" +
+        ".then(function () { return cookieStore.get(''); })" +
+        '.then(function (c) { add(String(c));' +
+        '  var illegal; try { new CookieStore(); illegal = "made"; } catch (e) { illegal = e.name; }' +
+        '  var d = Object.getOwnPropertyDescriptor(window, "cookieStore");' +
+        '  add([illegal, typeof d.get, d.set, Object.getOwnPropertyDescriptor(CookieStore.prototype, "get").enumerable, CookieStore.prototype.get.length, CookieStore.prototype.set.length].join(","));' +
+        "  document.getElementById('out').textContent = r.join(' | '); });" +
+        '</script>',
+    });
+    const text = await until(page, 'out', (t) => t.length > 0);
+    assert.equal(
+      text,
+      [
+        '{"name":"a","value":"1"}',
+        // `document.cookie` reads the address the document is at now
+        '',
+        'null',
+        'TypeError,TypeError,TypeError,TypeError,TypeError,ok,TypeError',
+        'null',
+        'TypeError,function,,true,0,1',
+      ].join(' | '),
+    );
+    // the default path is the creation URL's, and the domain the host's
+    const kept = jar.all();
+    assert.equal(kept.find((c) => c.name === 'a')?.path, '/app');
+    assert.equal(kept.find((c) => c.name === 'd')?.domain, 'example.test');
   },
 );
 

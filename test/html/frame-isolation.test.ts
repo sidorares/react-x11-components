@@ -1705,6 +1705,13 @@ const refusal = (answer: unknown): boolean =>
 test('the host refuses a sandbox what is by origin, whatever the facade asks', () => {
   const box = SANDBOXED(FRAME);
   assert.equal(box.originless, true);
+  // its `cookieStore` as much as its `document.cookie` (Cookie Store API:
+  // an opaque origin's promises reject with a `SecurityError`)
+  assert.ok(refusal(box.bridge('cookie', 'get', FRAME, '')));
+  assert.ok(refusal(box.bridge('cookie', 'list', FRAME, '')));
+  assert.ok(
+    refusal(box.bridge('cookie', 'store', FRAME, '{"name":"a","value":"1"}')),
+  );
   assert.ok(refusal(box.bridge('storage', 'local', 'get', 'x')));
   assert.ok(refusal(box.bridge('storage', 'session', 'get', 'x')));
   assert.equal(box.bridge('storage', 'local', 'allowed'), false);

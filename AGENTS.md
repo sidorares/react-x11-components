@@ -8476,6 +8476,11 @@ connection meets that first.
   task that settles its own write's promise. **Anything new that changes a
   jar's cookies tells its listeners through `_tell`, with what went
   apart**, and a cookie set again as it was is no change.
+  `cookieStore` reads and writes its realm's creation URL
+  (`cookieCreationUrl`), which no `pushState` moves, as `document.cookie`
+  reads the address the document is at now; and a `CookieListItem` is a
+  name and a value and nothing else of the cookie. A sandbox's is refused at
+  the host as its `document.cookie` is.
 - **IndexedDB's API is the realm's, and its records are the host's**
   (`idb-engine.ts`, over `HtmlIndexedDB`: memory for the document, or the
   profile's `indexeddb.sqlite`). The realm keeps the schema, the
