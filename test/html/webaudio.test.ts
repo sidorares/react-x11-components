@@ -196,3 +196,50 @@ test('a node’s processor is made in its worklet’s scope with its options and
     'processorerror',
   ]);
 });
+
+test('what a worklet’s port posts reaches the page made in the page’s realm, and what a scope cannot clone, a function, never leaves it', async () => {
+  // the scope is a context of the host's (`worklet-scope.ts`): a message
+  // crosses as a string and is made again here, so nothing it hands over
+  // is an object of another realm, and an error the host made for it (an
+  // `import()` refused) arrives as one of the page's
+  const r = await said(`
+    const module = (code) =>
+      URL.createObjectURL(new Blob([code], { type: 'application/javascript' }));
+    const ctx = new OfflineAudioContext(1, 128, 8000);
+    await ctx.audioWorklet.addModule(module(\`
+      registerProcessor('leaks', class extends AudioWorkletProcessor {
+        constructor() {
+          super();
+          let refused = 'none';
+          try { this.port.postMessage({ f: () => 1 }); } catch (e) { refused = e.name; }
+          this.port.postMessage({ plain: [1, 'two'], refused });
+          this.port.postMessage(new RangeError('made there'));
+          import('./x.js').catch((e) => this.port.postMessage(e));
+        }
+      });
+    \`));
+    const node = new AudioWorkletNode(ctx, 'leaks');
+    const got = [];
+    await new Promise((go) => {
+      node.port.onmessage = (e) => { got.push(e.data); if (got.length === 3) go(); };
+    });
+    const ours = (v) => v.constructor === Object || v.constructor === RangeError ||
+      v.constructor === TypeError;
+    const reaches = (v) => String(v.constructor.constructor('return typeof process')());
+    out([JSON.stringify(got[0]), ours(got[0]), Array.isArray(got[0].plain),
+      got[1] instanceof RangeError, got[1].message, ours(got[1]), reaches(got[1]),
+      got[2] instanceof TypeError, ours(got[2]), reaches(got[2])]);
+  `);
+  assert.deepEqual(r, [
+    '{"plain":[1,"two"],"refused":"DataCloneError"}',
+    true,
+    true,
+    true,
+    'made there',
+    true,
+    'undefined',
+    true,
+    true,
+    'undefined',
+  ]);
+});
