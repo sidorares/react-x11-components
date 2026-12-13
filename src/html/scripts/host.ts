@@ -4779,6 +4779,54 @@ export class DomHost {
     | null = null;
   /** The page's worklets, made as it first adds a module to one. */
   private _workletsMade: PageWorklets | null = null;
+  /** The document's worklets (`worklet-host.ts`), made as one is first
+   *  asked for. */
+  private _worklets(): PageWorklets {
+    return (this._workletsMade ??= new PageWorklets({
+      fetch: (url, destination, credentials) =>
+        this.workletFetch?.(url, destination, credentials) ??
+        Promise.resolve(null),
+      // what the document's enforced policies let be compiled, which a
+      // worklet's global is held to natively (CSP 3, 4.4)
+      compiles: () => {
+        this.cspScan();
+        const enforced = this.csp.enforced();
+        const allows = (wasm: boolean): boolean =>
+          enforced.every((directives) => {
+            const list = directiveFor(directives, 'script-src');
+            return !list || evalMatches(list, wasm);
+          });
+        return { strings: allows(false), wasm: allows(true) };
+      },
+    }));
+  }
+  /** What a worklet's scope posted, and what it has registered, told to the
+   *  page a task later, after the microtasks its code queued (`__drain`),
+   *  and a processor whose constructor threw, by its port. */
+  private _workletTell(scope: number, failed = -1, message = ''): void {
+    setTimeout(() => {
+      if (this._disposed || !this._workletsMade) return;
+      const { messages, names } = this._workletsMade.drain(scope);
+      const named = JSON.stringify(names);
+      if (
+        !messages.length &&
+        failed < 0 &&
+        this._workletNames.get(scope) === named
+      ) {
+        return;
+      }
+      this._workletNames.set(scope, named);
+      this.entries?.call('__workletMessages', [
+        scope,
+        JSON.stringify(messages),
+        named,
+        failed,
+        message,
+      ]);
+    }, 0);
+  }
+  /** What each worklet's scope was last told the page it has registered. */
+  private readonly _workletNames = new Map<number, string>();
   /** What made this document, where it is `about:blank`: its origin and its
    *  base are that document's (HTML 7.1.1). */
   creator: string | null = null;
@@ -10203,24 +10251,7 @@ export class DomHost {
           credentials: string;
           sampleRate: number;
         };
-        this._workletsMade ??= new PageWorklets({
-          fetch: (url, destination, credentials) =>
-            this.workletFetch?.(url, destination, credentials) ??
-            Promise.resolve(null),
-          // what the document's enforced policies let be compiled, which a
-          // worklet's global is held to natively (CSP 3, 4.4)
-          compiles: () => {
-            this.cspScan();
-            const enforced = this.csp.enforced();
-            const allows = (wasm: boolean): boolean =>
-              enforced.every((directives) => {
-                const list = directiveFor(directives, 'script-src');
-                return !list || evalMatches(list, wasm);
-              });
-            return { strings: allows(false), wasm: allows(true) };
-          },
-        });
-        void this._workletsMade
+        void this._worklets()
           .add(
             Number(ask.scope),
             ask.kind === 'paint' ? 'paint' : 'audio',
@@ -10230,12 +10261,64 @@ export class DomHost {
           )
           .then((added) => {
             if (this._disposed) return;
+            // what its modules posted as they ran, before the promise
+            this._workletTell(Number(ask.scope));
             this.entries?.call('__workletAdded', [
               Number(ask.ask),
               added.status,
               JSON.stringify(added.names),
             ]);
           });
+        return null;
+      },
+    ],
+    // an `AudioWorkletNode`'s processor, made in its worklet's scope as the
+    // node is made (Web Audio 1, 1.32.4.2), and what its constructor threw
+    // the node's `processorerror`, a task later
+    [
+      'workletConstruct',
+      function (op, a, b, c, d) {
+        const ask = JSON.parse(text(a)) as {
+          scope: number;
+          sampleRate: number;
+          port: number;
+          name: string;
+          options: string;
+          frame: number;
+        };
+        const made = this._worklets().construct(
+          Number(ask.scope),
+          Number(ask.sampleRate) || 0,
+          Number(ask.port),
+          String(ask.name),
+          String(ask.options),
+          Number(ask.frame) || 0,
+        );
+        this._workletTell(
+          Number(ask.scope),
+          made.status === 'error' ? Number(ask.port) : -1,
+          made.error,
+        );
+        return null;
+      },
+    ],
+    // a message to a port of an audio worklet's scope, from the page's end
+    [
+      'workletPost',
+      function (op, a, b, c, d) {
+        const ask = JSON.parse(text(a)) as {
+          scope: number;
+          sampleRate: number;
+          port: number;
+          text: string;
+        };
+        this._worklets().post(
+          Number(ask.scope),
+          Number(ask.sampleRate) || 0,
+          Number(ask.port),
+          String(ask.text),
+        );
+        this._workletTell(Number(ask.scope));
         return null;
       },
     ],

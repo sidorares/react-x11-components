@@ -76,6 +76,19 @@ export interface WebAudioDeps {
   /** A value serialized as a message is, a `DataCloneError` for what may
    *  not be (`dom.ts`'s `serializeClone`). */
   serialize?(value: unknown): string;
+  /** A processor made for a node in its worklet's scope, with its options
+   *  serialized and the context's frame: the node's end of the port the
+   *  processor has, and `failed` called where its constructor throws
+   *  (`worklets.ts`). */
+  workletProcessor?(
+    worklet: unknown,
+    name: string,
+    options: string,
+    frame: number,
+    failed: (message: string) => void,
+  ): unknown;
+  /** The page's `ErrorEvent`, which a `processorerror` is. */
+  ErrorEvent?: unknown;
   /** The page's `MessageChannel`, whose port an `AudioWorkletNode` has. */
   MessageChannel?: unknown;
   /** The frame's document a frame window's own constructor is making a
@@ -2658,14 +2671,56 @@ export function installWebAudio(deps: WebAudioDeps): Record<string, unknown> {
           if (p) p.value = value;
         }
       }
-      // what its processor is to be handed is cloned as it is made, and
-      // what cannot be — shared memory, which no realm here may share — is
-      // its constructor's DataCloneError
-      if (o.processorOptions !== undefined) {
-        n.processorOptions = D.serialize?.(o.processorOptions) ?? null;
+      // what its processor is handed — the options it was given, its
+      // counts filled in (Web Audio 1, 1.32.3.1) — is cloned as it is made,
+      // and what cannot be, shared memory, which no realm here may share,
+      // is its constructor's DataCloneError
+      const handed: Any = { numberOfInputs: inputs, numberOfOutputs: outputs };
+      for (const key of [
+        'channelCount',
+        'channelCountMode',
+        'channelInterpretation',
+        'outputChannelCount',
+        'parameterData',
+        'processorOptions',
+      ]) {
+        if (o[key] !== undefined) handed[key] = o[key];
       }
-      const Channel = D.MessageChannel;
-      n.port = Channel ? new Channel().port1 : null;
+      const handedText = D.serialize?.(handed) ?? null;
+      // its processor, made in its worklet's scope, whose port is the other
+      // end of this one's, and what its constructor throws its
+      // `processorerror` (1.32.4.2)
+      const self = this;
+      n.port =
+        handedText === null
+          ? null
+          : D.workletProcessor?.(
+              c.worklet,
+              processor,
+              handedText,
+              floor(timeOf(c) * c.sampleRate + 0.5),
+              (said: string) => {
+                let init: Any = {};
+                try {
+                  init = JSON.parse(said);
+                } catch {}
+                fire(
+                  self,
+                  D.ErrorEvent
+                    ? new D.ErrorEvent('processorerror', {
+                        message: String(init.message ?? ''),
+                        filename: String(init.filename ?? ''),
+                        lineno: Number(init.lineno) || 0,
+                        colno: Number(init.colno) || 0,
+                      })
+                    : new Event('processorerror'),
+                );
+              },
+            );
+      if (!n.port) {
+        const Channel = D.MessageChannel;
+        n.port = Channel ? new Channel().port1 : null;
+      }
     }
     get port(): Any {
       return slotOf(this, 'workletNode').port;

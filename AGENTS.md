@@ -7309,6 +7309,15 @@ closes a way out a DOM binding opens by accident:
   page may have (`_ending`), or a page that starts and ends them in a loop
   has threads without end. **Anything new that ends a thread goes through
   `end`.**
+  **A worker's global is made of the window's by taking away**: what the
+  window has that the worker's global does not is in `WINDOW_ONLY`, and its
+  `on…` handlers are cut to `WORKER_HANDLERS`, since a script tells which
+  global it is in by asking for them (`'onmessage' in self` is how WPT's
+  shared worker scripts know they are no dedicated one's). So **anything new
+  a window defines that is `[Exposed=Window]` joins `WINDOW_ONLY`**, or every
+  worker has it. Its chain is its own interface's prototype, then
+  `WorkerGlobalScope`'s, then `EventTarget`'s, straight from the global,
+  with none of the window's named properties between.
 - **A realm never holds another origin's global, or any object of that
   realm.** The facade runs in the page's realm, so a page can replace all it
   calls: `String`, `Map.prototype.get`, `WeakMap.prototype.get`. An origin
@@ -8381,6 +8390,11 @@ connection meets that first.
   document it was made for (`constructingIn`), and **anything new a context
   is asked checks `live` first**, which closes a context whose document is
   no longer fully active and says so to nobody.
+  An audio worklet's processors are made in its scope (`worklet-scope.ts`),
+  source text that closes over nothing, and the host calls in through its
+  hooks with strings and numbers and reads strings back: **anything new the
+  host asks of a worklet's scope is a hook there**, never a function or an
+  object handed in, whose `constructor.constructor` is the host's.
 - **WebCodecs' data is bytes in the page's realm, and a frame's bytes are a
   resource its clones share** (`webcodecs.ts`): `VideoFrame`, `AudioData`
   and the chunks validate, lay out, convert and copy themselves there, with

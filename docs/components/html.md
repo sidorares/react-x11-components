@@ -2167,8 +2167,16 @@ them, and to another peer the host can reach.
   registered, with a parameter for each descriptor, its value
   `parameterData`'s, and its `processorOptions` cloned as it is made, so
   shared memory is a `DataCloneError`.
-  It is silent, its `port` a channel's whose other end no processor holds. No processor's
-  `process` runs, since nothing renders, and no `paint()` image is drawn,
+  Its processor is made in the worklet's scope as the node is made, handed
+  its options, with a port whose other end is the node's `port`, and the
+  scope's own `port` is the other end of `audioWorklet.port`: messages cross
+  as strings, of the values a scope makes (numbers, strings, objects,
+  arrays, buffers and their views, maps, sets, dates, errors).
+  A constructor that throws, or options the scope cannot make again (a
+  `Blob`), is the node's `processorerror`, an `ErrorEvent` with where an
+  Error was thrown; a thrown string has no place to tell.
+  The node is silent.
+  No processor's `process` runs, since nothing renders, and no `paint()` image is drawn,
   which the cascade reads none of; `CSS.layoutWorklet` and
   `CSS.animationWorklet` are not there, as no browser ships them.
 - **A canvas's text is drawn in the document's fonts**: `fillText`,
@@ -5605,6 +5613,20 @@ a source it cannot play is passed over for the next, and `canPlayType`
 answers `''` for it and `'probably'` for a type it plays that names its
 codecs.
 Where the player cannot say, the container decides, as before.
+
+**A remote file reaches the player through the network's relay**
+(`HtmlNetwork.playerUrl`, `media-relay.ts`), which `resources` hands the
+player in its place: a URL on the loopback server feeds are read from, which
+answers in byte ranges whatever the origin does.
+AVFoundation reads a progressive MP4 a range at a time and plays nothing
+from a server that answers a range with the whole file and a `200`, with
+"Operation Stopped": chrome.dev serves its videos so.
+An origin that answers `206` is passed each range as the player asks it,
+and one that sends the whole file is read once and kept as it arrives, each
+range answered from it, up to 512 MB across every file and let go a minute
+after its last read.
+Each request is the page's, with its cookies, its referrer and
+`Sec-Fetch-Dest: video`.
 
 A `src` the player then fails on — a container it has no reader for, a URL
 that does not answer — is the next source's turn too, as HTML's `<source>`

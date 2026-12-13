@@ -135,6 +135,7 @@ import {
   redirectTainted,
 } from './scripts/fetch-hops.js';
 import { nodeModule } from './scripts/platform.js';
+import { MediaRelay } from './media-relay.js';
 import { lenientFetch, parseFailed, unsendable } from './lenient-http.js';
 import {
   fetchIsRuntimes,
@@ -971,6 +972,53 @@ export class HtmlNetwork {
    * the server takes one (RFC 8441), and HTTP/1.1 where it does not, so a
    * server that speaks HTTP/2 alone is reached.
    */
+  /**
+   * Where the platform's player reads a page's remote video or audio from:
+   * a loopback URL that answers in byte ranges whatever the origin does
+   * (`media-relay.ts`), each request the page's — its cookies, its referrer
+   * and `Sec-Fetch-Dest: video` — or `url` itself where it is no `http:` or
+   * `https:` one. AVFoundation plays nothing from a server that answers a
+   * range with the whole file, which chrome.dev's does.
+   */
+  playerUrl(
+    url: string,
+    page: string,
+    kind: 'video' | 'audio' = 'video',
+  ): Promise<string> {
+    const scheme = schemeOf(url);
+    if (scheme !== 'http' && scheme !== 'https') return Promise.resolve(url);
+    this._mediaRelay ??= new MediaRelay(
+      async (target, range, from, as, signal) => {
+        const response = await this.request(
+          {
+            url: target,
+            method: 'GET',
+            headers: [
+              ...(range ? ([['Range', range]] as [string, string][]) : []),
+              ['Accept-Encoding', 'identity'],
+            ],
+            body: null,
+            stream: true,
+            credentials: 'include',
+            mode: 'no-cors',
+            destination: as,
+            cache: 'no-store',
+          },
+          from,
+          signal,
+        );
+        return {
+          status: response.status,
+          headers: response.headers,
+          chunks: response.chunks ?? single(response.bytes),
+        };
+      },
+    );
+    return this._mediaRelay.url(url, page, kind);
+  }
+
+  private _mediaRelay: MediaRelay | null = null;
+
   webSockets(page: string): HtmlWebSocket {
     if (!this._webSocket) return NO_WEBSOCKET;
     const site = page.split('#')[0];
@@ -3080,10 +3128,11 @@ export class HtmlNetwork {
           ? videoSource(request.url, request.type, page, options.canPlayType)
           : null;
         if (!src) return null;
-        return Promise.resolve(
-          request.kind === 'audio'
-            ? { kind: 'audio', src }
-            : { kind: 'video', src },
+        const kind = request.kind;
+        return this.playerUrl(src, page, kind).then((at) =>
+          kind === 'audio'
+            ? { kind: 'audio', src: at }
+            : { kind: 'video', src: at },
         );
       }
       const kind = request.kind;
@@ -4781,4 +4830,9 @@ export function useHtmlNetwork(
     }),
     [net, address, plays, controller],
   );
+}
+
+/** A body read whole, as the chunks a relay passes on. */
+async function* single(bytes: Uint8Array): AsyncIterable<Uint8Array> {
+  if (bytes.length) yield bytes;
 }

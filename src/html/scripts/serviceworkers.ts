@@ -1524,17 +1524,6 @@ export function installServiceWorkers(
     return true;
   });
 
-  const scope = (label: string): Any => {
-    const fn: Any = function () {
-      throw new TypeError('Illegal constructor');
-    };
-    Object.defineProperty(fn, 'name', { value: label });
-    Object.defineProperty(fn, Symbol.hasInstance, {
-      value: (v: Any) => v === globalThis,
-    });
-    return fn;
-  };
-
   // an interface's operations are enumerable, as Web IDL has them (3.7.7)
   for (const Kind of [
     ServiceWorker,
@@ -1574,7 +1563,6 @@ export function installServiceWorkers(
         registration: registrationOf(service.registration),
       };
       const define = D.define;
-      define('ServiceWorkerGlobalScope', scope('ServiceWorkerGlobalScope'));
       define('ExtendableEvent', ExtendableEvent);
       define('InstallEvent', InstallEvent);
       define('ExtendableMessageEvent', ExtendableMessageEvent);
@@ -1585,8 +1573,18 @@ export function installServiceWorkers(
       define('Clients', Clients);
       define('clients', new Clients(KEY));
       define('NotificationEvent', NotificationEvent);
-      define('registration', self.registration);
-      define('serviceWorker', self.worker);
+      // `[SameObject] readonly attribute`s of the global (Service Workers 1,
+      // 4.1): read, and not written (WPT's `global-serviceworker`)
+      for (const [name, value] of [
+        ['registration', self.registration],
+        ['serviceWorker', self.worker],
+      ] as const) {
+        Object.defineProperty(globalThis, name, {
+          get: () => value,
+          enumerable: true,
+          configurable: true,
+        });
+      }
       define('skipWaiting', function skipWaiting(): Any {
         return ask({ op: 'skipWaiting' }).then(() => undefined);
       });

@@ -21,6 +21,12 @@ export interface WorkletDeps {
   DOMException: unknown;
   /** The document's base URL, which a module's address is parsed against. */
   base(): string;
+  /** A port of the page's whose messages are handed to `post` as they are
+   *  posted, and which is told a message by its `_deliver` (`dom.ts`). */
+  port?(post: (data: unknown) => void): unknown;
+  /** A value as `serializeClone` writes it, and made again. */
+  serialize?(value: unknown): string;
+  deserialize?(text: string): unknown;
 }
 
 export function installWorklets(deps: WorkletDeps) {
@@ -98,25 +104,153 @@ export function installWorklets(deps: WorkletDeps) {
     value: 'Worklet',
     configurable: true,
   });
-  class AudioWorklet extends Worklet {}
+  class AudioWorklet extends Worklet {
+    /** Its port, whose other end is its scope's own `port` (Web Audio 1,
+     *  1.32.1), there before any module is. */
+    get port(): Any {
+      const scope = SCOPES.get(this);
+      if (!scope || scope.kind !== 'audio') {
+        throw new TypeError('Illegal invocation');
+      }
+      return scope.port;
+    }
+  }
   Object.defineProperty(AudioWorklet.prototype, Symbol.toStringTag, {
     value: 'AudioWorklet',
     configurable: true,
   });
 
+  /** Each worklet's scope by its number, which the host tells messages
+   *  by (`messages`). */
+  const BY_ID = new Map<number, Any>();
+  let portSeq = 0;
+  /** A message from the page's end of a port of a scope's to the scope. */
+  const post = (scope: Any, port: number, data: Any): void => {
+    let text: string;
+    try {
+      text = deps.serialize ? deps.serialize(data) : JSON.stringify(data);
+    } catch {
+      return;
+    }
+    host(
+      'workletPost',
+      JSON.stringify({
+        scope: scope.id,
+        sampleRate: scope.sampleRate,
+        port,
+        text,
+      }),
+    );
+  };
+  /** A port of the page's whose other end is a scope's port `id`. */
+  const portTo = (scope: Any, id: number): Any => {
+    const port = deps.port?.((data) => post(scope, id, data)) ?? null;
+    if (port) scope.ports.set(id, port);
+    return port;
+  };
+
   /** A worklet of a kind, with a scope of its own. */
   const make = (kind: 'audio' | 'paint', sampleRate = 0): Any => {
     const worklet =
       kind === 'audio' ? new AudioWorklet(TOKEN) : new Worklet(TOKEN);
-    SCOPES.set(worklet, {
+    const scope: Any = {
       id: (scopes += 1),
       kind,
       sampleRate,
       /** Each name its scope has registered, and a processor's
        *  parameter descriptors. */
       names: new Map<string, Any[]>(),
-    });
+      /** The page's end of each port of the scope's, by its number. */
+      ports: new Map<number, Any>(),
+      /** What a processor whose constructor throws calls, by its port. */
+      failed: new Map<number, (message: string) => void>(),
+      port: null,
+    };
+    SCOPES.set(worklet, scope);
+    BY_ID.set(scope.id, scope);
+    if (kind === 'audio') scope.port = portTo(scope, 0);
     return worklet;
+  };
+
+  /** Names and parameter descriptors as the host writes them, into a
+   *  scope's. */
+  const takeNames = (scope: Any, names: string): void => {
+    try {
+      for (const entry of JSON.parse(names)) {
+        if (typeof entry === 'string') scope.names.set(entry, []);
+        else if (Array.isArray(entry)) {
+          scope.names.set(
+            String(entry[0]),
+            Array.isArray(entry[1]) ? entry[1] : [],
+          );
+        }
+      }
+    } catch {}
+  };
+
+  /**
+   * A processor made for a node in a worklet's scope (Web Audio 1,
+   * 1.32.4.2): the page's end of the port the processor has, its options as
+   * `serializeClone` wrote them, and `failed` called where its constructor
+   * throws.
+   */
+  const processor = (
+    worklet: Any,
+    name: string,
+    options: string,
+    frame: number,
+    failed: (message: string) => void,
+  ): Any => {
+    const scope = SCOPES.get(worklet);
+    if (!scope || scope.kind !== 'audio') return null;
+    const id = (portSeq += 1);
+    const port = portTo(scope, id);
+    scope.failed.set(id, failed);
+    const text = String(options);
+    host(
+      'workletConstruct',
+      JSON.stringify({
+        scope: scope.id,
+        sampleRate: scope.sampleRate,
+        port: id,
+        name,
+        options: text,
+        frame,
+      }),
+    );
+    return port;
+  };
+
+  /** What the host says a scope posted, and has registered, and a
+   *  processor whose constructor threw (`__workletMessages`). */
+  const messages = (
+    id: number,
+    posted: string,
+    names: string,
+    failed: number,
+    message: string,
+  ): void => {
+    const scope = BY_ID.get(id);
+    if (!scope) return;
+    takeNames(scope, names);
+    let list: Any = [];
+    try {
+      list = JSON.parse(posted);
+    } catch {}
+    for (const [port, text] of Array.isArray(list) ? list : []) {
+      const end = scope.ports.get(Number(port));
+      if (!end) continue;
+      let data: Any;
+      try {
+        data = deps.deserialize
+          ? deps.deserialize(String(text))
+          : JSON.parse(text);
+      } catch {
+        continue;
+      }
+      end._deliver(data, []);
+    }
+    if (failed >= 0) scope.failed.get(failed)?.(message);
   };
 
   /** What the host says of an `addModule` (`__workletAdded`). */
@@ -124,17 +258,7 @@ export function installWorklets(deps: WorkletDeps) {
     const waiting = pending.get(ask);
     if (!waiting) return;
     pending.delete(ask);
-    try {
-      for (const entry of JSON.parse(names)) {
-        if (typeof entry === 'string') waiting.scope.names.set(entry, []);
-        else if (Array.isArray(entry)) {
-          waiting.scope.names.set(
-            String(entry[0]),
-            Array.isArray(entry[1]) ? entry[1] : [],
-          );
-        }
-      }
-    } catch {}
+    takeNames(waiting.scope, names);
     if (status === 'ok') waiting.resolve(undefined);
     else if (status === 'syntax') {
       waiting.reject(new SyntaxError("A worklet's module did not compile."));
@@ -162,5 +286,7 @@ export function installWorklets(deps: WorkletDeps) {
     added,
     registered,
     params,
+    processor,
+    messages,
   };
 }

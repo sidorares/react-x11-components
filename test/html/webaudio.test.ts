@@ -378,3 +378,156 @@ test('each node’s channel count, mode and interpretation take what Web Audio l
     script: ['NotSupportedError', 'NotSupportedError'],
   });
 });
+
+test('a node’s processor is made in its worklet’s scope with its options and a port to it, and the scope’s own port is the worklet’s', async () => {
+  // WPT's webaudio audioworkletprocessor-options, processor-construction-port,
+  // audioworklet-registerprocessor-constructor, -registerprocessor-dynamic,
+  // audioworkletglobalscope-creation-time, audioworklet-messageport and
+  // audioworkletnode-onerror (Web Audio 1, 1.32.4.2)
+  const r = await said(`
+    const module = (code) =>
+      URL.createObjectURL(new Blob([code], { type: 'application/javascript' }));
+    const ctx = new OfflineAudioContext(1, 128, 8000);
+    const heard = (port) => new Promise((go) => { port.onmessage = (e) => go(e.data); });
+    const r = [ctx.audioWorklet.port instanceof MessagePort];
+    const told = heard(ctx.audioWorklet.port);
+    await ctx.audioWorklet.addModule(module(\`
+      port.postMessage({ type: 'evaluated', rate: sampleRate });
+      port.onmessage = (e) => port.postMessage(['echo', e.data]);
+      registerProcessor('echo', class extends AudioWorkletProcessor {
+        constructor(options) {
+          super();
+          this.port.postMessage({ options, frame: currentFrame });
+          this.port.onmessage = (e) => {
+            if (e.data === 'register') registerProcessor('later', class extends AudioWorkletProcessor {});
+            this.port.postMessage({ back: e.data, buffer: new Float32Array([1, 2]) });
+          };
+        }
+      });
+      registerProcessor('twice', class extends AudioWorkletProcessor {
+        constructor() {
+          super();
+          let name = 'none';
+          try { new AudioWorkletProcessor(); } catch (e) { name = e.name; }
+          this.port.postMessage(name);
+        }
+      });
+      registerProcessor('throws', class extends AudioWorkletProcessor {
+        constructor() { super(); throw new RangeError('no'); }
+      });
+    \`));
+    r.push(JSON.stringify(await told));
+    const echo = heard(ctx.audioWorklet.port);
+    ctx.audioWorklet.port.postMessage({ a: [1, 'b'] });
+    r.push(JSON.stringify(await echo));
+    const node = new AudioWorkletNode(ctx, 'echo', { processorOptions: { n: 1, list: [0, 1] } });
+    const made = await heard(node.port);
+    r.push(JSON.stringify(made));
+    const back = heard(node.port);
+    node.port.postMessage('register');
+    const reply = await back;
+    r.push(reply.back, reply.buffer instanceof Float32Array, reply.buffer.join(' '));
+    r.push(name(() => new AudioWorkletNode(ctx, 'later')));
+    r.push(await heard(new AudioWorkletNode(ctx, 'twice').port));
+    const throws = new AudioWorkletNode(ctx, 'throws');
+    const error = await new Promise((go) => { throws.onprocessorerror = go; });
+    r.push(error instanceof ErrorEvent, error.message, error.lineno > 0 && error.colno > 0,
+      error.filename.startsWith('blob:'));
+    const blobbed = new AudioWorkletNode(ctx, 'echo', { processorOptions: { blob: new Blob(['x']) } });
+    r.push((await new Promise((go) => { blobbed.onprocessorerror = go; })).type);
+    out(r);
+  `);
+  assert.deepEqual(r, [
+    true,
+    '{"type":"evaluated","rate":8000}',
+    '["echo",{"a":[1,"b"]}]',
+    '{"options":{"numberOfInputs":1,"numberOfOutputs":1,"processorOptions":{"n":1,"list":[0,1]}},"frame":0}',
+    'register',
+    true,
+    '1 2',
+    'none',
+    'TypeError',
+    true,
+    'no',
+    true,
+    true,
+    'processorerror',
+  ]);
+});
+
+test('what a worklet’s port posts reaches the page made in the page’s realm, and what a scope cannot clone, a function, never leaves it', async () => {
+  // the scope is a context of the host's (`worklet-scope.ts`): a message
+  // crosses as a string and is made again here, so nothing it hands over
+  // is an object of another realm, and an error the host made for it (an
+  // `import()` refused) arrives as one of the page's
+  const r = await said(`
+    const module = (code) =>
+      URL.createObjectURL(new Blob([code], { type: 'application/javascript' }));
+    const ctx = new OfflineAudioContext(1, 128, 8000);
+    await ctx.audioWorklet.addModule(module(\`
+      registerProcessor('leaks', class extends AudioWorkletProcessor {
+        constructor() {
+          super();
+          let refused = 'none';
+          try { this.port.postMessage({ f: () => 1 }); } catch (e) { refused = e.name; }
+          this.port.postMessage({ plain: [1, 'two'], refused });
+          this.port.postMessage(new RangeError('made there'));
+          import('./x.js').catch((e) => this.port.postMessage(e));
+        }
+      });
+    \`));
+    const node = new AudioWorkletNode(ctx, 'leaks');
+    const got = [];
+    await new Promise((go) => {
+      node.port.onmessage = (e) => { got.push(e.data); if (got.length === 3) go(); };
+    });
+    const ours = (v) => v.constructor === Object || v.constructor === RangeError ||
+      v.constructor === TypeError;
+    const reaches = (v) => String(v.constructor.constructor('return typeof process')());
+    out([JSON.stringify(got[0]), ours(got[0]), Array.isArray(got[0].plain),
+      got[1] instanceof RangeError, got[1].message, ours(got[1]), reaches(got[1]),
+      got[2] instanceof TypeError, ours(got[2]), reaches(got[2])]);
+  `);
+  assert.deepEqual(r, [
+    '{"plain":[1,"two"],"refused":"DataCloneError"}',
+    true,
+    true,
+    true,
+    'made there',
+    true,
+    'undefined',
+    true,
+    true,
+    'undefined',
+  ]);
+});
+
+test('the host takes a string or a number from a worklet scope’s hook and nothing else, and never coerces an object one answers', async () => {
+  // the scope's own hooks are fixed before any module runs, so this one is
+  // put in from outside, standing in for a hook that ever slipped: what it
+  // answers is no string, and the host never runs its `toString`
+  const vm = await import('node:vm');
+  const { PageWorklets } =
+    await import('../../src/html/scripts/worklet-host.js');
+  const worklets = new PageWorklets({
+    fetch: async () => null,
+    compiles: () => ({ strings: false, wasm: false }),
+  });
+  type Hooked = {
+    _scope(id: number, kind: string, sampleRate: number): { context: object };
+    _hook(scope: object, name: string, args: unknown[]): unknown;
+  };
+  const host = worklets as unknown as Hooked;
+  const scope = host._scope(1, 'audio', 8000);
+  vm.runInContext(
+    `globalThis.coerced = false;
+     globalThis.__answer = () => ({ toString() { coerced = true; return 'ok'; } });
+     globalThis.__said = () => 'said';
+     globalThis.__count = () => 7;`,
+    scope.context as never,
+  );
+  assert.equal(host._hook(scope, '__answer', []), null);
+  assert.equal(vm.runInContext('coerced', scope.context as never), false);
+  assert.equal(host._hook(scope, '__said', []), 'said');
+  assert.equal(host._hook(scope, '__count', []), 7);
+});
