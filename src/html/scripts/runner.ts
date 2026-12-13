@@ -857,9 +857,12 @@ export class ScriptRunner {
       this._link?.parent.host.serviceClient ?? popup?.creatorClient ?? null;
     if (!/^https?:/i.test(this.host.url) && !parent) return;
     const options = this._options;
+    // its creation URL, which a fragment, `pushState` and `replaceState` move
+    // the document's address from and leave it at (Service Workers 1, 4.2.2)
+    const created = this.host.url;
     this.host.serviceClient = registryOf(keeper).attach(
       {
-        url: () => this.host.url,
+        url: () => created,
         origin: () => this.host.origin,
         type: 'window',
         frameType: () =>
