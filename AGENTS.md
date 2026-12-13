@@ -4162,7 +4162,14 @@ column the widest, from each item's words, widths and edges, with no layout of
 it. A probe at no width found the same by laying all of it out: a webmail
 page's body took 44,000 boxes to find, a strip of 2,499 senders among them,
 twice a load. It answers or it turns down, and null is the probe, as a grid, a
-table and an edge that is a percentage of the room are. Three things are
+table and an edge that is a percentage of the room are. **One refusal costs
+everything around it**: a flex box with one item the walk turns down is probed
+whole at no width, its other items with it. A box under size containment is
+its `contain-intrinsic-size` or none (`exactInner`), as `intrinsicWidth` has
+it; turned down, CodeMirror's `contain: size` layers had its scroller probed,
+and every wrapping line of the editor laid out a character a line, four times
+the suite's time. So a refusal is for what no rule here says, never for what
+is merely unusual. Three things are
 load-bearing. **A box no layout has reached has no lines**, and reads as nothing
 (`layoutSerial` 0): a flex box asks about an item before its first layout. So
 is a box a restyle gave other lengths in place (`forgetLayout`) or a block set
