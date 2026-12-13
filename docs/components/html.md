@@ -2252,7 +2252,10 @@ dawnWebGPU()` is one, Dawn's own `webgpu` package (an optional peer, 137 MB
   `AudioDecoder` decodes linear PCM and G.711 in the page, and Opus and
   FLAC on libav.js's thread where libav.js is installed; AAC, MP3 and
   Vorbis are unsupported, as `isConfigSupported` says.
-  `VideoDecoder` and the encoders are not there yet.
+  `VideoDecoder` decodes VP8 and VP9 profiles 0 and 1 at 8 bits on the
+  same thread, to I420, I422 or I444 frames; H.264, HEVC and AV1 are
+  unsupported.
+  The encoders are not there yet.
 - **Media Capabilities answers from what plays and codes here**
   (`src/html/scripts/media-capabilities.ts`), in a window and a worker:
   `decodingInfo()` of a file is what a media element's `canPlayType` says,
