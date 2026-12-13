@@ -19,6 +19,7 @@
 import type { AnyNode, ChildNode, Element, Text } from 'domhandler';
 import type { ComputedStyle } from './css/style.js';
 import {
+  ARIA_DEFAULTS,
   attr,
   flatChildrenOf,
   flatParentOf,
@@ -30,6 +31,13 @@ import {
 } from './dom.js';
 import { focusableElement } from './focus.js';
 import { inputType, optionLabel, selectedOptions } from './form.js';
+
+/** An ARIA attribute as the element has it, or, where it has none, what its
+ *  `ElementInternals` were given for it (HTML 4.13.7.6, a custom element's
+ *  default ARIA semantics). */
+function aria(el: Element, name: string): string | undefined {
+  return attr(el, name) ?? ARIA_DEFAULTS.get(el)?.get(name);
+}
 
 /** What the computation asks of the document it is in. */
 export interface AccessibilitySeams {
@@ -570,7 +578,7 @@ function axParent(el: Element, seams: AccessibilitySeams): Element | null {
 function hidden(el: Element, seams: AccessibilitySeams): boolean {
   if (hiddenFromAll(el, seams)) return true;
   for (let at: Element | null = el; at; at = axParent(at, seams)) {
-    const value = attr(at, 'aria-hidden');
+    const value = aria(at, 'aria-hidden');
     if (value !== undefined && value.trim().toLowerCase() === 'true') {
       return true;
     }
@@ -623,7 +631,7 @@ function ariaName(el: Element, seams: AccessibilitySeams): string {
       );
       if (hasText(text)) return text;
     }
-    const label = attr(el, 'aria-label');
+    const label = aria(el, 'aria-label');
     return hasText(label) ? trimmed(label) : '';
   } finally {
     naming.delete(el);
@@ -634,7 +642,7 @@ function ariaName(el: Element, seams: AccessibilitySeams): string {
  *  can take — a landmark that needs a name only with a name. Null where
  *  none is. */
 function explicitRole(el: Element, seams: AccessibilitySeams): string | null {
-  const value = attr(el, 'role');
+  const value = aria(el, 'role');
   if (value === undefined) return null;
   for (const token of tokens(value)) {
     const role = ROLES.get(token.toLowerCase());
@@ -740,7 +748,7 @@ function scopedBy(
   for (let at = flatParentOf(el as ChildNode); at; at = flatParentOf(at)) {
     const tag = tagOf(at);
     if (tag === 'body') return false;
-    const role = tokens(attr(at, 'role') ?? '')[0]?.toLowerCase();
+    const role = tokens(aria(at, 'role') ?? '')[0]?.toLowerCase();
     if (role && ROLES.has(role)) {
       if (roles.has(ROLES.get(role)!)) return true;
       continue;
@@ -924,7 +932,7 @@ function minimumRole(el: Element, role: string): string {
 
 /** An element's computed role (Core-AAM, "Computed Role"). */
 export function computedRole(el: Element, seams: AccessibilitySeams): string {
-  if (attr(el, 'role') === undefined && inheritsPresentation(el, seams)) {
+  if (aria(el, 'role') === undefined && inheritsPresentation(el, seams)) {
     return 'generic';
   }
   const explicit = ownExplicitRole(el, seams);
@@ -972,7 +980,7 @@ function byId(from: Element, id: string): Element | null {
 
 /** The elements `aria-labelledby` names that there are. */
 function labelledBy(el: Element): Element[] {
-  const value = attr(el, 'aria-labelledby');
+  const value = aria(el, 'aria-labelledby');
   if (value === undefined) return [];
   const out: Element[] = [];
   for (const id of tokens(value)) {
@@ -1082,7 +1090,7 @@ function embeddedValue(
       const find = (node: AnyNode): void => {
         for (const child of flatChildrenOf(node)) {
           if (!isElement(child)) continue;
-          const selected = (attr(child, 'aria-selected') ?? '').trim();
+          const selected = (aria(child, 'aria-selected') ?? '').trim();
           if (
             selected === 'true' &&
             computedRole(child, walk.seams) === 'option'
@@ -1097,9 +1105,9 @@ function embeddedValue(
     return contentOf(walk, el, inner);
   }
   // a range
-  const text = attr(el, 'aria-valuetext');
+  const text = aria(el, 'aria-valuetext');
   if (hasText(text)) return text;
-  const now = attr(el, 'aria-valuenow');
+  const now = aria(el, 'aria-valuenow');
   if (hasText(now)) return trimmed(now);
   if (tag === 'input') return walk.seams.value(el);
   if (tag === 'meter' || tag === 'progress') return attr(el, 'value') ?? '';
@@ -1137,7 +1145,7 @@ function textAlternative(walk: Walk, node: AnyNode, step: Step): string {
     return apart(walk, el, embeddedValue(walk, el, role, step));
   }
   // 2D: aria-label
-  const label = attr(el, 'aria-label');
+  const label = aria(el, 'aria-label');
   if (hasText(label)) return apart(walk, el, trimmed(label));
   // 2E: the host language's own label
   if (!presentational(el, seams)) {
@@ -1271,7 +1279,7 @@ function childText(walk: Walk, child: AnyNode, step: Step): string {
 
 /** The elements an element's `aria-actions` names, or null for none. */
 function actionsOf(el: Element): Set<Element> | null {
-  const value = attr(el, 'aria-actions');
+  const value = aria(el, 'aria-actions');
   if (value === undefined) return null;
   const out = new Set<Element>();
   for (const id of tokens(value)) {
@@ -1283,7 +1291,7 @@ function actionsOf(el: Element): Set<Element> | null {
 
 /** The elements an element's `aria-owns` takes in, in its order. */
 function ownedBy(el: Element, seams: AccessibilitySeams): Element[] {
-  const value = attr(el, 'aria-owns');
+  const value = aria(el, 'aria-owns');
   if (value === undefined) return [];
   const index = indexOf(el);
   const out: Element[] = [];
@@ -1319,7 +1327,7 @@ function labelsText(walk: Walk, el: Element, step: Step): string | null {
     if (!step.revealed && hidden(label, walk.seams)) continue;
     if (walk.visited.has(label)) continue;
     walk.visited.add(label);
-    const own = attr(label, 'aria-label');
+    const own = aria(label, 'aria-label');
     const text = tidy(
       hasText(own) ? own : contentOf(walk, label, { ...step, inName: true }),
     );
@@ -1392,8 +1400,8 @@ function titleOrPlaceholder(el: Element): string | null {
   if (hasText(title)) return title;
   const placeholder = attr(el, 'placeholder');
   if (hasText(placeholder)) return placeholder;
-  const aria = attr(el, 'aria-placeholder');
-  if (hasText(aria)) return aria;
+  const hint = aria(el, 'aria-placeholder');
+  if (hasText(hint)) return hint;
   return null;
 }
 
