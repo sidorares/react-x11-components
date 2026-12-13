@@ -5501,11 +5501,15 @@ const STATEMENT_AT_RULES = new Set(['import', 'namespace']);
  * drawn through a transform is the box around it as it is drawn, as
  * Chrome 158 places against it. Not `single-axis-scroll-container`: a
  * `clip` beside an axis that scrolls is `hidden` to the layout
- * (`settleOverflow`), whatever `getComputedStyle` reads back; nor
- * `gamut-mapping`: a colour outside sRGB is clipped a channel at a time.
+ * (`settleOverflow`), whatever `getComputedStyle` reads back.
+ * `gamut-mapping`: a colour outside the gamut it is drawn in, sRGB or a
+ * canvas's, is mapped into it as CSS Color 4, 13.2 has it (`gamutMap`).
  * A name is read in any case, as Chrome reads it.
  */
-const NAMED_FEATURES = new Set(['anchor-position-follows-transforms']);
+const NAMED_FEATURES = new Set([
+  'anchor-position-follows-transforms',
+  'gamut-mapping',
+]);
 
 /** The words `font-format()` and `font-tech()` take (CSS Fonts 4, 11.1). */
 const FONT_WORDS = new Set([
