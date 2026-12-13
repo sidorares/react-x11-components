@@ -19040,14 +19040,7 @@ export function installDom(
     'clientInformation',
     // its tasks run only while its document is fully active
     'scheduler',
-    // its URLs resolved against its own document (`webSocketOf`)
-    'WebSocket',
   ]);
-  /** A frame window's own `WebSocket`, which resolves its URL against that
-   *  window's document, the current settings object's (WebSockets, the
-   *  constructor's step 2; whatwg/websockets#46): the realm's under it.
-   *  Set with the realm's `WebSocket`, below. */
-  let webSocketOf: ((docOf: () => Any) => Any) | null = null;
   const crossOrigin = (): Any =>
     new DOMException(
       `Blocked a frame with origin "${location.origin}" from accessing a cross-origin frame.`,
@@ -19747,15 +19740,6 @@ export function installDom(
       configurable: true,
       enumerable: false,
     });
-    // and its own `WebSocket`, whose URLs are its document's to resolve
-    if (webSocketOf) {
-      Object.defineProperty(win, 'WebSocket', {
-        value: webSocketOf(() => current),
-        writable: true,
-        configurable: true,
-        enumerable: false,
-      });
-    }
     // a window's own global registry (HTML 4.13.4), for the elements its
     // document makes: a frame defines its names apart from the page, and
     // they upgrade, and are made, in the document it shows
@@ -61268,9 +61252,6 @@ export function installDom(
   // host's (`sockets.ts`, the `ws…` ops and `__ws…` entries). A window's and
   // a worker's alike, and in any context, secure or not.
   {
-    // where it was made through a frame's window this realm made: its URL
-    // is resolved against that window's document (`webSocketOf`)
-    let madeFor: Any = null;
     const trusted = (target: Any, event: Any): void => {
       event.isTrusted = true;
       dispatch(target, event);
@@ -61289,9 +61270,7 @@ export function installDom(
       Blob,
       URL,
       base: () =>
-        workerLocation
-          ? str(workerLocation.href)
-          : str((madeFor ?? document).baseURI),
+        workerLocation ? str(workerLocation.href) : str(document.baseURI),
       fire: trusted,
       base64OfBytes,
       bytesOfBase64,
@@ -61302,31 +61281,6 @@ export function installDom(
     for (const name of Object.getOwnPropertyNames(interfaces)) {
       define(name, interfaces[name]);
     }
-    const Socket = interfaces.WebSocket as Any;
-    webSocketOf = (docOf: () => Any): Any => {
-      const OfWindow = function WebSocket(this: Any, ...args: Any[]): Any {
-        if (!new.target) {
-          throw new TypeError(
-            "Failed to construct 'WebSocket': Please use the 'new' operator, this DOM object constructor cannot be called as a function.",
-          );
-        }
-        const was = madeFor;
-        madeFor = docOf();
-        try {
-          return Reflect.construct(Socket, args, new.target);
-        } finally {
-          madeFor = was;
-        }
-      } as Any;
-      Object.defineProperty(OfWindow, 'length', { value: 1 });
-      Object.setPrototypeOf(OfWindow, Socket);
-      OfWindow.prototype = Object.create(Socket.prototype, {
-        constructor: { value: OfWindow, writable: true, configurable: true },
-      });
-      Object.defineProperty(OfWindow, 'prototype', { writable: false });
-      markNative(OfWindow);
-      return OfWindow;
-    };
   }
 
   // --- Media Source Extensions ---------------------------------------------------

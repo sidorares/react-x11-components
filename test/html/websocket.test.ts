@@ -534,44 +534,6 @@ test("HtmlNetwork sends a URL's credentials as the handshake's Basic authorizati
   assert.ok(!Kept.made.some((m) => m.url.includes('@')));
 });
 
-test("a frame's window has a WebSocket of its own, which resolves its URL against the frame's document and is no function call", async () => {
-  const logs: string[] = [];
-  const frame =
-    '<!doctype html><base href=&quot;https://other.test/dir/&quot;><p>frame';
-  await renderX11(
-    h(Html, {
-      source:
-        `<!doctype html><html><body><iframe srcdoc="${frame}"></iframe><script>` +
-        LOG +
-        'onload = function () {' +
-        '  var F = frames[0].WebSocket, out = [];' +
-        '  var ws = new F("foo"); out.push(ws.url, ws instanceof F, ws.readyState, F === WebSocket, F.length, F.name);' +
-        '  try { new F("ftp://x/"); } catch (e) { out.push(e.name); }' +
-        '  out.push(new WebSocket("foo").url);' +
-        '  try { F("foo"); } catch (e) { out.push(e.name); }' +
-        '  log("frame", out.join(","));' +
-        '};' +
-        '</script></body></html>',
-      partial: false,
-      baseUrl: PAGE,
-      scripts: {
-        webSocket: new FakeSockets(),
-        log: (level: string, text: string) =>
-          void logs.push(`${level}: ${text}`),
-      },
-    }),
-    FONTS ? { width: 200, height: 100, fonts: FONTS } : { backend: 'mock' },
-  );
-  await waitFor(
-    () => logs.some((l) => l.startsWith('log: frame|')),
-    `no frame line in:\n${logs.join('\n')}`,
-  );
-  assert.equal(
-    logs.find((l) => l.startsWith('log: frame|')),
-    'log: frame|wss://other.test/dir/foo,true,0,false,1,WebSocket,SyntaxError,wss://example.test/foo,TypeError',
-  );
-});
-
 runtimeTest(
   'a socket of no origin carries no cookie that keeps to its site',
   async () => {

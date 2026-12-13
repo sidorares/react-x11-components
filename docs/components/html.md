@@ -1690,8 +1690,7 @@ constants, `bufferedAmount`, `protocol`, `extensions`, `binaryType`
 checks what the standard has it check, each a `SyntaxError`: a URL that
 does not parse against the document's base, a scheme but `ws:`, `wss:`,
 `http:` and `https:` (the last two made `ws:` and `wss:`), a fragment, and
-protocols that are no tokens or that repeat, whatever their case (a frame
-window's `WebSocket` parses against its own document's base); an
+protocols that are no tokens or that repeat, whatever their case; an
 option bag, `{ protocols }`, is taken as WPT has it, and its
 `targetAddressSpace` (Local Network Access) is `loopback`, `local` or
 `public`, anything else a `TypeError`, and `HtmlNetwork` fails the
