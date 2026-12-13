@@ -3497,6 +3497,125 @@ test(
   },
 );
 
+test("a shared worker is the page's: a frame's realm connects to the thread the page's made, and a channel the worker hands each realm joins the two", async () => {
+  // WPT's multiple-workers/004 and 008 and SharedWorker_dataUrl: a frame with
+  // a script runs in a realm of its own, which made a thread of its own
+  const src =
+    'var n = 0, ch = new MessageChannel();' +
+    'onconnect = function (e) { n += 1; e.ports[0].postMessage(n, n < 3 ? [ch["port" + n]] : []); };';
+  const url = `data:text/javascript,${encodeURIComponent(src)}`;
+  const frame =
+    `<script>var w = new SharedWorker(${JSON.stringify(url)});` +
+    'w.port.onmessage = function (e) { e.ports[0].postMessage("the frame was " + e.data); };</script>';
+  const { text, logs } = await hostedFrames(
+    '<p id="out"></p><script>' +
+      `var w = new SharedWorker(${JSON.stringify(url)});` +
+      'w.port.onmessage = function (e) { var n = e.data;' +
+      '  e.ports[0].onmessage = function (m) {' +
+      '    document.getElementById("out").textContent = "the page was " + n + ", " + m.data; }; };' +
+      '</script>' +
+      `<iframe srcdoc='${frame}'></iframe>`,
+    {},
+  );
+  assert.equal(
+    await until(
+      () => text('page', 'out'),
+      (t) => t !== '',
+      15000,
+    ),
+    'the page was 1, the frame was 2',
+    logs.join('\n'),
+  );
+});
+
+test(
+  "a shared worker's thread goes on while a realm is connected to it, the one that made it gone, and goes with the last",
+  { timeout: 120_000 },
+  async (t) => {
+    const terminate = t.mock.method(Worker.prototype, 'terminate');
+    const index = new Map();
+    const heard = new Map<string, string[]>();
+    const set = (who: string) => {
+      heard.set(who, []);
+      const workers = new PageWorkers({
+        fetch: async () => {
+          throw new Error('no network');
+        },
+        log: () => {},
+        error: () => {},
+        letGo: () => {},
+        message: (_id, data) => void heard.get(who)!.push(data),
+        sharedWorkers: () => index,
+        userAgent: 'test',
+        language: 'en-US',
+      });
+      t.after(() => workers.dispose());
+      return workers;
+    };
+    const a = set('a');
+    const b = set('b');
+    const init = {
+      url: 'data:text/javascript,shared',
+      type: 'classic' as const,
+      name: 's',
+      origin: new URL(PAGE).origin,
+      source:
+        'var n = 0; onconnect = function (e) { n += 1; e.ports[0].postMessage("conn-" + n); };',
+      secure: true,
+      keySecrets: [],
+      shared: true,
+      sharedOptions: 'o',
+    };
+    // each realm numbers its connections from 1, which the thread tells
+    // apart by the realm they come from
+    const connect = (workers: PageWorkers, id: number, c: number) =>
+      workers.post(id, JSON.stringify({ c, connect: true }));
+    const said = (who: string, n: number) =>
+      heard.get(who)!.some((m) => m.includes(`conn-${n}`));
+    const until = async (done: () => boolean) => {
+      while (!done()) {
+        t.signal.throwIfAborted();
+        await new Promise((resolve) => setTimeout(resolve, 5));
+      }
+    };
+    const ida = a.start(init);
+    const idb = b.start(init);
+    assert.equal(index.size, 1);
+    connect(a, ida, 1);
+    await until(() => said('a', 1));
+    connect(b, idb, 1);
+    await until(() => said('b', 2));
+    // the realm that made it goes, and the thread is still there for b
+    a.dispose();
+    assert.equal(terminate.mock.callCount(), 0);
+    connect(b, idb, 2);
+    await until(() => said('b', 3));
+    assert.deepEqual(
+      heard.get('a')!.map((m) => JSON.parse(m).c),
+      [1],
+    );
+    assert.deepEqual(
+      heard.get('b')!.map((m) => JSON.parse(m).c),
+      [1, 2],
+    );
+    // and goes with the last realm connected to it
+    b.dispose();
+    assert.equal(terminate.mock.callCount(), 1);
+    assert.equal(index.size, 0);
+    // and two opaque origins are not one: each sandbox has a thread of its
+    // own, which the other's realm cannot reach by naming its script
+    const c = set('c');
+    const d = set('d');
+    const idc = c.start({ ...init, origin: 'null' });
+    const idd = d.start({ ...init, origin: 'null' });
+    assert.equal(index.size, 0);
+    connect(c, idc, 1);
+    connect(d, idd, 1);
+    await until(() => said('c', 1) && said('d', 1));
+    assert.ok(!said('d', 2), heard.get('d')!.join('\n'));
+  },
+);
+
 test('a shared worker is one thread for a script and a name, which each SharedWorker connects to through a port of its own', async () => {
   const doc = await hosted(
     '<p id="out"></p><script>' +
@@ -3874,6 +3993,42 @@ test('navigator.platform is the one the user agent names, in a worker as on the 
   assert.equal(
     (await settled(other, 'out', (t) => t !== '', 15000)).split('|')[0],
     'Linux x86_64',
+  );
+});
+
+test("a navigator's members are its interface's, read and not written, on the page, in a frame's window and in a worker", async () => {
+  // WPT's navigator/007 and 008.worker: as own data properties, an
+  // assignment changed what every script read after it
+  const probe =
+    'var was = navigator.userAgent; navigator.userAgent = "x"; navigator.onLine = 7;' +
+    'var threw = (function () { "use strict"; try { navigator.language = "x"; return "no"; } catch (e) { return e.name; } })();' +
+    // the interface's prototype is the window's Navigator's, or what a
+    // WorkerNavigator inherits from
+    'var proto = Object.getPrototypeOf(navigator);' +
+    'while (proto && !Object.prototype.hasOwnProperty.call(proto, "userAgent")) proto = Object.getPrototypeOf(proto);' +
+    'var illegal = (function () { try { return proto.userAgent; } catch (e) { return e.name; } })();' +
+    'var report = [navigator.userAgent === was, navigator.onLine, threw, Object.keys(navigator).length,' +
+    '  !!proto, illegal, typeof navigator.javaEnabled].join(" ");';
+  const doc = await hosted(
+    '<p id="out"></p><iframe id="f"></iframe><script>' +
+      probe +
+      'var got = ["page " + report];' +
+      'var fw = document.getElementById("f").contentWindow;' +
+      'fw.navigator.platform = "y";' +
+      'got.push("frame " + (fw.navigator.platform === navigator.platform) + " " + Object.keys(fw.navigator).length);' +
+      `var w = new Worker(URL.createObjectURL(new Blob([${JSON.stringify(`${probe} postMessage(report);`)}], { type: "application/javascript" })));` +
+      'w.onmessage = function (e) { got.push("worker " + e.data);' +
+      '  document.getElementById("out").textContent = got.join("|"); };' +
+      '</script>',
+  );
+  assert.deepEqual(
+    (await settled(doc, 'out', (t) => t !== '', 15000)).split('|'),
+    [
+      'page true true TypeError 0 true TypeError function',
+      'frame true 0',
+      'worker true true TypeError 0 true TypeError function',
+    ],
+    doc.logs.join('\n'),
   );
 });
 

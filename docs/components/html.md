@@ -2050,6 +2050,9 @@ them, and to another peer the host can reach.
   Its first live audio track is heard while it plays, through core's
   `<audio srcObject>` or an `AudioFrames` sink, on the output `setSinkId`
   chose.
+  `setSinkId` of the output an element plays on already resolves at once,
+  and a document the `speaker-selection` feature is not allowed in is
+  refused at once with a `NotAllowedError` (Audio Output Devices API 2).
 - **A stream's `<video>` the document draws through a filter is painted by
   the document.** A player is a sibling over the document, so a video under
   a `filter`, a mask, a clip path or a turn has none, and a file's shows its
@@ -2289,6 +2292,17 @@ dawnWebGPU()` is one, Dawn's own `webgpu` package (an optional peer, 137 MB
   What libavcodec decodes comes out interleaved (`f32`), as Chromium's
   decoders hand it, and an encoder's `configure()` codes what it holds
   under the configuration before.
+- **`navigator.mediaSession` keeps what a page says it plays, and shows it
+  nowhere** (Media Session, in `src/html/scripts/dom.ts`), a window's
+  alone.
+  `MediaMetadata` and its `ChapterInformation` are the standard's, their
+  artwork frozen and parsed against the realm's base URL in UTF-8.
+  `playbackState`, `setPositionState()` and `setActionHandler()` take what
+  their types take and refuse the rest as the specification has it, and
+  `setMicrophoneActive()`, `setCameraActive()` and `setScreenshareActive()`
+  resolve.
+  No platform's now-playing panel is told, no artwork is fetched, and no
+  action is ever asked of a handler.
 - **Media Capabilities answers from what plays and codes here**
   (`src/html/scripts/media-capabilities.ts`), in a window and a worker:
   `decodingInfo()` of a file is what a media element's `canPlayType` says,
@@ -9596,6 +9610,10 @@ A `<use>` of another document's element, `<use href="/icons.svg#arrow">`, is
 drawn once that document is in: a paint asks for it through `onResource` as
 an image, and its arrival draws the icon, what the symbol names by a `url()`
 found in the sprite (SVG 2, 5.6).
+Only a document of the page's origin, by every address its way went through,
+or one CORS let through, is drawn from: another origin's sprite names
+nothing, as an id the page does not have names nothing, and a redirect from
+the page's origin to another counts as another origin's.
 The document's rules do not reach what such a `<use>` copies.
 A `fill`, a `stroke`, a `clip-path`, a `filter`, a `marker` and a `mask` that
 name another document's element, `fill="url(/paints.svg#g)"`, are drawn the

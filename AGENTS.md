@@ -7263,7 +7263,18 @@ closes a way out a DOM binding opens by accident:
   (`wirePort`): its messages share the thread's one channel tagged with
   the connection, `{ c, d }`, and the first is `{ c, connect }`. **Anything
   new that crosses to a worker goes over that channel**, tagged where it
-  is a shared worker's, or a connection hears another's messages. A port
+  is a shared worker's, or a connection hears another's messages. A shared
+  worker is the page's and not a realm's (`DomShared.sharedWorkers`, by the
+  origin that made it, its script and its name; an opaque origin's is its
+  own): a frame's realm, which has a set of workers of its own, connects to
+  the thread the page's made, and each realm is a number on the thread's
+  channel (`SharedThread`, `sharedUp`), what it posts reaching the thread as
+  `{ r, t }` and what the thread posts to it going back the same way, so
+  two realms' connections and wires never meet. **Anything new the thread
+  sends a realm goes through that realm's side** (`across.send`), never
+  `UP`, which reaches only the realm that made it. The thread runs in the
+  set of the realm that made it and goes with the last realm connected to
+  it, that realm gone first or not (`_disconnect`). A port
   a message transfers there is a wire over the same channel (`wireEnd`,
   `{ q, d }`), and over another realm of the page, its `__wire`: **anything
   new that posts across a thread or a realm hands `serializeClone` what
@@ -9907,9 +9918,16 @@ holds its `SvgDrawing` notes it for the drawing's document, which moves
 `externalGeneration` and makes every inline drawing new. `copyTree` copies the
 element the fragment names, finding what it names by a `url(#…)` or a `<use>`
 among that document's ids first (`foreign`), and `drawnFrom` reads it into the
-raster's key, refusing a raster while it is not in. Two things are
-load-bearing. **Anything new that looks an id up while copying asks `foreign`
-first**, or a sprite's gradient is no paint server. And **an `askImage` whose
+raster's key, refusing a raster while it is not in. Three things are
+load-bearing. **Only a document the page may read is drawn from**
+(`readableDocument`, over `ResourceStore.readable`, which `noteExternalDocument`
+keeps beside each): of its origin by every address its way went through, or
+let through by CORS, as browsers draw one. Another origin's names nothing, and
+a redirect from the page's origin to another is another origin's, so
+**anything new that finds an element of another document asks
+`readableDocument`**. **Anything new that looks an id up while copying asks
+`foreign` first**, or a sprite's gradient is no paint server. And **an
+`askImage` whose
 image landed between the paint and its microtask repaints its box**: another
 box's ask answered at once tells only the boxes it knew of, and the second
 icon a sprite draws stayed empty.
@@ -9925,10 +9943,8 @@ things are load-bearing. **Only a document the page may read is drawn from**
 (`readableDocument`, over `ResourceStore.readable`): of its origin by every
 address its way went through, or let through by CORS, as browsers load one.
 Another origin's names nothing, as an id the page's own document lacks does,
-and a redirect from the page's origin to another is another origin's. So
-**anything new that finds an element of another document for a `url()` asks
-`readableDocument`**, never `externalDocument`, which a `<use>` still asks.
-**What resolves an id in the copy knows the ids the
+and a redirect from the page's origin to another is another origin's, as for
+a `<use>` above. **What resolves an id in the copy knows the ids the
 copy brings in** (`readReferences`' `find` asks `fromData` first): a rule's
 `fill:url(…);` ends in a `;`, which sends it there, and a gradient brought in
 came to its fallback. And **the images a rule masks a drawing's elements by

@@ -642,6 +642,9 @@ export class ScriptRunner {
             // a blob URL this document made, which its workers read as their
             // own (`blobAt`); asked for their own origin alone
             blob: (_id, url) => this._blobOf(url),
+            // one thread for each of the page's shared workers, whichever of
+            // its realms connects
+            sharedWorkers: () => this.host.shared.sharedWorkers,
             get notifications() {
               return _options.notifications;
             },
