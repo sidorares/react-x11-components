@@ -5712,6 +5712,33 @@ each styled all of the page again. Six things are load-bearing:
   new that runs a script element's code from a file raises it too**, or the
   page that script was written for is replaced by what it writes.
 
+**The parser constructs a custom element its page defined as it meets the
+start tag** (`ParserCustom`, HTML 13.2.6.1, "create an element for the
+token", where "will execute script"): the handler asks the runner, which
+tells the page what the parser made before the tag (its observers, and the
+microtask checkpoint the step asks for, since the entry ends), has the
+page's definition run the constructor (`__construct`), then checks what it
+made and gives it the token's attributes (`__constructed`), and once the
+parser has put it in the tree tells it as made in an element queue of its
+own (`__parserInserted`), so its `connectedCallback` runs before anything
+is put in it. Four things are load-bearing. **It constructs only as the
+parse reads on past a script or reads what one writes**
+(`HtmlSource._constructing`): a stream's chunk is read in `<Html>`'s
+render, where no page code may run, and its custom elements are upgraded
+after, as are those of a frame's document, which is parsed whole. **The
+constructor and the check are two entries**, so the microtasks the
+constructor queued run between them, as they do in a browser where the
+stack is empty, and one that gave it an attribute fails the check: so
+**anything that calls `__construct` calls `__constructed`**, which pops the
+element queue the first pushed. **The document's throw-on-dynamic-markup-
+insertion counter is up through both** (`markupInsertionHeld`), so
+neither the constructor nor a reaction writes into the input the parser
+is reading. And **what the constructor put somewhere is taken from there
+before the parser inserts it**, as an insert takes a node (DOM 4.2.3),
+and where it took its intended parent into itself the parser opens it
+and puts it nowhere (`onopentag`): inserted, it would hold a node that
+holds it, and every walk of the tree would go round for good.
+
 **While the parse waits, what it has yet to read is read ahead of it**
 (`speculate.ts`, `HtmlViewNode._speculate`, HTML 13.2.7): a browser's
 preload scanner. From each script the parse waits at, and on into what a
@@ -5903,6 +5930,17 @@ page's own `URL` and `fetch` are UTF-8's whatever the document is in, and so
 is the Navigation API (`navigate()`, a precommit handler's `redirect()`),
 which "parses a URL" where `pushState` encoding-parses: a URL HTML resolves
 is encoding-parsed only where the spec's step says so.
+
+**A page's `URL` and `URLSearchParams` keep their state in slots, and the
+facade reads them there** (`URL_RECORDS`, `PARAMS`, URL Standard 6): a
+URL's query object is made once and kept in step by its `href` and
+`search` setters (`requery`), and its own changes write the URL's query
+(`paramsUpdate`). The urlencoded parser and serializer work on bytes
+(`formParse`, `formSerialize`): a body, a form's query and a page's
+`toString()` all go through them, so **anything new that writes or reads
+`application/x-www-form-urlencoded` calls them**, never a
+`URLSearchParams`'s methods, which a page can replace, and never
+`decodeURIComponent`, which gives up on a malformed escape.
 
 **A reporting endpoint is a URL against its response** (Reporting 3.2,
 `endpointUrl`): a `Reporting-Endpoints` or `Report-To` group written
@@ -7893,6 +7931,19 @@ with `respond(0)` after `close()`, or the reader waits for ever
 it after a change, through `scripts/conformance/testharness.tsx` and a
 list.
 
+**A stream a message transfers goes as the ports of a channel of its own**
+(Streams 9.1, `streamOut` and `streamIn` in `dom.ts`, the cross-realm
+transforms in `streams.ts`): the sending realm pipes it through the near
+end, once the message is serialized, and the far end crosses as any port
+does — made again in this realm by `cloneMoving`, handed to a linked realm
+by `deliverInto`, a wire across a thread or an origin by `serializeClone` —
+listed apart (`q`), as a track's port is, since no message event lists it.
+The ports are this realm's, which no page holds, and are driven past the
+page's methods: a chunk is posted by `portPost` and heard by the port's own
+`_tell`, never an event. So **a new way a message crosses carries a
+stream's ports where it carries a port's**, or a stream posted that way is
+a `DataCloneError`.
+
 - **A page's `CryptoKey` is a sealed string, and that string is the whole
   of the key** (`webcrypto.ts` in the page, `subtle.ts` on the host,
   docs/prd-webcrypto.md). The specification's split is the line between the
@@ -8327,7 +8378,12 @@ connection meets that first.
   through `_storage`, or no other document hears of it. `document.cookie`
   and `cookieStore` are the `cookie` op, which names the document's
   address — **held to the realm's origin in the host**, since a page can
-  set anything the facade reads off a document.
+  set anything the facade reads off a document. A service worker's
+  `cookieStore` is the same op over the jar its network keeps
+  (`HtmlServiceWorkerNetwork.cookies`), asked across its thread and slept
+  on, and held to its registration's origin again by the registry
+  (`ServiceWorkerRegistry._cookie`): **anything new a worker's thread asks of the
+  jar is checked in the page process**, whatever its own host checked.
 - **IndexedDB's API is the realm's, and its records are the host's**
   (`idb-engine.ts`, over `HtmlIndexedDB`: memory for the document, or the
   profile's `indexeddb.sqlite`). The realm keeps the schema, the
@@ -13983,6 +14039,21 @@ release behaviour in the config file.
 
 `bump-minor-pre-major` is what keeps a `feat:` bumping the minor instead of
 jumping to 1.0.0. Stay in 0.x until the API has actually been used.
+
+**The publish checks out the commit release-please tagged, not the one that
+started the run** (`steps.release.outputs.sha`), and refuses to publish a
+`package.json` whose version is not the release's. The two commits differ
+when a release PR is merged while the run for the push before it is still
+going: that run finds the PR merged and makes the release, and its own commit
+carries the old version. v0.62.0 went that way — its run built 0.61.0, npm
+refused it, and the release commit's run found the release made and skipped
+the publish, so a tag stood on GitHub with no package behind it. A release
+left so is published from its tag by hand, through the same workflow, so
+trusted publishing still applies:
+
+```bash
+gh workflow run release-please.yml -f tag=v0.62.0
+```
 
 Two one-time setup steps, neither of which the workflow can do:
 
