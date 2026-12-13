@@ -60,6 +60,11 @@ import {
 } from '../../src/html/scripts/engine.js';
 import { DomHost } from '../../src/html/scripts/host.js';
 import { PageWorkers } from '../../src/html/scripts/workers.js';
+import {
+  closeChannel,
+  openChannel,
+  postChannel,
+} from '../../src/html/scripts/page-channels.js';
 import { HtmlSource } from '../../src/html/dom.js';
 import { webmStream } from '../webm-fixture.js';
 import type { HtmlGLCommand, HtmlWebGL } from '../../src/html/webgl.js';
@@ -5917,6 +5922,98 @@ test("a worker's BroadcastChannels are its page's: each hears what the other pos
     await settled(doc, 'out', (t) => t !== '', 15000),
     'first echo hi https://example.test|second echo hi https://example.test',
     doc.logs.join('\n'),
+  );
+});
+
+test("an opaque worker's channels are told apart in the page process by the worker, never by a token its thread made: two opaque workers, and an opaque realm here with their token, hear none of each other, and a worker of a tuple origin is heard", async (t) => {
+  // every thread loads its own host.ts, whose tokens start again at h1, so
+  // an opaque worker's channel keyed by its thread's token was every other
+  // opaque worker's, and an opaque realm's of this process whose token was
+  // h1: two opaque origins on one channel
+  const ready = new Set<number>();
+  const said = new Set<number>();
+  const reports = new Map<number, string>();
+  const workers = new PageWorkers({
+    fetch: async () => {
+      throw new Error('no network');
+    },
+    log: () => {},
+    error: () => {},
+    letGo: () => {},
+    message: (id, data) => {
+      const text = JSON.parse(data) as string;
+      if (text === 'ready') ready.add(id);
+      else if (text === 'said') said.add(id);
+      else if (text.startsWith('report:')) reports.set(id, text.slice(7));
+    },
+    userAgent: 'test',
+    language: 'en-US',
+  });
+  t.after(() => workers.dispose());
+  // each worker has two channels named x, and the second keeps what it hears
+  // until its own worker's probe, which came the way anything posted before
+  // it did
+  const source =
+    "var a = new BroadcastChannel('x'), b = new BroadcastChannel('x'), heard = [];" +
+    "b.onmessage = function (e) { if (e.data === 'probe') postMessage('report:' + heard.join(',')); else heard.push(e.data); };" +
+    "onmessage = function (e) { if (e.data === 'probe') { a.postMessage('probe'); return; } a.postMessage('from ' + self.name); postMessage('said'); };" +
+    "postMessage('ready');";
+  const start = (name: string, url: string, origin: string) =>
+    workers.start({
+      url,
+      type: 'classic',
+      name,
+      origin,
+      source,
+      secure: true,
+      keySecrets: [],
+    });
+  const opaqueA = start('A', 'data:application/javascript,a', 'null');
+  const opaqueB = start('B', 'data:application/javascript,b', 'null');
+  const site = start('C', new URL('c.js', PAGE).href, new URL(PAGE).origin);
+  // what this process's realms key their channels by: an opaque one by its
+  // host's token, which a first host's is, and a tuple origin by itself
+  const heardHere: string[] = [];
+  const heardSite: string[] = [];
+  const here = { id: 1, tell: (_: number, m: string) => heardHere.push(m) };
+  const page = { id: 2, tell: (_: number, m: string) => heardSite.push(m) };
+  const siteKey = `${new URL(PAGE).origin} x`;
+  openChannel('h1 x', here);
+  openChannel(siteKey, page);
+  t.after(() => {
+    closeChannel('h1 x', here);
+    closeChannel(siteKey, page);
+  });
+  const until = async (done: () => boolean) => {
+    while (!done()) {
+      t.signal.throwIfAborted();
+      await new Promise((resolve) => setTimeout(resolve, 5));
+    }
+  };
+  const all = [opaqueA, opaqueB, site];
+  await until(() => all.every((id) => ready.has(id)));
+  for (const id of all) workers.post(id, JSON.stringify('say'));
+  postChannel('h1 x', here, '"from here"', (fn) => setTimeout(fn, 0));
+  postChannel(siteKey, page, '"from page"', (fn) => setTimeout(fn, 0));
+  await until(() => all.every((id) => said.has(id)));
+  for (const id of all) workers.post(id, JSON.stringify('probe'));
+  await until(() => all.every((id) => reports.has(id)));
+  const sorted = (list: string) => list.split(',').sort().join(',');
+  assert.deepEqual(
+    {
+      A: reports.get(opaqueA),
+      B: reports.get(opaqueB),
+      C: sorted(reports.get(site) ?? ''),
+      here: heardHere,
+      page: heardSite.map((m) => JSON.parse(m) as string),
+    },
+    {
+      A: 'from A',
+      B: 'from B',
+      C: 'from C,from page',
+      here: [],
+      page: ['from C', 'probe'],
+    },
   );
 });
 

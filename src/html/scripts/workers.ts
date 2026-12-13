@@ -216,12 +216,15 @@ export type FromWorker =
   | { kind: 'nested'; op: 'post'; child: number; data: string }
   | { kind: 'nested'; op: 'end'; child: number }
   /** A `BroadcastChannel` of the worker's opened, posted to or closed
-   *  (`HostSeams.broadcast`): every channel of the process is this one's. */
+   *  (`HostSeams.broadcast`): every channel of the process is this one's.
+   *  It opens with the worker's origin, `''` for an opaque one, and its
+   *  name. */
   | {
       kind: 'bc';
       op: 'open' | 'post' | 'close';
       id: number;
-      key: string;
+      origin: string;
+      name: string;
       message: string;
     }
   | TransportAsk
@@ -718,6 +721,12 @@ export class PageWorkers implements PageWorkersLike {
     m: Extract<FromWorker, { kind: 'bc' }>,
   ): void {
     if (m.op === 'open') {
+      // an opaque origin talks to itself alone, and what it is is decided
+      // here, by the worker: a token its thread made is every thread's
+      // first host's
+      const key = m.origin
+        ? `${m.origin} ${m.name}`
+        : `worker:${this._uid}:${id} ${m.name}`;
       const end: ChannelEnd = {
         id: m.id,
         tell: (channel, message) => {
@@ -729,8 +738,8 @@ export class PageWorkers implements PageWorkersLike {
           } satisfies ToWorker);
         },
       };
-      running.channels.set(m.id, { key: m.key, end });
-      openChannel(m.key, end);
+      running.channels.set(m.id, { key, end });
+      openChannel(key, end);
       return;
     }
     const channel = running.channels.get(m.id);

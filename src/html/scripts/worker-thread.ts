@@ -353,9 +353,9 @@ seams.locks = (origin, client, op, id, name, exclusive, flags) => {
  *  process: a worker's meet its page's, and what another posts comes back
  *  as a message (`bc`). A worker whose closing flag is set is no longer
  *  eligible for messaging, so what it posts goes nowhere (HTML 9.5.1). */
-seams.broadcast = (op, id, key, message) => {
+seams.broadcast = (op, id, origin, name, message) => {
   if (op === 'post' && closing) return;
-  tell({ kind: 'bc', op, id, key, message });
+  tell({ kind: 'bc', op, id, origin, name, message });
 };
 
 seams.opfs = (origin, op, a, b, c) => {
