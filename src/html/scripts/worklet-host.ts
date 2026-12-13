@@ -283,12 +283,13 @@ export class PageWorklets {
 
   /** A hook of a scope's called with strings and numbers alone, and
    *  under the timeout a module's evaluation is (`worklet-scope.ts`): what
-   *  it returns, or null where it threw or ran out. */
+   *  it returns where that is a string or a number, or null where it threw,
+   *  ran out or answered anything else. */
   private _hook(
     scope: Scope,
     name: string,
     args: (string | number)[],
-  ): unknown {
+  ): string | number | null {
     try {
       const give = (
         new vm.Script('__args', {
@@ -296,11 +297,16 @@ export class PageWorklets {
         }) as VmScript
       ).runInContext(scope.context) as (...a: (string | number)[]) => void;
       give(...args);
-      return (
+      const said = (
         new vm.Script(`${name}()`, {
           importModuleDynamically: scope.refuse as never,
         }) as VmScript
       ).runInContext(scope.context, { timeout: 2000 });
+      // a string or a number, and nothing else: the callers `String()` what
+      // they are handed, which on an object of the scope's would run its
+      // `toString` in the host's call, so a hook that ever came to answer
+      // one is answered as one that failed
+      return typeof said === 'string' || typeof said === 'number' ? said : null;
     } catch {
       return null;
     }

@@ -457,3 +457,33 @@ test('what a worklet’s port posts reaches the page made in the page’s realm,
     'undefined',
   ]);
 });
+
+test('the host takes a string or a number from a worklet scope’s hook and nothing else, and never coerces an object one answers', async () => {
+  // the scope's own hooks are fixed before any module runs, so this one is
+  // put in from outside, standing in for a hook that ever slipped: what it
+  // answers is no string, and the host never runs its `toString`
+  const vm = await import('node:vm');
+  const { PageWorklets } =
+    await import('../../src/html/scripts/worklet-host.js');
+  const worklets = new PageWorklets({
+    fetch: async () => null,
+    compiles: () => ({ strings: false, wasm: false }),
+  });
+  type Hooked = {
+    _scope(id: number, kind: string, sampleRate: number): { context: object };
+    _hook(scope: object, name: string, args: unknown[]): unknown;
+  };
+  const host = worklets as unknown as Hooked;
+  const scope = host._scope(1, 'audio', 8000);
+  vm.runInContext(
+    `globalThis.coerced = false;
+     globalThis.__answer = () => ({ toString() { coerced = true; return 'ok'; } });
+     globalThis.__said = () => 'said';
+     globalThis.__count = () => 7;`,
+    scope.context as never,
+  );
+  assert.equal(host._hook(scope, '__answer', []), null);
+  assert.equal(vm.runInContext('coerced', scope.context as never), false);
+  assert.equal(host._hook(scope, '__said', []), 'said');
+  assert.equal(host._hook(scope, '__count', []), 7);
+});
