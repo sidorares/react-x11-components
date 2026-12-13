@@ -485,7 +485,7 @@ import type { CspPolicy } from '../csp.js';
 import { PageWorklets } from './worklet-host.js';
 import type { HtmlDocumentCookies } from '../cookies.js';
 import { publicSuffixList, publicSuffixNow } from '../cookies.js';
-import { defaultStorage } from '../storage.js';
+import { MemoryStorageArea, defaultStorage } from '../storage.js';
 import { askCaches } from '../cache-storage.js';
 import type {
   HtmlCacheAnswer,
@@ -497,7 +497,11 @@ import type {
   HtmlServiceWorkers,
 } from '../service-workers.js';
 import type { ServiceClient } from './sw-registry.js';
-import type { HtmlStorage, HtmlStorageChange } from '../storage.js';
+import type {
+  HtmlStorage,
+  HtmlStorageArea,
+  HtmlStorageChange,
+} from '../storage.js';
 import type { HtmlMediaDevices, StreamShown } from '../media-devices.js';
 import type { HtmlWebRTC } from '../rtc.js';
 import type { HtmlWebTransport } from '../transport.js';
@@ -19920,6 +19924,49 @@ export class DomHost {
    * other documents of the origin (12.2.4): a key set to what it holds, one
    * removed that was not there and an area cleared that was empty are none.
    */
+  /** This window's `sessionStorage` areas by origin, where it has its own
+   *  (HTML 12.2.2, a top-level traversable's session storage shed): a
+   *  window a page opened, given a copy of its opener's as it opened. Set
+   *  on the top's host by its window as each document comes in; null where
+   *  the window's are the storage's. */
+  sessionShed: Map<string, HtmlStorageArea> | null = null;
+
+  /** The shed of the window this document is in: its top's. */
+  private _windowShed(): Map<string, HtmlStorageArea> | null {
+    let top: DomHost = this;
+    while (top.frameParent) top = top.frameParent;
+    return top.sessionShed;
+  }
+
+  /** An origin's `sessionStorage` area in this document's window. */
+  private _sessionArea(storage: HtmlStorage, origin: string): HtmlStorageArea {
+    const shed = this._windowShed();
+    if (!shed) return storage.session(origin);
+    let area = shed.get(origin);
+    if (!area) shed.set(origin, (area = new MemoryStorageArea()));
+    return area;
+  }
+
+  /** A copy of this window's `sessionStorage`, for a window it opens with
+   *  an opener (HTML 7.2.2.1, "window open steps": the new top-level
+   *  traversable's session storage is a copy of its opener's): every area
+   *  of a window with its own, else this document's origin's. */
+  copySessionShed(): Map<string, HtmlStorageArea> {
+    const copy = (area: HtmlStorageArea): HtmlStorageArea =>
+      new MemoryStorageArea(
+        area.keys().map((key): [string, string] => [key, area.get(key) ?? '']),
+      );
+    const out = new Map<string, HtmlStorageArea>();
+    const shed = this._windowShed();
+    if (shed) {
+      for (const [origin, area] of shed) out.set(origin, copy(area));
+    } else if (!this.originless) {
+      const origin = this._origin();
+      out.set(origin, copy(this._storageOf().session(origin)));
+    }
+    return out;
+  }
+
   private _storage(
     kind: string,
     op: string,
@@ -19936,8 +19983,11 @@ export class DomHost {
         "Failed to read the 'localStorage' property from 'Window': The document is sandboxed and lacks the 'allow-same-origin' flag.",
       );
     }
+    const shed = kind === 'session' ? this._windowShed() : null;
     const area =
-      kind === 'session' ? storage.session(origin) : storage.local(origin);
+      kind === 'session'
+        ? this._sessionArea(storage, origin)
+        : storage.local(origin);
     const tell = (
       changed: string | null,
       oldValue: string | null,
@@ -19951,6 +20001,7 @@ export class DomHost {
         newValue,
         url: this.url,
         source: this._token,
+        ...(shed && { shed }),
       });
     switch (op) {
       case 'get':
@@ -19995,6 +20046,13 @@ export class DomHost {
     if (this._disposed || change.source === this._token) return;
     if (this.entries?.frozen) return;
     if (change.origin !== this._origin()) return;
+    // a session's change is its window's alone
+    if (
+      change.kind === 'session' &&
+      (change.shed ?? null) !== this._windowShed()
+    ) {
+      return;
+    }
     this.entries?.call('__storage', [
       change.kind,
       change.key,
