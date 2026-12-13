@@ -2033,6 +2033,7 @@ export function makeHtmlHandle(
     paintTiming: () => nodeRef.current?.paintTiming() ?? null,
     contentCandidates: () => nodeRef.current?.contentCandidates() ?? [],
     contentKey: () => nodeRef.current?.contentKey() ?? '',
+    layoutPending: () => nodeRef.current?.layoutPending() ?? false,
     effectiveZoom: (element: Element) =>
       nodeRef.current?.effectiveZoomOf(element) ?? 1,
     pointerElement: () => nodeRef.current?.pointerElement() ?? null,

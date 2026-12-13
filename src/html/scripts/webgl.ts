@@ -551,6 +551,56 @@ export function installWebGL(Event: unknown, host: WebGLHost): WebGLInstall {
     return s;
   };
 
+  /**
+   * What `vertexAttribPointer` and its kin said of an attribute: the array
+   * state, which is the bound vertex array's (WebGL 2, 3.7.10), its own or
+   * the context's default one's, and the current value, which is the
+   * context's (`CURRENT_VERTEX_ATTRIB`). Read back by `getVertexAttrib`.
+   */
+  const attribArrays = new WeakMap<object, Map<number, Any>>();
+  const arrayOf = (gl: Any, index: Any): Any => {
+    const s = own(gl);
+    const owner = s.params.VERTEX_ARRAY_BINDING ?? s;
+    let arrays = attribArrays.get(owner);
+    if (!arrays) attribArrays.set(owner, (arrays = new Map()));
+    const i = Number(index) >>> 0;
+    let a = arrays.get(i);
+    if (!a) {
+      a = {
+        enabled: false,
+        size: 4,
+        stride: 0,
+        type: K.FLOAT,
+        normalized: false,
+        integer: false,
+        divisor: 0,
+        buffer: null,
+        offset: 0,
+      };
+      arrays.set(i, a);
+    }
+    return a;
+  };
+  /** An attribute's current value, as its setter last made it: four
+   *  floats, ints or unsigned ints, and `0, 0, 0, 1` until one is set. */
+  const currentOf = (gl: Any, index: Any): Any => {
+    const s = own(gl);
+    s.current ??= new Map();
+    const i = Number(index) >>> 0;
+    return s.current.get(i) ?? { kind: Float32Array, values: [0, 0, 0, 1] };
+  };
+  /** A vertex attribute's current value set, from four numbers or a list
+   *  of as many as its setter takes, the rest from `0, 0, 0, 1`. */
+  const setCurrent = (gl: Any, index: Any, kind: Any, given: Any[]): void => {
+    const s = own(gl);
+    s.current ??= new Map();
+    const values = [0, 0, 0, 1];
+    for (let i = 0; i < given.length && i < 4; i += 1) {
+      values[i] = Number(given[i]);
+    }
+    s.current.set(Number(index) >>> 0, { kind, values });
+  };
+
   /** The methods both contexts have, WebGL 1's, by what they answer. */
   const methods: Record<string, (this: Any, ...args: Any[]) => Any> = {
     getContextAttributes() {
@@ -584,6 +634,13 @@ export function installWebGL(Event: unknown, host: WebGLHost): WebGLInstall {
           : 'WebGL GLSL ES 1.0 (OpenGL ES GLSL ES 1.0 Chromium)';
       }
       if (name in s.enabled) return s.enabled[name];
+      // the drawing buffer's, as the context was asked to make it, where
+      // no framebuffer of the page's is bound
+      if (!s.params.FRAMEBUFFER_BINDING) {
+        if (name === 'ALPHA_BITS') return s.attributes.alpha ? 8 : 0;
+        if (name === 'DEPTH_BITS') return s.attributes.depth ? 24 : 0;
+        if (name === 'STENCIL_BITS') return s.attributes.stencil ? 8 : 0;
+      }
       if (name in s.params) {
         const v = s.params[name];
         if (name === 'COLOR_WRITEMASK') return v.slice();
@@ -909,12 +966,82 @@ export function installWebGL(Event: unknown, host: WebGLHost): WebGLInstall {
     getFramebufferAttachmentParameter() {
       return null;
     },
-    getVertexAttrib() {
+    getVertexAttrib(index: Any, pname: Any) {
+      if (own(this).lost) return null;
+      if (pname === K.CURRENT_VERTEX_ATTRIB) {
+        const { kind, values } = currentOf(this, index);
+        return new kind(values);
+      }
+      const a = arrayOf(this, index);
+      switch (pname) {
+        case K.VERTEX_ATTRIB_ARRAY_ENABLED:
+          return a.enabled;
+        case K.VERTEX_ATTRIB_ARRAY_SIZE:
+          return a.size;
+        case K.VERTEX_ATTRIB_ARRAY_STRIDE:
+          return a.stride;
+        case K.VERTEX_ATTRIB_ARRAY_TYPE:
+          return a.type;
+        case K.VERTEX_ATTRIB_ARRAY_NORMALIZED:
+          return a.normalized;
+        case K.VERTEX_ATTRIB_ARRAY_BUFFER_BINDING:
+          return a.buffer;
+      }
+      if (own(this).two) {
+        if (pname === K.VERTEX_ATTRIB_ARRAY_INTEGER) return a.integer;
+        if (pname === K.VERTEX_ATTRIB_ARRAY_DIVISOR) return a.divisor;
+      }
       return null;
     },
-    getVertexAttribOffset() {
-      return 0;
+    getVertexAttribOffset(index: Any, pname: Any) {
+      return pname === K.VERTEX_ATTRIB_ARRAY_POINTER
+        ? arrayOf(this, index).offset
+        : 0;
     },
+    vertexAttribPointer(
+      index: Any,
+      size: Any,
+      type: Any,
+      normalized: Any,
+      stride: Any,
+      offset: Any,
+    ) {
+      const a = arrayOf(this, index);
+      a.size = Number(size);
+      a.type = Number(type);
+      a.normalized = !!normalized;
+      a.stride = Number(stride);
+      a.offset = Number(offset);
+      a.integer = false;
+      a.buffer = own(this).params.ARRAY_BUFFER_BINDING ?? null;
+    },
+    enableVertexAttribArray(index: Any) {
+      arrayOf(this, index).enabled = true;
+    },
+    disableVertexAttribArray(index: Any) {
+      arrayOf(this, index).enabled = false;
+    },
+    ...Object.fromEntries(
+      ['1', '2', '3', '4'].flatMap((n) => [
+        [
+          `vertexAttrib${n}f`,
+          function (this: Any, index: Any, ...v: Any[]) {
+            setCurrent(this, index, Float32Array, v.slice(0, Number(n)));
+          },
+        ],
+        [
+          `vertexAttrib${n}fv`,
+          function (this: Any, index: Any, v: Any) {
+            setCurrent(
+              this,
+              index,
+              Float32Array,
+              Array.from(v ?? []).slice(0, Number(n)),
+            );
+          },
+        ],
+      ]),
+    ),
   };
   // what draws, uploads or sets what a draw reads: taken, and nothing done
   for (const name of [
@@ -965,6 +1092,37 @@ export function installWebGL(Event: unknown, host: WebGLHost): WebGLInstall {
 
   /** WebGL 2's own. */
   const methods2: Record<string, (this: Any, ...args: Any[]) => Any> = {
+    vertexAttribIPointer(
+      index: Any,
+      size: Any,
+      type: Any,
+      stride: Any,
+      offset: Any,
+    ) {
+      const a = arrayOf(this, index);
+      a.size = Number(size);
+      a.type = Number(type);
+      a.normalized = false;
+      a.stride = Number(stride);
+      a.offset = Number(offset);
+      a.integer = true;
+      a.buffer = own(this).params.ARRAY_BUFFER_BINDING ?? null;
+    },
+    vertexAttribDivisor(index: Any, divisor: Any) {
+      arrayOf(this, index).divisor = Number(divisor) >>> 0;
+    },
+    vertexAttribI4i(index: Any, ...v: Any[]) {
+      setCurrent(this, index, Int32Array, v);
+    },
+    vertexAttribI4iv(index: Any, v: Any) {
+      setCurrent(this, index, Int32Array, Array.from(v ?? []));
+    },
+    vertexAttribI4ui(index: Any, ...v: Any[]) {
+      setCurrent(this, index, Uint32Array, v);
+    },
+    vertexAttribI4uiv(index: Any, v: Any) {
+      setCurrent(this, index, Uint32Array, Array.from(v ?? []));
+    },
     createQuery() {
       return make(WebGLQuery, ALIVE);
     },

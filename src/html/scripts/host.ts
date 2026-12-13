@@ -1401,6 +1401,9 @@ export interface HandleInternals {
    *  (`HtmlViewNode.contentCandidates`), and a key that moves with it. */
   contentCandidates?(): { el: Element; url: string; size: number }[];
   contentKey?(): string;
+  /** Whether a layout is owed, which the next frame's paint does
+   *  (`HtmlViewNode.layoutPending`); nothing is laid out to answer. */
+  layoutPending?(): boolean;
   /** An element's effective zoom, its zooms multiplied down to it
    *  (`HtmlViewNode.effectiveZoomOf`). */
   effectiveZoom?(element: Element): number;
@@ -6064,6 +6067,10 @@ export class DomHost {
    *  reported, which a frame reports (`lcp`). */
   private _lcpWaiting(): boolean {
     if (!this._lcpOn) return false;
+    // a candidate is something painted, and a layout owed is a paint to
+    // come, which asks again (`painted`): walked now, the boxes are laid
+    // out from a timer while the page is still changing them
+    if (this._handle.layoutPending?.()) return false;
     for (const c of this._lcpWalk()) {
       if (c.size <= this._lcpLargest) continue;
       if (!this._lcpSeen.get(c.el)?.has(c.url)) return true;
@@ -20047,8 +20054,12 @@ export class DomHost {
         ...(shed && { shed }),
       });
     switch (op) {
-      case 'get':
-        return area.get(key);
+      // marked, as `_textDecode`'s is: a value may start with U+0001, which
+      // the bridge reads as a host error
+      case 'get': {
+        const value = area.get(key);
+        return value === null ? null : `=${value}`;
+      }
       case 'set': {
         const old = area.get(key);
         if (!area.set(key, value)) {
@@ -20073,7 +20084,7 @@ export class DomHost {
         tell(null, null, null);
         return null;
       case 'keys':
-        return area.keys().join('\u0000');
+        return JSON.stringify(area.keys());
       default:
         return null;
     }
