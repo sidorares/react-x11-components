@@ -812,11 +812,12 @@ test("a frame's redirect the network follows into a worker's scope is that worke
         </script>`,
       '/in/sw.js': `self.addEventListener('fetch', function (e) {
         if (new URL(e.request.url).pathname !== '/in/page') return;
-        e.respondWith(new Response('<title>the worker ' + e.request.mode + '</title>',
+        e.respondWith(new Response('<title>the worker ' + e.request.mode + ' ' + e.request.referrer + '</title>',
           { headers: { 'content-type': 'text/html' } }));
       });`,
       '/framed': `<!doctype html><p id="out"></p><script>
         var f = document.createElement('iframe');
+        f.referrerPolicy = 'origin';
         f.src = '/away#frag';
         f.onload = function () {
           document.getElementById('out').textContent =
@@ -837,9 +838,11 @@ test("a frame's redirect the network follows into a worker's scope is that worke
   cleanup();
   const asked = site.asked.filter((path) => path === '/in/sw.js').length;
   const page = await show(site.url('/framed'), network, keeper);
+  // referred as its policy says, at the hop the worker hears: the page's
+  // whole address went to the worker, whatever the frame's policy
   assert.equal(
     await page.text('out'),
-    'the worker navigate at /in/page#frag',
+    `the worker navigate ${site.url('/')} at /in/page#frag`,
     page.logs.join('\n'),
   );
   assert.ok(site.asked.includes('/away'));

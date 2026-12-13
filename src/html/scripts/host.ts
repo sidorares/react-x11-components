@@ -3821,6 +3821,25 @@ class WorkerHop {
   constructor(readonly url: string) {}
 }
 
+/** A navigation's referrer at the hop a redirect makes to `url`, worked out
+ *  again from what the hop before came to (Referrer Policy, 8.3), as the
+ *  network works it out at each hop it follows. */
+function rereferred(
+  request: FetchRequest,
+  url: string,
+): Pick<FetchRequest, 'referrer'> {
+  if (request.referrer === undefined) return {};
+  if (request.referrer === null) return { referrer: null };
+  return {
+    referrer: determineReferrer(
+      request.referrer,
+      url,
+      (referrerPolicyOf(request.referrerPolicy ?? '') ||
+        'strict-origin-when-cross-origin') as ReferrerPolicy,
+    ),
+  };
+}
+
 export class DomShared {
   /** A frame's document that went captured its old state for a
    *  cross-document view transition (`vtOutbound`): what the document shown
@@ -23685,7 +23704,13 @@ export class DomHost {
           mode: 'navigate',
           destination: request.destination ?? 'iframe',
           credentials: 'include',
-          referrer: this.url,
+          // what the request was made with, under its policy (Fetch 4.1,
+          // "main fetch", step 7, before a worker hears of it): the
+          // document's whole address went to another origin's worker
+          referrer:
+            request.referrer === undefined
+              ? this.url
+              : (request.referrer ?? ''),
           clientId: this.serviceClient?.id,
         },
         signal,
@@ -23723,7 +23748,7 @@ export class DomHost {
             next.url += request.url.slice(hash);
           }
           return this._navigationFetch(
-            { ...request, ...next },
+            { ...request, ...next, ...rereferred(request, next.url) },
             signal,
             sandbox,
             hops + 1,
@@ -23806,7 +23831,12 @@ export class DomHost {
           : error.url;
       const { nextHop: _hop, ...rest } = request;
       return this._navigationFetch(
-        { ...rest, url, ...(then ? { nextHop: then } : {}) },
+        {
+          ...rest,
+          url,
+          ...rereferred(request, url),
+          ...(then ? { nextHop: then } : {}),
+        },
         signal,
         sandbox,
         hops + 1,
