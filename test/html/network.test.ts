@@ -751,6 +751,53 @@ test("a cookie's name keeps the byte order mark it starts with, which a UTF-8 de
   );
 });
 
+test("a request's site for cookies is the one it says, where its page is a top-level about:blank whose creator's it is", async () => {
+  const jar = new CookieJar();
+  jar.store(
+    'https://app.example/',
+    [
+      'plain=1; Path=/',
+      'lax=1; Path=/; SameSite=Lax',
+      'strict=1; Path=/; SameSite=Strict',
+    ],
+    { http: true, sameSite: true, topLevel: true },
+  );
+  const seen: string[] = [];
+  const network = new HtmlNetwork({
+    cookies: jar,
+    fetch: async (url, init) => {
+      seen.push(init.headers.cookie ?? '-');
+      return {
+        url,
+        status: 200,
+        statusText: 'OK',
+        redirected: false,
+        headers: new Headers(),
+        body: null,
+      };
+    },
+  });
+  const signal = new AbortController().signal;
+  const ask = (site?: string) =>
+    network.fetcher('about:blank')(
+      {
+        url: 'https://app.example/data',
+        method: 'GET',
+        headers: [],
+        body: null,
+        credentials: 'include',
+        client: 'https://app.example/page',
+        ...(site ? { site } : {}),
+      },
+      signal,
+    );
+  // the window's page is `about:blank`, of no site, and its host says its
+  // creator's (`DomHost.top`)
+  await ask();
+  await ask('https://app.example/page');
+  assert.deepEqual(seen, ['plain=1', 'plain=1; lax=1; strict=1']);
+});
+
 test("a frame's navigation sends and sets its own site's cookies, and another site's frame only those SameSite lets go with a nested navigation, at every hop after a cross-site one too", async () => {
   // what `_loadFrame` asks for a frame's document: a navigation, whose
   // credentials mode is `include` (Fetch 4.2), so the jar decides by

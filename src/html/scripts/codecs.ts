@@ -8,8 +8,17 @@
 // code on (`media-codecs.ts`): a WebCodecs codec is opened there with its
 // configuration where a call's is opened with its name.
 
-import { libavAvailable, webAudioDecoder } from '../media-codecs.js';
-import type { WebAudioDecoderLike, WebAudioOutput } from '../media-codecs.js';
+import {
+  libavAvailable,
+  webAudioDecoder,
+  webVideoDecoder,
+} from '../media-codecs.js';
+import type {
+  WebAudioConfig,
+  WebAudioOutput,
+  WebVideoConfig,
+  WebVideoOutput,
+} from '../media-codecs.js';
 import type { BufferClass } from './platform.js';
 
 declare const Buffer: BufferClass;
@@ -23,19 +32,33 @@ const base64Of = (bytes: Uint8Array): string =>
   );
 const bytesOf = (text: string): Uint8Array => Buffer.from(text, 'base64');
 
-/** A codec's config as the realm hands it over, read with no trust: what a
- *  page could have changed is checked again here. */
-function audioConfig(text: string): {
-  codec: 'opus' | 'flac';
-  sampleRate: number;
-  numberOfChannels: number;
-  description: Uint8Array | null;
-} | null {
+/** Any codec the host opens for a page: what it decodes comes back as
+ *  outputs the realm reads. */
+interface HostCodec {
+  open(): Promise<string | null>;
+  decode(data: Uint8Array): Promise<unknown[]>;
+  flush(): Promise<unknown[]>;
+  close(): void;
+}
+
+/** What a page's config says, read with no trust: the realm's JSON is a
+ *  page's to forge, so what the host opens a codec with is checked again
+ *  here, and anything else is no codec. */
+type Opened =
+  | { kind: 'audio-decoder'; config: WebAudioConfig }
+  | { kind: 'video-decoder'; config: WebVideoConfig };
+
+function configOf(text: string): Opened | null {
   let c: Record<string, unknown>;
   try {
     c = JSON.parse(text) as Record<string, unknown>;
   } catch {
     return null;
+  }
+  if (c.kind === 'video-decoder') {
+    return c.codec === 'vp8' || c.codec === 'vp9'
+      ? { kind: 'video-decoder', config: { codec: c.codec } }
+      : null;
   }
   if (c.kind !== 'audio-decoder') return null;
   if (c.codec !== 'opus' && c.codec !== 'flac') return null;
@@ -52,29 +75,50 @@ function audioConfig(text: string): {
     return null;
   }
   return {
-    codec: c.codec,
-    sampleRate,
-    numberOfChannels,
-    description:
-      typeof c.description === 'string' ? bytesOf(c.description) : null,
+    kind: 'audio-decoder',
+    config: {
+      codec: c.codec,
+      sampleRate,
+      numberOfChannels,
+      description:
+        typeof c.description === 'string' ? bytesOf(c.description) : null,
+    },
   };
 }
 
 /** What an output is as the realm reads it. */
-const outputOf = (out: WebAudioOutput, run: number): unknown => ({
-  run,
-  sampleRate: out.sampleRate,
-  planes: out.planes.map((p) =>
-    base64Of(new Uint8Array(p.buffer, p.byteOffset, p.byteLength)),
-  ),
-});
+function outputOf(kind: Opened['kind'], out: unknown, run: number): unknown {
+  if (kind === 'video-decoder') {
+    const picture = out as WebVideoOutput;
+    return {
+      run,
+      format: picture.format,
+      width: picture.width,
+      height: picture.height,
+      layout: picture.layout,
+      data: base64Of(picture.data),
+    };
+  }
+  const audio = out as WebAudioOutput;
+  return {
+    run,
+    sampleRate: audio.sampleRate,
+    planes: audio.planes.map((p) =>
+      base64Of(new Uint8Array(p.buffer, p.byteOffset, p.byteLength)),
+    ),
+  };
+}
 
 export class PageCodecs {
   /** Each codec the page has, by its number, and the work it is doing, one
    *  thing after another. */
   private readonly _codecs = new Map<
     number,
-    { codec: Promise<WebAudioDecoderLike | null>; work: Promise<unknown> }
+    {
+      kind: Opened['kind'];
+      codec: Promise<HostCodec | null>;
+      work: Promise<unknown>;
+    }
   >();
   private _disposed = false;
 
@@ -109,8 +153,9 @@ export class PageCodecs {
     try {
       const c = JSON.parse(text) as Record<string, unknown>;
       if (
-        c.kind === 'audio-decoder' &&
-        (c.codec === 'opus' || c.codec === 'flac')
+        (c.kind === 'audio-decoder' &&
+          (c.codec === 'opus' || c.codec === 'flac')) ||
+        (c.kind === 'video-decoder' && (c.codec === 'vp8' || c.codec === 'vp9'))
       ) {
         supported = await libavAvailable();
       }
@@ -119,21 +164,23 @@ export class PageCodecs {
   }
 
   private _open(id: number, text: string): void {
-    const config = audioConfig(text);
-    if (!config || this._codecs.has(id)) {
+    const opened = configOf(text);
+    if (!opened || this._codecs.has(id)) {
       this._tell(id, 'refused', {
         name: 'NotSupportedError',
         message: 'Unsupported configuration.',
       });
       return;
     }
-    const codec = webAudioDecoder(config);
-    const opened = codec.then(async (made) => {
-      if (!made) return 'libav.js is not installed.';
-      return made.open();
-    });
-    this._codecs.set(id, { codec, work: opened });
-    void opened.then((error) => {
+    const codec: Promise<HostCodec | null> =
+      opened.kind === 'video-decoder'
+        ? webVideoDecoder(opened.config)
+        : webAudioDecoder(opened.config);
+    const ready = codec.then(async (made) =>
+      made ? made.open() : 'libav.js is not installed.',
+    );
+    this._codecs.set(id, { kind: opened.kind, codec, work: ready });
+    void ready.then((error) => {
       if (this._disposed || !this._codecs.has(id)) return;
       if (error) {
         this._close(id);
@@ -151,7 +198,7 @@ export class PageCodecs {
   private _queue(
     id: number,
     run: number,
-    work: (codec: WebAudioDecoderLike) => Promise<WebAudioOutput[]>,
+    work: (codec: HostCodec) => Promise<unknown[]>,
   ): void {
     const held = this._codecs.get(id);
     if (!held) return;
@@ -161,7 +208,9 @@ export class PageCodecs {
       try {
         const outputs = await work(codec);
         if (this._disposed || !this._codecs.has(id)) return;
-        for (const out of outputs) this._tell(id, 'output', outputOf(out, run));
+        for (const out of outputs) {
+          this._tell(id, 'output', outputOf(held.kind, out, run));
+        }
         this._tell(id, 'done', { run });
       } catch (error) {
         if (this._disposed || !this._codecs.has(id)) return;

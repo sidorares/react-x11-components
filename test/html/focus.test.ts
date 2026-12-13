@@ -14,7 +14,14 @@ import {
 import { Button } from 'react-x11';
 import type { DrawnNode, MouseEvent as X11MouseEvent, Rect } from 'react-x11';
 import type { Context2D } from 'react-x11/node';
-import { XK_RETURN, XK_RIGHT, XK_SHIFT_L, XK_SPACE } from 'react-x11/keysyms';
+import {
+  XK_DOWN,
+  XK_ESCAPE,
+  XK_RETURN,
+  XK_RIGHT,
+  XK_SHIFT_L,
+  XK_SPACE,
+} from 'react-x11/keysyms';
 import { Html } from '../../src/index.js';
 import type { HtmlViewNode } from '../../src/html/index.js';
 import {
@@ -1318,5 +1325,39 @@ test('the box a focus told to a page waits in draws nothing to the layers a wind
       true,
     ]);
     page.result.unmount();
+  },
+);
+
+metric(
+  'a customizable drop-down takes the focus, and its keys open and shut its picker',
+  async () => {
+    // A base-select drop-down is drawn by the document, so a stop takes
+    // the focus for it; Enter and Space turn its picker over, an arrow
+    // opens it and Escape shuts it, as Chrome 158's keys do
+    const { el, focused } = await renderBetween(
+      '<style>.b,.b::picker(select){appearance:base-select}</style>' +
+        '<select class="b" id="d"><option id="oa">Apple</option>' +
+        '<option>Banana</option></select>',
+    );
+    const open = () => {
+      try {
+        return !!boxOf(el, 'oa');
+      } catch {
+        return false;
+      }
+    };
+    await tabs(2, focused);
+    assert.strictEqual(focused(), 'd');
+    await userEvent.key(XK_RETURN);
+    assert.ok(open(), 'Enter opens it');
+    await userEvent.key(XK_SPACE);
+    assert.ok(!open(), 'Space shuts it');
+    await userEvent.key(XK_DOWN);
+    assert.ok(open(), 'an arrow opens it');
+    await userEvent.key(XK_DOWN);
+    assert.ok(open(), 'and keeps it open');
+    await userEvent.key(XK_ESCAPE);
+    assert.ok(!open(), 'Escape shuts it');
+    assert.strictEqual(focused(), 'd', 'and the focus stays');
   },
 );
