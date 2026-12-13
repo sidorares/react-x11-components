@@ -38,6 +38,7 @@ import type { installDataChannels } from './datachannel.js';
 import type { installMediaStreams } from './mediastream.js';
 import type { installWebAudio } from './webaudio.js';
 import type { installMse } from './mse.js';
+import type { installMediaCapabilities } from './media-capabilities.js';
 import type { installWebRTC } from './webrtc.js';
 import type { installRtcTransports } from './rtc-transports.js';
 import type { installWebGL } from './webgl.js';
@@ -123,6 +124,7 @@ export function installDom(
   resourceTimingApi: typeof installResourceTiming,
   webgpuApi: typeof installWebGPU,
   idbKeysApi: typeof installIdbKeys,
+  mediaCapabilitiesApi: typeof installMediaCapabilities,
   namedAccess: boolean,
   inWorker: boolean,
   /** Marks what `lockStacks` made that a page can reach as a built-in's,
@@ -62991,6 +62993,66 @@ export function installDom(
     define(name, MSE.interfaces[name]);
   }
 
+  /** Places `navigator.mediaCapabilities` where the navigator's interface
+   *  is now (below). */
+  let placeMediaCapabilities = (): void => {};
+
+  // --- Media Capabilities ----------------------------------------------------------
+  //
+  // `navigator.mediaCapabilities` (`media-capabilities.ts`): whether what a
+  // page would play or code plays or codes here, asked of what plays and
+  // codes it. A window's and a worker's (`[Exposed=(Window,Worker)]`).
+  {
+    const made = mediaCapabilitiesApi({
+      DOMException,
+      secure: () => call('secureContext') === true,
+      canPlay: (type: string) => String(call('canPlayType', type) ?? ''),
+      mediaSource: (type: string) => call('mseSupports', type) === true,
+      rtc: (kind: string, side: string) => {
+        const text = call('rtcCapabilities', kind, side);
+        if (typeof text !== 'string') return [];
+        try {
+          const codecs = JSON.parse(text).codecs;
+          return Array.isArray(codecs)
+            ? codecs.map((c: Any) => String(c?.mimeType))
+            : [];
+        } catch {
+          return [];
+        }
+      },
+    });
+    define('MediaCapabilities', made.MediaCapabilities);
+    markNative(made.MediaCapabilities);
+    const capabilities = new WeakMap<object, Any>();
+    const get = function (this: Any) {
+      if (!NAVIGATOR_DOCS.has(this)) throw new TypeError('Illegal invocation');
+      let c = capabilities.get(this);
+      if (!c) {
+        c = made.make();
+        capabilities.set(this, c);
+      }
+      return c;
+    };
+    Object.defineProperty(get, 'name', { value: 'get mediaCapabilities' });
+    // one a navigator (`[SameObject]`), on the prototype the navigator has
+    // now: `Navigator`'s, and a worker's `WorkerNavigator`'s once it has one
+    placeMediaCapabilities = () => {
+      const proto = Object.getPrototypeOf(navigator);
+      for (const on of [navigator, proto]) delete (on as Any).mediaCapabilities;
+      const parent = Object.getPrototypeOf(proto);
+      if (parent && parent !== Object.prototype) {
+        delete parent.mediaCapabilities;
+      }
+      const target = proto === Object.prototype ? navigator : proto;
+      Object.defineProperty(target, 'mediaCapabilities', {
+        get,
+        enumerable: true,
+        configurable: true,
+      });
+    };
+    placeMediaCapabilities();
+  }
+
   // --- text tracks ---------------------------------------------------------------
   //
   // A media element's text tracks and their cues (`text-tracks.ts`): state a
@@ -64854,6 +64916,7 @@ export function installDom(
       }
       placeStorage();
       placeLocks();
+      placeMediaCapabilities();
     }
     // a window's and a service worker's alone (Cookie Store API,
     // `[Exposed=(ServiceWorker,Window)]`), and its `onchange` a window's
