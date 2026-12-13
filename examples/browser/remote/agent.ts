@@ -20,6 +20,13 @@
 //   agent.
 // - `Network` and `Fetch`: what goes over the wire, and a request held for
 //   the client to continue, answer or fail (`network.ts`).
+// - `Overlay`'s rendering switches and `LayerTree`: the devtools' Rendering
+//   probe (`devtools/render-probe.ts`) — paint flashing, scroll bottlenecks,
+//   layout shift regions and layer borders drawn over the page, each
+//   frame's damage as `LayerTree.layerPainted`, and the layers a presenter
+//   lifted animations onto as `layerTreeDidChange` — so one client can ask
+//   Chrome and this browser the same thing. What the blit did, which no
+//   Chrome domain has, is `ReactX11.renderFrame`.
 //
 // Everything else a client sends that only switches a domain on is
 // answered with nothing, so a client that enables more than it uses still
@@ -31,6 +38,12 @@ import type { AddressInfo } from 'node:net';
 import type { DrawnNode, ScrollableNode } from 'react-x11';
 
 import type { HtmlHandle } from '../../../src/html/index.js';
+import type {
+  ProbeFrame,
+  ProbeRect,
+  ProbeSwitches,
+  RenderProbe,
+} from '../devtools/render-probe.js';
 import { encodePng } from '../../../src/html/scripts/png.js';
 import {
   WHEEL_NOTCH_PX,
@@ -89,6 +102,8 @@ export interface AgentPage {
   /** Forget what the network's caches keep, so nothing kept before is used
    *  again (`HtmlNetwork.clear`, a hard reload's). */
   clearCache?(): void;
+  /** The tab's Rendering probe, which the devtools' panel shares. */
+  renderProbe?(): RenderProbe | null;
   /** A permission for an origin as a remote client sets it
    *  (`Browser.setPermission`), or null to go back to what the profile and
    *  the user say. */
@@ -165,6 +180,15 @@ interface Client {
   runtime: boolean;
   network: boolean;
   log: boolean;
+  /** `LayerTree.enable`. */
+  layerTree: boolean;
+  /** `ReactX11.setRenderProbes`: each frame the probe records. */
+  renderFrames: boolean;
+}
+
+/** A probe's frame as JSON: its own fields, nothing it was made from. */
+function plainFrame(frame: ProbeFrame): Record<string, unknown> {
+  return JSON.parse(JSON.stringify(frame)) as Record<string, unknown>;
 }
 
 /** A console's level as `Runtime.consoleAPICalled` names it. */
@@ -305,6 +329,8 @@ export class PageAgent {
     this._server = null;
     this._page.network.intercept(null);
     this._page.network.watcher = null;
+    this._unwatchFrames?.();
+    this._unwatchFrames = null;
   }
 
   // --- what the page tells the agent -------------------------------------
@@ -383,11 +409,14 @@ export class PageAgent {
       runtime: false,
       network: false,
       log: false,
+      layerTree: false,
+      renderFrames: false,
     };
     this._clients.add(client);
     socket.onClose(() => {
       this._clients.delete(client);
       this._watchNetwork();
+      this._watchFrames();
       // a client that goes lets go of what it held
       if (![...this._clients].length) this._page.network.intercept(null);
     });
@@ -428,7 +457,14 @@ export class PageAgent {
   }
 
   private _event(
-    domain: 'page' | 'runtime' | 'network' | 'log' | 'fetch',
+    domain:
+      | 'page'
+      | 'runtime'
+      | 'network'
+      | 'log'
+      | 'fetch'
+      | 'layerTree'
+      | 'renderFrames',
     method: string,
     params: Record<string, unknown>,
   ): void {
@@ -913,8 +949,149 @@ export class PageAgent {
           kind: 'fail',
           reason: str(p.errorReason) ?? 'Failed',
         });
+
+      // --- the Rendering probe ------------------------------------------
+      case 'Overlay.setShowPaintRects':
+        this._probe().set({ paint: !!p.result });
+        return;
+      case 'Overlay.setShowScrollBottleneckRects':
+        this._probe().set({ blit: !!p.show });
+        return;
+      case 'Overlay.setShowLayoutShiftRegions':
+        this._probe().set({ shifts: !!p.result });
+        return;
+      case 'Overlay.setShowDebugBorders':
+        this._probe().set({ animation: !!p.show });
+        return;
+      case 'LayerTree.enable': {
+        const probe = this._probe();
+        client.layerTree = true;
+        this._layerKey = '';
+        probe.set({ layers: true });
+        this._watchFrames();
+        this._layersChanged(probe, true);
+        return;
+      }
+      case 'LayerTree.disable':
+        client.layerTree = false;
+        this._watchFrames();
+        return;
+      case 'ReactX11.setRenderProbes': {
+        const probe = this._probe();
+        const next: Partial<ProbeSwitches> = {};
+        for (const key of ['paint', 'blit', 'animation', 'shifts'] as const) {
+          if (typeof p[key] === 'boolean') next[key] = p[key] as boolean;
+        }
+        probe.set(next);
+        client.renderFrames = probe.on;
+        this._watchFrames();
+        return { switches: { ...probe.switches } };
+      }
+      case 'ReactX11.getRenderFrames':
+        return { frames: this._probe().frames.map(plainFrame) };
     }
     throw new CdpError(`'${method}' wasn't found`, METHOD_NOT_FOUND);
+  }
+
+  // --- the Rendering probe ------------------------------------------------
+
+  private _unwatchFrames: (() => void) | null = null;
+  /** The layers last told, as a key, so a frame tells only a change. */
+  private _layerKey = '';
+  /** A number for each element a layer is for, by element. */
+  private readonly _layerIds = new WeakMap<object, number>();
+  private _layerNext = 0;
+
+  private _probe(): RenderProbe {
+    const probe = this._page.renderProbe?.();
+    if (!probe) {
+      throw new CdpError('This page has no rendering probe.', METHOD_NOT_FOUND);
+    }
+    return probe;
+  }
+
+  /** Listen to the probe's frames while a client wants them, and switch
+   *  the recording off when none does. */
+  private _watchFrames(): void {
+    const clients = [...this._clients];
+    const layers = clients.some((c) => c.layerTree);
+    const frames = clients.some((c) => c.renderFrames);
+    const probe = this._page.renderProbe?.() ?? null;
+    if (probe && !layers && probe.switches.layers) probe.set({ layers: false });
+    if (!probe || (!layers && !frames)) {
+      this._unwatchFrames?.();
+      this._unwatchFrames = null;
+      return;
+    }
+    if (this._unwatchFrames) return;
+    this._unwatchFrames = probe.onFrame((frame) =>
+      this._renderFrame(probe, frame),
+    );
+  }
+
+  private _renderFrame(probe: RenderProbe, frame: ProbeFrame): void {
+    this._event('renderFrames', 'ReactX11.renderFrame', {
+      frame: plainFrame(frame),
+    });
+    if (![...this._clients].some((c) => c.layerTree)) return;
+    this._layersChanged(probe, false);
+    const doc = probe.document as { abs?: ProbeRect; scale?: number } | null;
+    if (!doc?.abs || frame.damage === undefined) return;
+    const scale = doc.scale ?? 1;
+    const clips =
+      frame.damage === null
+        ? [doc.abs]
+        : frame.damage.map((d) => d as ProbeRect);
+    for (const r of clips) {
+      this._event('layerTree', 'LayerTree.layerPainted', {
+        layerId: 'document',
+        clip: {
+          x: Math.round((r.x - doc.abs.x) / scale),
+          y: Math.round((r.y - doc.abs.y) / scale),
+          width: Math.round(r.width / scale),
+          height: Math.round(r.height / scale),
+        },
+      });
+    }
+  }
+
+  /** `LayerTree.layerTreeDidChange`, where the layers changed: the
+   *  document's, and one for each animation a presenter lifted. */
+  private _layersChanged(probe: RenderProbe, always: boolean): void {
+    const handle = this._page.handle();
+    const doc = probe.document as { abs?: ProbeRect; scale?: number } | null;
+    const scale = doc?.scale ?? 1;
+    const layers: Record<string, unknown>[] = [
+      {
+        layerId: 'document',
+        offsetX: 0,
+        offsetY: 0,
+        width: Math.round((doc?.abs?.width ?? 0) / scale),
+        height: Math.round((doc?.abs?.height ?? 0) / scale),
+        paintCount: 0,
+        drawsContent: true,
+      },
+    ];
+    for (const { el, pseudo } of probe.animations().lifted) {
+      const rect = handle.elementRect(el as never);
+      if (!rect) continue;
+      let id = this._layerIds.get(el);
+      if (id === undefined) this._layerIds.set(el, (id = ++this._layerNext));
+      layers.push({
+        layerId: `lifted-${id}${pseudo ? `-${pseudo}` : ''}`,
+        parentLayerId: 'document',
+        offsetX: Math.round(rect.x),
+        offsetY: Math.round(rect.y),
+        width: Math.round(rect.width),
+        height: Math.round(rect.height),
+        paintCount: 0,
+        drawsContent: true,
+      });
+    }
+    const key = JSON.stringify(layers);
+    if (!always && key === this._layerKey) return;
+    this._layerKey = key;
+    this._event('layerTree', 'LayerTree.layerTreeDidChange', { layers });
   }
 
   /** The origin a permission command names, or the page's. */
