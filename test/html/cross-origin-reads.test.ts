@@ -1154,6 +1154,37 @@ test("a canvas with another origin's image on it is no longer the page's to read
   assert.equal(await seen(logs, 'again'), 'read');
 });
 
+test("a VideoFrame of another origin's image is refused by every way to one, and one of the page's own is read", async () => {
+  // WebCodecs 9.4.2: a frame made of an image reads its pixels, so one that
+  // is not origin-clean is a SecurityError, whether it is the image, a
+  // canvas it tainted or a bitmap made of it; the host hands no pixels of
+  // it to the realm either way
+  const logs = await withImage(
+    `${OTHER}p.png`,
+    `${READS}
+    read('image', () => new VideoFrame(image, { timestamp: 0 }));
+    const c = document.createElement('canvas');
+    c.width = c.height = 1;
+    c.getContext('2d').drawImage(image, 0, 0);
+    read('canvas', () => new VideoFrame(c, { timestamp: 0 }));
+    createImageBitmap(image).then((bitmap) => {
+      read('bitmap', () => new VideoFrame(bitmap, { timestamp: 0 }));
+    });
+    `,
+  );
+  assert.equal(await seen(logs, 'image'), 'SecurityError');
+  assert.equal(await seen(logs, 'canvas'), 'SecurityError');
+  assert.equal(await seen(logs, 'bitmap'), 'SecurityError');
+  const own = await withImage(
+    `${APP}p.png`,
+    `const frame = new VideoFrame(image, { timestamp: 0 });
+    const into = new Uint8Array(frame.allocationSize());
+    frame.copyTo(into).then(() => console.log('own', frame.format, into.length));
+    `,
+  );
+  assert.equal(await seen(own, 'own'), 'RGBA 4');
+});
+
 test('a pattern and a bitmap carry where they came from, and creating one taints nothing', async () => {
   const logs = await withImage(
     `${OTHER}p.png`,

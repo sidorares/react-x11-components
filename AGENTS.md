@@ -8131,6 +8131,25 @@ connection meets that first.
   its track is silent with nothing failing. A node is kept by what it is
   connected to (`inputs`), never by its context, since a page makes one a
   note.
+- **WebCodecs' data is bytes in the page's realm, and a frame's bytes are a
+  resource its clones share** (`webcodecs.ts`): `VideoFrame`, `AudioData`
+  and the chunks validate, lay out, convert and copy themselves there, with
+  nothing of the host but an image's pixels. What a frame is made of is
+  copied tight at its size, whatever layout it came in, so every later step
+  reads one layout; a frame of a buffer is its visible rect. Four things are
+  load-bearing. **A frame of an image asks `videoFrameImage`**, which asks
+  the host's origin-clean answer before it reads a pixel, and the host's
+  `pixels` op refuses another origin's image whatever the realm asks.
+  **Anything new a message carries them by goes through
+  `webCodecsOf`**: `structuredCopy` within the realm, `serializeClone` to a
+  thread (`WC`, with the agent cluster it was posted from, as a module's
+  `J`), and a linked realm's `__message`, whose sender hands its `partsOf`
+  across (`codecsOf`), since the receiver's slots do not know the frame.
+  **A store's clone says so** (`cloningForStorage`, which IndexedDB's
+  `idbClone` sets): `structuredCopy` has no `forStorage` of its own, and a
+  frame no store may keep went into one. And **a frame transferred is
+  closed where every transfer is given up** — `cloneMoving`,
+  `serializeClone`'s list and `deliverInto` — after the copy, never before.
 - **`MediaSource` streams fragmented MP4 to the platform's player, and holds
   a clip of VP9 for it** (`mse.ts`, `feeds.ts`, `clips.ts`). What plays a
   page's media is a player that opens a URL and is handed no bytes, so what a
