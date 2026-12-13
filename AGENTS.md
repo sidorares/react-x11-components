@@ -11316,6 +11316,33 @@ resampling, so edges and fine textures differ from the document's by a
 level or so: check a change here against a run with `sprites()` turned off,
 screenshot to screenshot, settled and mid-scroll.
 
+**A sticky box the viewport holds, with a part in it, is a part of its own,
+and the parts in it go in its layer** (`heldLiftOf`). Its pin made every
+step a repaint of the window: chrome.dev's hero stage is held over the
+whole viewport, and only once it is a layer does the scroll blit copy what
+is under it (`_heldRects` leaves a lifted one out). Its raster is what the
+viewport shows of it (`Lift.bound`, from the box's corner, so it is the
+same while the box is held), since a held box's ink can reach far past the
+pane. Five things are load-bearing. **The presenter lifts a part inside
+another only where it stays in the other's raster**, so a part in a held
+one is clipped to that raster and to what cuts it, the header's band
+among them, or it is turned down. **The parts in a layer are asked from
+the last painted down, as the top ones are** (`offer`'s `kids`): asked in
+the order they were made, a picture painted under another kept neither on
+a layer. **A part out of the plane may go in a held part's layer**, which
+only moves flat with its box (`liftableBox`'s `flatWithin`), its
+perspective conjugated about where its origin is in the document
+(`solidFrames`' `px`, `py`). **The held boxes are placed against the pane
+before the parts are made** (`_placeAgainstPane` in `_offerSprites`), and
+**a part is placed from the element's corner for the offsets the pane has
+now** (`_scrolledOrigin`), never `abs`: the presenter asks between a
+scroll and the pass that moves `abs`, and between it and the paint that
+places the held boxes, and either way a held layer was a step of the scroll
+off and then put back, a stutter at every step. And **a restyle in a held
+part that is no part of its own paints the held part's raster again**,
+which is a viewport-sized raster: a filtered picture in chrome.dev's hero,
+which no layer can carry, does so at every step.
+
 **A custom highlight's style is worked out as it is painted, and on ntk
 its text is drawn again, never cast.** `BoxTree.highlightStyler` asks the
 cascade for an element's `::highlight()` when a paint first lights it, so
