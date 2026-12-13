@@ -11140,7 +11140,7 @@ a layer: 219's preamble hangs over a corner of the sidebar
 or none, no more than `MAX_OVER_PARTS`, none larger than what shows the
 document, which would be a raster as large, and never for a part in the plane,
 which the document draws as cheaply as what is over it — the badge over a
-fading card stays the document's. And a part's `version`, which a
+fading card stays the document's — but for one a scroll drives (below). And a part's `version`, which a
 presenter paints its raster again for, survives a build a frame made for
 boxes laid out apart, where none of them is the part's element, inside it
 or around it (`_quietBuild`, `repaints`): the marquees beside 219's
@@ -11150,6 +11150,40 @@ inside a lifted part claims nothing of the document's — its ink is a hole
 **Anything new that builds the boxes again and can say what it changed
 records it the same way**, or every part on a layer is painted again with
 each build.
+
+**A box a scroll drives in the plane goes on a layer too, where all a
+scroll moves of it is what a layer carries** (`scrollLiftOf`'s `inPlane`).
+Each frame of one restyles it and repaints its ink where it was and where
+it is: chrome.dev's hero is a sticky stage of a dozen large pictures a view
+timeline turns and moves apart, and its every step of a scroll repainted
+the window, 50–120 ms on a Mac. On layers, the paint and the rasters come
+to some 15 ms. Five things are load-bearing. **What a scroll drives is
+found by `scrollDriven`, never `live`**: a scroll-driven target is live only
+in the frame after a step, so asked by `live` its part was given back at
+every other frame, a flash of the bitmap each time — and `scrollLiftOf`
+asks `drivenByScroll` alone, for the same reason, of a 3D part as well. An
+element with an animation on the clock beside it, or a transition under
+way, is the document's (`clockMoves`). **Such a part is cut to the pane,
+and to what an opaque band of a box painted after it hides, and to nothing
+else** (`bandCut`, over `opaqueWithin`): left reaching past the pane, over
+its scrollbar, the presenter turned it down and gave back the parts under
+it, and asked for another frame to decide the same, a thousand frames in
+ten seconds; cut to the largest piece beside a coverer (`cutAway`), what
+the cut left out was shown by no one, and the page's red star went
+missing. **A 3D part is not cut by such a part**, which is a layer over it
+(`_cutTiltedPart`'s `layers`), or the tilted banner under the pictures was
+cut to nothing. **A part's raster is painted again only where what it
+draws changed**: a box inside it whose style is a new object field for
+field the same keeps it (`spriteChange`), where an anonymous block took a
+new style at each of its element's frames; and a sticky box the pane's
+scroll moves makes the parts in it again where they are, raster kept
+(`_partsMovedWith`), where it painted every part's raster again
+(`_spriteGen`). **A part's cache key holds where its box is**, or one the
+scroll held moved under a part kept from where it was. A layer is a raster
+drawn at the box's size and transformed by the render server, a second
+resampling, so edges and fine textures differ from the document's by a
+level or so: check a change here against a run with `sprites()` turned off,
+screenshot to screenshot, settled and mid-scroll.
 
 **A custom highlight's style is worked out as it is painted, and on ntk
 its text is drawn again, never cast.** `BoxTree.highlightStyler` asks the

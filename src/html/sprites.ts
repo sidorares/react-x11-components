@@ -421,10 +421,24 @@ export function stillLiftOf(host: SpriteHost, box: Box): Lift | null {
  * `clocked` where the animation sets what a layer cannot carry, so the
  * document paints the layer again at each frame rather than tiling the
  * projection.
+ *
+ * `inPlane` takes a box in the plane as well, but only where all its
+ * animation sets is what a layer carries: each frame of such a box is a
+ * repaint of its ink where it was and where it is now, and chrome.dev's
+ * hero, a dozen large pictures a view timeline turns and moves apart,
+ * claimed the whole window at every step of a scroll for it. On a layer
+ * its hole claims nothing, and the layer takes each restyle's matrix. One
+ * the document would paint again at each frame anyway is left to it.
  */
-export function scrollLiftOf(host: SpriteHost, box: Box): Lift | null {
+export function scrollLiftOf(
+  host: SpriteHost,
+  box: Box,
+  inPlane = false,
+): Lift | null {
   const placed = placedMatrix(box);
-  if (!placed || placed.length !== 9) return null;
+  if (inPlane ? placed?.length === 9 : !placed || placed.length !== 9) {
+    return null;
+  }
   const which = box.pseudo;
   if (
     which === 'first-letter' ||
@@ -441,9 +455,15 @@ export function scrollLiftOf(host: SpriteHost, box: Box): Lift | null {
   const el = pseudo ? GENERATED_FROM.get(box) : box.el;
   if (!el) return null;
   const own = pseudo ? host.pseudoBox(el, pseudo) : host.boxes.get(el);
-  if (own !== box || !host.timeline.isLive(el, pseudo)) return null;
-  if (!host.timeline.drivenByScroll(el, pseudo)) return null;
+  // a scroll drives it whether or not this frame restyles it: a scroll's
+  // step turns `isLive` on and the frame after turns it off, and asked
+  // that, the part was given back and lifted again at every step
+  if (own !== box || !host.timeline.drivenByScroll(el, pseudo)) return null;
   if (host.cascade.scripts?.has(el)) return null;
+  const clocked = scrollDraws(host, el, pseudo, box.style);
+  if (inPlane && (clocked || clockMoves(host, el, pseudo, box.style))) {
+    return null;
+  }
   return {
     el,
     pseudo,
@@ -451,8 +471,39 @@ export function scrollLiftOf(host: SpriteHost, box: Box): Lift | null {
     tracks: [],
     id: 'scroll',
     moves: false,
-    clocked: scrollDraws(host, el, pseudo, box.style),
+    clocked,
   };
+}
+
+/** Whether anything but a scroll moves a box: an animation on the
+ *  document's clock beside the one a scroll drives, or a transition under
+ *  way, which the restyle a scroll asks for would not follow. */
+function clockMoves(
+  host: SpriteHost,
+  el: Element,
+  pseudo: Pseudo,
+  style: ComputedStyle,
+): boolean {
+  const animations = style.animations;
+  const timelines = style.animationTimeline;
+  for (let index = 0; index < animations.names.length; index += 1) {
+    const name = animations.names[index];
+    if (name === null) continue;
+    if (!host.cascade.keyframes(name, animationTree(animations))) continue;
+    if (
+      !timelines.length ||
+      timelines[index % timelines.length].kind === 'auto'
+    ) {
+      return true;
+    }
+  }
+  const transits = host.timeline.transitsOf(el, pseudo);
+  if (transits) {
+    for (const [, run] of transits) {
+      if (host.now < run.start + run.duration) return true;
+    }
+  }
+  return false;
 }
 
 /** Whether a scroll-driven animation, or a transition beside it, sets
