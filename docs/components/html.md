@@ -3171,6 +3171,11 @@ tell each scroll container that scrolled since the last frame, in the order
 they scrolled, and what a `scroll` listener scrolls is told at the frame
 after, as browsers do; a transition's `transitionrun` comes at the first
 frame after the change that made it, before its paint has started it.
+A `CSSTransition` a page holds is pending, with no start time, until the
+frame after the change that made it, its `ready` resolved there; a style
+that takes its run away — a property no longer named, a new end, an element
+no longer displayed — cancels it, its `ready` rejected where it was still
+pending; and one the page cancelled runs again where the page plays it.
 
 **A scroll timeline is how far its source is scrolled** (Scroll Animations
 1): `ScrollTimeline` along its axis, and `ViewTimeline` as its subject
@@ -5066,6 +5071,15 @@ which is `DomHost._permissionState`:
    `notifications` is `granted` beside a `notifications` seam, and
    `clipboard-write` is `prompt` beside a `clipboard`, since a press is all a
    write needs. Everything else is `denied`, since there is nobody to ask.
+
+**`navigator.geolocation` has no position source**, and no seam hands one, so a
+page hears the reason a browser's request would stop at first: `PERMISSION_DENIED`
+outside a secure context, where the `geolocation` feature does not reach the
+document, or where the permission is not `granted`; then `TIMEOUT` for a `timeout`
+of 0, and `POSITION_UNAVAILABLE` for anything else, each in a task after the call,
+as Chrome answers on a machine with no location service.
+Nobody is asked for the permission, since nothing would come of a yes, and nothing
+of where the machine is reaches a page.
 
 A `PermissionStatus` with a listener hears `change` when a state moves, which a
 host says through `HtmlPermissions.watch`, and a page's own `requestPermission()`
@@ -8685,6 +8699,8 @@ where it animates an inherited property — up to an eighth of the document, as
 a viewport restyle already takes, past which the build of all of it costs
 less. One whose ink is out of the pane and that hands nothing on waits until a
 scroll brings it back.
+A box of no area in the pane is in it, and where the page listens for CSS
+events nothing waits, since what it tells comes of the frames.
 A box turned out of the plane is offered as a layer cut to the pane, and to
 below a sticky header painted over it, so the header can stay in the bitmap
 and the card stay on its layer while it passes under the header. The cut

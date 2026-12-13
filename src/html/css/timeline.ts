@@ -290,6 +290,13 @@ export class AnimationTimeline {
   /** Where each transition was last seen to be, for the events its moving
    *  owes (`_seenAt`). This timeline's own: a fork shares the runs. */
   private _phases = new WeakMap<Transit, TransitPhase>();
+  /** The transitions a page cancelled, by key, which its `play()` takes up
+   *  again (`seekTransition`), while their element keeps its transitions
+   *  (`CANCELLED_KEPT` of them at most). */
+  private _cancelledTransits = new Map<
+    number,
+    { el: object; pseudo: string; field: string; run: Transit }
+  >();
   /** The transition events owed the page, in the order they came about
    *  (`takeCssEvents`). */
   private _cssEvents: CssEventRecord[] = [];
@@ -1878,6 +1885,18 @@ export class AnimationTimeline {
     return { pending: true };
   }
 
+  /** Whether a transition waits for its paint: one in its delay has no
+   *  frame of its own before its start to start it where no paint comes
+   *  (`pendingSince`). */
+  transitPending(): boolean {
+    for (const states of this._transitions.values()) {
+      for (const state of states.values()) {
+        for (const run of state.running.values()) if (run.pending) return true;
+      }
+    }
+    return false;
+  }
+
   /** `startPending` for one element's animations alone: one no paint
    *  will show, in a subtree `content-visibility` skips. */
   startPendingOf(el: object, now: number): void {
@@ -2130,6 +2149,10 @@ export class AnimationTimeline {
           state.running.delete(field);
           state.completed.set(field, run.to);
           state.next = 0;
+          const kept = this._cancelledTransits;
+          kept.set(key, { el, pseudo, field, run });
+          if (kept.size > CANCELLED_KEPT)
+            kept.delete(kept.keys().next().value!);
           return el;
         }
       }
@@ -2186,9 +2209,35 @@ export class AnimationTimeline {
         }
       }
     }
-    return null;
+    // one the page cancelled, which its `play()` runs again from where the
+    // seek has it (CSS Transitions 2, 6.1): a run of its own phase, which
+    // owes `transitionrun` again, where its property has none now
+    const cancelled = this._cancelledTransits.get(key);
+    const states = cancelled && this._transitions.get(cancelled.el);
+    const state = states?.get(cancelled!.pseudo);
+    if (!cancelled || !state || state.running.has(cancelled.field)) return null;
+    this._cancelledTransits.delete(key);
+    const { run, field, el } = cancelled;
+    const created = this.now - currentTime;
+    const moved: Transit = {
+      ...run,
+      created,
+      start: created + (run.start - run.created),
+      pending: false,
+      holds,
+    };
+    TRANSIT_KEYS.set(moved, key);
+    state.running.set(field, moved);
+    state.completed.delete(field);
+    state.next = 0;
+    this._sought.add(el);
+    return el;
   }
 }
+
+/** How many transitions a page cancelled a timeline keeps for a `play()`
+ *  to take up again (`cancelTransition`). */
+const CANCELLED_KEPT = 64;
 
 /** Whether two `animation-timeline` entries name one timeline, as two
  *  styles computed apart hold it. */

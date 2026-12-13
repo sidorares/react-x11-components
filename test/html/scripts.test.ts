@@ -24726,6 +24726,57 @@ test("a CSS transition's effect lists the two keyframes it runs between, and its
   );
 });
 
+test('a CSS transition a page holds is pending until its first frame, is cancelled where a style cancels its run, and a page cancels it and plays it again', async () => {
+  // CSS Transitions 2, 6.1, and WPT's CSSTransition-ready.tentative and
+  // CSSTransition-canceling.tentative: one waiting for the paint that
+  // starts it is play-pending, with no start time; a style that takes its
+  // run away — a property no longer named, a new end — cancels it, its
+  // ready promise rejected where it was pending; and one the page
+  // cancelled runs again as it plays it
+  const doc = await hosted(
+    '<p id="t">t</p><p id="u">u</p><p id="out"></p><script>' +
+      'var r = [], t = document.getElementById("t"), u = document.getElementById("u");' +
+      'function done() { document.getElementById("out").textContent = JSON.stringify(r); }' +
+      't.style.marginLeft = "0px"; getComputedStyle(t).marginLeft;' +
+      't.style.transition = "margin-left 100s"; t.style.marginLeft = "100px"; getComputedStyle(t).marginLeft;' +
+      'var a = t.getAnimations()[0]; r.push(a.pending, a.startTime);' +
+      'var ready = a.ready;' +
+      't.style.transitionProperty = "none"; getComputedStyle(t).transitionProperty;' +
+      'ready.then(function () { r.push("fulfilled"); done(); }, function (e) {' +
+      '  r.push(e.name, a.playState);' +
+      '  u.style.marginLeft = "0px"; getComputedStyle(u).marginLeft;' +
+      '  u.style.transition = "margin-left 100s"; u.style.marginLeft = "1000px";' +
+      '  var b = u.getAnimations()[0];' +
+      '  b.ready.then(function () {' +
+      '    b.cancel(); r.push(getComputedStyle(u).marginLeft);' +
+      '    b.play(); r.push(getComputedStyle(u).marginLeft);' +
+      '    b.ready.then(function () {' +
+      '      r.push(b.playState, u.getAnimations()[0] === b);' +
+      '      u.style.marginLeft = "0px"; getComputedStyle(u).marginLeft;' +
+      '      r.push(b.playState); done();' +
+      '    });' +
+      '  });' +
+      '});' +
+      '</script>',
+  );
+  const text = await settled(doc, 'out', (t) => t !== '', 6000);
+  assert.deepEqual(
+    JSON.parse(text || 'null'),
+    [
+      true,
+      null,
+      'AbortError',
+      'idle',
+      '1000px',
+      '0px',
+      'running',
+      true,
+      'idle',
+    ],
+    doc.logs.join('\n'),
+  );
+});
+
 test('a CSS animation a page holds reads the timeline its style names now, a name found or lost since it was listed', async () => {
   const doc = await hosted(
     '<style>@keyframes k { from { opacity: 0 } to { opacity: 1 } }' +

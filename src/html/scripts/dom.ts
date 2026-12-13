@@ -8117,6 +8117,12 @@ export function installDom(
       }
       if (css._finite() && css.playState !== 'idle') css._frameScrolled();
     }
+    // and the CSS transitions waiting for their paint, started where it
+    // has come, or cancelled, their `ready` rejected, where a style
+    // cancelled them since (`followTransition`)
+    for (const css of cssTransitionObjects.values()) {
+      if (css._waiting) followTransition(css, true);
+    }
     let moved = false;
     for (const animation of [...scrollLinked]) {
       if (animation._frame()) moved = true;
@@ -8249,6 +8255,9 @@ export function installDom(
   };
   const cssWaiting = (): boolean => {
     for (const css of cssAnimationObjects.values()) {
+      if (css._waiting) return true;
+    }
+    for (const css of cssTransitionObjects.values()) {
       if (css._waiting) return true;
     }
     return false;
@@ -10019,34 +10028,220 @@ export function installDom(
     _property = '';
     /** Its run's key, which the cascade knows it by. */
     _key = 0;
+    /** Whether its run waits for the paint that starts it, play-pending
+     *  until the cascade starts it (`applyTransition`). */
+    _waiting = false;
+    /** While it is brought to its run, and while what the cascade did to
+     *  it is done to it, which the host is not told (`followTransition`). */
+    _following = false;
+    _quiet = false;
+    _followedAt = -1;
+    _followedIn = -1;
+    /** Whether the page replaced its effect or its timeline, which the
+     *  cascade's run cannot follow, so neither does it the cascade. */
+    _detached = false;
     get transitionProperty(): string {
       return this._property;
     }
+    override get effect(): Any {
+      return super.effect;
+    }
+    override set effect(v: Any) {
+      this._act(() => {
+        super.effect = v;
+      });
+      this._detached = true;
+    }
+    override get timeline(): Any {
+      return super.timeline;
+    }
+    override set timeline(v: Any) {
+      this._act(() => {
+        super.timeline = v;
+      });
+      this._detached = true;
+    }
     override _report(): void {}
     override _watch(): void {}
-    /** What a page did to it — a seek, `finish()` — is the cascade's
-     *  transition's as well, so what is drawn, what `getComputedStyle()`
-     *  reads and the events it tells are at the time the page set (Web
-     *  Animations 1, 4.4.4). It is in no list of a script's animations. */
+    /** Its state as the cascade has it now (`followTransition`). */
+    override get playState(): string {
+      followTransition(this);
+      return super.playState;
+    }
+    override get pending(): boolean {
+      followTransition(this);
+      return super.pending;
+    }
+    override get ready(): Any {
+      followTransition(this);
+      return super.ready;
+    }
+    /** What a page does to it, done as the cascade has it now, and with
+     *  nothing read back from the cascade half way, which has not heard of
+     *  it yet. A pending play the cascade held for its paint is the page's
+     *  from then on. */
+    _act(run: () => void): void {
+      if (this._following) {
+        run();
+        return;
+      }
+      followTransition(this);
+      this._following = true;
+      try {
+        if (this._waiting) {
+          this._waiting = false;
+          if (this._hold === null && this._start === null) this._hold = 0;
+          this._schedulePending();
+        }
+        run();
+      } finally {
+        this._following = false;
+      }
+    }
+    override play(): void {
+      this._act(() => super.play());
+    }
+    override pause(): void {
+      this._act(() => super.pause());
+    }
+    override reverse(): void {
+      this._act(() => super.reverse());
+    }
+    override finish(): void {
+      this._act(() => super.finish());
+    }
+    override cancel(): void {
+      if (this._quiet) super.cancel();
+      else this._act(() => super.cancel());
+    }
+    override get currentTime(): Any {
+      return super.currentTime;
+    }
+    override set currentTime(v: Any) {
+      this._act(() => {
+        super.currentTime = v;
+      });
+    }
+    override get startTime(): Any {
+      return super.startTime;
+    }
+    override set startTime(v: Any) {
+      this._act(() => {
+        super.startTime = v;
+      });
+    }
+    /** A pending task run, which reads its own play state as it goes. */
+    override _tryPending(): boolean {
+      const following = this._following;
+      this._following = true;
+      try {
+        return super._tryPending();
+      } finally {
+        this._following = following;
+      }
+    }
+    /** What a page did to it — a seek, `finish()`, `cancel()`, `play()` —
+     *  is the cascade's transition's as well, so what is drawn, what
+     *  `getComputedStyle()` reads and the events it tells are at the time
+     *  the page set (Web Animations 1, 4.4.4). It is in no list of a
+     *  script's animations. What the cascade did to it, it did already. */
     override _changed(): void {
       this._reschedule();
-      const time = this.currentTime;
-      if (typeof time === 'number') {
-        // an effect that fills forwards holds the transition's end
-        const fill = this.effect?.getTiming?.().fill;
-        call(
-          'seekTransition',
-          this._key,
-          time,
-          fill === 'forwards' || fill === 'both',
-        );
-      } else if (this.playState === 'idle') {
-        call('cancelCss', 'transition', this._key);
+      if (this._quiet) return;
+      const following = this._following;
+      this._following = true;
+      try {
+        const time = this.currentTime;
+        if (typeof time === 'number') {
+          // an effect that fills forwards holds the transition's end
+          const fill = this.effect?.getTiming?.().fill;
+          call(
+            'seekTransition',
+            this._key,
+            time,
+            fill === 'forwards' || fill === 'both',
+          );
+        } else if (this.playState === 'idle') {
+          call('cancelCss', 'transition', this._key);
+        }
+      } finally {
+        this._following = following;
       }
     }
   }
   /** Each CSS transition's object, by its run's key. */
   const cssTransitionObjects = new Map<number, Any>();
+  /** A CSS transition brought to what the cascade says of its run: while
+   *  it waits for its paint it is play-pending, with a ready promise of
+   *  its own, and once the cascade starts it, running from the time the
+   *  cascade has. One made in the task that lists it is pending too, until
+   *  the next frame, as a browser's is until the frame that renders it,
+   *  where the cascade started it at once for drawing nothing new. */
+  const applyTransition = (t: Any, info: Any, made = false): void => {
+    if (info.pending || (made && info.currentTime === 0)) {
+      if (!t._pendingPlay) {
+        if (!t._pendingPause) t._newReady();
+        t._pendingPause = false;
+        t._pendingPlay = true;
+      }
+      t._waiting = true;
+      t._start = null;
+      t._hold = info.currentTime;
+      t._reschedule();
+      // and is looked at again at the next frame (`runFrame`)
+      wantFrame();
+      return;
+    }
+    const pending = t._pendingPlay || t._pendingPause;
+    t._waiting = false;
+    t._pendingPlay = false;
+    t._pendingPause = false;
+    if (pending) t._resolveReady();
+    t._hold = null;
+    t._start = t._timeline._time() - info.currentTime;
+    t._reschedule();
+  };
+  /**
+   * A held CSS transition brought to its run as the cascade has it now,
+   * where a page asks it something, or a frame looks at it: one a style
+   * cancelled since (CSS Transitions 1, 3: a property no longer named, an
+   * element no longer displayed, a new end) is cancelled, its `ready`
+   * rejected where it was pending, and one waiting for its paint is
+   * started where the paint has come. One past its end is finished, as
+   * its own timing has it, and the cascade lists it no longer.
+   */
+  const followTransition = (t: Any, frame = false): void => {
+    const target = t._effect?._target;
+    if (!target?._id || t._following || t._detached) return;
+    if (!frame && t._followedAt === opEpoch && t._followedIn === taskEpoch) {
+      return;
+    }
+    t._following = true;
+    try {
+      const raw = call('cssTransitions', target._id, false);
+      const list: Any[] = typeof raw === 'string' && raw ? JSON.parse(raw) : [];
+      const info = list.find((i: Any) => i.key === t._key);
+      // started at a frame alone, which is when its pending play is done
+      if (info) {
+        if (t._waiting && frame) applyTransition(t, info);
+        return;
+      }
+      // its own, which `_following` keeps from asking the cascade again
+      const state = t.playState;
+      if (state === 'idle' || state === 'finished') return;
+      t._waiting = false;
+      t._quiet = true;
+      try {
+        t.cancel();
+      } finally {
+        t._quiet = false;
+      }
+    } finally {
+      t._following = false;
+      t._followedAt = opEpoch;
+      t._followedIn = taskEpoch;
+    }
+  };
   /** The CSS transitions under way on `target`, or on what it holds, or in
    *  the document, in their composite order. */
   const cssTransitionsOf = (target: Any, subtree: boolean): Any[] => {
@@ -10059,6 +10254,7 @@ export function installDom(
     const out: Any[] = [];
     for (const info of list) {
       let t = cssTransitionObjects.get(info.key);
+      const made = !t;
       if (!t) {
         // whose timing function is its effect's easing, its keyframes being
         // linear (CSS Transitions 2, 4)
@@ -10075,11 +10271,13 @@ export function installDom(
         t._key = info.key;
         cssTransitionObjects.set(info.key, t);
       }
-      t._pendingPlay = false;
-      t._pendingPause = false;
-      t._hold = null;
-      t._start = t._timeline._time() - info.currentTime;
-      t._reschedule();
+      // one waiting is started at a frame (`followTransition`), and one a
+      // page left pending or holds paused keeps its own state
+      if (made) applyTransition(t, info, true);
+      else if (!t._pendingPlay && !t._pendingPause && t._hold === null) {
+        t._start = t._timeline._time() - info.currentTime;
+        t._reschedule();
+      }
       out.push(t);
     }
     // what the cascade no longer runs is no one's
@@ -37935,16 +38133,19 @@ export function installDom(
   const multipartOf = (form: Any, boundary: string): Uint8Array => {
     const quoted = (s: string) =>
       s.replace(/"/g, '%22').replace(/\r/g, '%0D').replace(/\n/g, '%0A');
+    // a name's and a string's line breaks each a CRLF, and a file's name's
+    // as they are (the multipart/form-data encoding algorithm, step 1)
+    const crlf = (t: string): string => t.replace(/\r\n|\r|\n/g, '\r\n');
     const parts: Uint8Array[] = [];
     for (const [name, value] of form._entries) {
       const file = value instanceof File;
-      let head = `--${boundary}\r\nContent-Disposition: form-data; name="${quoted(name)}"`;
+      let head = `--${boundary}\r\nContent-Disposition: form-data; name="${quoted(crlf(name))}"`;
       if (file) {
         head += `; filename="${quoted(value.name)}"\r\nContent-Type: ${value.type || 'application/octet-stream'}`;
       }
       parts.push(
         utf8Bytes(`${head}\r\n\r\n`),
-        file ? value._bytes : utf8Bytes(value),
+        file ? value._bytes : utf8Bytes(crlf(value)),
         utf8Bytes('\r\n'),
       );
     }
@@ -45000,9 +45201,16 @@ export function installDom(
     }
     return out.join('\n');
   };
+  /** The encoding the next entry list is constructed in (HTML 4.10.21.4):
+   *  a form's own, which a submission sets, and UTF-8 for a script's
+   *  `new FormData(form)`. Read once by the constructor and put back, so a
+   *  list a `formdata` listener makes is UTF-8's again. */
+  let entryEncoding = 'UTF-8';
   class FormData {
     _entries: [string, Any][] = [];
     constructor(form?: Any, submitter?: Any) {
+      const encoding = entryEncoding;
+      entryEncoding = 'UTF-8';
       // `null` is no `HTMLFormElement`: only an argument left out is none
       if (form === undefined) return;
       if (!(form instanceof HTMLFormElement)) {
@@ -45110,8 +45318,9 @@ export function installDom(
         } else if (button) {
           this.append(name, el.getAttribute('value') ?? '');
         } else if (type === 'hidden' && name.toLowerCase() === '_charset_') {
-          // a script's entry list is UTF-8's, whatever the form's encoding
-          this.append(name, 'UTF-8');
+          // the encoding the list is made in: a submission's is the form's,
+          // a script's UTF-8, whatever the form says
+          this.append(name, encoding);
         } else if (el instanceof HTMLTextAreaElement) {
           this.append(name, hardWrapped(el, (el as Any).value));
         } else {
@@ -50460,6 +50669,332 @@ export function installDom(
       makingPermissions = false;
     }
   };
+  // --- Geolocation ----------------------------------------------------------------
+  //
+  // `navigator.geolocation` (Geolocation API) with no position source: no
+  // host hands one, so a request is answered by what refuses it first — a
+  // context that is not secure, a document the `geolocation` feature does not
+  // reach, a permission not granted, each `PERMISSION_DENIED` — and then by a
+  // `timeout` of 0, `TIMEOUT`, and else `POSITION_UNAVAILABLE`. Nothing of the
+  // machine reaches a page, and nobody is asked, since nothing would come of
+  // a yes.
+  let makingGeolocation = false;
+  const GEO_ERRORS = new WeakMap<object, { code: number; message: string }>();
+  const geoInvocation = (): TypeError => new TypeError('Illegal invocation');
+  class GeolocationPositionError {
+    constructor() {
+      if (!makingGeolocation) throw new TypeError('Illegal constructor');
+    }
+    get code(): number {
+      const e = GEO_ERRORS.get(this);
+      if (!e) throw geoInvocation();
+      return e.code;
+    }
+    get message(): string {
+      const e = GEO_ERRORS.get(this);
+      if (!e) throw geoInvocation();
+      return e.message;
+    }
+  }
+  for (const [name, value] of [
+    ['PERMISSION_DENIED', 1],
+    ['POSITION_UNAVAILABLE', 2],
+    ['TIMEOUT', 3],
+  ] as const) {
+    for (const on of [
+      GeolocationPositionError,
+      GeolocationPositionError.prototype,
+    ]) {
+      Object.defineProperty(on, name, { value, enumerable: true });
+    }
+  }
+  // what a position source would hand a page, which none does here: there,
+  // so a page that looks for them finds the interfaces a browser has
+  const GEO_POSITIONS = new WeakMap<object, Any>();
+  class GeolocationPosition {
+    constructor() {
+      if (!makingGeolocation) throw new TypeError('Illegal constructor');
+    }
+    get coords(): Any {
+      const p = GEO_POSITIONS.get(this);
+      if (!p) throw geoInvocation();
+      return p.coords;
+    }
+    get timestamp(): number {
+      const p = GEO_POSITIONS.get(this);
+      if (!p) throw geoInvocation();
+      return p.timestamp;
+    }
+    toJSON(): Any {
+      const p = GEO_POSITIONS.get(this);
+      if (!p) throw geoInvocation();
+      return { coords: p.coords.toJSON(), timestamp: p.timestamp };
+    }
+  }
+  const COORDINATES = [
+    'accuracy',
+    'latitude',
+    'longitude',
+    'altitude',
+    'altitudeAccuracy',
+    'heading',
+    'speed',
+  ] as const;
+  class GeolocationCoordinates {
+    constructor() {
+      if (!makingGeolocation) throw new TypeError('Illegal constructor');
+    }
+    toJSON(): Any {
+      const c = GEO_POSITIONS.get(this);
+      if (!c) throw geoInvocation();
+      const out: Any = {};
+      for (const name of COORDINATES) out[name] = c[name];
+      return out;
+    }
+  }
+  for (const name of COORDINATES) {
+    const get = function (this: Any) {
+      const c = GEO_POSITIONS.get(this);
+      if (!c) throw geoInvocation();
+      return c[name];
+    };
+    Object.defineProperty(get, 'name', { value: `get ${name}` });
+    Object.defineProperty(GeolocationCoordinates.prototype, name, {
+      get,
+      enumerable: true,
+      configurable: true,
+    });
+  }
+  const geoError = (code: number, message: string): Any => {
+    makingGeolocation = true;
+    try {
+      const error = new GeolocationPositionError();
+      GEO_ERRORS.set(error, { code, message });
+      return error;
+    } finally {
+      makingGeolocation = false;
+    }
+  };
+  /** A `[Clamp] unsigned long` (Web IDL 3.2.4.8): NaN is 0, the rest held
+   *  to the range and rounded to the nearest, an even one at a half. */
+  const clampedUnsigned = (v: Any): number => {
+    const n = Math.min(Math.max(Number(v), 0), 4294967295);
+    if (Number.isNaN(n)) return 0;
+    const floor = Math.floor(n);
+    const rest = n - floor;
+    if (rest !== 0.5) return Math.round(n);
+    return floor % 2 === 0 ? floor : floor + 1;
+  };
+  /** `PositionOptions`, converted as Web IDL converts a dictionary: its
+   *  members in order, each read once. */
+  const positionOptions = (v: Any, where: string): Any => {
+    if (
+      v !== undefined &&
+      v !== null &&
+      typeof v !== 'object' &&
+      typeof v !== 'function'
+    ) {
+      throw new TypeError(
+        `Failed to execute '${where}' on 'Geolocation': The provided value is not of type 'PositionOptions'.`,
+      );
+    }
+    const at = (name: string): Any => (v == null ? undefined : v[name]);
+    const high = at('enableHighAccuracy');
+    const age = at('maximumAge');
+    const timeout = at('timeout');
+    return {
+      enableHighAccuracy: !!high,
+      maximumAge: age === undefined ? 0 : clampedUnsigned(age),
+      timeout: timeout === undefined ? 4294967295 : clampedUnsigned(timeout),
+    };
+  };
+  const positionCallback = (
+    v: Any,
+    where: string,
+    n: number,
+    nullable: boolean,
+  ): Any => {
+    if (nullable && (v === undefined || v === null)) return null;
+    if (typeof v !== 'function') {
+      throw new TypeError(
+        `Failed to execute '${where}' on 'Geolocation': parameter ${n} is not of type 'Function'.`,
+      );
+    }
+    return v;
+  };
+  /** Each `Geolocation`'s document, and the watches a realm has made. */
+  const GEO_DOCS = new WeakMap<object, Any>();
+  const geoWatches = new Set<number>();
+  let geoWatchNext = 0;
+  /** "Call back with error": the page's callback, its throw reported. */
+  const geoCallBack = (callback: Any, code: number, message: string): void => {
+    if (!callback) return;
+    try {
+      callback.call(undefined, geoError(code, message));
+    } catch (error) {
+      report(error);
+    }
+  };
+  const geoActive = (doc: Any): boolean =>
+    !!doc &&
+    !doc._unloaded &&
+    (doc === document ? call('fullyActive') !== false : activeToTheTop(doc));
+  /** "Request a position", in a task: what refuses it first, or, with no
+   *  position source, what comes of acquiring none. */
+  const requestPosition = (
+    doc: Any,
+    errorCallback: Any,
+    options: Any,
+    watchId: number,
+  ): void => {
+    setTimer(
+      () => {
+        if (watchId && !geoWatches.has(watchId)) return;
+        if (!geoActive(doc)) return;
+        if (call('secureContext') !== true) {
+          geoCallBack(errorCallback, 1, 'Only secure origins are allowed.');
+          return;
+        }
+        if (call('featureAllowed', 'geolocation') !== true) {
+          geoCallBack(
+            errorCallback,
+            1,
+            'Geolocation has been disabled in this document by permissions policy.',
+          );
+          return;
+        }
+        if (permissionState('geolocation') !== 'granted') {
+          geoCallBack(errorCallback, 1, 'User denied Geolocation');
+          return;
+        }
+        if (options.timeout === 0) {
+          geoCallBack(errorCallback, 3, 'Timeout expired');
+          return;
+        }
+        geoCallBack(errorCallback, 2, 'Position unavailable');
+      },
+      0,
+      [],
+      false,
+    );
+  };
+  class Geolocation {
+    constructor() {
+      if (!makingGeolocation) throw new TypeError('Illegal constructor');
+    }
+    getCurrentPosition(
+      success: Any,
+      error: Any = null,
+      options: Any = undefined,
+    ): undefined {
+      if (!GEO_DOCS.has(this)) throw geoInvocation();
+      if (arguments.length < 1) {
+        throw new TypeError(
+          "Failed to execute 'getCurrentPosition' on 'Geolocation': 1 argument required, but only 0 present.",
+        );
+      }
+      positionCallback(success, 'getCurrentPosition', 1, false);
+      const onError = positionCallback(error, 'getCurrentPosition', 2, true);
+      const opts = positionOptions(options, 'getCurrentPosition');
+      const doc = GEO_DOCS.get(this);
+      if (!geoActive(doc)) {
+        geoCallBack(onError, 2, 'Document is not fully active');
+        return undefined;
+      }
+      requestPosition(doc, onError, opts, 0);
+      return undefined;
+    }
+    watchPosition(
+      success: Any,
+      error: Any = null,
+      options: Any = undefined,
+    ): number {
+      if (!GEO_DOCS.has(this)) throw geoInvocation();
+      if (arguments.length < 1) {
+        throw new TypeError(
+          "Failed to execute 'watchPosition' on 'Geolocation': 1 argument required, but only 0 present.",
+        );
+      }
+      positionCallback(success, 'watchPosition', 1, false);
+      const onError = positionCallback(error, 'watchPosition', 2, true);
+      const opts = positionOptions(options, 'watchPosition');
+      const doc = GEO_DOCS.get(this);
+      if (!geoActive(doc)) return 0;
+      const id = (geoWatchNext += 1);
+      geoWatches.add(id);
+      requestPosition(doc, onError, opts, id);
+      return id;
+    }
+    clearWatch(watchId: Any): undefined {
+      if (!GEO_DOCS.has(this)) throw geoInvocation();
+      if (arguments.length < 1) {
+        throw new TypeError(
+          "Failed to execute 'clearWatch' on 'Geolocation': 1 argument required, but only 0 present.",
+        );
+      }
+      // a `long`, as Web IDL converts one with no `[EnforceRange]`
+      const n = Number(watchId);
+      geoWatches.delete(Number.isFinite(n) ? Math.trunc(n) | 0 : 0);
+      return undefined;
+    }
+  }
+  for (const Kind of [
+    Geolocation,
+    GeolocationPosition,
+    GeolocationCoordinates,
+    GeolocationPositionError,
+  ]) {
+    Object.defineProperty(Kind.prototype, Symbol.toStringTag, {
+      value: Kind.name,
+      configurable: true,
+    });
+    for (const key of Object.getOwnPropertyNames(Kind.prototype)) {
+      if (key === 'constructor') continue;
+      const d = Object.getOwnPropertyDescriptor(Kind.prototype, key)!;
+      if (d.configurable === false) continue;
+      Object.defineProperty(Kind.prototype, key, { ...d, enumerable: true });
+    }
+  }
+  /** Each navigator's `geolocation` for the document it is that of now
+   *  (`[SameObject]`): a navigator a frame's window keeps across documents
+   *  has one for each. */
+  const geolocations = new WeakMap<object, Map<Any, Any>>();
+  const geolocationOf = (nav: object): Any => {
+    const doc = NAVIGATOR_DOCS.get(nav)?.() ?? document;
+    let byDoc = geolocations.get(nav);
+    if (!byDoc) {
+      byDoc = new Map();
+      geolocations.set(nav, byDoc);
+    }
+    let made = byDoc.get(doc);
+    if (!made) {
+      makingGeolocation = true;
+      try {
+        made = new Geolocation();
+      } finally {
+        makingGeolocation = false;
+      }
+      GEO_DOCS.set(made, doc);
+      byDoc.set(doc, made);
+    }
+    return made;
+  };
+  /** `geolocation` is `Navigator`'s attribute, on the prototype the
+   *  navigator has now, as `storage` is. */
+  const placeGeolocation = (): void => {
+    const proto = Object.getPrototypeOf(navigator);
+    const target = proto === Object.prototype ? navigator : proto;
+    const get = function (this: Any) {
+      if (!NAVIGATOR_DOCS.has(this)) throw new TypeError('Illegal invocation');
+      return geolocationOf(this);
+    };
+    Object.defineProperty(get, 'name', { value: 'get geolocation' });
+    Object.defineProperty(target, 'geolocation', {
+      get,
+      enumerable: true,
+      configurable: true,
+    });
+  };
   // --- the Async Clipboard API ---------------------------------------------------
   //
   // `clipboard.ts`, what it reads and writes the host's (`scripts.clipboard`,
@@ -53551,6 +54086,16 @@ export function installDom(
     heldSubmissions.delete(id);
     held?.();
   };
+  /** The entry list a form submits (HTML 4.10.21.3, step 12), made in the
+   *  form's encoding, which its `_charset_` says. */
+  const submittedEntries = (form: Any, submitter: Any): Any => {
+    entryEncoding = String(call('formEncoding', form._id) ?? 'UTF-8');
+    try {
+      return new FormData(form, submitter);
+    } finally {
+      entryEncoding = 'UTF-8';
+    }
+  };
   const submitForm = (
     form: Any,
     submitter: Any,
@@ -53640,7 +54185,7 @@ export function installDom(
       const held =
         heldSubmissions.has(form._id) &&
         !(submitter instanceof HTMLInputElement && submitter.type === 'image')
-          ? new FormData(
+          ? submittedEntries(
               form,
               submitter && isSubmitButton(submitter) && submitter.form === form
                 ? submitter
@@ -53659,7 +54204,7 @@ export function installDom(
     // it; an image button's point is the host's, as before
     const image =
       submitter instanceof HTMLInputElement && submitter.type === 'image';
-    const formData = new FormData(
+    const formData = submittedEntries(
       form,
       submitter &&
         !image &&
@@ -60609,6 +61154,15 @@ export function installDom(
   placeStorage();
   placeLocks();
   placeWakeLock();
+  // and `geolocation`, a window's, whose interfaces are too: those of a
+  // position `[SecureContext]` (Geolocation API)
+  placeGeolocation();
+  define('Geolocation', Geolocation);
+  define('GeolocationPositionError', GeolocationPositionError);
+  if (call('secureContext') === true) {
+    define('GeolocationPosition', GeolocationPosition);
+    define('GeolocationCoordinates', GeolocationCoordinates);
+  }
   // `gpu` is `Navigator`'s too, [SecureContext], and only where the host
   // has an engine: with none, `'gpu' in navigator` is false, as in Firefox on
   // Linux (`webgpu.ts`)
@@ -63110,6 +63664,16 @@ export function installDom(
       const was = Object.getPrototypeOf(navigator);
       delete was.storage;
       delete was.locks;
+      // `[Exposed=Window]`, as its interfaces are (Geolocation API)
+      delete was.geolocation;
+      for (const name of [
+        'Geolocation',
+        'GeolocationPosition',
+        'GeolocationCoordinates',
+        'GeolocationPositionError',
+      ]) {
+        delete G[name];
+      }
       // a window's alone (`[Exposed=Window]`, Beacon 3.1)
       delete was.sendBeacon;
       const WorkerNavigator = function WorkerNavigator() {
