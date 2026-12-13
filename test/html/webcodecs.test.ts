@@ -15,6 +15,7 @@ import {
   videoEncoder,
 } from '../../src/html/media-codecs.js';
 import { encoderPicture } from '../../src/html/scripts/encoder-picture.js';
+import { opusFrames, opusJoin } from '../../src/html/opus-packets.js';
 import { FONTS, findById, h } from './harness.js';
 
 afterEach(cleanup);
@@ -728,6 +729,183 @@ libavTest(
       },
       false,
       [16, 90, true, true],
+    ]);
+  },
+);
+
+test('Opus packets come apart into their frames, and packets of one configuration go together', () => {
+  // TOC: config 31 (CELT, fullband, 20 ms), stereo
+  const toc = (31 << 3) | 4;
+  const one = Uint8Array.from([toc, 1, 2, 3]);
+  const two = Uint8Array.from([toc, 4, 5]);
+  assert.deepEqual(
+    opusFrames(one)!.frames.map((f) => [...f]),
+    [[1, 2, 3]],
+  );
+  // code 1, two frames alike; code 2, the first one's length said
+  assert.deepEqual(
+    opusFrames(Uint8Array.from([toc | 1, 7, 8, 9, 10]))!.frames.map((f) => [
+      ...f,
+    ]),
+    [
+      [7, 8],
+      [9, 10],
+    ],
+  );
+  assert.deepEqual(
+    opusFrames(Uint8Array.from([toc | 2, 1, 7, 8, 9]))!.frames.map((f) => [
+      ...f,
+    ]),
+    [[7], [8, 9]],
+  );
+  // code 3 of constant size, padded by two bytes
+  assert.deepEqual(
+    opusFrames(Uint8Array.from([toc | 3, 0x40 | 2, 2, 1, 2, 0, 0]))!.frames.map(
+      (f) => [...f],
+    ),
+    [[1], [2]],
+  );
+  const joined = opusJoin([one, two])!;
+  assert.deepEqual([...joined], [toc | 3, 0x80 | 2, 3, 1, 2, 3, 4, 5]);
+  assert.deepEqual(
+    opusFrames(joined)!.frames.map((f) => [...f]),
+    [
+      [1, 2, 3],
+      [4, 5],
+    ],
+  );
+  // a frame of 300 bytes has its length in two
+  const long = new Uint8Array(301);
+  long[0] = toc;
+  const big = opusJoin([long, two])!;
+  assert.deepEqual([...big.subarray(0, 4)], [toc | 3, 0x82, 252, 12]);
+  assert.equal(opusFrames(big)!.frames[0].byteLength, 300);
+  // packets of another configuration, or of one channel, are no one packet
+  assert.equal(opusJoin([one, Uint8Array.from([toc & ~4, 1])]), null);
+  assert.equal(opusFrames(new Uint8Array(0)), null);
+});
+
+test("an AudioEncoder's config is checked as Opus's registration has it", async () => {
+  const doc = await page(`
+    const r = [];
+    const base = { codec: 'opus', sampleRate: 48000, numberOfChannels: 2 };
+    for (const config of [{ ...base, sampleRate: 0 }, { ...base, numberOfChannels: 0 }, { ...base, bitrate: 1 },
+      { ...base, opus: { complexity: 11 } }, { ...base, opus: { frameDuration: 2501 } }, { ...base, opus: { packetlossperc: 101 } },
+      { codec: 'opus', sampleRate: 48000 }]) {
+      try { await AudioEncoder.isConfigSupported(config); r.push('took'); } catch (e) { r.push(e.name); }
+    }
+    for (const config of [{ ...base, sampleRate: 1 }, { ...base, numberOfChannels: 1024 }, { ...base, codec: 'mp4a.40.2' },
+      { ...base, opus: { format: 'ogg' } }]) {
+      r.push((await AudioEncoder.isConfigSupported(config)).supported);
+    }
+    r.push((await AudioEncoder.isConfigSupported({ ...base, opus: { frameDuration: 7500 }, other: 1 })).config);
+    out(r);
+  `);
+  assert.deepEqual(await said(doc), [
+    'TypeError',
+    'TypeError',
+    'TypeError',
+    'TypeError',
+    'TypeError',
+    'TypeError',
+    'TypeError',
+    false,
+    false,
+    false,
+    false,
+    {
+      codec: 'opus',
+      sampleRate: 48000,
+      numberOfChannels: 2,
+      bitrateMode: 'variable',
+      opus: {
+        application: 'audio',
+        complexity: 9,
+        format: 'opus',
+        frameDuration: 7500,
+        packetlossperc: 0,
+        signal: 'auto',
+        usedtx: false,
+        useinbandfec: false,
+      },
+    },
+  ]);
+});
+
+libavTest(
+  'an AudioEncoder codes Opus on the host in chunks as long as asked, which decode as they were',
+  async () => {
+    const doc = await page(`
+    const r = [];
+    const tone = (timestamp, frames, rate, channels) => {
+      const samples = new Float32Array(frames * channels);
+      for (let c = 0; c < channels; c++) {
+        for (let i = 0; i < frames; i++) samples[c * frames + i] = 0.5 * Math.sin((2 * Math.PI * 200 * i) / rate);
+      }
+      return new AudioData({ timestamp, data: samples, numberOfFrames: frames, numberOfChannels: channels, sampleRate: rate, format: 'f32-planar' });
+    };
+    const chunks = [];
+    const encoder = new AudioEncoder({ output: (chunk, metadata) => chunks.push([chunk, metadata]), error: (e) => r.push('error ' + e.name) });
+    encoder.configure({ codec: 'opus', sampleRate: 48000, numberOfChannels: 2, opus: { frameDuration: 7500 } });
+    encoder.encode(tone(-5000, 4800, 48000, 2));
+    encoder.encode(tone(95000, 4800, 48000, 2));
+    await encoder.flush();
+    const config = chunks[0][1].decoderConfig;
+    const head = new Uint8Array(config.description);
+    r.push(String.fromCharCode(...head.subarray(0, 8)), head[9], config.sampleRate);
+    r.push(chunks[0][0].timestamp, chunks[1][0].timestamp, chunks.every(([c]) => c.duration === 7500 && c.type === 'key'));
+    r.push(chunks.length * 7500 >= 200000, chunks.slice(1).some(([, m]) => m.decoderConfig));
+    // through a decoder told what the encoder said
+    let frames = 0;
+    let loud = 0;
+    const decoder = new AudioDecoder({
+      output: (d) => {
+        const pcm = new Float32Array(d.numberOfFrames * d.numberOfChannels);
+        d.copyTo(pcm, { planeIndex: 0 });
+        frames += d.numberOfFrames;
+        loud = Math.max(loud, ...pcm.map(Math.abs));
+        r.push(d.format);
+        d.close();
+      },
+      error: (e) => r.push('decoder ' + e.name),
+    });
+    decoder.configure(config);
+    for (const [chunk] of chunks) decoder.decode(chunk);
+    await decoder.flush();
+    // all of what was coded, less libopus's lookahead, which the decoder
+    // takes off its start
+    r.push(frames >= 9600 - 312 && frames <= chunks.length * 360, loud > 0.3);
+    // a rate libopus does not code is resampled; data unlike the config closes it
+    const odd = [];
+    const other = new AudioEncoder({ output: (chunk) => odd.push(chunk.duration), error: (e) => r.push('other ' + e.name) });
+    other.configure({ codec: 'opus', sampleRate: 13000, numberOfChannels: 1 });
+    other.encode(tone(0, 1300, 13000, 1));
+    await other.flush();
+    r.push(odd.length > 0 && odd.every((d) => d === 20000));
+    other.encode(tone(0, 1300, 13000, 2));
+    await other.flush().catch((e) => r.push('flush ' + e.name));
+    r.push(other.state);
+    out(r);
+  `);
+    const r = (await said(doc)) as unknown[];
+    assert.deepEqual(r.slice(0, 8), [
+      'OpusHead',
+      2,
+      48000,
+      -5000,
+      2500,
+      true,
+      true,
+      false,
+    ]);
+    assert.equal(r[8], 'f32');
+    assert.deepEqual(r.slice(-6), [
+      true,
+      true,
+      true,
+      'other EncodingError',
+      'flush EncodingError',
+      'closed',
     ]);
   },
 );

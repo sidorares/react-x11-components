@@ -2264,7 +2264,14 @@ dawnWebGPU()` is one, Dawn's own `webgpu` package (an optional peer, 137 MB
   range, with temporal layers `L1T2` and `L1T3`; the `quantizer` bitrate
   mode, alpha and hardware acceleration are unsupported, since libvpx
   through libav.js sets no quantizer a frame at a time.
-  `AudioEncoder` is not there yet.
+  `AudioEncoder` encodes Opus on the same thread, in packets of any
+  multiple of 2.5 ms up to 120 (one Opus packet of several frames where
+  libopus codes no packet that long), at any rate from 3 kHz, resampled
+  to 48 kHz where it is not one of Opus's, and up to 255 channels; its
+  first output's `decoderConfig` carries libopus's `OpusHead`.
+  What libavcodec decodes comes out interleaved (`f32`), as Chromium's
+  decoders hand it, and an encoder's `configure()` codes what it holds
+  under the configuration before.
 - **Media Capabilities answers from what plays and codes here**
   (`src/html/scripts/media-capabilities.ts`), in a window and a worker:
   `decodingInfo()` of a file is what a media element's `canPlayType` says,
