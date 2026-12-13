@@ -19238,7 +19238,49 @@ export function installDom(
     'clientInformation',
     // its tasks run only while its document is fully active
     'scheduler',
+    // its URLs resolved against its own document (`windowConstructor`,
+    // `BASED_PER_WINDOW`)
+    'WebSocket',
+    'EventSource',
   ]);
+  /** The document a frame window's own constructor is making something
+   *  for: what its `WebSocket` and its `EventSource` make resolves its URL
+   *  against that window's document, the current settings object's (the
+   *  WebSocket constructor's step 2, whatwg/websockets#46; HTML 9.2.2), not
+   *  the realm's under it. Null outside one (`windowConstructor`). */
+  let constructingIn: Any = null;
+  /** The constructors a frame's window has its own of (`windowConstructor`),
+   *  as they were before any page code ran. Taken with `realmGlobals`. */
+  const BASED_PER_WINDOW = ['WebSocket', 'EventSource'];
+  let basedConstructors: [string, Any][] = [];
+  /** `Ctor` as a frame window's own: the realm's, made with `docOf()` as the
+   *  document its URL is resolved against. */
+  const windowConstructor = (Ctor: Any, docOf: () => Any): Any => {
+    const name = str(Ctor.name);
+    const OfWindow = function (this: Any, ...args: Any[]): Any {
+      if (!new.target) {
+        throw new TypeError(
+          `Failed to construct '${name}': Please use the 'new' operator, this DOM object constructor cannot be called as a function.`,
+        );
+      }
+      const was = constructingIn;
+      constructingIn = docOf();
+      try {
+        return Reflect.construct(Ctor, args, new.target);
+      } finally {
+        constructingIn = was;
+      }
+    } as Any;
+    Object.defineProperty(OfWindow, 'name', { value: name });
+    Object.defineProperty(OfWindow, 'length', { value: Ctor.length });
+    Object.setPrototypeOf(OfWindow, Ctor);
+    OfWindow.prototype = Object.create(Ctor.prototype, {
+      constructor: { value: OfWindow, writable: true, configurable: true },
+    });
+    Object.defineProperty(OfWindow, 'prototype', { writable: false });
+    markNative(OfWindow);
+    return OfWindow;
+  };
   const crossOrigin = (): Any =>
     new DOMException(
       `Blocked a frame with origin "${location.origin}" from accessing a cross-origin frame.`,
@@ -19938,6 +19980,16 @@ export function installDom(
       configurable: true,
       enumerable: false,
     });
+    // and its own `WebSocket` and `EventSource`, whose URLs are its
+    // document's to resolve
+    for (const [name, Ctor] of basedConstructors) {
+      Object.defineProperty(win, name, {
+        value: windowConstructor(Ctor, () => current),
+        writable: true,
+        configurable: true,
+        enumerable: false,
+      });
+    }
     // a window's own global registry (HTML 4.13.4), for the elements its
     // document makes: a frame defines its names apart from the page, and
     // they upgrade, and are made, in the document it shows
@@ -51258,7 +51310,9 @@ export function installDom(
       }
       let parsed: Any;
       try {
-        parsed = new URL(encodingParse(str(url), str(document.baseURI)));
+        parsed = new URL(
+          encodingParse(str(url), str((constructingIn ?? document).baseURI)),
+        );
       } catch {
         throw new DOMException(
           `Failed to construct 'EventSource': Cannot open an EventSource to '${str(url)}'. The URL is invalid.`,
@@ -61824,7 +61878,9 @@ export function installDom(
       Blob,
       URL,
       base: () =>
-        workerLocation ? str(workerLocation.href) : str(document.baseURI),
+        workerLocation
+          ? str(workerLocation.href)
+          : str((constructingIn ?? document).baseURI),
       fire: trusted,
       base64OfBytes,
       bytesOfBase64,
@@ -62257,6 +62313,12 @@ export function installDom(
     if (OWN_PER_WINDOW.has(name) || name.startsWith('__')) return [];
     const found = Object.getOwnPropertyDescriptor(G, name);
     return found && 'value' in found ? [[name, found.value]] : [];
+  }) as [string, Any][];
+  basedConstructors = BASED_PER_WINDOW.flatMap((name) => {
+    const found = Object.getOwnPropertyDescriptor(G, name);
+    return found && typeof found.value === 'function'
+      ? [[name, found.value]]
+      : [];
   }) as [string, Any][];
   // and its storage, a getter so that a sandbox's throws: a frame the page
   // can reach is of its origin, and so of its store
