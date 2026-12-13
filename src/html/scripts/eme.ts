@@ -823,10 +823,7 @@ export function installEme(deps: EmeDeps): EmeInstalled {
   let sessionIds = 0;
   /** EME 6.6.4.1, "Update Key Statuses": the map takes the statuses given,
    *  in the order of their key IDs, and its session hears of it. */
-  const updateStatuses = (
-    session: Any,
-    statuses: Any[],
-  ): void => {
+  const updateStatuses = (session: Any, statuses: Any[]): void => {
     const map = slotOf(session, 'session').map;
     const entries = statuses
       .map(([id, status]) => ({ id, hex: hexOf(id), status }))
