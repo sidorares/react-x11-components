@@ -100,6 +100,10 @@ export interface PageWorkersSeams {
   /** The page's text engine, which a worker's canvases set their text in:
    *  asked as each string is drawn or measured. */
   canvasText?(): CanvasText | null;
+  /** The page's shared workers (`DomShared.sharedWorkers`), which every
+   *  realm of the page connects to: where there are none, each set of
+   *  workers has its own. */
+  sharedWorkers?(): Map<string, SharedThread>;
   /** What a worker's `Notification`s reach: the page's own seam. */
   readonly notifications?: HtmlNotifications;
   /** Where each permission stands for the page, handed to a worker as it
@@ -423,6 +427,28 @@ export const workerResourceLimits = {
 
 let pageWorkersMade = 0;
 
+/**
+ * A shared worker's thread, which every realm of a page connects to (HTML
+ * 10.2.6.4, "the SharedWorker constructor": one for the origin that made
+ * it, its script and its name), its frames' with a script among them, each
+ * of which has a set of workers of its own. It runs in the set of the realm
+ * that made it, and each realm that connects is a number on its one
+ * channel: what a realm posts reaches the thread as `{ r, t }`, and what
+ * the thread posts as `{ r, t }` goes to that realm alone, so the
+ * connections and the ports of two realms never meet (`sharedMessage`).
+ */
+export interface SharedThread {
+  key: string;
+  /** The set it runs in, and its number there. */
+  owner: PageWorkers;
+  id: number;
+  options: string;
+  /** Each realm connected, by its number on the channel: its set, and the
+   *  number it knows the thread by. */
+  realms: Map<number, { workers: PageWorkers; id: number }>;
+  next: number;
+}
+
 export class PageWorkers implements PageWorkersLike {
   private _running = new Map<number, Running>();
   private _seq = 0;
@@ -437,6 +463,14 @@ export class PageWorkers implements PageWorkersLike {
    *  (`end`) and hold what a running thread holds, so they count against the
    *  limit: a page that starts and ends workers in a loop has no other. */
   private readonly _ending = new Set<Running>();
+  /** The shared workers this set is connected to, by the number each is
+   *  known by here, and its number on each's channel. */
+  private readonly _connections = new Map<
+    number,
+    { thread: SharedThread; r: number }
+  >();
+  /** The shared workers whose threads this set runs, by their number. */
+  private readonly _shares = new Map<number, SharedThread>();
 
   constructor(
     private readonly _seams: PageWorkersSeams,
@@ -470,6 +504,30 @@ export class PageWorkers implements PageWorkersLike {
   }
 
   start(init: WorkerInit): number {
+    // an opaque origin is no other's (HTML 7.1.1.1), so a sandbox's is a
+    // thread of its own, which no other realm connects to
+    const index =
+      init.shared && init.origin !== 'null'
+        ? this._seams.sharedWorkers?.()
+        : undefined;
+    const key = `${init.origin}\u0000${init.url}\u0000${init.name ?? ''}`;
+    const found = index?.get(key);
+    if (found && found.owner._running.has(found.id)) {
+      const id = ++this._seq;
+      if (this._disposed) return id;
+      // one made with other options is no connection to it: the
+      // `SharedWorker` hears `error`, a task later, and its port nothing
+      if (found.options !== (init.sharedOptions ?? '')) {
+        setTimeout(() => {
+          if (!this._disposed) this._seams.error(id, '', '', 0, 0, true);
+        }, 0);
+        return id;
+      }
+      const r = found.next++;
+      found.realms.set(r, { workers: this, id });
+      this._connections.set(id, { thread: found, r });
+      return id;
+    }
     const id = ++this._seq;
     if (this._disposed) return id;
     if ((this._root ?? this)._live() >= this._limit) {
@@ -526,6 +584,19 @@ export class PageWorkers implements PageWorkersLike {
       channels: new Map(),
     };
     this._running.set(id, running);
+    if (index) {
+      const thread: SharedThread = {
+        key,
+        owner: this,
+        id,
+        options: init.sharedOptions ?? '',
+        realms: new Map([[1, { workers: this, id }]]),
+        next: 2,
+      };
+      index.set(key, thread);
+      this._shares.set(id, thread);
+      this._connections.set(id, { thread, r: 1 });
+    }
     this._seams.started?.(id, init);
     thread.on('message', (m: FromWorker) => this._heard(id, running, m));
     thread.on('error', (error: Error) => {
@@ -546,6 +617,7 @@ export class PageWorkers implements PageWorkersLike {
       running.text?.destroy();
       running.text = null;
       this._seams.exited?.(id);
+      this._unshare(id);
       this._running.delete(id);
       this._ending.delete(running);
       running.transports?.dispose();
@@ -668,8 +740,53 @@ export class PageWorkers implements PageWorkersLike {
   }
 
   post(id: number, data: string): void {
+    const shared = this._connections.get(id);
+    if (shared) {
+      // to the thread, wherever it runs, as this realm's
+      const { thread, r } = shared;
+      const message: ToWorker = {
+        kind: 'message',
+        data: JSON.stringify({ r, t: data }),
+      };
+      thread.owner._running.get(thread.id)?.thread.postMessage(message);
+      return;
+    }
     const message: ToWorker = { kind: 'message', data };
     this._running.get(id)?.thread.postMessage(message);
+  }
+
+  /** The connection this set's realm has by `id` to a shared worker goes.
+   *  The thread goes with the last realm connected to it (HTML 10.2.4, a
+   *  worker none of whose owners is left is closed), wherever it runs:
+   *  where the realm that made it goes first, the thread goes on for the
+   *  others in the set it was made in. True where it goes on, and so is
+   *  not to be ended here. */
+  private _disconnect(id: number): boolean {
+    const connection = this._connections.get(id);
+    if (!connection) return false;
+    this._connections.delete(id);
+    const { thread, r } = connection;
+    thread.realms.delete(r);
+    if (thread.realms.size > 0)
+      return thread.owner === this && thread.id === id;
+    if (thread.owner !== this || thread.id !== id) {
+      thread.owner.end(thread.id, true);
+    }
+    return false;
+  }
+
+  /** A shared worker's thread this set runs has gone, and no realm connects
+   *  to it after it. */
+  private _unshare(id: number): void {
+    const thread = this._shares.get(id);
+    if (!thread) return;
+    this._shares.delete(id);
+    const index = this._seams.sharedWorkers?.();
+    if (index?.get(thread.key) === thread) index.delete(thread.key);
+    for (const realm of thread.realms.values()) {
+      realm.workers._connections.delete(realm.id);
+    }
+    thread.realms.clear();
   }
 
   /** Whether something waits on a background thread, which keeps the process
@@ -698,7 +815,11 @@ export class PageWorkers implements PageWorkersLike {
    * left as its worker started took every page in the process with it. It can
    * go back to terminating at once when `engines` leaves those behind.
    */
-  end(id: number): void {
+  end(id: number, closing = false): void {
+    // a shared worker another realm is connected to goes on, but where it
+    // closed itself
+    if (this._disconnect(id) && !closing) return;
+    this._unshare(id);
     const running = this._running.get(id);
     if (!running) return;
     this._running.delete(id);
@@ -721,7 +842,14 @@ export class PageWorkers implements PageWorkersLike {
 
   dispose(): void {
     this._disposed = true;
-    for (const id of [...this._running.keys()]) this.end(id);
+    // a shared worker's thread is its realm's connection too, and is ended
+    // once: a second `end` would take it from the realms still connected
+    for (const id of new Set([
+      ...this._running.keys(),
+      ...this._connections.keys(),
+    ])) {
+      this.end(id);
+    }
   }
 
   /** A permission moved: each thread's copy follows. */
@@ -1258,24 +1386,45 @@ export class PageWorkers implements PageWorkersLike {
         running.up = true;
         if (this._ending.has(running)) void running.thread.terminate();
         return;
-      case 'message':
+      case 'message': {
+        // a shared worker's, to the realm it is for
+        const shared = this._shares.get(id);
+        if (shared && m.data.startsWith('{"r":')) {
+          let wrapper: { r?: unknown; t?: unknown };
+          try {
+            wrapper = JSON.parse(m.data);
+          } catch {
+            return;
+          }
+          const to = shared.realms.get(Number(wrapper.r));
+          to?.workers._seams.message(to.id, String(wrapper.t));
+          return;
+        }
         this._seams.message(id, m.data);
         return;
-      case 'error':
-        this._seams.error(
-          id,
-          m.message,
-          m.filename,
-          m.line,
-          m.column,
-          m.failed,
-        );
+      }
+      case 'error': {
+        // and a shared worker's to every realm it is connected to
+        const realms = this._shares.get(id)?.realms.values() ?? [
+          { workers: this as PageWorkers, id },
+        ];
+        for (const to of [...realms]) {
+          to.workers._seams.error(
+            to.id,
+            m.message,
+            m.filename,
+            m.line,
+            m.column,
+            m.failed,
+          );
+        }
         return;
+      }
       case 'log':
         this._seams.log(m.level, `[worker ${running.url}] ${m.text}`);
         return;
       case 'close':
-        this.end(id);
+        this.end(id, true);
         return;
       case 'nested':
         this._nested(id, running, m);
