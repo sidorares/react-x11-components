@@ -700,14 +700,24 @@ test('the parser constructs a custom element its page defined as it meets the st
      customElements.define('d-p', class extends HTMLDivElement {
        constructor() { super(); log.push('built-in ' + this.attributes.length); }
      }, { extends: 'div' });
-     </script><div id="box"><span></span><x-p a="1"><b></b></x-p><x-bad></x-bad><x-w></x-w><div is="d-p" title="t"></div></div><p id="after"><a name="n"></a></p>
+     // one that takes what it was to go in into itself: the insertion is
+     // aborted, and the parse goes on (WPT custom-button-abort-insertion-crash)
+     customElements.define('b-x', class extends HTMLButtonElement {
+       constructor() {
+         super();
+         window.taker = this;
+         this.appendChild(document.getElementById('f'));
+       }
+     }, { extends: 'button' });
+     </script><form id="f"><button is="b-x"></button></form><div id="box"><span></span><x-p a="1"><b></b></x-p><x-bad></x-bad><x-w></x-w><div is="d-p" title="t"></div></div><p id="after"><a name="n"></a></p>
      <script>
      document.write('<x-p a="2"><b></b></x-p>');
      console.log('out ' + JSON.stringify([log,
        document.querySelector('x-bad') instanceof HTMLUnknownElement,
        !!document.querySelector('i'),
        document.querySelector('[is=d-p]').title,
-       document.anchors.length]));
+       document.anchors.length,
+       taker.firstChild.id, taker.parentNode]));
      </script>`,
   );
   assert.deepEqual(JSON.parse(await page.until('out')), [
@@ -725,6 +735,8 @@ test('the parser constructs a custom element its page defined as it meets the st
     false,
     't',
     1,
+    'f',
+    null,
   ]);
   page.result.unmount();
 });

@@ -3642,8 +3642,17 @@ class Handler extends TreeHandler {
     if (name === 'template' && this._shadowRoot(attribs)) return;
     const made = this._constructed(name, attribs);
     if (made) {
-      this.addNode(made);
-      this.tagStack.push(made);
+      // where its constructor took what it was to go in into itself, the
+      // insertion is aborted, and it is open all the same (HTML 13.2.6.1,
+      // "insert an element at the adjusted insertion location")
+      const stack = this.tagStack;
+      const parent = this.place?.parent ?? stack[stack.length - 1];
+      let inside = false;
+      for (let at: AnyNode | null = parent; at; at = at.parent) {
+        if (at === made) inside = true;
+      }
+      if (!inside) this.addNode(made);
+      stack.push(made);
     } else super.onopentag(name, attribs);
     const opened = this.tagStack[this.tagStack.length - 1] as Element;
     if (this.marksSheets && (name === 'link' || name === 'style')) {
