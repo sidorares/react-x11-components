@@ -25,6 +25,7 @@ import {
 import {
   boxLayoutsMade,
   boxesMoved,
+  heldShift,
   moveTo,
 } from '../../src/html/layout/block.js';
 import type { Box } from '../../src/html/layout/boxes.js';
@@ -2287,3 +2288,42 @@ metric(
     );
   },
 );
+
+test('a sticky header in a single-axis scroll container holds to the viewport down and to the container across, as Chrome places it', async () => {
+  // a wide table's wrapper, `overflow-x: auto; overflow-y: clip`: the
+  // wrapper scrolls nothing down (CSS Overflow 4, 3.1), so its header
+  // sticks to the page as it scrolls, and to the wrapper as it does
+  const { el } = await renderScrolled(
+    '<style>body{margin:0}#w{width:300px;overflow-x:auto;overflow-y:clip;' +
+      'margin:100px 0 0 50px}#h{position:sticky;top:0;left:0;height:30px;' +
+      'width:100px;background:#008000}#b{height:2000px;width:600px}</style>' +
+      '<div id="w"><div id="h"></div><div id="b"></div></div>' +
+      '<div style="height:2000px"></div>',
+    600,
+  );
+  const pane = paneOf(el);
+  const h = findById(el.document, 'h')!;
+  const w = findById(el.document, 'w')!;
+  const at = () => {
+    const r = el.elementRect(h)!;
+    return [r.x, r.y];
+  };
+  // Chrome 158, in a page as the pane draws it
+  await act(async () => pane.scrollTo(500));
+  assert.deepStrictEqual(at(), [50, 500], 'held to the top of what is seen');
+  let to: unknown = null;
+  await act(async () => void (to = el.scrollElementTo(w, { x: 100, y: 50 })));
+  // where the wrapper is scrolled across, the header is at its left, and
+  // not the viewport's
+  assert.deepStrictEqual(at(), [50, 500], 'held across, and no scroll down');
+  assert.deepStrictEqual(to, { x: 100, y: 0 }, 'it scrolls across alone');
+  // and what the pane's scroll moves a widget in it by is the down alone,
+  // since the wrapper's scroll moved its content across
+  const tree = (el as unknown as { _tree: object })._tree;
+  assert.deepStrictEqual(heldShift(tree, boxOf(el, 'h') as unknown as Box), {
+    x: 0,
+    y: 400,
+  });
+  await act(async () => pane.scrollTo(0));
+  assert.deepStrictEqual(at(), [50, 100], 'and let go');
+});

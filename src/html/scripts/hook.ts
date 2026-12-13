@@ -10,10 +10,18 @@
 // the document, the scripts it met, the end of its parse, its `load` — is
 // kept, and handed to the runner in that order once it is made — the script
 // the parse waits at among them, so the parse waits for the engine too.
-import { useCallback, useEffect, useReducer, useRef, useState } from 'react';
+import {
+  useCallback,
+  useEffect,
+  useMemo,
+  useReducer,
+  useRef,
+  useState,
+} from 'react';
 import { Image as NtkImage } from 'react-x11/ntk';
 import { FrameSurface } from '../native-canvas.js';
 import type { Element } from 'domhandler';
+import type { ParserCustom } from '../dom.js';
 
 import type {
   Document,
@@ -107,6 +115,10 @@ export interface ScriptProps {
   /** Host work that tells the page several things in a row, run under one
    *  watchdog (`ScriptRunner.batched`): an internal prop of `<Html>`'s. */
   _batched?: (fn: () => void) => void;
+  /** What constructs the page's custom elements as the parse meets their
+   *  start tags (`ScriptRunner.parserCustom`): an internal prop of
+   *  `<Html>`'s. */
+  _parserCustom?: ParserCustom;
   onDomEvent?: (event: HtmlDomEvent) => boolean | void;
   /** Whether a page listens for what a pointer's moves make. */
   movesHeard?: () => boolean;
@@ -730,6 +742,16 @@ export function useScripts(
     if (runner.current) runner.current.batched(fn);
     else fn();
   }, []);
+  const parserCustom = useMemo<ParserCustom>(
+    () => ({
+      defined: (name, is) =>
+        runner.current?.parserCustom.defined(name, is) ?? false,
+      construct: (name, attribs, parent) =>
+        runner.current?.parserCustom.construct(name, attribs, parent) ?? null,
+      inserted: (el) => runner.current?.parserCustom.inserted(el),
+    }),
+    [],
+  );
   const onDomEvent = useCallback((event: HtmlDomEvent) => {
     const go = runner.current?.dispatch(event) ?? true;
     return go ? undefined : false;
@@ -857,6 +879,7 @@ export function useScripts(
     onLoaded,
     _onParserBlocked: onParserBlocked,
     _batched: batched,
+    _parserCustom: parserCustom,
     onDomEvent,
     movesHeard,
     navigateFrame,

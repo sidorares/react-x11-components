@@ -4396,6 +4396,20 @@ export class DomHost {
   }
 
   /** A node's id, made the first time it is asked for. */
+  /** Whether the page's scripts defined a custom element name, or an `is`
+   *  for one (`ParserCustom.defined`): a name any registry defined, which
+   *  the facade looks up for the parser's intended parent. */
+  customDefined(name: string, is: string | undefined): boolean {
+    const names = this._custom?.names;
+    return !!names && (names.has(name) || (is !== undefined && names.has(is)));
+  }
+
+  /** The element a number names, null for none. */
+  elementById(id: number): Element | null {
+    const node = this._nodes.get(id);
+    return node instanceof Element ? node : null;
+  }
+
   idOf(node: AnyNode | null | undefined): number {
     if (!node) return 0;
     let id = this._ids.get(node);
