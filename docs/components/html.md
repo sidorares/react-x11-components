@@ -3490,9 +3490,9 @@ until its animations are over, when it is finished.
 **A list is live, as the DOM has it.** `childNodes`, `children`,
 `getElementsByTagName`, `getElementsByClassName`, `getElementsByName`, a
 form's `elements`, a select's `options` and `selectedOptions`, a table's
-`rows` and the document's `forms`, `images`, `links` and `scripts` hold what
-the tree holds when they are read, and an attribute hands out the same list
-each time. `querySelectorAll` holds what it found. None of them is an array:
+`rows` and the document's `forms`, `images`, `links`, `anchors` and `scripts`
+hold what the tree holds when they are read, and an attribute hands out the
+same list each time. `querySelectorAll` holds what it found. None of them is an array:
 `Array.isArray` says no, `Array.prototype.slice.call` gives a plain array, and
 a `NodeList` has `forEach`, `keys`, `values` and `entries` where an
 `HTMLCollection` has only its iterator. A `<select>` itself has no indexed
@@ -3536,11 +3536,30 @@ HTML 4.13.4).
 - **Frames.** A frame's window has a registry of its own, which defines,
   upgrades and constructs in the frame's document. A custom element's
   callbacks run in whatever document it is connected in.
-- **`innerHTML`.** It upgrades what it makes in a tree of a scoped registry
-  at once, connected or not. Under the window's registry, an element is
-  upgraded as it is connected, as Chrome has it.
+- **The parser.** Past a script it waited at, and in what a script writes,
+  it constructs a custom element the page defined as it meets the start
+  tag, before what follows is parsed: the constructor sees no attributes,
+  no children and none of the document after it, its attributes come
+  after with their callbacks, and its `connectedCallback` runs before its
+  children are put in. A constructor that writes into the document, opens
+  it or closes it throws `InvalidStateError`. What a stream's later chunk
+  and a frame's document hold is upgraded once it is in.
+- **`innerHTML`.** It upgrades what it makes as it returns, wherever the
+  element's registry has its definition, connected or not and under the
+  window's registry as under a scoped one, as all four engines have it. A
+  document of no browsing context has no registry, and a template's
+  contents are upgraded as they are connected.
 - **Constructors.** A class with no definition but a scoped one constructs
   nothing, since its `super()` looks it up in the window's registry.
+  `new HTMLElement()` throws a `TypeError`, and so does a class whose
+  element interface is not its definition's: an autonomous one's has to
+  be `HTMLElement`, a customized built-in's its local name's. A second
+  `super()` in an upgrade throws a `TypeError` too, as HTML has it now.
+- **Prefixes.** `createElementNS` makes a custom element under a prefix,
+  giving it the prefix once its constructor has returned, and a copy keeps
+  it.
+- **Ranges.** `cloneContents` and `extractContents` construct the custom
+  elements they copy, in tree order, as they return.
 - **`customelementregistry`.** An element the parser makes with the
   attribute has no registry, and so does what it holds. That holds for the
   HTML parser, and for the XML parser.
@@ -3635,6 +3654,8 @@ does a document nothing draws.
 An SVG `<image>` has the same `decode()`, waiting for what its `href` or
 `xlink:href` names, as Blink and WebKit have it, and a new `href` takes
 its request over as a new `src` takes an `<img>`'s.
+A canvas draws one, makes a pattern of one and makes an `ImageBitmap` of one
+as of an `<img>`, tainted by another origin's as an `<img>`'s taints.
 
 **A media element is `:muted`** (Selectors 4, 12.3) where its `muted`
 attribute says or a script set `muted`, which holds whatever the attribute
@@ -3918,6 +3939,13 @@ A range's offset in a processing instruction counts its data.
 was made, and a form-associated custom element submits what `setFormValue`
 set. A query whose selector ends in a pseudo-element matches nothing rather
 than throwing.
+A form-associated custom element hears `formAssociatedCallback` as its form
+owner changes, after it hears it was connected or disconnected,
+`formDisabledCallback` as it comes to be disabled or not, and
+`formResetCallback` as its form is reset, at once from `reset()` and at a
+microtask from a reset button.
+Disabled, it takes no focus, its internals' `labels` are its labels, and the
+parser's form pointer gives it no form.
 
 **What the parser makes in a `<math>` is MathML's** (HTML 13.2.6.5): a
 page reads a `<math>` and what it holds as `MathMLElement`s in MathML's
@@ -6023,6 +6051,10 @@ document, whose selection Ctrl+A and Ctrl+C belong to, and a click on a
 link follows it. A press on what has the focus leaves it there, whether it
 had it before or a page's `mousedown` just gave it, as a page that focuses a
 button itself expects of the browsers that focus none on a click.
+A press in a shadow host whose root delegates its focus, and a click on its
+label, focus what in it has the focus already, else its focus delegate,
+whatever the host's own `tabindex`, and `blur()` on such a host blurs what in
+its shadow tree has the focus.
 Tab after a press goes on from where it landed, as from a
 link pressed or from text between links, which is HTML's sequential focus
 navigation starting point (6.6.4).
@@ -6307,6 +6339,8 @@ in the order Chromium has it, which is what WPT holds a browser to:
   the mouse's events of a tap, and `touchcancel` after the `pointercancel`
   of a pan.
   They go to what the finger first pressed, with the one touch, numbered 0.
+  A touch's `target` is retargeted where the event is heard, as the event's
+  is, so a listener outside a shadow tree reads its host.
   A `touchstart` or a `touchmove` is cancelable only where a listener on its
   way is not passive, as DOM 2.7's default makes one on the window, the
   document, its root and its body.
@@ -6328,6 +6362,10 @@ An event's `target` and `relatedTarget` are retargeted across shadow trees
 and the path goes through a slot, as DOM 2.9 has it, and a listener at a
 target hears capturing listeners first. `window.event` is the event a
 listener outside a shadow tree is in.
+A mouse event's `offsetX` and `offsetY` are from the padding edge of its
+target as it is retargeted where they are read, the host's outside a shadow
+tree, and an inline target's are from its containing block's, as Chromium
+and WebKit measure them.
 
 A key in a field is told as a `keydown`, a `keypress` where it makes a
 character and no chord does, a `beforeinput` the page can cancel and Chromium's
@@ -6510,8 +6548,11 @@ as much as its properties, and nothing for one of a document with no window.
 `onwebkitanimationend` and its three kin run for the legacy events,
 `webkitAnimationEnd` and the rest.
 
-A frame's document a page writes with `open`, `write` and `close` is parsed at
-`close`, as a document is, and the frame hears `load` a task later. `open` ends
+A frame's document a page writes with `open`, `write` and `close` is parsed as
+it is written, and the frame hears `load` a task after `close`.
+What a write puts there is in the document as `write` returns, where a page
+reads it back, but in a document whose first write has a script: that one
+takes a realm of its own, and is filled as its writing ends. `open` ends
 whatever the frame was loading, so a frame written straight after it goes in
 tells `load` once, and one opened and never closed tells none and holds up no
 `load` of the page's. `open` erases every listener and handler of the
@@ -8184,9 +8225,17 @@ containing block is outside — and one whose `overflow` scrolls is a scroll
 container (see [Scroll containers](#scroll-containers)).
 `clip` clips as `hidden` does and makes no scroll container, so it makes no
 formatting context and leaves a flex or grid item its automatic minimum;
-beside a value that scrolls, a `visible` axis is `auto` and a `clip` one
-`hidden`, though an anonymous scroll or view timeline still takes it for an
-axis the box does not scroll along.
+beside a value that scrolls, a `visible` axis is `auto`.
+A `clip` axis beside one that scrolls makes a single-axis scroll container
+(CSS Overflow 4, 3.1), as Chrome has it: `getComputedStyle` reads `clip`
+there, and nothing scrolls it on that axis — a script's `scrollTo` or
+`scrollTop`, `scrollIntoView`, the wheel and the keys — though `scrollHeight`
+still reaches its content.
+A sticky box in one sticks to the scroller outside it on that axis, the
+viewport where there is none, so a wide table's header in an `overflow-x:
+auto; overflow-y: clip` wrapper holds to the top of the page.
+An anonymous scroll or view timeline, and a snap area, take the scroller
+outside it there too.
 `clip` on one axis cuts only that one.
 `overlay`, the legacy name, is `auto`.
 `overflow-inline` and `overflow-block` are `overflow-x` and `overflow-y` by
@@ -12836,6 +12885,45 @@ where Chrome would break it there; so do lines beside a float or around an
 image or an inline-block. An inline box in a font or a line height of its
 own, or a `text-indent`, has its lines made a piece at a time, and they are
 scored and made again with the breaks asked for.
+
+**`text-fit` scales a line's text to fill it, as Chrome 158 does.**
+CSS Text 5's `grow` and `shrink` set each line's text at its size times the
+factor that makes the line as wide as its box.
+The factor is the line's scalable text and the room left over, over its
+scalable text: an atomic inline, an inline box's edges, a letter spacing of a
+length and a `text-indent` are not scaled.
+
+- `consistent`, the mode a fit names none of, scales every line by the least
+  factor.
+- `per-line` scales each line by its own, but for the last line and a line a
+  forced break ends.
+- `per-line-all` scales every line by its own.
+- A percentage is the most `grow` scales by where it is 100% or more, and the
+  least `shrink` does where it is 100% or less.
+
+`grow` takes no factor under 1, and `shrink` none over.
+The lines keep where they broke, a quarter of a pixel short of the line, and
+the lines stand where the scaled ones would break anywhere else: a line that
+broke where no space is, or where the scaled text would go past it.
+An inline box's rect and background are as tall as its scaled text, at the
+factor of the first line it is on.
+Where every line is scaled alike, the block's own face is too, so a line
+shrunk to fit is as tall as its smaller text, as in Chrome.
+A block beside a float fits nothing, as the specification has it, and nor does
+a vertical line or one measured for its width.
+`getComputedStyle` reads `text-fit` without `consistent`, with nothing after
+`none` and with a calculation as the percentage it comes to, and it inherits.
+
+**`@supports named-feature()` is true for what this does of CSS Conditional
+5's named features.**
+`anchor-position-follows-transforms` is true: an anchor drawn through a
+transform is placed against as it is drawn.
+`single-axis-scroll-container` is true: a `clip` beside an axis that scrolls
+scrolls nothing on that axis, as `overflow` says above.
+`gamut-mapping` is false, as in Chrome: a colour outside sRGB is clipped a
+channel at a time.
+A name is read in any case, as Chrome reads it, and anything that is not one
+identifier is false.
 
 **A table's rows go in the row group HTML's parser implies.** A `<tr>`
 straight in a `<table>` opens a `<tbody>` round it, as does a cell, which

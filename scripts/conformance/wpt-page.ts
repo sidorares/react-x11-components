@@ -80,9 +80,16 @@ export const DRIVER = `(function () {
   }
   // in the top document's viewport, which is what WebDriver's origin is: an
   // element of a frame is that far in
+  // WebDriver's in-view centre point: the middle of the element's first box
+  // as much of it as is in its viewport, floored
   function centre(el) {
-    var r = el.getBoundingClientRect();
-    var at = { x: r.left + r.width / 2, y: r.top + r.height / 2 };
+    var r = el.getClientRects()[0] || el.getBoundingClientRect();
+    var win = el.ownerDocument.defaultView || window;
+    var left = Math.max(0, Math.min(r.left, r.right));
+    var right = Math.min(win.innerWidth, Math.max(r.left, r.right));
+    var top = Math.max(0, Math.min(r.top, r.bottom));
+    var bottom = Math.min(win.innerHeight, Math.max(r.top, r.bottom));
+    var at = { x: Math.floor((left + right) / 2), y: Math.floor((top + bottom) / 2) };
     try {
       for (var w = el.ownerDocument.defaultView; w && w.frameElement; w = w.parent) {
         var f = w.frameElement.getBoundingClientRect();
