@@ -70,6 +70,7 @@ import type { ReactElement } from 'react';
 import * as DomUtils from 'domutils';
 import {
   ContextMenu,
+  canPlayMediaType,
   isFramed,
   matchesShortcut,
   useAccelerator,
@@ -867,8 +868,12 @@ export default function Page(props: PageProps): ReactElement {
   // shares one profile, and its `sessionStorage` stays memory.
   if (isFramed()) profile?.forTab(props.tabKey || null);
   const cocoa = useSupports('nativeControls');
-  // whether a page's `<video>` is handed to the platform's player
+  // whether a page's `<video>` is handed to the platform's player, and
+  // what that player says of a type's codecs (AV1 on a Mac with no AV1
+  // decoder is a source to pass over for the next)
   const plays = useSupports('mediaPlayback');
+  const app = useApp();
+  const platformPlays = (type: string) => canPlayMediaType(app, type);
   const [docs, setDocs] = useState<ReadonlyMap<number, Doc>>(
     () => new Map(props.popup ? [[OPENED_SEQ, OPENED_DOC]] : []),
   );
@@ -1381,7 +1386,9 @@ export default function Page(props: PageProps): ReactElement {
       // a video, or an audio, is the player's to open, and nothing is
       // fetched here
       if (request.kind === 'video' || request.kind === 'audio') {
-        const src = plays && videoSource(request.url, request.type, pageUrl);
+        const src =
+          plays &&
+          videoSource(request.url, request.type, pageUrl, platformPlays);
         if (!src) return null;
         return Promise.resolve(
           request.kind === 'audio'
@@ -1642,7 +1649,6 @@ export default function Page(props: PageProps): ReactElement {
   // capture, each kind asked of the user in the bar above the page as a
   // page first wants it, and the screen every time: the bar is the picker
   // where the display has none (X11)
-  const app = useApp();
   const [fakeMedia] = useState(() => (FAKE_MEDIA ? fakeMediaDevices() : null));
   const pageMedia = useMemo(
     () =>
@@ -1795,7 +1801,7 @@ export default function Page(props: PageProps): ReactElement {
       language: (process.env.LANG ?? 'en-US').split('.')[0].replace('_', '-'),
       // what the platform's player opens, where there is one: a stream's
       // playlist among it, which a page with no `MediaSource` hands it
-      canPlayType: (type) => (plays ? canPlayMedia(type) : ''),
+      canPlayType: (type) => (plays ? canPlayMedia(type, platformPlays) : ''),
       session,
       navigate: (to, how, post) => {
         if (how === 'tab') return live.current.onLink(to, 'tab', null);
