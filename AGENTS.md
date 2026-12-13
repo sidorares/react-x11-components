@@ -5559,11 +5559,16 @@ becomes, and the largest; the realm's frame asks it (`lcp`) and is handed
 the largest that frame painted first, where it beats every one before, so
 there is one entry a frame at most. A paint that brings a larger candidate
 wakes a frame (`renderingMoved`), and nothing else does: no paint is made
-for an entry. Three things are load-bearing. **The walk runs only where
+for an entry. Four things are load-bearing. **The walk runs only where
 `contentKey` moved** — the layout, a restyle in place, a scroll, an image
 told of (`ResourceStore.arrivals`) — so a still page costs a string
 compare a frame, and anything new that changes what is drawn without
-moving one of those has to move it. **The user's first press, key or wheel
+moving one of those has to move it. **Nothing a paint asks lays the
+document out**: where a layout is pending (`layoutPending`) the walk waits
+for the paint that layout makes, which asks again, and `contentKey` reads
+`_staleness`, not `_stale`, whose getter makes a compared build. Asked from
+the timer after a paint, while the page was still changing it, the walk
+laid out Speedometer's documents a toggle at a time. **The user's first press, key or wheel
 ends it** (`LCP_ENDS`, in `DomHost.dispatch`), and a script's scroll does
 not. And **its entries are no timeline's** (`lcpEntries`): an observer's
 `buffered` reads them, and `getEntries()` does not.
@@ -6167,6 +6172,14 @@ closes a way out a DOM binding opens by accident:
   those members itself through the proxy, so `<input name=submit>` would take
   `submit()` from the facade's own code. **Anything new the facade reads off a
   form reads a member or a `_` field**, never a name a control could have.
+- **A `DOMException` is made by `Error` for `new.target`, and holds nothing
+  of its own** (`EXCEPTIONS`, Web IDL 3.14.1): so it is an error to
+  `Error.isError` and has a stack, while its `name`, `message` and `code`
+  are its prototype's branded getters and its interface object inherits
+  only `Function.prototype`. A subclass's state is a slot of its own too
+  (`QUOTAS`). **Anything that reads an exception's name or message reads
+  the getter**, never an own property, which a page's `defineProperty` is
+  all that makes.
 - **A list is a proxy, and is live by a count kept in the realm** (`itemsOf`,
   `LIST_PROXY`). `NodeList`, `HTMLCollection` and the lists like them are
   legacy platform objects, whose indices are own properties nobody can set,

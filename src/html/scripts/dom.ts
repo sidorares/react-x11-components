@@ -168,6 +168,13 @@ export function installDom(
    *  holds it hands the page the holder, and `fn.call` and a spread are
    *  the page's to replace. */
   const reflectApply: Any = Reflect.apply;
+  /** What a `DOMException` is made and kept with, taken before any page
+   *  code runs, so a page that replaced `Reflect`, `Error` or a `WeakMap`
+   *  method has none of its code run as the facade throws one. */
+  const reflectConstruct: Any = Reflect.construct;
+  const NativeError: Any = Error;
+  const weakMapGet: Any = WeakMap.prototype.get;
+  const weakMapSet: Any = WeakMap.prototype.set;
   /** The runtime's own `Uint8Array.fromBase64` and `toBase64`, or null
    *  where it has none, taken before any page code runs: what the bridge's
    *  bytes are decoded and encoded with (`bytesOfBase64`, `base64OfBytes`).
@@ -703,14 +710,64 @@ export function installDom(
     InvalidNodeTypeError: 24,
     DataCloneError: 25,
   };
-  class DOMException extends Error {
-    readonly code: number;
-    constructor(message = '', name = 'Error') {
-      super(message);
-      Object.defineProperty(this, 'name', { value: name, configurable: true });
-      this.code = CODES[name] ?? 0;
+  /** Each `DOMException`'s name, message and code (Web IDL 3.14.1), which
+   *  its prototype's getters read: no instance holds them as its own. */
+  const EXCEPTIONS = new WeakMap<
+    object,
+    { name: string; message: string; code: number }
+  >();
+  const exceptionOf = (self: Any): Any => {
+    const record = reflectApply(weakMapGet, EXCEPTIONS, [self]);
+    if (!record) throw new TypeError('Illegal invocation');
+    return record;
+  };
+  /**
+   * `DOMException` (Web IDL 3.14.1): its interface object inherits nothing
+   * but `Function.prototype`, and its prototype `Error.prototype`. An
+   * instance is made by `Error` for `new.target`, so it is an error to
+   * `Error.isError` and has a stack, with no `message` of its own. Its
+   * arguments are converted as `DOMString`s are (Web IDL 3.2.10), by a
+   * template rather than the page's `String`, which a page may replace and
+   * the facade throws these from its own checks.
+   */
+  class DOMException {
+    declare readonly name: string;
+    declare readonly message: string;
+    declare readonly code: number;
+    constructor(message: Any = undefined, name: Any = undefined) {
+      const made: Any = reflectConstruct(NativeError, [], new.target);
+      const n = name === undefined ? 'Error' : `${name}`;
+      reflectApply(weakMapSet, EXCEPTIONS, [
+        made,
+        {
+          name: n,
+          message: message === undefined ? '' : `${message}`,
+          code: hasOwnCode(n) ? CODES[n] : 0,
+        },
+      ]);
+      return made;
     }
   }
+  const ownCode = Object.prototype.hasOwnProperty;
+  const hasOwnCode = (name: string): boolean =>
+    reflectApply(ownCode, CODES, [name]);
+  Object.setPrototypeOf(DOMException.prototype, Error.prototype);
+  for (const key of ['name', 'message', 'code'] as const) {
+    const get = {
+      [`get ${key}`](this: Any): Any {
+        return exceptionOf(this)[key];
+      },
+    }[`get ${key}`];
+    Object.defineProperty(DOMException.prototype, key, {
+      get,
+      enumerable: true,
+      configurable: true,
+    });
+  }
+  Object.defineProperty(DOMException.prototype, Symbol.toStringTag, {
+    value: 'DOMException',
+    configurable: true,
+  });
   [
     'INDEX_SIZE_ERR',
     'DOMSTRING_SIZE_ERR',
@@ -756,24 +813,48 @@ export function installDom(
 
   /** A quota run past (Web IDL 3.14.2): a `DOMException` of its own class,
    *  which says what the quota was where that is known. */
+  const QUOTAS = new WeakMap<
+    object,
+    { quota: number | null; requested: number | null }
+  >();
   class QuotaExceededError extends DOMException {
-    readonly quota: number | null;
-    readonly requested: number | null;
+    declare readonly quota: number | null;
+    declare readonly requested: number | null;
     constructor(message: Any = '', options: Any = {}) {
-      super(str(message), 'QuotaExceededError');
       const limit = options?.quota;
       const asked = options?.requested;
+      // finite and not negative, asked of no builtin a page may replace
       for (const v of [limit, asked]) {
-        if (v !== undefined && (!Number.isFinite(+v) || +v < 0)) {
+        if (v !== undefined && !(+v >= 0 && +v !== Infinity)) {
           throw new RangeError('A quota is a non-negative number.');
         }
       }
       if (limit !== undefined && asked !== undefined && +asked < +limit) {
         throw new RangeError('What was requested is less than the quota.');
       }
-      this.quota = limit === undefined ? null : +limit;
-      this.requested = asked === undefined ? null : +asked;
+      super(`${message}`, 'QuotaExceededError');
+      reflectApply(weakMapSet, QUOTAS, [
+        this,
+        {
+          quota: limit === undefined ? null : +limit,
+          requested: asked === undefined ? null : +asked,
+        },
+      ]);
     }
+  }
+  for (const key of ['quota', 'requested'] as const) {
+    const get = {
+      [`get ${key}`](this: Any): Any {
+        const record = reflectApply(weakMapGet, QUOTAS, [this]);
+        if (!record) throw new TypeError('Illegal invocation');
+        return record[key];
+      },
+    }[`get ${key}`];
+    Object.defineProperty(QuotaExceededError.prototype, key, {
+      get,
+      enumerable: true,
+      configurable: true,
+    });
   }
 
   /** A page's exception, reported as a browser reports one it caught: on
@@ -24687,13 +24768,21 @@ export function installDom(
   /** A bitmap as a file (HTML 4.12.5.1, "a serialization of the bitmap as
    *  a file"): a PNG, the one type every bitmap is had as, whatever type
    *  was asked for, made by the host (`encodeImage`). Null where there is
-   *  none, as for a bitmap of no pixels. */
+   *  none, as for a bitmap of no pixels. The PNG names no colour space, so
+   *  it is sRGB's: a bitmap stored in another (`space`) is converted as it
+   *  is written, where its own numbers were read back as sRGB's — a linear
+   *  canvas's 0.8 came back as 0.6. */
   const encodedBitmap = (
     width: number,
     height: number,
     data: Uint8ClampedArray,
+    space = 'srgb',
   ): Uint8Array | null => {
     if (!width || !height) return null;
+    if (space !== 'srgb') {
+      data = new Uint8ClampedArray(data);
+      convertPixels(data, space, 'srgb');
+    }
     const answer = call(
       'encodeImage',
       `${width},${height}`,
@@ -24867,10 +24956,11 @@ export function installDom(
         refuseTainted(state, "'convertToBlob' on 'OffscreenCanvas'");
         const { width, height } = state;
         const data = state.data.slice();
+        const space = spaceOf(this);
         return new Promise((resolve, reject) => {
           setTimer(
             () => {
-              const bytes = encodedBitmap(width, height, data);
+              const bytes = encodedBitmap(width, height, data, space);
               if (bytes) resolve(new Blob([bytes], { type: 'image/png' }));
               else {
                 reject(
@@ -25407,7 +25497,12 @@ export function installDom(
       );
       const state = canvasBitmap(this);
       refuseTainted(canvasState(this), "'toDataURL' on 'HTMLCanvasElement'");
-      const bytes = encodedBitmap(state.width, state.height, state.data);
+      const bytes = encodedBitmap(
+        state.width,
+        state.height,
+        state.data,
+        spaceOf(this),
+      );
       return bytes ? `data:image/png;base64,${base64OfBytes(bytes)}` : 'data:,';
     }
     /** The bitmap as a PNG blob, to `callback` a task later, or null for
@@ -25428,9 +25523,10 @@ export function installDom(
       refuseTainted(canvasState(this), "'toBlob' on 'HTMLCanvasElement'");
       const { width, height } = state;
       const data = state.data.slice();
+      const space = spaceOf(this);
       setTimer(
         () => {
-          const bytes = encodedBitmap(width, height, data);
+          const bytes = encodedBitmap(width, height, data, space);
           callback(bytes ? new Blob([bytes], { type: 'image/png' }) : null);
         },
         0,
