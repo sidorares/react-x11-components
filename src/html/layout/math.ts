@@ -1119,9 +1119,24 @@ function rowContent(
       descent = Math.max(descent, m.inkDescent);
     }
     if (toStretch.length) {
+      // with nothing else in the row, what its operators come to stretched
+      // to nothing is what they stretch to (MathML Core 3.3.1.2, "if
+      // L_NotToStretch is empty"): an `<mrow>` that is an embellished
+      // operator holds its other children, an `<mspace>` beside its `<mo>`,
+      // which its operator is then stretched over (WPT's
+      // embellished-operator-004)
       if (metrics.size === 0) {
         ascent = 0;
         descent = 0;
+        for (const kid of toStretch) {
+          const m = layoutChild(kid, ctx, avail, {
+            axis: 'block',
+            ascent: 0,
+            descent: 0,
+          });
+          ascent = Math.max(ascent, m.inkAscent);
+          descent = Math.max(descent, m.inkDescent);
+        }
       }
       for (const kid of toStretch) {
         metrics.set(
