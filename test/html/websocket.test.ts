@@ -345,6 +345,28 @@ test('a socket is held to the document’s connect-src, a secure page’s ws: en
   await q.until('plain|open|');
 });
 
+test('a secure page’s ws: endpoint its connect-src refuses is told as a connect-src violation, as every engine asks the policy before Mixed Content', async () => {
+  const sockets = new FakeSockets((c) => c.open());
+  const p = await page(
+    LOG +
+      'document.addEventListener("securitypolicyviolation", function (e) {' +
+      '  log("violation", e.effectiveDirective, e.blockedURI); });' +
+      // WPT's Trusted Types tests end what they wait for so, from https
+      'trace(new WebSocket("ws:/common/blank.html"), "both");',
+    {
+      webSocket: sockets,
+      head: `<meta http-equiv="Content-Security-Policy" content="connect-src 'none'">`,
+    },
+  );
+  assert.equal(
+    await p.until('violation|'),
+    'connect-src|ws://common/blank.html',
+  );
+  assert.equal(await p.until('both|close|'), '3|1006,"",false,true');
+  assert.equal(sockets.connections.length, 0);
+  assert.ok(!p.logs.some((l) => l.startsWith('error: Mixed Content')));
+});
+
 test('a message comes only to an open socket, and a CloseEvent is made as the standard has it', async () => {
   const sockets = new FakeSockets((c) => c.open());
   const p = await page(

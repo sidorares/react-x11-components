@@ -337,17 +337,13 @@ export class PageSockets {
       this._fail(s, 'its port is blocked.');
       return;
     }
-    // a secure page's insecure endpoint, and one the document's policy
-    // does not allow, are refused before anything is sent (Mixed Content,
-    // and CSP's `connect-src`, which a WebSocket is held to as `fetch` is)
-    if (mixedContent(url, this._seams.address())) {
-      this._seams.log?.(
-        'error',
-        `Mixed Content: The page at '${origin}' was loaded over HTTPS, but attempted to connect to the insecure WebSocket endpoint '${url}'. This request has been blocked; this endpoint must be available over WSS.`,
-      );
-      this._fail(s, 'it is mixed content.');
-      return;
-    }
+    // one the document's policy does not allow, and a secure page's
+    // insecure endpoint, are refused before anything is sent (CSP's
+    // `connect-src`, which a WebSocket is held to as `fetch` is, and Mixed
+    // Content). The policy is asked first, as every engine asks it, so an
+    // endpoint that is both is told as a `connect-src` violation: WPT's
+    // Trusted Types tests mark the end of what they wait for with one, from
+    // secure pages and workers
     if (
       !(this._seams.connects
         ? this._seams.connects(url)
@@ -358,6 +354,14 @@ export class PageSockets {
         `Refused to connect to '${url}' because it violates the document's Content Security Policy directive "connect-src".`,
       );
       this._fail(s, 'the Content Security Policy refused it.');
+      return;
+    }
+    if (mixedContent(url, this._seams.address())) {
+      this._seams.log?.(
+        'error',
+        `Mixed Content: The page at '${origin}' was loaded over HTTPS, but attempted to connect to the insecure WebSocket endpoint '${url}'. This request has been blocked; this endpoint must be available over WSS.`,
+      );
+      this._fail(s, 'it is mixed content.');
       return;
     }
     const connector = this._seams.connector();

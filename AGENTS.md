@@ -8120,8 +8120,11 @@ host tells it what moved (`__wsOpen`, `__wsMessage`, `__wsSent`,
 bytes wait (`bufferedAmount()`), not when they go, so `SendWatch` asks it a
 task after a send and while some wait. **A seam's `failed` is the page's
 `error` and `close` of 1006**, every failure alike, and anything new the
-host refuses — a bad port, mixed content, `connect-src` — goes through
-`_fail`, before the seam is asked. **A seam that answers while it is
+host refuses — a bad port, `connect-src`, mixed content — goes through
+`_fail`, before the seam is asked, the policy before Mixed Content, as every
+engine asks it: WPT's Trusted Types tests end their waits on a `ws:`
+endpoint `connect-src 'none'` refuses, from secure pages and workers, and
+took no violation for mixed content. **A seam that answers while it is
 asked is told a task later** (`PageSockets._tell`, `_inOp`), or the page
 hears `open` inside the constructor that has not returned. A worker's
 sockets cross its thread as a `SocketProxy` and a `SocketRelay`
