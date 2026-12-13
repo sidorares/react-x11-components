@@ -20,6 +20,7 @@
 // have; a navigation is a link the browser follows.
 import { quirkyLength } from '../css/quirks.js';
 import type { ModuleType } from './script-origin.js';
+import type { SharedThread } from './workers.js';
 import {
   FONT_LEGACY_NAMES,
   collapseFonts,
@@ -795,6 +796,10 @@ export interface WorkerInit {
   /** A shared worker's (HTML 10.2.6.4), whose global takes connections
    *  rather than messages of its own. */
   shared?: boolean;
+  /** A shared worker's options as its constructor read them: one of its
+   *  origin, script and name with others connects to nothing
+   *  (`PageWorkers.start`). */
+  sharedOptions?: string;
   /** A service worker's (Service Workers 1): the scope it was registered
    *  for, and how its registry knows it and its registration. */
   service?: { scope: string; worker: unknown; registration: unknown };
@@ -3816,6 +3821,12 @@ export interface FrameSource {
 const FRAME_INBOUND_MS = 4000;
 
 export class DomShared {
+  /** The page's shared workers, by the origin that made each, its script
+   *  and its name (HTML 10.2.6.4, "the SharedWorker constructor"): one
+   *  thread its frames' realms and its popups' connect to as the page's own
+   *  does (`PageWorkers.start`), where a realm's own map made each a thread
+   *  of its own. */
+  readonly sharedWorkers = new Map<string, SharedThread>();
   /** A frame's document that went captured its old state for a
    *  cross-document view transition (`vtOutbound`): what the document shown
    *  in the frame in its place takes as it is revealed (`vtInbound`) — the

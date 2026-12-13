@@ -639,6 +639,9 @@ export class ScriptRunner {
               return _options.webgl;
             },
             canvasText: () => _options.handle.canvasText?.() ?? null,
+            // one thread for each of the page's shared workers, whichever of
+            // its realms connects
+            sharedWorkers: () => this.host.shared.sharedWorkers,
             get notifications() {
               return _options.notifications;
             },

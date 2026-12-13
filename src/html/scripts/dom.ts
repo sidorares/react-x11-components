@@ -46241,8 +46241,26 @@ export function installDom(
   const sharedOptions = new Map<number, string>();
   /** The `SharedWorker`s of each thread, which its errors are told to. */
   const sharedWorkersOf = new Map<number, Set<Any>>();
-  /** Each connection's end in this realm, page or worker. */
-  const sharedPorts = new Map<number, Any>();
+  /** Each connection's end in this realm, page or worker, by the side of
+   *  the channel it is on and its number there: in a shared worker's
+   *  realm, each realm connected to it is a side of its own (`sharedUp`),
+   *  which numbers its connections as it likes. */
+  const sharedPorts = new Map<string, Any>();
+  /** A shared worker's side of its channel to one realm that connected to
+   *  it, by the number its page's set of workers gave the realm
+   *  (`SharedThread`): what it sends goes to that realm alone. */
+  const sharedUps = new Map<number, Across>();
+  const sharedUp = (r: number): Across => {
+    let across = sharedUps.get(r);
+    if (!across) {
+      across = {
+        key: `up${r}`,
+        send: (text) => call('workerPostOut', JSON.stringify({ r, t: text })),
+      };
+      sharedUps.set(r, across);
+    }
+    return across;
+  };
   let connections = 0;
   /** A port whose other end is in another thread: what it posts crosses
    *  serialized, through `send`, and the ports it transfers as wires
@@ -46341,6 +46359,7 @@ export function installDom(
               name,
               credentials,
               shared: true,
+              sharedOptions: optionsKey,
             }),
             source,
           ),
@@ -46352,12 +46371,13 @@ export function installDom(
       sharedWorkersOf.get(id)!.add(this);
       const c = ++connections;
       const thread = id;
+      const across = threadAcross(thread);
       const port = wirePort(
         (d) => call('workerPost', thread, JSON.stringify({ c, d })),
-        threadAcross(thread),
+        across,
       );
       SHARED_PORTS.set(this, port);
-      sharedPorts.set(c, port);
+      sharedPorts.set(`${across.key} ${c}`, port);
       call('workerPost', thread, JSON.stringify({ c, connect: true }));
     }
     /** `[SameObject] readonly attribute MessagePort port`. */
@@ -46389,10 +46409,10 @@ export function installDom(
     if (!c) return false;
     if (wrapper.connect && sharedRealm) {
       const port = wirePort(
-        (d) => call('workerPostOut', JSON.stringify({ c, d })),
+        (d) => across.send(JSON.stringify({ c, d })),
         across,
       );
-      sharedPorts.set(c, port);
+      sharedPorts.set(`${across.key} ${c}`, port);
       const ev = new MessageEvent('connect', {
         data: '',
         source: port,
@@ -46402,7 +46422,7 @@ export function installDom(
       dispatch(windowTarget, ev);
       return true;
     }
-    const port = sharedPorts.get(c);
+    const port = sharedPorts.get(`${across.key} ${c}`);
     if (!port) return false;
     let made: Any;
     try {
@@ -66457,10 +66477,20 @@ export function installDom(
   // a message a worker posted, to its `Worker` here; or, in a worker, one
   // the page posted to it, to the worker's global (id 0)
   entry('__workerMessage', () => {
-    const [id, text] = input();
+    let [id, text] = input();
     // the side of the thread it came from, and a message along a wire on
-    // it, to the port across it here
-    const across = id === 0 ? UP : threadAcross(Number(id));
+    // it, to the port across it here: in a shared worker's realm, the side
+    // of the realm that posted it (`SharedThread`)
+    let across = id === 0 ? UP : threadAcross(Number(id));
+    if (id === 0 && sharedRealm && str(text).startsWith('{"r":')) {
+      try {
+        const wrapper = JSON.parse(str(text));
+        across = sharedUp(Number(wrapper.r));
+        text = str(wrapper.t);
+      } catch {
+        return false;
+      }
+    }
     // a transform its window made, to this realm, a worker's
     if (id === 0 && str(text).startsWith('{"rtx":')) {
       try {

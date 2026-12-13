@@ -7263,7 +7263,18 @@ closes a way out a DOM binding opens by accident:
   (`wirePort`): its messages share the thread's one channel tagged with
   the connection, `{ c, d }`, and the first is `{ c, connect }`. **Anything
   new that crosses to a worker goes over that channel**, tagged where it
-  is a shared worker's, or a connection hears another's messages. A port
+  is a shared worker's, or a connection hears another's messages. A shared
+  worker is the page's and not a realm's (`DomShared.sharedWorkers`, by the
+  origin that made it, its script and its name; an opaque origin's is its
+  own): a frame's realm, which has a set of workers of its own, connects to
+  the thread the page's made, and each realm is a number on the thread's
+  channel (`SharedThread`, `sharedUp`), what it posts reaching the thread as
+  `{ r, t }` and what the thread posts to it going back the same way, so
+  two realms' connections and wires never meet. **Anything new the thread
+  sends a realm goes through that realm's side** (`across.send`), never
+  `UP`, which reaches only the realm that made it. The thread runs in the
+  set of the realm that made it and goes with the last realm connected to
+  it, that realm gone first or not (`_disconnect`). A port
   a message transfers there is a wire over the same channel (`wireEnd`,
   `{ q, d }`), and over another realm of the page, its `__wire`: **anything
   new that posts across a thread or a realm hands `serializeClone` what
