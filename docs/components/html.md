@@ -1739,6 +1739,9 @@ the handshake was answered with — Node's from 24, through undici's
 `undici:websocket:open` diagnostics channel — its `Set-Cookie` is kept in
 the jar before the page hears `open`; Bun's says nothing of it. Node 20 has
 no `WebSocket`, and there every socket fails as with no network.
+A URL's user name and password go as the handshake's Basic `Authorization`,
+percent-decoded as a subresource's are, and the runtime is handed the URL
+without them; nothing keeps them for a later socket.
 **A `wss:` socket goes over HTTP/2 where the optional peer `undici` is
 installed**, 8.11.2 or later, through its own `WebSocket`: an extended
 CONNECT (RFC 8441) where the server says it takes one, and HTTP/1.1 where it

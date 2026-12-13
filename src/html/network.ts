@@ -3626,6 +3626,13 @@ function runtimeSocket(
   };
   const cookie = jar?.header(request.url, context);
   if (cookie) headers.cookie = utf8Bytes(cookie);
+  // the URL's credentials are the handshake's (WebSockets, "establish a
+  // WebSocket connection": the request's use-URL-credentials flag), as
+  // Basic, as a subresource's go, and no part of the URL the runtime is
+  // handed
+  const credentials = urlCredentials(request.url);
+  if (credentials) headers.authorization = basicAuthorization(credentials);
+  const address = credentials?.url ?? request.url;
 
   const turn = socketTurn(options.turns, request.url);
   let ws: RuntimeWebSocket | null = null;
@@ -3648,7 +3655,7 @@ function runtimeSocket(
     }
     let socket: RuntimeWebSocket;
     try {
-      socket = open(request.url, { protocols: request.protocols, headers });
+      socket = open(address, { protocols: request.protocols, headers });
     } catch (error) {
       done = true;
       turn.done();
