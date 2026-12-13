@@ -437,8 +437,8 @@ imports — `react-x11` itself plus `/host`, `/node`, `/style`, `/keysyms`,
 `/ntk`, `/yoga`, `/jsx-runtime`, and `/test` and `/debug` from the suite.
 Both specs are ordinary registry ranges:
 
-- `peerDependencies.react-x11` is `^3.10.0` — what a consumer must supply.
-- `devDependencies.react-x11` is `^3.10.0` — what the suite runs against.
+- `peerDependencies.react-x11` is `^3.14.0` — what a consumer must supply.
+- `devDependencies.react-x11` is `^3.14.0` — what the suite runs against.
 
 Keep them the same range. They are one decision written twice, and a
 devDependency that drifts above the peer range means the suite passes
@@ -1003,6 +1003,18 @@ it up. **The floor is a running one and moves often** — every move since
   The WPT tests they affect are css-view-transitions' inline and
   massive-element tests, css-anchor-position's `position-anchor-001` and
   css-highlight-api's `highlight-text`.
+
+- `^3.14.0` — `canPlayMediaType(app, type)` (react-x11#1121), over
+  @windowkit/appkit 0.39.0's `playerCanPlayType` (windowkit/appkit#164,
+  `isPlayableExtendedMIMEType:`): whether the platform's player plays a MIME
+  type with its `codecs`. AVFoundation decodes AV1 only on a Mac with an AV1
+  decoder, an M3 or later, so a page that lists its AV1 file before its
+  H.264 one — every video on chrome.dev/css-wrapped-2026 — was handed the
+  AV1 file and showed nothing on an M1. `<Html>` passes over a source the
+  player says it cannot play, and `canPlayType` answers by it, where a host
+  hands the answer in (`canPlayMedia`, `videoSource`); the example browser
+  does. A core without the export has nothing to import, so the floor moves
+  with the feature.
 
 Do not reach back for a `github:` spec to get at unreleased core — cut a core
 release instead.
