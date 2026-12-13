@@ -972,6 +972,19 @@ export class ResourceStore {
     );
   }
 
+  /**
+   * Whether a loaded resource is this document's to read: of its origin by
+   * every address its way went through, or let through by CORS, or by a
+   * service worker's answer of a type that says so (`_opaque`). An SVG
+   * document a drawing names an element of by a `url()` is used only where
+   * it is, as browsers load one only from the page's origin or with CORS.
+   */
+  readable(url: string): boolean {
+    if (!url) return false;
+    const entry = this._entries.get(this._key(url));
+    return entry?.state === 'ready' && !this._opaque(entry);
+  }
+
   /** Where a loaded image's response came from, and its type where known:
    *  what a canvas it is drawn on is tainted by (`ImageResponse`). */
   response(url: string): ImageResponse | null {

@@ -2991,16 +2991,16 @@ export class HtmlSource {
     const trees: { root: ParentNode; sheets: SheetRef[] }[] = [
       { root: this.document, sheets: facts.sheets },
     ];
-    // what an XML document's prolog links, ahead of all it holds
-    if (XML_DOCUMENTS.has(this.document)) {
-      scanElements(
-        facts,
-        instructionSheets(this.document),
-        facts.sheets,
-        false,
-        null,
-      );
-    }
+    // what the document's prolog links, ahead of all it holds: an XML
+    // document's parser's, or one a script put before an HTML document's
+    // root, which HTML's parser never makes
+    scanElements(
+      facts,
+      instructionSheets(this.document),
+      facts.sheets,
+      false,
+      null,
+    );
     for (let i = 0; i < trees.length; i += 1) {
       const { root, sheets } = trees[i];
       const shadow = root instanceof ShadowRoot;
@@ -3438,9 +3438,12 @@ function changesFacts(changes: readonly HtmlChange[]): boolean {
 }
 
 /** Whether a node, or what is in it, is anything `scanElements` reads: an
- *  element of `FACT_TAGS`, a `<picture>`'s `<source>`, a shadow host. */
+ *  element of `FACT_TAGS`, a `<picture>`'s `<source>`, a shadow host, an
+ *  `<?xml-stylesheet?>` (`instructionSheets`). */
 function holdsFacts(node: AnyNode): boolean {
-  if (!isElement(node)) return false;
+  if (!isElement(node)) {
+    return node.type === 'directive' && node.name === '?xml-stylesheet';
+  }
   const stack: Element[] = [node];
   while (stack.length) {
     const el = stack.pop()!;
@@ -4041,9 +4044,11 @@ const INSTRUCTION_SHEETS = new WeakMap<AnyNode, Element>();
 const SHEET_INSTRUCTIONS = new WeakMap<Element, AnyNode>();
 
 /**
- * The style sheets an XML document's prolog links (CSSOM's "xml-stylesheet"
+ * The style sheets a document's prolog links (CSSOM's "xml-stylesheet"
  * rules): an `<?xml-stylesheet?>` before the root element, of no type or of
- * CSS's, that is no alternate. Each is a `<link>` of the document's that is
+ * CSS's, that is no alternate. An XML document's parser makes one, and a
+ * script may put one before an HTML document's root, which HTML's parser
+ * reads as a comment and never makes. Each is a `<link>` of the document's that is
  * in no element, so everything that holds a page or a script back for a sheet
  * of its parser's holds them for this one, and takes it to come first
  * (`compareDocumentPosition` finds it among no children).
@@ -4071,7 +4076,9 @@ export function instructionSheets(document: Document): Element[] {
       });
       link.namespace = HTML_NAMESPACE;
       link.parent = document;
-      PARSER_SHEETS.add(link);
+      // an XML document's parser's, which holds its scripts as a `<link>` in
+      // its head does; one a script put in holds nothing
+      if (XML_DOCUMENTS.has(document)) PARSER_SHEETS.add(link);
       INSTRUCTION_SHEETS.set(kid, link);
       SHEET_INSTRUCTIONS.set(link, kid);
     }

@@ -872,17 +872,65 @@ export function installTextTracks(D: TextTrackDeps): {
     return n >= 0 && n <= 100 ? n : null;
   };
 
+  /** A setting's name and value, split at its first colon, or null where
+   *  it has none or the colon is its first or its last character (WebVTT
+   *  6.1, "collect WebVTT region settings", and "parse the WebVTT cue
+   *  settings"). */
+  const settingOf = (setting: string): [string, string] | null => {
+    const colon = setting.indexOf(':');
+    if (colon <= 0 || colon === setting.length - 1) return null;
+    return [setting.slice(0, colon), setting.slice(colon + 1)];
+  };
+
+  /** Settings are split on ASCII white space: a form feed parts two as a
+   *  space does, and a vertical tab is part of one. */
+  const SETTINGS_SPACE = /[\t\n\f\r ]+/;
+
+  /** A pair of percentages, `x%,y%`, as an anchor is written, or null. */
+  const anchorOf = (value: string): [number, number] | null => {
+    const comma = value.indexOf(',');
+    if (comma < 0) return null;
+    const x = parsePercent(value.slice(0, comma));
+    const y = parsePercent(value.slice(comma + 1));
+    return x === null || y === null ? null : [x, y];
+  };
+
+  /** A line of a region block's settings, onto the region (WebVTT 6.1,
+   *  "collect WebVTT region settings"). */
+  const regionSettings = (r: RegionState, line: string) => {
+    for (const setting of line.split(SETTINGS_SPACE)) {
+      const pair = settingOf(setting);
+      if (!pair) continue;
+      const [name, value] = pair;
+      if (name === 'id') {
+        if (!value.includes('-->')) r.id = value;
+      } else if (name === 'width') {
+        const n = parsePercent(value);
+        if (n !== null) r.width = n;
+      } else if (name === 'lines') {
+        if (/^\d+$/.test(value)) r.lines = Number(value);
+      } else if (name === 'regionanchor') {
+        const anchor = anchorOf(value);
+        if (anchor) [r.regionAnchorX, r.regionAnchorY] = anchor;
+      } else if (name === 'viewportanchor') {
+        const anchor = anchorOf(value);
+        if (anchor) [r.viewportAnchorX, r.viewportAnchorY] = anchor;
+      } else if (name === 'scroll') {
+        if (value === 'up') r.scroll = 'up';
+      }
+    }
+  };
+
   const applySettings = (
     cue: Any,
     settings: string,
     regions: Map<string, Any>,
   ) => {
     const s = vttState(cue);
-    for (const setting of settings.split(/[ \t]+/)) {
-      const colon = setting.indexOf(':');
-      if (colon <= 0 || colon === setting.length - 1) continue;
-      const name = setting.slice(0, colon);
-      const value = setting.slice(colon + 1);
+    for (const setting of settings.split(SETTINGS_SPACE)) {
+      const pair = settingOf(setting);
+      if (!pair) continue;
+      const [name, value] = pair;
       if (name === 'region') {
         s.region = regions.get(value) ?? null;
       } else if (name === 'vertical') {
@@ -972,24 +1020,12 @@ export function installTextTracks(D: TextTrackDeps): {
         if (first.startsWith('REGION')) {
           const region = new VTTRegion();
           for (const line of block.slice(1)) {
-            for (const setting of line.split(/[ \t]+/)) {
-              const colon = setting.indexOf(':');
-              if (colon <= 0) continue;
-              const name = setting.slice(0, colon);
-              const value = setting.slice(colon + 1);
-              if (name === 'id') regionState(region).id = value;
-              else if (name === 'width') {
-                const n = parsePercent(value);
-                if (n !== null) regionState(region).width = n;
-              } else if (name === 'lines' && /^\d+$/.test(value)) {
-                regionState(region).lines = Number(value);
-              } else if (name === 'scroll' && value === 'up') {
-                regionState(region).scroll = 'up';
-              }
-            }
+            regionSettings(regionState(region), line);
           }
-          const id = regionState(region).id;
-          if (id) regions.set(id, region);
+          // a later region of the same identifier takes its place, and
+          // one of none is found by a cue's `region:` of none, which no
+          // cue's settings can say
+          regions.set(regionState(region).id, region);
         }
         continue;
       }

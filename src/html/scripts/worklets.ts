@@ -112,7 +112,9 @@ export function installWorklets(deps: WorkletDeps) {
       id: (scopes += 1),
       kind,
       sampleRate,
-      names: new Set<string>(),
+      /** Each name its scope has registered, and a processor's
+       *  parameter descriptors. */
+      names: new Map<string, Any[]>(),
     });
     return worklet;
   };
@@ -123,8 +125,15 @@ export function installWorklets(deps: WorkletDeps) {
     if (!waiting) return;
     pending.delete(ask);
     try {
-      for (const name of JSON.parse(names))
-        waiting.scope.names.add(String(name));
+      for (const entry of JSON.parse(names)) {
+        if (typeof entry === 'string') waiting.scope.names.set(entry, []);
+        else if (Array.isArray(entry)) {
+          waiting.scope.names.set(
+            String(entry[0]),
+            Array.isArray(entry[1]) ? entry[1] : [],
+          );
+        }
+      }
     } catch {}
     if (status === 'ok') waiting.resolve(undefined);
     else if (status === 'syntax') {
@@ -142,11 +151,16 @@ export function installWorklets(deps: WorkletDeps) {
   /** Whether a worklet's scope has registered a name. */
   const registered = (worklet: Any, name: string): boolean =>
     !!SCOPES.get(worklet)?.names.has(name);
+  /** The parameter descriptors a processor of a name registered with,
+   *  each `{ name, defaultValue, minValue, maxValue, automationRate }`. */
+  const params = (worklet: Any, name: string): Any[] =>
+    SCOPES.get(worklet)?.names.get(name) ?? [];
 
   return {
     interfaces: { Worklet, AudioWorklet },
     make,
     added,
     registered,
+    params,
   };
 }
