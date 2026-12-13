@@ -49296,14 +49296,10 @@ export function installDom(
   };
   /** A label, as Web IDL converts the `DOMString` the Console Standard
    *  takes (3.2.10): `default` where none is given, a symbol a TypeError,
-   *  anything else its `toString()`, which may throw. */
-  const labelOf = (label: Any): string => {
-    if (label === undefined) return 'default';
-    if (typeof label === 'symbol') {
-      throw new TypeError('Cannot convert a Symbol value to a string');
-    }
-    return String(label);
-  };
+   *  anything else its `toString()`, which may throw. A template converts
+   *  it, where the page's `String` may be the page's own. */
+  const labelOf = (label: Any): string =>
+    label === undefined ? 'default' : `${label}`;
   const logTo =
     (level: string) =>
     (...args: Any[]): void => {
