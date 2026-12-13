@@ -6274,6 +6274,22 @@ closes a way out a DOM binding opens by accident:
   registry's `define()` misses the document. `:defined` is the cascade's
   (`isDefinedElement`), told of an upgrade as a change of `-rx-defined`, an
   attribute no element has.
+- **A form-associated custom element is told its form owner and its being
+  disabled by what they come to, not by what moved them** (`faceWatched`,
+  HTML 4.10.17.3 and 4.13.7). HTML resets a control's form owner in the
+  steps of an insert, a removal, a `form` attribute and an id anywhere in
+  its tree, and no note says which of those a form's id was. So after each
+  op that may move either (`facesMoveWith`) and at each entry, the facade
+  asks the host for every watched element's owner and state in one op
+  (`faceStates`), and queues `formAssociatedCallback` or
+  `formDisabledCallback` for what moved, after what the op's notes queued,
+  so a control put into a form hears it was connected first. An upgrade
+  asks the same of its element (`watchFace`). Two things are load-bearing.
+  **What the host answers is what `internals.form` answers**
+  (`customFormOwner` beside the facade's `formOf`): where the two differ, a
+  callback is told an owner the element does not have. And **the parser's
+  form pointer is none of a form-associated custom element's** (HTML
+  13.2.6.1), in either.
 - **`moveBefore` is the host's `move` op, which runs no removing or
   insertion steps** (DOM 4.2.3, "move"; `DomHost._moving`): an open popover,
   a modal dialog and a fullscreen element stay in the top layer, a script is

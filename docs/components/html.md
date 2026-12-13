@@ -3889,6 +3889,13 @@ A range's offset in a processing instruction counts its data.
 was made, and a form-associated custom element submits what `setFormValue`
 set. A query whose selector ends in a pseudo-element matches nothing rather
 than throwing.
+A form-associated custom element hears `formAssociatedCallback` as its form
+owner changes, after it hears it was connected or disconnected,
+`formDisabledCallback` as it comes to be disabled or not, and
+`formResetCallback` as its form is reset, at once from `reset()` and at a
+microtask from a reset button.
+Disabled, it takes no focus, its internals' `labels` are its labels, and the
+parser's form pointer gives it no form.
 
 **What the parser makes in a `<math>` is MathML's** (HTML 13.2.6.5): a
 page reads a `<math>` and what it holds as `MathMLElement`s in MathML's

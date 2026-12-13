@@ -368,6 +368,7 @@ import {
   isDisabled,
   markFormAssociated,
   isFormAssociated,
+  customFormOwner,
   setCustomFormValue,
   setCheckedDefault,
   setCustomError,
@@ -8911,6 +8912,26 @@ export class DomHost {
           });
         }
         return null;
+      }
+
+      // each of a list of form-associated custom elements' form owner and
+      // whether it is disabled, `owner:1` or `owner:0`, which the facade
+      // compares with what it told each callback last (HTML 4.10.17.3,
+      // "reset the form owner", and 4.13.7, `formDisabledCallback`): one op
+      // for all of them after an op that may have changed either
+      case 'faceStates': {
+        const out: string[] = [];
+        for (const id of text(a).split(',')) {
+          const el = this._nodes.get(Number(id));
+          if (!(el instanceof Element)) {
+            out.push('0:0');
+            continue;
+          }
+          const connected = this._isDocument(shadowIncludingRoot(el));
+          const owner = customFormOwner(el, connected);
+          out.push(`${this.idOf(owner)}:${isDisabled(el) ? 1 : 0}`);
+        }
+        return out.join(',');
       }
 
       // a dialog `showModal()` opened (true), or `close()` closed (false):
