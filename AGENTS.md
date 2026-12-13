@@ -8374,7 +8374,11 @@ connection meets that first.
   through `_storage`, or no other document hears of it. `document.cookie`
   and `cookieStore` are the `cookie` op, which names the document's
   address — **held to the realm's origin in the host**, since a page can
-  set anything the facade reads off a document. A service worker's
+  set anything the facade reads off a document. A navigation request carries the
+  cookies of wherever it goes (Fetch's `include`), so **anything new that
+  makes one says `credentials: 'include'`**: a `FetchRequest` that says
+  none is `same-origin`, a page's `fetch`'s default, and a frame of another
+  origin was asked for with no cookies. A service worker's
   `cookieStore` is the same op over the jar its network keeps
   (`HtmlServiceWorkerNetwork.cookies`), asked across its thread and slept
   on, and held to its registration's origin again by the registry

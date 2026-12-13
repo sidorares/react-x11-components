@@ -769,6 +769,27 @@ test("a sandbox's request says it is of no origin, and carries no cookies of the
   assert.equal(asked.credentials, 'omit');
 });
 
+test("a frame's document is asked for with the cookies of wherever it goes, another origin's as much as its page's", async () => {
+  // WPT's cookies/samesite/iframe.https and iframe.document.https: a frame
+  // of another origin, same-site or not, was fetched with no cookies, its
+  // request left at a page fetch's same-origin
+  const other = 'https://widgets.example/frame';
+  const s = await scene(
+    `<iframe src="${other}"></iframe><iframe src="${FRAME}"></iframe>`,
+    {
+      [other]: script(`console.log('other framed', 1);`),
+      [FRAME]: script(`console.log('own framed', 1);`),
+    },
+  );
+  await until(s, 'other framed');
+  await until(s, 'own framed');
+  for (const url of [other, FRAME]) {
+    const asked = s.asked.find((r) => r.url === url)!;
+    assert.equal(asked.mode, 'navigate', url);
+    assert.equal(asked.credentials, 'include', url);
+  }
+});
+
 test("what a sandbox's document loads is asked for as of no origin, and as the frame's", async () => {
   const s = await scene(
     `<iframe sandbox="allow-scripts" src="${APP}a"></iframe>
