@@ -68,7 +68,8 @@ export interface BlitOutcome {
   /** Why, in a sentence. */
   why: string;
   /** Which gate: `claim`, `arming`, `foreign-damage`, `unsafe`,
-   *  `late-gate`, `pins`, `refused`, `two-panes`, `element`, or `early`
+   *  `late-gate`, `pins`, `refused`, `two-panes`, `element`, `ledger`
+   *  (what changed under the armed blit is over a quarter of it), or `early`
    *  (a geometric gate: borders, fractions, a diagonal, a small pane). */
   gate?: string;
   /** The pane, in window device pixels. */
@@ -715,7 +716,7 @@ export class RenderProbe {
     return {
       ...base,
       result: 'declined',
-      gate: 'early',
+      gate: gates.kept === undefined ? 'early' : 'ledger',
       why:
         gates.kept === undefined
           ? 'An early gate: a border or radius on the pane, a fraction of a pixel, a diagonal step, a small pane, or most of it scrolled away.'
