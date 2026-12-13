@@ -627,7 +627,9 @@ test('a form-associated custom element hears it is disabled, upgraded or not, an
       'attribute null',
       'disabled false',
     ],
-    ['connected', 'connected', 'disabled true'],
+    // upgraded as innerHTML returns, in the fieldset before it is in
+    // the document, so disabled before it is connected
+    ['disabled true', 'connected', 'connected'],
     ['disabled true'],
     [true],
     ['attribute ', 'connected', 'form form', 'disabled true'],
