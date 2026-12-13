@@ -8371,7 +8371,12 @@ connection meets that first.
   `HtmlStorage.tell` of each change that changed something; every host
   watches the storage and hands another document's change to its realm as
   a `StorageEvent` (`__storage`). Anything new that writes an area goes
-  through `_storage`, or no other document hears of it. `document.cookie`
+  through `_storage`, or no other document hears of it. A window a page
+  opens with an opener has `sessionStorage` of its own, a copy of its
+  opener's as it opened (`WindowSlot.session`, `DomHost.copySessionShed`),
+  and a change to it is told only in that window (`HtmlStorageChange.shed`):
+  **anything new that reads or writes a session area asks
+  `_sessionArea`**, never `storage.session()`. `document.cookie`
   and `cookieStore` are the `cookie` op, which names the document's
   address — **held to the realm's origin in the host**, since a page can
   set anything the facade reads off a document. A service worker's
