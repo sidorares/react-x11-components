@@ -5106,6 +5106,10 @@ on, and one that hands a `wakeLock` and no `permissions` has decided, as it has
 for its notifications.
 A document hidden lets every lock it holds go, each told `release`, before it
 hears `visibilitychange`, and so does one unloaded.
+**The host asks every check again as a lock is taken**, whatever the page's realm
+found, since a page can talk its realm round (`DomHost._wakeLockAllowed`), and
+lets the screen go itself as the page is hidden, unloaded or kept in the
+back-forward cache, whether or not the realm releases anything.
 It is a window's, in a secure context, as the specification has it: a worker has
 no `navigator.wakeLock`.
 
