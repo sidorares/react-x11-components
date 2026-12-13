@@ -5335,6 +5335,12 @@ key's route.
 An arrow up or down in a number field is the realm's alone (`numberStepKey`),
 since core's field steps nothing: the value `stepUp()` or `stepDown()` comes to,
 told as a `beforeinput`, then set, then an `input` and a `change`.
+A field a key's `keydown`, `keypress` or `beforeinput` listener hid or took
+out is typed nothing in, and a command in a field a style hid edits nothing
+(`fieldShown`), as in every engine: the focus stays until the rendering
+update's fixup, and the widget would still take the key. The host is asked
+only where the page ran an op since (`opEpoch`), so a keystroke no listener
+answered costs nothing more.
 
 **`execCommand` is the editing specification's reference implementation,
 ported, and it asks the page nothing the page could see** (`scripts/editing.ts`,
