@@ -64092,6 +64092,15 @@ export function installDom(
       host: call,
       DOMException,
       base: () => String(call('base', 0)),
+      // a port whose other end is a worklet scope's, across the host: what
+      // it posts is cloned here, as any port's is, then handed over
+      port: (post: (data: Any) => void) => {
+        const port = madePort();
+        port._other = { _deliver: (data: Any) => post(data), _closed: false };
+        return port;
+      },
+      serialize: (value: Any) => serializeClone(value),
+      deserialize: (text: string) => deserializeClone(text),
     });
     define('Worklet', worklets.interfaces.Worklet);
     define('AudioWorklet', worklets.interfaces.AudioWorklet);
@@ -64210,6 +64219,14 @@ export function installDom(
         !!worklets?.registered(worklet, name),
       workletParams: (worklet: Any, name: string) =>
         worklets?.params(worklet, name) ?? [],
+      workletProcessor: (
+        worklet: Any,
+        name: string,
+        options: Any,
+        frame: number,
+        failed: (message: string) => void,
+      ) => worklets?.processor(worklet, name, options, frame, failed) ?? null,
+      ErrorEvent,
       serialize: (value: Any) => serializeClone(value),
       MessageChannel,
     });
@@ -67671,6 +67688,19 @@ export function installDom(
   entry('__workletAdded', () => {
     const [ask, status, names] = input();
     worklets?.added(Number(ask), str(status), str(names));
+    return null;
+  });
+  // what a worklet's scope posted to its ports, what it has registered, and
+  // a processor whose constructor threw (`worklets.ts`'s `messages`)
+  entry('__workletMessages', () => {
+    const [scope, posted, names, failed, message] = input();
+    worklets?.messages(
+      Number(scope),
+      str(posted),
+      str(names),
+      Number(failed),
+      str(message),
+    );
     return null;
   });
   // a violation of the document's Content Security Policy (CSP 3, 5.3): at

@@ -120,3 +120,79 @@ test('a processor registers the parameters its descriptors say, checked as Web A
     'made',
   ]);
 });
+
+test('a node’s processor is made in its worklet’s scope with its options and a port to it, and the scope’s own port is the worklet’s', async () => {
+  // WPT's webaudio audioworkletprocessor-options, processor-construction-port,
+  // audioworklet-registerprocessor-constructor, -registerprocessor-dynamic,
+  // audioworkletglobalscope-creation-time, audioworklet-messageport and
+  // audioworkletnode-onerror (Web Audio 1, 1.32.4.2)
+  const r = await said(`
+    const module = (code) =>
+      URL.createObjectURL(new Blob([code], { type: 'application/javascript' }));
+    const ctx = new OfflineAudioContext(1, 128, 8000);
+    const heard = (port) => new Promise((go) => { port.onmessage = (e) => go(e.data); });
+    const r = [ctx.audioWorklet.port instanceof MessagePort];
+    const told = heard(ctx.audioWorklet.port);
+    await ctx.audioWorklet.addModule(module(\`
+      port.postMessage({ type: 'evaluated', rate: sampleRate });
+      port.onmessage = (e) => port.postMessage(['echo', e.data]);
+      registerProcessor('echo', class extends AudioWorkletProcessor {
+        constructor(options) {
+          super();
+          this.port.postMessage({ options, frame: currentFrame });
+          this.port.onmessage = (e) => {
+            if (e.data === 'register') registerProcessor('later', class extends AudioWorkletProcessor {});
+            this.port.postMessage({ back: e.data, buffer: new Float32Array([1, 2]) });
+          };
+        }
+      });
+      registerProcessor('twice', class extends AudioWorkletProcessor {
+        constructor() {
+          super();
+          let name = 'none';
+          try { new AudioWorkletProcessor(); } catch (e) { name = e.name; }
+          this.port.postMessage(name);
+        }
+      });
+      registerProcessor('throws', class extends AudioWorkletProcessor {
+        constructor() { super(); throw new RangeError('no'); }
+      });
+    \`));
+    r.push(JSON.stringify(await told));
+    const echo = heard(ctx.audioWorklet.port);
+    ctx.audioWorklet.port.postMessage({ a: [1, 'b'] });
+    r.push(JSON.stringify(await echo));
+    const node = new AudioWorkletNode(ctx, 'echo', { processorOptions: { n: 1, list: [0, 1] } });
+    const made = await heard(node.port);
+    r.push(JSON.stringify(made));
+    const back = heard(node.port);
+    node.port.postMessage('register');
+    const reply = await back;
+    r.push(reply.back, reply.buffer instanceof Float32Array, reply.buffer.join(' '));
+    r.push(name(() => new AudioWorkletNode(ctx, 'later')));
+    r.push(await heard(new AudioWorkletNode(ctx, 'twice').port));
+    const throws = new AudioWorkletNode(ctx, 'throws');
+    const error = await new Promise((go) => { throws.onprocessorerror = go; });
+    r.push(error instanceof ErrorEvent, error.message, error.lineno > 0 && error.colno > 0,
+      error.filename.startsWith('blob:'));
+    const blobbed = new AudioWorkletNode(ctx, 'echo', { processorOptions: { blob: new Blob(['x']) } });
+    r.push((await new Promise((go) => { blobbed.onprocessorerror = go; })).type);
+    out(r);
+  `);
+  assert.deepEqual(r, [
+    true,
+    '{"type":"evaluated","rate":8000}',
+    '["echo",{"a":[1,"b"]}]',
+    '{"options":{"numberOfInputs":1,"numberOfOutputs":1,"processorOptions":{"n":1,"list":[0,1]}},"frame":0}',
+    'register',
+    true,
+    '1 2',
+    'none',
+    'TypeError',
+    true,
+    'no',
+    true,
+    true,
+    'processorerror',
+  ]);
+});

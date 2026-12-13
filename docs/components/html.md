@@ -2162,8 +2162,16 @@ them, and to another peer the host can reach.
   registered, with a parameter for each descriptor, its value
   `parameterData`'s, and its `processorOptions` cloned as it is made, so
   shared memory is a `DataCloneError`.
-  It is silent, its `port` a channel's whose other end no processor holds. No processor's
-  `process` runs, since nothing renders, and no `paint()` image is drawn,
+  Its processor is made in the worklet's scope as the node is made, handed
+  its options, with a port whose other end is the node's `port`, and the
+  scope's own `port` is the other end of `audioWorklet.port`: messages cross
+  as strings, of the values a scope makes (numbers, strings, objects,
+  arrays, buffers and their views, maps, sets, dates, errors).
+  A constructor that throws, or options the scope cannot make again (a
+  `Blob`), is the node's `processorerror`, an `ErrorEvent` with where an
+  Error was thrown; a thrown string has no place to tell.
+  The node is silent.
+  No processor's `process` runs, since nothing renders, and no `paint()` image is drawn,
   which the cascade reads none of; `CSS.layoutWorklet` and
   `CSS.animationWorklet` are not there, as no browser ships them.
 - **A canvas's text is drawn in the document's fonts**: `fillText`,
