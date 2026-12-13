@@ -1280,3 +1280,35 @@ test('the box a focus told to a page waits in draws nothing to the layers a wind
   assert.strictEqual(holders.length, 1, 'the key holder');
   assert.strictEqual(holders[0].style!.opacity, 0);
 });
+
+(SCRIPTS_CONTAINED ? test : test.skip)(
+  'a focus whose element its own :focus hides is let go by the rendering update, and its blur reads the style without it',
+  async () => {
+    // HTML 8.1.7.3, the focus fixup; WPT
+    // shadow-dom/focus/focus-shadowhost-display-none
+    const page = await scriptedPage(
+      `<style>#host:focus { display: none; }</style>
+       <script>
+       // made by the script, so no stop is there for it yet
+       var host = document.body.appendChild(document.createElement('div'));
+       host.id = 'host';
+       host.attachShadow({ mode: 'open' }).innerHTML = '<input>';
+       host.tabIndex = 0;
+       host.focus();
+       var steps = [getComputedStyle(host).display, document.activeElement === host];
+       host.addEventListener('blur', function () {
+         steps.push(getComputedStyle(host).display,
+           document.activeElement === document.body);
+         console.log('out ' + JSON.stringify(steps));
+       });
+       </script>`,
+    );
+    assert.deepStrictEqual(JSON.parse(await page.until('out')), [
+      'none',
+      true,
+      'block',
+      true,
+    ]);
+    page.result.unmount();
+  },
+);

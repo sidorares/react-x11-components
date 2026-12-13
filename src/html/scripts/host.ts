@@ -6112,7 +6112,16 @@ export class DomHost {
     if (this._disposed || !this.entries || this._viewportsWoken) return;
     // a focus whose element lost what took it, which the next rendering
     // update fixes up (`focusFixup`)
-    if (this._handle.focusLost?.()) {
+    // and so is one told that nothing took, whose element is no focusable
+    // area any more: a host its `:focus` made `display: none` before any
+    // stop was mounted for it
+    const owed = this._waitingFocus();
+    if (
+      this._handle.focusLost?.() ||
+      (owed &&
+        this._ownerOf(owed) === this.document &&
+        this._focusableArea(owed, false) === 0)
+    ) {
       this._viewportsWoken = true;
       this.entries.call('__rendering', null);
       return;
@@ -7057,6 +7066,13 @@ export class DomHost {
   /** A document: the drawn one, or one a page made. */
   private _isDocument(node: AnyNode): boolean {
     return node === this.document || this._documents.has(node as Document);
+  }
+
+  /** The element a script focused that no widget or stop has taken yet
+   *  (`_focusing`), where it is in the document. */
+  private _waitingFocus(): Element | null {
+    const el = this._focusing;
+    return el?.parent && this._isDocument(shadowIncludingRoot(el)) ? el : null;
   }
 
   /**
@@ -8814,7 +8830,10 @@ export class DomHost {
       // left it, wherever the render is
       case 'focusFixup': {
         const el =
-          this._handle.focusLost?.() ?? this._handle.focusHeld?.() ?? null;
+          this._handle.focusLost?.() ??
+          this._handle.focusHeld?.() ??
+          this._waitingFocus() ??
+          null;
         if (!el || this._ownerOf(el) !== this.document) return 0;
         return this._focusableArea(el, false) === 0 ? this.idOf(el) : 0;
       }
