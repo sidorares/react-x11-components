@@ -8158,12 +8158,16 @@ connection meets that first.
   `__codec`. Five things are load-bearing. **A codec runs one control
   message at a time** (`busy`): what is queued waits for the one before it
   to finish coding, and the queue size falls as each starts. **An output
-  is told a task each, to the epoch it was coded in**: a reset, a close and
-  a configure move the epoch, and an output of an earlier one is dropped
-  where it lands, or a page that resets in its output callback hears the
-  rest. **A WebCodecs codec sits on the codecs' thread** a call codes on,
+  is told a task each, to the epoch it was coded in**: a reset and a close
+  move the epoch, and an output of an earlier one is dropped where it
+  lands, or a page that resets in its output callback hears the rest; a
+  configure moves none, since an encoder's codes what it holds first
+  (`flushOnConfigure`). **A WebCodecs codec sits on the codecs' thread** a call codes on,
   opened with its configuration (`web-audio-decoder`, `web-video-decoder`,
-  `web-video-encoder`), and a page holds the thread while it has a codec
+  `web-video-encoder`, `web-audio-encoder`), and **what a call there
+  answers is moved back**, so a codec that keeps what it answers with
+  answers with a copy: the encoder's `OpusHead` went back detached, and its
+  pre-skip read as nothing. A page holds the thread while it has a codec
   and a few seconds after (`holdCodecThread`), or a page that makes one
   codec after another loads libav.js for each. A flush tells libavcodec
   its input ended, so the next input after it opens a codec of its own.
