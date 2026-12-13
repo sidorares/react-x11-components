@@ -7944,8 +7944,13 @@ closes a way out a DOM binding opens by accident:
   **Anything new that asks the network for a document's subresource asks its
   client first**, and goes to the network only on an undefined. A navigation and
   a frame's document are the scope's, whatever the requester is
-  (`navigation`, `_navigationFetch`). A worker's own requests and scripts go
-  straight to the network (`_network`), or a worker hears itself.
+  (`navigation`, `_navigationFetch`), at each hop: a redirect the network
+  follows for a frame stops where a scope holds the next URL (`WorkerHop`,
+  thrown from `nextHop`), and the navigation goes on from there as from one
+  a worker answered, so **anything new that follows a navigation's redirects
+  asks `controls` of each hop**. A tab's own navigation (`HtmlNetwork.document`)
+  does not yet. A worker's own requests and scripts go straight to the
+  network (`_network`), or a worker hears itself.
 - **What a worker ran it can run again with the network off.** Its main script
   and each it imported are `Version.scripts`, kept with the registration, and a
   thread is started from them (`_importScript`, `load` in the thread), so **a

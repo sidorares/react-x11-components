@@ -3815,6 +3815,12 @@ export interface FrameSource {
  *  (`INBOUND_TIMEOUT` in `./session.ts`): Chromium's four seconds. */
 const FRAME_INBOUND_MS = 4000;
 
+/** Where a frame's navigation went that a service worker's scope holds,
+ *  which stops the network's way to it (`_navigationFetch`). */
+class WorkerHop {
+  constructor(readonly url: string) {}
+}
+
 export class DomShared {
   /** A frame's document that went captured its old state for a
    *  cross-document view transition (`vtOutbound`): what the document shown
@@ -23710,6 +23716,12 @@ export class DomHost {
             hops,
             null,
           );
+          // keeping the fragment it was asked for, where the redirect named
+          // none (Fetch 4.4, "HTTP-redirect fetch", step 6)
+          const hash = request.url.indexOf('#');
+          if (hash >= 0 && !next.url.includes('#')) {
+            next.url += request.url.slice(hash);
+          }
           return this._navigationFetch(
             { ...request, ...next },
             signal,
@@ -23741,27 +23753,66 @@ export class DomHost {
       : null;
     if (hop) clock!.hops.push(hop);
     const then = request.nextHop;
+    // a redirect the network follows is a navigation request of its own
+    // (HTML 7.4.5, its redirect mode manual), which the worker whose scope
+    // holds where it goes hears before the network does: the network's way
+    // stops there, and the navigation goes on from it, as it does from a
+    // redirect a worker answered with. A GET's alone, whose next hop is the
+    // same request at another URL
+    const intercepts =
+      !(sandbox & SB_ORIGIN) &&
+      !!keeper &&
+      (request.method ?? 'GET').toUpperCase() === 'GET';
     const timed: FetchRequest =
-      clock && hop
+      (clock && hop) || intercepts
         ? {
             ...request,
             nextHop: (to: string) => {
               const go = then ? then(to) : to;
+              if (go !== null && intercepts && keeper!.controls(go)) {
+                throw new WorkerHop(go);
+              }
+              if (!clock || !hop) return go;
               const now = performance.now();
-              hop!.answered = now;
-              hop!.headers = [];
+              hop.answered = now;
+              hop.headers = [];
               if (go !== null) {
                 hop = { url: go, sent: now };
-                clock!.hops.push(hop);
+                clock.hops.push(hop);
               }
               return go;
             },
           }
         : request;
-    let fetched = await this._fetchSeam(
-      cuts ? { ...timed, stream: true } : timed,
-      cuts ? stop.signal : signal,
-    );
+    let fetched: FetchResponse;
+    try {
+      fetched = await this._fetchSeam(
+        cuts ? { ...timed, stream: true } : timed,
+        cuts ? stop.signal : signal,
+      );
+    } catch (error) {
+      if (!(error instanceof WorkerHop)) throw error;
+      if (hops >= 20) throw new TypeError('Failed to fetch');
+      if (hop) {
+        hop.answered = performance.now();
+        hop.headers = [];
+      }
+      // where it goes keeps the fragment it was asked for, where the
+      // redirect named none (Fetch 4.4, "HTTP-redirect fetch", step 6)
+      const hash = request.url.indexOf('#');
+      const url =
+        hash >= 0 && !error.url.includes('#')
+          ? error.url + request.url.slice(hash)
+          : error.url;
+      const { nextHop: _hop, ...rest } = request;
+      return this._navigationFetch(
+        { ...rest, url, ...(then ? { nextHop: then } : {}) },
+        signal,
+        sandbox,
+        hops + 1,
+        clock,
+      );
+    }
     if (hop) {
       hop.url = fetched.url || hop.url;
       hop.answered = performance.now();
