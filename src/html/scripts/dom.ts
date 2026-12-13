@@ -378,12 +378,12 @@ export function installDom(
         reactionStack.push(opQueue);
         opReactions += 1;
         try {
-          takeReactions();
+          takeReactions(facesMoveWith(op, b));
         } finally {
           opReactions -= 1;
           invokeReactions(reactionStack.pop()!);
         }
-      } else if (takesNotes) takeReactions();
+      } else if (takesNotes) takeReactions(facesMoveWith(op, b));
       // a frame that went with the op takes its navigation with it
       afterMutation?.();
       if (
@@ -15696,7 +15696,9 @@ export function installDom(
     }
     const around = el.closest('form');
     if (around || named !== null) return around;
-    // the parser's form pointer, while the two share a tree
+    // the parser's form pointer, while the two share a tree, which
+    // associates no form-associated custom element (HTML 13.2.6.1)
+    if (customOf.get(el)?.def?.formAssociated) return null;
     const parsed = wrap(call('parsedForm', el._id));
     return parsed && parsed.getRootNode() === el.getRootNode() ? parsed : null;
   };
@@ -16712,7 +16714,13 @@ export function installDom(
       return null;
     }
     get form(): Any {
-      return this.control?.form ?? null;
+      // its control's form owner, a form-associated custom element's too
+      // (HTML 4.10.4)
+      const control = this.control;
+      if (!control) return null;
+      return customOf.get(control)?.def?.formAssociated
+        ? formOf(control)
+        : (control.form ?? null);
     }
   }
   /** A labelable element's `labels` (HTML 4.10.2): the labels in its tree
@@ -19100,6 +19108,13 @@ export function installDom(
       }
     }
     reset(): void {
+      // a `[CEReactions]` method, whose `formResetCallback`s run as it
+      // returns, where a reset button's resets its form with theirs left
+      // to a microtask (`_resetForm`)
+      withReactions(() => this._resetForm());
+    }
+    /** HTML 4.10.22, "reset". */
+    _resetForm(): void {
       const ev = new Event('reset', { bubbles: true, cancelable: true });
       ev.isTrusted = true;
       if (!dispatch(this, ev)) return;
@@ -19109,6 +19124,7 @@ export function installDom(
       for (const el of Array.from(this.elements as Any[])) {
         if (el instanceof HTMLOutputElement) el._reset();
       }
+      resetFaces(this);
     }
     checkValidity(): boolean {
       // every control told, the invalid ones each an `invalid`
@@ -24505,11 +24521,6 @@ export function installDom(
    */
   const contextSettings = (options: Any): Any => {
     if (options === undefined || options === null) return DEFAULT_SETTINGS;
-    if (typeof options !== 'object' && typeof options !== 'function') {
-      throw new TypeError(
-        "Failed to execute 'getContext': The provided value is not of type 'CanvasRenderingContext2DSettings'.",
-      );
-    }
     const out: Any = { ...DEFAULT_SETTINGS };
     const alpha = options.alpha;
     if (alpha !== undefined) out.alpha = !!alpha;
@@ -24538,6 +24549,12 @@ export function installDom(
    *  kind once the canvas has one (HTML 4.12.5): a 2d context, a
    *  `bitmaprenderer` one, or a WebGL one (`webgl.ts`). */
   const contextFor = (canvas: Any, kind: string, options: Any): Any => {
+    // options that are no object are none (HTML 4.12.5, getContext's first
+    // step, and OffscreenCanvas's): `getContext('2d', 123)` is a context
+    // with the default settings, not a dictionary that failed to convert
+    if (typeof options !== 'object' && typeof options !== 'function') {
+      options = null;
+    }
     const state = canvasState(canvas);
     if (state.context) return state.kind === kind ? state.context : null;
     const settings = kind === '2d' ? contextSettings(options) : null;
@@ -31732,7 +31749,7 @@ export function installDom(
           : '';
       if (role && !isDisabled(owner)) {
         const form = owner.form;
-        if (form && role === 'reset') form.reset();
+        if (form && role === 'reset') form._resetForm();
         else if (form && role !== 'button') {
           if (form.noValidate || owner.hasAttribute('formnovalidate')) {
             if (!firingSubmission.has(form)) {
@@ -56321,14 +56338,100 @@ export function installDom(
    *  host noted it, run: a custom element's callbacks, and an element put
    *  into the document or copied into it upgraded where it has a
    *  definition (DOM 4.2.3, "insert", and 4.5, "clone"). */
-  const takeReactions = (): void => {
+  const takeReactions = (faces = true): void => {
     const raw = bridge('ceTake');
-    if (typeof raw !== 'string' || !raw) return;
-    const log: Any[][] = JSON.parse(raw);
+    const log: Any[][] | null =
+      typeof raw === 'string' && raw ? JSON.parse(raw) : null;
+    const checking = faces && faceWatched.size > 0;
+    if (!log && !checking) return;
+    const note = (): void => {
+      if (log) noteReactions(log);
+      if (checking) checkFaces();
+    };
     // in an op that changes the tree, into its element queue, which runs
     // as the op returns (`call`)
-    if (opReactions > 0) noteReactions(log);
-    else withReactions(() => noteReactions(log));
+    if (opReactions > 0) note();
+    else withReactions(note);
+  };
+  /** Whether an op may change a form-associated custom element's form
+   *  owner or whether it is disabled: any that changes the tree, but a
+   *  style, a text's data, and an attribute but `id`, `form` and
+   *  `disabled` (HTML 4.10.17.3). */
+  const facesMoveWith = (op: string, name: Any): boolean =>
+    op === 'setAttr' || op === 'delAttr'
+      ? name === 'id' || name === 'form' || name === 'disabled'
+      : op !== 'setStyle' && op !== 'replaceData' && op !== 'splitText';
+  /**
+   * The form-associated custom elements whose definitions have a
+   * `formAssociatedCallback` or a `formDisabledCallback`, with the form
+   * owner and the disabled state each was last told of. HTML resets a
+   * control's form owner in the steps of whatever changed it — an insert, a
+   * removal, a `form` attribute, an id anywhere in the tree — and tells the
+   * element where its owner changed (HTML 4.10.17.3), and the same of its
+   * being disabled (HTML 4.13.7). Here the host is asked after each op that
+   * may have done either, one op for all of them (`faceStates`), and each
+   * that moved has its callback queued after what the op's notes queued for
+   * it, so a control put into a form hears it was connected first.
+   */
+  const faceWatched = new Map<Any, { owner: Any; disabled: boolean }>();
+  /** Each element's form owner and whether it is disabled, as the host
+   *  answers them; null where an op is refused. */
+  const faceStatesOf = (els: Any[]): [Any, boolean][] | null => {
+    const raw = bridge('faceStates', els.map((el) => el._id).join(','));
+    if (typeof raw !== 'string' || raw.charCodeAt(0) === 1) return null;
+    return raw.split(',').map((pair) => {
+      const colon = pair.indexOf(':');
+      return [wrap(Number(pair.slice(0, colon))), pair[colon + 1] === '1'];
+    });
+  };
+  /** An element's callbacks for what moved since it was last told. */
+  const tellFace = (el: Any, owner: Any, disabled: boolean): void => {
+    const was = faceWatched.get(el);
+    if (!was) return;
+    if (owner !== was.owner) {
+      was.owner = owner;
+      enqueueCallback(el, 'formAssociatedCallback', [owner]);
+    }
+    if (disabled !== was.disabled) {
+      was.disabled = disabled;
+      enqueueCallback(el, 'formDisabledCallback', [disabled]);
+    }
+  };
+  const checkFaces = (): void => {
+    const els = [...faceWatched.keys()];
+    const states = faceStatesOf(els);
+    if (!states) return;
+    for (let i = 0; i < els.length; i += 1) {
+      tellFace(els[i], states[i][0], states[i][1]);
+    }
+  };
+  /** A custom element of a form-associated definition with either
+   *  callback, watched from now, as it was: what an upgrade found it
+   *  (HTML 4.13.5, "upgrade an element", which tells it of both), or
+   *  nothing for one its constructor made, in no tree and with no
+   *  attribute. */
+  const watchFace = (el: Any, def: CustomDefinition, found: boolean): void => {
+    const { callbacks } = def;
+    if (
+      !def.formAssociated ||
+      (!callbacks.formAssociatedCallback && !callbacks.formDisabledCallback)
+    ) {
+      return;
+    }
+    faceWatched.set(el, { owner: null, disabled: false });
+    if (!found) return;
+    const states = faceStatesOf([el]);
+    if (states) tellFace(el, states[0][0], states[0][1]);
+  };
+  /** A form's reset reaching its form-associated custom elements (HTML
+   *  4.10.22, "reset"): each its `formResetCallback`, queued after the
+   *  built-in controls were reset. */
+  const resetFaces = (form: Any): void => {
+    for (const el of Array.from(form.elements as Any[])) {
+      if (customOf.get(el)?.def?.formAssociated) {
+        enqueueCallback(el, 'formResetCallback', []);
+      }
+    }
   };
   const noteReactions = (log: Any[][]): void => {
     for (const [kind, id, a, b, c] of log) {
@@ -56441,6 +56544,9 @@ export function installDom(
       !!def.formAssociated,
       def.localName === def.name ? null : def.name,
     );
+    // its form owner reset, and what it is told of it and of its being
+    // disabled after what was queued above (HTML 4.13.5, step 12)
+    watchFace(el, def, true);
   };
 
   /** A custom element's `super()` (HTML 3.2.3, `[HTMLConstructor]`): the
@@ -56472,6 +56578,7 @@ export function installDom(
         !!def.formAssociated,
         def.localName === def.name ? null : def.name,
       );
+      watchFace(el, def, false);
       return el;
     }
     const el = stack[stack.length - 1];
@@ -56900,7 +57007,8 @@ export function installDom(
     }
     get labels(): Any {
       this._associated("read the 'labels' property from");
-      return list([]);
+      // a form-associated custom element is labelable (HTML 4.10.2)
+      return labelsOf(this._el);
     }
     // a candidate for constraint validation (HTML 4.10.21.2): not where it
     // is disabled, read-only or in a datalist
@@ -63437,11 +63545,18 @@ export function installDom(
         if (go) submitForm(target, submitter, true);
         return false;
       }
-      case 'reset':
-        return dispatch(
+      case 'reset': {
+        const go = dispatch(
           target,
           trusted(new Event('reset', { bubbles: true, cancelable: true })),
         );
+        // the host resets the built-in controls once this answers, and the
+        // form-associated custom elements hear of it at a microtask, which
+        // comes as the entry ends, before the host's reset where HTML has
+        // it after
+        if (go && target instanceof HTMLFormElement) resetFaces(target);
+        return go;
+      }
       case 'focusin': {
         // a press or a widget that moved the focus during a navigation
         // (HTML's focus update steps set the flag)
