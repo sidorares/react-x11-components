@@ -352,8 +352,22 @@ test('a functional colour is read as CSS Color 4 reads it, and handed on as ntk 
     ['oklch(0.0001% 0.2 45)', '#000000'],
     ['lab(99.9999% 50 50)', '#ffffff'],
     ['lch(0.0001% 110 60)', '#000000'],
-    // which a lightness a hundredth from it is not
-    ['oklab(99% 0.15 0.15)', '#ffc776'],
+    // which a lightness a hundredth from it is not, and is gamut mapped:
+    // its chroma brought down until clipping it moves it by less than a
+    // just noticeable difference (CSS Color 4, 13.2), as colorjs.io's
+    // `toGamut({ method: 'css' })` has each of these
+    ['oklab(99% 0.15 0.15)', '#fff6ec'],
+    ['oklch(70% 0.4 150)', '#00c248'],
+    ['color(display-p3 1 0 0)', '#ff0b0c'],
+    ['color(display-p3 0 1 0)', '#00fb29'],
+    ['oklch(90% 0.3 100)', '#ffdf00'],
+    ['lab(50% 120 -80)', '#e200e9'],
+    ['color(rec2020 0 0 1)', '#005193'],
+    ['oklch(40% 0.35 30)', '#920000'],
+    ['color(srgb 1.2 0.5 -0.1)', '#ff9f6b'],
+    ['lch(30% 140 300)', '#004fc3'],
+    // and `rgb()`'s channels are clamped as they are parsed, not mapped
+    ['rgb(300 128 -20)', '#ff8000'],
     ['color(srgb 0 0.6 0)', '#009900'],
     ['color(display-p3 0.6 0.6 0.6)', '#999999'],
     ['color(nope 1 1 1)', null],
@@ -821,4 +835,25 @@ metric("a var() is read as CSS's tokenizer reads it", async () => {
   }
   // the value is there, and no margin: unset
   assert.strictEqual(style('e').marginLeft, 0);
+});
+
+test("a canvas maps a colour into its own colour space's gamut", async () => {
+  const { rgbaIn } = await import('../../src/html/css/color.js');
+  const round = (c: number[] | null) =>
+    c!.map((x) => Math.round(x * 1e4) / 1e4);
+  // in P3's gamut: kept, where sRGB maps it, each as colorjs.io's
+  // `toGamut({ method: 'css' })` has it
+  assert.deepStrictEqual(
+    round(rgbaIn('color(display-p3 1 0 0)', 'display-p3')),
+    [1, 0, 0, 1],
+  );
+  assert.deepStrictEqual(
+    round(rgbaIn('color(display-p3 1 0 0)', 'srgb')),
+    [1, 0.0446, 0.0459, 1],
+  );
+  // past it: mapped into P3, as colorjs.io's `toGamut({ space: 'p3' })`
+  assert.deepStrictEqual(
+    round(rgbaIn('oklch(70% 0.4 150)', 'display-p3')),
+    [0, 0.7825, 0.1944, 1],
+  );
 });
