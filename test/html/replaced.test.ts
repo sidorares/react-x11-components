@@ -3058,6 +3058,101 @@ metric(
 );
 
 metric(
+  "a paint server, a clip and a mask of another origin's document draw nothing, nor one its own origin redirected to another, beside its own",
+  async () => {
+    // browsers load an SVG resource document a url() names only from the
+    // page's origin or with CORS, by where its response landed: another
+    // origin's names nothing, as a reference to an id the page's own
+    // document does not have names nothing
+    const paints = svgBytes(
+      '<svg xmlns="http://www.w3.org/2000/svg"><defs>' +
+        '<linearGradient id="g"><stop offset="0" stop-color="#00ff00"/>' +
+        '<stop offset="1" stop-color="#00ff00"/></linearGradient>' +
+        '<clipPath id="k"><rect width="10" height="20"/></clipPath>' +
+        '<mask id="m"><rect width="10" height="20" fill="#ffffff"/></mask>' +
+        '</defs></svg>',
+    );
+    const OWN = 'https://app.test/';
+    const OTHER = 'https://other.test/';
+    const answers: Record<string, { url: string; redirects?: string[] }> = {
+      [`${OWN}paints.svg`]: { url: `${OWN}paints.svg` },
+      [`${OTHER}paints.svg`]: { url: `${OTHER}paints.svg` },
+      // asked for at the page's origin, and answered from another's
+      [`${OWN}away.svg`]: {
+        url: `${OTHER}paints.svg`,
+        redirects: [`${OWN}away.svg`],
+      },
+    };
+    // a column of a fill, a clip and a mask, each over red where it names
+    // something and draws nothing over it
+    const column = (url: string): string =>
+      '<div><svg width="20" height="20"><rect width="20" height="20" fill="#ff0000"/>' +
+      `<rect width="20" height="20" fill="url(${url}#g)"/></svg>` +
+      `<svg width="20" height="20"><rect width="20" height="20" fill="#0000ff" clip-path="url(${url}#k)"/></svg>` +
+      `<svg width="20" height="20"><rect width="20" height="20" fill="#0000ff" mask="url(${url}#m)"/></svg></div>`;
+    const result = await renderX11(
+      h(
+        'box',
+        { style: { width: 400, flexDirection: 'column' } },
+        h(Html, {
+          source:
+            '<style>body{margin:0}svg{display:block}</style>' +
+            '<div style="display:flex">' +
+            column('paints.svg') +
+            column(`${OTHER}paints.svg`) +
+            column('away.svg') +
+            // what names an id the page's own document does not have
+            column('') +
+            '</div>',
+          baseUrl: OWN,
+          partial: false,
+          onResource: (r: { url: string; kind: string }) => {
+            const answer = answers[r.url];
+            return r.kind === 'image' && answer
+              ? { kind: 'image' as const, bytes: paints, ...answer }
+              : null;
+          },
+        }),
+      ),
+      { width: 440, height: 400, fonts: FONTS },
+    );
+    // the documents are asked for by the paint, and land after it
+    await act(() => new Promise((ok) => setTimeout(ok, 20)));
+    await act();
+    const ctx = result.ctx;
+    // its own origin's: the gradient covers the red, the clip and the mask
+    // keep the left half
+    await expectPixel(ctx, 10, 10, '#00ff00', { message: 'its own paint' });
+    await expectPixel(ctx, 5, 30, '#0000ff', { message: 'its own clip' });
+    await expectPixel(ctx, 15, 30, '#ffffff', { message: 'its own clip cut' });
+    await expectPixel(ctx, 5, 50, '#0000ff', { message: 'its own mask' });
+    await expectPixel(ctx, 15, 50, '#ffffff', { message: 'its own mask hid' });
+    // the others are as the column of references to nothing, at x 60
+    const nothing = await pixelsIn(ctx, { x: 60, y: 0, width: 20, height: 60 });
+    for (const [x, what] of [
+      [20, 'another origin'],
+      [40, 'a redirect to another origin'],
+    ] as const) {
+      const drawn = await pixelsIn(ctx, { x, y: 0, width: 20, height: 60 });
+      for (const [y, part] of [
+        [10, 'paint server'],
+        [30, 'clip'],
+        [50, 'mask'],
+      ] as const) {
+        for (const at of [5, 15]) {
+          const i = (y * 20 + at) * 4;
+          assert.deepEqual(
+            [...drawn.slice(i, i + 3)],
+            [...nothing.slice(i, i + 3)],
+            `${what}'s ${part} drew what it names, at ${at},${y}`,
+          );
+        }
+      }
+    }
+  },
+);
+
+metric(
   'a drawing asks for the image a rule masks its element by, though the element draws nothing',
   async () => {
     // a browser fetches what a style names; this asks as the drawing is

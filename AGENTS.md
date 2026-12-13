@@ -9863,8 +9863,15 @@ icon a sprite draws stayed empty.
 attribute, a `style` and a rule alike (`shapeDocuments`; no rule gives a
 marker, which the shape cascade does not read), and once in, the
 element it names brought into the copy under an id of its own, as a `data:`
-document's is (`dataRefs`, run again after the rules are written in). Two
-things are load-bearing. **What resolves an id in the copy knows the ids the
+document's is (`dataRefs`, run again after the rules are written in). Three
+things are load-bearing. **Only a document the page may read is drawn from**
+(`readableDocument`, over `ResourceStore.readable`): of its origin by every
+address its way went through, or let through by CORS, as browsers load one.
+Another origin's names nothing, as an id the page's own document lacks does,
+and a redirect from the page's origin to another is another origin's. So
+**anything new that finds an element of another document for a `url()` asks
+`readableDocument`**, never `externalDocument`, which a `<use>` still asks.
+**What resolves an id in the copy knows the ids the
 copy brings in** (`readReferences`' `find` asks `fromData` first): a rule's
 `fill:url(…);` ends in a `;`, which sends it there, and a gradient brought in
 came to its fallback. And **the images a rule masks a drawing's elements by

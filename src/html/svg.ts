@@ -556,7 +556,10 @@ const EXTERNAL_REFERRING = [
  * whose ids the element is found by. Set as a paint finds the image in
  * (`noteExternalDocument`), which is what tells the drawings it was not.
  */
-const EXTERNAL = new WeakMap<AnyNode, Map<string, SvgDrawing>>();
+const EXTERNAL = new WeakMap<
+  AnyNode,
+  Map<string, { drawing: SvgDrawing; readable: boolean }>
+>();
 /** Moves as a document comes to hold an external document it did not:
  *  each drawing is read again, as one that `<use>`s it may draw it now. */
 let externalGeneration = 0;
@@ -579,7 +582,24 @@ export function externalHref(use: Element): { url: string; id: string } | null {
 
 /** The document `url` names, as `root`'s document has it, or undefined. */
 function externalDocument(root: Element, url: string): SvgDrawing | undefined {
-  return EXTERNAL.get(documentOf(root))?.get(url);
+  return EXTERNAL.get(documentOf(root))?.get(url)?.drawing;
+}
+
+/**
+ * The document a `url()` names, as `root`'s document has it, where it is the
+ * document's to read (`ResourceStore.readable`): of its origin by every
+ * address it went through, or let through by CORS, as browsers load a paint
+ * server, a clip, a mask, a filter or a marker of another document. Null
+ * for one that is in and is not, which names nothing for good, and
+ * undefined for one not in yet.
+ */
+function readableDocument(
+  root: Element,
+  url: string,
+): SvgDrawing | null | undefined {
+  const kept = EXTERNAL.get(documentOf(root))?.get(url);
+  if (!kept) return undefined;
+  return kept.readable ? kept.drawing : null;
 }
 
 /** The documents what the rules give a drawing's elements names an
@@ -618,17 +638,20 @@ export function shapeMaskImages(shapes: ShapeStyles | null): string[] {
 }
 
 /** Note that `root`'s document holds `drawing` at `url`, as a `<use>`
- *  writes it: true where it is news, which reads every drawing again. */
+ *  writes it, and whether it is the document's to read (`readableDocument`):
+ *  true where it is news, which reads every drawing again. */
 export function noteExternalDocument(
   root: Element,
   url: string,
   drawing: SvgDrawing,
+  readable: boolean,
 ): boolean {
   const doc = documentOf(root);
   let docs = EXTERNAL.get(doc);
   if (!docs) EXTERNAL.set(doc, (docs = new Map()));
-  if (docs.get(url) === drawing) return false;
-  docs.set(url, drawing);
+  const kept = docs.get(url);
+  if (kept?.drawing === drawing && kept.readable === readable) return false;
+  docs.set(url, { drawing, readable });
   externalGeneration += 1;
   return true;
 }
@@ -2492,12 +2515,14 @@ function drawnFrom(root: Element): DrawnFrom {
     // what it names of another document by a `url()`, as a `<use>` below:
     // nothing until that document is in, and no raster stands for that
     urlDocuments(el.attribs, (url, id) => {
-      const doc = externalDocument(root, url);
-      if (!doc) {
+      const doc = readableDocument(root, url);
+      if (doc === undefined) {
         refused = true;
         return;
       }
       text += `\0${url}`;
+      // one the document may not read names nothing, and never will
+      if (!doc) return;
       const target = doc.ids().get(decodedId(id));
       if (target && !seen.has(target)) {
         seen.add(target);
@@ -4466,7 +4491,7 @@ function copyTree(
           named(
             /^data:/i.test(url)
               ? null
-              : externalDocument(root, url)?.ids().get(decodedId(id)),
+              : readableDocument(root, url)?.ids().get(decodedId(id)),
             whole,
           ),
       );
