@@ -6482,6 +6482,7 @@ export function installEditing(deps: EditingDeps): EditingInternals {
     n: Any,
     nonBreakingStart: Any,
     nonBreakingEnd: Any,
+    nowrap?: Any,
   ): Any {
     // "If n is zero, return the empty string."
     if (n == 0) {
@@ -6497,6 +6498,21 @@ export function installEditing(deps: EditingDeps): EditingInternals {
     // "If n is one, return a single non-breaking space (U+00A0)."
     if (n == 1) {
       return '\xa0';
+    }
+
+    // The browsers' sequence, where the reference implementation's departs
+    // from it (Chromium's, which Gecko follows, and WPT's
+    // editing/whitespaces/chrome-compat): it starts with a non-breaking
+    // space whatever comes before it, alternates, and ends with one where
+    // a line break follows or the count is odd, else with a space.
+    // editing/data takes either, but under `white-space: nowrap`, where
+    // the reference's alone is what Chromium makes, and which follows.
+    if (!nowrap) {
+      var chromium = '';
+      for (var i = 0; i < n - 1; i++) {
+        chromium += i % 2 ? ' ' : '\xa0';
+      }
+      return chromium + (nonBreakingEnd || n % 2 ? '\xa0' : ' ');
     }
 
     // "Let buffer be the empty string."
@@ -6756,6 +6772,11 @@ export function installEditing(deps: EditingDeps): EditingInternals {
       length,
       startOffset == 0 && followsLineBreak(startNode),
       endOffset == getNodeLength(endNode) && precedesLineBreak(endNode),
+      length > 1 &&
+        computedStyle(
+          endNode.nodeType == 3 ? endNode.parentNode : endNode,
+          'whiteSpace',
+        ) == 'nowrap',
     );
 
     // "While (start node, start offset) is before (end node, end offset):"
@@ -9705,6 +9726,13 @@ export function installEditing(deps: EditingDeps): EditingInternals {
 
       // "Call appendChild(frag) on new container."
       newContainer.appendChild(frag);
+
+      // the white space the split left at container's end is canonical
+      // again, now that it ends a line: the browsers' sequence, which the
+      // selection's deletion made of the whole run, can leave a space
+      // there that collapses (`canonicalSpaceSequence`), where the
+      // reference's own did not
+      canonicalizeWhitespace(container, getNodeLength(container), false);
 
       // "While container's lastChild is a prohibited paragraph child, set
       // container to its lastChild."
