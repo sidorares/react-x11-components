@@ -17,6 +17,9 @@
 // - **Reftests** are rendered with their scripts on, held until
 //   `reftest-wait` is gone, read back at 800×600 and compared with their
 //   reference within the `fuzzy` the test allows.
+// - **Ahem is a system font**, as wptrunner's `--install-fonts` installs
+//   WPT's `fonts/Ahem.ttf` for every browser wpt.fyi runs: a test may name
+//   it with no `@font-face`.
 // - **Crashtests** pass when the document loads and the renderer neither
 //   throws nor hangs.
 // - **`test_driver`** is answered by this host: the vendor script it loads
@@ -116,6 +119,8 @@ import { rootWaits } from './reftest-wait.js';
 import { connectDisplay, xtestServer } from './xvfb.js';
 import {
   DRIVER,
+  HOST,
+  HTTP_PORT,
   MARK,
   REPORTER,
   SHIFTED,
@@ -1098,6 +1103,7 @@ async function show(element: React.ReactElement | null): Promise<void> {
         });
       }
     }
+    await installAhem(harness.app as Parameters<typeof loadFont>[0]);
   }
   const rendered = harness;
   if (restless) {
@@ -1106,6 +1112,27 @@ async function show(element: React.ReactElement | null): Promise<void> {
     await restless;
   }
   await rested(inTurn(() => rendered.rerender(tree(element))));
+}
+
+/**
+ * WPT's Ahem (`fonts/Ahem.ttf`), installed as a system font under its own
+ * name, as wptrunner's `--install-fonts` installs it for every browser
+ * wpt.fyi runs: a test may name `Ahem` with no `@font-face`
+ * (`infrastructure/assumptions/ahem.html` checks it is there). Fetched from
+ * the server, which serves the checkout; a server with none, a unit test's,
+ * installs nothing. Registered last, so a character the other faces have is
+ * never set in it as a fallback: a family no list names trails them all.
+ */
+async function installAhem(app: Parameters<typeof loadFont>[0]): Promise<void> {
+  try {
+    const response = await fetch(`http://${HOST}:${HTTP_PORT}/fonts/Ahem.ttf`);
+    if (!response.ok) return;
+    loadFont(app, new Uint8Array(await response.arrayBuffer()), {
+      family: 'Ahem',
+    });
+  } catch {
+    // no server, or no font there: the run goes on without it
+  }
 }
 
 const wait = (ms: number) => new Promise((r) => setTimeout(r, ms));
