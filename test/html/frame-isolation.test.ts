@@ -1723,7 +1723,8 @@ test('a document at a data: address has nothing of its own, and a file: page kee
   assert.equal(file.originless, false);
   assert.equal(file.bridge('storage', 'local', 'allowed'), true);
   assert.equal(file.bridge('storage', 'local', 'set', 'kept', '1'), null);
-  assert.equal(file.bridge('storage', 'local', 'get', 'kept'), '1');
+  // marked, as a value may start with what the bridge reads as an error
+  assert.equal(file.bridge('storage', 'local', 'get', 'kept'), '=1');
   assert.equal(file.bridge('lockQuery') !== undefined, true);
   assert.ok(!refusal(file.bridge('lockQuery')));
 });

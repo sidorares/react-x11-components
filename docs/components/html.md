@@ -2234,6 +2234,34 @@ dawnWebGPU()` is one, Dawn's own `webgpu` package (an optional peer, 137 MB
   uploaded to the display as it is first drawn and freed by `destroy()`
   alone, so a canvas that changes at every frame, as a WebGL stage does, made
   one of its whole size each frame and kept every one.
+- **WebCodecs' data is a page's and its dedicated worker's**
+  (`src/html/scripts/webcodecs.ts`): `VideoFrame`, `AudioData`,
+  `EncodedVideoChunk`, `EncodedAudioChunk` and `VideoColorSpace`.
+  A frame is made of bytes in any of WebCodecs' pixel formats, of an image,
+  a canvas, a bitmap, a video or another frame, and copies itself out as it
+  is laid out or converted to RGBA, RGBX, BGRA or BGRX through its colour
+  space's matrix.
+  A canvas draws one, `createImageBitmap` takes one, and WebGL uploads one.
+  An `AudioData` copies out in any sample format.
+  A clone, a frame posted within the page and one transferred share the
+  bytes, and one posted to a worker crosses as them; a shared or a service
+  worker has none of them, and no store keeps one.
+  A frame of a buffer is its visible rect, as Chromium crops it.
+  A frame of an image of another origin that no CORS let through is a
+  `SecurityError`, as `drawImage` taints for it.
+  No codec yet: `VideoDecoder` and its kin are not there.
+- **Media Capabilities answers from what plays and codes here**
+  (`src/html/scripts/media-capabilities.ts`), in a window and a worker:
+  `decodingInfo()` of a file is what a media element's `canPlayType` says,
+  of a media source what `MediaSource.isTypeSupported` says, and of a call
+  the codecs a peer connection offers, which a worker makes none of.
+  A configuration is checked first as the specification has it: one codec
+  of its kind, a frame rate past nothing, HDR members for a file or a media
+  source alone, and a VP9 string's colours fitting the colour gamut and
+  transfer function asked about.
+  `encodingInfo()` of a recording is unsupported, since nothing records,
+  and so is anything with a key system configuration, which is a secure
+  context's: `keySystemAccess` is null.
 - **`MediaSource` streams fragmented MP4 of H.264 and AAC, and holds a clip
   of VP9** (`src/html/scripts/mse.ts`, `feeds.ts`, `clips.ts`): a media
   element opens one through its object URL. Where the host's player reads
@@ -3530,8 +3558,11 @@ HTML 4.13.4).
   document by document in the order each was first associated, not the
   order the documents stand in, and each document in tree order.
 - **Frames.** A frame's window has a registry of its own, which defines,
-  upgrades and constructs in the frame's document. A custom element's
-  callbacks run in whatever document it is connected in.
+  upgrades and constructs in the frame's document, `new` on a class that
+  extends the frame's `HTMLElement` among them. A custom element's
+  callbacks run in whatever document it is connected in. An element takes
+  NewTarget's prototype as it is when the element is made, and keeps its
+  interface's where that is no object.
 - **The parser.** Past a script it waited at, and in what a script writes,
   it constructs a custom element the page defined as it meets the start
   tag, before what follows is parsed: the constructor sees no attributes,
@@ -3916,10 +3947,13 @@ references, each null until a page sets one, with no attribute behind them.
 **Slots tell a page what they were assigned** (DOM 4.2.2): a slot whose
 assigned nodes changed hears `slotchange`, bubbling, in the mutation
 observer microtask after the observers, and so does one with nothing
-assigned whose fallback changed. The assignment is watched only once a page
-listens for `slotchange` anywhere. A root attached with `slotAssignment:
-'manual'` assigns each slot what its `assign()` named, in that order, and a
-copy of such a root is manual too.
+assigned whose fallback changed. The assignment is watched once a page
+listens for `slotchange` anywhere or its script attaches a shadow root, so a
+constructor that makes a slot and listens after it hears what the slot was
+assigned, and so does a slot the parser puts children past. A root attached
+with `slotAssignment: 'manual'` assigns each slot what its `assign()` named,
+in that order, and draws it in place of the fallback at once, and a copy of
+such a root is manual too.
 
 **What `dom/` asks of the core interfaces**: a `DOMTokenList` is the
 attribute's tokens as an ordered set, indexed and iterable, its arguments
@@ -9583,8 +9617,8 @@ component left `none`), and in sRGB otherwise (CSS Images 4, 3.5.2).
 A transition mixed in another space, or eased by a hint between two stops, is
 drawn as many straight runs between colours worked out in that space; one stop
 fills the box with its colour.
-Stop colours are clipped to sRGB as they are read, so a transition through
-colours outside it is drawn through the clipped ones.
+A transition is mixed from its stops' colours as written, and each colour it
+comes to is gamut mapped into sRGB, as a stop's own colour is (below).
 A `radial-gradient()` is drawn the same way (CSS Images 3, 3.2): a circle or
 an ellipse, to the nearest or the furthest side or corner of its box or of the
 radii it names, centred where `at` puts it, its stops along the ray from the
@@ -10958,11 +10992,22 @@ Neither is worked out for an SVG shape's properties, nor for `zoom`.
 - `color()` in its predefined spaces.
 
 They are read here and handed to the drawing context as `#rrggbb` or `rgba()`,
-which every backend reads alike, and one outside sRGB is clipped into it.
+which every backend reads alike.
+One outside sRGB is gamut mapped into it, as CSS Color 4, 13.2 has it, where
+Chrome clips each channel: its chroma in OkLCh is brought down until clipping
+what is left moves it by less than one just noticeable difference (0.02 in
+deltaEOK), so its lightness and hue stand.
+`color(display-p3 1 0 0)` is `#ff0b0c`, and `color(srgb 1.2 0.5 -0.1)`
+`#ff9f6b` where clipping made it `#ff8000`; colorjs.io's CSS gamut mapping
+comes to the same, to the level.
+A canvas maps a colour into its own colour space, so a `display-p3` canvas
+keeps what is in P3's gamut and maps the rest into it.
+What a page reads back is not mapped: `getComputedStyle` reads the colour as
+its computed value keeps it, and `rgb()`'s channels are clamped as they are
+parsed, as is a sum of colours an animation adds past the gamut.
 A `lab()`, `lch()`, `oklab()` or `oklch()` at either end of its lightness is
 white or black whatever its chroma, and so is one within a millionth of the
-range of an end, where the clipping would make it a strong colour beside the
-white or the black.
+range of an end.
 `color-mix()` mixes in any of the spaces above, premultiplied, so a colour
 mixed with `transparent` keeps its hue: Tailwind 4's `bg-blue-500/50` is
 written that way; with no space named it mixes in `oklab`.
@@ -12144,7 +12189,10 @@ own, the light children, and its shadow root is `shadowRootOf(host)`
 (`htmlShadowRootOf` through the barrel). A second one, one under an element
 that hosts none, one of another `shadowrootmode`, and one in markup read by
 `parseFragment` — which reads as `innerHTML` does — are ordinary templates,
-and inert. An application builds a shadow root itself with
+and inert.
+So is one under a custom element the parser has made already whose
+definition disables shadow (`disabledFeatures`).
+An application builds a shadow root itself with
 `attachShadow(host, { mode })`, fills it with `appendChild`, and calls
 `refresh()`, or `refresh([{ type: 'shadowRoot', target: host }])`, which
 styles and builds the host and all it holds and leaves the rest of the
@@ -12916,8 +12964,8 @@ a vertical line or one measured for its width.
 transform is placed against as it is drawn.
 `single-axis-scroll-container` is true: a `clip` beside an axis that scrolls
 scrolls nothing on that axis, as `overflow` says above.
-`gamut-mapping` is false, as in Chrome: a colour outside sRGB is clipped a
-channel at a time.
+`gamut-mapping` is true, where Chrome answers false: a colour outside the
+gamut it is drawn in is mapped into it, as the colours above say.
 A name is read in any case, as Chrome reads it, and anything that is not one
 identifier is false.
 
