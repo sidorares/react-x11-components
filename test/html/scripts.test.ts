@@ -7775,13 +7775,19 @@ test("a blob's parts are taken one at a time and converted as they are, before i
       '</script>',
   );
   const text = await settled(doc, 'out', (t) => t !== '');
+  // a transfer detaches through the runtime's own `ArrayBuffer.prototype.
+  // transfer()`, which Node 20 has none of, and there the buffer is kept
+  // (`giveUp`), its four bytes and its view's
+  const detaches =
+    typeof (ArrayBuffer.prototype as { transfer?: unknown }).transfer ===
+    'function';
   assert.equal(
     text,
     [
       '2',
       'part',
       '0',
-      '0',
+      detaches ? '0' : '8',
       String('[object HTMLOptionElement]'.length),
       '2',
       '2',
