@@ -2667,6 +2667,9 @@ export class HtmlNetwork {
       redirect?: 'follow' | 'error' | 'manual';
       /** An `Origin` of `null` (`FetchRequest.opaqueOrigin`). */
       opaqueOrigin?: boolean;
+      /** The address whose site is its site for cookies, where `page` is
+       *  not it (`FetchRequest.site`). */
+      site?: string;
       /** What `Sec-Fetch-*` says of it (`FetchRequest.mode` and the rest). */
       mode?: FetchMode;
       destination?: string;
@@ -2905,8 +2908,10 @@ export class HtmlNetwork {
           {
             credentials: request.credentials ?? 'same-origin',
             origin: request.opaqueOrigin ? 'null' : originOf(client),
-            // no document of no origin is same-site with anything
-            site: request.opaqueOrigin ? null : page,
+            // no document of no origin is same-site with anything, and a
+            // top-level `about:blank`'s site is its creator's, which the host
+            // says (`FetchRequest.site`)
+            site: request.opaqueOrigin ? null : (request.site ?? page),
             topLevel: false,
             initiator: null,
           },

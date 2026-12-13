@@ -1209,11 +1209,13 @@ export class ScriptRunner {
     // one with no source to run returns before it is started, and is no
     // longer the parser's (HTML 4.12.1.1, "prepare the script element",
     // steps 3 and 6): text put in it later prepares it again
-    // (`DomHost._connected`)
+    // (`DomHost._connected`). One the default policy emptied as it was
+    // prepared is one of those, whatever text the document's later look at
+    // its scripts finds in it
     if (
       request.src === null &&
       scriptUrlOf(request.element) === null &&
-      !request.text
+      (!request.text || this.host.emptiedByPolicy(request.element))
     ) {
       this.host.unstarted(request.element);
       return;

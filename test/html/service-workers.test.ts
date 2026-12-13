@@ -1156,6 +1156,68 @@ test("a worker's cookieStore is its page's jar, its own origin's cookies and no 
   );
 });
 
+test("a worker hears a cookiechange for each change its registration's subscriptions match, from whoever made it, and none of another name", async (t) => {
+  // WPT's cookiestore/serviceworker_cookiechange_*: nothing woke a worker
+  // for a cookie, and ExtendableCookieChangeEvent was not defined
+  const site = await serve(
+    {
+      '/register': REGISTER,
+      '/sw.js': `
+      self.addEventListener('activate', function (e) {
+        e.waitUntil(registration.cookies.subscribe([{ name: 'watched', url: registration.scope }]));
+      });
+      // kept where a thread started again for the next event finds it
+      self.addEventListener('cookiechange', function (e) {
+        var said = [
+          e instanceof ExtendableCookieChangeEvent && e instanceof ExtendableEvent,
+          e.changed.map(function (c) { return c.name + '=' + c.value; }).join(','),
+          e.deleted.map(function (c) { return c.name; }).join(','),
+        ].join(' ');
+        e.waitUntil(caches.open('heard').then(function (c) {
+          return c.put('/e/' + String(Date.now()).padStart(16, '0') + Math.random(), new Response(said));
+        }));
+      });
+      self.addEventListener('fetch', function (e) {
+        if (new URL(e.request.url).pathname === '/heard') {
+          e.respondWith(caches.open('heard').then(function (c) {
+            return c.keys().then(function (keys) {
+              keys.sort(function (a, b) { return a.url < b.url ? -1 : 1; });
+              return Promise.all(keys.map(function (k) { return c.match(k).then(function (r) { return r.text(); }); }));
+            });
+          }).then(function (all) { return new Response(all.join(' | ')); }));
+        }
+      });`,
+    },
+    t,
+  );
+  site.pages.set(
+    '/page',
+    `<!doctype html><p id="out"></p><script>
+    var tries = 0;
+    function ask() {
+      fetch('/heard').then(function (r) { return r.text(); }).then(function (text) {
+        if (text.split(' | ').length < 2 && ++tries < 200) { setTimeout(ask, 20); return; }
+        document.getElementById('out').textContent = text;
+      });
+    }
+    ask();
+    </script>`,
+  );
+  const jar = new CookieJar();
+  const keeper = new HtmlServiceWorkers();
+  const network = new HtmlNetwork({ serviceWorkers: keeper, cookies: jar });
+  await installed(site, keeper, network);
+  // set over HTTP, beside one of another name, and then gone
+  const http = { http: true, sameSite: true };
+  jar.store(site.url('/'), ['watched=1', 'other=2'], http);
+  await new Promise((go) => setTimeout(go, 50));
+  jar.store(site.url('/'), ['watched=; Max-Age=0'], http);
+  const page = await show(site.url('/page'), network, keeper, {
+    cookies: jar,
+  });
+  assert.equal(await page.text('out'), 'true watched=1  | true  watched');
+});
+
 test('a second process finds what the first registered, in the same profile, and each runs its own worker', async (t) => {
   const site = await serve(
     {

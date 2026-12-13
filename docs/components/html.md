@@ -2285,6 +2285,24 @@ dawnWebGPU()` is one, Dawn's own `webgpu` package (an optional peer, 137 MB
   path such a page has for a type it cannot decode, and on X11 and Wayland,
   with no player, every type does. A window's alone: a worker has none, and
   `canConstructInDedicatedWorker` is false.
+- **Encrypted Media Extensions, for Clear Key alone**
+  (`src/html/scripts/eme.ts`): `navigator.requestMediaKeySystemAccess`,
+  `MediaKeySystemAccess`, `MediaKeys`, `MediaKeySession` and its
+  `MediaKeyStatusMap`, the `message` and `keystatuseschange` events, and a
+  media element's `mediaKeys`, `setMediaKeys`, `onencrypted` and
+  `onwaitingforkey`.
+  A session's request names the key IDs its `cenc`, `keyids` or `webm`
+  initialization data holds, and it takes a JSON Web Key Set as its licence.
+  Every other key system is a `NotSupportedError`, and so is a configuration
+  that asks for persistent state or a distinctive identifier as `required`,
+  or a `persistent-license` session: nothing is kept past the document.
+  A configuration is supported only where a media element plays its
+  container (`canPlayType`).
+  **Clear Key content does not play yet**: no player here is handed a key,
+  and no `encrypted` event is told, since nothing reads a stream's
+  initialization data.
+  A secure context's and a window's, but for `MediaEncryptedEvent` and the
+  two handlers, which a window has in any context.
 
 `HtmlNetwork.webRTC` is a real one, over
 [werift](https://github.com/shinyoshiaki/werift-webrtc): ICE with STUN and
