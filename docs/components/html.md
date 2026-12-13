@@ -2255,7 +2255,12 @@ dawnWebGPU()` is one, Dawn's own `webgpu` package (an optional peer, 137 MB
   `VideoDecoder` decodes VP8 and VP9 profiles 0 and 1 at 8 bits on the
   same thread, to I420, I422 or I444 frames; H.264, HEVC and AV1 are
   unsupported.
-  The encoders are not there yet.
+  `VideoEncoder` encodes VP8 and VP9's profile 0 the same way, at the
+  configured size from any frame, RGB converted in BT.601 at limited
+  range, with temporal layers `L1T2` and `L1T3`; the `quantizer` bitrate
+  mode, alpha and hardware acceleration are unsupported, since libvpx
+  through libav.js sets no quantizer a frame at a time.
+  `AudioEncoder` is not there yet.
 - **Media Capabilities answers from what plays and codes here**
   (`src/html/scripts/media-capabilities.ts`), in a window and a worker:
   `decodingInfo()` of a file is what a media element's `canPlayType` says,

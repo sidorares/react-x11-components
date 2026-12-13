@@ -8336,19 +8336,25 @@ connection meets that first.
   message queue, its queue size, `dequeue`, flushes and resets are the
   realm's, in the specification's order, and what it codes "in parallel"
   is asked of the host by the codec's number and told back through
-  `__codec`. Four things are load-bearing. **A codec runs one control
+  `__codec`. Five things are load-bearing. **A codec runs one control
   message at a time** (`busy`): what is queued waits for the one before it
   to finish coding, and the queue size falls as each starts. **An output
   is told a task each, to the epoch it was coded in**: a reset, a close and
   a configure move the epoch, and an output of an earlier one is dropped
   where it lands, or a page that resets in its output callback hears the
   rest. **A WebCodecs codec sits on the codecs' thread** a call codes on,
-  opened with its configuration (`web-audio-decoder`,
-  `web-video-decoder`), and a flush tells
-  libavcodec its input ended, so the next input after it opens a codec of
-  its own. And **the host reads the config again** (`configOf`): the
-  realm's JSON is a page's to forge, so nothing the host opens a codec
-  with is taken from it unchecked.
+  opened with its configuration (`web-audio-decoder`, `web-video-decoder`,
+  `web-video-encoder`), and a page holds the thread while it has a codec
+  and a few seconds after (`holdCodecThread`), or a page that makes one
+  codec after another loads libav.js for each. A flush tells libavcodec
+  its input ended, so the next input after it opens a codec of its own.
+  **The host reads the config again** (`configOf`): the realm's JSON is a
+  page's to forge, so nothing the host opens a codec with is taken from it
+  unchecked, and a frame an encoder is handed is made a picture on the
+  host (`encoder-picture.ts`), out of the page's time and out of its
+  reach. And **libvpx is opened with a time base of the frame rate**: it
+  reads its frame rate off the time base until it has seen two pictures,
+  and at 1/90000 its first key frame came out at its coarsest quantizer.
 - **`MediaSource` streams fragmented MP4 to the platform's player, and holds
   a clip of VP9 for it** (`mse.ts`, `feeds.ts`, `clips.ts`). What plays a
   page's media is a player that opens a URL and is handed no bytes, so what a
