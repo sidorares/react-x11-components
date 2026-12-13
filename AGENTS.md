@@ -5559,11 +5559,16 @@ becomes, and the largest; the realm's frame asks it (`lcp`) and is handed
 the largest that frame painted first, where it beats every one before, so
 there is one entry a frame at most. A paint that brings a larger candidate
 wakes a frame (`renderingMoved`), and nothing else does: no paint is made
-for an entry. Three things are load-bearing. **The walk runs only where
+for an entry. Four things are load-bearing. **The walk runs only where
 `contentKey` moved** — the layout, a restyle in place, a scroll, an image
 told of (`ResourceStore.arrivals`) — so a still page costs a string
 compare a frame, and anything new that changes what is drawn without
-moving one of those has to move it. **The user's first press, key or wheel
+moving one of those has to move it. **Nothing a paint asks lays the
+document out**: where a layout is pending (`layoutPending`) the walk waits
+for the paint that layout makes, which asks again, and `contentKey` reads
+`_staleness`, not `_stale`, whose getter makes a compared build. Asked from
+the timer after a paint, while the page was still changing it, the walk
+laid out Speedometer's documents a toggle at a time. **The user's first press, key or wheel
 ends it** (`LCP_ENDS`, in `DomHost.dispatch`), and a script's scroll does
 not. And **its entries are no timeline's** (`lcpEntries`): an observer's
 `buffered` reads them, and `getEntries()` does not.
@@ -6160,6 +6165,14 @@ closes a way out a DOM binding opens by accident:
   those members itself through the proxy, so `<input name=submit>` would take
   `submit()` from the facade's own code. **Anything new the facade reads off a
   form reads a member or a `_` field**, never a name a control could have.
+- **A `DOMException` is made by `Error` for `new.target`, and holds nothing
+  of its own** (`EXCEPTIONS`, Web IDL 3.14.1): so it is an error to
+  `Error.isError` and has a stack, while its `name`, `message` and `code`
+  are its prototype's branded getters and its interface object inherits
+  only `Function.prototype`. A subclass's state is a slot of its own too
+  (`QUOTAS`). **Anything that reads an exception's name or message reads
+  the getter**, never an own property, which a page's `defineProperty` is
+  all that makes.
 - **A list is a proxy, and is live by a count kept in the realm** (`itemsOf`,
   `LIST_PROXY`). `NodeList`, `HTMLCollection` and the lists like them are
   legacy platform objects, whose indices are own properties nobody can set,
@@ -11384,6 +11397,33 @@ drawn at the box's size and transformed by the render server, a second
 resampling, so edges and fine textures differ from the document's by a
 level or so: check a change here against a run with `sprites()` turned off,
 screenshot to screenshot, settled and mid-scroll.
+
+**A sticky box the viewport holds, with a part in it, is a part of its own,
+and the parts in it go in its layer** (`heldLiftOf`). Its pin made every
+step a repaint of the window: chrome.dev's hero stage is held over the
+whole viewport, and only once it is a layer does the scroll blit copy what
+is under it (`_heldRects` leaves a lifted one out). Its raster is what the
+viewport shows of it (`Lift.bound`, from the box's corner, so it is the
+same while the box is held), since a held box's ink can reach far past the
+pane. Five things are load-bearing. **The presenter lifts a part inside
+another only where it stays in the other's raster**, so a part in a held
+one is clipped to that raster and to what cuts it, the header's band
+among them, or it is turned down. **The parts in a layer are asked from
+the last painted down, as the top ones are** (`offer`'s `kids`): asked in
+the order they were made, a picture painted under another kept neither on
+a layer. **A part out of the plane may go in a held part's layer**, which
+only moves flat with its box (`liftableBox`'s `flatWithin`), its
+perspective conjugated about where its origin is in the document
+(`solidFrames`' `px`, `py`). **The held boxes are placed against the pane
+before the parts are made** (`_placeAgainstPane` in `_offerSprites`), and
+**a part is placed from the element's corner for the offsets the pane has
+now** (`_scrolledOrigin`), never `abs`: the presenter asks between a
+scroll and the pass that moves `abs`, and between it and the paint that
+places the held boxes, and either way a held layer was a step of the scroll
+off and then put back, a stutter at every step. And **a restyle in a held
+part that is no part of its own paints the held part's raster again**,
+which is a viewport-sized raster: a filtered picture in chrome.dev's hero,
+which no layer can carry, does so at every step.
 
 **A custom highlight's style is worked out as it is painted, and on ntk
 its text is drawn again, never cast.** `BoxTree.highlightStyler` asks the
