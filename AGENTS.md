@@ -8310,6 +8310,23 @@ connection meets that first.
   frame no store may keep went into one. And **a frame transferred is
   closed where every transfer is given up** — `cloneMoving`,
   `serializeClone`'s list and `deliverInto` — after the copy, never before.
+- **WebCodecs' codecs are the realm's model over the host's coding**
+  (`webcodecs-codecs.ts`, `codecs.ts`): a codec's state, its control
+  message queue, its queue size, `dequeue`, flushes and resets are the
+  realm's, in the specification's order, and what it codes "in parallel"
+  is asked of the host by the codec's number and told back through
+  `__codec`. Four things are load-bearing. **A codec runs one control
+  message at a time** (`busy`): what is queued waits for the one before it
+  to finish coding, and the queue size falls as each starts. **An output
+  is told a task each, to the epoch it was coded in**: a reset, a close and
+  a configure move the epoch, and an output of an earlier one is dropped
+  where it lands, or a page that resets in its output callback hears the
+  rest. **A WebCodecs codec sits on the codecs' thread** a call codes on,
+  opened with its configuration (`web-audio-decoder`), and a flush tells
+  libavcodec its input ended, so the next input after it opens a codec of
+  its own. And **the host reads the config again** (`audioConfig`): the
+  realm's JSON is a page's to forge, so nothing the host opens a codec
+  with is taken from it unchecked.
 - **`MediaSource` streams fragmented MP4 to the platform's player, and holds
   a clip of VP9 for it** (`mse.ts`, `feeds.ts`, `clips.ts`). What plays a
   page's media is a player that opens a URL and is handed no bytes, so what a

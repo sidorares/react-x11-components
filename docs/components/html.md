@@ -2249,7 +2249,10 @@ dawnWebGPU()` is one, Dawn's own `webgpu` package (an optional peer, 137 MB
   A frame of a buffer is its visible rect, as Chromium crops it.
   A frame of an image of another origin that no CORS let through is a
   `SecurityError`, as `drawImage` taints for it.
-  No codec yet: `VideoDecoder` and its kin are not there.
+  `AudioDecoder` decodes linear PCM and G.711 in the page, and Opus and
+  FLAC on libav.js's thread where libav.js is installed; AAC, MP3 and
+  Vorbis are unsupported, as `isConfigSupported` says.
+  `VideoDecoder` and the encoders are not there yet.
 - **Media Capabilities answers from what plays and codes here**
   (`src/html/scripts/media-capabilities.ts`), in a window and a worker:
   `decodingInfo()` of a file is what a media element's `canPlayType` says,
