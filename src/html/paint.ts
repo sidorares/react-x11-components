@@ -596,6 +596,10 @@ export interface PaintOptions {
   /** Whether an image a paint asked for came to nothing: a drawing's mask
    *  layer of it is left out (`MaskImagePainter.failed`). */
   imageFailed?(url: string): boolean;
+  /** Whether a loaded image is the document's to read (`ResourceStore.
+   *  readable`): an SVG document a drawing names an element of by a `url()`
+   *  is drawn from only where it is. Absent, none is. */
+  imageReadable?(url: string): boolean;
   /** The whole element in window coordinates: the canvas the root's
    *  background covers (CSS 2.1 14.2). Absent, the root box is it. */
   canvas?: Rect;
@@ -20037,7 +20041,10 @@ function externalSprites(
   for (const url of urls) {
     const loaded = options.backgroundImageFor?.(url, box);
     if (loaded?.image instanceof SvgDrawing) {
-      if (noteExternalDocument(box.el, url, loaded.image)) news = true;
+      const readable = options.imageReadable?.(url) ?? false;
+      if (noteExternalDocument(box.el, url, loaded.image, readable)) {
+        news = true;
+      }
     } else if (!loaded && !options.imageFailed?.(url)) {
       options.askImage?.(url, box);
     }
@@ -20987,6 +20994,7 @@ function foreignOptions(
     selectionColor: options.selectionColor,
     imageFor: options.imageFor,
     backgroundImageFor: options.backgroundImageFor,
+    imageReadable: options.imageReadable,
     scrollbarHidden: options.scrollbarHidden,
     surface: options.surface,
     cached: options.cached,
