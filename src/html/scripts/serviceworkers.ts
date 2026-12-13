@@ -66,6 +66,9 @@ export interface ServiceWorkerDeps {
   /** Notes the origin a trusted message came from, which `Origin.from`
    *  reads off its event. */
   messageOrigin(event: unknown, origin: string): void;
+  /** A `CookieList` of a dictionary's member, as `CookieChangeEvent` takes
+   *  one (Cookie Store API). */
+  cookieList(list: unknown, what: string): unknown[];
   /** A `Request` as a `fetch` event hands it to a worker. */
   requestFrom(wire: unknown, signal: unknown): unknown;
   /** A response made of what the registry preloaded. */
@@ -1016,6 +1019,38 @@ export function installServiceWorkers(
   }
   idlAttributes(ExtendableMessageEvent);
 
+  /** `cookiechange` at a service worker (Cookie Store API): the cookies its
+   *  registration's subscriptions match that were set, by name and value,
+   *  and those gone, by name. */
+  class ExtendableCookieChangeEvent extends ExtendableEvent {
+    _changed: Any[];
+    _deleted: Any[];
+    constructor(type: string, init: Any = {}) {
+      if (arguments.length < 1) {
+        throw new TypeError(
+          "Failed to construct 'ExtendableCookieChangeEvent': 1 argument required, but only 0 present.",
+        );
+      }
+      super(type, init);
+      this._changed = D.cookieList(init?.changed, 'changed') as Any[];
+      this._deleted = D.cookieList(init?.deleted, 'deleted') as Any[];
+    }
+    get changed(): Any[] {
+      return this._changed;
+    }
+    get deleted(): Any[] {
+      return this._deleted;
+    }
+  }
+  idlAttributes(ExtendableCookieChangeEvent);
+  // a service worker's alone, so in no list of a window's interfaces that
+  // says each one's name (Web IDL 3.7.3)
+  Object.defineProperty(
+    ExtendableCookieChangeEvent.prototype,
+    Symbol.toStringTag,
+    { value: 'ExtendableCookieChangeEvent', configurable: true },
+  );
+
   class NotificationEvent extends ExtendableEvent {
     _init: Any;
     constructor(type: Any, init: Any) {
@@ -1376,6 +1411,16 @@ export function installServiceWorkers(
       void lifetime(ev).then(done);
       return;
     }
+    if (m.event === 'cookiechange') {
+      const ev = new ExtendableCookieChangeEvent('cookiechange', {
+        changed: m.changed,
+        deleted: m.deleted,
+      });
+      void lifetime(ev).then((ok: boolean) => {
+        send({ op: 'done', e: m.n, ok });
+      });
+      return;
+    }
     // `install` and `activate`
     const ev =
       m.event === 'install'
@@ -1500,6 +1545,7 @@ export function installServiceWorkers(
     ExtendableEvent,
     InstallEvent,
     ExtendableMessageEvent,
+    ExtendableCookieChangeEvent,
     NotificationEvent,
     FetchEvent,
     Client,
@@ -1532,6 +1578,7 @@ export function installServiceWorkers(
       define('ExtendableEvent', ExtendableEvent);
       define('InstallEvent', InstallEvent);
       define('ExtendableMessageEvent', ExtendableMessageEvent);
+      define('ExtendableCookieChangeEvent', ExtendableCookieChangeEvent);
       define('FetchEvent', FetchEvent);
       define('Client', Client);
       define('WindowClient', WindowClient);
@@ -1551,6 +1598,7 @@ export function installServiceWorkers(
         'fetch',
         'notificationclick',
         'notificationclose',
+        'cookiechange',
       ]) {
         Object.defineProperty(globalThis, `on${type}`, {
           get: () => windowTarget._handlers?.[type] ?? null,

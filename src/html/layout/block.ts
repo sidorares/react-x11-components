@@ -8852,8 +8852,7 @@ export function exactMinContent(
   if (!answersExactly || (box.kind === 'flex' && stopped)) return null;
   if (
     !lengthEdges(box.style) ||
-    (!content && hasWidths(box.style, noWidthInNoRoom)) ||
-    contained(box, CONTAIN_WIDTH)
+    (!content && hasWidths(box.style, noWidthInNoRoom))
   ) {
     return null;
   }
@@ -8883,6 +8882,16 @@ export function minContentsExact(): number {
  *  out, whose lines say its words: an item a flex box asks about first has
  *  none, and read as nothing it was held to no width at all. */
 function exactInner(box: Box, fonts: FontsLike): number | null {
+  // under size containment, as though it held nothing: what its
+  // `contain-intrinsic-size` gives it, or none, as `intrinsicWidth` has it,
+  // but for a grid's tracks and a multicol container's columns, which are
+  // there with nothing in them. CodeMirror's layers are `contain: size`
+  // boxes in its scroller's row, and refused, they had the scroller probed
+  // at no width, which laid every line of the editor out a character a line
+  if (contained(box, CONTAIN_WIDTH)) {
+    if (box.style.grid || box.style.columns !== 0) return null;
+    return intrinsicContained(box, 'width') ?? 0;
+  }
   if (box.layoutSerial === 0) return null;
   if (box.kind === 'flex') return exactItems(box, fonts);
   return box.kind === 'block' || box.kind === 'table-cell'
@@ -8955,7 +8964,7 @@ function exactContribution(
     style.lineClamp !== null ||
     style.columns !== 0 ||
     style.visibility === 'collapse' ||
-    contained(child, CONTAIN_WIDTH) ||
+    (child.kind === 'replaced' && contained(child, CONTAIN_WIDTH)) ||
     (framed.any && FRAMES.has(child))
   ) {
     return null;

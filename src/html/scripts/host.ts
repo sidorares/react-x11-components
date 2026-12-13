@@ -671,6 +671,11 @@ export interface FetchRequest {
    * held to, and its address the `Referer`. Absent, the page's.
    */
   client?: string;
+  /** The address of the top-level document whose site is the request's
+   *  site for cookies, where the fetcher's page does not say it: a
+   *  top-level `about:blank`'s creator's (`DomHost.top`). Absent, the
+   *  page's. */
+  site?: string;
   /**
    * Whether a redirect is followed, or answered as it is so that the host
    * can take the next hop itself (`fetch-hops.ts`), which is how a page's
@@ -4344,7 +4349,7 @@ export class DomHost {
     this._unwatchPermissions =
       _seams.permissions?.watch?.((name) => this._permissionMoved(name)) ??
       null;
-    this.top = top ?? this.url;
+    this._top = top ?? this.url;
     // a `<style>`'s text is its policies' to allow, as the scan meets it
     this._styleGate = {
       sheet: (el, text) => this._styleAllowed(el, text, 'style'),
@@ -4707,8 +4712,44 @@ export class DomHost {
     return answer !== false;
   }
 
-  /** The address of the document this one's window is at the top of. */
-  readonly top: string;
+  /** The address the top-level document was made at. */
+  private readonly _top: string;
+  /** The address of the document this one's window is at the top of, whose
+   *  site is the site for cookies of every document under it: for a
+   *  top-level `about:blank` a page made, its creator's, as its origin is
+   *  (HTML 7.1.1), or a window a page opened with `window.open("")` sent
+   *  its frames' requests as of no site, and its `document.cookie` read
+   *  none of the cookies its opener's site keeps by SameSite. */
+  get top(): string {
+    return this.creator &&
+      !this.creatorOrigin &&
+      /^about:(?:blank|srcdoc)(?:[?#]|$)/i.test(this._top)
+      ? this.creator
+      : this._top;
+  }
+  /** What a request says is its site for cookies, where the fetcher's page
+   *  cannot say it: a top-level `about:blank`'s, whose page is that
+   *  address (`FetchRequest.site`). */
+  private get _requestSite(): { site?: string } {
+    // the fetcher is the top-level document's, whose page is its own
+    // address, for every frame under it as much as for it
+    let root: DomHost = this;
+    while (root.frameParent) root = root.frameParent;
+    const top = root.top;
+    return top === root._top ? {} : { site: top };
+  }
+  /** The host's fetch, each request saying its site where `_requestSite`
+   *  has one. */
+  private _fetchSeam(
+    request: FetchRequest,
+    signal: AbortSignalLike,
+  ): Promise<FetchResponse> {
+    const site = this._requestSite;
+    return this._seams.fetch(
+      site.site ? { ...request, ...site } : request,
+      signal,
+    );
+  }
   /** A page's windows, where the host may open any (`./popups.ts`). */
   windows: ReturnType<typeof windowOps> | null = null;
   /** A worklet's module's source, fetched as the document's for the
@@ -7330,7 +7371,9 @@ export class DomHost {
    *  copy have (HTML 4.12.1, the script element's cloning steps): a script
    *  `innerHTML` made, copied into the document, runs no more than it would
    *  have (`_prepareScript`). The two trees are alike, so their scripts are
-   *  found in the same order. */
+   *  found in the same order. A copy's `[[ScriptText]]` is not copied: no
+   *  Trusted Types sink set it, so its text is held to the policies as it
+   *  is prepared, as in every engine (WPT's script-enforcement-001). */
   private _copiedScripts(node: AnyNode, copy: AnyNode, deep: boolean): void {
     const isScript = (el: Element): boolean => el.name === 'script';
     const from = deep
@@ -7343,8 +7386,6 @@ export class DomHost {
     for (let i = 0; i < from.length && i < to.length; i++) {
       this._forceAsync.set(to[i], true);
       if (this.inert.has(from[i])) this.inert.add(to[i]);
-      // and its `[[ScriptText]]` (Trusted Types, the cloning steps)
-      setScriptText(to[i], scriptTextOf(from[i]));
     }
   }
 
@@ -19859,6 +19900,17 @@ export class DomHost {
       this._prepareFrameScript(el);
       return;
     }
+    this._emptiedByPolicy.delete(el);
+    // its child text content: the text of its children, and not of what
+    // they hold, held to Trusted Types where it is not what the parser or
+    // a sink set (`_trustedScriptText`). That comes before its type is read
+    // (HTML 4.12.1.1, step 5 before step 8), since a default policy may
+    // change the type as it is asked
+    const code = this._trustedScriptText(el);
+    if (code === null) return;
+    // what a default policy emptied returns at step 6, and is no script for
+    // the document's later look at its scripts to run with the text it had
+    if (!code && childTextOf(el)) this._emptiedByPolicy.add(el);
     const { attribs } = el;
     const type = scriptTypeOf(el);
     const classic = isClassicScriptType(type);
@@ -19867,25 +19919,18 @@ export class DomHost {
     // (HTML 4.12.1.1: an inline one "immediately executes"), so a
     // resolution on the next line reads it
     if (type === 'importmap' || type === 'speculationrules') {
-      const text = this._trustedScriptText(el);
-      if (text === null) return;
       this.scriptConnected?.({
         type,
         src:
           attribs.src === undefined
             ? null
             : attribs.src && this._resolve(attribs.src),
-        text,
+        text: code,
         element: el,
       });
       return;
     }
     if (!classic && !module) return;
-    // its child text content: the text of its children, and not of what
-    // they hold, held to Trusted Types where it is not what the parser or
-    // a sink set (`_trustedScriptText`)
-    const code = this._trustedScriptText(el);
-    if (code === null) return;
     // an SVG script's source is its `href`, and a `src` is no attribute
     // of its
     const src =
@@ -19923,6 +19968,9 @@ export class DomHost {
     if (code === scriptTextOf(el) || !this._requiresTrustedTypes()) {
       return code;
     }
+    // the host says Trusted Types are required, which the realm may not
+    // have heard yet: a `<meta>` a running script put in tells it once that
+    // script returns (`csp.changed`)
     const answer = this.entries?.call('__scriptText', [
       code,
       namespaceOf(el) === SVG_NS,
@@ -19931,6 +19979,15 @@ export class DomHost {
     // nor run by the document's later look at its scripts
     this.inert.add(el);
     return null;
+  }
+  /** The scripts whose last preparation found their text emptied by the
+   *  default policy (`_prepareScript`). */
+  private readonly _emptiedByPolicy = new WeakSet<Element>();
+  /** Whether a script's last preparation returned because the default
+   *  policy emptied its text: the runner starts no such script from the
+   *  text it holds. */
+  emptiedByPolicy(el: Element): boolean {
+    return this._emptiedByPolicy.has(el);
   }
   /** Whether a policy of the document's, enforced or reported, says
    *  `require-trusted-types-for`. */
@@ -21099,7 +21156,7 @@ export class DomHost {
     const controller = new AbortController();
     void Promise.resolve()
       .then(() =>
-        this._seams.fetch(
+        this._fetchSeam(
           {
             url,
             method: 'POST',
@@ -22086,9 +22143,17 @@ export class DomHost {
    * this realm's origin, whatever the page claims, and on the web: any
    * other document is cookie-averse, and reads ''.
    */
-  private _cookie(op: string, url: string, arg: string): Primitive {
+  private _cookie(op: string, given: string, arg: string): Primitive {
     const jar = this._seams.cookies;
     if (op === 'enabled') return !!jar;
+    // an `about:blank` or `about:srcdoc` document's cookies are those of
+    // its creator's address, whose origin it has (HTML 7.1.1): a frame's
+    // first document read none of its page's
+    const url = /^about:(?:blank|srcdoc)(?:[?#]|$)/i.test(given)
+      ? this.creatorOrigin
+        ? given
+        : (this.creator ?? this.url)
+      : given;
     if (
       this.sandbox & SB_ORIGIN &&
       op !== 'list' &&
@@ -22894,7 +22959,7 @@ export class DomHost {
         try {
           // from its start, as a browser asks for a media resource, so the
           // server answers a range it can go on with (HTML 4.8.11.5)
-          response = await this._seams.fetch(
+          response = await this._fetchSeam(
             {
               url,
               method: 'GET',
@@ -23052,7 +23117,7 @@ export class DomHost {
       ({ width, height } = first);
       let variant: Playlist | null = null;
       try {
-        const response = await this._seams.fetch(
+        const response = await this._fetchSeam(
           {
             url: new URL(first.uri, url).href,
             method: 'GET',
@@ -23128,7 +23193,7 @@ export class DomHost {
     let step = hops.next();
     while (!step.done) {
       const sent = performance.now();
-      const answered = await this._seams.fetch(step.value, signal);
+      const answered = await this._fetchSeam(step.value, signal);
       step = hops.next(this._stamped(clock, step.value, sent, answered));
     }
     return step.value;
@@ -23521,7 +23586,7 @@ export class DomHost {
             },
           }
         : request;
-    let fetched = await this._seams.fetch(
+    let fetched = await this._fetchSeam(
       cuts ? { ...timed, stream: true } : timed,
       cuts ? stop.signal : signal,
     );
