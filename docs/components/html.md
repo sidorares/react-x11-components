@@ -2289,6 +2289,17 @@ dawnWebGPU()` is one, Dawn's own `webgpu` package (an optional peer, 137 MB
   What libavcodec decodes comes out interleaved (`f32`), as Chromium's
   decoders hand it, and an encoder's `configure()` codes what it holds
   under the configuration before.
+- **`navigator.mediaSession` keeps what a page says it plays, and shows it
+  nowhere** (Media Session, in `src/html/scripts/dom.ts`), a window's
+  alone.
+  `MediaMetadata` and its `ChapterInformation` are the standard's, their
+  artwork frozen and parsed against the realm's base URL in UTF-8.
+  `playbackState`, `setPositionState()` and `setActionHandler()` take what
+  their types take and refuse the rest as the specification has it, and
+  `setMicrophoneActive()`, `setCameraActive()` and `setScreenshareActive()`
+  resolve.
+  No platform's now-playing panel is told, no artwork is fetched, and no
+  action is ever asked of a handler.
 - **Media Capabilities answers from what plays and codes here**
   (`src/html/scripts/media-capabilities.ts`), in a window and a worker:
   `decodingInfo()` of a file is what a media element's `canPlayType` says,
