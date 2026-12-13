@@ -539,6 +539,184 @@ test('a constructor a frame’s window defines constructs in its document, with 
   page.result.unmount();
 });
 
+test('a form-associated custom element hears its form owner change, after it hears it was connected', async () => {
+  // HTML 4.10.17.3 and 4.13.5; WPT custom-elements/form-associated
+  // form-associated-callback, -order and -form-attribute-removal
+  const out = await inPage(
+    `var log = [];
+     customElements.define('f-a', class extends HTMLElement {
+       static formAssociated = true;
+       connectedCallback() { log.push(this.id + ' connected'); }
+       disconnectedCallback() { log.push(this.id + ' disconnected'); }
+       formAssociatedCallback(f) { log.push(this.id + ' form ' + (f ? f.id : null)); }
+     });
+     var form = document.createElement('form');
+     form.id = 'f1';
+     document.body.append(form);
+     var a = document.createElement('f-a');
+     a.id = 'a';
+     var wrap = document.createElement('div');
+     var b = document.createElement('f-a');
+     b.id = 'b';
+     var c = document.createElement('f-a');
+     c.id = 'c';
+     wrap.append(b, c);
+     form.append(a);
+     form.append(wrap);
+     wrap.remove();
+     var steps = [log.splice(0)];
+     // a form attribute, and the forms with its id coming and going
+     var one = document.createElement('form');
+     one.id = 'dup';
+     var two = document.createElement('form');
+     two.id = 'dup';
+     a.setAttribute('form', 'dup');
+     document.body.append(one, two);
+     steps.push(log.splice(0));
+     one.remove();
+     steps.push(log.splice(0), [a.attachInternals().form === two]);
+     two.removeAttribute('id');
+     a.removeAttribute('form');
+     steps.push(log.splice(0));
+     return steps;`,
+  );
+  assert.deepEqual(out, [
+    [
+      'a connected',
+      'a form f1',
+      'b connected',
+      'b form f1',
+      'c connected',
+      'c form f1',
+      'b disconnected',
+      'b form null',
+      'c disconnected',
+      'c form null',
+    ],
+    ['a form null', 'a form dup'],
+    ['a form dup'],
+    [true],
+    ['a form null', 'a form f1'],
+  ]);
+});
+
+test('a form-associated custom element hears it is disabled, upgraded or not, and the parser’s form pointer is none of its', async () => {
+  // HTML 4.13.5 step 12 and 13.2.6.1; WPT custom-elements/form-associated
+  // form-disabled-callback, form-disabled-legend, form-upgrade-reactions
+  const out = await inPage(
+    `var log = [];
+     var D = class extends HTMLElement {
+       static formAssociated = true;
+       static observedAttributes = ['disabled'];
+       connectedCallback() { log.push('connected'); }
+       attributeChangedCallback(n, was, now) { log.push('attribute ' + now); }
+       formAssociatedCallback(f) { log.push('form ' + (f ? f.localName : null)); }
+       formDisabledCallback(d) { log.push('disabled ' + d); }
+     };
+     customElements.define('f-d', D);
+     var lone = new D();
+     lone.setAttribute('disabled', '');
+     lone.setAttribute('disabled', 'again');
+     lone.removeAttribute('disabled');
+     var steps = [log.splice(0)];
+     var box = document.createElement('div');
+     box.innerHTML = '<fieldset disabled><legend><f-d></f-d></legend><f-d></f-d></fieldset>';
+     document.body.append(box);
+     var shielded = box.querySelectorAll('f-d')[0];
+     steps.push(log.splice(0));
+     box.firstChild.prepend(document.createElement('legend'));
+     steps.push(log.splice(0), [shielded.matches(':disabled')]);
+     // upgraded where it already stands: what it is told after its
+     // attribute and its being connected
+     var form = document.createElement('form');
+     var later = document.createElement('f-later');
+     later.setAttribute('disabled', '');
+     form.append(later);
+     document.body.append(form);
+     customElements.define('f-later', class extends D {});
+     steps.push(log.splice(0));
+     return steps;`,
+  );
+  assert.deepEqual(out, [
+    [
+      'attribute ',
+      'disabled true',
+      'attribute again',
+      'attribute null',
+      'disabled false',
+    ],
+    ['connected', 'connected', 'disabled true'],
+    ['disabled true'],
+    [true],
+    ['attribute ', 'connected', 'form form', 'disabled true'],
+  ]);
+  // the parser's form pointer gives a table's rows a form, and not a
+  // form-associated custom element in them
+  const page = await scriptedPage(
+    `<script>
+     customElements.define('f-p', class extends HTMLElement {
+       static formAssociated = true;
+       constructor() { super(); this.i = this.attachInternals(); }
+     });
+     </script>
+     <table><form id="tf"><tr><td><f-p id="cell"></f-p></td></tr>
+     <tr><td><input id="in"></td></tr></form></table>
+     <script>
+     var tf = document.getElementById('tf');
+     console.log('out ' + JSON.stringify([
+       document.getElementById('cell').i.form,
+       document.getElementById('in').form === tf, tf.elements.length]));
+     </script>`,
+  );
+  assert.deepEqual(JSON.parse(await page.until('out')), [null, true, 1]);
+  page.result.unmount();
+});
+
+test('a form’s reset reaches its form-associated custom elements, their internals have its labels, and one disabled takes no focus', async () => {
+  // HTML 4.10.22, 4.10.2 and 6.6.2; WPT custom-elements/form-associated
+  // form-reset-callback, ElementInternals-labels, focusability
+  const out = await inPage(
+    `var log = [];
+     customElements.define('f-r', class extends HTMLElement {
+       static formAssociated = true;
+       constructor() { super(); this.i = this.attachInternals(); }
+       formResetCallback() { log.push('reset ' + this.parentNode.lastChild.value); }
+     });
+     document.body.insertAdjacentHTML('beforeend',
+       '<form id="rf"><label id="l">x <f-r></f-r></label>' +
+       '<input type="reset"><output>default</output></form>');
+     var form = document.getElementById('rf');
+     var field = form.querySelector('f-r');
+     var output = form.querySelector('output');
+     output.value = 'updated';
+     form.appendChild(field);
+     form.appendChild(output);
+     form.reset();
+     var steps = [log.splice(0)];
+     form.querySelector('[type=reset]').click();
+     steps.push(log.splice(0));
+     var label = document.getElementById('l');
+     label.appendChild(field);
+     steps.push([field.i.labels.length, field.i.labels[0] === label,
+       label.form === form]);
+     // disabled, it is no focusable area, whatever its tabindex
+     field.tabIndex = 0;
+     field.setAttribute('disabled', '');
+     field.focus();
+     var refused = document.activeElement === field;
+     field.removeAttribute('disabled');
+     field.focus();
+     steps.push([refused, document.activeElement === field]);
+     return steps;`,
+  );
+  assert.deepEqual(out, [
+    ['reset default'],
+    [],
+    [1, true, true],
+    [false, true],
+  ]);
+});
+
 test('an input’s list is the datalist its list attribute names first in its tree, where list applies', async () => {
   // HTML 4.10.5.3.9; WPT forms/the-input-element/input-list
   const out = await inPage(

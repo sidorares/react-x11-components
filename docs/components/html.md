@@ -3901,6 +3901,13 @@ A range's offset in a processing instruction counts its data.
 was made, and a form-associated custom element submits what `setFormValue`
 set. A query whose selector ends in a pseudo-element matches nothing rather
 than throwing.
+A form-associated custom element hears `formAssociatedCallback` as its form
+owner changes, after it hears it was connected or disconnected,
+`formDisabledCallback` as it comes to be disabled or not, and
+`formResetCallback` as its form is reset, at once from `reset()` and at a
+microtask from a reset button.
+Disabled, it takes no focus, its internals' `labels` are its labels, and the
+parser's form pointer gives it no form.
 
 **What the parser makes in a `<math>` is MathML's** (HTML 13.2.6.5): a
 page reads a `<math>` and what it holds as `MathMLElement`s in MathML's
@@ -6006,6 +6013,10 @@ document, whose selection Ctrl+A and Ctrl+C belong to, and a click on a
 link follows it. A press on what has the focus leaves it there, whether it
 had it before or a page's `mousedown` just gave it, as a page that focuses a
 button itself expects of the browsers that focus none on a click.
+A press in a shadow host whose root delegates its focus, and a click on its
+label, focus what in it has the focus already, else its focus delegate,
+whatever the host's own `tabindex`, and `blur()` on such a host blurs what in
+its shadow tree has the focus.
 Tab after a press goes on from where it landed, as from a
 link pressed or from text between links, which is HTML's sequential focus
 navigation starting point (6.6.4).
@@ -12819,6 +12830,45 @@ where Chrome would break it there; so do lines beside a float or around an
 image or an inline-block. An inline box in a font or a line height of its
 own, or a `text-indent`, has its lines made a piece at a time, and they are
 scored and made again with the breaks asked for.
+
+**`text-fit` scales a line's text to fill it, as Chrome 158 does.**
+CSS Text 5's `grow` and `shrink` set each line's text at its size times the
+factor that makes the line as wide as its box.
+The factor is the line's scalable text and the room left over, over its
+scalable text: an atomic inline, an inline box's edges, a letter spacing of a
+length and a `text-indent` are not scaled.
+
+- `consistent`, the mode a fit names none of, scales every line by the least
+  factor.
+- `per-line` scales each line by its own, but for the last line and a line a
+  forced break ends.
+- `per-line-all` scales every line by its own.
+- A percentage is the most `grow` scales by where it is 100% or more, and the
+  least `shrink` does where it is 100% or less.
+
+`grow` takes no factor under 1, and `shrink` none over.
+The lines keep where they broke, a quarter of a pixel short of the line, and
+the lines stand where the scaled ones would break anywhere else: a line that
+broke where no space is, or where the scaled text would go past it.
+An inline box's rect and background are as tall as its scaled text, at the
+factor of the first line it is on.
+Where every line is scaled alike, the block's own face is too, so a line
+shrunk to fit is as tall as its smaller text, as in Chrome.
+A block beside a float fits nothing, as the specification has it, and nor does
+a vertical line or one measured for its width.
+`getComputedStyle` reads `text-fit` without `consistent`, with nothing after
+`none` and with a calculation as the percentage it comes to, and it inherits.
+
+**`@supports named-feature()` is true for what this does of CSS Conditional
+5's named features.**
+`anchor-position-follows-transforms` is true: an anchor drawn through a
+transform is placed against as it is drawn.
+`single-axis-scroll-container` is false, where Chrome answers true: a `clip`
+beside an axis that scrolls is `hidden` to the layout here.
+`gamut-mapping` is false, as in Chrome: a colour outside sRGB is clipped a
+channel at a time.
+A name is read in any case, as Chrome reads it, and anything that is not one
+identifier is false.
 
 **A table's rows go in the row group HTML's parser implies.** A `<tr>`
 straight in a `<table>` opens a `<tbody>` round it, as does a cell, which

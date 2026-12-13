@@ -2353,10 +2353,17 @@ one algorithm a host that delegates its focus and a dialog are asked by, and
 `autofocusDelegate` what a popover is: **anything new that picks what takes
 the focus in an element goes through them**, never a selector of what might
 be focusable, which took a hidden `autofocus` textarea and a button in a
-closed dialog. A script's `focus()` of an element in no document does
-nothing, and leaves the focus where it was; nor does one of an element that
-is not being rendered (`_renderedForFocus`), which a `focus()` had put the
-focus on, owed, to wait for a widget that never came. What has no box is
+closed dialog. What the host focuses itself, a press (`pressLanded`) and a
+label's activation (`activateLabel`), asks the view's `focusDelegate`, the
+host's twin of the realm's (`focusDelegateOf`), since a declarative shadow
+root delegates its focus with no script to ask: **a change to what one
+picks goes in the other**. A host that delegates its focus is never the
+focus of a press itself, whatever its own `tabindex`: what in it has the
+focus keeps it, and else its delegate takes it. A script's `focus()` of an
+element in no document does nothing, and leaves the focus where it was;
+nor does one of an element that is not being rendered (`_renderedForFocus`),
+which a `focus()` had put the focus on, owed, to wait for a widget that
+never came. What has no box is
 rendered where it is relevant canvas fallback content — under a canvas
 that has one, in the flat tree, with `display: none` between counting only
 where the canvas's document runs no scripts and the canvas shows its
@@ -6278,6 +6285,22 @@ closes a way out a DOM binding opens by accident:
   `Node.prototype`: **what the facade tells the host of an element once its
   constructor has run uses the id it read before** (`upgrade`,
   `constructCustom`).
+- **A form-associated custom element is told its form owner and its being
+  disabled by what they come to, not by what moved them** (`faceWatched`,
+  HTML 4.10.17.3 and 4.13.7). HTML resets a control's form owner in the
+  steps of an insert, a removal, a `form` attribute and an id anywhere in
+  its tree, and no note says which of those a form's id was. So after each
+  op that may move either (`facesMoveWith`) and at each entry, the facade
+  asks the host for every watched element's owner and state in one op
+  (`faceStates`), and queues `formAssociatedCallback` or
+  `formDisabledCallback` for what moved, after what the op's notes queued,
+  so a control put into a form hears it was connected first. An upgrade
+  asks the same of its element (`watchFace`). Two things are load-bearing.
+  **What the host answers is what `internals.form` answers**
+  (`customFormOwner` beside the facade's `formOf`): where the two differ, a
+  callback is told an owner the element does not have. And **the parser's
+  form pointer is none of a form-associated custom element's** (HTML
+  13.2.6.1), in either.
 - **`moveBefore` is the host's `move` op, which runs no removing or
   insertion steps** (DOM 4.2.3, "move"; `DomHost._moving`): an open popover,
   a modal dialog and a fullscreen element stay in the top layer, a script is
@@ -7002,7 +7025,15 @@ closes a way out a DOM binding opens by accident:
   offset, and sent whole, ut2004.dev's first `clearBufferfv` was 512 MB of
   base64. Anything new with a view and an offset joins `windowed`, and an
   upload whose length WebGL 2 leaves to the image's size works it out there
-  (`imageCount`).
+  (`imageCount`). **What WebGL turns down before a driver is turned down in
+  the facade, with a GPU or none** (`vetted`): a compressed format no
+  enabled extension brought, storage of a format with no size, a type the
+  version does not take, a texture past its level's limits, a name WebGL 1
+  does not have, a read of a framebuffer with nothing where it reads. The
+  call goes no further, and `getError` hands back the first such error and
+  clears it before it asks a driver, which judges by desktop GL's rules.
+  Anything new WebGL checks before a driver goes in `vetted`, and what a
+  check reads of a call that went through is kept by `noted`.
 - **An asynchronous `XMLHttpRequest` tells what it tells in XHR's order,
   and a page's listener may end it between any two events** (`send`,
   `_receivedAll`, `_fail`). Each dispatch is followed by a check that the
