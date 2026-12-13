@@ -2250,6 +2250,18 @@ dawnWebGPU()` is one, Dawn's own `webgpu` package (an optional peer, 137 MB
   A frame of an image of another origin that no CORS let through is a
   `SecurityError`, as `drawImage` taints for it.
   No codec yet: `VideoDecoder` and its kin are not there.
+- **Media Capabilities answers from what plays and codes here**
+  (`src/html/scripts/media-capabilities.ts`), in a window and a worker:
+  `decodingInfo()` of a file is what a media element's `canPlayType` says,
+  of a media source what `MediaSource.isTypeSupported` says, and of a call
+  the codecs a peer connection offers, which a worker makes none of.
+  A configuration is checked first as the specification has it: one codec
+  of its kind, a frame rate past nothing, HDR members for a file or a media
+  source alone, and a VP9 string's colours fitting the colour gamut and
+  transfer function asked about.
+  `encodingInfo()` of a recording is unsupported, since nothing records,
+  and so is anything with a key system configuration, which is a secure
+  context's: `keySystemAccess` is null.
 - **`MediaSource` streams fragmented MP4 of H.264 and AAC, and holds a clip
   of VP9** (`src/html/scripts/mse.ts`, `feeds.ts`, `clips.ts`): a media
   element opens one through its object URL. Where the host's player reads
