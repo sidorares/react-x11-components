@@ -12021,7 +12021,10 @@ export class Cascade {
           }
           // a colour with its source beside it, the `oklab()` a mix with
           // no legacy colour at either end comes to (`colorFieldsOf`)
-          const colour = colorFieldsOf(key, value);
+          // — and a sum past the gamut clipped, as a computed value is,
+          // and not mapped as what is drawn is (`settleSums`): the field is
+          // read here, before the record is settled
+          const colour = colorFieldsOf(key, settleSums(value));
           if (colour) Object.assign(computed, colour);
           else computed[key] = value;
         }

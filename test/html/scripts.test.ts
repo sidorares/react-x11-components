@@ -9559,6 +9559,67 @@ test('a canvas has a WebGL context of either version, which keeps what a page se
   );
 });
 
+test("a WebGL context reads back each vertex attribute as it was set, its array the bound vertex array's, and its drawing buffer's bits as it was asked to make it", async () => {
+  // WPT's webgl/vertexAttrib-keeps-array-type and webgl2-drawing-buffer-bits
+  const doc = await hosted(
+    '<p id="out"></p><script>' +
+      'var r = []; var gl = document.createElement("canvas").getContext("webgl2", { alpha: false, stencil: true });' +
+      'var at = function (i, p) { var v = gl.getVertexAttrib(i, p); return ArrayBuffer.isView(v) ? v.constructor.name + ":" + Array.from(v).join(",") : v; };' +
+      'r.push(at(0, gl.VERTEX_ATTRIB_ARRAY_TYPE), at(0, gl.VERTEX_ATTRIB_ARRAY_SIZE), at(0, gl.VERTEX_ATTRIB_ARRAY_ENABLED), at(0, gl.CURRENT_VERTEX_ATTRIB));' +
+      'var buf = gl.createBuffer(); gl.bindBuffer(gl.ARRAY_BUFFER, buf);' +
+      'gl.vertexAttribPointer(0, 3, gl.UNSIGNED_BYTE, true, 8, 4); gl.enableVertexAttribArray(0);' +
+      // a current value set leaves the array as it was
+      'gl.vertexAttrib4f(0, 1, 2, 3, 4);' +
+      'r.push(at(0, gl.VERTEX_ATTRIB_ARRAY_TYPE), at(0, gl.VERTEX_ATTRIB_ARRAY_SIZE), at(0, gl.VERTEX_ATTRIB_ARRAY_NORMALIZED),' +
+      '  at(0, gl.VERTEX_ATTRIB_ARRAY_STRIDE), at(0, gl.VERTEX_ATTRIB_ARRAY_ENABLED), at(0, gl.VERTEX_ATTRIB_ARRAY_BUFFER_BINDING) === buf,' +
+      '  gl.getVertexAttribOffset(0, gl.VERTEX_ATTRIB_ARRAY_POINTER), at(0, gl.CURRENT_VERTEX_ATTRIB));' +
+      'gl.vertexAttrib2fv(1, [5, 6]); gl.vertexAttribI4ui(2, 7, 8, 9, 10);' +
+      'r.push(at(1, gl.CURRENT_VERTEX_ATTRIB), at(2, gl.CURRENT_VERTEX_ATTRIB));' +
+      'gl.vertexAttribIPointer(3, 2, gl.INT, 0, 0); gl.vertexAttribDivisor(3, 2);' +
+      'r.push(at(3, gl.VERTEX_ATTRIB_ARRAY_INTEGER), at(3, gl.VERTEX_ATTRIB_ARRAY_DIVISOR));' +
+      // a vertex array of its own has arrays of its own, and the current value is the context's
+      'var vao = gl.createVertexArray(); gl.bindVertexArray(vao);' +
+      'r.push(at(0, gl.VERTEX_ATTRIB_ARRAY_TYPE), at(0, gl.VERTEX_ATTRIB_ARRAY_ENABLED), at(0, gl.CURRENT_VERTEX_ATTRIB));' +
+      'gl.bindVertexArray(null); r.push(at(0, gl.VERTEX_ATTRIB_ARRAY_TYPE));' +
+      'r.push(gl.getParameter(gl.ALPHA_BITS), gl.getParameter(gl.DEPTH_BITS), gl.getParameter(gl.STENCIL_BITS));' +
+      'var none = document.createElement("canvas").getContext("webgl", { depth: false });' +
+      'r.push(none.getParameter(none.ALPHA_BITS), none.getParameter(none.DEPTH_BITS), none.getParameter(none.STENCIL_BITS));' +
+      "document.getElementById('out').textContent = r.join('|');" +
+      '</script>',
+  );
+  assert.equal(
+    doc.text('out'),
+    [
+      5126,
+      4,
+      false,
+      'Float32Array:0,0,0,1',
+      5121,
+      3,
+      true,
+      8,
+      true,
+      true,
+      4,
+      'Float32Array:1,2,3,4',
+      'Float32Array:5,6,0,1',
+      'Uint32Array:7,8,9,10',
+      true,
+      2,
+      5126,
+      false,
+      'Float32Array:1,2,3,4',
+      5121,
+      0,
+      24,
+      8,
+      8,
+      0,
+      0,
+    ].join('|'),
+  );
+});
+
 test('texImage2D and texSubImage2D take a TexImageSource and nothing that only looks like one, as Web IDL resolves their overloads', async () => {
   // WPT's webgl/texImage2D and texSubImage2D: a window, or an object with
   // the members an ImageData has, is a TypeError, not an upload of nothing

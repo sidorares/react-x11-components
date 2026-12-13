@@ -5590,6 +5590,15 @@ export class DomHost {
       return media.size ? { body: false, media: [...media].join(',') } : null;
     }
     const list = made ?? [];
+    // what the parser put in a host or a shadow tree may change what a slot
+    // is assigned, signalled as a script's insertion is (`_slotsMoved`)
+    if (this._slotsWatched) {
+      const parents = new Set<AnyNode>();
+      for (const node of list) if (node.parent) parents.add(node.parent);
+      for (const parent of parents) {
+        this._slotsMoved(parent, { type: 'childList' } as HtmlChange);
+      }
+    }
     const fresh = this._custom || this._scoped ? new Set<AnyNode>(list) : null;
     let body = false;
     let next = 0;
@@ -8771,6 +8780,17 @@ export class DomHost {
         assignToSlot(slot, nodes);
         this._slotsMoved(slot);
         for (const was of before) if (was) this._slotsMoved(was);
+        // and drawn: the flat tree of each host whose slot it moved is
+        // another, which no node's place says, so its boxes are built again
+        // as for a shadow tree attached, where its fallback stayed drawn
+        const hosts = new Set<Element>();
+        for (const at of [slot, ...before]) {
+          const host = at ? shadowRootAround(at)?.host : null;
+          if (host) hosts.add(host);
+        }
+        for (const host of hosts) {
+          this._tell(host, { type: 'shadowRoot', target: host });
+        }
         return null;
       }
       // the slot a node is assigned to (DOM 4.2.2.3), where its tree is
@@ -15020,8 +15040,9 @@ export class DomHost {
     if (!this._signalSlots.includes(slot)) this._signalSlots.push(slot);
   }
 
-  /** A page came to listen for `slotchange`: what each shadow root of the
-   *  document is assigned now is what a later change is compared with. */
+  /** A page came to listen for `slotchange`, or its script attached a
+   *  shadow root: what each shadow root of the document is assigned now is
+   *  what a later change is compared with. */
   private _watchSlots(): void {
     if (this._slotsWatched) return;
     this._slotsWatched = true;
@@ -20129,8 +20150,12 @@ export class DomHost {
         ...(shed && { shed }),
       });
     switch (op) {
-      case 'get':
-        return area.get(key);
+      // marked, as `_textDecode`'s is: a value may start with U+0001, which
+      // the bridge reads as a host error
+      case 'get': {
+        const value = area.get(key);
+        return value === null ? null : `=${value}`;
+      }
       case 'set': {
         const old = area.get(key);
         if (!area.set(key, value)) {
@@ -20155,7 +20180,7 @@ export class DomHost {
         tell(null, null, null);
         return null;
       case 'keys':
-        return area.keys().join('\u0000');
+        return JSON.stringify(area.keys());
       default:
         return null;
     }
