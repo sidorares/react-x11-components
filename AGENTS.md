@@ -6165,6 +6165,14 @@ closes a way out a DOM binding opens by accident:
   those members itself through the proxy, so `<input name=submit>` would take
   `submit()` from the facade's own code. **Anything new the facade reads off a
   form reads a member or a `_` field**, never a name a control could have.
+- **A `DOMException` is made by `Error` for `new.target`, and holds nothing
+  of its own** (`EXCEPTIONS`, Web IDL 3.14.1): so it is an error to
+  `Error.isError` and has a stack, while its `name`, `message` and `code`
+  are its prototype's branded getters and its interface object inherits
+  only `Function.prototype`. A subclass's state is a slot of its own too
+  (`QUOTAS`). **Anything that reads an exception's name or message reads
+  the getter**, never an own property, which a page's `defineProperty` is
+  all that makes.
 - **A list is a proxy, and is live by a count kept in the realm** (`itemsOf`,
   `LIST_PROXY`). `NodeList`, `HTMLCollection` and the lists like them are
   legacy platform objects, whose indices are own properties nobody can set,
