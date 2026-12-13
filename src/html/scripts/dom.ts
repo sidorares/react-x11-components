@@ -57180,7 +57180,15 @@ export function installDom(
   // one off the prototype and calls it on a node — Contentsquare reads
   // `nodeType` so, off a frame's `Node.prototype`, for a version no page
   // has wrapped — gets what the node's own kind says, where the base's
-  // answered as no kind at all, 0 for every element.
+  // answered as no kind at all, 0 for every element. But for a script's
+  // `textContent`, which is a Trusted Types sink of its interface's own
+  // (`HTMLScriptElement textContent`): set through `Node`'s, a script's text
+  // is set as any element's is, which keeps no `[[ScriptText]]`, and is held
+  // to the policies as the script is prepared (Trusted Types, 4.9.1)
+  const scriptTextSink = Object.getOwnPropertyDescriptor(
+    HTMLScriptElement.prototype,
+    'textContent',
+  )?.set;
   for (const [Base, names] of [
     [Node, ['nodeType', 'nodeName', 'nodeValue', 'textContent']],
     [Element, ['tagName', 'namespaceURI']],
@@ -57215,7 +57223,8 @@ export function installDom(
           return found.get ? found.get.call(this) : found.value;
         },
         set(v: Any) {
-          kind(this).set?.call(this, v);
+          const found = kind(this);
+          (found.set === scriptTextSink ? base : found).set?.call(this, v);
         },
         configurable: true,
         enumerable: base.enumerable,
@@ -67686,6 +67695,8 @@ export function installDom(
             str(text),
             'TrustedScript',
             svg ? 'SVGScriptElement text' : 'HTMLScriptElement text',
+            // asked only where the host's policies require Trusted Types
+            true,
           )
         : str(text);
     } catch {
