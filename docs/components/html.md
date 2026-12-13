@@ -2124,6 +2124,20 @@ them, and to another peer the host can reach.
   here draws other canvases and a stream's video, never an image of
   another origin, so none is tainted and none is refused with a
   `SecurityError`.
+- **`ImageCapture` grabs a video track's frame** (MediaStream Image Capture,
+  in `src/html/scripts/dom.ts`), a secure context's.
+  `grabFrame()` waits for the next frame the track's source hands out, as a
+  `<video srcObject>` drawn on a canvas reads it, and answers an
+  `ImageBitmap`; a track that is disabled, muted or ended is an
+  `InvalidStateError`.
+  `takePhoto()` is that frame as a PNG, since nothing here has a camera's
+  photo mode, and `getPhotoCapabilities()` and `getPhotoSettings()` say the
+  track's frame size alone, a task later, an `OperationError` where the
+  track ended in between.
+  Every frame it can read is the page's own, a camera's, a canvas's or a
+  peer's, so it reaches nothing a page could not draw already.
+  `getUserMedia` refuses a range of `pan`, `tilt` or `zoom` with a
+  `TypeError`, as Image Capture has it.
 - **Web Audio is the whole API, and silent** (`src/html/scripts/webaudio.ts`):
   an `AudioContext` and every node Web Audio 1 has a factory for, their
   `AudioParam`s with their automation, connections and their errors, a
