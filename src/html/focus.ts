@@ -25,7 +25,7 @@ import {
   topLayerOf,
 } from './dom.js';
 import type { AnyNode, ChildNode, Element, ParentNode } from './dom.js';
-import { formOwner, isDisabled, rootOf } from './form.js';
+import { formOwner, isDisabled, isFormAssociated, rootOf } from './form.js';
 import { readingFlowContainer } from './reading.js';
 
 /**
@@ -89,6 +89,9 @@ export function focusableElement(
       if (isSummaryOf(el)) return true;
       break;
   }
+  // a form-associated custom element is a control, which disabled is no
+  // focusable area either (HTML 6.6.2)
+  if (isFormAssociated(el) && isDisabled(el)) return false;
   // an editing host, which takes the keys it is typed in (HTML 6.8.1):
   // CodeMirror's content, focused by a press and typed into
   if (isEditingHost(el)) return true;
