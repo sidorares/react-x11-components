@@ -2234,6 +2234,22 @@ dawnWebGPU()` is one, Dawn's own `webgpu` package (an optional peer, 137 MB
   uploaded to the display as it is first drawn and freed by `destroy()`
   alone, so a canvas that changes at every frame, as a WebGL stage does, made
   one of its whole size each frame and kept every one.
+- **WebCodecs' data is a page's and its dedicated worker's**
+  (`src/html/scripts/webcodecs.ts`): `VideoFrame`, `AudioData`,
+  `EncodedVideoChunk`, `EncodedAudioChunk` and `VideoColorSpace`.
+  A frame is made of bytes in any of WebCodecs' pixel formats, of an image,
+  a canvas, a bitmap, a video or another frame, and copies itself out as it
+  is laid out or converted to RGBA, RGBX, BGRA or BGRX through its colour
+  space's matrix.
+  A canvas draws one, `createImageBitmap` takes one, and WebGL uploads one.
+  An `AudioData` copies out in any sample format.
+  A clone, a frame posted within the page and one transferred share the
+  bytes, and one posted to a worker crosses as them; a shared or a service
+  worker has none of them, and no store keeps one.
+  A frame of a buffer is its visible rect, as Chromium crops it.
+  A frame of an image of another origin that no CORS let through is a
+  `SecurityError`, as `drawImage` taints for it.
+  No codec yet: `VideoDecoder` and its kin are not there.
 - **`MediaSource` streams fragmented MP4 of H.264 and AAC, and holds a clip
   of VP9** (`src/html/scripts/mse.ts`, `feeds.ts`, `clips.ts`): a media
   element opens one through its object URL. Where the host's player reads
@@ -3522,11 +3538,22 @@ HTML 4.13.4).
   children are put in. A constructor that writes into the document, opens
   it or closes it throws `InvalidStateError`. What a stream's later chunk
   and a frame's document hold is upgraded once it is in.
-- **`innerHTML`.** It upgrades what it makes in a tree of a scoped registry
-  at once, connected or not. Under the window's registry, an element is
-  upgraded as it is connected, as Chrome has it.
+- **`innerHTML`.** It upgrades what it makes as it returns, wherever the
+  element's registry has its definition, connected or not and under the
+  window's registry as under a scoped one, as all four engines have it. A
+  document of no browsing context has no registry, and a template's
+  contents are upgraded as they are connected.
 - **Constructors.** A class with no definition but a scoped one constructs
   nothing, since its `super()` looks it up in the window's registry.
+  `new HTMLElement()` throws a `TypeError`, and so does a class whose
+  element interface is not its definition's: an autonomous one's has to
+  be `HTMLElement`, a customized built-in's its local name's. A second
+  `super()` in an upgrade throws a `TypeError` too, as HTML has it now.
+- **Prefixes.** `createElementNS` makes a custom element under a prefix,
+  giving it the prefix once its constructor has returned, and a copy keeps
+  it.
+- **Ranges.** `cloneContents` and `extractContents` construct the custom
+  elements they copy, in tree order, as they return.
 - **`customelementregistry`.** An element the parser makes with the
   attribute has no registry, and so does what it holds. That holds for the
   HTML parser, and for the XML parser.
@@ -6306,6 +6333,8 @@ in the order Chromium has it, which is what WPT holds a browser to:
   the mouse's events of a tap, and `touchcancel` after the `pointercancel`
   of a pan.
   They go to what the finger first pressed, with the one touch, numbered 0.
+  A touch's `target` is retargeted where the event is heard, as the event's
+  is, so a listener outside a shadow tree reads its host.
   A `touchstart` or a `touchmove` is cancelable only where a listener on its
   way is not passive, as DOM 2.7's default makes one on the window, the
   document, its root and its body.
@@ -6327,6 +6356,10 @@ An event's `target` and `relatedTarget` are retargeted across shadow trees
 and the path goes through a slot, as DOM 2.9 has it, and a listener at a
 target hears capturing listeners first. `window.event` is the event a
 listener outside a shadow tree is in.
+A mouse event's `offsetX` and `offsetY` are from the padding edge of its
+target as it is retargeted where they are read, the host's outside a shadow
+tree, and an inline target's are from its containing block's, as Chromium
+and WebKit measure them.
 
 A key in a field is told as a `keydown`, a `keypress` where it makes a
 character and no chord does, a `beforeinput` the page can cancel and Chromium's
@@ -6509,8 +6542,11 @@ as much as its properties, and nothing for one of a document with no window.
 `onwebkitanimationend` and its three kin run for the legacy events,
 `webkitAnimationEnd` and the rest.
 
-A frame's document a page writes with `open`, `write` and `close` is parsed at
-`close`, as a document is, and the frame hears `load` a task later. `open` ends
+A frame's document a page writes with `open`, `write` and `close` is parsed as
+it is written, and the frame hears `load` a task after `close`.
+What a write puts there is in the document as `write` returns, where a page
+reads it back, but in a document whose first write has a script: that one
+takes a realm of its own, and is filled as its writing ends. `open` ends
 whatever the frame was loading, so a frame written straight after it goes in
 tells `load` once, and one opened and never closed tells none and holds up no
 `load` of the page's. `open` erases every listener and handler of the
@@ -9545,8 +9581,8 @@ component left `none`), and in sRGB otherwise (CSS Images 4, 3.5.2).
 A transition mixed in another space, or eased by a hint between two stops, is
 drawn as many straight runs between colours worked out in that space; one stop
 fills the box with its colour.
-Stop colours are clipped to sRGB as they are read, so a transition through
-colours outside it is drawn through the clipped ones.
+A transition is mixed from its stops' colours as written, and each colour it
+comes to is gamut mapped into sRGB, as a stop's own colour is (below).
 A `radial-gradient()` is drawn the same way (CSS Images 3, 3.2): a circle or
 an ellipse, to the nearest or the furthest side or corner of its box or of the
 radii it names, centred where `at` puts it, its stops along the ray from the
@@ -10920,11 +10956,22 @@ Neither is worked out for an SVG shape's properties, nor for `zoom`.
 - `color()` in its predefined spaces.
 
 They are read here and handed to the drawing context as `#rrggbb` or `rgba()`,
-which every backend reads alike, and one outside sRGB is clipped into it.
+which every backend reads alike.
+One outside sRGB is gamut mapped into it, as CSS Color 4, 13.2 has it, where
+Chrome clips each channel: its chroma in OkLCh is brought down until clipping
+what is left moves it by less than one just noticeable difference (0.02 in
+deltaEOK), so its lightness and hue stand.
+`color(display-p3 1 0 0)` is `#ff0b0c`, and `color(srgb 1.2 0.5 -0.1)`
+`#ff9f6b` where clipping made it `#ff8000`; colorjs.io's CSS gamut mapping
+comes to the same, to the level.
+A canvas maps a colour into its own colour space, so a `display-p3` canvas
+keeps what is in P3's gamut and maps the rest into it.
+What a page reads back is not mapped: `getComputedStyle` reads the colour as
+its computed value keeps it, and `rgb()`'s channels are clamped as they are
+parsed, as is a sum of colours an animation adds past the gamut.
 A `lab()`, `lch()`, `oklab()` or `oklch()` at either end of its lightness is
 white or black whatever its chroma, and so is one within a millionth of the
-range of an end, where the clipping would make it a strong colour beside the
-white or the black.
+range of an end.
 `color-mix()` mixes in any of the spaces above, premultiplied, so a colour
 mixed with `transparent` keeps its hue: Tailwind 4's `bg-blue-500/50` is
 written that way; with no space named it mixes in `oklab`.
@@ -12878,8 +12925,8 @@ a vertical line or one measured for its width.
 transform is placed against as it is drawn.
 `single-axis-scroll-container` is true: a `clip` beside an axis that scrolls
 scrolls nothing on that axis, as `overflow` says above.
-`gamut-mapping` is false, as in Chrome: a colour outside sRGB is clipped a
-channel at a time.
+`gamut-mapping` is true, where Chrome answers false: a colour outside the
+gamut it is drawn in is mapped into it, as the colours above say.
 A name is read in any case, as Chrome reads it, and anything that is not one
 identifier is false.
 

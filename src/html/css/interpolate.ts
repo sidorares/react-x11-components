@@ -18,7 +18,14 @@
 // of that reads goes over at the half-way point, as CSS has a discrete
 // value go.
 
-import { blend, inOklab, mixInOklab, rgbaOf, rgbaUnclipped } from './color.js';
+import {
+  blend,
+  clippedColor,
+  inOklab,
+  mixInOklab,
+  rgbaOf,
+  rgbaUnclipped,
+} from './color.js';
 import { accumulateFilters, interpolateFilters } from './filter.js';
 import { isAutoInset } from './decoration-inset.js';
 import type { AutoInset } from './decoration-inset.js';
@@ -1896,7 +1903,7 @@ export function addField(
 export function settleSums(value: unknown): unknown {
   if (typeof value === 'string') {
     return value.startsWith('color(srgb ')
-      ? (blend(value, value, 0) ?? value)
+      ? (clippedColor(value) ?? value)
       : value;
   }
   if (Array.isArray(value)) return value.map(settleSums);

@@ -485,7 +485,7 @@ import type { CspPolicy } from '../csp.js';
 import { PageWorklets } from './worklet-host.js';
 import type { HtmlDocumentCookies } from '../cookies.js';
 import { publicSuffixList, publicSuffixNow } from '../cookies.js';
-import { defaultStorage } from '../storage.js';
+import { MemoryStorageArea, defaultStorage } from '../storage.js';
 import { askCaches } from '../cache-storage.js';
 import type {
   HtmlCacheAnswer,
@@ -497,7 +497,11 @@ import type {
   HtmlServiceWorkers,
 } from '../service-workers.js';
 import type { ServiceClient } from './sw-registry.js';
-import type { HtmlStorage, HtmlStorageChange } from '../storage.js';
+import type {
+  HtmlStorage,
+  HtmlStorageArea,
+  HtmlStorageChange,
+} from '../storage.js';
 import type { HtmlMediaDevices, StreamShown } from '../media-devices.js';
 import type { HtmlWebRTC } from '../rtc.js';
 import type { HtmlWebTransport } from '../transport.js';
@@ -1396,6 +1400,9 @@ export interface HandleInternals {
    *  (`HtmlViewNode.contentCandidates`), and a key that moves with it. */
   contentCandidates?(): { el: Element; url: string; size: number }[];
   contentKey?(): string;
+  /** Whether a layout is owed, which the next frame's paint does
+   *  (`HtmlViewNode.layoutPending`); nothing is laid out to answer. */
+  layoutPending?(): boolean;
   /** An element's effective zoom, its zooms multiplied down to it
    *  (`HtmlViewNode.effectiveZoomOf`). */
   effectiveZoom?(element: Element): number;
@@ -4180,7 +4187,14 @@ export class DomHost {
     replaceData: (node, offset, count, data) =>
       this._replaceData(node, offset, count, data),
     split: (node, offset) => this._splitText(node, offset),
-    clone: (node, deep) => this._clone(node, deep),
+    // a range's copies, upgraded as the op returns, in the order they were
+    // made, which is tree order (DOM 4.5, "clone", which creates each
+    // element as `createElement` does)
+    clone: (node, deep) => {
+      const clone = this._clone(node, deep);
+      if (this._custom && !this._inTemplate(node)) this._customMade(clone);
+      return clone;
+    },
     fragment: (node) => {
       const fragment = new Document([]);
       this._owners.set(fragment, this._ownerOf(node));
@@ -6052,6 +6066,10 @@ export class DomHost {
    *  reported, which a frame reports (`lcp`). */
   private _lcpWaiting(): boolean {
     if (!this._lcpOn) return false;
+    // a candidate is something painted, and a layout owed is a paint to
+    // come, which asks again (`painted`): walked now, the boxes are laid
+    // out from a timer while the page is still changing them
+    if (this._handle.layoutPending?.()) return false;
     for (const c of this._lcpWalk()) {
       if (c.size <= this._lcpLargest) continue;
       if (!this._lcpSeen.get(c.el)?.has(c.url)) return true;
@@ -7965,6 +7983,8 @@ export class DomHost {
         return el ? this.idOf(el) : 0;
       }
       case 'pointIn': {
+        // a read of the layout, of what the page's script changed as well
+        this.flush();
         const v = this._seams.viewport();
         const at = this._handle.pointIn?.(
           a as 'offset' | 'layer',
@@ -8086,6 +8106,16 @@ export class DomHost {
           this._owners.set(node, doc as Document);
         }
         return this.idOf(node);
+      }
+      // a custom element `createElementNS` made with a prefix, given it once
+      // its constructor has run (DOM 4.9, "create an element", 6.1.3.9): in
+      // HTML's namespace by name, as one made with a prefix is
+      case 'setPrefix': {
+        const el = this._node(a) as Element;
+        el.name = `${text(b)}:${el.name.slice(el.name.indexOf(':') + 1)}`;
+        el.namespace = HTML_NAMESPACE;
+        MADE_AS_HTML.delete(el);
+        return null;
       }
       case 'createDoctype': {
         const name = text(a);
@@ -14136,6 +14166,10 @@ export class DomHost {
     if (!(node instanceof Element)) return false;
     const names = this._custom!.names;
     if (names.has(node.name)) return true;
+    // under a prefix `createElementNS` gave it, which the facade looks its
+    // definition up without
+    const colon = node.name.indexOf(':');
+    if (colon >= 0 && names.has(node.name.slice(colon + 1))) return true;
     const is = isValueOf(node);
     return (is !== undefined && names.has(is)) || isCustomized(node);
   }
@@ -16791,8 +16825,13 @@ export class DomHost {
       // and one that will take a realm of its own as its writing ends,
       // whose scripts that realm runs, as globals of its own: run here,
       // with the frame's window for their names, a `var` one declares is
-      // the function's and gone for the next (`_writtenLive`)
-      if (this._takesRealmWritten(doc)) return 'realm';
+      // the function's and gone for the next (`_writtenLive`). Only where
+      // what it starts with has a script: held for the realm, markup with
+      // none was in no tree until `close`, and a page that reads back what
+      // it wrote, as custom-elements' `test_with_window` does, found nothing
+      if (this._takesRealmWritten(doc) && /<script/i.test(markup)) {
+        return 'realm';
+      }
       const source = new HtmlSource();
       source.setScripting(true);
       source.setDocument(true, true);
@@ -19924,6 +19963,49 @@ export class DomHost {
    * other documents of the origin (12.2.4): a key set to what it holds, one
    * removed that was not there and an area cleared that was empty are none.
    */
+  /** This window's `sessionStorage` areas by origin, where it has its own
+   *  (HTML 12.2.2, a top-level traversable's session storage shed): a
+   *  window a page opened, given a copy of its opener's as it opened. Set
+   *  on the top's host by its window as each document comes in; null where
+   *  the window's are the storage's. */
+  sessionShed: Map<string, HtmlStorageArea> | null = null;
+
+  /** The shed of the window this document is in: its top's. */
+  private _windowShed(): Map<string, HtmlStorageArea> | null {
+    let top: DomHost = this;
+    while (top.frameParent) top = top.frameParent;
+    return top.sessionShed;
+  }
+
+  /** An origin's `sessionStorage` area in this document's window. */
+  private _sessionArea(storage: HtmlStorage, origin: string): HtmlStorageArea {
+    const shed = this._windowShed();
+    if (!shed) return storage.session(origin);
+    let area = shed.get(origin);
+    if (!area) shed.set(origin, (area = new MemoryStorageArea()));
+    return area;
+  }
+
+  /** A copy of this window's `sessionStorage`, for a window it opens with
+   *  an opener (HTML 7.2.2.1, "window open steps": the new top-level
+   *  traversable's session storage is a copy of its opener's): every area
+   *  of a window with its own, else this document's origin's. */
+  copySessionShed(): Map<string, HtmlStorageArea> {
+    const copy = (area: HtmlStorageArea): HtmlStorageArea =>
+      new MemoryStorageArea(
+        area.keys().map((key): [string, string] => [key, area.get(key) ?? '']),
+      );
+    const out = new Map<string, HtmlStorageArea>();
+    const shed = this._windowShed();
+    if (shed) {
+      for (const [origin, area] of shed) out.set(origin, copy(area));
+    } else if (!this.originless) {
+      const origin = this._origin();
+      out.set(origin, copy(this._storageOf().session(origin)));
+    }
+    return out;
+  }
+
   private _storage(
     kind: string,
     op: string,
@@ -19940,8 +20022,11 @@ export class DomHost {
         "Failed to read the 'localStorage' property from 'Window': The document is sandboxed and lacks the 'allow-same-origin' flag.",
       );
     }
+    const shed = kind === 'session' ? this._windowShed() : null;
     const area =
-      kind === 'session' ? storage.session(origin) : storage.local(origin);
+      kind === 'session'
+        ? this._sessionArea(storage, origin)
+        : storage.local(origin);
     const tell = (
       changed: string | null,
       oldValue: string | null,
@@ -19955,10 +20040,15 @@ export class DomHost {
         newValue,
         url: this.url,
         source: this._token,
+        ...(shed && { shed }),
       });
     switch (op) {
-      case 'get':
-        return area.get(key);
+      // marked, as `_textDecode`'s is: a value may start with U+0001, which
+      // the bridge reads as a host error
+      case 'get': {
+        const value = area.get(key);
+        return value === null ? null : `=${value}`;
+      }
       case 'set': {
         const old = area.get(key);
         if (!area.set(key, value)) {
@@ -19983,7 +20073,7 @@ export class DomHost {
         tell(null, null, null);
         return null;
       case 'keys':
-        return area.keys().join('\u0000');
+        return JSON.stringify(area.keys());
       default:
         return null;
     }
@@ -19999,6 +20089,13 @@ export class DomHost {
     if (this._disposed || change.source === this._token) return;
     if (this.entries?.frozen) return;
     if (change.origin !== this._origin()) return;
+    // a session's change is its window's alone
+    if (
+      change.kind === 'session' &&
+      (change.shed ?? null) !== this._windowShed()
+    ) {
+      return;
+    }
     this.entries?.call('__storage', [
       change.kind,
       change.key,
