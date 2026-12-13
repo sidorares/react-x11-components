@@ -45793,7 +45793,51 @@ export function installDom(
     'SharedWorker',
     // a window's 2d context: a worker draws through an `OffscreenCanvas`'s
     'CanvasRenderingContext2D',
+    // and the rest of `Window`'s own members and of what only a window has
+    // (`[Exposed=Window]`): a worker has no viewport, no screen, no
+    // selection and no markup to parse or serialize (WPT's
+    // `unexpected-self-properties`, `unexpected-global-properties`)
+    'stop',
+    'getSelection',
+    'closed',
+    'event',
+    'status',
+    'length',
+    'innerWidth',
+    'innerHeight',
+    'outerWidth',
+    'outerHeight',
+    'pageXOffset',
+    'pageYOffset',
+    'scrollX',
+    'scrollY',
+    'screen',
+    'screenLeft',
+    'screenTop',
+    'screenX',
+    'screenY',
+    'devicePixelRatio',
+    'DOMParser',
+    'XMLSerializer',
+    'XPathEvaluator',
+    'XPathExpression',
+    'XPathResult',
+    'Image',
+    'Option',
   ]);
+  /** The `on…` handlers of a worker's global (HTML 10.2.1.1-10.2.1.3):
+   *  what a window has besides is a window's alone, and a shared worker's
+   *  global has no `onmessage`, which WPT's `multiple-workers/001` reads
+   *  to tell the two apart. A service worker's own are its registry's
+   *  (`SW.become`). */
+  const WORKER_HANDLERS = [
+    'error',
+    'languagechange',
+    'offline',
+    'online',
+    'rejectionhandled',
+    'unhandledrejection',
+  ];
 
   // File API's operations of `URL`'s, enumerable as Web IDL has them
   for (const name of ['createObjectURL', 'revokeObjectURL']) {
@@ -65969,14 +66013,72 @@ export function installDom(
         delete performanceProto[name];
       }
     }
-    // and what it inherits is no window's, but still `EventTarget`'s
-    for (let o: Any = G; o; o = Object.getPrototypeOf(o)) {
-      if (Object.getPrototypeOf(o) === Window.prototype) {
-        // the runtime's own, since the page's refuses (`setPrototypeOwn`)
-        setPrototypeOwn(o, EventTarget.prototype);
-        break;
+    // and no `on…` of a window's but its own (`WORKER_HANDLERS`)
+    const handlersKept = new Set(WORKER_HANDLERS);
+    if (!shared) {
+      handlersKept.add('message');
+      handlersKept.add('messageerror');
+    }
+    for (const type of windowHandlerTypes) {
+      if (!handlersKept.has(type)) {
+        try {
+          delete (G as Any)[`on${type.toLowerCase()}`];
+        } catch {}
       }
     }
+    // a service worker has no `XMLHttpRequest` and makes no blob URL
+    // (`[Exposed=(Window,DedicatedWorker,SharedWorker)]`): WPT's
+    // `interface-requirements-sw`
+    if (service) {
+      for (const key of [
+        'XMLHttpRequest',
+        'XMLHttpRequestEventTarget',
+        'XMLHttpRequestUpload',
+      ]) {
+        try {
+          delete (G as Any)[key];
+        } catch {}
+      }
+      delete (URL as Any).createObjectURL;
+      delete (URL as Any).revokeObjectURL;
+    }
+    // and what it inherits is no window's: its own interface's prototype,
+    // then `WorkerGlobalScope`'s, then `EventTarget`'s (HTML 10.2.1), so
+    // that `self.constructor` is its interface and the chain is as long as
+    // a browser's (WPT's `immutable-prototype-serviceworker`)
+    const scopeInterface = (label: string, parent: Any): Any => {
+      const fn: Any = {
+        [label]: function () {
+          throw new TypeError('Illegal constructor');
+        },
+      }[label];
+      const proto = Object.create(parent.prototype, {
+        constructor: { value: fn, writable: true, configurable: true },
+        [Symbol.toStringTag]: { value: label, configurable: true },
+      });
+      Object.defineProperty(fn, 'prototype', {
+        value: proto,
+        writable: false,
+        enumerable: false,
+        configurable: false,
+      });
+      setPrototypeOwn(fn, parent);
+      markNative(fn);
+      return fn;
+    };
+    const WorkerGlobalScope = scopeInterface('WorkerGlobalScope', EventTarget);
+    const GlobalScope = scopeInterface(
+      shared
+        ? 'SharedWorkerGlobalScope'
+        : service
+          ? 'ServiceWorkerGlobalScope'
+          : 'DedicatedWorkerGlobalScope',
+      WorkerGlobalScope,
+    );
+    // straight from the global, the window's named properties left out with
+    // the window's (a worker's global has none, HTML 7.2.2.3): the runtime's
+    // own, since the page's refuses (`setPrototypeOwn`)
+    setPrototypeOwn(G, GlobalScope.prototype);
     const here = new URL(str(url));
     // `WorkerLocation` (HTML 10.3.4), an interface of its own: its
     // attributes on its prototype, read from the worker's address, and
@@ -66156,17 +66258,8 @@ export function installDom(
         define(n, value);
       }
     }
-    const scope = (label: string): Any => {
-      const fn: Any = function () {
-        throw new TypeError('Illegal constructor');
-      };
-      Object.defineProperty(fn, 'name', { value: label });
-      Object.defineProperty(fn, Symbol.hasInstance, {
-        value: (v: Any) => v === G,
-      });
-      return fn;
-    };
-    define('WorkerGlobalScope', scope('WorkerGlobalScope'));
+    define('WorkerGlobalScope', WorkerGlobalScope);
+    define(GlobalScope.name, GlobalScope);
     // and its class string is its own, where the window's was left: a
     // page's `globalThis.toString()` says which global it runs in (WPT's
     // Trusted Types tests name their sinks by it)
@@ -66178,7 +66271,14 @@ export function installDom(
           : 'DedicatedWorkerGlobalScope',
       configurable: true,
     });
-    define('name', str(name));
+    // `[Replaceable]`, and so an own data property of the global a page may
+    // write over (WPT's `name-property`)
+    Object.defineProperty(G, 'name', {
+      value: str(name),
+      writable: true,
+      enumerable: true,
+      configurable: true,
+    });
     // a window's alone: it asks the user, who is not in a worker
     delete (NOTE.Notification as Any).requestPermission;
     if (shared) {
@@ -66188,7 +66288,6 @@ export function installDom(
       try {
         delete (G as Any).postMessage;
       } catch {}
-      define('SharedWorkerGlobalScope', scope('SharedWorkerGlobalScope'));
       Object.defineProperty(G, 'onconnect', {
         get: () => windowTarget._handlers?.connect ?? null,
         set: (fn: Any) => {
@@ -66208,7 +66307,6 @@ export function installDom(
       } catch {}
       SW.become(service);
     } else {
-      define('DedicatedWorkerGlobalScope', scope('DedicatedWorkerGlobalScope'));
       // a transform its window made is heard here (WebRTC Encoded
       // Transform, 4.1)
       if (encodedOf) {

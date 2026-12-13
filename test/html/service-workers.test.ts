@@ -282,6 +282,49 @@ test("a worker's answer takes the network's place, and one it leaves alone goes 
   assert.ok(!site.asked.includes('/made'), 'the network never heard');
 });
 
+test("a service worker's global is its own interface's, with no XMLHttpRequest or blob URL, and its serviceWorker and registration are only read", async (t) => {
+  // WPT's interface-requirements-sw, global-serviceworker and
+  // immutable-prototype-serviceworker
+  const site = await serve(
+    {
+      '/register': REGISTER,
+      '/page': ANSWERED,
+      '/sw.js': `
+        var chain = [];
+        for (var o = Object.getPrototypeOf(self); o; o = Object.getPrototypeOf(o)) {
+          chain.push(o.constructor.name);
+        }
+        var before = self.serviceWorker;
+        self.serviceWorker = null;
+        self.registration = null;
+        var report = [
+          chain.join('>'),
+          'XMLHttpRequest' in self,
+          'createObjectURL' in URL,
+          'onclick' in self,
+          'onmessage' in self,
+          self.serviceWorker === before && before instanceof ServiceWorker,
+          self.registration instanceof ServiceWorkerRegistration,
+        ].join('|');
+        self.addEventListener('fetch', function (e) {
+          if (new URL(e.request.url).pathname === '/made') {
+            e.respondWith(new Response(report));
+          }
+        });`,
+    },
+    t,
+  );
+  const keeper = new HtmlServiceWorkers();
+  const network = new HtmlNetwork({ serviceWorkers: keeper });
+  await installed(site, keeper, network);
+  const page = await show(site.url('/page'), network, keeper);
+  assert.equal(
+    await page.text('out'),
+    'ServiceWorkerGlobalScope>WorkerGlobalScope>EventTarget>Object|false|false|false|true|true|true',
+    page.logs.join('\n'),
+  );
+});
+
 test("a dedicated worker's script reaches the controller as a worker's, same-origin", async (t) => {
   // WPT's fetch/api/request/destination/fetch-destination-worker: every
   // request a worker made went to the controller as a fetch()'s, cors and
