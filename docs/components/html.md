@@ -12156,7 +12156,10 @@ own, the light children, and its shadow root is `shadowRootOf(host)`
 (`htmlShadowRootOf` through the barrel). A second one, one under an element
 that hosts none, one of another `shadowrootmode`, and one in markup read by
 `parseFragment` — which reads as `innerHTML` does — are ordinary templates,
-and inert. An application builds a shadow root itself with
+and inert.
+So is one under a custom element the parser has made already whose
+definition disables shadow (`disabledFeatures`).
+An application builds a shadow root itself with
 `attachShadow(host, { mode })`, fills it with `appendChild`, and calls
 `refresh()`, or `refresh([{ type: 'shadowRoot', target: host }])`, which
 styles and builds the host and all it holds and leaves the rest of the

@@ -168,6 +168,7 @@ import {
   ATTRIBUTE_SPACES,
   CDATA_SECTIONS,
   MADE_AS_HTML,
+  SHADOW_DISABLED,
   XML_DOCUMENTS,
   anyXmlDocuments,
   instructionSheet,
@@ -9433,6 +9434,9 @@ export class DomHost {
         if (typeof c === 'string') setIsValue(el, c);
         markCustomized(el);
         if (b === true) markFormAssociated(el);
+        // a definition that disables shadow, which a declarative root the
+        // parser meets after it is refused by (HTML 13.2.6.4.4)
+        if (d === true) SHADOW_DISABLED.add(el);
         if (this._isDocument(shadowIncludingRoot(el))) {
           this._tell(el, {
             type: 'attributes',

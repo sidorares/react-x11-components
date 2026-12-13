@@ -57795,6 +57795,7 @@ export function installDom(
       el._id,
       !!def.formAssociated,
       def.localName === def.name ? null : def.name,
+      !!def.disableShadow,
     );
     // its form owner reset, and what it is told of it and of its being
     // disabled after what was queued above (HTML 4.13.5, step 12)
@@ -57863,6 +57864,7 @@ export function installDom(
         el._id,
         !!def.formAssociated,
         def.localName === def.name ? null : def.name,
+        !!def.disableShadow,
       );
       watchFace(el, def, false);
       return el;
