@@ -2610,6 +2610,10 @@ address, which its `navigation.navigate()` resolves against; an
 `about:blank` or `about:srcdoc` document's is the page's.
 Its own `WebSocket` and `EventSource` resolve their URLs against that base
 too, where the page's resolve against the page's (whatwg/websockets#46).
+What its own `MessageChannel` and `BroadcastChannel` make is its document's:
+the ports and the channels post and hear nothing once that document is no
+longer fully active, its frame taken out or sent to another document (HTML
+9.4.4, 9.5.1).
 A window opened
 at an `about:blank` address with a query or a fragment is at it at once,
 with no navigation. A document whose entries and events are disabled (HTML

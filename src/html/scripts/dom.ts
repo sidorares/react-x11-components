@@ -19238,20 +19238,30 @@ export function installDom(
     'clientInformation',
     // its tasks run only while its document is fully active
     'scheduler',
-    // its URLs resolved against its own document (`windowConstructor`,
-    // `BASED_PER_WINDOW`)
+    // its URLs resolved against its own document, and what it makes its
+    // document's (`windowConstructor`, `BASED_PER_WINDOW`)
     'WebSocket',
     'EventSource',
+    'MessageChannel',
+    'BroadcastChannel',
   ]);
   /** The document a frame window's own constructor is making something
    *  for: what its `WebSocket` and its `EventSource` make resolves its URL
    *  against that window's document, the current settings object's (the
    *  WebSocket constructor's step 2, whatwg/websockets#46; HTML 9.2.2), not
-   *  the realm's under it. Null outside one (`windowConstructor`). */
+   *  the realm's under it, and the ports its `MessageChannel` makes and its
+   *  `BroadcastChannel`s are that document's, so they stop once it is no
+   *  longer fully active (HTML 9.4.4, 9.5.1). Null outside one
+   *  (`windowConstructor`). */
   let constructingIn: Any = null;
   /** The constructors a frame's window has its own of (`windowConstructor`),
    *  as they were before any page code ran. Taken with `realmGlobals`. */
-  const BASED_PER_WINDOW = ['WebSocket', 'EventSource'];
+  const BASED_PER_WINDOW = [
+    'WebSocket',
+    'EventSource',
+    'MessageChannel',
+    'BroadcastChannel',
+  ];
   let basedConstructors: [string, Any][] = [];
   /** `Ctor` as a frame window's own: the realm's, made with `docOf()` as the
    *  document its URL is resolved against. */
@@ -43732,6 +43742,10 @@ export function installDom(
     }
     /** What hears what this posts: its partner, or a wire's end. */
     _other: Any = null;
+    /** The frame's document it is of, where a frame window's
+     *  `MessageChannel` made it (`constructingIn`): it posts and hears
+     *  nothing once that document is not fully active. */
+    _owner: Any = constructingIn;
     _started = false;
     _closed = false;
     /** Whether a message transferred it, and where it went. */
@@ -43763,6 +43777,7 @@ export function installDom(
       const { data, moved } = cloneMoving(message, list);
       giveUp(list);
       if (doomed || this._closed || !other || other._closed) return;
+      if (this._owner && !activeToTheTop(this._owner)) return;
       // the task is the receiving port's (HTML 9.4.4, "message port post
       // message steps"): a wire's end hands it across at once, and the
       // other side queues it there, so a worker's `close()` straight after,
@@ -43781,6 +43796,7 @@ export function installDom(
         return;
       }
       if (this._closed) return;
+      if (this._owner && !activeToTheTop(this._owner)) return;
       if (!this._started || this._waiting.length) {
         this._waiting.push([data, moved]);
         if (this._started) setTimer(() => this._tellNext(), 0, [], false);
@@ -51513,6 +51529,10 @@ export function installDom(
     _name: string;
     _id: number;
     _closed = false;
+    /** The frame's document it is of, where a frame window's constructor
+     *  made it (`constructingIn`): it is eligible for messaging only while
+     *  that document is fully active (HTML 9.5.1). */
+    _owner: Any = constructingIn;
     constructor(name: Any) {
       super();
       if (!arguments.length) {
@@ -51536,6 +51556,7 @@ export function installDom(
           'InvalidStateError',
         );
       }
+      if (this._owner && !activeToTheTop(this._owner)) return;
       call('bcPost', this._id, serializeClone(message));
     }
     close(): void {
@@ -63918,7 +63939,13 @@ export function installDom(
   entry('__bcMessage', () => {
     const [id, message] = input();
     const channel = channelsOpen.get(id);
-    if (channel && !channel._closed) channel._receive(str(message));
+    if (
+      channel &&
+      !channel._closed &&
+      !(channel._owner && !activeToTheTop(channel._owner))
+    ) {
+      channel._receive(str(message));
+    }
     return true;
   });
   // what became of a lock

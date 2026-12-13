@@ -485,7 +485,11 @@ test("a frame's window has a WebSocket and an EventSource of its own, which reso
       source:
         `<!doctype html><html><body><iframe srcdoc="${frame}"></iframe><script>` +
         LOG +
-        'onload = function () {' +
+        // once the frame shows its srcdoc document, and not the initial
+        // about:blank before it
+        'var f = document.querySelector("iframe");' +
+        '(function wait() { if (f.contentDocument && f.contentDocument.body && f.contentDocument.body.textContent === "frame") run(); else setTimeout(wait, 10); })();' +
+        'function run() {' +
         '  var F = frames[0].WebSocket, out = [];' +
         '  var ws = new F("foo"); out.push(ws.url, ws instanceof F, ws.readyState, F === WebSocket, F.length, F.name);' +
         '  try { new F("ftp://x/"); } catch (e) { out.push(e.name); }' +
@@ -496,7 +500,7 @@ test("a frame's window has a WebSocket and an EventSource of its own, which reso
         '  es.close();' +
         '  try { E("x"); } catch (e) { out.push(e.name); }' +
         '  log("frame", out.join(","));' +
-        '};' +
+        '}' +
         '</script></body></html>',
       partial: false,
       baseUrl: PAGE,
