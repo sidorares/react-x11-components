@@ -38,6 +38,7 @@ import type { installDataChannels } from './datachannel.js';
 import type { installMediaStreams } from './mediastream.js';
 import type { installWebAudio } from './webaudio.js';
 import type { installMse } from './mse.js';
+import type { installEme } from './eme.js';
 import type { installMediaCapabilities } from './media-capabilities.js';
 import type { installWebRTC } from './webrtc.js';
 import type { installRtcTransports } from './rtc-transports.js';
@@ -102,6 +103,7 @@ export function installDom(
   rtcTransports: typeof installRtcTransports,
   webaudio: typeof installWebAudio,
   mse: typeof installMse,
+  emeApi: typeof installEme,
   geometry: typeof installGeometry,
   svgDom: typeof installSvgDom,
   webcrypto: typeof installWebCrypto,
@@ -57200,7 +57202,15 @@ export function installDom(
   // one off the prototype and calls it on a node — Contentsquare reads
   // `nodeType` so, off a frame's `Node.prototype`, for a version no page
   // has wrapped — gets what the node's own kind says, where the base's
-  // answered as no kind at all, 0 for every element.
+  // answered as no kind at all, 0 for every element. But for a script's
+  // `textContent`, which is a Trusted Types sink of its interface's own
+  // (`HTMLScriptElement textContent`): set through `Node`'s, a script's text
+  // is set as any element's is, which keeps no `[[ScriptText]]`, and is held
+  // to the policies as the script is prepared (Trusted Types, 4.9.1)
+  const scriptTextSink = Object.getOwnPropertyDescriptor(
+    HTMLScriptElement.prototype,
+    'textContent',
+  )?.set;
   for (const [Base, names] of [
     [Node, ['nodeType', 'nodeName', 'nodeValue', 'textContent']],
     [Element, ['tagName', 'namespaceURI']],
@@ -57235,7 +57245,8 @@ export function installDom(
           return found.get ? found.get.call(this) : found.value;
         },
         set(v: Any) {
-          kind(this).set?.call(this, v);
+          const found = kind(this);
+          (found.set === scriptTextSink ? base : found).set?.call(this, v);
         },
         configurable: true,
         enumerable: base.enumerable,
@@ -63843,6 +63854,81 @@ export function installDom(
     define(name, MSE.interfaces[name]);
   }
 
+  // --- Encrypted Media Extensions -------------------------------------------------
+  //
+  // `eme.ts`: Clear Key alone, every other key system a `NotSupportedError`,
+  // and nothing it keeps outlives the document. `MediaEncryptedEvent` and a
+  // media element's handlers are a window's; the rest a secure context's too.
+  if (!inWorker) {
+    const EME = emeApi({
+      DOMException,
+      EventTarget,
+      Event,
+      setHandler,
+      fire: (target: Any, event: Any): void => {
+        event.isTrusted = true;
+        dispatch(target, event);
+      },
+      task: (fn: () => void) => setTimer(fn, 0, [], false),
+      allowed: () => call('featureAllowed', 'encrypted-media') !== false,
+      canPlay: (type: string) => String(call('canPlayType', type) ?? ''),
+    });
+    handlerProperty(HTMLMediaElement.prototype, 'encrypted');
+    handlerProperty(HTMLMediaElement.prototype, 'waitingforkey');
+    define('MediaEncryptedEvent', EME.interfaces.MediaEncryptedEvent);
+    if (call('secureContext') === true) {
+      for (const name of Object.getOwnPropertyNames(EME.interfaces)) {
+        if (name !== 'MediaEncryptedEvent') define(name, EME.interfaces[name]);
+      }
+      const mediaKeys = {
+        get mediaKeys(): Any {
+          if (!(this instanceof HTMLMediaElement)) {
+            throw new TypeError('Illegal invocation');
+          }
+          return EME.mediaKeysOf(this);
+        },
+        setMediaKeys(this: Any, keys: Any): Any {
+          if (!(this instanceof HTMLMediaElement)) {
+            return Promise.reject(new TypeError('Illegal invocation'));
+          }
+          void keys;
+          return EME.setMediaKeys(this, arguments);
+        },
+      };
+      for (const name of ['mediaKeys', 'setMediaKeys']) {
+        const d = Object.getOwnPropertyDescriptor(mediaKeys, name)!;
+        Object.defineProperty(HTMLMediaElement.prototype, name, {
+          ...d,
+          enumerable: true,
+        });
+      }
+      const request = function requestMediaKeySystemAccess(
+        this: Any,
+        keySystem: Any,
+        supportedConfigurations: Any,
+      ): Any {
+        if (!NAVIGATOR_DOCS.has(this)) {
+          return Promise.reject(new TypeError('Illegal invocation'));
+        }
+        void keySystem;
+        void supportedConfigurations;
+        return EME.request(arguments);
+      };
+      // on the prototype the navigator has now, as an operation is
+      const proto = Object.getPrototypeOf(navigator);
+      Object.defineProperty(
+        proto === Object.prototype ? navigator : proto,
+        'requestMediaKeySystemAccess',
+        {
+          value: request,
+          writable: true,
+          enumerable: true,
+          configurable: true,
+        },
+      );
+    }
+  }
+
   // --- WebCodecs' data -------------------------------------------------------------
   //
   // `webcodecs.ts`: `VideoFrame`, `AudioData`, the encoded chunks and
@@ -67631,6 +67717,8 @@ export function installDom(
             str(text),
             'TrustedScript',
             svg ? 'SVGScriptElement text' : 'HTMLScriptElement text',
+            // asked only where the host's policies require Trusted Types
+            true,
           )
         : str(text);
     } catch {

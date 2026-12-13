@@ -9,7 +9,11 @@ import { Html, useHtmlHandle } from '../../src/html/index.js';
 import type { HtmlHandle } from '../../src/html/index.js';
 import { preloadHtmlScripts } from '../../src/html/scripts/hook.js';
 import { SCRIPTS_CONTAINED } from '../../src/html/scripts/engine.js';
-import { audioEncoder, loadLibAV } from '../../src/html/media-codecs.js';
+import {
+  audioEncoder,
+  loadLibAV,
+  videoEncoder,
+} from '../../src/html/media-codecs.js';
 import { FONTS, findById, h } from './harness.js';
 
 afterEach(cleanup);
@@ -453,5 +457,65 @@ libavTest(
     out(r);
   `);
     assert.deepEqual(await said(doc), [true, [48000, 960, 100]]);
+  },
+);
+
+libavTest(
+  'a VideoDecoder decodes VP8 on the host, to an I420 frame of the size coded',
+  async () => {
+    // a 32 by 16 grey picture, a key frame
+    const encoder = (await videoEncoder('VP8'))!;
+    const y = new Uint8Array(32 * 16).fill(180);
+    const c = new Uint8Array(16 * 8).fill(128);
+    let packet: Uint8Array | undefined;
+    for (let i = 0; i < 4 && !packet; i++) {
+      packet = (
+        await encoder.encode(
+          {
+            width: 32,
+            height: 16,
+            planes: [y, c, c],
+            strides: [32, 16, 16],
+            timestamp: i * 3000,
+          },
+          true,
+          i * 3000,
+        )
+      )[0]?.data;
+    }
+    encoder.close();
+    assert.ok(packet, 'libav.js encoded nothing');
+    const doc = await page(`
+    const bytes = Uint8Array.from(atob('${Buffer.from(packet).toString('base64')}'), (c) => c.charCodeAt(0));
+    const r = [await VideoDecoder.isConfigSupported({ codec: 'vp8' }).then((s) => s.supported),
+      await VideoDecoder.isConfigSupported({ codec: 'avc9.42001E' }).then((s) => s.supported)];
+    const decoder = new VideoDecoder({
+      output: (frame) => {
+        const pixel = new Uint8Array(frame.allocationSize());
+        frame.copyTo(pixel).then(() => r.push(Math.abs(pixel[0] - 180) < 4));
+        r.push([frame.format, frame.codedWidth, frame.codedHeight, frame.timestamp, frame.colorSpace.matrix]);
+      },
+      error: (e) => r.push('error ' + e.name),
+    });
+    decoder.configure({ codec: 'vp8' });
+    try { decoder.decode(new EncodedVideoChunk({ type: 'delta', timestamp: 0, data: bytes })); }
+    catch (e) { r.push(e.name); }
+    decoder.decode(new EncodedVideoChunk({ type: 'key', timestamp: 33, data: bytes }));
+    await decoder.flush();
+    decoder.decode(new EncodedVideoChunk({ type: 'key', timestamp: 66, data: new Uint8Array(0) }));
+    await decoder.flush().catch((e) => r.push('flush ' + e.name));
+    r.push(decoder.state);
+    out(r);
+  `);
+    assert.deepEqual(await said(doc), [
+      true,
+      false,
+      'DataError',
+      ['I420', 32, 16, 33, 'bt709'],
+      true,
+      'error EncodingError',
+      'flush EncodingError',
+      'closed',
+    ]);
   },
 );

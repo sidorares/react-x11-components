@@ -21,6 +21,7 @@ import {
 import type { DrawnNode } from 'react-x11';
 
 import {
+  CookieJar,
   Html,
   HtmlNetwork,
   HtmlServiceWorkers,
@@ -88,6 +89,9 @@ interface Scene {
   popups: HtmlPopup[];
   /** The URLs asked for, in order, with their method. */
   requests: string[];
+  /** The URLs asked for, each with the site for cookies it said, or `-`
+   *  where it said none (`FetchRequest.site`). */
+  sites: string[];
   /** The windows that are showing, by the address each shows. */
   shown(): string[];
   /** Wait until a log line starts with `prefix`, and answer the rest. */
@@ -125,11 +129,14 @@ async function scene(
     frames?: boolean;
     /** What the first document's response said of itself. */
     headers?: Headers;
+    /** The jar `document.cookie` reads. */
+    cookies?: CookieJar;
   } = {},
 ): Promise<Scene> {
   const logs: string[] = [];
   const popups: HtmlPopup[] = [];
   const requests: string[] = [];
+  const sites: string[] = [];
   const tabs: string[] = [];
   const showing = new Map<number, string>();
   let serial = 0;
@@ -140,6 +147,7 @@ async function scene(
   ): Promise<FetchResponse & { redirects?: HtmlDocumentHop[] }> => {
     let url = request.url.split('#')[0];
     requests.push(`${request.method} ${url}`);
+    sites.push(`${url} ${request.site ?? '-'}`);
     const redirects: HtmlDocumentHop[] = [];
     for (let hops = 0; hops < 5; hops += 1) {
       const answer = pages[url];
@@ -232,6 +240,7 @@ async function scene(
       popups: seam,
       close: options.close,
       ...(options.frames === false && { frames: false }),
+      ...(options.cookies && { cookies: options.cookies }),
       navigate: (to, how, post) => {
         if (how === 'tab') {
           tabs.push(to);
@@ -318,6 +327,7 @@ async function scene(
     logs,
     popups,
     requests,
+    sites,
     tabs,
     ctx: rendered.ctx,
     shown: () => [...showing.values()],
@@ -387,6 +397,48 @@ test('a window opened at about:blank with a fragment is at it at once, and its i
   assert.equal(await s.until('then'), 'about:blank#2');
   await s.until('done');
   assert.ok(!s.logs.some((l) => l.includes('changed')), s.logs.join('\n'));
+});
+
+test("an about:blank window's cookies and site for cookies are its opener's, and its frame's first document reads its page's", async () => {
+  // WPT's cookies/samesite/about-blank-subresource and -toplevel: a window
+  // `window.open("")` made asked as of no site, and its Lax and Strict
+  // cookies stayed home; and cookies/navigated-away: a frame's first
+  // `about:blank` read none of its page's
+  const jar = new CookieJar();
+  jar.store(
+    APP,
+    [
+      'plain=1; Path=/',
+      'lax=1; Path=/; SameSite=Lax',
+      'strict=1; Path=/; SameSite=Strict',
+    ],
+    {
+      http: true,
+      sameSite: true,
+      topLevel: true,
+    },
+  );
+  const s = await scene(
+    `<iframe id="f"></iframe>` +
+      pressed(`
+      console.log('frame', document.getElementById('f').contentDocument.cookie);
+      const w = window.open('');
+      console.log('window', w.document.cookie);
+      w.fetch('${APP}data').then(() => console.log('fetched'));
+    `),
+    { [`${APP}data`]: 'ok' },
+    { cookies: jar },
+  );
+  await s.press();
+  const all = 'plain=1; lax=1; strict=1';
+  assert.equal(await s.until('frame'), all);
+  assert.equal(await s.until('window'), all);
+  await s.until('fetched');
+  assert.deepEqual(
+    s.sites.filter((x) => x.startsWith(`${APP}data`)),
+    [`${APP}data ${APP}`],
+    "the window's request says its opener's site",
+  );
 });
 
 test('a popup login comes home: another origin, a redirect, and the callback posts to its opener and closes', async () => {

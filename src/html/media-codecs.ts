@@ -979,6 +979,142 @@ class LibAVWebAudioDecoder implements WebAudioDecoderLike {
   }
 }
 
+// --- WebCodecs' video decoders ---------------------------------------------
+
+/** What a page's `VideoDecoder` is configured with, as the host hands it on:
+ *  the codecs libvpx decodes for one. */
+export interface WebVideoConfig {
+  codec: 'vp8' | 'vp9';
+}
+
+/** Either of WebCodecs' configurations a codec on the thread is opened
+ *  with. */
+export type WebCodecConfig = WebAudioConfig | WebVideoConfig;
+
+/** A picture one of WebCodecs' video decoders decoded: its planes in one
+ *  buffer, laid out as WebCodecs' `PlaneLayout` has it. */
+export interface WebVideoOutput {
+  format: 'I420' | 'I422' | 'I444';
+  width: number;
+  height: number;
+  data: Uint8Array;
+  layout: { offset: number; stride: number }[];
+}
+
+export interface WebVideoDecoderLike {
+  open(): Promise<string | null>;
+  /** The pictures a chunk came to: a rejection is one that did not
+   *  decode, which closes the page's decoder with an `EncodingError`. */
+  decode(data: Uint8Array): Promise<WebVideoOutput[]>;
+  flush(): Promise<WebVideoOutput[]>;
+  close(): void;
+}
+
+/** libavcodec's planar YUV formats a page's frames have, by their numbers. */
+const PICTURE_FORMATS: Record<number, WebVideoOutput['format']> = {
+  0: 'I420',
+  4: 'I422',
+  5: 'I444',
+  12: 'I420',
+  13: 'I422',
+  14: 'I444',
+};
+
+/** One of WebCodecs' video decoders over libav.js's libvpx. */
+class LibAVWebVideoDecoder implements WebVideoDecoderLike {
+  private _open: Promise<[number, number, number] | string> | null = null;
+  private _closed = false;
+
+  constructor(
+    private readonly _libav: LibAVInstance,
+    private readonly _config: WebVideoConfig,
+  ) {}
+
+  open(): Promise<string | null> {
+    const libav = this._libav;
+    const name = this._config.codec === 'vp8' ? 'libvpx' : 'libvpx-vp9';
+    this._open ??= serial(async () => {
+      const [, c, pkt, frame] = await libav.ff_init_decoder(name);
+      return [c, pkt, frame] as [number, number, number];
+    }).catch((error: Error) => String(error?.message ?? error));
+    return this._open.then((o) => (typeof o === 'string' ? o : null));
+  }
+
+  private async _decode(
+    packets: { data: Uint8Array }[],
+    fin: boolean,
+  ): Promise<WebVideoOutput[]> {
+    await this.open();
+    const open = this._open;
+    if (!open || this._closed) return [];
+    const ready = await open;
+    if (typeof ready === 'string') throw new Error(ready);
+    const [c, p, f] = ready;
+    const frames = await serial(() =>
+      this._libav.ff_decode_multi(c, p, f, packets, { fin }),
+    );
+    return frames.map((frame) => {
+      const format = PICTURE_FORMATS[frame.format];
+      if (!format || !frame.layout || !(frame.data instanceof Uint8Array)) {
+        throw new Error(`A picture of pixel format ${frame.format}.`);
+      }
+      return {
+        format,
+        width: frame.width ?? 0,
+        height: frame.height ?? 0,
+        data: frame.data,
+        layout: frame.layout.slice(0, 3),
+      };
+    });
+  }
+
+  decode(data: Uint8Array): Promise<WebVideoOutput[]> {
+    // a packet of nothing is libavcodec's end of input, and a chunk of
+    // nothing is no picture
+    if (!data.byteLength) return Promise.reject(new Error('An empty chunk.'));
+    return this._decode([{ data }], false);
+  }
+
+  async flush(): Promise<WebVideoOutput[]> {
+    const out = await this._decode([], true);
+    const open = this._open;
+    this._open = null;
+    void open?.then((o) => {
+      if (typeof o !== 'string') {
+        void serial(() => this._libav.ff_free_decoder(o[0], o[1], o[2]));
+      }
+    });
+    return out;
+  }
+
+  close(): void {
+    if (this._closed) return;
+    this._closed = true;
+    const open = this._open;
+    this._open = null;
+    void open?.then((o) => {
+      if (typeof o !== 'string') {
+        void serial(() => this._libav.ff_free_decoder(o[0], o[1], o[2]));
+      }
+    });
+  }
+}
+
+/** One of WebCodecs' video decoders, on the codecs' thread where one can
+ *  be made, else here: null where libav.js is not installed. */
+export async function webVideoDecoder(
+  config: WebVideoConfig,
+): Promise<WebVideoDecoderLike | null> {
+  const there = await onThread(
+    'web-video-decoder',
+    config,
+    (t, id) => new ThreadWebVideoDecoder(t, id),
+  );
+  if (there) return there;
+  const libav = await loadLibAV();
+  return libav ? new LibAVWebVideoDecoder(libav, config) : null;
+}
+
 /** Whether libav.js is to be had here, which is all WebCodecs' libav.js
  *  codecs need of the host to say they are supported. */
 export async function libavAvailable(): Promise<boolean> {
@@ -1009,7 +1145,8 @@ export type CodecKind =
   | 'video-decoder'
   | 'audio-encoder'
   | 'audio-decoder'
-  | 'web-audio-decoder';
+  | 'web-audio-decoder'
+  | 'web-video-decoder';
 
 /** Any of them. */
 export type AnyCodec =
@@ -1017,7 +1154,8 @@ export type AnyCodec =
   | VideoDecoderLike
   | AudioEncoderLike
   | AudioDecoderLike
-  | WebAudioDecoderLike;
+  | WebAudioDecoderLike
+  | WebVideoDecoderLike;
 
 /** What the page's thread posts to the codecs' thread: a codec opened under
  *  a number, a call of its `encode` or `decode`, and its end. */
@@ -1026,7 +1164,7 @@ export type ToCodecThread =
       op: 'open';
       id: number;
       kind: CodecKind;
-      codec: VideoCodecName | AudioCodecName | WebAudioConfig;
+      codec: VideoCodecName | AudioCodecName | WebCodecConfig;
     }
   | {
       op: 'call';
@@ -1050,10 +1188,13 @@ export type CodecMethod = 'encode' | 'decode' | 'open' | 'flush';
 export function codecHere(
   libav: LibAVInstance,
   kind: CodecKind,
-  codec: VideoCodecName | AudioCodecName | WebAudioConfig,
+  codec: VideoCodecName | AudioCodecName | WebCodecConfig,
 ): AnyCodec | null {
   if (kind === 'web-audio-decoder') {
     return new LibAVWebAudioDecoder(libav, codec as WebAudioConfig);
+  }
+  if (kind === 'web-video-decoder') {
+    return new LibAVWebVideoDecoder(libav, codec as WebVideoConfig);
   }
   if (typeof codec !== 'string') return null;
   if (kind === 'video-encoder' || kind === 'video-decoder') {
@@ -1361,6 +1502,26 @@ class ThreadWebAudioDecoder extends ThreadCodec implements WebAudioDecoderLike {
   }
 }
 
+/** One of WebCodecs' video decoders on the codecs' thread. A picture it
+ *  could not decode comes back as nothing at all, which is an error. */
+class ThreadWebVideoDecoder extends ThreadCodec implements WebVideoDecoderLike {
+  open(): Promise<string | null> {
+    return this._ask<string | null>('open', [], 'The codec went away.');
+  }
+  async decode(data: Uint8Array): Promise<WebVideoOutput[]> {
+    const out = await this._ask<WebVideoOutput[] | null>(
+      'decode',
+      [new Uint8Array(data)],
+      null,
+    );
+    if (!out) throw new Error('The chunk did not decode.');
+    return out;
+  }
+  flush(): Promise<WebVideoOutput[]> {
+    return this._ask<WebVideoOutput[]>('flush', [], []);
+  }
+}
+
 /**
  * A codec opened on the thread: what `make` makes of it, or undefined where
  * it is to be made on this thread instead. Entered at once, before anything
@@ -1369,7 +1530,7 @@ class ThreadWebAudioDecoder extends ThreadCodec implements WebAudioDecoderLike {
  */
 async function onThread<T>(
   kind: CodecKind,
-  codec: VideoCodecName | AudioCodecName | WebAudioConfig,
+  codec: VideoCodecName | AudioCodecName | WebCodecConfig,
   make: (thread: CodecThread, id: number) => T,
 ): Promise<T | undefined> {
   if (codecThreads.pageThread) return undefined;

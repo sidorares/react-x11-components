@@ -453,7 +453,9 @@ export function scrollLiftOf(
     which === 'scroll-button' ||
     which === 'details-content' ||
     which === 'view-transition' ||
-    which === 'checkmark'
+    which === 'checkmark' ||
+    which === 'picker-icon' ||
+    which === 'picker'
   ) {
     return null;
   }
@@ -560,7 +562,9 @@ export function overLiftOf(host: SpriteHost, box: Box): Lift | null {
     which === 'scroll-button' ||
     which === 'details-content' ||
     which === 'view-transition' ||
-    which === 'checkmark'
+    which === 'checkmark' ||
+    which === 'picker-icon' ||
+    which === 'picker'
   ) {
     return null;
   }

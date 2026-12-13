@@ -2252,7 +2252,10 @@ dawnWebGPU()` is one, Dawn's own `webgpu` package (an optional peer, 137 MB
   `AudioDecoder` decodes linear PCM and G.711 in the page, and Opus and
   FLAC on libav.js's thread where libav.js is installed; AAC, MP3 and
   Vorbis are unsupported, as `isConfigSupported` says.
-  `VideoDecoder` and the encoders are not there yet.
+  `VideoDecoder` decodes VP8 and VP9 profiles 0 and 1 at 8 bits on the
+  same thread, to I420, I422 or I444 frames; H.264, HEVC and AV1 are
+  unsupported.
+  The encoders are not there yet.
 - **Media Capabilities answers from what plays and codes here**
   (`src/html/scripts/media-capabilities.ts`), in a window and a worker:
   `decodingInfo()` of a file is what a media element's `canPlayType` says,
@@ -2282,6 +2285,24 @@ dawnWebGPU()` is one, Dawn's own `webgpu` package (an optional peer, 137 MB
   path such a page has for a type it cannot decode, and on X11 and Wayland,
   with no player, every type does. A window's alone: a worker has none, and
   `canConstructInDedicatedWorker` is false.
+- **Encrypted Media Extensions, for Clear Key alone**
+  (`src/html/scripts/eme.ts`): `navigator.requestMediaKeySystemAccess`,
+  `MediaKeySystemAccess`, `MediaKeys`, `MediaKeySession` and its
+  `MediaKeyStatusMap`, the `message` and `keystatuseschange` events, and a
+  media element's `mediaKeys`, `setMediaKeys`, `onencrypted` and
+  `onwaitingforkey`.
+  A session's request names the key IDs its `cenc`, `keyids` or `webm`
+  initialization data holds, and it takes a JSON Web Key Set as its licence.
+  Every other key system is a `NotSupportedError`, and so is a configuration
+  that asks for persistent state or a distinctive identifier as `required`,
+  or a `persistent-license` session: nothing is kept past the document.
+  A configuration is supported only where a media element plays its
+  container (`canPlayType`).
+  **Clear Key content does not play yet**: no player here is handed a key,
+  and no `encrypted` event is told, since nothing reads a stream's
+  initialization data.
+  A secure context's and a window's, but for `MediaEncryptedEvent` and the
+  two handlers, which a window has in any context.
 
 `HtmlNetwork.webRTC` is a real one, over
 [werift](https://github.com/shinyoshiaki/werift-webrtc): ICE with STUN and
@@ -12636,8 +12657,28 @@ colour over it.
 It is pushed in the cascade as the UA's where the author's winning
 `appearance` is `base-select`, so a page's own rules for it win, and its
 options' rules are under an internal `:-rx-base-select`.
-A drop-down at `appearance: base-select` is the palette's widget still: its
-button and its `::picker(select)` are not drawn yet.
+**A drop-down at `appearance: base-select` is drawn by the document**, where
+its `::picker(select)` is at `base-select` too, as Chrome asks of both: one
+whose picker is not is the palette's widget, where Chrome drops its own menu
+under the page's button.
+It is an inline flex box of its button and its `::picker-icon`, a disclosure
+triangle at the end of its row, with Chromium's base look: a border of its
+colour with `0.5em` corners, padded `0.25em` and `0.5em`, a hover tinting it.
+Its button is the page's own `<button>`, where its first child is one, which
+the UA sheet makes `display: contents` and a press on which is a press on
+the select, a `<selectedcontent>` in it showing a copy of the selected
+option; or else the selected option's label.
+A press opens its picker, and so do an arrow key, Enter and Space while it
+has the focus: a box in the top layer anchored to it, below it and as wide
+at least by `position-area` and its fallbacks, framed, holding its options
+as the page styles them, each with its `::checkmark`.
+A press on an option picks it as the button comes up and shuts the picker;
+a press anywhere else, a second press on the select, Enter, Space and Escape
+shut it, and its `:open` follows.
+A closed picker has no boxes, so its options have none.
+Not yet: arrow keys moving among the options of an open picker, typing to
+find one, and a `<select multiple>` drop-down, which Chrome draws as a
+popup of checkboxes.
 
 **A meter and a progress bar are the size HTML gives them.** 5em and 10em
 wide, 1em tall, border-box, as Blink and WebKit size them; they took no room

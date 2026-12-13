@@ -4162,7 +4162,14 @@ column the widest, from each item's words, widths and edges, with no layout of
 it. A probe at no width found the same by laying all of it out: a webmail
 page's body took 44,000 boxes to find, a strip of 2,499 senders among them,
 twice a load. It answers or it turns down, and null is the probe, as a grid, a
-table and an edge that is a percentage of the room are. Three things are
+table and an edge that is a percentage of the room are. **One refusal costs
+everything around it**: a flex box with one item the walk turns down is probed
+whole at no width, its other items with it. A box under size containment is
+its `contain-intrinsic-size` or none (`exactInner`), as `intrinsicWidth` has
+it; turned down, CodeMirror's `contain: size` layers had its scroller probed,
+and every wrapping line of the editor laid out a character a line, four times
+the suite's time. So a refusal is for what no rule here says, never for what
+is merely unusual. Three things are
 load-bearing. **A box no layout has reached has no lines**, and reads as nothing
 (`layoutSerial` 0): a flex box asks about an item before its first layout. So
 is a box a restyle gave other lengths in place (`forgetLayout`) or a block set
@@ -7549,14 +7556,21 @@ closes a way out a DOM binding opens by accident:
   under `require-trusted-types-for` runs it unchecked and reports nothing.
 - **A script's `[[ScriptText]]` is what the parser closed it with or a
   Trusted Types sink set** (`SCRIPT_TEXTS` in `dom.ts`, set by the parser's
-  `onclosetag`, the `scriptText` op the script sinks call, and a copy), and
+  `onclosetag` and the `scriptText` op the script sinks call; a copy has
+  none, and `Node`'s `textContent` is no sink of a script's), and
   `_prepareScript` holds a script whose child text is something else to the
   default policy (`_trustedScriptText`, through `__scriptText`), where a
   policy requires Trusted Types. **Anything new that sets a script's text as
   a sink of Trusted Types calls `scriptText` after it**, or the script it
   trusted is refused, and nothing else does, or a `Text` appended to a
   script runs unchecked. A refused script is marked started, since the
-  document's later look at its scripts would run it otherwise.
+  document's later look at its scripts would run it otherwise, and one the
+  policy emptied is noted (`emptiedByPolicy`) for the runner to start
+  nothing of, since that look hands it over with the text it holds. The
+  policy is asked before the script's type is read (HTML 4.12.1.1, step 5
+  before step 8), since it may change the type, and **on the host's word
+  that Trusted Types are required** (`comply`'s `known`): a `<meta>` the
+  running script put in reaches the realm only once that script returns.
 - **The Sanitizer API is two halves, and the configuration crosses as
   data** (`scripts/sanitizer.ts`, `sanitize.ts`). The page's realm reads a
   `Sanitizer` or a `SanitizerConfig` as Web IDL does, makes it canonical,
@@ -8328,9 +8342,10 @@ connection meets that first.
   a configure move the epoch, and an output of an earlier one is dropped
   where it lands, or a page that resets in its output callback hears the
   rest. **A WebCodecs codec sits on the codecs' thread** a call codes on,
-  opened with its configuration (`web-audio-decoder`), and a flush tells
+  opened with its configuration (`web-audio-decoder`,
+  `web-video-decoder`), and a flush tells
   libavcodec its input ended, so the next input after it opens a codec of
-  its own. And **the host reads the config again** (`audioConfig`): the
+  its own. And **the host reads the config again** (`configOf`): the
   realm's JSON is a page's to forge, so nothing the host opens a codec
   with is taken from it unchecked.
 - **`MediaSource` streams fragmented MP4 to the platform's player, and holds
@@ -8369,6 +8384,19 @@ connection meets that first.
   kept apart from the blobs' (`mediaSourceUrls`), since a `fetch` finds
   nothing behind one, and an element goes through the load algorithm for one
   with no network, or a page waits for a `sourceopen` that never comes.
+- **Encrypted media is Clear Key's, and nothing in it decrypts yet**
+  (`eme.ts`). `requestMediaKeySystemAccess` takes `org.w3.clearkey` alone,
+  every other key system a `NotSupportedError`: a DRM system's module is a
+  platform's, signed, and none is here. Three things are load-bearing.
+  **Nothing it keeps outlives the document**: `persistentState: "required"`,
+  `distinctiveIdentifier: "required"` and a `persistent-license` session are
+  refused, so `load()` always fails. **A configuration is supported where a
+  media element plays its container** (`canPlayType`), and only for the
+  codecs Clear Key decrypts in it, so a host with no player supports none.
+  And **a licence is held by its session and handed to no player**: what is
+  played is opened by URL, so encrypted media plays with a key as it plays
+  without one, and the playback tests WPT's runner passes pass on its fake
+  player. Anything that hands a key to a player says so here first.
 - **A feed is a playlist that only grows, and what AVFoundation does with
   one decided its shape** (`feeds.ts`, `fmp4.ts`, `loopback.ts`, each found
   by playing a playlist to it, docs/components/html.md). The host keeps a
@@ -8499,7 +8527,14 @@ connection meets that first.
   cookies of wherever it goes (Fetch's `include`), so **anything new that
   makes one says `credentials: 'include'`**: a `FetchRequest` that says
   none is `same-origin`, a page's `fetch`'s default, and a frame of another
-  origin was asked for with no cookies. A service worker's
+  origin was asked for with no cookies.
+  An `about:blank` or `about:srcdoc` document's address is its creator's
+  there, and a top-level one's site for cookies is its creator's too
+  (`DomHost.top`), which a request says to the network
+  (`FetchRequest.site`), since the fetcher's page is the window's own
+  `about:blank`: **anything new that calls the fetch seam goes through
+  `_fetchSeam`**, or a window `window.open("")` made asks as of no site.
+  A service worker's
   `cookieStore` is the same op over the jar its network keeps
   (`HtmlServiceWorkerNetwork.cookies`), asked across its thread and slept
   on, and held to its registration's origin again by the registry
