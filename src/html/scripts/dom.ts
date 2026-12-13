@@ -647,6 +647,15 @@ export function installDom(
     'setTitle',
     'write',
     'assignSlot',
+    // what these put in or take out is noted as any insert's is, and taken
+    // as each returns: left in the host's log, an element written into a
+    // frame's document was upgraded at the next op that took notes, in
+    // the middle of another element's constructor
+    'replaceChildren',
+    'frameWrite',
+    'frameClose',
+    'fillOwn',
+    'fillDocument',
   ]);
   /** The ids of a list answer, whose nodes the host numbered for the first
    *  time come with what each is (`_handOut`): their wrappers are made from
@@ -14397,6 +14406,10 @@ export function installDom(
      *  says (`constructCustom`). Anything else is an illegal constructor,
      *  as `Node`'s is. */
     constructor() {
+      // HTML 3.2.3, step 1: HTMLElement is no custom element's constructor
+      // of its own, whatever a definition names
+      if (new.target === HTMLElement)
+        throw new TypeError('Illegal constructor');
       const made = constructCustom(new.target);
       if (!made) super();
       return made;
@@ -33229,14 +33242,19 @@ export function installDom(
       const given = registryGiven(options, own, 'createElementNS');
       const registry = given === undefined ? own : given;
       const is = isOption(options);
-      if (
-        ns === HTML_NS &&
-        prefix === null &&
-        constructsWith(registry) &&
-        customElementsDefined
-      ) {
+      if (ns === HTML_NS && constructsWith(registry) && customElementsDefined) {
         const made = createCustom(local, is, registry, this);
-        if (made) return made;
+        if (made) {
+          // its prefix given once its constructor has returned, so the
+          // constructor sees none (DOM 4.9, "create an element", 6.1.3.9)
+          const state = prefix !== null ? nodeStateOf(made) : undefined;
+          if (state) {
+            call('setPrefix', state.id, prefix);
+            state.name = qualified;
+            state.ns = HTML_NS;
+          }
+          return made;
+        }
       }
       const el = wrap(
         Number(call('create', 'element', qualified, this._id, ns ?? '~')),
@@ -57250,12 +57268,46 @@ export function installDom(
    *  none is, a new element of the definition — `new` called on its
    *  class, and `createElement`. Null for a constructor with no
    *  definition, whose construction is illegal. */
+  /** The element interface whose constructor a custom element's `super()`
+   *  reaches (HTML 3.2.3's active function object): the nearest of them
+   *  above NewTarget, and HTMLElement where none is, as for a NewTarget
+   *  `Reflect.construct` hands HTMLElement. */
+  let elementInterfaces: Set<Any> | null = null;
+  const interfaceUnder = (target: Any): Any => {
+    elementInterfaces ??= new Set<Any>([
+      HTMLElement,
+      HTMLUnknownElement,
+      ...Object.values(ELEMENT_CLASSES),
+    ]);
+    for (
+      let at = Object.getPrototypeOf(target), depth = 0;
+      at && depth < 64;
+      at = Object.getPrototypeOf(at), depth += 1
+    ) {
+      if (elementInterfaces.has(at)) return at;
+    }
+    return HTMLElement;
+  };
   const constructCustom = (target: Any): Any => {
     if (!target) return null;
     const active = activeConstructors.get(target);
     const registry = active ? active[active.length - 1] : customElements;
     const def = registry ? stateOf(registry).byCtor.get(target) : undefined;
     if (!def) return null;
+    // the interface whose constructor runs is the definition's element's
+    // (HTML 3.2.3, steps 6 and 7): HTMLElement for an autonomous one, and
+    // its local name's for a customized built-in
+    const runs = interfaceUnder(target);
+    if (
+      runs !==
+      (def.localName === def.name
+        ? HTMLElement
+        : (classOf(ELEMENT_CLASSES, def.localName) ?? htmlKind(def.localName)))
+    ) {
+      throw new TypeError(
+        "Failed to construct 'HTMLElement': The element's interface is not the one its definition names.",
+      );
+    }
     const stack = def.stack;
     if (!stack.length) {
       // in the document of the window whose constructor it is (HTML 3.2.3,
@@ -57278,10 +57330,11 @@ export function installDom(
       return el;
     }
     const el = stack[stack.length - 1];
+    // an already constructed marker: a TypeError, as HTML 3.2.3 has it
+    // now, where it had been an InvalidStateError
     if (el === CONSTRUCTED) {
-      throw new DOMException(
+      throw new TypeError(
         "Failed to construct 'HTMLElement': This instance is already constructed",
-        'InvalidStateError',
       );
     }
     Object.setPrototypeOf(el, target.prototype);

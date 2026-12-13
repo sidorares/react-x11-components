@@ -4184,7 +4184,14 @@ export class DomHost {
     replaceData: (node, offset, count, data) =>
       this._replaceData(node, offset, count, data),
     split: (node, offset) => this._splitText(node, offset),
-    clone: (node, deep) => this._clone(node, deep),
+    // a range's copies, upgraded as the op returns, in the order they were
+    // made, which is tree order (DOM 4.5, "clone", which creates each
+    // element as `createElement` does)
+    clone: (node, deep) => {
+      const clone = this._clone(node, deep);
+      if (this._custom && !this._inTemplate(node)) this._customMade(clone);
+      return clone;
+    },
     fragment: (node) => {
       const fragment = new Document([]);
       this._owners.set(fragment, this._ownerOf(node));
@@ -8090,6 +8097,16 @@ export class DomHost {
           this._owners.set(node, doc as Document);
         }
         return this.idOf(node);
+      }
+      // a custom element `createElementNS` made with a prefix, given it once
+      // its constructor has run (DOM 4.9, "create an element", 6.1.3.9): in
+      // HTML's namespace by name, as one made with a prefix is
+      case 'setPrefix': {
+        const el = this._node(a) as Element;
+        el.name = `${text(b)}:${el.name.slice(el.name.indexOf(':') + 1)}`;
+        el.namespace = HTML_NAMESPACE;
+        MADE_AS_HTML.delete(el);
+        return null;
       }
       case 'createDoctype': {
         const name = text(a);
@@ -14140,6 +14157,10 @@ export class DomHost {
     if (!(node instanceof Element)) return false;
     const names = this._custom!.names;
     if (names.has(node.name)) return true;
+    // under a prefix `createElementNS` gave it, which the facade looks its
+    // definition up without
+    const colon = node.name.indexOf(':');
+    if (colon >= 0 && names.has(node.name.slice(colon + 1))) return true;
     const is = isValueOf(node);
     return (is !== undefined && names.has(is)) || isCustomized(node);
   }
@@ -16791,8 +16812,13 @@ export class DomHost {
       // and one that will take a realm of its own as its writing ends,
       // whose scripts that realm runs, as globals of its own: run here,
       // with the frame's window for their names, a `var` one declares is
-      // the function's and gone for the next (`_writtenLive`)
-      if (this._takesRealmWritten(doc)) return 'realm';
+      // the function's and gone for the next (`_writtenLive`). Only where
+      // what it starts with has a script: held for the realm, markup with
+      // none was in no tree until `close`, and a page that reads back what
+      // it wrote, as custom-elements' `test_with_window` does, found nothing
+      if (this._takesRealmWritten(doc) && /<script/i.test(markup)) {
+        return 'realm';
+      }
       const source = new HtmlSource();
       source.setScripting(true);
       source.setDocument(true, true);
