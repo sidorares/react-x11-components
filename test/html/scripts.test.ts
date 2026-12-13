@@ -1284,6 +1284,36 @@ test('what document.write writes is parsed where the script is, before what foll
   assert.ok(doc.view.textContent().includes('written found'), 'drawn');
 });
 
+test('a script that took itself out of the document still writes at the insertion point', async () => {
+  const doc = await hosted(
+    '<!doctype html><html id="root"><head><script>' +
+      ROOT_NOTE +
+      '</script></head><body><p id="a">a</p><script>' +
+      "document.body.textContent = '';" +
+      'document.write(\'<p id="w">written</p>\');' +
+      "note([document.getElementById('w') ? document.getElementById('w').textContent : 'none', document.body.childNodes.length].join(','));" +
+      '</script><p id="b">b</p></body></html>',
+  );
+  assert.equal(await rootLog(doc), 'written,1');
+  assert.equal(doc.text('w'), 'written');
+  assert.equal(doc.text('b'), 'b');
+});
+
+test('text a write puts after a text a script took out, or put something after, is a text of its own', async () => {
+  const doc = await hosted(
+    '<!doctype html><html id="root"><head><script>' +
+      ROOT_NOTE +
+      '</script></head><body><script>' +
+      "document.write('first'); var t = document.body.lastChild; t.remove();" +
+      "document.write('second'); var u = document.body.lastChild;" +
+      "document.body.appendChild(document.createElement('hr'));" +
+      "document.write('third'); var v = document.body.lastChild;" +
+      "note([t.data, u.data, u.nextSibling.nodeName, v.data, v.previousSibling.nodeName].join(','));" +
+      '</script></body></html>',
+  );
+  assert.equal(await rootLog(doc), 'first,second,HR,third,HR');
+});
+
 test('a window hears load and pageshow with the document for their target', async () => {
   const doc = await hosted(
     '<!doctype html><p id="out"></p><script>' +
