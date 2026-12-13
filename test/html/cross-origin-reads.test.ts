@@ -1208,6 +1208,21 @@ test("a VideoFrame of another origin's image is refused by every way to one, and
         }
       }
       console.log('fooled', outcomes.join(' '));
+      // a bitmap is known by a slot no page reaches: one whose fields, and
+      // whose interface's instanceof, the page has set says what it is
+      at = 0;
+      const bitmap = await createImageBitmap(image);
+      bitmap._tainted = false;
+      bitmap._data = new Uint8ClampedArray([9, 9, 9, 9]);
+      Object.defineProperty(ImageBitmap, Symbol.hasInstance, { value: () => false });
+      try {
+        const frame = new VideoFrame(bitmap, { timestamp: 0 });
+        const into = new Uint8Array(frame.allocationSize({ format: 'RGBA' }));
+        await frame.copyTo(into, { format: 'RGBA' });
+        console.log('bitmap', 'frame ' + [...into].join(','));
+      } catch (e) {
+        console.log('bitmap', e.name);
+      }
     })();
     `;
   // the first try fails the source's own test; the second is the check's,
@@ -1218,6 +1233,7 @@ test("a VideoFrame of another origin's image is refused by every way to one, and
     await seen(ownFooled, 'fooled'),
     ['TypeError', ...Array(7).fill('frame 255,0,0,127')].join(' '),
   );
+  assert.equal(await seen(ownFooled, 'bitmap'), 'frame 255,0,0,127');
   await cleanup();
   const awayFooled = await withImage(`${OTHER}p.png`, fooled);
   assert.equal(
@@ -1226,6 +1242,7 @@ test("a VideoFrame of another origin's image is refused by every way to one, and
       ' ',
     ),
   );
+  assert.equal(await seen(awayFooled, 'bitmap'), 'SecurityError');
 });
 
 test('a pattern and a bitmap carry where they came from, and creating one taints nothing', async () => {
