@@ -830,6 +830,9 @@ export interface WorkerScope {
   close(): void;
   /** A script's source, fetched before this returns, or null. */
   importScript(url: string): string | null;
+  /** A blob URL's script an `importScripts` resolved as it parsed its URL,
+   *  held to what an import is held to, or null where it may not run. */
+  importBlob?(url: string, text: string, type: string): string | null;
   /** Where the last script `importScript` fetched came from in the end,
    *  after its redirects: what says whose its errors are. */
   importedUrl?(): string;
@@ -1603,6 +1606,11 @@ export interface HostSeams {
    *  another thread's: a worker's, whose page holds it (`opfs.ts`). Throws
    *  an `FsError` where the op failed. */
   opfs?(origin: string, op: string, a: string, b: string, c: string): Primitive;
+  /** A blob URL a worker's page made, which the worker's realm reads as its
+   *  own (`blobAt`): its type and its bytes as base64, asked of the page
+   *  process, which answers for the worker's own origin alone. Null for
+   *  none. */
+  ownerBlob?(url: string): { type: string; base64: string } | null;
   /** A `navigator.locks` op where this realm's locks are another thread's:
    *  a worker's, whose page process holds the origin's (`page-channels.ts`),
    *  which tells it what it was granted and what was stolen as
@@ -10475,9 +10483,14 @@ export class DomHost {
     [
       'importScript',
       function (op, a, b, c, d) {
-        // fetched before this returns, and run as a script of its own
+        // fetched before this returns, and run as a script of its own; a
+        // blob URL's, which the realm resolved as it parsed the URL, handed
+        // over (HTML 10.3.4, step 4)
         const url = text(a);
-        const code = this.workerScope?.importScript(url) ?? null;
+        const code =
+          typeof b === 'string'
+            ? (this.workerScope?.importBlob?.(url, b, text(c)) ?? null)
+            : (this.workerScope?.importScript(url) ?? null);
         if (code === null) return null;
         // whose it is, and so whether what it throws is muted, is where it
         // landed, a redirect to another origin's making it that origin's
@@ -14663,6 +14676,13 @@ export class DomHost {
       'opfs',
       function (op, a, b, c, d) {
         return this._opfs(text(a), text(b), text(c), text(d));
+      },
+    ],
+    [
+      'ownerBlob',
+      function (op, a, b, c, d) {
+        const blob = this._seams.ownerBlob?.(text(a)) ?? null;
+        return blob ? `${blob.type}\u0000${blob.base64}` : null;
       },
     ],
     [

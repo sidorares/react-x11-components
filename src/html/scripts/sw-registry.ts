@@ -129,6 +129,8 @@ export interface ServiceClientSeams {
   /** What a worker started while it is the latest is given of the page. */
   workerSeams(): Partial<PageWorkersSeams> & { keySecrets?: Uint8Array[] };
   caches(origin: string, ask: HtmlCacheAsk): HtmlCacheAnswer;
+  /** A blob URL its realm made, for a worker of its origin that reads it. */
+  blob?(url: string): { type: string; base64: string } | null;
 }
 
 interface Version {
@@ -762,6 +764,18 @@ export class ServiceWorkerRegistry implements HtmlServiceWorkerRegistry {
       exited: (id) => this._threadGone(id),
       caches: (origin, ask) => Promise.resolve(this.caches(origin, ask)),
       cookie: (thread, op, url, arg) => this._cookie(thread, op, url, arg),
+      // a blob URL one of its origin's clients made: the store is the
+      // agent's, and a worker has no page of its own to ask (File API 8.3)
+      blob: (thread, url) => {
+        const origin = this._byThread.get(thread)?.registration.origin;
+        if (!origin) return null;
+        for (const client of this._clients.values()) {
+          if (client.origin !== origin || client.seams.frozen()) continue;
+          const blob = client.seams.blob?.(url);
+          if (blob) return blob;
+        }
+        return null;
+      },
     };
     this._threads = new PageWorkers(seams, MAX_THREADS, true);
     return this._threads;

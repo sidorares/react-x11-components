@@ -7330,6 +7330,14 @@ closes a way out a DOM binding opens by accident:
   page may have (`_ending`), or a page that starts and ends them in a loop
   has threads without end. **Anything new that ends a thread goes through
   `end`.**
+  **A worker reads its page's blob URLs as its own** (`blobAt`): the store
+  is the agent's (File API 8.3), and one its realm did not make is asked of
+  the page process on the synchronous port (`ownerBlob`), which answers from
+  the realm that made the worker, or for a service worker from a client of
+  its origin, and for the worker's own origin alone, held on the host: a
+  data: URL's worker, and any of an opaque origin, reads none. So
+  **anything new a worker's realm resolves a blob URL by goes through
+  `blobAt`**, never `blobUrls` alone.
   **A worker's global is made of the window's by taking away**: what the
   window has that the worker's global does not is in `WINDOW_ONLY`, and its
   `on…` handlers are cut to `WORKER_HANDLERS`, since a script tells which

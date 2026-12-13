@@ -338,6 +338,45 @@ test("a service worker's global is its own interface's, with no XMLHttpRequest o
   );
 });
 
+test('a service worker reads a blob URL a client of its origin made, and none that was revoked', async (t) => {
+  // WPT's postmessage-blob-url: a worker has no page of its own, and the
+  // blob URL store is the agent's
+  const site = await serve(
+    {
+      '/register': REGISTER,
+      '/page': `<!doctype html><p id="out"></p><script>
+        var made = URL.createObjectURL(new Blob(['from the client']));
+        var gone = URL.createObjectURL(new Blob(['gone']));
+        URL.revokeObjectURL(gone);
+        navigator.serviceWorker.onmessage = function (e) {
+          document.getElementById('out').textContent = e.data;
+        };
+        navigator.serviceWorker.ready.then(function (r) {
+          r.active.postMessage([made, gone]);
+        });
+        </script>`,
+      '/sw.js': `self.onmessage = function (e) {
+        var read = function (url) {
+          return fetch(url).then(function (r) { return r.text(); }, function (err) { return err.name; });
+        };
+        Promise.all(e.data.map(read)).then(function (texts) {
+          e.source.postMessage(texts.join('|'));
+        });
+      };`,
+    },
+    t,
+  );
+  const keeper = new HtmlServiceWorkers();
+  const network = new HtmlNetwork({ serviceWorkers: keeper });
+  await installed(site, keeper, network);
+  const page = await show(site.url('/page'), network, keeper);
+  assert.equal(
+    await page.text('out'),
+    'from the client|TypeError',
+    page.logs.join('\n'),
+  );
+});
+
 test("a dedicated worker's script reaches the controller as a worker's, same-origin", async (t) => {
   // WPT's fetch/api/request/destination/fetch-destination-worker: every
   // request a worker made went to the controller as a fetch()'s, cors and
