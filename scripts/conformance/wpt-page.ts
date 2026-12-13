@@ -178,6 +178,8 @@ export const DRIVER = `(function () {
   internal.get_computed_role = function (el) { return told(el).then(function (o) { return o.role; }); };
   internal.get_computed_label = function (el) { return told(el).then(function (o) { return o.name; }); };
   internal.delete_all_cookies = function () { return post('delete-cookies', {}).then(function () {}); };
+  // WebDriver's Generate Test Report, of the document the driver is in
+  internal.generate_test_report = function (message) { return post('report', { message: String(message) }).then(function () {}); };
   // a minimized window's documents are hidden, and one whose rect is set
   // again is shown (\`set_window_rect\` is how window_state_context restores)
   internal.minimize_window = function () { return post('minimize', {}); };

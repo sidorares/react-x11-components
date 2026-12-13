@@ -1683,6 +1683,9 @@ export class HtmlViewNode extends Node {
   /** What a remote debugging client asks the document's scripts: the
    *  handle's `evaluateScript`. */
   evaluateScript: ((ask: RemoteAsk) => Promise<string | null>) | null = null;
+  /** WebDriver's Generate Test Report, set by the component: the handle's
+   *  `generateTestReport`. */
+  testReport: ((message: string) => boolean) | null = null;
   private _source = new HtmlSource();
   /** Where the document's relative URLs resolve: its `<base href>` against
    *  the `baseUrl` prop, or the prop, or nowhere (`url.ts`). */
