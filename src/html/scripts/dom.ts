@@ -11984,8 +11984,8 @@ export function installDom(
     get target(): string {
       return this._name;
     }
-    // an `<?xml-stylesheet?>` in an XML document's prolog has the sheet it
-    // links (CSSOM's LinkStyle), the host's `<link>` for it's
+    // an `<?xml-stylesheet?>` in a document's prolog has the sheet it links
+    // (CSSOM's LinkStyle), the host's `<link>` for it's
     get sheet(): Any {
       const link = String(call('instructionSheet', this._id));
       return link ? sheetOf(wrap(Number(link))) : null;
