@@ -1645,10 +1645,16 @@ function sameBytes(a: Uint8ClampedArray, b: Uint8ClampedArray): boolean {
  * in XHTML's namespace to be a script at all. The root's class is read as an
  * attribute: an SVG root's `className` is an `SVGAnimatedString`.
  */
-function withTestRendered(source: string, type: string): string {
-  const wait = /\bclass\s*=\s*["']?[^"'>]*\b((?:ref)?test-wait)\b/i.exec(
-    source,
-  )?.[1];
+function withTestRendered(
+  source: string,
+  type: string,
+  crashtest = false,
+): string {
+  const wait = (
+    crashtest
+      ? /\bclass\s*=\s*["']?[^"'>]*(?<![\w-])(test-wait)\b/i
+      : /\bclass\s*=\s*["']?[^"'>]*\b((?:ref)?test-wait)\b/i
+  ).exec(source)?.[1];
   if (!wait) return source;
   const script =
     '(function(){var s=document.currentScript;if(s)s.remove();' +
@@ -1671,9 +1677,13 @@ function withTestRendered(source: string, type: string): string {
   return `${source.slice(0, end)}<script xmlns="http://www.w3.org/1999/xhtml"><![CDATA[${script}]]></script>${source.slice(end)}`;
 }
 
-/** Whether the root still says `reftest-wait` or `test-wait`. */
-function stillWaiting(): boolean {
-  return rootWaits(handle?.document as Parameters<typeof rootWaits>[0]);
+/** Whether the root still says `reftest-wait` or `test-wait`, or for a
+ *  crashtest `test-wait` (`waitClass`). */
+function stillWaiting(crashtest = false): boolean {
+  return rootWaits(
+    handle?.document as Parameters<typeof rootWaits>[0],
+    crashtest,
+  );
 }
 
 /** Load a document, run it until it has loaded and stopped waiting, and
@@ -1681,6 +1691,7 @@ function stillWaiting(): boolean {
 async function render(
   url: string,
   budgetMs: number,
+  crashtest = false,
 ): Promise<{
   page: Current;
   pixels: Uint8ClampedArray | null;
@@ -1729,7 +1740,7 @@ async function render(
     h(Run, {
       key: `${serial++}`,
       first: {
-        source: withTestRendered(doc.source, doc.type),
+        source: withTestRendered(doc.source, doc.type, crashtest),
         baseUrl: doc.url,
         charset: doc.charset,
         contentType: doc.type,
@@ -1743,10 +1754,13 @@ async function render(
     }),
   );
   const deadline = performance.now() + budgetMs;
-  while ((!page.loaded || stillWaiting()) && performance.now() < deadline) {
+  while (
+    (!page.loaded || stillWaiting(crashtest)) &&
+    performance.now() < deadline
+  ) {
     await pump(10);
   }
-  if (!page.loaded || stillWaiting()) {
+  if (!page.loaded || stillWaiting(crashtest)) {
     return { page, pixels: null, source: doc.source, error: 'TIMEOUT' };
   }
   // wptrunner waits two animation frames once the document is ready for
@@ -2034,7 +2048,7 @@ async function runTestharness(test: string, source: string): Promise<Outcome> {
 
 async function runCrashtest(test: string): Promise<Outcome> {
   const started = performance.now();
-  const shot = await render(urlFor(test), 10000);
+  const shot = await render(urlFor(test), 10000, true);
   return {
     test,
     kind: 'crashtest',

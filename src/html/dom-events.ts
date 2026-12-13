@@ -265,12 +265,16 @@ export function fireDomEvent(
 }
 
 /** The clipboard event a key is the chord of, on this backend's primary
- *  modifier: Ctrl on X11, Cmd on a Mac. */
+ *  modifier: Ctrl on X11, Cmd on a Mac. With Shift too, V is a paste of the
+ *  clipboard's text alone (`'pasteText'`), as Chromium and Gecko have
+ *  Ctrl+Shift+V, and with Alt as well, as Safari has Cmd+Alt+Shift+V. */
 export function clipboardChord(
   ev: X11KeyboardEvent<DrawnNode>,
   app: Parameters<typeof primaryModifierHeld>[1],
-): 'copy' | 'cut' | 'paste' | null {
-  if (ev.shiftKey || ev.altKey || !primaryModifierHeld(ev, app)) return null;
+): 'copy' | 'cut' | 'paste' | 'pasteText' | null {
+  if (!primaryModifierHeld(ev, app)) return null;
+  if (ev.shiftKey) return ctrlChordLetter(ev) === 0x76 ? 'pasteText' : null;
+  if (ev.altKey) return null;
   const letter = ctrlChordLetter(ev);
   return letter === 0x63
     ? 'copy'

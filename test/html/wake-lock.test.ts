@@ -353,9 +353,19 @@ function hostOf(
 
 /** A frame of the top's document showing the host's, its `allow` as given. */
 function framed(host: DomHost, allow: string | null): void {
-  const frame = new Element('iframe', allow === null ? {} : { allow });
-  const top = new Document([frame]);
-  frame.parent = top;
+  // a frame of the page, whose `src` is where the frame's document is from:
+  // `allow` with no allowlist is `'src'`
+  const frame = new Element(
+    'iframe',
+    allow === null ? { src: host.url } : { src: host.url, allow },
+  );
+  const top = new DomHost(
+    new Document([frame]),
+    { handle: {}, log() {} } as unknown as HostSeams,
+    PAGE,
+    host.shared,
+  );
+  frame.parent = top.document;
   host.shared.frames.set(frame, host.document);
   host.shared.frameOf.set(host.document, frame);
 }
