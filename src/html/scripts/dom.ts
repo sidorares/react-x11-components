@@ -27673,6 +27673,20 @@ export function installDom(
      *  is none such. */
     setSinkId(id: Any): Promise<void> {
       const sink = str(id);
+      // a document `speaker-selection` is not allowed in chooses no output
+      // (Audio Output Devices API 2), and the output it plays on already
+      // is chosen as it is asked: both settled at once
+      if (call('featureAllowed', 'speaker-selection') === false) {
+        return Promise.reject(
+          new DOMException(
+            "Failed to execute 'setSinkId' on 'HTMLMediaElement': Access to the feature \"speaker-selection\" is disallowed by permissions policy.",
+            'NotAllowedError',
+          ),
+        );
+      }
+      if (sink === (mediaSinks.get(this) ?? '')) {
+        return Promise.resolve(undefined);
+      }
       if (!streamsOf) {
         return Promise.reject(
           new DOMException('There is no such device.', 'NotFoundError'),
@@ -45839,6 +45853,10 @@ export function installDom(
     'originAgentCluster',
     // a video track's frames and stills (MediaStream Image Capture)
     'ImageCapture',
+    // what a page says it plays (Media Session)
+    'MediaSession',
+    'MediaMetadata',
+    'ChapterInformation',
     // where a media element would play on another device
     'RemotePlayback',
     // a media element's tracks (`text-tracks.ts`)
@@ -45993,7 +46011,51 @@ export function installDom(
     'SharedWorker',
     // a window's 2d context: a worker draws through an `OffscreenCanvas`'s
     'CanvasRenderingContext2D',
+    // and the rest of `Window`'s own members and of what only a window has
+    // (`[Exposed=Window]`): a worker has no viewport, no screen, no
+    // selection and no markup to parse or serialize (WPT's
+    // `unexpected-self-properties`, `unexpected-global-properties`)
+    'stop',
+    'getSelection',
+    'closed',
+    'event',
+    'status',
+    'length',
+    'innerWidth',
+    'innerHeight',
+    'outerWidth',
+    'outerHeight',
+    'pageXOffset',
+    'pageYOffset',
+    'scrollX',
+    'scrollY',
+    'screen',
+    'screenLeft',
+    'screenTop',
+    'screenX',
+    'screenY',
+    'devicePixelRatio',
+    'DOMParser',
+    'XMLSerializer',
+    'XPathEvaluator',
+    'XPathExpression',
+    'XPathResult',
+    'Image',
+    'Option',
   ]);
+  /** The `on…` handlers of a worker's global (HTML 10.2.1.1-10.2.1.3):
+   *  what a window has besides is a window's alone, and a shared worker's
+   *  global has no `onmessage`, which WPT's `multiple-workers/001` reads
+   *  to tell the two apart. A service worker's own are its registry's
+   *  (`SW.become`). */
+  const WORKER_HANDLERS = [
+    'error',
+    'languagechange',
+    'offline',
+    'online',
+    'rejectionhandled',
+    'unhandledrejection',
+  ];
 
   // File API's operations of `URL`'s, enumerable as Web IDL has them
   for (const name of ['createObjectURL', 'revokeObjectURL']) {
@@ -64444,6 +64506,399 @@ export function installDom(
     placeMediaCapabilities();
   }
 
+  // --- Media Session --------------------------------------------------------------
+  //
+  // `navigator.mediaSession` (Media Session): what a page says it plays — its
+  // metadata, its playback state, its position — and the actions it would
+  // handle. A window's alone (`WINDOW_ONLY`). Nothing here shows any of it:
+  // no platform's now-playing panel is told, and no action is ever asked of a
+  // handler, so what a page sets is kept for it to read back, and a page that
+  // offers a media key's actions offers them to nobody.
+  {
+    const MEDIA_ACTIONS = new Set([
+      'play',
+      'pause',
+      'seekbackward',
+      'seekforward',
+      'previoustrack',
+      'nexttrack',
+      'skipad',
+      'stop',
+      'seekto',
+      'togglemicrophone',
+      'togglecamera',
+      'togglescreenshare',
+      'hangup',
+      'previousslide',
+      'nextslide',
+      'enterpictureinpicture',
+      'voiceactivity',
+    ]);
+    const PLAYBACK_STATES = new Set(['none', 'paused', 'playing']);
+    const isObject = (v: Any): boolean =>
+      v !== null && (typeof v === 'object' || typeof v === 'function');
+    /** A dictionary's value (Web IDL 3.2.18): undefined and null are an
+     *  empty one, anything else not an object a `TypeError`. */
+    const dictionary = (v: Any, what: string, type: string): Any => {
+      if (v === undefined || v === null) return {};
+      if (!isObject(v)) {
+        throw new TypeError(
+          `${what}: The provided value is not of type '${type}'.`,
+        );
+      }
+      return v;
+    };
+    /** A sequence's items (Web IDL 3.2.19), read through its iterator. */
+    const sequence = (v: Any, what: string): Any[] => {
+      if (!isObject(v) || typeof v[Symbol.iterator] !== 'function') {
+        throw new TypeError(
+          `${what}: The provided value cannot be converted to a sequence.`,
+        );
+      }
+      const items: Any[] = [];
+      for (const item of v) items.push(item);
+      return items;
+    };
+    /** A `double`, which is finite. */
+    const finiteDouble = (v: Any, what: string): number => {
+      const n = +v;
+      if (n !== n || n === 1 / 0 || n === -1 / 0) {
+        throw new TypeError(
+          `${what}: The provided double value is non-finite.`,
+        );
+      }
+      return n;
+    };
+    /** "Convert artwork input" (Media Session 5.2): each image a frozen
+     *  `{ src, sizes, type }`, its `src` parsed against the realm's base
+     *  URL in UTF-8, the whole a frozen array; any image that will not
+     *  parse is a `TypeError`. */
+    const convertArtwork = (input: Any[], what: string): Any => {
+      const out: Any[] = [];
+      for (const entry of input) {
+        const image = dictionary(entry, what, 'MediaImage');
+        // a dictionary's members are read in order of their names
+        const sizes = image.sizes === undefined ? '' : str(image.sizes);
+        if (image.src === undefined) {
+          throw new TypeError(
+            `${what}: Failed to read the 'src' property from 'MediaImage': Required member is undefined.`,
+          );
+        }
+        const src = usv(image.src);
+        const type = image.type === undefined ? '' : str(image.type);
+        let href: string;
+        try {
+          href = new URL(src, str(document.baseURI)).href;
+        } catch {
+          throw new TypeError(
+            `${what}: '${src}' can't be resolved to a valid URL.`,
+          );
+        }
+        out.push(Object.freeze({ src: href, sizes, type }));
+      }
+      return Object.freeze(out);
+    };
+
+    interface ChapterState {
+      title: string;
+      startTime: number;
+      artwork: Any;
+    }
+    const CHAPTERS = new WeakMap<object, ChapterState>();
+    let makingChapter = false;
+    class ChapterInformation {
+      constructor() {
+        if (!makingChapter) throw new TypeError('Illegal constructor');
+      }
+      get title(): string {
+        return CHAPTERS.get(this)!.title;
+      }
+      get startTime(): number {
+        return CHAPTERS.get(this)!.startTime;
+      }
+      get artwork(): Any {
+        return CHAPTERS.get(this)!.artwork;
+      }
+    }
+    const chapterOf = (init: Any, what: string): Any => {
+      const d = dictionary(init, what, 'ChapterInformationInit');
+      const artwork = convertArtwork(
+        d.artwork === undefined ? [] : sequence(d.artwork, what),
+        what,
+      );
+      const startTime =
+        d.startTime === undefined ? 0 : finiteDouble(d.startTime, what);
+      const title = d.title === undefined ? '' : str(d.title);
+      makingChapter = true;
+      let chapter: Any;
+      try {
+        chapter = new ChapterInformation();
+      } finally {
+        makingChapter = false;
+      }
+      CHAPTERS.set(chapter, { title, startTime, artwork });
+      return Object.freeze(chapter);
+    };
+
+    interface MetadataState {
+      title: string;
+      artist: string;
+      album: string;
+      artwork: Any;
+      chapterInfo: Any;
+    }
+    const METADATA = new WeakMap<object, MetadataState>();
+    class MediaMetadata {
+      constructor() {
+        // `optional MediaMetadataInit init = {}`, so its length is 0
+        const init = arguments[0];
+        const what = "Failed to construct 'MediaMetadata'";
+        const d = dictionary(init, what, 'MediaMetadataInit');
+        const album = d.album === undefined ? '' : str(d.album);
+        const artist = d.artist === undefined ? '' : str(d.artist);
+        const artworkInput =
+          d.artwork === undefined ? [] : sequence(d.artwork, what);
+        const chapterInput =
+          d.chapterInfo === undefined ? [] : sequence(d.chapterInfo, what);
+        const title = d.title === undefined ? '' : str(d.title);
+        const artwork = convertArtwork(artworkInput, what);
+        const chapterInfo = Object.freeze(
+          chapterInput.map((c) => chapterOf(c, what)),
+        );
+        METADATA.set(this, { title, artist, album, artwork, chapterInfo });
+      }
+      get title(): string {
+        return METADATA.get(this)!.title;
+      }
+      set title(v: Any) {
+        METADATA.get(this)!.title = str(v);
+      }
+      get artist(): string {
+        return METADATA.get(this)!.artist;
+      }
+      set artist(v: Any) {
+        METADATA.get(this)!.artist = str(v);
+      }
+      get album(): string {
+        return METADATA.get(this)!.album;
+      }
+      set album(v: Any) {
+        METADATA.get(this)!.album = str(v);
+      }
+      get artwork(): Any {
+        return METADATA.get(this)!.artwork;
+      }
+      set artwork(v: Any) {
+        const what = "Failed to set the 'artwork' property on 'MediaMetadata'";
+        const items = sequence(v, what);
+        for (const item of items) {
+          if (!isObject(item)) {
+            throw new TypeError(
+              `${what}: The provided value is not of type 'object'.`,
+            );
+          }
+        }
+        METADATA.get(this)!.artwork = convertArtwork(items, what);
+      }
+      get chapterInfo(): Any {
+        return METADATA.get(this)!.chapterInfo;
+      }
+    }
+
+    interface SessionState {
+      metadata: Any;
+      playbackState: string;
+      handlers: Map<string, Any>;
+      position: {
+        duration: number;
+        position: number;
+        playbackRate: number;
+      } | null;
+    }
+    const SESSIONS = new WeakMap<object, SessionState>();
+    let makingSession = false;
+    class MediaSession {
+      constructor() {
+        if (!makingSession) throw new TypeError('Illegal constructor');
+      }
+      get metadata(): Any {
+        return SESSIONS.get(this)!.metadata;
+      }
+      set metadata(v: Any) {
+        if (v !== null && v !== undefined && !METADATA.has(v)) {
+          throw new TypeError(
+            "Failed to set the 'metadata' property on 'MediaSession': The provided value is not of type 'MediaMetadata'.",
+          );
+        }
+        SESSIONS.get(this)!.metadata = v ?? null;
+      }
+      get playbackState(): string {
+        return SESSIONS.get(this)!.playbackState;
+      }
+      set playbackState(v: Any) {
+        // an enumeration's attribute takes no value it does not name, and
+        // throws for none (Web IDL 3.2.20)
+        const state = str(v);
+        if (PLAYBACK_STATES.has(state)) {
+          SESSIONS.get(this)!.playbackState = state;
+        }
+      }
+      setActionHandler(action: Any, handler: Any): void {
+        const session = SESSIONS.get(this);
+        const what = "Failed to execute 'setActionHandler' on 'MediaSession'";
+        if (!session) throw new TypeError(`${what}: Illegal invocation`);
+        if (arguments.length < 2) {
+          throw new TypeError(
+            `${what}: 2 arguments required, but only ${arguments.length} present.`,
+          );
+        }
+        const name = str(action);
+        if (!MEDIA_ACTIONS.has(name)) {
+          throw new TypeError(
+            `${what}: The provided value '${name}' is not a valid enum value of type MediaSessionAction.`,
+          );
+        }
+        if (handler === null || handler === undefined) {
+          session.handlers.delete(name);
+          return;
+        }
+        if (typeof handler !== 'function') {
+          throw new TypeError(
+            `${what}: The callback provided as parameter 2 is not a function.`,
+          );
+        }
+        session.handlers.set(name, handler);
+      }
+      setPositionState(): void {
+        // `optional MediaPositionState state = {}`, so its length is 0
+        const state = arguments[0];
+        const session = SESSIONS.get(this);
+        const what = "Failed to execute 'setPositionState' on 'MediaSession'";
+        if (!session) throw new TypeError(`${what}: Illegal invocation`);
+        const d = dictionary(state, what, 'MediaPositionState');
+        // members in order of their names; `duration` is an unrestricted
+        // double, the others finite
+        const duration = d.duration === undefined ? undefined : +d.duration;
+        const playbackRate =
+          d.playbackRate === undefined
+            ? undefined
+            : finiteDouble(d.playbackRate, what);
+        const position =
+          d.position === undefined ? undefined : finiteDouble(d.position, what);
+        if (
+          duration === undefined &&
+          playbackRate === undefined &&
+          position === undefined
+        ) {
+          session.position = null;
+          return;
+        }
+        if (duration === undefined) {
+          throw new TypeError(`${what}: The duration must be provided.`);
+        }
+        if (duration < 0) {
+          throw new TypeError(
+            `${what}: The provided duration cannot be less than zero.`,
+          );
+        }
+        const at = position ?? 0;
+        if (at < 0) {
+          throw new TypeError(
+            `${what}: The provided position cannot be less than zero.`,
+          );
+        }
+        if (at > duration) {
+          throw new TypeError(
+            `${what}: The provided position cannot be greater than the duration.`,
+          );
+        }
+        const rate = playbackRate ?? 1;
+        if (rate === 0) {
+          throw new TypeError(
+            `${what}: The provided playbackRate cannot be equal to zero.`,
+          );
+        }
+        session.position = { duration, position: at, playbackRate: rate };
+      }
+      setMicrophoneActive(active: Any): Promise<void> {
+        return activeState(this, 'setMicrophoneActive', arguments.length);
+      }
+      setCameraActive(active: Any): Promise<void> {
+        return activeState(this, 'setCameraActive', arguments.length);
+      }
+      setScreenshareActive(active: Any): Promise<void> {
+        return activeState(this, 'setScreenshareActive', arguments.length);
+      }
+    }
+    /** What a call says of its microphone, its camera or its screen share,
+     *  which nothing here shows: settled at once. */
+    const activeState = (
+      session: Any,
+      method: string,
+      count: number,
+    ): Promise<void> => {
+      const what = `Failed to execute '${method}' on 'MediaSession'`;
+      if (!SESSIONS.has(session)) {
+        return Promise.reject(new TypeError(`${what}: Illegal invocation`));
+      }
+      if (count < 1) {
+        return Promise.reject(
+          new TypeError(`${what}: 1 argument required, but only 0 present.`),
+        );
+      }
+      return Promise.resolve(undefined);
+    };
+    for (const Kind of [MediaSession, MediaMetadata, ChapterInformation]) {
+      idlAttributes(Kind);
+      Object.defineProperty(Kind.prototype, Symbol.toStringTag, {
+        value: Kind.name,
+        configurable: true,
+      });
+      for (const key of Object.getOwnPropertyNames(Kind.prototype)) {
+        if (key === 'constructor') continue;
+        const d = Object.getOwnPropertyDescriptor(Kind.prototype, key)!;
+        if ('value' in d) {
+          Object.defineProperty(Kind.prototype, key, {
+            ...d,
+            enumerable: true,
+          });
+        }
+      }
+      define(Kind.name, Kind);
+      markNative(Kind);
+    }
+    const sessions = new WeakMap<object, Any>();
+    const get = function (this: Any) {
+      if (!NAVIGATOR_DOCS.has(this)) throw new TypeError('Illegal invocation');
+      let session = sessions.get(this);
+      if (!session) {
+        makingSession = true;
+        try {
+          session = new MediaSession();
+        } finally {
+          makingSession = false;
+        }
+        SESSIONS.set(session, {
+          metadata: null,
+          playbackState: 'none',
+          handlers: new Map(),
+          position: null,
+        });
+        sessions.set(this, session);
+      }
+      return session;
+    };
+    Object.defineProperty(get, 'name', { value: 'get mediaSession' });
+    // one a navigator (`[SameObject]`), on the window's navigator's
+    // interface; a worker's loses it with the rest of a window's
+    const proto = Object.getPrototypeOf(navigator);
+    Object.defineProperty(
+      proto === Object.prototype ? navigator : proto,
+      'mediaSession',
+      { get, enumerable: true, configurable: true },
+    );
+  }
+
   // --- text tracks ---------------------------------------------------------------
   //
   // A media element's text tracks and their cues (`text-tracks.ts`): state a
@@ -64524,6 +64979,15 @@ export function installDom(
       host: call,
       DOMException,
       base: () => String(call('base', 0)),
+      // a port whose other end is a worklet scope's, across the host: what
+      // it posts is cloned here, as any port's is, then handed over
+      port: (post: (data: Any) => void) => {
+        const port = madePort();
+        port._other = { _deliver: (data: Any) => post(data), _closed: false };
+        return port;
+      },
+      serialize: (value: Any) => serializeClone(value),
+      deserialize: (text: string) => deserializeClone(text),
     });
     define('Worklet', worklets.interfaces.Worklet);
     define('AudioWorklet', worklets.interfaces.AudioWorklet);
@@ -64642,6 +65106,14 @@ export function installDom(
         !!worklets?.registered(worklet, name),
       workletParams: (worklet: Any, name: string) =>
         worklets?.params(worklet, name) ?? [],
+      workletProcessor: (
+        worklet: Any,
+        name: string,
+        options: Any,
+        frame: number,
+        failed: (message: string) => void,
+      ) => worklets?.processor(worklet, name, options, frame, failed) ?? null,
+      ErrorEvent,
       serialize: (value: Any) => serializeClone(value),
       MessageChannel,
       owner: () => constructingIn,
@@ -66422,14 +66894,72 @@ export function installDom(
         delete performanceProto[name];
       }
     }
-    // and what it inherits is no window's, but still `EventTarget`'s
-    for (let o: Any = G; o; o = Object.getPrototypeOf(o)) {
-      if (Object.getPrototypeOf(o) === Window.prototype) {
-        // the runtime's own, since the page's refuses (`setPrototypeOwn`)
-        setPrototypeOwn(o, EventTarget.prototype);
-        break;
+    // and no `on…` of a window's but its own (`WORKER_HANDLERS`)
+    const handlersKept = new Set(WORKER_HANDLERS);
+    if (!shared) {
+      handlersKept.add('message');
+      handlersKept.add('messageerror');
+    }
+    for (const type of windowHandlerTypes) {
+      if (!handlersKept.has(type)) {
+        try {
+          delete (G as Any)[`on${type.toLowerCase()}`];
+        } catch {}
       }
     }
+    // a service worker has no `XMLHttpRequest` and makes no blob URL
+    // (`[Exposed=(Window,DedicatedWorker,SharedWorker)]`): WPT's
+    // `interface-requirements-sw`
+    if (service) {
+      for (const key of [
+        'XMLHttpRequest',
+        'XMLHttpRequestEventTarget',
+        'XMLHttpRequestUpload',
+      ]) {
+        try {
+          delete (G as Any)[key];
+        } catch {}
+      }
+      delete (URL as Any).createObjectURL;
+      delete (URL as Any).revokeObjectURL;
+    }
+    // and what it inherits is no window's: its own interface's prototype,
+    // then `WorkerGlobalScope`'s, then `EventTarget`'s (HTML 10.2.1), so
+    // that `self.constructor` is its interface and the chain is as long as
+    // a browser's (WPT's `immutable-prototype-serviceworker`)
+    const scopeInterface = (label: string, parent: Any): Any => {
+      const fn: Any = {
+        [label]: function () {
+          throw new TypeError('Illegal constructor');
+        },
+      }[label];
+      const proto = Object.create(parent.prototype, {
+        constructor: { value: fn, writable: true, configurable: true },
+        [Symbol.toStringTag]: { value: label, configurable: true },
+      });
+      Object.defineProperty(fn, 'prototype', {
+        value: proto,
+        writable: false,
+        enumerable: false,
+        configurable: false,
+      });
+      setPrototypeOwn(fn, parent);
+      markNative(fn);
+      return fn;
+    };
+    const WorkerGlobalScope = scopeInterface('WorkerGlobalScope', EventTarget);
+    const GlobalScope = scopeInterface(
+      shared
+        ? 'SharedWorkerGlobalScope'
+        : service
+          ? 'ServiceWorkerGlobalScope'
+          : 'DedicatedWorkerGlobalScope',
+      WorkerGlobalScope,
+    );
+    // straight from the global, the window's named properties left out with
+    // the window's (a worker's global has none, HTML 7.2.2.3): the runtime's
+    // own, since the page's refuses (`setPrototypeOwn`)
+    setPrototypeOwn(G, GlobalScope.prototype);
     const here = new URL(str(url));
     // `WorkerLocation` (HTML 10.3.4), an interface of its own: its
     // attributes on its prototype, read from the worker's address, and
@@ -66561,6 +67091,8 @@ export function installDom(
       delete G.CookieChangeEvent;
       // a window's alone (`[Exposed=Window]`, Beacon 3.1)
       delete was.sendBeacon;
+      // and its media session (`[Exposed=Window]`, Media Session)
+      delete was.mediaSession;
       const WorkerNavigator = function WorkerNavigator() {
         throw new TypeError('Illegal constructor');
       } as Any;
@@ -66609,17 +67141,8 @@ export function installDom(
         define(n, value);
       }
     }
-    const scope = (label: string): Any => {
-      const fn: Any = function () {
-        throw new TypeError('Illegal constructor');
-      };
-      Object.defineProperty(fn, 'name', { value: label });
-      Object.defineProperty(fn, Symbol.hasInstance, {
-        value: (v: Any) => v === G,
-      });
-      return fn;
-    };
-    define('WorkerGlobalScope', scope('WorkerGlobalScope'));
+    define('WorkerGlobalScope', WorkerGlobalScope);
+    define(GlobalScope.name, GlobalScope);
     // and its class string is its own, where the window's was left: a
     // page's `globalThis.toString()` says which global it runs in (WPT's
     // Trusted Types tests name their sinks by it)
@@ -66631,7 +67154,14 @@ export function installDom(
           : 'DedicatedWorkerGlobalScope',
       configurable: true,
     });
-    define('name', str(name));
+    // `[Replaceable]`, and so an own data property of the global a page may
+    // write over (WPT's `name-property`)
+    Object.defineProperty(G, 'name', {
+      value: str(name),
+      writable: true,
+      enumerable: true,
+      configurable: true,
+    });
     // a window's alone: it asks the user, who is not in a worker
     delete (NOTE.Notification as Any).requestPermission;
     if (shared) {
@@ -66641,7 +67171,6 @@ export function installDom(
       try {
         delete (G as Any).postMessage;
       } catch {}
-      define('SharedWorkerGlobalScope', scope('SharedWorkerGlobalScope'));
       Object.defineProperty(G, 'onconnect', {
         get: () => windowTarget._handlers?.connect ?? null,
         set: (fn: Any) => {
@@ -66661,7 +67190,6 @@ export function installDom(
       } catch {}
       SW.become(service);
     } else {
-      define('DedicatedWorkerGlobalScope', scope('DedicatedWorkerGlobalScope'));
       // a transform its window made is heard here (WebRTC Encoded
       // Transform, 4.1)
       if (encodedOf) {
@@ -68366,6 +68894,19 @@ export function installDom(
   entry('__workletAdded', () => {
     const [ask, status, names] = input();
     worklets?.added(Number(ask), str(status), str(names));
+    return null;
+  });
+  // what a worklet's scope posted to its ports, what it has registered, and
+  // a processor whose constructor threw (`worklets.ts`'s `messages`)
+  entry('__workletMessages', () => {
+    const [scope, posted, names, failed, message] = input();
+    worklets?.messages(
+      Number(scope),
+      str(posted),
+      str(names),
+      Number(failed),
+      str(message),
+    );
     return null;
   });
   // a violation of the document's Content Security Policy (CSP 3, 5.3): at

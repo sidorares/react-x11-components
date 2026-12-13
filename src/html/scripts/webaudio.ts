@@ -76,6 +76,19 @@ export interface WebAudioDeps {
   /** A value serialized as a message is, a `DataCloneError` for what may
    *  not be (`dom.ts`'s `serializeClone`). */
   serialize?(value: unknown): string;
+  /** A processor made for a node in its worklet's scope, with its options
+   *  serialized and the context's frame: the node's end of the port the
+   *  processor has, and `failed` called where its constructor throws
+   *  (`worklets.ts`). */
+  workletProcessor?(
+    worklet: unknown,
+    name: string,
+    options: string,
+    frame: number,
+    failed: (message: string) => void,
+  ): unknown;
+  /** The page's `ErrorEvent`, which a `processorerror` is. */
+  ErrorEvent?: unknown;
   /** The page's `MessageChannel`, whose port an `AudioWorkletNode` has. */
   MessageChannel?: unknown;
   /** The frame's document a frame window's own constructor is making a
@@ -109,8 +122,21 @@ export function installWebAudio(deps: WebAudioDeps): Record<string, unknown> {
   const stringify: Any = JSON.stringify;
   const F32: Any = Float32Array;
   const U8: Any = Uint8Array;
-  const { floor, ceil, round, max, min, exp, pow, abs, cos, sin, log10, PI } =
-    Math;
+  const {
+    floor,
+    ceil,
+    round,
+    max,
+    min,
+    exp,
+    pow,
+    abs,
+    cos,
+    sin,
+    log10,
+    PI,
+    fround,
+  } = Math;
   const TOKEN = Object.freeze(Object.create(null));
   /** The largest finite float, which an unbounded parameter is held to. */
   const FLT_MAX = 3.4028234663852886e38;
@@ -186,6 +212,16 @@ export function installWebAudio(deps: WebAudioDeps): Record<string, unknown> {
       throw typeError(`The provided ${what} is non-finite.`);
     }
     return n;
+  };
+  /** A Web IDL `float`: a finite number, rounded to single precision, and
+   *  a `TypeError` where it rounds past the largest float (Web IDL 3.2.5),
+   *  as `2 * FLT_MAX` does. */
+  const float = (v: Any, what = 'float value'): number => {
+    const f = fround(finite(v, what));
+    if (f === 1 / 0 || f === -1 / 0) {
+      throw typeError(`The provided ${what} is outside the range of a float.`);
+    }
+    return f;
   };
   const enumOf = (v: Any, values: string[], what: string): string => {
     const s = String(v);
@@ -344,11 +380,11 @@ export function installWebAudio(deps: WebAudioDeps): Record<string, unknown> {
     }
     get value(): number {
       const p = slotOf(this, 'param');
-      return valueAt(p, timeOf(p.owner.context));
+      return fround(valueAt(p, timeOf(p.owner.context)));
     }
     set value(v: Any) {
       const p = slotOf(this, 'param');
-      const n = finite(v, 'float value');
+      const n = float(v);
       p.intrinsic = n;
       // as setValueAtTime(value, currentTime) (Web Audio 1.6.2)
       const t = timeOf(p.owner.context);
@@ -357,14 +393,16 @@ export function installWebAudio(deps: WebAudioDeps): Record<string, unknown> {
       );
       insertEvent(p, { kind: 'set', time: t, value: n });
     }
+    // each a `float` (Web Audio 1, 1.6.1), as what it is made with is a
+    // number another interface works out, a biquad's `gain` range among them
     get defaultValue(): number {
-      return slotOf(this, 'param').defaultValue;
+      return fround(slotOf(this, 'param').defaultValue);
     }
     get minValue(): number {
-      return slotOf(this, 'param').minValue;
+      return fround(slotOf(this, 'param').minValue);
     }
     get maxValue(): number {
-      return slotOf(this, 'param').maxValue;
+      return fround(slotOf(this, 'param').maxValue);
     }
     get automationRate(): string {
       return slotOf(this, 'param').rate;
@@ -382,7 +420,7 @@ export function installWebAudio(deps: WebAudioDeps): Record<string, unknown> {
     }
     setValueAtTime(value: Any, startTime: Any): Any {
       const p = slotOf(this, 'param');
-      const v = finite(value, 'float value');
+      const v = float(value);
       const t = finite(startTime, 'double value');
       if (t < 0) throw rangeError('startTime must not be negative.');
       insertEvent(p, { kind: 'set', time: t, value: v });
@@ -390,7 +428,7 @@ export function installWebAudio(deps: WebAudioDeps): Record<string, unknown> {
     }
     linearRampToValueAtTime(value: Any, endTime: Any): Any {
       const p = slotOf(this, 'param');
-      const v = finite(value, 'float value');
+      const v = float(value);
       const t = finite(endTime, 'double value');
       if (t < 0) throw rangeError('endTime must not be negative.');
       insertEvent(p, { kind: 'linear', time: t, value: v });
@@ -398,7 +436,7 @@ export function installWebAudio(deps: WebAudioDeps): Record<string, unknown> {
     }
     exponentialRampToValueAtTime(value: Any, endTime: Any): Any {
       const p = slotOf(this, 'param');
-      const v = finite(value, 'float value');
+      const v = float(value);
       const t = finite(endTime, 'double value');
       if (v === 0) throw rangeError('An exponential ramp cannot reach 0.');
       if (t < 0) throw rangeError('endTime must not be negative.');
@@ -407,9 +445,9 @@ export function installWebAudio(deps: WebAudioDeps): Record<string, unknown> {
     }
     setTargetAtTime(target: Any, startTime: Any, timeConstant: Any): Any {
       const p = slotOf(this, 'param');
-      const v = finite(target, 'float value');
+      const v = float(target);
       const t = finite(startTime, 'double value');
-      const k = finite(timeConstant, 'float value');
+      const k = float(timeConstant);
       if (t < 0) throw rangeError('startTime must not be negative.');
       if (k < 0) throw rangeError('timeConstant must not be negative.');
       insertEvent(p, { kind: 'target', time: t, value: v, timeConstant: k });
@@ -420,7 +458,7 @@ export function installWebAudio(deps: WebAudioDeps): Record<string, unknown> {
       if (!values || typeof values[Symbol.iterator] !== 'function') {
         throw typeError('The provided values are not a sequence.');
       }
-      const curve = [...values].map((x: Any) => finite(x, 'float value'));
+      const curve = [...values].map((x: Any) => float(x));
       const t = finite(startTime, 'double value');
       const d = finite(duration, 'double value');
       if (curve.length < 2) {
@@ -878,13 +916,13 @@ export function installWebAudio(deps: WebAudioDeps): Record<string, unknown> {
       });
       n.frequency = param(
         n,
-        o.frequency === undefined ? 440 : finite(o.frequency, 'float value'),
+        o.frequency === undefined ? 440 : float(o.frequency),
         -nyquist,
         nyquist,
       );
       n.detune = param(
         n,
-        o.detune === undefined ? 0 : finite(o.detune, 'float value'),
+        o.detune === undefined ? 0 : float(o.detune),
         -153600,
         153600,
       );
@@ -940,10 +978,7 @@ export function installWebAudio(deps: WebAudioDeps): Record<string, unknown> {
         ...scheduledExtra(),
         constant: true,
       });
-      n.offset = param(
-        n,
-        o.offset === undefined ? 1 : finite(o.offset, 'float value'),
-      );
+      n.offset = param(n, o.offset === undefined ? 1 : float(o.offset));
     }
     get offset(): Any {
       return slotOf(this, 'constant').offset;
@@ -970,9 +1005,7 @@ export function installWebAudio(deps: WebAudioDeps): Record<string, unknown> {
       });
       n.playbackRate = param(
         n,
-        o.playbackRate === undefined
-          ? 1
-          : finite(o.playbackRate, 'float value'),
+        o.playbackRate === undefined ? 1 : float(o.playbackRate),
         -FLT_MAX,
         FLT_MAX,
         'k-rate',
@@ -980,7 +1013,7 @@ export function installWebAudio(deps: WebAudioDeps): Record<string, unknown> {
       );
       n.detune = param(
         n,
-        o.detune === undefined ? 0 : finite(o.detune, 'float value'),
+        o.detune === undefined ? 0 : float(o.detune),
         -FLT_MAX,
         FLT_MAX,
         'k-rate',
@@ -1063,10 +1096,7 @@ export function installWebAudio(deps: WebAudioDeps): Record<string, unknown> {
       const c = contextOf(context, 'GainNode');
       const o = dict(options, 'GainOptions');
       const n = makeNode(this, c, SHAPE(1, 1), { gainNode: true });
-      n.gain = param(
-        n,
-        o.gain === undefined ? 1 : finite(o.gain, 'float value'),
-      );
+      n.gain = param(n, o.gain === undefined ? 1 : float(o.gain));
       channelOptions(this, o);
     }
     get gain(): Any {
@@ -1092,7 +1122,7 @@ export function installWebAudio(deps: WebAudioDeps): Record<string, unknown> {
       const n = makeNode(this, c, SHAPE(1, 1), { delayNode: true });
       n.delayTime = param(
         n,
-        o.delayTime === undefined ? 0 : finite(o.delayTime, 'float value'),
+        o.delayTime === undefined ? 0 : float(o.delayTime),
         0,
         maxDelay,
       );
@@ -1129,22 +1159,23 @@ export function installWebAudio(deps: WebAudioDeps): Record<string, unknown> {
       });
       n.frequency = param(
         n,
-        o.frequency === undefined ? 350 : finite(o.frequency, 'float value'),
+        o.frequency === undefined ? 350 : float(o.frequency),
         0,
         nyquist,
       );
       n.detune = param(
         n,
-        o.detune === undefined ? 0 : finite(o.detune, 'float value'),
+        o.detune === undefined ? 0 : float(o.detune),
         -153600,
         153600,
       );
-      n.Q = param(n, o.Q === undefined ? 1 : finite(o.Q, 'float value'));
+      n.Q = param(n, o.Q === undefined ? 1 : float(o.Q));
       n.gain = param(
         n,
-        o.gain === undefined ? 0 : finite(o.gain, 'float value'),
+        o.gain === undefined ? 0 : float(o.gain),
         -FLT_MAX,
-        1541,
+        // 40 log10 of the largest float, in floats (Web Audio 1, 1.13.2)
+        40 * fround(log10(FLT_MAX)),
       );
       channelOptions(this, o);
     }
@@ -1475,7 +1506,7 @@ export function installWebAudio(deps: WebAudioDeps): Record<string, unknown> {
         { compressor: true },
       );
       const opt = (k: string, d: number) =>
-        o[k] === undefined ? d : finite(o[k], 'float value');
+        o[k] === undefined ? d : float(o[k]);
       n.threshold = param(n, opt('threshold', -24), -100, 0, 'k-rate', true);
       n.knee = param(n, opt('knee', 30), 0, 40, 'k-rate', true);
       n.ratio = param(n, opt('ratio', 12), 1, 20, 'k-rate', true);
@@ -1516,12 +1547,7 @@ export function installWebAudio(deps: WebAudioDeps): Record<string, unknown> {
         SHAPE(1, 1, 2, 'clamped-max', CLAMPED_TO_STEREO),
         { stereo: true },
       );
-      n.pan = param(
-        n,
-        o.pan === undefined ? 0 : finite(o.pan, 'float value'),
-        -1,
-        1,
-      );
+      n.pan = param(n, o.pan === undefined ? 0 : float(o.pan), -1, 1);
       channelOptions(this, o);
     }
     get pan(): Any {
@@ -1565,7 +1591,7 @@ export function installWebAudio(deps: WebAudioDeps): Record<string, unknown> {
         },
       );
       const opt = (k: string, d: number) =>
-        o[k] === undefined ? d : finite(o[k], 'float value');
+        o[k] === undefined ? d : float(o[k]);
       for (const [k, d] of [
         ['positionX', 0],
         ['positionY', 0],
@@ -1682,17 +1708,21 @@ export function installWebAudio(deps: WebAudioDeps): Record<string, unknown> {
         );
       slotOf(this, 'panner').coneOuterGain = d;
     }
+    // its arguments `float`s, each converted before any is set
     setPosition(x: Any, y: Any, z: Any): void {
       const n = slotOf(this, 'panner');
-      this.positionX.value = x;
-      this.positionY.value = y;
-      this.positionZ.value = z;
+      const at = [float(x), float(y), float(z)];
+      this.positionX.value = at[0];
+      this.positionY.value = at[1];
+      this.positionZ.value = at[2];
       graphChanged(n.context);
     }
     setOrientation(x: Any, y: Any, z: Any): void {
-      this.orientationX.value = x;
-      this.orientationY.value = y;
-      this.orientationZ.value = z;
+      slotOf(this, 'panner');
+      const to = [float(x), float(y), float(z)];
+      this.orientationX.value = to[0];
+      this.orientationY.value = to[1];
+      this.orientationZ.value = to[2];
     }
   }
 
@@ -2127,7 +2157,7 @@ export function installWebAudio(deps: WebAudioDeps): Record<string, unknown> {
       const channels =
         o.numberOfChannels === undefined ? 1 : +o.numberOfChannels >>> 0;
       const length = +o.length >>> 0;
-      const rate = finite(o.sampleRate, 'float value');
+      const rate = float(o.sampleRate);
       if (channels < 1 || channels > 32) {
         throw domError(
           'numberOfChannels must be from 1 to 32.',
@@ -2211,9 +2241,7 @@ export function installWebAudio(deps: WebAudioDeps): Record<string, unknown> {
       contextOf(context, 'PeriodicWave');
       const o = dict(options, 'PeriodicWaveOptions');
       const read = (v: Any): number[] | null =>
-        v === undefined
-          ? null
-          : [...v].map((x: Any) => finite(x, 'float value'));
+        v === undefined ? null : [...v].map((x: Any) => float(x));
       let real = read(o.real);
       let imag = read(o.imag);
       if (real && imag && real.length !== imag.length) {
@@ -2270,17 +2298,28 @@ export function installWebAudio(deps: WebAudioDeps): Record<string, unknown> {
       return slotOf(this, 'listener').upZ;
     }
     setPosition(x: Any, y: Any, z: Any): void {
-      this.positionX.value = x;
-      this.positionY.value = y;
-      this.positionZ.value = z;
+      slotOf(this, 'listener');
+      const at = [float(x), float(y), float(z)];
+      this.positionX.value = at[0];
+      this.positionY.value = at[1];
+      this.positionZ.value = at[2];
     }
     setOrientation(x: Any, y: Any, z: Any, xUp: Any, yUp: Any, zUp: Any): void {
-      this.forwardX.value = x;
-      this.forwardY.value = y;
-      this.forwardZ.value = z;
-      this.upX.value = xUp;
-      this.upY.value = yUp;
-      this.upZ.value = zUp;
+      slotOf(this, 'listener');
+      const to = [
+        float(x),
+        float(y),
+        float(z),
+        float(xUp),
+        float(yUp),
+        float(zUp),
+      ];
+      this.forwardX.value = to[0];
+      this.forwardY.value = to[1];
+      this.forwardZ.value = to[2];
+      this.upX.value = to[3];
+      this.upY.value = to[4];
+      this.upZ.value = to[5];
     }
   }
 
@@ -2632,14 +2671,56 @@ export function installWebAudio(deps: WebAudioDeps): Record<string, unknown> {
           if (p) p.value = value;
         }
       }
-      // what its processor is to be handed is cloned as it is made, and
-      // what cannot be — shared memory, which no realm here may share — is
-      // its constructor's DataCloneError
-      if (o.processorOptions !== undefined) {
-        n.processorOptions = D.serialize?.(o.processorOptions) ?? null;
+      // what its processor is handed — the options it was given, its
+      // counts filled in (Web Audio 1, 1.32.3.1) — is cloned as it is made,
+      // and what cannot be, shared memory, which no realm here may share,
+      // is its constructor's DataCloneError
+      const handed: Any = { numberOfInputs: inputs, numberOfOutputs: outputs };
+      for (const key of [
+        'channelCount',
+        'channelCountMode',
+        'channelInterpretation',
+        'outputChannelCount',
+        'parameterData',
+        'processorOptions',
+      ]) {
+        if (o[key] !== undefined) handed[key] = o[key];
       }
-      const Channel = D.MessageChannel;
-      n.port = Channel ? new Channel().port1 : null;
+      const handedText = D.serialize?.(handed) ?? null;
+      // its processor, made in its worklet's scope, whose port is the other
+      // end of this one's, and what its constructor throws its
+      // `processorerror` (1.32.4.2)
+      const self = this;
+      n.port =
+        handedText === null
+          ? null
+          : D.workletProcessor?.(
+              c.worklet,
+              processor,
+              handedText,
+              floor(timeOf(c) * c.sampleRate + 0.5),
+              (said: string) => {
+                let init: Any = {};
+                try {
+                  init = JSON.parse(said);
+                } catch {}
+                fire(
+                  self,
+                  D.ErrorEvent
+                    ? new D.ErrorEvent('processorerror', {
+                        message: String(init.message ?? ''),
+                        filename: String(init.filename ?? ''),
+                        lineno: Number(init.lineno) || 0,
+                        colno: Number(init.colno) || 0,
+                      })
+                    : new Event('processorerror'),
+                );
+              },
+            );
+      if (!n.port) {
+        const Channel = D.MessageChannel;
+        n.port = Channel ? new Channel().port1 : null;
+      }
     }
     get port(): Any {
       return slotOf(this, 'workletNode').port;
@@ -2801,10 +2882,7 @@ export function installWebAudio(deps: WebAudioDeps): Record<string, unknown> {
           `The provided value '${String(o.latencyHint)}' is not a valid enum value of type AudioContextLatencyCategory.`,
         );
       }
-      const rate =
-        o.sampleRate === undefined
-          ? 48000
-          : finite(o.sampleRate, 'float value');
+      const rate = o.sampleRate === undefined ? 48000 : float(o.sampleRate);
       if (rate < 3000 || rate > 768000) {
         throw domError(
           'sampleRate must be from 3000 to 768000.',
@@ -2974,7 +3052,7 @@ export function installWebAudio(deps: WebAudioDeps): Record<string, unknown> {
       }
       const count = +channels >>> 0;
       const total = +frames >>> 0;
-      const hz = finite(rate, 'float value');
+      const hz = float(rate);
       if (count < 1 || count > 32) {
         throw domError(
           'numberOfChannels must be from 1 to 32.',

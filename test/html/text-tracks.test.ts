@@ -161,3 +161,107 @@ test("a <track>'s WebVTT file is parsed into cues, and a default track is chosen
   });
   result.unmount();
 });
+
+test("a WebVTT file's regions take their settings, split on ASCII white space", async () => {
+  const vtt = [
+    'WEBVTT',
+    '',
+    'REGION',
+    'id:plain',
+    '',
+    'REGION',
+    'id:all width:32%',
+    'lines:5',
+    'regionanchor:41.125%,20% viewportanchor:31%,84.5%',
+    'scroll:up',
+    '',
+    // a form feed parts settings as a space does
+    'REGION',
+    'id:fed\f\fwidth:10%\flines:7',
+    '',
+    // a vertical tab is no white space, so it is the identifier
+    'REGION',
+    'id:\u000b',
+    'lines:4',
+    '',
+    // an empty value and a colon first say nothing
+    'REGION',
+    'id:bad id: :bar regionanchor:0,0 viewportanchor:101%,1%',
+    'regionanchor:1% lines:x2',
+    '',
+    'REGION',
+    'id:twice width:42%',
+    '',
+    'REGION',
+    'id:twice',
+    'width:67%',
+    '',
+    '00:00.000 --> 00:01.000 region:plain',
+    'a',
+    '',
+    '00:00.000 --> 00:01.000 region:all',
+    'b',
+    '',
+    '00:00.000 --> 00:01.000 region:fed',
+    'c',
+    '',
+    '00:00.000 --> 00:01.000 region:\u000b',
+    'd',
+    '',
+    '00:00.000 --> 00:01.000 region:bad',
+    'e',
+    '',
+    '00:00.000 --> 00:01.000 region:twice',
+    'f',
+    '',
+    '00:00.000 --> 00:01.000 region:',
+    'g',
+  ].join('\n');
+  const logs: string[] = [];
+  const result = await renderX11(
+    h(Html, {
+      source: `<!doctype html><video><track id="t" src="cues.vtt" default></video><script>
+        var t = document.getElementById('t');
+        t.onload = function () {
+          console.log('out ' + JSON.stringify(Array.from(t.track.cues).map(function (c) {
+            var r = c.region;
+            return r && [r.id, r.width, r.lines, r.regionAnchorX, r.regionAnchorY,
+              r.viewportAnchorX, r.viewportAnchorY, r.scroll];
+          })));
+        };
+        t.onerror = function () { console.log('out "error"'); };
+      </script>`,
+      partial: false,
+      baseUrl: PAGE,
+      onResource: () => null,
+      scripts: {
+        log: (level: string, text: string) => void logs.push(text),
+        fetch: async (request: { url: string }) => ({
+          url: request.url,
+          status: request.url.endsWith('cues.vtt') ? 200 : 404,
+          statusText: '',
+          redirected: false,
+          headers: [['content-type', 'text/vtt']] as [string, string][],
+          body: request.url.endsWith('cues.vtt') ? vtt : '',
+        }),
+      },
+    }),
+    FONTS ? { width: 200, height: 120, fonts: FONTS } : { backend: 'mock' },
+  );
+  const end = Date.now() + 5000;
+  while (!logs.some((l) => l.startsWith('out ')) && Date.now() < end) {
+    await act(() => new Promise((r) => setTimeout(r, 10)));
+  }
+  const line = logs.find((l) => l.startsWith('out '));
+  assert.ok(line, `no answer in:\n${logs.join('\n')}`);
+  assert.deepEqual(JSON.parse(line.slice(4)), [
+    ['plain', 100, 3, 0, 100, 0, 100, ''],
+    ['all', 32, 5, 41.125, 20, 31, 84.5, 'up'],
+    ['fed', 10, 7, 0, 100, 0, 100, ''],
+    ['\u000b', 100, 4, 0, 100, 0, 100, ''],
+    ['bad', 100, 3, 0, 100, 0, 100, ''],
+    ['twice', 67, 3, 0, 100, 0, 100, ''],
+    null,
+  ]);
+  result.unmount();
+});

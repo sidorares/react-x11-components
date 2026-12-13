@@ -2050,6 +2050,9 @@ them, and to another peer the host can reach.
   Its first live audio track is heard while it plays, through core's
   `<audio srcObject>` or an `AudioFrames` sink, on the output `setSinkId`
   chose.
+  `setSinkId` of the output an element plays on already resolves at once,
+  and a document the `speaker-selection` feature is not allowed in is
+  refused at once with a `NotAllowedError` (Audio Output Devices API 2).
 - **A stream's `<video>` the document draws through a filter is painted by
   the document.** A player is a sibling over the document, so a video under
   a `filter`, a mask, a clip path or a turn has none, and a file's shows its
@@ -2181,8 +2184,16 @@ them, and to another peer the host can reach.
   registered, with a parameter for each descriptor, its value
   `parameterData`'s, and its `processorOptions` cloned as it is made, so
   shared memory is a `DataCloneError`.
-  It is silent, its `port` a channel's whose other end no processor holds. No processor's
-  `process` runs, since nothing renders, and no `paint()` image is drawn,
+  Its processor is made in the worklet's scope as the node is made, handed
+  its options, with a port whose other end is the node's `port`, and the
+  scope's own `port` is the other end of `audioWorklet.port`: messages cross
+  as strings, of the values a scope makes (numbers, strings, objects,
+  arrays, buffers and their views, maps, sets, dates, errors).
+  A constructor that throws, or options the scope cannot make again (a
+  `Blob`), is the node's `processorerror`, an `ErrorEvent` with where an
+  Error was thrown; a thrown string has no place to tell.
+  The node is silent.
+  No processor's `process` runs, since nothing renders, and no `paint()` image is drawn,
   which the cascade reads none of; `CSS.layoutWorklet` and
   `CSS.animationWorklet` are not there, as no browser ships them.
 - **A canvas's text is drawn in the document's fonts**: `fillText`,
@@ -2295,6 +2306,17 @@ dawnWebGPU()` is one, Dawn's own `webgpu` package (an optional peer, 137 MB
   What libavcodec decodes comes out interleaved (`f32`), as Chromium's
   decoders hand it, and an encoder's `configure()` codes what it holds
   under the configuration before.
+- **`navigator.mediaSession` keeps what a page says it plays, and shows it
+  nowhere** (Media Session, in `src/html/scripts/dom.ts`), a window's
+  alone.
+  `MediaMetadata` and its `ChapterInformation` are the standard's, their
+  artwork frozen and parsed against the realm's base URL in UTF-8.
+  `playbackState`, `setPositionState()` and `setActionHandler()` take what
+  their types take and refuse the rest as the specification has it, and
+  `setMicrophoneActive()`, `setCameraActive()` and `setScreenshareActive()`
+  resolve.
+  No platform's now-playing panel is told, no artwork is fetched, and no
+  action is ever asked of a handler.
 - **Media Capabilities answers from what plays and codes here**
   (`src/html/scripts/media-capabilities.ts`), in a window and a worker:
   `decodingInfo()` of a file is what a media element's `canPlayType` says,
@@ -5607,6 +5629,20 @@ plays a playlist from its URL. Where the answer for MP4 is not `''` either,
 `canPlayMedia` answers for the platform's player, where
 `useSupports('mediaPlayback')` says there is one; the example browser hands
 it on.
+
+**A remote file reaches the player through the network's relay**
+(`HtmlNetwork.playerUrl`, `media-relay.ts`), which `resources` hands the
+player in its place: a URL on the loopback server feeds are read from, which
+answers in byte ranges whatever the origin does.
+AVFoundation reads a progressive MP4 a range at a time and plays nothing
+from a server that answers a range with the whole file and a `200`, with
+"Operation Stopped": chrome.dev serves its videos so.
+An origin that answers `206` is passed each range as the player asks it,
+and one that sends the whole file is read once and kept as it arrives, each
+range answered from it, up to 512 MB across every file and let go a minute
+after its last read.
+Each request is the page's, with its cookies, its referrer and
+`Sec-Fetch-Dest: video`.
 
 A `src` the player then fails on — a container it has no reader for, a URL
 that does not answer — is the next source's turn too, as HTML's `<source>`
@@ -9589,6 +9625,20 @@ drawn once that document is in: a paint asks for it through `onResource` as
 an image, and its arrival draws the icon, what the symbol names by a `url()`
 found in the sprite (SVG 2, 5.6).
 The document's rules do not reach what such a `<use>` copies.
+A `fill`, a `stroke`, a `clip-path`, a `filter`, a `marker` and a `mask` that
+name another document's element, `fill="url(/paints.svg#g)"`, are drawn the
+same way, from an attribute, a `style` or a rule, and a rule's ask is
+referred by its sheet (CSS Masking 1, 5.1).
+Only a document of the page's origin, by every address its way went through,
+or one CORS let through, is drawn from: another origin's names nothing, as an
+id the page does not have names nothing, and a redirect from the page's
+origin to another counts as another origin's.
+A marker is read from an attribute or a `style` alone: no rule gives a
+drawing's element a marker.
+An image a rule masks a drawing's element by is asked for as the drawing is
+painted, whatever the element draws.
+Both are asked for by the paint, so a drawing nothing has painted yet, below
+the fold, has asked for neither, where a browser fetches what a style names.
 An SVG image's root `background-color`, in its `style`, covers the whole
 image, as a browser paints it over the canvas.
 An SVG image's fragment that is an `svgView()`, or the id of a `<view>`, puts

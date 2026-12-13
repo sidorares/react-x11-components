@@ -28,6 +28,7 @@
 
 import type { VmContext, VmModule, VmScript } from './platform.js';
 import { nodeModule } from './platform.js';
+import { workletScope } from './worklet-scope.js';
 
 declare const URL: new (url: string, base?: string) => { href: string };
 
@@ -59,128 +60,19 @@ const SourceTextModule = vm.SourceTextModule as ModuleClass | undefined;
  *  worklet's (Web Audio 1, 1.32; CSS Painting API 1, 4). */
 export type WorkletKind = 'audio' | 'paint';
 
-/** What a worklet's global scope is given, as source text run in it. */
+/** What a worklet's global scope is given, as source text run in it
+ *  (`worklet-scope.ts`). */
 function scopeSource(kind: WorkletKind, sampleRate: number): string {
+  // with the one name a transpiler may call that the scope does not define,
+  // as the facade's source has it (`engine.ts`'s `INSTALL`)
   return `(() => {
-    'use strict';
-    // what the scope's own code is not to change of what it registers
-    const stringify = JSON.stringify;
-    const construct = Reflect.construct;
-    const iterator = Symbol.iterator;
-    const String_ = String;
-    const Number_ = Number;
-    const fround = Math.fround;
-    const isFinite_ = Number.isFinite;
-    const names = [];
-    const define = (name, value) => Object.defineProperty(globalThis, name, {
-      value, writable: true, configurable: true, enumerable: false });
-    class DOMException extends Error {
-      constructor(message = '', name = 'Error') {
-        super(String_(message));
-        Object.defineProperty(this, 'name', { value: String_(name),
-          writable: true, configurable: true });
-      }
-    }
-    define('DOMException', DOMException);
-    const isConstructor = (f) => {
-      if (typeof f !== 'function') return false;
-      try { construct(function () {}, [], f); return true; } catch { return false; }
+    const __name = (target, value) => {
+      try { Object.defineProperty(target, 'name', { value, configurable: true }); } catch {}
+      return target;
     };
-    /** A float a descriptor names, as Web IDL converts one. */
-    const float = (v, fallback) => {
-      if (v === undefined) return fallback;
-      const n = fround(Number_(v));
-      if (!isFinite_(n)) throw new TypeError('A descriptor value is no finite float.');
-      return n;
-    };
-    /** An AudioParamDescriptor, its members read as Web IDL reads a
-     *  dictionary's: in order of their names (Web Audio 1, 1.32.4.1). */
-    const descriptor = (d) => {
-      if (d === null || (typeof d !== 'object' && typeof d !== 'function')) {
-        throw new TypeError('A parameter descriptor is no dictionary.');
-      }
-      const rateGiven = d.automationRate;
-      const automationRate = rateGiven === undefined ? 'a-rate' : String_(rateGiven);
-      if (automationRate !== 'a-rate' && automationRate !== 'k-rate') {
-        throw new TypeError('The provided value is not a valid enum value of type AutomationRate.');
-      }
-      const defaultValue = float(d.defaultValue, 0);
-      const maxValue = float(d.maxValue, 3.4028234663852886e38);
-      const minValue = float(d.minValue, -3.4028234663852886e38);
-      const nameGiven = d.name;
-      if (nameGiven === undefined) throw new TypeError('A parameter descriptor has no name.');
-      return { automationRate, defaultValue, maxValue, minValue, name: String_(nameGiven) };
-    };
-    const register = (what) => function (name, definition) {
-      name = String_(name);
-      if (name === '') throw new TypeError('The name of a ' + what + ' is empty.');
-      if (typeof definition !== 'function') {
-        throw new TypeError('A ' + what + ' is a class.');
-      }
-      if (names.some((entry) => entry[0] === name)) {
-        throw new TypeError('A ' + what + ' named ' + name + ' is registered already.');
-      }
-      names.push([name, []]);
-    };
-    /** registerProcessor (Web Audio 1, 1.32.2.1): a name not yet had, a
-     *  constructor whose prototype is an object, and the parameters its
-     *  descriptors say, whose names are its own and whose defaults are in
-     *  their ranges. */
-    const registerProcessor = function (name, processorCtor) {
-      name = String_(name);
-      if (name === '') {
-        throw new DOMException('The name of a processor is empty.', 'NotSupportedError');
-      }
-      if (names.some((entry) => entry[0] === name)) {
-        throw new DOMException('A processor named ' + name + ' is registered already.',
-          'NotSupportedError');
-      }
-      if (!isConstructor(processorCtor)) {
-        throw new TypeError('A processor is a constructor.');
-      }
-      const prototype = processorCtor.prototype;
-      if (prototype === null || (typeof prototype !== 'object' && typeof prototype !== 'function')) {
-        throw new TypeError("A processor's prototype is an object.");
-      }
-      const given = processorCtor.parameterDescriptors;
-      const params = [];
-      if (given !== undefined) {
-        if (given === null || (typeof given !== 'object' && typeof given !== 'function') ||
-            typeof given[iterator] !== 'function') {
-          throw new TypeError("A processor's parameterDescriptors are a sequence.");
-        }
-        for (const d of given) params.push(descriptor(d));
-        for (let i = 0; i < params.length; i += 1) {
-          const p = params[i];
-          for (let j = 0; j < i; j += 1) {
-            if (params[j].name === p.name) {
-              throw new DOMException('Two parameters are named ' + p.name + '.',
-                'NotSupportedError');
-            }
-          }
-          if (p.defaultValue < p.minValue || p.defaultValue > p.maxValue) {
-            throw new DOMException('The default of ' + p.name + ' is outside its range.',
-              'InvalidStateError');
-          }
-        }
-      }
-      names.push([name, params]);
-    };
-    Object.defineProperty(globalThis, '__registered', {
-      value: () => stringify(names) });
-    const nothing = () => {};
-    define('console', { log: nothing, info: nothing, warn: nothing, error: nothing,
-      debug: nothing, trace: nothing, assert: nothing });
-    ${
-      kind === 'audio'
-        ? `define('registerProcessor', registerProcessor);
-    define('AudioWorkletProcessor', class AudioWorkletProcessor {});
-    define('sampleRate', ${Number(sampleRate) || 0});
-    define('currentFrame', 0);
-    define('currentTime', 0);`
-        : `define('registerPaint', register('painter'));
-    define('devicePixelRatio', 1);`
-    }
+    (${workletScope.toString()})(${JSON.stringify(kind)}, ${
+      Number(sampleRate) || 0
+    });
   })()`;
 }
 
@@ -387,6 +279,109 @@ export class PageWorklets {
       // added all the same
     }
     return { status: 'ok', names: names() };
+  }
+
+  /** A hook of a scope's called with strings and numbers alone, and
+   *  under the timeout a module's evaluation is (`worklet-scope.ts`): what
+   *  it returns where that is a string or a number, or null where it threw,
+   *  ran out or answered anything else. */
+  private _hook(
+    scope: Scope,
+    name: string,
+    args: (string | number)[],
+  ): string | number | null {
+    try {
+      const give = (
+        new vm.Script('__args', {
+          importModuleDynamically: scope.refuse as never,
+        }) as VmScript
+      ).runInContext(scope.context) as (...a: (string | number)[]) => void;
+      give(...args);
+      const said = (
+        new vm.Script(`${name}()`, {
+          importModuleDynamically: scope.refuse as never,
+        }) as VmScript
+      ).runInContext(scope.context, { timeout: 2000 });
+      // a string or a number, and nothing else: the callers `String()` what
+      // they are handed, which on an object of the scope's would run its
+      // `toString` in the host's call, so a hook that ever came to answer
+      // one is answered as one that failed
+      return typeof said === 'string' || typeof said === 'number' ? said : null;
+    } catch {
+      return null;
+    }
+  }
+
+  /**
+   * A processor made for an `AudioWorkletNode` (Web Audio 1, 1.32.4.2), in
+   * its scope, with the node's options as `serializeClone` wrote them and
+   * the context's frame: `ok`, `missing` where no processor has the name,
+   * or `error` and what its constructor threw — its message and where it
+   * was thrown, as JSON — which is the node's `processorerror`.
+   */
+  construct(
+    id: number,
+    sampleRate: number,
+    port: number,
+    name: string,
+    options: string,
+    frame: number,
+  ): { status: 'ok' | 'missing' | 'error'; error: string } {
+    const scope = this._scope(id, 'audio', sampleRate);
+    const said = this._hook(scope, '__construct', [port, name, options, frame]);
+    if (said === 'ok' || said === 'missing') return { status: said, error: '' };
+    // what its constructor threw, read back as data alone
+    let error: Record<string, unknown> = {};
+    try {
+      const read = JSON.parse(String(said)) as unknown;
+      if (read && typeof read === 'object') {
+        error = read as Record<string, unknown>;
+      }
+    } catch {}
+    return {
+      status: 'error',
+      error: JSON.stringify({
+        message: String(error.message ?? ''),
+        filename: String(error.filename ?? ''),
+        lineno: Number(error.lineno) || 0,
+        colno: Number(error.colno) || 0,
+      }),
+    };
+  }
+
+  /** A message to a port of an audio worklet's scope: 0 its own, the rest
+   *  its processors'. */
+  post(id: number, sampleRate: number, port: number, text: string): void {
+    const scope = this._scope(id, 'audio', sampleRate);
+    this._hook(scope, '__deliver', [port, text]);
+  }
+
+  /** What a scope has posted since it was last asked, each a port's number
+   *  and the message as `serializeClone` writes it, and the names it has
+   *  registered now, which a message it heard may have added to. */
+  drain(id: number): {
+    messages: [number, string][];
+    names: [string, WorkletParam[]][];
+  } {
+    const scope = this._scopes.get(id);
+    if (!scope) return { messages: [], names: [] };
+    let messages: [number, string][] = [];
+    try {
+      const list = JSON.parse(
+        String(this._hook(scope, '__drain', [])),
+      ) as unknown;
+      if (Array.isArray(list)) {
+        messages = list.flatMap((m): [number, string][] =>
+          Array.isArray(m) && typeof m[1] === 'string'
+            ? [[Number(m[0]) || 0, m[1]]]
+            : [],
+        );
+      }
+    } catch {}
+    return {
+      messages,
+      names: readRegistered(this._hook(scope, '__registered', [])),
+    };
   }
 
   /** The worklets are let go with their document. */

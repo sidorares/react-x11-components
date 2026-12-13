@@ -4028,6 +4028,37 @@ test('a dedicated and a shared worker’s global say which they are as a string,
   ]);
 });
 
+test('a worker’s global inherits from its own interface and WorkerGlobalScope’s, and has none of a window’s members', async () => {
+  // WPT's unexpected-self-properties, unexpected-global-properties,
+  // multiple-workers/001 and name-property: a shared worker's global has no
+  // onmessage, which 001.js reads to tell which worker it is in
+  const probe =
+    'var names = ["onmessage", "onload", "onclick", "onerror", "innerWidth", "screen", "DOMParser", "Image", "getSelection", "length", "event"];' +
+    'var chain = []; for (var o = Object.getPrototypeOf(self); o; o = Object.getPrototypeOf(o)) chain.push(o.constructor && o.constructor.name);' +
+    'var named = Object.getOwnPropertyDescriptor(self, "name");' +
+    'var report = [names.filter(function (n) { return n in self; }).join(","), chain.join(">"), self.constructor.name, named.enumerable, self instanceof WorkerGlobalScope].join("|");';
+  const dedicated = `${probe} postMessage(report);`;
+  const shared = `${probe} onconnect = function (e) { e.ports[0].postMessage(report); };`;
+  const doc = await hosted(
+    '<p id="out"></p><script>' +
+      'var got = [];' +
+      'function heard(t) { got.push(t); if (got.length === 2) document.getElementById("out").textContent = got.sort().join("\\n"); }' +
+      `var w = new Worker(URL.createObjectURL(new Blob([${JSON.stringify(dedicated)}], { type: "application/javascript" })));` +
+      'w.onmessage = function (e) { heard("dedicated " + e.data); };' +
+      `var s = new SharedWorker(URL.createObjectURL(new Blob([${JSON.stringify(shared)}], { type: "application/javascript" })));` +
+      's.port.onmessage = function (e) { heard("shared " + e.data); };' +
+      '</script>',
+  );
+  assert.deepEqual(
+    (await settled(doc, 'out', (t) => t !== '', 20000)).split('\n'),
+    [
+      'dedicated onmessage,onerror|DedicatedWorkerGlobalScope>WorkerGlobalScope>EventTarget>Object|DedicatedWorkerGlobalScope|true|true',
+      'shared onerror|SharedWorkerGlobalScope>WorkerGlobalScope>EventTarget>Object|SharedWorkerGlobalScope|true|true',
+    ],
+    doc.logs.join('\n'),
+  );
+});
+
 test('a worker is at the URL its script came from after a redirect, with the fragment it was asked for', async () => {
   const doc = await hosted(
     '<p id="out"></p><script>' +

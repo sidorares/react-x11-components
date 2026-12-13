@@ -566,6 +566,13 @@ export interface FeedReply {
   status: number;
   type?: string;
   body?: Uint8Array[];
+  /** Headers of its own, beside the type and the length: a relayed
+   *  file's `Content-Range` and `Accept-Ranges` (`media-relay.ts`). */
+  headers?: Record<string, string>;
+  /** A body that arrives as it is read, of `length` bytes, in place of
+   *  `body`: what a relayed range is answered with. */
+  stream?: AsyncIterable<Uint8Array>;
+  length?: number;
 }
 
 const PLAYLIST = 'application/vnd.apple.mpegurl';

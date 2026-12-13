@@ -12,6 +12,11 @@
 // A request may be held — a blocking playlist reload waits for the segment
 // it asks for — so a reply is a promise, told when the player goes away
 // (`gone`) so that nothing is kept for it.
+//
+// A media file a page's `<video>` plays is read from here too
+// (`media-relay.ts`), which is why a route is handed the request's headers,
+// its `Range` among them, and a reply may carry headers and a body that
+// arrives as it is read.
 
 import { nodeModule } from './platform.js';
 import type { FeedReply } from './feeds.js';
@@ -19,6 +24,7 @@ import type { FeedReply } from './feeds.js';
 interface RequestLike {
   url?: string;
   method?: string;
+  headers?: Record<string, string | string[] | undefined>;
 }
 
 interface ResponseLike {
@@ -49,6 +55,8 @@ export type LoopbackRoute = (
   path: string,
   query: Map<string, string>,
   gone: Promise<void>,
+  /** The request's headers, by lower-case name; a `HEAD` says `method`. */
+  request: { method: string; headers: Map<string, string> },
 ) => FeedReply | Promise<FeedReply>;
 
 const routes = new Map<string, LoopbackRoute>();
@@ -137,16 +145,40 @@ async function answer(req: RequestLike, res: ResponseLike): Promise<void> {
   res.on('close', () => {
     if (!res.writableEnded) away();
   });
-  const reply = await route(path.slice(slash + 1), query, gone);
+  const headers = new Map<string, string>();
+  for (const [name, value] of Object.entries(req.headers ?? {})) {
+    if (value !== undefined) {
+      headers.set(
+        name.toLowerCase(),
+        Array.isArray(value) ? value.join(', ') : value,
+      );
+    }
+  }
+  const reply = await route(path.slice(slash + 1), query, gone, {
+    method: head ? 'HEAD' : 'GET',
+    headers,
+  });
   if (res.writableEnded || res.destroyed) return;
   const body = reply.body ?? [];
-  let length = 0;
-  for (const piece of body) length += piece.length;
+  let length = reply.length ?? 0;
+  if (!reply.stream) for (const piece of body) length += piece.length;
   res.writeHead(reply.status, {
+    ...reply.headers,
     'content-type': reply.type ?? 'application/octet-stream',
     'content-length': length,
     'cache-control': 'no-store',
   });
-  if (!head) for (const piece of body) res.write(piece);
+  if (head) {
+    // a body nobody reads is let go, so its connection is not held
+    void reply.stream?.[Symbol.asyncIterator]().return?.();
+    res.end();
+    return;
+  }
+  if (reply.stream) {
+    for await (const piece of reply.stream) {
+      if (res.writableEnded || res.destroyed) return;
+      res.write(piece);
+    }
+  } else for (const piece of body) res.write(piece);
   res.end();
 }

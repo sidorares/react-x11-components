@@ -6039,7 +6039,8 @@ never its document's. A `<style>`'s, and a `style` attribute's, are the
 document's. So **a host that answers a stylesheet hands back its `headers`**,
 or every sheet is of the default policy, and **anything new that asks for
 what a sheet names goes through the node's `ask`**, which is the one place
-that looks the URL up.
+that looks the URL up. A URL is noted with its fragment and without, since a
+drawing asks for the document a `url(paint.svg#g)` names without it.
 
 **The browser runs each tab's page in a `<Frame>`, and two things about a
 pane are worth knowing before the next example makes one.** A pane is a
@@ -7296,6 +7297,15 @@ closes a way out a DOM binding opens by accident:
   page may have (`_ending`), or a page that starts and ends them in a loop
   has threads without end. **Anything new that ends a thread goes through
   `end`.**
+  **A worker's global is made of the window's by taking away**: what the
+  window has that the worker's global does not is in `WINDOW_ONLY`, and its
+  `on…` handlers are cut to `WORKER_HANDLERS`, since a script tells which
+  global it is in by asking for them (`'onmessage' in self` is how WPT's
+  shared worker scripts know they are no dedicated one's). So **anything new
+  a window defines that is `[Exposed=Window]` joins `WINDOW_ONLY`**, or every
+  worker has it. Its chain is its own interface's prototype, then
+  `WorkerGlobalScope`'s, then `EventTarget`'s, straight from the global,
+  with none of the window's named properties between.
 - **A realm never holds another origin's global, or any object of that
   realm.** The facade runs in the page's realm, so a page can replace all it
   calls: `String`, `Map.prototype.get`, `WeakMap.prototype.get`. An origin
@@ -8368,6 +8378,11 @@ connection meets that first.
   document it was made for (`constructingIn`), and **anything new a context
   is asked checks `live` first**, which closes a context whose document is
   no longer fully active and says so to nobody.
+  An audio worklet's processors are made in its scope (`worklet-scope.ts`),
+  source text that closes over nothing, and the host calls in through its
+  hooks with strings and numbers and reads strings back: **anything new the
+  host asks of a worklet's scope is a hook there**, never a function or an
+  object handed in, whose `constructor.constructor` is the host's.
 - **WebCodecs' data is bytes in the page's realm, and a frame's bytes are a
   resource its clones share** (`webcodecs.ts`): `VideoFrame`, `AudioData`
   and the chunks validate, lay out, convert and copy themselves there, with
@@ -9890,6 +9905,30 @@ first**, or a sprite's gradient is no paint server. And **an `askImage` whose
 image landed between the paint and its microtask repaints its box**: another
 box's ask answered at once tells only the boxes it knew of, and the second
 icon a sprite draws stayed empty.
+
+**A `url()` of another document's element in a `fill`, a `stroke`, a
+`clip-path`, a `filter`, a `marker` or a `mask` is a `<use>`'s sprite again**
+(`urlDocuments`, CSS Masking 1, 5.1): asked for by the paint, from an
+attribute, a `style` and a rule alike (`shapeDocuments`; no rule gives a
+marker, which the shape cascade does not read), and once in, the
+element it names brought into the copy under an id of its own, as a `data:`
+document's is (`dataRefs`, run again after the rules are written in). Three
+things are load-bearing. **Only a document the page may read is drawn from**
+(`readableDocument`, over `ResourceStore.readable`): of its origin by every
+address its way went through, or let through by CORS, as browsers load one.
+Another origin's names nothing, as an id the page's own document lacks does,
+and a redirect from the page's origin to another is another origin's. So
+**anything new that finds an element of another document for a `url()` asks
+`readableDocument`**, never `externalDocument`, which a `<use>` still asks.
+**What resolves an id in the copy knows the ids the
+copy brings in** (`readReferences`' `find` asks `fromData` first): a rule's
+`fill:url(…);` ends in a `;`, which sends it there, and a gradient brought in
+came to its fallback. And **the images a rule masks a drawing's elements by
+are asked for as the drawing is painted** (`shapeMaskImages`), whatever its
+elements draw: one filled with a paint server that is not there draws
+nothing, and its mask was asked for by nothing. All of it is still the paint's
+to ask, so a drawing nothing has painted, below the fold, has asked for
+nothing, where a browser fetches what a style names.
 
 **A percentage in the copy is of the viewport it is drawn in** (`viewport`
 in `copyTree`): `SvgView` reads one in a shape as the number before it, so
