@@ -2140,6 +2140,10 @@ them, and to another peer the host can reach.
   A page that feature-detects `AudioContext` gets an API that never throws
   where a browser's would not, and silence where a browser with no
   speakers has silence; WPT's WebRTC tests make their audio from one.
+  A frame's window has an `AudioContext` and an `OfflineAudioContext` of
+  its own, whose contexts are its document's: once that document is not
+  fully active (its frame taken out), the context is closed and what it is
+  asked rejects with an `InvalidStateError`, and the constructors throw one.
 - **A worklet's modules run where nothing of the page's is**
   (`src/html/scripts/worklets.ts`, the host's half `worklet-host.ts`):
   `Worklet`, a context's `audioWorklet` and `CSS.paintWorklet`, whose
