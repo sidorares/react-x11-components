@@ -518,6 +518,7 @@ import type {
   HtmlNotifications,
   HtmlShownNotification,
 } from '../notifications.js';
+import type { HtmlWakeLock } from '../wake-lock.js';
 import * as ntk from 'react-x11/ntk';
 import { decodeGif } from '../gif.js';
 import {
@@ -1611,6 +1612,9 @@ export interface HostSeams {
   /** What a page's notifications reach (`HtmlScripts`' `notifications`).
    *  Absent, a page's `Notification` is refused. */
   notifications?: HtmlNotifications;
+  /** What keeps the screen on for a page that holds a screen wake lock
+   *  (`HtmlScripts`' `wakeLock`). Absent, every request is refused. */
+  wakeLock?: HtmlWakeLock;
   /** What a page has been allowed (`HtmlScripts`' `permissions`). Absent,
    *  nothing has, and asking refuses. */
   permissions?: HtmlPermissions;
@@ -6813,6 +6817,9 @@ export class DomHost {
     this._preloads.clear();
     // a page's own notifications go with it (Notifications API, 2.4)
     for (const shown of this._shown.values()) closeShown(shown);
+    // and what it kept the screen on for (Screen Wake Lock, 8.3)
+    this._wakeLocks = 0;
+    this._wakeRelease();
     this._shown.clear();
     this._unwatchPermissions?.();
     this._unwatchPermissions = null;
@@ -12901,6 +12908,8 @@ export class DomHost {
         return this._permissionState(text(a));
       case 'permissionNames':
         return JSON.stringify(PERMISSION_NAMES);
+      case 'wakeLock':
+        return this._wakeLock(text(a));
       case 'permissionAsk':
         this._permissionAsk(Number(a), text(b));
         return null;
@@ -19392,6 +19401,11 @@ export class DomHost {
     if (name === 'notifications') {
       return seams.notifications ? 'granted' : 'denied';
     }
+    // a host that hands a screen to keep on, and nobody to ask, has decided,
+    // as it has for its notifications
+    if (name === 'screen-wake-lock') {
+      return seams.wakeLock ? 'granted' : 'denied';
+    }
     // a user's press is all a write needs (`clipboard.ts`)
     if (name === 'clipboard-write' && seams.clipboard) return 'prompt';
     return 'denied';
@@ -19430,6 +19444,53 @@ export class DomHost {
   }
 
   private _unwatchPermissions: (() => void) | null = null;
+  /** How many screen wake locks this realm's documents hold, and what lets
+   *  the screen go once none is (`wakeLock`). */
+  private _wakeLocks = 0;
+  private _wakeHeld: Promise<(() => void) | null> | null = null;
+  /**
+   * A page's screen wake locks (Screen Wake Lock API): `supported` where
+   * the host has a seam, `acquire` as one of its documents takes its first,
+   * `release` as one lets its last go. The host asks its seam as the first
+   * of all is taken and lets go as the last is: what a page counts is held
+   * here, and nothing of the seam's reaches it.
+   */
+  private _wakeLock(what: string): boolean | null {
+    const seam = this._seams.wakeLock;
+    if (what === 'supported') return !!seam && !this.workerScope;
+    if (!seam) return false;
+    if (what === 'acquire') {
+      this._wakeLocks += 1;
+      if (this._wakeLocks === 1 && !this._wakeHeld) {
+        this._wakeHeld = Promise.resolve()
+          .then(() => seam('screen'))
+          .then(
+            (release) => (typeof release === 'function' ? release : null),
+            () => null,
+          );
+      }
+      return true;
+    }
+    if (what === 'release') {
+      this._wakeLocks = Math.max(0, this._wakeLocks - 1);
+      if (!this._wakeLocks) this._wakeRelease();
+      return true;
+    }
+    return null;
+  }
+  /** The screen let go, once what kept it on has said how. */
+  private _wakeRelease(): void {
+    const held = this._wakeHeld;
+    if (!held) return;
+    this._wakeHeld = null;
+    void held.then((release) => {
+      try {
+        release?.();
+      } catch {
+        // a release that fails has let go of what it could
+      }
+    });
+  }
   /** The page's notifications showing, by the number it goes by. */
   private _shown = new Map<number, HtmlShownNotification | null>();
   /**

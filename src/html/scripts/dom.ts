@@ -50061,6 +50061,217 @@ export function installDom(
       SW.workerEvent(type, notification, action),
   });
 
+  // --- Screen Wake Lock ---------------------------------------------------------
+  //
+  // `navigator.wakeLock` (Screen Wake Lock API), a window's in a secure
+  // context: a sentinel a page holds while the screen is kept on, which the
+  // host's seam does (`HtmlScripts.wakeLock`, the `wakeLock` op), asked as a
+  // document takes its first and let go as it lets its last go. Behind the
+  // `screen-wake-lock` permission and policy feature, and refused where the
+  // host has no seam, and for a document hidden or not fully active.
+  /** Each document's sentinels it holds ("active locks"). */
+  const wakeLocksHeld = new WeakMap<object, Any[]>();
+  const WAKE_SENTINELS = new WeakSet<object>();
+  const WAKE_LOCKS = new WeakSet<object>();
+  let makingWakeLock = false;
+  class WakeLockSentinel extends EventTarget {
+    _released = false;
+    _doc: Any = null;
+    constructor() {
+      super();
+      if (!makingWakeLock) throw new TypeError('Illegal constructor');
+    }
+    get released(): boolean {
+      if (!WAKE_SENTINELS.has(this)) throw new TypeError('Illegal invocation');
+      return this._released;
+    }
+    get type(): string {
+      if (!WAKE_SENTINELS.has(this)) throw new TypeError('Illegal invocation');
+      return 'screen';
+    }
+    release(): Any {
+      if (!WAKE_SENTINELS.has(this)) {
+        return Promise.reject(
+          new TypeError(
+            "Failed to execute 'release' on 'WakeLockSentinel': Illegal invocation",
+          ),
+        );
+      }
+      releaseWakeLock(this);
+      return Promise.resolve(undefined);
+    }
+  }
+  handlerProperty(WakeLockSentinel.prototype, 'release');
+  /** "Release a wake lock": out of its document's active locks, the screen
+   *  let go where it was the last, and `release` told, before `release()`
+   *  resolves. Once. */
+  const releaseWakeLock = (sentinel: Any): void => {
+    const held = wakeLocksHeld.get(sentinel._doc);
+    const at = held ? held.indexOf(sentinel) : -1;
+    if (at < 0) return;
+    held!.splice(at, 1);
+    if (!held!.length) call('wakeLock', 'release');
+    sentinel._released = true;
+    dispatch(sentinel, asTrusted(new Event('release')));
+  };
+  /** A document hidden, or going, lets go of every lock it holds (Screen
+   *  Wake Lock, 8.2), each told `release`, before its `visibilitychange`. */
+  const releaseWakeLocks = (doc: Any): void => {
+    const held = wakeLocksHeld.get(doc);
+    if (!held?.length) return;
+    for (const sentinel of [...held]) releaseWakeLock(sentinel);
+  };
+  class WakeLock {
+    /** The document of the navigator it is the `wakeLock` of. */
+    _doc: Any = null;
+    constructor() {
+      if (!makingWakeLock) throw new TypeError('Illegal constructor');
+    }
+    request(type: Any = undefined): Any {
+      if (!WAKE_LOCKS.has(this)) {
+        return Promise.reject(
+          new TypeError(
+            "Failed to execute 'request' on 'WakeLock': Illegal invocation",
+          ),
+        );
+      }
+      const doc = this._doc;
+      return new Promise((resolve, reject) => {
+        const kind = type === undefined ? 'screen' : str(type);
+        if (kind !== 'screen') {
+          throw new TypeError(
+            `Failed to execute 'request' on 'WakeLock': The provided value '${kind}' is not a valid enum value of type WakeLockType.`,
+          );
+        }
+        const refused = (why: string): Any =>
+          new DOMException(
+            `Failed to execute 'request' on 'WakeLock': ${why}`,
+            'NotAllowedError',
+          );
+        const active = (): boolean =>
+          !!doc &&
+          !doc._unloaded &&
+          (doc === document
+            ? call('fullyActive') !== false
+            : activeToTheTop(doc));
+        const hidden = (): boolean => doc?.visibilityState === 'hidden';
+        if (!active()) throw refused('The document is not fully active.');
+        if (call('featureAllowed', 'screen-wake-lock') !== true) {
+          throw refused(
+            'Access to the feature "screen-wake-lock" is disallowed by permissions policy.',
+          );
+        }
+        if (call('wakeLock', 'supported') !== true) {
+          throw refused('Wake Lock is not supported.');
+        }
+        if (hidden()) throw refused('The requesting page is not visible.');
+        const decided = (state: string): void => {
+          if (state !== 'granted') {
+            reject(refused('Wake Lock permission request denied.'));
+            return;
+          }
+          // in a task, where the document may have gone or been hidden
+          setTimer(
+            () => {
+              if (!active()) {
+                reject(refused('The document is not fully active.'));
+                return;
+              }
+              if (hidden()) {
+                reject(refused('The requesting page is not visible.'));
+                return;
+              }
+              let held = wakeLocksHeld.get(doc);
+              if (!held) {
+                held = [];
+                wakeLocksHeld.set(doc, held);
+              }
+              if (!held.length) call('wakeLock', 'acquire');
+              makingWakeLock = true;
+              let sentinel: Any;
+              try {
+                sentinel = new WakeLockSentinel();
+              } finally {
+                makingWakeLock = false;
+              }
+              sentinel._doc = doc;
+              WAKE_SENTINELS.add(sentinel);
+              held.push(sentinel);
+              resolve(sentinel);
+            },
+            0,
+            [],
+            false,
+          );
+        };
+        // a host asks its user only for a press or a key of theirs
+        const state = permissionState('screen-wake-lock');
+        if (state === 'prompt' && hasTransientActivation()) {
+          NOTE.ask('screen-wake-lock', decided);
+        } else decided(state);
+      });
+    }
+  }
+  idlAttributes(WakeLockSentinel);
+  for (const Kind of [WakeLock, WakeLockSentinel]) {
+    Object.defineProperty(Kind.prototype, Symbol.toStringTag, {
+      value: Kind.name,
+      configurable: true,
+    });
+    for (const key of Object.getOwnPropertyNames(Kind.prototype)) {
+      if (key === 'constructor') continue;
+      const d = Object.getOwnPropertyDescriptor(Kind.prototype, key)!;
+      if ('value' in d) {
+        Object.defineProperty(Kind.prototype, key, { ...d, enumerable: true });
+      }
+    }
+  }
+  /** Each navigator's `wakeLock` for the document it is that of now: a
+   *  navigator a frame's window keeps across documents has one for each. */
+  const wakeLockObjects = new WeakMap<object, Map<Any, Any>>();
+  const wakeLockOf = (nav: object): Any => {
+    const doc = NAVIGATOR_DOCS.get(nav)?.() ?? document;
+    let byDoc = wakeLockObjects.get(nav);
+    if (!byDoc) {
+      byDoc = new Map();
+      wakeLockObjects.set(nav, byDoc);
+    }
+    let made = byDoc.get(doc);
+    if (!made) {
+      makingWakeLock = true;
+      try {
+        made = new WakeLock();
+      } finally {
+        makingWakeLock = false;
+      }
+      made._doc = doc;
+      WAKE_LOCKS.add(made);
+      byDoc.set(doc, made);
+    }
+    return made;
+  };
+  /** Whether this realm has `navigator.wakeLock` now: a window's in a
+   *  secure context (`[SecureContext, Exposed=Window]`). */
+  let wakeLockSecure = false;
+  /** `wakeLock` is `Navigator`'s attribute, on the prototype the navigator
+   *  has now, as `storage` and `locks` are. */
+  const placeWakeLock = (): void => {
+    const proto = Object.getPrototypeOf(navigator);
+    for (const on of [navigator, proto]) delete (on as Any).wakeLock;
+    if (!wakeLockSecure) return;
+    const target = proto === Object.prototype ? navigator : proto;
+    const get = function (this: Any) {
+      if (!NAVIGATOR_DOCS.has(this)) throw new TypeError('Illegal invocation');
+      return wakeLockOf(this);
+    };
+    Object.defineProperty(get, 'name', { value: 'get wakeLock' });
+    Object.defineProperty(target, 'wakeLock', {
+      get,
+      enumerable: true,
+      configurable: true,
+    });
+  };
+
   // HTML 8.9.1.1's navigator compatibility mode, which the user agent
   // string says: Chrome's where it names Chrome, WebKit's where it names
   // WebKit, and Gecko's where it names neither
@@ -53941,6 +54152,7 @@ export function installDom(
       );
       if (!doc._hidden) {
         doc._hidden = true;
+        releaseWakeLocks(doc);
         dispatch(
           doc,
           asTrusted(new Event('visibilitychange', { bubbles: true })),
@@ -53948,6 +54160,8 @@ export function installDom(
       }
     }
     dispatchOverridden(target, doc, asTrusted(new Event('unload')));
+    // a document unloaded lets its screen go (Screen Wake Lock, 8.3)
+    releaseWakeLocks(doc);
     doc._unloaded = true;
     doc._unloadCounter -= 1;
   };
@@ -54017,6 +54231,7 @@ export function installDom(
           );
           if (!d._hidden) {
             d._hidden = true;
+            releaseWakeLocks(d);
             dispatch(
               d,
               asTrusted(new Event('visibilitychange', { bubbles: true })),
@@ -59341,6 +59556,15 @@ export function installDom(
     delete (navigator as Any).locks;
     delete G.Lock;
     delete G.LockManager;
+    // Screen Wake Lock is `[SecureContext, Exposed=Window]`
+    delete G.WakeLock;
+    delete G.WakeLockSentinel;
+    wakeLockSecure = secure && !workerGlobal;
+    placeWakeLock();
+    if (wakeLockSecure) {
+      define('WakeLock', WakeLock);
+      define('WakeLockSentinel', WakeLockSentinel);
+    }
     delete G.caches;
     delete G.Cache;
     delete G.CacheStorage;
@@ -59821,6 +60045,7 @@ export function installDom(
   }
   // `storage` is `Navigator`'s attribute, on the prototype it has now
   placeStorage();
+  placeWakeLock();
   // `gpu` is `Navigator`'s too, [SecureContext], and only where the host
   // has an engine: with none, `'gpu' in navigator` is false, as in Firefox on
   // Linux (`webgpu.ts`)
@@ -62914,6 +63139,9 @@ export function installDom(
       if (d._unloaded || d._hidden === now) continue;
       d._hidden = now;
       if (now && d === document && !revealed) hiddenBeforeReveal = true;
+      // a page hidden lets its screen go before it hears so (Screen Wake
+      // Lock, 8.2)
+      if (now) releaseWakeLocks(d);
       // one not shown yet is made in that state, and hears nothing of it
       if (!d._pageShowing) continue;
       const active = now ? activeOf(d) : null;

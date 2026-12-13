@@ -60,6 +60,9 @@ export interface NotificationInternals {
   listFor(registration: unknown, filter: unknown): unknown;
   /** A registration has gone, and what it showed with it. */
   forget(registration: unknown): void;
+  /** Ask the host for a permission, a press or a key of the user's behind
+   *  it, and be told where it stands after (`__permissionAsked`). */
+  ask(name: string, answer: (state: string) => void): void;
 }
 
 export function installNotifications(
@@ -512,6 +515,12 @@ export function installNotifications(
     listFor,
     forget: (registration: Any) => {
       for (const n of [...(listed.get(registration) ?? [])]) n._take();
+    },
+    ask: (name: string, answer: (state: string) => void) => {
+      const id = nextAsk;
+      nextAsk += 1;
+      asked.set(id, answer);
+      call('permissionAsk', id, name);
     },
   };
 }
