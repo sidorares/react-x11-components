@@ -2755,23 +2755,25 @@ test('a box a scroll turns out of the plane is a part with no animation, whose m
   await act();
   for (let i = 0; i < 3; i += 1) await doc.clock.frame();
   await act();
-  const first = offered();
-  assert.strictEqual(first?.length, 1, 'the tilted box is a part');
-  assert.deepStrictEqual(first![0].animations, []);
-  assert.strictEqual(first![0].transform.length, 16);
-  const before = first![0].transform.slice();
+  const first = inHeld(offered());
+  assert.deepStrictEqual(first.animations, []);
+  assert.strictEqual(first.transform.length, 16);
+  assert.ok(
+    samePoints(layerCorners(first), drawnCorners(doc.el, 'p')),
+    'the layer draws the box where the document does, in the held box',
+  );
+  const before = first.transform.slice();
   await act(async () => pane.scrollTo(800));
   await act();
   for (let i = 0; i < 3; i += 1) await doc.clock.frame();
   await act();
-  const again = offered();
-  assert.strictEqual(again?.length, 1, 'still a part after the scroll');
+  const again = inHeld(offered());
   assert.ok(
-    again![0].transform.some((v, i) => v !== before[i]),
+    again.transform.some((v, i) => v !== before[i]),
     'the matrix followed the scroll',
   );
   assert.ok(
-    samePoints(layerCorners(again![0]), drawnCorners(doc.el, 'p')),
+    samePoints(layerCorners(again), drawnCorners(doc.el, 'p')),
     'the layer draws the box where the document does',
   );
 });
@@ -2815,6 +2817,19 @@ test('a tilted box under a sticky header is offered cut to below the header, so 
 });
 
 /** `inPane`, on a display at twice the scale. */
+/** The part a scroll moves in a sticky box the viewport holds, which is a
+ *  part of its own with the other's layer in it (`heldLiftOf`): asserted
+ *  so, and handed back. */
+function inHeld(sprites: DocumentSprite[] | null): DocumentSprite {
+  assert.strictEqual(sprites?.length, 2, 'the held box, and the box in it');
+  const held = sprites!.find((p) => p.parent === undefined)!;
+  const kid = sprites!.find((p) => p.parent !== undefined)!;
+  assert.ok(held && kid, 'one in the other');
+  assert.strictEqual(kid.parent, held.key, "in the held box's layer");
+  assert.deepStrictEqual(held.animations, []);
+  return kid;
+}
+
 async function inPane2x(source: string, width = 400) {
   const result = await renderX11(
     h(
@@ -2868,36 +2883,34 @@ test('a box a scroll moves in the plane is a part with no animation, on a layer 
   await act();
   for (let i = 0; i < 2; i += 1) await doc.clock.frame();
   await scrollPane(doc, 200);
-  const first = offered();
-  assert.strictEqual(first?.length, 1, 'the box is a part');
-  assert.deepStrictEqual(first![0].animations, []);
-  assert.notStrictEqual(first![0].transform.length, 16, 'in the plane');
+  const sprites = offered();
+  const first = inHeld(sprites);
+  assert.deepStrictEqual(first.animations, []);
+  assert.notStrictEqual(first.transform.length, 16, 'in the plane');
   assert.ok(
-    samePoints(layerCorners(first![0]), drawnCorners(doc.el, 'p')),
+    samePoints(layerCorners(first), drawnCorners(doc.el, 'p')),
     'the layer draws the box where the document does',
   );
-  doc.el.spritesLifted(new Set([first![0].key]));
+  doc.el.spritesLifted(new Set(sprites!.map((p) => p.key)));
   // the scroll is still: the animation is no frame's to restyle, and the
   // part stays a part rather than being given back until the next step
   for (let i = 0; i < 3; i += 1) await doc.clock.frame();
   await act();
-  const still = offered();
-  assert.strictEqual(still?.length, 1, 'still a part while the scroll rests');
-  assert.strictEqual(still![0].key, first![0].key);
+  const still = inHeld(offered());
+  assert.strictEqual(still.key, first.key);
   await scrollPane(doc, 800);
-  const again = offered();
-  assert.strictEqual(again?.length, 1, 'still a part after the scroll');
+  const again = inHeld(offered());
   assert.ok(
-    again![0].transform.some((v, i) => v !== first![0].transform[i]),
+    again.transform.some((v, i) => v !== first.transform[i]),
     'the matrix followed the scroll',
   );
   assert.strictEqual(
-    again![0].version,
-    first![0].version,
+    again.version,
+    first.version,
     'what it holds draws as it did, and its raster is kept',
   );
   assert.ok(
-    samePoints(layerCorners(again![0]), drawnCorners(doc.el, 'p')),
+    samePoints(layerCorners(again), drawnCorners(doc.el, 'p')),
     'the layer draws the box where the document does after the scroll',
   );
 });
@@ -2924,14 +2937,101 @@ test('a part in a sticky box the scroll holds is placed where the box is, though
   await act();
   await scrollPane(doc, 300);
   const first = offered();
-  assert.strictEqual(first?.length, 1, 'the box is a part');
-  doc.el.spritesLifted(new Set([first![0].key]));
+  inHeld(first);
+  doc.el.spritesLifted(new Set(first!.map((p) => p.key)));
   await scrollPane(doc, 700);
-  const again = offered();
-  assert.strictEqual(again?.length, 1);
+  const again = inHeld(offered());
   assert.ok(
-    samePoints(layerCorners(again![0]), drawnCorners(doc.el, 'p')),
-    `the layer draws the box where the sticky box holds it: ${JSON.stringify({ layer: layerCorners(again![0]), drawn: drawnCorners(doc.el, 'p') })}`,
+    samePoints(layerCorners(again), drawnCorners(doc.el, 'p')),
+    `the layer draws the box where the sticky box holds it: ${JSON.stringify({ layer: layerCorners(again), drawn: drawnCorners(doc.el, 'p') })}`,
+  );
+});
+
+test('a sticky box the viewport holds with a part in it is a part of its own, pinned for the scroll blit only until its layer is up, and placed where it is held when asked straight after a scroll', async (t) => {
+  // chrome.dev's hero stage, held over the whole viewport: its pin made
+  // every step of the scroll a repaint of the window, and a layer offered
+  // from where the step before had left it jumped a step and back
+  const doc = await running(
+    t,
+    '<style>body { margin: 0 }' +
+      '@keyframes slide { from { transform: translateX(0) }' +
+      ' to { transform: translateX(120px) } }' +
+      '#gap { height: 40px }' +
+      '#s { position: sticky; top: 0; height: 160px; background: #eee }' +
+      '#p { width: 80px; height: 40px; background: red;' +
+      ' animation: slide linear; animation-timeline: scroll(root) }' +
+      '#tall { height: 2000px }</style>' +
+      '<div id="gap"></div><div id="s"><div id="p"></div></div>' +
+      '<div id="tall"></div>',
+    400,
+    inPane2x,
+  );
+  const pane = screen.getByTestName('pane') as DrawnNode & {
+    scrollTo(y: number): void;
+    contentBox(): { x: number; y: number; width: number; height: number };
+  };
+  const offered = () => doc.el.sprites() as DocumentSprite[] | null;
+  await act();
+  await scrollPane(doc, 200);
+  const sprites = offered();
+  inHeld(sprites);
+  const held = sprites!.find((p) => p.parent === undefined)!;
+  const shown = pane.contentBox();
+  assert.ok(
+    Math.abs(held.rect.y - shown.y) < 1,
+    `held at the top of the pane: ${JSON.stringify({ held: held.rect, shown })}`,
+  );
+  // its raster is what the pane shows of it, and no more
+  assert.ok(
+    held.reach!.height <= shown.height + 1,
+    `what the pane shows of it: ${JSON.stringify(held.reach)}`,
+  );
+  const pinned = () =>
+    (doc.el.viewportFixedRects() ?? []).some(
+      (r) => r.width * r.height >= held.rect.width * held.rect.height * 0.9,
+    );
+  assert.ok(pinned(), 'pinned while the document draws it');
+  doc.el.spritesLifted(new Set(sprites!.map((p) => p.key)));
+  // where the document drew it is repaired once more, and after a paint
+  // without it, nothing
+  await scrollPane(doc, 230);
+  assert.ok(!pinned(), 'and not once its layer is up');
+  // asked before any pass or paint has placed it for the scroll
+  let asked: DocumentSprite[] | null = null;
+  await act(async () => {
+    pane.scrollTo(260);
+    asked = offered();
+  });
+  inHeld(asked);
+  const after = asked!.find((p) => p.parent === undefined)!;
+  assert.strictEqual(after.rect.y, held.rect.y, 'where it is held');
+  assert.strictEqual(after.version, held.version, 'and its raster kept');
+});
+
+test('a part in a held box partly under an opaque sticky header is in its layer, cut with it to below the header', async (t) => {
+  const doc = await running(
+    t,
+    '<style>body { margin: 0 }' +
+      '#h { position: sticky; top: 0; z-index: 10; height: 24px; background: white }' +
+      '@keyframes slide { from { transform: translateX(0) }' +
+      ' to { transform: translateX(120px) } }' +
+      '#s { position: sticky; top: 0; height: 160px }' +
+      '#p { width: 80px; height: 60px; background: red;' +
+      ' animation: slide linear; animation-timeline: scroll(root) }' +
+      '#tall { height: 2000px }</style>' +
+      '<div id="h"></div><div id="s"><div id="p"></div></div>' +
+      '<div id="tall"></div>',
+    400,
+    inPane2x,
+  );
+  await act();
+  await scrollPane(doc, 200);
+  const kid = inHeld(doc.el.sprites() as DocumentSprite[] | null);
+  const abs = (doc.el as unknown as DrawnNode).abs;
+  const headerBottom = abs.y + boxOf(doc.el, 'h').y + boxOf(doc.el, 'h').height;
+  assert.ok(
+    kid.clip && kid.clip.y + 0.5 >= headerBottom,
+    `cut below the header: ${JSON.stringify({ clip: kid.clip, headerBottom })}`,
   );
 });
 
