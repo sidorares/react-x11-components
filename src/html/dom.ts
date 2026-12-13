@@ -1834,6 +1834,12 @@ export function baseSelectOf(el: Element): Element | null {
   return null;
 }
 
+/** Whether a select is a customizable drop-down: a base-select one that
+ *  is a drop-down (`BASE_SELECTS`), drawn as its button and its picker. */
+export function isBaseDropDown(el: Element): boolean {
+  return BASE_SELECTS.has(el) && isDropDown(el);
+}
+
 export function isDropDown(el: Element): boolean {
   if (el.name !== 'select' || el.attribs.multiple !== undefined) return false;
   const size = el.attribs.size;

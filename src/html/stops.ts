@@ -39,8 +39,11 @@ import type {
   MouseEvent as X11MouseEvent,
 } from 'react-x11';
 import {
+  XK_DOWN,
+  XK_ESCAPE,
   XK_KP_ENTER,
   XK_RETURN,
+  XK_UP,
   XK_SPACE,
   XK_TAB,
   ctrlChordLetter,
@@ -51,7 +54,7 @@ import type {} from 'react-x11/jsx-runtime';
 
 import { hx } from './hx.js';
 import { coreRoleOf } from './accessibility.js';
-import { attr, isCheckable } from './dom.js';
+import { attr, isBaseDropDown, isCheckable } from './dom.js';
 import type { Element } from './dom.js';
 import { holds, isPlace, stepFrom, tabOrder } from './focus.js';
 import type { FocusPlace, FocusStop } from './focus.js';
@@ -271,6 +274,20 @@ export function useFocusStops(options: StopsOptions): Stops {
     }
     const enter = ev.keysym === XK_RETURN || ev.keysym === XK_KP_ENTER;
     const space = ev.keysym === XK_SPACE || ev.codepoint === 32;
+    // a customizable drop-down: Escape shuts its picker, an arrow opens
+    // it, and Enter and Space turn it over, as Chrome's keys do
+    if (el && isBaseDropDown(el)) {
+      const to =
+        ev.keysym === XK_ESCAPE
+          ? 'close'
+          : ev.keysym === XK_DOWN || ev.keysym === XK_UP
+            ? 'open'
+            : enter || space
+              ? 'toggle'
+              : null;
+      if (to && forms.selectPicker(el, to)) ev.preventDefault();
+      if (to) return;
+    }
     const node = view.current;
     if (!node || !el || !(enter || space)) return;
     // a box is ticked before its click is told, by Space alone (HTML's

@@ -14,11 +14,22 @@ export type HtmlPermissionState = 'granted' | 'denied' | 'prompt';
 
 export interface HtmlPermissions {
   /** Where `name` stands for `origin`, now: what
-   *  `navigator.permissions.query()` answers, and asked as often. */
-  state(name: string, origin: string): HtmlPermissionState;
+   *  `navigator.permissions.query()` answers, and asked as often.
+   *  `topLevel` is the top-level document's origin, handed for a permission
+   *  that is a pair of sites, `storage-access` (Storage Access API 4): a
+   *  host keeps what the user said of it by `topLevel`'s site and
+   *  `origin`'s, never by `origin` alone, or a grant for one site's frame in
+   *  one page is a grant for it in every page. */
+  state(name: string, origin: string, topLevel?: string): HtmlPermissionState;
   /** Ask the user, and answer where it stands after. Asked only after a
-   *  press or a key of theirs in the page. */
-  request(name: string, origin: string): Promise<HtmlPermissionState>;
+   *  press or a key of theirs in the page. `topLevel`, where it is handed,
+   *  is the page the user is asked about `origin` in, which the question
+   *  names. */
+  request(
+    name: string,
+    origin: string,
+    topLevel?: string,
+  ): Promise<HtmlPermissionState>;
   /** Be told a permission moved, in any way but a `request` of this page's:
    *  what fires a `PermissionStatus`'s `change`. Answers how to stop. */
   watch?(listener: (name: string) => void): () => void;
