@@ -2253,6 +2253,18 @@ dawnWebGPU()` is one, Dawn's own `webgpu` package (an optional peer, 137 MB
   FLAC on libav.js's thread where libav.js is installed; AAC, MP3 and
   Vorbis are unsupported, as `isConfigSupported` says.
   `VideoDecoder` and the encoders are not there yet.
+- **Media Capabilities answers from what plays and codes here**
+  (`src/html/scripts/media-capabilities.ts`), in a window and a worker:
+  `decodingInfo()` of a file is what a media element's `canPlayType` says,
+  of a media source what `MediaSource.isTypeSupported` says, and of a call
+  the codecs a peer connection offers, which a worker makes none of.
+  A configuration is checked first as the specification has it: one codec
+  of its kind, a frame rate past nothing, HDR members for a file or a media
+  source alone, and a VP9 string's colours fitting the colour gamut and
+  transfer function asked about.
+  `encodingInfo()` of a recording is unsupported, since nothing records,
+  and so is anything with a key system configuration, which is a secure
+  context's: `keySystemAccess` is null.
 - **`MediaSource` streams fragmented MP4 of H.264 and AAC, and holds a clip
   of VP9** (`src/html/scripts/mse.ts`, `feeds.ts`, `clips.ts`): a media
   element opens one through its object URL. Where the host's player reads
@@ -3531,8 +3543,11 @@ HTML 4.13.4).
   document by document in the order each was first associated, not the
   order the documents stand in, and each document in tree order.
 - **Frames.** A frame's window has a registry of its own, which defines,
-  upgrades and constructs in the frame's document. A custom element's
-  callbacks run in whatever document it is connected in.
+  upgrades and constructs in the frame's document, `new` on a class that
+  extends the frame's `HTMLElement` among them. A custom element's
+  callbacks run in whatever document it is connected in. An element takes
+  NewTarget's prototype as it is when the element is made, and keeps its
+  interface's where that is no object.
 - **The parser.** Past a script it waited at, and in what a script writes,
   it constructs a custom element the page defined as it meets the start
   tag, before what follows is parsed: the constructor sees no attributes,

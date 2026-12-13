@@ -800,6 +800,7 @@ metric(
   async () => {
     // HTML 4.10.4 and 6.6.4; WPT custom-elements/form-associated
     // label-delegatesFocus, shadow-dom/focus/blur-on-shadow-host-delegatesFocus
+    let loaded = false;
     const { el } = await renderBetween(
       `<script>
        customElements.define('my-field', class extends HTMLElement {
@@ -815,11 +816,13 @@ metric(
        </script>
        <label id="lab" for="f" style="display:block">a label</label>
        <my-field id="f"></my-field>`,
-      { scripts: {} },
+      { scripts: {}, onLoaded: () => void (loaded = true) },
     );
     // the parse waits at the script until the engine has loaded and run
-    // it, which on Node 20 takes longer than any fixed wait here did: so
-    // wait for the label and the field's input to be laid out
+    // it, which on a loaded runner took longer than five seconds: so wait
+    // for the document's load, which comes once the parse has ended and
+    // the document is laid out, and then for the label and the field's
+    // input to have boxes, bounded only far past any runner's load
     const laidOut = (id: string): boolean => {
       try {
         boxOf(el, id);
@@ -828,9 +831,14 @@ metric(
         return false;
       }
     };
-    for (let i = 0; i < 250 && !(laidOut('lab') && laidOut('inner')); i += 1) {
+    const end = Date.now() + 60_000;
+    while (
+      !(loaded && laidOut('lab') && laidOut('inner')) &&
+      Date.now() < end
+    ) {
       await act(() => new Promise((r) => setTimeout(r, 20)));
     }
+    assert.ok(loaded, 'the document loads');
     await act(() => new Promise((r) => setTimeout(r, 50)));
     const pressOn = async (id: string) => {
       const b = boxOf(el, id);
