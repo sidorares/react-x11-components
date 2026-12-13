@@ -12750,6 +12750,33 @@ async function withWidgetHeld(
   await settle();
 }
 
+test('a key typed in a text field that is contenteditable, or in one, edits its value and puts nothing in it', async () => {
+  const doc = await hosted(
+    '<!doctype html><html><body>' +
+      '<input id="own" contenteditable><textarea id="area" contenteditable></textarea>' +
+      '<div contenteditable><input id="inner"></div><pre id="out"></pre>' +
+      '</body></html>',
+  );
+  await settle();
+  for (const id of ['own', 'area', 'inner']) {
+    await act(() => doc.run(`document.getElementById("${id}").focus()`));
+    await settle();
+    const field = screen.getAllByRole('textbox').find((n) => n.focused) as
+      DrawnNode | undefined;
+    assert.ok(field, `${id}'s widget has the focus`);
+    await act(async () => fireEvent.char('x', { target: field }));
+    await settle();
+  }
+  await act(() =>
+    doc.run(
+      'document.getElementById("out").textContent = ["own", "area", "inner"]' +
+        '  .map(function (id) { var f = document.getElementById(id); return f.value + ":" + f.childNodes.length; }).join("|");',
+    ),
+  );
+  await settle();
+  assert.equal(doc.text('out'), 'x:0|x:0|x:0');
+});
+
 test('a key whose keydown, keypress or beforeinput listener hid its field types nothing in it, and a command edits no hidden field', async () => {
   const doc = await hosted(
     '<!doctype html><html><body>' +
