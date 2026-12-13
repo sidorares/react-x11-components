@@ -46,6 +46,8 @@ import {
   attr,
   autofocusProcessed,
   isDropDown,
+  isBaseDropDown,
+  isPickerOpen,
   isElement,
   isCheckable,
   isInputButton,
@@ -177,6 +179,9 @@ export interface Forms {
    *  `<button>` or an image button pressed, a summary's details opened or
    *  closed. False where it does nothing. */
   activate(el: Element): boolean;
+  /** A customizable drop-down's picker opened, shut or turned over from
+   *  the keyboard; false where `el` is none, or nothing changed. */
+  selectPicker(el: Element, to: 'open' | 'close' | 'toggle'): boolean;
   /** A file input's dialog, under a press of its own or a script's
    *  `click()`: nothing where the host handed `onPickFiles` none. */
   pickFiles(el: Element): void;
@@ -390,6 +395,17 @@ export function useForms(options: FormsOptions): Forms {
     if (!setPickerOpen(el, open)) return;
     view.current?.touchDocument([
       { type: 'attributes', target: el, attributeName: '-rx-picker-open' },
+      // a customizable drop-down's picker is a box of the document's,
+      // which the boxes make or take away (`_baseDropDown`)
+      ...(isBaseDropDown(el)
+        ? [
+            {
+              type: 'attributes' as const,
+              target: el,
+              attributeName: '-rx-select-picker',
+            },
+          ]
+        : []),
     ]);
   };
   const pickerChanged = (el: Element, open: boolean) => {
@@ -920,9 +936,18 @@ export function useForms(options: FormsOptions): Forms {
     pointed.current = null;
     if (ev.button !== 1) return;
     const at = pressableAt(ev);
+    // a customizable drop-down's picker goes on a press anywhere but on it
+    // or its select, as a popover's light dismiss has it
+    const open = picker.current;
+    if (open && isBaseDropDown(open) && at?.element !== open) {
+      if (at?.kind !== 'option' || at.control !== open) {
+        pickerChanged(open, false);
+      }
+    }
     // a list box takes its option as the button goes down, as Blink's
-    // does, where the page let the press go
-    if (at?.kind === 'option') {
+    // does, where the page let the press go; a drop-down's picker takes
+    // its option as it comes up, as Chrome's does
+    if (at?.kind === 'option' && !isDropDown(at.control)) {
       if (!ev.defaultPrevented) pickOption(at.control, at.element, ev);
     } else if (at) pressed.current = { at, x: ev.x, y: ev.y };
   };
@@ -964,7 +989,16 @@ export function useForms(options: FormsOptions): Forms {
     } else if (at.kind === 'image')
       press(at.element, imagePoint(at.element, ev));
     else if (at.kind === 'check') activateLabel(at.element);
-    else if (at.kind !== 'option') press(at.element);
+    // a customizable drop-down opens and shuts its picker, and an option in
+    // its picker is chosen and shuts it
+    else if (at.kind === 'picker') {
+      pickerChanged(at.element, !isPickerOpen(at.element));
+    } else if (at.kind === 'option') {
+      if (isDropDown(at.control)) {
+        pickOption(at.control, at.element, ev);
+        pickerChanged(at.control, false);
+      }
+    } else press(at.element);
   };
 
   /** Where in an image button a press landed, in its own CSS pixels. */
@@ -1243,6 +1277,14 @@ export function useForms(options: FormsOptions): Forms {
       }
       return false;
     },
+    selectPicker: (el, to) => {
+      if (!isBaseDropDown(el) || isDisabled(el)) return false;
+      const open = isPickerOpen(el);
+      const want = to === 'toggle' ? !open : to === 'open';
+      if (want === open) return false;
+      pickerChanged(el, want);
+      return true;
+    },
     pickFiles,
     setFiles,
     focused,
@@ -1298,6 +1340,8 @@ type Pressable =
   | { kind: 'check'; element: Element }
   | { kind: 'option'; element: Element; control: Element }
   | { kind: 'summary'; element: Element }
+  /** A customizable drop-down, whose press opens and shuts its picker. */
+  | { kind: 'picker'; element: Element }
   | { kind: 'label'; element: Element; control: Element };
 
 /**
@@ -1324,7 +1368,15 @@ function pressableAt(ev: X11MouseEvent<DrawnNode>): Pressable | null {
     // a `<button>`, and an input button the document draws, which a press
     // on its palette widget would not reach here
     if (tag === 'button' || isInputButton(node)) {
-      return isDisabled(node) ? null : { kind: 'button', element: node };
+      // but a customizable drop-down's own button, which is its content
+      // and nothing of a button's (`select > button:first-child`)
+      const up = node.parent as Element | null;
+      if (!(tag === 'button' && up && isBaseDropDown(up))) {
+        return isDisabled(node) ? null : { kind: 'button', element: node };
+      }
+    }
+    if (tag === 'select' && isBaseDropDown(node)) {
+      return isDisabled(node) ? null : { kind: 'picker', element: node };
     }
     if (tag === 'input' && inputType(node) === 'image') {
       return isDisabled(node) ? null : { kind: 'image', element: node };
@@ -1336,7 +1388,9 @@ function pressableAt(ev: X11MouseEvent<DrawnNode>): Pressable | null {
     // an option of a list box, which the document draws
     if (tag === 'option') {
       const select = selectOf(node);
-      if (!select || isDropDown(select)) return null;
+      if (!select || (isDropDown(select) && !isBaseDropDown(select))) {
+        return null;
+      }
       return isDisabled(select) || optionDisabled(node)
         ? null
         : { kind: 'option', element: node, control: select };
