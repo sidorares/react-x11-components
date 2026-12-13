@@ -37046,6 +37046,9 @@ export function installDom(
           !el.isConnected ||
           popoverShowing(el) ||
           (el instanceof HTMLDialogElement && isModalDialog(el)) ||
+          // the fullscreen element ready check: its document may use the
+          // feature (Fullscreen 2, 4)
+          call('featureAllowed', 'fullscreen', el.ownerDocument._id) !== true ||
           !hasTransientActivation();
         if (refused) {
           fullscreenEvent(el, 'fullscreenerror', () =>
@@ -37072,7 +37075,12 @@ export function installDom(
       enumerable: true,
     },
     fullscreenEnabled: {
-      get: () => true,
+      /** Fullscreen 2: whether the document may use the `fullscreen`
+       *  feature, which its frames' `allow` and its response's
+       *  `Permissions-Policy` decide on the host. */
+      get(this: Any): boolean {
+        return call('featureAllowed', 'fullscreen', this._id) === true;
+      },
       configurable: true,
       enumerable: true,
     },
@@ -60213,6 +60221,9 @@ export function installDom(
   };
   const fieldCommand = (field: Any, name: string, value: string): boolean => {
     if (!fieldCommandEnabled(name, field)) return false;
+    // nor in one a style hid or that was taken out, which keeps the focus
+    // until the rendering update's fixup
+    if (!fieldShown(field, -1)) return false;
     FIELD_COMMANDS[name](field, value);
     return true;
   };
@@ -61277,13 +61288,22 @@ export function installDom(
       ? { inputType: 'insertText', data: key }
       : null;
   };
+  /** Whether a field is still rendered where the page may have changed
+   *  the document since `since` (`opEpoch`): one a listener hid, or took
+   *  out, is no editor a key or a command edits, as in every engine (WPT's
+   *  edit-in-textcontrol-immediately-after-hidden). Nothing is asked where
+   *  no op ran. */
+  const fieldShown = (field: Any, since: number): boolean =>
+    since === opEpoch || !!call('visible', field._id, false, false, false);
   /** A key in a field: told as a `beforeinput` and a `textInput`, its edit
    *  the widget's to make unless a listener stops it there, and its `input`
-   *  told with what it did. Whether the default goes on. */
-  const fieldKey = (field: Any, e: Any): boolean => {
+   *  told with what it did. Whether the default goes on. `since` is the
+   *  count of ops as its `keydown` was told. */
+  const fieldKey = (field: Any, e: Any, since = opEpoch): boolean => {
     fieldTyping = null;
     const typed = fieldEditOf(field, e);
     if (!typed) return true;
+    if (!fieldShown(field, since)) return false;
     const init = {
       bubbles: true,
       cancelable: true,
@@ -61291,9 +61311,11 @@ export function installDom(
       view: G,
       ...typed,
     };
+    const told = opEpoch;
     if (!dispatch(field, trusted(new InputEvent('beforeinput', init)))) {
       return false;
     }
+    if (!fieldShown(field, told)) return false;
     if (!textInput(field, typed.inputType, typed.data)) return false;
     fieldTyping = typed;
     // what is typed is brought into view, through every scroll container
@@ -65436,6 +65458,7 @@ export function installDom(
           ...mods,
         };
         const keyCode = keyCodeOf(key, code);
+        const since = opEpoch;
         let go = dispatch(
           target,
           trusted(new KeyboardEvent(e.type, { ...at, keyCode })),
@@ -65471,7 +65494,7 @@ export function installDom(
         // an arrow up or down steps a number field
         if (numberStepKey(target, e)) return false;
         // and in a field the widget's, once the page has been told of it
-        return fieldKey(target, e);
+        return fieldKey(target, e, since);
       }
       case 'copy':
       case 'cut':
