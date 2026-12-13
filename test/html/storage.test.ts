@@ -524,6 +524,47 @@ scripted(
   },
 );
 
+scripted(
+  "a window's cookieStore hears a change to each cookie it can read, whoever made it, before its own write settles, and none it cannot read",
+  async () => {
+    // WPT's cookiestore/cookieStore_event_*, change_eventhandler_* and
+    // httponly_cookies: no change was ever told
+    const jar = new CookieJar();
+    const url = `${ORIGIN}/app/page.html`;
+    const [page] = await pages({
+      url,
+      scripts: { cookies: jar },
+      source:
+        '<p id="out"></p><script>' +
+        'var seen = [];' +
+        'function say(t) { seen.push(t); document.getElementById("out").textContent = seen.join(" | "); }' +
+        'cookieStore.onchange = function (e) {' +
+        '  say(e.constructor.name + " " + e.isTrusted + " " +' +
+        '    e.changed.map(function (c) { return c.name + "=" + c.value; }).join(",") + "/" +' +
+        '    e.deleted.map(function (c) { return c.name + ("value" in c ? "=" : ""); }).join(","));' +
+        '};' +
+        "cookieStore.set('a', '1').then(function () { say('set');" +
+        "  return cookieStore.set('a', '1'); })" +
+        ".then(function () { document.cookie = 'b=2; Path=/'; return cookieStore.delete('a'); })" +
+        ".then(function () { say('done'); });" +
+        '</script>',
+    });
+    const http = { http: true, sameSite: true, topLevel: true };
+    assert.equal(
+      await until(page, 'out', (t) => t.endsWith('done')),
+      'CookieChangeEvent true a=1/ | set | CookieChangeEvent true b=2/ | CookieChangeEvent true /a | done',
+    );
+    // what a response sets: told where the document reads it, and only there
+    jar.store(url, ['h=1; Path=/; HttpOnly', 'p=1; Path=/elsewhere'], http);
+    jar.store('https://other.test/', ['o=1'], http);
+    jar.store(url, ['fromhttp=1; Path=/'], http);
+    assert.match(
+      await until(page, 'out', (t) => t.includes('fromhttp')),
+      /done \| CookieChangeEvent true fromhttp=1\/$/,
+    );
+  },
+);
+
 scripted('with no jar a document has no cookies, as before', async () => {
   const [page] = await pages({
     url: `${ORIGIN}/`,

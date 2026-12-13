@@ -6072,6 +6072,13 @@ closes a way out a DOM binding opens by accident:
   non-configurable data property, so no page puts a setter where the host
   writes; and no entry lets a page's exception out, so the host never reads
   a page's object. An op that answered an object would be a way out.
+- **An op is an entry of `DomHost._ops`**, a function of its own that `_opIn`
+  finds by name. It was one `switch` of 514 cases: past the size V8's
+  optimizing compiler takes, it ran in Maglev and compared an op's name with
+  every case before it, some 100 ns a call where the table's lookup is 35.
+  **Anything new adds an entry, never a branch in `_opIn`**, but for a
+  family of ops a module of its own answers, which `_opIn` hands on by
+  prefix before the table, as WebTransport's and WebSocket's are.
 - **The tree changes are `<Html>`'s once a task.** An op marks the host
   dirty; the outermost entry's end refreshes (`settled`), and an op that
   asks the layout anything flushes first, since it has to answer from the
@@ -6359,7 +6366,11 @@ closes a way out a DOM binding opens by accident:
   come to the element: `frameWrite` was not, and an element written into a
   frame was upgraded in the middle of another element's constructor. `:defined` is the cascade's
   (`isDefinedElement`), told of an upgrade as a change of `-rx-defined`, an
-  attribute no element has.
+  attribute no element has. A constructor gives its element NewTarget's
+  prototype, which may be no node's, and a node's id is an accessor on
+  `Node.prototype`: **what the facade tells the host of an element once its
+  constructor has run uses the id it read before** (`upgrade`,
+  `constructCustom`).
 - **A form-associated custom element is told its form owner and its being
   disabled by what they come to, not by what moved them** (`faceWatched`,
   HTML 4.10.17.3 and 4.13.7). HTML resets a control's form owner in the
@@ -8458,6 +8469,13 @@ connection meets that first.
   on, and held to its registration's origin again by the registry
   (`ServiceWorkerRegistry._cookie`): **anything new a worker's thread asks of the
   jar is checked in the page process**, whatever its own host checked.
+  A window's `cookieStore` hears a `change` for each change to the cookies it can read, whoever made
+  it: its host watches the jar from the document's creation URL
+  (`CookieJar.watchFor`, which filters as a script's read does, `HttpOnly`
+  and all), and the realm dispatches each in a task of its own, before the
+  task that settles its own write's promise. **Anything new that changes a
+  jar's cookies tells its listeners through `_tell`, with what went
+  apart**, and a cookie set again as it was is no change.
 - **Storage access is the host's to grant** (`DomHost._storageAccess`,
   Storage Access API 3.2): `hasStorageAccess()` and `requestStorageAccess()`
   ask it, and the realm only settles their promises. A top-level or

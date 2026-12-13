@@ -3528,8 +3528,11 @@ HTML 4.13.4).
   document by document in the order each was first associated, not the
   order the documents stand in, and each document in tree order.
 - **Frames.** A frame's window has a registry of its own, which defines,
-  upgrades and constructs in the frame's document. A custom element's
-  callbacks run in whatever document it is connected in.
+  upgrades and constructs in the frame's document, `new` on a class that
+  extends the frame's `HTMLElement` among them. A custom element's
+  callbacks run in whatever document it is connected in. An element takes
+  NewTarget's prototype as it is when the element is made, and keeps its
+  interface's where that is no object.
 - **The parser.** Past a script it waited at, and in what a script writes,
   it constructs a custom element the page defined as it meets the start
   tag, before what follows is parsed: the constructor sees no attributes,
@@ -12156,7 +12159,10 @@ own, the light children, and its shadow root is `shadowRootOf(host)`
 (`htmlShadowRootOf` through the barrel). A second one, one under an element
 that hosts none, one of another `shadowrootmode`, and one in markup read by
 `parseFragment` — which reads as `innerHTML` does — are ordinary templates,
-and inert. An application builds a shadow root itself with
+and inert.
+So is one under a custom element the parser has made already whose
+definition disables shadow (`disabledFeatures`).
+An application builds a shadow root itself with
 `attachShadow(host, { mode })`, fills it with `appendChild`, and calls
 `refresh()`, or `refresh([{ type: 'shadowRoot', target: host }])`, which
 styles and builds the host and all it holds and leaves the rest of the
