@@ -9,12 +9,17 @@ import { Html, useHtmlHandle } from '../../src/html/index.js';
 import type { HtmlHandle } from '../../src/html/index.js';
 import { preloadHtmlScripts } from '../../src/html/scripts/hook.js';
 import { SCRIPTS_CONTAINED } from '../../src/html/scripts/engine.js';
+import { audioEncoder, loadLibAV } from '../../src/html/media-codecs.js';
 import { FONTS, findById, h } from './harness.js';
 
 afterEach(cleanup);
 await preloadHtmlScripts();
 
 const test = SCRIPTS_CONTAINED ? nodeTest : nodeTest.skip;
+/** Where libav.js, the optional peer the host codes Opus and FLAC with, is
+ *  installed. */
+const libavTest =
+  SCRIPTS_CONTAINED && (await loadLibAV()) ? nodeTest : nodeTest.skip;
 
 interface Page {
   handle: HtmlHandle;
@@ -328,3 +333,125 @@ test('a frame and an audio data go to a dedicated worker and come back as they w
     null,
   ]);
 });
+
+test('an AudioDecoder decodes linear PCM and G.711 in the page, to float planes', async () => {
+  const doc = await page(`
+    const outputs = [];
+    const decoder = new AudioDecoder({
+      output: (data) => {
+        const left = new Float32Array(data.numberOfFrames);
+        data.copyTo(left, { planeIndex: 0 });
+        outputs.push([data.format, data.numberOfChannels, data.numberOfFrames, data.timestamp, Array.from(left)]);
+        data.close();
+      },
+      error: (e) => outputs.push('error ' + e.name),
+    });
+    decoder.configure({ codec: 'pcm-s16', sampleRate: 8000, numberOfChannels: 2 });
+    decoder.decode(new EncodedAudioChunk({ type: 'key', timestamp: 5, data: new Int16Array([-32768, 0, 16384, 0]) }));
+    await decoder.flush();
+    decoder.configure({ codec: 'ulaw', sampleRate: 8000, numberOfChannels: 1 });
+    decoder.decode(new EncodedAudioChunk({ type: 'key', timestamp: 9, data: new Uint8Array([0xff, 0x00]) }));
+    await decoder.flush();
+    out([decoder.state, decoder.decodeQueueSize, outputs]);
+  `);
+  assert.deepEqual(await said(doc), [
+    'configured',
+    0,
+    [
+      ['f32-planar', 2, 2, 5, [-1, 0.5]],
+      ['f32-planar', 1, 2, 9, [0, -32124 / 32768]],
+    ],
+  ]);
+});
+
+test("an AudioDecoder's config is checked as it is given, and what it cannot decode closes it", async () => {
+  const doc = await page(`
+    const r = [];
+    const init = () => ({ output: () => r.push('output'), error: (e) => r.push('error ' + e.name + ' ' + decoder.state) });
+    let decoder = new AudioDecoder(init());
+    try { decoder.configure({ codec: 'pcm-u8', sampleRate: 0, numberOfChannels: 1 }); } catch (e) { r.push(e.name); }
+    try { decoder.configure({ codec: ' ', sampleRate: 8000, numberOfChannels: 1 }); } catch (e) { r.push(e.name); }
+    try { decoder.decode(new EncodedAudioChunk({ type: 'key', timestamp: 0, data: new Uint8Array(1) })); } catch (e) { r.push(e.name); }
+    try { new AudioDecoder({ output: () => {} }); } catch (e) { r.push(e.name); }
+    const support = await AudioDecoder.isConfigSupported({ codec: 'mp3', sampleRate: 48000, numberOfChannels: 1, future: 1 });
+    r.push(support.supported, Object.keys(support.config).sort().join(','));
+    decoder.configure({ codec: 'vorbis', sampleRate: 48000, numberOfChannels: 2 });
+    r.push(decoder.state);
+    await decoder.flush().catch((e) => r.push('flush ' + e.name));
+    decoder = new AudioDecoder(init());
+    decoder.configure({ codec: 'pcm-u8', sampleRate: 8000, numberOfChannels: 1 });
+    try { decoder.decode(new EncodedAudioChunk({ type: 'delta', timestamp: 0, data: new Uint8Array(1) })); } catch (e) { r.push(e.name); }
+    decoder.close();
+    try { decoder.close(); } catch (e) { r.push(e.name); }
+    out(r);
+  `);
+  assert.deepEqual(await said(doc), [
+    'TypeError',
+    'TypeError',
+    'InvalidStateError',
+    'TypeError',
+    false,
+    'codec,numberOfChannels,sampleRate',
+    'configured',
+    'error NotSupportedError closed',
+    'flush NotSupportedError',
+    'DataError',
+    'InvalidStateError',
+  ]);
+});
+
+test('an AudioDecoder tells its outputs a task each, and a reset drops what is still to come', async () => {
+  const doc = await page(`
+    const r = [];
+    let decoder;
+    decoder = new AudioDecoder({
+      output: (data) => { r.push('output ' + data.timestamp); data.close(); decoder.reset(); },
+      error: (e) => r.push('error ' + e.name),
+    });
+    let dequeued = 0;
+    decoder.ondequeue = () => { dequeued += 1; };
+    decoder.configure({ codec: 'pcm-u8', sampleRate: 8000, numberOfChannels: 1 });
+    decoder.decode(new EncodedAudioChunk({ type: 'key', timestamp: 1, data: new Uint8Array(4) }));
+    decoder.decode(new EncodedAudioChunk({ type: 'key', timestamp: 2, data: new Uint8Array(4) }));
+    r.push(decoder.decodeQueueSize <= 2);
+    await decoder.flush().catch((e) => r.push('flush ' + e.name));
+    r.push(decoder.state, decoder.decodeQueueSize, dequeued > 0);
+    out(r);
+  `);
+  assert.deepEqual(await said(doc), [
+    true,
+    'output 1',
+    'flush AbortError',
+    'unconfigured',
+    0,
+    true,
+  ]);
+});
+
+libavTest(
+  'an AudioDecoder decodes Opus on the host, at 48 kHz whatever it was told',
+  async () => {
+    // a packet of a tone, as a call sends one: 20 ms, one channel
+    const encoder = (await audioEncoder('OPUS'))!;
+    const tone = new Float32Array(960).map((_, i) => 0.3 * Math.sin(i / 8));
+    let packet: Uint8Array | undefined;
+    for (let i = 0; i < 4 && !packet; i++)
+      packet = (await encoder.encode(tone))[0];
+    encoder.close();
+    assert.ok(packet, 'libav.js encoded nothing');
+    const doc = await page(`
+    const bytes = Uint8Array.from(atob('${Buffer.from(packet).toString('base64')}'), (c) => c.charCodeAt(0));
+    const r = [await AudioDecoder.isConfigSupported({ codec: 'opus', sampleRate: 44100, numberOfChannels: 1 }).then((s) => s.supported)];
+    const decoder = new AudioDecoder({
+      output: (data) => { r.push([data.sampleRate, data.numberOfFrames, data.timestamp]); data.close(); },
+      error: (e) => r.push('error ' + e.name),
+    });
+    decoder.configure({ codec: 'opus', sampleRate: 44100, numberOfChannels: 1 });
+    decoder.decode(new EncodedAudioChunk({ type: 'key', timestamp: 100, data: bytes }));
+    await decoder.flush();
+    decoder.close();
+    out(r);
+  `);
+    assert.deepEqual(await said(doc), [true, [48000, 960, 100]]);
+  },
+);

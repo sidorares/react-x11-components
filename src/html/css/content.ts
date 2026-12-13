@@ -207,7 +207,18 @@ export type Token =
   | { kind: 'image-set'; text: string }
   | { kind: 'ident'; name: string }
   | { kind: 'function'; name: string; args: Token[][] }
-  | { kind: 'number'; value: number };
+  | { kind: 'number'; value: number }
+  /** The `/` before a `content`'s alternative text (CSS Content 3, 2). */
+  | { kind: 'slash' };
+
+/**
+ * A `content`'s alternative text, by the items it is the alternative for
+ * (CSS Content 3, 2): what an assistive technology is told in place of the
+ * content, which draws nothing, and what `getComputedStyle` reads after a
+ * `/`. Kept beside the items, which every reader of `content` takes as
+ * they were.
+ */
+export const CONTENT_ALT = new WeakMap<ContentItem[], ContentItem[]>();
 
 /**
  * `content`: `normal`, `none`, or its items, CSS 2.1's: strings, images,
@@ -230,6 +241,42 @@ export function parseContent(
     const name = tokens[0].name.toLowerCase();
     if (name === 'normal' || name === 'none') return name;
   }
+  // `<content-list> / [ <string> | <counter> | attr() ]+`, the part after
+  // the slash an alternative text (CSS Content 3, 2)
+  const slash = tokens.findIndex((t) => t.kind === 'slash');
+  if (slash >= 0) {
+    const shown =
+      slash > 0 ? contentItems(tokens.slice(0, slash), imageSet) : null;
+    const alt = altItems(tokens.slice(slash + 1));
+    if (!shown || !alt) return null;
+    CONTENT_ALT.set(shown, alt);
+    return shown;
+  }
+  return contentItems(tokens, imageSet);
+}
+
+/** A `content`'s alternative text after its `/`: strings, counters and
+ *  `attr()`, at least one; null for anything else. */
+function altItems(tokens: Token[]): ContentItem[] | null {
+  if (!tokens.length) return null;
+  const items: ContentItem[] = [];
+  for (const token of tokens) {
+    if (token.kind === 'string')
+      items.push({ kind: 'string', text: token.text });
+    else if (token.kind === 'function') {
+      const item = contentFunction(token);
+      if (item === null) return null;
+      items.push(item);
+    } else return null;
+  }
+  return items;
+}
+
+/** A `content`'s list of what it shows, as `parseContent` reads it. */
+function contentItems(
+  tokens: Token[],
+  imageSet?: (text: string) => ImageSource | null | undefined,
+): ContentItem[] | null {
   const items: ContentItem[] = [];
   for (const token of tokens) {
     if (token.kind === 'string') {
@@ -474,6 +521,12 @@ export function tokenize(value: string): Token[] | null {
         continue;
       }
       if (stopAt.includes(c)) return tokens;
+      // the slash before an alternative text, at the top level alone
+      if (c === '/' && !stopAt) {
+        tokens.push({ kind: 'slash' });
+        i += 1;
+        continue;
+      }
       if (c === '"' || c === "'") {
         const text = readString(c);
         if (text === null) return null;

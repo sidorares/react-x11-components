@@ -62,6 +62,7 @@ import {
   isCheckable,
   hasPicker,
   isDropDown,
+  BASE_SELECTS,
   isPickerOpen,
   isPopoverOpen,
   isMuted,
@@ -308,6 +309,59 @@ const enum Origin {
  *  agent's rules: before every one of the HTML sheet's, whose orders start
  *  at -1,000,000 (`uaStylesheet`). */
 const MATHML_ORDER = -2_000_000;
+
+/** Where a base-select's own declarations stand among the user agent's:
+ *  over every rule of the HTML sheet's, as `-internal-auto-base()`'s base
+ *  value stands over its auto one. */
+const BASE_SELECT_ORDER = -1;
+const BASE_SELECT_SPECIFICITY = 0x7fffffff;
+
+/** Whether the author's `appearance` that wins among an element's
+ *  candidates is `base-select`, as `stylesControl` reads it. */
+function authorBaseSelect(candidates: readonly Candidate[]): boolean {
+  let appearance = '';
+  for (const c of candidates) {
+    if (fromUserAgent(c.origin) || c.origin === Origin.Animation) continue;
+    for (const d of pick(c)) {
+      if (!APPEARANCE_NAMES.has(d.prop) && d.prop !== 'all') continue;
+      const value = d.value.trim().toLowerCase();
+      if (d.prop === 'all') appearance = '';
+      else if (value === 'revert' || value === 'revert-layer') appearance = '';
+      else if (APPEARANCE_KEYWORDS.has(value)) appearance = value;
+    }
+  }
+  return appearance === 'base-select';
+}
+
+/**
+ * A base-select list box's own look: Chromium's base values for a select
+ * (`-internal-auto-base()`'s second), a border of its colour, no fill, its
+ * font and its colour its parent's, as tall as `max(24px, 1lh)` a row, its
+ * `size` rows or four.
+ */
+function baseSelectDeclarations(el: Element): Declaration[] {
+  const size = parseInt(attr(el, 'size') ?? '', 10);
+  const rows = size > 0 ? size : 4;
+  let kept = BASE_SELECT_KEPT.get(rows);
+  if (!kept) {
+    kept = parseDeclarations(
+      'font: inherit; text-shadow: inherit; text-transform: initial;' +
+        'letter-spacing: inherit; word-spacing: inherit; text-align: initial;' +
+        'text-indent: initial; white-space: inherit; color: inherit;' +
+        'background-color: transparent; user-select: none;' +
+        'border: 1px solid currentColor; border-radius: 0;' +
+        'box-sizing: content-box; vertical-align: baseline;' +
+        'align-items: initial; overflow: auto;' +
+        'min-inline-size: calc-size(auto, max(size, 24px));' +
+        'min-block-size: calc-size(auto, max(size, 24px, 1lh));' +
+        `block-size: calc(max(24px, 1lh) * ${rows});`,
+    );
+    BASE_SELECT_KEPT.set(rows, kept);
+  }
+  return kept;
+}
+
+const BASE_SELECT_KEPT = new Map<number, Declaration[]>();
 
 /** Whether a candidate is the UA sheet's, normal or `!important`. */
 function fromUserAgent(origin: Origin): boolean {
@@ -1099,6 +1153,7 @@ type PseudoElement =
   | 'scroll-marker-group'
   | ScrollButton
   | 'details-content'
+  | 'checkmark'
   | 'column'
   // a `::marker` of a `::before` or an `::after` that is a list item, by
   // the element they are of (CSS Pseudo 4, 4.2)
@@ -1129,7 +1184,7 @@ interface KeptPart {
  *  `::-webkit-slider-runnable-track` are a range's, which only Chrome's and
  *  Safari's names reach, and every page that draws one writes. */
 const PSEUDO_ELEMENT =
-  /::?(before|after|first-letter|first-line)$|::(marker|selection|placeholder|file-selector-button|backdrop|scroll-marker|scroll-marker-group|details-content|column|target-text|spelling-error|grammar-error|-webkit-input-placeholder|-webkit-file-upload-button|-webkit-scrollbar|-webkit-slider-thumb|-webkit-slider-runnable-track)$|::highlight\(\s*((?:\\[0-9a-fA-F]{1,6}[ \t\n\r\f]?|\\[^\n\r\f]|[^\s()\\])+)\s*\)$|::scroll-button\(\s*([a-zA-Z*-]+)\s*\)((?::(?:enabled|disabled))*)$/i;
+  /::?(before|after|first-letter|first-line)$|::(marker|selection|placeholder|file-selector-button|backdrop|scroll-marker|scroll-marker-group|details-content|checkmark|column|target-text|spelling-error|grammar-error|-webkit-input-placeholder|-webkit-file-upload-button|-webkit-scrollbar|-webkit-slider-thumb|-webkit-slider-runnable-track)$|::highlight\(\s*((?:\\[0-9a-fA-F]{1,6}[ \t\n\r\f]?|\\[^\n\r\f]|[^\s()\\])+)\s*\)$|::scroll-button\(\s*([a-zA-Z*-]+)\s*\)((?::(?:enabled|disabled))*)$/i;
 
 /**
  * The rules a `::scroll-button()` rule is filed as, by direction: its rule
@@ -4302,6 +4357,9 @@ const PSEUDO_READS: Record<string, readonly string[]> = {
   modal: ['a:-rx-modal'],
   // and as modal while it leaves, which the UA sheet places it by
   '-rx-modal-placed': ['a:-rx-modal'],
+  // a select whose author `appearance` is `base-select`, which its own
+  // style says, and so a change of that style restyles what it holds
+  '-rx-base-select': [],
   fullscreen: ['a:-rx-fullscreen'],
   // nothing here fills a form in
   autofill: [],
@@ -5602,6 +5660,7 @@ export class Cascade {
     'scroll-button-inline-end': new RuleIndex(true),
     'scroll-button-block-end': new RuleIndex(true),
     'details-content': new RuleIndex(true),
+    checkmark: new RuleIndex(true),
     column: new RuleIndex(true),
     'before-marker': new RuleIndex(true),
     'after-marker': new RuleIndex(true),
@@ -10518,6 +10577,38 @@ export class Cascade {
   }
 
   /**
+   * The style of an option's `::checkmark` in a customizable select (CSS
+   * UI 4): what the rules for it make of it, the UA sheet's `✓` among
+   * them, inheriting from the option, blockified as a flex item. Null
+   * where nothing gives it a `content`, which makes no box.
+   */
+  checkmarkStyleFor(
+    el: Element,
+    elementStyle: ComputedStyle,
+  ): ComputedStyle | null {
+    const index = this._pseudo.checkmark;
+    const candidates: Candidate[] = [];
+    if (index.size > 0 && index.reaches(el)) {
+      this._matchInto(index, el, candidates);
+    }
+    if (this._scoped && this._scopedPseudos.has('checkmark')) {
+      this._scopedInto(el, 'checkmark', candidates);
+    }
+    if (!candidates.some(setsContent)) return null;
+    candidates.sort(byCascade);
+    const style = this._computeStyle(
+      el,
+      elementStyle,
+      holdsItems(elementStyle),
+      candidates,
+      false,
+      null,
+    );
+    if (style.content === 'normal' || style.content === 'none') return null;
+    return style;
+  }
+
+  /**
    * The style of an element's `::scroll-button()` for a direction (CSS
    * Overflow 5, 4): what the rules for it make of it, inheriting from the
    * element. Null where no rule gives it a `content`, which makes no box,
@@ -13966,11 +14057,45 @@ export class Cascade {
   /** Every rule and hint that applies to `el`, in cascade order — and, into
    *  `matched` when it is passed, the ids of the rules, in the order they
    *  were tried. */
+  /**
+   * A select whose author `appearance` is `base-select` takes its base
+   * look (CSS UI 4, customizable select), as Chromium's sheet has it
+   * through `-internal-auto-base()`: the base values over the UA sheet's
+   * own, and under every author's, pushed as the UA's of the greatest
+   * specificity. Noted in `BASE_SELECTS` for its options' rules. A list
+   * box alone yet: a drop-down's button and picker are its widget's.
+   */
+  private _baseSelect(
+    el: Element,
+    out: Candidate[],
+    tree: { depth: number; root: ShadowRoot | null },
+  ): void {
+    if (tagOf(el) !== 'select' || isDropDown(el) || !authorBaseSelect(out)) {
+      BASE_SELECTS.delete(el);
+      return;
+    }
+    BASE_SELECTS.add(el);
+    pushRule(
+      out,
+      {
+        declarations: baseSelectDeclarations(el),
+        layer: null,
+        specificity: BASE_SELECT_SPECIFICITY,
+        order: BASE_SELECT_ORDER,
+      } as unknown as StyleRule,
+      Origin.UserAgent,
+      tree.depth,
+      tree.root,
+    );
+  }
+
   private _candidates(el: Element, matched?: number[]): Candidate[] {
     const out: Candidate[] = [];
     this._matchInto(this._index, el, out, matched);
     const tree = this._scoped ? this._treeInfo(el) : this._docInfo;
     if (this._scoped) this._scopedInto(el, '', out, matched);
+    // a select's base look, over the UA sheet's (`baseSelectDeclarations`)
+    if (el.name === 'select') this._baseSelect(el, out, tree);
     // a MathML element's own, under every rule of the HTML sheet's
     const math = mathmlUserAgent(el);
     if (math) {
@@ -14115,6 +14240,8 @@ function settleListBox(
   line: number,
   scale: number,
 ): void {
+  // a base-select list box's are its base look's (`_baseSelect`)
+  if (BASE_SELECTS.has(el)) return;
   style.overflowX = 'hidden';
   style.overflowY = 'auto';
   style.userSelect = 'none';
@@ -14725,6 +14852,9 @@ const PSEUDOS = {
   // what the UA sheet places as a modal dialog — a cascade's own, which
   // asks what drew it (`Cascade._modalPlaced`), and only `:modal` here
   '-rx-modal-placed': (el: Element) => isModal(el),
+  // a select in its base look (`BASE_SELECTS`), whose options the UA
+  // sheet styles as a customizable select's
+  '-rx-base-select': (el: Element) => BASE_SELECTS.has(el),
   // a popover a page's scripts showed (`isPopoverOpen`)
   'popover-open': (el: Element) => isPopoverOpen(el),
   // the root while a view transition is active, and of one of the types

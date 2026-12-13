@@ -167,6 +167,7 @@ import {
   attributeNamespaceOf,
   ATTRIBUTE_SPACES,
   CDATA_SECTIONS,
+  ARIA_DEFAULTS,
   MADE_AS_HTML,
   SHADOW_DISABLED,
   XML_DOCUMENTS,
@@ -394,6 +395,7 @@ import {
 } from '../form.js';
 import type { Bridge, Primitive } from './dom.js';
 import { PageCrypto, keySecrets } from './subtle.js';
+import { PageCodecs } from './codecs.js';
 import {
   LiveRange,
   NodeIterators,
@@ -6156,7 +6158,16 @@ export class DomHost {
     if (this._disposed || !this.entries || this._viewportsWoken) return;
     // a focus whose element lost what took it, which the next rendering
     // update fixes up (`focusFixup`)
-    if (this._handle.focusLost?.()) {
+    // and so is one told that nothing took, whose element is no focusable
+    // area any more: a host its `:focus` made `display: none` before any
+    // stop was mounted for it
+    const owed = this._waitingFocus();
+    if (
+      this._handle.focusLost?.() ||
+      (owed &&
+        this._ownerOf(owed) === this.document &&
+        this._focusableArea(owed, false) === 0)
+    ) {
       this._viewportsWoken = true;
       this.entries.call('__rendering', null);
       return;
@@ -7007,6 +7018,7 @@ export class DomHost {
     releaseOwner(this._lockClient);
     this._unwatchStorage?.();
     this._unwatchStorage = null;
+    this._codecsHeld?.dispose();
     this._unwatchCookies?.();
     this._unwatchCookies = null;
     this._transportsMade?.dispose();
@@ -7103,6 +7115,13 @@ export class DomHost {
   /** A document: the drawn one, or one a page made. */
   private _isDocument(node: AnyNode): boolean {
     return node === this.document || this._documents.has(node as Document);
+  }
+
+  /** The element a script focused that no widget or stop has taken yet
+   *  (`_focusing`), where it is in the document. */
+  private _waitingFocus(): Element | null {
+    const el = this._focusing;
+    return el?.parent && this._isDocument(shadowIncludingRoot(el)) ? el : null;
   }
 
   /**
@@ -8238,6 +8257,23 @@ export class DomHost {
         return this.idOf(node);
       },
     ],
+    // what a custom element's internals say of its ARIA semantics, by the
+    // attribute it stands for, which the accessibility tree reads where
+    // the element has no attribute of its own (`ARIA_DEFAULTS`)
+    [
+      'ariaDefault',
+      function (op, a, b, c, d) {
+        const el = this._element(a);
+        let defaults = ARIA_DEFAULTS.get(el);
+        if (c === null || c === undefined) {
+          defaults?.delete(text(b));
+        } else {
+          if (!defaults) ARIA_DEFAULTS.set(el, (defaults = new Map()));
+          defaults.set(text(b), text(c));
+        }
+        return null;
+      },
+    ],
     // a custom element `createElementNS` made with a prefix, given it once
     // its constructor has run (DOM 4.9, "create an element", 6.1.3.9): in
     // HTML's namespace by name, as one made with a prefix is
@@ -9266,7 +9302,10 @@ export class DomHost {
       'focusFixup',
       function (op, a, b, c, d) {
         const el =
-          this._handle.focusLost?.() ?? this._handle.focusHeld?.() ?? null;
+          this._handle.focusLost?.() ??
+          this._handle.focusHeld?.() ??
+          this._waitingFocus() ??
+          null;
         if (!el || this._ownerOf(el) !== this.document) return 0;
         return this._focusableArea(el, false) === 0 ? this.idOf(el) : 0;
       },
@@ -14851,6 +14890,14 @@ export class DomHost {
         return null;
       },
     ],
+    // a page's WebCodecs codecs (`codecs.ts`): what they code in
+    // parallel, told back through `__codec`
+    [
+      'codec',
+      function (op, a, b, c, d) {
+        return this._codecs().op(text(a), b, c, d);
+      },
+    ],
     // a page's `crypto.subtle` (`subtle.ts`): what it asks the runtime,
     // whose errors are told, and what opens a key
     [
@@ -18028,8 +18075,12 @@ export class DomHost {
                       : { body: null, bytes: post.body }),
                   }
                 : { url: src, method: 'GET', headers: [], body: null }),
-              // a nested navigation, which says what holds it
+              // a nested navigation, which says what holds it, and carries
+              // the cookies of wherever it goes (Fetch 4.2, a navigation
+              // request's credentials mode is `include`): left `same-origin`,
+              // a frame of another origin was fetched with none
               mode: 'navigate',
+              credentials: 'include',
               destination: frameDestination(frame),
               referrer,
               // which each redirect works it out again under
@@ -21755,6 +21806,15 @@ export class DomHost {
     return !frame || shadowIncludingRoot(frame) instanceof Document;
   }
 
+  private _codecsHeld: PageCodecs | null = null;
+  /** The host's half of a page's WebCodecs codecs, made as it is first
+   *  asked for: what it tells is held with everything else of a frozen
+   *  document's. */
+  private _codecs(): PageCodecs {
+    return (this._codecsHeld ??= new PageCodecs((id, kind, said) => {
+      if (!this._disposed) this.entries?.call('__codec', [id, kind, said]);
+    }));
+  }
   private _crypto: PageCrypto | null = null;
   /** The host's half of `crypto.subtle`, made as it is first asked for: what
    *  it tells is held with everything else of a frozen document's. */

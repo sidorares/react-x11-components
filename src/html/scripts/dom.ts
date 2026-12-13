@@ -54,6 +54,7 @@ import type { installPointers } from './pointers.js';
 import type { installEditing } from './editing.js';
 import type { installEncodedTransform } from './encoded-transform.js';
 import type { installWebCodecs } from './webcodecs.js';
+import type { installWebCodecsCodecs } from './webcodecs-codecs.js';
 import type { installTextTracks } from './text-tracks.js';
 import type { installStorageManager } from './storage-manager.js';
 import type { installResourceTiming } from './resource-timing.js';
@@ -128,6 +129,7 @@ export function installDom(
   webgpuApi: typeof installWebGPU,
   idbKeysApi: typeof installIdbKeys,
   webcodecsApi: typeof installWebCodecs,
+  webcodecsCodecsApi: typeof installWebCodecsCodecs,
   mediaCapabilitiesApi: typeof installMediaCapabilities,
   namedAccess: boolean,
   inWorker: boolean,
@@ -335,6 +337,7 @@ export function installDom(
       op !== 'encodeImage' &&
       op !== 'image' &&
       op !== 'crypto' &&
+      op !== 'codec' &&
       op !== 'gpu' &&
       op !== 'random' &&
       op !== 'uuid' &&
@@ -458,6 +461,7 @@ export function installDom(
    *  sets one on each element, and no list reads that attribute. */
   const KEEPS_LISTS = new Set([
     'gpu',
+    'codec',
     'info',
     'mediaType',
     'originOfDocument',
@@ -44121,6 +44125,10 @@ export function installDom(
   /** `webcodecs.ts`'s, once the block below has made them: what a message
    *  carries a `VideoFrame`, an `AudioData` or an encoded chunk by. */
   let webCodecsOf: Any = null;
+  /** `webcodecs-codecs.ts`'s, made with it, and the entries its codecs
+   *  hear the host by (`__codec`). */
+  let webCodecsCodecsOf: Any = null;
+  const codecEntries: [string, () => Primitive][] = [];
   /**
    * The agent cluster a track handed over is of, by what this realm can
    * tell of it: a window's is its site, scheme and the last two labels of
@@ -44491,9 +44499,12 @@ export function installDom(
       ) {
         return { i: index, t: 'P', v: walk(v.valueOf()) };
       }
+      // the entries are made with `map`, which defines each: a `push` past
+      // the tenth reached a setter a page put on `Object.prototype` for
+      // `'10'`, as WPT's bindings-inject-keys-bypass puts one, in every
+      // message a worker's harness posted
       if (Array.isArray(v)) {
-        const e: Any[] = [];
-        for (const key of Object.keys(v)) e.push([key, walk(v[key as Any])]);
+        const e = Object.keys(v).map((key) => [key, walk(v[key as Any])]);
         return { i: index, t: 'A', l: v.length, e };
       }
       if (tag !== 'Object') {
@@ -44502,8 +44513,7 @@ export function installDom(
           'DataCloneError',
         );
       }
-      const e: Any[] = [];
-      for (const key of Object.keys(v)) e.push([key, walk(v[key])]);
+      const e = Object.keys(v).map((key) => [key, walk(v[key])]);
       return { i: index, t: 'O', e };
     };
     let body: Any;
@@ -58562,14 +58572,21 @@ export function installDom(
     return map;
   };
   for (const name of ARIA_STRINGS) {
+    // the attribute it stands for, which the host's accessibility tree
+    // reads it as where the element has none of its own
+    const attribute =
+      name === 'role' ? 'role' : `aria-${name.slice(4).toLowerCase()}`;
     Object.defineProperty(ElementInternals.prototype, name, {
       get(this: Any): string | null {
         return internalsAriaOf(this).get(name) ?? null;
       },
       set(this: Any, v: Any) {
         const map = internalsAriaOf(this);
-        if (v === null || v === undefined) map.delete(name);
-        else map.set(name, str(v));
+        const value = v === null || v === undefined ? null : str(v);
+        if (value === null) map.delete(name);
+        else map.set(name, value);
+        const id = nodeStateOf(this._el)?.id;
+        if (id !== undefined) call('ariaDefault', id, attribute, value);
       },
       enumerable: true,
       configurable: true,
@@ -63805,6 +63822,32 @@ export function installDom(
     for (const name of Object.getOwnPropertyNames(made.interfaces)) {
       define(name, made.interfaces[name]);
     }
+    // and its codecs (`webcodecs-codecs.ts`), which the host codes for
+    // (`codecs.ts`)
+    const codecs = webcodecsCodecsApi({
+      DOMException,
+      EventTarget,
+      Event,
+      setHandler,
+      fire: (target: Any, event: Any): void => {
+        event.isTrusted = true;
+        dispatch(target, event);
+      },
+      task: (fn: () => void) => setTimer(fn, 0, [], false),
+      report: (error: Any) => report(error),
+      call: call as Any,
+      entry: (name: string, fn: () => Any) => {
+        codecEntries.push([name, fn]);
+      },
+      input: () => input(),
+      bytesOfBase64,
+      base64OfBytes,
+      data: made,
+    });
+    webCodecsCodecsOf = codecs;
+    for (const name of Object.getOwnPropertyNames(codecs.interfaces)) {
+      define(name, codecs.interfaces[name]);
+    }
   }
 
   /** Places `navigator.mediaCapabilities` where the navigator's interface
@@ -64345,6 +64388,7 @@ export function installDom(
   };
   for (const [name, fn] of transportEntries) entry(name, fn);
   for (const [name, fn] of cryptoEntries) entry(name, fn);
+  for (const [name, fn] of codecEntries) entry(name, fn);
   for (const [name, fn] of gpuEntries) entry(name, fn);
   for (const [name, fn] of clipboardEntries) entry(name, fn);
   for (const [name, fn] of notificationEntries) entry(name, fn);
@@ -65572,7 +65616,10 @@ export function installDom(
     // and WebCodecs', which a window and a dedicated worker have alone
     // (`[Exposed=(Window,DedicatedWorker)]`)
     if ((shared || service) && webCodecsOf) {
-      for (const key of Object.keys(webCodecsOf.interfaces)) {
+      for (const key of [
+        ...Object.keys(webCodecsOf.interfaces),
+        ...Object.keys(webCodecsCodecsOf?.interfaces ?? {}),
+      ]) {
         try {
           delete (G as Any)[key];
         } catch {}
