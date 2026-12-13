@@ -521,6 +521,86 @@ test('nothing of the host is reachable from a page', async () => {
   );
 });
 
+test('nothing of the host is reachable from a scheduled task or a yield’s continuation, the scheduling state the host carries for them included', async () => {
+  // what `scheduler.yield()` inherits rides the host's AsyncLocalStorage
+  // (`schedulingStore`), which on Node 20 and 22 is written onto each of
+  // the page's promises as a symbol-keyed property: so from inside a task
+  // and a continuation, the promises there, their symbols' values, the
+  // scheduler, a controller and its signal are walked, and every object's
+  // `constructor.constructor` asked for `process`. The control is the walk
+  // itself: it reaches the page's own `Function`, which answers, and a
+  // symbol-keyed value is a primitive or the page's
+  const doc = await hosted(
+    '<p id="out"></p>' +
+      '<script>' +
+      'var bad = [], walked = 0, symbols = 0, seen = new Set();' +
+      'function isObject(v) { return v !== null && (typeof v === "object" || typeof v === "function"); }' +
+      'function check(v, path) {' +
+      '  if (!isObject(v) || seen.has(v) || v === globalThis) return false;' +
+      '  seen.add(v); walked++;' +
+      '  var made; try { made = v.constructor && v.constructor.constructor; } catch (e) { return true; }' +
+      '  if (typeof made === "function") {' +
+      '    var t; try { t = made("return typeof process")(); } catch (e) { t = "threw"; }' +
+      '    if (t !== "undefined" && t !== "threw") bad.push(path + ":" + t);' +
+      '  }' +
+      '  return true;' +
+      '}' +
+      'function walk(root, path, depth) {' +
+      '  if (!check(root, path) || depth === 0) return;' +
+      '  var keys; try { keys = Reflect.ownKeys(root); } catch (e) { return; }' +
+      '  for (var i = 0; i < keys.length; i++) {' +
+      '    var k = keys[i], d; try { d = Object.getOwnPropertyDescriptor(root, k); } catch (e) { continue; }' +
+      '    if (!d) continue;' +
+      '    if (typeof k === "symbol" && "value" in d) {' +
+      '      symbols++;' +
+      '      if (isObject(d.value)) walk(d.value, path + "[symbol]", depth);' +
+      '    }' +
+      '    var name = path + "." + String(k);' +
+      '    if ("value" in d) walk(d.value, name, depth - 1);' +
+      '    if (d.get) walk(d.get, name + "/get", depth - 1);' +
+      '    if (d.set) walk(d.set, name + "/set", depth - 1);' +
+      '  }' +
+      '  walk(Object.getPrototypeOf(root), path + ".__proto__", depth - 1);' +
+      '}' +
+      'var controller = new TaskController({ priority: "background" });' +
+      'var roots = [["scheduler", scheduler], ["TaskController", TaskController], ["TaskSignal", TaskSignal],' +
+      '  ["controller", controller], ["signal", controller.signal]];' +
+      'var posted = scheduler.postTask(async function () {' +
+      '  roots.push(["task", [arguments, Promise.resolve(1), (async function () {})()]]);' +
+      '  var yielded = scheduler.yield();' +
+      '  roots.push(["yield", yielded]);' +
+      '  await yielded;' +
+      '  roots.push(["continuation", [arguments, Promise.resolve(2), (async function () {})(), Promise.resolve().then(function () {})]]);' +
+      '}, { signal: controller.signal });' +
+      'roots.push(["posted", posted]);' +
+      'posted.then(function () {' +
+      '  roots.forEach(function (root) { walk(root[1], root[0], 4); });' +
+      // the control: the page's own Function, which the walk reaches
+      '  var control = (function () {}).constructor("return typeof process")();' +
+      '  document.getElementById("out").textContent =' +
+      '    JSON.stringify({ bad: bad, reached: walked > 100, control: control, roots: roots.map(function (r) { return r[0]; }) });' +
+      '});' +
+      '</script>',
+  );
+  await waitFor(() => assert.notEqual(doc.text('out'), ''));
+  assert.deepEqual(JSON.parse(doc.text('out')), {
+    bad: [],
+    reached: true,
+    control: 'undefined',
+    roots: [
+      'scheduler',
+      'TaskController',
+      'TaskSignal',
+      'controller',
+      'signal',
+      'posted',
+      'task',
+      'yield',
+      'continuation',
+    ],
+  });
+});
+
 test('a facade function stringifies as native code; a page function as its source', async () => {
   // Web IDL 3.6, and every engine: a built-in reports
   // `function name() { [native code] }`. The DOM here is JavaScript in this
@@ -5125,6 +5205,184 @@ test("scheduler.postTask runs each task in a turn of its own, by priority, and a
     results: ['no', 'TypeError', 'RangeError', 'yielded'],
     kinds: [true, true, true],
   });
+});
+
+test('scheduler.yield() continues at the priority of the task it descends from, through the promises between, and ahead of the timers due after it', async () => {
+  // WPT's scheduler/tentative/yield/: the scheduling state rides each promise
+  // reaction from where it was made (HostMakeJobCallback), which a page's
+  // `await` reaches and no script can, so the host's store carries it
+  const doc = await hosted(
+    `<p id=out></p>
+     <script>
+       const results = {};
+       const race = (ids) => {
+         const task = scheduler.postTask(() => ids.push('task'), {
+           priority: 'user-visible',
+         });
+         return scheduler.yield().then(() => {
+           ids.push('continuation');
+           return task;
+         });
+       };
+       const inherited = async (name, body) => {
+         const ids = [];
+         await scheduler.postTask(() => body(ids), { priority: 'background' });
+         results[name] = ids.join();
+       };
+       (async () => {
+         await inherited('direct', (ids) => race(ids));
+         await inherited('pending', async (ids) => {
+           await new Promise((r) => setTimeout(r));
+           await race(ids);
+         });
+         await inherited('settled', async (ids) => {
+           await null;
+           await race(ids);
+         });
+         await inherited('thenable', async (ids) => {
+           await { then(r) { r(); } };
+           await race(ids);
+         });
+         // a timer a task sets is a task of its own, with no state
+         await inherited('timer', (ids) =>
+           new Promise((done) => setTimeout(() => race(ids).then(done))),
+         );
+         const posted = [];
+         await Promise.all([
+           scheduler.postTask(async () => {
+             posted.push('y0');
+             for (let i = 1; i < 4; i++) {
+               await scheduler.yield();
+               posted.push('y' + i);
+             }
+           }, { priority: 'user-blocking' }),
+           scheduler.postTask(() => posted.push('ub1'), { priority: 'user-blocking' }),
+           scheduler.postTask(() => posted.push('uv1')),
+         ]);
+         results.posted = posted.join();
+         const timed = [];
+         await Promise.all([
+           new Promise((done) => setTimeout(async () => {
+             timed.push('t1');
+             for (let i = 1; i < 4; i++) {
+               await scheduler.yield();
+               timed.push('y' + i);
+             }
+             done();
+           })),
+           new Promise((done) => setTimeout(() => { timed.push('t2'); done(); })),
+           new Promise((done) => setTimeout(() => { timed.push('t3'); done(); })),
+         ]);
+         results.timed = timed.join();
+         const idle = [];
+         await new Promise((done) => requestIdleCallback(async () => {
+           idle.push('i1');
+           const subtasks = [
+             scheduler.postTask(() => idle.push('uv1')),
+             scheduler.postTask(() => idle.push('bg1'), { priority: 'background' }),
+             new Promise((r) => requestIdleCallback(() => { idle.push('i2'); r(); })),
+           ];
+           for (let i = 1; i < 3; i++) {
+             await scheduler.yield();
+             idle.push('y' + i);
+           }
+           await Promise.all(subtasks);
+           done();
+         }));
+         results.idle = idle.join();
+         document.getElementById('out').textContent = JSON.stringify(results);
+       })();
+     </script>`,
+  );
+  await waitFor(() => assert.notEqual(doc.text('out'), ''), { timeout: 4000 });
+  assert.deepEqual(JSON.parse(doc.text('out')), {
+    direct: 'task,continuation',
+    pending: 'task,continuation',
+    settled: 'task,continuation',
+    thenable: 'task,continuation',
+    timer: 'continuation,task',
+    posted: 'y0,y1,y2,y3,ub1,uv1',
+    timed: 't1,y1,y2,y3,t2,t3',
+    idle: 'i1,uv1,y1,y2,bg1,i2',
+  });
+});
+
+test("a frame's window has a scheduler of its own, which runs nothing once the frame is gone, and a signal follows its priority's source", async () => {
+  const doc = await hosted(
+    `<p id=out></p>
+     <script>
+       onload = async () => {
+         const frame = document.body.appendChild(document.createElement('iframe'));
+         const theirs = frame.contentWindow.scheduler;
+         const ran = [];
+         theirs.postTask(() => ran.push('task'));
+         theirs.yield().then(() => ran.push('continuation'));
+         frame.remove();
+         // the page's own of the same priority come after the frame's
+         await scheduler.postTask(() => {});
+         await scheduler.yield();
+         const after = await theirs.yield().then(
+           () => 'resolved',
+           (e) => e.name,
+         );
+         const controller = new TaskController();
+         const heard = [];
+         const first = [0, 1].map((n) => {
+           const signal = TaskSignal.any([], { priority: controller.signal });
+           signal.onprioritychange = () => heard.push(n);
+           return signal;
+         });
+         for (const [n, from] of first.entries()) {
+           TaskSignal.any([], { priority: from }).onprioritychange = () =>
+             heard.push(n + 2);
+         }
+         controller.setPriority('background');
+         document.getElementById('out').textContent = JSON.stringify({
+           own: theirs !== scheduler && theirs instanceof Scheduler,
+           ran,
+           after,
+           heard,
+         });
+       };
+     </script>`,
+  );
+  await waitFor(() => assert.notEqual(doc.text('out'), ''));
+  assert.deepEqual(JSON.parse(doc.text('out')), {
+    own: true,
+    ran: [],
+    after: 'NotSupportedError',
+    heard: [0, 1, 2, 3],
+  });
+});
+
+test("scheduler.postTask takes a signal another of the page's realms made, and a yield in a frame's realm inherits nothing of the page's task", async () => {
+  const { text, logs } = await hostedFrames(
+    '<iframe id="f" srcdoc="<script>' +
+      'window.signal = new TaskController().signal;' +
+      'window.task = async function () { await scheduler.yield(); return &quot;inner&quot;; };' +
+      '</script>"></iframe>' +
+      '<p id="out"></p><script>' +
+      'document.getElementById("f").onload = async function () {' +
+      '  var w = this.contentWindow, r = [];' +
+      '  await scheduler.postTask(function () { r.push("ran"); }, { signal: w.signal });' +
+      '  var results = [];' +
+      '  var a = scheduler.postTask(w.task, { priority: "user-blocking" }).then(function (v) { results.push(v); });' +
+      '  var b = scheduler.postTask(function () { return "outer"; }, { priority: "user-blocking" }).then(function (v) { results.push(v); });' +
+      '  await Promise.all([a, b]);' +
+      '  r.push(results.join());' +
+      '  document.getElementById("out").textContent = r.join("|");' +
+      '};' +
+      '</script>',
+    {},
+  );
+  assert.equal(
+    await until(
+      () => text('page', 'out'),
+      (t) => t !== '',
+    ),
+    'ran|outer,inner',
+    logs.join('\n'),
+  );
 });
 
 test('navigator.permissions answers what a browser answers before it has asked, and refuses a name it does not know', async () => {

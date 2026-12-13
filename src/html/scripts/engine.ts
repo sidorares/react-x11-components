@@ -168,6 +168,37 @@ async function enableJspi(): Promise<void> {
 }
 await enableJspi();
 
+/**
+ * The scheduling state a page's task runs with, carried to what descends
+ * from it through the page's promises (Prioritized Task Scheduling, the
+ * patches to HostMakeJobCallback and HostCallJobCallback): the state the
+ * runtime keeps with a promise reaction as it is made and puts back as the
+ * reaction runs, which a page's `await` reaches and no script can. One
+ * store for the process, holding which engine the state is of and a number
+ * the page's realm knows it by (`scheduling` and `enterScheduling` in
+ * `_bridge`), so a frame's realm inherits none of the page's. Where the
+ * runtime has none, the page's realm keeps the state for its task alone.
+ *
+ * **What it holds is a string, never an object.** Where `AsyncLocalStorage`
+ * is built on `async_hooks` — Node 20 and 22 — the store is written onto
+ * every promise made under it as a symbol-keyed own property, the page's
+ * promises included, where `Object.getOwnPropertySymbols` reads it. An
+ * object there was the host's, and its `constructor.constructor` the host's
+ * `Function`; the engine itself was one. From Node 24 it rides V8's
+ * continuation data, which no script reads, and Bun's is its own.
+ */
+interface AsyncStore<T> {
+  getStore(): T | undefined;
+  enterWith(store: T | undefined): void;
+}
+const schedulingStore = await nodeModule<{
+  AsyncLocalStorage?: new <T>() => AsyncStore<T>;
+}>('async_hooks').then(
+  (hooks) =>
+    hooks.AsyncLocalStorage ? new hooks.AsyncLocalStorage<string>() : null,
+  () => null,
+);
+
 export interface EngineOptions {
   /** How long the page's own code may run in one task — an entry, and
    *  what it runs — in milliseconds: the host's time in the ops it asks is
@@ -848,6 +879,13 @@ export class ScriptEngine {
   private readonly _context: VmContext;
   private readonly _promises: object;
   private _depth = 0;
+  /** Whether the page has run a task with a scheduling state
+   *  (`schedulingStore`), which a task of the host's is begun without. */
+  private _scheduling = false;
+  /** Which engine a scheduling state is of, in the string the store holds:
+   *  a number, which nothing of the host's can be reached from. */
+  private static _serials = 0;
+  private readonly _serial = String((ScriptEngine._serials += 1));
   private _broken = false;
   private _disposed = false;
   /** An entry has timed out since the host last asked (`timedOutSince`).
@@ -2293,6 +2331,22 @@ export class ScriptEngine {
    */
   private _bridge(bridge: Bridge): Bridge {
     return (op, a, b, c, d) => {
+      // the scheduling state's, which are never refused: what the page's
+      // realm knows the state it runs with by, or 0, and its own to set
+      if (op === 'scheduling') {
+        if (!schedulingStore) return null;
+        const state = schedulingStore.getStore();
+        const at = typeof state === 'string' ? state.indexOf(':') : -1;
+        return at > 0 && state!.slice(0, at) === this._serial
+          ? Number(state!.slice(at + 1)) || 0
+          : 0;
+      }
+      if (op === 'enterScheduling') {
+        const id = Number(a) || 0;
+        if (id) this._scheduling = true;
+        schedulingStore?.enterWith(id ? `${this._serial}:${id}` : undefined);
+        return null;
+      }
       if (!this._depth) return bridge(op, a, b, c, d);
       const was = this._stretch(false);
       if (this._spent() && !UNREFUSED.has(op)) {
@@ -2365,6 +2419,12 @@ export class ScriptEngine {
     };
     ScriptEngine._entered.push(this);
     if (this._depth++ === 0) {
+      // a task begins with no scheduling state: what the host armed while a
+      // scheduled task ran — a timer, a request — kept the state the
+      // runtime had then, and its task is no descendant of that one's
+      if (this._scheduling && schedulingStore?.getStore() !== undefined) {
+        schedulingStore.enterWith(undefined);
+      }
       this._options.entered?.();
       this._taskFrom = this._since = taskClock.now();
       this._pageUsed = 0;
