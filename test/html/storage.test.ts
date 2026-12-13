@@ -499,6 +499,31 @@ scripted(
   },
 );
 
+scripted(
+  'a top-level document has storage access, asks for it at once, and a document not fully active is refused',
+  async () => {
+    // WPT's storage-access-api/requestStorageAccess, hasStorageAccess,
+    // non-fully-active and idlharness
+    const [page] = await pages({
+      url: `${ORIGIN}/page.html`,
+      scripts: {},
+      source:
+        '<p id="out"></p><script>var r = [];' +
+        "r.push(Object.getOwnPropertyDescriptor(Document.prototype, 'requestStorageAccess').enumerable);" +
+        "r.push(document.createElement('iframe').sandbox.supports('allow-storage-access-by-user-activation'));" +
+        'document.hasStorageAccess().then(function (has) { r.push(has); return document.requestStorageAccess(); })' +
+        ".then(function (v) { r.push(String(v)); return document.implementation.createHTMLDocument('').requestStorageAccess(); })" +
+        ".then(function () { r.push('made one granted'); }, function (e) { r.push(e.name); })" +
+        ".then(function () { document.getElementById('out').textContent = r.join(' '); });" +
+        '</script>',
+    });
+    assert.equal(
+      await until(page, 'out', (t) => t.length > 0),
+      'true true true undefined InvalidStateError',
+    );
+  },
+);
+
 scripted('with no jar a document has no cookies, as before', async () => {
   const [page] = await pages({
     url: `${ORIGIN}/`,

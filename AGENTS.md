@@ -8380,6 +8380,18 @@ connection meets that first.
   on, and held to its registration's origin again by the registry
   (`ServiceWorkerRegistry._cookie`): **anything new a worker's thread asks of the
   jar is checked in the page process**, whatever its own host checked.
+- **Storage access is the host's to grant** (`DomHost._storageAccess`,
+  Storage Access API 3.2): `hasStorageAccess()` and `requestStorageAccess()`
+  ask it, and the realm only settles their promises. A top-level or
+  same-site document has access; another site's frame has it by the
+  `storage-access` permission, asked of a host's seam only behind a press or
+  a key the host saw (`_transientlyActive`), never on the realm's say. A
+  sandbox without `allow-storage-access-by-user-activation` asks for
+  nothing, and what a user refused reads as `prompt` to a page. The grant
+  sets the window's flag and changes no cookie: this jar sends third-party
+  cookies unless a host makes it with `thirdParty: false`, and none does, so
+  **what the flag unblocks is to be built with the first host that blocks
+  them**, through `CookieContext` and not around it.
 - **IndexedDB's API is the realm's, and its records are the host's**
   (`idb-engine.ts`, over `HtmlIndexedDB`: memory for the document, or the
   profile's `indexeddb.sqlite`). The realm keeps the schema, the

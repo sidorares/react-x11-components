@@ -430,6 +430,7 @@ import {
   SB_POPUPS,
   SB_PROPAGATES,
   SB_SCRIPTS,
+  SB_STORAGE_ACCESS,
   SB_TOP,
   SB_TOP_GESTURE,
   parseSandbox,
@@ -1965,7 +1966,7 @@ type HostUrlPatternClass = new (...args: unknown[]) => HostUrlPattern;
 /** The features whose default allowlist is `*` (Permissions Policy,
  *  "default allowlist"): every frame has them unless its `allow` says
  *  otherwise (`_allowLeaves`). */
-const DEFAULT_ANYWHERE = new Set(['sync-xhr']);
+const DEFAULT_ANYWHERE = new Set(['sync-xhr', 'storage-access']);
 
 /** The elements that hold a document of their own: a frame's. */
 const FRAME_TAGS = new Set(['iframe', 'frame', 'object', 'embed']);
@@ -13071,8 +13072,16 @@ export class DomHost {
         return null;
       case 'clipboard':
         return this._clipboardOp(text(a), b, text(c));
-      case 'permission':
-        return this._permissionState(text(a));
+      case 'permission': {
+        const state = this._permissionState(text(a));
+        // what a user refused a frame's storage access is not the page's to
+        // see (Storage Access API 4)
+        return text(a) === 'storage-access' && state === 'denied'
+          ? 'prompt'
+          : state;
+      }
+      case 'storageAccess':
+        return this._storageAccess(text(a), Number(b), Number(c));
       case 'permissionNames':
         return JSON.stringify(PERMISSION_NAMES);
       case 'wakeLock':
@@ -19637,6 +19646,87 @@ export class DomHost {
     // a user's press is all a write needs (`clipboard.ts`)
     if (name === 'clipboard-write' && seams.clipboard) return 'prompt';
     return 'denied';
+  }
+
+  /** The window's has storage access flag (Storage Access API 3.1): set by
+   *  a `requestStorageAccess()` that a grant resolved, and the document's
+   *  alone. */
+  private _hasStorageAccess = false;
+
+  /**
+   * `document.hasStorageAccess()` and `requestStorageAccess()` (Storage
+   * Access API 3.2), decided here and never in the realm: `has` answers
+   * true, false, or `invalid` for a document that is not fully active;
+   * `request` answers `granted`, `denied`, `invalid`, or `asking` where the
+   * user is asked, which `__storageAccess` tells the answer of as `ask`.
+   * The user agent allows nothing per site of its own accord (the explicit
+   * setting is always "none"), and a grant is the `storage-access`
+   * permission's: with no host to ask it is `denied`, and asking needs the
+   * user's press or key, by the host's clock.
+   */
+  private _storageAccess(what: string, id: number, ask: number): Primitive {
+    const doc = this._nodes.get(id);
+    if (!(doc instanceof Document) || !this._docFullyActive(doc)) {
+      return 'invalid';
+    }
+    const topOrigin = originOf(this.top);
+    const topLevel = !this.frameParent && !this._frameOf.get(this.document);
+    const origin = this.originless ? 'null' : this._origin();
+    const site = (o: string) => (o === 'null' ? null : originSite(o));
+    const sameSite = site(origin) !== null && site(origin) === site(topOrigin);
+    if (what === 'has') {
+      if (origin === 'null' || !this._secureContext()) return false;
+      if (topOrigin === 'null') return false;
+      if (topLevel || origin === topOrigin) return true;
+      if (sameSite) return this._hasStorageAccess;
+      if (this._permissionState('storage-access') === 'granted') {
+        return this._hasStorageAccess;
+      }
+      return false;
+    }
+    if (what !== 'request') return null;
+    if (!this._secureContext()) return 'denied';
+    if (!this._featureAllowed('storage-access')) return 'denied';
+    if (origin === 'null' || topOrigin === 'null') return 'denied';
+    if (this.sandbox & SB_STORAGE_ACCESS) return 'denied';
+    const granted = (): 'granted' => {
+      this._hasStorageAccess = true;
+      return 'granted';
+    };
+    if (topLevel || sameSite) return granted();
+    const previous = this._permissionState('storage-access');
+    if (previous === 'granted') return granted();
+    if (previous === 'denied' || !this._transientlyActive()) return 'denied';
+    const asked = this._seams.permissions?.request(
+      'storage-access',
+      this._origin(),
+    );
+    if (!asked) return 'denied';
+    const tell = (state: string): void => {
+      if (this._disposed) return;
+      this._permissionMoved('storage-access');
+      if (state === 'granted') this._hasStorageAccess = true;
+      this.entries?.call('__storageAccess', [ask, state]);
+    };
+    void asked.then(
+      (state) => tell(state === 'granted' ? 'granted' : 'denied'),
+      () => tell('denied'),
+    );
+    return 'asking';
+  }
+
+  /** Whether a document of this realm is fully active: its own, while in its
+   *  frame, or one its frames show, each in its frame on the way up. */
+  private _docFullyActive(doc: Document): boolean {
+    if (!this._fullyActive()) return false;
+    for (let at: Document = doc, steps = 0; at !== this.document; steps++) {
+      const frame = this._frameOf.get(at);
+      if (!frame || steps > 64 || this._frames.get(frame) !== at) return false;
+      const root = shadowIncludingRoot(frame);
+      if (!(root instanceof Document)) return false;
+      at = root;
+    }
+    return true;
   }
 
   /** Ask the user, where there is one to ask and it is still a question. */

@@ -39,9 +39,12 @@ export const SB_PROPAGATES = 1 << 8;
 export const SB_MODALS = 1 << 9;
 /** Saving a file (`allow-downloads`). */
 export const SB_DOWNLOADS = 1 << 10;
+/** Asking for storage access (`allow-storage-access-by-user-activation`,
+ *  Storage Access API 3.6). */
+export const SB_STORAGE_ACCESS = 1 << 11;
 
 /** Every restriction, which a `sandbox` of no tokens is. */
-export const SB_ALL = (1 << 11) - 1;
+export const SB_ALL = (1 << 12) - 1;
 
 const LIFTS: Record<string, number> = {
   'allow-popups': SB_POPUPS,
@@ -53,6 +56,7 @@ const LIFTS: Record<string, number> = {
   'allow-popups-to-escape-sandbox': SB_PROPAGATES,
   'allow-modals': SB_MODALS,
   'allow-downloads': SB_DOWNLOADS,
+  'allow-storage-access-by-user-activation': SB_STORAGE_ACCESS,
 };
 
 /** The flags a list of tokens sets (HTML 7.1.?, "parse a sandboxing

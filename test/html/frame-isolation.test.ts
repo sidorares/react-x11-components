@@ -21,7 +21,7 @@ import type {
 import type { HtmlPermissionState } from '../../src/html/permissions.js';
 import { SCRIPTS_CONTAINED } from '../../src/html/scripts/engine.js';
 import { framingRefused } from '../../src/html/scripts/framing.js';
-import { DomHost } from '../../src/html/scripts/host.js';
+import { DomHost, DomShared } from '../../src/html/scripts/host.js';
 import type {
   FetchRequest,
   FetchResponse,
@@ -33,6 +33,7 @@ import {
   SB_ORIGIN,
   SB_POPUPS,
   SB_SCRIPTS,
+  SB_STORAGE_ACCESS,
   SB_TOP,
   SB_TOP_GESTURE,
   parseSandbox,
@@ -1712,6 +1713,85 @@ test('the host refuses a sandbox what is by origin, whatever the facade asks', (
   assert.ok(refusal(box.bridge('lockQuery')));
   assert.equal(box.bridge('lockRelease', 1), null);
   assert.equal(box.bridge('permission', 'notifications'), 'denied');
+});
+
+test("storage access is the host's to decide: a top-level or same-site document has it, another site's frame only with the permission and a press of the user's behind its ask", async () => {
+  // WPT's storage-access-api/*: document.hasStorageAccess and
+  // requestStorageAccess were undefined
+  const states: Record<string, HtmlPermissionState> = {};
+  const asked: string[] = [];
+  let answer: HtmlPermissionState = 'granted';
+  const permissions = {
+    state: (name: string) => states[name] ?? 'prompt',
+    request: async (name: string) => {
+      asked.push(name);
+      states[name] = answer;
+      return answer;
+    },
+  };
+  const top = hostOf('https://www.example.com/page', { permissions });
+  assert.equal(top.bridge('storageAccess', 'has', 1, 0), true);
+  assert.equal(top.bridge('storageAccess', 'request', 1, 1), 'granted');
+  /** A frame of `url` in that page, with the page for its parent. */
+  const frame = (url: string): DomHost => {
+    const host = new DomHost(
+      new Document([]),
+      {
+        handle: {},
+        log() {},
+        fetch: async () => {
+          throw new Error('no network');
+        },
+        permissions,
+      } as unknown as HostSeams,
+      url,
+      new DomShared(),
+      'https://www.example.com/page',
+    );
+    host.frameParent = top;
+    return host;
+  };
+  const press = (host: DomHost): void => {
+    (host as unknown as { _activatedAt: number })._activatedAt = Date.now();
+  };
+  // the same site, a frame of another origin: granted at once
+  const sibling = frame('https://cdn.example.com/frame');
+  assert.equal(sibling.bridge('storageAccess', 'request', 1, 1), 'granted');
+  // another site's frame: nothing by default, nothing asked of the facade
+  // without a press, and what the user refused reads as a question
+  const other = frame('https://widgets.example.org/frame');
+  assert.equal(other.bridge('storageAccess', 'has', 1, 0), false);
+  assert.equal(other.bridge('storageAccess', 'request', 1, 1), 'denied');
+  assert.deepEqual(asked, [], 'no press, no question');
+  states['storage-access'] = 'denied';
+  press(other);
+  assert.equal(other.bridge('storageAccess', 'request', 1, 2), 'denied');
+  assert.equal(other.bridge('permission', 'storage-access'), 'prompt');
+  assert.equal(other.bridge('storageAccess', 'has', 1, 0), false);
+  // asked behind a press, and granted by the user
+  delete states['storage-access'];
+  assert.equal(other.bridge('storageAccess', 'request', 1, 3), 'asking');
+  assert.deepEqual(asked, ['storage-access']);
+  await new Promise((go) => setTimeout(go, 0));
+  assert.equal(other.bridge('storageAccess', 'has', 1, 0), true);
+  // a sandbox that does not allow it asks for nothing, the token lifts it
+  const boxed = frame('https://widgets.example.org/boxed');
+  boxed.shared.sandboxes.set(boxed.document, SB_STORAGE_ACCESS);
+  press(boxed);
+  assert.equal(boxed.bridge('storageAccess', 'request', 1, 4), 'denied');
+  assert.equal(
+    parseSandbox(
+      'allow-scripts allow-same-origin allow-storage-access-by-user-activation',
+    ) & SB_STORAGE_ACCESS,
+    0,
+  );
+  // an insecure document has none, and a document not fully active is told so
+  const plain = hostOf('http://www.example.com/page', { permissions });
+  assert.equal(plain.bridge('storageAccess', 'has', 1, 0), false);
+  assert.equal(plain.bridge('storageAccess', 'request', 1, 5), 'denied');
+  const made = top.idOf(new Document([]));
+  assert.equal(top.bridge('storageAccess', 'has', made, 0), 'invalid');
+  assert.equal(top.bridge('storageAccess', 'request', made, 6), 'invalid');
 });
 
 test('a document at a data: address has nothing of its own, and a file: page keeps its store', () => {
