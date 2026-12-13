@@ -95,6 +95,17 @@ nodeTest(
       ['text-spacing-trim', 'allow-end space-first', null],
       ['text-fit', 'grow per-line 132%', 'grow per-line 132%'],
       ['text-fit', 'grow 150% consistent', null],
+      // and as Chrome 158 takes the rest
+      ['text-fit', 'GROW', 'grow'],
+      ['text-fit', 'grow consistent', 'grow consistent'],
+      ['text-fit', 'none per-line', 'none per-line'],
+      ['text-fit', 'none 50%', 'none 50%'],
+      ['text-fit', 'grow 0%', 'grow 0%'],
+      ['text-fit', 'grow calc(100% + 50%)', 'grow calc(150%)'],
+      ['text-fit', 'grow -10%', null],
+      ['text-fit', 'per-line grow', null],
+      ['text-fit', 'consistent', null],
+      ['text-fit', 'grow grow', null],
       ['text-emphasis-style', 'filled dot', 'dot'],
       ['text-emphasis-style', 'filled', 'filled'],
       ['text-emphasis-style', 'open', 'open'],
@@ -489,5 +500,38 @@ test('offset in a sheet sets the longhands a box is placed by, and inherit sets 
     ['normal', 'path("M 0 0 H 100")', '25%', 'auto 180deg', '100% 100%'],
     ['10px 20px', 'none', '0px', 'auto', 'auto'],
     ['normal', 'ray(90deg)', '30px', '45deg', 'auto'],
+  ]);
+});
+
+test('text-fit computes without consistent, nothing after none and a calculation as its percentage, and inherits', async () => {
+  // Chrome 158's answers
+  const page = await scriptedPage(
+    `<div id="a"><p id="b"></p></div><script>
+    var a = document.getElementById('a'), b = document.getElementById('b');
+    var out = [];
+    ['grow consistent', 'none per-line', 'grow calc(100% + 50%)',
+     'shrink per-line-all 60%'].forEach(function (v) {
+      a.style.textFit = v;
+      out.push(a.style.textFit, getComputedStyle(a).textFit,
+        getComputedStyle(b).textFit);
+    });
+    console.log('out ' + JSON.stringify(out));
+    </script>`,
+  );
+  const out = JSON.parse(await page.until('out'));
+  page.result.unmount();
+  assert.deepEqual(out, [
+    'grow consistent',
+    'grow',
+    'grow',
+    'none per-line',
+    'none',
+    'none',
+    'grow calc(150%)',
+    'grow 150%',
+    'grow 150%',
+    'shrink per-line-all 60%',
+    'shrink per-line-all 60%',
+    'shrink per-line-all 60%',
   ]);
 });

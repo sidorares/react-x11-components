@@ -378,12 +378,12 @@ export function installDom(
         reactionStack.push(opQueue);
         opReactions += 1;
         try {
-          takeReactions();
+          takeReactions(facesMoveWith(op, b));
         } finally {
           opReactions -= 1;
           invokeReactions(reactionStack.pop()!);
         }
-      } else if (takesNotes) takeReactions();
+      } else if (takesNotes) takeReactions(facesMoveWith(op, b));
       // a frame that went with the op takes its navigation with it
       afterMutation?.();
       if (
@@ -15696,7 +15696,9 @@ export function installDom(
     }
     const around = el.closest('form');
     if (around || named !== null) return around;
-    // the parser's form pointer, while the two share a tree
+    // the parser's form pointer, while the two share a tree, which
+    // associates no form-associated custom element (HTML 13.2.6.1)
+    if (customOf.get(el)?.def?.formAssociated) return null;
     const parsed = wrap(call('parsedForm', el._id));
     return parsed && parsed.getRootNode() === el.getRootNode() ? parsed : null;
   };
@@ -16712,7 +16714,13 @@ export function installDom(
       return null;
     }
     get form(): Any {
-      return this.control?.form ?? null;
+      // its control's form owner, a form-associated custom element's too
+      // (HTML 4.10.4)
+      const control = this.control;
+      if (!control) return null;
+      return customOf.get(control)?.def?.formAssociated
+        ? formOf(control)
+        : (control.form ?? null);
     }
   }
   /** A labelable element's `labels` (HTML 4.10.2): the labels in its tree
@@ -19100,6 +19108,13 @@ export function installDom(
       }
     }
     reset(): void {
+      // a `[CEReactions]` method, whose `formResetCallback`s run as it
+      // returns, where a reset button's resets its form with theirs left
+      // to a microtask (`_resetForm`)
+      withReactions(() => this._resetForm());
+    }
+    /** HTML 4.10.22, "reset". */
+    _resetForm(): void {
       const ev = new Event('reset', { bubbles: true, cancelable: true });
       ev.isTrusted = true;
       if (!dispatch(this, ev)) return;
@@ -19109,6 +19124,7 @@ export function installDom(
       for (const el of Array.from(this.elements as Any[])) {
         if (el instanceof HTMLOutputElement) el._reset();
       }
+      resetFaces(this);
     }
     checkValidity(): boolean {
       // every control told, the invalid ones each an `invalid`
@@ -19256,7 +19272,59 @@ export function installDom(
     'clientInformation',
     // its tasks run only while its document is fully active
     'scheduler',
+    // its URLs resolved against its own document, and what it makes its
+    // document's (`windowConstructor`, `BASED_PER_WINDOW`)
+    'WebSocket',
+    'EventSource',
+    'MessageChannel',
+    'BroadcastChannel',
   ]);
+  /** The document a frame window's own constructor is making something
+   *  for: what its `WebSocket` and its `EventSource` make resolves its URL
+   *  against that window's document, the current settings object's (the
+   *  WebSocket constructor's step 2, whatwg/websockets#46; HTML 9.2.2), not
+   *  the realm's under it, and the ports its `MessageChannel` makes and its
+   *  `BroadcastChannel`s are that document's, so they stop once it is no
+   *  longer fully active (HTML 9.4.4, 9.5.1). Null outside one
+   *  (`windowConstructor`). */
+  let constructingIn: Any = null;
+  /** The constructors a frame's window has its own of (`windowConstructor`),
+   *  as they were before any page code ran. Taken with `realmGlobals`. */
+  const BASED_PER_WINDOW = [
+    'WebSocket',
+    'EventSource',
+    'MessageChannel',
+    'BroadcastChannel',
+  ];
+  let basedConstructors: [string, Any][] = [];
+  /** `Ctor` as a frame window's own: the realm's, made with `docOf()` as the
+   *  document its URL is resolved against. */
+  const windowConstructor = (Ctor: Any, docOf: () => Any): Any => {
+    const name = str(Ctor.name);
+    const OfWindow = function (this: Any, ...args: Any[]): Any {
+      if (!new.target) {
+        throw new TypeError(
+          `Failed to construct '${name}': Please use the 'new' operator, this DOM object constructor cannot be called as a function.`,
+        );
+      }
+      const was = constructingIn;
+      constructingIn = docOf();
+      try {
+        return Reflect.construct(Ctor, args, new.target);
+      } finally {
+        constructingIn = was;
+      }
+    } as Any;
+    Object.defineProperty(OfWindow, 'name', { value: name });
+    Object.defineProperty(OfWindow, 'length', { value: Ctor.length });
+    Object.setPrototypeOf(OfWindow, Ctor);
+    OfWindow.prototype = Object.create(Ctor.prototype, {
+      constructor: { value: OfWindow, writable: true, configurable: true },
+    });
+    Object.defineProperty(OfWindow, 'prototype', { writable: false });
+    markNative(OfWindow);
+    return OfWindow;
+  };
   const crossOrigin = (): Any =>
     new DOMException(
       `Blocked a frame with origin "${location.origin}" from accessing a cross-origin frame.`,
@@ -19956,6 +20024,16 @@ export function installDom(
       configurable: true,
       enumerable: false,
     });
+    // and its own `WebSocket` and `EventSource`, whose URLs are its
+    // document's to resolve
+    for (const [name, Ctor] of basedConstructors) {
+      Object.defineProperty(win, name, {
+        value: windowConstructor(Ctor, () => current),
+        writable: true,
+        configurable: true,
+        enumerable: false,
+      });
+    }
     // a window's own global registry (HTML 4.13.4), for the elements its
     // document makes: a frame defines its names apart from the page, and
     // they upgrade, and are made, in the document it shows
@@ -21440,12 +21518,23 @@ export function installDom(
     }
     if (
       source instanceof HTMLImageElement ||
+      source instanceof SVGImageElement ||
       source instanceof HTMLVideoElement
     ) {
       return call('image', source._id, 'clean') !== false;
     }
     return true;
   };
+  /** The address an `<img>` or an SVG `<image>` was given (HTML 2.6.2's
+   *  `HTMLOrSVGImageElement`): its `src`, or its `href`, else `xlink:href`.
+   *  An image given none is no broken one, and draws nothing. */
+  const imageAddress = (el: Any): string =>
+    str(
+      (el instanceof SVGImageElement
+        ? (el.getAttribute('href') ??
+          el.getAttributeNS('http://www.w3.org/1999/xlink', 'href'))
+        : el.getAttribute('src')) ?? '',
+    ).trim();
   /** What refuses a canvas's pixels to a page, once it has been tainted. */
   const refuseTainted = (state: CanvasState, what: string): void => {
     if (state.tainted) {
@@ -24027,19 +24116,23 @@ export function installDom(
         ? 'OffscreenCanvasRenderingContext2D'
         : 'CanvasRenderingContext2D'
     }'`;
-    if (source instanceof HTMLImageElement) {
+    if (
+      source instanceof HTMLImageElement ||
+      source instanceof SVGImageElement
+    ) {
       if (call('image', source._id, 'complete') !== true) return false;
       if (call('image', source._id, 'available') === true) {
-        return !!source.naturalWidth && !!source.naturalHeight;
+        return (
+          !!call('image', source._id, 'width') &&
+          !!call('image', source._id, 'height')
+        );
       }
-      if (!str(source.getAttribute('src') ?? '').trim()) return false;
+      if (!imageAddress(source)) return false;
       throw new DOMException(
-        `${where}: The HTMLImageElement provided is in the 'broken' state.`,
+        `${where}: The ${source instanceof SVGImageElement ? 'SVGImageElement' : 'HTMLImageElement'} provided is in the 'broken' state.`,
         'InvalidStateError',
       );
     }
-    // an SVG `<image>`'s picture is nothing this realm is told of
-    if (source instanceof SVGImageElement) return false;
     if (source instanceof HTMLVideoElement) return source.readyState >= 2;
     if (
       source instanceof HTMLCanvasElement ||
@@ -24187,19 +24280,23 @@ export function installDom(
         );
       }
       from = canvasBitmap(source);
-    } else if (source instanceof HTMLImageElement) {
-      // what the host decoded; one still on its way, or with no address,
-      // draws nothing, and one whose address came to nothing throws
-      // (HTML 4.12.5.1.14, "check the usability of the image argument")
+    } else if (
+      source instanceof HTMLImageElement ||
+      source instanceof SVGImageElement
+    ) {
+      // what the host decoded, an `<img>`'s or an SVG `<image>`'s alike; one
+      // still on its way, or with no address, draws nothing, and one whose
+      // address came to nothing throws (HTML 4.12.5.1.14, "check the
+      // usability of the image argument")
       if (call('image', source._id, 'complete') !== true) return null;
       const pixels = imageElementPixels(source);
       if (pixels) {
         from = pixels;
       } else {
         if (call('image', source._id, 'available') === true) return null;
-        if (!str(source.getAttribute('src') ?? '').trim()) return null;
+        if (!imageAddress(source)) return null;
         throw new DOMException(
-          `${where}: The HTMLImageElement provided is in the 'broken' state.`,
+          `${where}: The ${source instanceof SVGImageElement ? 'SVGImageElement' : 'HTMLImageElement'} provided is in the 'broken' state.`,
           'InvalidStateError',
         );
       }
@@ -24421,11 +24518,6 @@ export function installDom(
    */
   const contextSettings = (options: Any): Any => {
     if (options === undefined || options === null) return DEFAULT_SETTINGS;
-    if (typeof options !== 'object' && typeof options !== 'function') {
-      throw new TypeError(
-        "Failed to execute 'getContext': The provided value is not of type 'CanvasRenderingContext2DSettings'.",
-      );
-    }
     const out: Any = { ...DEFAULT_SETTINGS };
     const alpha = options.alpha;
     if (alpha !== undefined) out.alpha = !!alpha;
@@ -24454,6 +24546,12 @@ export function installDom(
    *  kind once the canvas has one (HTML 4.12.5): a 2d context, a
    *  `bitmaprenderer` one, or a WebGL one (`webgl.ts`). */
   const contextFor = (canvas: Any, kind: string, options: Any): Any => {
+    // options that are no object are none (HTML 4.12.5, getContext's first
+    // step, and OffscreenCanvas's): `getContext('2d', 123)` is a context
+    // with the default settings, not a dictionary that failed to convert
+    if (typeof options !== 'object' && typeof options !== 'function') {
+      options = null;
+    }
     const state = canvasState(canvas);
     if (state.context) return state.kind === kind ? state.context : null;
     const settings = kind === '2d' ? contextSettings(options) : null;
@@ -25032,11 +25130,17 @@ export function installDom(
       }
       if (
         image instanceof HTMLImageElement ||
+        image instanceof SVGImageElement ||
         image instanceof HTMLVideoElement
       ) {
         const video = image instanceof HTMLVideoElement;
-        const width = video ? image.videoWidth : image.naturalWidth;
-        const height = video ? image.videoHeight : image.naturalHeight;
+        // an SVG `<image>`'s natural size is the host's, as an `<img>`'s
+        const width = video
+          ? image.videoWidth
+          : Number(call('image', image._id, 'width')) || 0;
+        const height = video
+          ? image.videoHeight
+          : Number(call('image', image._id, 'height')) || 0;
         if (!width || !height) {
           throw unusable(
             video
@@ -31642,7 +31746,7 @@ export function installDom(
           : '';
       if (role && !isDisabled(owner)) {
         const form = owner.form;
-        if (form && role === 'reset') form.reset();
+        if (form && role === 'reset') form._resetForm();
         else if (form && role !== 'button') {
           if (form.noValidate || owner.hasAttribute('formnovalidate')) {
             if (!firingSubmission.has(form)) {
@@ -43698,6 +43802,10 @@ export function installDom(
     }
     /** What hears what this posts: its partner, or a wire's end. */
     _other: Any = null;
+    /** The frame's document it is of, where a frame window's
+     *  `MessageChannel` made it (`constructingIn`): it posts and hears
+     *  nothing once that document is not fully active. */
+    _owner: Any = constructingIn;
     _started = false;
     _closed = false;
     /** Whether a message transferred it, and where it went. */
@@ -43729,6 +43837,7 @@ export function installDom(
       const { data, moved } = cloneMoving(message, list);
       giveUp(list);
       if (doomed || this._closed || !other || other._closed) return;
+      if (this._owner && !activeToTheTop(this._owner)) return;
       // the task is the receiving port's (HTML 9.4.4, "message port post
       // message steps"): a wire's end hands it across at once, and the
       // other side queues it there, so a worker's `close()` straight after,
@@ -43747,6 +43856,7 @@ export function installDom(
         return;
       }
       if (this._closed) return;
+      if (this._owner && !activeToTheTop(this._owner)) return;
       if (!this._started || this._waiting.length) {
         this._waiting.push([data, moved]);
         if (this._started) setTimer(() => this._tellNext(), 0, [], false);
@@ -51461,7 +51571,9 @@ export function installDom(
       }
       let parsed: Any;
       try {
-        parsed = new URL(encodingParse(str(url), str(document.baseURI)));
+        parsed = new URL(
+          encodingParse(str(url), str((constructingIn ?? document).baseURI)),
+        );
       } catch {
         throw new DOMException(
           `Failed to construct 'EventSource': Cannot open an EventSource to '${str(url)}'. The URL is invalid.`,
@@ -51662,6 +51774,10 @@ export function installDom(
     _name: string;
     _id: number;
     _closed = false;
+    /** The frame's document it is of, where a frame window's constructor
+     *  made it (`constructingIn`): it is eligible for messaging only while
+     *  that document is fully active (HTML 9.5.1). */
+    _owner: Any = constructingIn;
     constructor(name: Any) {
       super();
       if (!arguments.length) {
@@ -51685,6 +51801,7 @@ export function installDom(
           'InvalidStateError',
         );
       }
+      if (this._owner && !activeToTheTop(this._owner)) return;
       call('bcPost', this._id, serializeClone(message));
     }
     close(): void {
@@ -56202,14 +56319,100 @@ export function installDom(
    *  host noted it, run: a custom element's callbacks, and an element put
    *  into the document or copied into it upgraded where it has a
    *  definition (DOM 4.2.3, "insert", and 4.5, "clone"). */
-  const takeReactions = (): void => {
+  const takeReactions = (faces = true): void => {
     const raw = bridge('ceTake');
-    if (typeof raw !== 'string' || !raw) return;
-    const log: Any[][] = JSON.parse(raw);
+    const log: Any[][] | null =
+      typeof raw === 'string' && raw ? JSON.parse(raw) : null;
+    const checking = faces && faceWatched.size > 0;
+    if (!log && !checking) return;
+    const note = (): void => {
+      if (log) noteReactions(log);
+      if (checking) checkFaces();
+    };
     // in an op that changes the tree, into its element queue, which runs
     // as the op returns (`call`)
-    if (opReactions > 0) noteReactions(log);
-    else withReactions(() => noteReactions(log));
+    if (opReactions > 0) note();
+    else withReactions(note);
+  };
+  /** Whether an op may change a form-associated custom element's form
+   *  owner or whether it is disabled: any that changes the tree, but a
+   *  style, a text's data, and an attribute but `id`, `form` and
+   *  `disabled` (HTML 4.10.17.3). */
+  const facesMoveWith = (op: string, name: Any): boolean =>
+    op === 'setAttr' || op === 'delAttr'
+      ? name === 'id' || name === 'form' || name === 'disabled'
+      : op !== 'setStyle' && op !== 'replaceData' && op !== 'splitText';
+  /**
+   * The form-associated custom elements whose definitions have a
+   * `formAssociatedCallback` or a `formDisabledCallback`, with the form
+   * owner and the disabled state each was last told of. HTML resets a
+   * control's form owner in the steps of whatever changed it — an insert, a
+   * removal, a `form` attribute, an id anywhere in the tree — and tells the
+   * element where its owner changed (HTML 4.10.17.3), and the same of its
+   * being disabled (HTML 4.13.7). Here the host is asked after each op that
+   * may have done either, one op for all of them (`faceStates`), and each
+   * that moved has its callback queued after what the op's notes queued for
+   * it, so a control put into a form hears it was connected first.
+   */
+  const faceWatched = new Map<Any, { owner: Any; disabled: boolean }>();
+  /** Each element's form owner and whether it is disabled, as the host
+   *  answers them; null where an op is refused. */
+  const faceStatesOf = (els: Any[]): [Any, boolean][] | null => {
+    const raw = bridge('faceStates', els.map((el) => el._id).join(','));
+    if (typeof raw !== 'string' || raw.charCodeAt(0) === 1) return null;
+    return raw.split(',').map((pair) => {
+      const colon = pair.indexOf(':');
+      return [wrap(Number(pair.slice(0, colon))), pair[colon + 1] === '1'];
+    });
+  };
+  /** An element's callbacks for what moved since it was last told. */
+  const tellFace = (el: Any, owner: Any, disabled: boolean): void => {
+    const was = faceWatched.get(el);
+    if (!was) return;
+    if (owner !== was.owner) {
+      was.owner = owner;
+      enqueueCallback(el, 'formAssociatedCallback', [owner]);
+    }
+    if (disabled !== was.disabled) {
+      was.disabled = disabled;
+      enqueueCallback(el, 'formDisabledCallback', [disabled]);
+    }
+  };
+  const checkFaces = (): void => {
+    const els = [...faceWatched.keys()];
+    const states = faceStatesOf(els);
+    if (!states) return;
+    for (let i = 0; i < els.length; i += 1) {
+      tellFace(els[i], states[i][0], states[i][1]);
+    }
+  };
+  /** A custom element of a form-associated definition with either
+   *  callback, watched from now, as it was: what an upgrade found it
+   *  (HTML 4.13.5, "upgrade an element", which tells it of both), or
+   *  nothing for one its constructor made, in no tree and with no
+   *  attribute. */
+  const watchFace = (el: Any, def: CustomDefinition, found: boolean): void => {
+    const { callbacks } = def;
+    if (
+      !def.formAssociated ||
+      (!callbacks.formAssociatedCallback && !callbacks.formDisabledCallback)
+    ) {
+      return;
+    }
+    faceWatched.set(el, { owner: null, disabled: false });
+    if (!found) return;
+    const states = faceStatesOf([el]);
+    if (states) tellFace(el, states[0][0], states[0][1]);
+  };
+  /** A form's reset reaching its form-associated custom elements (HTML
+   *  4.10.22, "reset"): each its `formResetCallback`, queued after the
+   *  built-in controls were reset. */
+  const resetFaces = (form: Any): void => {
+    for (const el of Array.from(form.elements as Any[])) {
+      if (customOf.get(el)?.def?.formAssociated) {
+        enqueueCallback(el, 'formResetCallback', []);
+      }
+    }
   };
   const noteReactions = (log: Any[][]): void => {
     for (const [kind, id, a, b, c] of log) {
@@ -56320,6 +56523,9 @@ export function installDom(
       !!def.formAssociated,
       def.localName === def.name ? null : def.name,
     );
+    // its form owner reset, and what it is told of it and of its being
+    // disabled after what was queued above (HTML 4.13.5, step 12)
+    watchFace(el, def, true);
   };
 
   /** A custom element's `super()` (HTML 3.2.3, `[HTMLConstructor]`): the
@@ -56351,6 +56557,7 @@ export function installDom(
         !!def.formAssociated,
         def.localName === def.name ? null : def.name,
       );
+      watchFace(el, def, false);
       return el;
     }
     const el = stack[stack.length - 1];
@@ -56779,7 +56986,8 @@ export function installDom(
     }
     get labels(): Any {
       this._associated("read the 'labels' property from");
-      return list([]);
+      // a form-associated custom element is labelable (HTML 4.10.2)
+      return labelsOf(this._el);
     }
     // a candidate for constraint validation (HTML 4.10.21.2): not where it
     // is disabled, read-only or in a datalist
@@ -62025,7 +62233,9 @@ export function installDom(
       Blob,
       URL,
       base: () =>
-        workerLocation ? str(workerLocation.href) : str(document.baseURI),
+        workerLocation
+          ? str(workerLocation.href)
+          : str((constructingIn ?? document).baseURI),
       fire: trusted,
       base64OfBytes,
       bytesOfBase64,
@@ -62458,6 +62668,12 @@ export function installDom(
     if (OWN_PER_WINDOW.has(name) || name.startsWith('__')) return [];
     const found = Object.getOwnPropertyDescriptor(G, name);
     return found && 'value' in found ? [[name, found.value]] : [];
+  }) as [string, Any][];
+  basedConstructors = BASED_PER_WINDOW.flatMap((name) => {
+    const found = Object.getOwnPropertyDescriptor(G, name);
+    return found && typeof found.value === 'function'
+      ? [[name, found.value]]
+      : [];
   }) as [string, Any][];
   // and its storage, a getter so that a sandbox's throws: a frame the page
   // can reach is of its origin, and so of its store
@@ -63308,11 +63524,18 @@ export function installDom(
         if (go) submitForm(target, submitter, true);
         return false;
       }
-      case 'reset':
-        return dispatch(
+      case 'reset': {
+        const go = dispatch(
           target,
           trusted(new Event('reset', { bubbles: true, cancelable: true })),
         );
+        // the host resets the built-in controls once this answers, and the
+        // form-associated custom elements hear of it at a microtask, which
+        // comes as the entry ends, before the host's reset where HTML has
+        // it after
+        if (go && target instanceof HTMLFormElement) resetFaces(target);
+        return go;
+      }
       case 'focusin': {
         // a press or a widget that moved the focus during a navigation
         // (HTML's focus update steps set the flag)
@@ -64060,7 +64283,13 @@ export function installDom(
   entry('__bcMessage', () => {
     const [id, message] = input();
     const channel = channelsOpen.get(id);
-    if (channel && !channel._closed) channel._receive(str(message));
+    if (
+      channel &&
+      !channel._closed &&
+      !(channel._owner && !activeToTheTop(channel._owner))
+    ) {
+      channel._receive(str(message));
+    }
     return true;
   });
   // what became of a lock

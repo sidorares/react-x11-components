@@ -6274,6 +6274,22 @@ closes a way out a DOM binding opens by accident:
   registry's `define()` misses the document. `:defined` is the cascade's
   (`isDefinedElement`), told of an upgrade as a change of `-rx-defined`, an
   attribute no element has.
+- **A form-associated custom element is told its form owner and its being
+  disabled by what they come to, not by what moved them** (`faceWatched`,
+  HTML 4.10.17.3 and 4.13.7). HTML resets a control's form owner in the
+  steps of an insert, a removal, a `form` attribute and an id anywhere in
+  its tree, and no note says which of those a form's id was. So after each
+  op that may move either (`facesMoveWith`) and at each entry, the facade
+  asks the host for every watched element's owner and state in one op
+  (`faceStates`), and queues `formAssociatedCallback` or
+  `formDisabledCallback` for what moved, after what the op's notes queued,
+  so a control put into a form hears it was connected first. An upgrade
+  asks the same of its element (`watchFace`). Two things are load-bearing.
+  **What the host answers is what `internals.form` answers**
+  (`customFormOwner` beside the facade's `formOf`): where the two differ, a
+  callback is told an owner the element does not have. And **the parser's
+  form pointer is none of a form-associated custom element's** (HTML
+  13.2.6.1), in either.
 - **`moveBefore` is the host's `move` op, which runs no removing or
   insertion steps** (DOM 4.2.3, "move"; `DomHost._moving`): an open popover,
   a modal dialog and a fullscreen element stay in the top layer, a script is
@@ -6376,7 +6392,11 @@ closes a way out a DOM binding opens by accident:
   its stall calls it**. The fetch is a resource timing entry of the
   element's, its local name the initiator type, told as the fetch ends
   however it ends (`timeIt`): it calls the fetch seam itself, not
-  `_fetchFor`, so its one hop is stamped on the final response.
+  `_fetchFor`, so its one hop is stamped on the final response. **A
+  `data:` or a `blob:` source is read on the host, never asked of the seam**
+  (`_mediaDataResponse`, `_blobResponse`), which refuses every scheme but
+  HTTP's, and is timed by nothing, as Resource Timing times HTTP(S) alone:
+  anything new that fetches for a media element reads those two first.
 - **A module is linked once and evaluated once** (`_linked`, `_evaluated`),
   however many `import()`s wait on it — the runtime allows each only once,
   and two concurrent imports handed a module mid-evaluation read its
@@ -6994,7 +7014,15 @@ closes a way out a DOM binding opens by accident:
   offset, and sent whole, ut2004.dev's first `clearBufferfv` was 512 MB of
   base64. Anything new with a view and an offset joins `windowed`, and an
   upload whose length WebGL 2 leaves to the image's size works it out there
-  (`imageCount`).
+  (`imageCount`). **What WebGL turns down before a driver is turned down in
+  the facade, with a GPU or none** (`vetted`): a compressed format no
+  enabled extension brought, storage of a format with no size, a type the
+  version does not take, a texture past its level's limits, a name WebGL 1
+  does not have, a read of a framebuffer with nothing where it reads. The
+  call goes no further, and `getError` hands back the first such error and
+  clears it before it asks a driver, which judges by desktop GL's rules.
+  Anything new WebGL checks before a driver goes in `vetted`, and what a
+  check reads of a call that went through is kept by `noted`.
 - **An asynchronous `XMLHttpRequest` tells what it tells in XHR's order,
   and a page's listener may end it between any two events** (`send`,
   `_receivedAll`, `_fail`). Each dispatch is followed by a check that the
@@ -9624,7 +9652,11 @@ hands it over, fitted by the element's `preserveAspectRatio`
 the picture's**, which only the paint knows: the stand is a user unit there,
 to be drawn at all, and `svgImagePlace` sizes it. And **a drawing with an
 `<image>` keeps no raster** (`drawnFrom`): the picture lands after the paint
-that asked for it.
+that asked for it. A canvas draws one as it draws an `<img>`, through the
+host's `image` op, its taint included (`originClean`, `drawnPixels`,
+`patternSource`, `createImageBitmap`): **anything new that takes a canvas's
+image source takes `HTMLOrSVGImageElement` whole**, and its address from
+`imageAddress`, never `src`.
 
 **A transform is two halves, and inside one every number is the box's
 own.** Its translation is layout's — `applyRelativeOffsets` moves the box
