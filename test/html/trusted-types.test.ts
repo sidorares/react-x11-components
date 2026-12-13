@@ -283,6 +283,8 @@ scripted(
       var t = document.createElement('script');
       t.text = p.createScript('log("copy")');
       c.appendChild(t.cloneNode(true));
+      // the control: what a policy made runs, and the default one is not asked
+      c.appendChild(t);
       // at the load, which a script a page's script put in delays; the
       // violation is told a task after the refusal
       addEventListener('load', function done() {
@@ -301,6 +303,7 @@ scripted(
         'HTMLScriptElement text',
         'node',
         'HTMLScriptElement text',
+        'copy',
         'copy',
         JSON.stringify(['HTMLScriptElement text|;log("a")']),
       ].join('|'),
