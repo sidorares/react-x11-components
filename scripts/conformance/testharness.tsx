@@ -1264,8 +1264,29 @@ async function perform(
   // worth of focus among it, has been done by the time it arrives
   await pump(20);
   const ticks = Math.max(0, ...actions.map((s) => s.actions.length));
+  // where the server's one pointer is, and where each pointer source is:
+  // WebDriver keeps a position per source, and two sources' presses are
+  // each at their own, so the pointer goes to a source's place before its
+  // press or release
   let px = pointerX;
   let py = pointerY;
+  const places = new Map<unknown, { x: number; y: number }>();
+  const placeOf = (source: { id?: unknown }) => {
+    let place = places.get(source.id);
+    if (!place) places.set(source.id, (place = { x: pointerX, y: pointerY }));
+    return place;
+  };
+  const goTo = (place: { x: number; y: number }) => {
+    if (
+      Math.round(place.x) === Math.round(px) &&
+      Math.round(place.y) === Math.round(py)
+    ) {
+      return;
+    }
+    px = place.x;
+    py = place.y;
+    server.injectPointerMove(Math.round(px), Math.round(py));
+  };
   tagInput(harness?.window);
   for (let tick = 0; tick < ticks; tick++) {
     let lifted = false;
@@ -1282,15 +1303,19 @@ async function perform(
       } else if (type === 'pointerMove' || type === 'scroll') {
         const x = Number(a.x ?? 0);
         const y = Number(a.y ?? 0);
-        const fromX = px;
-        const fromY = py;
+        const place = placeOf(source as { id?: unknown });
+        const fromX = place.x;
+        const fromY = place.y;
         if (a.origin === 'pointer') {
-          px += x;
-          py += y;
+          place.x += x;
+          place.y += y;
         } else {
-          px = x;
-          py = y;
+          place.x = x;
+          place.y = y;
         }
+        if (fromX !== px || fromY !== py) goTo({ x: fromX, y: fromY });
+        px = place.x;
+        py = place.y;
         // a move over a time is a move at each frame of it, as WebDriver's
         // "perform a pointer move" interpolates it
         const steps =
@@ -1317,6 +1342,7 @@ async function perform(
           }
         }
       } else if (type === 'pointerDown' || type === 'pointerUp') {
+        goTo(placeOf(source as { id?: unknown }));
         const button = Number(a.button ?? 0);
         const x =
           button === 1
