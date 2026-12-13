@@ -21256,6 +21256,13 @@ export function installDom(
       state.data.set(bytes);
       markCanvas(canvas, state, 0, 0, state.width, state.height);
     },
+    isSource: (value: Any) =>
+      value instanceof ImageData ||
+      value instanceof HTMLImageElement ||
+      value instanceof HTMLCanvasElement ||
+      value instanceof HTMLVideoElement ||
+      value instanceof ImageBitmap ||
+      value instanceof OffscreenCanvas,
     pixelsOf(source: Any) {
       if (source instanceof ImageData) {
         const { width, height, data } = source;
