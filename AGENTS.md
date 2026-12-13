@@ -7849,6 +7849,12 @@ closes a way out a DOM binding opens by accident:
   thread is started from them (`_importScript`, `load` in the thread), so **a
   script a worker's thread loads goes through `script`**, and past `installing` an
   import it did not make is no script, as the specification has it.
+- **What a registration keeps is in its record.** Its navigation preload
+  state and its cookie change subscriptions (`registration.cookies`, Cookie
+  Store API) are saved with it (`_persist`) and read back with it
+  (`_restore`), so another process of the profile has them, and a
+  registration made again for the same scope starts with none: **anything
+  new kept with a registration goes in both.**
 - **An opaque response stays on the host** (`_opaques`, `held`). A realm is told
   status 0 and a number, and `respondWith` and `put` hand the number back, so a
   site that answers a cross-origin `<img>` with `fetch(e.request)`, or caches one,
