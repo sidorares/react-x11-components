@@ -128,6 +128,10 @@ export interface PageWorkersSeams {
   ): void;
   /** What a worker's `caches` ask, in the store the page's are kept in. */
   caches?(origin: string, ask: HtmlCacheAsk): Promise<HtmlCacheAnswer>;
+  /** What a service worker's `cookieStore` asks of the jar (`DomHost`'s
+   *  `cookie` op: `list` or `store`, for `url`), which this process holds:
+   *  held here to the worker's own origin, whatever the thread says. */
+  cookie?(id: number, op: string, url: string, arg: string): Primitive;
   /** What a service worker's realm said to its registry, and the bytes of a
    *  body it handed on (`sw-registry.ts`). */
   service?(id: number, text: string, bytes?: Uint8Array): void;
@@ -326,7 +330,10 @@ type SyncAsk =
   | { id: number; gl: GLAsk; quiet?: true }
   /** What a worker's canvas asks of the page's fonts (`canvas-text.ts`): a
    *  worker has no text engine, and sets its text in the page's. */
-  | { id: number; text: TextAsk };
+  | { id: number; text: TextAsk }
+  /** A service worker's `cookieStore` op (`PageWorkersSeams.cookie`): the
+   *  jar is this process's, and a read is answered at once. */
+  | { id: number; cookie: [string, string, string] };
 
 /** What a worker's canvas asks of the fonts, as `CanvasText` has them; and
  *  `face`, a face of its `fonts` that loaded, or with no bytes one taken
@@ -571,6 +578,17 @@ export class PageWorkers implements PageWorkersLike {
       }
       if ('locks' in m) {
         answer({ id: m.id, value: this._locks(id, running, m.locks) });
+        return;
+      }
+      if ('cookie' in m) {
+        const [op, url, arg] = m.cookie;
+        let value: Primitive = null;
+        try {
+          value = this._seams.cookie?.(id, op, url, arg) ?? null;
+        } catch {
+          // a jar's throw is no answer the thread can be left without
+        }
+        answer({ id: m.id, value });
         return;
       }
       if ('opfs' in m) {

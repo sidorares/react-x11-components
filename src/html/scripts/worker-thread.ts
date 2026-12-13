@@ -43,6 +43,7 @@ import { setFrameIdBase, takeFrame } from '../frame-store.js';
 import type { GLAsk, TextAsk } from './workers.js';
 import type { CanvasText } from '../canvas-text.js';
 import type { FontFaceInit } from '../css/parse.js';
+import type { CookieListItem } from '../cookies.js';
 
 declare const AbortController: AbortControllerClass;
 declare const setImmediate: (fn: () => void) => unknown;
@@ -357,6 +358,40 @@ seams.broadcast = (op, id, origin, name, message) => {
   if (op === 'post' && closing) return;
   tell({ kind: 'bc', op, id, origin, name, message });
 };
+
+/** A service worker's `cookieStore`, through the jar the page process holds
+ *  (`PageWorkersSeams.cookie`): each op is asked there and slept on, since a
+ *  read answers at once. Only a service worker has one (Cookie Store API,
+ *  `[Exposed=(ServiceWorker,Window)]`); the page process holds what it asks
+ *  to the worker's own origin. */
+if (init.service) {
+  const askCookie = (op: string, url: string, arg: string): Primitive => {
+    const id = ++syncSeq;
+    sync.postMessage({ id, cookie: [op, url, arg] });
+    const answer = waitFor(
+      (m): m is { id: number; value?: Primitive } =>
+        (m as { id?: number }).id === id,
+      performance.now() + 60_000,
+    );
+    return answer?.value ?? null;
+  };
+  seams.cookies = {
+    documentCookie: () => '',
+    setDocumentCookie() {},
+    list: (url, _top, name) =>
+      JSON.parse(
+        String(
+          askCookie(
+            'list',
+            url,
+            name === undefined ? '' : JSON.stringify(name),
+          ) || '[]',
+        ),
+      ) as CookieListItem[],
+    setFromInit: (url, cookie) =>
+      askCookie('store', url, JSON.stringify(cookie)) === true,
+  };
+}
 
 seams.opfs = (origin, op, a, b, c) => {
   const id = ++syncSeq;
