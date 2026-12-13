@@ -8117,6 +8117,12 @@ export function installDom(
       }
       if (css._finite() && css.playState !== 'idle') css._frameScrolled();
     }
+    // and the CSS transitions waiting for their paint, started where it
+    // has come, or cancelled, their `ready` rejected, where a style
+    // cancelled them since (`followTransition`)
+    for (const css of cssTransitionObjects.values()) {
+      if (css._waiting) followTransition(css, true);
+    }
     let moved = false;
     for (const animation of [...scrollLinked]) {
       if (animation._frame()) moved = true;
@@ -8249,6 +8255,9 @@ export function installDom(
   };
   const cssWaiting = (): boolean => {
     for (const css of cssAnimationObjects.values()) {
+      if (css._waiting) return true;
+    }
+    for (const css of cssTransitionObjects.values()) {
       if (css._waiting) return true;
     }
     return false;
@@ -10019,34 +10028,220 @@ export function installDom(
     _property = '';
     /** Its run's key, which the cascade knows it by. */
     _key = 0;
+    /** Whether its run waits for the paint that starts it, play-pending
+     *  until the cascade starts it (`applyTransition`). */
+    _waiting = false;
+    /** While it is brought to its run, and while what the cascade did to
+     *  it is done to it, which the host is not told (`followTransition`). */
+    _following = false;
+    _quiet = false;
+    _followedAt = -1;
+    _followedIn = -1;
+    /** Whether the page replaced its effect or its timeline, which the
+     *  cascade's run cannot follow, so neither does it the cascade. */
+    _detached = false;
     get transitionProperty(): string {
       return this._property;
     }
+    override get effect(): Any {
+      return super.effect;
+    }
+    override set effect(v: Any) {
+      this._act(() => {
+        super.effect = v;
+      });
+      this._detached = true;
+    }
+    override get timeline(): Any {
+      return super.timeline;
+    }
+    override set timeline(v: Any) {
+      this._act(() => {
+        super.timeline = v;
+      });
+      this._detached = true;
+    }
     override _report(): void {}
     override _watch(): void {}
-    /** What a page did to it — a seek, `finish()` — is the cascade's
-     *  transition's as well, so what is drawn, what `getComputedStyle()`
-     *  reads and the events it tells are at the time the page set (Web
-     *  Animations 1, 4.4.4). It is in no list of a script's animations. */
+    /** Its state as the cascade has it now (`followTransition`). */
+    override get playState(): string {
+      followTransition(this);
+      return super.playState;
+    }
+    override get pending(): boolean {
+      followTransition(this);
+      return super.pending;
+    }
+    override get ready(): Any {
+      followTransition(this);
+      return super.ready;
+    }
+    /** What a page does to it, done as the cascade has it now, and with
+     *  nothing read back from the cascade half way, which has not heard of
+     *  it yet. A pending play the cascade held for its paint is the page's
+     *  from then on. */
+    _act(run: () => void): void {
+      if (this._following) {
+        run();
+        return;
+      }
+      followTransition(this);
+      this._following = true;
+      try {
+        if (this._waiting) {
+          this._waiting = false;
+          if (this._hold === null && this._start === null) this._hold = 0;
+          this._schedulePending();
+        }
+        run();
+      } finally {
+        this._following = false;
+      }
+    }
+    override play(): void {
+      this._act(() => super.play());
+    }
+    override pause(): void {
+      this._act(() => super.pause());
+    }
+    override reverse(): void {
+      this._act(() => super.reverse());
+    }
+    override finish(): void {
+      this._act(() => super.finish());
+    }
+    override cancel(): void {
+      if (this._quiet) super.cancel();
+      else this._act(() => super.cancel());
+    }
+    override get currentTime(): Any {
+      return super.currentTime;
+    }
+    override set currentTime(v: Any) {
+      this._act(() => {
+        super.currentTime = v;
+      });
+    }
+    override get startTime(): Any {
+      return super.startTime;
+    }
+    override set startTime(v: Any) {
+      this._act(() => {
+        super.startTime = v;
+      });
+    }
+    /** A pending task run, which reads its own play state as it goes. */
+    override _tryPending(): boolean {
+      const following = this._following;
+      this._following = true;
+      try {
+        return super._tryPending();
+      } finally {
+        this._following = following;
+      }
+    }
+    /** What a page did to it — a seek, `finish()`, `cancel()`, `play()` —
+     *  is the cascade's transition's as well, so what is drawn, what
+     *  `getComputedStyle()` reads and the events it tells are at the time
+     *  the page set (Web Animations 1, 4.4.4). It is in no list of a
+     *  script's animations. What the cascade did to it, it did already. */
     override _changed(): void {
       this._reschedule();
-      const time = this.currentTime;
-      if (typeof time === 'number') {
-        // an effect that fills forwards holds the transition's end
-        const fill = this.effect?.getTiming?.().fill;
-        call(
-          'seekTransition',
-          this._key,
-          time,
-          fill === 'forwards' || fill === 'both',
-        );
-      } else if (this.playState === 'idle') {
-        call('cancelCss', 'transition', this._key);
+      if (this._quiet) return;
+      const following = this._following;
+      this._following = true;
+      try {
+        const time = this.currentTime;
+        if (typeof time === 'number') {
+          // an effect that fills forwards holds the transition's end
+          const fill = this.effect?.getTiming?.().fill;
+          call(
+            'seekTransition',
+            this._key,
+            time,
+            fill === 'forwards' || fill === 'both',
+          );
+        } else if (this.playState === 'idle') {
+          call('cancelCss', 'transition', this._key);
+        }
+      } finally {
+        this._following = following;
       }
     }
   }
   /** Each CSS transition's object, by its run's key. */
   const cssTransitionObjects = new Map<number, Any>();
+  /** A CSS transition brought to what the cascade says of its run: while
+   *  it waits for its paint it is play-pending, with a ready promise of
+   *  its own, and once the cascade starts it, running from the time the
+   *  cascade has. One made in the task that lists it is pending too, until
+   *  the next frame, as a browser's is until the frame that renders it,
+   *  where the cascade started it at once for drawing nothing new. */
+  const applyTransition = (t: Any, info: Any, made = false): void => {
+    if (info.pending || (made && info.currentTime === 0)) {
+      if (!t._pendingPlay) {
+        if (!t._pendingPause) t._newReady();
+        t._pendingPause = false;
+        t._pendingPlay = true;
+      }
+      t._waiting = true;
+      t._start = null;
+      t._hold = info.currentTime;
+      t._reschedule();
+      // and is looked at again at the next frame (`runFrame`)
+      wantFrame();
+      return;
+    }
+    const pending = t._pendingPlay || t._pendingPause;
+    t._waiting = false;
+    t._pendingPlay = false;
+    t._pendingPause = false;
+    if (pending) t._resolveReady();
+    t._hold = null;
+    t._start = t._timeline._time() - info.currentTime;
+    t._reschedule();
+  };
+  /**
+   * A held CSS transition brought to its run as the cascade has it now,
+   * where a page asks it something, or a frame looks at it: one a style
+   * cancelled since (CSS Transitions 1, 3: a property no longer named, an
+   * element no longer displayed, a new end) is cancelled, its `ready`
+   * rejected where it was pending, and one waiting for its paint is
+   * started where the paint has come. One past its end is finished, as
+   * its own timing has it, and the cascade lists it no longer.
+   */
+  const followTransition = (t: Any, frame = false): void => {
+    const target = t._effect?._target;
+    if (!target?._id || t._following || t._detached) return;
+    if (!frame && t._followedAt === opEpoch && t._followedIn === taskEpoch) {
+      return;
+    }
+    t._following = true;
+    try {
+      const raw = call('cssTransitions', target._id, false);
+      const list: Any[] = typeof raw === 'string' && raw ? JSON.parse(raw) : [];
+      const info = list.find((i: Any) => i.key === t._key);
+      // started at a frame alone, which is when its pending play is done
+      if (info) {
+        if (t._waiting && frame) applyTransition(t, info);
+        return;
+      }
+      // its own, which `_following` keeps from asking the cascade again
+      const state = t.playState;
+      if (state === 'idle' || state === 'finished') return;
+      t._waiting = false;
+      t._quiet = true;
+      try {
+        t.cancel();
+      } finally {
+        t._quiet = false;
+      }
+    } finally {
+      t._following = false;
+      t._followedAt = opEpoch;
+      t._followedIn = taskEpoch;
+    }
+  };
   /** The CSS transitions under way on `target`, or on what it holds, or in
    *  the document, in their composite order. */
   const cssTransitionsOf = (target: Any, subtree: boolean): Any[] => {
@@ -10059,6 +10254,7 @@ export function installDom(
     const out: Any[] = [];
     for (const info of list) {
       let t = cssTransitionObjects.get(info.key);
+      const made = !t;
       if (!t) {
         // whose timing function is its effect's easing, its keyframes being
         // linear (CSS Transitions 2, 4)
@@ -10075,11 +10271,13 @@ export function installDom(
         t._key = info.key;
         cssTransitionObjects.set(info.key, t);
       }
-      t._pendingPlay = false;
-      t._pendingPause = false;
-      t._hold = null;
-      t._start = t._timeline._time() - info.currentTime;
-      t._reschedule();
+      // one waiting is started at a frame (`followTransition`), and one a
+      // page left pending or holds paused keeps its own state
+      if (made) applyTransition(t, info, true);
+      else if (!t._pendingPlay && !t._pendingPause && t._hold === null) {
+        t._start = t._timeline._time() - info.currentTime;
+        t._reschedule();
+      }
       out.push(t);
     }
     // what the cascade no longer runs is no one's
@@ -19363,6 +19561,22 @@ export function installDom(
   };
   /** The window of a frame's document: the realm's globals, and its own
    *  document, place, events and size. */
+  /** A frame's ongoing navigation aborted (HTML 7.2.6.10): what its
+   *  session had under way, and the document the host was fetching for it,
+   *  which then never comes. */
+  const abortFrameNavigation = (frame: Any, doc: Any): void => {
+    const made = frameSessions.get(doc);
+    if (made) {
+      const running = made.session.ongoing;
+      if (running?.event?._dispatching) running.event.preventDefault();
+      abortOngoing(made.session);
+      if (made.slot) {
+        made.slot.pending = null;
+        made.slot.to = undefined;
+      }
+    }
+    call('frameAbort', frame._id);
+  };
   const frameWindowOf = (doc: Any, frame: Any): Any => {
     let win = frameWindows.get(doc);
     if (win) return win;
@@ -19758,6 +19972,12 @@ export function installDom(
         messageRequired(arguments.length, 'Window');
         postTo(target, message, options, transfer);
       },
+      // stop document loading (HTML 7.3.1): the frame's ongoing navigation
+      // goes no further (HTML 7.2.6.10), which the page's `stop` would leave
+      // going and stop the page's instead
+      stop() {
+        abortFrameNavigation(frame, current);
+      },
       // nothing of a frame's is the page's to close (HTML 7.2.2.3), and what
       // it opens the page opens
       close() {},
@@ -19903,6 +20123,27 @@ export function installDom(
    *  is null where that is another origin's, the window that stands for
    *  that here, and its frame's id there. */
   let parentLink: { global: Any; window: Any; frame: number } | null = null;
+  /**
+   * What `fn` throws of the checks this realm makes for another of the
+   * page's — an argument missing, an origin that is none, a list that is no
+   * list, a transfer that cannot be — thrown as that realm's own
+   * `DOMException` or `TypeError`, as its window's own method would throw
+   * it (WPT's postMessage_invalid_targetOrigin, which asks for the frame's
+   * `DOMException`).
+   */
+  const theirs = <T>(global: Any, fn: () => T): T => {
+    try {
+      return fn();
+    } catch (error) {
+      if (error instanceof DOMException && global?.DOMException) {
+        throw new global.DOMException(error.message, error.name);
+      }
+      if (error instanceof TypeError && global?.TypeError) {
+        throw new global.TypeError(error.message);
+      }
+      throw error;
+    }
+  };
   /** A message posted to another page realm's window (`__message`), where
    *  it is cloned and told with the window that stands for this one there:
    *  `from` is 0 for a frame's parent, or this realm's frame there, and
@@ -19912,18 +20153,20 @@ export function installDom(
   const deliverInto =
     (global: Any, from: number, name: number) =>
     (...args: Any[]): void => {
-      messageRequired(args.length, 'Window');
       const [message, options, transfer] = args;
-      // the origin a message is meant for is the window's it is posted to
-      // (HTML 9.4.3), which another origin's frame is not this one's
-      const allowed = originAllowed(options, str(global.__origin()));
-      // the ports and the tracks: a canvas or a bitmap is no other realm's
-      // to make
-      const listed = transfersOf(
-        transferListOf(
-          options !== null && typeof options === 'object' ? options : transfer,
-        ),
-      );
+      // what the window's own method throws is of its realm, which the page
+      // reaches it in (Web IDL: the method's realm is the window's)
+      const { allowed, listed } = theirs(global, () => {
+        messageRequired(args.length, 'Window');
+        return {
+          // the origin a message is meant for is the window's it is posted
+          // to (HTML 9.4.3), which another origin's frame is not this one's
+          allowed: originAllowed(options, str(global.__origin())),
+          // the ports and the tracks: a canvas or a bitmap is no other
+          // realm's to make
+          listed: transfersOf(windowTransfer(options, transfer)),
+        };
+      });
       const moving = listed.filter((item) => item instanceof MessagePort);
       if (!allowed) return;
       const named = moving.map(() => `${WIRE_REALM}.${++wireSeq}`);
@@ -19972,16 +20215,17 @@ export function installDom(
     (...args: Any[]): void => {
       messageRequired(args.length, 'Window');
       const [message, options, transfer] = args;
-      const byOptions = options !== null && typeof options === 'object';
+      const byOptions = isIdlObject(options);
       // an origin that is none is thrown here, as for any window
       originAllowed(options, '');
+      const list = windowTransfer(options, transfer);
       const later: Array<() => void> = [];
       const data = serializeClone(message, undefined, {
         across: realmAcross(name),
-        moving: transfersOf(transferListOf(byOptions ? options : transfer)),
+        moving: transfersOf(list),
         later,
       });
-      giveUp(byOptions ? options : transfer);
+      giveUp(list);
       const target = byOptions
         ? (options.targetOrigin ?? '/')
         : options === undefined
@@ -37881,16 +38125,19 @@ export function installDom(
   const multipartOf = (form: Any, boundary: string): Uint8Array => {
     const quoted = (s: string) =>
       s.replace(/"/g, '%22').replace(/\r/g, '%0D').replace(/\n/g, '%0A');
+    // a name's and a string's line breaks each a CRLF, and a file's name's
+    // as they are (the multipart/form-data encoding algorithm, step 1)
+    const crlf = (t: string): string => t.replace(/\r\n|\r|\n/g, '\r\n');
     const parts: Uint8Array[] = [];
     for (const [name, value] of form._entries) {
       const file = value instanceof File;
-      let head = `--${boundary}\r\nContent-Disposition: form-data; name="${quoted(name)}"`;
+      let head = `--${boundary}\r\nContent-Disposition: form-data; name="${quoted(crlf(name))}"`;
       if (file) {
         head += `; filename="${quoted(value.name)}"\r\nContent-Type: ${value.type || 'application/octet-stream'}`;
       }
       parts.push(
         utf8Bytes(`${head}\r\n\r\n`),
-        file ? value._bytes : utf8Bytes(value),
+        file ? value._bytes : utf8Bytes(crlf(value)),
         utf8Bytes('\r\n'),
       );
     }
@@ -42352,11 +42599,83 @@ export function installDom(
     }
   };
 
-  /** What a `postMessage` transfers, from the list or from the options'
-   *  `transfer`. */
-  const transferListOf = (transfer: Any): Any[] => {
-    const list = Array.isArray(transfer) ? transfer : transfer?.transfer;
-    return Array.isArray(list) ? list : [];
+  /** Whether a value is an object to Web IDL: anything but a primitive. */
+  const isIdlObject = (value: Any): boolean =>
+    value !== null &&
+    (typeof value === 'object' || typeof value === 'function');
+  /**
+   * A `sequence<object>` as Web IDL converts one (3.2.22): anything with an
+   * iterator, read once, each item an object. Null, a number, and an
+   * old-style array — an object with a `length` and numbered properties —
+   * are a `TypeError`, as WPT's webmessaging/with-ports/02x hold, where they
+   * were a list of nothing.
+   */
+  const objectSequence = (value: Any, on: string): Any[] => {
+    const fail = (why: string): Error =>
+      new TypeError(`Failed to execute ${on}: ${why}`);
+    if (!isIdlObject(value)) {
+      throw fail('The provided value cannot be converted to a sequence.');
+    }
+    const method = value[Symbol.iterator];
+    if (typeof method !== 'function') {
+      throw fail('The object must have a callable @@iterator property.');
+    }
+    const iterator = reflectApply(method, value, []);
+    if (!isIdlObject(iterator)) {
+      throw fail('The iterator is not an object.');
+    }
+    const next = iterator.next;
+    const out: Any[] = [];
+    for (;;) {
+      const step = reflectApply(next, iterator, []);
+      if (!isIdlObject(step))
+        throw fail('The iterator result is not an object.');
+      if (step.done) return out;
+      const item = step.value;
+      if (!isIdlObject(item))
+        throw fail("Failed to convert value to 'object'.");
+      out.push(item);
+    }
+  };
+  /** A `StructuredSerializeOptions`'s `transfer` (HTML 2.7.3), a list of
+   *  nothing where it names none. */
+  const optionsTransfer = (options: Any, on: string): Any[] => {
+    if (options === undefined || options === null) return [];
+    if (!isIdlObject(options)) {
+      throw new TypeError(
+        `Failed to execute ${on}: The provided value is not of type 'StructuredSerializeOptions'.`,
+      );
+    }
+    const list = options.transfer;
+    return list === undefined ? [] : objectSequence(list, on);
+  };
+  /**
+   * What a port's, a worker's or a client's `postMessage` transfers: its
+   * second argument, by Web IDL's overload resolution, a list where it is
+   * an object with an iterator and `StructuredSerializeOptions` where it is
+   * any other object or nothing. Converted once, before anything is
+   * serialized, and the list it comes to is what everything after reads.
+   */
+  const transferListOf = (transfer: Any, iface = 'MessagePort'): Any[] => {
+    const on = `'postMessage' on '${iface}'`;
+    if (Array.isArray(transfer)) return objectSequence(transfer, on);
+    if (isIdlObject(transfer)) {
+      const method = transfer[Symbol.iterator];
+      return method === undefined || method === null
+        ? optionsTransfer(transfer, on)
+        : objectSequence(transfer, on);
+    }
+    if (transfer === undefined || transfer === null) return [];
+    throw new TypeError(
+      `Failed to execute ${on}: The provided value is not of type '(sequence<object> or StructuredSerializeOptions)'.`,
+    );
+  };
+  /** A window's `postMessage`: its second argument a target origin and its
+   *  third the list, or its second `WindowPostMessageOptions`. */
+  const windowTransfer = (options: Any, transfer: Any): Any[] => {
+    const on = "'postMessage' on 'Window'";
+    if (isIdlObject(options)) return optionsTransfer(options, on);
+    return transfer === undefined ? [] : objectSequence(transfer, on);
   };
   /**
    * The ports, the `OffscreenCanvas`es and the `ImageBitmap`s a list
@@ -42488,7 +42807,7 @@ export function installDom(
     // serves its source once nothing has thrown
     const tracks = new Map<Any, Any>();
     const moved = moving.map((item) => {
-      if (item instanceof MessagePort) return new MessagePort();
+      if (item instanceof MessagePort) return madePort();
       if (item instanceof OffscreenCanvas) return new OffscreenCanvas(0, 0);
       if (isTrack(item)) {
         const out = mediaTransfer.transfer(item);
@@ -43075,7 +43394,7 @@ export function installDom(
       'v' in parsed
     ) {
       for (const wire of parsed.p) {
-        const port = new MessagePort();
+        const port = madePort();
         port._other = wireEnd(across, str(wire));
         port._other._other = port;
         byWire.set(str(wire), port);
@@ -43083,7 +43402,7 @@ export function installDom(
       const ports = [...byWire.values()];
       // a track's port back to its source, which is its and no event's
       for (const wire of Array.isArray(parsed.q) ? parsed.q : []) {
-        const port = new MessagePort();
+        const port = madePort();
         port._other = wireEnd(across, str(wire));
         port._other._other = port;
         byWire.set(str(wire), port);
@@ -43366,10 +43685,18 @@ export function installDom(
     /** Whether a message transferred it, and where it went. */
     _detached = false;
     _movedTo: Any = null;
+    /** What arrived for it, in order: while it is not started, and while a
+     *  message ahead of what arrives is still to be told once it is, so
+     *  a port told of messages as it starts tells them as they came. */
     _waiting: Array<[Any, Any[]]> = [];
+    constructor() {
+      super();
+      // no page makes one: a channel does, and a message that moves one
+      if (!makingPort) throw new TypeError('Illegal constructor');
+    }
     postMessage(message: Any, transfer?: Any): void {
       messageRequired(arguments.length, 'MessagePort');
-      const list = transferListOf(transfer);
+      const list = transferListOf(transfer, 'MessagePort');
       const at = list.indexOf(this);
       if (at >= 0) {
         throw new DOMException(
@@ -43382,7 +43709,7 @@ export function installDom(
       // are lost (HTML 9.4.4.1, "doomed")
       const doomed = other !== null && list.includes(other);
       const { data, moved } = cloneMoving(message, list);
-      giveUp(transfer);
+      giveUp(list);
       if (doomed || this._closed || !other || other._closed) return;
       // the task is the receiving port's (HTML 9.4.4, "message port post
       // message steps"): a wire's end hands it across at once, and the
@@ -43402,24 +43729,40 @@ export function installDom(
         return;
       }
       if (this._closed) return;
-      if (!this._started) {
+      if (!this._started || this._waiting.length) {
         this._waiting.push([data, moved]);
+        if (this._started) setTimer(() => this._tellNext(), 0, [], false);
         return;
       }
+      this._tell(data, moved);
+    }
+    _tell(data: Any, moved: Any[]): void {
       const ports = moved.filter((item) => item instanceof MessagePort);
       const ev = deliveredMessage('message', { data, ports });
       ev.isTrusted = true;
       dispatch(this, ev);
     }
+    /** The first of what waits, a task of its own each. */
+    _tellNext(): void {
+      if (this._movedTo || this._closed) return;
+      const next = this._waiting.shift();
+      if (next) this._tell(next[0], next[1]);
+    }
     start(): void {
       if (this._started) return;
       this._started = true;
-      for (const [data, ports] of this._waiting.splice(0)) {
-        setTimer(() => this._deliver(data, ports), 0, [], false);
+      for (let i = 0; i < this._waiting.length; i++) {
+        setTimer(() => this._tellNext(), 0, [], false);
       }
     }
+    /** HTML 9.4.4: it is given up, as a port a message moved is, so no
+     *  message transfers it, and its partner is entangled with nothing. */
     close(): void {
       this._closed = true;
+      this._detached = true;
+      const other = this._other;
+      if (other && other._other === this) other._other = null;
+      this._other = null;
     }
     get onmessage(): Any {
       return this._handlers.message ?? null;
@@ -43429,9 +43772,19 @@ export function installDom(
       this.start();
     }
   }
+  /** Set while this realm makes a port, which a page may not. */
+  let makingPort = false;
+  const madePort = (): Any => {
+    makingPort = true;
+    try {
+      return new MessagePort();
+    } finally {
+      makingPort = false;
+    }
+  };
   class MessageChannel {
-    readonly port1 = new MessagePort();
-    readonly port2 = new MessagePort();
+    readonly port1 = madePort();
+    readonly port2 = madePort();
     constructor() {
       this.port1._other = this.port2;
       this.port2._other = this.port1;
@@ -44011,14 +44364,15 @@ export function installDom(
     options: Any,
     transfer: Any,
   ): void => {
-    const moved = channelsTransferred(transfer);
+    const list = transferListOf(transfer, 'RTCRtpScriptTransform');
+    const moved = channelsTransferred(list);
     const later: Array<() => void> = [];
     const data = serializeClone(options, moved, {
       across: threadAcross(worker._id),
-      moving: transfersOf(transferListOf(transfer)),
+      moving: transfersOf(list),
       later,
     });
-    giveUp(transfer);
+    giveUp(list);
     for (const channel of moved) {
       dataChannelsOf.transferOut(channel, worker._id);
     }
@@ -44057,14 +44411,15 @@ export function installDom(
     }
     postMessage(message: Any, transfer?: Any): void {
       messageRequired(arguments.length, 'Worker');
-      const moved = channelsTransferred(transfer);
+      const list = transferListOf(transfer, 'Worker');
+      const moved = channelsTransferred(list);
       const later: Array<() => void> = [];
       const data = serializeClone(message, moved, {
         across: threadAcross(this._id),
-        moving: transfersOf(transferListOf(transfer)),
+        moving: transfersOf(list),
         later,
       });
-      giveUp(transfer);
+      giveUp(list);
       if (!this._id) return;
       // the host tells the worker of each channel before the message that
       // hands it over arrives
@@ -44115,7 +44470,7 @@ export function installDom(
    *  serialized, through `send`, and the ports it transfers as wires
    *  across `across`. */
   const wirePort = (send: (text: string) => void, across: Across): Any => {
-    const port = new MessagePort();
+    const port = madePort();
     port._other = {
       _other: port,
       _closed: false,
@@ -44194,7 +44549,7 @@ export function installDom(
       // one of that script and name with other options is no connection to
       // it: the new one hears `error`, a task later, and its port nothing
       if (id !== undefined && sharedOptions.get(id) !== optionsKey) {
-        SHARED_PORTS.set(this, new MessagePort());
+        SHARED_PORTS.set(this, madePort());
         failWorker(this);
         return;
       }
@@ -44721,9 +45076,16 @@ export function installDom(
     }
     return out.join('\n');
   };
+  /** The encoding the next entry list is constructed in (HTML 4.10.21.4):
+   *  a form's own, which a submission sets, and UTF-8 for a script's
+   *  `new FormData(form)`. Read once by the constructor and put back, so a
+   *  list a `formdata` listener makes is UTF-8's again. */
+  let entryEncoding = 'UTF-8';
   class FormData {
     _entries: [string, Any][] = [];
     constructor(form?: Any, submitter?: Any) {
+      const encoding = entryEncoding;
+      entryEncoding = 'UTF-8';
       // `null` is no `HTMLFormElement`: only an argument left out is none
       if (form === undefined) return;
       if (!(form instanceof HTMLFormElement)) {
@@ -44831,8 +45193,9 @@ export function installDom(
         } else if (button) {
           this.append(name, el.getAttribute('value') ?? '');
         } else if (type === 'hidden' && name.toLowerCase() === '_charset_') {
-          // a script's entry list is UTF-8's, whatever the form's encoding
-          this.append(name, 'UTF-8');
+          // the encoding the list is made in: a submission's is the form's,
+          // a script's UTF-8, whatever the form says
+          this.append(name, encoding);
         } else if (el instanceof HTMLTextAreaElement) {
           this.append(name, hardWrapped(el, (el as Any).value));
         } else {
@@ -50181,6 +50544,332 @@ export function installDom(
       makingPermissions = false;
     }
   };
+  // --- Geolocation ----------------------------------------------------------------
+  //
+  // `navigator.geolocation` (Geolocation API) with no position source: no
+  // host hands one, so a request is answered by what refuses it first — a
+  // context that is not secure, a document the `geolocation` feature does not
+  // reach, a permission not granted, each `PERMISSION_DENIED` — and then by a
+  // `timeout` of 0, `TIMEOUT`, and else `POSITION_UNAVAILABLE`. Nothing of the
+  // machine reaches a page, and nobody is asked, since nothing would come of
+  // a yes.
+  let makingGeolocation = false;
+  const GEO_ERRORS = new WeakMap<object, { code: number; message: string }>();
+  const geoInvocation = (): TypeError => new TypeError('Illegal invocation');
+  class GeolocationPositionError {
+    constructor() {
+      if (!makingGeolocation) throw new TypeError('Illegal constructor');
+    }
+    get code(): number {
+      const e = GEO_ERRORS.get(this);
+      if (!e) throw geoInvocation();
+      return e.code;
+    }
+    get message(): string {
+      const e = GEO_ERRORS.get(this);
+      if (!e) throw geoInvocation();
+      return e.message;
+    }
+  }
+  for (const [name, value] of [
+    ['PERMISSION_DENIED', 1],
+    ['POSITION_UNAVAILABLE', 2],
+    ['TIMEOUT', 3],
+  ] as const) {
+    for (const on of [
+      GeolocationPositionError,
+      GeolocationPositionError.prototype,
+    ]) {
+      Object.defineProperty(on, name, { value, enumerable: true });
+    }
+  }
+  // what a position source would hand a page, which none does here: there,
+  // so a page that looks for them finds the interfaces a browser has
+  const GEO_POSITIONS = new WeakMap<object, Any>();
+  class GeolocationPosition {
+    constructor() {
+      if (!makingGeolocation) throw new TypeError('Illegal constructor');
+    }
+    get coords(): Any {
+      const p = GEO_POSITIONS.get(this);
+      if (!p) throw geoInvocation();
+      return p.coords;
+    }
+    get timestamp(): number {
+      const p = GEO_POSITIONS.get(this);
+      if (!p) throw geoInvocation();
+      return p.timestamp;
+    }
+    toJSON(): Any {
+      const p = GEO_POSITIONS.get(this);
+      if (!p) throw geoInvocation();
+      return { coords: p.coords.toJSON(), timestamp: p.timestamp };
+    }
+  }
+  const COORDINATES = [
+    'accuracy',
+    'latitude',
+    'longitude',
+    'altitude',
+    'altitudeAccuracy',
+    'heading',
+    'speed',
+  ] as const;
+  class GeolocationCoordinates {
+    constructor() {
+      if (!makingGeolocation) throw new TypeError('Illegal constructor');
+    }
+    toJSON(): Any {
+      const c = GEO_POSITIONS.get(this);
+      if (!c) throw geoInvocation();
+      const out: Any = {};
+      for (const name of COORDINATES) out[name] = c[name];
+      return out;
+    }
+  }
+  for (const name of COORDINATES) {
+    const get = function (this: Any) {
+      const c = GEO_POSITIONS.get(this);
+      if (!c) throw geoInvocation();
+      return c[name];
+    };
+    Object.defineProperty(get, 'name', { value: `get ${name}` });
+    Object.defineProperty(GeolocationCoordinates.prototype, name, {
+      get,
+      enumerable: true,
+      configurable: true,
+    });
+  }
+  const geoError = (code: number, message: string): Any => {
+    makingGeolocation = true;
+    try {
+      const error = new GeolocationPositionError();
+      GEO_ERRORS.set(error, { code, message });
+      return error;
+    } finally {
+      makingGeolocation = false;
+    }
+  };
+  /** A `[Clamp] unsigned long` (Web IDL 3.2.4.8): NaN is 0, the rest held
+   *  to the range and rounded to the nearest, an even one at a half. */
+  const clampedUnsigned = (v: Any): number => {
+    const n = Math.min(Math.max(Number(v), 0), 4294967295);
+    if (Number.isNaN(n)) return 0;
+    const floor = Math.floor(n);
+    const rest = n - floor;
+    if (rest !== 0.5) return Math.round(n);
+    return floor % 2 === 0 ? floor : floor + 1;
+  };
+  /** `PositionOptions`, converted as Web IDL converts a dictionary: its
+   *  members in order, each read once. */
+  const positionOptions = (v: Any, where: string): Any => {
+    if (
+      v !== undefined &&
+      v !== null &&
+      typeof v !== 'object' &&
+      typeof v !== 'function'
+    ) {
+      throw new TypeError(
+        `Failed to execute '${where}' on 'Geolocation': The provided value is not of type 'PositionOptions'.`,
+      );
+    }
+    const at = (name: string): Any => (v == null ? undefined : v[name]);
+    const high = at('enableHighAccuracy');
+    const age = at('maximumAge');
+    const timeout = at('timeout');
+    return {
+      enableHighAccuracy: !!high,
+      maximumAge: age === undefined ? 0 : clampedUnsigned(age),
+      timeout: timeout === undefined ? 4294967295 : clampedUnsigned(timeout),
+    };
+  };
+  const positionCallback = (
+    v: Any,
+    where: string,
+    n: number,
+    nullable: boolean,
+  ): Any => {
+    if (nullable && (v === undefined || v === null)) return null;
+    if (typeof v !== 'function') {
+      throw new TypeError(
+        `Failed to execute '${where}' on 'Geolocation': parameter ${n} is not of type 'Function'.`,
+      );
+    }
+    return v;
+  };
+  /** Each `Geolocation`'s document, and the watches a realm has made. */
+  const GEO_DOCS = new WeakMap<object, Any>();
+  const geoWatches = new Set<number>();
+  let geoWatchNext = 0;
+  /** "Call back with error": the page's callback, its throw reported. */
+  const geoCallBack = (callback: Any, code: number, message: string): void => {
+    if (!callback) return;
+    try {
+      callback.call(undefined, geoError(code, message));
+    } catch (error) {
+      report(error);
+    }
+  };
+  const geoActive = (doc: Any): boolean =>
+    !!doc &&
+    !doc._unloaded &&
+    (doc === document ? call('fullyActive') !== false : activeToTheTop(doc));
+  /** "Request a position", in a task: what refuses it first, or, with no
+   *  position source, what comes of acquiring none. */
+  const requestPosition = (
+    doc: Any,
+    errorCallback: Any,
+    options: Any,
+    watchId: number,
+  ): void => {
+    setTimer(
+      () => {
+        if (watchId && !geoWatches.has(watchId)) return;
+        if (!geoActive(doc)) return;
+        if (call('secureContext') !== true) {
+          geoCallBack(errorCallback, 1, 'Only secure origins are allowed.');
+          return;
+        }
+        if (call('featureAllowed', 'geolocation') !== true) {
+          geoCallBack(
+            errorCallback,
+            1,
+            'Geolocation has been disabled in this document by permissions policy.',
+          );
+          return;
+        }
+        if (permissionState('geolocation') !== 'granted') {
+          geoCallBack(errorCallback, 1, 'User denied Geolocation');
+          return;
+        }
+        if (options.timeout === 0) {
+          geoCallBack(errorCallback, 3, 'Timeout expired');
+          return;
+        }
+        geoCallBack(errorCallback, 2, 'Position unavailable');
+      },
+      0,
+      [],
+      false,
+    );
+  };
+  class Geolocation {
+    constructor() {
+      if (!makingGeolocation) throw new TypeError('Illegal constructor');
+    }
+    getCurrentPosition(
+      success: Any,
+      error: Any = null,
+      options: Any = undefined,
+    ): undefined {
+      if (!GEO_DOCS.has(this)) throw geoInvocation();
+      if (arguments.length < 1) {
+        throw new TypeError(
+          "Failed to execute 'getCurrentPosition' on 'Geolocation': 1 argument required, but only 0 present.",
+        );
+      }
+      positionCallback(success, 'getCurrentPosition', 1, false);
+      const onError = positionCallback(error, 'getCurrentPosition', 2, true);
+      const opts = positionOptions(options, 'getCurrentPosition');
+      const doc = GEO_DOCS.get(this);
+      if (!geoActive(doc)) {
+        geoCallBack(onError, 2, 'Document is not fully active');
+        return undefined;
+      }
+      requestPosition(doc, onError, opts, 0);
+      return undefined;
+    }
+    watchPosition(
+      success: Any,
+      error: Any = null,
+      options: Any = undefined,
+    ): number {
+      if (!GEO_DOCS.has(this)) throw geoInvocation();
+      if (arguments.length < 1) {
+        throw new TypeError(
+          "Failed to execute 'watchPosition' on 'Geolocation': 1 argument required, but only 0 present.",
+        );
+      }
+      positionCallback(success, 'watchPosition', 1, false);
+      const onError = positionCallback(error, 'watchPosition', 2, true);
+      const opts = positionOptions(options, 'watchPosition');
+      const doc = GEO_DOCS.get(this);
+      if (!geoActive(doc)) return 0;
+      const id = (geoWatchNext += 1);
+      geoWatches.add(id);
+      requestPosition(doc, onError, opts, id);
+      return id;
+    }
+    clearWatch(watchId: Any): undefined {
+      if (!GEO_DOCS.has(this)) throw geoInvocation();
+      if (arguments.length < 1) {
+        throw new TypeError(
+          "Failed to execute 'clearWatch' on 'Geolocation': 1 argument required, but only 0 present.",
+        );
+      }
+      // a `long`, as Web IDL converts one with no `[EnforceRange]`
+      const n = Number(watchId);
+      geoWatches.delete(Number.isFinite(n) ? Math.trunc(n) | 0 : 0);
+      return undefined;
+    }
+  }
+  for (const Kind of [
+    Geolocation,
+    GeolocationPosition,
+    GeolocationCoordinates,
+    GeolocationPositionError,
+  ]) {
+    Object.defineProperty(Kind.prototype, Symbol.toStringTag, {
+      value: Kind.name,
+      configurable: true,
+    });
+    for (const key of Object.getOwnPropertyNames(Kind.prototype)) {
+      if (key === 'constructor') continue;
+      const d = Object.getOwnPropertyDescriptor(Kind.prototype, key)!;
+      if (d.configurable === false) continue;
+      Object.defineProperty(Kind.prototype, key, { ...d, enumerable: true });
+    }
+  }
+  /** Each navigator's `geolocation` for the document it is that of now
+   *  (`[SameObject]`): a navigator a frame's window keeps across documents
+   *  has one for each. */
+  const geolocations = new WeakMap<object, Map<Any, Any>>();
+  const geolocationOf = (nav: object): Any => {
+    const doc = NAVIGATOR_DOCS.get(nav)?.() ?? document;
+    let byDoc = geolocations.get(nav);
+    if (!byDoc) {
+      byDoc = new Map();
+      geolocations.set(nav, byDoc);
+    }
+    let made = byDoc.get(doc);
+    if (!made) {
+      makingGeolocation = true;
+      try {
+        made = new Geolocation();
+      } finally {
+        makingGeolocation = false;
+      }
+      GEO_DOCS.set(made, doc);
+      byDoc.set(doc, made);
+    }
+    return made;
+  };
+  /** `geolocation` is `Navigator`'s attribute, on the prototype the
+   *  navigator has now, as `storage` is. */
+  const placeGeolocation = (): void => {
+    const proto = Object.getPrototypeOf(navigator);
+    const target = proto === Object.prototype ? navigator : proto;
+    const get = function (this: Any) {
+      if (!NAVIGATOR_DOCS.has(this)) throw new TypeError('Illegal invocation');
+      return geolocationOf(this);
+    };
+    Object.defineProperty(get, 'name', { value: 'get geolocation' });
+    Object.defineProperty(target, 'geolocation', {
+      get,
+      enumerable: true,
+      configurable: true,
+    });
+  };
   // --- the Async Clipboard API ---------------------------------------------------
   //
   // `clipboard.ts`, what it reads and writes the host's (`scripts.clipboard`,
@@ -50244,6 +50933,222 @@ export function installDom(
     workerEvent: (type: string, notification: Any, action: string) =>
       SW.workerEvent(type, notification, action),
   });
+
+  // --- Screen Wake Lock ---------------------------------------------------------
+  //
+  // `navigator.wakeLock` (Screen Wake Lock API), a window's in a secure
+  // context: a sentinel a page holds while the screen is kept on, which the
+  // host's seam does (`HtmlScripts.wakeLock`, the `wakeLock` op), asked as a
+  // document takes its first and let go as it lets its last go. Behind the
+  // `screen-wake-lock` permission and policy feature, and refused where the
+  // host has no seam, and for a document hidden or not fully active.
+  /** Each document's sentinels it holds ("active locks"). */
+  const wakeLocksHeld = new WeakMap<object, Any[]>();
+  const WAKE_SENTINELS = new WeakSet<object>();
+  const WAKE_LOCKS = new WeakSet<object>();
+  let makingWakeLock = false;
+  class WakeLockSentinel extends EventTarget {
+    _released = false;
+    _doc: Any = null;
+    constructor() {
+      super();
+      if (!makingWakeLock) throw new TypeError('Illegal constructor');
+    }
+    get released(): boolean {
+      if (!WAKE_SENTINELS.has(this)) throw new TypeError('Illegal invocation');
+      return this._released;
+    }
+    get type(): string {
+      if (!WAKE_SENTINELS.has(this)) throw new TypeError('Illegal invocation');
+      return 'screen';
+    }
+    release(): Any {
+      if (!WAKE_SENTINELS.has(this)) {
+        return Promise.reject(
+          new TypeError(
+            "Failed to execute 'release' on 'WakeLockSentinel': Illegal invocation",
+          ),
+        );
+      }
+      releaseWakeLock(this);
+      return Promise.resolve(undefined);
+    }
+  }
+  handlerProperty(WakeLockSentinel.prototype, 'release');
+  /** "Release a wake lock": out of its document's active locks, the screen
+   *  let go where it was the last, and `release` told, before `release()`
+   *  resolves. Once. */
+  const releaseWakeLock = (sentinel: Any): void => {
+    const held = wakeLocksHeld.get(sentinel._doc);
+    const at = held ? held.indexOf(sentinel) : -1;
+    if (at < 0) return;
+    held!.splice(at, 1);
+    call('wakeLock', 'release', idOf(sentinel._doc));
+    sentinel._released = true;
+    dispatch(sentinel, asTrusted(new Event('release')));
+  };
+  /** A document hidden, or going, lets go of every lock it holds (Screen
+   *  Wake Lock, 8.2), each told `release`, before its `visibilitychange`. */
+  const releaseWakeLocks = (doc: Any): void => {
+    const held = wakeLocksHeld.get(doc);
+    if (!held?.length) return;
+    for (const sentinel of [...held]) releaseWakeLock(sentinel);
+  };
+  class WakeLock {
+    /** The document of the navigator it is the `wakeLock` of. */
+    _doc: Any = null;
+    constructor() {
+      if (!makingWakeLock) throw new TypeError('Illegal constructor');
+    }
+    request(type: Any = undefined): Any {
+      if (!WAKE_LOCKS.has(this)) {
+        return Promise.reject(
+          new TypeError(
+            "Failed to execute 'request' on 'WakeLock': Illegal invocation",
+          ),
+        );
+      }
+      const doc = this._doc;
+      return new Promise((resolve, reject) => {
+        const kind = type === undefined ? 'screen' : str(type);
+        if (kind !== 'screen') {
+          throw new TypeError(
+            `Failed to execute 'request' on 'WakeLock': The provided value '${kind}' is not a valid enum value of type WakeLockType.`,
+          );
+        }
+        const refused = (why: string): Any =>
+          new DOMException(
+            `Failed to execute 'request' on 'WakeLock': ${why}`,
+            'NotAllowedError',
+          );
+        const active = (): boolean =>
+          !!doc &&
+          !doc._unloaded &&
+          (doc === document
+            ? call('fullyActive') !== false
+            : activeToTheTop(doc));
+        const hidden = (): boolean => doc?.visibilityState === 'hidden';
+        if (!active()) throw refused('The document is not fully active.');
+        if (call('featureAllowed', 'screen-wake-lock') !== true) {
+          throw refused(
+            'Access to the feature "screen-wake-lock" is disallowed by permissions policy.',
+          );
+        }
+        if (call('wakeLock', 'supported') !== true) {
+          throw refused('Wake Lock is not supported.');
+        }
+        if (hidden()) throw refused('The requesting page is not visible.');
+        const decided = (state: string): void => {
+          if (state !== 'granted') {
+            reject(refused('Wake Lock permission request denied.'));
+            return;
+          }
+          // in a task, where the document may have gone or been hidden
+          setTimer(
+            () => {
+              if (!active()) {
+                reject(refused('The document is not fully active.'));
+                return;
+              }
+              if (hidden()) {
+                reject(refused('The requesting page is not visible.'));
+                return;
+              }
+              // the host asks everything again, and counts what it lets
+              // through: what the realm found is no answer of its
+              if (call('wakeLock', 'acquire', idOf(doc)) !== true) {
+                reject(refused('Wake Lock permission request denied.'));
+                return;
+              }
+              let held = wakeLocksHeld.get(doc);
+              if (!held) {
+                held = [];
+                wakeLocksHeld.set(doc, held);
+              }
+              makingWakeLock = true;
+              let sentinel: Any;
+              try {
+                sentinel = new WakeLockSentinel();
+              } finally {
+                makingWakeLock = false;
+              }
+              sentinel._doc = doc;
+              WAKE_SENTINELS.add(sentinel);
+              held.push(sentinel);
+              resolve(sentinel);
+            },
+            0,
+            [],
+            false,
+          );
+        };
+        // a host asks its user only for a press or a key of theirs
+        const state = permissionState('screen-wake-lock');
+        if (state === 'prompt' && hasTransientActivation()) {
+          NOTE.ask('screen-wake-lock', decided);
+        } else decided(state);
+      });
+    }
+  }
+  idlAttributes(WakeLockSentinel);
+  for (const Kind of [WakeLock, WakeLockSentinel]) {
+    Object.defineProperty(Kind.prototype, Symbol.toStringTag, {
+      value: Kind.name,
+      configurable: true,
+    });
+    for (const key of Object.getOwnPropertyNames(Kind.prototype)) {
+      if (key === 'constructor') continue;
+      const d = Object.getOwnPropertyDescriptor(Kind.prototype, key)!;
+      if ('value' in d) {
+        Object.defineProperty(Kind.prototype, key, { ...d, enumerable: true });
+      }
+    }
+  }
+  /** Each navigator's `wakeLock` for the document it is that of now: a
+   *  navigator a frame's window keeps across documents has one for each. */
+  const wakeLockObjects = new WeakMap<object, Map<Any, Any>>();
+  const wakeLockOf = (nav: object): Any => {
+    const doc = NAVIGATOR_DOCS.get(nav)?.() ?? document;
+    let byDoc = wakeLockObjects.get(nav);
+    if (!byDoc) {
+      byDoc = new Map();
+      wakeLockObjects.set(nav, byDoc);
+    }
+    let made = byDoc.get(doc);
+    if (!made) {
+      makingWakeLock = true;
+      try {
+        made = new WakeLock();
+      } finally {
+        makingWakeLock = false;
+      }
+      made._doc = doc;
+      WAKE_LOCKS.add(made);
+      byDoc.set(doc, made);
+    }
+    return made;
+  };
+  /** Whether this realm has `navigator.wakeLock` now: a window's in a
+   *  secure context (`[SecureContext, Exposed=Window]`). */
+  let wakeLockSecure = false;
+  /** `wakeLock` is `Navigator`'s attribute, on the prototype the navigator
+   *  has now, as `storage` and `locks` are. */
+  const placeWakeLock = (): void => {
+    const proto = Object.getPrototypeOf(navigator);
+    for (const on of [navigator, proto]) delete (on as Any).wakeLock;
+    if (!wakeLockSecure) return;
+    const target = proto === Object.prototype ? navigator : proto;
+    const get = function (this: Any) {
+      if (!NAVIGATOR_DOCS.has(this)) throw new TypeError('Illegal invocation');
+      return wakeLockOf(this);
+    };
+    Object.defineProperty(get, 'name', { value: 'get wakeLock' });
+    Object.defineProperty(target, 'wakeLock', {
+      get,
+      enumerable: true,
+      configurable: true,
+    });
+  };
 
   // HTML 8.9.1.1's navigator compatibility mode, which the user agent
   // string says: Chrome's where it names Chrome, WebKit's where it names
@@ -50632,12 +51537,37 @@ export function installDom(
       makingLock = false;
     }
   };
+  /** Whether a lock manager's document is fully active (Web Locks, the
+   *  request and query steps): a removed frame's navigator's is not. A
+   *  worker's and the realm's own document's answer the host's. */
+  const locksActive = (manager: Any): boolean => {
+    const doc = manager._docOf?.();
+    return !doc || doc === document || activeToTheTop(doc);
+  };
+  /** The lock managers this realm made, which an operation is called on or
+   *  rejects with a `TypeError` (Web IDL 3.7.6, a promise operation). */
+  const LOCK_MANAGERS = new WeakSet<object>();
+  const locksInactive = (on: string): Any =>
+    new DOMException(
+      `Failed to execute '${on}' on 'LockManager': The document is not fully active.`,
+      'InvalidStateError',
+    );
   class LockManager {
+    /** The document of the navigator it is the `locks` of. */
+    _docOf: (() => Any) | null = null;
     constructor() {
       if (!makingLock) throw new TypeError('Illegal constructor');
     }
-    request(name: Any, second: Any, third?: Any): Any {
+    // two arguments, as its first overload has (Web IDL 3.7.6: the
+    // shortest), and the third as it is passed
+    request(name: Any, second: Any): Any {
+      const third = arguments.length > 2 ? arguments[2] : undefined;
       return new Promise((resolve, reject) => {
+        if (!LOCK_MANAGERS.has(this)) {
+          throw new TypeError(
+            "Failed to execute 'request' on 'LockManager': Illegal invocation",
+          );
+        }
         const callback = third === undefined ? second : third;
         const options = third === undefined ? {} : (second ?? {});
         if (typeof callback !== 'function') {
@@ -50645,6 +51575,8 @@ export function installDom(
             "Failed to execute 'request' on 'LockManager': parameter 2 is not of type 'LockGrantedCallback'.",
           );
         }
+        // before the name is looked at (WPT's non-fully-active)
+        if (!locksActive(this)) throw locksInactive('request');
         const lockName = str(name);
         const mode =
           options.mode === undefined ? 'exclusive' : str(options.mode);
@@ -50753,6 +51685,14 @@ export function installDom(
       });
     }
     query(): Any {
+      if (!LOCK_MANAGERS.has(this)) {
+        return Promise.reject(
+          new TypeError(
+            "Failed to execute 'query' on 'LockManager': Illegal invocation",
+          ),
+        );
+      }
+      if (!locksActive(this)) return Promise.reject(locksInactive('query'));
       try {
         return Promise.resolve(JSON.parse(str(call('lockQuery'))));
       } catch (error) {
@@ -50761,20 +51701,59 @@ export function installDom(
     }
   }
   // `classes` says this of the rest: these two are defined where a context
-  // is secure (`secureGlobals`)
+  // is secure (`secureGlobals`); an operation is enumerable (Web IDL 3.7.6)
   for (const Kind of [Lock, LockManager]) {
     Object.defineProperty(Kind.prototype, Symbol.toStringTag, {
       value: Kind.name,
       configurable: true,
     });
   }
-  const madeLocks = (): Any => {
-    makingLock = true;
-    try {
-      return new LockManager();
-    } finally {
-      makingLock = false;
+  for (const key of ['request', 'query']) {
+    const d = Object.getOwnPropertyDescriptor(LockManager.prototype, key)!;
+    Object.defineProperty(LockManager.prototype, key, {
+      ...d,
+      enumerable: true,
+    });
+  }
+  /** Each navigator's `locks` (Web Locks, 3.1): one of its own, the
+   *  page's, a frame's window's and a worker's, so a frame put back has a
+   *  new one with its new navigator. */
+  const lockManagers = new WeakMap<object, Any>();
+  const locksOf = (nav: object): Any => {
+    let made = lockManagers.get(nav);
+    if (!made) {
+      makingLock = true;
+      try {
+        made = new LockManager();
+      } finally {
+        makingLock = false;
+      }
+      made._docOf = NAVIGATOR_DOCS.get(nav) ?? null;
+      LOCK_MANAGERS.add(made);
+      lockManagers.set(nav, made);
     }
+    return made;
+  };
+  /** Whether this realm has `navigator.locks` now: a secure context's. */
+  let locksSecure = false;
+  /** `locks` is `Navigator`'s attribute, `[SecureContext]` (Web Locks,
+   *  3.1), and `WorkerNavigator`'s: on the prototype the navigator has now,
+   *  where it was the navigator's own and `idlharness` found none. */
+  const placeLocks = (): void => {
+    const proto = Object.getPrototypeOf(navigator);
+    for (const on of [navigator, proto]) delete (on as Any).locks;
+    if (!locksSecure) return;
+    const target = proto === Object.prototype ? navigator : proto;
+    const get = function (this: Any) {
+      if (!NAVIGATOR_DOCS.has(this)) throw new TypeError('Illegal invocation');
+      return locksOf(this);
+    };
+    Object.defineProperty(get, 'name', { value: 'get locks' });
+    Object.defineProperty(target, 'locks', {
+      get,
+      enumerable: true,
+      configurable: true,
+    });
   };
 
   // --- session history and the Navigation API (HTML 7.4 and 7.2.6) ------------
@@ -52982,6 +53961,16 @@ export function installDom(
     heldSubmissions.delete(id);
     held?.();
   };
+  /** The entry list a form submits (HTML 4.10.21.3, step 12), made in the
+   *  form's encoding, which its `_charset_` says. */
+  const submittedEntries = (form: Any, submitter: Any): Any => {
+    entryEncoding = String(call('formEncoding', form._id) ?? 'UTF-8');
+    try {
+      return new FormData(form, submitter);
+    } finally {
+      entryEncoding = 'UTF-8';
+    }
+  };
   const submitForm = (
     form: Any,
     submitter: Any,
@@ -53071,7 +54060,7 @@ export function installDom(
       const held =
         heldSubmissions.has(form._id) &&
         !(submitter instanceof HTMLInputElement && submitter.type === 'image')
-          ? new FormData(
+          ? submittedEntries(
               form,
               submitter && isSubmitButton(submitter) && submitter.form === form
                 ? submitter
@@ -53090,7 +54079,7 @@ export function installDom(
     // it; an image button's point is the host's, as before
     const image =
       submitter instanceof HTMLInputElement && submitter.type === 'image';
-    const formData = new FormData(
+    const formData = submittedEntries(
       form,
       submitter &&
         !image &&
@@ -53311,13 +54300,15 @@ export function installDom(
     const changing: { s: Session; to: SessionEntry }[] = [];
     // what a navigable going to another document holds goes with it
     let skipBelow = Number.POSITIVE_INFINITY;
-    for (const { s, depth } of jointTree()) {
+    const frames: Any[] = [];
+    for (const { s, depth, frame, doc } of jointTree()) {
       if (depth > skipBelow) continue;
       skipBelow = Number.POSITIVE_INFINITY;
       if (!s || !s.ctx.active()) continue;
       const to = entryAtStep(s, step);
       if (!to || to === currentOf(s)) continue;
       changing.push({ s, to });
+      if (frame) frames.push([frame, doc]);
       if (ofAnotherDocument(s, to)) skipBelow = depth;
     }
     const its = (s: Session): TraversalAsk | null =>
@@ -53333,6 +54324,11 @@ export function installDom(
       return;
     }
     jointStep = step;
+    // each navigable the step moves has its ongoing navigation aborted (HTML
+    // 7.4.6.1, "apply the history step": it is set to "traversal"), a
+    // document a frame's `location` sent it to that has not come yet among
+    // them
+    for (const [frame, doc] of frames) abortFrameNavigation(frame, doc);
     for (const { s, to } of changing) stepNavigable(s, to, its(s));
   };
   /**
@@ -53409,6 +54405,15 @@ export function installDom(
     // on, as every engine has it (WPT's traverse-during-beforeunload)
     if (s.ctx.owner()._unloadCounter > 0) return;
     if (jointOn) {
+      // where the tree is as the step is asked for: a same-document
+      // navigation made after it, which happens at once, is the
+      // traversable's only once this traversal has gone (HTML 7.4.4, "append
+      // session history synchronous navigation steps", queued behind it), so
+      // the step is from here and what that navigation made is dropped, being
+      // no active entry by then
+      const askedSteps = jointSteps();
+      const askedLast = askedSteps[askedSteps.length - 1] ?? jointStep;
+      const askedAt = usedStep(askedSteps);
       queueTraversal(() => {
         // the document that asked, which is this realm's, has been left by
         // a traversal before this one, so this one takes no step, as
@@ -53416,11 +54421,18 @@ export function installDom(
         // asked of a frame's history by a page that stays, the two compose
         // (`cross-document-traversal-cross-document-traversal`)
         if (pageSession.session.leaving) return;
-        const steps = jointSteps();
-        const index = steps.indexOf(usedStep(steps)) + delta;
+        let steps = jointSteps();
+        let at = usedStep(steps);
+        const jumped = at > askedLast;
+        if (jumped) {
+          steps = steps.filter((step) => step <= askedLast);
+          at = askedAt;
+        }
+        const index = steps.indexOf(at) + delta;
         const step = steps[index];
         if (step !== undefined) {
           applyStep(step, null);
+          if (jumped) clearForward(askedLast, null)();
           return;
         }
         // past them, the host's own history, where it keeps one apart
@@ -54125,6 +55137,7 @@ export function installDom(
       );
       if (!doc._hidden) {
         doc._hidden = true;
+        releaseWakeLocks(doc);
         dispatch(
           doc,
           asTrusted(new Event('visibilitychange', { bubbles: true })),
@@ -54132,6 +55145,8 @@ export function installDom(
       }
     }
     dispatchOverridden(target, doc, asTrusted(new Event('unload')));
+    // a document unloaded lets its screen go (Screen Wake Lock, 8.3)
+    releaseWakeLocks(doc);
     doc._unloaded = true;
     doc._unloadCounter -= 1;
   };
@@ -54201,6 +55216,7 @@ export function installDom(
           );
           if (!d._hidden) {
             d._hidden = true;
+            releaseWakeLocks(d);
             dispatch(
               d,
               asTrusted(new Event('visibilitychange', { bubbles: true })),
@@ -59509,6 +60525,8 @@ export function installDom(
    *  address (`[SecureContext]`, Web IDL 3.3.17). */
   const secureGlobals = (secure: boolean): void => {
     storageGlobals(secure);
+    locksSecure = secure;
+    placeLocks();
     UI_EVENTS.secure(secure);
     // `pointerrawupdate`'s handler is `[SecureContext]` (Pointer Events 3)
     for (const on of [HTMLElement.prototype, Document.prototype, G]) {
@@ -59522,9 +60540,17 @@ export function installDom(
         handlerProperty(on, 'pointerrawupdate');
       }
     }
-    delete (navigator as Any).locks;
     delete G.Lock;
     delete G.LockManager;
+    // Screen Wake Lock is `[SecureContext, Exposed=Window]`
+    delete G.WakeLock;
+    delete G.WakeLockSentinel;
+    wakeLockSecure = secure && !workerGlobal;
+    placeWakeLock();
+    if (wakeLockSecure) {
+      define('WakeLock', WakeLock);
+      define('WakeLockSentinel', WakeLockSentinel);
+    }
     delete G.caches;
     delete G.Cache;
     delete G.CacheStorage;
@@ -59534,11 +60560,6 @@ export function installDom(
     define('caches', CACHES.caches);
     define('Lock', Lock);
     define('LockManager', LockManager);
-    Object.defineProperty(navigator, 'locks', {
-      value: madeLocks(),
-      enumerable: true,
-      configurable: true,
-    });
   };
   secureGlobals(call('secureContext') === true);
   // `[Replaceable]`: a page's own `scheduler` takes its place
@@ -60003,8 +61024,20 @@ export function installDom(
     }
     Object.defineProperty(locationOwn, key, d);
   }
-  // `storage` is `Navigator`'s attribute, on the prototype it has now
+  // `storage` and `locks` are `Navigator`'s attributes, on the prototype it
+  // has now
   placeStorage();
+  placeLocks();
+  placeWakeLock();
+  // and `geolocation`, a window's, whose interfaces are too: those of a
+  // position `[SecureContext]` (Geolocation API)
+  placeGeolocation();
+  define('Geolocation', Geolocation);
+  define('GeolocationPositionError', GeolocationPositionError);
+  if (call('secureContext') === true) {
+    define('GeolocationPosition', GeolocationPosition);
+    define('GeolocationCoordinates', GeolocationCoordinates);
+  }
   // `gpu` is `Navigator`'s too, [SecureContext], and only where the host
   // has an engine: with none, `'gpu' in navigator` is false, as in Firefox on
   // Linux (`webgpu.ts`)
@@ -60353,8 +61386,9 @@ export function installDom(
   // `postMessage`'s is
   define('createImageBitmap', createImageBitmap);
   define('structuredClone', (value: Any, options: Any = undefined) => {
-    const { data } = cloneMoving(value, transferListOf(options));
-    giveUp(options);
+    const list = optionsTransfer(options, "'structuredClone' on 'Window'");
+    const { data } = cloneMoving(value, list);
+    giveUp(list);
     return data;
   });
   define('reportError', function reportError(error: Any) {
@@ -60540,13 +61574,9 @@ export function installDom(
     // the target origin checked first, which may throw, and matched only
     // once the message is copied and its transfer given up (HTML 9.4.3)
     const allowed = originAllowed(options);
-    const list = transferListOf(
-      options !== null && typeof options === 'object' ? options : transfer,
-    );
+    const list = windowTransfer(options, transfer);
     const { data, ports } = cloneMoving(message, list);
-    giveUp(
-      options !== null && typeof options === 'object' ? options : transfer,
-    );
+    giveUp(list);
     if (!allowed) return;
     setTimer(
       () => {
@@ -62508,6 +63538,17 @@ export function installDom(
     {
       const was = Object.getPrototypeOf(navigator);
       delete was.storage;
+      delete was.locks;
+      // `[Exposed=Window]`, as its interfaces are (Geolocation API)
+      delete was.geolocation;
+      for (const name of [
+        'Geolocation',
+        'GeolocationPosition',
+        'GeolocationCoordinates',
+        'GeolocationPositionError',
+      ]) {
+        delete G[name];
+      }
       // a window's alone (`[Exposed=Window]`, Beacon 3.1)
       delete was.sendBeacon;
       const WorkerNavigator = function WorkerNavigator() {
@@ -62537,6 +63578,7 @@ export function installDom(
         delete (navigator as Any)[name];
       }
       placeStorage();
+      placeLocks();
     }
     // `persist()` is a window's (`[Exposed=Window]`), and the sync access
     // handle a dedicated worker's (`[Exposed=DedicatedWorker]`)
@@ -62693,13 +63735,14 @@ export function installDom(
         'postMessage',
         function postMessage(message: Any, transfer?: Any): void {
           messageRequired(arguments.length, 'DedicatedWorkerGlobalScope');
+          const list = transferListOf(transfer, 'DedicatedWorkerGlobalScope');
           const later: Array<() => void> = [];
           const text = serializeClone(message, undefined, {
             across: UP,
-            moving: transfersOf(transferListOf(transfer)),
+            moving: transfersOf(list),
             later,
           });
-          giveUp(transfer);
+          giveUp(list);
           call('workerPostOut', text);
           for (const go of later) go();
         },
@@ -63098,6 +64141,9 @@ export function installDom(
       if (d._unloaded || d._hidden === now) continue;
       d._hidden = now;
       if (now && d === document && !revealed) hiddenBeforeReveal = true;
+      // a page hidden lets its screen go before it hears so (Screen Wake
+      // Lock, 8.2)
+      if (now) releaseWakeLocks(d);
       // one not shown yet is made in that state, and hears nothing of it
       if (!d._pageShowing) continue;
       const active = now ? activeOf(d) : null;
@@ -64094,7 +65140,7 @@ export function installDom(
       const ports: Any[] = [];
       if (Array.isArray(moving) && Array.isArray(named)) {
         moving.forEach((foreign: Any, i: number) => {
-          const port = new MessagePort();
+          const port = madePort();
           port._other = wireEnd(across, str(named[i]));
           port._other._other = port;
           seen.set(foreign, port);
@@ -64110,7 +65156,7 @@ export function installDom(
         Array.isArray(trackWires)
       ) {
         tracks.forEach((foreign: Any, i: number) => {
-          const port = new MessagePort();
+          const port = madePort();
           port._other = wireEnd(across, str(trackWires[i]));
           port._other._other = port;
           seen.set(foreign, mediaTransfer.adopt(trackData[i], port));
@@ -64250,6 +65296,15 @@ export function installDom(
     } catch {
       return null;
     }
+  });
+  // WebDriver's Generate Test Report (Reporting API 1, 9.1): a report of
+  // type `test`, its body the message, for the document's observers; what
+  // its endpoint is sent is the host's (`DomHost.testReport`)
+  entry('__testReport', () => {
+    const [message, url] = input() ?? [];
+    if (!cspOf) return false;
+    cspOf.queueReport('test', str(url), { message: str(message) });
+    return true;
   });
   // what the document's policies hold string compilation to now
   entry('__cspPolicy', () => {

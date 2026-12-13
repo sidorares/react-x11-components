@@ -70,6 +70,7 @@ import { NO_WEBSOCKET } from '../socket.js';
 import type { HtmlWebSocket } from '../socket.js';
 import type { HtmlClipboard, HtmlClipboardData } from '../clipboard.js';
 import type { HtmlNotifications } from '../notifications.js';
+import type { HtmlWakeLock } from '../wake-lock.js';
 import type { HtmlNavigationSource, HtmlPopup, HtmlPopups } from '../popups.js';
 import type { HtmlPermissions } from '../permissions.js';
 import type { HtmlDocumentCookies } from '../cookies.js';
@@ -540,6 +541,15 @@ export interface HtmlScripts {
    */
   notifications?: HtmlNotifications;
   /**
+   * What keeps the screen on for a page that holds a screen wake lock
+   * (`HtmlWakeLock`). Default: none, so `navigator.wakeLock.request()` is
+   * refused, as where a platform has none. `useHtmlWakeLock()` is the
+   * machine's, over core's `keepAwake()`. A request also needs the
+   * `screen-wake-lock` permission, which `permissions` answers: a host that
+   * hands one and no `permissions` has decided, and a page is `granted`.
+   */
+  wakeLock?: HtmlWakeLock;
+  /**
    * What a page has been allowed (`HtmlPermissions`): what
    * `navigator.permissions.query()` and `Notification.permission` answer,
    * and what guards a page's read of the clipboard. Default: nothing has,
@@ -748,6 +758,9 @@ export interface InternalHtmlProps extends HtmlProps {
   _releaseValues?: () => void;
   /** And what a remote debugging client asks (`evaluateScript`). */
   _evaluateScript?: (ask: RemoteAsk) => Promise<string | null>;
+  /** WebDriver's Generate Test Report, which the handle's
+   *  `generateTestReport` asks. */
+  _testReport?: (message: string) => boolean;
   /** The parse waits at a script that blocks it, which the engine runs
    *  (`HtmlViewProps.onParserBlocked`): given, the parse yields to the
    *  page's scripts. */
@@ -1093,6 +1106,7 @@ export function useScriptedHtml(
     syncNetwork: config.syncNetwork ?? null,
     clipboard: config.clipboard,
     notifications: config.notifications,
+    wakeLock: config.wakeLock,
     permissions: config.permissions,
     visibility: config.visibility,
     webRTC: config.webRTC ?? NO_WEBRTC,
@@ -1195,6 +1209,10 @@ export function useScriptedHtml(
   );
   const releaseValues = useCallback(
     () => scripts.runner?.()?.releaseValues(),
+    [scripts.runner],
+  );
+  const testReport = useCallback(
+    (message: string) => scripts.runner?.()?.testReport(message) ?? false,
     [scripts.runner],
   );
 
@@ -1469,6 +1487,7 @@ export function useScriptedHtml(
     _inspectValue: inspectValue,
     _releaseValues: releaseValues,
     _evaluateScript: evaluateScript,
+    _testReport: testReport,
     _onParserBlocked: scripts._onParserBlocked,
     _batched: scripts._batched,
     _framed: scripts.framed,

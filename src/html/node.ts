@@ -1683,6 +1683,9 @@ export class HtmlViewNode extends Node {
   /** What a remote debugging client asks the document's scripts: the
    *  handle's `evaluateScript`. */
   evaluateScript: ((ask: RemoteAsk) => Promise<string | null>) | null = null;
+  /** WebDriver's Generate Test Report, set by the component: the handle's
+   *  `generateTestReport`. */
+  testReport: ((message: string) => boolean) | null = null;
   private _source = new HtmlSource();
   /** Where the document's relative URLs resolve: its `<base href>` against
    *  the `baseUrl` prop, or the prop, or nowhere (`url.ts`). */
@@ -9790,6 +9793,19 @@ export class HtmlViewNode extends Node {
     const cascade = this._cascade;
     if (!tree || !cascade) return;
     let moved: Set<Element> | null = null;
+    // and the element itself, where a page sought one of its own: what a
+    // read takes from its box — an inset, a size — is where layout put it
+    // (`_usedBox`), so a seek of an animation of `left` read the left it
+    // had before (not a script's animation, which a frame lays out; a page
+    // reads its style as it runs, and a layout at each read would cost
+    // what the frames save)
+    if (this._timeline.sought(element)) {
+      const kept = this._styleOf(element);
+      const now = kept && this._styledNow(element);
+      if (kept && now && laidOutDiffers(kept, now)) {
+        (moved ??= new Set()).add(element);
+      }
+    }
     for (
       let at = flatParentOf(element);
       at && isElement(at);
@@ -17166,7 +17182,12 @@ export class HtmlViewNode extends Node {
     const markers = new Set<Element>();
     let generated = false;
     if (!this._animating()) return { reach, own, generated, markers };
-    const shown = this._viewportInDocument();
+    // what a frame tells the page comes of its frames, so where a page
+    // hears CSS events nothing out of the viewport is skipped, as nothing
+    // that draws nothing is (`_drawsNothing`)
+    const shown = this._props().cssEventsHeard?.()
+      ? null
+      : this._viewportInDocument();
     const first = shown ? this._firstBoxesOf(tree) : null;
     for (const {
       el,
@@ -17196,22 +17217,20 @@ export class HtmlViewNode extends Node {
       if (targets.includes('marker')) markers.add(element);
       // one whose ink is out of the viewport and that hands nothing on
       // changes nothing anyone sees: a hero scrolled past is restyled
-      // again when a scroll brings it back (`restyleScrolled`)
+      // again when a scroll brings it back (`restyleScrolled`). Out, and
+      // not only sharing no area with it: a box of no height in view,
+      // an empty `<div>`, has ink of no area, and taken for one out of
+      // it, no frame sampled it and a transition it ran never ended
       if (shown && !inherits && first) {
         const box = first.get(element);
         if (
           box &&
           box.boundsX !== Infinity &&
           !drawnAtViewport(box) &&
-          !rectWithin(
-            {
-              x: box.boundsX,
-              y: box.boundsY,
-              width: box.boundsWidth,
-              height: box.boundsHeight,
-            },
-            shown,
-          )
+          (box.boundsX > shown.x + shown.width ||
+            box.boundsX + box.boundsWidth < shown.x ||
+            box.boundsY > shown.y + shown.height ||
+            box.boundsY + box.boundsHeight < shown.y)
         ) {
           continue;
         }
@@ -17272,13 +17291,27 @@ export class HtmlViewNode extends Node {
     // and the placed values' (`_anchoredTimeline`), whose frames are layouts
     const nextOf = (at: number | null, or: number | null) =>
       at === null ? or : or === null ? at : Math.min(at, or);
-    const next =
+    let next =
       this._animating() && !this._cheap
         ? nextOf(
             this._timeline.nextFrame(this._skipLifted),
             this._anchoredTimeline.nextFrame(),
           )
         : null;
+    // and one waiting for a paint that is not coming starts anyway, at a
+    // frame armed for it (`_makeFrame`): a transition in its delay has no
+    // frame of its own before its start, and stayed pending, which a page
+    // reads as `pending` (CSS Transitions 2, 6.1)
+    const waits = this._timeline.pendingSince;
+    if (
+      waits < Infinity &&
+      this._animating() &&
+      !this._cheap &&
+      !this._suppressed() &&
+      this._timeline.transitPending()
+    ) {
+      next = nextOf(next, waits + PAINT_WAIT_MS);
+    }
     if (next === null) {
       this._disarmFrame();
       return;
@@ -21955,8 +21988,10 @@ export class HtmlViewNode extends Node {
         duration: run.duration,
         delay: run.start - run.created,
         easing: easingText(run.easing),
-        // waiting for the paint that first shows it, it has not begun
+        // waiting for the paint that first shows it, it has not begun, and
+        // is play-pending as a page sees it
         currentTime: run.pending ? 0 : now - run.created,
+        pending: !!run.pending,
       }));
   }
 
@@ -26739,6 +26774,8 @@ export interface CssTransitionInfo {
   delay: number;
   easing: string;
   currentTime: number;
+  /** Whether it waits for the paint that starts it (`startsAtPaint`). */
+  pending: boolean;
 }
 
 /** The timeline an element's `animation-timeline` names (Scroll-driven

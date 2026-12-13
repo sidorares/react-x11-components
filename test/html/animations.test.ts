@@ -430,7 +430,11 @@ async function running(
 }
 
 /** `render`, in a pane 200px tall that scrolls the document. */
-async function inPane(source: string, width = 400) {
+async function inPane(
+  source: string,
+  width = 400,
+  props: Record<string, unknown> = {},
+) {
   const result = await renderX11(
     h(
       'box',
@@ -438,7 +442,7 @@ async function inPane(source: string, width = 400) {
         'data-testname': 'pane',
         style: { width, height: 200, overflow: 'scroll' },
       },
-      h(Html, { source, partial: false, 'data-testname': 'doc' }),
+      h(Html, { source, partial: false, 'data-testname': 'doc', ...props }),
     ),
     FONTS
       ? { width: width + 40, height: 300, fonts: FONTS }
@@ -3110,6 +3114,81 @@ test('a scroll-driven animation whose ink is out of the pane waits until a scrol
   for (let i = 0; i < 3; i += 1) await doc.clock.frame();
   await act();
   assert.notStrictEqual(opacity(), start, 'restyled once it is in the pane');
+});
+
+test('a transition of a box of no height in the pane runs at its frames and ends, and ends at the next frame where a page seeks it there, and one out of the pane ends where a page hears what it tells', async (t) => {
+  // an empty <div>'s ink has no area, and taken for out of the pane no
+  // frame sampled it: WPT's CSSTransition-currentTime "skipping forwards"
+  // waited for a transitionend that never came
+  const sheet =
+    '<style>body { margin: 0 }' +
+    '#a { height: 0; margin-left: 0; transition: margin-left 160ms linear }' +
+    '.on #a { margin-left: 100px }' +
+    '#tall { height: 2000px }</style>';
+  const start = async (doc: Awaited<ReturnType<typeof running>>) => {
+    const top = findById(doc.el.document, 'top')!;
+    top.attribs.class = 'on';
+    doc.el.touchDocument([
+      {
+        type: 'attributes',
+        target: top,
+        attributeName: 'class',
+        oldValue: null,
+      },
+    ]);
+    await act();
+  };
+  const ended = (doc: Awaited<ReturnType<typeof running>>) =>
+    doc.el
+      .takeCssEvents()
+      .filter((e) => e.type === 'transitionend')
+      .map((e) => e.name);
+  const empty = await running(
+    t,
+    sheet + '<main id="top"><div id="a"></div><div id="tall"></div></main>',
+    400,
+    inPane,
+  );
+  // a length, which the style holds as pixels here
+  const left = () => empty.style('a').marginLeft as number;
+  await start(empty);
+  await empty.at(80);
+  assert.ok(Math.abs(left() - 50) <= 1, `half way: ${left()}`);
+  await empty.at(400);
+  assert.strictEqual(left(), 100);
+  assert.deepStrictEqual(ended(empty), ['margin-left'], 'it ended');
+  cleanup();
+  const away = await running(
+    t,
+    sheet + '<main id="top"><div id="tall"></div><div id="a"></div></main>',
+    400,
+    (source, width) => inPane(source, width, { _cssEventsHeard: () => true }),
+  );
+  await start(away);
+  await away.at(400);
+  assert.deepStrictEqual(ended(away), ['margin-left'], 'it ended unseen');
+  cleanup();
+  // and one a page seeks to its end, in its delay, ends at the next frame,
+  // which restyles it in place: WPT's "skipping forwards" case itself
+  const sought = await running(
+    t,
+    sheet.replace('160ms linear', '100s linear 100s') +
+      '<main id="top"><div id="a"></div><div id="tall"></div></main>',
+    400,
+    inPane,
+  );
+  await start(sought);
+  await sought.at(16);
+  const node = sought.el as unknown as {
+    cssTransitionsOf(el: unknown, subtree: boolean): { key: number }[];
+    seekTransition(key: number, time: number): void;
+  };
+  const [run] = node.cssTransitionsOf(findById(sought.el.document, 'a'), false);
+  assert.ok(run, 'a transition under way');
+  node.seekTransition(run.key, 200_000);
+  await sought.at(64);
+  assert.strictEqual(sought.style('a').marginLeft as number, 100, 'at its end');
+  assert.deepStrictEqual(ended(sought), ['margin-left'], 'it ended sought');
 });
 
 metric(
@@ -5926,6 +6005,26 @@ metric(
     assert.deepStrictEqual(await pixelAt(doc, 32, 32), [255, 0, 0]);
     assert.deepStrictEqual(await pixelAt(doc, 20, 20), [0, 0, 0]);
     assert.deepStrictEqual(await pixelAt(doc, 16, 16), [255, 255, 255]);
+  },
+);
+
+metric(
+  'an element of a drawing runs the animation its style attribute names, as one a rule names',
+  async (t) => {
+    // WPT's css-animations svg-transform-animation and -zoom: an
+    // `animation` in a shape's `style` reached no shape cascade, which only
+    // a rule or a transform in its `style` brought it to, so the rect stood
+    // where its attributes put it
+    const doc = await running(
+      t,
+      '<style>body { margin: 0; background: #fff }' +
+        '@keyframes m { from, to { transform: translate(50px, 20px) } }</style>' +
+        '<svg width="100" height="50" viewBox="0 0 100 50">' +
+        '<rect style="animation: m 2s infinite" width="20" height="20" fill="#00ff00"/></svg>',
+      100,
+    );
+    assert.deepStrictEqual(await pixelAt(doc, 5, 5), [255, 255, 255]);
+    assert.deepStrictEqual(await pixelAt(doc, 60, 30), [0, 255, 0]);
   },
 );
 

@@ -563,3 +563,57 @@ nodeTest(
     assert.equal(fileTypeOf('plain'), '');
   },
 );
+
+test("a submission's _charset_ is the form's encoding, a field's line breaks are CRLF and a file's name keeps its own", async () => {
+  // WPT's FileAPI/file/send-file-form-* and send-file-form-controls
+  const sent: FormSubmission[] = [];
+  const shown = await page(
+    `<form id=form enctype=multipart/form-data method=post action=/up accept-charset=windows-1252>
+      <input type=hidden name=_charset_>
+      <input type=hidden id=field>
+      <input id=f name=up type=file>
+     </form><p id=out></p><script>
+      const form = document.getElementById('form');
+      const field = document.getElementById('field');
+      field.name = 'x\\ny';
+      field.value = '1\\n2';
+      const dt = new DataTransfer();
+      dt.items.add(new File(['bytes'], 'a\\nb.txt', { type: 'text/plain' }));
+      document.getElementById('f').files = dt.files;
+      // a script's own entry list is UTF-8's, whatever the form says
+      console.log('script ' + new FormData(form).get('_charset_'));
+      form.submit();
+    </script>`,
+    { onSubmit: (s) => void sent.push(s) },
+  );
+  await shown.settle();
+  await act(() => new Promise((r) => setTimeout(r, 30)));
+  assert.equal(sent.length, 1);
+  const [submission] = sent;
+  const boundary = /boundary=(.*)$/.exec(submission.contentType!)![1];
+  const body =
+    submission.body instanceof Uint8Array
+      ? decode(submission.body)
+      : String(submission.body);
+  assert.equal(
+    body,
+    [
+      `--${boundary}`,
+      'Content-Disposition: form-data; name="_charset_"',
+      '',
+      'windows-1252',
+      `--${boundary}`,
+      'Content-Disposition: form-data; name="x%0D%0Ay"',
+      '',
+      '1\r\n2',
+      `--${boundary}`,
+      'Content-Disposition: form-data; name="up"; filename="a%0Ab.txt"',
+      'Content-Type: text/plain',
+      '',
+      'bytes',
+      `--${boundary}--`,
+      '',
+    ].join('\r\n'),
+  );
+  assert.ok(shown.logs.includes('log: script UTF-8'), shown.logs.join('\n'));
+});

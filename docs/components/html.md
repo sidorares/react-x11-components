@@ -112,6 +112,7 @@ handle.refresh();
 | `inspectValue(id)`                                                                      | A level of an object `evaluate` came to, by its `value.id`: its own properties, each a `ConsoleValue` as a result is — a getter left unread, as an `accessor` — and its `[[Prototype]]`. The page's realm keeps the newest five hundred; null for one it no longer keeps.                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                      |
 | `releaseValues()`                                                                       | Let go of every object the realm kept for `inspectValue`: a console cleared.                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                   |
 | `evaluateScript(ask)`                                                                   | What a remote debugging client asks the realm — `{ kind: 'eval', expression }`, `{ kind: 'call', functionDeclaration, objectId, arguments }`, `{ kind: 'properties', objectId }` or `{ kind: 'release' }`, with `awaitPromise` and `returnByValue` — answered as JSON in the Chrome DevTools Protocol's shape: `{ result }`, a `RemoteObject`, or `{ exceptionDetails }`. An object comes back by value where asked, else by an `objectId` the realm keeps until released; an awaited promise is what it settles to. Null where no scripts run. The example browser's remote debugging stands on it (`examples/browser/remote/`).                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                              |
+| `generateTestReport(message)`                                                           | WebDriver's Generate Test Report (Reporting API 1, 9.1): a report of type `test`, its body `{ message }`, that the document's `ReportingObserver`s hear and that is sent to the `default` group of its `Reporting-Endpoints` where it names one. What WPT's `test_driver.generate_test_report` asks. False where no scripts run.                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                               |
 | `controlValue(el)`                                                                      | What a control holds: typed text, or its markup's value where nothing was typed; the option a `<select>` shows; whether a box or a radio is checked. Null for what is no control.                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                              |
 | `setControlValue(el, v)`                                                                | Set it, as a script sets `value` or `checked`: no event, and a field's widget shows it in place, its focus and caret kept.                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                     |
 | `controlSelection(el)`                                                                  | A text field's selection, as a script reads `selectionStart`, `selectionEnd` and `selectionDirection`: `{ start, end, direction }` in UTF-16 code units into what it holds — its widget's, the user's caret and what they selected, where core's field says, and else what was last set; a caret at the end of its text where nothing was. Null for what is no text field.                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                     |
@@ -1534,6 +1535,7 @@ since this component navigates nowhere by itself:
 | `mediaDevices`   | none: no devices          | The cameras, microphones and screens a page's `navigator.mediaDevices` lists and opens (`HtmlMediaDevices`). `coreMediaDevices(app)` is one. See below.                             |
 | `clipboard`      | none: reaches none        | The clipboard a page's `copy`, `cut`, `paste` and `navigator.clipboard` reach (`HtmlClipboard`). `useHtmlClipboard()` is the machine's. See below.                                  |
 | `notifications`  | none: reaches none        | What a page's `Notification`s reach (`HtmlNotifications`). `useHtmlNotifications()` is the desktop's. See below.                                                                    |
+| `wakeLock`       | none: refused             | What keeps the screen on while a page holds a `navigator.wakeLock` sentinel (`HtmlWakeLock`). `useHtmlWakeLock()` is core's `keepAwake`. See below.                                 |
 | `permissions`    | none: nothing is granted  | What a page has been allowed (`HtmlPermissions`): what `navigator.permissions` and `Notification.permission` answer, and what guards a read of the clipboard. See below.            |
 | `visibility`     | none: always shown        | Whether the page's window is hidden (`HtmlVisibility`): what `document.visibilityState` answers, and a view transition under way is skipped as it is hidden.                        |
 | `webgl`          | none: draws nothing       | What a page's WebGL contexts draw through (`HtmlWebGL`). `await gpuWebGL()` is one, on the GPU through x11-dri. See below.                                                          |
@@ -3169,6 +3171,11 @@ tell each scroll container that scrolled since the last frame, in the order
 they scrolled, and what a `scroll` listener scrolls is told at the frame
 after, as browsers do; a transition's `transitionrun` comes at the first
 frame after the change that made it, before its paint has started it.
+A `CSSTransition` a page holds is pending, with no start time, until the
+frame after the change that made it, its `ready` resolved there; a style
+that takes its run away — a property no longer named, a new end, an element
+no longer displayed — cancels it, its `ready` rejected where it was still
+pending; and one the page cancelled runs again where the page plays it.
 
 **A scroll timeline is how far its source is scrolled** (Scroll Animations
 1): `ScrollTimeline` along its axis, and `ViewTimeline` as its subject
@@ -5065,6 +5072,15 @@ which is `DomHost._permissionState`:
    `clipboard-write` is `prompt` beside a `clipboard`, since a press is all a
    write needs. Everything else is `denied`, since there is nobody to ask.
 
+**`navigator.geolocation` has no position source**, and no seam hands one, so a
+page hears the reason a browser's request would stop at first: `PERMISSION_DENIED`
+outside a secure context, where the `geolocation` feature does not reach the
+document, or where the permission is not `granted`; then `TIMEOUT` for a `timeout`
+of 0, and `POSITION_UNAVAILABLE` for anything else, each in a task after the call,
+as Chrome answers on a machine with no location service.
+Nobody is asked for the permission, since nothing would come of a yes, and nothing
+of where the machine is reaches a page.
+
 A `PermissionStatus` with a listener hears `change` when a state moves, which a
 host says through `HtmlPermissions.watch`, and a page's own `requestPermission()`
 says for itself. A worker has a copy of its page's answers, kept up to date, since
@@ -5079,6 +5095,38 @@ behind is `denied`.
 
 `memoryNotifications()` reaches nothing, for a test: what is showing is its
 `shown`, each with its `click()` and `close()`.
+
+### Keeping the screen on
+
+```tsx
+import { useHtmlWakeLock } from '@react-x11/components/html';
+
+const wakeLock = useHtmlWakeLock();
+<Html source={source} scripts={{ wakeLock }} />;
+```
+
+`navigator.wakeLock.request('screen')` keeps the screen on for as long as the
+document holds a sentinel, through `scripts.wakeLock`: asked as the document takes
+its first and let go as it lets its last go, so two sentinels are one ask.
+`useHtmlWakeLock()` is core's `keepAwake()`: `SetThreadExecutionState` on
+Windows, and on Linux the portal, the screensaver service or the X server's.
+It has no rung on a Mac yet, where a page holds its sentinel and the screen
+blanks as it would have, which is what core makes of a desktop that ignores the
+ask.
+With no seam a request is refused, as it is where a browser has no wake lock.
+A request is refused, too, in a document hidden or not fully active, where the
+policy feature is off, and where the `screen-wake-lock` permission is not
+granted: a host with `permissions` says, with a press behind the request to ask
+on, and one that hands a `wakeLock` and no `permissions` has decided, as it has
+for its notifications.
+A document hidden lets every lock it holds go, each told `release`, before it
+hears `visibilitychange`, and so does one unloaded.
+**The host asks every check again as a lock is taken**, whatever the page's realm
+found, since a page can talk its realm round (`DomHost._wakeLockAllowed`), and
+lets the screen go itself as the page is hidden, unloaded or kept in the
+back-forward cache, whether or not the realm releases anything.
+It is a window's, in a secure context, as the specification has it: a worker has
+no `navigator.wakeLock`.
 
 ### Downloads
 
@@ -8651,6 +8699,8 @@ where it animates an inherited property — up to an eighth of the document, as
 a viewport restyle already takes, past which the build of all of it costs
 less. One whose ink is out of the pane and that hands nothing on waits until a
 scroll brings it back.
+A box of no area in the pane is in it, and where the page listens for CSS
+events nothing waits, since what it tells comes of the frames.
 A box turned out of the plane is offered as a layer cut to the pane, and to
 below a sticky header painted over it, so the header can stay in the bitmap
 and the card stay on its layer while it passes under the header. The cut

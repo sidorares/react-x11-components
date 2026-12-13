@@ -10,7 +10,7 @@ import { act, cleanup, renderX11 } from 'react-x11/test';
 import { CookieJar } from '../../src/html/cookies.js';
 import { Html, preloadHtmlScripts } from '../../src/html/index.js';
 import { HtmlNetwork } from '../../src/html/network.js';
-import { SCRIPTS_CONTAINED } from '../../src/html/scripts/engine.js';
+import { SCRIPTS_CONTAINED, taskClock } from '../../src/html/scripts/engine.js';
 import { FONTS, h } from './harness.js';
 
 afterEach(cleanup);
@@ -410,14 +410,22 @@ test('a sandboxed frame’s request is of no origin, and carries none of its add
 
 test('a request that takes too long fails before the watchdog would cut the task, and the page goes on', async (t) => {
   const url = await server(t);
-  // the watchdog is five times this, and counts the sleep
+  // the engine's clock held still: the wait is the runtime's watchdog's,
+  // which is the wall clock's whatever this says, and gives up three
+  // quarters of the way to it. On the wall clock the page then had a
+  // quarter of its own time left before its next op was refused, and a
+  // runner busy enough between the wake and the `log` spent it: the page
+  // never said it went on
+  t.mock.method(taskClock, 'now', () => 0);
+  // the watchdog is five times this and counts the sleep, which ends with a
+  // quarter of it, half a second, left for the page to go on in
   const p = await page(
     LOG +
       'var x = new XMLHttpRequest(); x.open("GET", "/slow?ms=4000", false);' +
       'var began = Date.now();' +
-      'try { x.send(); log("sent", "answered"); } catch (e) { log("sent", e.name, Date.now() - began < 2000); }' +
+      'try { x.send(); log("sent", "answered"); } catch (e) { log("sent", e.name, Date.now() - began < 3500); }' +
       'log("after", document.title === "", new XMLHttpRequest().readyState);',
-    { url: `${url}/page.html`, timeout: 200 },
+    { url: `${url}/page.html`, timeout: 400 },
   );
   assert.equal(await p.until('sent|'), 'TimeoutError|true');
   // its ops are not refused: the wait left it a task to go on in

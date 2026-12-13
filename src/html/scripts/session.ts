@@ -97,10 +97,26 @@ export interface SessionRecord {
   hidesUrl?: boolean;
 }
 
+/** What a navigation's initiator was as it planned it (HTML 7.4.2.2,
+ *  "navigate": the initiator origin snapshot and the about base URL), which
+ *  an `about:blank` it makes takes, and which its entry keeps for a step
+ *  back to it or a reload of it (HTML 7.4.1.2, its document state): the
+ *  initiator's base URL, which its origin is read from where it is a tuple
+ *  one, its opaque origin where it is one, the document that origin is had
+ *  from, `document.domain` and all, and its policies. Opaque here. */
+export interface SessionInitiator {
+  readonly creator: string;
+  readonly creatorOrigin: object | null;
+  readonly creatorDocument: object | null;
+  readonly csp: unknown;
+}
+
 /** A navigation the page started to another document, which the next
  *  document shown with the session takes. */
 export interface SessionPlan {
   type: HtmlNavigationType;
+  /** Who asked for a push or a replace (`SessionInitiator`). */
+  initiator?: SessionInitiator;
   /** The entry a traversal goes to. */
   key?: string;
   /** The Navigation API state the new entry is given, where the page gave
@@ -138,6 +154,10 @@ export interface SessionArrival {
   /** What the document that planned the navigation here handed it, where
    *  one did (`SessionPlan.textDirective`). */
   textDirective?: TextDirectiveSent;
+  /** Who made the entry's document, where a navigation said so: the one
+   *  that asked for it, or for a step back to the entry or a reload of it,
+   *  the one that first did (`SessionInitiator`). */
+  initiator?: SessionInitiator;
 }
 
 /** The entries of a session as the page's realm reads them: each with
@@ -215,6 +235,11 @@ interface SessionState {
     token: number | null;
     at: number;
   } | null;
+  /** Who made each document, by its number, where a navigation said so
+   *  (`SessionInitiator`): by the document and not its entry, since a
+   *  document writes its entries anew as they change (`writeSession`), and
+   *  beside them, which a host may write out, never in them. */
+  initiators: Map<number, SessionInitiator>;
 }
 
 const STATES = new WeakMap<HtmlSessionHistory, SessionState>();
@@ -235,6 +260,7 @@ function stateOf(session: HtmlSessionHistory): SessionState {
       cache: 0,
       kept: new Map(),
       inbound: null,
+      initiators: new Map(),
     };
     STATES.set(session, state);
   }
@@ -578,8 +604,10 @@ export function arriveAt(
       state.index = state.entries.length - 1;
     }
     entry = record;
+    if (plan?.initiator) state.initiators.set(record.doc, plan.initiator);
   }
   leave(state, left, from, entry);
+  const initiator = state.initiators.get(entry.doc);
   const arrival: SessionArrival = {
     session,
     type,
@@ -587,6 +615,7 @@ export function arriveAt(
     from,
     doc: entry.doc,
     ...(plan?.textDirective && { textDirective: plan.textDirective }),
+    ...(initiator && { initiator }),
   };
   state.shown = arrival;
   // a document kept under the number this one takes — a host that loaded
@@ -884,4 +913,43 @@ export function liveSession(
       changed(state);
     }
   };
+}
+
+/** Each frame's session history across the documents it shows, kept on
+ *  the frame so every view of it — drawn or held — and the host that loads
+ *  its documents share one history. */
+const FRAME_SESSIONS = new WeakMap<object, HtmlSessionHistory>();
+
+export function frameSessionOf(frame: object): HtmlSessionHistory {
+  let session = FRAME_SESSIONS.get(frame);
+  if (!session) {
+    session = new HtmlSessionHistory();
+    FRAME_SESSIONS.set(frame, session);
+  }
+  return session;
+}
+
+/** The documents with no realm of their own — a navigated `about:blank`, a
+ *  `srcdoc` — that a frame's session has taken as its next entry. */
+const BARE_SHOWN = new WeakSet<object>();
+
+/**
+ * A document with no realm of its own, which nothing calls `arriveAt` for,
+ * is the next entry of its frame's session, once: as the host puts it in the
+ * frame, before anything the page does next can navigate the frame on from
+ * it, and else as its view first shows it. The frame's first `about:blank`
+ * is skipped, since it is not an entry the Navigation API shows (HTML
+ * 7.4.1): its session has no entries yet.
+ */
+export function showBare(
+  frame: object,
+  doc: object,
+  url: string,
+  referrerPolicy: () => string,
+): void {
+  if (BARE_SHOWN.has(doc)) return;
+  const session = frameSessionOf(frame);
+  if (session.entries.length === 0) return;
+  BARE_SHOWN.add(doc);
+  session.show(url, referrerPolicy);
 }

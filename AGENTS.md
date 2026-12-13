@@ -2251,6 +2251,12 @@ asks for comes later; a query of a container around the element reads the
 container's laid-out size and its custom properties, so a container sought
 since its last style whose style now lays out otherwise, or holds other
 custom properties, is styled and laid out again before the read.
+So is the element itself where the page sought one of its own animations
+or transitions (`sought`, which a transition's seek sets too), since what a
+read takes from its box — an inset, a size — is where layout put it: a CSS
+animation of `left` sought half way read the left before the seek. A
+script's animation of the element is not laid out so, which a frame does,
+or every read of it would be a layout.
 **Anything new a page reads of an element's style asks it first**, as
 `computedStyle` and `customProperty` do, or a query under a container whose
 animation the page moved answers for where the animation was.
@@ -6222,7 +6228,12 @@ closes a way out a DOM binding opens by accident:
   is a frame's `about:blank` that takes a realm of its own, of the document its
   frame is in: **anything new that makes a runner for an `about:blank` sets its
   `creator`**, or the document's origin is `null` and it may start no worker of
-  its own origin. And
+  its own origin. A window's `about:blank` a navigation made is of the document
+  that asked for it, which need not be its opener: the session's plan carries
+  that document's base, origin, origin root and policies (`SessionInitiator`,
+  from the realm whose code is running as the plan is made), kept by the
+  document's number for a step back to it or a reload, and the runner takes them
+  over the opener's. And
   **a group is
   kept out of the back-forward cache** (`salvageable`): a window another reaches
   stays where it can be reached. A host answers `popups.open`, and shows a window
@@ -7071,7 +7082,17 @@ closes a way out a DOM binding opens by accident:
   takes the ports out first**, and makes it with `deliveredMessage`, whose
   `data` is what was posted: `new MessageEvent` reads an `undefined` member
   as none and makes it `null`, which is right for a page's event and was
-  every posted `undefined`'s. A thread is terminated only once it has said
+  every posted `undefined`'s.
+  **What a `postMessage` transfers is converted once, as Web IDL converts
+  it** (`transferListOf`, `windowTransfer`, `optionsTransfer`): a
+  `sequence<object>` read through its iterator, or a dictionary's
+  `transfer`, before anything is serialized, and the list it comes to is
+  all that `channelsTransferred`, `transfersOf` and `giveUp` read.
+  Read again from the argument, a getter or an iterator of the page's ran
+  twice, and null, a number and an old-style array were a list of nothing.
+  A port is no page's to make (`madePort`), and one `close()`d is given up
+  and entangled with nothing.
+  A thread is terminated only once it has said
   its modules are in (`up`, `PageWorkers.end`): in Node 24.14 to 24.18, 25.7
   to 25.9 and 26.0 to 26.3 a thread terminated in the middle of the native
   CommonJS lexer aborts the process (nodejs/node#63323, fixed in 24.19 and
@@ -9361,6 +9382,10 @@ one under way says when it next changes**, and is asked again then
 of the document's reaches it. And **the root's animations are its box's**,
 which the document runs, so the root is never sampled here. Anything new a
 drawing's animation sets joins `mix`, or goes from frame to frame half way.
+An element no rule reaches is resolved where its `style` says how it moves
+(`INLINE_MOTION`), an `animation` among it: **anything new a shape's
+`style` can set that `SvgView` does not draw joins `INLINE_MOTION`**, or it
+is read only where a rule happens to reach the element too.
 
 **A `transform` attribute is the cascade's where `SvgView` would draw it
 otherwise** (`presentedMotion`, `underAttributes`). SvgView reads no
@@ -9976,7 +10001,14 @@ A page's `CSSTransition` is a run by its key, and its effect asks the host
 for the run's two ends as `getComputedStyle` reads them
 (`cssTransitionFramesOf`), once: a run is never changed, only replaced, so
 **anything new a page reads of a transition's effect is read by the key**,
-and a target the page took away changes none of it.
+and a target the page took away changes none of it. The object follows its
+run as the cascade has it (`followTransition`): pending while the run waits
+for its paint, or since the task that made it, started at a frame alone,
+and cancelled once no run has its key. **A transition the page cancelled is
+kept by its key** (`_cancelledTransits`), which its `play()` takes up
+through `seekTransition`. A run in its delay has no frame of its own before
+its start, so `_scheduleFrame` arms one for the paint that does not come
+(`transitPending`), where it had stayed pending for good.
 
 **A logical property runs on the physical ones it stands for, by the
 element's writing mode and direction** (CSS Logical Properties 1, 4). A
@@ -10055,7 +10087,11 @@ restyles in place up to an eighth of the document, as a viewport restyle
 does (`_makeFrame`): a scroll-driven custom property on a list of 320
 reached every child, and 300 was a rebuild of every box of the page. One
 whose ink is out of the pane and that hands nothing on waits until a
-scroll brings it back.
+scroll brings it back. **Out of the pane, not of no area in it**: an empty
+`<div>`'s ink has none, and taken for out, no frame sampled it and its
+transition never told `transitionend`. And **where a page hears CSS events
+nothing is skipped**, as `_drawsNothing` skips nothing there: its events
+come of its frames.
 
 **An element taken out of the document has no transition and no
 animation left** (`_takenOut`, from the change records a refresh is told,
