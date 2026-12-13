@@ -717,6 +717,60 @@ test("a frame's request carries the frame's Origin and Referer, and its own orig
   ]);
 });
 
+test("a frame's navigation carries its own origin's cookies, and of another site's frame only those SameSite lets go with a nested navigation", async (t) => {
+  const seen: string[] = [];
+  const server = createServer((req, res) => {
+    const url = new URL(req.url ?? '/', 'http://x');
+    if (url.pathname === '/set') {
+      res.writeHead(200, {
+        'set-cookie': [
+          'plain=1; Path=/',
+          'lax=1; Path=/; SameSite=Lax',
+          'strict=1; Path=/; SameSite=Strict',
+        ],
+      });
+      res.end();
+      return;
+    }
+    seen.push(req.headers.cookie ?? '-');
+    res.end('ok');
+  });
+  await new Promise<void>((resolve) => server.listen(0, '127.0.0.1', resolve));
+  t.after(() => {
+    server.closeAllConnections();
+    server.close();
+  });
+  const origin = `http://127.0.0.1:${(server.address() as AddressInfo).port}`;
+  const network = new HtmlNetwork({
+    connectTimeout: null,
+    cookies: new CookieJar(),
+  });
+  const signal = new AbortController().signal;
+  await readText((await network.document(`${origin}/set`, signal)).body);
+  // what `_loadFrame` asks for a frame's document, from a page of each site
+  const frame = (page: string) =>
+    network.fetcher(page)(
+      {
+        url: `${origin}/frame`,
+        method: 'GET',
+        headers: [],
+        body: null,
+        mode: 'navigate',
+        credentials: 'include',
+        destination: 'iframe',
+      },
+      signal,
+    );
+  await frame(`${origin}/page`);
+  await frame('http://page.test/inbox');
+  assert.deepEqual(seen, [
+    'plain=1; lax=1; strict=1',
+    // a nested navigation is no top-level one, so Lax stays home as much
+    // as Strict (RFC 6265bis 5.8.3)
+    'plain=1',
+  ]);
+});
+
 test("a page's request is answered from a response kept for another query where its No-Vary-Search says the query does not vary it", async (t) => {
   const seen: string[] = [];
   const server = createServer((req, res) => {
