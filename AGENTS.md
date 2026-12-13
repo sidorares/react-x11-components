@@ -9624,7 +9624,11 @@ hands it over, fitted by the element's `preserveAspectRatio`
 the picture's**, which only the paint knows: the stand is a user unit there,
 to be drawn at all, and `svgImagePlace` sizes it. And **a drawing with an
 `<image>` keeps no raster** (`drawnFrom`): the picture lands after the paint
-that asked for it.
+that asked for it. A canvas draws one as it draws an `<img>`, through the
+host's `image` op, its taint included (`originClean`, `drawnPixels`,
+`patternSource`, `createImageBitmap`): **anything new that takes a canvas's
+image source takes `HTMLOrSVGImageElement` whole**, and its address from
+`imageAddress`, never `src`.
 
 **A transform is two halves, and inside one every number is the box's
 own.** Its translation is layout's — `applyRelativeOffsets` moves the box
