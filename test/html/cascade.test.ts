@@ -3943,3 +3943,40 @@ test('display: contents on a MathML element computes to none, as on what is repl
     'contents',
   ]);
 });
+
+test('named-feature() is true for what this does of the features CSS Conditional 5 names, in any case', async () => {
+  // Chrome 158 answers true for the first two; this follows an anchor's
+  // transforms and keeps a `clip` beside a scrolling axis `hidden`, and
+  // maps no colour into the gamut, so only the first is true here
+  const cases: [string, boolean][] = [
+    ['named-feature(anchor-position-follows-transforms)', true],
+    ['named-feature(ANCHOR-POSITION-FOLLOWS-TRANSFORMS)', true],
+    ['named-feature( anchor-position-follows-transforms )', true],
+    ['named-feature(single-axis-scroll-container)', false],
+    ['named-feature(gamut-mapping)', false],
+    ['named-feature(bogus)', false],
+    ['not named-feature(bogus)', true],
+    ['named-feature(a b)', false],
+    ['named-feature()', false],
+    ['named-feature(1)', false],
+    ['named-feature("anchor-position-follows-transforms")', false],
+    [
+      '(color: red) and named-feature(anchor-position-follows-transforms)',
+      true,
+    ],
+  ];
+  for (const [condition, want] of cases) {
+    assert.strictEqual(supportsCondition(condition), want, condition);
+  }
+  // and a sheet's `@supports` enters on it
+  const { node } = await render(
+    '<style>#a{color:#ff0000}' +
+      '@supports named-feature(anchor-position-follows-transforms){#a{color:#008000}}' +
+      '</style><p id="a">a</p>',
+  );
+  const el = view(node);
+  assert.strictEqual(
+    el.computedStyle(findById(el.document, 'a')!)?.color,
+    'rgb(0, 128, 0)',
+  );
+});

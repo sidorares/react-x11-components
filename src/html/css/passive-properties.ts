@@ -401,6 +401,54 @@ const countFromOneComputed = (v: string, ctx: UnitContext): string => {
   return String(Math.max(1, Math.round(n ?? 1)));
 };
 
+/**
+ * `text-fit` (CSS Text 5, 2): `[ none | grow | shrink ] [ consistent |
+ * per-line | per-line-all ]? <percentage>?`, in that order, the percentage
+ * not below nought and a math function of percentages kept as the one it
+ * comes to, `calc(150%)`, as Chrome 158 keeps it.
+ */
+const textFitOf = (v: string): string | null => {
+  const words = v
+    .trim()
+    .toLowerCase()
+    .split(/\s+(?![^(]*\))/);
+  const out: string[] = [];
+  let i = 0;
+  if (!/^(?:none|grow|shrink)$/.test(words[i] ?? '')) return null;
+  out.push(words[i++]);
+  if (/^(?:consistent|per-line|per-line-all)$/.test(words[i] ?? '')) {
+    out.push(words[i++]);
+  }
+  if (i < words.length) {
+    const pct = percentWord(words[i++]);
+    if (pct === null) return null;
+    out.push(pct);
+  }
+  return i === words.length ? out.join(' ') : null;
+};
+
+/** A percentage not below nought, or a math function of percentages kept
+ *  as `calc()` of what it comes to; null for any other. */
+function percentWord(word: string): string | null {
+  const plain = /^\+?(\d+(?:\.\d+)?|\.\d+)%$/.exec(word);
+  if (plain) return `${Number(plain[1])}%`;
+  if (!MATH_FUNCTION.test(word) || !word.includes('%')) return null;
+  const n = parseMathNumberWith(word.replace(/%/g, ''), () => null);
+  return n === null || n < 0 ? null : `calc(${n}%)`;
+}
+
+/** What `textFitOf` kept computes to: nothing after `none`, no
+ *  `consistent`, which is what a fit with no mode does, and a calculation
+ *  as its percentage. */
+const textFitComputed = (v: string): string => {
+  const words = v.split(' ');
+  if (words[0] === 'none') return 'none';
+  return words
+    .filter((w) => w !== 'consistent')
+    .map((w) => w.replace(/^calc\((.*)\)$/, '$1'))
+    .join(' ');
+};
+
 /** What an axis of `overscroll-behavior` takes (CSS Overscroll Behavior
  *  1, 3), its logical longhands and its shorthand included. */
 export const OVERSCROLL_KEYWORDS = ['contain', 'none', 'auto', 'chain'];
@@ -505,6 +553,9 @@ export const PASSIVE: Record<string, PassiveProperty> = Object.assign(
     'column-wrap': own('auto', keyword('auto', 'nowrap', 'wrap')),
     // CSS Flexbox 2, 6.1: how many lines `flex-wrap: balance` makes at
     // least
+    // CSS Text 5, 2: what a line's text is scaled by to fit it, read by the
+    // block's lines (`fitLines` in layout/inline.ts)
+    'text-fit': { ...inherited('none', textFitOf), computed: textFitComputed },
     'flex-line-count': {
       ...own('1', countFromOne),
       computed: countFromOneComputed,
@@ -752,22 +803,6 @@ export const PASSIVE: Record<string, PassiveProperty> = Object.assign(
         'trim-all',
       ),
     ),
-    // CSS Fonts 5's draft `text-fit`: `none`, or `grow` or `shrink`, then
-    // how lines are fitted, then a limit, in that order
-    'text-fit': own('none', (v) => {
-      const words = wordsOf(v);
-      if (words.length === 1 && words[0] === 'none') return 'none';
-      if (words[0] !== 'grow' && words[0] !== 'shrink') return null;
-      let at = 1;
-      if (/^(?:consistent|per-line|per-line-all)$/.test(words[at] ?? '')) {
-        at += 1;
-      }
-      if (at < words.length && /^(?:\d+(?:\.\d+)?|\.\d+)%$/.test(words[at])) {
-        words[at] = `${Number(words[at].slice(0, -1))}%`;
-        at += 1;
-      }
-      return at === words.length ? words.join(' ') : null;
-    }),
     'text-size-adjust': inherited('auto', (v) => {
       const w = v.trim().toLowerCase();
       if (w === 'auto' || w === 'none') return w;
