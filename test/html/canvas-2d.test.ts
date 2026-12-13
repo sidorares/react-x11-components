@@ -61,6 +61,53 @@ test("a context's filter takes a filter list or none, as written, and ignores an
   ]);
 });
 
+test("a canvas in another colour space is had as a file in sRGB's numbers, which a PNG that names no space is read in", async () => {
+  // WPT's 2d.color.space.toBlob.convert and toDataURL.convert: a linear
+  // canvas's 0.8 was written as the 154 it stores, and read back as 0.6
+  const page = await scriptedPage(
+    `<script>
+      var made = function (space) {
+        var c = document.createElement('canvas'); c.width = 1; c.height = 1;
+        var x = c.getContext('2d', { colorSpace: space });
+        x.fillStyle = 'color(srgb 0.8 0.2 0.8)'; x.fillRect(0, 0, 1, 1);
+        return c;
+      };
+      var read = function (blob) {
+        return createImageBitmap(blob).then(function (bitmap) {
+          var d = document.createElement('canvas').getContext('2d');
+          d.drawImage(bitmap, 0, 0);
+          return Array.from(d.getImageData(0, 0, 1, 1).data).join(',');
+        });
+      };
+      var linear = made('srgb-linear');
+      var url = linear.toDataURL();
+      var bytes = atob(url.slice(url.indexOf(',') + 1));
+      var view = new Uint8Array(bytes.length);
+      for (var i = 0; i < bytes.length; i += 1) view[i] = bytes.charCodeAt(i);
+      Promise.all([
+        read(new Blob([view])),
+        new Promise(function (go) { made('srgb-linear').toBlob(go); }).then(read),
+        (function () {
+          var o = new OffscreenCanvas(1, 1);
+          var x = o.getContext('2d', { colorSpace: 'srgb-linear' });
+          x.fillStyle = 'color(srgb 0.8 0.2 0.8)'; x.fillRect(0, 0, 1, 1);
+          return o.convertToBlob();
+        })().then(read),
+        new Promise(function (go) { made('srgb').toBlob(go); }).then(read),
+      ]).then(function (r) { console.log('out ' + JSON.stringify(r)); });
+    </script>`,
+  );
+  const out = JSON.parse(await page.until('out'));
+  page.result.unmount();
+  // within a level of what the srgb canvas writes as it is
+  const near = (got: string, want: number[]) =>
+    got.split(',').every((v, i) => Math.abs(Number(v) - want[i]) <= 1);
+  assert.ok(near(out[0], [204, 51, 204, 255]), out[0]);
+  assert.ok(near(out[1], [204, 51, 204, 255]), out[1]);
+  assert.ok(near(out[2], [204, 51, 204, 255]), out[2]);
+  assert.equal(out[3], '204,51,204,255');
+});
+
 test('a canvas set to a size through its attributes is that size at once, and cleared', async () => {
   // the size is kept between draws (`canvasSizeNow`): each way an
   // attribute is set has to be read at the next draw of the same task
