@@ -2152,6 +2152,11 @@ export function installDom(
   /** Whether a page listens for `slotchange`, which has the host watch
    *  slot assignment (`_slotsMoved`) from then on. */
   let slotsHeard = false;
+  /** Whether a script has attached a shadow root, from which the host
+   *  watches slot assignment too (`attachShadow`): what is signalled is
+   *  taken at each microtask, and dispatched where a listener is there to
+   *  hear it by then (DOM 4.2.2.5, "signal a slot change"). */
+  let slotsTracked = false;
   /** A page came to listen for `type`. Told once, however many listen, with
    *  what the pointer is over answered, so that it hears nothing of having
    *  been there all along. */
@@ -14093,6 +14098,13 @@ export function installDom(
         ),
       );
       if (!had) setShadowRegistry(root, given === undefined ? own : given);
+      // what its slots are assigned is watched from now on, whether or not
+      // a `slotchange` listener comes: one a constructor adds after it
+      // gives the root its slots hears that change
+      if (!slotsTracked) {
+        slotsTracked = true;
+        call('slotsHeard');
+      }
       return root;
     }
     get shadowRoot(): Any {
@@ -51293,7 +51305,9 @@ export function installDom(
    *  observer what it was queued, in the order they were made. A callback
    *  that changes the tree again queues the next. */
   const mutated = (): void => {
-    if (notifying || (!observing.size && !slotsHeard)) return;
+    if (notifying || (!observing.size && !slotsHeard && !slotsTracked)) {
+      return;
+    }
     notifying = true;
     Promise.resolve().then(() => {
       notifying = false;
@@ -51309,7 +51323,8 @@ export function installDom(
       }
       // the slots signalled up to now, taken before any callback runs
       // (DOM 4.3, "notify mutation observers", steps 2 and 3)
-      const slots = slotsHeard ? idList(call('signalSlots')) : [];
+      const signalled =
+        slotsHeard || slotsTracked ? idList(call('signalSlots')) : [];
       for (const id of observing.size ? idList(call('observed')) : []) {
         const observer = observing.get(id);
         if (!observer) continue;
@@ -51321,7 +51336,8 @@ export function installDom(
           report(e);
         }
       }
-      for (const id of slots) {
+      // a slot nobody listens for hears nothing, and costs no path
+      for (const id of slotsHeard ? signalled : []) {
         dispatch(wrap(id), trusted(new Event('slotchange', { bubbles: true })));
       }
     });

@@ -3887,10 +3887,13 @@ references, each null until a page sets one, with no attribute behind them.
 **Slots tell a page what they were assigned** (DOM 4.2.2): a slot whose
 assigned nodes changed hears `slotchange`, bubbling, in the mutation
 observer microtask after the observers, and so does one with nothing
-assigned whose fallback changed. The assignment is watched only once a page
-listens for `slotchange` anywhere. A root attached with `slotAssignment:
-'manual'` assigns each slot what its `assign()` named, in that order, and a
-copy of such a root is manual too.
+assigned whose fallback changed. The assignment is watched once a page
+listens for `slotchange` anywhere or its script attaches a shadow root, so a
+constructor that makes a slot and listens after it hears what the slot was
+assigned, and so does a slot the parser puts children past. A root attached
+with `slotAssignment: 'manual'` assigns each slot what its `assign()` named,
+in that order, and draws it in place of the fallback at once, and a copy of
+such a root is manual too.
 
 **What `dom/` asks of the core interfaces**: a `DOMTokenList` is the
 attribute's tokens as an ordered set, indexed and iterable, its arguments
