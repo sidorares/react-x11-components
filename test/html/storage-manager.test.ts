@@ -189,6 +189,40 @@ test('a File read from a file that changed since is not readable', async () => {
   assert.equal(await said(doc), 'NotReadableError new s.txt');
 });
 
+test("what the file system answers settles in a task, so a head script's chain finds the body the parser made after it, and an op's own rejection is handled as it comes", async () => {
+  const logs: string[] = [];
+  const source =
+    '<!doctype html><html><head><script>' +
+    'addEventListener("unhandledrejection", function (e) { console.log("unhandled " + (e.reason && e.reason.name)); });' +
+    // WPT's fs messaging tests chain to an iframe they put in the body
+    'navigator.storage.getDirectory()' +
+    '  .then(function (root) { console.log("body " + (document.body !== null)); return root.getFileHandle("w.txt", { create: true }); })' +
+    '  .then(function (file) { return file.createWritable().then(function (w) {' +
+    // a remove while a writable is open is refused in the op's own promise,
+    // which a task of the settle's followed with no handler of its own
+    '    return file.remove().catch(function (e) { console.log("remove " + e.name); }).then(function () { return w.close(); });' +
+    '  }); })' +
+    '  .then(function () { setTimeout(function () { console.log("done"); }, 0); });' +
+    '</script></head><body><p>after</p></body></html>';
+  await renderX11(
+    h(Html, {
+      source,
+      partial: false,
+      baseUrl: 'https://storage-g.test/',
+      scripts: { log: (_level: string, text: string) => void logs.push(text) },
+    }),
+    FONTS ? { width: 440, height: 300, fonts: FONTS } : { backend: 'mock' },
+  );
+  for (let i = 0; i < 200 && !logs.includes('done'); i++) {
+    await act(() => new Promise((go) => setTimeout(go, 10)));
+  }
+  assert.deepEqual(logs, [
+    'body true',
+    'remove NoModificationAllowedError',
+    'done',
+  ]);
+});
+
 test('a dedicated worker reads and writes the file its window made, synchronously', async () => {
   const worker =
     'onmessage = async (e) => {' +
