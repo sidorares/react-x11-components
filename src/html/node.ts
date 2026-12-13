@@ -13303,12 +13303,19 @@ export class HtmlViewNode extends Node {
       if (!back) return null;
       [px, py] = mapPoint(back, px, py);
     }
-    const fragments = this._fragmentsOf(tree, box);
-    const corner = fragments?.first ?? box;
-    const inline = box.kind === 'inline' || box.kind === 'text';
+    // an inline box has no corner of its own: from its containing block's,
+    // less its own borders, as Chromium and WebKit measure it (WPT's
+    // shadow-dom/MouseEvent-prototype-offsetX-offsetY)
+    let corner: Box = box;
+    while (
+      (corner.kind === 'inline' || corner.kind === 'text') &&
+      corner.parent
+    ) {
+      corner = corner.parent;
+    }
     return [
-      (px - corner.x - (inline ? 0 : box.borderLeft)) / s,
-      (py - corner.y - (inline ? 0 : box.borderTop)) / s,
+      (px - corner.x - box.borderLeft) / s,
+      (py - corner.y - box.borderTop) / s,
     ];
   }
 
