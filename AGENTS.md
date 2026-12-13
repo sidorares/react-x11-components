@@ -7543,14 +7543,21 @@ closes a way out a DOM binding opens by accident:
   under `require-trusted-types-for` runs it unchecked and reports nothing.
 - **A script's `[[ScriptText]]` is what the parser closed it with or a
   Trusted Types sink set** (`SCRIPT_TEXTS` in `dom.ts`, set by the parser's
-  `onclosetag`, the `scriptText` op the script sinks call, and a copy), and
+  `onclosetag` and the `scriptText` op the script sinks call; a copy has
+  none, and `Node`'s `textContent` is no sink of a script's), and
   `_prepareScript` holds a script whose child text is something else to the
   default policy (`_trustedScriptText`, through `__scriptText`), where a
   policy requires Trusted Types. **Anything new that sets a script's text as
   a sink of Trusted Types calls `scriptText` after it**, or the script it
   trusted is refused, and nothing else does, or a `Text` appended to a
   script runs unchecked. A refused script is marked started, since the
-  document's later look at its scripts would run it otherwise.
+  document's later look at its scripts would run it otherwise, and one the
+  policy emptied is noted (`emptiedByPolicy`) for the runner to start
+  nothing of, since that look hands it over with the text it holds. The
+  policy is asked before the script's type is read (HTML 4.12.1.1, step 5
+  before step 8), since it may change the type, and **on the host's word
+  that Trusted Types are required** (`comply`'s `known`): a `<meta>` the
+  running script put in reaches the realm only once that script returns.
 - **The Sanitizer API is two halves, and the configuration crosses as
   data** (`scripts/sanitizer.ts`, `sanitize.ts`). The page's realm reads a
   `Sanitizer` or a `SanitizerConfig` as Web IDL does, makes it canonical,

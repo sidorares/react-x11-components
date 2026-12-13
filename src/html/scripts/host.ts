@@ -7329,7 +7329,9 @@ export class DomHost {
    *  copy have (HTML 4.12.1, the script element's cloning steps): a script
    *  `innerHTML` made, copied into the document, runs no more than it would
    *  have (`_prepareScript`). The two trees are alike, so their scripts are
-   *  found in the same order. */
+   *  found in the same order. A copy's `[[ScriptText]]` is not copied: no
+   *  Trusted Types sink set it, so its text is held to the policies as it
+   *  is prepared, as in every engine (WPT's script-enforcement-001). */
   private _copiedScripts(node: AnyNode, copy: AnyNode, deep: boolean): void {
     const isScript = (el: Element): boolean => el.name === 'script';
     const from = deep
@@ -7342,8 +7344,6 @@ export class DomHost {
     for (let i = 0; i < from.length && i < to.length; i++) {
       this._forceAsync.set(to[i], true);
       if (this.inert.has(from[i])) this.inert.add(to[i]);
-      // and its `[[ScriptText]]` (Trusted Types, the cloning steps)
-      setScriptText(to[i], scriptTextOf(from[i]));
     }
   }
 
@@ -19847,6 +19847,17 @@ export class DomHost {
       this._prepareFrameScript(el);
       return;
     }
+    this._emptiedByPolicy.delete(el);
+    // its child text content: the text of its children, and not of what
+    // they hold, held to Trusted Types where it is not what the parser or
+    // a sink set (`_trustedScriptText`). That comes before its type is read
+    // (HTML 4.12.1.1, step 5 before step 8), since a default policy may
+    // change the type as it is asked
+    const code = this._trustedScriptText(el);
+    if (code === null) return;
+    // what a default policy emptied returns at step 6, and is no script for
+    // the document's later look at its scripts to run with the text it had
+    if (!code && childTextOf(el)) this._emptiedByPolicy.add(el);
     const { attribs } = el;
     const type = scriptTypeOf(el);
     const classic = isClassicScriptType(type);
@@ -19855,25 +19866,18 @@ export class DomHost {
     // (HTML 4.12.1.1: an inline one "immediately executes"), so a
     // resolution on the next line reads it
     if (type === 'importmap' || type === 'speculationrules') {
-      const text = this._trustedScriptText(el);
-      if (text === null) return;
       this.scriptConnected?.({
         type,
         src:
           attribs.src === undefined
             ? null
             : attribs.src && this._resolve(attribs.src),
-        text,
+        text: code,
         element: el,
       });
       return;
     }
     if (!classic && !module) return;
-    // its child text content: the text of its children, and not of what
-    // they hold, held to Trusted Types where it is not what the parser or
-    // a sink set (`_trustedScriptText`)
-    const code = this._trustedScriptText(el);
-    if (code === null) return;
     // an SVG script's source is its `href`, and a `src` is no attribute
     // of its
     const src =
@@ -19911,6 +19915,9 @@ export class DomHost {
     if (code === scriptTextOf(el) || !this._requiresTrustedTypes()) {
       return code;
     }
+    // the host says Trusted Types are required, which the realm may not
+    // have heard yet: a `<meta>` a running script put in tells it once that
+    // script returns (`csp.changed`)
     const answer = this.entries?.call('__scriptText', [
       code,
       namespaceOf(el) === SVG_NS,
@@ -19919,6 +19926,15 @@ export class DomHost {
     // nor run by the document's later look at its scripts
     this.inert.add(el);
     return null;
+  }
+  /** The scripts whose last preparation found their text emptied by the
+   *  default policy (`_prepareScript`). */
+  private readonly _emptiedByPolicy = new WeakSet<Element>();
+  /** Whether a script's last preparation returned because the default
+   *  policy emptied its text: the runner starts no such script from the
+   *  text it holds. */
+  emptiedByPolicy(el: Element): boolean {
+    return this._emptiedByPolicy.has(el);
   }
   /** Whether a policy of the document's, enforced or reported, says
    *  `require-trusted-types-for`. */
