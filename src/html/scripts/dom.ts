@@ -8117,6 +8117,12 @@ export function installDom(
       }
       if (css._finite() && css.playState !== 'idle') css._frameScrolled();
     }
+    // and the CSS transitions waiting for their paint, started where it
+    // has come, or cancelled, their `ready` rejected, where a style
+    // cancelled them since (`followTransition`)
+    for (const css of cssTransitionObjects.values()) {
+      if (css._waiting) followTransition(css, true);
+    }
     let moved = false;
     for (const animation of [...scrollLinked]) {
       if (animation._frame()) moved = true;
@@ -8249,6 +8255,9 @@ export function installDom(
   };
   const cssWaiting = (): boolean => {
     for (const css of cssAnimationObjects.values()) {
+      if (css._waiting) return true;
+    }
+    for (const css of cssTransitionObjects.values()) {
       if (css._waiting) return true;
     }
     return false;
@@ -10019,34 +10028,220 @@ export function installDom(
     _property = '';
     /** Its run's key, which the cascade knows it by. */
     _key = 0;
+    /** Whether its run waits for the paint that starts it, play-pending
+     *  until the cascade starts it (`applyTransition`). */
+    _waiting = false;
+    /** While it is brought to its run, and while what the cascade did to
+     *  it is done to it, which the host is not told (`followTransition`). */
+    _following = false;
+    _quiet = false;
+    _followedAt = -1;
+    _followedIn = -1;
+    /** Whether the page replaced its effect or its timeline, which the
+     *  cascade's run cannot follow, so neither does it the cascade. */
+    _detached = false;
     get transitionProperty(): string {
       return this._property;
     }
+    override get effect(): Any {
+      return super.effect;
+    }
+    override set effect(v: Any) {
+      this._act(() => {
+        super.effect = v;
+      });
+      this._detached = true;
+    }
+    override get timeline(): Any {
+      return super.timeline;
+    }
+    override set timeline(v: Any) {
+      this._act(() => {
+        super.timeline = v;
+      });
+      this._detached = true;
+    }
     override _report(): void {}
     override _watch(): void {}
-    /** What a page did to it — a seek, `finish()` — is the cascade's
-     *  transition's as well, so what is drawn, what `getComputedStyle()`
-     *  reads and the events it tells are at the time the page set (Web
-     *  Animations 1, 4.4.4). It is in no list of a script's animations. */
+    /** Its state as the cascade has it now (`followTransition`). */
+    override get playState(): string {
+      followTransition(this);
+      return super.playState;
+    }
+    override get pending(): boolean {
+      followTransition(this);
+      return super.pending;
+    }
+    override get ready(): Any {
+      followTransition(this);
+      return super.ready;
+    }
+    /** What a page does to it, done as the cascade has it now, and with
+     *  nothing read back from the cascade half way, which has not heard of
+     *  it yet. A pending play the cascade held for its paint is the page's
+     *  from then on. */
+    _act(run: () => void): void {
+      if (this._following) {
+        run();
+        return;
+      }
+      followTransition(this);
+      this._following = true;
+      try {
+        if (this._waiting) {
+          this._waiting = false;
+          if (this._hold === null && this._start === null) this._hold = 0;
+          this._schedulePending();
+        }
+        run();
+      } finally {
+        this._following = false;
+      }
+    }
+    override play(): void {
+      this._act(() => super.play());
+    }
+    override pause(): void {
+      this._act(() => super.pause());
+    }
+    override reverse(): void {
+      this._act(() => super.reverse());
+    }
+    override finish(): void {
+      this._act(() => super.finish());
+    }
+    override cancel(): void {
+      if (this._quiet) super.cancel();
+      else this._act(() => super.cancel());
+    }
+    override get currentTime(): Any {
+      return super.currentTime;
+    }
+    override set currentTime(v: Any) {
+      this._act(() => {
+        super.currentTime = v;
+      });
+    }
+    override get startTime(): Any {
+      return super.startTime;
+    }
+    override set startTime(v: Any) {
+      this._act(() => {
+        super.startTime = v;
+      });
+    }
+    /** A pending task run, which reads its own play state as it goes. */
+    override _tryPending(): boolean {
+      const following = this._following;
+      this._following = true;
+      try {
+        return super._tryPending();
+      } finally {
+        this._following = following;
+      }
+    }
+    /** What a page did to it — a seek, `finish()`, `cancel()`, `play()` —
+     *  is the cascade's transition's as well, so what is drawn, what
+     *  `getComputedStyle()` reads and the events it tells are at the time
+     *  the page set (Web Animations 1, 4.4.4). It is in no list of a
+     *  script's animations. What the cascade did to it, it did already. */
     override _changed(): void {
       this._reschedule();
-      const time = this.currentTime;
-      if (typeof time === 'number') {
-        // an effect that fills forwards holds the transition's end
-        const fill = this.effect?.getTiming?.().fill;
-        call(
-          'seekTransition',
-          this._key,
-          time,
-          fill === 'forwards' || fill === 'both',
-        );
-      } else if (this.playState === 'idle') {
-        call('cancelCss', 'transition', this._key);
+      if (this._quiet) return;
+      const following = this._following;
+      this._following = true;
+      try {
+        const time = this.currentTime;
+        if (typeof time === 'number') {
+          // an effect that fills forwards holds the transition's end
+          const fill = this.effect?.getTiming?.().fill;
+          call(
+            'seekTransition',
+            this._key,
+            time,
+            fill === 'forwards' || fill === 'both',
+          );
+        } else if (this.playState === 'idle') {
+          call('cancelCss', 'transition', this._key);
+        }
+      } finally {
+        this._following = following;
       }
     }
   }
   /** Each CSS transition's object, by its run's key. */
   const cssTransitionObjects = new Map<number, Any>();
+  /** A CSS transition brought to what the cascade says of its run: while
+   *  it waits for its paint it is play-pending, with a ready promise of
+   *  its own, and once the cascade starts it, running from the time the
+   *  cascade has. One made in the task that lists it is pending too, until
+   *  the next frame, as a browser's is until the frame that renders it,
+   *  where the cascade started it at once for drawing nothing new. */
+  const applyTransition = (t: Any, info: Any, made = false): void => {
+    if (info.pending || (made && info.currentTime === 0)) {
+      if (!t._pendingPlay) {
+        if (!t._pendingPause) t._newReady();
+        t._pendingPause = false;
+        t._pendingPlay = true;
+      }
+      t._waiting = true;
+      t._start = null;
+      t._hold = info.currentTime;
+      t._reschedule();
+      // and is looked at again at the next frame (`runFrame`)
+      wantFrame();
+      return;
+    }
+    const pending = t._pendingPlay || t._pendingPause;
+    t._waiting = false;
+    t._pendingPlay = false;
+    t._pendingPause = false;
+    if (pending) t._resolveReady();
+    t._hold = null;
+    t._start = t._timeline._time() - info.currentTime;
+    t._reschedule();
+  };
+  /**
+   * A held CSS transition brought to its run as the cascade has it now,
+   * where a page asks it something, or a frame looks at it: one a style
+   * cancelled since (CSS Transitions 1, 3: a property no longer named, an
+   * element no longer displayed, a new end) is cancelled, its `ready`
+   * rejected where it was pending, and one waiting for its paint is
+   * started where the paint has come. One past its end is finished, as
+   * its own timing has it, and the cascade lists it no longer.
+   */
+  const followTransition = (t: Any, frame = false): void => {
+    const target = t._effect?._target;
+    if (!target?._id || t._following || t._detached) return;
+    if (!frame && t._followedAt === opEpoch && t._followedIn === taskEpoch) {
+      return;
+    }
+    t._following = true;
+    try {
+      const raw = call('cssTransitions', target._id, false);
+      const list: Any[] = typeof raw === 'string' && raw ? JSON.parse(raw) : [];
+      const info = list.find((i: Any) => i.key === t._key);
+      // started at a frame alone, which is when its pending play is done
+      if (info) {
+        if (t._waiting && frame) applyTransition(t, info);
+        return;
+      }
+      // its own, which `_following` keeps from asking the cascade again
+      const state = t.playState;
+      if (state === 'idle' || state === 'finished') return;
+      t._waiting = false;
+      t._quiet = true;
+      try {
+        t.cancel();
+      } finally {
+        t._quiet = false;
+      }
+    } finally {
+      t._following = false;
+      t._followedAt = opEpoch;
+      t._followedIn = taskEpoch;
+    }
+  };
   /** The CSS transitions under way on `target`, or on what it holds, or in
    *  the document, in their composite order. */
   const cssTransitionsOf = (target: Any, subtree: boolean): Any[] => {
@@ -10059,6 +10254,7 @@ export function installDom(
     const out: Any[] = [];
     for (const info of list) {
       let t = cssTransitionObjects.get(info.key);
+      const made = !t;
       if (!t) {
         // whose timing function is its effect's easing, its keyframes being
         // linear (CSS Transitions 2, 4)
@@ -10075,11 +10271,13 @@ export function installDom(
         t._key = info.key;
         cssTransitionObjects.set(info.key, t);
       }
-      t._pendingPlay = false;
-      t._pendingPause = false;
-      t._hold = null;
-      t._start = t._timeline._time() - info.currentTime;
-      t._reschedule();
+      // one waiting is started at a frame (`followTransition`), and one a
+      // page left pending or holds paused keeps its own state
+      if (made) applyTransition(t, info, true);
+      else if (!t._pendingPlay && !t._pendingPause && t._hold === null) {
+        t._start = t._timeline._time() - info.currentTime;
+        t._reschedule();
+      }
       out.push(t);
     }
     // what the cascade no longer runs is no one's
