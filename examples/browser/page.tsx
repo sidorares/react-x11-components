@@ -1383,11 +1383,16 @@ export default function Page(props: PageProps): ReactElement {
       if (request.kind === 'video' || request.kind === 'audio') {
         const src = plays && videoSource(request.url, request.type, pageUrl);
         if (!src) return null;
-        return Promise.resolve(
-          request.kind === 'audio'
-            ? { kind: 'audio' as const, src }
-            : { kind: 'video' as const, src },
-        );
+        // read through the network's relay, which answers the player in
+        // byte ranges whatever the origin does, with the page's cookies
+        const kind = request.kind;
+        return network
+          .playerUrl(src, pageUrl, kind)
+          .then((at) =>
+            kind === 'audio'
+              ? { kind: 'audio' as const, src: at }
+              : { kind: 'video' as const, src: at },
+          );
       }
       return requestsOf(view.n).resource((signal) =>
         resource(request, pageUrl, signal),
