@@ -33044,6 +33044,19 @@ export function installDom(
     get plugins(): Any {
       return this.embeds;
     }
+    /** Its HTML `<a>` elements with a `name` (HTML 16, obsolete features),
+     *  which every engine has. */
+    get anchors(): Any {
+      return heldList(this, 'anchors', () =>
+        liveCollection(
+          () =>
+            wrapAll(call('query', this._id, 'a[name]', true)).filter(
+              (el) => el.namespaceURI === HTML_NS,
+            ),
+          true,
+        ),
+      );
+    }
     /** Always empty (HTML 16, obsolete features). */
     get applets(): Any {
       return heldList(this, 'applets', () => liveCollection(() => []));
@@ -33429,6 +33442,7 @@ export function installDom(
      *  the document — it is refused. */
     write(...parts: Any[]): void {
       notXml(this, 'write');
+      refuseMarkupInsertion(this, 'write');
       // each part a TrustedHTML's string, or all of them together held to
       // Trusted Types as one (HTML 8.4.3, "document write steps")
       const text =
@@ -33531,6 +33545,7 @@ export function installDom(
         return win.open(args[0], args[1], args[2]);
       }
       notXml(this, 'open');
+      refuseMarkupInsertion(this, 'open');
       // of the origin of the code that called it, which a document of one
       // origin-domain need not be (HTML 8.4.2, whatwg/html#2282)
       if (call('openAllowed', this._id) === false) {
@@ -33584,6 +33599,7 @@ export function installDom(
     }
     close(): void {
       notXml(this, 'close');
+      refuseMarkupInsertion(this, 'close');
       if (this === document && WINDOWS?.blank()) {
         WINDOWS.wrote(this);
         return;
@@ -56916,6 +56932,19 @@ export function installDom(
     );
   };
 
+  /** The realm's document's throw-on-dynamic-markup-insertion counter
+   *  (HTML 8.4.1): up while the parser constructs a custom element and runs
+   *  its reactions (`__construct`), when `open`, `write` and `close`
+   *  throw. */
+  let markupInsertionHeld = 0;
+  const refuseMarkupInsertion = (doc: Any, method: string): void => {
+    if (doc === document && markupInsertionHeld > 0) {
+      throw new DOMException(
+        `Failed to execute '${method}' on 'Document': Custom Element constructor should not use ${method}().`,
+        'InvalidStateError',
+      );
+    }
+  };
   /** Each constructor an upgrade or a `createElement` is running, with the
    *  registry whose definition it runs: what `super()` looks its definition
    *  up in (HTML 3.2.3, the active custom element constructor map), and the
@@ -57268,8 +57297,31 @@ export function installDom(
     const def = lookUp(registry, local, is);
     if (!def) return null;
     if (def.localName === def.name) {
+      let made: Any;
+      let thrown: { error: Any } | null = null;
       try {
-        const made = runConstructor(def);
+        made = runConstructor(def);
+      } catch (error) {
+        thrown = { error };
+      }
+      return constructedElement(made, thrown, local, registry, doc);
+    }
+    return builtInElement(def, local, is, registry, doc);
+  };
+  /** What an autonomous custom element's constructor handed back, held to
+   *  what a parser would make — no attributes, no children, no parent — or
+   *  reported, and an `HTMLUnknownElement` made in its place (DOM 4.9,
+   *  "create an element", step 6.1). */
+  const constructedElement = (
+    made: Any,
+    thrown: { error: Any } | null,
+    local: string,
+    registry: Any,
+    doc: Any,
+  ): Any => {
+    {
+      try {
+        if (thrown) throw thrown.error;
         if (!(made instanceof HTMLElement)) {
           throw new TypeError(
             "Failed to execute 'createElement' on 'Document': The result must implement HTMLElement interface",
@@ -57302,6 +57354,16 @@ export function installDom(
         return el;
       }
     }
+  };
+  /** A customized built-in made and upgraded at once (DOM 4.9, "create an
+   *  element", step 5). */
+  const builtInElement = (
+    def: CustomDefinition,
+    local: string,
+    is: string | null,
+    registry: Any,
+    doc: Any,
+  ): Any => {
     const el = wrap(Number(call('create', 'element', local, doc._id, '')));
     pinRegistry(el, registry);
     if (is !== null) call('ceIs', el._id, is);
@@ -63384,7 +63446,11 @@ export function installDom(
   };
   /** How many entries are under way: only the outermost starts a task. */
   let entered = 0;
-  const entry = (name: string, fn: () => Primitive): void => {
+  /** An entry of the host's, which first takes what the host changed on its
+   *  own: into the element queue of an op it is made inside, or, `own`, an
+   *  element queue of its own run before it goes on, as the parser's
+   *  insertion of an element it constructed has (HTML 13.2.6.1). */
+  const entry = (name: string, fn: () => Primitive, own = false): void => {
     Object.defineProperty(G, name, {
       value: () => {
         taskEpoch += 1;
@@ -63398,7 +63464,15 @@ export function installDom(
         entered += 1;
         try {
           // what the host changed on its own since the page last did
-          if (takesNotes) takeReactions();
+          if (takesNotes && own && opReactions > 0) {
+            const outer = opReactions;
+            opReactions = 0;
+            try {
+              takeReactions();
+            } finally {
+              opReactions = outer;
+            }
+          } else if (takesNotes) takeReactions();
           return fn();
         } catch (error) {
           report(error);
@@ -63500,7 +63574,118 @@ export function installDom(
   // the window's handlers its attributes name as it was made, after what
   // the scripts before it listened with: `<body onload>` runs after a
   // head's `addEventListener('load', …)`
-  entry('__mutated', () => {
+  // a custom element whose start tag the parser meets, constructed by the
+  // page's definition there and then (HTML 13.2.6.1, "create an element for
+  // the token", where "will execute script" is true): looked up in the
+  // registry of the parser's intended parent, made as `createElement` makes
+  // one with its custom elements synchronous, and given the token's
+  // attributes after its constructor ran, each reaction run before the
+  // parser puts it in the tree. The document's throw-on-dynamic-markup-
+  // insertion counter is up all the while, so neither the constructor nor a
+  // reaction writes into the input the parser is reading. 0 where no
+  // definition is found, for the parser to make an element of its own.
+  /** The element the parser's `__construct` is making, until
+   *  `__constructed` takes it. */
+  let parserConstructing: {
+    def: CustomDefinition;
+    name: string;
+    is: string | null;
+    registry: Any;
+    attrs: [string, string][];
+    made: Any;
+    thrown: { error: Any } | null;
+  } | null = null;
+  entry('__construct', () => {
+    const [name, attrs, parentId] = input() as [
+      string,
+      [string, string][],
+      number,
+    ];
+    const parent = wrap(Number(parentId));
+    const registry =
+      parent instanceof ShadowRoot
+        ? shadowRegistryOf(parent)
+        : parent instanceof Element
+          ? registryOf(parent)
+          : documentRegistryOf(document);
+    const isAttr = attrs.find(([key]) => key === 'is');
+    const is = isAttr ? String(isAttr[1]) : null;
+    const def = registry ? lookUp(registry, name, is) : null;
+    if (!def) return 0;
+    markupInsertionHeld += 1;
+    // an element queue of its own, whose reactions run once the token's
+    // attributes are in (`__constructed`)
+    reactionStack.push([]);
+    const pending = {
+      def,
+      name,
+      is,
+      registry,
+      attrs,
+      made: null as Any,
+      thrown: null as { error: Any } | null,
+    };
+    parserConstructing = pending;
+    if (def.localName === def.name) {
+      try {
+        pending.made = runConstructor(def);
+      } catch (error) {
+        pending.thrown = { error };
+      }
+    }
+    return 1;
+  });
+  // what the constructor handed back, checked once the microtasks it queued
+  // have run — the stack was empty, so they run as it returns, and one that
+  // gave it an attribute fails the check — then given the token's
+  // attributes, each reaction run before the parser puts it in the tree
+  entry('__constructed', () => {
+    const pending = parserConstructing;
+    parserConstructing = null;
+    if (!pending) return 0;
+    const queue = reactionStack.pop()!;
+    try {
+      reactionStack.push(queue);
+      let el: Any;
+      try {
+        el =
+          pending.def.localName === pending.def.name
+            ? constructedElement(
+                pending.made,
+                pending.thrown,
+                pending.name,
+                pending.registry,
+                document,
+              )
+            : builtInElement(
+                pending.def,
+                pending.name,
+                pending.is,
+                pending.registry,
+                document,
+              );
+        const id = nodeStateOf(el)?.id ?? 0;
+        for (const [key, value] of pending.attrs) {
+          try {
+            el._setAttr(key, value);
+          } catch {
+            // a name the tokenizer reads and `setAttribute` refuses
+            call('setAttr', id, key, value);
+          }
+        }
+        // where its constructor put it somewhere, the parser's insertion
+        // takes it from there first, as an insert does (DOM 4.2.3)
+        if (call('parent', id)) call('remove', id);
+        return id;
+      } finally {
+        invokeReactions(reactionStack.pop()!);
+      }
+    } finally {
+      markupInsertionHeld -= 1;
+    }
+  });
+
+  const parserMutated = (): Primitive => {
     const [body, media] = input();
     if (media) mediaParsed(String(media));
     if (body === true) {
@@ -63516,7 +63701,12 @@ export function installDom(
     }
     mutated();
     return true;
-  });
+  };
+  entry('__mutated', parserMutated);
+  // what the parser made, its custom elements' reactions run before the
+  // parse goes on, in a document.write as much as past a script (HTML
+  // 13.2.6.1, "insert an element at the adjusted insertion location")
+  entry('__parserInserted', parserMutated, true);
 
   // what a host's console typed (`HtmlHandle.evaluate`), run as the page's
   // own code at the global scope — the realm's indirect `eval`, taken
@@ -64686,6 +64876,13 @@ export function installDom(
       }
       placeStorage();
       placeLocks();
+    }
+    // a window's and a service worker's alone (Cookie Store API,
+    // `[Exposed=(ServiceWorker,Window)]`), and its `onchange` a window's
+    if (service) delete (CookieStore.prototype as Any).onchange;
+    else {
+      delete G.cookieStore;
+      delete G.CookieStore;
     }
     // a dedicated or a shared worker reads a blob at once
     // (`[Exposed=(DedicatedWorker,SharedWorker)]`, File API 7)

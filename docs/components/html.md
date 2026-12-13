@@ -3468,9 +3468,9 @@ until its animations are over, when it is finished.
 **A list is live, as the DOM has it.** `childNodes`, `children`,
 `getElementsByTagName`, `getElementsByClassName`, `getElementsByName`, a
 form's `elements`, a select's `options` and `selectedOptions`, a table's
-`rows` and the document's `forms`, `images`, `links` and `scripts` hold what
-the tree holds when they are read, and an attribute hands out the same list
-each time. `querySelectorAll` holds what it found. None of them is an array:
+`rows` and the document's `forms`, `images`, `links`, `anchors` and `scripts`
+hold what the tree holds when they are read, and an attribute hands out the
+same list each time. `querySelectorAll` holds what it found. None of them is an array:
 `Array.isArray` says no, `Array.prototype.slice.call` gives a plain array, and
 a `NodeList` has `forEach`, `keys`, `values` and `entries` where an
 `HTMLCollection` has only its iterator. A `<select>` itself has no indexed
@@ -3514,6 +3514,14 @@ HTML 4.13.4).
 - **Frames.** A frame's window has a registry of its own, which defines,
   upgrades and constructs in the frame's document. A custom element's
   callbacks run in whatever document it is connected in.
+- **The parser.** Past a script it waited at, and in what a script writes,
+  it constructs a custom element the page defined as it meets the start
+  tag, before what follows is parsed: the constructor sees no attributes,
+  no children and none of the document after it, its attributes come
+  after with their callbacks, and its `connectedCallback` runs before its
+  children are put in. A constructor that writes into the document, opens
+  it or closes it throws `InvalidStateError`. What a stream's later chunk
+  and a frame's document hold is upgraded once it is in.
 - **`innerHTML`.** It upgrades what it makes in a tree of a scoped registry
   at once, connected or not. Under the window's registry, an element is
   upgraded as it is connected, as Chrome has it.
