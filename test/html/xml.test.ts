@@ -662,3 +662,47 @@ console.log('end');
     asked.join(' '),
   );
 });
+
+test("an <?xml-stylesheet?> a script puts before an HTML document's root links its sheet, and one the markup writes is a comment that links nothing", async () => {
+  // CSSOM's xml-stylesheet rules are of any document's prolog: Chromium and
+  // Firefox apply one a script inserts (WPT's referrer-policy/css-integration
+  // processing-instruction tests), where HTML's parser reads `<?…?>` as a
+  // comment
+  const logs: string[] = [];
+  const asked: string[] = [];
+  await renderX11(
+    h(Html, {
+      source: `<?xml-stylesheet href="written.css"?><!doctype html><html><body><script>
+var pi = document.createProcessingInstruction('xml-stylesheet', 'href="a.css" type="text/css"');
+document.insertBefore(pi, document.firstChild);
+var tries = 0;
+(function wait() {
+  if (getComputedStyle(document.body).zIndex !== '3' && ++tries < 100) {
+    return setTimeout(wait, 10);
+  }
+  console.log(getComputedStyle(document.body).zIndex, pi.sheet && pi.sheet.ownerNode === pi,
+    document.styleSheets.length, document.firstChild.nextSibling.nodeType);
+  console.log('end');
+})();
+</script></body></html>`,
+      baseUrl: PAGE,
+      onResource: ({ url }: { url: string }) => {
+        asked.push(url);
+        return url.endsWith('a.css')
+          ? { kind: 'stylesheet' as const, text: 'body { z-index: 3 }' }
+          : null;
+      },
+      scripts: {
+        log: (_level: string, text: string) => void logs.push(text),
+      },
+    }),
+    { backend: 'mock' as const },
+  );
+  const end = Date.now() + 3000;
+  while (Date.now() < end && !logs.includes('end')) {
+    await act(() => new Promise((r) => setTimeout(r, 10)));
+  }
+  // the markup's instruction is the comment after the script's (8)
+  assert.deepEqual(logs, ['3 true 1 8', 'end']);
+  assert.ok(!asked.some((url) => url.includes('written.css')), asked.join(' '));
+});

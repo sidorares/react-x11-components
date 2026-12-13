@@ -11022,15 +11022,19 @@ export class DomHost {
     ],
     // the document's sheets, in tree order: its `<style>`s and the
     // `<link>`s that are a stylesheet
-    // the `<link>` an `<?xml-stylesheet?>` before an XML document's root
-    // stands for, where it links a sheet: its `sheet` is that one's
+    // the `<link>` an `<?xml-stylesheet?>` before a document's root stands
+    // for, an HTML document's as much as an XML one's, where it links a
+    // sheet: its `sheet` is that one's
     // (CSSOM's LinkStyle), or ''
     [
       'instructionSheet',
       function (op, a, b, c, d) {
         const node = this._node(a);
         const doc = node.parent;
-        if (!doc || doc.type !== 'root' || !this._xml.has(doc as Document)) {
+        if (
+          !doc ||
+          (!this._isDocument(doc) && !this._xml.has(doc as Document))
+        ) {
           return '';
         }
         const link = instructionSheet(doc as Document, node);
@@ -11050,7 +11054,7 @@ export class DomHost {
       function (op, a, b, c, d) {
         const root = a ? (this._node(a) as ParentNode) : this.document;
         return [
-          ...(this._xml.has(root as Document)
+          ...(this._isDocument(root) || this._xml.has(root as Document)
             ? instructionSheets(root as Document)
             : []),
           ...DomUtils.findAll(

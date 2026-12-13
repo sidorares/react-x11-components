@@ -9594,6 +9594,12 @@ A page reads it as the instruction's: the instruction's `sheet` is the
 `sheetInstruction`). Its `href` is parsed in UTF-8 whatever the document is in
 (CSSOM 6.4.2), so it is percent-encoded as UTF-8 as the `<link>` is made
 (`utf8Escaped`), which the document's encoding leaves as it is.
+An HTML document's is one too, where a script put it before the root, as
+Chromium and Firefox apply it: HTML's parser reads `<?…?>` as a comment, so
+only a script makes one there, and it holds no script, as a script's `<link>`
+holds none (`PARSER_SHEETS` is an XML document's alone). **Anything new that
+reads the prolog's instructions reads an HTML document's as well**, and
+`holdsFacts` counts one put in or taken out, or the scan never sees it.
 
 **A script asks a drawing where things are, and the attributes answer.**
 Nothing here lays out what an `<svg>` holds, so `getBBox`, `getCTM`,
