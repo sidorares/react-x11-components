@@ -9,6 +9,7 @@ import {
   naturalLayoutsMade,
 } from '../../src/html/layout/flex.js';
 import { boxLayoutsMade, standsMade } from '../../src/html/layout/block.js';
+import { balancedLines } from '../../src/html/layout/flex-balance.js';
 import { stackingOf } from '../../src/html/paint.js';
 import {
   appendChild,
@@ -5321,5 +5322,119 @@ test('a flex or grid box of a height its content holds it to is laid out at what
     boxOf(el, 'end').y,
     boxOf(el, 'col').y + 5,
     'at the end of what is left',
+  );
+});
+
+test("flex-wrap: balance breaks lines as Chromium's line breaker does", () => {
+  // Knuth-Plass over the items' hypothetical sizes, a line scored as the
+  // square of the room it leaves (CSS Flexbox 2, 5.2), as many lines as a
+  // greedy break makes: four of 80 in 300 are 2 and 2, not 3 and 1
+  assert.deepStrictEqual(balancedLines([80, 80, 80, 80], 300, 0), [2, 2]);
+  // an item longer than the line is a line of its own, which scores
+  // nothing (WPT's balance-line-break-overflowing-item)
+  assert.deepStrictEqual(balancedLines([50, 300, 20, 20], 100, 10), [1, 1, 2]);
+  // `flex-line-count` (6.1): at least that many lines, and no more than
+  // there are items (balance-min-line-count-006); where no size breaks
+  // exactly that many, a line that ends exactly gives up its last item,
+  // the longer lines first
+  assert.deepStrictEqual(balancedLines([20, 20, 20], 20, 20, 10000), [1, 1, 1]);
+  assert.deepStrictEqual(
+    balancedLines([20, 20, 20, 20], 300, 10, 3),
+    [2, 1, 1],
+  );
+  assert.deepStrictEqual(balancedLines(Array(7).fill(10), 1000, 0, 2), [4, 3]);
+  // and with no limit along the line, one line unless more are asked for
+  assert.deepStrictEqual(balancedLines(Array(8).fill(20), Infinity, 0), [8]);
+  assert.deepStrictEqual(
+    balancedLines(Array(8).fill(20), Infinity, 0, 3),
+    [3, 3, 2],
+  );
+});
+
+test('a row of flex-wrap: balance lays its items out on the lines it breaks, as far apart as wrap would', async () => {
+  const { node } = await render(
+    '<style>body{margin:0}.f{display:flex;flex-wrap:balance;width:300px;' +
+      'row-gap:7px}.f>div{width:80px;height:20px}' +
+      '#r{flex-wrap:wrap-reverse balance}</style>' +
+      '<div class="f" id="b"><div id="b1"></div><div id="b2"></div>' +
+      '<div id="b3"></div><div id="b4"></div></div>' +
+      '<div class="f" id="r"><div id="r1"></div><div id="r2"></div>' +
+      '<div id="r3"></div><div id="r4"></div></div>',
+  );
+  const el = view(node);
+  const at = (id: string) => {
+    const b = boxOf(el, id);
+    return [b.x, b.y];
+  };
+  // two and two, where `wrap` puts three and one
+  assert.deepStrictEqual(['b1', 'b2', 'b3', 'b4'].map(at), [
+    [0, 0],
+    [80, 0],
+    [0, 27],
+    [80, 27],
+  ]);
+  assert.strictEqual(boxOf(el, 'b').height, 47, 'two lines and a gap');
+  // and stacked the other way, the first line at the bottom
+  const top = boxOf(el, 'r').y;
+  assert.deepStrictEqual(
+    ['r1', 'r3'].map((id) => boxOf(el, id).y - top),
+    [27, 0],
+  );
+});
+
+test('a row of flex-wrap: balance with room across for align-content to share out breaks greedily, and one with none balances', async () => {
+  // a node between two lines would take a share of the room, so such a
+  // row is broken as `wrap` breaks it; lines taller than the row leave it
+  // none, and are balanced (WPT's balance-percentage-size-002)
+  const { node } = await render(
+    '<style>body{margin:0}.f{display:flex;flex-wrap:balance;width:300px;' +
+      'height:100px}.f>div{width:80px;height:20px}' +
+      '#tall>div{height:60px}</style>' +
+      '<div class="f" id="room"><div></div><div></div><div></div>' +
+      '<div id="last"></div></div>' +
+      '<div class="f" id="tall"><div></div><div></div><div></div>' +
+      '<div id="last2"></div></div>',
+  );
+  const el = view(node);
+  const across = (id: string, parent: string) =>
+    boxOf(el, id).x - boxOf(el, parent).x;
+  assert.strictEqual(across('last', 'room'), 0, 'three and one');
+  assert.strictEqual(across('last2', 'tall'), 80, 'two and two');
+});
+
+test('flex-wrap and flex-flow read balance back as Chrome does', async () => {
+  // Chrome 158's `getComputedStyle`: `wrap` is not said beside `balance`
+  const WRAPS: [string, string][] = [
+    ['balance', 'balance'],
+    ['wrap balance', 'balance'],
+    ['balance wrap', 'balance'],
+    ['balance wrap-reverse', 'wrap-reverse balance'],
+    ['nowrap balance', 'nowrap'],
+    ['balance balance', 'nowrap'],
+    ['BALANCE', 'balance'],
+  ];
+  const FLOWS: [string, string][] = [
+    ['row balance', 'row balance'],
+    ['balance column', 'column balance'],
+    ['column wrap-reverse balance', 'column wrap-reverse balance'],
+    ['row nowrap balance', 'row nowrap'],
+  ];
+  const { node } = await render(
+    WRAPS.map(
+      ([v], i) => `<div id="w${i}" style="display:flex;flex-wrap:${v}"></div>`,
+    ).join('') +
+      FLOWS.map(
+        ([v], i) =>
+          `<div id="f${i}" style="display:flex;flex-flow:${v}"></div>`,
+      ).join(''),
+  );
+  const el = view(node);
+  const read = (id: string, name: string) =>
+    el.computedStyle(findById(el.document, id)!)?.[name];
+  WRAPS.forEach(([v, want], i) =>
+    assert.strictEqual(read(`w${i}`, 'flex-wrap'), want, v),
+  );
+  FLOWS.forEach(([v, want], i) =>
+    assert.strictEqual(read(`f${i}`, 'flex-flow'), want, v),
   );
 });

@@ -41,6 +41,7 @@ import {
   CONTAIN_SIZE,
   CONTAIN_STYLE,
   computedOverflowOf,
+  flexWrapText,
   fontVariantPartText,
   fontVariantText,
   physicalSide,
@@ -1544,7 +1545,7 @@ function cssomAt(
     'flex-grow': float6(flex.flexGrow),
     'flex-shrink': float6(flex.flexShrink),
     'flex-direction': flex.flexDirection,
-    'flex-wrap': flex.flexWrap,
+    'flex-wrap': flexWrapText(flex),
     // an <integer>, which serializes as one however large (CSS Values 4,
     // 5.1; WPT's `order-computed`), where a <number> takes six figures
     order: String(style.order + 0),

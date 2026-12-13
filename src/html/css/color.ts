@@ -280,6 +280,7 @@ function readRgbaFunction(value: string): Rgba | null {
   if (body.endsWith(')')) body = body.slice(0, -1);
   if (name === 'color-mix') return mix(body);
   if (name === 'contrast-color') return contrast(body);
+  if (name === 'alpha') return alphaColor(body);
   if (RELATIVE.test(body)) return relative(name, body);
 
   let channels: Component[];
@@ -418,6 +419,60 @@ function relative(name: string, body: string): Rgba | null {
   for (let i = 0; i < 3; i += 1)
     if (channels[i].unit === 'none') none |= 1 << i;
   return { rgb, a, form: relativeForm(name, space, v, rgb, a, none) };
+}
+
+/**
+ * `alpha()` (CSS Color 5, 4.1): the colour after `from`, its channels and
+ * the space it keeps as they are, and its alpha what comes after the `/`,
+ * in which `alpha` is the origin's. Read off Chrome 158: the slash and its
+ * alpha are not optional; an alpha is clamped to 0 and 1; a legacy origin,
+ * of `rgb()`, `hsl()`, `hwb()`, a hex or a name, is kept as
+ * `color(srgb …)`, and any other in the form its computed value has, an
+ * `oklch()`, a `lab()`, a `color()` space or a mix's.
+ */
+function alphaColor(body: string): Rgba | null {
+  const slash = topLevelParts(body, '/');
+  if (slash.length !== 2) return null;
+  const tokens = words(slash[0]);
+  if (tokens.length !== 2 || tokens[0].toLowerCase() !== 'from') return null;
+  const origin = readRgba(tokens[1]);
+  if (!origin) return null;
+  const token = words(slash[1]);
+  if (token.length !== 1) return null;
+  const alpha = relativeChannel(token[0], new Map([['alpha', origin.a]]));
+  if (!alpha) return null;
+  if (alpha.unit !== '' && alpha.unit !== '%' && alpha.unit !== 'none') {
+    return null;
+  }
+  const none = alpha.unit === 'none' ? ALPHA : 0;
+  const a =
+    alpha.unit === 'none'
+      ? 0
+      : clamp01(alpha.unit === '%' ? alpha.value / 100 : alpha.value);
+  const form = origin.form;
+  if (
+    form &&
+    form.space !== 'rgb' &&
+    form.space !== 'hsl' &&
+    form.space !== 'hwb'
+  ) {
+    return {
+      rgb: origin.rgb,
+      a,
+      form: { ...form, a, none: (form.none & ~ALPHA) | none },
+    };
+  }
+  // a legacy colour's channels in sRGB, with any `none` it was written with
+  const channels = form?.space === 'rgb' ? form.none & 7 : 0;
+  const c: Triple =
+    form?.space === 'rgb'
+      ? [form.c[0] / 255, form.c[1] / 255, form.c[2] / 255]
+      : [origin.rgb[0], origin.rgb[1], origin.rgb[2]];
+  return {
+    rgb: origin.rgb,
+    a,
+    form: { space: 'srgb', c, a, none: channels | none },
+  };
 }
 
 /** Each function's channel keywords, in order. */

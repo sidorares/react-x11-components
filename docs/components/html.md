@@ -6706,6 +6706,16 @@ only a `viewBox`, the column's.
 An item with something in it that takes a percentage of a height is fitted to
 the column, though: it is measured before the flex layout makes that height
 definite, where Chrome measures it at that height.
+`flex-wrap: balance` (CSS Flexbox 2) breaks a row's lines as Chromium's line
+breaker does: as many lines as `wrap` makes, each scored as the square of the
+room it leaves, and the breaks that score least taken, so four items of 80 in
+a row of 300 are two and two where `wrap` puts three and one.
+`flex-line-count` asks for at least that many lines.
+Yoga breaks lines greedily, and is handed a node as wide as the row between
+two lines and as tall as the gap, which it puts on a line of its own.
+Not done: a column, which breaks as `wrap` does, since Yoga breaks a column of
+no height nowhere; and a row with room across that `align-content` shares out
+among its lines, which would give such a node a share, and breaks greedily too.
 In a column that wraps, each line is as wide as its widest item, every item
 `fit-content` (9.4, steps 7 and 8), and is placed across the box by this
 engine, Yoga laying out only what goes down it: `align-content` centres, ends
@@ -10893,6 +10903,12 @@ above and reads its channels by name, each one kept, swapped, set or worked
 out with `calc()`: `oklch(from var(--brand) calc(l + 0.1) c h / 50%)`.
 The names are numbers in the function's own range (`r` up to 255, `s` and `l`
 up to 100, a hue in degrees), and an alpha left out is the origin's.
+`alpha()` (CSS Color 5) is the colour after `from` with only its alpha set,
+`alpha(from var(--brand) / 50%)`, in which `alpha` is the origin's:
+`calc(alpha * 0.25)`.
+As in Chrome, the slash and its alpha are not optional, an alpha is clamped to
+0 and 1, and the colour keeps its own form, a `color(srgb …)` for a legacy
+colour and an `oklch()`, a `lab()`, a `color()` space or a mix's for the rest.
 A mix, a contrast or a relative colour with `currentColor` in it is worked out
 where the colour is used, so it inherits as itself and an element with another
 colour works it out again.
