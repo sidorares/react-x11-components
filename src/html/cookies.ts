@@ -111,6 +111,15 @@ export interface HtmlDocumentCookies {
   setDocumentCookie(url: string, text: string, top: string | null): void;
   list(url: string, top: string | null, name?: string): CookieListItem[];
   setFromInit(url: string, init: CookieInit, top: string | null): boolean;
+  /** Told of each change to the cookies a document at `url` could read,
+   *  whoever made it (Cookie Store API, "process cookie changes"): those
+   *  set and those gone. Answers what stops it. Absent, no document hears
+   *  a change. */
+  watchFor?(
+    url: string,
+    top: string | null,
+    listener: (changed: CookieListItem[], deleted: CookieListItem[]) => void,
+  ): () => void;
 }
 
 /** What `cookieStore.set` asks for (Cookie Store API, `CookieInit`). */
@@ -437,7 +446,13 @@ export class CookieJar implements HtmlDocumentCookies {
   private _byDomain = new Map<string, HtmlCookie[]>();
   private _count = 0;
   private _lastCreated = 0;
-  private _listeners = new Set<(changed: HtmlCookie[]) => void>();
+  private _listeners = new Set<
+    (changed: HtmlCookie[], deleted: HtmlCookie[]) => void
+  >();
+  /** Whether the last `_set` put a cookie in the place of one it differs
+   *  from in nothing but when it was used: a change nobody is told of
+   *  (Cookie Store API, WPT's `change_eventhandler_for_no_change`). */
+  private _unchanged = false;
   /** Whether the store was read: at the first request, not as the jar is
    *  made, so a browser can tidy its profile between the two. */
   private _loaded = false;
@@ -485,7 +500,7 @@ export class CookieJar implements HtmlDocumentCookies {
       this._byDomain.delete(domain);
       this._count -= list.length;
     }
-    if (gone.length) this._tell(gone);
+    if (gone.length) this._tell(gone, gone);
   }
 
   /** What a copy of this jar came to on another thread (`scripts/
@@ -514,13 +529,44 @@ export class CookieJar implements HtmlDocumentCookies {
       remove(cookie);
       this._store.delete(cookie);
     }
-    if (put.length || gone.length) this._tell([...put, ...gone]);
+    if (put.length || gone.length) this._tell([...put, ...gone], [...gone]);
   }
 
-  /** Told of each change a script or a response made, by this jar. */
-  watch(listener: (changed: HtmlCookie[]) => void): () => void {
+  /** Told of each change a script or a response made, by this jar: every
+   *  cookie that changed, and of those the ones that went — deleted,
+   *  expired as they were set, or cleared. */
+  watch(
+    listener: (changed: HtmlCookie[], deleted: HtmlCookie[]) => void,
+  ): () => void {
     this._listeners.add(listener);
     return () => this._listeners.delete(listener);
+  }
+
+  /** Told of each change to the cookies a document or worker at `url`
+   *  could read (`HtmlDocumentCookies.watchFor`): one with its name, its
+   *  domain, its path, its scheme and its `SameSite` that a script there
+   *  would see, never an `HttpOnly` one. */
+  watchFor(
+    url: string,
+    top: string | null,
+    listener: (changed: CookieListItem[], deleted: CookieListItem[]) => void,
+  ): () => void {
+    return this.watch((changed, deleted) => {
+      const target = targetOf(url);
+      if (!target) return;
+      const context = { http: false, sameSite: this.sameSite(url, top) };
+      if (!context.sameSite && !this._thirdParty) return;
+      const now = this._now();
+      const gone = new Set(deleted.map(cookieKey));
+      const set: CookieListItem[] = [];
+      const went: CookieListItem[] = [];
+      for (const c of changed) {
+        if (!this._visible(target, c, context)) continue;
+        if (gone.has(cookieKey(c)) || expired(c, now)) went.push(listItem(c));
+        else set.push(listItem(c));
+      }
+      if (set.length || went.length) listener(set, went);
+    });
   }
 
   /**
@@ -569,12 +615,16 @@ export class CookieJar implements HtmlDocumentCookies {
     if (!fields.length) return;
     this._fresh();
     const changed: HtmlCookie[] = [];
+    const deleted: HtmlCookie[] = [];
+    const now = this._now();
     for (const field of fields) {
       const made = this._set(url, field, context);
-      if (made) changed.push(made);
+      if (!made || this._unchanged) continue;
+      changed.push(made);
+      if (expired(made, now)) deleted.push(made);
     }
     this._evict();
-    if (changed.length) this._tell(changed);
+    if (changed.length) this._tell(changed, deleted);
   }
 
   /** `document.cookie` read by a document at `url`, under the top-level
@@ -594,16 +644,7 @@ export class CookieJar implements HtmlDocumentCookies {
     const sameSite = this.sameSite(url, top);
     return this._retrieve(url, { http: false, sameSite })
       .filter((c) => name === undefined || c.name === name)
-      .map((c) => ({
-        name: c.name,
-        value: c.value,
-        domain: c.hostOnly ? null : c.domain,
-        path: c.path,
-        expires: c.expires,
-        secure: c.secure,
-        sameSite: c.sameSite === 'default' ? 'none' : c.sameSite,
-        partitioned: false,
-      }));
+      .map(listItem);
   }
 
   /** `cookieStore.set`, by its `CookieInit` (Cookie Store API, "set a
@@ -623,7 +664,9 @@ export class CookieJar implements HtmlDocumentCookies {
     this._fresh();
     const made = this._set(url, text, { http: false, sameSite });
     this._evict();
-    if (made) this._tell([made]);
+    if (made && !this._unchanged) {
+      this._tell([made], expired(made, this._now()) ? [made] : []);
+    }
     return made !== null;
   }
 
@@ -652,6 +695,7 @@ export class CookieJar implements HtmlDocumentCookies {
     text: string,
     context: CookieContext,
   ): HtmlCookie | null {
+    this._unchanged = false;
     const target = targetOf(url);
     if (!target) return null;
     if (!context.sameSite && !context.topLevel && !this._thirdParty) {
@@ -735,6 +779,13 @@ export class CookieJar implements HtmlDocumentCookies {
       cookie.created = old.created;
       list.splice(at, 1);
       this._count -= 1;
+      this._unchanged =
+        !expired(cookie, now) &&
+        old.value === cookie.value &&
+        old.expires === cookie.expires &&
+        old.secure === cookie.secure &&
+        old.httpOnly === cookie.httpOnly &&
+        old.sameSite === cookie.sameSite;
     } else {
       cookie.created = this._stamp(now);
     }
@@ -784,26 +835,7 @@ export class CookieJar implements HtmlDocumentCookies {
     for (;;) {
       for (const c of this._byDomain.get(domain) ?? []) {
         if (expired(c, now)) continue;
-        if (
-          c.hostOnly
-            ? c.domain !== target.host
-            : !domainMatch(target.host, c.domain)
-        ) {
-          continue;
-        }
-        if (!pathMatch(target.path, c.path)) continue;
-        if (c.secure && !target.secure) continue;
-        if (c.httpOnly && !context.http) continue;
-        if (!context.sameSite) {
-          if (c.sameSite === 'strict') continue;
-          if (
-            c.sameSite === 'lax' &&
-            !(context.http && context.topLevel && SAFE_METHODS.has(method))
-          ) {
-            continue;
-          }
-        }
-        out.push(c);
+        if (this._visible(target, c, context, method)) out.push(c);
       }
       if (isAddress(domain)) break;
       const dot = domain.indexOf('.');
@@ -813,6 +845,36 @@ export class CookieJar implements HtmlDocumentCookies {
     out.sort((a, b) => b.path.length - a.path.length || a.created - b.created);
     for (const c of out) c.lastAccess = now;
     return out;
+  }
+
+  /** Whether a request to `target` would carry a cookie, expiry aside
+   *  (6265bis 5.8.3, step 1). */
+  private _visible(
+    target: Target,
+    c: HtmlCookie,
+    context: CookieContext,
+    method = (context.method ?? 'GET').toUpperCase(),
+  ): boolean {
+    if (
+      c.hostOnly
+        ? c.domain !== target.host
+        : !domainMatch(target.host, c.domain)
+    ) {
+      return false;
+    }
+    if (!pathMatch(target.path, c.path)) return false;
+    if (c.secure && !target.secure) return false;
+    if (c.httpOnly && !context.http) return false;
+    if (!context.sameSite) {
+      if (c.sameSite === 'strict') return false;
+      if (
+        c.sameSite === 'lax' &&
+        !(context.http && context.topLevel && SAFE_METHODS.has(method))
+      ) {
+        return false;
+      }
+    }
+    return true;
   }
 
   /** A creation time later than every other this jar gave, so that two
@@ -873,15 +935,32 @@ export class CookieJar implements HtmlDocumentCookies {
     }
   }
 
-  private _tell(changed: HtmlCookie[]): void {
+  private _tell(changed: HtmlCookie[], deleted: HtmlCookie[] = []): void {
     for (const listener of this._listeners) {
       try {
-        listener(changed.map((c) => ({ ...c })));
+        listener(
+          changed.map((c) => ({ ...c })),
+          deleted.map((c) => ({ ...c })),
+        );
       } catch {
         // a listener's throw is its own
       }
     }
   }
+}
+
+/** A cookie as `cookieStore` hands it over. */
+function listItem(c: HtmlCookie): CookieListItem {
+  return {
+    name: c.name,
+    value: c.value,
+    domain: c.hostOnly ? null : c.domain,
+    path: c.path,
+    expires: c.expires,
+    secure: c.secure,
+    sameSite: c.sameSite === 'default' ? 'none' : c.sameSite,
+    partitioned: false,
+  };
 }
 
 function expired(cookie: HtmlCookie, now: number): boolean {

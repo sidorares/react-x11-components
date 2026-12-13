@@ -2386,14 +2386,19 @@ before then goes through `Forms.focused` or `letGo`, which take the debt
 back, and a press on the document does, as it lands (`pressLanded`). A
 dialog with nothing in it to focus takes the focus itself the same way
 (HTML 4.11.4.2): owed, with no widget or stop ever to take it, until
-something else does or it closes, which lets it go (`closeDialog`).
+something else does or it closes, which lets it go (`closeDialog`). And one
+whose element stops being a focusable area before anything took it — a host
+its own `:focus` makes `display: none` — is the rendering update's fixup's
+(`_waitingFocus`), as a stop's is, and the paint that finds it so wakes a
+frame for it.
 
 **The cascade has a focus before the page hears of it** (`Forms.focused`):
 the document's `:focus` and `:focus-visible` are set before `focusin` and
 `focus` are told, so a listener that reads its element's computed style
 finds the ring, as WPT's focus-visible tests read it. Told first, the
 listener read the style of before the focus. **Anything new that tells a
-page of a focus sets the document's first.**
+page of a focus sets the document's first**, and a blur clears it first
+(`letGo`), or a `blur` listener reads the style of the focus it lost.
 
 **And the keys are held while it is owed** (`stops.hold`, `keyHolder`). With
 no focused node core sends a key to the window, past `<Html>`'s root, so a
@@ -5863,7 +5868,11 @@ which would ask its name again. And **a name reads the text as it is drawn**
 (`drawnTextOf`, `BoxTree.textNodes`), white space collapsed and
 `text-transform` applied, and only what is not drawn from the markup: what a
 reference names hidden, and what something around it draws, a `<select>`'s
-options and a drawing's elements, which have no boxes of their own.
+options and a drawing's elements, which have no boxes of their own. **An ARIA
+attribute is read through `aria()`**, which falls back to what a custom
+element's `ElementInternals` were given (`ARIA_DEFAULTS`, set by the
+`ariaDefault` op), never through `attr` alone, or the element's default
+semantics are none.
 
 Two things it changed elsewhere, both extractions rather than copies:
 
@@ -6366,7 +6375,11 @@ closes a way out a DOM binding opens by accident:
   come to the element: `frameWrite` was not, and an element written into a
   frame was upgraded in the middle of another element's constructor. `:defined` is the cascade's
   (`isDefinedElement`), told of an upgrade as a change of `-rx-defined`, an
-  attribute no element has.
+  attribute no element has. A constructor gives its element NewTarget's
+  prototype, which may be no node's, and a node's id is an accessor on
+  `Node.prototype`: **what the facade tells the host of an element once its
+  constructor has run uses the id it read before** (`upgrade`,
+  `constructCustom`).
 - **A form-associated custom element is told its form owner and its being
   disabled by what they come to, not by what moved them** (`faceWatched`,
   HTML 4.10.17.3 and 4.13.7). HTML resets a control's form owner in the
@@ -8459,12 +8472,23 @@ connection meets that first.
   `_sessionArea`**, never `storage.session()`. `document.cookie`
   and `cookieStore` are the `cookie` op, which names the document's
   address — **held to the realm's origin in the host**, since a page can
-  set anything the facade reads off a document. A service worker's
+  set anything the facade reads off a document. A navigation request carries the
+  cookies of wherever it goes (Fetch's `include`), so **anything new that
+  makes one says `credentials: 'include'`**: a `FetchRequest` that says
+  none is `same-origin`, a page's `fetch`'s default, and a frame of another
+  origin was asked for with no cookies. A service worker's
   `cookieStore` is the same op over the jar its network keeps
   (`HtmlServiceWorkerNetwork.cookies`), asked across its thread and slept
   on, and held to its registration's origin again by the registry
   (`ServiceWorkerRegistry._cookie`): **anything new a worker's thread asks of the
   jar is checked in the page process**, whatever its own host checked.
+  A window's `cookieStore` hears a `change` for each change to the cookies it can read, whoever made
+  it: its host watches the jar from the document's creation URL
+  (`CookieJar.watchFor`, which filters as a script's read does, `HttpOnly`
+  and all), and the realm dispatches each in a task of its own, before the
+  task that settles its own write's promise. **Anything new that changes a
+  jar's cookies tells its listeners through `_tell`, with what went
+  apart**, and a cookie set again as it was is no change.
 - **IndexedDB's API is the realm's, and its records are the host's**
   (`idb-engine.ts`, over `HtmlIndexedDB`: memory for the document, or the
   profile's `indexeddb.sqlite`). The realm keeps the schema, the
@@ -8489,7 +8513,10 @@ connection meets that first.
   answer is made with own properties** (`Array.from`, `ownData` in
   `remake`, `defineProperty` in the codec): a page's setter on
   `Object.prototype` for an index is reached by a `push`, and WPT holds a
-  key to it. **A cursor's records read ahead are good while its
+  key to it.
+  So is what `serializeClone` gathers of an object or an array (`map`):
+  every message a worker's harness posts goes through it.
+  **A cursor's records read ahead are good while its
   transaction asks no write** (`_ahead`, `_writes`): anything new that
   writes through the host counts in `_writes`. And **a database another
   document committed to has its schema read again as a transaction starts**

@@ -807,6 +807,7 @@ metric(
   async () => {
     // HTML 4.10.4 and 6.6.4; WPT custom-elements/form-associated
     // label-delegatesFocus, shadow-dom/focus/blur-on-shadow-host-delegatesFocus
+    let loaded = false;
     const { el } = await renderBetween(
       `<script>
        customElements.define('my-field', class extends HTMLElement {
@@ -822,11 +823,13 @@ metric(
        </script>
        <label id="lab" for="f" style="display:block">a label</label>
        <my-field id="f"></my-field>`,
-      { scripts: {} },
+      { scripts: {}, onLoaded: () => void (loaded = true) },
     );
     // the parse waits at the script until the engine has loaded and run
-    // it, which on Node 20 takes longer than any fixed wait here did: so
-    // wait for the label and the field's input to be laid out
+    // it, which on a loaded runner took longer than five seconds: so wait
+    // for the document's load, which comes once the parse has ended and
+    // the document is laid out, and then for the label and the field's
+    // input to have boxes, bounded only far past any runner's load
     const laidOut = (id: string): boolean => {
       try {
         boxOf(el, id);
@@ -835,9 +838,14 @@ metric(
         return false;
       }
     };
-    for (let i = 0; i < 250 && !(laidOut('lab') && laidOut('inner')); i += 1) {
+    const end = Date.now() + 60_000;
+    while (
+      !(loaded && laidOut('lab') && laidOut('inner')) &&
+      Date.now() < end
+    ) {
       await act(() => new Promise((r) => setTimeout(r, 20)));
     }
+    assert.ok(loaded, 'the document loads');
     await act(() => new Promise((r) => setTimeout(r, 50)));
     const pressOn = async (id: string) => {
       const b = boxOf(el, id);
@@ -1287,6 +1295,38 @@ test('the box a focus told to a page waits in draws nothing to the layers a wind
   assert.strictEqual(holders.length, 1, 'the key holder');
   assert.strictEqual(holders[0].style!.opacity, 0);
 });
+
+(SCRIPTS_CONTAINED ? test : test.skip)(
+  'a focus whose element its own :focus hides is let go by the rendering update, and its blur reads the style without it',
+  async () => {
+    // HTML 8.1.7.3, the focus fixup; WPT
+    // shadow-dom/focus/focus-shadowhost-display-none
+    const page = await scriptedPage(
+      `<style>#host:focus { display: none; }</style>
+       <script>
+       // made by the script, so no stop is there for it yet
+       var host = document.body.appendChild(document.createElement('div'));
+       host.id = 'host';
+       host.attachShadow({ mode: 'open' }).innerHTML = '<input>';
+       host.tabIndex = 0;
+       host.focus();
+       var steps = [getComputedStyle(host).display, document.activeElement === host];
+       host.addEventListener('blur', function () {
+         steps.push(getComputedStyle(host).display,
+           document.activeElement === document.body);
+         console.log('out ' + JSON.stringify(steps));
+       });
+       </script>`,
+    );
+    assert.deepStrictEqual(JSON.parse(await page.until('out')), [
+      'none',
+      true,
+      'block',
+      true,
+    ]);
+    page.result.unmount();
+  },
+);
 
 metric(
   'a customizable drop-down takes the focus, and its keys open and shut its picker',

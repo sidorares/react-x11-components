@@ -119,6 +119,38 @@ test('an Error and a DOMException keep their kind, name and message, cloned here
   assert.deepEqual(logs, [`here ${want}`, `back ${want}`, 'done']);
 });
 
+test('a message a worker posts reaches no setter a page put on Object.prototype, however many entries its objects and arrays have', async () => {
+  // a setter for '10' and one for '11', as WPT's
+  // bindings-inject-keys-bypass puts one: the serializer appended each
+  // object's and array's eleventh entry with `push`, which reached it
+  const SETTERS =
+    'var reached = [];' +
+    '["10", "11"].forEach(function (k) { Object.defineProperty(Object.prototype, k, { configurable: true, set: function () { reached.push(k); } }); });' +
+    'var big = {}; for (var i = 0; i < 12; i++) big["k" + i] = i;' +
+    'var list = []; for (var j = 0; j < 12; j++) Object.defineProperty(list, j, { value: j, writable: true, enumerable: true, configurable: true });';
+  const SAID =
+    'function said(d) { return Object.keys(d.big).length + "," + d.list.length + "," + d.list.hasOwnProperty(11) + "," + d.list[11]; }';
+  const logs = await page(
+    '<script>' +
+      SAID +
+      'var w = new Worker("worker.js");' +
+      'var n = 0; w.onmessage = function (e) { console.log("back " + (n++ ? e.data.reached + " " : "") + said(e.data)); if (n === 2) console.log("done"); };' +
+      '</script>',
+    {
+      'worker.js':
+        SETTERS +
+        'postMessage({ big: big, list: list, reached: "" });' +
+        'postMessage({ big: big, list: list, reached: reached.join("") || "none" });',
+    },
+  );
+  // the second message says what the first reached
+  assert.deepEqual(logs, [
+    'back 12,12,true,11',
+    'back none 12,12,true,11',
+    'done',
+  ]);
+});
+
 test('a transfer list is checked before the message is serialized, and what it gave up after', async () => {
   const logs = await page(
     '<script>' +

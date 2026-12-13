@@ -167,6 +167,7 @@ import {
   attributeNamespaceOf,
   ATTRIBUTE_SPACES,
   CDATA_SECTIONS,
+  ARIA_DEFAULTS,
   MADE_AS_HTML,
   SHADOW_DISABLED,
   XML_DOCUMENTS,
@@ -484,7 +485,7 @@ import type { CspViolation, CspWhere } from './csp-host.js';
 import { directiveFor, evalMatches, reportedUrl, upgradedUrl } from '../csp.js';
 import type { CspPolicy } from '../csp.js';
 import { PageWorklets } from './worklet-host.js';
-import type { HtmlDocumentCookies } from '../cookies.js';
+import type { CookieListItem, HtmlDocumentCookies } from '../cookies.js';
 import { publicSuffixList, publicSuffixNow } from '../cookies.js';
 import { MemoryStorageArea, defaultStorage } from '../storage.js';
 import { askCaches } from '../cache-storage.js';
@@ -6156,7 +6157,16 @@ export class DomHost {
     if (this._disposed || !this.entries || this._viewportsWoken) return;
     // a focus whose element lost what took it, which the next rendering
     // update fixes up (`focusFixup`)
-    if (this._handle.focusLost?.()) {
+    // and so is one told that nothing took, whose element is no focusable
+    // area any more: a host its `:focus` made `display: none` before any
+    // stop was mounted for it
+    const owed = this._waitingFocus();
+    if (
+      this._handle.focusLost?.() ||
+      (owed &&
+        this._ownerOf(owed) === this.document &&
+        this._focusableArea(owed, false) === 0)
+    ) {
       this._viewportsWoken = true;
       this.entries.call('__rendering', null);
       return;
@@ -7007,6 +7017,8 @@ export class DomHost {
     releaseOwner(this._lockClient);
     this._unwatchStorage?.();
     this._unwatchStorage = null;
+    this._unwatchCookies?.();
+    this._unwatchCookies = null;
     this._transportsMade?.dispose();
     this._transportsMade = null;
     this._socketsMade?.dispose();
@@ -7101,6 +7113,13 @@ export class DomHost {
   /** A document: the drawn one, or one a page made. */
   private _isDocument(node: AnyNode): boolean {
     return node === this.document || this._documents.has(node as Document);
+  }
+
+  /** The element a script focused that no widget or stop has taken yet
+   *  (`_focusing`), where it is in the document. */
+  private _waitingFocus(): Element | null {
+    const el = this._focusing;
+    return el?.parent && this._isDocument(shadowIncludingRoot(el)) ? el : null;
   }
 
   /**
@@ -8236,6 +8255,23 @@ export class DomHost {
         return this.idOf(node);
       },
     ],
+    // what a custom element's internals say of its ARIA semantics, by the
+    // attribute it stands for, which the accessibility tree reads where
+    // the element has no attribute of its own (`ARIA_DEFAULTS`)
+    [
+      'ariaDefault',
+      function (op, a, b, c, d) {
+        const el = this._element(a);
+        let defaults = ARIA_DEFAULTS.get(el);
+        if (c === null || c === undefined) {
+          defaults?.delete(text(b));
+        } else {
+          if (!defaults) ARIA_DEFAULTS.set(el, (defaults = new Map()));
+          defaults.set(text(b), text(c));
+        }
+        return null;
+      },
+    ],
     // a custom element `createElementNS` made with a prefix, given it once
     // its constructor has run (DOM 4.9, "create an element", 6.1.3.9): in
     // HTML's namespace by name, as one made with a prefix is
@@ -9264,7 +9300,10 @@ export class DomHost {
       'focusFixup',
       function (op, a, b, c, d) {
         const el =
-          this._handle.focusLost?.() ?? this._handle.focusHeld?.() ?? null;
+          this._handle.focusLost?.() ??
+          this._handle.focusHeld?.() ??
+          this._waitingFocus() ??
+          null;
         if (!el || this._ownerOf(el) !== this.document) return 0;
         return this._focusableArea(el, false) === 0 ? this.idOf(el) : 0;
       },
@@ -18026,8 +18065,12 @@ export class DomHost {
                       : { body: null, bytes: post.body }),
                   }
                 : { url: src, method: 'GET', headers: [], body: null }),
-              // a nested navigation, which says what holds it
+              // a nested navigation, which says what holds it, and carries
+              // the cookies of wherever it goes (Fetch 4.2, a navigation
+              // request's credentials mode is `include`): left `same-origin`,
+              // a frame of another origin was fetched with none
               mode: 'navigate',
+              credentials: 'include',
               destination: frameDestination(frame),
               referrer,
               // which each redirect works it out again under
@@ -21927,7 +21970,12 @@ export class DomHost {
   private _cookie(op: string, url: string, arg: string): Primitive {
     const jar = this._seams.cookies;
     if (op === 'enabled') return !!jar;
-    if (this.sandbox & SB_ORIGIN && op !== 'list' && op !== 'store') {
+    if (
+      this.sandbox & SB_ORIGIN &&
+      op !== 'list' &&
+      op !== 'store' &&
+      op !== 'watch'
+    ) {
       throw new DomError(
         'SecurityError',
         "The document is sandboxed and lacks the 'allow-same-origin' flag.",
@@ -21949,9 +21997,36 @@ export class DomHost {
       }
       case 'store':
         return averse ? false : jar.setFromInit(url, JSON.parse(arg), top);
+      // `cookieStore`'s `change` events, for the cookies a document at
+      // `url` can read, whoever changed them: watched once, from the
+      // document's creation URL, and let go as the host goes
+      case 'watch':
+        if (averse || this._unwatchCookies || !jar.watchFor) return false;
+        this._unwatchCookies = jar.watchFor(url, top, (changed, deleted) =>
+          this._cookiesChanged(changed, deleted),
+        );
+        return true;
       default:
         return null;
     }
+  }
+
+  /** What stops the jar telling this document of its cookies' changes. */
+  private _unwatchCookies: (() => void) | null = null;
+
+  /** A change to the cookies this document reads, told to its realm as a
+   *  `change` event at its `cookieStore` (Cookie Store API, "process cookie
+   *  changes"): the names and values of those set, the names of those gone.
+   *  A document that is not fully active hears none, then or later. */
+  private _cookiesChanged(
+    changed: CookieListItem[],
+    deleted: CookieListItem[],
+  ): void {
+    if (this._disposed || this.entries?.frozen) return;
+    this.entries?.call('__cookieChange', [
+      JSON.stringify(changed.map((c) => [c.name, c.value])),
+      JSON.stringify(deleted.map((c) => c.name)),
+    ]);
   }
 
   /** IndexedDB's records (`idb-engine.ts`), made as the realm first asks:
