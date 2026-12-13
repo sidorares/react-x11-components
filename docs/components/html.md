@@ -2234,6 +2234,22 @@ dawnWebGPU()` is one, Dawn's own `webgpu` package (an optional peer, 137 MB
   uploaded to the display as it is first drawn and freed by `destroy()`
   alone, so a canvas that changes at every frame, as a WebGL stage does, made
   one of its whole size each frame and kept every one.
+- **WebCodecs' data is a page's and its dedicated worker's**
+  (`src/html/scripts/webcodecs.ts`): `VideoFrame`, `AudioData`,
+  `EncodedVideoChunk`, `EncodedAudioChunk` and `VideoColorSpace`.
+  A frame is made of bytes in any of WebCodecs' pixel formats, of an image,
+  a canvas, a bitmap, a video or another frame, and copies itself out as it
+  is laid out or converted to RGBA, RGBX, BGRA or BGRX through its colour
+  space's matrix.
+  A canvas draws one, `createImageBitmap` takes one, and WebGL uploads one.
+  An `AudioData` copies out in any sample format.
+  A clone, a frame posted within the page and one transferred share the
+  bytes, and one posted to a worker crosses as them; a shared or a service
+  worker has none of them, and no store keeps one.
+  A frame of a buffer is its visible rect, as Chromium crops it.
+  A frame of an image of another origin that no CORS let through is a
+  `SecurityError`, as `drawImage` taints for it.
+  No codec yet: `VideoDecoder` and its kin are not there.
 - **Media Capabilities answers from what plays and codes here**
   (`src/html/scripts/media-capabilities.ts`), in a window and a worker:
   `decodingInfo()` of a file is what a media element's `canPlayType` says,
@@ -6329,6 +6345,8 @@ in the order Chromium has it, which is what WPT holds a browser to:
   the mouse's events of a tap, and `touchcancel` after the `pointercancel`
   of a pan.
   They go to what the finger first pressed, with the one touch, numbered 0.
+  A touch's `target` is retargeted where the event is heard, as the event's
+  is, so a listener outside a shadow tree reads its host.
   A `touchstart` or a `touchmove` is cancelable only where a listener on its
   way is not passive, as DOM 2.7's default makes one on the window, the
   document, its root and its body.
@@ -6350,6 +6368,10 @@ An event's `target` and `relatedTarget` are retargeted across shadow trees
 and the path goes through a slot, as DOM 2.9 has it, and a listener at a
 target hears capturing listeners first. `window.event` is the event a
 listener outside a shadow tree is in.
+A mouse event's `offsetX` and `offsetY` are from the padding edge of its
+target as it is retargeted where they are read, the host's outside a shadow
+tree, and an inline target's are from its containing block's, as Chromium
+and WebKit measure them.
 
 A key in a field is told as a `keydown`, a `keypress` where it makes a
 character and no chord does, a `beforeinput` the page can cancel and Chromium's
