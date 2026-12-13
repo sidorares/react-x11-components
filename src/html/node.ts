@@ -8637,7 +8637,22 @@ export class HtmlViewNode extends Node {
   /** What `contentCandidates` would answer moves with: the layout, a
    *  restyle in place, a scroll, an image arriving. */
   contentKey(): string {
-    return `${this._geometry} ${this._stale} ${this._resources.arrivals} ${this.abs.width}x${this.abs.height}`;
+    // `_staleness`, not `_stale`: the key is asked after every paint, and
+    // reading `_stale` makes a compared build owed to the frame
+    return `${this._geometry} ${this._staleness}${this._compared ? '+' : ''} ${this._resources.arrivals} ${this.abs.width}x${this.abs.height}`;
+  }
+
+  /** Whether the document changed since it was laid out at its width, so
+   *  that the next frame lays it out again and paints what moved. Asks
+   *  nothing and lays nothing out: what waits on a paint (Largest
+   *  Contentful Paint's walk) waits for that frame's paint instead of
+   *  laying the document out ahead of it. */
+  layoutPending(): boolean {
+    return (
+      this._compared !== null ||
+      this._staleness !== Stale.Nothing ||
+      this._laidOutWidth !== Math.max(1, Math.floor(this.abs.width || 1))
+    );
   }
 
   private _renderBlocked(): boolean {
