@@ -344,6 +344,7 @@ import {
   anonymousMade,
   awaitedIntrinsics,
   columned,
+  fittedFace,
   intrinsicsOf,
   textFade,
 } from './layout/boxes.js';
@@ -651,9 +652,11 @@ import {
   textAreaContent,
 } from './controls.js';
 import {
+  focusDelegateOf,
   inertTest,
   isEditable,
   isEditingHost,
+  isInert,
   isPlace,
   isTabbable,
   tabindexStays,
@@ -11511,6 +11514,7 @@ export class HtmlViewNode extends Node {
       fonts: () => this._fonts(),
       cascade: () => this._cascade,
       styleOf: (element) => this._styleOf(element),
+      styled: () => this._prepareBoxes(this.abs.width || 1),
       webFonts: this._webFonts,
     });
     return this._canvasText;
@@ -21006,6 +21010,21 @@ export class HtmlViewNode extends Node {
   }
 
   /**
+   * What takes the focus of a host whose shadow root delegates it, as a
+   * press on it or a click on its label asks (HTML 6.6.3, "focus
+   * delegate"): what in its tree is `autofocus`, else the first focusable
+   * area, rendered and not inert. Null for any other element.
+   */
+  focusDelegate(host: Element): Element | null {
+    return focusDelegateOf(
+      host,
+      (el) =>
+        !isInert(el) &&
+        this.checkVisibility(el, { opacity: false, visibility: true }),
+    );
+  }
+
+  /**
    * Whether an element is drawn, as a script's `checkVisibility` asks
    * (CSSOM View 6.1), laid out first: it has a box — which nothing under
    * `display: none` has, nor a `display: contents` element, nor what a
@@ -28171,8 +28190,9 @@ function fragmentHeights(box: Box, bands: Rect[], fonts: FontsLike): void {
     // with nothing on the line to say it of
     const raised = !band.width || SHIFTED_LINES.has(line);
     const baseline = line.y + line.baseline - (raised ? raiseOn(line, box) : 0);
-    const top = baseline - face.ascent - box.padTop - box.borderTop;
-    const bottom = baseline + face.descent + box.padBottom + box.borderBottom;
+    const fitted = fittedFace(face, line);
+    const top = baseline - fitted.ascent - box.padTop - box.borderTop;
+    const bottom = baseline + fitted.descent + box.padBottom + box.borderBottom;
     bands[i] = { x: band.x, y: top, width: band.width, height: bottom - top };
   }
 }
