@@ -56249,23 +56249,21 @@ export function installDom(
     }
   };
 
-  /** The elements a fragment's parse made in `root`, upgraded where a
-   *  scoped registry is theirs (HTML 13.2.6.1, "create an element for the
-   *  token", which looks a definition up in the context's registry): an
-   *  element `innerHTML` makes in a tree of its own is a custom element at
-   *  once. One whose registry is the window's is upgraded as it is
-   *  connected, as Chrome has it, where the fragment's document has no
-   *  browsing context to look one up in. */
+  /** The elements a fragment's parse made in `root`, upgraded where their
+   *  registry has a definition (HTML 13.2.6.1, "create an element for the
+   *  token", which looks a definition up in the intended parent's registry
+   *  and enqueues an upgrade where it finds one): an element `innerHTML`
+   *  makes is a custom element as the method returns, in a tree of its own
+   *  as much as in the document, as all four engines have it. A document
+   *  of no browsing context has no registry to look one up in, and a
+   *  template's contents are no part of `root`'s query. */
   const upgradeParsed = (root: Any): void => {
     if (!customElementsDefined) return;
     withReactions(() => {
       for (const el of root.querySelectorAll('*')) {
         const custom = customOf.get(el);
         if (custom && custom.state !== 'undefined') continue;
-        const registry = registryOf(el);
-        if (!registry || (!stateOf(registry).scoped && !el.isConnected)) {
-          continue;
-        }
+        if (!registryOf(el)) continue;
         const def = definitionFor(el);
         if (def) enqueueUpgrade(el, def);
       }
