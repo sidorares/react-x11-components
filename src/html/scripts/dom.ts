@@ -383,12 +383,12 @@ export function installDom(
         reactionStack.push(opQueue);
         opReactions += 1;
         try {
-          takeReactions();
+          takeReactions(facesMoveWith(op, b));
         } finally {
           opReactions -= 1;
           invokeReactions(reactionStack.pop()!);
         }
-      } else if (takesNotes) takeReactions();
+      } else if (takesNotes) takeReactions(facesMoveWith(op, b));
       // a frame that went with the op takes its navigation with it
       afterMutation?.();
       if (
@@ -653,6 +653,15 @@ export function installDom(
     'setTitle',
     'write',
     'assignSlot',
+    // what these put in or take out is noted as any insert's is, and taken
+    // as each returns: left in the host's log, an element written into a
+    // frame's document was upgraded at the next op that took notes, in
+    // the middle of another element's constructor
+    'replaceChildren',
+    'frameWrite',
+    'frameClose',
+    'fillOwn',
+    'fillDocument',
   ]);
   /** The ids of a list answer, whose nodes the host numbered for the first
    *  time come with what each is (`_handOut`): their wrappers are made from
@@ -2768,17 +2777,39 @@ export function installDom(
     event._target = doc;
     return runPath(path, event, clear);
   };
+  /** A touch event's touches, each its target retargeted against `at`
+   *  (DOM 2.9, the touch target list of a path's step): a finger on what a
+   *  closed shadow tree holds is on its host to a listener outside it. */
+  const touchesSeenAt = (event: Any, at: Any): void => {
+    for (const list of [
+      event._touches,
+      event._targetTouches,
+      event._changedTouches,
+    ]) {
+      for (const touch of list?._items ?? []) {
+        if (touch._target instanceof Node) {
+          touch._seen = retargetTo(touch._target, at);
+        }
+      }
+    }
+  };
   const runPath = (path: PathStep[], event: Any, clear: boolean): boolean => {
     event._path = path;
+    const touches = event._touches !== undefined;
     for (let i = path.length - 1; i >= 0; i -= 1) {
       const step = path[i];
+      if (touches) touchesSeenAt(event, step.at);
       invoke(step, event, step.adjusted ? AT_TARGET : CAPTURING_PHASE, true);
     }
     for (let i = 0; i < path.length; i += 1) {
       const step = path[i];
+      if (touches) touchesSeenAt(event, step.at);
       if (step.adjusted) invoke(step, event, AT_TARGET, false);
       else if (event._bubbles) invoke(step, event, BUBBLING_PHASE, false);
     }
+    // and once it is over, as from the document, which no shadow tree
+    // holds, so a touch kept leaks nothing
+    if (touches) touchesSeenAt(event, document);
     event._phase = NONE;
     event._currentTarget = null;
     event._path = [];
@@ -12156,6 +12187,17 @@ export function installDom(
     walk(node);
     return out;
   };
+  /** Whether `node` is in `host`'s shadow tree, or a shadow tree in it. */
+  const inShadowTreeOf = (node: Any, host: Any): boolean => {
+    for (let at = node; at;) {
+      const parent = at.parentNode;
+      if (parent instanceof ShadowRoot) {
+        if (parent.host === host) return true;
+        at = parent.host;
+      } else at = parent;
+    }
+    return false;
+  };
   /** HTML 6.6.3, "get the focusable area" of what is not a focusable area
    *  itself: for a host that delegates its focus, what in it has the focus
    *  already, else its focus delegate. */
@@ -14392,6 +14434,10 @@ export function installDom(
      *  says (`constructCustom`). Anything else is an illegal constructor,
      *  as `Node`'s is. */
     constructor() {
+      // HTML 3.2.3, step 1: HTMLElement is no custom element's constructor
+      // of its own, whatever a definition names
+      if (new.target === HTMLElement)
+        throw new TypeError('Illegal constructor');
       const made = constructCustom(new.target);
       if (!made) super();
       return made;
@@ -14686,8 +14732,15 @@ export function installDom(
     }
     blur(): void {
       const doc = this.ownerDocument ?? document;
-      if (focusedIn(doc) === this) {
-        call('blur', doc === document ? undefined : this._id);
+      const focused = focusedIn(doc);
+      // a host whose root delegates its focus blurs what in its shadow
+      // tree has it, and not a slotted child of its own (HTML 6.6.4, the
+      // unfocusing steps)
+      if (
+        focused === this ||
+        (focused && delegatesFocusOf(this) && inShadowTreeOf(focused, this))
+      ) {
+        call('blur', doc === document ? undefined : focused._id);
         if (pageSession.session.ongoing) {
           pageSession.session.focusChanged = true;
         }
@@ -15702,7 +15755,9 @@ export function installDom(
     }
     const around = el.closest('form');
     if (around || named !== null) return around;
-    // the parser's form pointer, while the two share a tree
+    // the parser's form pointer, while the two share a tree, which
+    // associates no form-associated custom element (HTML 13.2.6.1)
+    if (customOf.get(el)?.def?.formAssociated) return null;
     const parsed = wrap(call('parsedForm', el._id));
     return parsed && parsed.getRootNode() === el.getRootNode() ? parsed : null;
   };
@@ -16718,7 +16773,13 @@ export function installDom(
       return null;
     }
     get form(): Any {
-      return this.control?.form ?? null;
+      // its control's form owner, a form-associated custom element's too
+      // (HTML 4.10.4)
+      const control = this.control;
+      if (!control) return null;
+      return customOf.get(control)?.def?.formAssociated
+        ? formOf(control)
+        : (control.form ?? null);
     }
   }
   /** A labelable element's `labels` (HTML 4.10.2): the labels in its tree
@@ -19106,6 +19167,13 @@ export function installDom(
       }
     }
     reset(): void {
+      // a `[CEReactions]` method, whose `formResetCallback`s run as it
+      // returns, where a reset button's resets its form with theirs left
+      // to a microtask (`_resetForm`)
+      withReactions(() => this._resetForm());
+    }
+    /** HTML 4.10.22, "reset". */
+    _resetForm(): void {
       const ev = new Event('reset', { bubbles: true, cancelable: true });
       ev.isTrusted = true;
       if (!dispatch(this, ev)) return;
@@ -19115,6 +19183,7 @@ export function installDom(
       for (const el of Array.from(this.elements as Any[])) {
         if (el instanceof HTMLOutputElement) el._reset();
       }
+      resetFaces(this);
     }
     checkValidity(): boolean {
       // every control told, the invalid ones each an `invalid`
@@ -20260,6 +20329,12 @@ export function installDom(
       const tracks = listed.filter(isTrack);
       const outs = tracks.map((track) => mediaTransfer.transfer(track));
       const trackWires = tracks.map(() => `${WIRE_REALM}.${++wireSeq}`);
+      // and a stream as its kind, and the ports of a channel of its own
+      const streams = listed.filter(isStream);
+      const streamOuts = streams.map(streamOut);
+      const streamWires = streamOuts.map((out) =>
+        out.ports.map(() => `${WIRE_REALM}.${++wireSeq}`),
+      );
       try {
         global.__message(
           message,
@@ -20275,9 +20350,13 @@ export function installDom(
             webCodecsOf?.serializable(value)
               ? webCodecsOf.partsOf(value)
               : null,
+          streams,
+          streamOuts.map((out) => out.kind),
+          streamWires,
         );
       } catch (error) {
         for (const out of outs) out.abort();
+        for (const out of streamOuts) out.abort();
         throw error;
       }
       // a frame or an audio data it transfers is closed here (WebCodecs
@@ -20286,6 +20365,12 @@ export function installDom(
         if (webCodecsOf?.transferable(item)) webCodecsOf.close(item);
       }
       const across = realmAcross(name);
+      streamOuts.forEach((out, i) => {
+        out.ports.forEach((port, j) => {
+          movePort(port, wireEnd(across, streamWires[i][j]));
+        });
+        out.commit();
+      });
       outs.forEach((out, i) => {
         out.commit();
         movePort(out.port, wireEnd(across, trackWires[i]));
@@ -21221,6 +21306,13 @@ export function installDom(
       state.data.set(bytes);
       markCanvas(canvas, state, 0, 0, state.width, state.height);
     },
+    isSource: (value: Any) =>
+      value instanceof ImageData ||
+      value instanceof HTMLImageElement ||
+      value instanceof HTMLCanvasElement ||
+      value instanceof HTMLVideoElement ||
+      value instanceof ImageBitmap ||
+      value instanceof OffscreenCanvas,
     pixelsOf(source: Any) {
       if (source instanceof ImageData) {
         const { width, height, data } = source;
@@ -21245,15 +21337,12 @@ export function installDom(
           : null;
       }
       if (source instanceof ImageBitmap) {
-        return source._data
+        const data = bitmapData(source);
+        return data
           ? {
-              width: source._width,
-              height: source._height,
-              data: new Uint8Array(
-                source._data.buffer,
-                source._data.byteOffset,
-                source._data.length,
-              ),
+              width: bitmapOf(source).width,
+              height: bitmapOf(source).height,
+              data: new Uint8Array(data.buffer, data.byteOffset, data.length),
             }
           : null;
       }
@@ -21523,7 +21612,7 @@ export function installDom(
   /** Whether a source is the page's to read back once it is drawn: the host
    *  says of an image or a video, whose address it knows. */
   const originClean = (source: Any): boolean => {
-    if (source instanceof ImageBitmap) return !source._tainted;
+    if (source instanceof ImageBitmap) return !bitmapOf(source).tainted;
     if (
       source instanceof HTMLCanvasElement ||
       source instanceof OffscreenCanvas
@@ -21532,12 +21621,23 @@ export function installDom(
     }
     if (
       source instanceof HTMLImageElement ||
+      source instanceof SVGImageElement ||
       source instanceof HTMLVideoElement
     ) {
       return call('image', source._id, 'clean') !== false;
     }
     return true;
   };
+  /** The address an `<img>` or an SVG `<image>` was given (HTML 2.6.2's
+   *  `HTMLOrSVGImageElement`): its `src`, or its `href`, else `xlink:href`.
+   *  An image given none is no broken one, and draws nothing. */
+  const imageAddress = (el: Any): string =>
+    str(
+      (el instanceof SVGImageElement
+        ? (el.getAttribute('href') ??
+          el.getAttributeNS('http://www.w3.org/1999/xlink', 'href'))
+        : el.getAttribute('src')) ?? '',
+    ).trim();
   /** What refuses a canvas's pixels to a page, once it has been tainted. */
   const refuseTainted = (state: CanvasState, what: string): void => {
     if (state.tainted) {
@@ -23991,45 +24091,63 @@ export function installDom(
    * its [[Detached]]. `createImageBitmap` and `transferToImageBitmap` make
    * one; a 2d context draws it, and a `bitmaprenderer` context shows it.
    */
+  /**
+   * What an `ImageBitmap` holds, by the bitmap, in no field of it: its
+   * pixels, its size, whether it holds what is not this origin's
+   * (`originClean`), and a frame a WebGL context kept for it, where the
+   * pixels have not come here (`frame-store.ts`). A canvas it is moved to
+   * takes the frame where it is, and the pixels of a stage's frame, 13 MB
+   * at 2x, are never read into this realm. Kept as fields, a page read a
+   * bitmap's pixels and set its taint itself; the methods are taken as this
+   * runs, before any page code, as `streams.ts` takes its own.
+   */
+  interface BitmapSlot {
+    tainted: boolean;
+    width: number;
+    height: number;
+    pixels: Uint8ClampedArray | null;
+    frame: { ctx: number; id: number } | null;
+  }
+  const bitmapSlots = new WeakMap<object, BitmapSlot>();
+  const slotGet: Any = WeakMap.prototype.get;
+  const slotSet: Any = WeakMap.prototype.set;
+  /** A bitmap's slot, or a `TypeError` for what is no bitmap. */
+  const bitmapOf = (bitmap: Any): BitmapSlot => {
+    const slot = reflectApply(slotGet, bitmapSlots, [bitmap]);
+    if (!slot) throw new TypeError('Illegal invocation');
+    return slot;
+  };
+  /** A bitmap's pixels, or null once it is detached: read from the frame it
+   *  holds where it holds one, and that is let go. */
+  const bitmapData = (bitmap: Any): Uint8ClampedArray | null => {
+    const slot = bitmapOf(bitmap);
+    if (slot.pixels) return slot.pixels;
+    const frame = slot.frame;
+    if (!frame) return null;
+    slot.frame = null;
+    const text = call('glFrame', frame.ctx, frame.id);
+    slot.pixels =
+      typeof text === 'string' && text
+        ? new Uint8ClampedArray(bytesOfBase64(text))
+        : new Uint8ClampedArray(slot.width * slot.height * 4);
+    call('glDiscard', frame.ctx, frame.id);
+    return slot.pixels;
+  };
   class ImageBitmap {
-    /** Whether it holds what is not this origin's (`originClean`). */
-    _tainted = false;
-    _width = 0;
-    _height = 0;
-    /** Its pixels, once they are here. */
-    _pixels: Uint8ClampedArray | null = null;
-    /** A frame a WebGL context kept for it, where the pixels have not come
-     *  here (`frame-store.ts`): the context's number and the frame's. A
-     *  canvas it is moved to takes the frame where it is, and the pixels
-     *  of a stage's frame, 13 MB at 2x, are never read into this realm. */
-    _frame: { ctx: number; id: number } | null = null;
     constructor(key?: Any) {
       if (key !== CANVAS_KEY) throw new TypeError('Illegal constructor');
-    }
-    /** Its pixels, or null once it is detached: read from the frame it holds
-     *  where it holds one, and that is let go. */
-    get _data(): Uint8ClampedArray | null {
-      if (this._pixels) return this._pixels;
-      const frame = this._frame;
-      if (!frame) return null;
-      this._frame = null;
-      const text = call('glFrame', frame.ctx, frame.id);
-      this._pixels =
-        typeof text === 'string' && text
-          ? new Uint8ClampedArray(bytesOfBase64(text))
-          : new Uint8ClampedArray(this._width * this._height * 4);
-      call('glDiscard', frame.ctx, frame.id);
-      return this._pixels;
-    }
-    set _data(v: Uint8ClampedArray | null) {
-      this._pixels = v;
-      this._frame = null;
+      reflectApply(slotSet, bitmapSlots, [
+        this,
+        { tainted: false, width: 0, height: 0, pixels: null, frame: null },
+      ]);
     }
     get width(): number {
-      return this._pixels || this._frame ? this._width : 0;
+      const slot = bitmapOf(this);
+      return slot.pixels || slot.frame ? slot.width : 0;
     }
     get height(): number {
-      return this._pixels || this._frame ? this._height : 0;
+      const slot = bitmapOf(this);
+      return slot.pixels || slot.frame ? slot.height : 0;
     }
     close(): void {
       detachBitmap(this);
@@ -24041,9 +24159,10 @@ export function installDom(
     data: Uint8ClampedArray,
   ): Any => {
     const bitmap = new ImageBitmap(CANVAS_KEY);
-    bitmap._width = width;
-    bitmap._height = height;
-    bitmap._data = data;
+    const slot = bitmapOf(bitmap);
+    slot.width = width;
+    slot.height = height;
+    slot.pixels = data;
     return bitmap;
   };
   /** A bitmap of a frame a WebGL context kept (`frame-store.ts`). */
@@ -24054,18 +24173,20 @@ export function installDom(
     id: number,
   ): Any => {
     const bitmap = new ImageBitmap(CANVAS_KEY);
-    bitmap._width = width;
-    bitmap._height = height;
-    bitmap._frame = { ctx, id };
+    const slot = bitmapOf(bitmap);
+    slot.width = width;
+    slot.height = height;
+    slot.frame = { ctx, id };
     return bitmap;
   };
   const detachBitmap = (bitmap: Any): void => {
-    const frame = bitmap._frame;
+    const slot = bitmapOf(bitmap);
+    const frame = slot.frame;
     if (frame) call('glDiscard', frame.ctx, frame.id);
-    bitmap._pixels = null;
-    bitmap._frame = null;
-    bitmap._width = 0;
-    bitmap._height = 0;
+    slot.pixels = null;
+    slot.frame = null;
+    slot.width = 0;
+    slot.height = 0;
   };
   /**
    * A bitmap's frame given to the canvas it is moved to, as the frame and not
@@ -24074,16 +24195,12 @@ export function installDom(
    * pixels, or the canvas is shown nowhere, which take them as ever.
    */
   const handOverFrame = (canvas: Any, bitmap: Any): boolean => {
-    const frame = bitmap._frame;
+    const slot = bitmapOf(bitmap);
+    const frame = slot.frame;
     if (!frame || !canvasShown(canvas)) return false;
-    const size = [
-      bitmap._width,
-      bitmap._height,
-      0,
-      0,
-      bitmap._width,
-      bitmap._height,
-    ].join(',');
+    const size = [slot.width, slot.height, 0, 0, slot.width, slot.height].join(
+      ',',
+    );
     const route = canvas instanceof OffscreenCanvas ? canvas._route : null;
     if (route) {
       // a thread with a GPU of its own moves the pixels to the page process
@@ -24097,7 +24214,7 @@ export function installDom(
         canvas instanceof OffscreenCanvas ? canvas._placeholder : canvas;
       call('canvasPutFrame', idOf(shownIn), size, frame.id);
     }
-    bitmap._frame = null;
+    slot.frame = null;
     return true;
   };
 
@@ -24119,19 +24236,23 @@ export function installDom(
         ? 'OffscreenCanvasRenderingContext2D'
         : 'CanvasRenderingContext2D'
     }'`;
-    if (source instanceof HTMLImageElement) {
+    if (
+      source instanceof HTMLImageElement ||
+      source instanceof SVGImageElement
+    ) {
       if (call('image', source._id, 'complete') !== true) return false;
       if (call('image', source._id, 'available') === true) {
-        return !!source.naturalWidth && !!source.naturalHeight;
+        return (
+          !!call('image', source._id, 'width') &&
+          !!call('image', source._id, 'height')
+        );
       }
-      if (!str(source.getAttribute('src') ?? '').trim()) return false;
+      if (!imageAddress(source)) return false;
       throw new DOMException(
-        `${where}: The HTMLImageElement provided is in the 'broken' state.`,
+        `${where}: The ${source instanceof SVGImageElement ? 'SVGImageElement' : 'HTMLImageElement'} provided is in the 'broken' state.`,
         'InvalidStateError',
       );
     }
-    // an SVG `<image>`'s picture is nothing this realm is told of
-    if (source instanceof SVGImageElement) return false;
     if (source instanceof HTMLVideoElement) return source.readyState >= 2;
     if (
       source instanceof HTMLCanvasElement ||
@@ -24258,16 +24379,17 @@ export function installDom(
     }'`;
     let from: { data: Uint8ClampedArray; width: number; height: number };
     if (source instanceof ImageBitmap) {
-      if (!source._data) {
+      const data = bitmapData(source);
+      if (!data) {
         throw new DOMException(
           `${where}: The image source is detached.`,
           'InvalidStateError',
         );
       }
       from = {
-        data: source._data,
-        width: source._width,
-        height: source._height,
+        data,
+        width: bitmapOf(source).width,
+        height: bitmapOf(source).height,
       };
     } else if (
       source instanceof HTMLCanvasElement ||
@@ -24280,19 +24402,23 @@ export function installDom(
         );
       }
       from = canvasBitmap(source);
-    } else if (source instanceof HTMLImageElement) {
-      // what the host decoded; one still on its way, or with no address,
-      // draws nothing, and one whose address came to nothing throws
-      // (HTML 4.12.5.1.14, "check the usability of the image argument")
+    } else if (
+      source instanceof HTMLImageElement ||
+      source instanceof SVGImageElement
+    ) {
+      // what the host decoded, an `<img>`'s or an SVG `<image>`'s alike; one
+      // still on its way, or with no address, draws nothing, and one whose
+      // address came to nothing throws (HTML 4.12.5.1.14, "check the
+      // usability of the image argument")
       if (call('image', source._id, 'complete') !== true) return null;
       const pixels = imageElementPixels(source);
       if (pixels) {
         from = pixels;
       } else {
         if (call('image', source._id, 'available') === true) return null;
-        if (!str(source.getAttribute('src') ?? '').trim()) return null;
+        if (!imageAddress(source)) return null;
         throw new DOMException(
-          `${where}: The HTMLImageElement provided is in the 'broken' state.`,
+          `${where}: The ${source instanceof SVGImageElement ? 'SVGImageElement' : 'HTMLImageElement'} provided is in the 'broken' state.`,
           'InvalidStateError',
         );
       }
@@ -24359,18 +24485,22 @@ export function installDom(
           `${where}: parameter 1 is not of type 'ImageBitmap'.`,
         );
       }
-      if (bitmap && !(bitmap._pixels || bitmap._frame)) {
+      const slot = bitmap ? bitmapOf(bitmap) : null;
+      if (slot && !(slot.pixels || slot.frame)) {
         throw new DOMException(
           `${where}: The input ImageBitmap has been detached`,
           'InvalidStateError',
         );
       }
       const state = canvasState(this._canvas);
+      // the canvas is as clean as the bitmap it shows (HTML 4.12.5.2, "set
+      // an ImageBitmap"), and clean again once it shows none
+      state.tainted = !!slot?.tainted;
       if (bitmap && handOverFrame(this._canvas, bitmap)) {
         // the canvas has the frame now: what this realm keeps of its
         // bitmap is the size, and no pixels are made for it
-        state.width = bitmap._width;
-        state.height = bitmap._height;
+        state.width = slot!.width;
+        state.height = slot!.height;
         if (state.data.length !== state.width * state.height * 4) {
           state.data = new Uint8ClampedArray(state.width * state.height * 4);
         }
@@ -24378,9 +24508,9 @@ export function installDom(
         return;
       }
       if (bitmap) {
-        state.width = bitmap._width;
-        state.height = bitmap._height;
-        state.data = bitmap._data;
+        state.width = slot!.width;
+        state.height = slot!.height;
+        state.data = bitmapData(bitmap)!;
         detachBitmap(bitmap);
       } else {
         // none: transparent, at the canvas's size
@@ -24524,11 +24654,6 @@ export function installDom(
    */
   const contextSettings = (options: Any): Any => {
     if (options === undefined || options === null) return DEFAULT_SETTINGS;
-    if (typeof options !== 'object' && typeof options !== 'function') {
-      throw new TypeError(
-        "Failed to execute 'getContext': The provided value is not of type 'CanvasRenderingContext2DSettings'.",
-      );
-    }
     const out: Any = { ...DEFAULT_SETTINGS };
     const alpha = options.alpha;
     if (alpha !== undefined) out.alpha = !!alpha;
@@ -24557,6 +24682,12 @@ export function installDom(
    *  kind once the canvas has one (HTML 4.12.5): a 2d context, a
    *  `bitmaprenderer` one, or a WebGL one (`webgl.ts`). */
   const contextFor = (canvas: Any, kind: string, options: Any): Any => {
+    // options that are no object are none (HTML 4.12.5, getContext's first
+    // step, and OffscreenCanvas's): `getContext('2d', 123)` is a context
+    // with the default settings, not a dictionary that failed to convert
+    if (typeof options !== 'object' && typeof options !== 'function') {
+      options = null;
+    }
     const state = canvasState(canvas);
     if (state.context) return state.kind === kind ? state.context : null;
     const settings = kind === '2d' ? contextSettings(options) : null;
@@ -24742,7 +24873,7 @@ export function installDom(
             state.height,
             glRead ? new Uint8ClampedArray(glRead.data) : state.data,
           );
-      bitmap._tainted = !!state.tainted;
+      bitmapOf(bitmap).tainted = !!state.tainted;
       if (!isGl) {
         state.data = new Uint8ClampedArray(state.width * state.height * 4);
       }
@@ -25056,7 +25187,7 @@ export function installDom(
           setTimer(
             () => {
               const bitmap = makeBitmap(cut.width, cut.height, cut.data);
-              bitmap._tainted = !originClean(image);
+              bitmapOf(bitmap).tainted = !originClean(image);
               resolve(bitmap);
             },
             0,
@@ -25109,13 +25240,14 @@ export function installDom(
         return made(image);
       }
       if (image instanceof ImageBitmap) {
-        if (!image._data) {
+        const data = bitmapData(image);
+        if (!data) {
           throw unusable('The image source is detached.');
         }
         return made({
-          data: image._data,
-          width: image._width,
-          height: image._height,
+          data,
+          width: bitmapOf(image).width,
+          height: bitmapOf(image).height,
         });
       }
       if (
@@ -25135,11 +25267,17 @@ export function installDom(
       }
       if (
         image instanceof HTMLImageElement ||
+        image instanceof SVGImageElement ||
         image instanceof HTMLVideoElement
       ) {
         const video = image instanceof HTMLVideoElement;
-        const width = video ? image.videoWidth : image.naturalWidth;
-        const height = video ? image.videoHeight : image.naturalHeight;
+        // an SVG `<image>`'s natural size is the host's, as an `<img>`'s
+        const width = video
+          ? image.videoWidth
+          : Number(call('image', image._id, 'width')) || 0;
+        const height = video
+          ? image.videoHeight
+          : Number(call('image', image._id, 'height')) || 0;
         if (!width || !height) {
           throw unusable(
             video
@@ -25199,14 +25337,17 @@ export function installDom(
     let from: { data: Uint8ClampedArray; width: number; height: number };
     let opaque = false;
     let timestamp: number | undefined;
-    if (source instanceof ImageBitmap) {
-      if (!source._data) throw unusable('The image source is detached.');
-      if (source._tainted) throw insecure();
-      from = {
-        data: source._data,
-        width: source._width,
-        height: source._height,
-      };
+    // a bitmap is known by its slot, which no page can make, and not by
+    // `instanceof`, which it can
+    const bitmap =
+      source && typeof source === 'object'
+        ? reflectApply(slotGet, bitmapSlots, [source])
+        : undefined;
+    if (bitmap) {
+      const data = bitmapData(source);
+      if (!data) throw unusable('The image source is detached.');
+      if (bitmapOf(source).tainted) throw insecure();
+      from = { data, width: bitmap.width, height: bitmap.height };
     } else if (
       source instanceof HTMLCanvasElement ||
       source instanceof OffscreenCanvas
@@ -31835,7 +31976,7 @@ export function installDom(
           : '';
       if (role && !isDisabled(owner)) {
         const form = owner.form;
-        if (form && role === 'reset') form.reset();
+        if (form && role === 'reset') form._resetForm();
         else if (form && role !== 'button') {
           if (form.noValidate || owner.hasAttribute('formnovalidate')) {
             if (!firingSubmission.has(form)) {
@@ -33072,6 +33213,19 @@ export function installDom(
     get plugins(): Any {
       return this.embeds;
     }
+    /** Its HTML `<a>` elements with a `name` (HTML 16, obsolete features),
+     *  which every engine has. */
+    get anchors(): Any {
+      return heldList(this, 'anchors', () =>
+        liveCollection(
+          () =>
+            wrapAll(call('query', this._id, 'a[name]', true)).filter(
+              (el) => el.namespaceURI === HTML_NS,
+            ),
+          true,
+        ),
+      );
+    }
     /** Always empty (HTML 16, obsolete features). */
     get applets(): Any {
       return heldList(this, 'applets', () => liveCollection(() => []));
@@ -33261,14 +33415,19 @@ export function installDom(
       const given = registryGiven(options, own, 'createElementNS');
       const registry = given === undefined ? own : given;
       const is = isOption(options);
-      if (
-        ns === HTML_NS &&
-        prefix === null &&
-        constructsWith(registry) &&
-        customElementsDefined
-      ) {
+      if (ns === HTML_NS && constructsWith(registry) && customElementsDefined) {
         const made = createCustom(local, is, registry, this);
-        if (made) return made;
+        if (made) {
+          // its prefix given once its constructor has returned, so the
+          // constructor sees none (DOM 4.9, "create an element", 6.1.3.9)
+          const state = prefix !== null ? nodeStateOf(made) : undefined;
+          if (state) {
+            call('setPrefix', state.id, prefix);
+            state.name = qualified;
+            state.ns = HTML_NS;
+          }
+          return made;
+        }
       }
       const el = wrap(
         Number(call('create', 'element', qualified, this._id, ns ?? '~')),
@@ -33457,6 +33616,7 @@ export function installDom(
      *  the document — it is refused. */
     write(...parts: Any[]): void {
       notXml(this, 'write');
+      refuseMarkupInsertion(this, 'write');
       // each part a TrustedHTML's string, or all of them together held to
       // Trusted Types as one (HTML 8.4.3, "document write steps")
       const text =
@@ -33559,6 +33719,7 @@ export function installDom(
         return win.open(args[0], args[1], args[2]);
       }
       notXml(this, 'open');
+      refuseMarkupInsertion(this, 'open');
       // of the origin of the code that called it, which a document of one
       // origin-domain need not be (HTML 8.4.2, whatwg/html#2282)
       if (call('openAllowed', this._id) === false) {
@@ -33612,6 +33773,7 @@ export function installDom(
     }
     close(): void {
       notXml(this, 'close');
+      refuseMarkupInsertion(this, 'close');
       if (this === document && WINDOWS?.blank()) {
         WINDOWS.wrote(this);
         return;
@@ -37647,10 +37809,134 @@ export function installDom(
     Object.defineProperty(URLPattern.prototype, name, { enumerable: true });
   }
 
+  /** A value as Web IDL's `USVString` converts it (3.2.12), which a symbol
+   *  is not: a `TypeError`, as `ToString` throws. */
+  const usvOf = (v: Any, what: string): string => {
+    if (typeof v === 'symbol') {
+      throw new TypeError(
+        `Failed to ${what}: Cannot convert a Symbol value to a string`,
+      );
+    }
+    return usv(v);
+  };
+  /** What an operation or a constructor is called with, held to its
+   *  required count (Web IDL 3.7.6). */
+  const argumentsAtLeast = (given: number, n: number, what: string): void => {
+    if (given < n) {
+      throw new TypeError(
+        `Failed to ${what}: ${n} argument${n > 1 ? 's' : ''} required, but only ${given} present.`,
+      );
+    }
+  };
+  /** The bytes of `application/x-www-form-urlencoded` as name-value pairs
+   *  (URL Standard 5.1): split on `&`, a `+` a space, each percent-decoded
+   *  as bytes and decoded as UTF-8 with replacement and no BOM taken off. */
+  const formParse = (bytes: Uint8Array): [string, string][] => {
+    const out: [string, string][] = [];
+    const decoder = new TextDecoder('utf-8', { ignoreBOM: true });
+    const decoded = (from: number, to: number): string => {
+      const part = new Uint8Array(to - from);
+      let n = 0;
+      for (let i = from; i < to; i += 1) {
+        const b = bytes[i];
+        if (b === 0x2b) {
+          part[n++] = 0x20;
+        } else if (b === 0x25) {
+          const hex = (c: number): number =>
+            c >= 0x30 && c <= 0x39
+              ? c - 0x30
+              : c >= 0x41 && c <= 0x46
+                ? c - 0x37
+                : c >= 0x61 && c <= 0x66
+                  ? c - 0x57
+                  : -1;
+          const hi = i + 1 < to ? hex(bytes[i + 1]) : -1;
+          const lo = i + 2 < to ? hex(bytes[i + 2]) : -1;
+          if (hi < 0 || lo < 0) {
+            part[n++] = b;
+          } else {
+            part[n++] = hi * 16 + lo;
+            i += 2;
+          }
+        } else {
+          part[n++] = b;
+        }
+      }
+      return decoder.decode(part.subarray(0, n));
+    };
+    let at = 0;
+    while (at <= bytes.length) {
+      let end = bytes.indexOf(0x26, at);
+      if (end < 0) end = bytes.length;
+      if (end > at) {
+        let eq = bytes.indexOf(0x3d, at);
+        if (eq < 0 || eq > end) eq = end;
+        out.push([decoded(at, eq), eq < end ? decoded(eq + 1, end) : '']);
+      }
+      at = end + 1;
+    }
+    return out;
+  };
+  /** A name or a value as `application/x-www-form-urlencoded` writes it
+   *  (URL Standard 5.2): UTF-8, a space a `+`, and every byte but ASCII
+   *  letters, digits and `*-._` percent-encoded. */
+  const formEncode = (s: string): string => {
+    const bytes = utf8Bytes(s);
+    let out = '';
+    for (let i = 0; i < bytes.length; i += 1) {
+      const b = bytes[i];
+      if (
+        (b >= 0x30 && b <= 0x39) ||
+        (b >= 0x41 && b <= 0x5a) ||
+        (b >= 0x61 && b <= 0x7a) ||
+        b === 0x2a ||
+        b === 0x2d ||
+        b === 0x2e ||
+        b === 0x5f
+      ) {
+        out += String.fromCharCode(b);
+      } else if (b === 0x20) {
+        out += '+';
+      } else {
+        out += `%${b < 16 ? '0' : ''}${b.toString(16).toUpperCase()}`;
+      }
+    }
+    return out;
+  };
+  /** Name-value pairs as `application/x-www-form-urlencoded`. */
+  const formSerialize = (list: [string, string][]): string =>
+    list.map(([k, v]) => `${formEncode(k)}=${formEncode(v)}`).join('&');
+
+  /** Each `URL`'s record (URL Standard 6.1): its serialization, and its
+   *  query object, made the first time `searchParams` is read and the
+   *  same object after it. */
+  const URL_RECORDS = new WeakMap<object, { href: string; query: Any }>();
+  const urlRecord = (self: Any): { href: string; query: Any } => {
+    const record = URL_RECORDS.get(self);
+    if (!record) throw new TypeError('Illegal invocation');
+    return record;
+  };
+  /** A URL parsed by the host, which has the standard, or null. */
+  const parsedUrl = (url: string, base: string | undefined): string | null => {
+    const json = call('url', url, base === undefined ? '' : base);
+    return typeof json === 'string' && json ? JSON.parse(json).href : null;
+  };
+  /** A query object's list made again from its URL's query, as the `href`
+   *  and `search` setters set it (URL Standard 6.1). */
+  const requery = (record: { href: string; query: Any }): void => {
+    if (!record.query) return;
+    const search = str(urlParts(record.href)?.search ?? '');
+    paramsRecord(record.query).list = formParse(
+      utf8Bytes(search.startsWith('?') ? search.slice(1) : search),
+    );
+  };
+
   /** `URL` (WHATWG URL), its parsing the host's, which has the standard. */
   class URL {
     // its parts, on the prototype below
     declare protocol: string;
+    declare username: string;
+    declare password: string;
     declare host: string;
     declare hostname: string;
     declare port: string;
@@ -37658,29 +37944,39 @@ export function installDom(
     declare search: string;
     declare hash: string;
     declare origin: string;
-    _href = '';
-    constructor(url: Any, base?: Any) {
-      const json = call('url', str(url), base === undefined ? '' : str(base));
-      if (typeof json !== 'string' || !json) {
-        throw new TypeError(`Failed to construct 'URL': Invalid URL`);
+    constructor(url: Any, ...rest: Any[]) {
+      const what = "construct 'URL'";
+      argumentsAtLeast(arguments.length, 1, what);
+      const base = rest[0] === undefined ? undefined : usvOf(rest[0], what);
+      const href = parsedUrl(usvOf(url, what), base);
+      if (href === null) {
+        throw new TypeError(`Failed to ${what}: Invalid URL`);
       }
-      this._href = JSON.parse(json).href;
+      URL_RECORDS.set(this, { href, query: null });
     }
-    static canParse(url: Any, base?: Any): boolean {
-      return !!call('url', str(url), base === undefined ? '' : str(base));
+    static canParse(url: Any, ...rest: Any[]): boolean {
+      const what = "execute 'canParse' on 'URL'";
+      argumentsAtLeast(arguments.length, 1, what);
+      const base = rest[0] === undefined ? undefined : usvOf(rest[0], what);
+      return parsedUrl(usvOf(url, what), base) !== null;
     }
     /** The URL, or null where there is none: the constructor, which does
      *  not throw (URL Standard, 6.1). */
-    static parse(url: Any, base?: Any): Any {
-      const json = call('url', str(url), base === undefined ? '' : str(base));
-      if (typeof json !== 'string' || !json) return null;
-      const parsed = Object.create(URL.prototype);
-      parsed._href = JSON.parse(json).href;
-      return parsed;
+    static parse(url: Any, ...rest: Any[]): Any {
+      const what = "execute 'parse' on 'URL'";
+      argumentsAtLeast(arguments.length, 1, what);
+      const base = rest[0] === undefined ? undefined : usvOf(rest[0], what);
+      const href = parsedUrl(usvOf(url, what), base);
+      return href === null ? null : new URL(href);
     }
     /** A URL for a blob, this realm's (W3C File API 8.3), or for a
      *  `MediaSource` (MSE 7), which only a media element can read. */
     static createObjectURL(blob: Any): string {
+      argumentsAtLeast(
+        arguments.length,
+        1,
+        "execute 'createObjectURL' on 'URL'",
+      );
       const source = MSE.isSource(blob);
       if (!source && !(blob instanceof Blob)) {
         throw new TypeError(
@@ -37694,128 +37990,400 @@ export function installDom(
       return url;
     }
     static revokeObjectURL(url: Any): void {
+      argumentsAtLeast(
+        arguments.length,
+        1,
+        "execute 'revokeObjectURL' on 'URL'",
+      );
       blobUrls.delete(str(url));
       mediaSourceUrls.delete(str(url));
     }
     get href(): string {
-      return this._href;
+      return urlRecord(this).href;
     }
     set href(v: Any) {
-      this._href = new URL(v).href;
+      const record = urlRecord(this);
+      const href = parsedUrl(
+        usvOf(v, "set the 'href' property on 'URL'"),
+        undefined,
+      );
+      if (href === null) {
+        throw new TypeError(
+          "Failed to set the 'href' property on 'URL': Invalid URL",
+        );
+      }
+      record.href = href;
+      requery(record);
     }
     get searchParams(): Any {
-      const params = new URLSearchParams(this.search);
-      params._url = this;
-      return params;
+      const record = urlRecord(this);
+      if (!record.query) {
+        const search = str(urlParts(record.href)?.search ?? '');
+        record.query = new URLSearchParams(search);
+        paramsRecord(record.query).url = this;
+      }
+      return record.query;
     }
     toString(): string {
-      return this._href;
+      return urlRecord(this).href;
     }
     toJSON(): string {
-      return this._href;
+      return urlRecord(this).href;
     }
   }
   for (const part of URL_PARTS) {
+    const readonly = part === 'origin';
     Object.defineProperty(URL.prototype, part, {
       get(this: Any): string {
-        return urlParts(this._href)?.[part] ?? '';
+        return str(urlParts(urlRecord(this).href)?.[part] ?? '');
       },
-      set(this: Any, v: Any) {
-        const json = call('setUrl', this._href, part, str(v));
-        if (typeof json === 'string' && json)
-          this._href = JSON.parse(json).href;
-      },
+      set: readonly
+        ? undefined
+        : function (this: Any, v: Any): void {
+            const record = urlRecord(this);
+            const json = call(
+              'setUrl',
+              record.href,
+              part,
+              usvOf(v, `set the '${part}' property on 'URL'`),
+            );
+            if (typeof json === 'string' && json) {
+              record.href = JSON.parse(json).href;
+              if (part === 'search') requery(record);
+            }
+          },
       configurable: true,
     });
   }
+  // the attributes and operations as Web IDL has them: in the order the IDL
+  // writes them, enumerable, each getter and setter named
+  for (const part of [
+    'href',
+    'origin',
+    'protocol',
+    'username',
+    'password',
+    'host',
+    'hostname',
+    'port',
+    'pathname',
+    'search',
+    'searchParams',
+    'hash',
+  ]) {
+    const d = Object.getOwnPropertyDescriptor(URL.prototype, part)!;
+    if (d.get) Object.defineProperty(d.get, 'name', { value: `get ${part}` });
+    if (d.set) Object.defineProperty(d.set, 'name', { value: `set ${part}` });
+    delete (URL.prototype as Any)[part];
+    Object.defineProperty(URL.prototype, part, { ...d, enumerable: true });
+  }
+  for (const [on, name, length] of [
+    [URL.prototype, 'toString', 0],
+    [URL.prototype, 'toJSON', 0],
+    [URL, 'canParse', 1],
+    [URL, 'parse', 1],
+    [URL, 'createObjectURL', 1],
+    [URL, 'revokeObjectURL', 1],
+  ] as Array<[Any, string, number]>) {
+    const d = Object.getOwnPropertyDescriptor(on, name)!;
+    Object.defineProperty(d.value, 'length', { value: length });
+    Object.defineProperty(on, name, { ...d, enumerable: true });
+  }
+  Object.defineProperty(URL, 'length', { value: 1 });
+
+  /** Each `URLSearchParams`'s record (URL Standard 6.2): its list, and the
+   *  URL it is the query object of, where it is one. */
+  const PARAMS = new WeakMap<object, { list: [string, string][]; url: Any }>();
+  const paramsRecord = (
+    self: Any,
+    what = "execute on 'URLSearchParams'",
+  ): { list: [string, string][]; url: Any } => {
+    const record = PARAMS.get(self);
+    if (!record) throw new TypeError(`Failed to ${what}: Illegal invocation`);
+    return record;
+  };
+  /** URL Standard 6.2, "update": the list written into the URL's query, or
+   *  no query where it is empty. */
+  const paramsUpdate = (record: { list: [string, string][]; url: Any }) => {
+    if (!record.url) return;
+    const query = formSerialize(record.list);
+    const owner = urlRecord(record.url);
+    const json = call('setUrl', owner.href, 'search', query);
+    if (typeof json === 'string' && json) owner.href = JSON.parse(json).href;
+  };
 
   class URLSearchParams {
-    _list: [string, string][] = [];
-    _url: Any = null;
     constructor(init: Any = '') {
-      if (typeof init === 'string') {
-        for (const part of init.replace(/^\?/, '').split('&')) {
-          if (!part) continue;
-          const eq = part.indexOf('=');
-          const name = eq < 0 ? part : part.slice(0, eq);
-          const value = eq < 0 ? '' : part.slice(eq + 1);
-          this._list.push([decode(name), decode(value)]);
+      const what = "construct 'URLSearchParams'";
+      const record: { list: [string, string][]; url: Any } = {
+        list: [],
+        url: null,
+      };
+      if (
+        init !== null &&
+        (typeof init === 'object' || typeof init === 'function')
+      ) {
+        const method = init[Symbol.iterator];
+        if (method !== undefined && method !== null) {
+          // a sequence of sequences, each of two strings (Web IDL 3.2.22)
+          if (typeof method !== 'function') {
+            throw new TypeError(
+              `Failed to ${what}: The object must have a callable @@iterator property.`,
+            );
+          }
+          const outer = reflectApply(method, init, []);
+          for (;;) {
+            const step = outer.next();
+            if (step.done) break;
+            const pair = step.value;
+            if (
+              pair === null ||
+              (typeof pair !== 'object' && typeof pair !== 'function')
+            ) {
+              throw new TypeError(
+                `Failed to ${what}: The provided value cannot be converted to a sequence.`,
+              );
+            }
+            const inner = pair[Symbol.iterator];
+            if (typeof inner !== 'function') {
+              throw new TypeError(
+                `Failed to ${what}: The object must have a callable @@iterator property.`,
+              );
+            }
+            const items: string[] = [];
+            const it = reflectApply(inner, pair, []);
+            for (;;) {
+              const got = it.next();
+              if (got.done) break;
+              items.push(usvOf(got.value, what));
+            }
+            if (items.length !== 2) {
+              throw new TypeError(
+                `Failed to ${what}: Sequence initializer must only contain pair elements`,
+              );
+            }
+            record.list.push([items[0], items[1]]);
+          }
+        } else {
+          // a record (Web IDL 3.2.25): own enumerable keys, in order, a key
+          // given again keeping its first place and its last value
+          const at = new NativeMap<string, number>();
+          for (const key of Reflect.ownKeys(init)) {
+            const d = Reflect.getOwnPropertyDescriptor(init, key);
+            if (!d || !d.enumerable) continue;
+            const name = usvOf(key, what);
+            const value = usvOf(init[key], what);
+            const i = Map.prototype.get.call(at, name);
+            if (i === undefined) {
+              Map.prototype.set.call(at, name, record.list.length);
+              record.list.push([name, value]);
+            } else {
+              record.list[i][1] = value;
+            }
+          }
         }
-      } else if (init && typeof init[Symbol.iterator] === 'function') {
-        for (const [k, v] of init) this._list.push([str(k), str(v)]);
-      } else if (init && typeof init === 'object') {
-        for (const k of Object.keys(init)) this._list.push([k, str(init[k])]);
+      } else {
+        const text = usvOf(init, what);
+        record.list = formParse(
+          utf8Bytes(text.startsWith('?') ? text.slice(1) : text),
+        );
       }
-    }
-    _update(): void {
-      if (this._url) this._url.search = this.toString();
+      PARAMS.set(this, record);
     }
     get size(): number {
-      return this._list.length;
+      return paramsRecord(this).list.length;
     }
-    append(k: Any, v: Any): void {
-      this._list.push([str(k), str(v)]);
-      this._update();
+    append(name: Any, value: Any): void {
+      const what = "execute 'append' on 'URLSearchParams'";
+      const record = paramsRecord(this, what);
+      argumentsAtLeast(arguments.length, 2, what);
+      record.list.push([usvOf(name, what), usvOf(value, what)]);
+      paramsUpdate(record);
     }
-    delete(k: Any): void {
-      this._list = this._list.filter(([n]) => n !== str(k));
-      this._update();
+    delete(name: Any, value?: Any): void {
+      const what = "execute 'delete' on 'URLSearchParams'";
+      const record = paramsRecord(this, what);
+      argumentsAtLeast(arguments.length, 1, what);
+      const n = usvOf(name, what);
+      const v = value === undefined ? undefined : usvOf(value, what);
+      record.list = record.list.filter(
+        ([k, x]) => k !== n || (v !== undefined && x !== v),
+      );
+      paramsUpdate(record);
     }
-    get(k: Any): string | null {
-      return this._list.find(([n]) => n === str(k))?.[1] ?? null;
+    get(name: Any): string | null {
+      const what = "execute 'get' on 'URLSearchParams'";
+      const record = paramsRecord(this, what);
+      argumentsAtLeast(arguments.length, 1, what);
+      const n = usvOf(name, what);
+      for (const [k, v] of record.list) if (k === n) return v;
+      return null;
     }
-    getAll(k: Any): string[] {
-      return this._list.filter(([n]) => n === str(k)).map(([, v]) => v);
+    getAll(name: Any): string[] {
+      const what = "execute 'getAll' on 'URLSearchParams'";
+      const record = paramsRecord(this, what);
+      argumentsAtLeast(arguments.length, 1, what);
+      const n = usvOf(name, what);
+      const out: string[] = [];
+      for (const [k, v] of record.list) if (k === n) out.push(v);
+      return out;
     }
-    has(k: Any): boolean {
-      return this._list.some(([n]) => n === str(k));
-    }
-    set(k: Any, v: Any): void {
-      const at = this._list.findIndex(([n]) => n === str(k));
-      if (at < 0) this._list.push([str(k), str(v)]);
-      else {
-        this._list[at] = [str(k), str(v)];
-        this._list = this._list.filter(([n], i) => i <= at || n !== str(k));
+    has(name: Any, value?: Any): boolean {
+      const what = "execute 'has' on 'URLSearchParams'";
+      const record = paramsRecord(this, what);
+      argumentsAtLeast(arguments.length, 1, what);
+      const n = usvOf(name, what);
+      const v = value === undefined ? undefined : usvOf(value, what);
+      for (const [k, x] of record.list) {
+        if (k === n && (v === undefined || x === v)) return true;
       }
-      this._update();
+      return false;
+    }
+    set(name: Any, value: Any): void {
+      const what = "execute 'set' on 'URLSearchParams'";
+      const record = paramsRecord(this, what);
+      argumentsAtLeast(arguments.length, 2, what);
+      const n = usvOf(name, what);
+      const v = usvOf(value, what);
+      const at = record.list.findIndex(([k]) => k === n);
+      if (at < 0) record.list.push([n, v]);
+      else {
+        record.list[at] = [n, v];
+        record.list = record.list.filter(([k], i) => i <= at || k !== n);
+      }
+      paramsUpdate(record);
     }
     sort(): void {
-      this._list.sort(([a], [b]) => (a < b ? -1 : a > b ? 1 : 0));
-      this._update();
+      const record = paramsRecord(this, "execute 'sort' on 'URLSearchParams'");
+      // stable, by the names' code units
+      record.list = record.list
+        .map((pair, i) => [pair, i] as [[string, string], number])
+        .sort(([[a], i], [[b], j]) => (a < b ? -1 : a > b ? 1 : i - j))
+        .map(([pair]) => pair);
+      paramsUpdate(record);
     }
-    forEach(fn: Any, self?: Any): void {
-      for (const [k, v] of this._list) fn.call(self, v, k, this);
+    /** Web IDL 3.7.10.2: the list as it stands at each step. */
+    forEach(callback: Any, thisArg?: Any): void {
+      const what = "execute 'forEach' on 'URLSearchParams'";
+      const record = paramsRecord(this, what);
+      argumentsAtLeast(arguments.length, 1, what);
+      if (typeof callback !== 'function') {
+        throw new TypeError(
+          `Failed to ${what}: The callback provided as parameter 1 is not a function.`,
+        );
+      }
+      for (let i = 0; i < record.list.length; i += 1) {
+        const [k, v] = record.list[i];
+        reflectApply(callback, thisArg, [v, k, this]);
+      }
     }
     keys(): Any {
-      return this._list.map(([k]) => k)[Symbol.iterator]();
+      paramsRecord(this, "execute 'keys' on 'URLSearchParams'");
+      return paramsIterator(this, 'key');
     }
     values(): Any {
-      return this._list.map(([, v]) => v)[Symbol.iterator]();
+      paramsRecord(this, "execute 'values' on 'URLSearchParams'");
+      return paramsIterator(this, 'value');
     }
     entries(): Any {
-      return this._list.map(([k, v]) => [k, v])[Symbol.iterator]();
-    }
-    [Symbol.iterator](): Any {
-      return this.entries();
+      paramsRecord(this, "execute 'entries' on 'URLSearchParams'");
+      return paramsIterator(this, 'key+value');
     }
     toString(): string {
-      return this._list.map(([k, v]) => `${encode(k)}=${encode(v)}`).join('&');
+      return formSerialize(
+        paramsRecord(this, "execute 'toString' on 'URLSearchParams'").list,
+      );
     }
   }
-  const decode = (s: string): string => {
-    try {
-      return decodeURIComponent(s.replace(/\+/g, ' '));
-    } catch {
-      return s;
-    }
+  /** A pair iterator (Web IDL 3.7.10.1): an index into the list as it
+   *  stands at each step, so a pair added or taken out while iterating is
+   *  met or passed over. */
+  const URLSearchParamsIterator = Object.create(
+    Object.getPrototypeOf(Object.getPrototypeOf([][Symbol.iterator]())),
+  );
+  const PARAMS_ITERATION = new WeakMap<
+    object,
+    { target: Any; kind: string; index: number }
+  >();
+  Object.defineProperty(URLSearchParamsIterator, 'next', {
+    value: function next(this: Any): Any {
+      const state = PARAMS_ITERATION.get(this);
+      if (!state) {
+        throw new TypeError(
+          "Failed to execute 'next' on 'URLSearchParams Iterator': Illegal invocation",
+        );
+      }
+      const list = paramsRecord(state.target).list;
+      if (state.index >= list.length) return { value: undefined, done: true };
+      const [name, value] = list[state.index];
+      state.index += 1;
+      return {
+        value:
+          state.kind === 'key'
+            ? name
+            : state.kind === 'value'
+              ? value
+              : [name, value],
+        done: false,
+      };
+    },
+    writable: true,
+    enumerable: true,
+    configurable: true,
+  });
+  Object.defineProperty(URLSearchParamsIterator, Symbol.toStringTag, {
+    value: 'URLSearchParams Iterator',
+    configurable: true,
+  });
+  const paramsIterator = (target: Any, kind: string): Any => {
+    const it = Object.create(URLSearchParamsIterator);
+    PARAMS_ITERATION.set(it, { target, kind, index: 0 });
+    return it;
   };
-  const encode = (s: string): string =>
-    encodeURIComponent(s)
-      .replace(/%20/g, '+')
-      .replace(
-        /[!'()~]/g,
-        (c) => `%${c.charCodeAt(0).toString(16).toUpperCase()}`,
-      );
+  // the operations enumerable, with the IDL's lengths, the size getter
+  // enumerable, and `@@iterator` the very `entries`
+  for (const [name, length] of [
+    ['append', 2],
+    ['delete', 1],
+    ['get', 1],
+    ['getAll', 1],
+    ['has', 1],
+    ['set', 2],
+    ['sort', 0],
+    ['forEach', 1],
+    ['keys', 0],
+    ['values', 0],
+    ['entries', 0],
+    ['toString', 0],
+  ] as Array<[string, number]>) {
+    const d = Object.getOwnPropertyDescriptor(URLSearchParams.prototype, name)!;
+    Object.defineProperty(d.value, 'length', { value: length });
+    Object.defineProperty(URLSearchParams.prototype, name, {
+      ...d,
+      enumerable: true,
+    });
+  }
+  {
+    const d = Object.getOwnPropertyDescriptor(
+      URLSearchParams.prototype,
+      'size',
+    )!;
+    Object.defineProperty(d.get, 'name', { value: 'get size' });
+    Object.defineProperty(URLSearchParams.prototype, 'size', {
+      ...d,
+      enumerable: true,
+    });
+  }
+  Object.defineProperty(URLSearchParams.prototype, Symbol.iterator, {
+    value: URLSearchParams.prototype.entries,
+    writable: true,
+    configurable: true,
+  });
+  Object.defineProperty(URLSearchParams.prototype, Symbol.toStringTag, {
+    value: 'URLSearchParams',
+    configurable: true,
+  });
+  Object.defineProperty(URLSearchParams, 'length', { value: 0 });
 
   /** `Headers` (Fetch 5.1), a header list: names and values in the order
    *  they were added, a name as it was first given. */
@@ -38415,9 +38983,9 @@ export function installDom(
         type: `multipart/form-data; boundary=${boundary}`,
       };
     }
-    if (init instanceof URLSearchParams) {
+    if (PARAMS.has(init)) {
       return {
-        bytes: utf8Bytes(init.toString()),
+        bytes: utf8Bytes(formSerialize(paramsRecord(init).list)),
         stream: null,
         type: 'application/x-www-form-urlencoded;charset=UTF-8',
       };
@@ -38456,8 +39024,7 @@ export function installDom(
     const essence = header.split(';')[0].trim().toLowerCase();
     const form = new FormData();
     if (essence === 'application/x-www-form-urlencoded') {
-      const text = new TextDecoder().decode(bytes);
-      for (const [k, v] of new URLSearchParams(text)) form.append(k, v);
+      for (const [k, v] of formParse(bytes)) form.append(k, v);
       return form;
     }
     const fail = () =>
@@ -42628,20 +43195,25 @@ export function installDom(
     }
     // an `ImageBitmap` is serializable, its pixels copied (HTML 8.11.2)
     if (value instanceof ImageBitmap) {
-      if (!value._data) {
+      const data = bitmapData(value);
+      if (!data) {
         throw new DOMException(
           'An ImageBitmap is detached and could not be cloned.',
           'DataCloneError',
         );
       }
       // nothing not of this origin leaves it (HTML 8.11.2)
-      if (value._tainted) {
+      if (bitmapOf(value).tainted) {
         throw new DOMException(
           'An ImageBitmap that is not origin-clean could not be cloned.',
           'DataCloneError',
         );
       }
-      out = makeBitmap(value._width, value._height, value._data.slice());
+      out = makeBitmap(
+        bitmapOf(value).width,
+        bitmapOf(value).height,
+        data.slice(),
+      );
       seen.set(value, out);
       return out;
     }
@@ -42963,6 +43535,18 @@ export function installDom(
     });
     const moving: Any[] = [];
     list.forEach((item, i) => {
+      // a stream goes as a port of a channel of its own, and one a reader
+      // or a writer holds is no transferable (Streams 6.2.9, 6.3.11, 6.4.6)
+      if (isStream(item)) {
+        if (transferLocked(item)) {
+          throw new DOMException(
+            `${Object.prototype.toString.call(item).slice(8, -1)} at index ${i} is locked and could not be transferred.`,
+            'DataCloneError',
+          );
+        }
+        moving.push(item);
+        return;
+      }
       const name =
         item instanceof MessagePort
           ? 'Port'
@@ -42990,8 +43574,28 @@ export function installDom(
           'InvalidStateError',
         );
       }
+      // nothing not of this origin leaves it (HTML 8.11.2, the transfer
+      // steps of an ImageBitmap)
+      if (item instanceof ImageBitmap && bitmapOf(item).tainted) {
+        throw new DOMException(
+          `ImageBitmap at index ${i} is not origin-clean and could not be transferred.`,
+          'DataCloneError',
+        );
+      }
       moving.push(item);
     });
+    // a transform stream's side listed with it: one of the two would find
+    // the other's pipe holding it (Streams 6.4.6)
+    for (const item of moving) {
+      if (!streamInternals.isTransformStream(item)) continue;
+      const parts = streamInternals.transformParts(item);
+      if (parts.some((part: Any) => moving.includes(part))) {
+        throw new DOMException(
+          'A TransformStream and its own readable or writable side could not be transferred together.',
+          'DataCloneError',
+        );
+      }
+    }
     return moving;
   };
   /** Whether a transferable was given up already: a buffer detached, a
@@ -43006,7 +43610,7 @@ export function installDom(
           : isTrack(item)
             ? !!mediaTransfer.detached(item)
             : item instanceof ImageBitmap
-              ? !item._data
+              ? !bitmapData(item)
               : webCodecsOf?.transferable(item)
                 ? webCodecsOf.closed(item)
                 : false;
@@ -43014,7 +43618,7 @@ export function installDom(
    *  before, found once it is (HTML 2.7.6, step 7). */
   const stillAttached = (list: Any[]): void => {
     list.forEach((item, i) => {
-      if (isDetached(item)) {
+      if (isDetached(item) || (isStream(item) && transferLocked(item))) {
         throw new DOMException(
           `Value at index ${i} is already detached.`,
           'DataCloneError',
@@ -43051,7 +43655,15 @@ export function installDom(
     // a track is made again here over a port back to where it was, which
     // serves its source once nothing has thrown
     const tracks = new Map<Any, Any>();
+    // a stream is made again here over the far end of a channel its near
+    // end is piped through, once nothing has thrown
+    const streams = new Map<Any, StreamOut>();
     const moved = moving.map((item) => {
+      if (isStream(item)) {
+        const out = streamOut(item);
+        streams.set(item, out);
+        return streamIn(out.kind, out.ports);
+      }
       if (item instanceof MessagePort) return madePort();
       if (item instanceof OffscreenCanvas) return new OffscreenCanvas(0, 0);
       if (isTrack(item)) {
@@ -43064,8 +43676,9 @@ export function installDom(
         return webCodecsOf.closed(item) ? null : webCodecsOf.clone(item);
       }
       // one closed already is refused once the message is serialized
-      return item._data
-        ? makeBitmap(item._width, item._height, item._data)
+      const data = bitmapData(item);
+      return data
+        ? makeBitmap(bitmapOf(item).width, bitmapOf(item).height, data)
         : null;
     });
     let data: Any;
@@ -43077,10 +43690,13 @@ export function installDom(
       stillAttached(list);
     } catch (error) {
       for (const out of tracks.values()) out.abort();
+      for (const out of streams.values()) out.abort();
       throw error;
     }
     moving.forEach((item, i) => {
-      if (item instanceof MessagePort) {
+      if (streams.has(item)) {
+        streams.get(item)!.commit();
+      } else if (item instanceof MessagePort) {
         moved[i]._waiting.push(...movePort(item, moved[i]));
       } else if (item instanceof OffscreenCanvas) {
         moveOffscreen(item, moved[i]);
@@ -43147,8 +43763,11 @@ export function installDom(
     try {
       made = deserializeWith(str(wrapper.d), across);
     } catch {
-      // what could not be made again is the port's `messageerror`
-      if (to instanceof MessagePort && !to._closed) {
+      // what could not be made again is the port's `messageerror`, or the
+      // transferred stream's it carries
+      if (to._crossError && !to._closed) {
+        to._crossError();
+      } else if (to instanceof MessagePort && !to._closed) {
         const ev = new MessageEvent('messageerror', {});
         ev.isTrusted = true;
         dispatch(to, ev);
@@ -43350,6 +43969,20 @@ export function installDom(
       wireOf.set(out.port, wire);
       trackWires.push(wire);
     }
+    // a stream crosses as its kind and the ports it goes as, whose wires
+    // are listed apart as a track's are: no message event lists them
+    const streamsOut = new Map<Any, { out: StreamOut; wires: string[] }>();
+    for (const item of moving) {
+      if (!isStream(item) || !transfer) continue;
+      const out = streamOut(item);
+      const wires = out.ports.map((port) => {
+        const wire = `${WIRE_REALM}.${++wireSeq}`;
+        wireOf.set(port, wire);
+        trackWires.push(wire);
+        return wire;
+      });
+      streamsOut.set(item, { out, wires });
+    }
     /** The token each canvas the value holds crossed with. */
     const tokens = new Map<Any, string>();
     const bytesOf = (b: Uint8Array): string => base64OfBytes(b);
@@ -43419,6 +44052,10 @@ export function installDom(
       }
       const wire = wireOf.get(v);
       if (wire !== undefined) return { i: index, t: 'Q', w: wire };
+      const stream = streamsOut.get(v);
+      if (stream) {
+        return { i: index, t: 'W', k: stream.out.kind, w: stream.wires };
+      }
       const track = trackOut.get(v);
       if (track) {
         return {
@@ -43439,20 +44076,27 @@ export function installDom(
         return { i: index, t: 'K', w: v._width, h: v._height, k: token };
       }
       if (v instanceof ImageBitmap) {
-        if (!v._data) {
+        const data = bitmapData(v);
+        if (!data) {
           throw new DOMException(
             'An ImageBitmap is detached and could not be cloned.',
+            'DataCloneError',
+          );
+        }
+        // nothing not of this origin leaves it (HTML 8.11.2), across a
+        // thread or a realm as much as within one
+        if (bitmapOf(v).tainted) {
+          throw new DOMException(
+            'An ImageBitmap that is not origin-clean could not be cloned.',
             'DataCloneError',
           );
         }
         return {
           i: index,
           t: 'I',
-          w: v._width,
-          h: v._height,
-          b: bytesOf(
-            new Uint8Array(v._data.buffer, v._data.byteOffset, v._data.length),
-          ),
+          w: bitmapOf(v).width,
+          h: bitmapOf(v).height,
+          b: bytesOf(new Uint8Array(data.buffer, data.byteOffset, data.length)),
         };
       }
       if (certificatesOf?.is(v)) {
@@ -43617,6 +44261,7 @@ export function installDom(
       body = walk(value);
     } catch (error) {
       for (const out of trackOut.values()) out.abort();
+      for (const { out } of streamsOut.values()) out.abort();
       throw error;
     }
     for (const out of trackOut.values()) out.commit();
@@ -43652,6 +44297,9 @@ export function installDom(
         for (const [data, ports] of queued) end._deliver(data, ports);
       });
     }
+    // and each stream is piped through the near end of its channel, whose
+    // far end is a wire's now
+    for (const { out } of streamsOut.values()) out.commit();
     const exposed = [...wireOf.values()].filter((w) => !trackWires.includes(w));
     return JSON.stringify(
       trackWires.length
@@ -43728,6 +44376,15 @@ export function installDom(
           // a port the message transferred, made as the message arrived
           out = byWire.get(str(v.w)) ?? null;
           break;
+        case 'W': {
+          // a stream it transferred, made here over the ports it went as
+          const ports = (Array.isArray(v.w) ? v.w : []).map((w: Any) =>
+            byWire.get(str(w)),
+          );
+          out =
+            ports.length && ports.every(Boolean) ? streamIn(v.k, ports) : null;
+          break;
+        }
         case 'L':
           // a blob the host keeps, read from there as it is asked for
           if (typeof v.h === 'string') {
@@ -44096,6 +44753,129 @@ export function installDom(
       this.port2._other = this.port1;
     }
   }
+  /** Two ports of this realm's, entangled, which no page holds. */
+  const portPair = (): [Any, Any] => {
+    const near = madePort();
+    const far = madePort();
+    near._other = far;
+    far._other = near;
+    return [near, far];
+  };
+  /** A message through a port of this realm's own (HTML 9.4.4, "message
+   *  port post message steps"), with nothing transferred, and none of the
+   *  page's methods asked: what a transferred stream's chunks go as. */
+  const portPost = (port: Any, message: Any): void => {
+    const other = port._other;
+    const { data, moved } = cloneMoving(message, []);
+    if (port._closed || !other || other._closed) return;
+    if (port._owner && !activeToTheTop(port._owner)) return;
+    if (!(other instanceof MessagePort)) {
+      other._deliver(data, moved);
+      return;
+    }
+    setTimer(() => other._deliver(data, moved), 0, [], false);
+  };
+  /**
+   * A port of this realm's as a transferred stream's chunks go through it
+   * (Streams 9.1): what arrives is told to the stream, not dispatched as an
+   * event (`_tell`), and what could not be made again here is the stream's
+   * (`_crossError`, which `wireMessage` asks first).
+   */
+  const crossPort = (port: Any): Any => ({
+    post: (type: string, value: Any) => portPost(port, { type, value }),
+    listen: (message: (type: Any, value: Any) => void, error: () => void) => {
+      port._tell = (data: Any) => {
+        const object = data !== null && typeof data === 'object';
+        message(
+          object ? data.type : undefined,
+          object ? data.value : undefined,
+        );
+      };
+      port._crossError = error;
+      port.start();
+    },
+    close: () => port.close(),
+    cloneError: () =>
+      new DOMException(
+        'The message could not be deserialized.',
+        'DataCloneError',
+      ),
+  });
+  /** Whether a value is one of this realm's streams, which a message may
+   *  transfer (Streams 6.2.9, 6.3.11, 6.4.6). */
+  const isStream = (item: Any): boolean =>
+    streamInternals.isReadableStream(item) ||
+    streamInternals.isWritableStream(item) ||
+    streamInternals.isTransformStream(item);
+  /** Whether a stream is locked, which none that a message transfers may
+   *  be: a transform stream's either side. */
+  const transferLocked = (item: Any): boolean => {
+    const SI = streamInternals;
+    if (SI.isReadableStream(item)) return SI.locked(item);
+    if (SI.isWritableStream(item)) return SI.writableLocked(item);
+    const [readable, writable] = SI.transformParts(item);
+    return SI.locked(readable) || SI.writableLocked(writable);
+  };
+  /**
+   * A stream a message transfers, as it goes (Streams 6.2.9, 6.3.11,
+   * 6.4.6, "transfer steps"): `kind` R, W or T, and the ports it goes as,
+   * each the far end of a new channel — one, or a transform stream's
+   * readable's and writable's. Its near end takes the stream's chunks once
+   * the message is serialized (`commit`), or both are closed where it was
+   * not (`abort`).
+   */
+  interface StreamOut {
+    kind: 'R' | 'W' | 'T';
+    ports: Any[];
+    commit(): void;
+    abort(): void;
+  }
+  const streamOut = (stream: Any): StreamOut => {
+    const SI = streamInternals;
+    const kind = SI.isReadableStream(stream)
+      ? 'R'
+      : SI.isWritableStream(stream)
+        ? 'W'
+        : 'T';
+    const parts: Array<[string, Any]> =
+      kind === 'T'
+        ? (() => {
+            const [readable, writable] = SI.transformParts(stream);
+            return [
+              ['R', readable],
+              ['W', writable],
+            ] as Array<[string, Any]>;
+          })()
+        : [[kind, stream]];
+    const pairs = parts.map(([part, of]) => ({ part, of, ends: portPair() }));
+    return {
+      kind,
+      ports: pairs.map((p) => p.ends[1]),
+      commit: () => {
+        for (const p of pairs) {
+          if (p.part === 'R') SI.transferReadable(p.of, crossPort(p.ends[0]));
+          else SI.transferWritable(p.of, crossPort(p.ends[0]));
+        }
+      },
+      abort: () => {
+        for (const p of pairs) {
+          p.ends[0].close();
+          p.ends[1].close();
+        }
+      },
+    };
+  };
+  /** A stream made here of the ports another went as (Streams 6.2.9,
+   *  6.3.11, 6.4.6, "transfer-receiving steps"). */
+  const streamIn = (kind: Any, ports: Any[]): Any => {
+    const SI = streamInternals;
+    if (kind === 'R') return SI.crossRealmReadable(crossPort(ports[0]));
+    if (kind === 'W') return SI.crossRealmWritable(crossPort(ports[0]));
+    return SI.transformOf(
+      SI.crossRealmReadable(crossPort(ports[0])),
+      SI.crossRealmWritable(crossPort(ports[1])),
+    );
+  };
   // what could not be made again here (HTML 9.4.5): a track from another
   // agent cluster, say. Unlike `onmessage`, setting it starts nothing
   handlerProperty(MessagePort.prototype, 'messageerror');
@@ -48760,7 +49540,19 @@ export function installDom(
     return proxy;
   };
 
-  /** `console`, to the host's log. */
+  /** `console`, to the host's log. An array or a typed array shows its
+   *  first `SHOWN_ITEMS` and says how many more it holds, as a browser's
+   *  console folds one: shown whole, a worker's `console.log` of ten million
+   *  items made a string of each and ran its thread out of heap, which
+   *  aborts the process. */
+  const SHOWN_ITEMS = 100;
+  const showItems = (v: Any, length: number, depth: number): string => {
+    const parts: string[] = [];
+    const shown = Math.min(length, SHOWN_ITEMS);
+    for (let i = 0; i < shown; i += 1) parts.push(show(v[i], depth + 1));
+    if (length > shown) parts.push(`... ${length - shown} more items`);
+    return `[${parts.join(', ')}]`;
+  };
   const show = (v: Any, depth = 0): string => {
     if (typeof v === 'string') return depth ? JSON.stringify(v) : v;
     if (v instanceof Error) return v.stack ?? `${v.name}: ${v.message}`;
@@ -48771,18 +49563,30 @@ export function installDom(
     if (v && typeof v === 'object') {
       if (depth > 1) return Array.isArray(v) ? '[Array]' : '[Object]';
       try {
-        if (Array.isArray(v))
-          return `[${v.map((x) => show(x, depth + 1)).join(', ')}]`;
-        return `{ ${Object.keys(v)
-          .slice(0, 20)
-          .map((k) => `${k}: ${show(v[k], depth + 1)}`)
-          .join(', ')} }`;
+        if (Array.isArray(v)) return showItems(v, v.length, depth);
+        const tag = Object.prototype.toString.call(v).slice(8, -1);
+        if (/^(?:Big)?(?:Int|Uint|Float)\d+(?:Clamped)?Array$/.test(tag)) {
+          return `${tag}(${v.length}) ${showItems(v, v.length, depth)}`;
+        }
+        const keys: string[] = [];
+        for (const k in v) {
+          if (!Object.prototype.hasOwnProperty.call(v, k)) continue;
+          keys.push(`${k}: ${show(v[k], depth + 1)}`);
+          if (keys.length === 20) break;
+        }
+        return `{ ${keys.join(', ')} }`;
       } catch {
         return '[Object]';
       }
     }
     return String(v);
   };
+  /** A label, as Web IDL converts the `DOMString` the Console Standard
+   *  takes (3.2.10): `default` where none is given, a symbol a TypeError,
+   *  anything else its `toString()`, which may throw. A template converts
+   *  it, where the page's `String` may be the page's own. */
+  const labelOf = (label: Any): string =>
+    label === undefined ? 'default' : `${label}`;
   const logTo =
     (level: string) =>
     (...args: Any[]): void => {
@@ -48812,19 +49616,26 @@ export function installDom(
     assert: (ok: Any, ...args: Any[]) => {
       if (!ok) logTo('error')('Assertion failed:', ...args);
     },
-    count: (label = 'default') => {
+    count: (given?: Any) => {
+      const label = labelOf(given);
       const n = (counts.get(label) ?? 0) + 1;
       counts.set(label, n);
       logTo('log')(`${label}: ${n}`);
     },
-    countReset: (label = 'default') => counts.delete(label),
-    time: (label = 'default') => times.set(label, now()),
-    timeEnd: (label = 'default') => {
+    countReset: (given?: Any) => {
+      counts.delete(labelOf(given));
+    },
+    time: (given?: Any) => {
+      times.set(labelOf(given), now());
+    },
+    timeEnd: (given?: Any) => {
+      const label = labelOf(given);
       const from = times.get(label);
       times.delete(label);
       if (from !== undefined) logTo('log')(`${label}: ${now() - from} ms`);
     },
-    timeLog: (label = 'default') => {
+    timeLog: (given?: Any) => {
+      const label = labelOf(given);
       const from = times.get(label);
       if (from !== undefined) logTo('log')(`${label}: ${now() - from} ms`);
     },
@@ -54613,7 +55424,7 @@ export function installDom(
       const encoding = String(call('formEncoding', form._id));
       const written =
         encoding === 'UTF-8'
-          ? String(query)
+          ? formSerialize(paramsRecord(query).list)
           : String(call('formQuery', JSON.stringify(entries), encoding));
       url = `${base}?${written}${fragment}`;
     }
@@ -56417,6 +57228,19 @@ export function installDom(
     );
   };
 
+  /** The realm's document's throw-on-dynamic-markup-insertion counter
+   *  (HTML 8.4.1): up while the parser constructs a custom element and runs
+   *  its reactions (`__construct`), when `open`, `write` and `close`
+   *  throw. */
+  let markupInsertionHeld = 0;
+  const refuseMarkupInsertion = (doc: Any, method: string): void => {
+    if (doc === document && markupInsertionHeld > 0) {
+      throw new DOMException(
+        `Failed to execute '${method}' on 'Document': Custom Element constructor should not use ${method}().`,
+        'InvalidStateError',
+      );
+    }
+  };
   /** Each constructor an upgrade or a `createElement` is running, with the
    *  registry whose definition it runs: what `super()` looks its definition
    *  up in (HTML 3.2.3, the active custom element constructor map), and the
@@ -56499,14 +57323,100 @@ export function installDom(
    *  host noted it, run: a custom element's callbacks, and an element put
    *  into the document or copied into it upgraded where it has a
    *  definition (DOM 4.2.3, "insert", and 4.5, "clone"). */
-  const takeReactions = (): void => {
+  const takeReactions = (faces = true): void => {
     const raw = bridge('ceTake');
-    if (typeof raw !== 'string' || !raw) return;
-    const log: Any[][] = JSON.parse(raw);
+    const log: Any[][] | null =
+      typeof raw === 'string' && raw ? JSON.parse(raw) : null;
+    const checking = faces && faceWatched.size > 0;
+    if (!log && !checking) return;
+    const note = (): void => {
+      if (log) noteReactions(log);
+      if (checking) checkFaces();
+    };
     // in an op that changes the tree, into its element queue, which runs
     // as the op returns (`call`)
-    if (opReactions > 0) noteReactions(log);
-    else withReactions(() => noteReactions(log));
+    if (opReactions > 0) note();
+    else withReactions(note);
+  };
+  /** Whether an op may change a form-associated custom element's form
+   *  owner or whether it is disabled: any that changes the tree, but a
+   *  style, a text's data, and an attribute but `id`, `form` and
+   *  `disabled` (HTML 4.10.17.3). */
+  const facesMoveWith = (op: string, name: Any): boolean =>
+    op === 'setAttr' || op === 'delAttr'
+      ? name === 'id' || name === 'form' || name === 'disabled'
+      : op !== 'setStyle' && op !== 'replaceData' && op !== 'splitText';
+  /**
+   * The form-associated custom elements whose definitions have a
+   * `formAssociatedCallback` or a `formDisabledCallback`, with the form
+   * owner and the disabled state each was last told of. HTML resets a
+   * control's form owner in the steps of whatever changed it — an insert, a
+   * removal, a `form` attribute, an id anywhere in the tree — and tells the
+   * element where its owner changed (HTML 4.10.17.3), and the same of its
+   * being disabled (HTML 4.13.7). Here the host is asked after each op that
+   * may have done either, one op for all of them (`faceStates`), and each
+   * that moved has its callback queued after what the op's notes queued for
+   * it, so a control put into a form hears it was connected first.
+   */
+  const faceWatched = new Map<Any, { owner: Any; disabled: boolean }>();
+  /** Each element's form owner and whether it is disabled, as the host
+   *  answers them; null where an op is refused. */
+  const faceStatesOf = (els: Any[]): [Any, boolean][] | null => {
+    const raw = bridge('faceStates', els.map((el) => el._id).join(','));
+    if (typeof raw !== 'string' || raw.charCodeAt(0) === 1) return null;
+    return raw.split(',').map((pair) => {
+      const colon = pair.indexOf(':');
+      return [wrap(Number(pair.slice(0, colon))), pair[colon + 1] === '1'];
+    });
+  };
+  /** An element's callbacks for what moved since it was last told. */
+  const tellFace = (el: Any, owner: Any, disabled: boolean): void => {
+    const was = faceWatched.get(el);
+    if (!was) return;
+    if (owner !== was.owner) {
+      was.owner = owner;
+      enqueueCallback(el, 'formAssociatedCallback', [owner]);
+    }
+    if (disabled !== was.disabled) {
+      was.disabled = disabled;
+      enqueueCallback(el, 'formDisabledCallback', [disabled]);
+    }
+  };
+  const checkFaces = (): void => {
+    const els = [...faceWatched.keys()];
+    const states = faceStatesOf(els);
+    if (!states) return;
+    for (let i = 0; i < els.length; i += 1) {
+      tellFace(els[i], states[i][0], states[i][1]);
+    }
+  };
+  /** A custom element of a form-associated definition with either
+   *  callback, watched from now, as it was: what an upgrade found it
+   *  (HTML 4.13.5, "upgrade an element", which tells it of both), or
+   *  nothing for one its constructor made, in no tree and with no
+   *  attribute. */
+  const watchFace = (el: Any, def: CustomDefinition, found: boolean): void => {
+    const { callbacks } = def;
+    if (
+      !def.formAssociated ||
+      (!callbacks.formAssociatedCallback && !callbacks.formDisabledCallback)
+    ) {
+      return;
+    }
+    faceWatched.set(el, { owner: null, disabled: false });
+    if (!found) return;
+    const states = faceStatesOf([el]);
+    if (states) tellFace(el, states[0][0], states[0][1]);
+  };
+  /** A form's reset reaching its form-associated custom elements (HTML
+   *  4.10.22, "reset"): each its `formResetCallback`, queued after the
+   *  built-in controls were reset. */
+  const resetFaces = (form: Any): void => {
+    for (const el of Array.from(form.elements as Any[])) {
+      if (customOf.get(el)?.def?.formAssociated) {
+        enqueueCallback(el, 'formResetCallback', []);
+      }
+    }
   };
   const noteReactions = (log: Any[][]): void => {
     for (const [kind, id, a, b, c] of log) {
@@ -56546,23 +57456,21 @@ export function installDom(
     }
   };
 
-  /** The elements a fragment's parse made in `root`, upgraded where a
-   *  scoped registry is theirs (HTML 13.2.6.1, "create an element for the
-   *  token", which looks a definition up in the context's registry): an
-   *  element `innerHTML` makes in a tree of its own is a custom element at
-   *  once. One whose registry is the window's is upgraded as it is
-   *  connected, as Chrome has it, where the fragment's document has no
-   *  browsing context to look one up in. */
+  /** The elements a fragment's parse made in `root`, upgraded where their
+   *  registry has a definition (HTML 13.2.6.1, "create an element for the
+   *  token", which looks a definition up in the intended parent's registry
+   *  and enqueues an upgrade where it finds one): an element `innerHTML`
+   *  makes is a custom element as the method returns, in a tree of its own
+   *  as much as in the document, as all four engines have it. A document
+   *  of no browsing context has no registry to look one up in, and a
+   *  template's contents are no part of `root`'s query. */
   const upgradeParsed = (root: Any): void => {
     if (!customElementsDefined) return;
     withReactions(() => {
       for (const el of root.querySelectorAll('*')) {
         const custom = customOf.get(el);
         if (custom && custom.state !== 'undefined') continue;
-        const registry = registryOf(el);
-        if (!registry || (!stateOf(registry).scoped && !el.isConnected)) {
-          continue;
-        }
+        if (!registryOf(el)) continue;
         const def = definitionFor(el);
         if (def) enqueueUpgrade(el, def);
       }
@@ -56619,6 +57527,9 @@ export function installDom(
       !!def.formAssociated,
       def.localName === def.name ? null : def.name,
     );
+    // its form owner reset, and what it is told of it and of its being
+    // disabled after what was queued above (HTML 4.13.5, step 12)
+    watchFace(el, def, true);
   };
 
   /** A custom element's `super()` (HTML 3.2.3, `[HTMLConstructor]`): the
@@ -56626,12 +57537,46 @@ export function installDom(
    *  none is, a new element of the definition — `new` called on its
    *  class, and `createElement`. Null for a constructor with no
    *  definition, whose construction is illegal. */
+  /** The element interface whose constructor a custom element's `super()`
+   *  reaches (HTML 3.2.3's active function object): the nearest of them
+   *  above NewTarget, and HTMLElement where none is, as for a NewTarget
+   *  `Reflect.construct` hands HTMLElement. */
+  let elementInterfaces: Set<Any> | null = null;
+  const interfaceUnder = (target: Any): Any => {
+    elementInterfaces ??= new Set<Any>([
+      HTMLElement,
+      HTMLUnknownElement,
+      ...Object.values(ELEMENT_CLASSES),
+    ]);
+    for (
+      let at = Object.getPrototypeOf(target), depth = 0;
+      at && depth < 64;
+      at = Object.getPrototypeOf(at), depth += 1
+    ) {
+      if (elementInterfaces.has(at)) return at;
+    }
+    return HTMLElement;
+  };
   const constructCustom = (target: Any): Any => {
     if (!target) return null;
     const active = activeConstructors.get(target);
     const registry = active ? active[active.length - 1] : customElements;
     const def = registry ? stateOf(registry).byCtor.get(target) : undefined;
     if (!def) return null;
+    // the interface whose constructor runs is the definition's element's
+    // (HTML 3.2.3, steps 6 and 7): HTMLElement for an autonomous one, and
+    // its local name's for a customized built-in
+    const runs = interfaceUnder(target);
+    if (
+      runs !==
+      (def.localName === def.name
+        ? HTMLElement
+        : (classOf(ELEMENT_CLASSES, def.localName) ?? htmlKind(def.localName)))
+    ) {
+      throw new TypeError(
+        "Failed to construct 'HTMLElement': The element's interface is not the one its definition names.",
+      );
+    }
     const stack = def.stack;
     if (!stack.length) {
       // in the document of the window whose constructor it is (HTML 3.2.3,
@@ -56650,13 +57595,15 @@ export function installDom(
         !!def.formAssociated,
         def.localName === def.name ? null : def.name,
       );
+      watchFace(el, def, false);
       return el;
     }
     const el = stack[stack.length - 1];
+    // an already constructed marker: a TypeError, as HTML 3.2.3 has it
+    // now, where it had been an InvalidStateError
     if (el === CONSTRUCTED) {
-      throw new DOMException(
+      throw new TypeError(
         "Failed to construct 'HTMLElement': This instance is already constructed",
-        'InvalidStateError',
       );
     }
     Object.setPrototypeOf(el, target.prototype);
@@ -56679,8 +57626,31 @@ export function installDom(
     const def = lookUp(registry, local, is);
     if (!def) return null;
     if (def.localName === def.name) {
+      let made: Any;
+      let thrown: { error: Any } | null = null;
       try {
-        const made = runConstructor(def);
+        made = runConstructor(def);
+      } catch (error) {
+        thrown = { error };
+      }
+      return constructedElement(made, thrown, local, registry, doc);
+    }
+    return builtInElement(def, local, is, registry, doc);
+  };
+  /** What an autonomous custom element's constructor handed back, held to
+   *  what a parser would make — no attributes, no children, no parent — or
+   *  reported, and an `HTMLUnknownElement` made in its place (DOM 4.9,
+   *  "create an element", step 6.1). */
+  const constructedElement = (
+    made: Any,
+    thrown: { error: Any } | null,
+    local: string,
+    registry: Any,
+    doc: Any,
+  ): Any => {
+    {
+      try {
+        if (thrown) throw thrown.error;
         if (!(made instanceof HTMLElement)) {
           throw new TypeError(
             "Failed to execute 'createElement' on 'Document': The result must implement HTMLElement interface",
@@ -56713,6 +57683,16 @@ export function installDom(
         return el;
       }
     }
+  };
+  /** A customized built-in made and upgraded at once (DOM 4.9, "create an
+   *  element", step 5). */
+  const builtInElement = (
+    def: CustomDefinition,
+    local: string,
+    is: string | null,
+    registry: Any,
+    doc: Any,
+  ): Any => {
     const el = wrap(Number(call('create', 'element', local, doc._id, '')));
     pinRegistry(el, registry);
     if (is !== null) call('ceIs', el._id, is);
@@ -57078,7 +58058,8 @@ export function installDom(
     }
     get labels(): Any {
       this._associated("read the 'labels' property from");
-      return list([]);
+      // a form-associated custom element is labelable (HTML 4.10.2)
+      return labelsOf(this._el);
     }
     // a candidate for constraint validation (HTML 4.10.21.2): not where it
     // is disabled, read-only or in a datalist
@@ -62495,6 +63476,8 @@ export function installDom(
       enumerable: true,
     });
   }
+  // `URL`'s `[LegacyWindowAlias=webkitURL]` (URL Standard 6.1): a window's
+  if (!inWorker) define('webkitURL', URL);
 
   // --- Trusted Types ------------------------------------------------------------
   //
@@ -62836,7 +63819,11 @@ export function installDom(
   };
   /** How many entries are under way: only the outermost starts a task. */
   let entered = 0;
-  const entry = (name: string, fn: () => Primitive): void => {
+  /** An entry of the host's, which first takes what the host changed on its
+   *  own: into the element queue of an op it is made inside, or, `own`, an
+   *  element queue of its own run before it goes on, as the parser's
+   *  insertion of an element it constructed has (HTML 13.2.6.1). */
+  const entry = (name: string, fn: () => Primitive, own = false): void => {
     Object.defineProperty(G, name, {
       value: () => {
         taskEpoch += 1;
@@ -62850,7 +63837,15 @@ export function installDom(
         entered += 1;
         try {
           // what the host changed on its own since the page last did
-          if (takesNotes) takeReactions();
+          if (takesNotes && own && opReactions > 0) {
+            const outer = opReactions;
+            opReactions = 0;
+            try {
+              takeReactions();
+            } finally {
+              opReactions = outer;
+            }
+          } else if (takesNotes) takeReactions();
           return fn();
         } catch (error) {
           report(error);
@@ -62953,7 +63948,118 @@ export function installDom(
   // the window's handlers its attributes name as it was made, after what
   // the scripts before it listened with: `<body onload>` runs after a
   // head's `addEventListener('load', …)`
-  entry('__mutated', () => {
+  // a custom element whose start tag the parser meets, constructed by the
+  // page's definition there and then (HTML 13.2.6.1, "create an element for
+  // the token", where "will execute script" is true): looked up in the
+  // registry of the parser's intended parent, made as `createElement` makes
+  // one with its custom elements synchronous, and given the token's
+  // attributes after its constructor ran, each reaction run before the
+  // parser puts it in the tree. The document's throw-on-dynamic-markup-
+  // insertion counter is up all the while, so neither the constructor nor a
+  // reaction writes into the input the parser is reading. 0 where no
+  // definition is found, for the parser to make an element of its own.
+  /** The element the parser's `__construct` is making, until
+   *  `__constructed` takes it. */
+  let parserConstructing: {
+    def: CustomDefinition;
+    name: string;
+    is: string | null;
+    registry: Any;
+    attrs: [string, string][];
+    made: Any;
+    thrown: { error: Any } | null;
+  } | null = null;
+  entry('__construct', () => {
+    const [name, attrs, parentId] = input() as [
+      string,
+      [string, string][],
+      number,
+    ];
+    const parent = wrap(Number(parentId));
+    const registry =
+      parent instanceof ShadowRoot
+        ? shadowRegistryOf(parent)
+        : parent instanceof Element
+          ? registryOf(parent)
+          : documentRegistryOf(document);
+    const isAttr = attrs.find(([key]) => key === 'is');
+    const is = isAttr ? String(isAttr[1]) : null;
+    const def = registry ? lookUp(registry, name, is) : null;
+    if (!def) return 0;
+    markupInsertionHeld += 1;
+    // an element queue of its own, whose reactions run once the token's
+    // attributes are in (`__constructed`)
+    reactionStack.push([]);
+    const pending = {
+      def,
+      name,
+      is,
+      registry,
+      attrs,
+      made: null as Any,
+      thrown: null as { error: Any } | null,
+    };
+    parserConstructing = pending;
+    if (def.localName === def.name) {
+      try {
+        pending.made = runConstructor(def);
+      } catch (error) {
+        pending.thrown = { error };
+      }
+    }
+    return 1;
+  });
+  // what the constructor handed back, checked once the microtasks it queued
+  // have run — the stack was empty, so they run as it returns, and one that
+  // gave it an attribute fails the check — then given the token's
+  // attributes, each reaction run before the parser puts it in the tree
+  entry('__constructed', () => {
+    const pending = parserConstructing;
+    parserConstructing = null;
+    if (!pending) return 0;
+    const queue = reactionStack.pop()!;
+    try {
+      reactionStack.push(queue);
+      let el: Any;
+      try {
+        el =
+          pending.def.localName === pending.def.name
+            ? constructedElement(
+                pending.made,
+                pending.thrown,
+                pending.name,
+                pending.registry,
+                document,
+              )
+            : builtInElement(
+                pending.def,
+                pending.name,
+                pending.is,
+                pending.registry,
+                document,
+              );
+        const id = nodeStateOf(el)?.id ?? 0;
+        for (const [key, value] of pending.attrs) {
+          try {
+            el._setAttr(key, value);
+          } catch {
+            // a name the tokenizer reads and `setAttribute` refuses
+            call('setAttr', id, key, value);
+          }
+        }
+        // where its constructor put it somewhere, the parser's insertion
+        // takes it from there first, as an insert does (DOM 4.2.3)
+        if (call('parent', id)) call('remove', id);
+        return id;
+      } finally {
+        invokeReactions(reactionStack.pop()!);
+      }
+    } finally {
+      markupInsertionHeld -= 1;
+    }
+  });
+
+  const parserMutated = (): Primitive => {
     const [body, media] = input();
     if (media) mediaParsed(String(media));
     if (body === true) {
@@ -62969,7 +64075,12 @@ export function installDom(
     }
     mutated();
     return true;
-  });
+  };
+  entry('__mutated', parserMutated);
+  // what the parser made, its custom elements' reactions run before the
+  // parse goes on, in a document.write as much as past a script (HTML
+  // 13.2.6.1, "insert an element at the adjusted insertion location")
+  entry('__parserInserted', parserMutated, true);
 
   // what a host's console typed (`HtmlHandle.evaluate`), run as the page's
   // own code at the global scope — the realm's indirect `eval`, taken
@@ -63660,11 +64771,18 @@ export function installDom(
         if (go) submitForm(target, submitter, true);
         return false;
       }
-      case 'reset':
-        return dispatch(
+      case 'reset': {
+        const go = dispatch(
           target,
           trusted(new Event('reset', { bubbles: true, cancelable: true })),
         );
+        // the host resets the built-in controls once this answers, and the
+        // form-associated custom elements hear of it at a microtask, which
+        // comes as the entry ends, before the host's reset where HTML has
+        // it after
+        if (go && target instanceof HTMLFormElement) resetFaces(target);
+        return go;
+      }
       case 'focusin': {
         // a press or a widget that moved the focus during a navigation
         // (HTML's focus update steps set the flag)
@@ -64144,6 +65262,13 @@ export function installDom(
       }
       placeStorage();
       placeLocks();
+    }
+    // a window's and a service worker's alone (Cookie Store API,
+    // `[Exposed=(ServiceWorker,Window)]`), and its `onchange` a window's
+    if (service) delete (CookieStore.prototype as Any).onchange;
+    else {
+      delete G.cookieStore;
+      delete G.CookieStore;
     }
     // a dedicated or a shared worker reads a blob at once
     // (`[Exposed=(DedicatedWorker,SharedWorker)]`, File API 7)
@@ -65709,9 +66834,29 @@ export function installDom(
       trackWires?: Any,
       wasmOf?: Any,
       codecsOf?: Any,
+      streams?: Any,
+      streamKinds?: Any,
+      streamWires?: Any,
     ) => {
       const across = realmAcross(Number(from));
       const seen = new Map<Any, Any>();
+      // a stream it transfers, made here over ports at the end of the wires
+      // the channel it is piped through goes on along
+      if (
+        Array.isArray(streams) &&
+        Array.isArray(streamKinds) &&
+        Array.isArray(streamWires)
+      ) {
+        streams.forEach((foreign: Any, i: number) => {
+          const ports = (streamWires[i] as Any[]).map((wire: Any) => {
+            const port = madePort();
+            port._other = wireEnd(across, str(wire));
+            port._other._other = port;
+            return port;
+          });
+          seen.set(foreign, streamIn(streamKinds[i], ports));
+        });
+      }
       const ports: Any[] = [];
       if (Array.isArray(moving) && Array.isArray(named)) {
         moving.forEach((foreign: Any, i: number) => {

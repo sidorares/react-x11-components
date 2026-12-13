@@ -61,6 +61,26 @@ test("a context's filter takes a filter list or none, as written, and ignores an
   ]);
 });
 
+test("getContext's options that are no object are none, on a canvas and an OffscreenCanvas, and an object's are read", async () => {
+  // WPT's 2d.canvas.context.extraargs.create: HTML's getContext sets
+  // options that are no object to null first, so a number, a string or a
+  // symbol is a context with the default settings, not a TypeError
+  const out = await inPage(
+    `var made = function (make) {
+       return [false, 123, 'test', undefined, null, Symbol.hasInstance].map(function (o) {
+         try { var c = make().getContext('2d', o, {}, [], 1); return c !== null && c.getContextAttributes().alpha; }
+         catch (e) { return e.name; }
+       });
+     };
+     var seen = made(function () { return document.createElement('canvas'); })
+       .concat(made(function () { return new OffscreenCanvas(1, 1); }));
+     seen.push(document.createElement('canvas').getContext('2d', { alpha: false }).getContextAttributes().alpha);
+     seen.push(thrown(function () { document.createElement('canvas').getContext('2d', { colorSpace: 'nope' }); }));
+     return seen;`,
+  );
+  assert.deepEqual(out, [...Array(12).fill(true), false, 'TypeError']);
+});
+
 test('a canvas set to a size through its attributes is that size at once, and cleared', async () => {
   // the size is kept between draws (`canvasSizeNow`): each way an
   // attribute is set has to be read at the next draw of the same task

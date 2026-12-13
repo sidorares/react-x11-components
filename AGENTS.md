@@ -2353,10 +2353,17 @@ one algorithm a host that delegates its focus and a dialog are asked by, and
 `autofocusDelegate` what a popover is: **anything new that picks what takes
 the focus in an element goes through them**, never a selector of what might
 be focusable, which took a hidden `autofocus` textarea and a button in a
-closed dialog. A script's `focus()` of an element in no document does
-nothing, and leaves the focus where it was; nor does one of an element that
-is not being rendered (`_renderedForFocus`), which a `focus()` had put the
-focus on, owed, to wait for a widget that never came. What has no box is
+closed dialog. What the host focuses itself, a press (`pressLanded`) and a
+label's activation (`activateLabel`), asks the view's `focusDelegate`, the
+host's twin of the realm's (`focusDelegateOf`), since a declarative shadow
+root delegates its focus with no script to ask: **a change to what one
+picks goes in the other**. A host that delegates its focus is never the
+focus of a press itself, whatever its own `tabindex`: what in it has the
+focus keeps it, and else its delegate takes it. A script's `focus()` of an
+element in no document does nothing, and leaves the focus where it was;
+nor does one of an element that is not being rendered (`_renderedForFocus`),
+which a `focus()` had put the focus on, owed, to wait for a widget that
+never came. What has no box is
 rendered where it is relevant canvas fallback content — under a canvas
 that has one, in the flat tree, with `display: none` between counting only
 where the canvas's document runs no scripts and the canvas shows its
@@ -5294,7 +5301,10 @@ of the two passes it is in, since a target runs its capturing listeners first.
 **Anything new that dispatches goes through `dispatch`, or `runPath` with steps
 of its own**, as IndexedDB's `fireAt` does: nothing else keeps `target`,
 `composedPath()` and `window.event` true. A step's `seen` is what its listeners
-hear it as, the window for `windowTarget`. A `ToggleEvent`'s and a
+hear it as, the window for `windowTarget`. A touch event's touches are
+retargeted at each step as well (`touchesSeenAt`, a path's touch target list),
+and against the document once it is over, so a kept `Touch` names no node of a
+closed tree. A `ToggleEvent`'s and a
 `CommandEvent`'s source is handed to the path as well, and ends it where it
 retargets to the node the path would go on to, as a `relatedTarget` does, with
 no part in anything else: a button in a shadow tree commands its own host and
@@ -5687,7 +5697,10 @@ each styled all of the page again. Six things are load-bearing:
   has the documents no realm is made for, and WPT's execution-timing 070 to
   075 and 101, which write into a frame that does take one and look at what
   ran before `write` returned, wait for that realm to be made as the writing
-  starts.
+  starts. Only one whose first write has a script is such a document: held
+  for a realm, markup with none was in no tree until `close`, and a page
+  that read back what it had just written, as custom-elements'
+  `test_with_window` does, found nothing.
 - **A write with no insertion point opens the realm's own document**
   (HTML 8.4.3, "document write steps"): once its parse is over, a
   `document.write` from a timer, a promise or a module's code after its
@@ -5704,6 +5717,33 @@ each styled all of the page again. Six things are load-bearing:
   `async` script's write, and a module's own, still write nothing. **Anything
   new that runs a script element's code from a file raises it too**, or the
   page that script was written for is replaced by what it writes.
+
+**The parser constructs a custom element its page defined as it meets the
+start tag** (`ParserCustom`, HTML 13.2.6.1, "create an element for the
+token", where "will execute script"): the handler asks the runner, which
+tells the page what the parser made before the tag (its observers, and the
+microtask checkpoint the step asks for, since the entry ends), has the
+page's definition run the constructor (`__construct`), then checks what it
+made and gives it the token's attributes (`__constructed`), and once the
+parser has put it in the tree tells it as made in an element queue of its
+own (`__parserInserted`), so its `connectedCallback` runs before anything
+is put in it. Four things are load-bearing. **It constructs only as the
+parse reads on past a script or reads what one writes**
+(`HtmlSource._constructing`): a stream's chunk is read in `<Html>`'s
+render, where no page code may run, and its custom elements are upgraded
+after, as are those of a frame's document, which is parsed whole. **The
+constructor and the check are two entries**, so the microtasks the
+constructor queued run between them, as they do in a browser where the
+stack is empty, and one that gave it an attribute fails the check: so
+**anything that calls `__construct` calls `__constructed`**, which pops the
+element queue the first pushed. **The document's throw-on-dynamic-markup-
+insertion counter is up through both** (`markupInsertionHeld`), so
+neither the constructor nor a reaction writes into the input the parser
+is reading. And **what the constructor put somewhere is taken from there
+before the parser inserts it**, as an insert takes a node (DOM 4.2.3),
+and where it took its intended parent into itself the parser opens it
+and puts it nowhere (`onopentag`): inserted, it would hold a node that
+holds it, and every walk of the tree would go round for good.
 
 **While the parse waits, what it has yet to read is read ahead of it**
 (`speculate.ts`, `HtmlViewNode._speculate`, HTML 13.2.7): a browser's
@@ -5896,6 +5936,17 @@ page's own `URL` and `fetch` are UTF-8's whatever the document is in, and so
 is the Navigation API (`navigate()`, a precommit handler's `redirect()`),
 which "parses a URL" where `pushState` encoding-parses: a URL HTML resolves
 is encoding-parsed only where the spec's step says so.
+
+**A page's `URL` and `URLSearchParams` keep their state in slots, and the
+facade reads them there** (`URL_RECORDS`, `PARAMS`, URL Standard 6): a
+URL's query object is made once and kept in step by its `href` and
+`search` setters (`requery`), and its own changes write the URL's query
+(`paramsUpdate`). The urlencoded parser and serializer work on bytes
+(`formParse`, `formSerialize`): a body, a form's query and a page's
+`toString()` all go through them, so **anything new that writes or reads
+`application/x-www-form-urlencoded` calls them**, never a
+`URLSearchParams`'s methods, which a page can replace, and never
+`decodeURIComponent`, which gives up on a malformed escape.
 
 **A reporting endpoint is a URL against its response** (Reporting 3.2,
 `endpointUrl`): a `Reporting-Endpoints` or `Report-To` group written
@@ -6271,9 +6322,29 @@ closes a way out a DOM binding opens by accident:
   worked out again later. **Anything new that puts a node into the tree,
   takes one out or changes an attribute goes through `_childList`, `_adopt`
   or `_changed`**, or its custom elements hear nothing of it, and a scoped
-  registry's `define()` misses the document. `:defined` is the cascade's
+  registry's `define()` misses the document; **and the op that does it is in
+  `MUTATES`**, or what the host noted waits in its log for the next op that
+  takes notes, which may be one a constructor makes after a `define()` has
+  come to the element: `frameWrite` was not, and an element written into a
+  frame was upgraded in the middle of another element's constructor. `:defined` is the cascade's
   (`isDefinedElement`), told of an upgrade as a change of `-rx-defined`, an
   attribute no element has.
+- **A form-associated custom element is told its form owner and its being
+  disabled by what they come to, not by what moved them** (`faceWatched`,
+  HTML 4.10.17.3 and 4.13.7). HTML resets a control's form owner in the
+  steps of an insert, a removal, a `form` attribute and an id anywhere in
+  its tree, and no note says which of those a form's id was. So after each
+  op that may move either (`facesMoveWith`) and at each entry, the facade
+  asks the host for every watched element's owner and state in one op
+  (`faceStates`), and queues `formAssociatedCallback` or
+  `formDisabledCallback` for what moved, after what the op's notes queued,
+  so a control put into a form hears it was connected first. An upgrade
+  asks the same of its element (`watchFace`). Two things are load-bearing.
+  **What the host answers is what `internals.form` answers**
+  (`customFormOwner` beside the facade's `formOf`): where the two differ, a
+  callback is told an owner the element does not have. And **the parser's
+  form pointer is none of a form-associated custom element's** (HTML
+  13.2.6.1), in either.
 - **`moveBefore` is the host's `move` op, which runs no removing or
   insertion steps** (DOM 4.2.3, "move"; `DomHost._moving`): an open popover,
   a modal dialog and a fullscreen element stay in the top layer, a script is
@@ -6376,7 +6447,11 @@ closes a way out a DOM binding opens by accident:
   its stall calls it**. The fetch is a resource timing entry of the
   element's, its local name the initiator type, told as the fetch ends
   however it ends (`timeIt`): it calls the fetch seam itself, not
-  `_fetchFor`, so its one hop is stamped on the final response.
+  `_fetchFor`, so its one hop is stamped on the final response. **A
+  `data:` or a `blob:` source is read on the host, never asked of the seam**
+  (`_mediaDataResponse`, `_blobResponse`), which refuses every scheme but
+  HTTP's, and is timed by nothing, as Resource Timing times HTTP(S) alone:
+  anything new that fetches for a media element reads those two first.
 - **A module is linked once and evaluated once** (`_linked`, `_evaluated`),
   however many `import()`s wait on it — the runtime allows each only once,
   and two concurrent imports handed a module mid-evaluation read its
@@ -6890,7 +6965,14 @@ closes a way out a DOM binding opens by accident:
   its own metrics and the guesses.
 - **A canvas's pixels are the page realm's** (`CanvasState` in `dom.ts`),
   and the host is told what changed once a task (`markCanvas`,
-  `canvasPut`). Anything new that draws on a canvas marks the rectangle it
+  `canvasPut`). **So no pixel a page may not read ever enters the realm**:
+  the host's `image` op hands over none of another origin's
+  (`_imageClean`), and that refusal is the guard, since a page reaches
+  whatever the realm holds. A canvas's taint and an `ImageBitmap`'s are
+  kept for what HTML has a page told (a `SecurityError`, a
+  `DataCloneError`), and a bitmap's state is in a slot by the bitmap
+  (`bitmapOf`, `bitmapData`), never in a field a page reads or sets.
+  Anything new that draws on a canvas marks the rectangle it
   changed, or the browser shows the canvas as it was, and one made with
   `alpha: false` keeps what it left there translucent, where marking makes
   it opaque (`opaqueWithin`). Paths are
@@ -6994,7 +7076,15 @@ closes a way out a DOM binding opens by accident:
   offset, and sent whole, ut2004.dev's first `clearBufferfv` was 512 MB of
   base64. Anything new with a view and an offset joins `windowed`, and an
   upload whose length WebGL 2 leaves to the image's size works it out there
-  (`imageCount`).
+  (`imageCount`). **What WebGL turns down before a driver is turned down in
+  the facade, with a GPU or none** (`vetted`): a compressed format no
+  enabled extension brought, storage of a format with no size, a type the
+  version does not take, a texture past its level's limits, a name WebGL 1
+  does not have, a read of a framebuffer with nothing where it reads. The
+  call goes no further, and `getError` hands back the first such error and
+  clears it before it asks a driver, which judges by desktop GL's rules.
+  Anything new WebGL checks before a driver goes in `vetted`, and what a
+  check reads of a call that went through is kept by `noted`.
 - **An asynchronous `XMLHttpRequest` tells what it tells in XHR's order,
   and a page's listener may end it between any two events** (`send`,
   `_receivedAll`, `_fail`). Each dispatch is followed by a check that the
@@ -7854,6 +7944,19 @@ with `respond(0)` after `close()`, or the reader waits for ever
 it after a change, through `scripts/conformance/testharness.tsx` and a
 list.
 
+**A stream a message transfers goes as the ports of a channel of its own**
+(Streams 9.1, `streamOut` and `streamIn` in `dom.ts`, the cross-realm
+transforms in `streams.ts`): the sending realm pipes it through the near
+end, once the message is serialized, and the far end crosses as any port
+does — made again in this realm by `cloneMoving`, handed to a linked realm
+by `deliverInto`, a wire across a thread or an origin by `serializeClone` —
+listed apart (`q`), as a track's port is, since no message event lists it.
+The ports are this realm's, which no page holds, and are driven past the
+page's methods: a chunk is posted by `portPost` and heard by the port's own
+`_tell`, never an event. So **a new way a message crosses carries a
+stream's ports where it carries a port's**, or a stream posted that way is
+a `DataCloneError`.
+
 - **A page's `CryptoKey` is a sealed string, and that string is the whole
   of the key** (`webcrypto.ts` in the page, `subtle.ts` on the host,
   docs/prd-webcrypto.md). The specification's split is the line between the
@@ -8332,10 +8435,20 @@ connection meets that first.
   `HtmlStorage.tell` of each change that changed something; every host
   watches the storage and hands another document's change to its realm as
   a `StorageEvent` (`__storage`). Anything new that writes an area goes
-  through `_storage`, or no other document hears of it. `document.cookie`
+  through `_storage`, or no other document hears of it. A window a page
+  opens with an opener has `sessionStorage` of its own, a copy of its
+  opener's as it opened (`WindowSlot.session`, `DomHost.copySessionShed`),
+  and a change to it is told only in that window (`HtmlStorageChange.shed`):
+  **anything new that reads or writes a session area asks
+  `_sessionArea`**, never `storage.session()`. `document.cookie`
   and `cookieStore` are the `cookie` op, which names the document's
   address — **held to the realm's origin in the host**, since a page can
-  set anything the facade reads off a document.
+  set anything the facade reads off a document. A service worker's
+  `cookieStore` is the same op over the jar its network keeps
+  (`HtmlServiceWorkerNetwork.cookies`), asked across its thread and slept
+  on, and held to its registration's origin again by the registry
+  (`ServiceWorkerRegistry._cookie`): **anything new a worker's thread asks of the
+  jar is checked in the page process**, whatever its own host checked.
 - **IndexedDB's API is the realm's, and its records are the host's**
   (`idb-engine.ts`, over `HtmlIndexedDB`: memory for the document, or the
   profile's `indexeddb.sqlite`). The realm keeps the schema, the
@@ -9671,7 +9784,11 @@ hands it over, fitted by the element's `preserveAspectRatio`
 the picture's**, which only the paint knows: the stand is a user unit there,
 to be drawn at all, and `svgImagePlace` sizes it. And **a drawing with an
 `<image>` keeps no raster** (`drawnFrom`): the picture lands after the paint
-that asked for it.
+that asked for it. A canvas draws one as it draws an `<img>`, through the
+host's `image` op, its taint included (`originClean`, `drawnPixels`,
+`patternSource`, `createImageBitmap`): **anything new that takes a canvas's
+image source takes `HTMLOrSVGImageElement` whole**, and its address from
+`imageAddress`, never `src`.
 
 **A transform is two halves, and inside one every number is the box's
 own.** Its translation is layout's — `applyRelativeOffsets` moves the box
@@ -13987,6 +14104,21 @@ release behaviour in the config file.
 
 `bump-minor-pre-major` is what keeps a `feat:` bumping the minor instead of
 jumping to 1.0.0. Stay in 0.x until the API has actually been used.
+
+**The publish checks out the commit release-please tagged, not the one that
+started the run** (`steps.release.outputs.sha`), and refuses to publish a
+`package.json` whose version is not the release's. The two commits differ
+when a release PR is merged while the run for the push before it is still
+going: that run finds the PR merged and makes the release, and its own commit
+carries the old version. v0.62.0 went that way — its run built 0.61.0, npm
+refused it, and the release commit's run found the release made and skipped
+the publish, so a tag stood on GitHub with no package behind it. A release
+left so is published from its tag by hand, through the same workflow, so
+trusted publishing still applies:
+
+```bash
+gh workflow run release-please.yml -f tag=v0.62.0
+```
 
 Two one-time setup steps, neither of which the workflow can do:
 
