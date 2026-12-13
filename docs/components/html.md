@@ -4592,6 +4592,9 @@ was pasted later. What is not text on the clipboard reaches a paste as a file,
 so a picture is `clipboardData.files[0]`, `image.png`. A paste into a field or
 a host is the text alone, and what `text/html` means for the page is a
 listener's to decide.
+The chord with Shift as well, Ctrl+Shift+V (Cmd+Shift+V, or Safari's
+Cmd+Alt+Shift+V, on a Mac), is a paste as plain text: its `clipboardData`
+holds `text/plain` alone, as Chromium and Gecko hand it.
 
 `navigator.clipboard` has its gates here rather than in the seam. A write needs
 a press or a key behind it that is recent, which the host saw and not only the

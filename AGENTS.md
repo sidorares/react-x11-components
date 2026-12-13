@@ -8460,7 +8460,10 @@ connection meets that first.
   `<Html>` is handed the same read (`_readClipboard`, `frames.ts`). An `<Html>`
   host's chord is the primary modifier (`clipboardChord`), which is Cmd on a
   Mac: a chord tested on `ctrlKey` did nothing there, as `stops.ts`'s Ctrl+C
-  did until this.
+  did until this. With Shift, V is a paste as plain text (`'pasteText'`): the
+  same read, and the page handed `text/plain` alone, so **anything new a
+  paste is told with goes through the filter in `clipboardKey`**, or a plain
+  paste hands a page the markup it was asked not to.
 - **What a page reads or writes of the clipboard crosses as text**
   (`clipboard.ts`, the `clipboard` op and `__clipboard`): JSON of `{ t, s }`
   and `{ t, b }`, bytes as base64, and `__clipboard` is no `HELD_ONCE`, since it
