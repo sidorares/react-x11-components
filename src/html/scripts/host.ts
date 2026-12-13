@@ -368,6 +368,7 @@ import {
   isDisabled,
   markFormAssociated,
   isFormAssociated,
+  customFormOwner,
   setCustomFormValue,
   setCheckedDefault,
   setCustomError,
@@ -4395,6 +4396,20 @@ export class DomHost {
   }
 
   /** A node's id, made the first time it is asked for. */
+  /** Whether the page's scripts defined a custom element name, or an `is`
+   *  for one (`ParserCustom.defined`): a name any registry defined, which
+   *  the facade looks up for the parser's intended parent. */
+  customDefined(name: string, is: string | undefined): boolean {
+    const names = this._custom?.names;
+    return !!names && (names.has(name) || (is !== undefined && names.has(is)));
+  }
+
+  /** The element a number names, null for none. */
+  elementById(id: number): Element | null {
+    const node = this._nodes.get(id);
+    return node instanceof Element ? node : null;
+  }
+
   idOf(node: AnyNode | null | undefined): number {
     if (!node) return 0;
     let id = this._ids.get(node);
@@ -8911,6 +8926,26 @@ export class DomHost {
           });
         }
         return null;
+      }
+
+      // each of a list of form-associated custom elements' form owner and
+      // whether it is disabled, `owner:1` or `owner:0`, which the facade
+      // compares with what it told each callback last (HTML 4.10.17.3,
+      // "reset the form owner", and 4.13.7, `formDisabledCallback`): one op
+      // for all of them after an op that may have changed either
+      case 'faceStates': {
+        const out: string[] = [];
+        for (const id of text(a).split(',')) {
+          const el = this._nodes.get(Number(id));
+          if (!(el instanceof Element)) {
+            out.push('0:0');
+            continue;
+          }
+          const connected = this._isDocument(shadowIncludingRoot(el));
+          const owner = customFormOwner(el, connected);
+          out.push(`${this.idOf(owner)}:${isDisabled(el) ? 1 : 0}`);
+        }
+        return out.join(',');
       }
 
       // a dialog `showModal()` opened (true), or `close()` closed (false):
@@ -16454,6 +16489,25 @@ export class DomHost {
     };
   }
 
+  /** A `data:` URL as a media element's source is read, its bytes whole
+   *  and its length said; null for one Fetch reads no body of. */
+  private _mediaDataResponse(url: string): FetchResponse | null {
+    const read = readDataUrl(url);
+    if (!read) return null;
+    return {
+      url,
+      status: 200,
+      statusText: 'OK',
+      redirected: false,
+      headers: [
+        ['content-type', read.type],
+        ['content-length', String(read.bytes.length)],
+      ],
+      body: '',
+      bytes: read.bytes,
+    };
+  }
+
   /** Why a response may not be shown in a frame, or null: read from its
    *  headers, of every document around the frame, before any of it is. */
   private _refusedFraming(
@@ -20706,37 +20760,61 @@ export class DomHost {
         });
       };
       let response: FetchResponse;
-      try {
-        // from its start, as a browser asks for a media resource, so the
-        // server answers a range it can go on with (HTML 4.8.11.5)
-        response = await this._seams.fetch(
-          {
-            url,
-            method: 'GET',
-            headers: [['range', 'bytes=0-']],
-            body: null,
-            stream: true,
-            // a media element's request is `no-cors`, with its cookies
-            credentials: 'include',
-            mode: 'no-cors',
-            destination: tagOf(el) === 'audio' ? 'audio' : 'video',
-            nextHop,
-          },
-          controller.signal,
-        );
-      } catch {
-        timeIt(true);
-        tell('failed');
+      // a `data:` or a `blob:` URL is read here, as a frame's document is:
+      // no network has one, and the seam refuses every scheme but HTTP's,
+      // so a video whose source was a `data:` URL errored (WPT's
+      // createImageBitmap tests make one of every video they draw). Neither
+      // is timed, as Resource Timing times HTTP(S) fetches alone.
+      const local = /^data:/i.test(url)
+        ? this._mediaDataResponse(url)
+        : /^blob:/i.test(url)
+          ? this._blobResponse(url)
+          : undefined;
+      if (local === null) {
+        // told from a timer, as a refusal above is: this fetch is over by
+        // the time it runs
+        setTimeout(() => {
+          if (!this._disposed) {
+            this.entries?.call('__media', [id, load, 'failed']);
+          }
+        }, 0);
         return;
       }
-      clock.hops.push({
-        url: response.url || url,
-        sent: clock.start,
-        answered: performance.now(),
-        status: response.status,
-        headers: response.headers,
-      });
-      timeEnd = timeIt;
+      if (local) {
+        response = local;
+      } else {
+        try {
+          // from its start, as a browser asks for a media resource, so the
+          // server answers a range it can go on with (HTML 4.8.11.5)
+          response = await this._seams.fetch(
+            {
+              url,
+              method: 'GET',
+              headers: [['range', 'bytes=0-']],
+              body: null,
+              stream: true,
+              // a media element's request is `no-cors`, with its cookies
+              credentials: 'include',
+              mode: 'no-cors',
+              destination: tagOf(el) === 'audio' ? 'audio' : 'video',
+              nextHop,
+            },
+            controller.signal,
+          );
+        } catch {
+          timeIt(true);
+          tell('failed');
+          return;
+        }
+        clock.hops.push({
+          url: response.url || url,
+          sent: clock.start,
+          answered: performance.now(),
+          status: response.status,
+          headers: response.headers,
+        });
+        timeEnd = timeIt;
+      }
       if (controller.signal.aborted) {
         release(response);
         return;

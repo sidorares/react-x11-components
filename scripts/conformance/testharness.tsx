@@ -17,6 +17,9 @@
 // - **Reftests** are rendered with their scripts on, held until
 //   `reftest-wait` is gone, read back at 800×600 and compared with their
 //   reference within the `fuzzy` the test allows.
+// - **Ahem is a system font**, as wptrunner's `--install-fonts` installs
+//   WPT's `fonts/Ahem.ttf` for every browser wpt.fyi runs: a test may name
+//   it with no `@font-face`.
 // - **Crashtests** pass when the document loads and the renderer neither
 //   throws nor hangs.
 // - **`test_driver`** is answered by this host: the vendor script it loads
@@ -116,6 +119,8 @@ import { rootWaits } from './reftest-wait.js';
 import { connectDisplay, xtestServer } from './xvfb.js';
 import {
   DRIVER,
+  HOST,
+  HTTP_PORT,
   MARK,
   REPORTER,
   SHIFTED,
@@ -1098,6 +1103,7 @@ async function show(element: React.ReactElement | null): Promise<void> {
         });
       }
     }
+    await installAhem(harness.app as Parameters<typeof loadFont>[0]);
   }
   const rendered = harness;
   if (restless) {
@@ -1106,6 +1112,27 @@ async function show(element: React.ReactElement | null): Promise<void> {
     await restless;
   }
   await rested(inTurn(() => rendered.rerender(tree(element))));
+}
+
+/**
+ * WPT's Ahem (`fonts/Ahem.ttf`), installed as a system font under its own
+ * name, as wptrunner's `--install-fonts` installs it for every browser
+ * wpt.fyi runs: a test may name `Ahem` with no `@font-face`
+ * (`infrastructure/assumptions/ahem.html` checks it is there). Fetched from
+ * the server, which serves the checkout; a server with none, a unit test's,
+ * installs nothing. Registered last, so a character the other faces have is
+ * never set in it as a fallback: a family no list names trails them all.
+ */
+async function installAhem(app: Parameters<typeof loadFont>[0]): Promise<void> {
+  try {
+    const response = await fetch(`http://${HOST}:${HTTP_PORT}/fonts/Ahem.ttf`);
+    if (!response.ok) return;
+    loadFont(app, new Uint8Array(await response.arrayBuffer()), {
+      family: 'Ahem',
+    });
+  } catch {
+    // no server, or no font there: the run goes on without it
+  }
 }
 
 const wait = (ms: number) => new Promise((r) => setTimeout(r, ms));
@@ -1418,8 +1445,29 @@ async function perform(
   // worth of focus among it, has been done by the time it arrives
   await pump(20);
   const ticks = Math.max(0, ...actions.map((s) => s.actions.length));
+  // where the server's one pointer is, and where each pointer source is:
+  // WebDriver keeps a position per source, and two sources' presses are
+  // each at their own, so the pointer goes to a source's place before its
+  // press or release
   let px = pointerX;
   let py = pointerY;
+  const places = new Map<unknown, { x: number; y: number }>();
+  const placeOf = (source: { id?: unknown }) => {
+    let place = places.get(source.id);
+    if (!place) places.set(source.id, (place = { x: pointerX, y: pointerY }));
+    return place;
+  };
+  const goTo = (place: { x: number; y: number }) => {
+    if (
+      Math.round(place.x) === Math.round(px) &&
+      Math.round(place.y) === Math.round(py)
+    ) {
+      return;
+    }
+    px = place.x;
+    py = place.y;
+    server.injectPointerMove(Math.round(px), Math.round(py));
+  };
   tagInput(harness?.window);
   for (let tick = 0; tick < ticks; tick++) {
     let lifted = false;
@@ -1436,15 +1484,19 @@ async function perform(
       } else if (type === 'pointerMove' || type === 'scroll') {
         const x = Number(a.x ?? 0);
         const y = Number(a.y ?? 0);
-        const fromX = px;
-        const fromY = py;
+        const place = placeOf(source as { id?: unknown });
+        const fromX = place.x;
+        const fromY = place.y;
         if (a.origin === 'pointer') {
-          px += x;
-          py += y;
+          place.x += x;
+          place.y += y;
         } else {
-          px = x;
-          py = y;
+          place.x = x;
+          place.y = y;
         }
+        if (fromX !== px || fromY !== py) goTo({ x: fromX, y: fromY });
+        px = place.x;
+        py = place.y;
         // a move over a time is a move at each frame of it, as WebDriver's
         // "perform a pointer move" interpolates it
         const steps =
@@ -1471,6 +1523,7 @@ async function perform(
           }
         }
       } else if (type === 'pointerDown' || type === 'pointerUp') {
+        goTo(placeOf(source as { id?: unknown }));
         const button = Number(a.button ?? 0);
         const x =
           button === 1

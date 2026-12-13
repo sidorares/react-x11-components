@@ -130,7 +130,13 @@ import {
   isQuirksDocument,
   userActionParentOf,
 } from './dom.js';
-import type { Document, HtmlChange, ParsedReplace, SheetRef } from './dom.js';
+import type {
+  Document,
+  HtmlChange,
+  ParsedReplace,
+  ParserCustom,
+  SheetRef,
+} from './dom.js';
 import {
   SCROLL_BUTTON_BITS,
   setScrollButtonsEnabled,
@@ -344,6 +350,7 @@ import {
   anonymousMade,
   awaitedIntrinsics,
   columned,
+  fittedFace,
   intrinsicsOf,
   textFade,
 } from './layout/boxes.js';
@@ -651,9 +658,11 @@ import {
   textAreaContent,
 } from './controls.js';
 import {
+  focusDelegateOf,
   inertTest,
   isEditable,
   isEditingHost,
+  isInert,
   isPlace,
   isTabbable,
   tabindexStays,
@@ -948,6 +957,10 @@ export interface HtmlViewProps {
   /** Host work that tells the page several things in a row, run under one
    *  watchdog where the page's scripts run (`ScriptRunner.batched`). */
   batched?: (fn: () => void) => void;
+  /** What constructs the page's custom elements as the parse meets their
+   *  start tags past a script it waited at (`HtmlSource.custom`), where the
+   *  page's scripts run. */
+  parserCustom?: ParserCustom;
   style?: Style | Style[];
 }
 
@@ -3346,6 +3359,7 @@ export class HtmlViewNode extends Node {
     // a parse that waits for its scripts, where a host runs them: turned
     // off while it waits, it reads on to the end of what it has
     const released = this._source.setYields(!!props.onParserBlocked);
+    this._source.custom = props.parserCustom ?? null;
     const complete = props.complete !== false;
     const changed = props.document
       ? this._source.adopt(props.document)
@@ -11511,6 +11525,7 @@ export class HtmlViewNode extends Node {
       fonts: () => this._fonts(),
       cascade: () => this._cascade,
       styleOf: (element) => this._styleOf(element),
+      styled: () => this._prepareBoxes(this.abs.width || 1),
       webFonts: this._webFonts,
     });
     return this._canvasText;
@@ -15477,12 +15492,8 @@ export class HtmlViewNode extends Node {
       (x < overX - 0.5 ? RIGHT_EDGE : 0);
     if (scrolls(style)) {
       const st = scrollStateOf(box);
-      scrollable = edges(
-        st.x,
-        st.y,
-        st.width - st.clientWidth,
-        st.height - st.clientHeight,
-      );
+      // a single-axis scroll container's clipped axis scrolls nowhere
+      scrollable = edges(st.x, st.y, maxScroll(st, 'x'), maxScroll(st, 'y'));
     } else if (box === this._tree?.root || !flatParentOf(el)) {
       // the root, which the pane the document is in scrolls
       const viewport = this._viewportInDocument();
@@ -21003,6 +21014,21 @@ export class HtmlViewNode extends Node {
       top: (pagePadding.y - pageBorder.y) / s,
       left: (pagePadding.x - pageBorder.x) / s,
     };
+  }
+
+  /**
+   * What takes the focus of a host whose shadow root delegates it, as a
+   * press on it or a click on its label asks (HTML 6.6.3, "focus
+   * delegate"): what in its tree is `autofocus`, else the first focusable
+   * area, rendered and not inert. Null for any other element.
+   */
+  focusDelegate(host: Element): Element | null {
+    return focusDelegateOf(
+      host,
+      (el) =>
+        !isInert(el) &&
+        this.checkVisibility(el, { opacity: false, visibility: true }),
+    );
   }
 
   /**
@@ -28171,8 +28197,9 @@ function fragmentHeights(box: Box, bands: Rect[], fonts: FontsLike): void {
     // with nothing on the line to say it of
     const raised = !band.width || SHIFTED_LINES.has(line);
     const baseline = line.y + line.baseline - (raised ? raiseOn(line, box) : 0);
-    const top = baseline - face.ascent - box.padTop - box.borderTop;
-    const bottom = baseline + face.descent + box.padBottom + box.borderBottom;
+    const fitted = fittedFace(face, line);
+    const top = baseline - fitted.ascent - box.padTop - box.borderTop;
+    const bottom = baseline + fitted.descent + box.padBottom + box.borderBottom;
     bands[i] = { x: band.x, y: top, width: band.width, height: bottom - top };
   }
 }
@@ -32349,9 +32376,9 @@ function scrollButtonBits(box: Box): number {
   if (style.overflowX === 'visible' && style.overflowY === 'visible') return 0;
   const state = scrollStateOf(box);
   const left = state.x > 0.5;
-  const right = state.x < state.width - state.clientWidth - 0.5;
+  const right = state.x < maxScroll(state, 'x') - 0.5;
   const up = state.y > 0.5;
-  const down = state.y < state.height - state.clientHeight - 0.5;
+  const down = state.y < maxScroll(state, 'y') - 0.5;
   const rtl = style.direction === 'rtl';
   const mode = style.writingMode;
   let blockStart = up;

@@ -9513,6 +9513,166 @@ test('a canvas has a WebGL context of either version, which keeps what a page se
   );
 });
 
+test('texImage2D and texSubImage2D take a TexImageSource and nothing that only looks like one, as Web IDL resolves their overloads', async () => {
+  // WPT's webgl/texImage2D and texSubImage2D: a window, or an object with
+  // the members an ImageData has, is a TypeError, not an upload of nothing
+  const doc = await hosted(
+    '<p id="out"></p><script>' +
+      'var r = []; var t = function (f) { try { f(); return "ok"; } catch (e) { return e.name; } };' +
+      'var fake = { get width() { throw 7; }, get height() { throw 7; }, data: new Uint8ClampedArray(10) };' +
+      'var one = document.createElement("canvas").getContext("webgl");' +
+      'var two = document.createElement("canvas").getContext("webgl2");' +
+      'var canvas = document.createElement("canvas");' +
+      '[one, two].forEach(function (gl) {' +
+      '  r.push(t(function () { gl.texImage2D(0, 0, 0, 0, 0, window); }),' +
+      '    t(function () { gl.texImage2D(0, 0, 0, 0, 0, fake); }),' +
+      '    t(function () { gl.texSubImage2D(0, 0, 0, 0, 0, 0, window); }),' +
+      '    t(function () { gl.texSubImage2D(0, 0, 0, 0, 0, 0, fake); }),' +
+      '    t(function () { gl.texImage2D(0, 0, 0, 0, 0, new ImageData(1, 1)); }),' +
+      '    t(function () { gl.texImage2D(0, 0, 0, 0, 0, canvas); }),' +
+      '    t(function () { gl.texImage2D(0, 0, 0, 1, 1, 0, 0, 0, null); }),' +
+      '    t(function () { gl.texImage2D(0, 0, 0, 1, 1, 0, 0, 0, new Uint8Array(4)); }),' +
+      '    t(function () { gl.texImage2D(0, 0, 0, 1, 1, 0, 0, 0, canvas); }),' +
+      '    t(function () { gl.texImage2D(0, 0, 0, 1, 1, 0, 0, 0, {}); }));' +
+      '});' +
+      "document.getElementById('out').textContent = r.join('|');" +
+      '</script>',
+  );
+  // a source in the long form is WebGL 2's alone
+  const each = (twoTakesSource: boolean) => [
+    'TypeError',
+    'TypeError',
+    'TypeError',
+    'TypeError',
+    'ok',
+    'ok',
+    'ok',
+    'ok',
+    twoTakesSource ? 'ok' : 'TypeError',
+    'TypeError',
+  ];
+  assert.equal(doc.text('out'), [...each(false), ...each(true)].join('|'));
+});
+
+test('a WebGL context turns down what WebGL turns down before a driver hears of it, and getError tells the first, once', async () => {
+  // WPT's webgl/compressedTexImage2D, compressedTexSubImage2D,
+  // texStorage-format-checks, texImage-half-float-type, texImage3D-size-limits,
+  // getParameter-texture-binding-webgl1 and framebuffer-without-color-attachment
+  const doc = await hosted(
+    '<p id="out"></p><script>' +
+      'var r = []; var gl = document.createElement("canvas").getContext("webgl2");' +
+      'var e = function () { return gl.getError(); };' +
+      'gl.bindTexture(gl.TEXTURE_2D, gl.createTexture());' +
+      // a compressed format no enabled extension brought, and too few arguments
+      'gl.compressedTexImage2D(gl.TEXTURE_2D, 0, 0x83F0, 4, 4, 0, new Uint8Array(8)); r.push(e(), e());' +
+      'gl.compressedTexSubImage2D(gl.TEXTURE_2D, 0, 0, 0, 4, 4, 0x83F0, new Uint8Array(8)); r.push(e());' +
+      'try { gl.compressedTexImage2D(gl.TEXTURE_2D, 0, 0x83F0, 4, 4, 0); } catch (x) { r.push(x.name); }' +
+      // storage of a format with no size, or of depth in three dimensions
+      'gl.texStorage2D(gl.TEXTURE_2D, 1, gl.RGBA, 4, 4); r.push(e());' +
+      'gl.texStorage2D(gl.TEXTURE_2D, 1, 0x83F0, 4, 4); r.push(e());' +
+      'gl.texStorage2D(gl.TEXTURE_2D, 1, gl.RGBA8, 4, 4); r.push(e());' +
+      'gl.bindTexture(gl.TEXTURE_3D, gl.createTexture());' +
+      'gl.texStorage3D(gl.TEXTURE_3D, 1, gl.DEPTH_COMPONENT16, 4, 4, 4); r.push(e());' +
+      // past a level's largest, or past the last level
+      'gl.texImage3D(gl.TEXTURE_3D, 0, gl.RGBA8, 2048, 1, 1, 0, gl.RGBA, gl.UNSIGNED_BYTE, null); r.push(e());' +
+      'gl.texImage3D(gl.TEXTURE_3D, 1, gl.RGBA8, 1025, 1, 1, 0, gl.RGBA, gl.UNSIGNED_BYTE, null); r.push(e());' +
+      'gl.texImage3D(gl.TEXTURE_3D, 12, gl.RGBA8, 1, 1, 1, 0, gl.RGBA, gl.UNSIGNED_BYTE, null); r.push(e());' +
+      'gl.bindTexture(gl.TEXTURE_2D_ARRAY, gl.createTexture());' +
+      'gl.texImage3D(gl.TEXTURE_2D_ARRAY, 0, gl.RGBA8, 1, 1, 2049, 0, gl.RGBA, gl.UNSIGNED_BYTE, null); r.push(e());' +
+      // a type of WebGL 1's extension, which WebGL 2 does not take
+      'gl.texImage2D(gl.TEXTURE_2D, 0, gl.RGBA16F, 1, 1, 0, gl.RGBA, 0x8D61, null); r.push(e());' +
+      'gl.texImage2D(gl.TEXTURE_2D, 0, gl.RGBA16F, 1, 1, 0, gl.RGBA, gl.HALF_FLOAT, null); r.push(e());' +
+      // the first error is kept until it is read
+      'gl.texImage2D(gl.TEXTURE_2D, 0, gl.RGBA, 8193, 1, 0, gl.RGBA, gl.UNSIGNED_BYTE, null);' +
+      'gl.texStorage2D(gl.TEXTURE_2D, 1, gl.RGBA, 1, 1); r.push(e(), e());' +
+      // a framebuffer with nothing to read from
+      'var fb = gl.createFramebuffer(); gl.bindFramebuffer(gl.FRAMEBUFFER, fb);' +
+      'var rb = gl.createRenderbuffer(); gl.bindRenderbuffer(gl.RENDERBUFFER, rb);' +
+      'var px = new Uint8Array(4);' +
+      'gl.framebufferRenderbuffer(gl.FRAMEBUFFER, gl.DEPTH_ATTACHMENT, gl.RENDERBUFFER, rb);' +
+      'gl.clear(gl.DEPTH_BUFFER_BIT); r.push(e());' +
+      'gl.readPixels(0, 0, 1, 1, gl.RGBA, gl.UNSIGNED_BYTE, px); r.push(e());' +
+      'gl.framebufferRenderbuffer(gl.FRAMEBUFFER, gl.COLOR_ATTACHMENT0, gl.RENDERBUFFER, rb);' +
+      'gl.readPixels(0, 0, 1, 1, gl.RGBA, gl.UNSIGNED_BYTE, px); r.push(e());' +
+      'gl.framebufferRenderbuffer(gl.FRAMEBUFFER, gl.COLOR_ATTACHMENT0, gl.RENDERBUFFER, null);' +
+      'gl.readPixels(0, 0, 1, 1, gl.RGBA, gl.UNSIGNED_BYTE, px); r.push(e());' +
+      'gl.bindFramebuffer(gl.FRAMEBUFFER, null);' +
+      'gl.readPixels(0, 0, 1, 1, gl.RGBA, gl.UNSIGNED_BYTE, px); r.push(e());' +
+      // WebGL 2's names asked of WebGL 1, and its float type, with no extension
+      'var one = document.createElement("canvas").getContext("webgl");' +
+      'r.push(one.getParameter(0x8C1D), one.getError(), one.getParameter(one.TEXTURE_BINDING_2D), one.getError());' +
+      'one.bindTexture(one.TEXTURE_2D, one.createTexture());' +
+      'one.texImage2D(one.TEXTURE_2D, 0, one.RGBA, 1, 1, 0, one.RGBA, one.FLOAT, null); r.push(one.getError());' +
+      'one.texImage2D(one.TEXTURE_2D, 0, one.RGBA, 1, 1, 0, one.RGBA, one.UNSIGNED_BYTE, null); r.push(one.getError());' +
+      "document.getElementById('out').textContent = r.join('|');" +
+      '</script>',
+  );
+  assert.equal(
+    doc.text('out'),
+    [
+      1280,
+      0,
+      1280,
+      'TypeError',
+      1280,
+      1280,
+      0,
+      1282,
+      0,
+      1281,
+      1281,
+      1281,
+      1280,
+      0,
+      1281,
+      0,
+      0,
+      1282,
+      0,
+      1282,
+      0,
+      '',
+      1280,
+      '',
+      0,
+      1280,
+      0,
+    ].join('|'),
+  );
+});
+
+test("a call WebGL turns down never reaches the host's GL, and an extension a page enabled lets it through", async () => {
+  const calls: HtmlGLCommand[] = [];
+  const webgl: HtmlWebGL = {
+    open: () => ({
+      extensions: ['WEBGL_compressed_texture_s3tc'],
+      run(commands) {
+        calls.push(...commands);
+        return commands[commands.length - 1][0] === 'getError' ? 0 : undefined;
+      },
+      resize() {},
+      present() {},
+      dispose() {},
+    }),
+  };
+  const doc = await hosted(
+    '<canvas id="c"></canvas><p id="out"></p><script>' +
+      'var r = []; var gl = document.getElementById("c").getContext("webgl2");' +
+      'gl.bindTexture(gl.TEXTURE_2D, gl.createTexture());' +
+      'gl.compressedTexImage2D(gl.TEXTURE_2D, 0, 0x83F0, 4, 4, 0, new Uint8Array(8)); r.push(gl.getError(), gl.getError());' +
+      'r.push(!!gl.getExtension("WEBGL_compressed_texture_s3tc"));' +
+      'gl.compressedTexImage2D(gl.TEXTURE_2D, 0, 0x83F1, 4, 4, 0, new Uint8Array(8)); r.push(gl.getError());' +
+      "document.getElementById('out').textContent = r.join('|');" +
+      '</script>',
+    { webgl },
+  );
+  assert.equal(doc.text('out'), '1280|0|true|0');
+  const sent = calls
+    .filter(([name]) => name === 'compressedTexImage2D')
+    .map((c) => c[3]);
+  assert.deepEqual(sent, [0x83f1], 'only the call the extension let through');
+});
+
 test('a box that is no scroll container has the scrollable overflow of what it holds for scrollHeight and scrollWidth', async () => {
   // React Aria's virtualizer measures each row as the scrollHeight of a
   // wrapper that `contain: size` makes no taller than nothing, with its
@@ -16166,6 +16326,37 @@ test('a media element loads its source where there is a network: its events, its
   // asked for from its start, as a browser asks for media
   const asked = doc.fetched.find((r) => r.url.endsWith('/clip.mp4'));
   assert.deepEqual(asked?.headers, [['range', 'bytes=0-']]);
+});
+
+test('a media element loads a data: or a blob: source, which no network has, and makes no resource timing entry of it', async () => {
+  const clip = mp4(3, 160, 120, 2000);
+  let binary = '';
+  for (const b of clip) binary += String.fromCharCode(b);
+  const doc = await hosted(
+    '<p id="out"></p><script>' +
+      'var r = [];' +
+      'function load(src) { return new Promise(function (res) {' +
+      '  var v = document.createElement("video"); v.preload = "auto";' +
+      '  v.oncanplaythrough = function () { res([v.readyState, v.duration, v.videoWidth, v.videoHeight]); };' +
+      '  v.onerror = function () { res(["error", v.error.code]); };' +
+      '  v.src = src; }); }' +
+      `var data = "data:video/mp4;base64,${btoa(binary)}";` +
+      'load(data).then(function (a) { r.push(a);' +
+      '  return fetch(data).then(function (b) { return b.blob(); });' +
+      '}).then(function (blob) { return load(URL.createObjectURL(blob));' +
+      '}).then(function (a) { r.push(a); return load("data:video/mp4;base64,AAAA");' +
+      '}).then(function (a) { r.push(a);' +
+      '  r.push(performance.getEntriesByType("resource").filter(function (e) {' +
+      '    return /^(data|blob):/.test(e.name); }).length);' +
+      '  document.getElementById("out").textContent = JSON.stringify(r); });' +
+      '</script>',
+    { network: true, answer: () => null },
+  );
+  assert.equal(
+    await settled(doc, 'out', (t) => t !== '', 4000),
+    JSON.stringify([[4, 3, 160, 120], [4, 3, 160, 120], ['error', 4], 0]),
+    doc.logs.join('\n'),
+  );
 });
 
 test('a media element whose source media-src refuses errors, after its violation', async () => {

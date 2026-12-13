@@ -5474,6 +5474,16 @@ function supportsFunction(
         (BLOCK_AT_RULES.has(known) || STATEMENT_AT_RULES.has(known))
       );
     }
+    // a behaviour no syntax tells apart (CSS Conditional 5, 2.2): what this
+    // does of `NAMED_FEATURES`, by its one identifier
+    case 'named-feature': {
+      const word = inner.trim();
+      if (!startsIdent(word, 0)) return false;
+      const ident = readIdent(word, 0);
+      return (
+        ident.end === word.length && NAMED_FEATURES.has(asciiLower(ident.value))
+      );
+    }
     // what a font is asked by is one word, whose answer is left open
     case 'font-format':
     case 'font-tech':
@@ -5484,6 +5494,22 @@ function supportsFunction(
 }
 
 const STATEMENT_AT_RULES = new Set(['import', 'namespace']);
+
+/**
+ * The named features (CSS Conditional 5, 2.2.3) this does, of the three
+ * the specification lists. `anchor-position-follows-transforms`: an anchor
+ * drawn through a transform is the box around it as it is drawn, as
+ * Chrome 158 places against it. `single-axis-scroll-container`: a `clip`
+ * beside an axis that scrolls scrolls nothing on that axis (`maxScroll`),
+ * and a sticky box in it sticks to the scroller outside it there
+ * (`stickyPortOf`). Not `gamut-mapping`: a colour outside sRGB is clipped
+ * a channel at a time.
+ * A name is read in any case, as Chrome reads it.
+ */
+const NAMED_FEATURES = new Set([
+  'anchor-position-follows-transforms',
+  'single-axis-scroll-container',
+]);
 
 /** The words `font-format()` and `font-tech()` take (CSS Fonts 4, 11.1). */
 const FONT_WORDS = new Set([

@@ -40,11 +40,13 @@ import {
   metric,
   rebuilt,
   render,
+  scriptedPage,
   snapshot,
   treeOf,
   view,
 } from './harness.js';
 import type { LaidBox } from './harness.js';
+import { SCRIPTS_CONTAINED } from '../../src/html/scripts/engine.js';
 
 afterEach(cleanup);
 
@@ -751,6 +753,125 @@ metric(
     await act();
     assert.strictEqual(el.focusedElement?.attribs.id, 's15');
     assert.strictEqual(outlineOf(el, 's15')[0], 'auto', 'kept by a press');
+  },
+);
+
+metric(
+  'a press in a host whose root delegates its focus focuses its focus delegate, or keeps the focus in it, whatever its own tabindex',
+  async () => {
+    // HTML 6.6.3, "get the focusable area"; WPT shadow-dom/focus
+    // click-focus-delegatesFocus-*, focus-click-on-shadow-host
+    const { el } = await renderBetween(
+      '<div id="host" tabindex="0"><template shadowrootmode="open" ' +
+        'shadowrootdelegatesfocus><div id="space" style="height:40px">space</div>' +
+        '<div id="first" tabindex="2">first</div><input id="inner"><slot></slot>' +
+        '</template><span id="slotted" tabindex="1">slotted</span></div>' +
+        '<div id="plain"><template shadowrootmode="open"><div id="flat" ' +
+        'style="height:40px">flat</div><input id="kept"></template></div>',
+    );
+    const pressOn = async (id: string) => {
+      const b = boxOf(el, id);
+      const at = {
+        dx: b.x + 3 - el.abs.width / 2,
+        dy: b.y + 3 - el.abs.height / 2,
+      };
+      await act(async () => {
+        fireEvent.mouseDown(el as unknown as DrawnNode, at);
+        fireEvent.mouseUp(el as unknown as DrawnNode, at);
+      });
+      await act();
+    };
+    await pressOn('space');
+    assert.strictEqual(el.focusedElement?.attribs.id, 'first');
+    // what in the host has the focus keeps it, as a press on the inner field
+    // then on the space leaves the field
+    await pressOn('inner');
+    assert.strictEqual(el.focusedElement?.attribs.id, 'inner');
+    await pressOn('space');
+    assert.strictEqual(el.focusedElement?.attribs.id, 'inner');
+    // a host that keeps its focus to itself takes none from a press
+    await pressOn('flat');
+    assert.strictEqual(el.focusedElement, null);
+  },
+);
+
+(SCRIPTS_CONTAINED ? metric : test.skip)(
+  'a label of a form-associated custom element that delegates its focus focuses its delegate, and blur() on the host blurs it',
+  async () => {
+    // HTML 4.10.4 and 6.6.4; WPT custom-elements/form-associated
+    // label-delegatesFocus, shadow-dom/focus/blur-on-shadow-host-delegatesFocus
+    const { el } = await renderBetween(
+      `<script>
+       customElements.define('my-field', class extends HTMLElement {
+         static formAssociated = true;
+         constructor() {
+           super();
+           const root = this.attachShadow({ mode: 'open', delegatesFocus: true });
+           const input = document.createElement('input');
+           input.id = 'inner';
+           root.append(input);
+         }
+       });
+       </script>
+       <label id="lab" for="f" style="display:block">a label</label>
+       <my-field id="f"></my-field>`,
+      { scripts: {} },
+    );
+    // the parse waits at the script until the engine has loaded and run
+    // it, which on Node 20 takes longer than any fixed wait here did: so
+    // wait for the label and the field's input to be laid out
+    const laidOut = (id: string): boolean => {
+      try {
+        boxOf(el, id);
+        return true;
+      } catch {
+        return false;
+      }
+    };
+    for (let i = 0; i < 250 && !(laidOut('lab') && laidOut('inner')); i += 1) {
+      await act(() => new Promise((r) => setTimeout(r, 20)));
+    }
+    await act(() => new Promise((r) => setTimeout(r, 50)));
+    const pressOn = async (id: string) => {
+      const b = boxOf(el, id);
+      const at = {
+        dx: b.x + 3 - el.abs.width / 2,
+        dy: b.y + 3 - el.abs.height / 2,
+      };
+      await act(async () => {
+        fireEvent.mouseDown(el as unknown as DrawnNode, at);
+        fireEvent.mouseUp(el as unknown as DrawnNode, at);
+      });
+      await act(() => new Promise((r) => setTimeout(r, 50)));
+    };
+    await pressOn('lab');
+    assert.strictEqual(el.focusedElement?.attribs.id, 'inner');
+    // blur() on the host blurs what in its tree has the focus, and not a
+    // slotted child of its own (HTML 6.6.4, the unfocusing steps)
+    const page = await scriptedPage(
+      `<div id="host"><input id="slotted"></div><script>
+       var host = document.getElementById('host');
+       var root = host.attachShadow({ mode: 'open', delegatesFocus: true });
+       root.innerHTML = '<input><slot></slot>';
+       host.focus();
+       var steps = [document.activeElement === host, !!root.activeElement];
+       host.blur();
+       steps.push(document.activeElement === document.body, root.activeElement);
+       var slotted = document.getElementById('slotted');
+       slotted.focus();
+       host.blur();
+       steps.push(document.activeElement === slotted);
+       console.log('out ' + JSON.stringify(steps));
+       </script>`,
+    );
+    assert.deepStrictEqual(JSON.parse(await page.until('out')), [
+      true,
+      true,
+      true,
+      null,
+      true,
+    ]);
+    page.result.unmount();
   },
 );
 
