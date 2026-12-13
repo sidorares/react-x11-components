@@ -7749,6 +7749,56 @@ test('a port crosses to a worker and back, and talks across the thread', async (
   );
 });
 
+test("a blob's parts are taken one at a time and converted as they are, before its options, and a slice's edges are clamped long longs", async () => {
+  // WPT's FileAPI/blob/Blob-constructor*, Blob-slice
+  const doc = await hosted(
+    '<select id="s"><option>o</option></select><p id="out"></p><script>' +
+      'var r = [], seen = [];' +
+      // what the iterator hands is converted before the next is asked for,
+      // and a part that empties the list ends it
+      'var parts = ["a", { toString: function () { parts.pop(); return "b"; } }, "c"];' +
+      'r.push(new Blob(parts).size);' +
+      // the options are read after every part
+      'try { new Blob([{ toString: function () { throw new Error("part"); } }], { get type() { seen.push("type"); return ""; } }); }' +
+      'catch (e) { r.push(e.message, seen.length); }' +
+      // a buffer sent elsewhere is no bytes, and is no throw
+      'var buffer = new ArrayBuffer(4), view = new Uint8Array(buffer);' +
+      'structuredClone(buffer, { transfer: [buffer] });' +
+      'r.push(new Blob([buffer, view]).size);' +
+      // a select is iterated by its options, as an indexed getter is
+      'r.push(new Blob(document.getElementById("s")).size);' +
+      // [Clamp] rounds to the nearest, an even one at a half
+      'var abcd = new Blob(["abcd"]);' +
+      'r.push(abcd.slice(1.5).size, abcd.slice(2.5).size, abcd.slice(0, 0.5).size, abcd.slice(-1.5).size);' +
+      'r.push(File.length);' +
+      'document.getElementById("out").textContent = r.join("|");' +
+      '</script>',
+  );
+  const text = await settled(doc, 'out', (t) => t !== '');
+  // a transfer detaches through the runtime's own `ArrayBuffer.prototype.
+  // transfer()`, which Node 20 has none of, and there the buffer is kept
+  // (`giveUp`), its four bytes and its view's
+  const detaches =
+    typeof (ArrayBuffer.prototype as { transfer?: unknown }).transfer ===
+    'function';
+  assert.equal(
+    text,
+    [
+      '2',
+      'part',
+      '0',
+      detaches ? '0' : '8',
+      String('[object HTMLOptionElement]'.length),
+      '2',
+      '2',
+      '0',
+      '2',
+      '2',
+    ].join('|'),
+    doc.logs.join('\n'),
+  );
+});
+
 test('blobs, files, form data and the media a page reads at rest', async () => {
   const doc = await hosted(
     '<form id="f"><input name="a" value="1"><input type="checkbox" name="b" checked>' +
@@ -24683,6 +24733,57 @@ test("a CSS transition's effect lists the two keyframes it runs between, and its
       '["0px","30px"]',
       '["a",""]',
       1,
+    ],
+    doc.logs.join('\n'),
+  );
+});
+
+test('a CSS transition a page holds is pending until its first frame, is cancelled where a style cancels its run, and a page cancels it and plays it again', async () => {
+  // CSS Transitions 2, 6.1, and WPT's CSSTransition-ready.tentative and
+  // CSSTransition-canceling.tentative: one waiting for the paint that
+  // starts it is play-pending, with no start time; a style that takes its
+  // run away — a property no longer named, a new end — cancels it, its
+  // ready promise rejected where it was pending; and one the page
+  // cancelled runs again as it plays it
+  const doc = await hosted(
+    '<p id="t">t</p><p id="u">u</p><p id="out"></p><script>' +
+      'var r = [], t = document.getElementById("t"), u = document.getElementById("u");' +
+      'function done() { document.getElementById("out").textContent = JSON.stringify(r); }' +
+      't.style.marginLeft = "0px"; getComputedStyle(t).marginLeft;' +
+      't.style.transition = "margin-left 100s"; t.style.marginLeft = "100px"; getComputedStyle(t).marginLeft;' +
+      'var a = t.getAnimations()[0]; r.push(a.pending, a.startTime);' +
+      'var ready = a.ready;' +
+      't.style.transitionProperty = "none"; getComputedStyle(t).transitionProperty;' +
+      'ready.then(function () { r.push("fulfilled"); done(); }, function (e) {' +
+      '  r.push(e.name, a.playState);' +
+      '  u.style.marginLeft = "0px"; getComputedStyle(u).marginLeft;' +
+      '  u.style.transition = "margin-left 100s"; u.style.marginLeft = "1000px";' +
+      '  var b = u.getAnimations()[0];' +
+      '  b.ready.then(function () {' +
+      '    b.cancel(); r.push(getComputedStyle(u).marginLeft);' +
+      '    b.play(); r.push(getComputedStyle(u).marginLeft);' +
+      '    b.ready.then(function () {' +
+      '      r.push(b.playState, u.getAnimations()[0] === b);' +
+      '      u.style.marginLeft = "0px"; getComputedStyle(u).marginLeft;' +
+      '      r.push(b.playState); done();' +
+      '    });' +
+      '  });' +
+      '});' +
+      '</script>',
+  );
+  const text = await settled(doc, 'out', (t) => t !== '', 6000);
+  assert.deepEqual(
+    JSON.parse(text || 'null'),
+    [
+      true,
+      null,
+      'AbortError',
+      'idle',
+      '1000px',
+      '0px',
+      'running',
+      true,
+      'idle',
     ],
     doc.logs.join('\n'),
   );

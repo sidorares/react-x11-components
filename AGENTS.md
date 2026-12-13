@@ -10001,7 +10001,14 @@ A page's `CSSTransition` is a run by its key, and its effect asks the host
 for the run's two ends as `getComputedStyle` reads them
 (`cssTransitionFramesOf`), once: a run is never changed, only replaced, so
 **anything new a page reads of a transition's effect is read by the key**,
-and a target the page took away changes none of it.
+and a target the page took away changes none of it. The object follows its
+run as the cascade has it (`followTransition`): pending while the run waits
+for its paint, or since the task that made it, started at a frame alone,
+and cancelled once no run has its key. **A transition the page cancelled is
+kept by its key** (`_cancelledTransits`), which its `play()` takes up
+through `seekTransition`. A run in its delay has no frame of its own before
+its start, so `_scheduleFrame` arms one for the paint that does not come
+(`transitPending`), where it had stayed pending for good.
 
 **A logical property runs on the physical ones it stands for, by the
 element's writing mode and direction** (CSS Logical Properties 1, 4). A
@@ -10080,7 +10087,11 @@ restyles in place up to an eighth of the document, as a viewport restyle
 does (`_makeFrame`): a scroll-driven custom property on a list of 320
 reached every child, and 300 was a rebuild of every box of the page. One
 whose ink is out of the pane and that hands nothing on waits until a
-scroll brings it back.
+scroll brings it back. **Out of the pane, not of no area in it**: an empty
+`<div>`'s ink has none, and taken for out, no frame sampled it and its
+transition never told `transitionend`. And **where a page hears CSS events
+nothing is skipped**, as `_drawsNothing` skips nothing there: its events
+come of its frames.
 
 **An element taken out of the document has no transition and no
 animation left** (`_takenOut`, from the change records a refresh is told,

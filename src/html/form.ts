@@ -1221,9 +1221,11 @@ export function plainText(entries: readonly [string, string][]): string {
 }
 
 /** A name in a `Content-Disposition` header: its quote and its line breaks
- *  percent-encoded, as browsers write them (HTML 4.10.21.8). */
-function dispositionName(name: string): string {
-  return crlf(name).replace(/[\r\n"]/g, (c) =>
+ *  percent-encoded, as browsers write them (HTML 4.10.21.8). A field's name
+ *  has its line breaks made CRLF first, and a file's name keeps them as they
+ *  are (the multipart/form-data encoding algorithm, step 1). */
+function dispositionName(name: string, normalized = true): string {
+  return (normalized ? crlf(name) : name).replace(/[\r\n"]/g, (c) =>
     c === '"' ? '%22' : c === '\r' ? '%0D' : '%0A',
   );
 }
@@ -1243,7 +1245,7 @@ function multipart(
       continue;
     }
     const type = chosen?.type || 'application/octet-stream';
-    body += `; filename="${dispositionName(value)}"\r\nContent-Type: ${type}\r\n\r\n`;
+    body += `; filename="${dispositionName(value, false)}"\r\nContent-Type: ${type}\r\n\r\n`;
     if (chosen?.bytes.length) {
       parts.push(body, chosen.bytes);
       body = '';
