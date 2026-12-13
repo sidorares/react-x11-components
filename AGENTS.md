@@ -5347,6 +5347,9 @@ out is typed nothing in, and a command in a field a style hid edits nothing
 update's fixup, and the widget would still take the key. The host is asked
 only where the page ran an op since (`opEpoch`), so a keystroke no listener
 answered costs nothing more.
+A text field's keys are its own, a `contenteditable` on it or around it
+whatever (`editForKey`): taken for an editing host's, they were put in the
+field as children, where every engine's widget edits its value.
 
 **`execCommand` is the editing specification's reference implementation,
 ported, and it asks the page nothing the page could see** (`scripts/editing.ts`,
