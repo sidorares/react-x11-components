@@ -2157,9 +2157,17 @@ them, and to another peer the host can reach.
   where an enforced policy refuses the page's, and its `import()` always is.
   The promise is settled a task after the graph has run: an `AbortError`
   where a module of it did not come, a `SyntaxError` where one did not
-  compile, and resolved whatever its code threw. An `AudioWorkletNode` is
-  made only for a name the worklet's modules registered, and is silent, its
-  `port` a channel's whose other end no processor holds. No processor's
+  compile, and resolved whatever its code threw. A module of a blob URL the
+  page made is read from the page, where the blob's type is a script's.
+  `registerProcessor` checks what Web Audio checks — a name not yet had, a
+  constructor, and `parameterDescriptors` an iterable whose names are its
+  own and whose defaults are in their ranges — and throws the
+  `NotSupportedError`, `InvalidStateError` or `TypeError` it says.
+  An `AudioWorkletNode` is made only for a name the worklet's modules
+  registered, with a parameter for each descriptor, its value
+  `parameterData`'s, and its `processorOptions` cloned as it is made, so
+  shared memory is a `DataCloneError`.
+  It is silent, its `port` a channel's whose other end no processor holds. No processor's
   `process` runs, since nothing renders, and no `paint()` image is drawn,
   which the cascade reads none of; `CSS.layoutWorklet` and
   `CSS.animationWorklet` are not there, as no browser ships them.
@@ -3888,6 +3896,14 @@ space.
 Under `white-space: nowrap` it is the specification's, as Chromium has it.
 WPT's `editing/whitespaces/chrome-compat` holds the browsers' sequence, and
 `editing/run` takes either.
+An insertion at a caret, by a key or by `execCommand`, leaves a run of no-break
+spaces around it as it is, where the specification rebalances the whole run
+first.
+A run with a space in it, which may collapse, is made canonical as the
+specification has it.
+Of the halves it leaves, a line break rebalances the line it starts, an image
+or markup put in rebalances the text before it, ending it with a no-break
+space, and a paragraph rebalances neither, as Chromium does and Gecko follows.
 A selection that holds a line or a line break and
 ends in a block inside the one it starts in is deleted with that block left
 whole, the caret at its start, where the specification joins its first line
@@ -13208,6 +13224,9 @@ What that changes:
 - **`<?xml-stylesheet?>` in the prolog links a sheet**, of `type="text/css"` or
   none and no `alternate="yes"`, ahead of every sheet in the document, and holds
   the scripts after it as a `<link>` does.
+  So does one a script puts before an HTML document's root, as Chromium and
+  Firefox apply it, holding no script; one an HTML document's markup writes is
+  a comment.
 
 **Scripts run**, where `scripts` is on, as HTML 13.4 has an XML parser run
 them: a `<script>` in XHTML's or SVG's namespace, in tree order, each where the

@@ -5650,16 +5650,27 @@ export function installEditing(deps: EditingDeps): EditingInternals {
       return;
     }
 
+    // an insertion at a caret leaves a run of non-breaking spaces around it
+    // as it is, as the browsers do (WPT's editing/whitespaces/chrome-compat),
+    // and canonicalizes one with a space (0x0020) in it, which may collapse
+    // (`spaced`): each insertion rebalances what it splits itself, where
+    // the browsers do (`rebalanceInText`)
+    var atCaret = Boolean(flags.inserting) && getActiveRange().collapsed;
+
     // "Canonicalize whitespace at the active range's start."
     canonicalizeWhitespace(
       getActiveRange().startContainer,
       getActiveRange().startOffset,
+      true,
+      { spaced: atCaret },
     );
 
     // "Canonicalize whitespace at the active range's end."
     canonicalizeWhitespace(
       getActiveRange().endContainer,
       getActiveRange().endOffset,
+      true,
+      { spaced: atCaret },
     );
 
     // "Let (start node, start offset) be the last equivalent point for the
@@ -6567,10 +6578,18 @@ export function installEditing(deps: EditingDeps): EditingInternals {
     return buffer;
   }
 
+  /** Where an edit departs from the reference's "canonicalize whitespace"
+   *  for the browsers (WPT's editing/whitespaces/chrome-compat): `spaced`
+   *  leaves a run that holds no space (0x0020), which nothing collapses, as
+   *  it is, and `breakingEnd` ends the run with a non-breaking space
+   *  whatever follows (`rebalanceInText`). */
+  type CanonicalOptions = { spaced?: boolean; breakingEnd?: boolean };
+
   function canonicalizeWhitespace(
     node: Any,
     offset: Any,
     fixCollapsedSpace?: Any,
+    options?: CanonicalOptions,
   ): Any {
     if (fixCollapsedSpace === undefined) {
       // "an optional boolean argument fix collapsed space that defaults to
@@ -6643,6 +6662,9 @@ export function installEditing(deps: EditingDeps): EditingInternals {
     // follows a line break, otherwise false."
     var collapseSpaces = startOffset == 0 && followsLineBreak(startNode);
 
+    // whether the run holds a space (0x0020), for `spaced`
+    var holdsSpace = false;
+
     // "Repeat the following steps:"
     while (true) {
       // "If end node has a child in the same editing host with index end
@@ -6694,6 +6716,7 @@ export function installEditing(deps: EditingDeps): EditingInternals {
         // "Set collapse spaces to true if the end offsetth element of end
         // node's data is a space (0x0020), false otherwise."
         collapseSpaces = ' ' == endNode.data[endOffset];
+        if (collapseSpaces) holdsSpace = true;
 
         // "Add one to end offset."
         endOffset++;
@@ -6768,6 +6791,7 @@ export function installEditing(deps: EditingDeps): EditingInternals {
     // node follows a line break, and false otherwise. non-breaking end is true
     // if end offset is end node's length and end node precedes a line break,
     // and false otherwise."
+    if (options?.spaced && !holdsSpace) return;
     var replacementWhitespace = canonicalSpaceSequence(
       length,
       startOffset == 0 && followsLineBreak(startNode),
@@ -8776,7 +8800,7 @@ export function installEditing(deps: EditingDeps): EditingInternals {
       getActiveRange().setEnd(endNode, endOffset);
 
       // "Delete the selection, with block merging false."
-      deleteSelection({ blockMerging: false });
+      deleteSelection({ blockMerging: false, inserting: true });
 
       // "If the active range's start node is neither editable nor an editing
       // host, return true."
@@ -8886,11 +8910,62 @@ export function installEditing(deps: EditingDeps): EditingInternals {
     range.collapse(true);
   }
 
+  /** The white space around `offset` in `text` alone rebalanced, as
+   *  Chromium rebalances a text node's after an insertion at a caret, which
+   *  the selection's deletion left alone (`inserting`), and Gecko follows
+   *  (WPT's editing/whitespaces/chrome-compat). The reference's walk would
+   *  not do: it goes on over an element of no length, an image or a line
+   *  break, into the run on its other side. The browsers' sequence, made
+   *  non-breaking at the text's start after a line break, and at its end
+   *  where the run ends the text and no text follows it, or `breakingEnd`;
+   *  `spaced` leaves a run that holds no space (0x0020) as it is. */
+  function rebalanceInText(
+    text: Any,
+    offset: number,
+    options: CanonicalOptions,
+  ): void {
+    if (!text || text.nodeType != 3 || !isEditable(text)) return;
+    var whiteSpace = computedStyle(text.parentNode, 'whiteSpace');
+    if (whiteSpace == 'pre' || whiteSpace == 'pre-wrap') return;
+    var data = text.data;
+    var start = offset;
+    var end = offset;
+    while (start > 0 && /[ \xa0]/.test(data[start - 1])) start--;
+    while (end < data.length && /[ \xa0]/.test(data[end])) end++;
+    var run = data.slice(start, end);
+    if (!run || (options.spaced && run.indexOf(' ') == -1)) return;
+    var next = text.nextSibling;
+    var textFollows =
+      next && next.nodeType == 3 && next.data && !/[ \xa0]/.test(next.data[0]);
+    var replacement = canonicalSpaceSequence(
+      run.length,
+      start == 0 && followsLineBreak(text),
+      Boolean(options.breakingEnd) || (end == data.length && !textFollows),
+      run.length > 1 && whiteSpace == 'nowrap',
+    );
+    for (var i = 0; i < run.length; i++) {
+      if (replacement[i] != data[start + i]) {
+        text.insertData(start + i, replacement[i]);
+        text.deleteData(start + i + 1, 1);
+      }
+    }
+  }
+
+  /** The white space before an element an insertion put at a caret
+   *  rebalanced, ending with a non-breaking space, and that after it left
+   *  as it is (WPT's chrome-compat insert-or-paste-image). */
+  function rebalanceBefore(element: Any): void {
+    var text = element.previousSibling;
+    if (text && text.nodeType == 3) {
+      rebalanceInText(text, text.length, { breakingEnd: true });
+    }
+  }
+
   commands.inserthtml = {
     preservesOverrides: true,
     action: function (value: Any) {
       // "Delete the selection."
-      deleteSelection();
+      deleteSelection({ inserting: true });
 
       // "If the active range's start node is neither editable nor an editing
       // host, return true."
@@ -8958,7 +9033,9 @@ export function installEditing(deps: EditingDeps): EditingInternals {
       }
 
       // "Call insertNode(frag) on the active range."
+      var firstChild = frag.firstChild;
       getActiveRange().insertNode(frag);
+      if (firstChild.nodeType == 1) rebalanceBefore(firstChild);
 
       // "If the active range's start node is a block node with no visible
       // children, call createElement("br") on the context object and append
@@ -9024,7 +9101,7 @@ export function installEditing(deps: EditingDeps): EditingInternals {
       }
 
       // "Delete the selection, with strip wrappers false."
-      deleteSelection({ stripWrappers: false });
+      deleteSelection({ stripWrappers: false, inserting: true });
 
       // "Let range be the active range."
       var range = getActiveRange();
@@ -9058,6 +9135,7 @@ export function installEditing(deps: EditingDeps): EditingInternals {
 
       // "Run insertNode(img) on the range."
       range.insertNode(img);
+      rebalanceBefore(img);
 
       // "Run collapse() on the Selection, with first argument equal to the
       // parent of img and the second argument equal to one plus the index of
@@ -9088,7 +9166,7 @@ export function installEditing(deps: EditingDeps): EditingInternals {
     preservesOverrides: true,
     action: function (value: Any) {
       // "Delete the selection, with strip wrappers false."
-      deleteSelection({ stripWrappers: false });
+      deleteSelection({ stripWrappers: false, inserting: true });
 
       // "If the active range's start node is neither editable nor an editing
       // host, return true."
@@ -9168,6 +9246,22 @@ export function installEditing(deps: EditingDeps): EditingInternals {
       getSelection().collapse(br.parentNode, 1 + getNodeIndex(br));
       getActiveRange().setStart(br.parentNode, 1 + getNodeIndex(br));
       getActiveRange().setEnd(br.parentNode, 1 + getNodeIndex(br));
+
+      // the white space either side of br, which the selection's deletion
+      // left alone (`inserting`): the line it ends is made canonical only
+      // where a space in it would collapse, and the one it starts is
+      // rebalanced, as the browsers do it (WPT's chrome-compat
+      // insertlinebreak)
+      var before = br.previousSibling;
+      if (before && before.nodeType == 3) {
+        rebalanceInText(before, before.length, {
+          spaced: true,
+          breakingEnd: true,
+        });
+      }
+      if (br.nextSibling && br.nextSibling.nodeType == 3) {
+        rebalanceInText(br.nextSibling, 0, {});
+      }
 
       // "If br is a collapsed line break, call createElement("br") on the
       // context object and let extra br be the result, then call
@@ -9307,7 +9401,7 @@ export function installEditing(deps: EditingDeps): EditingInternals {
     preservesOverrides: true,
     action: function () {
       // "Delete the selection."
-      deleteSelection();
+      deleteSelection({ inserting: true });
 
       // "If the active range's start node is neither editable nor an editing
       // host, return true."
@@ -9727,12 +9821,15 @@ export function installEditing(deps: EditingDeps): EditingInternals {
       // "Call appendChild(frag) on new container."
       newContainer.appendChild(frag);
 
-      // the white space the split left at container's end is canonical
-      // again, now that it ends a line: the browsers' sequence, which the
-      // selection's deletion made of the whole run, can leave a space
-      // there that collapses (`canonicalSpaceSequence`), where the
-      // reference's own did not
-      canonicalizeWhitespace(container, getNodeLength(container), false);
+      // the white space the split left at container's end, and at new
+      // container's start, is canonical now that each is a line's end or
+      // start, where a space in it would collapse: the browsers leave a
+      // run of non-breaking spaces as it is (`spaced`), and the selection's
+      // deletion left the run alone (`inserting`)
+      canonicalizeWhitespace(container, getNodeLength(container), false, {
+        spaced: true,
+      });
+      canonicalizeWhitespace(newContainer, 0, false, { spaced: true });
 
       // "While container's lastChild is a prohibited paragraph child, set
       // container to its lastChild."

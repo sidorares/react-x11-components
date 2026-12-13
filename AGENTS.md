@@ -5393,10 +5393,20 @@ A run of white space made canonical is the browsers' sequence, not the
 reference's (`canonicalSpaceSequence`): a no-break space first, alternating,
 and one last where a line ends or the count is odd. `editing/data` takes
 either, but under `white-space: nowrap`, which keeps the reference's, as
-Chromium does. The reference's sequence held at a split and the browsers'
-does not, so `insertParagraph` makes the end of the block it split canonical
-again: **anything new that splits a canonical run where a line ends does
-the same**, or the block ends in a space that collapses.
+Chromium does. An insertion at a caret leaves a run of no-break spaces as
+it is, where the reference rebalances the whole run first: the selection's
+deletion canonicalizes only a run with a space (0x0020) in it (`inserting`,
+`spaced`), and each insertion rebalances what the browsers do.
+`insertLineBreak` rebalances the text after its `<br>`, and `insertImage` and
+`insertHTML` the text before the element they put in.
+`insertParagraph` canonicalizes either half only where a space in it would
+collapse.
+That rebalancing is one text node's (`rebalanceInText`), as Chromium's is,
+since the reference's walk goes on over an element of no length into the run
+on its other side.
+**Anything new that splits a run, or puts an element in one, at a caret says
+which side it rebalances**, or a half starts or ends in a space that
+collapses.
 
 **A selection is its document's, and a range in a shadow tree of that
 document is one of its ranges** (`Selection._doc`, `_holds`, `selectionOf`,
@@ -6336,9 +6346,15 @@ closes a way out a DOM binding opens by accident:
   proxy over that number. Eight things are load-bearing. **A window's first document
   is made inside the op** (`Popup.seams`), before any `<Html>`, with its opener's
   seams until a view lends its own, so anything new a realm asks of its seams as
-  it starts has an answer with no view there. **What reads as a window through a
-  proxy goes through `seen`**: `popup.opener === window` needs this realm's name
-  for it, since a proxy is a realm's own. **A slot is found by what a window's
+  it starts has an answer with no view there: a link followed in it goes to its
+  seams' `navigate` (`_followUndrawn`), as a `location` does, where following a
+  link is otherwise the view's (`activate`, `onLink`), and was dropped with none.
+  The host follows only a navigation of the window to another document there,
+  and says so itself: a `javascript:` URL, a `download` and another target are
+  the realm's (`navigateTo`), under its policies, and handed to the seam each
+  went past them. **What reads as a window through a proxy goes through `seen`**:
+  `popup.opener === window` needs this realm's name for it, since a proxy is a
+  realm's own. **A slot is found by what a window's
   documents share** (`windowKey`): a host's `session`, a frame's element, so an
   opener's next document reaches its popups; `SLOTS` is by that key, and anything
   new that makes a top-level document goes through `ScriptRunner`'s constructor.
@@ -7577,6 +7593,10 @@ closes a way out a DOM binding opens by accident:
   it holds and never through its `toString`. **Anything new that takes a
   string as script or as a script's URL asks `comply` first**, or a page
   under `require-trusted-types-for` runs it unchecked and reports nothing.
+  And it asks once: a sink built on another sink puts what `comply` gave it
+  past the other's check (`setParsedHtml`), since a second check refuses the
+  string a policy made and tells the default policy the other sink's name,
+  as `createContextualFragment` over `innerHTML` did.
 - **A script's `[[ScriptText]]` is what the parser closed it with or a
   Trusted Types sink set** (`SCRIPT_TEXTS` in `dom.ts`, set by the parser's
   `onclosetag` and the `scriptText` op the script sinks call; a copy has
@@ -9594,6 +9614,12 @@ A page reads it as the instruction's: the instruction's `sheet` is the
 `sheetInstruction`). Its `href` is parsed in UTF-8 whatever the document is in
 (CSSOM 6.4.2), so it is percent-encoded as UTF-8 as the `<link>` is made
 (`utf8Escaped`), which the document's encoding leaves as it is.
+An HTML document's is one too, where a script put it before the root, as
+Chromium and Firefox apply it: HTML's parser reads `<?…?>` as a comment, so
+only a script makes one there, and it holds no script, as a script's `<link>`
+holds none (`PARSER_SHEETS` is an XML document's alone). **Anything new that
+reads the prolog's instructions reads an HTML document's as well**, and
+`holdsFacts` counts one put in or taken out, or the scan never sees it.
 
 **A script asks a drawing where things are, and the attributes answer.**
 Nothing here lays out what an `<svg>` holds, so `getBBox`, `getCTM`,

@@ -11984,8 +11984,8 @@ export function installDom(
     get target(): string {
       return this._name;
     }
-    // an `<?xml-stylesheet?>` in an XML document's prolog has the sheet it
-    // links (CSSOM's LinkStyle), the host's `<link>` for it's
+    // an `<?xml-stylesheet?>` in a document's prolog has the sheet it links
+    // (CSSOM's LinkStyle), the host's `<link>` for it's
     get sheet(): Any {
       const link = String(call('instructionSheet', this._id));
       return link ? sheetOf(wrap(Number(link))) : null;
@@ -33308,8 +33308,15 @@ export function installDom(
      *  `about:blank`, in UTF-8, as `DOMParser` makes one, but whose
      *  declarative shadow roots are attached. */
     static parseHTMLUnsafe(html: Any, options: Any = undefined): Any {
+      // held to the Trusted Types of the global this function is of, the
+      // current global, whoever calls it (whatwg/html#11778)
+      const text = trustedString(
+        html,
+        'TrustedHTML',
+        'Document parseHTMLUnsafe',
+      );
       const json = sanitizerJson(options, false, 'parseHTMLUnsafe');
-      const doc = wrap(Number(call('parseDocument', str(html), json)));
+      const doc = wrap(Number(call('parseDocument', text, json)));
       doc._ownUrl = 'about:blank';
       doc._ready = 'complete';
       return doc;
@@ -35195,7 +35202,7 @@ export function installDom(
       // where one is looked up
       if (html_ && context.localName === 'template') {
         const holder = doc.createElement('template');
-        holder.innerHTML = html;
+        setParsedHtml(holder, html);
         const content = holder.content;
         for (const top of content.children) registryUntilPut.add(top);
         while (content.firstChild) fragment.appendChild(content.firstChild);
@@ -35222,7 +35229,7 @@ export function installDom(
           context ? registryOf(context) : documentRegistryOf(doc),
         );
       }
-      holder.innerHTML = html;
+      setParsedHtml(holder, html);
       if (pinned) for (const el of holder.querySelectorAll('*')) registryOf(el);
       // and its scripts run as they are put in a document, as `innerHTML`'s
       // never do
@@ -58108,6 +58115,16 @@ export function installDom(
     });
   };
 
+  /** Markup an operation has held to Trusted Types under its own sink name
+   *  put in `el` as `innerHTML` puts it, with no second check under
+   *  `Element innerHTML`'s, which refused a string the default policy had
+   *  made of a `createContextualFragment` and told the policy the wrong
+   *  sink. */
+  const setParsedHtml = (el: Any, html: string): void => {
+    call('setHtml', el._id, html);
+    upgradeParsed(el);
+  };
+
   /** An element made a custom element by its definition (HTML 4.13.5,
    *  "upgrade an element"): the callbacks for the attributes it observes
    *  and for its being in the document queued, and its constructor run
@@ -64422,6 +64439,9 @@ export function installDom(
       audioWorklet: (rate: number) => worklets?.make('audio', rate) ?? null,
       workletRegistered: (worklet: Any, name: string) =>
         !!worklets?.registered(worklet, name),
+      workletParams: (worklet: Any, name: string) =>
+        worklets?.params(worklet, name) ?? [],
+      serialize: (value: Any) => serializeClone(value),
       MessageChannel,
       owner: () => constructingIn,
       active: (doc: Any) => activeToTheTop(doc),

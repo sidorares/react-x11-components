@@ -251,11 +251,24 @@ async function installed(
   cleanup();
 }
 
+/** Registers `/sw.js` and says `ready` once its worker is activated.
+ *  `navigator.serviceWorker.ready` is the registration's active worker,
+ *  which it has from the start of `activating`, before what the activate
+ *  handler's `waitUntil` holds is done: a subscription, a cache it fills.
+ *  Said at `ready`, a test went on before them, as often as not on a slow
+ *  runner. */
 const REGISTER = `<!doctype html><p id="state"></p><script>
 navigator.serviceWorker.register('/sw.js').then(function () {
   return navigator.serviceWorker.ready;
-}).then(function () {
-  document.getElementById('state').textContent = 'ready';
+}).then(function (registration) {
+  var worker = registration.active;
+  function done() {
+    if (worker.state === 'activated') {
+      document.getElementById('state').textContent = 'ready';
+    }
+  }
+  worker.addEventListener('statechange', done);
+  done();
 });
 </script>`;
 
@@ -1173,8 +1186,13 @@ test("a worker hears a cookiechange for each change its registration's subscript
           e.changed.map(function (c) { return c.name + '=' + c.value; }).join(','),
           e.deleted.map(function (c) { return c.name; }).join(','),
         ].join(' ');
+        // in the order the events came: a thread started again has another
+        // clock origin but a later Date.now(), and two in one millisecond
+        // are told apart by the thread's own clock
+        var key = '/e/' + String(Date.now()).padStart(16, '0') +
+          performance.now().toFixed(3).padStart(16, '0');
         e.waitUntil(caches.open('heard').then(function (c) {
-          return c.put('/e/' + String(Date.now()).padStart(16, '0') + Math.random(), new Response(said));
+          return c.put(key, new Response(said));
         }));
       });
       self.addEventListener('fetch', function (e) {
@@ -1196,7 +1214,7 @@ test("a worker hears a cookiechange for each change its registration's subscript
     var tries = 0;
     function ask() {
       fetch('/heard').then(function (r) { return r.text(); }).then(function (text) {
-        if (text.split(' | ').length < 2 && ++tries < 200) { setTimeout(ask, 20); return; }
+        if (text.split(' | ').length < 2 && ++tries < 600) { setTimeout(ask, 20); return; }
         document.getElementById('out').textContent = text;
       });
     }
@@ -1210,7 +1228,8 @@ test("a worker hears a cookiechange for each change its registration's subscript
   // set over HTTP, beside one of another name, and then gone
   const http = { http: true, sameSite: true };
   jar.store(site.url('/'), ['watched=1', 'other=2'], http);
-  await new Promise((go) => setTimeout(go, 50));
+  // a task apart, so the two are two events and not one change
+  await new Promise((go) => setImmediate(go));
   jar.store(site.url('/'), ['watched=; Max-Age=0'], http);
   const page = await show(site.url('/page'), network, keeper, {
     cookies: jar,
