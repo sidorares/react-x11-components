@@ -662,6 +662,122 @@ test('a form’s reset reaches its form-associated custom elements, their intern
   ]);
 });
 
+test('createElementNS gives a custom element its prefix after its constructor, a range constructs the copies it makes in tree order, and HTMLElement refuses what HTML refuses', async () => {
+  // DOM 4.9 "create an element" 6.1.3.9 and 5.5; HTML 3.2.3; WPT
+  // custom-elements Document-createElementNS-prefix-timing,
+  // range-and-constructors, HTMLElement-constructor, upgrading/Node-cloneNode
+  // and upgrading-parser-created-element
+  const out = await inPage(
+    `var seen = [];
+     class P extends HTMLElement {
+       constructor() { super(); seen.push([this.prefix, this.tagName]); }
+     }
+     customElements.define('pre-fixed', P);
+     var made = document.createElementNS('http://www.w3.org/1999/xhtml', 'p:pre-fixed');
+     var steps = [seen.splice(0)];
+     // a copy is made with its prefix, and upgraded after
+     var copy = made.cloneNode(false);
+     steps.push(seen.splice(0), made.prefix, made.tagName,
+       copy instanceof P, copy.prefix, copy.tagName);
+     var order = [];
+     customElements.define('r-c', class extends HTMLElement {
+       constructor() { super(); order.push(this.id); }
+     });
+     var box = document.getElementById('box');
+     box.innerHTML = '<r-c id="a"><r-c id="b"><r-c id="c"></r-c><i id="s"></i></r-c></r-c><r-c id="d"></r-c><i id="e"></i>';
+     order.length = 0;
+     var range = new Range();
+     range.setStart(document.getElementById('s'), 0);
+     range.setEnd(document.getElementById('e'), 0);
+     range.cloneContents();
+     steps.push(order.splice(0));
+     range.extractContents();
+     steps.push(order.splice(0));
+     var thrown = function (f) { try { f(); return 'none'; } catch (e) { return e.name; } };
+     customElements.define('h-e', HTMLElement);
+     class Para extends HTMLParagraphElement {}
+     customElements.define('not-a-para', Para);
+     // an upgrade's second super() finds the element already constructed
+     var waiting = document.createElement('t-w');
+     var reported = [];
+     window.onerror = function (m, s, l, c, e) { reported.push(e.name); return true; };
+     customElements.define('t-w', class extends HTMLElement {
+       constructor() { super(); super(); }
+     });
+     customElements.upgrade(waiting);
+     window.onerror = null;
+     steps.push(thrown(function () { new HTMLElement(); }),
+       thrown(function () { new Para(); }), reported);
+     return steps;`,
+  );
+  assert.deepEqual(out, [
+    [[null, 'PRE-FIXED']],
+    [['p', 'P:PRE-FIXED']],
+    'p',
+    'P:PRE-FIXED',
+    true,
+    'p',
+    'P:PRE-FIXED',
+    ['a', 'b', 'd'],
+    ['a', 'b'],
+    'TypeError',
+    'TypeError',
+    ['TypeError'],
+  ]);
+});
+
+test('what a script writes into a frame’s document is in it as write returns, and is upgraded with its own reactions alone', async () => {
+  // HTML 8.4.3 and 4.13.5; WPT custom-elements
+  // upgrading/upgrading-enqueue-reactions and custom-element-reaction-queue
+  const page = await scriptedPage(
+    `<script>
+     customElements.define('w-e', class extends HTMLElement {});
+     var f = document.createElement('iframe');
+     f.srcdoc = '';
+     f.onload = function () {
+       // once: a document written and closed tells its frame load again
+       f.onload = null;
+       var w = f.contentWindow, d = w.document;
+       d.write('<w-e id="one">');
+       d.write('<w-e id="two">');
+       var one = d.getElementById('one'), two = d.getElementById('two');
+       var log = [];
+       class E extends w.HTMLElement {
+         constructor() {
+           super();
+           log.push('made ' + this.id);
+           if (this === one) {
+             two.setAttribute('title', 'x');
+             two.removeAttribute('title');
+             two.setAttribute('class', 'y');
+           }
+         }
+         connectedCallback() { log.push('connected ' + this.id); }
+         attributeChangedCallback(n, was, now) { log.push(this.id + ' ' + n + '=' + now); }
+         static get observedAttributes() { return ['id', 'class', 'title']; }
+       }
+       w.customElements.define('w-e', E);
+       console.log('out ' + JSON.stringify([!!one, !!two, log]));
+     };
+     document.body.append(f);
+     </script>`,
+  );
+  assert.deepEqual(JSON.parse(await page.until('out')), [
+    true,
+    true,
+    [
+      'made one',
+      'one id=one',
+      'connected one',
+      'made two',
+      'two id=two',
+      'two class=y',
+      'connected two',
+    ],
+  ]);
+  page.result.unmount();
+});
+
 test('the parser constructs a custom element its page defined as it meets the start tag, past a script and in a document.write', async () => {
   // HTML 13.2.6.1, "create an element for the token"; WPT
   // custom-elements/parser/*, microtasks-and-constructors,

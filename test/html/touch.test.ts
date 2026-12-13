@@ -217,6 +217,32 @@ test('a tap is the pointer’s down and up, then the mouse’s events a tap is c
 const TOUCH_LOGS = (on: string, passive: string) =>
   `<script>for (const n of ['touchstart', 'touchmove', 'touchend', 'touchcancel', 'pointerdown', 'pointerup', 'pointercancel', 'mousedown', 'click']) ${on}.addEventListener(n, (e) => console.log(n + '@' + e.target.id + (e.changedTouches ? ' ' + e.cancelable + ' ' + [e.touches.length, e.targetTouches.length, e.changedTouches.length, e.changedTouches[0].target.id, e.changedTouches.item(0).identifier, e instanceof TouchEvent].join() : '')), ${passive});</script>`;
 
+test('a touch’s target is retargeted where it is heard, so a closed shadow tree’s node reaches no listener outside it', async () => {
+  // DOM 2.9, a path's touch target list; WPT
+  // shadow-dom/touch-event-retargeting-leak
+  const p = await page(
+    `<style>body{margin:0}#host{width:100px;height:100px}</style>
+     <div id="host"><template shadowrootmode="closed"><div id="inner" style="width:100%;height:100%"></div></template></div>
+     <script>
+     let kept;
+     for (const capture of [true, false]) {
+       window.addEventListener('touchstart', (e) => {
+         kept = e.changedTouches[0];
+         console.log((capture ? 'capture ' : 'bubble ') + e.target.id + ' ' + kept.target.id);
+       }, { capture });
+     }
+     window.addEventListener('touchend', () => console.log('after ' + kept.target.id));
+     </script>`,
+  );
+  await p.swipe([[50, 50]]);
+  await p.step(50);
+  assert.deepEqual(p.log, [
+    'capture host host',
+    'bubble host host',
+    'after host',
+  ]);
+});
+
 test('a finger’s tap is told as Touch Events after the pointer’s, in Chromium’s order, the touch ending before the mouse’s compatible events', async () => {
   const p = await page(LIST + TOUCH_LOGS('document', '{ passive: false }'));
   await p.swipe([[50, 50]]);

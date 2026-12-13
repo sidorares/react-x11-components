@@ -223,6 +223,11 @@ export interface Lift {
    *  clock runs on and paints the layer again for at each of its frames
    *  (`clockedLiftOf`). */
   clocked?: boolean;
+  /** What of its box's ink the layer holds, in the document's coordinates,
+   *  where that is less than all of it: a sticky box the viewport holds,
+   *  whose ink reaches past what the viewport shows of it
+   *  (`heldLiftOf`). */
+  bound?: Rect;
 }
 
 /**
@@ -568,6 +573,39 @@ export function overLiftOf(host: SpriteHost, box: Box): Lift | null {
 }
 
 /**
+ * A sticky box the viewport holds, as a part with no animation of what of
+ * it the viewport shows (`bound`, in the document's coordinates): its
+ * layer stays where the viewport is while the pane scrolls the document
+ * under it, and the parts in it go in its layer. The scroll blit copies
+ * what is under it rather than repainting it at every step: chrome.dev's
+ * hero stage is held over the whole viewport, with the pictures a scroll
+ * drives in it, and each step repainted the window. Null where it is not
+ * held, or is no part an over-part could be (`overLiftOf`), or moves on
+ * its own: a transform, a fade or an animation of its own.
+ */
+export function heldLiftOf(
+  host: SpriteHost,
+  box: Box,
+  bound: Rect,
+): Lift | null {
+  const lift = overLiftOf(host, box);
+  if (!lift || host.timeline.drivenByScroll(lift.el, lift.pseudo)) {
+    return null;
+  }
+  const style = box.style;
+  if (
+    style.opacity < 1 ||
+    style.transform !== null ||
+    style.translate !== null ||
+    style.rotate !== null ||
+    style.scale !== null
+  ) {
+    return null;
+  }
+  return { ...lift, id: 'held', bound };
+}
+
+/**
  * A box whose own animation no layer can carry, inside a part's box, as a
  * part of its own with no animation: the document's clock runs it, and
  * each of its frames paints its layer again, where it painted the whole of
@@ -626,6 +664,7 @@ function liftableBox(
   box: Box,
   within: Box | null = null,
   shadowed = false,
+  flatWithin = false,
 ): boolean {
   if (box.kind === 'inline' || box.kind === 'text' || box.kind === 'break') {
     return false;
@@ -645,7 +684,9 @@ function liftableBox(
   // layer of the window's, whose matrix carries the perspective it is seen
   // in: inside another part's, it would be seen in the other's plane,
   // which a perspective outside it does not move with
-  if (within && outOfPlane(box.style)) return false;
+  // — but for one in a held part's (`heldLiftOf`), which only moves where
+  // the box it is in moves, flat, and is made again where it moves
+  if (within && !flatWithin && outOfPlane(box.style)) return false;
   // a motion path's transform is layout's, by the box, which the frames a
   // layer is handed are sampled without (`css/motion.ts`)
   if (box.style.motion) return false;
@@ -1065,16 +1106,20 @@ function solidFrames(
   box: Box,
   ox: number,
   oy: number,
+  px = 0,
+  py = 0,
 ): SolidFrames | null {
   const style = box.style;
   const oz = style.transformOriginZ;
   const around = perspectiveAround(box);
   // the perspective about the layer's origin: T(-o) · P · T(o)
+  const dx = ox + px;
+  const dy = oy + py;
   const seen =
     around &&
     multiply4(
-      translate4(-ox, -oy, 0),
-      multiply4(around, translate4(ox, oy, 0)),
+      translate4(-dx, -dy, 0),
+      multiply4(around, translate4(dx, dy, 0)),
     );
   const key = `${oz}:${seen ? seen.join(',') : ''}`;
   if (sampled.layer?.key === key) return sampled.layer.frames;
@@ -1128,7 +1173,12 @@ export function partOf(
   const tree = host.tree;
   const kept = tree.styles.get(el);
   const within = parent?.lift.box ?? null;
-  if (!kept || !liftableBox(host, box, within, lift.canvas)) return null;
+  if (
+    !kept ||
+    !liftableBox(host, box, within, lift.canvas, parent?.lift.id === 'held')
+  ) {
+    return null;
+  }
   // in a layer that stays where the viewport is, or not, as its parent is
   const atViewport = drawnAtViewport(box);
   if (parent && parent.atViewport !== atViewport) return null;
@@ -1150,7 +1200,9 @@ export function partOf(
   const now = matrixOf(box.style, box.width, box.height);
   const bx = box.x - now[4] - px;
   const by = box.y - now[5] - py;
-  const own = ownBounds(box);
+  const ink = ownBounds(box);
+  const own = lift.bound ? meet(ink, lift.bound) : ink;
+  if (!own) return null;
   const reach = {
     x: own.x - now[4] - px,
     y: own.y - now[5] - py,
@@ -1219,7 +1271,9 @@ export function partOf(
   let transform: LayerMatrix;
   let turns: LayerMatrix[][];
   if (sampled.solid) {
-    const solid = solidFrames(sampled, box, ox, oy);
+    // its perspective is the document's, about where its origin is in the
+    // document: a parent's space is the document's moved by `px`, `py`
+    const solid = solidFrames(sampled, box, ox, oy, px, py);
     if (!solid) return null;
     transform = solid.rest;
     turns = solid.tracks;
@@ -1250,12 +1304,40 @@ export function partOf(
   });
   const cut = clipFor(box, toDocument(extent), host.scale, within);
   if (cut === null) return null;
-  const clip = cut && {
-    x: cut.rect.x - px,
-    y: cut.rect.y - py,
-    width: cut.rect.width,
-    height: cut.rect.height,
-  };
+  let clip: Rect | null = cut
+    ? {
+        x: cut.rect.x - px,
+        y: cut.rect.y - py,
+        width: cut.rect.width,
+        height: cut.rect.height,
+      }
+    : null;
+  let radius = cut?.radius ?? 0;
+  // and in a held part, by what of the held box its raster holds: the
+  // presenter lifts a part inside another only where it stays in the
+  // other's raster, and a held part's is what the viewport shows of it
+  const holder = parent?.lift.bound ? parent.reach : null;
+  if (holder) {
+    const inRaster = {
+      x: holder.x - px,
+      y: holder.y - py,
+      width: holder.width,
+      height: holder.height,
+    };
+    const inside = clip ? meet(clip, inRaster) : inRaster;
+    if (!inside) return null;
+    // round corners are the clip's, where the raster cuts it no further
+    if (
+      !clip ||
+      inside.x !== clip.x ||
+      inside.y !== clip.y ||
+      inside.width !== clip.width ||
+      inside.height !== clip.height
+    ) {
+      radius = 0;
+    }
+    clip = inside;
+  }
   const shows = clip ? meet(extent, clip) : extent;
   if (!shows) return null;
   // What is painted before it is under the layer as it is under it, and
@@ -1306,7 +1388,7 @@ export function partOf(
     animations,
     begins,
     clip: clip ?? null,
-    clipRadius: cut?.radius ?? 0,
+    clipRadius: radius,
     extent: shows,
     // asked of a part in the document's layer alone: one inside another's
     // goes where the other does

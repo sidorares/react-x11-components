@@ -437,6 +437,30 @@ test('offsets are from the target’s padding edge, through what turns it, and h
   assert.deepEqual(p.log, ['90,90,20,15,50', '20 90']);
 });
 
+test('an offset is from the padding edge of the target as it is retargeted, an inline target’s from its containing block, of a tree just changed', async () => {
+  // CSSOM View 7; WPT shadow-dom/MouseEvent-prototype-offsetX-offsetY
+  const p = await page(
+    `<style>body{margin:0}my-host{display:block;margin:10px 20px;padding:10px;width:180px;height:80px}</style>
+    <my-host></my-host><script>
+    const host = document.querySelector('my-host');
+    const root = host.attachShadow({ mode: 'closed' });
+    // read straight after the change, with no layout asked for in between
+    root.innerHTML = '<div style="padding:10px"><span id="t" style="margin-left:5px">here</span></div>';
+    const t = root.getElementById('t');
+    const seen = [];
+    for (const at of [t, host]) {
+      at.addEventListener('mousedown', (e) => seen.push(e.offsetX + ',' + e.offsetY));
+    }
+    t.dispatchEvent(new MouseEvent('mousedown', { clientX: 51, clientY: 37, composed: true, bubbles: true }));
+    console.log(seen.join(' '));
+  </script>`,
+  );
+  await p.step();
+  // the span is inline in a block at (30, 20); the host's padding edge is at
+  // (20, 10)
+  assert.deepEqual(p.log, ['21,17 31,27']);
+});
+
 test('a key in a field is a keydown, a keypress, a beforeinput, a textInput and an input with what it did', async () => {
   const p = await page(
     `<input id="f" value="ab"><script>
