@@ -3887,6 +3887,14 @@ space.
 Under `white-space: nowrap` it is the specification's, as Chromium has it.
 WPT's `editing/whitespaces/chrome-compat` holds the browsers' sequence, and
 `editing/run` takes either.
+An insertion at a caret, by a key or by `execCommand`, leaves a run of no-break
+spaces around it as it is, where the specification rebalances the whole run
+first.
+A run with a space in it, which may collapse, is made canonical as the
+specification has it.
+Of the halves it leaves, a line break rebalances the line it starts, an image
+or markup put in rebalances the text before it, ending it with a no-break
+space, and a paragraph rebalances neither, as Chromium does and Gecko follows.
 A selection that holds a line or a line break and
 ends in a block inside the one it starts in is deleted with that block left
 whole, the caret at its start, where the specification joins its first line
