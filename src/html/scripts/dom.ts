@@ -33042,6 +33042,19 @@ export function installDom(
     get plugins(): Any {
       return this.embeds;
     }
+    /** Its HTML `<a>` elements with a `name` (HTML 16, obsolete features),
+     *  which every engine has. */
+    get anchors(): Any {
+      return heldList(this, 'anchors', () =>
+        liveCollection(
+          () =>
+            wrapAll(call('query', this._id, 'a[name]', true)).filter(
+              (el) => el.namespaceURI === HTML_NS,
+            ),
+          true,
+        ),
+      );
+    }
     /** Always empty (HTML 16, obsolete features). */
     get applets(): Any {
       return heldList(this, 'applets', () => liveCollection(() => []));
@@ -33427,6 +33440,7 @@ export function installDom(
      *  the document — it is refused. */
     write(...parts: Any[]): void {
       notXml(this, 'write');
+      refuseMarkupInsertion(this, 'write');
       // each part a TrustedHTML's string, or all of them together held to
       // Trusted Types as one (HTML 8.4.3, "document write steps")
       const text =
@@ -33529,6 +33543,7 @@ export function installDom(
         return win.open(args[0], args[1], args[2]);
       }
       notXml(this, 'open');
+      refuseMarkupInsertion(this, 'open');
       // of the origin of the code that called it, which a document of one
       // origin-domain need not be (HTML 8.4.2, whatwg/html#2282)
       if (call('openAllowed', this._id) === false) {
@@ -33582,6 +33597,7 @@ export function installDom(
     }
     close(): void {
       notXml(this, 'close');
+      refuseMarkupInsertion(this, 'close');
       if (this === document && WINDOWS?.blank()) {
         WINDOWS.wrote(this);
         return;
@@ -37617,10 +37633,134 @@ export function installDom(
     Object.defineProperty(URLPattern.prototype, name, { enumerable: true });
   }
 
+  /** A value as Web IDL's `USVString` converts it (3.2.12), which a symbol
+   *  is not: a `TypeError`, as `ToString` throws. */
+  const usvOf = (v: Any, what: string): string => {
+    if (typeof v === 'symbol') {
+      throw new TypeError(
+        `Failed to ${what}: Cannot convert a Symbol value to a string`,
+      );
+    }
+    return usv(v);
+  };
+  /** What an operation or a constructor is called with, held to its
+   *  required count (Web IDL 3.7.6). */
+  const argumentsAtLeast = (given: number, n: number, what: string): void => {
+    if (given < n) {
+      throw new TypeError(
+        `Failed to ${what}: ${n} argument${n > 1 ? 's' : ''} required, but only ${given} present.`,
+      );
+    }
+  };
+  /** The bytes of `application/x-www-form-urlencoded` as name-value pairs
+   *  (URL Standard 5.1): split on `&`, a `+` a space, each percent-decoded
+   *  as bytes and decoded as UTF-8 with replacement and no BOM taken off. */
+  const formParse = (bytes: Uint8Array): [string, string][] => {
+    const out: [string, string][] = [];
+    const decoder = new TextDecoder('utf-8', { ignoreBOM: true });
+    const decoded = (from: number, to: number): string => {
+      const part = new Uint8Array(to - from);
+      let n = 0;
+      for (let i = from; i < to; i += 1) {
+        const b = bytes[i];
+        if (b === 0x2b) {
+          part[n++] = 0x20;
+        } else if (b === 0x25) {
+          const hex = (c: number): number =>
+            c >= 0x30 && c <= 0x39
+              ? c - 0x30
+              : c >= 0x41 && c <= 0x46
+                ? c - 0x37
+                : c >= 0x61 && c <= 0x66
+                  ? c - 0x57
+                  : -1;
+          const hi = i + 1 < to ? hex(bytes[i + 1]) : -1;
+          const lo = i + 2 < to ? hex(bytes[i + 2]) : -1;
+          if (hi < 0 || lo < 0) {
+            part[n++] = b;
+          } else {
+            part[n++] = hi * 16 + lo;
+            i += 2;
+          }
+        } else {
+          part[n++] = b;
+        }
+      }
+      return decoder.decode(part.subarray(0, n));
+    };
+    let at = 0;
+    while (at <= bytes.length) {
+      let end = bytes.indexOf(0x26, at);
+      if (end < 0) end = bytes.length;
+      if (end > at) {
+        let eq = bytes.indexOf(0x3d, at);
+        if (eq < 0 || eq > end) eq = end;
+        out.push([decoded(at, eq), eq < end ? decoded(eq + 1, end) : '']);
+      }
+      at = end + 1;
+    }
+    return out;
+  };
+  /** A name or a value as `application/x-www-form-urlencoded` writes it
+   *  (URL Standard 5.2): UTF-8, a space a `+`, and every byte but ASCII
+   *  letters, digits and `*-._` percent-encoded. */
+  const formEncode = (s: string): string => {
+    const bytes = utf8Bytes(s);
+    let out = '';
+    for (let i = 0; i < bytes.length; i += 1) {
+      const b = bytes[i];
+      if (
+        (b >= 0x30 && b <= 0x39) ||
+        (b >= 0x41 && b <= 0x5a) ||
+        (b >= 0x61 && b <= 0x7a) ||
+        b === 0x2a ||
+        b === 0x2d ||
+        b === 0x2e ||
+        b === 0x5f
+      ) {
+        out += String.fromCharCode(b);
+      } else if (b === 0x20) {
+        out += '+';
+      } else {
+        out += `%${b < 16 ? '0' : ''}${b.toString(16).toUpperCase()}`;
+      }
+    }
+    return out;
+  };
+  /** Name-value pairs as `application/x-www-form-urlencoded`. */
+  const formSerialize = (list: [string, string][]): string =>
+    list.map(([k, v]) => `${formEncode(k)}=${formEncode(v)}`).join('&');
+
+  /** Each `URL`'s record (URL Standard 6.1): its serialization, and its
+   *  query object, made the first time `searchParams` is read and the
+   *  same object after it. */
+  const URL_RECORDS = new WeakMap<object, { href: string; query: Any }>();
+  const urlRecord = (self: Any): { href: string; query: Any } => {
+    const record = URL_RECORDS.get(self);
+    if (!record) throw new TypeError('Illegal invocation');
+    return record;
+  };
+  /** A URL parsed by the host, which has the standard, or null. */
+  const parsedUrl = (url: string, base: string | undefined): string | null => {
+    const json = call('url', url, base === undefined ? '' : base);
+    return typeof json === 'string' && json ? JSON.parse(json).href : null;
+  };
+  /** A query object's list made again from its URL's query, as the `href`
+   *  and `search` setters set it (URL Standard 6.1). */
+  const requery = (record: { href: string; query: Any }): void => {
+    if (!record.query) return;
+    const search = str(urlParts(record.href)?.search ?? '');
+    paramsRecord(record.query).list = formParse(
+      utf8Bytes(search.startsWith('?') ? search.slice(1) : search),
+    );
+  };
+
   /** `URL` (WHATWG URL), its parsing the host's, which has the standard. */
   class URL {
     // its parts, on the prototype below
     declare protocol: string;
+    declare username: string;
+    declare password: string;
     declare host: string;
     declare hostname: string;
     declare port: string;
@@ -37628,29 +37768,39 @@ export function installDom(
     declare search: string;
     declare hash: string;
     declare origin: string;
-    _href = '';
-    constructor(url: Any, base?: Any) {
-      const json = call('url', str(url), base === undefined ? '' : str(base));
-      if (typeof json !== 'string' || !json) {
-        throw new TypeError(`Failed to construct 'URL': Invalid URL`);
+    constructor(url: Any, ...rest: Any[]) {
+      const what = "construct 'URL'";
+      argumentsAtLeast(arguments.length, 1, what);
+      const base = rest[0] === undefined ? undefined : usvOf(rest[0], what);
+      const href = parsedUrl(usvOf(url, what), base);
+      if (href === null) {
+        throw new TypeError(`Failed to ${what}: Invalid URL`);
       }
-      this._href = JSON.parse(json).href;
+      URL_RECORDS.set(this, { href, query: null });
     }
-    static canParse(url: Any, base?: Any): boolean {
-      return !!call('url', str(url), base === undefined ? '' : str(base));
+    static canParse(url: Any, ...rest: Any[]): boolean {
+      const what = "execute 'canParse' on 'URL'";
+      argumentsAtLeast(arguments.length, 1, what);
+      const base = rest[0] === undefined ? undefined : usvOf(rest[0], what);
+      return parsedUrl(usvOf(url, what), base) !== null;
     }
     /** The URL, or null where there is none: the constructor, which does
      *  not throw (URL Standard, 6.1). */
-    static parse(url: Any, base?: Any): Any {
-      const json = call('url', str(url), base === undefined ? '' : str(base));
-      if (typeof json !== 'string' || !json) return null;
-      const parsed = Object.create(URL.prototype);
-      parsed._href = JSON.parse(json).href;
-      return parsed;
+    static parse(url: Any, ...rest: Any[]): Any {
+      const what = "execute 'parse' on 'URL'";
+      argumentsAtLeast(arguments.length, 1, what);
+      const base = rest[0] === undefined ? undefined : usvOf(rest[0], what);
+      const href = parsedUrl(usvOf(url, what), base);
+      return href === null ? null : new URL(href);
     }
     /** A URL for a blob, this realm's (W3C File API 8.3), or for a
      *  `MediaSource` (MSE 7), which only a media element can read. */
     static createObjectURL(blob: Any): string {
+      argumentsAtLeast(
+        arguments.length,
+        1,
+        "execute 'createObjectURL' on 'URL'",
+      );
       const source = MSE.isSource(blob);
       if (!source && !(blob instanceof Blob)) {
         throw new TypeError(
@@ -37664,128 +37814,400 @@ export function installDom(
       return url;
     }
     static revokeObjectURL(url: Any): void {
+      argumentsAtLeast(
+        arguments.length,
+        1,
+        "execute 'revokeObjectURL' on 'URL'",
+      );
       blobUrls.delete(str(url));
       mediaSourceUrls.delete(str(url));
     }
     get href(): string {
-      return this._href;
+      return urlRecord(this).href;
     }
     set href(v: Any) {
-      this._href = new URL(v).href;
+      const record = urlRecord(this);
+      const href = parsedUrl(
+        usvOf(v, "set the 'href' property on 'URL'"),
+        undefined,
+      );
+      if (href === null) {
+        throw new TypeError(
+          "Failed to set the 'href' property on 'URL': Invalid URL",
+        );
+      }
+      record.href = href;
+      requery(record);
     }
     get searchParams(): Any {
-      const params = new URLSearchParams(this.search);
-      params._url = this;
-      return params;
+      const record = urlRecord(this);
+      if (!record.query) {
+        const search = str(urlParts(record.href)?.search ?? '');
+        record.query = new URLSearchParams(search);
+        paramsRecord(record.query).url = this;
+      }
+      return record.query;
     }
     toString(): string {
-      return this._href;
+      return urlRecord(this).href;
     }
     toJSON(): string {
-      return this._href;
+      return urlRecord(this).href;
     }
   }
   for (const part of URL_PARTS) {
+    const readonly = part === 'origin';
     Object.defineProperty(URL.prototype, part, {
       get(this: Any): string {
-        return urlParts(this._href)?.[part] ?? '';
+        return str(urlParts(urlRecord(this).href)?.[part] ?? '');
       },
-      set(this: Any, v: Any) {
-        const json = call('setUrl', this._href, part, str(v));
-        if (typeof json === 'string' && json)
-          this._href = JSON.parse(json).href;
-      },
+      set: readonly
+        ? undefined
+        : function (this: Any, v: Any): void {
+            const record = urlRecord(this);
+            const json = call(
+              'setUrl',
+              record.href,
+              part,
+              usvOf(v, `set the '${part}' property on 'URL'`),
+            );
+            if (typeof json === 'string' && json) {
+              record.href = JSON.parse(json).href;
+              if (part === 'search') requery(record);
+            }
+          },
       configurable: true,
     });
   }
+  // the attributes and operations as Web IDL has them: in the order the IDL
+  // writes them, enumerable, each getter and setter named
+  for (const part of [
+    'href',
+    'origin',
+    'protocol',
+    'username',
+    'password',
+    'host',
+    'hostname',
+    'port',
+    'pathname',
+    'search',
+    'searchParams',
+    'hash',
+  ]) {
+    const d = Object.getOwnPropertyDescriptor(URL.prototype, part)!;
+    if (d.get) Object.defineProperty(d.get, 'name', { value: `get ${part}` });
+    if (d.set) Object.defineProperty(d.set, 'name', { value: `set ${part}` });
+    delete (URL.prototype as Any)[part];
+    Object.defineProperty(URL.prototype, part, { ...d, enumerable: true });
+  }
+  for (const [on, name, length] of [
+    [URL.prototype, 'toString', 0],
+    [URL.prototype, 'toJSON', 0],
+    [URL, 'canParse', 1],
+    [URL, 'parse', 1],
+    [URL, 'createObjectURL', 1],
+    [URL, 'revokeObjectURL', 1],
+  ] as Array<[Any, string, number]>) {
+    const d = Object.getOwnPropertyDescriptor(on, name)!;
+    Object.defineProperty(d.value, 'length', { value: length });
+    Object.defineProperty(on, name, { ...d, enumerable: true });
+  }
+  Object.defineProperty(URL, 'length', { value: 1 });
+
+  /** Each `URLSearchParams`'s record (URL Standard 6.2): its list, and the
+   *  URL it is the query object of, where it is one. */
+  const PARAMS = new WeakMap<object, { list: [string, string][]; url: Any }>();
+  const paramsRecord = (
+    self: Any,
+    what = "execute on 'URLSearchParams'",
+  ): { list: [string, string][]; url: Any } => {
+    const record = PARAMS.get(self);
+    if (!record) throw new TypeError(`Failed to ${what}: Illegal invocation`);
+    return record;
+  };
+  /** URL Standard 6.2, "update": the list written into the URL's query, or
+   *  no query where it is empty. */
+  const paramsUpdate = (record: { list: [string, string][]; url: Any }) => {
+    if (!record.url) return;
+    const query = formSerialize(record.list);
+    const owner = urlRecord(record.url);
+    const json = call('setUrl', owner.href, 'search', query);
+    if (typeof json === 'string' && json) owner.href = JSON.parse(json).href;
+  };
 
   class URLSearchParams {
-    _list: [string, string][] = [];
-    _url: Any = null;
     constructor(init: Any = '') {
-      if (typeof init === 'string') {
-        for (const part of init.replace(/^\?/, '').split('&')) {
-          if (!part) continue;
-          const eq = part.indexOf('=');
-          const name = eq < 0 ? part : part.slice(0, eq);
-          const value = eq < 0 ? '' : part.slice(eq + 1);
-          this._list.push([decode(name), decode(value)]);
+      const what = "construct 'URLSearchParams'";
+      const record: { list: [string, string][]; url: Any } = {
+        list: [],
+        url: null,
+      };
+      if (
+        init !== null &&
+        (typeof init === 'object' || typeof init === 'function')
+      ) {
+        const method = init[Symbol.iterator];
+        if (method !== undefined && method !== null) {
+          // a sequence of sequences, each of two strings (Web IDL 3.2.22)
+          if (typeof method !== 'function') {
+            throw new TypeError(
+              `Failed to ${what}: The object must have a callable @@iterator property.`,
+            );
+          }
+          const outer = reflectApply(method, init, []);
+          for (;;) {
+            const step = outer.next();
+            if (step.done) break;
+            const pair = step.value;
+            if (
+              pair === null ||
+              (typeof pair !== 'object' && typeof pair !== 'function')
+            ) {
+              throw new TypeError(
+                `Failed to ${what}: The provided value cannot be converted to a sequence.`,
+              );
+            }
+            const inner = pair[Symbol.iterator];
+            if (typeof inner !== 'function') {
+              throw new TypeError(
+                `Failed to ${what}: The object must have a callable @@iterator property.`,
+              );
+            }
+            const items: string[] = [];
+            const it = reflectApply(inner, pair, []);
+            for (;;) {
+              const got = it.next();
+              if (got.done) break;
+              items.push(usvOf(got.value, what));
+            }
+            if (items.length !== 2) {
+              throw new TypeError(
+                `Failed to ${what}: Sequence initializer must only contain pair elements`,
+              );
+            }
+            record.list.push([items[0], items[1]]);
+          }
+        } else {
+          // a record (Web IDL 3.2.25): own enumerable keys, in order, a key
+          // given again keeping its first place and its last value
+          const at = new NativeMap<string, number>();
+          for (const key of Reflect.ownKeys(init)) {
+            const d = Reflect.getOwnPropertyDescriptor(init, key);
+            if (!d || !d.enumerable) continue;
+            const name = usvOf(key, what);
+            const value = usvOf(init[key], what);
+            const i = Map.prototype.get.call(at, name);
+            if (i === undefined) {
+              Map.prototype.set.call(at, name, record.list.length);
+              record.list.push([name, value]);
+            } else {
+              record.list[i][1] = value;
+            }
+          }
         }
-      } else if (init && typeof init[Symbol.iterator] === 'function') {
-        for (const [k, v] of init) this._list.push([str(k), str(v)]);
-      } else if (init && typeof init === 'object') {
-        for (const k of Object.keys(init)) this._list.push([k, str(init[k])]);
+      } else {
+        const text = usvOf(init, what);
+        record.list = formParse(
+          utf8Bytes(text.startsWith('?') ? text.slice(1) : text),
+        );
       }
-    }
-    _update(): void {
-      if (this._url) this._url.search = this.toString();
+      PARAMS.set(this, record);
     }
     get size(): number {
-      return this._list.length;
+      return paramsRecord(this).list.length;
     }
-    append(k: Any, v: Any): void {
-      this._list.push([str(k), str(v)]);
-      this._update();
+    append(name: Any, value: Any): void {
+      const what = "execute 'append' on 'URLSearchParams'";
+      const record = paramsRecord(this, what);
+      argumentsAtLeast(arguments.length, 2, what);
+      record.list.push([usvOf(name, what), usvOf(value, what)]);
+      paramsUpdate(record);
     }
-    delete(k: Any): void {
-      this._list = this._list.filter(([n]) => n !== str(k));
-      this._update();
+    delete(name: Any, value?: Any): void {
+      const what = "execute 'delete' on 'URLSearchParams'";
+      const record = paramsRecord(this, what);
+      argumentsAtLeast(arguments.length, 1, what);
+      const n = usvOf(name, what);
+      const v = value === undefined ? undefined : usvOf(value, what);
+      record.list = record.list.filter(
+        ([k, x]) => k !== n || (v !== undefined && x !== v),
+      );
+      paramsUpdate(record);
     }
-    get(k: Any): string | null {
-      return this._list.find(([n]) => n === str(k))?.[1] ?? null;
+    get(name: Any): string | null {
+      const what = "execute 'get' on 'URLSearchParams'";
+      const record = paramsRecord(this, what);
+      argumentsAtLeast(arguments.length, 1, what);
+      const n = usvOf(name, what);
+      for (const [k, v] of record.list) if (k === n) return v;
+      return null;
     }
-    getAll(k: Any): string[] {
-      return this._list.filter(([n]) => n === str(k)).map(([, v]) => v);
+    getAll(name: Any): string[] {
+      const what = "execute 'getAll' on 'URLSearchParams'";
+      const record = paramsRecord(this, what);
+      argumentsAtLeast(arguments.length, 1, what);
+      const n = usvOf(name, what);
+      const out: string[] = [];
+      for (const [k, v] of record.list) if (k === n) out.push(v);
+      return out;
     }
-    has(k: Any): boolean {
-      return this._list.some(([n]) => n === str(k));
-    }
-    set(k: Any, v: Any): void {
-      const at = this._list.findIndex(([n]) => n === str(k));
-      if (at < 0) this._list.push([str(k), str(v)]);
-      else {
-        this._list[at] = [str(k), str(v)];
-        this._list = this._list.filter(([n], i) => i <= at || n !== str(k));
+    has(name: Any, value?: Any): boolean {
+      const what = "execute 'has' on 'URLSearchParams'";
+      const record = paramsRecord(this, what);
+      argumentsAtLeast(arguments.length, 1, what);
+      const n = usvOf(name, what);
+      const v = value === undefined ? undefined : usvOf(value, what);
+      for (const [k, x] of record.list) {
+        if (k === n && (v === undefined || x === v)) return true;
       }
-      this._update();
+      return false;
+    }
+    set(name: Any, value: Any): void {
+      const what = "execute 'set' on 'URLSearchParams'";
+      const record = paramsRecord(this, what);
+      argumentsAtLeast(arguments.length, 2, what);
+      const n = usvOf(name, what);
+      const v = usvOf(value, what);
+      const at = record.list.findIndex(([k]) => k === n);
+      if (at < 0) record.list.push([n, v]);
+      else {
+        record.list[at] = [n, v];
+        record.list = record.list.filter(([k], i) => i <= at || k !== n);
+      }
+      paramsUpdate(record);
     }
     sort(): void {
-      this._list.sort(([a], [b]) => (a < b ? -1 : a > b ? 1 : 0));
-      this._update();
+      const record = paramsRecord(this, "execute 'sort' on 'URLSearchParams'");
+      // stable, by the names' code units
+      record.list = record.list
+        .map((pair, i) => [pair, i] as [[string, string], number])
+        .sort(([[a], i], [[b], j]) => (a < b ? -1 : a > b ? 1 : i - j))
+        .map(([pair]) => pair);
+      paramsUpdate(record);
     }
-    forEach(fn: Any, self?: Any): void {
-      for (const [k, v] of this._list) fn.call(self, v, k, this);
+    /** Web IDL 3.7.10.2: the list as it stands at each step. */
+    forEach(callback: Any, thisArg?: Any): void {
+      const what = "execute 'forEach' on 'URLSearchParams'";
+      const record = paramsRecord(this, what);
+      argumentsAtLeast(arguments.length, 1, what);
+      if (typeof callback !== 'function') {
+        throw new TypeError(
+          `Failed to ${what}: The callback provided as parameter 1 is not a function.`,
+        );
+      }
+      for (let i = 0; i < record.list.length; i += 1) {
+        const [k, v] = record.list[i];
+        reflectApply(callback, thisArg, [v, k, this]);
+      }
     }
     keys(): Any {
-      return this._list.map(([k]) => k)[Symbol.iterator]();
+      paramsRecord(this, "execute 'keys' on 'URLSearchParams'");
+      return paramsIterator(this, 'key');
     }
     values(): Any {
-      return this._list.map(([, v]) => v)[Symbol.iterator]();
+      paramsRecord(this, "execute 'values' on 'URLSearchParams'");
+      return paramsIterator(this, 'value');
     }
     entries(): Any {
-      return this._list.map(([k, v]) => [k, v])[Symbol.iterator]();
-    }
-    [Symbol.iterator](): Any {
-      return this.entries();
+      paramsRecord(this, "execute 'entries' on 'URLSearchParams'");
+      return paramsIterator(this, 'key+value');
     }
     toString(): string {
-      return this._list.map(([k, v]) => `${encode(k)}=${encode(v)}`).join('&');
+      return formSerialize(
+        paramsRecord(this, "execute 'toString' on 'URLSearchParams'").list,
+      );
     }
   }
-  const decode = (s: string): string => {
-    try {
-      return decodeURIComponent(s.replace(/\+/g, ' '));
-    } catch {
-      return s;
-    }
+  /** A pair iterator (Web IDL 3.7.10.1): an index into the list as it
+   *  stands at each step, so a pair added or taken out while iterating is
+   *  met or passed over. */
+  const URLSearchParamsIterator = Object.create(
+    Object.getPrototypeOf(Object.getPrototypeOf([][Symbol.iterator]())),
+  );
+  const PARAMS_ITERATION = new WeakMap<
+    object,
+    { target: Any; kind: string; index: number }
+  >();
+  Object.defineProperty(URLSearchParamsIterator, 'next', {
+    value: function next(this: Any): Any {
+      const state = PARAMS_ITERATION.get(this);
+      if (!state) {
+        throw new TypeError(
+          "Failed to execute 'next' on 'URLSearchParams Iterator': Illegal invocation",
+        );
+      }
+      const list = paramsRecord(state.target).list;
+      if (state.index >= list.length) return { value: undefined, done: true };
+      const [name, value] = list[state.index];
+      state.index += 1;
+      return {
+        value:
+          state.kind === 'key'
+            ? name
+            : state.kind === 'value'
+              ? value
+              : [name, value],
+        done: false,
+      };
+    },
+    writable: true,
+    enumerable: true,
+    configurable: true,
+  });
+  Object.defineProperty(URLSearchParamsIterator, Symbol.toStringTag, {
+    value: 'URLSearchParams Iterator',
+    configurable: true,
+  });
+  const paramsIterator = (target: Any, kind: string): Any => {
+    const it = Object.create(URLSearchParamsIterator);
+    PARAMS_ITERATION.set(it, { target, kind, index: 0 });
+    return it;
   };
-  const encode = (s: string): string =>
-    encodeURIComponent(s)
-      .replace(/%20/g, '+')
-      .replace(
-        /[!'()~]/g,
-        (c) => `%${c.charCodeAt(0).toString(16).toUpperCase()}`,
-      );
+  // the operations enumerable, with the IDL's lengths, the size getter
+  // enumerable, and `@@iterator` the very `entries`
+  for (const [name, length] of [
+    ['append', 2],
+    ['delete', 1],
+    ['get', 1],
+    ['getAll', 1],
+    ['has', 1],
+    ['set', 2],
+    ['sort', 0],
+    ['forEach', 1],
+    ['keys', 0],
+    ['values', 0],
+    ['entries', 0],
+    ['toString', 0],
+  ] as Array<[string, number]>) {
+    const d = Object.getOwnPropertyDescriptor(URLSearchParams.prototype, name)!;
+    Object.defineProperty(d.value, 'length', { value: length });
+    Object.defineProperty(URLSearchParams.prototype, name, {
+      ...d,
+      enumerable: true,
+    });
+  }
+  {
+    const d = Object.getOwnPropertyDescriptor(
+      URLSearchParams.prototype,
+      'size',
+    )!;
+    Object.defineProperty(d.get, 'name', { value: 'get size' });
+    Object.defineProperty(URLSearchParams.prototype, 'size', {
+      ...d,
+      enumerable: true,
+    });
+  }
+  Object.defineProperty(URLSearchParams.prototype, Symbol.iterator, {
+    value: URLSearchParams.prototype.entries,
+    writable: true,
+    configurable: true,
+  });
+  Object.defineProperty(URLSearchParams.prototype, Symbol.toStringTag, {
+    value: 'URLSearchParams',
+    configurable: true,
+  });
+  Object.defineProperty(URLSearchParams, 'length', { value: 0 });
 
   /** `Headers` (Fetch 5.1), a header list: names and values in the order
    *  they were added, a name as it was first given. */
@@ -38385,9 +38807,9 @@ export function installDom(
         type: `multipart/form-data; boundary=${boundary}`,
       };
     }
-    if (init instanceof URLSearchParams) {
+    if (PARAMS.has(init)) {
       return {
-        bytes: utf8Bytes(init.toString()),
+        bytes: utf8Bytes(formSerialize(paramsRecord(init).list)),
         stream: null,
         type: 'application/x-www-form-urlencoded;charset=UTF-8',
       };
@@ -38426,8 +38848,7 @@ export function installDom(
     const essence = header.split(';')[0].trim().toLowerCase();
     const form = new FormData();
     if (essence === 'application/x-www-form-urlencoded') {
-      const text = new TextDecoder().decode(bytes);
-      for (const [k, v] of new URLSearchParams(text)) form.append(k, v);
+      for (const [k, v] of formParse(bytes)) form.append(k, v);
       return form;
     }
     const fail = () =>
@@ -54700,7 +55121,7 @@ export function installDom(
       const encoding = String(call('formEncoding', form._id));
       const written =
         encoding === 'UTF-8'
-          ? String(query)
+          ? formSerialize(paramsRecord(query).list)
           : String(call('formQuery', JSON.stringify(entries), encoding));
       url = `${base}?${written}${fragment}`;
     }
@@ -56504,6 +56925,19 @@ export function installDom(
     );
   };
 
+  /** The realm's document's throw-on-dynamic-markup-insertion counter
+   *  (HTML 8.4.1): up while the parser constructs a custom element and runs
+   *  its reactions (`__construct`), when `open`, `write` and `close`
+   *  throw. */
+  let markupInsertionHeld = 0;
+  const refuseMarkupInsertion = (doc: Any, method: string): void => {
+    if (doc === document && markupInsertionHeld > 0) {
+      throw new DOMException(
+        `Failed to execute '${method}' on 'Document': Custom Element constructor should not use ${method}().`,
+        'InvalidStateError',
+      );
+    }
+  };
   /** Each constructor an upgrade or a `createElement` is running, with the
    *  registry whose definition it runs: what `super()` looks its definition
    *  up in (HTML 3.2.3, the active custom element constructor map), and the
@@ -56856,8 +57290,31 @@ export function installDom(
     const def = lookUp(registry, local, is);
     if (!def) return null;
     if (def.localName === def.name) {
+      let made: Any;
+      let thrown: { error: Any } | null = null;
       try {
-        const made = runConstructor(def);
+        made = runConstructor(def);
+      } catch (error) {
+        thrown = { error };
+      }
+      return constructedElement(made, thrown, local, registry, doc);
+    }
+    return builtInElement(def, local, is, registry, doc);
+  };
+  /** What an autonomous custom element's constructor handed back, held to
+   *  what a parser would make — no attributes, no children, no parent — or
+   *  reported, and an `HTMLUnknownElement` made in its place (DOM 4.9,
+   *  "create an element", step 6.1). */
+  const constructedElement = (
+    made: Any,
+    thrown: { error: Any } | null,
+    local: string,
+    registry: Any,
+    doc: Any,
+  ): Any => {
+    {
+      try {
+        if (thrown) throw thrown.error;
         if (!(made instanceof HTMLElement)) {
           throw new TypeError(
             "Failed to execute 'createElement' on 'Document': The result must implement HTMLElement interface",
@@ -56890,6 +57347,16 @@ export function installDom(
         return el;
       }
     }
+  };
+  /** A customized built-in made and upgraded at once (DOM 4.9, "create an
+   *  element", step 5). */
+  const builtInElement = (
+    def: CustomDefinition,
+    local: string,
+    is: string | null,
+    registry: Any,
+    doc: Any,
+  ): Any => {
     const el = wrap(Number(call('create', 'element', local, doc._id, '')));
     pinRegistry(el, registry);
     if (is !== null) call('ceIs', el._id, is);
@@ -62629,6 +63096,8 @@ export function installDom(
       enumerable: true,
     });
   }
+  // `URL`'s `[LegacyWindowAlias=webkitURL]` (URL Standard 6.1): a window's
+  if (!inWorker) define('webkitURL', URL);
 
   // --- Trusted Types ------------------------------------------------------------
   //
@@ -62970,7 +63439,11 @@ export function installDom(
   };
   /** How many entries are under way: only the outermost starts a task. */
   let entered = 0;
-  const entry = (name: string, fn: () => Primitive): void => {
+  /** An entry of the host's, which first takes what the host changed on its
+   *  own: into the element queue of an op it is made inside, or, `own`, an
+   *  element queue of its own run before it goes on, as the parser's
+   *  insertion of an element it constructed has (HTML 13.2.6.1). */
+  const entry = (name: string, fn: () => Primitive, own = false): void => {
     Object.defineProperty(G, name, {
       value: () => {
         taskEpoch += 1;
@@ -62984,7 +63457,15 @@ export function installDom(
         entered += 1;
         try {
           // what the host changed on its own since the page last did
-          if (takesNotes) takeReactions();
+          if (takesNotes && own && opReactions > 0) {
+            const outer = opReactions;
+            opReactions = 0;
+            try {
+              takeReactions();
+            } finally {
+              opReactions = outer;
+            }
+          } else if (takesNotes) takeReactions();
           return fn();
         } catch (error) {
           report(error);
@@ -63086,7 +63567,118 @@ export function installDom(
   // the window's handlers its attributes name as it was made, after what
   // the scripts before it listened with: `<body onload>` runs after a
   // head's `addEventListener('load', …)`
-  entry('__mutated', () => {
+  // a custom element whose start tag the parser meets, constructed by the
+  // page's definition there and then (HTML 13.2.6.1, "create an element for
+  // the token", where "will execute script" is true): looked up in the
+  // registry of the parser's intended parent, made as `createElement` makes
+  // one with its custom elements synchronous, and given the token's
+  // attributes after its constructor ran, each reaction run before the
+  // parser puts it in the tree. The document's throw-on-dynamic-markup-
+  // insertion counter is up all the while, so neither the constructor nor a
+  // reaction writes into the input the parser is reading. 0 where no
+  // definition is found, for the parser to make an element of its own.
+  /** The element the parser's `__construct` is making, until
+   *  `__constructed` takes it. */
+  let parserConstructing: {
+    def: CustomDefinition;
+    name: string;
+    is: string | null;
+    registry: Any;
+    attrs: [string, string][];
+    made: Any;
+    thrown: { error: Any } | null;
+  } | null = null;
+  entry('__construct', () => {
+    const [name, attrs, parentId] = input() as [
+      string,
+      [string, string][],
+      number,
+    ];
+    const parent = wrap(Number(parentId));
+    const registry =
+      parent instanceof ShadowRoot
+        ? shadowRegistryOf(parent)
+        : parent instanceof Element
+          ? registryOf(parent)
+          : documentRegistryOf(document);
+    const isAttr = attrs.find(([key]) => key === 'is');
+    const is = isAttr ? String(isAttr[1]) : null;
+    const def = registry ? lookUp(registry, name, is) : null;
+    if (!def) return 0;
+    markupInsertionHeld += 1;
+    // an element queue of its own, whose reactions run once the token's
+    // attributes are in (`__constructed`)
+    reactionStack.push([]);
+    const pending = {
+      def,
+      name,
+      is,
+      registry,
+      attrs,
+      made: null as Any,
+      thrown: null as { error: Any } | null,
+    };
+    parserConstructing = pending;
+    if (def.localName === def.name) {
+      try {
+        pending.made = runConstructor(def);
+      } catch (error) {
+        pending.thrown = { error };
+      }
+    }
+    return 1;
+  });
+  // what the constructor handed back, checked once the microtasks it queued
+  // have run — the stack was empty, so they run as it returns, and one that
+  // gave it an attribute fails the check — then given the token's
+  // attributes, each reaction run before the parser puts it in the tree
+  entry('__constructed', () => {
+    const pending = parserConstructing;
+    parserConstructing = null;
+    if (!pending) return 0;
+    const queue = reactionStack.pop()!;
+    try {
+      reactionStack.push(queue);
+      let el: Any;
+      try {
+        el =
+          pending.def.localName === pending.def.name
+            ? constructedElement(
+                pending.made,
+                pending.thrown,
+                pending.name,
+                pending.registry,
+                document,
+              )
+            : builtInElement(
+                pending.def,
+                pending.name,
+                pending.is,
+                pending.registry,
+                document,
+              );
+        const id = nodeStateOf(el)?.id ?? 0;
+        for (const [key, value] of pending.attrs) {
+          try {
+            el._setAttr(key, value);
+          } catch {
+            // a name the tokenizer reads and `setAttribute` refuses
+            call('setAttr', id, key, value);
+          }
+        }
+        // where its constructor put it somewhere, the parser's insertion
+        // takes it from there first, as an insert does (DOM 4.2.3)
+        if (call('parent', id)) call('remove', id);
+        return id;
+      } finally {
+        invokeReactions(reactionStack.pop()!);
+      }
+    } finally {
+      markupInsertionHeld -= 1;
+    }
+  });
+
+  const parserMutated = (): Primitive => {
     const [body, media] = input();
     if (media) mediaParsed(String(media));
     if (body === true) {
@@ -63102,7 +63694,12 @@ export function installDom(
     }
     mutated();
     return true;
-  });
+  };
+  entry('__mutated', parserMutated);
+  // what the parser made, its custom elements' reactions run before the
+  // parse goes on, in a document.write as much as past a script (HTML
+  // 13.2.6.1, "insert an element at the adjusted insertion location")
+  entry('__parserInserted', parserMutated, true);
 
   // what a host's console typed (`HtmlHandle.evaluate`), run as the page's
   // own code at the global scope — the realm's indirect `eval`, taken
@@ -64272,6 +64869,13 @@ export function installDom(
       }
       placeStorage();
       placeLocks();
+    }
+    // a window's and a service worker's alone (Cookie Store API,
+    // `[Exposed=(ServiceWorker,Window)]`), and its `onchange` a window's
+    if (service) delete (CookieStore.prototype as Any).onchange;
+    else {
+      delete G.cookieStore;
+      delete G.CookieStore;
     }
     // a dedicated or a shared worker reads a blob at once
     // (`[Exposed=(DedicatedWorker,SharedWorker)]`, File API 7)
