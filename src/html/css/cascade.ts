@@ -363,6 +363,21 @@ function baseSelectDeclarations(el: Element): Declaration[] {
 
 const BASE_SELECT_KEPT = new Map<number, Declaration[]>();
 
+/** A base-select drop-down's own look: Chromium's base values, an inline
+ *  flex box of its button and its icon, its colour's border with round
+ *  corners, padded a quarter and a half of an em, at least 24px. */
+const BASE_DROPDOWN_DECLARATIONS = parseDeclarations(
+  'font: inherit; text-shadow: inherit; text-transform: initial;' +
+    'letter-spacing: inherit; word-spacing: inherit; text-align: initial;' +
+    'text-indent: initial; white-space: inherit; color: inherit;' +
+    'background-color: transparent; user-select: none;' +
+    'display: inline-flex; align-items: normal; gap: 0.5em;' +
+    'border: 1px solid currentColor; border-radius: 0.5em;' +
+    'padding: 0.25em 0.5em; overflow: visible;' +
+    'min-inline-size: calc-size(auto, max(size, 24px));' +
+    'min-block-size: calc-size(auto, max(size, 24px, 1lh));',
+);
+
 /** Whether a candidate is the UA sheet's, normal or `!important`. */
 function fromUserAgent(origin: Origin): boolean {
   return origin === Origin.UserAgent || origin === Origin.UserAgentImportant;
@@ -1154,6 +1169,9 @@ type PseudoElement =
   | ScrollButton
   | 'details-content'
   | 'checkmark'
+  | 'picker-icon'
+  // a customizable select's `::picker(select)`, the one `::picker()` has
+  | 'picker'
   | 'column'
   // a `::marker` of a `::before` or an `::after` that is a list item, by
   // the element they are of (CSS Pseudo 4, 4.2)
@@ -1184,7 +1202,7 @@ interface KeptPart {
  *  `::-webkit-slider-runnable-track` are a range's, which only Chrome's and
  *  Safari's names reach, and every page that draws one writes. */
 const PSEUDO_ELEMENT =
-  /::?(before|after|first-letter|first-line)$|::(marker|selection|placeholder|file-selector-button|backdrop|scroll-marker|scroll-marker-group|details-content|checkmark|column|target-text|spelling-error|grammar-error|-webkit-input-placeholder|-webkit-file-upload-button|-webkit-scrollbar|-webkit-slider-thumb|-webkit-slider-runnable-track)$|::highlight\(\s*((?:\\[0-9a-fA-F]{1,6}[ \t\n\r\f]?|\\[^\n\r\f]|[^\s()\\])+)\s*\)$|::scroll-button\(\s*([a-zA-Z*-]+)\s*\)((?::(?:enabled|disabled))*)$/i;
+  /::?(before|after|first-letter|first-line)$|::(marker|selection|placeholder|file-selector-button|backdrop|scroll-marker|scroll-marker-group|details-content|checkmark|picker-icon|picker\(\s*select\s*\)|column|target-text|spelling-error|grammar-error|-webkit-input-placeholder|-webkit-file-upload-button|-webkit-scrollbar|-webkit-slider-thumb|-webkit-slider-runnable-track)$|::highlight\(\s*((?:\\[0-9a-fA-F]{1,6}[ \t\n\r\f]?|\\[^\n\r\f]|[^\s()\\])+)\s*\)$|::scroll-button\(\s*([a-zA-Z*-]+)\s*\)((?::(?:enabled|disabled))*)$/i;
 
 /**
  * The rules a `::scroll-button()` rule is filed as, by direction: its rule
@@ -1694,6 +1712,9 @@ function splitPseudoElement(rule: StyleRule): {
         rule: { ...rule, selector: element.trim() ? element : '*' },
       };
     }
+  }
+  if (name.startsWith('picker(')) {
+    return { which: 'picker', rule: { ...rule, selector } };
   }
   return {
     which: (VENDOR_PSEUDO_ELEMENTS[name] ?? name) as PseudoElement,
@@ -4360,6 +4381,7 @@ const PSEUDO_READS: Record<string, readonly string[]> = {
   // a select whose author `appearance` is `base-select`, which its own
   // style says, and so a change of that style restyles what it holds
   '-rx-base-select': [],
+  '-rx-base-dropdown': ['a:multiple', 'a:size'],
   fullscreen: ['a:-rx-fullscreen'],
   // nothing here fills a form in
   autofill: [],
@@ -5661,6 +5683,8 @@ export class Cascade {
     'scroll-button-block-end': new RuleIndex(true),
     'details-content': new RuleIndex(true),
     checkmark: new RuleIndex(true),
+    'picker-icon': new RuleIndex(true),
+    picker: new RuleIndex(true),
     column: new RuleIndex(true),
     'before-marker': new RuleIndex(true),
     'after-marker': new RuleIndex(true),
@@ -10586,26 +10610,52 @@ export class Cascade {
     el: Element,
     elementStyle: ComputedStyle,
   ): ComputedStyle | null {
-    const index = this._pseudo.checkmark;
-    const candidates: Candidate[] = [];
-    if (index.size > 0 && index.reaches(el)) {
-      this._matchInto(index, el, candidates);
-    }
-    if (this._scoped && this._scopedPseudos.has('checkmark')) {
-      this._scopedInto(el, 'checkmark', candidates);
-    }
-    if (!candidates.some(setsContent)) return null;
+    return this.selectPartStyleFor(el, 'checkmark', elementStyle);
+  }
+
+  /**
+   * The style of a part of a customizable select (CSS UI 4): an option's
+   * `::checkmark`, a drop-down's `::picker-icon` — each null where nothing
+   * gives it a `content`, which makes no box — and a drop-down's
+   * `::picker(select)`, made whatever reaches it. Each inherits from its
+   * element, and the first two are blockified as the items of a flex box.
+   */
+  selectPartStyleFor(
+    el: Element,
+    which: 'checkmark' | 'picker-icon' | 'picker',
+    elementStyle: ComputedStyle,
+  ): ComputedStyle | null {
+    const candidates = this._partCandidates(el, which);
+    const generated = which !== 'picker';
+    if (generated && !candidates.some(setsContent)) return null;
     candidates.sort(byCascade);
     const style = this._computeStyle(
       el,
       elementStyle,
-      holdsItems(elementStyle),
+      generated && holdsItems(elementStyle),
       candidates,
       false,
       null,
     );
+    if (!generated) return style;
     if (style.content === 'normal' || style.content === 'none') return null;
     return style;
+  }
+
+  /** The rules that reach an element's part of a customizable select. */
+  private _partCandidates(
+    el: Element,
+    which: 'checkmark' | 'picker-icon' | 'picker',
+  ): Candidate[] {
+    const index = this._pseudo[which];
+    const candidates: Candidate[] = [];
+    if (index.size > 0 && index.reaches(el)) {
+      this._matchInto(index, el, candidates);
+    }
+    if (this._scoped && this._scopedPseudos.has(which)) {
+      this._scopedInto(el, which, candidates);
+    }
+    return candidates;
   }
 
   /**
@@ -14059,15 +14109,23 @@ export class Cascade {
    * look (CSS UI 4, customizable select), as Chromium's sheet has it
    * through `-internal-auto-base()`: the base values over the UA sheet's
    * own, and under every author's, pushed as the UA's of the greatest
-   * specificity. Noted in `BASE_SELECTS` for its options' rules. A list
-   * box alone yet: a drop-down's button and picker are its widget's.
+   * specificity. Noted in `BASE_SELECTS` for its options' rules. A
+   * drop-down is one only where its `::picker(select)` is at
+   * `base-select` too, as Chrome asks of both: one whose picker is not is
+   * the palette's widget, where Chrome drops its own menu under the
+   * page's button.
    */
   private _baseSelect(
     el: Element,
     out: Candidate[],
     tree: { depth: number; root: ShadowRoot | null },
   ): void {
-    if (tagOf(el) !== 'select' || isDropDown(el) || !authorBaseSelect(out)) {
+    const dropDown = isDropDown(el);
+    if (
+      tagOf(el) !== 'select' ||
+      !authorBaseSelect(out) ||
+      (dropDown && !authorBaseSelect(this._partCandidates(el, 'picker')))
+    ) {
       BASE_SELECTS.delete(el);
       return;
     }
@@ -14075,7 +14133,9 @@ export class Cascade {
     pushRule(
       out,
       {
-        declarations: baseSelectDeclarations(el),
+        declarations: dropDown
+          ? BASE_DROPDOWN_DECLARATIONS
+          : baseSelectDeclarations(el),
         layer: null,
         specificity: BASE_SELECT_SPECIFICITY,
         order: BASE_SELECT_ORDER,
@@ -14852,6 +14912,8 @@ const PSEUDOS = {
   // a select in its base look (`BASE_SELECTS`), whose options the UA
   // sheet styles as a customizable select's
   '-rx-base-select': (el: Element) => BASE_SELECTS.has(el),
+  // and a drop-down one, a button and a picker
+  '-rx-base-dropdown': (el: Element) => BASE_SELECTS.has(el) && isDropDown(el),
   // a popover a page's scripts showed (`isPopoverOpen`)
   'popover-open': (el: Element) => isPopoverOpen(el),
   // the root while a view transition is active, and of one of the types

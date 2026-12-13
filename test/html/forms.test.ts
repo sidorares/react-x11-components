@@ -5844,3 +5844,115 @@ metric(
     );
   },
 );
+
+metric(
+  'a drop-down at appearance: base-select is its button and its picker, which a press opens, an option picks and a press elsewhere shuts',
+  async () => {
+    // CSS UI 4's customizable select, the drop-down, as Chrome 158 draws
+    // it, where the select and its `::picker(select)` are both at
+    // `base-select`: an inline flex box of the selected option's label, or
+    // the page's own `<button>`, and a `::picker-icon`; open, a picker in
+    // the top layer under it, its options the document's boxes.
+    const changes: [string | undefined, unknown][] = [];
+    await renderX11(
+      h(
+        'box',
+        { style: { width: 400, flexDirection: 'column' } },
+        h(Html, {
+          source:
+            '<style>body{margin:8px;min-height:300px;color:#000;font-size:16px}' +
+            '.b,.b::picker(select){appearance:base-select}</style>' +
+            '<select class="b" id="d"><option id="oa">Apple</option>' +
+            '<option id="ob" selected><b id="bb">Banana</b></option>' +
+            '<option id="oc">Cherry</option></select>' +
+            '<select class="b" id="bt"><button id="btn"><span id="pick">Pick</span>' +
+            '<selectedcontent></selectedcontent></button><option>X1</option>' +
+            '<option selected>X2</option></select>' +
+            '<select id="half" class="b-only"><option>Plain</option></select>' +
+            '<style>.b-only{appearance:base-select}</style>' +
+            '<p id="away">away</p>',
+          partial: false,
+          onControlChange: (
+            el: { attribs: Record<string, string> },
+            v: unknown,
+          ) => void changes.push([el.attribs.id, v]),
+          'data-testname': 'doc',
+        }),
+      ),
+      { width: 440, height: 360, fonts: FONTS! },
+    );
+    const el = view(screen.getByTestName('doc') as DrawnNode);
+    const tree = (
+      el as unknown as {
+        _tree: { controls: { el: { attribs: Record<string, string> } }[] };
+      }
+    )._tree;
+    const widgets = () => tree.controls.map((b) => b.el.attribs.id);
+    // drawn by the document, where one whose picker is not at base-select
+    // is the palette's widget, as Chrome drops its own menu for it
+    assert.deepStrictEqual(widgets(), ['half']);
+    const style = (id: string) => el.computedStyle(findById(el.document, id)!)!;
+    assert.strictEqual(style('d').display, 'inline-flex');
+    assert.strictEqual(style('d')['border-top-left-radius'], '8px');
+    assert.strictEqual(style('d')['padding-left'], '8px');
+    type Styled = LaidBox & { text?: string; topLayer?: boolean };
+    const parts = (id: string) => boxOf(el, id).children as Styled[];
+    const text = (b: Styled): string =>
+      b.text || b.children.map((c) => text(c as Styled)).join('');
+    // closed: the selected option's label and the icon, and no options
+    assert.deepStrictEqual(
+      parts('d').map((b) => b.pseudo ?? text(b)),
+      ['Banana', 'picker-icon'],
+    );
+    assert.throws(() => boxOf(el, 'oa'), 'a closed picker has no options');
+    // the page's button is its content, and nothing of a button's
+    assert.strictEqual(style('btn').display, 'contents');
+    assert.ok(boxOf(el, 'pick'), "the button's span is drawn");
+    const target = el as unknown as DrawnNode;
+    const press = async (id: string) => {
+      const b = boxOf(el, id);
+      const dx = b.x + b.width / 2 - target.abs.width / 2;
+      const dy = b.y + b.height / 2 - target.abs.height / 2;
+      await act(async () => {
+        fireEvent.mouseDown(target, { dx, dy });
+        fireEvent.mouseUp(target, { dx, dy });
+      });
+      await act(async () => {});
+    };
+    await press('d');
+    const select = boxOf(el, 'd');
+    const picker = parts('d').find((b) => b.pseudo === 'picker')!;
+    assert.ok(picker?.topLayer, 'open, a picker in the top layer');
+    // under the select, from its left, as wide at least, each option one
+    // border in, as Chrome places it
+    assert.strictEqual(picker.y, select.y + select.height);
+    assert.strictEqual(picker.x, select.x);
+    assert.ok(picker.width >= select.width);
+    assert.strictEqual(boxOf(el, 'oa').y, picker.y + 1);
+    assert.ok(boxOf(el, 'bb'), "an option's markup is drawn in the picker");
+    // an option picks, and shuts it
+    await press('oc');
+    assert.deepStrictEqual(changes, [['d', 'Cherry']]);
+    assert.throws(() => boxOf(el, 'oc'), 'shut');
+    assert.deepStrictEqual(
+      parts('d').map((b) => b.pseudo ?? text(b)),
+      ['Cherry', 'picker-icon'],
+      'and shows what was picked',
+    );
+    // a press elsewhere shuts it with nothing picked
+    await press('d');
+    assert.ok(boxOf(el, 'oa'), 'open again');
+    await press('away');
+    assert.throws(() => boxOf(el, 'oa'), 'shut by a press elsewhere');
+    assert.strictEqual(changes.length, 1);
+    // and a press on the select itself shuts it as it opened it
+    await press('d');
+    await press('d');
+    assert.throws(() => boxOf(el, 'oa'), 'shut by a second press');
+    // and a press on its own <button>'s content opens it, a button that is
+    // the select's content and pressed as the select
+    const opened = () => parts('bt').some((b) => b.pseudo === 'picker');
+    await press('pick');
+    assert.ok(opened(), "a press on the page's button opens its picker");
+  },
+);
