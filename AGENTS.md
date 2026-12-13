@@ -8511,6 +8511,22 @@ connection meets that first.
   reads the address the document is at now; and a `CookieListItem` is a
   name and a value and nothing else of the cookie. A sandbox's is refused at
   the host as its `document.cookie` is.
+- **Storage access is the host's to grant** (`DomHost._storageAccess`,
+  Storage Access API 3.2): `hasStorageAccess()` and `requestStorageAccess()`
+  ask it, and the realm only settles their promises. A top-level or
+  same-site document has access; another site's frame has it by the
+  `storage-access` permission, asked of a host's seam only behind a press or
+  a key the host saw (`_transientlyActive`), never on the realm's say. A
+  sandbox without `allow-storage-access-by-user-activation` asks for
+  nothing, and what a user refused reads as `prompt` to a page. **The
+  permission is a pair of sites**: the host asks a seam's `state` and
+  `request` for it with the top-level origin as well, and a host keeps the
+  answer by both, or the user's yes to a site's frame in one page answers
+  for it in every page. The grant
+  sets the window's flag and changes no cookie: this jar sends third-party
+  cookies unless a host makes it with `thirdParty: false`, and none does, so
+  **what the flag unblocks is to be built with the first host that blocks
+  them**, through `CookieContext` and not around it.
 - **IndexedDB's API is the realm's, and its records are the host's**
   (`idb-engine.ts`, over `HtmlIndexedDB`: memory for the document, or the
   profile's `indexeddb.sqlite`). The realm keeps the schema, the
@@ -8584,6 +8600,11 @@ connection meets that first.
   worker that ended holds its file for the process's life. And **the
   host's `text()` drops what is no string**, so every argument the realm
   hands the op is made a string first, or an offset comes to 0.
+  The work is done as a method is called, and what it answers settles in a
+  task (`settle`), as the spec's storage task does: settled at once, a head
+  script's chain ran before the parser had made the body. **A promise an op
+  answers is followed at once**, its outcome handed on in the task, or its
+  rejection is nobody's until then and the page is told of it.
 - **Run it on Bun too.** `test/html/scripts.test.ts` runs on Node, and
   Bun's `vm` differs in ways no probe found until the whole browser ran
   there: its `DONT_CONTEXTIFY` context drops a script's `var`s, its

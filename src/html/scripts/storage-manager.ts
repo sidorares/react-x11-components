@@ -50,6 +50,8 @@ export interface StorageManagerDeps {
   /** What else this origin keeps, for `estimate()`: IndexedDB's bytes in
    *  this realm, and the Cache API's in the host. */
   idbUsage(): number;
+  /** `fn` in a task the user agent queues, which is no timer's. */
+  task(fn: () => void): void;
 }
 
 export function installStorageManager(D: StorageManagerDeps): {
@@ -90,9 +92,12 @@ export function installStorageManager(D: StorageManagerDeps): {
   const dom = (name: string, message: string): Any =>
     new DOMException(message, name);
   const rejected = (error: Any): Promise<Any> => Promise_.reject(error);
-  /** What an op answers, or the error it threw, as a promise a task later:
-   *  the work is done as the method is called, so that two calls in a row
-   *  take their locks in the order they were made. */
+  /** What an op answers, or the error it threw, as a promise settled in a
+   *  task (the file system queue's steps queue a storage task to settle
+   *  it): the work is done as the method is called, so that two calls in a
+   *  row take their locks in the order they were made. Settled at once, a
+   *  head script's `getDirectory()` and what it chained ran before the
+   *  parser had made the `<body>` the next step put a frame in. */
   const settle = <T>(fn: () => T | PromiseLike<T>): Promise<T> => {
     let value: Any;
     let failed = false;
@@ -103,8 +108,15 @@ export function installStorageManager(D: StorageManagerDeps): {
       failed = true;
     }
     return new Promise_((resolve, reject) => {
-      if (failed) reject(value);
-      else resolve(value);
+      const later = (fn: (v: Any) => void, v: Any) => D.task(() => fn(v));
+      // a promise an op answers is followed at once, or its rejection is
+      // nobody's until the task comes, and the page is told of it
+      if (!failed && value && typeof value.then === 'function') {
+        Promise_.resolve(value).then(
+          (v) => later(resolve, v),
+          (e) => later(reject, e),
+        );
+      } else later(failed ? reject : resolve, value);
     });
   };
   /** The host's op on the tree, its arguments strings, as the host reads
