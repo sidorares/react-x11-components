@@ -3,6 +3,13 @@ name: release-please
 on:
   push:
     branches: [master]
+  # Publishes a release whose publish did not happen: the tag names it, and
+  # only a v* tag that exists is taken. See "Releases" in AGENTS.md.
+  workflow_dispatch:
+    inputs:
+      tag:
+        description: An existing release tag to publish, such as v0.62.0
+        required: true
 
 permissions:
   contents: write
@@ -20,6 +27,48 @@ jobs:
       # until the release PR proposes the wrong version.
       - uses: googleapis/release-please-action@v5
         id: release
+        if: github.event_name == 'push'
+
+      # What to publish, and from where. A push publishes the release this
+      # run created, from the commit release-please tagged — never from the
+      # commit that triggered the run. The two differ when a release PR is
+      # merged while the run for an earlier push is still going: that run
+      # finds the PR merged and creates the release, and its own commit
+      # still carries the old version. Checked out at its own commit, it
+      # built 0.61.0 for the v0.62.0 release and npm refused it, and the
+      # release commit's run found the release made and published nothing.
+      #
+      # A dispatch publishes the tag it is handed. Every value reaches the
+      # script through env, so a tag is never spliced into shell.
+      - id: target
+        env:
+          EVENT: ${{ github.event_name }}
+          INPUT_TAG: ${{ inputs.tag }}
+          CREATED: ${{ steps.release.outputs.release_created }}
+          RELEASE_TAG: ${{ steps.release.outputs.tag_name }}
+          RELEASE_SHA: ${{ steps.release.outputs.sha }}
+          REPO: ${{ github.repository }}
+        run: |
+          if [ "$EVENT" = workflow_dispatch ]; then
+            case "$INPUT_TAG" in
+              v[0-9]*.[0-9]*.[0-9]*) ;;
+              *) echo "not a release tag: $INPUT_TAG"; exit 1 ;;
+            esac
+            git ls-remote --exit-code --tags "https://github.com/$REPO" \
+              "refs/tags/$INPUT_TAG" > /dev/null \
+              || { echo "no tag $INPUT_TAG"; exit 1; }
+            {
+              echo "publish=true"
+              echo "tag=$INPUT_TAG"
+              echo "ref=refs/tags/$INPUT_TAG"
+            } >> "$GITHUB_OUTPUT"
+          elif [ "$CREATED" = true ]; then
+            {
+              echo "publish=true"
+              echo "tag=$RELEASE_TAG"
+              echo "ref=$RELEASE_SHA"
+            } >> "$GITHUB_OUTPUT"
+          fi
 
       # Publishing uses npm trusted publishing (OIDC) — no token secret.
       # Configure this repo + workflow as a trusted publisher for
@@ -30,22 +79,35 @@ jobs:
       # to a package that already exists, so 0.1.0 has to be pushed by hand
       # once (see AGENTS.md, "Releases").
       - uses: actions/checkout@v7
-        if: ${{ steps.release.outputs.release_created }}
+        if: steps.target.outputs.publish == 'true'
+        with:
+          ref: ${{ steps.target.outputs.ref }}
       - uses: actions/setup-node@v7
-        if: ${{ steps.release.outputs.release_created }}
+        if: steps.target.outputs.publish == 'true'
         with:
           node-version: 24
           registry-url: https://registry.npmjs.org
+      # The version that is published is the one the release names, or
+      # nothing is: the check that would have stopped 0.61.0 going out as
+      # v0.62.0 before npm had to.
+      - name: Check the version is the release's
+        if: steps.target.outputs.publish == 'true'
+        env:
+          TAG: ${{ steps.target.outputs.tag }}
+        run: |
+          version="v$(node -p "require('./package.json').version")"
+          [ "$version" = "$TAG" ] \
+            || { echo "package.json is $version, the release is $TAG"; exit 1; }
       # Trusted publishing needs npm >= 11.5.1
       - run: npm install -g npm@latest
-        if: ${{ steps.release.outputs.release_created }}
+        if: steps.target.outputs.publish == 'true'
       - run: npm ci
-        if: ${{ steps.release.outputs.release_created }}
+        if: steps.target.outputs.publish == 'true'
       # `prepack` builds too, so this is not what produces `dist/` — it is
       # what makes a compile failure its own red step instead of something to
       # find in the middle of `npm publish` output.
       - run: npm run build
-        if: ${{ steps.release.outputs.release_created }}
+        if: steps.target.outputs.publish == 'true'
       # A scoped package defaults to restricted; this one is public.
       - run: npm publish --access public
-        if: ${{ steps.release.outputs.release_created }}
+        if: steps.target.outputs.publish == 'true'

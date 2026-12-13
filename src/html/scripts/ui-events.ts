@@ -277,6 +277,7 @@ export function installUIEvents(deps: UIEventDeps): UIEventInternals {
     _pageX: number | null = null;
     _pageY: number | null = null;
     _offset: [number, number] | null = null;
+    _offsetOf: Any = null;
     _layer: [number, number] | null = null;
     constructor(type: string, init: Any = {}) {
       need(arguments.length, 'MouseEvent');
@@ -354,10 +355,15 @@ export function installUIEvents(deps: UIEventDeps): UIEventInternals {
     /** Where it is in its target's padding box, worked out once it is
      *  asked: nearly no event is. */
     _relative(): [number, number] | null {
-      if (this._offset) return this._offset;
+      // of the target as it is retargeted where it is read: a host's, from
+      // outside the shadow tree its target is in
       const target = this._target;
+      if (this._offset && this._offsetOf === target) return this._offset;
       const found = target ? offsetIn(target, this._clientX, this._clientY) : 0;
-      if (found) this._offset = found;
+      if (found) {
+        this._offset = found;
+        this._offsetOf = target;
+      }
       return found || null;
     }
     get offsetX(): number {
@@ -935,8 +941,12 @@ export function installUIEvents(deps: UIEventDeps): UIEventInternals {
     get identifier(): number {
       return this._identifier;
     }
+    /** Its target retargeted against where the event it is in is being
+     *  heard (DOM 2.9, a path's "touch target list"), set by the dispatch;
+     *  undefined where no dispatch has set one. */
+    _seen: Any;
     get target(): Any {
-      return this._target;
+      return this._seen !== undefined ? this._seen : this._target;
     }
     get screenX(): number {
       return this._screenX;

@@ -1183,6 +1183,66 @@ test("a VideoFrame of another origin's image is refused by every way to one, and
     `,
   );
   assert.equal(await seen(own, 'own'), 'RGBA 4');
+  await cleanup();
+  // a page that has the facade's taint check miss the image — instanceof
+  // answers no at one of its calls, each in turn, so that one of them is
+  // the check's — gets a frame of nothing, or none: the host hands over no
+  // pixels of another origin's. The page's own image, fooled the same way,
+  // is read, which shows the check was got past
+  const fooled = `let asked = 0;
+    let at = 0;
+    Object.defineProperty(HTMLImageElement, Symbol.hasInstance, {
+      value: (v) => v === image ? ++asked !== at : Object.getPrototypeOf(v) === HTMLImageElement.prototype,
+    });
+    (async () => {
+      const outcomes = [];
+      for (at = 1; at <= 8; at++) {
+        asked = 0;
+        try {
+          const frame = new VideoFrame(image, { timestamp: 0 });
+          const into = new Uint8Array(frame.allocationSize({ format: 'RGBA' }));
+          await frame.copyTo(into, { format: 'RGBA' });
+          outcomes.push('frame ' + [...into].join(','));
+        } catch (e) {
+          outcomes.push(e.name);
+        }
+      }
+      console.log('fooled', outcomes.join(' '));
+      // a bitmap is known by a slot no page reaches: one whose fields, and
+      // whose interface's instanceof, the page has set says what it is
+      at = 0;
+      const bitmap = await createImageBitmap(image);
+      bitmap._tainted = false;
+      bitmap._data = new Uint8ClampedArray([9, 9, 9, 9]);
+      Object.defineProperty(ImageBitmap, Symbol.hasInstance, { value: () => false });
+      try {
+        const frame = new VideoFrame(bitmap, { timestamp: 0 });
+        const into = new Uint8Array(frame.allocationSize({ format: 'RGBA' }));
+        await frame.copyTo(into, { format: 'RGBA' });
+        console.log('bitmap', 'frame ' + [...into].join(','));
+      } catch (e) {
+        console.log('bitmap', e.name);
+      }
+    })();
+    `;
+  // the first try fails the source's own test; the second is the check's,
+  // which the page's own image goes past to be read, and another origin's
+  // to a host that hands it no pixels; the rest meet the check
+  const ownFooled = await withImage(`${APP}p.png`, fooled);
+  assert.equal(
+    await seen(ownFooled, 'fooled'),
+    ['TypeError', ...Array(7).fill('frame 255,0,0,127')].join(' '),
+  );
+  assert.equal(await seen(ownFooled, 'bitmap'), 'frame 255,0,0,127');
+  await cleanup();
+  const awayFooled = await withImage(`${OTHER}p.png`, fooled);
+  assert.equal(
+    await seen(awayFooled, 'fooled'),
+    ['TypeError', 'InvalidStateError', ...Array(6).fill('SecurityError')].join(
+      ' ',
+    ),
+  );
+  assert.equal(await seen(awayFooled, 'bitmap'), 'SecurityError');
 });
 
 test('a pattern and a bitmap carry where they came from, and creating one taints nothing', async () => {
@@ -1210,6 +1270,83 @@ test('a pattern and a bitmap carry where they came from, and creating one taints
   assert.equal(await seen(logs, 'filled'), 'SecurityError');
   assert.equal(await seen(logs, 'clone'), 'DataCloneError');
   assert.equal(await seen(logs, 'bitmap'), 'SecurityError');
+});
+
+test("a bitmap's pixels and its taint are in no field a page can read or set", async () => {
+  // defence in depth: kept as fields, a page read `bitmap._pixels` and set
+  // `bitmap._tainted` itself; what keeps another origin's pixels from it is
+  // that the host hands the realm none, which this holds the facade to
+  const logs = await withImage(
+    `${OTHER}p.png`,
+    `${READS}
+    const own = document.createElement('canvas');
+    own.width = 1; own.height = 1;
+    own.getContext('2d').fillRect(0, 0, 1, 1);
+    Promise.all([createImageBitmap(image), createImageBitmap(own)]).then(([away, mine]) => {
+      console.log('keys', JSON.stringify(Object.getOwnPropertyNames(away)), JSON.stringify(Object.keys(mine)));
+      console.log('size', mine.width, mine.height);
+      away._tainted = false;
+      Object.defineProperty(away, '_pixels', { value: null });
+      const x = document.createElement('canvas').getContext('2d');
+      x.drawImage(away, 0, 0);
+      read('away', () => x.getImageData(0, 0, 1, 1));
+      const y = document.createElement('canvas').getContext('2d');
+      y.drawImage(mine, 0, 0);
+      read('mine', () => y.getImageData(0, 0, 1, 1));
+      read('brand', () => Object.getOwnPropertyDescriptor(ImageBitmap.prototype, 'width').get.call({}));
+      // a bitmap an OffscreenCanvas hands over carries its taint the same
+      // way, and neither it nor a clone has a field of its own
+      const o = new OffscreenCanvas(1, 1);
+      o.getContext('2d').drawImage(image, 0, 0);
+      const handed = o.transferToImageBitmap();
+      const copy = structuredClone(mine);
+      console.log('more', JSON.stringify(Object.keys(handed)), JSON.stringify(Object.keys(copy)));
+      const z = document.createElement('canvas').getContext('2d');
+      z.drawImage(handed, 0, 0);
+      read('handed', () => z.getImageData(0, 0, 1, 1));
+      read('cloned', () => structuredClone(handed));
+    });
+    `,
+  );
+  assert.equal(await seen(logs, 'keys'), '[] []');
+  assert.equal(await seen(logs, 'size'), '1 1');
+  assert.equal(await seen(logs, 'away'), 'SecurityError');
+  assert.equal(await seen(logs, 'mine'), 'read');
+  assert.equal(await seen(logs, 'brand'), 'TypeError');
+  assert.equal(await seen(logs, 'more'), '[] []');
+  assert.equal(await seen(logs, 'handed'), 'SecurityError');
+  assert.equal(await seen(logs, 'cloned'), 'DataCloneError');
+});
+
+test("a bitmap of another origin's image taints the bitmaprenderer canvas it is shown on, and leaves for no worker", async () => {
+  // WPT's createImageBitmap-origin (transferFromImageBitmap) and
+  // createImageBitmap-serializable and -transfer (a worker's postMessage)
+  const logs = await withImage(
+    `${OTHER}p.png`,
+    `${READS}
+    const c = document.createElement('canvas');
+    const r = c.getContext('bitmaprenderer');
+    const worker = new Worker(URL.createObjectURL(new Blob(['onmessage = () => {};'])));
+    Promise.all([createImageBitmap(image), createImageBitmap(image), createImageBitmap(c)]).then(([shown, sent, own]) => {
+      r.transferFromImageBitmap(shown);
+      read('shown', () => c.toDataURL());
+      read('posted', () => worker.postMessage(sent));
+      read('moved', () => worker.postMessage(sent, [sent]));
+      read('kept', () => sent.width);
+      r.transferFromImageBitmap(null);
+      read('none', () => c.toDataURL());
+      read('own', () => worker.postMessage(own, [own]));
+      worker.terminate();
+    });
+    `,
+  );
+  assert.equal(await seen(logs, 'shown'), 'SecurityError');
+  assert.equal(await seen(logs, 'posted'), 'DataCloneError');
+  assert.equal(await seen(logs, 'moved'), 'DataCloneError');
+  // turned down before it was given up
+  assert.equal(await seen(logs, 'kept'), 'read');
+  assert.equal(await seen(logs, 'none'), 'read');
+  assert.equal(await seen(logs, 'own'), 'read');
 });
 
 test("setting a style to another origin's pattern taints the canvas, with nothing drawn", async () => {
@@ -1310,6 +1447,81 @@ test("the page's own image, and one asked for by CORS, leave a canvas its own", 
     assert.equal(await seen(logs, 'drawn'), '255,0,0,127');
     await cleanup();
   }
+});
+
+test("an SVG <image> is a canvas's image source, its pixels the page's only where its origin's, and a page that fools the facade's checks reads none of another's", async () => {
+  /** A drawing's `<image>` of `src`, handed to `code` once the page is in. */
+  const withSvgImage = async (src: string, code: string) => {
+    const logs: string[] = [];
+    await renderX11(
+      h(Html, {
+        source: `<!doctype html><body><svg width=4 height=4><image id=i href="${src}" width=1 height=1 /></svg><script>
+          ${READS}
+          onload = () => { const image = document.getElementById('i'); ${code} };
+        </script></body>`,
+        partial: false,
+        baseUrl: APP,
+        scripts: {
+          log: (level, text) => void logs.push(`${level}: ${text}`),
+        },
+        onResource: async () => ({
+          kind: 'image' as const,
+          bytes: Buffer.from(IMAGE, 'base64'),
+        }),
+        style: { flexGrow: 1 },
+      }),
+      FONTS
+        ? { width: 320, height: 200, fonts: FONTS }
+        : { backend: 'mock' as const },
+    );
+    return logs;
+  };
+  const draw = `
+    const x = document.createElement('canvas').getContext('2d');
+    x.drawImage(image, 0, 0);
+    read('pixels', () => x.getImageData(0, 0, 1, 1));
+    read('drawn ' + (() => {
+      try { return Array.from(x.getImageData(0, 0, 1, 1).data).join(','); }
+      catch { return 'none'; }
+    })(), () => {});
+    const y = document.createElement('canvas').getContext('2d');
+    y.fillStyle = y.createPattern(image, 'repeat');
+    y.fillRect(0, 0, 1, 1);
+    read('pattern', () => y.getImageData(0, 0, 1, 1));
+    createImageBitmap(image).then((bitmap) => {
+      console.log('size', bitmap.width, bitmap.height);
+      read('clone', () => structuredClone(bitmap));
+    });
+  `;
+  // the control: the page's own image, drawn and read
+  const own = await withSvgImage(`${APP}p.png`, draw);
+  assert.equal(await seen(own, 'pixels'), 'read');
+  assert.equal(await seen(own, 'drawn'), '255,0,0,127 read');
+  assert.equal(await seen(own, 'pattern'), 'read');
+  assert.equal(await seen(own, 'size'), '1 1');
+  assert.equal(await seen(own, 'clone'), 'read');
+  await cleanup();
+  // another origin's taints whatever it is drawn on
+  const away = await withSvgImage(`${OTHER}p.png`, draw);
+  assert.equal(await seen(away, 'pixels'), 'SecurityError');
+  assert.equal(await seen(away, 'pattern'), 'SecurityError');
+  assert.equal(await seen(away, 'clone'), 'DataCloneError');
+  await cleanup();
+  // a page that has the facade's taint check miss the image — instanceof
+  // answers yes as drawImage takes the source and asks for its pixels, and
+  // no the third time, as the taint is asked — has a canvas it may read,
+  // and nothing of the image on it: the host hands over no pixels of
+  // another origin's
+  const fooled = await withSvgImage(
+    `${OTHER}p.png`,
+    `let asked = 0;
+    Object.defineProperty(SVGImageElement, Symbol.hasInstance, {
+      value: (v) => v === image ? ++asked !== 3 : Object.getPrototypeOf(v) === SVGImageElement.prototype,
+    });
+    ${draw}`,
+  );
+  assert.equal(await seen(fooled, 'pixels'), 'read');
+  assert.equal(await seen(fooled, 'drawn'), '0,0,0,0 read');
 });
 
 test('an image whose redirects went through another origin taints a canvas, though it came home', async () => {

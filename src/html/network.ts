@@ -879,6 +879,10 @@ export class HtmlNetwork {
         get userAgent() {
           return network.userAgent;
         },
+        // a service worker's `cookieStore` is this jar, as its page's is
+        get cookies() {
+          return network.cookies;
+        },
       };
     }
   }
