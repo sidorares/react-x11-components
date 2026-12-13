@@ -5616,6 +5616,18 @@ plays a playlist from its URL. Where the answer for MP4 is not `''` either,
 `useSupports('mediaPlayback')` says there is one; the example browser hands
 it on.
 
+**A source's codecs are the player's to judge.** A page lists a video's AV1
+file before its H.264 one, and AVFoundation decodes AV1 only on a Mac with
+an AV1 decoder, an M3 or later: handed the AV1 file, an M1's player shows
+nothing and reports no error.
+So `canPlayMedia(type, platform)` and `videoSource(url, type, page,
+platform)`, and `HtmlNetwork.resources`' `canPlayType`, take what the player
+says of a type with its `codecs` (core's `canPlayMediaType(app, type)`):
+a source it cannot play is passed over for the next, and `canPlayType`
+answers `''` for it and `'probably'` for a type it plays that names its
+codecs.
+Where the player cannot say, the container decides, as before.
+
 **A remote file reaches the player through the network's relay**
 (`HtmlNetwork.playerUrl`, `media-relay.ts`), which `resources` hands the
 player in its place: a URL on the loopback server feeds are read from, which

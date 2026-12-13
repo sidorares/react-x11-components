@@ -3114,12 +3114,18 @@ export class HtmlNetwork {
    */
   resources(
     page: string,
-    options: { signal?: AbortSignalLike; video?: boolean } = {},
+    options: {
+      signal?: AbortSignalLike;
+      video?: boolean;
+      /** What the platform's player says of a source's `type`, its codecs
+       *  counted (`videoSource`): core's `canPlayMediaType`. */
+      canPlayType?: PlatformPlays;
+    } = {},
   ): (request: ResourceRequest) => Promise<ResourceResult | null> | null {
     return (request) => {
       if (request.kind === 'video' || request.kind === 'audio') {
         const src = options.video
-          ? videoSource(request.url, request.type, page)
+          ? videoSource(request.url, request.type, page, options.canPlayType)
           : null;
         if (!src) return null;
         const kind = request.kind;
@@ -4036,15 +4042,38 @@ const PLAYABLE = new Set([
 ]);
 
 /**
- * What a media element's `canPlayType` answers where the platform's player
- * plays what the page's `<video>` asks for (`videoSource`): `'maybe'` for a
- * type it has a reader for — none of a type's codecs is checked, so never
- * `'probably'` — and `''` for the rest. A page asks before it loads a
- * stream: an HLS player `MediaSource` supports no type for sets the
- * playlist as the `src` only where this is not `''`.
+ * Whether the platform's player plays a MIME type, its `codecs` parameter
+ * counted: react-x11's `canPlayMediaType(app, type)`, handed in by a host.
+ * Null where the player cannot say, which leaves the container to decide.
  */
-export function canPlayMedia(type: string): '' | 'maybe' {
+export type PlatformPlays = (type: string) => boolean | null;
+
+/** Whether a MIME type names its codecs, which a player's yes to makes
+ *  `'probably'` rather than `'maybe'`. */
+function namesCodecs(type: string): boolean {
+  return /;\s*codecs\s*=/i.test(type);
+}
+
+/**
+ * What a media element's `canPlayType` answers where the platform's player
+ * plays what the page's `<video>` asks for (`videoSource`). Where the host
+ * hands in what the player says (`platform`, core's `canPlayMediaType`),
+ * that decides: `''` where it cannot play the type, `'probably'` where it
+ * can and the type names its codecs, `'maybe'` where it names none.
+ * Otherwise `'maybe'` for a type it has a reader for — no codec checked —
+ * and `''` for the rest. A page asks before it loads a stream (an HLS
+ * player `MediaSource` supports no type for sets the playlist as the `src`
+ * only where this is not `''`), and before it picks one of its sources.
+ */
+export function canPlayMedia(
+  type: string,
+  platform?: PlatformPlays,
+): '' | 'maybe' | 'probably' {
   const media = type.split(';')[0].trim().toLowerCase();
+  if (!media) return '';
+  const plays = platform?.(type) ?? null;
+  if (plays === false) return '';
+  if (plays === true) return namesCodecs(type) ? 'probably' : 'maybe';
   return PLAYABLE.has(media) ? 'maybe' : '';
 }
 
@@ -4055,16 +4084,20 @@ export function canPlayMedia(type: string): '' | 'maybe' {
  * nothing here fetches it — under the rules a subresource is: upgraded on a
  * secure page, `file:` only for a `file:` page, and no other scheme. Null
  * where none of that holds, or its `<source type>` is a container the
- * player does not read, which leaves the video to its next source or its
- * poster.
+ * player does not read, or one the player says it cannot play (`platform`,
+ * core's `canPlayMediaType`, its codecs counted: AV1 on a Mac with no AV1
+ * decoder), which leaves the video to its next source or its poster. A
+ * source with no `type` goes to the player, as a browser tries it.
  */
 export function videoSource(
   url: string,
   type: string | undefined,
   page: string,
+  platform?: PlatformPlays,
 ): string | null {
   const media = (type ?? '').split(';')[0].trim().toLowerCase();
   if (UNPLAYABLE.has(media)) return null;
+  if (media && platform?.(type!) === false) return null;
   const allowed = mixedContent(url, 'video', page);
   if (allowed === null) return null;
   const scheme = schemeOf(allowed);
