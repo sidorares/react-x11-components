@@ -1203,6 +1203,17 @@ test("a bitmap's pixels and its taint are in no field a page can read or set", a
       y.drawImage(mine, 0, 0);
       read('mine', () => y.getImageData(0, 0, 1, 1));
       read('brand', () => Object.getOwnPropertyDescriptor(ImageBitmap.prototype, 'width').get.call({}));
+      // a bitmap an OffscreenCanvas hands over carries its taint the same
+      // way, and neither it nor a clone has a field of its own
+      const o = new OffscreenCanvas(1, 1);
+      o.getContext('2d').drawImage(image, 0, 0);
+      const handed = o.transferToImageBitmap();
+      const copy = structuredClone(mine);
+      console.log('more', JSON.stringify(Object.keys(handed)), JSON.stringify(Object.keys(copy)));
+      const z = document.createElement('canvas').getContext('2d');
+      z.drawImage(handed, 0, 0);
+      read('handed', () => z.getImageData(0, 0, 1, 1));
+      read('cloned', () => structuredClone(handed));
     });
     `,
   );
@@ -1211,6 +1222,9 @@ test("a bitmap's pixels and its taint are in no field a page can read or set", a
   assert.equal(await seen(logs, 'away'), 'SecurityError');
   assert.equal(await seen(logs, 'mine'), 'read');
   assert.equal(await seen(logs, 'brand'), 'TypeError');
+  assert.equal(await seen(logs, 'more'), '[] []');
+  assert.equal(await seen(logs, 'handed'), 'SecurityError');
+  assert.equal(await seen(logs, 'cloned'), 'DataCloneError');
 });
 
 test("a bitmap of another origin's image taints the bitmaprenderer canvas it is shown on, and leaves for no worker", async () => {
