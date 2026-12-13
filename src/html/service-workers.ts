@@ -64,10 +64,20 @@ export interface HtmlServiceWorkerRecord {
   updateViaCache: HtmlServiceWorkerUpdateViaCache;
   /** `registration.navigationPreload`. */
   preload: { enabled: boolean; header: string };
+  /** `registration.cookies`' subscriptions (Cookie Store API), where it has
+   *  any. */
+  cookies?: CookieSubscription[];
   /** When its script was last asked about, in milliseconds. */
   lastCheck: number;
   active: HtmlServiceWorkerVersion | null;
   waiting: HtmlServiceWorkerVersion | null;
+}
+
+/** A cookie change subscription (Cookie Store API): changes to a cookie
+ *  of this name, or any where null, that a document at `url` could read. */
+export interface CookieSubscription {
+  name: string | null;
+  url: string;
 }
 
 /**

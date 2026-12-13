@@ -2075,6 +2075,52 @@ test('largest contentful paint reports the largest text a frame paints first, on
   );
 });
 
+test('largest contentful paint lays nothing out to look for candidates, and finds them at the next paint', async () => {
+  // the host looks for candidates after each paint (`renderingMoved`); a
+  // change the page made since is a paint to come, so the look waits for
+  // it rather than laying the document out from a timer while the page is
+  // still changing it (Speedometer's steps were laid out once a toggle for
+  // this alone)
+  const doc = await hosted(
+    '<html id="root"><head><style>div { font-size: 20px }</style><script>' +
+      ROOT_NOTE +
+      'var seen = [];' +
+      'new PerformanceObserver(function (list) {' +
+      '  list.getEntries().forEach(function (e) { seen.push(e.id) });' +
+      '}).observe({ type: "largest-contentful-paint", buffered: true });' +
+      'function frames(n, then) {' +
+      '  n ? requestAnimationFrame(function () { frames(n - 1, then) }) : then();' +
+      '}' +
+      '</script></head><body><div id="a">AB</div></body></html>',
+  );
+  doc.run('frames(3, function () { note("ready") })');
+  await rootLog(doc, (l) => l.includes('ready'));
+  const view = doc.view;
+  let walkedOwed = 0;
+  const walk = view.contentCandidates.bind(view);
+  view.contentCandidates = () => {
+    if (view.layoutPending()) walkedOwed += 1;
+    return walk();
+  };
+  doc.run(
+    'var d = document.createElement("div"); d.id = "b";' +
+      'd.textContent = "ABCDEFGHIJKLMNOPQRST"; document.body.appendChild(d);',
+  );
+  assert.ok(view.layoutPending(), 'the change is a layout owed');
+  doc.runner()?.host.renderingMoved();
+  assert.equal(walkedOwed, 0, 'the walk laid the document out');
+  assert.ok(
+    view.layoutPending(),
+    'the look laid the document out ahead of the frame',
+  );
+  doc.run('frames(4, function () { note("seen:" + seen.join(",")) })');
+  assert.equal(
+    await rootLog(doc, (l) => l.includes('seen:')),
+    'ready seen:a,b',
+    doc.logs.join('\n'),
+  );
+});
+
 test('a pending head stylesheet holds animation frames until it arrives', async () => {
   const held = new HeldSheets();
   const doc = await hosted(
@@ -9509,6 +9555,67 @@ test('a canvas has a WebGL context of either version, which keeps what a page se
       '0000',
       'TypeError|TypeError',
       'true|true||WebGL 1.0|undefined',
+    ].join('|'),
+  );
+});
+
+test("a WebGL context reads back each vertex attribute as it was set, its array the bound vertex array's, and its drawing buffer's bits as it was asked to make it", async () => {
+  // WPT's webgl/vertexAttrib-keeps-array-type and webgl2-drawing-buffer-bits
+  const doc = await hosted(
+    '<p id="out"></p><script>' +
+      'var r = []; var gl = document.createElement("canvas").getContext("webgl2", { alpha: false, stencil: true });' +
+      'var at = function (i, p) { var v = gl.getVertexAttrib(i, p); return ArrayBuffer.isView(v) ? v.constructor.name + ":" + Array.from(v).join(",") : v; };' +
+      'r.push(at(0, gl.VERTEX_ATTRIB_ARRAY_TYPE), at(0, gl.VERTEX_ATTRIB_ARRAY_SIZE), at(0, gl.VERTEX_ATTRIB_ARRAY_ENABLED), at(0, gl.CURRENT_VERTEX_ATTRIB));' +
+      'var buf = gl.createBuffer(); gl.bindBuffer(gl.ARRAY_BUFFER, buf);' +
+      'gl.vertexAttribPointer(0, 3, gl.UNSIGNED_BYTE, true, 8, 4); gl.enableVertexAttribArray(0);' +
+      // a current value set leaves the array as it was
+      'gl.vertexAttrib4f(0, 1, 2, 3, 4);' +
+      'r.push(at(0, gl.VERTEX_ATTRIB_ARRAY_TYPE), at(0, gl.VERTEX_ATTRIB_ARRAY_SIZE), at(0, gl.VERTEX_ATTRIB_ARRAY_NORMALIZED),' +
+      '  at(0, gl.VERTEX_ATTRIB_ARRAY_STRIDE), at(0, gl.VERTEX_ATTRIB_ARRAY_ENABLED), at(0, gl.VERTEX_ATTRIB_ARRAY_BUFFER_BINDING) === buf,' +
+      '  gl.getVertexAttribOffset(0, gl.VERTEX_ATTRIB_ARRAY_POINTER), at(0, gl.CURRENT_VERTEX_ATTRIB));' +
+      'gl.vertexAttrib2fv(1, [5, 6]); gl.vertexAttribI4ui(2, 7, 8, 9, 10);' +
+      'r.push(at(1, gl.CURRENT_VERTEX_ATTRIB), at(2, gl.CURRENT_VERTEX_ATTRIB));' +
+      'gl.vertexAttribIPointer(3, 2, gl.INT, 0, 0); gl.vertexAttribDivisor(3, 2);' +
+      'r.push(at(3, gl.VERTEX_ATTRIB_ARRAY_INTEGER), at(3, gl.VERTEX_ATTRIB_ARRAY_DIVISOR));' +
+      // a vertex array of its own has arrays of its own, and the current value is the context's
+      'var vao = gl.createVertexArray(); gl.bindVertexArray(vao);' +
+      'r.push(at(0, gl.VERTEX_ATTRIB_ARRAY_TYPE), at(0, gl.VERTEX_ATTRIB_ARRAY_ENABLED), at(0, gl.CURRENT_VERTEX_ATTRIB));' +
+      'gl.bindVertexArray(null); r.push(at(0, gl.VERTEX_ATTRIB_ARRAY_TYPE));' +
+      'r.push(gl.getParameter(gl.ALPHA_BITS), gl.getParameter(gl.DEPTH_BITS), gl.getParameter(gl.STENCIL_BITS));' +
+      'var none = document.createElement("canvas").getContext("webgl", { depth: false });' +
+      'r.push(none.getParameter(none.ALPHA_BITS), none.getParameter(none.DEPTH_BITS), none.getParameter(none.STENCIL_BITS));' +
+      "document.getElementById('out').textContent = r.join('|');" +
+      '</script>',
+  );
+  assert.equal(
+    doc.text('out'),
+    [
+      5126,
+      4,
+      false,
+      'Float32Array:0,0,0,1',
+      5121,
+      3,
+      true,
+      8,
+      true,
+      true,
+      4,
+      'Float32Array:1,2,3,4',
+      'Float32Array:5,6,0,1',
+      'Uint32Array:7,8,9,10',
+      true,
+      2,
+      5126,
+      false,
+      'Float32Array:1,2,3,4',
+      5121,
+      0,
+      24,
+      8,
+      8,
+      0,
+      0,
     ].join('|'),
   );
 });

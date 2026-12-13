@@ -514,6 +514,32 @@ test('window.open answers at once with a document a page may write', async () =>
   assert.equal(s.popups.length, 1, 'a name finds the window it named');
 });
 
+test("a window opened with an opener has a copy of its opener's sessionStorage as it opened, which neither shares again, and a name that finds it copies nothing", async () => {
+  // WPT's webstorage/storage_session_window_open, _reopen and
+  // event_session_window_open_scope: every window of the process shared one
+  const s = await scene(
+    pressed(`
+      const heard = [];
+      addEventListener('storage', (e) => heard.push(e.key));
+      sessionStorage.setItem('kept', 'yes');
+      const w = window.open('', 'held');
+      sessionStorage.setItem('later', 'no');
+      console.log('copied', [w.sessionStorage.getItem('kept'), w.sessionStorage.getItem('later')].map(String).join(' '));
+      w.sessionStorage.setItem('own', '1');
+      console.log('apart', String(sessionStorage.getItem('own')));
+      const again = window.open('', 'held');
+      console.log('again', [again === w, again.sessionStorage.getItem('later')].map(String).join(' '));
+      setTimeout(() => console.log('quiet', heard.join(',') || 'none'), 50);
+    `),
+    {},
+  );
+  await s.press();
+  assert.equal(await s.until('copied'), 'yes null');
+  assert.equal(await s.until('apart'), 'null');
+  assert.equal(await s.until('again'), 'true null');
+  assert.equal(await s.until('quiet'), 'none');
+});
+
 test('a property a page fixes on a window it opened is one that window keeps, through every document', async () => {
   // the proxy over a popup keeps ECMAScript's invariants (10.5.6): a trap
   // that said true of a fixed property its target did not hold threw
