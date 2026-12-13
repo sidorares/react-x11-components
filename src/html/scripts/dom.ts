@@ -46098,9 +46098,16 @@ export function installDom(
     // a URL that does not parse is the constructor's to throw (HTML
     // 10.2.6.3, step 6); one of another origin is a fetch that fails, told
     // as the worker's `error` (10.2.4, "run a worker"), which the host does
+    // against the document's base URL, a `<base href>` among it (HTML
+    // 10.2.6.3, "relative to outside settings"), or a worker's own address
     let resolved: string;
     try {
-      resolved = encodingParse(href, location.href);
+      resolved = encodingParse(
+        href,
+        workerLocation
+          ? str(workerLocation.href)
+          : str((constructingIn ?? document).baseURI),
+      );
     } catch {
       throw new DOMException(
         `Failed to construct '${made}': The URL '${href}' is invalid.`,

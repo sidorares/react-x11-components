@@ -4242,6 +4242,45 @@ test('a worker is at the URL its script came from after a redirect, with the fra
   );
 });
 
+test("a worker's script is resolved against the document's base URL, a <base href> among it, and a SharedWorker's the same", async () => {
+  // WPT's constructors/Worker/use-base-url: it was resolved against the
+  // document's address, and fetched from where nothing was
+  const asked: string[] = [];
+  const doc = await hosted(
+    '<base href="/based/"><p id="out"></p><script>' +
+      'var got = []; function heard(t) { got.push(t); if (got.length === 2) document.getElementById("out").textContent = got.sort().join("|"); }' +
+      'new Worker("w.js").onmessage = function (e) { heard("dedicated " + e.data); };' +
+      'new SharedWorker("s.js").port.onmessage = function (e) { heard("shared " + e.data); };' +
+      '</script>',
+    {
+      answer: (request) => {
+        asked.push(new URL(request.url).pathname);
+        const name = request.url.slice(request.url.lastIndexOf('/') + 1);
+        const body =
+          name === 'w.js'
+            ? 'postMessage(location.pathname);'
+            : name === 's.js'
+              ? 'onconnect = function (e) { e.ports[0].postMessage(location.pathname); };'
+              : null;
+        if (body === null) return null;
+        return {
+          url: request.url,
+          status: 200,
+          statusText: 'OK',
+          redirected: false,
+          headers: [['content-type', 'text/javascript']],
+          body,
+        };
+      },
+    },
+  );
+  assert.equal(
+    await settled(doc, 'out', (t) => t !== '', 15000),
+    'dedicated /based/w.js|shared /based/s.js',
+    `${asked.join(' ')}\n${doc.logs.join('\n')}`,
+  );
+});
+
 test('a page and its worker match URLs with URLPattern, each in its own realm, as the host matches them', async (t) => {
   if (
     typeof (globalThis as { URLPattern?: unknown }).URLPattern !== 'function'
