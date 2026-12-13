@@ -8374,7 +8374,12 @@ connection meets that first.
   through `_storage`, or no other document hears of it. `document.cookie`
   and `cookieStore` are the `cookie` op, which names the document's
   address — **held to the realm's origin in the host**, since a page can
-  set anything the facade reads off a document.
+  set anything the facade reads off a document. A service worker's
+  `cookieStore` is the same op over the jar its network keeps
+  (`HtmlServiceWorkerNetwork.cookies`), asked across its thread and slept
+  on, and held to its registration's origin again by the registry
+  (`ServiceWorkerRegistry._cookie`): **anything new a worker's thread asks of the
+  jar is checked in the page process**, whatever its own host checked.
 - **IndexedDB's API is the realm's, and its records are the host's**
   (`idb-engine.ts`, over `HtmlIndexedDB`: memory for the document, or the
   profile's `indexeddb.sqlite`). The realm keeps the schema, the

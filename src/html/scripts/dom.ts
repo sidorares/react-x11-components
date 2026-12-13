@@ -64855,6 +64855,13 @@ export function installDom(
       placeStorage();
       placeLocks();
     }
+    // a window's and a service worker's alone (Cookie Store API,
+    // `[Exposed=(ServiceWorker,Window)]`), and its `onchange` a window's
+    if (service) delete (CookieStore.prototype as Any).onchange;
+    else {
+      delete G.cookieStore;
+      delete G.CookieStore;
+    }
     // a dedicated or a shared worker reads a blob at once
     // (`[Exposed=(DedicatedWorker,SharedWorker)]`, File API 7)
     if (!service) define('FileReaderSync', FileReaderSync);
