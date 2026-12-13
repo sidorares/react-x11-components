@@ -5301,7 +5301,10 @@ of the two passes it is in, since a target runs its capturing listeners first.
 **Anything new that dispatches goes through `dispatch`, or `runPath` with steps
 of its own**, as IndexedDB's `fireAt` does: nothing else keeps `target`,
 `composedPath()` and `window.event` true. A step's `seen` is what its listeners
-hear it as, the window for `windowTarget`. A `ToggleEvent`'s and a
+hear it as, the window for `windowTarget`. A touch event's touches are
+retargeted at each step as well (`touchesSeenAt`, a path's touch target list),
+and against the document once it is over, so a kept `Touch` names no node of a
+closed tree. A `ToggleEvent`'s and a
 `CommandEvent`'s source is handed to the path as well, and ends it where it
 retargets to the node the path would go on to, as a `relatedTarget` does, with
 no part in anything else: a button in a shadow tree commands its own host and
