@@ -1535,6 +1535,7 @@ since this component navigates nowhere by itself:
 | `mediaDevices`   | none: no devices          | The cameras, microphones and screens a page's `navigator.mediaDevices` lists and opens (`HtmlMediaDevices`). `coreMediaDevices(app)` is one. See below.                             |
 | `clipboard`      | none: reaches none        | The clipboard a page's `copy`, `cut`, `paste` and `navigator.clipboard` reach (`HtmlClipboard`). `useHtmlClipboard()` is the machine's. See below.                                  |
 | `notifications`  | none: reaches none        | What a page's `Notification`s reach (`HtmlNotifications`). `useHtmlNotifications()` is the desktop's. See below.                                                                    |
+| `wakeLock`       | none: refused             | What keeps the screen on while a page holds a `navigator.wakeLock` sentinel (`HtmlWakeLock`). `useHtmlWakeLock()` is core's `keepAwake`. See below.                                 |
 | `permissions`    | none: nothing is granted  | What a page has been allowed (`HtmlPermissions`): what `navigator.permissions` and `Notification.permission` answer, and what guards a read of the clipboard. See below.            |
 | `visibility`     | none: always shown        | Whether the page's window is hidden (`HtmlVisibility`): what `document.visibilityState` answers, and a view transition under way is skipped as it is hidden.                        |
 | `webgl`          | none: draws nothing       | What a page's WebGL contexts draw through (`HtmlWebGL`). `await gpuWebGL()` is one, on the GPU through x11-dri. See below.                                                          |
@@ -5080,6 +5081,38 @@ behind is `denied`.
 
 `memoryNotifications()` reaches nothing, for a test: what is showing is its
 `shown`, each with its `click()` and `close()`.
+
+### Keeping the screen on
+
+```tsx
+import { useHtmlWakeLock } from '@react-x11/components/html';
+
+const wakeLock = useHtmlWakeLock();
+<Html source={source} scripts={{ wakeLock }} />;
+```
+
+`navigator.wakeLock.request('screen')` keeps the screen on for as long as the
+document holds a sentinel, through `scripts.wakeLock`: asked as the document takes
+its first and let go as it lets its last go, so two sentinels are one ask.
+`useHtmlWakeLock()` is core's `keepAwake()`: `SetThreadExecutionState` on
+Windows, and on Linux the portal, the screensaver service or the X server's.
+It has no rung on a Mac yet, where a page holds its sentinel and the screen
+blanks as it would have, which is what core makes of a desktop that ignores the
+ask.
+With no seam a request is refused, as it is where a browser has no wake lock.
+A request is refused, too, in a document hidden or not fully active, where the
+policy feature is off, and where the `screen-wake-lock` permission is not
+granted: a host with `permissions` says, with a press behind the request to ask
+on, and one that hands a `wakeLock` and no `permissions` has decided, as it has
+for its notifications.
+A document hidden lets every lock it holds go, each told `release`, before it
+hears `visibilitychange`, and so does one unloaded.
+**The host asks every check again as a lock is taken**, whatever the page's realm
+found, since a page can talk its realm round (`DomHost._wakeLockAllowed`), and
+lets the screen go itself as the page is hidden, unloaded or kept in the
+back-forward cache, whether or not the realm releases anything.
+It is a window's, in a secure context, as the specification has it: a worker has
+no `navigator.wakeLock`.
 
 ### Downloads
 

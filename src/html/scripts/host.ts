@@ -520,6 +520,7 @@ import type {
   HtmlNotifications,
   HtmlShownNotification,
 } from '../notifications.js';
+import type { HtmlWakeLock } from '../wake-lock.js';
 import * as ntk from 'react-x11/ntk';
 import { decodeGif } from '../gif.js';
 import {
@@ -1613,6 +1614,9 @@ export interface HostSeams {
   /** What a page's notifications reach (`HtmlScripts`' `notifications`).
    *  Absent, a page's `Notification` is refused. */
   notifications?: HtmlNotifications;
+  /** What keeps the screen on for a page that holds a screen wake lock
+   *  (`HtmlScripts`' `wakeLock`). Absent, every request is refused. */
+  wakeLock?: HtmlWakeLock;
   /** What a page has been allowed (`HtmlScripts`' `permissions`). Absent,
    *  nothing has, and asking refuses. */
   permissions?: HtmlPermissions;
@@ -6876,6 +6880,8 @@ export class DomHost {
 
   contextCleanup(): void {
     this._transportsMade?.contextCleanup();
+    // a document hidden in the cache lets its screen go (Screen Wake Lock)
+    this._wakeLetGo();
   }
 
   /** Whether the document has a WebSocket or a peer connection open
@@ -6898,6 +6904,8 @@ export class DomHost {
     this._preloads.clear();
     // a page's own notifications go with it (Notifications API, 2.4)
     for (const shown of this._shown.values()) closeShown(shown);
+    // and what it kept the screen on for (Screen Wake Lock, 8.3)
+    this._wakeLetGo();
     this._shown.clear();
     this._unwatchPermissions?.();
     this._unwatchPermissions = null;
@@ -12990,6 +12998,8 @@ export class DomHost {
         return this._permissionState(text(a));
       case 'permissionNames':
         return JSON.stringify(PERMISSION_NAMES);
+      case 'wakeLock':
+        return this._wakeLock(text(a), b);
       case 'permissionAsk':
         this._permissionAsk(Number(a), text(b));
         return null;
@@ -16484,6 +16494,8 @@ export class DomHost {
     if (!old || !this.entries || this._disposed || !this._ids.has(old)) return;
     if (this._initialBlank.has(old) || this._s.realms.has(old)) return;
     this._framesShown.delete(frame);
+    // what it kept the screen on for goes with it, whatever it says
+    this._wakeLetGo(old);
     this.entries.call('__unloadDocument', [this.idOf(old)]);
   }
 
@@ -19513,6 +19525,11 @@ export class DomHost {
     if (name === 'notifications') {
       return seams.notifications ? 'granted' : 'denied';
     }
+    // a host that hands a screen to keep on, and nobody to ask, has decided,
+    // as it has for its notifications
+    if (name === 'screen-wake-lock') {
+      return seams.wakeLock ? 'granted' : 'denied';
+    }
     // a user's press is all a write needs (`clipboard.ts`)
     if (name === 'clipboard-write' && seams.clipboard) return 'prompt';
     return 'denied';
@@ -19551,6 +19568,93 @@ export class DomHost {
   }
 
   private _unwatchPermissions: (() => void) | null = null;
+  /** The documents of this realm holding screen wake locks, each with how
+   *  many, and what lets the screen go once none holds one (`wakeLock`). */
+  private _wakeHolders = new Map<AnyNode, number>();
+  private _wakeHeld: Promise<(() => void) | null> | null = null;
+  private _unwatchWake: (() => void) | null = null;
+  /**
+   * A page's screen wake locks (Screen Wake Lock API): `supported` where the
+   * host has a seam, `acquire` as one of its documents takes a sentinel,
+   * `release` as it lets one go. The host asks its seam as the first of all
+   * is taken and lets go as the last is, or as the page is hidden, whatever
+   * the realm says: what a page holds is counted here, and nothing of the
+   * seam's reaches it. Every check the facade makes is made again, since a
+   * page can talk its realm round (`_wakeLockAllowed`).
+   */
+  private _wakeLock(what: string, id: Primitive): boolean | null {
+    const seam = this._seams.wakeLock;
+    if (what === 'supported') return !!seam && !this.workerScope;
+    const doc = id === undefined ? this.document : this._nodes.get(Number(id));
+    if (!seam || !(doc instanceof Document)) return false;
+    if (what === 'acquire') {
+      if (!this._wakeLockAllowed(doc)) return false;
+      this._wakeHolders.set(doc, (this._wakeHolders.get(doc) ?? 0) + 1);
+      if (!this._wakeHeld) {
+        this._wakeHeld = Promise.resolve()
+          .then(() => seam('screen'))
+          .then(
+            (release) => (typeof release === 'function' ? release : null),
+            () => null,
+          );
+        // a page hidden lets its screen go (Screen Wake Lock, 8.2), whether
+        // or not its realm hears so
+        const visibility = this._seams.visibility;
+        this._unwatchWake =
+          visibility?.watch(() => {
+            if (visibility.hidden()) this._wakeLetGo();
+          }) ?? null;
+      }
+      return true;
+    }
+    if (what === 'release') {
+      const held = (this._wakeHolders.get(doc) ?? 0) - 1;
+      if (held > 0) this._wakeHolders.set(doc, held);
+      else this._wakeLetGo(doc);
+      return true;
+    }
+    return null;
+  }
+  /**
+   * Whether a document of this realm may keep the screen on now, asked by
+   * the host whatever the facade found (Screen Wake Lock, 4.2.1): a window's,
+   * in a secure context, fully active — a frame's document of this realm in
+   * a frame of a document of it, all the way up — and shown, where the
+   * `screen-wake-lock` feature reaches it and its permission is granted.
+   */
+  private _wakeLockAllowed(doc: Document): boolean {
+    if (this.workerScope || !this._secureContext()) return false;
+    if (!this._fullyActive()) return false;
+    for (let at: Document = doc, steps = 0; at !== this.document; steps++) {
+      const frame = this._frameOf.get(at);
+      if (!frame || steps > 64 || this._frames.get(frame) !== at) return false;
+      const root = shadowIncludingRoot(frame);
+      if (!(root instanceof Document)) return false;
+      at = root;
+    }
+    if (this._seams.visibility?.hidden() === true) return false;
+    if (!this._featureAllowed('screen-wake-lock')) return false;
+    return this._permissionState('screen-wake-lock') === 'granted';
+  }
+  /** A document's screen wake locks let go, or every document's, and the
+   *  screen with them once none holds one. */
+  private _wakeLetGo(doc: AnyNode | null = null): void {
+    if (doc) this._wakeHolders.delete(doc);
+    else this._wakeHolders.clear();
+    if (this._wakeHolders.size) return;
+    this._unwatchWake?.();
+    this._unwatchWake = null;
+    const held = this._wakeHeld;
+    if (!held) return;
+    this._wakeHeld = null;
+    void held.then((release) => {
+      try {
+        release?.();
+      } catch {
+        // a release that fails has let go of what it could
+      }
+    });
+  }
   /** The page's notifications showing, by the number it goes by. */
   private _shown = new Map<number, HtmlShownNotification | null>();
   /**

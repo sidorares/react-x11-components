@@ -801,6 +801,8 @@ function Tab(props: {
       canPlayType: canPlayMedia,
       clipboard: page.clipboard,
       notifications: page.notifications,
+      // a browser keeps a screen on, which here is nobody's to keep
+      wakeLock: async () => () => {},
       // minimized by `minimize_window`, and shown again by `set_window_rect`
       visibility: {
         hidden: () => page.hidden,
