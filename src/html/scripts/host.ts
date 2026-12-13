@@ -5781,6 +5781,10 @@ export class DomHost {
   /** The frames whose document is on its way, which hold the page's own
    *  `load` until theirs (HTML 7.4.5, "delay the load event"). */
   private _framesLoading = new Set<Element>();
+  /** The frames whose navigation's response is still on its way, by the
+   *  load that asked for it: what `stop()` or a traversal aborts (HTML
+   *  7.2.6.10), where a document that has come is left to finish. */
+  private readonly _frameFetches = new WeakMap<Element, number>();
   /** Told once no frame in the document is loading. */
   onFramesLoaded: (() => void) | null = null;
   /** Whether a frame in the document is still loading its document, or a
@@ -11825,6 +11829,20 @@ export class DomHost {
         }
         return null;
       }
+      // the document a frame was on its way to goes no further: its window's
+      // `stop()`, or a traversal that moves it (HTML 7.2.6.10, "abort the
+      // ongoing navigation"), and its `load` is not told
+      case 'frameAbort': {
+        const frame = this._element(a);
+        const serial = this._frameLoads.get(frame);
+        if (serial === undefined || this._frameFetches.get(frame) !== serial) {
+          return null;
+        }
+        this._frameFetches.delete(frame);
+        this._frameLoads.set(frame, serial + 1);
+        this._frameDone(frame);
+        return null;
+      }
       // a field's value its markup's again, as its type comes back to a
       // value mode (HTML 4.10.5)
       case 'cleanValue': {
@@ -16068,8 +16086,15 @@ export class DomHost {
             clock,
           );
     const asked = src;
+    this._frameFetches.set(frame, serial);
+    const landedNow = (): void => {
+      if (this._frameFetches.get(frame) === serial) {
+        this._frameFetches.delete(frame);
+      }
+    };
     landed
       .then((response) => {
+        landedNow();
         if (this._disposed || this._frameLoads.get(frame) !== serial) return;
         // once the response is all in, and before the frame's document has
         // loaded: its body is all here
@@ -16260,6 +16285,7 @@ export class DomHost {
         );
       })
       .catch((error: unknown) => {
+        landedNow();
         // a download a sandbox may not save goes nowhere: the frame keeps
         // what it shows, and hears nothing
         if (error instanceof DownloadRefused) {
