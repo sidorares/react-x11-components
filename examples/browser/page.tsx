@@ -171,6 +171,8 @@ import type { Command } from './keys.js';
 import type { TabIcon } from './favicon.js';
 import { PopupWindow, PopupWindows } from './popup-window.js';
 import { Dock, Highlight } from './devtools/dock.js';
+import { RenderOverlay } from './devtools/render-overlay.js';
+import { RenderProbe } from './devtools/render-probe.js';
 import { ConsoleLog, Inspection, levelOf } from './devtools/model.js';
 import { NetworkLog } from './devtools/network-log.js';
 import type { DevtoolsPanel, DockSide } from './devtools/model.js';
@@ -901,6 +903,17 @@ export default function Page(props: PageProps): ReactElement {
   const tree = viewer?.kind === 'json' || viewer?.kind === 'xml';
   const handle = useHtmlHandle();
   const scroller = useRef<ScrollableNode | null>(null);
+  // The Rendering panel's probe, which wraps nothing until a probe is on
+  // (devtools/render-probe.ts); the node it watches is the document's,
+  // reached through the handle's ref, which is `<Html>`'s internals and
+  // the example's to reach
+  const renderProbe = useMemo(
+    () =>
+      new RenderProbe(
+        () => (handle.ref as { current?: unknown }).current ?? null,
+      ),
+    [],
+  );
   const [hoverLink, setHoverLink] = useState<string | null>(null);
   const [notice, setNotice] = useState<string | null>(null);
   // what a secondary press was on, which the context menu is about
@@ -2017,6 +2030,7 @@ export default function Page(props: PageProps): ReactElement {
       network: networkTap,
       clearCache: () => network.clear(),
       setPermission: setRemotePermission,
+      renderProbe: () => renderProbe,
     };
     const made = new PageAgent(target);
     agent.current = made;
@@ -2276,6 +2290,7 @@ export default function Page(props: PageProps): ReactElement {
           })}
           {/* over the document, in the pane that scrolls it */}
           <Highlight handle={handle} inspection={inspection} />
+          <RenderOverlay probe={renderProbe} handle={handle} />
         </box>
         {shown && viewer ? (
           // A node's scale is its life's, so a tree at a new zoom is a new
@@ -2364,6 +2379,7 @@ export default function Page(props: PageProps): ReactElement {
               url={url}
               cookies={cookies}
               storage={profile?.storage ?? null}
+              probe={renderProbe}
               panel={props.devtoolsPanel}
               ask={devtoolsAsk}
               dock={props.devtoolsDock}

@@ -445,6 +445,7 @@ import {
 } from './session.js';
 import type {
   SessionArrival,
+  SessionInitiator,
   SessionRecord,
   TextDirectiveSent,
 } from './session.js';
@@ -478,7 +479,7 @@ import {
 } from './csp-host.js';
 import { FrameStylePolicies } from './frame-styles.js';
 import type { CspViolation, CspWhere } from './csp-host.js';
-import { directiveFor, evalMatches, upgradedUrl } from '../csp.js';
+import { directiveFor, evalMatches, reportedUrl, upgradedUrl } from '../csp.js';
 import type { CspPolicy } from '../csp.js';
 import { PageWorklets } from './worklet-host.js';
 import type { HtmlDocumentCookies } from '../cookies.js';
@@ -519,6 +520,7 @@ import type {
   HtmlNotifications,
   HtmlShownNotification,
 } from '../notifications.js';
+import type { HtmlWakeLock } from '../wake-lock.js';
 import * as ntk from 'react-x11/ntk';
 import { decodeGif } from '../gif.js';
 import {
@@ -1612,6 +1614,9 @@ export interface HostSeams {
   /** What a page's notifications reach (`HtmlScripts`' `notifications`).
    *  Absent, a page's `Notification` is refused. */
   notifications?: HtmlNotifications;
+  /** What keeps the screen on for a page that holds a screen wake lock
+   *  (`HtmlScripts`' `wakeLock`). Absent, every request is refused. */
+  wakeLock?: HtmlWakeLock;
   /** What a page has been allowed (`HtmlScripts`' `permissions`). Absent,
    *  nothing has, and asking refuses. */
   permissions?: HtmlPermissions;
@@ -5356,8 +5361,20 @@ export class DomHost {
       : at;
   }
 
+  /** This document's base before any `<base>` in it (HTML 2.4.1): the one
+   *  `<Html>` was handed, but where that says no more than `about:blank`, and
+   *  the document is one a creator or a navigation's initiator made, that
+   *  one's (the about base URL), which the host does not know. */
+  private _addressBase(): string {
+    const handed = this._handle.base;
+    if (handed && !(this.creator && /^about:blank(?:[?#]|$)/i.test(handed))) {
+      return handed;
+    }
+    return this.creator ?? handed ?? this.url;
+  }
+
   private _documentBase(doc: Document): string {
-    const own = this._handle.base ?? this.creator ?? this.url;
+    const own = this._addressBase();
     // the page's: its first `<base href>` as the tree stands now, which a
     // script may have changed since `<Html>` last read it (HTML 2.4.1,
     // "dynamic changes to base URLs"), against the address it came from
@@ -5782,6 +5799,10 @@ export class DomHost {
   /** The frames whose document is on its way, which hold the page's own
    *  `load` until theirs (HTML 7.4.5, "delay the load event"). */
   private _framesLoading = new Set<Element>();
+  /** The frames whose navigation's response is still on its way, by the
+   *  load that asked for it: what `stop()` or a traversal aborts (HTML
+   *  7.2.6.10), where a document that has come is left to finish. */
+  private readonly _frameFetches = new WeakMap<Element, number>();
   /** Told once no frame in the document is loading. */
   onFramesLoaded: (() => void) | null = null;
   /** Whether a frame in the document is still loading its document, or a
@@ -6839,8 +6860,32 @@ export class DomHost {
 
   /** The document is frozen for the back-forward cache, and its WebTransport
    *  sessions go (`PageTransports.contextCleanup`). */
+  /**
+   * WebDriver's Generate Test Report (Reporting API 1, 9.1): a report of type
+   * `test`, its body the message, heard by the document's observers and sent
+   * to its `default` endpoint where it names one. False where the document
+   * runs no scripts, or is gone.
+   */
+  testReport(message: string): boolean {
+    if (this._disposed || !this.entries) return false;
+    const url = reportedUrl(this.url);
+    const endpoint = endpointUrl(this.reportEndpoints.get('default'), this.url);
+    if (endpoint) {
+      this._sendReport(
+        endpoint,
+        JSON.stringify([
+          { type: 'test', age: 0, url, user_agent: '', body: { message } },
+        ]),
+        'application/reports+json',
+      );
+    }
+    return this.entries.call('__testReport', [message, url]) === true;
+  }
+
   contextCleanup(): void {
     this._transportsMade?.contextCleanup();
+    // a document hidden in the cache lets its screen go (Screen Wake Lock)
+    this._wakeLetGo();
   }
 
   /** Whether the document has a WebSocket or a peer connection open
@@ -6863,6 +6908,8 @@ export class DomHost {
     this._preloads.clear();
     // a page's own notifications go with it (Notifications API, 2.4)
     for (const shown of this._shown.values()) closeShown(shown);
+    // and what it kept the screen on for (Screen Wake Lock, 8.3)
+    this._wakeLetGo();
     this._shown.clear();
     this._unwatchPermissions?.();
     this._unwatchPermissions = null;
@@ -11826,6 +11873,20 @@ export class DomHost {
         }
         return null;
       }
+      // the document a frame was on its way to goes no further: its window's
+      // `stop()`, or a traversal that moves it (HTML 7.2.6.10, "abort the
+      // ongoing navigation"), and its `load` is not told
+      case 'frameAbort': {
+        const frame = this._element(a);
+        const serial = this._frameLoads.get(frame);
+        if (serial === undefined || this._frameFetches.get(frame) !== serial) {
+          return null;
+        }
+        this._frameFetches.delete(frame);
+        this._frameLoads.set(frame, serial + 1);
+        this._frameDone(frame);
+        return null;
+      }
       // a field's value its markup's again, as its type comes back to a
       // value mode (HTML 4.10.5)
       case 'cleanValue': {
@@ -12339,7 +12400,7 @@ export class DomHost {
       case 'windowFeatures':
         return JSON.stringify(parseWindowFeatures(text(a)));
       case 'windowBase':
-        return this._handle.base ?? this.creator ?? this.url;
+        return this._addressBase();
       case 'windowPopups':
         if (this.sandbox & SB_POPUPS) return 'sandboxed';
         return !this._seams.popups
@@ -12682,6 +12743,9 @@ export class DomHost {
           navState:
             typeof plan?.navState === 'string' ? plan.navState : undefined,
           textDirective: this._sendTextDirective(),
+          ...((type === 'push' || type === 'replace') && {
+            initiator: this._navigationInitiator(),
+          }),
         });
         return null;
       }
@@ -12952,6 +13016,8 @@ export class DomHost {
         return this._permissionState(text(a));
       case 'permissionNames':
         return JSON.stringify(PERMISSION_NAMES);
+      case 'wakeLock':
+        return this._wakeLock(text(a), b);
       case 'permissionAsk':
         this._permissionAsk(Number(a), text(b));
         return null;
@@ -16077,8 +16143,15 @@ export class DomHost {
             clock,
           );
     const asked = src;
+    this._frameFetches.set(frame, serial);
+    const landedNow = (): void => {
+      if (this._frameFetches.get(frame) === serial) {
+        this._frameFetches.delete(frame);
+      }
+    };
     landed
       .then((response) => {
+        landedNow();
         if (this._disposed || this._frameLoads.get(frame) !== serial) return;
         // once the response is all in, and before the frame's document has
         // loaded: its body is all here
@@ -16269,6 +16342,7 @@ export class DomHost {
         );
       })
       .catch((error: unknown) => {
+        landedNow();
         // a download a sandbox may not save goes nowhere: the frame keeps
         // what it shows, and hears nothing
         if (error instanceof DownloadRefused) {
@@ -16446,6 +16520,8 @@ export class DomHost {
     if (!old || !this.entries || this._disposed || !this._ids.has(old)) return;
     if (this._initialBlank.has(old) || this._s.realms.has(old)) return;
     this._framesShown.delete(frame);
+    // what it kept the screen on for goes with it, whatever it says
+    this._wakeLetGo(old);
     this.entries.call('__unloadDocument', [this.idOf(old)]);
   }
 
@@ -18597,6 +18673,30 @@ export class DomHost {
       : host._resolve(url, null, strict);
   }
 
+  /** What the document of the realm whose code is running is as it asks
+   *  for a navigation of this one's window (HTML 7.4.2.2, "navigate": the
+   *  initiator origin snapshot and the about base URL), else this one: an
+   *  `about:blank` that navigation makes takes its origin, its base, its
+   *  `document.domain` and its policies (`SessionInitiator`). Another window
+   *  of this one's origin-domain may be what asks, through its `location`. */
+  private _navigationInitiator(): SessionInitiator {
+    const running = incumbentEntries();
+    const found = running && ENTRY_HOSTS.get(running);
+    const by = found && !found._disposed ? found : this;
+    let creator: string;
+    try {
+      creator = by._documentBase(by.document);
+    } catch {
+      creator = by.url;
+    }
+    return {
+      creator,
+      creatorOrigin: by.opaqueOrigin,
+      creatorDocument: by._originRoot(by.document),
+      csp: by.csp,
+    };
+  }
+
   /** The document's base URL (HTML 2.4.1), which an inline module script
    *  is at: its `import.meta.url`, and what its imports resolve against. */
   documentBaseUrl(): string {
@@ -19451,6 +19551,11 @@ export class DomHost {
     if (name === 'notifications') {
       return seams.notifications ? 'granted' : 'denied';
     }
+    // a host that hands a screen to keep on, and nobody to ask, has decided,
+    // as it has for its notifications
+    if (name === 'screen-wake-lock') {
+      return seams.wakeLock ? 'granted' : 'denied';
+    }
     // a user's press is all a write needs (`clipboard.ts`)
     if (name === 'clipboard-write' && seams.clipboard) return 'prompt';
     return 'denied';
@@ -19489,6 +19594,93 @@ export class DomHost {
   }
 
   private _unwatchPermissions: (() => void) | null = null;
+  /** The documents of this realm holding screen wake locks, each with how
+   *  many, and what lets the screen go once none holds one (`wakeLock`). */
+  private _wakeHolders = new Map<AnyNode, number>();
+  private _wakeHeld: Promise<(() => void) | null> | null = null;
+  private _unwatchWake: (() => void) | null = null;
+  /**
+   * A page's screen wake locks (Screen Wake Lock API): `supported` where the
+   * host has a seam, `acquire` as one of its documents takes a sentinel,
+   * `release` as it lets one go. The host asks its seam as the first of all
+   * is taken and lets go as the last is, or as the page is hidden, whatever
+   * the realm says: what a page holds is counted here, and nothing of the
+   * seam's reaches it. Every check the facade makes is made again, since a
+   * page can talk its realm round (`_wakeLockAllowed`).
+   */
+  private _wakeLock(what: string, id: Primitive): boolean | null {
+    const seam = this._seams.wakeLock;
+    if (what === 'supported') return !!seam && !this.workerScope;
+    const doc = id === undefined ? this.document : this._nodes.get(Number(id));
+    if (!seam || !(doc instanceof Document)) return false;
+    if (what === 'acquire') {
+      if (!this._wakeLockAllowed(doc)) return false;
+      this._wakeHolders.set(doc, (this._wakeHolders.get(doc) ?? 0) + 1);
+      if (!this._wakeHeld) {
+        this._wakeHeld = Promise.resolve()
+          .then(() => seam('screen'))
+          .then(
+            (release) => (typeof release === 'function' ? release : null),
+            () => null,
+          );
+        // a page hidden lets its screen go (Screen Wake Lock, 8.2), whether
+        // or not its realm hears so
+        const visibility = this._seams.visibility;
+        this._unwatchWake =
+          visibility?.watch(() => {
+            if (visibility.hidden()) this._wakeLetGo();
+          }) ?? null;
+      }
+      return true;
+    }
+    if (what === 'release') {
+      const held = (this._wakeHolders.get(doc) ?? 0) - 1;
+      if (held > 0) this._wakeHolders.set(doc, held);
+      else this._wakeLetGo(doc);
+      return true;
+    }
+    return null;
+  }
+  /**
+   * Whether a document of this realm may keep the screen on now, asked by
+   * the host whatever the facade found (Screen Wake Lock, 4.2.1): a window's,
+   * in a secure context, fully active — a frame's document of this realm in
+   * a frame of a document of it, all the way up — and shown, where the
+   * `screen-wake-lock` feature reaches it and its permission is granted.
+   */
+  private _wakeLockAllowed(doc: Document): boolean {
+    if (this.workerScope || !this._secureContext()) return false;
+    if (!this._fullyActive()) return false;
+    for (let at: Document = doc, steps = 0; at !== this.document; steps++) {
+      const frame = this._frameOf.get(at);
+      if (!frame || steps > 64 || this._frames.get(frame) !== at) return false;
+      const root = shadowIncludingRoot(frame);
+      if (!(root instanceof Document)) return false;
+      at = root;
+    }
+    if (this._seams.visibility?.hidden() === true) return false;
+    if (!this._featureAllowed('screen-wake-lock')) return false;
+    return this._permissionState('screen-wake-lock') === 'granted';
+  }
+  /** A document's screen wake locks let go, or every document's, and the
+   *  screen with them once none holds one. */
+  private _wakeLetGo(doc: AnyNode | null = null): void {
+    if (doc) this._wakeHolders.delete(doc);
+    else this._wakeHolders.clear();
+    if (this._wakeHolders.size) return;
+    this._unwatchWake?.();
+    this._unwatchWake = null;
+    const held = this._wakeHeld;
+    if (!held) return;
+    this._wakeHeld = null;
+    void held.then((release) => {
+      try {
+        release?.();
+      } catch {
+        // a release that fails has let go of what it could
+      }
+    });
+  }
   /** The page's notifications showing, by the number it goes by. */
   private _shown = new Map<number, HtmlShownNotification | null>();
   /**

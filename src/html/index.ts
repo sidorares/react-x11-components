@@ -233,6 +233,8 @@ export type {
 } from './download.js';
 export type { HtmlPermissions, HtmlPermissionState } from './permissions.js';
 export { memoryNotifications, useHtmlNotifications } from './notifications.js';
+export { useHtmlWakeLock } from './wake-lock.js';
+export type { HtmlWakeLock } from './wake-lock.js';
 export { parseWindowFeatures } from './popups.js';
 export type {
   HtmlNavigationSource,
@@ -1090,6 +1092,14 @@ export interface HtmlHandle {
    */
   evaluateScript(ask: RemoteAsk): Promise<string | null>;
   /**
+   * WebDriver's Generate Test Report (Reporting API 1, 9.1), which automation
+   * asks of a document: a report of type `test`, its body `{ message }`, that
+   * the document's `ReportingObserver`s hear and that is sent to the
+   * `default` group of its `Reporting-Endpoints` where it names one. False
+   * where the document runs no scripts.
+   */
+  generateTestReport(message: string): boolean;
+  /**
    * The classes, or the ids, that would bring one more of the document's
    * rules onto an element were it to carry them, besides those it has: a
    * name a rule's subject asks for, where the rule's whole selector matches
@@ -1463,6 +1473,8 @@ function HtmlDocument(props: InternalHtmlProps): ReactElement {
   releaseValues.current = props._releaseValues;
   const evaluateScript = React.useRef(props._evaluateScript);
   evaluateScript.current = props._evaluateScript;
+  const testReport = React.useRef(props._testReport);
+  testReport.current = props._testReport;
   const viewRef = React.useCallback(
     (node: HtmlViewNode | null) => {
       viewNode.current = node;
@@ -1474,6 +1486,7 @@ function HtmlDocument(props: InternalHtmlProps): ReactElement {
         node.releaseValues = () => releaseValues.current?.();
         node.evaluateScript = (ask) =>
           evaluateScript.current?.(ask) ?? Promise.resolve(null);
+        node.testReport = (message) => testReport.current?.(message) ?? false;
       }
       if (typeof outerRef === 'function') outerRef(node);
       else if (outerRef) (outerRef as React.RefObject<unknown>).current = node;
@@ -2179,6 +2192,8 @@ export function makeHtmlHandle(
     releaseValues: () => nodeRef.current?.releaseValues?.(),
     evaluateScript: (ask: RemoteAsk) =>
       nodeRef.current?.evaluateScript?.(ask) ?? Promise.resolve(null),
+    generateTestReport: (message: string) =>
+      nodeRef.current?.testReport?.(message) ?? false,
     namesThatStyle: (element: Element, attribute: 'class' | 'id') =>
       nodeRef.current?.namesThatStyle(element, attribute) ?? [],
     matchedRules: (element: Element) =>

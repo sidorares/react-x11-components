@@ -465,6 +465,9 @@ export function useScripts(
     get notifications() {
       return latest.current.notifications;
     },
+    get wakeLock() {
+      return latest.current.wakeLock;
+    },
     get permissions() {
       return latest.current.permissions;
     },

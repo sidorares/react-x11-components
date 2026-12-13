@@ -19363,6 +19363,22 @@ export function installDom(
   };
   /** The window of a frame's document: the realm's globals, and its own
    *  document, place, events and size. */
+  /** A frame's ongoing navigation aborted (HTML 7.2.6.10): what its
+   *  session had under way, and the document the host was fetching for it,
+   *  which then never comes. */
+  const abortFrameNavigation = (frame: Any, doc: Any): void => {
+    const made = frameSessions.get(doc);
+    if (made) {
+      const running = made.session.ongoing;
+      if (running?.event?._dispatching) running.event.preventDefault();
+      abortOngoing(made.session);
+      if (made.slot) {
+        made.slot.pending = null;
+        made.slot.to = undefined;
+      }
+    }
+    call('frameAbort', frame._id);
+  };
   const frameWindowOf = (doc: Any, frame: Any): Any => {
     let win = frameWindows.get(doc);
     if (win) return win;
@@ -19757,6 +19773,12 @@ export function installDom(
       postMessage(message: Any, options?: Any, transfer?: Any) {
         messageRequired(arguments.length, 'Window');
         postTo(target, message, options, transfer);
+      },
+      // stop document loading (HTML 7.3.1): the frame's ongoing navigation
+      // goes no further (HTML 7.2.6.10), which the page's `stop` would leave
+      // going and stop the page's instead
+      stop() {
+        abortFrameNavigation(frame, current);
       },
       // nothing of a frame's is the page's to close (HTML 7.2.2.3), and what
       // it opens the page opens
@@ -50703,6 +50725,222 @@ export function installDom(
       SW.workerEvent(type, notification, action),
   });
 
+  // --- Screen Wake Lock ---------------------------------------------------------
+  //
+  // `navigator.wakeLock` (Screen Wake Lock API), a window's in a secure
+  // context: a sentinel a page holds while the screen is kept on, which the
+  // host's seam does (`HtmlScripts.wakeLock`, the `wakeLock` op), asked as a
+  // document takes its first and let go as it lets its last go. Behind the
+  // `screen-wake-lock` permission and policy feature, and refused where the
+  // host has no seam, and for a document hidden or not fully active.
+  /** Each document's sentinels it holds ("active locks"). */
+  const wakeLocksHeld = new WeakMap<object, Any[]>();
+  const WAKE_SENTINELS = new WeakSet<object>();
+  const WAKE_LOCKS = new WeakSet<object>();
+  let makingWakeLock = false;
+  class WakeLockSentinel extends EventTarget {
+    _released = false;
+    _doc: Any = null;
+    constructor() {
+      super();
+      if (!makingWakeLock) throw new TypeError('Illegal constructor');
+    }
+    get released(): boolean {
+      if (!WAKE_SENTINELS.has(this)) throw new TypeError('Illegal invocation');
+      return this._released;
+    }
+    get type(): string {
+      if (!WAKE_SENTINELS.has(this)) throw new TypeError('Illegal invocation');
+      return 'screen';
+    }
+    release(): Any {
+      if (!WAKE_SENTINELS.has(this)) {
+        return Promise.reject(
+          new TypeError(
+            "Failed to execute 'release' on 'WakeLockSentinel': Illegal invocation",
+          ),
+        );
+      }
+      releaseWakeLock(this);
+      return Promise.resolve(undefined);
+    }
+  }
+  handlerProperty(WakeLockSentinel.prototype, 'release');
+  /** "Release a wake lock": out of its document's active locks, the screen
+   *  let go where it was the last, and `release` told, before `release()`
+   *  resolves. Once. */
+  const releaseWakeLock = (sentinel: Any): void => {
+    const held = wakeLocksHeld.get(sentinel._doc);
+    const at = held ? held.indexOf(sentinel) : -1;
+    if (at < 0) return;
+    held!.splice(at, 1);
+    call('wakeLock', 'release', idOf(sentinel._doc));
+    sentinel._released = true;
+    dispatch(sentinel, asTrusted(new Event('release')));
+  };
+  /** A document hidden, or going, lets go of every lock it holds (Screen
+   *  Wake Lock, 8.2), each told `release`, before its `visibilitychange`. */
+  const releaseWakeLocks = (doc: Any): void => {
+    const held = wakeLocksHeld.get(doc);
+    if (!held?.length) return;
+    for (const sentinel of [...held]) releaseWakeLock(sentinel);
+  };
+  class WakeLock {
+    /** The document of the navigator it is the `wakeLock` of. */
+    _doc: Any = null;
+    constructor() {
+      if (!makingWakeLock) throw new TypeError('Illegal constructor');
+    }
+    request(type: Any = undefined): Any {
+      if (!WAKE_LOCKS.has(this)) {
+        return Promise.reject(
+          new TypeError(
+            "Failed to execute 'request' on 'WakeLock': Illegal invocation",
+          ),
+        );
+      }
+      const doc = this._doc;
+      return new Promise((resolve, reject) => {
+        const kind = type === undefined ? 'screen' : str(type);
+        if (kind !== 'screen') {
+          throw new TypeError(
+            `Failed to execute 'request' on 'WakeLock': The provided value '${kind}' is not a valid enum value of type WakeLockType.`,
+          );
+        }
+        const refused = (why: string): Any =>
+          new DOMException(
+            `Failed to execute 'request' on 'WakeLock': ${why}`,
+            'NotAllowedError',
+          );
+        const active = (): boolean =>
+          !!doc &&
+          !doc._unloaded &&
+          (doc === document
+            ? call('fullyActive') !== false
+            : activeToTheTop(doc));
+        const hidden = (): boolean => doc?.visibilityState === 'hidden';
+        if (!active()) throw refused('The document is not fully active.');
+        if (call('featureAllowed', 'screen-wake-lock') !== true) {
+          throw refused(
+            'Access to the feature "screen-wake-lock" is disallowed by permissions policy.',
+          );
+        }
+        if (call('wakeLock', 'supported') !== true) {
+          throw refused('Wake Lock is not supported.');
+        }
+        if (hidden()) throw refused('The requesting page is not visible.');
+        const decided = (state: string): void => {
+          if (state !== 'granted') {
+            reject(refused('Wake Lock permission request denied.'));
+            return;
+          }
+          // in a task, where the document may have gone or been hidden
+          setTimer(
+            () => {
+              if (!active()) {
+                reject(refused('The document is not fully active.'));
+                return;
+              }
+              if (hidden()) {
+                reject(refused('The requesting page is not visible.'));
+                return;
+              }
+              // the host asks everything again, and counts what it lets
+              // through: what the realm found is no answer of its
+              if (call('wakeLock', 'acquire', idOf(doc)) !== true) {
+                reject(refused('Wake Lock permission request denied.'));
+                return;
+              }
+              let held = wakeLocksHeld.get(doc);
+              if (!held) {
+                held = [];
+                wakeLocksHeld.set(doc, held);
+              }
+              makingWakeLock = true;
+              let sentinel: Any;
+              try {
+                sentinel = new WakeLockSentinel();
+              } finally {
+                makingWakeLock = false;
+              }
+              sentinel._doc = doc;
+              WAKE_SENTINELS.add(sentinel);
+              held.push(sentinel);
+              resolve(sentinel);
+            },
+            0,
+            [],
+            false,
+          );
+        };
+        // a host asks its user only for a press or a key of theirs
+        const state = permissionState('screen-wake-lock');
+        if (state === 'prompt' && hasTransientActivation()) {
+          NOTE.ask('screen-wake-lock', decided);
+        } else decided(state);
+      });
+    }
+  }
+  idlAttributes(WakeLockSentinel);
+  for (const Kind of [WakeLock, WakeLockSentinel]) {
+    Object.defineProperty(Kind.prototype, Symbol.toStringTag, {
+      value: Kind.name,
+      configurable: true,
+    });
+    for (const key of Object.getOwnPropertyNames(Kind.prototype)) {
+      if (key === 'constructor') continue;
+      const d = Object.getOwnPropertyDescriptor(Kind.prototype, key)!;
+      if ('value' in d) {
+        Object.defineProperty(Kind.prototype, key, { ...d, enumerable: true });
+      }
+    }
+  }
+  /** Each navigator's `wakeLock` for the document it is that of now: a
+   *  navigator a frame's window keeps across documents has one for each. */
+  const wakeLockObjects = new WeakMap<object, Map<Any, Any>>();
+  const wakeLockOf = (nav: object): Any => {
+    const doc = NAVIGATOR_DOCS.get(nav)?.() ?? document;
+    let byDoc = wakeLockObjects.get(nav);
+    if (!byDoc) {
+      byDoc = new Map();
+      wakeLockObjects.set(nav, byDoc);
+    }
+    let made = byDoc.get(doc);
+    if (!made) {
+      makingWakeLock = true;
+      try {
+        made = new WakeLock();
+      } finally {
+        makingWakeLock = false;
+      }
+      made._doc = doc;
+      WAKE_LOCKS.add(made);
+      byDoc.set(doc, made);
+    }
+    return made;
+  };
+  /** Whether this realm has `navigator.wakeLock` now: a window's in a
+   *  secure context (`[SecureContext, Exposed=Window]`). */
+  let wakeLockSecure = false;
+  /** `wakeLock` is `Navigator`'s attribute, on the prototype the navigator
+   *  has now, as `storage` and `locks` are. */
+  const placeWakeLock = (): void => {
+    const proto = Object.getPrototypeOf(navigator);
+    for (const on of [navigator, proto]) delete (on as Any).wakeLock;
+    if (!wakeLockSecure) return;
+    const target = proto === Object.prototype ? navigator : proto;
+    const get = function (this: Any) {
+      if (!NAVIGATOR_DOCS.has(this)) throw new TypeError('Illegal invocation');
+      return wakeLockOf(this);
+    };
+    Object.defineProperty(get, 'name', { value: 'get wakeLock' });
+    Object.defineProperty(target, 'wakeLock', {
+      get,
+      enumerable: true,
+      configurable: true,
+    });
+  };
+
   // HTML 8.9.1.1's navigator compatibility mode, which the user agent
   // string says: Chrome's where it names Chrome, WebKit's where it names
   // WebKit, and Gecko's where it names neither
@@ -53843,13 +54081,15 @@ export function installDom(
     const changing: { s: Session; to: SessionEntry }[] = [];
     // what a navigable going to another document holds goes with it
     let skipBelow = Number.POSITIVE_INFINITY;
-    for (const { s, depth } of jointTree()) {
+    const frames: Any[] = [];
+    for (const { s, depth, frame, doc } of jointTree()) {
       if (depth > skipBelow) continue;
       skipBelow = Number.POSITIVE_INFINITY;
       if (!s || !s.ctx.active()) continue;
       const to = entryAtStep(s, step);
       if (!to || to === currentOf(s)) continue;
       changing.push({ s, to });
+      if (frame) frames.push([frame, doc]);
       if (ofAnotherDocument(s, to)) skipBelow = depth;
     }
     const its = (s: Session): TraversalAsk | null =>
@@ -53865,6 +54105,11 @@ export function installDom(
       return;
     }
     jointStep = step;
+    // each navigable the step moves has its ongoing navigation aborted (HTML
+    // 7.4.6.1, "apply the history step": it is set to "traversal"), a
+    // document a frame's `location` sent it to that has not come yet among
+    // them
+    for (const [frame, doc] of frames) abortFrameNavigation(frame, doc);
     for (const { s, to } of changing) stepNavigable(s, to, its(s));
   };
   /**
@@ -53941,6 +54186,15 @@ export function installDom(
     // on, as every engine has it (WPT's traverse-during-beforeunload)
     if (s.ctx.owner()._unloadCounter > 0) return;
     if (jointOn) {
+      // where the tree is as the step is asked for: a same-document
+      // navigation made after it, which happens at once, is the
+      // traversable's only once this traversal has gone (HTML 7.4.4, "append
+      // session history synchronous navigation steps", queued behind it), so
+      // the step is from here and what that navigation made is dropped, being
+      // no active entry by then
+      const askedSteps = jointSteps();
+      const askedLast = askedSteps[askedSteps.length - 1] ?? jointStep;
+      const askedAt = usedStep(askedSteps);
       queueTraversal(() => {
         // the document that asked, which is this realm's, has been left by
         // a traversal before this one, so this one takes no step, as
@@ -53948,11 +54202,18 @@ export function installDom(
         // asked of a frame's history by a page that stays, the two compose
         // (`cross-document-traversal-cross-document-traversal`)
         if (pageSession.session.leaving) return;
-        const steps = jointSteps();
-        const index = steps.indexOf(usedStep(steps)) + delta;
+        let steps = jointSteps();
+        let at = usedStep(steps);
+        const jumped = at > askedLast;
+        if (jumped) {
+          steps = steps.filter((step) => step <= askedLast);
+          at = askedAt;
+        }
+        const index = steps.indexOf(at) + delta;
         const step = steps[index];
         if (step !== undefined) {
           applyStep(step, null);
+          if (jumped) clearForward(askedLast, null)();
           return;
         }
         // past them, the host's own history, where it keeps one apart
@@ -54657,6 +54918,7 @@ export function installDom(
       );
       if (!doc._hidden) {
         doc._hidden = true;
+        releaseWakeLocks(doc);
         dispatch(
           doc,
           asTrusted(new Event('visibilitychange', { bubbles: true })),
@@ -54664,6 +54926,8 @@ export function installDom(
       }
     }
     dispatchOverridden(target, doc, asTrusted(new Event('unload')));
+    // a document unloaded lets its screen go (Screen Wake Lock, 8.3)
+    releaseWakeLocks(doc);
     doc._unloaded = true;
     doc._unloadCounter -= 1;
   };
@@ -54733,6 +54997,7 @@ export function installDom(
           );
           if (!d._hidden) {
             d._hidden = true;
+            releaseWakeLocks(d);
             dispatch(
               d,
               asTrusted(new Event('visibilitychange', { bubbles: true })),
@@ -60058,6 +60323,15 @@ export function installDom(
     }
     delete G.Lock;
     delete G.LockManager;
+    // Screen Wake Lock is `[SecureContext, Exposed=Window]`
+    delete G.WakeLock;
+    delete G.WakeLockSentinel;
+    wakeLockSecure = secure && !workerGlobal;
+    placeWakeLock();
+    if (wakeLockSecure) {
+      define('WakeLock', WakeLock);
+      define('WakeLockSentinel', WakeLockSentinel);
+    }
     delete G.caches;
     delete G.Cache;
     delete G.CacheStorage;
@@ -60535,6 +60809,7 @@ export function installDom(
   // has now
   placeStorage();
   placeLocks();
+  placeWakeLock();
   // and `geolocation`, a window's, whose interfaces are too: those of a
   // position `[SecureContext]` (Geolocation API)
   placeGeolocation();
@@ -63647,6 +63922,9 @@ export function installDom(
       if (d._unloaded || d._hidden === now) continue;
       d._hidden = now;
       if (now && d === document && !revealed) hiddenBeforeReveal = true;
+      // a page hidden lets its screen go before it hears so (Screen Wake
+      // Lock, 8.2)
+      if (now) releaseWakeLocks(d);
       // one not shown yet is made in that state, and hears nothing of it
       if (!d._pageShowing) continue;
       const active = now ? activeOf(d) : null;
@@ -64799,6 +65077,15 @@ export function installDom(
     } catch {
       return null;
     }
+  });
+  // WebDriver's Generate Test Report (Reporting API 1, 9.1): a report of
+  // type `test`, its body the message, for the document's observers; what
+  // its endpoint is sent is the host's (`DomHost.testReport`)
+  entry('__testReport', () => {
+    const [message, url] = input() ?? [];
+    if (!cspOf) return false;
+    cspOf.queueReport('test', str(url), { message: str(message) });
+    return true;
   });
   // what the document's policies hold string compilation to now
   entry('__cspPolicy', () => {

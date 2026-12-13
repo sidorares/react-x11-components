@@ -801,6 +801,8 @@ function Tab(props: {
       canPlayType: canPlayMedia,
       clipboard: page.clipboard,
       notifications: page.notifications,
+      // a browser keeps a screen on, which here is nobody's to keep
+      wakeLock: async () => () => {},
       // minimized by `minimize_window`, and shown again by `set_window_rect`
       visibility: {
         hidden: () => page.hidden,
@@ -1104,6 +1106,15 @@ async function driver(what: string, body: string | null): Promise<string> {
   }
   if (what === 'delete-cookies') {
     current?.cookies.clear();
+    return '{}';
+  }
+  if (what === 'report') {
+    const { message } = JSON.parse(body ?? '{}') as { message?: string };
+    // a driver is across a socket, and a page's next microtask is before it
+    await wait(0);
+    if (!handle?.generateTestReport(String(message ?? ''))) {
+      throw new Error('no document to report for');
+    }
     return '{}';
   }
   if (what === 'permission') {

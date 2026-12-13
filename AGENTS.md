@@ -6228,7 +6228,12 @@ closes a way out a DOM binding opens by accident:
   is a frame's `about:blank` that takes a realm of its own, of the document its
   frame is in: **anything new that makes a runner for an `about:blank` sets its
   `creator`**, or the document's origin is `null` and it may start no worker of
-  its own origin. And
+  its own origin. A window's `about:blank` a navigation made is of the document
+  that asked for it, which need not be its opener: the session's plan carries
+  that document's base, origin, origin root and policies (`SessionInitiator`,
+  from the realm whose code is running as the plan is made), kept by the
+  document's number for a step back to it or a reload, and the runner takes them
+  over the opener's. And
   **a group is
   kept out of the back-forward cache** (`salvageable`): a window another reaches
   stays where it can be reached. A host answers `popups.open`, and shows a window

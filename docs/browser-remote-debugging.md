@@ -54,6 +54,9 @@ every tab's.
 | `Network`           | `enable` (`requestWillBeSent`, `responseReceived`, `loadingFinished`, `loadingFailed`), `setExtraHTTPHeaders`, `emulateNetworkConditions` (`offline`), `setUserAgentOverride`, `setCacheDisabled`, `clearBrowserCache`                                                                                                  |
 | `Fetch`             | `enable` (URL patterns and resource types, request stage), `requestPaused`, `continueRequest`, `fulfillRequest`, `failRequest`, `disable`                                                                                                                                                                               |
 | `Log`               | `enable`, `entryAdded`                                                                                                                                                                                                                                                                                                  |
+| `Overlay`           | `setShowPaintRects`, `setShowScrollBottleneckRects`, `setShowLayoutShiftRegions`, `setShowDebugBorders`, `setShowFPSCounter` (the Rendering panel's probes, drawn over the page or in it)                                                                                                                               |
+| `LayerTree`         | `enable` (`layerTreeDidChange`: the document's layer and one per animation a presenter lifted; `layerPainted`: each frame's damage), `disable`                                                                                                                                                                          |
+| `ReactX11`          | `setRenderProbes` (`renderFrame`: each frame's damage, its scroll blit's outcome and why, its animation frames), `getRenderFrames`, `getFrameStats` (the frame rate and each frame's time, with `setShowFPSCounter` on)                                                                                                 |
 
 A command that only switches on what the browser always has on — `DOM.enable`,
 `Security.enable`, `Target.setAutoAttach` on a page — is answered with
@@ -131,6 +134,19 @@ of its own, or fails it — a document's as much as a script's or an image's.
 What the HTTP cache answers never reaches the transport and is not seen,
 and only the request stage is intercepted: a pattern for the response stage
 is ignored.
+
+**The rendering probes are the devtools' own.** `Overlay`'s switches
+and `LayerTree` turn on the probe the Rendering panel shares
+(`devtools/render-probe.ts`), so a client and the panel see one probe, and
+a client switching one off switches it off for the panel too. They are
+there so one client can ask Chrome and this browser the same thing: paint
+rects on a screenshot, `LayerTree.layerPainted` for each frame's damage
+(in the document's CSS pixels, on the layer `document`), the layers a
+presenter lifted animations onto. What a scroll blit did has no Chrome
+domain, so it is `ReactX11.renderFrame`, whose frame carries the blit's
+outcome, the gate and, for a poisoned one, the claim's stack. With no
+client and the panel's boxes clear, nothing of it is wrapped onto the
+page's nodes (see [the devtools](prd-browser-devtools.md)).
 
 ## Flags for driving tests
 

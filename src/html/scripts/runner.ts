@@ -60,6 +60,7 @@ import { corsSetting, judgeScript } from './script-origin.js';
 import type { LoadedScript, ModuleType, ValueModule } from './script-origin.js';
 import type { CspRequest } from '../csp.js';
 import { reportEndpointsOf } from './csp-host.js';
+import type { PageCsp } from './csp-host.js';
 import { SB_ORIGIN, sandboxOfPolicy } from './sandbox.js';
 import { referrerPolicyOf, referrerPolicyOfHeaders } from '../referrer.js';
 import { serverTimingOf } from '../resource-timing.js';
@@ -429,7 +430,17 @@ export class ScriptRunner {
     // a window a page opened, whose focus is its own (`_autofocusFlush`)
     this.host.auxiliary = !!slot?.auxiliary;
     // before its realm is made, which asks what context it is as it starts
-    if (popup && slot?.auxiliary && ABOUT_BLANK.test(url)) {
+    const initiated =
+      !_link && ABOUT_BLANK.test(url) ? arrival?.initiator : null;
+    if (initiated) {
+      // a window's `about:blank` a navigation made is of the document that
+      // asked for it, which need not be what opened the window (HTML
+      // 7.4.2.2, "navigate": the initiator origin snapshot), and so is one
+      // a step back or a reload comes to again (its entry's document state)
+      this.host.creator = initiated.creator;
+      this.host.creatorOrigin = initiated.creatorOrigin;
+      this.host.creatorDocument = initiated.creatorDocument as Document | null;
+    } else if (popup && slot?.auxiliary && ABOUT_BLANK.test(url)) {
       this.host.creator = popup.creator;
       this.host.creatorOrigin = popup.creatorOrigin;
       this.host.creatorDocument = popup.creatorDocument;
@@ -477,7 +488,9 @@ export class ScriptRunner {
     // HTML's policy container)
     const local = /^(about:(blank|srcdoc)\b|blob:|data:)/i.test(address);
     if (local && _link) this.host.csp.inherit(_link.parent.host.csp);
-    else if (local && popup?.creatorCsp && slot?.auxiliary) {
+    else if (initiated) {
+      this.host.csp.inherit(initiated.csp as PageCsp<unknown>);
+    } else if (local && popup?.creatorCsp && slot?.auxiliary) {
       this.host.csp.inherit(popup.creatorCsp);
     } else this.host.csp.addHeaders(headers);
     // and a frame's document upgrades insecure requests where the one it is
@@ -1779,6 +1792,12 @@ export class ScriptRunner {
     return value
       ? { text: value.text, threw: false, value }
       : { text: out.slice(1), threw: false };
+  }
+
+  /** WebDriver's Generate Test Report for the document
+   *  (`HtmlHandle.generateTestReport`). */
+  testReport(message: string): boolean {
+    return !this._disposed && this.host.testReport(message);
   }
 
   /**
