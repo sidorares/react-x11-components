@@ -473,7 +473,13 @@ libavTest(
     for (let i = 0; i < 4 && !packet; i++) {
       packet = (
         await encoder.encode(
-          { width: 32, height: 16, planes: [y, c, c], strides: [32, 16, 16] },
+          {
+            width: 32,
+            height: 16,
+            planes: [y, c, c],
+            strides: [32, 16, 16],
+            timestamp: i * 3000,
+          },
           true,
           i * 3000,
         )
