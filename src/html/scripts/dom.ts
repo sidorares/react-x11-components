@@ -46167,6 +46167,7 @@ export function installDom(
     transferListOf,
     giveUp,
     wireMessage: wireMessage as Any,
+    cookieList: (list: Any, what: string) => cookieList(list, what),
     messageOrigin: (ev: Any, origin: string) =>
       noteMessageOrigin(ev, origin, ''),
     requestFrom,

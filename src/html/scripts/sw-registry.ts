@@ -54,6 +54,7 @@ import type {
   HtmlCacheStore,
 } from '../cache-storage.js';
 import { defaultStorage } from '../storage.js';
+import type { CookieListItem } from '../cookies.js';
 
 declare const URL: UrlClass;
 declare const AbortController: AbortControllerClass;
@@ -67,6 +68,7 @@ declare const Buffer: {
 };
 declare const setTimeout: (fn: () => void, ms?: number) => { unref?(): void };
 declare const clearTimeout: (id: unknown) => void;
+declare const queueMicrotask: (fn: () => void) => void;
 declare const crypto: { randomUUID(): string };
 
 /** How many workers a process may have running at once. */
@@ -525,6 +527,7 @@ export class ServiceWorkerRegistry implements HtmlServiceWorkerRegistry {
     };
     registration.preload = record.preload;
     registration.cookies = record.cookies ?? [];
+    this._watchCookies(registration);
     registration.lastCheck = record.lastCheck;
     if (record.active) {
       const was = registration.active;
@@ -788,6 +791,87 @@ export class ServiceWorkerRegistry implements HtmlServiceWorkerRegistry {
     }
     if (op === 'store') return jar.setFromInit(url, JSON.parse(arg), scope);
     return none;
+  }
+
+  /** What stops the jar telling each registration of the changes its
+   *  subscriptions match. */
+  private readonly _cookieWatches = new Map<Registration, () => void>();
+  /** The changes one change of the jar's told a registration, by each URL
+   *  it watches, gathered for one `cookiechange`. */
+  private readonly _cookieBatches = new Map<
+    Registration,
+    {
+      changed: Map<string, CookieListItem>;
+      deleted: Map<string, CookieListItem>;
+    }
+  >();
+
+  /**
+   * A registration's subscriptions watched (Cookie Store API, "process
+   * cookie changes"): the jar is asked, for each URL they name, for the
+   * changes a script there would read, and those whose name a subscription
+   * of the URL names are its worker's `cookiechange`. Watched again whenever
+   * the list changes or the registration is read from the store.
+   */
+  private _watchCookies(registration: Registration): void {
+    this._cookieWatches.get(registration)?.();
+    this._cookieWatches.delete(registration);
+    const jar = this._keeper.network?.cookies;
+    if (!jar?.watchFor || !registration.cookies.length) return;
+    const urls = [...new Set(registration.cookies.map((sub) => sub.url))];
+    const stops = urls.map((url) =>
+      jar.watchFor!(url, registration.scope, (changed, deleted) =>
+        this._cookiesChanged(registration, url, changed, deleted),
+      ),
+    );
+    this._cookieWatches.set(registration, () => {
+      for (const stop of stops) stop();
+    });
+  }
+
+  private _cookiesChanged(
+    registration: Registration,
+    url: string,
+    changed: CookieListItem[],
+    deleted: CookieListItem[],
+  ): void {
+    if (
+      registration.uninstalling ||
+      this._registrations.get(registration.scope) !== registration
+    ) {
+      this._cookieWatches.get(registration)?.();
+      this._cookieWatches.delete(registration);
+      return;
+    }
+    const names = registration.cookies
+      .filter((sub) => sub.url === url)
+      .map((sub) => sub.name);
+    const wanted = (c: CookieListItem) =>
+      names.some((name) => name === null || name === c.name);
+    let batch = this._cookieBatches.get(registration);
+    if (!batch) {
+      batch = { changed: new Map(), deleted: new Map() };
+      this._cookieBatches.set(registration, batch);
+      // every URL's watch is told of one change at once: the event is sent
+      // as they are done, each cookie in it once
+      queueMicrotask(() => this._sendCookieChange(registration));
+    }
+    for (const c of changed.filter(wanted)) batch.changed.set(c.name, c);
+    for (const c of deleted.filter(wanted)) batch.deleted.set(c.name, c);
+  }
+
+  private _sendCookieChange(registration: Registration): void {
+    const batch = this._cookieBatches.get(registration);
+    this._cookieBatches.delete(registration);
+    const version = registration.active;
+    if (!batch || !version) return;
+    if (!batch.changed.size && !batch.deleted.size) return;
+    void this._extendable(version, 'cookiechange', {
+      changed: [...batch.changed.values()]
+        .filter((c) => !batch.deleted.has(c.name))
+        .map((c) => ({ name: c.name, value: c.value })),
+      deleted: [...batch.deleted.values()].map((c) => ({ name: c.name })),
+    });
   }
 
   /** `caches`, for a worker with a page to go by or none. */
@@ -2022,7 +2106,10 @@ export class ServiceWorkerRegistry implements HtmlServiceWorkerRegistry {
             (had) => !asked.some((sub) => same(had, sub)),
           );
         }
-        if (m.what !== 'get') this._persist(registration);
+        if (m.what !== 'get') {
+          this._persist(registration);
+          this._watchCookies(registration);
+        }
         answer({ list: registration.cookies });
         return null;
       }
