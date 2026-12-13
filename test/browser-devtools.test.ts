@@ -18,6 +18,7 @@ import type { DrawnNode } from 'react-x11';
 import { DevTools } from '../examples/browser/devtools/index.js';
 import { ConsoleLog, Inspection } from '../examples/browser/devtools/model.js';
 import { NetworkLog } from '../examples/browser/devtools/network-log.js';
+import { RenderProbe } from '../examples/browser/devtools/render-probe.js';
 import {
   declarationTarget,
   formatCss,
@@ -218,6 +219,7 @@ function Tab({
         url: 'http://x/page.html',
         cookies,
         storage: null,
+        probe: new RenderProbe(),
         panel: 'elements',
         ask: 0,
         dock: 'bottom',

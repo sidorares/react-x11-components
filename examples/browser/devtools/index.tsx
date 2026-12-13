@@ -31,6 +31,8 @@ import { NetworkPanel } from './network.js';
 import { SourcesPanel } from './sources.js';
 import type { SourceLoader } from './sources.js';
 import { StoragePanel } from './storage.js';
+import { RenderingPanel } from './rendering.js';
+import type { RenderProbe } from './render-probe.js';
 import type { NetworkLog } from './network-log.js';
 import type { CookieJar, HtmlStorage } from '../../../src/html/index.js';
 import { ElementsPanel, PANEL_CONTENT } from './elements.js';
@@ -60,6 +62,9 @@ export interface DevToolsProps {
   url: string;
   cookies: CookieJar;
   storage: HtmlStorage | null;
+  /** The tab's Rendering probe, which the overlay over the page and a
+   *  remote client's `Overlay` commands share. */
+  probe: RenderProbe;
   /** The panel the browser asked for last, and a count of its asks: each
    *  new one shows that panel. */
   panel: DevtoolsPanel;
@@ -80,6 +85,7 @@ export function DevTools({
   url,
   cookies,
   storage,
+  probe,
   panel,
   ask,
   dock,
@@ -130,6 +136,7 @@ export function DevTools({
         <TabsTrigger value="sources">Sources</TabsTrigger>
         <TabsTrigger value="network">Network</TabsTrigger>
         <TabsTrigger value="storage">Storage</TabsTrigger>
+        <TabsTrigger value="rendering">Rendering</TabsTrigger>
         <box style={{ flexGrow: 1 }} />
         <DockSideControl side={dock} onChange={onDock} />
         <Button
@@ -176,6 +183,9 @@ export function DevTools({
           storage={storage}
           shown={tab === 'storage'}
         />
+      </TabsContent>
+      <TabsContent value="rendering" style={PANEL_CONTENT}>
+        <RenderingPanel probe={probe} />
       </TabsContent>
     </Tabs>
   );
