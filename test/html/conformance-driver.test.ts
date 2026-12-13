@@ -1,0 +1,94 @@
+// What the WPT runner (`scripts/conformance/testharness.tsx`) answers the
+// WebDriver commands `test_driver` sends through its vendor script.
+import { test as nodeTest } from 'node:test';
+import assert from 'node:assert/strict';
+
+import { RUNNER_RUNS, runTests } from './conformance-runner.js';
+
+const test = RUNNER_RUNS ? nodeTest : nodeTest.skip;
+
+// The part of testharness.js the runner's reporter asks for, and the part of
+// testdriver.js its vendor script fills in.
+const HARNESS = `
+  var told = [];
+  function setup() {}
+  function add_result_callback() {}
+  function add_completion_callback(tell) { told.push(tell); }
+  function end(name) {
+    told.forEach(function (tell) {
+      tell([{ name: name, status: 0, message: null }], { status: 0, message: null });
+    });
+  }`;
+const LOAD = `<!doctype html>
+<script src="/resources/testharness.js"></script>
+<script src="/resources/testharnessreport.js"></script>
+<script>window.test_driver_internal = {};</script>
+<script src="/resources/testdriver-vendor.js"></script>`;
+
+const PAGES = {
+  'resources/testharness.js': HARNESS,
+  'cookies.html': `${LOAD}<script>
+    var later = new Date(Date.now() + 864e6);
+    document.cookie = 'a=1';
+    document.cookie = 'b=2; Path=/';
+    document.cookie = 'c=3; Secure';
+    document.cookie = 'd=4; SameSite=Strict; Expires=' + later.toUTCString();
+    var internal = test_driver_internal;
+    Promise.all([
+      internal.get_all_cookies(),
+      internal.get_named_cookie('d'),
+      internal.get_named_cookie('none'),
+    ]).then(function (got) {
+      end(JSON.stringify({
+        all: got[0].map(function (c) { return [c.name, c.path, c.domain, c.secure, c.httpOnly, c.sameSite, 'expiry' in c]; }),
+        d: got[1].expiry === Math.floor(later.getTime() / 1000) && got[1].sameSite,
+        none: got[2],
+      }));
+    }, function (e) { end('failed: ' + e); });
+  </script>`,
+  'windows.html': `${LOAD}<script>
+    var internal = test_driver_internal;
+    var heard = new Promise(function (r) {
+      new BroadcastChannel('driver').onmessage = function (e) { r(e.data); };
+    });
+    var target = new URL('/target.html', location.href).href;
+    internal.create_window().then(function (first) {
+      return internal.create_window().then(function (second) {
+        return internal.navigate(target, second).then(function () {
+          return heard.then(function (said) {
+            end([typeof first, first !== second, said].join());
+          });
+        });
+      });
+    }).catch(function (e) { end('failed: ' + e); });
+  </script>`,
+  'target.html': `<!doctype html><script>
+    new BroadcastChannel('driver').postMessage('loaded at ' + location.pathname);
+  </script>`,
+};
+
+const named = async (page: string) =>
+  (await runTests([page], PAGES, 60000)).map((o) =>
+    o.subtests?.map((s) => s.name).join(),
+  );
+
+test("Get All Cookies answers the document's cookies as WebDriver serializes them, and Get Named Cookie the one named, or none", async () => {
+  const [answer] = await named('cookies.html');
+  // the secure cookie was never kept for an insecure address, and the one
+  // with the longer path goes first, as a request sends it
+  assert.deepEqual(JSON.parse(answer ?? '{}'), {
+    all: [
+      ['a', '/', 'web-platform.test', false, false, 'None', false],
+      ['b', '/', 'web-platform.test', false, false, 'None', false],
+      ['d', '/', 'web-platform.test', false, false, 'Strict', true],
+    ],
+    d: 'Strict',
+    none: null,
+  });
+});
+
+test('New Window answers a handle of its own each time, and Navigate To loads an address in the window a handle names', async () => {
+  assert.deepEqual(await named('windows.html'), [
+    'string,true,loaded at /target.html',
+  ]);
+});

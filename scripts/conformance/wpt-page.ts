@@ -178,6 +178,34 @@ export const DRIVER = `(function () {
   internal.get_computed_role = function (el) { return told(el).then(function (o) { return o.role; }); };
   internal.get_computed_label = function (el) { return told(el).then(function (o) { return o.name; }); };
   internal.delete_all_cookies = function () { return post('delete-cookies', {}).then(function () {}); };
+  // the address of the document a command's context names, for the host to
+  // find it by: this window's where the context is none
+  function hrefOf(context) {
+    try {
+      return String((context || window).location.href);
+    } catch (e) {
+      return null;
+    }
+  }
+  // WebDriver's Get All Cookies and Get Named Cookie, of that document
+  internal.get_all_cookies = function (context) {
+    return post('cookies', { url: hrefOf(context) }).then(function (o) { return o.cookies; });
+  };
+  internal.get_named_cookie = function (name, context) {
+    return post('cookies', { url: hrefOf(context), name: String(name) }).then(function (o) { return o.cookies[0] || null; });
+  };
+  // WebDriver's New Window, at about:blank, and Navigate To in a window it
+  // names by its handle, or by a WindowProxy's address
+  internal.create_window = function () {
+    return post('create-window', {}).then(function (o) { return o.handle; });
+  };
+  internal.navigate = function (url, context) {
+    var to = typeof context === 'string'
+      ? { handle: context }
+      : { window: context ? hrefOf(context) : null };
+    to.url = String(url);
+    return post('navigate', to).then(function () {});
+  };
   // WebDriver's Generate Test Report, of the document the driver is in
   internal.generate_test_report = function (message) { return post('report', { message: String(message) }).then(function () {}); };
   // a minimized window's documents are hidden, and one whose rect is set

@@ -27,6 +27,10 @@
 //   test's fake devices answer. `get_computed_role` and `get_computed_label`
 //   name the element by its path from the document and are answered by the
 //   handle's `accessibility()`, what `<Html>` tells an assistive technology.
+//   `get_all_cookies` and `get_named_cookie` answer from the test's jar,
+//   as WebDriver serializes a cookie; `create_window` opens a window at
+//   `about:blank` and answers its handle, and `navigate` loads an address
+//   in the window a handle or a WindowProxy names, as its user would.
 // - **Media devices are fake**, as wptrunner runs a browser with fake
 //   devices: a camera drawing a test pattern, a microphone playing a tone
 //   and a screen (`fakeMediaDevices`), a fresh set a test. Their permission
@@ -81,10 +85,12 @@ import {
   HtmlServiceWorkers,
   HtmlSessionHistory,
   canPlayMedia,
+  domainMatch,
   fakeMediaDevices,
   isXmlType,
   memoryClipboard,
   memoryNotifications,
+  pathMatch,
   shadowRootOf,
   useHtmlHandle,
 } from '../../src/html/index.js';
@@ -289,6 +295,14 @@ let harness: RenderX11Result | null = null;
  *  window a page opens is drawn beside the test's, outside its window, where
  *  no pointer reaches. */
 let fronting: ((url: string | null) => void) | null = null;
+/** The test's windows as WebDriver reaches them: `create_window` opens one
+ *  at `about:blank` and answers its handle, and `navigate` loads an address
+ *  in the window a handle names, or the one that shows `at` (a
+ *  WindowProxy's address), or the test's where neither is given. */
+let windows: {
+  create(): string;
+  navigate(url: string, handle: string | null, at: string | null): boolean;
+} | null = null;
 /** The document's node, whose parent is the surface it is drawn on. */
 let view: { parent?: { focus?(): void } | null } | null = null;
 
@@ -364,6 +378,33 @@ function Run(props: {
     if (props.page !== current) return;
     add(url, undefined, name, source);
   };
+  /** How each window loads an address as its user would: the test's under
+   *  0, each it opened under its tab id. */
+  const loaders = useRef(new Map<number, (url: string) => void>());
+  if (props.page === current) {
+    windows = {
+      create: () => `window-${add('about:blank')}`,
+      navigate: (url, handle, at) => {
+        let id: number | null = handle
+          ? Number(/^window-(\d+)$/.exec(handle)?.[1] ?? NaN)
+          : null;
+        if (id === null && at !== null) {
+          const bare = (u: string) => u.split('#')[0];
+          for (const [tab, session] of sessions.current) {
+            const shows = session.current?.url;
+            if (shows && bare(shows) === bare(at)) id = tab;
+          }
+          // no window of the test's shows it, and the test's own is never
+          // taken for one by mistake
+          if (id === null) return false;
+        }
+        const load = loaders.current.get(id ?? 0);
+        if (!load) return false;
+        load(url);
+        return true;
+      },
+    };
+  }
   const popups: HtmlPopups = {
     // as wptrunner runs a browser
     unblocked: true,
@@ -385,6 +426,7 @@ function Run(props: {
   };
   const closed = (id: number) => {
     sessions.current.delete(id);
+    loaders.current.delete(id);
     setFront((f) => (f === id ? null : f));
     setOpened((all) => all.filter((tab) => tab.id !== id));
     setSizes((all) => {
@@ -407,6 +449,8 @@ function Run(props: {
         id === undefined
           ? undefined
           : (session: HtmlSessionHistory) => sessions.current.set(id, session),
+      onLoader: (load: (url: string) => void) =>
+        loaders.current.set(id ?? 0, load),
       first,
       network: props.network,
       page: props.page,
@@ -561,6 +605,8 @@ function Tab(props: {
   source?: HtmlNavigationSource;
   /** Hears the window's session, as it is made. */
   onSession?: (session: HtmlSessionHistory) => void;
+  /** Hears how the window loads an address as its user would. */
+  onLoader?: (load: (url: string) => void) => void;
 }): React.ReactElement | null {
   const handleOf = useHtmlHandle();
   const { network, page, main, popup } = props;
@@ -691,6 +737,9 @@ function Tab(props: {
       load(to, undefined, popup?.post, popup?.source ?? props.source);
     }
     opening.current = null;
+    // a user's navigation, which WebDriver's Navigate To is: what it reads
+    // is all the window's own and lives as long as it
+    props.onLoader?.((url) => load(url));
     return popup?.onClose(() => props.close?.());
   }, []);
   useEffect(() => {
@@ -1108,6 +1157,44 @@ async function driver(what: string, body: string | null): Promise<string> {
     current?.cookies.clear();
     return '{}';
   }
+  if (what === 'cookies') {
+    const { url, name } = JSON.parse(body ?? '{}') as {
+      url?: string | null;
+      name?: string;
+    };
+    if (!current || !url) throw new Error('no such window');
+    return JSON.stringify({
+      cookies: associatedCookies(current.cookies, url, name),
+    });
+  }
+  if (what === 'create-window') {
+    if (!windows) throw new Error('no session');
+    const made = windows.create();
+    // a driver is across a socket: the window is open by its answer
+    await pump(20);
+    return JSON.stringify({ handle: made });
+  }
+  if (what === 'navigate') {
+    const {
+      url,
+      handle: named,
+      window: at,
+    } = JSON.parse(body ?? '{}') as {
+      url?: string;
+      handle?: string;
+      window?: string | null;
+    };
+    if (!url) throw new Error('invalid argument');
+    // a window just opened is in once it is drawn
+    for (let i = 0; i < 100; i++) {
+      if (windows?.navigate(url, named ?? null, at ?? null)) {
+        await pump(20);
+        return '{}';
+      }
+      await pump(20);
+    }
+    throw new Error('no such window');
+  }
   if (what === 'report') {
     const { message } = JSON.parse(body ?? '{}') as { message?: string };
     // a driver is across a socket, and a page's next microtask is before it
@@ -1166,6 +1253,73 @@ async function driver(what: string, body: string | null): Promise<string> {
   });
   sequences = turn.catch(() => {});
   return turn;
+}
+
+/** A cookie as WebDriver serializes one. */
+interface DriverCookie {
+  name: string;
+  value: string;
+  path: string;
+  domain: string;
+  secure: boolean;
+  httpOnly: boolean;
+  expiry?: number;
+  sameSite: 'Strict' | 'Lax' | 'None';
+}
+
+const DRIVER_SAME_SITE = {
+  strict: 'Strict',
+  lax: 'Lax',
+  none: 'None',
+  // what WebDriver says of a cookie that names no policy
+  default: 'None',
+} as const;
+
+/**
+ * The cookies WebDriver's Get All Cookies answers for the document at
+ * `url` (its "associated cookies"): those its domain and path match, the
+ * secure ones only for a secure address, `HttpOnly` ones too, in the order a
+ * request would send them, or those named `name`. A host-only cookie's
+ * domain is its host and a domain cookie's has its dot, as ChromeDriver
+ * writes them, and a session cookie has no `expiry`.
+ */
+function associatedCookies(
+  jar: CookieJar,
+  url: string,
+  name?: string,
+): DriverCookie[] {
+  let at: URL;
+  try {
+    at = new URL(url);
+  } catch {
+    return [];
+  }
+  const host = at.hostname.toLowerCase();
+  const secure =
+    at.protocol === 'https:' ||
+    at.protocol === 'wss:' ||
+    host === 'localhost' ||
+    host === '127.0.0.1';
+  return jar
+    .all()
+    .filter(
+      (c) =>
+        (c.hostOnly ? c.domain === host : domainMatch(host, c.domain)) &&
+        pathMatch(at.pathname || '/', c.path) &&
+        (secure || !c.secure) &&
+        (name === undefined || c.name === name),
+    )
+    .sort((a, b) => b.path.length - a.path.length || a.created - b.created)
+    .map((c) => ({
+      name: c.name,
+      value: c.value,
+      path: c.path,
+      domain: c.hostOnly ? c.domain : `.${c.domain}`,
+      secure: c.secure,
+      httpOnly: c.httpOnly,
+      ...(c.expires !== null && { expiry: Math.floor(c.expires / 1000) }),
+      sameSite: DRIVER_SAME_SITE[c.sameSite],
+    }));
 }
 
 /** The element a path from the vendor script's `pathOf` leads to in the
