@@ -488,11 +488,70 @@ export function installWebAudio(deps: WebAudioDeps): Record<string, unknown> {
     channelCount: number;
     mode: string;
     interpretation: string;
-    /** What a channel count may be set to: a fixed one, or at most. */
-    fixedCount?: boolean;
+    /** What its channel count, its mode and its interpretation may be set
+     *  to, and the error for anything else (Web Audio 1, 1.5.4): the name
+     *  of the error where it may not change from what it was made with,
+     *  `maxCount` the most it may be and `maxError` the error past it, and
+     *  `noMax` where its mode may not be `max` (a `NotSupportedError`). */
+    countFixed?: string;
     maxCount?: number;
-    fixedMode?: boolean;
+    maxError?: string;
+    modeFixed?: string;
+    noMax?: boolean;
+    interpretationFixed?: string;
   }
+
+  const MODES = ['max', 'clamped-max', 'explicit'];
+  const INTERPRETATIONS = ['speakers', 'discrete'];
+  /** A node's channel count set, as its rules have it. */
+  const setCount = (n: Any, v: Any): void => {
+    const count = +v >>> 0;
+    const shape: NodeShape = n.shape;
+    if (count === 0 || count > 32) {
+      throw domError('channelCount must be from 1 to 32.', 'NotSupportedError');
+    }
+    if (shape.countFixed && count !== n.count) {
+      throw domError(
+        `This node’s channelCount is ${n.count} and cannot change.`,
+        shape.countFixed,
+      );
+    }
+    if (shape.maxCount && count > shape.maxCount) {
+      throw domError(
+        `This node’s channelCount is at most ${shape.maxCount}.`,
+        shape.maxError ?? 'NotSupportedError',
+      );
+    }
+    n.count = count;
+  };
+  /** A node's channel count mode set, a valid one, as its rules have it. */
+  const setMode = (n: Any, mode: string): void => {
+    const shape: NodeShape = n.shape;
+    if (shape.modeFixed && mode !== n.mode) {
+      throw domError(
+        `This node’s channelCountMode is ${n.mode} and cannot change.`,
+        shape.modeFixed,
+      );
+    }
+    if (shape.noMax && mode === 'max') {
+      throw domError(
+        'This node’s channelCountMode cannot be max.',
+        'NotSupportedError',
+      );
+    }
+    n.mode = mode;
+  };
+  /** A node's channel interpretation set, a valid one. */
+  const setInterpretation = (n: Any, interpretation: string): void => {
+    const shape: NodeShape = n.shape;
+    if (shape.interpretationFixed && interpretation !== n.interpretation) {
+      throw domError(
+        `This node’s channelInterpretation is ${n.interpretation} and cannot change.`,
+        shape.interpretationFixed,
+      );
+    }
+    n.interpretation = interpretation;
+  };
 
   class AudioNode extends EventTarget {
     constructor(token: Any = undefined) {
@@ -512,64 +571,25 @@ export function installWebAudio(deps: WebAudioDeps): Record<string, unknown> {
       return slotOf(this, 'node').count;
     }
     set channelCount(v: Any) {
-      const n = slotOf(this, 'node');
-      const count = +v >>> 0;
-      if (count === 0 || count > 32) {
-        throw domError(
-          'channelCount must be from 1 to 32.',
-          'NotSupportedError',
-        );
-      }
-      if (n.shape.fixedCount && count !== n.count) {
-        throw domError(
-          `This node’s channelCount is ${n.count} and cannot change.`,
-          n.shape.inputs === 0 ? 'InvalidStateError' : 'NotSupportedError',
-        );
-      }
-      if (n.shape.maxCount && count > n.shape.maxCount) {
-        throw domError(
-          `This node’s channelCount is at most ${n.shape.maxCount}.`,
-          'NotSupportedError',
-        );
-      }
-      n.count = count;
+      setCount(slotOf(this, 'node'), v);
     }
     get channelCountMode(): string {
       return slotOf(this, 'node').mode;
     }
     set channelCountMode(v: Any) {
       const n = slotOf(this, 'node');
-      let mode: string;
-      try {
-        mode = enumOf(
-          v,
-          ['max', 'clamped-max', 'explicit'],
-          'ChannelCountMode',
-        );
-      } catch {
-        return;
-      }
-      if (n.shape.fixedMode && mode !== n.mode) {
-        throw domError(
-          'This node’s channelCountMode cannot change.',
-          'NotSupportedError',
-        );
-      }
-      n.mode = mode;
+      const mode = String(v);
+      // an invalid enum value is ignored, as a setter's is
+      if (MODES.includes(mode)) setMode(n, mode);
     }
     get channelInterpretation(): string {
       return slotOf(this, 'node').interpretation;
     }
     set channelInterpretation(v: Any) {
       const n = slotOf(this, 'node');
-      try {
-        n.interpretation = enumOf(
-          v,
-          ['speakers', 'discrete'],
-          'ChannelInterpretation',
-        );
-      } catch {
-        // an invalid enum value is ignored, as a setter's is
+      const interpretation = String(v);
+      if (INTERPRETATIONS.includes(interpretation)) {
+        setInterpretation(n, interpretation);
       }
     }
     connect(destination: Any, output: Any = 0, input: Any = 0): Any {
@@ -686,29 +706,23 @@ export function installWebAudio(deps: WebAudioDeps): Record<string, unknown> {
     apply(wmSet, slots, [self, n]);
     return n;
   };
-  /** The channel options a node's constructor takes (Web Audio 1.5.2). */
+  /** The channel options a node's constructor takes (Web Audio 1, 1.5.6):
+   *  each through its attribute's rules, and an invalid enum value the
+   *  dictionary's `TypeError`. */
   const channelOptions = (self: Any, o: Any): void => {
-    if (o.channelCount !== undefined) self.channelCount = o.channelCount;
+    const n = apply(wmGet, slots, [self]);
+    if (o.channelCount !== undefined) setCount(n, o.channelCount);
     if (o.channelCountMode !== undefined) {
-      const n = apply(wmGet, slots, [self]);
-      const mode = enumOf(
-        o.channelCountMode,
-        ['max', 'clamped-max', 'explicit'],
-        'ChannelCountMode',
-      );
-      if (n.shape.fixedMode && mode !== n.mode) {
-        throw domError(
-          'This node’s channelCountMode cannot change.',
-          'NotSupportedError',
-        );
-      }
-      n.mode = mode;
+      setMode(n, enumOf(o.channelCountMode, MODES, 'ChannelCountMode'));
     }
     if (o.channelInterpretation !== undefined) {
-      apply(wmGet, slots, [self]).interpretation = enumOf(
-        o.channelInterpretation,
-        ['speakers', 'discrete'],
-        'ChannelInterpretation',
+      setInterpretation(
+        n,
+        enumOf(
+          o.channelInterpretation,
+          INTERPRETATIONS,
+          'ChannelInterpretation',
+        ),
       );
     }
   };
@@ -726,6 +740,10 @@ export function installWebAudio(deps: WebAudioDeps): Record<string, unknown> {
     interpretation: 'speakers',
     ...more,
   });
+  /** A node that takes at most stereo — a convolver, a compressor, a
+   *  panner, a stereo panner: a count above 2, and the mode `max`, are
+   *  each a `NotSupportedError` (Web Audio 1, 1.5.4). */
+  const CLAMPED_TO_STEREO = { maxCount: 2, noMax: true };
 
   // --- scheduled sources -------------------------------------------------------------
 
@@ -1439,7 +1457,7 @@ export function installWebAudio(deps: WebAudioDeps): Record<string, unknown> {
       const n = makeNode(
         this,
         c,
-        SHAPE(1, 1, 2, 'clamped-max', { maxCount: 2 }),
+        SHAPE(1, 1, 2, 'clamped-max', CLAMPED_TO_STEREO),
         { compressor: true },
       );
       const opt = (k: string, d: number) =>
@@ -1481,7 +1499,7 @@ export function installWebAudio(deps: WebAudioDeps): Record<string, unknown> {
       const n = makeNode(
         this,
         c,
-        SHAPE(1, 1, 2, 'clamped-max', { maxCount: 2 }),
+        SHAPE(1, 1, 2, 'clamped-max', CLAMPED_TO_STEREO),
         { stereo: true },
       );
       n.pan = param(
@@ -1505,7 +1523,7 @@ export function installWebAudio(deps: WebAudioDeps): Record<string, unknown> {
       const n = makeNode(
         this,
         c,
-        SHAPE(1, 1, 2, 'clamped-max', { maxCount: 2 }),
+        SHAPE(1, 1, 2, 'clamped-max', CLAMPED_TO_STEREO),
         {
           panner: true,
           panningModel:
@@ -1680,7 +1698,10 @@ export function installWebAudio(deps: WebAudioDeps): Record<string, unknown> {
       makeNode(
         this,
         c,
-        SHAPE(inputs, 1, 1, 'explicit', { fixedCount: true, fixedMode: true }),
+        SHAPE(inputs, 1, 1, 'explicit', {
+          countFixed: 'InvalidStateError',
+          modeFixed: 'InvalidStateError',
+        }),
         { merger: true },
       );
       channelOptions(this, o);
@@ -1704,8 +1725,10 @@ export function installWebAudio(deps: WebAudioDeps): Record<string, unknown> {
         this,
         c,
         SHAPE(1, outputs, outputs, 'explicit', {
-          fixedCount: true,
-          fixedMode: true,
+          interpretation: 'discrete',
+          countFixed: 'InvalidStateError',
+          modeFixed: 'InvalidStateError',
+          interpretationFixed: 'InvalidStateError',
         }),
         {
           splitter: true,
@@ -1720,7 +1743,7 @@ export function installWebAudio(deps: WebAudioDeps): Record<string, unknown> {
       super(TOKEN);
       const c = contextOf(context, 'ConvolverNode');
       const o = dict(options, 'ConvolverOptions');
-      makeNode(this, c, SHAPE(1, 1, 2, 'clamped-max', { maxCount: 2 }), {
+      makeNode(this, c, SHAPE(1, 1, 2, 'clamped-max', CLAMPED_TO_STEREO), {
         convolver: true,
         buffer: null,
         normalize: !o.disableNormalization,
@@ -1997,8 +2020,8 @@ export function installWebAudio(deps: WebAudioDeps): Record<string, unknown> {
 
   class AudioDestinationNode extends AudioNode {
     get maxChannelCount(): number {
-      slotOf(this, 'destination');
-      return 2;
+      const n = slotOf(this, 'destination');
+      return n.context.realtime ? 2 : n.shape.channelCount;
     }
   }
 
@@ -2441,8 +2464,8 @@ export function installWebAudio(deps: WebAudioDeps): Record<string, unknown> {
         node,
         c,
         SHAPE(1, 1, ins || 1, 'explicit', {
-          fixedCount: true,
-          fixedMode: true,
+          countFixed: 'NotSupportedError',
+          modeFixed: 'NotSupportedError',
         }),
         {
           script: true,
@@ -2663,6 +2686,7 @@ export function installWebAudio(deps: WebAudioDeps): Record<string, unknown> {
     self: Any,
     sampleRate: number,
     realtime: boolean,
+    channels = 2,
   ): Any => {
     const c: Any = {
       context: true,
@@ -2678,9 +2702,22 @@ export function installWebAudio(deps: WebAudioDeps): Record<string, unknown> {
     };
     apply(wmSet, slots, [self, c]);
     const destination = new AudioDestinationNode(TOKEN);
-    makeNode(destination, c, SHAPE(1, 0, 2, 'explicit', { maxCount: 2 }), {
-      destination: true,
-    });
+    // a device's has its count from 1 to its most, and an offline one's
+    // is its channels', for good (Web Audio 1, 1.5.4, 1.10)
+    makeNode(
+      destination,
+      c,
+      SHAPE(
+        1,
+        0,
+        channels,
+        'explicit',
+        realtime
+          ? { maxCount: 2, maxError: 'IndexSizeError' }
+          : { countFixed: 'InvalidStateError', modeFixed: 'InvalidStateError' },
+      ),
+      { destination: true },
+    );
     c.destination = destination;
     const listener = new AudioListener(TOKEN);
     const l: Any = { listener: true };
@@ -2906,7 +2943,7 @@ export function installWebAudio(deps: WebAudioDeps): Record<string, unknown> {
           'NotSupportedError',
         );
       }
-      const c = makeContext(this, hz, false);
+      const c = makeContext(this, hz, false, count);
       c.owner = owner;
       c.length = total;
       c.channels = count;

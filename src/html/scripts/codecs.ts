@@ -14,11 +14,14 @@ import {
   holdCodecThread,
   libavAvailable,
   webAudioDecoder,
+  webAudioEncoder,
   webVideoDecoder,
   webVideoEncoder,
 } from '../media-codecs.js';
 import type {
+  WebAudioChunk,
   WebAudioConfig,
+  WebAudioEncoderConfig,
   WebAudioOutput,
   WebVideoChunk,
   WebVideoConfig,
@@ -52,12 +55,25 @@ const bytesOf = (text: string): Uint8Array => Buffer.from(text, 'base64');
 /** Any codec the host opens for a page: what it codes comes back as
  *  outputs the realm reads. A decoder decodes and an encoder encodes. */
 interface HostCodec {
-  open(): Promise<string | null>;
+  /** Why it would not open, or nothing; or an encoder's description. */
+  open(): Promise<string | Uint8Array | null>;
   decode?(data: Uint8Array): Promise<unknown[]>;
-  encode?(picture: Uint8Array, key: boolean, index: number): Promise<unknown[]>;
   flush(): Promise<unknown[]>;
   close(): void;
 }
+
+/** A video encoder and an audio encoder, as the host hands them input. */
+interface HostVideoEncoder extends HostCodec {
+  encode(picture: Uint8Array, key: boolean, index: number): Promise<unknown[]>;
+}
+interface HostAudioEncoder extends HostCodec {
+  encode(samples: Float32Array, frames: number): Promise<unknown[]>;
+}
+
+/** The rates libopus codes at: any other is resampled to its highest. */
+const OPUS_RATES = [8000, 12000, 16000, 24000, 48000];
+/** The packet lengths libopus makes, in milliseconds. */
+const OPUS_FRAMES = [2.5, 5, 10, 20, 40, 60, 80, 100, 120];
 
 /** The largest picture an encoder is opened at: 8K either way, and no more
  *  of it than 8K at its widest, since each picture is made here. */
@@ -70,7 +86,8 @@ const LARGEST_AREA = 8192 * 4352;
 type Opened =
   | { kind: 'audio-decoder'; config: WebAudioConfig }
   | { kind: 'video-decoder'; config: WebVideoConfig }
-  | { kind: 'video-encoder'; config: WebVideoEncoderConfig };
+  | { kind: 'video-encoder'; config: WebVideoEncoderConfig }
+  | { kind: 'audio-encoder'; config: WebAudioEncoderConfig };
 
 const whole = (v: unknown, least: number, most: number): number | null => {
   const n = Number(v);
@@ -111,6 +128,48 @@ function configOf(text: string): Opened | null {
       config: { codec: c.codec, width, height, bitrate, framerate, layers },
     };
   }
+  if (c.kind === 'audio-encoder') {
+    if (c.codec !== 'opus') return null;
+    const inputRate = whole(c.sampleRate, 3000, 384000);
+    const channels = whole(c.channels, 1, 255);
+    const bitrate = whole(c.bitrate, 500, 510000 * 255);
+    const complexity = whole(c.complexity, 0, 10);
+    const packetLoss = whole(c.packetLoss, 0, 100);
+    const frameMs = Number(c.frameMs);
+    const group = whole(c.group, 1, 48);
+    const application = String(c.application);
+    if (
+      inputRate === null ||
+      channels === null ||
+      bitrate === null ||
+      complexity === null ||
+      packetLoss === null ||
+      !OPUS_FRAMES.includes(frameMs) ||
+      group === null ||
+      frameMs * group > 120 ||
+      !['voip', 'audio', 'lowdelay'].includes(application)
+    ) {
+      return null;
+    }
+    return {
+      kind: 'audio-encoder',
+      config: {
+        codec: 'opus',
+        inputRate,
+        sampleRate: OPUS_RATES.includes(inputRate) ? inputRate : 48000,
+        channels,
+        bitrate,
+        frameMs,
+        group,
+        application: application as WebAudioEncoderConfig['application'],
+        constant: c.constant === true,
+        complexity,
+        packetLoss,
+        fec: c.fec === true,
+        dtx: c.dtx === true,
+      },
+    };
+  }
   if (c.kind !== 'audio-decoder') return null;
   if (c.codec !== 'opus' && c.codec !== 'flac') return null;
   const sampleRate = Number(c.sampleRate);
@@ -139,6 +198,15 @@ function configOf(text: string): Opened | null {
 
 /** What an output is as the realm reads it. */
 function outputOf(kind: Opened['kind'], out: unknown, run: number): unknown {
+  if (kind === 'audio-encoder') {
+    const chunk = out as WebAudioChunk;
+    return {
+      run,
+      data: base64Of(chunk.data),
+      index: chunk.index,
+      count: chunk.count,
+    };
+  }
   if (kind === 'video-encoder') {
     const chunk = out as WebVideoChunk;
     return {
@@ -253,7 +321,8 @@ export class PageCodecs {
         (c.kind === 'audio-decoder' &&
           (c.codec === 'opus' || c.codec === 'flac')) ||
         ((c.kind === 'video-decoder' || c.kind === 'video-encoder') &&
-          (c.codec === 'vp8' || c.codec === 'vp9'))
+          (c.codec === 'vp8' || c.codec === 'vp9')) ||
+        (c.kind === 'audio-encoder' && c.codec === 'opus')
       ) {
         supported = await libavAvailable();
       }
@@ -272,26 +341,35 @@ export class PageCodecs {
     }
     this._holdThread();
     const codec: Promise<HostCodec | null> =
-      opened.kind === 'video-encoder'
-        ? webVideoEncoder(opened.config)
-        : opened.kind === 'video-decoder'
-          ? webVideoDecoder(opened.config)
-          : webAudioDecoder(opened.config);
+      opened.kind === 'audio-encoder'
+        ? webAudioEncoder(opened.config)
+        : opened.kind === 'video-encoder'
+          ? webVideoEncoder(opened.config)
+          : opened.kind === 'video-decoder'
+            ? webVideoDecoder(opened.config)
+            : webAudioDecoder(opened.config);
     const ready = codec.then(async (made) =>
       made ? made.open() : 'libav.js is not installed.',
     );
     this._codecs.set(id, { opened, codec, work: ready });
-    void ready.then((error) => {
+    void ready.then((result) => {
       if (this._disposed || !this._codecs.has(id)) return;
-      if (error) {
+      if (typeof result === 'string') {
         this._close(id);
         this._tell(id, 'refused', {
           name: 'NotSupportedError',
-          message: String(error),
+          message: result,
         });
         return;
       }
-      this._tell(id, 'opened', null);
+      // an encoder says how its output is decoded as it opens
+      this._tell(
+        id,
+        'opened',
+        result instanceof Uint8Array && result.byteLength
+          ? { description: base64Of(result) }
+          : null,
+      );
     });
   }
 
@@ -332,10 +410,28 @@ export class PageCodecs {
     opened: Opened,
     text: string,
   ): Promise<unknown[]> {
-    if (!codec.encode || opened.kind !== 'video-encoder') {
-      throw new Error('Not an encoder.');
-    }
     const said = JSON.parse(text) as Record<string, unknown>;
+    if (opened.kind === 'audio-encoder') {
+      // interleaved float samples, as many a channel as it says, and no
+      // more than its bytes hold
+      const bytes = bytesOf(String(said.data ?? ''));
+      const own = bytes.byteOffset % 4 ? bytes.slice() : bytes;
+      const samples = new Float32Array(
+        own.buffer,
+        own.byteOffset,
+        Math.floor(own.byteLength / 4),
+      );
+      const channels = opened.config.channels;
+      const frames = Math.min(
+        Math.max(0, Math.floor(Number(said.frames) || 0)),
+        Math.floor(samples.length / channels),
+      );
+      return (codec as HostAudioEncoder).encode(
+        samples.subarray(0, frames * channels),
+        frames,
+      );
+    }
+    if (opened.kind !== 'video-encoder') throw new Error('Not an encoder.');
     const layout = Array.isArray(said.layout) ? said.layout : [];
     const visible = (said.visible ?? {}) as Record<string, unknown>;
     const source: EncoderPictureSource = {
@@ -361,7 +457,11 @@ export class PageCodecs {
       height,
     );
     if (!picture) throw new Error(`A frame of format ${source.format}.`);
-    return codec.encode(picture, said.key === true, Number(said.index) || 0);
+    return (codec as HostVideoEncoder).encode(
+      picture,
+      said.key === true,
+      Number(said.index) || 0,
+    );
   }
 
   private _close(id: number): void {

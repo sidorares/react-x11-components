@@ -32,3 +32,12 @@ test("a reftest waits on its root's class whatever the root is", () => {
   );
   assert.equal(rootWaits(null), false);
 });
+
+test('a crashtest waits on test-wait alone, as wptrunner reads it', () => {
+  // three of editing/crashtests say reftest-wait and never take it off,
+  // and pass in every browser once they have loaded
+  const waits = (source: string) => rootWaits(parseDocument(source), true);
+  assert.equal(waits('<html class="reftest-wait"><body></body></html>'), false);
+  assert.equal(waits('<html class="test-wait"><body></body></html>'), true);
+  assert.equal(waits('<html class="a test-wait"></html>'), true);
+});
