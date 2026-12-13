@@ -8162,9 +8162,10 @@ connection meets that first.
   a configure move the epoch, and an output of an earlier one is dropped
   where it lands, or a page that resets in its output callback hears the
   rest. **A WebCodecs codec sits on the codecs' thread** a call codes on,
-  opened with its configuration (`web-audio-decoder`), and a flush tells
+  opened with its configuration (`web-audio-decoder`,
+  `web-video-decoder`), and a flush tells
   libavcodec its input ended, so the next input after it opens a codec of
-  its own. And **the host reads the config again** (`audioConfig`): the
+  its own. And **the host reads the config again** (`configOf`): the
   realm's JSON is a page's to forge, so nothing the host opens a codec
   with is taken from it unchecked.
 - **`MediaSource` streams fragmented MP4 to the platform's player, and holds
