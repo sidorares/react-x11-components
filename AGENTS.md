@@ -4103,7 +4103,17 @@ the builder carries across siblings is a root's to bring to a known
 value, or a refusal**: a new one goes in the table in the design record.
 **Anything new a `BoxTree` lists in document order is spliced in
 `buildSubtrees`**, or a subtree build leaves an entry of the old
-subtree, or none of the new. A root is in the document's own tree and in no
+subtree, or none of the new. **What a list keeps is found by the tree's
+order, not by a walk** (`StyleEntry.order` and `end`, `orderRuns`): a build
+numbers each element it styles, a build of subtrees numbers what it makes
+between what it replaced and what follows, and an entry is the old
+subtree's where its element's number is in a root's run. That stands on
+everything a change takes out or moves being in a run, since what held it
+is a seed and a root holds the seed: **anything new that takes an element
+out of what a build reaches without seeding what held it joins `gone`**,
+and **anything new that replaces a `tree.styles` entry outside a build
+keeps its numbers** (`{ ...entry, style }`), or what it held is asked by a
+walk again. A root is in the document's own tree and in no
 slot (`inLightTree`), so a change in a shadow tree is built with the host
 around it, and a root may hold a host: **anything in the splice that asks
 what a root held, or whether an element is still drawn, asks of the flat

@@ -2449,6 +2449,8 @@ export function layoutApart(
    *  whose boxes reached nowhere before: the boxes they replace, and what
    *  those held, are the caller's to have held to `was`. */
   made?: ReadonlySet<Box>,
+  /** The boxes that build took boxes out of. */
+  parents?: readonly Box[],
 ): LayoutResult | null {
   if (
     tree.anchors ||
@@ -2536,10 +2538,28 @@ export function layoutApart(
     applyScrollOffsetsIn(tree, root, translate);
     if (!made && !boundsAfterMove(root, tree.movedInline, done)) return null;
   }
-  // what a build took out, or made smaller, inked boxes around it that it
-  // no longer does: the ink is worked out whole, which also makes paint's
-  // lists of the children it changed again
-  if (made) computePaintBounds(tree.root, tree.movedInline);
+  // What a build took out, put in or made smaller changes the ink of the
+  // boxes around it, which are walked again, and of nothing else: every
+  // other block's ink is kept from the walk before (`KeptInk`), which the
+  // walk also makes paint's lists of the children it changed again with.
+  // Worked out whole, NewsSite's dropdown walked the ink of every box of
+  // the page at each of its toggles.
+  if (made) {
+    if (parents) {
+      const moves = new Set<Box>();
+      const up = (from: Box | null): void => {
+        for (let at = from; at && !moves.has(at); at = at.parent) {
+          moves.add(at);
+        }
+      };
+      for (const root of roots) up(root.parent);
+      for (const parent of parents) up(parent);
+      computePaintBounds(tree.root, tree.movedInline, {
+        moves,
+        kept: new Set([tree.root]),
+      });
+    } else computePaintBounds(tree.root, tree.movedInline);
+  }
   stackAfterLayout(tree, layerMarks.moved !== marks, false);
   // the document's foot, which only a box that reaches past what else
   // does can move, as `layoutDocument` reads it

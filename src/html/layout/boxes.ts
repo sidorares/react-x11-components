@@ -1436,7 +1436,7 @@ export interface BoxTree {
   /** Each element the build gave a style, with it and whether its parent
    *  was a flex container: what a pointer move restyles an element from
    *  where it did not change the rest (`HtmlViewNode._hoverInPlace`). */
-  styles: Map<Element, { style: ComputedStyle; inFlex: boolean }>;
+  styles: Map<Element, StyleEntry>;
   /** Each size container's box (`container-type`), where some style read
    *  one's size: what a layout measures the containers by
    *  (`HtmlViewNode._containersMoved`), and a read between layouts
@@ -1741,7 +1741,7 @@ interface SubtreeBuild {
   unselectable: number[];
   textNodes: TextSource[];
   textStyles: Set<ComputedStyle>;
-  styles: Map<Element, { style: ComputedStyle; inFlex: boolean }>;
+  styles: Map<Element, StyleEntry>;
   controls: Box[];
   media: Box[];
   embedded: Box[];
@@ -1786,6 +1786,24 @@ interface SubtreeBuild {
  * children its old boxes are; and the part of the document's text they
  * had.
  */
+/**
+ * An element's style in a tree, and its place in the tree's order: `order`
+ * is a number that grows in the order a build styles elements, which is
+ * the document's flat order, and `end` the `order` of the last element
+ * styled inside it, so what an element holds is every entry from its
+ * `order` to its `end`. A whole build numbers them from 0; a build of
+ * subtrees numbers what it makes between the numbers of what it replaced
+ * and what follows (`buildSubtrees`), which is how it finds what a
+ * subtree held in each of the tree's lists without a walk of the document.
+ * An entry made anywhere else has none, and is asked about by a walk.
+ */
+export interface StyleEntry {
+  style: ComputedStyle;
+  inFlex: boolean;
+  order?: number;
+  end?: number;
+}
+
 interface SubtreeRoot {
   /** The root's element, or the element whose children a tail is of: null
    *  for the document's own. */
@@ -2232,6 +2250,20 @@ export function buildSubtrees(
     if (next ? styledAt.has(next) : last.length) return null;
   }
 
+  // Where each root's old subtree is in the tree's order (`StyleEntry`):
+  // the run of every list a root held, from its element's `order` to its
+  // `end`, and the place the new subtree is numbered in, up to the `order`
+  // of what follows. What a script took out of the document or moved
+  // elsewhere was held by a seed, which a root holds, so it is in a run
+  // too, and what is outside every run stays where it is: no entry of any
+  // list is asked where its element is, which was a walk of the document a
+  // build (`goneElement`). A tail's run is its holder's end, past the
+  // element before it. Not at the document's end, which keeps what is
+  // before the first root anyway, nor where an entry has no number, made
+  // outside a build.
+  const labels = atEnd ? null : orderRuns(olds, tree.styles, built, goneSet);
+  if (!labels) numberAtEnd(tree.styles, built, atEnd);
+
   // the boxes around each root and tail, before they hold the new boxes:
   // where the line of one of them ends is past it
   const around = olds.map((o) => {
@@ -2403,7 +2435,13 @@ export function buildSubtrees(
     for (const entry of list) {
       if (gone(entry)) continue;
       const el = elementOf(entry);
-      while (next < olds.length && el && !beforeRoot(el, entry, olds[next])) {
+      while (
+        next < olds.length &&
+        el &&
+        !(labels
+          ? labels.before(el, entry, next)
+          : beforeRoot(el, entry, olds[next]))
+      ) {
         out.push(...parts(built[next]));
         next += 1;
       }
@@ -2496,7 +2534,16 @@ export function buildSubtrees(
     goneSet.has(el) || !isConnected(el) || insideAny(el) || outOfFlat(el);
   // and from a list, one no box is made for now: what a script moved out of
   // a root to under an element of `display: none`
-  const goneEntry = (el: Element): boolean => goneElement(el) || undrawn(el);
+  const goneEntryWalked = (el: Element): boolean =>
+    goneElement(el) || undrawn(el);
+  // by its place in the tree's order where it has one (`orderRuns`): in a
+  // root's old run, or in what a gone seed held
+  const placed = (el: Element): number | undefined =>
+    labels ? tree.styles.get(el)?.order : undefined;
+  const goneEntry = (el: Element): boolean => {
+    const at = placed(el);
+    return at === undefined ? goneEntryWalked(el) : labels!.inRun(at);
+  };
   // by its box, and by its element: a list holds the box an element made
   // before the fix-up broke it around a block, which is in no tree
   const elementOfBox = (box: Box): Element | null =>
@@ -2567,11 +2614,14 @@ export function buildSubtrees(
     // back all it had starts at its subtree's end
     const node = source.node as unknown as ChildNode;
     const holder = node.parent as Element | null;
+    const at = holder && isElement(holder) ? placed(holder) : undefined;
     if (
       !holder ||
-      !isConnected(node as unknown as Element) ||
-      insideAny(node) ||
-      (isElement(holder) && outOfFlat(holder)) ||
+      (at === undefined
+        ? !isConnected(node as unknown as Element) ||
+          insideAny(node) ||
+          (isElement(holder) && outOfFlat(holder))
+        : labels!.inRun(at)) ||
       olds.some(
         (o) =>
           // one moved out of a root to where nothing draws it, at its end
@@ -2668,9 +2718,7 @@ export function buildSubtrees(
   }
 
   // the styles, in the order a build sets them, which is the tree's
-  const styles = atEnd
-    ? new Map(tree.styles)
-    : new Map<Element, { style: ComputedStyle; inFlex: boolean }>();
+  const styles = atEnd ? new Map(tree.styles) : new Map<Element, StyleEntry>();
   if (atEnd) {
     // what each held, which ends the document: the old with what came, by
     // the document as it is; and what each built, after it
@@ -2720,10 +2768,17 @@ export function buildSubtrees(
     }
     const boxless = unboxed.get(el);
     if (boxless) {
-      styles.set(el, boxless);
+      styles.set(el, { ...boxless, order: entry.order, end: entry.end });
       continue;
     }
-    if (fresh.has(el) || goneElement(el)) continue;
+    if (
+      fresh.has(el) ||
+      (labels && entry.order !== undefined
+        ? labels.inRun(entry.order)
+        : goneElement(el))
+    ) {
+      continue;
+    }
     styles.set(el, entry);
   }
   if (!atEnd) {
@@ -2733,7 +2788,10 @@ export function buildSubtrees(
   // and none under an element of `display: none`, which a build styles and
   // goes no further into: one a script moved out of a root, into one — at
   // the document's end, of what was built, where nothing kept moved
-  const restyled = atEnd ? built.flatMap((b) => [...b.styles.keys()]) : null;
+  const restyled =
+    atEnd || labels
+      ? [...built.flatMap((b) => [...b.styles.keys()]), ...unboxed.keys()]
+      : null;
   const hiddenKnown = new Map<Element, boolean>();
   const hidesHere = (at: Element): boolean =>
     styles.get(at)?.style.display === 'none';
@@ -2984,6 +3042,185 @@ function insideRoot(node: ChildNode, o: SubtreeRoot): boolean {
 /** Whether a list's entry for a box of `el` comes before what a build of a
  *  root or a tail adds to the list (`before`): a tail's holder's own
  *  entries do, but for its `::after`, which the tail builds. */
+/** The fewest a number may move by, as a share of its size, before what a
+ *  build of subtrees numbers between two others is too close to tell
+ *  apart (`orderRuns`). */
+const ORDER_PRECISION = 2 ** -40;
+
+/** A build of subtrees' runs in the tree's order (`StyleEntry`). */
+interface OrderRuns {
+  /** Whether a place is in a root's old subtree, or in what a gone seed
+   *  held. */
+  inRun(order: number): boolean;
+  /** Whether an entry of a list, whose element is in no run, comes before
+   *  root `i`'s new entries: an element before the root's, or one around
+   *  it, but for its `::after`. Asked by a walk where its element has no
+   *  number (`beforeRoot`). */
+  before(el: Element, entry: unknown, i: number): boolean;
+}
+
+/**
+ * Where each root's old subtree is in the tree's order, from its element's
+ * `order` to its `end`, or a tail's past the element before it to the end
+ * of what holds it, and where what follows starts; and what each built,
+ * numbered there, with what is around it made to hold the new numbers.
+ * Null where a root or a tail has no number, or what it builds would be
+ * numbered too finely to tell apart (`ORDER_PRECISION`): that build goes
+ * by the walks, and leaves what it built with no number. The places of
+ * what a gone seed held are runs too, where they have numbers. One pass of
+ * the numbers alone, where finding each entry's element in the document
+ * was a walk.
+ */
+function orderRuns(
+  olds: readonly SubtreeRoot[],
+  styles: ReadonlyMap<Element, StyleEntry>,
+  built: readonly SubtreeBuild[],
+  gone: ReadonlySet<Element>,
+): OrderRuns | null {
+  // each root's run from its element's number to its end; a tail's past
+  // the end of the element before it, to the end of what holds it — the
+  // document's end for the document's own children
+  const los: number[] = [];
+  const ends: number[] = [];
+  const open: boolean[] = [];
+  /** The number of what holds a tail, and its end: what is around it. */
+  const holders: [number, number][] = [];
+  for (const o of olds) {
+    if (o.tail) {
+      const before = o.tail.node.children[o.tail.from - 1];
+      const prev = isElement(before) ? styles.get(before) : undefined;
+      if (prev?.end === undefined) return null;
+      let holder: [number, number] = [-Infinity, Infinity];
+      if (o.el) {
+        const at = styles.get(o.el);
+        if (at?.order === undefined || at.end === undefined) return null;
+        holder = [at.order, at.end];
+      }
+      los.push(prev.end);
+      ends.push(holder[1]);
+      open.push(true);
+      holders.push(holder);
+      continue;
+    }
+    if (!o.el) return null;
+    const entry = styles.get(o.el);
+    if (entry?.order === undefined || entry.end === undefined) return null;
+    los.push(entry.order);
+    ends.push(entry.end);
+    open.push(false);
+    holders.push([entry.order, entry.end]);
+  }
+  const runs: [number, number, boolean][] = olds.map((_, i) => [
+    los[i],
+    ends[i],
+    open[i],
+  ]);
+  for (const el of gone) {
+    const entry = styles.get(el);
+    if (entry?.order !== undefined && entry.end !== undefined) {
+      runs.push([entry.order, entry.end, false]);
+    }
+  }
+  // what follows each old subtree: the least number past its end
+  const his = ends.map(() => Infinity);
+  for (const entry of styles.values()) {
+    const at = entry.order;
+    if (at === undefined) continue;
+    for (let i = 0; i < ends.length; i += 1) {
+      if (at > ends[i] && at < his[i]) his[i] = at;
+    }
+  }
+  // and where the new entries go: a root's from its element's number, a
+  // tail's past its start
+  const steps: number[] = [];
+  for (let i = 0; i < olds.length; i += 1) {
+    const count = Math.max(1, built[i].styles.size) + (open[i] ? 1 : 0);
+    const hi = Number.isFinite(his[i])
+      ? his[i]
+      : (Number.isFinite(ends[i]) ? ends[i] : los[i]) + count + 1;
+    const step = (hi - los[i]) / count;
+    if (!(step > Math.max(1, Math.abs(los[i])) * ORDER_PRECISION)) return null;
+    steps.push(step);
+  }
+  // numbered now, and what is around each made to hold what it numbered
+  for (let i = 0; i < olds.length; i += 1) {
+    const base = los[i] + (open[i] ? steps[i] : 0);
+    let last = -Infinity;
+    for (const entry of built[i].styles.values()) {
+      if (entry.order === undefined || entry.end === undefined) continue;
+      entry.order = base + entry.order * steps[i];
+      entry.end = base + entry.end * steps[i];
+      if (entry.end > last) last = entry.end;
+    }
+    const o = olds[i];
+    for (
+      let at: Element | null = o.tail ? o.el : o.el && flatParentOf(o.el);
+      at;
+      at = flatParentOf(at)
+    ) {
+      const entry = styles.get(at);
+      if (entry?.end === undefined) break;
+      if (entry.end < last) entry.end = last;
+    }
+  }
+  const inRun = (at: number): boolean => {
+    for (const [lo, end, after] of runs) {
+      if ((after ? at > lo : at >= lo) && at <= end) return true;
+    }
+    return false;
+  };
+  return {
+    inRun,
+    before(el, entry, i) {
+      const at = styles.get(el);
+      if (at?.order === undefined || at.end === undefined) {
+        return beforeRoot(el, entry, olds[i]);
+      }
+      // what is around the root, or what holds the tail and is around it:
+      // before it, but for its `::after`
+      const [order, end] = holders[i];
+      const around = open[i]
+        ? at.order <= order && at.end >= end
+        : at.order < order && at.end >= order;
+      if (around) {
+        const box = entry instanceof Box ? entry : null;
+        return box?.pseudo !== 'after';
+      }
+      return open[i] ? at.order <= los[i] : at.order < los[i];
+    },
+  };
+}
+
+/** A build's new entries numbered after every number of the tree's, where
+ *  they end the document (`buildSubtrees`' `atEnd`), or numbered not at
+ *  all, where nothing says where they go. */
+function numberAtEnd(
+  styles: ReadonlyMap<Element, StyleEntry>,
+  built: readonly SubtreeBuild[],
+  numbered: boolean,
+): void {
+  let next = -Infinity;
+  if (numbered) {
+    for (const entry of styles.values()) {
+      if (entry.end !== undefined && entry.end > next) next = entry.end;
+    }
+    next = Number.isFinite(next) ? next + 1 : 0;
+  }
+  for (const b of built) {
+    let size = 0;
+    for (const entry of b.styles.values()) {
+      if (entry.order === undefined || entry.end === undefined || !numbered) {
+        entry.order = entry.end = undefined;
+        continue;
+      }
+      entry.order += next;
+      entry.end += next;
+      size = Math.max(size, entry.end - next + 1);
+    }
+    next += size;
+  }
+}
+
 function beforeRoot(el: Element, entry: unknown, o: SubtreeRoot): boolean {
   if (!o.tail) return before(el, entry, o.el!);
   if (insideRoot(el, o)) return false;
@@ -4036,10 +4273,7 @@ class Builder {
   private _textBoxes: Box[] = [];
   private _textNodes: TextSource[] = [];
   private _textStyles = new Set<ComputedStyle>();
-  private _styles = new Map<
-    Element,
-    { style: ComputedStyle; inFlex: boolean }
-  >();
+  private _styles = new Map<Element, StyleEntry>();
   /** The last text box's style: runs of text share their parent's, so
    *  most text boxes repeat it and add nothing to `_textStyles`. */
   private _lastTextStyle: ComputedStyle | null = null;
@@ -4922,6 +5156,25 @@ class Builder {
     inFlex: boolean,
     parentKey: number,
     onlyColumns = false,
+  ): void {
+    // its place in the build's order, and the place of the last element
+    // styled in it (`StyleEntry`)
+    const order = this._styles.size;
+    this._elementBody(el, into, parentStyle, inFlex, parentKey, onlyColumns);
+    const entry = this._styles.get(el);
+    if (entry && entry.order === undefined) {
+      entry.order = order;
+      entry.end = this._styles.size - 1;
+    }
+  }
+
+  private _elementBody(
+    el: Element,
+    into: Box,
+    parentStyle: ComputedStyle,
+    inFlex: boolean,
+    parentKey: number,
+    onlyColumns: boolean,
   ): void {
     const tag = tagOf(el);
     if (NON_RENDERED.has(tag) || inImpliedHead(el, tag)) return;
