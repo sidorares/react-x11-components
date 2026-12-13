@@ -17,6 +17,7 @@ import {
   audioDecoder,
   audioEncoder,
   codecThreads,
+  holdCodecThread,
   loadLibAV,
   qualityOf,
   videoDecoder,
@@ -143,6 +144,24 @@ test('Opus is encoded and decoded on the codecs’ thread, packets in the order 
   encoder.close();
   decoder.close();
   assert.equal(codecThreads.running, 0);
+});
+
+test('a hold keeps the thread from one codec to the next, and it ends once the hold is let go', async () => {
+  const started = codecThreads.started;
+  const release = holdCodecThread();
+  assert.ok(release);
+  const first = await videoEncoder('VP8');
+  assert.ok(first);
+  first.close();
+  assert.equal(codecThreads.running, 1, 'held with no codec on it');
+  const second = await videoDecoder('VP8');
+  assert.ok(second);
+  assert.equal(codecThreads.started, started + 1, 'the same thread');
+  second.close();
+  assert.equal(codecThreads.running, 1);
+  release();
+  release();
+  assert.equal(codecThreads.running, 0, 'it ends with the hold');
 });
 
 test('a codec that replaces another keeps the thread, which ends after the last', async () => {

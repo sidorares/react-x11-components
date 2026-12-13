@@ -989,7 +989,8 @@ export interface WebVideoConfig {
 
 /** Either of WebCodecs' configurations a codec on the thread is opened
  *  with. */
-export type WebCodecConfig = WebAudioConfig | WebVideoConfig;
+export type WebCodecConfig =
+  WebAudioConfig | WebVideoConfig | WebVideoEncoderConfig;
 
 /** A picture one of WebCodecs' video decoders decoded: its planes in one
  *  buffer, laid out as WebCodecs' `PlaneLayout` has it. */
@@ -1100,6 +1101,206 @@ class LibAVWebVideoDecoder implements WebVideoDecoderLike {
   }
 }
 
+// --- WebCodecs' video encoders ---------------------------------------------
+
+/** What a page's `VideoEncoder` is configured with, as the host hands it
+ *  on: libvpx's codec, the picture's size, and how it spends its bits. */
+export interface WebVideoEncoderConfig {
+  codec: 'vp8' | 'vp9';
+  width: number;
+  height: number;
+  /** Bits a second. */
+  bitrate: number;
+  /** Frames a second, which libvpx's rate control counts in. */
+  framerate: number;
+  /** Temporal layers, from `L1T1` to `L1T3`. */
+  layers: number;
+}
+
+/** A chunk one of WebCodecs' video encoders made: its bytes, whether it is
+ *  a key frame, the temporal layer it is of, and the number of the picture
+ *  it was made of, as the encoder was handed it. */
+export interface WebVideoChunk {
+  data: Uint8Array;
+  key: boolean;
+  layer: number;
+  index: number;
+}
+
+export interface WebVideoEncoderLike {
+  open(): Promise<string | null>;
+  /** Codes a picture of I420 at the configured size, its planes packed one
+   *  after another: the chunks it came to. */
+  encode(
+    picture: Uint8Array,
+    key: boolean,
+    index: number,
+  ): Promise<WebVideoChunk[]>;
+  flush(): Promise<WebVideoChunk[]>;
+  close(): void;
+}
+
+/** libvpx's temporal layering modes, by the number of layers: which layer
+ *  each picture of a period is of (FFmpeg's `ts_layering_mode`). */
+const TEMPORAL_PATTERNS: Record<number, number[]> = {
+  1: [0],
+  2: [0, 1],
+  3: [0, 2, 1, 2],
+};
+
+/** One of WebCodecs' video encoders over libav.js's libvpx. It codes in
+ *  real time with no lag, so a picture comes out as it goes in, and a flush
+ *  ends libvpx's input: the next picture opens an encoder of its own. */
+class LibAVWebVideoEncoder implements WebVideoEncoderLike {
+  private _open: Promise<[number, number, number] | string> | null = null;
+  private _closed = false;
+  /** Pictures handed to the encoder open now, which says each one's
+   *  temporal layer. */
+  private _count = 0;
+
+  constructor(
+    private readonly _libav: LibAVInstance,
+    private readonly _config: WebVideoEncoderConfig,
+  ) {}
+
+  open(): Promise<string | null> {
+    const libav = this._libav;
+    const c = this._config;
+    const layers = TEMPORAL_PATTERNS[c.layers] ? c.layers : 1;
+    const options: Record<string, string> = { ...VPX_OPTIONS };
+    if (c.codec === 'vp9') {
+      // what a VP9 header says its pictures are in, which a decoder told
+      // no colour space reads: BT.601 at limited range, as RGB is
+      // converted (`encoder-picture.ts`)
+      options.colorspace = 'smpte170m';
+      options.color_range = 'tv';
+    }
+    if (layers > 1) {
+      // each layer's share of the rate, counted up from the base layer
+      const shares = layers === 2 ? [0.6, 1] : [0.4, 0.6, 1];
+      const rates = shares.map((x) =>
+        Math.max(1, Math.round((c.bitrate * x) / 1000)),
+      );
+      options['ts-parameters'] =
+        `ts_layering_mode=${layers}:ts_target_bitrate=${rates.join(',')}`;
+    }
+    this._open ??= serial(async () => {
+      this._count = 0;
+      const [, ctx, frame, pkt] = await libav.ff_init_encoder(
+        c.codec === 'vp8' ? 'libvpx' : 'libvpx-vp9',
+        {
+          ctx: {
+            width: c.width,
+            height: c.height,
+            pix_fmt: libav.AV_PIX_FMT_YUV420P,
+            bit_rate: c.bitrate,
+            gop_size: 1 << 30,
+            keyint_min: 1 << 30,
+          },
+          // a picture is a unit of time: libvpx's rate control takes the
+          // time base for the frame rate before it has seen two pictures,
+          // and a page's own timestamps may repeat
+          time_base: [1000, Math.max(1, Math.round(c.framerate * 1000))],
+          options,
+        },
+      );
+      return [ctx, frame, pkt] as [number, number, number];
+    }).catch((error: Error) => String(error?.message ?? error));
+    return this._open.then((o) => (typeof o === 'string' ? o : null));
+  }
+
+  private async _encode(
+    frames: LibAVFrame[],
+    fin: boolean,
+  ): Promise<WebVideoChunk[]> {
+    const failed = await this.open();
+    if (failed !== null) throw new Error(failed);
+    const ready = await this._open!;
+    if (typeof ready === 'string' || this._closed) return [];
+    const [c, f, p] = ready;
+    const pattern =
+      TEMPORAL_PATTERNS[this._config.layers] ?? TEMPORAL_PATTERNS[1];
+    const packets = await serial(() =>
+      this._libav.ff_encode_multi(c, f, p, frames, fin),
+    );
+    return packets.map((packet) => {
+      const index = packet.pts ?? 0;
+      return {
+        data: packet.data,
+        key: ((packet.flags ?? 0) & 1) === 1,
+        layer: pattern[this._count++ % pattern.length],
+        index,
+      };
+    });
+  }
+
+  encode(
+    picture: Uint8Array,
+    key: boolean,
+    index: number,
+  ): Promise<WebVideoChunk[]> {
+    const { width, height } = this._config;
+    const chroma = (width + 1) >> 1;
+    const luma = width * height;
+    const plane = chroma * ((height + 1) >> 1);
+    const frame: LibAVFrame = {
+      data: picture,
+      format: 0,
+      width,
+      height,
+      pts: index,
+      layout: [
+        { offset: 0, stride: width },
+        { offset: luma, stride: chroma },
+        { offset: luma + plane, stride: chroma },
+      ],
+    };
+    if (key) {
+      frame.key_frame = 1;
+      frame.pict_type = 1;
+    }
+    return this._encode([frame], false);
+  }
+
+  async flush(): Promise<WebVideoChunk[]> {
+    if (!this._open) return [];
+    const out = await this._encode([], true);
+    this._release();
+    return out;
+  }
+
+  private _release(): void {
+    const open = this._open;
+    this._open = null;
+    void open?.then((o) => {
+      if (typeof o !== 'string') {
+        void serial(() => this._libav.ff_free_encoder(o[0], o[1], o[2]));
+      }
+    });
+  }
+
+  close(): void {
+    if (this._closed) return;
+    this._closed = true;
+    this._release();
+  }
+}
+
+/** One of WebCodecs' video encoders, on the codecs' thread where one can
+ *  be made, else here: null where libav.js is not installed. */
+export async function webVideoEncoder(
+  config: WebVideoEncoderConfig,
+): Promise<WebVideoEncoderLike | null> {
+  const there = await onThread(
+    'web-video-encoder',
+    config,
+    (t, id) => new ThreadWebVideoEncoder(t, id),
+  );
+  if (there) return there;
+  const libav = await loadLibAV();
+  return libav ? new LibAVWebVideoEncoder(libav, config) : null;
+}
+
 /** One of WebCodecs' video decoders, on the codecs' thread where one can
  *  be made, else here: null where libav.js is not installed. */
 export async function webVideoDecoder(
@@ -1146,7 +1347,8 @@ export type CodecKind =
   | 'audio-encoder'
   | 'audio-decoder'
   | 'web-audio-decoder'
-  | 'web-video-decoder';
+  | 'web-video-decoder'
+  | 'web-video-encoder';
 
 /** Any of them. */
 export type AnyCodec =
@@ -1155,7 +1357,8 @@ export type AnyCodec =
   | AudioEncoderLike
   | AudioDecoderLike
   | WebAudioDecoderLike
-  | WebVideoDecoderLike;
+  | WebVideoDecoderLike
+  | WebVideoEncoderLike;
 
 /** What the page's thread posts to the codecs' thread: a codec opened under
  *  a number, a call of its `encode` or `decode`, and its end. */
@@ -1195,6 +1398,9 @@ export function codecHere(
   }
   if (kind === 'web-video-decoder') {
     return new LibAVWebVideoDecoder(libav, codec as WebVideoConfig);
+  }
+  if (kind === 'web-video-encoder') {
+    return new LibAVWebVideoEncoder(libav, codec as WebVideoEncoderConfig);
   }
   if (typeof codec !== 'string') return null;
   if (kind === 'video-encoder' || kind === 'video-decoder') {
@@ -1393,6 +1599,25 @@ class CodecThread {
 
 let current: CodecThread | null = null;
 
+/**
+ * Holds the codecs' thread open with no codec on it, for as long as the
+ * hold is not let go: a thread loads libav.js as it starts and goes with its
+ * last codec, which a page making WebCodecs' codecs one after another would
+ * pay for at each. Idle, it holds no process open. Null where codecs run on
+ * this thread, which there is nothing to hold.
+ */
+export function holdCodecThread(): (() => void) | null {
+  if (codecThreads.pageThread) return null;
+  const thread = (current ??= new CodecThread());
+  const id = thread.enter();
+  let held = true;
+  return () => {
+    if (!held) return;
+    held = false;
+    thread.leave(id, false);
+  };
+}
+
 /** A frame's planes copied into one buffer of its own, which is moved to
  *  the thread: a source's frame is read until its next and not after. */
 function ownFrame(frame: MediaVideoFrame): MediaVideoFrame {
@@ -1519,6 +1744,30 @@ class ThreadWebVideoDecoder extends ThreadCodec implements WebVideoDecoderLike {
   }
   flush(): Promise<WebVideoOutput[]> {
     return this._ask<WebVideoOutput[]>('flush', [], []);
+  }
+}
+
+/** One of WebCodecs' video encoders on the codecs' thread. A picture it
+ *  could not code comes back as nothing at all, which is an error. */
+class ThreadWebVideoEncoder extends ThreadCodec implements WebVideoEncoderLike {
+  open(): Promise<string | null> {
+    return this._ask<string | null>('open', [], 'The codec went away.');
+  }
+  async encode(
+    picture: Uint8Array,
+    key: boolean,
+    index: number,
+  ): Promise<WebVideoChunk[]> {
+    const out = await this._ask<WebVideoChunk[] | null>(
+      'encode',
+      [picture, key, index],
+      null,
+    );
+    if (!out) throw new Error('The picture did not encode.');
+    return out;
+  }
+  flush(): Promise<WebVideoChunk[]> {
+    return this._ask<WebVideoChunk[]>('flush', [], []);
   }
 }
 

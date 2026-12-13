@@ -2140,6 +2140,10 @@ them, and to another peer the host can reach.
   A page that feature-detects `AudioContext` gets an API that never throws
   where a browser's would not, and silence where a browser with no
   speakers has silence; WPT's WebRTC tests make their audio from one.
+  A frame's window has an `AudioContext` and an `OfflineAudioContext` of
+  its own, whose contexts are its document's: once that document is not
+  fully active (its frame taken out), the context is closed and what it is
+  asked rejects with an `InvalidStateError`, and the constructors throw one.
 - **A worklet's modules run where nothing of the page's is**
   (`src/html/scripts/worklets.ts`, the host's half `worklet-host.ts`):
   `Worklet`, a context's `audioWorklet` and `CSS.paintWorklet`, whose
@@ -2255,7 +2259,12 @@ dawnWebGPU()` is one, Dawn's own `webgpu` package (an optional peer, 137 MB
   `VideoDecoder` decodes VP8 and VP9 profiles 0 and 1 at 8 bits on the
   same thread, to I420, I422 or I444 frames; H.264, HEVC and AV1 are
   unsupported.
-  The encoders are not there yet.
+  `VideoEncoder` encodes VP8 and VP9's profile 0 the same way, at the
+  configured size from any frame, RGB converted in BT.601 at limited
+  range, with temporal layers `L1T2` and `L1T3`; the `quantizer` bitrate
+  mode, alpha and hardware acceleration are unsupported, since libvpx
+  through libav.js sets no quantizer a frame at a time.
+  `AudioEncoder` is not there yet.
 - **Media Capabilities answers from what plays and codes here**
   (`src/html/scripts/media-capabilities.ts`), in a window and a worker:
   `decodingInfo()` of a file is what a media element's `canPlayType` says,
@@ -3861,7 +3870,17 @@ moves the second block's first line alone, up to its `<br>` or a line feed it
 keeps, in a `<span>` with that white space, where an element of its own does
 not already keep it, and leaves the rest where it was, while a `<pre>`'s
 white space, its element's, joins as the specification has it; and a delete
-never removes the `<body>`. A selection that holds a line or a line break and
+never removes the `<body>`.
+A run of white space an edit makes canonical, typed in a rich editing host or
+made by `execCommand`, is the sequence Chromium makes and Gecko follows, where
+the specification's differs: a no-break space first, alternating, and one
+last where a line ends or the count is odd, so three spaces between letters
+are `&nbsp; &nbsp;` where the specification makes a space, `&nbsp;` and a
+space.
+Under `white-space: nowrap` it is the specification's, as Chromium has it.
+WPT's `editing/whitespaces/chrome-compat` holds the browsers' sequence, and
+`editing/run` takes either.
+A selection that holds a line or a line break and
 ends in a block inside the one it starts in is deleted with that block left
 whole, the caret at its start, where the specification joins its first line
 to the line before. A paragraph inserted where the editing host is

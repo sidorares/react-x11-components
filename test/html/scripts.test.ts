@@ -3976,6 +3976,28 @@ test('a worker starts a worker of its own, which posts to it and is terminated b
   );
 });
 
+test('a dedicated and a shared worker’s global say which they are as a string, and the window’s still says Window', async () => {
+  const dedicated = 'postMessage(String(globalThis));';
+  const shared =
+    'onconnect = function (e) { e.ports[0].postMessage(Object.prototype.toString.call(self)); };';
+  const doc = await hosted(
+    '<p id="out"></p><script>' +
+      'var got = [String(globalThis)];' +
+      'function heard(t) { got.push(t); if (got.length === 3) document.getElementById("out").textContent = got.join("|"); }' +
+      `var w = new Worker(URL.createObjectURL(new Blob([${JSON.stringify(dedicated)}], { type: "application/javascript" })));` +
+      'w.onmessage = function (e) { heard(e.data); };' +
+      `var s = new SharedWorker(URL.createObjectURL(new Blob([${JSON.stringify(shared)}], { type: "application/javascript" })));` +
+      's.port.onmessage = function (e) { heard(e.data); };' +
+      '</script>',
+  );
+  const out = (await settled(doc, 'out', (t) => t !== '', 20000)).split('|');
+  assert.equal(out[0], '[object Window]', doc.logs.join('\n'));
+  assert.deepEqual(out.slice(1).sort(), [
+    '[object DedicatedWorkerGlobalScope]',
+    '[object SharedWorkerGlobalScope]',
+  ]);
+});
+
 test('a worker is at the URL its script came from after a redirect, with the fragment it was asked for', async () => {
   const doc = await hosted(
     '<p id="out"></p><script>' +
