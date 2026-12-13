@@ -41,6 +41,7 @@ import type { installMse } from './mse.js';
 import type { installEme } from './eme.js';
 import type { installMediaCapabilities } from './media-capabilities.js';
 import type { installNavigatorApis } from './navigator-apis.js';
+import type { installPeripheralApis } from './peripheral-apis.js';
 import type { installWebRTC } from './webrtc.js';
 import type { installRtcTransports } from './rtc-transports.js';
 import type { installWebGL } from './webgl.js';
@@ -133,6 +134,7 @@ export function installDom(
   webcodecsCodecsApi: typeof installWebCodecsCodecs,
   mediaCapabilitiesApi: typeof installMediaCapabilities,
   navigatorApisApi: typeof installNavigatorApis,
+  peripheralApisApi: typeof installPeripheralApis,
   namedAccess: boolean,
   inWorker: boolean,
   /** Marks what `lockStacks` made that a page can reach as a built-in's,
@@ -64667,6 +64669,75 @@ export function installDom(
     for (const name of Object.keys(made)) define(name, made[name]);
   };
   placeNavigatorApis();
+
+  // --- what a page asks of hardware this engine has none of ----------------------
+  //
+  // `peripheral-apis.ts`: presentation displays, MIDI ports, a compositor's
+  // ink trail, a captured tab. Each answers that there is none.
+  const PERIPHERALS = peripheralApisApi({
+    call: call as Any,
+    EventTarget,
+    Event,
+    DOMException,
+    idlAttributes,
+    handlerProperty,
+    task: (fn: () => void) => {
+      setTimer(fn, 0, [], false);
+    },
+    hasTransientActivation: () => hasTransientActivation(),
+    consumeActivation: () => consumeActivation(),
+    permission: (name: string) => permissionState(name),
+    askPermission: (name: string, answer: (state: string) => void) => {
+      if (hasTransientActivation()) NOTE.ask(name, answer);
+      else answer('denied');
+    },
+    navigator: () => navigator,
+    docOf: (nav: Any) => {
+      const of = NAVIGATOR_DOCS.get(nav);
+      return of ? (of() ?? null) : undefined;
+    },
+    active: (doc: Any) =>
+      !!doc &&
+      !doc._unloaded &&
+      (doc === document ? call('fullyActive') !== false : activeToTheTop(doc)),
+    allowed: (feature: string, doc: Any) =>
+      call(
+        'featureAllowed',
+        feature,
+        !doc || doc === document ? undefined : idOf(doc),
+      ) === true,
+    resolve: (url: string, doc: Any) => {
+      try {
+        return new URL(url, str((doc ?? document).baseURI)).href;
+      } catch {
+        return null;
+      }
+    },
+    isElement: (value: Any) => value instanceof Element,
+    connected: (element: Any) => !!element?.isConnected,
+    isPointerEvent: (value: Any) =>
+      typeof G.PointerEvent === 'function' && value instanceof G.PointerEvent,
+    isTrustedPointerEvent: (value: Any) =>
+      typeof G.PointerEvent === 'function' &&
+      value instanceof G.PointerEvent &&
+      value.isTrusted === true,
+    color: (text: string) => str(call('color', text) ?? ''),
+  });
+  /** `peripheral-apis.ts`'s members of the navigator, and its interfaces on
+   *  the global. */
+  const placePeripheralApis = (service = false): void => {
+    const secure = call('secureContext') === true;
+    const proto = Object.getPrototypeOf(navigator);
+    PERIPHERALS.place(
+      proto === Object.prototype ? navigator : proto,
+      workerGlobal,
+      secure,
+    );
+    for (const name of PERIPHERALS.names) delete G[name];
+    const made = PERIPHERALS.interfaces(workerGlobal, secure, service);
+    for (const name of Object.keys(made)) define(name, made[name]);
+  };
+  placePeripheralApis();
   // `window.viewport` (CSS Viewport 1), `[SameObject, Replaceable]`: a
   // window's alone, its segments only where it is the top-level one
   if (!inWorker) {
@@ -65372,6 +65443,20 @@ export function installDom(
     });
     for (const name of Object.getOwnPropertyNames(media.interfaces)) {
       define(name, media.interfaces[name]);
+    }
+    // Capture Handle's `setCaptureHandleConfig()` (`peripheral-apis.ts`),
+    // a secure context's
+    if (secure) {
+      Object.defineProperty(
+        (media.interfaces.MediaDevices as Any).prototype,
+        'setCaptureHandleConfig',
+        {
+          value: PERIPHERALS.setCaptureHandleConfig,
+          writable: true,
+          enumerable: true,
+          configurable: true,
+        },
+      );
     }
     // Image Capture (MediaStream Image Capture): a video track's frame as an
     // `ImageBitmap`, and as a still a PNG. What it reads is the frame the
@@ -67310,6 +67395,7 @@ export function installDom(
       placeLocks();
       placeMediaCapabilities();
       placeNavigatorApis();
+      placePeripheralApis(service);
     }
     // a window's and a service worker's alone (Cookie Store API,
     // `[Exposed=(ServiceWorker,Window)]`), and its `onchange` a window's
