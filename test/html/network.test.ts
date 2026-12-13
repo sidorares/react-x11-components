@@ -765,7 +765,7 @@ test("a frame's navigation sends and sets its own site's cookies, and another si
     });
     const signal = new AbortController().signal;
     const frame = async (page: string, url: string) => {
-      const answer = await network.fetcher(page)(
+      await network.fetcher(page)(
         {
           url,
           method: 'GET',
@@ -777,7 +777,6 @@ test("a frame's navigation sends and sets its own site's cookies, and another si
         },
         signal,
       );
-      await answer.text?.();
     };
     // a same-site frame of another origin
     await frame('https://app.frames.example/page', 'https://frames.example/a');
