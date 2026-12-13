@@ -66079,6 +66079,17 @@ export function installDom(
       return fn;
     };
     define('WorkerGlobalScope', scope('WorkerGlobalScope'));
+    // and its class string is its own, where the window's was left: a
+    // page's `globalThis.toString()` says which global it runs in (WPT's
+    // Trusted Types tests name their sinks by it)
+    Object.defineProperty(G, Symbol.toStringTag, {
+      value: shared
+        ? 'SharedWorkerGlobalScope'
+        : service
+          ? 'ServiceWorkerGlobalScope'
+          : 'DedicatedWorkerGlobalScope',
+      configurable: true,
+    });
     define('name', str(name));
     // a window's alone: it asks the user, who is not in a worker
     delete (NOTE.Notification as Any).requestPermission;
