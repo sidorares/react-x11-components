@@ -40378,7 +40378,7 @@ export function installDom(
           reject(new TypeError('Failed to fetch'));
           return;
         }
-        const blob = blobUrls.get(url.replace(/#.*$/, ''));
+        const blob = blobAt(url.replace(/#.*$/, ''));
         const response = blob ? blobResponse(blob, url, headers) : null;
         if (response) resolve(response);
         else reject(new TypeError('Failed to fetch'));
@@ -41720,9 +41720,7 @@ export function installDom(
           response = dataResponse(href, this._method === 'HEAD');
         } else if (href.startsWith('blob:')) {
           const blob =
-            this._method === 'GET'
-              ? blobUrls.get(href.replace(/#.*$/, ''))
-              : null;
+            this._method === 'GET' ? blobAt(href.replace(/#.*$/, '')) : null;
           response = blob ? blobResponse(blob, href, headers) : null;
         } else {
           const answer = JSON.parse(
@@ -46045,6 +46043,20 @@ export function installDom(
    *  name: what a worker is started from where a library bundles one, as
    *  Parcel does, and what `fetch` reads. */
   const blobUrls = new Map<string, Any>();
+  /** A blob URL this realm made, or, in a worker's realm, one its page made
+   *  (File API 8.3: the store is the agent's, and a worker's page is of its
+   *  origin), asked of the page process (`ownerBlob`), which answers for the
+   *  worker's own origin alone. Undefined for none, or one revoked. */
+  const blobAt = (url: string): Any => {
+    const own = blobUrls.get(url);
+    if (own || !workerLocation) return own;
+    const got = call('ownerBlob', url);
+    if (typeof got !== 'string') return undefined;
+    const cut = got.indexOf('\u0000');
+    return new Blob([bytesOfBase64(got.slice(cut + 1))], {
+      type: got.slice(0, cut),
+    });
+  };
   /** The `MediaSource`s this realm made URLs for, apart from the blobs:
    *  a `fetch` or a worker finds nothing behind such a URL. */
   const mediaSourceUrls = new Map<string, Any>();
@@ -46065,7 +46077,7 @@ export function installDom(
   ): { resolved: string; source: string | null } => {
     const href = trustedString(url, 'TrustedScriptURL', `${made} constructor`);
     if (href.startsWith('blob:')) {
-      const blob = blobUrls.get(href);
+      const blob = blobAt(href);
       if (!blob) {
         throw new DOMException(
           `Failed to construct '${made}': Script at '${href}' cannot be accessed from origin '${location.origin}'.`,
@@ -66657,11 +66669,42 @@ export function installDom(
       const texts = urls.map((u: Any) =>
         trustedString(u, 'TrustedScriptURL', 'WorkerGlobalScope importScripts'),
       );
-      for (const text of texts) {
-        const href = new URL(text, workerLocation!.href).href;
+      // every URL parsed before any is fetched, one that is none a
+      // `SyntaxError` with nothing run (step 4, WPT's importScripts/002)
+      const hrefs = texts.map((text: string) => {
+        try {
+          return new URL(text, workerLocation!.href).href;
+        } catch {
+          throw new DOMException(
+            `Failed to execute 'importScripts' on 'WorkerGlobalScope': The URL '${text}' is invalid.`,
+            'SyntaxError',
+          );
+        }
+      });
+      // and a blob URL resolved as it is parsed, every one before any runs
+      // (step 4): one an earlier script revokes still runs, and one revoked
+      // already is a `NetworkError` at its turn
+      const blobs = hrefs.map((href: string) =>
+        /^blob:/i.test(href)
+          ? (blobAt(href.replace(/#.*$/, '')) ?? null)
+          : undefined,
+      );
+      for (let i = 0; i < hrefs.length; i += 1) {
+        const href = hrefs[i];
+        const blob = blobs[i];
         // run by the host as a script of its own; what it threw is left at
         // `__thrown`, and thrown on to the caller here
-        const ran = call('importScript', href);
+        const ran =
+          blob === undefined
+            ? call('importScript', href)
+            : blob === null
+              ? null
+              : call(
+                  'importScript',
+                  href,
+                  blobText(blob, null),
+                  str(blob.type),
+                );
         if (ran === 'threw') {
           const error = G.__thrown;
           G.__thrown = undefined;
@@ -68207,7 +68250,7 @@ export function installDom(
   // it did not make, or revoked
   entry('__blobText', () => {
     const [url] = input();
-    const blob = blobUrls.get(str(url));
+    const blob = blobAt(str(url));
     return blob instanceof Blob ? blobText(blob, null) : null;
   });
 
@@ -68222,7 +68265,7 @@ export function installDom(
   // and the type of one, which a frame sent to it reads as a response's
   entry('__blobType', () => {
     const [url] = input();
-    const blob = blobUrls.get(str(url));
+    const blob = blobAt(str(url));
     return blob instanceof Blob ? str(blob.type) : null;
   });
 

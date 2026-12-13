@@ -20,6 +20,7 @@ import { addKeySecret } from './subtle.js';
 import { FsError } from './opfs.js';
 import {
   MODULE_ACCEPT,
+  blobModuleAllowed,
   judgeScript,
   type ValueModule,
 } from './script-origin.js';
@@ -393,6 +394,20 @@ if (init.service) {
   };
 }
 
+/** A blob URL the worker's page made (`blobAt`), asked of the page process
+ *  and slept on, since a module's and a `fetch`'s reads of it are made at
+ *  once; the page answers for the worker's origin alone. */
+seams.ownerBlob = (url) => {
+  const id = ++syncSeq;
+  sync.postMessage({ id, blob: url });
+  const answer = waitFor(
+    (m): m is { id: number; value?: { type: string; base64: string } | null } =>
+      (m as { id?: number }).id === id,
+    performance.now() + 60_000,
+  );
+  return answer?.value ?? null;
+};
+
 seams.opfs = (origin, op, a, b, c) => {
   const id = ++syncSeq;
   sync.postMessage({ id, opfs: [origin, op, a, b, c] });
@@ -722,6 +737,14 @@ host.workerScope = {
     setImmediate(() => tell({ kind: 'close' }));
   },
   importScript,
+  // a blob URL's script: held to the worker's policies as any import is,
+  // and to a JavaScript type, as a response is (HTML 10.3.4, "fetch a
+  // classic worker-imported script")
+  importBlob: (url, text, type) => {
+    importedFrom = url;
+    if (!host.csp.request({ url, destination: 'script' })) return null;
+    return blobModuleAllowed(type, 'javascript') ? text : null;
+  },
   importedUrl: () => importedFrom,
   error: (message, filename, line, column, failed) =>
     tell({

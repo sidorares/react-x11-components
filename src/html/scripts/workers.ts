@@ -100,6 +100,10 @@ export interface PageWorkersSeams {
   /** The page's text engine, which a worker's canvases set their text in:
    *  asked as each string is drawn or measured. */
   canvasText?(): CanvasText | null;
+  /** A blob URL the page made, for the worker `id` (`ownerBlob`): its type
+   *  and its bytes as base64, or null for none. Asked only for one of the
+   *  worker's own origin. */
+  blob?(id: number, url: string): { type: string; base64: string } | null;
   /** What a worker's `Notification`s reach: the page's own seam. */
   readonly notifications?: HtmlNotifications;
   /** Where each permission stands for the page, handed to a worker as it
@@ -310,6 +314,8 @@ type SyncAsk =
   /** An op on the origin private file system (`opfs.ts`), which this
    *  process holds for the worker's page and its workers alike. */
   | { id: number; opfs: [string, string, string, string, string] }
+  /** A blob URL the worker's page made (`PageWorkersSeams.blob`). */
+  | { id: number; blob: string }
   /** A `navigator.locks` op (`HostSeams.locks`), which this process holds
    *  by origin for the page, its frames and every worker of theirs. */
   | {
@@ -422,6 +428,18 @@ export const workerResourceLimits = {
 };
 
 let pageWorkersMade = 0;
+
+/** A blob URL's origin, as its path names it (`blob:<origin>/<id>`), or
+ *  null where it names none. */
+function blobOrigin(url: string): string | null {
+  const m = /^blob:(.*)\/[^/]*$/i.exec(url.replace(/#.*$/, ''));
+  if (!m) return null;
+  try {
+    return new URL(m[1]).origin;
+  } catch {
+    return null;
+  }
+}
 
 export class PageWorkers implements PageWorkersLike {
   private _running = new Map<number, Running>();
@@ -587,6 +605,26 @@ export class PageWorkers implements PageWorkersLike {
           value = this._seams.cookie?.(id, op, url, arg) ?? null;
         } catch {
           // a jar's throw is no answer the thread can be left without
+        }
+        answer({ id: m.id, value });
+        return;
+      }
+      if ('blob' in m) {
+        // a blob URL of the worker's own origin alone, whatever the thread
+        // names (File API 8.3, "resolve a blob URL"): an opaque origin's, a
+        // data: URL worker's among them, is no other's, and has its own
+        // realm's store and none of its page's
+        let value: { type: string; base64: string } | null = null;
+        if (
+          init.origin !== 'null' &&
+          !/^data:/i.test(init.url) &&
+          blobOrigin(m.blob) === init.origin
+        ) {
+          try {
+            value = this._seams.blob?.(id, m.blob) ?? null;
+          } catch {
+            // a page that cannot answer has no such blob
+          }
         }
         answer({ id: m.id, value });
         return;
@@ -919,7 +957,14 @@ export class PageWorkers implements PageWorkersLike {
     // URL to its scheme fetch before it asks whose it is (4.1, "main fetch")
     if (/^data:/i.test(url)) {
       const read = readDataUrl(url);
-      const source = read ? new TextDecoder().decode(read.bytes) : null;
+      // and what a classic script imports is one only where its type says
+      // so, whatever its scheme (HTML 8.1.5.1, "fetch a classic
+      // worker-imported script"), where the worker's own script is held to
+      // its type over HTTP(S) alone
+      const typed =
+        own || mode === 'cors' || !read || isClassicScriptType(read.type);
+      const source =
+        read && typed ? new TextDecoder().decode(read.bytes) : null;
       return own ? { source, policy: '' } : source;
     }
     try {

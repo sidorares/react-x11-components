@@ -639,6 +639,9 @@ export class ScriptRunner {
               return _options.webgl;
             },
             canvasText: () => _options.handle.canvasText?.() ?? null,
+            // a blob URL this document made, which its workers read as their
+            // own (`blobAt`); asked for their own origin alone
+            blob: (_id, url) => this._blobOf(url),
             get notifications() {
               return _options.notifications;
             },
@@ -889,9 +892,21 @@ export class ScriptRunner {
           keySecrets: this.host.keySecretsOf(),
         }),
         caches: (origin, ask) => this.host.askCaches(origin, ask),
+        blob: (url) => this._blobOf(url),
       },
       parent,
     );
+  }
+
+  /** A blob URL this document's realm made, its type and its bytes, for a
+   *  worker of its origin that reads it (`ownerBlob`); null for none, one
+   *  revoked, or while the document is in the back-forward cache. */
+  private _blobOf(url: string): { type: string; base64: string } | null {
+    if (this._disposed || this.engine.frozen) return null;
+    const base64 = this.engine.call('__blobBytes', [url]);
+    if (typeof base64 !== 'string') return null;
+    const type = this.engine.call('__blobType', [url]);
+    return { type: typeof type === 'string' ? type : '', base64 };
   }
 
   /** The classic script running now, whose `import()`s are its own. */
