@@ -824,6 +824,20 @@ metric(
        <my-field id="f"></my-field>`,
       { scripts: {} },
     );
+    // the parse waits at the script until the engine has loaded and run
+    // it, which on Node 20 takes longer than any fixed wait here did: so
+    // wait for the label and the field's input to be laid out
+    const laidOut = (id: string): boolean => {
+      try {
+        boxOf(el, id);
+        return true;
+      } catch {
+        return false;
+      }
+    };
+    for (let i = 0; i < 250 && !(laidOut('lab') && laidOut('inner')); i += 1) {
+      await act(() => new Promise((r) => setTimeout(r, 20)));
+    }
     await act(() => new Promise((r) => setTimeout(r, 50)));
     const pressOn = async (id: string) => {
       const b = boxOf(el, id);
