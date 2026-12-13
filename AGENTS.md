@@ -6061,6 +6061,13 @@ closes a way out a DOM binding opens by accident:
   non-configurable data property, so no page puts a setter where the host
   writes; and no entry lets a page's exception out, so the host never reads
   a page's object. An op that answered an object would be a way out.
+- **An op is an entry of `DomHost._ops`**, a function of its own that `_opIn`
+  finds by name. It was one `switch` of 514 cases: past the size V8's
+  optimizing compiler takes, it ran in Maglev and compared an op's name with
+  every case before it, some 100 ns a call where the table's lookup is 35.
+  **Anything new adds an entry, never a branch in `_opIn`**, but for a
+  family of ops a module of its own answers, which `_opIn` hands on by
+  prefix before the table, as WebTransport's and WebSocket's are.
 - **The tree changes are `<Html>`'s once a task.** An op marks the host
   dirty; the outermost entry's end refreshes (`settled`), and an op that
   asks the layout anything flushes first, since it has to answer from the
