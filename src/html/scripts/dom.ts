@@ -63402,6 +63402,35 @@ export function installDom(
     );
     define(name, Interface);
   }
+  // a navigator's members are `Navigator`'s attributes and operations, on its
+  // prototype, an attribute's only read (HTML 8.9.1, Web IDL 3.7.6): as own
+  // data properties, `navigator.userAgent = "x"` changed what every script
+  // read after it (WPT's `navigator/007` and `008.worker`). A getter asks it
+  // whose navigator it is called on, as `wakeLock`'s does
+  {
+    const proto = Object.getPrototypeOf(navigator);
+    for (const key of Object.keys(navigator)) {
+      const own = Object.getOwnPropertyDescriptor(navigator, key)!;
+      delete (navigator as Any)[key];
+      if (!('value' in own) || typeof own.value === 'function') {
+        Object.defineProperty(proto, key, { ...own, enumerable: true });
+        continue;
+      }
+      const value = own.value;
+      const get = function (this: Any) {
+        if (!NAVIGATOR_DOCS.has(this)) {
+          throw new TypeError('Illegal invocation');
+        }
+        return value;
+      };
+      Object.defineProperty(get, 'name', { value: `get ${key}` });
+      Object.defineProperty(proto, key, {
+        get,
+        enumerable: true,
+        configurable: true,
+      });
+    }
+  }
   // every member of a `Location` is its own and stays as it is
   // (`[LegacyUnforgeable]`), with `valueOf` and `@@toPrimitive` beside them
   // that no page can put back (HTML 7.2.4, "Location object setup")
@@ -66114,7 +66143,7 @@ export function installDom(
     clockFrom = threadNow - (at - origin);
     (G as Any).performance.timeOrigin = origin;
     // a worker's navigator has no container of the page's
-    delete (navigator as Any).serviceWorker;
+    delete Object.getPrototypeOf(navigator).serviceWorker;
     // and a service worker starts no workers of its own (`Worker` is
     // `[Exposed=(Window,DedicatedWorker,SharedWorker)]`)
     if (service) delete (G as Any).Worker;
@@ -66334,7 +66363,7 @@ export function installDom(
         'oscpu',
         'taintEnabled',
       ]) {
-        delete (navigator as Any)[name];
+        delete was[name];
       }
       placeStorage();
       placeLocks();
