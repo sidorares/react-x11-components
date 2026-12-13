@@ -17161,7 +17161,12 @@ export class HtmlViewNode extends Node {
     const markers = new Set<Element>();
     let generated = false;
     if (!this._animating()) return { reach, generated, markers };
-    const shown = this._viewportInDocument();
+    // what a frame tells the page comes of its frames, so where a page
+    // hears CSS events nothing out of the viewport is skipped, as nothing
+    // that draws nothing is (`_drawsNothing`)
+    const shown = this._props().cssEventsHeard?.()
+      ? null
+      : this._viewportInDocument();
     const first = shown ? this._firstBoxesOf(tree) : null;
     for (const {
       el,
@@ -17191,22 +17196,20 @@ export class HtmlViewNode extends Node {
       if (targets.includes('marker')) markers.add(element);
       // one whose ink is out of the viewport and that hands nothing on
       // changes nothing anyone sees: a hero scrolled past is restyled
-      // again when a scroll brings it back (`restyleScrolled`)
+      // again when a scroll brings it back (`restyleScrolled`). Out, and
+      // not only sharing no area with it: a box of no height in view,
+      // an empty `<div>`, has ink of no area, and taken for one out of
+      // it, no frame sampled it and a transition it ran never ended
       if (shown && !inherits && first) {
         const box = first.get(element);
         if (
           box &&
           box.boundsX !== Infinity &&
           !drawnAtViewport(box) &&
-          !rectWithin(
-            {
-              x: box.boundsX,
-              y: box.boundsY,
-              width: box.boundsWidth,
-              height: box.boundsHeight,
-            },
-            shown,
-          )
+          (box.boundsX > shown.x + shown.width ||
+            box.boundsX + box.boundsWidth < shown.x ||
+            box.boundsY > shown.y + shown.height ||
+            box.boundsY + box.boundsHeight < shown.y)
         ) {
           continue;
         }

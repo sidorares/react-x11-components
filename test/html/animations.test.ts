@@ -430,7 +430,11 @@ async function running(
 }
 
 /** `render`, in a pane 200px tall that scrolls the document. */
-async function inPane(source: string, width = 400) {
+async function inPane(
+  source: string,
+  width = 400,
+  props: Record<string, unknown> = {},
+) {
   const result = await renderX11(
     h(
       'box',
@@ -438,7 +442,7 @@ async function inPane(source: string, width = 400) {
         'data-testname': 'pane',
         style: { width, height: 200, overflow: 'scroll' },
       },
-      h(Html, { source, partial: false, 'data-testname': 'doc' }),
+      h(Html, { source, partial: false, 'data-testname': 'doc', ...props }),
     ),
     FONTS
       ? { width: width + 40, height: 300, fonts: FONTS }
@@ -2838,6 +2842,59 @@ test('a scroll-driven animation whose ink is out of the pane waits until a scrol
   for (let i = 0; i < 3; i += 1) await doc.clock.frame();
   await act();
   assert.notStrictEqual(opacity(), start, 'restyled once it is in the pane');
+});
+
+test('a transition of a box of no height in the pane runs at its frames and ends, and one out of the pane ends where a page hears what it tells', async (t) => {
+  // an empty <div>'s ink has no area, and taken for out of the pane no
+  // frame sampled it: WPT's CSSTransition-currentTime "skipping forwards"
+  // waited for a transitionend that never came
+  const sheet =
+    '<style>body { margin: 0 }' +
+    '#a { height: 0; margin-left: 0; transition: margin-left 160ms linear }' +
+    '.on #a { margin-left: 100px }' +
+    '#tall { height: 2000px }</style>';
+  const start = async (doc: Awaited<ReturnType<typeof running>>) => {
+    const top = findById(doc.el.document, 'top')!;
+    top.attribs.class = 'on';
+    doc.el.touchDocument([
+      {
+        type: 'attributes',
+        target: top,
+        attributeName: 'class',
+        oldValue: null,
+      },
+    ]);
+    await act();
+  };
+  const ended = (doc: Awaited<ReturnType<typeof running>>) =>
+    doc.el
+      .takeCssEvents()
+      .filter((e) => e.type === 'transitionend')
+      .map((e) => e.name);
+  const empty = await running(
+    t,
+    sheet + '<main id="top"><div id="a"></div><div id="tall"></div></main>',
+    400,
+    inPane,
+  );
+  // a length, which the style holds as pixels here
+  const left = () => empty.style('a').marginLeft as number;
+  await start(empty);
+  await empty.at(80);
+  assert.ok(Math.abs(left() - 50) <= 1, `half way: ${left()}`);
+  await empty.at(400);
+  assert.strictEqual(left(), 100);
+  assert.deepStrictEqual(ended(empty), ['margin-left'], 'it ended');
+  cleanup();
+  const away = await running(
+    t,
+    sheet + '<main id="top"><div id="tall"></div><div id="a"></div></main>',
+    400,
+    (source, width) => inPane(source, width, { _cssEventsHeard: () => true }),
+  );
+  await start(away);
+  await away.at(400);
+  assert.deepStrictEqual(ended(away), ['margin-left'], 'it ended unseen');
 });
 
 metric(

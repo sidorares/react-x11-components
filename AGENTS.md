@@ -10031,7 +10031,11 @@ restyles in place up to an eighth of the document, as a viewport restyle
 does (`_makeFrame`): a scroll-driven custom property on a list of 320
 reached every child, and 300 was a rebuild of every box of the page. One
 whose ink is out of the pane and that hands nothing on waits until a
-scroll brings it back.
+scroll brings it back. **Out of the pane, not of no area in it**: an empty
+`<div>`'s ink has none, and taken for out, no frame sampled it and its
+transition never told `transitionend`. And **where a page hears CSS events
+nothing is skipped**, as `_drawsNothing` skips nothing there: its events
+come of its frames.
 
 **An element taken out of the document has no transition and no
 animation left** (`_takenOut`, from the change records a refresh is told,
