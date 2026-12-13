@@ -2837,13 +2837,26 @@ function useDocumentEvents(
   const clipboardKey = (ev: X11KeyboardEvent<DrawnNode>) => {
     if (!onDomEvent || ev.defaultPrevented || ev.composing) return;
     if (embedded.contains(ev.target as DrawnNode)) return;
-    const type = clipboardChord(ev, view.current?.app);
-    const target = type && keyedAt(ev.target as DrawnNode);
-    if (!type || !target) return;
+    const chord = clipboardChord(ev, view.current?.app);
+    const target = chord && keyedAt(ev.target as DrawnNode);
+    if (!chord || !target) return;
+    // a paste as plain text is a paste of the text alone: the page hears
+    // no other type, and inserts what it is handed (WPT's tentative
+    // paste-as-plaintext-data)
+    const plain = chord === 'pasteText';
+    const type = plain ? 'paste' : chord;
     if (type === 'paste' && readClipboard) {
       ev.preventDefault();
       const told = (clipboard: HtmlClipboardData) => {
-        if (view.current) fire('paste', target, { clipboard });
+        if (!view.current) return;
+        const text = clipboard['text/plain'];
+        fire('paste', target, {
+          clipboard: !plain
+            ? clipboard
+            : typeof text === 'string'
+              ? { 'text/plain': text }
+              : {},
+        });
       };
       readClipboard().then(told, () => told({}));
       return;
