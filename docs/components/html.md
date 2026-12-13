@@ -2157,9 +2157,17 @@ them, and to another peer the host can reach.
   where an enforced policy refuses the page's, and its `import()` always is.
   The promise is settled a task after the graph has run: an `AbortError`
   where a module of it did not come, a `SyntaxError` where one did not
-  compile, and resolved whatever its code threw. An `AudioWorkletNode` is
-  made only for a name the worklet's modules registered, and is silent, its
-  `port` a channel's whose other end no processor holds. No processor's
+  compile, and resolved whatever its code threw. A module of a blob URL the
+  page made is read from the page, where the blob's type is a script's.
+  `registerProcessor` checks what Web Audio checks — a name not yet had, a
+  constructor, and `parameterDescriptors` an iterable whose names are its
+  own and whose defaults are in their ranges — and throws the
+  `NotSupportedError`, `InvalidStateError` or `TypeError` it says.
+  An `AudioWorkletNode` is made only for a name the worklet's modules
+  registered, with a parameter for each descriptor, its value
+  `parameterData`'s, and its `processorOptions` cloned as it is made, so
+  shared memory is a `DataCloneError`.
+  It is silent, its `port` a channel's whose other end no processor holds. No processor's
   `process` runs, since nothing renders, and no `paint()` image is drawn,
   which the cascade reads none of; `CSS.layoutWorklet` and
   `CSS.animationWorklet` are not there, as no browser ships them.
@@ -2296,6 +2304,15 @@ dawnWebGPU()` is one, Dawn's own `webgpu` package (an optional peer, 137 MB
   `encodingInfo()` of a recording is unsupported, since nothing records,
   and so is anything with a key system configuration, which is a secure
   context's: `keySystemAccess` is null.
+- **A media element's `remote` finds no device** (Remote Playback API, in
+  `src/html/scripts/dom.ts`): nothing here plays anywhere but here.
+  `watchAvailability()` resolves with an id and tells its callback, a task
+  later, that no device is available; `prompt()` is refused without the
+  user's gesture and finds no device with one; `state` stays
+  `disconnected`.
+  `disableRemotePlayback` refuses all three with an `InvalidStateError`.
+  So a page that shows a cast button only where a device is available shows
+  none, and nothing a page does here reaches a device or the network.
 - **`MediaSource` streams fragmented MP4 of H.264 and AAC, and holds a clip
   of VP9** (`src/html/scripts/mse.ts`, `feeds.ts`, `clips.ts`): a media
   element opens one through its object URL. Where the host's player reads
@@ -3899,6 +3916,14 @@ space.
 Under `white-space: nowrap` it is the specification's, as Chromium has it.
 WPT's `editing/whitespaces/chrome-compat` holds the browsers' sequence, and
 `editing/run` takes either.
+An insertion at a caret, by a key or by `execCommand`, leaves a run of no-break
+spaces around it as it is, where the specification rebalances the whole run
+first.
+A run with a space in it, which may collapse, is made canonical as the
+specification has it.
+Of the halves it leaves, a line break rebalances the line it starts, an image
+or markup put in rebalances the text before it, ending it with a no-break
+space, and a paragraph rebalances neither, as Chromium does and Gecko follows.
 A selection that holds a line or a line break and
 ends in a block inside the one it starts in is deleted with that block left
 whole, the caret at its start, where the specification joins its first line

@@ -405,7 +405,7 @@ import {
   isDoctype,
 } from './ranges.js';
 import type { CharacterData } from './ranges.js';
-import { linkOpener, navigableFor } from './target.js';
+import { linkOpener, linkTarget, navigableFor } from './target.js';
 import { parseWindowFeatures } from '../popups.js';
 import type { HtmlNavigationSource, HtmlPopup, HtmlPopups } from '../popups.js';
 import type { PopupAsk, WindowGroup, windowOps } from './popups.js';
@@ -5012,6 +5012,41 @@ export class DomHost {
     const user = this._transientlyActive() || this.textDirective.user;
     this.textDirective.user = false;
     return { user, initiator: this._origin() };
+  }
+
+  /**
+   * A link followed in a document no view draws yet — a window a page has
+   * just opened, still on its first `about:blank` — which the view would
+   * have handed the host as a press on it (`onLink`): the document's own
+   * navigation to where the link says, under the link's referrer policy
+   * (HTML 4.6.4, "follow the hyperlink"). The window's seams hold it for
+   * the view that mounts (`Popup.seams`). False where a view draws the
+   * document, and said no, or it is no link.
+   *
+   * Only what the realm hands on as its own navigation to another document
+   * is followed here, and the host says so itself, whatever the realm
+   * asked: a `javascript:` URL is no navigation, and runs in the realm
+   * under its policies and Trusted Types (`navigateTo`), a `download` is
+   * a file and no navigation, and a target that is not the window itself
+   * is the realm's to choose a navigable for. Handed to the seam, each
+   * went past what it is held to.
+   */
+  private _followUndrawn(link: Element): boolean {
+    if (this._handle.document) return false;
+    const tag = tagOf(link);
+    if (tag !== 'a' && tag !== 'area') return false;
+    const href = link.attribs.href;
+    if (href === undefined) return false;
+    if (link.attribs.download !== undefined) return false;
+    if (!/^(|_self)$/i.test(linkTarget(link, this.document))) return false;
+    const url = this._resolve(href.trim(), link, true);
+    if (!url || /^javascript:/i.test(url)) return false;
+    const source = this.navigationSource();
+    this._seams.navigate(url, 'here', null, undefined, {
+      ...source,
+      referrerPolicy: linkReferrerPolicy(link) || source.referrerPolicy,
+    });
+    return true;
   }
 
   /** This document as what sends a window somewhere: its origin, and
@@ -13509,7 +13544,8 @@ export class DomHost {
       'activate',
       function (op, a, b, c, d) {
         const node = this._node(a);
-        return node instanceof Element && this._handle.activate(node);
+        if (!(node instanceof Element)) return false;
+        return this._handle.activate(node) || this._followUndrawn(node);
       },
     ],
     [

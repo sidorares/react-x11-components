@@ -149,3 +149,37 @@ test('a run of white space an edit makes canonical is the browsers’ sequence, 
     'a &nbsp;',
   ]);
 });
+
+test('an insertion at a caret leaves a run of no-break spaces as it is, and rebalances only what the browsers rebalance', async () => {
+  const out = await inPage(
+    `function inserted(html, offset, command, value) {
+       host.innerHTML = html;
+       var text = host.firstChild;
+       while (text.nodeType != 3) text = text.firstChild;
+       getSelection().collapse(text, offset);
+       document.execCommand(command, false, value || '');
+       return host.innerHTML;
+     }
+     return [
+       inserted('<div>a&nbsp;&nbsp;&nbsp;&nbsp;b</div>', 3, 'insertParagraph'),
+       inserted('a&nbsp;&nbsp;&nbsp;&nbsp;&nbsp;b', 2, 'insertLineBreak'),
+       inserted('a&nbsp;&nbsp;&nbsp;&nbsp;b', 4, 'insertImage', 'x'),
+       inserted('a&nbsp;&nbsp;&nbsp;&nbsp;b', 3, 'insertHTML', '<i>i</i>'),
+       inserted('<div>abc </div>', 3, 'insertParagraph'),
+       inserted('<div>abc  </div>', 3, 'insertLineBreak'),
+     ];`,
+  );
+  assert.deepEqual(out, [
+    // a split leaves both halves of the run as they are
+    '<div>a&nbsp;&nbsp;</div><div>&nbsp;&nbsp;b</div>',
+    // a line break rebalances the line it starts and not the one it ends
+    'a&nbsp;<br>&nbsp; &nbsp; b',
+    // an element put in rebalances the text before it, ending with a
+    // no-break space, and leaves the text after it
+    'a&nbsp; &nbsp;<img src="x">&nbsp;b',
+    'a&nbsp;&nbsp;<i>i</i>&nbsp;&nbsp;b',
+    // and a space that collapses is taken out as the reference has it
+    '<div>abc</div><div><br></div>',
+    '<div>abc<br><br></div>',
+  ]);
+});

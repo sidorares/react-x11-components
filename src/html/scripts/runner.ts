@@ -57,7 +57,11 @@ import type { MediaEventKind } from '../media.js';
 import type { ResourceAsker, ResourceCors } from '../resources.js';
 import { ScriptEngine } from './engine.js';
 import { DomHost, registerEntries, trustworthy, wholeBytes } from './host.js';
-import { corsSetting, judgeScript } from './script-origin.js';
+import {
+  blobModuleAllowed,
+  corsSetting,
+  judgeScript,
+} from './script-origin.js';
 import type { LoadedScript, ModuleType, ValueModule } from './script-origin.js';
 import type { CspRequest } from '../csp.js';
 import { reportEndpointsOf } from './csp-host.js';
@@ -666,12 +670,25 @@ export class ScriptRunner {
       (blank, address, seams) => new ScriptRunner(blank, address, seams),
     );
     this.host.windows = this._windows;
-    // a worklet's modules, fetched as this document's (`worklet-host.ts`)
-    this.host.workletFetch = (url, destination, credentials) =>
-      this._scriptFrom(url, null, true, 'javascript', null, {
+    // a worklet's modules, fetched as this document's (`worklet-host.ts`),
+    // and one of a blob URL this realm made read from the realm as it is
+    // asked for, since no network has the URL, and only where the blob's
+    // type is a script's, as a module's response has to be
+    this.host.workletFetch = (url, destination, credentials) => {
+      if (url.startsWith('blob:')) {
+        const text = this._blobSource(url);
+        const type = this.engine.call('__blobType', [url]);
+        return Promise.resolve(
+          text !== null && blobModuleAllowed(String(type ?? ''), 'javascript')
+            ? text
+            : null,
+        );
+      }
+      return this._scriptFrom(url, null, true, 'javascript', null, {
         destination,
         credentials,
       }).then((script) => script?.text ?? null);
+    };
     slot?.adopt(this);
     // a window goes by the name it was opened under, and a frame's by its
     // element's, whichever document it shows
