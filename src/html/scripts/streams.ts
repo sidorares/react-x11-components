@@ -32,6 +32,27 @@ export interface StreamsInstall {
   internals: StreamsInternals;
 }
 
+/**
+ * A port a transferred stream's chunks go through (Streams 9.1), as the
+ * realm that installed the streams hands it over: one end of a
+ * `MessageChannel` of its own, which no page holds.
+ */
+export interface CrossRealmPort {
+  /** PackAndPostMessage: `{ type, value }` posted through the port, or what
+   *  serializing it throws. */
+  post(type: string, value: unknown): void;
+  /** The port's message handler and its `messageerror` handler, and its
+   *  message queue enabled. */
+  listen(
+    message: (type: unknown, value: unknown) => void,
+    messageError: () => void,
+  ): void;
+  /** Disentangle the port. */
+  close(): void;
+  /** A `DataCloneError` of the realm. */
+  cloneError(): unknown;
+}
+
 /** The operations other page-realm code makes and drives streams with. */
 export interface StreamsInternals {
   /** Passed as a stream's first argument, the stream is made with no
@@ -125,6 +146,27 @@ export interface StreamsInternals {
   /** An interface's members as Web IDL has them: enumerable, and
    *  `length`s of its operations as the IDL counts them. */
   idl(Interface: unknown): void;
+  isTransformStream(x: unknown): boolean;
+  /** Whether a writer holds a writable stream (IsWritableStreamLocked). */
+  writableLocked(stream: unknown): boolean;
+  /** A transform stream's readable and writable sides. */
+  transformParts(stream: unknown): [unknown, unknown];
+  /** A readable stream's transfer steps past their lock check (6.2.9):
+   *  piped into a writable whose chunks go through `port`. */
+  transferReadable(stream: unknown, port: CrossRealmPort): void;
+  /** A writable stream's transfer steps past their lock check (6.3.11):
+   *  fed by a readable whose chunks come through `port`. */
+  transferWritable(stream: unknown, port: CrossRealmPort): void;
+  /** A readable stream whose chunks come through `port`
+   *  (SetUpCrossRealmTransformReadable): a readable stream's
+   *  transfer-receiving steps. */
+  crossRealmReadable(port: CrossRealmPort): unknown;
+  /** A writable stream whose chunks go through `port`
+   *  (SetUpCrossRealmTransformWritable). */
+  crossRealmWritable(port: CrossRealmPort): unknown;
+  /** A transform stream of a readable and a writable stream, with no
+   *  controller: a transform stream's transfer-receiving steps (6.4.6). */
+  transformOf(readable: unknown, writable: unknown): unknown;
 }
 
 export function installStreams(
@@ -3694,8 +3736,171 @@ export function installStreams(
     return ws;
   };
 
+  // --- Transferable streams (9.1) -------------------------------------------
+  //
+  // A stream a message transfers goes as a port: the sending realm pipes it
+  // through one end of a channel of its own, and the realm that receives
+  // the other end makes a stream over it, each chunk a message along the
+  // channel and each pull one back. The realm hands each end over as a
+  // `CrossRealmPort`; the rest is the standard's.
+
+  /** CrossRealmTransformSendError: an error posted, and what posting it
+   *  throws discarded. */
+  const crossRealmSendError = (port: CrossRealmPort, error: Any): void => {
+    try {
+      port.post('error', error);
+    } catch {
+      // the error could not be posted either: nothing more to tell
+    }
+  };
+  /** PackAndPostMessageHandlingError: what posting threw, posted as an
+   *  error, and handed back; null where it posted. */
+  const postHandlingError = (
+    port: CrossRealmPort,
+    type: string,
+    value: Any,
+  ): { error: Any } | null => {
+    try {
+      port.post(type, value);
+      return null;
+    } catch (error) {
+      crossRealmSendError(port, error);
+      return { error };
+    }
+  };
+  /** SetUpCrossRealmTransformReadable. */
+  const setUpCrossRealmReadable = (port: CrossRealmPort): Any => {
+    let rs: Any;
+    port.listen(
+      (type, value) => {
+        const c = rs.controller;
+        if (type === 'chunk') {
+          defaultControllerEnqueue(c, value);
+        } else if (type === 'close') {
+          defaultControllerClose(c);
+          port.close();
+        } else if (type === 'error') {
+          defaultControllerError(c, value);
+          port.close();
+        }
+      },
+      () => {
+        const error = port.cloneError();
+        crossRealmSendError(port, error);
+        defaultControllerError(rs.controller, error);
+        port.close();
+      },
+    );
+    rs = createReadableStream(
+      noop,
+      () => {
+        try {
+          port.post('pull', undefined);
+        } catch {
+          // a pull of nothing serializes
+        }
+        return resolvedWith();
+      },
+      (reason) => {
+        const failed = postHandlingError(port, 'error', reason);
+        port.close();
+        return failed ? rejectedWith(failed.error) : resolvedWith();
+      },
+      0,
+      () => 1,
+    );
+    return rs;
+  };
+  /** SetUpCrossRealmTransformWritable. */
+  const setUpCrossRealmWritable = (port: CrossRealmPort): Any => {
+    let ws: Any;
+    let backpressure: Deferred | undefined = deferred();
+    const relieve = (): void => {
+      if (!backpressure) return;
+      backpressure.resolve(undefined);
+      backpressure = undefined;
+    };
+    port.listen(
+      (type, value) => {
+        if (type === 'pull') {
+          relieve();
+        } else if (type === 'error') {
+          writableControllerErrorIfNeeded(ws.controller, value);
+          relieve();
+        }
+      },
+      () => {
+        const error = port.cloneError();
+        crossRealmSendError(port, error);
+        writableControllerErrorIfNeeded(ws.controller, error);
+        port.close();
+      },
+    );
+    ws = createWritableStream(
+      noop,
+      (chunk) => {
+        if (!backpressure) backpressure = resolvedDeferred();
+        return react(backpressure.promise, () => {
+          backpressure = deferred();
+          const failed = postHandlingError(port, 'chunk', chunk);
+          if (failed) {
+            port.close();
+            return rejectedWith(failed.error);
+          }
+          return resolvedWith();
+        });
+      },
+      () => {
+        postHandlingError(port, 'close', undefined);
+        port.close();
+        return resolvedWith();
+      },
+      (reason) => {
+        const failed = postHandlingError(port, 'error', reason);
+        port.close();
+        return failed ? rejectedWith(failed.error) : resolvedWith();
+      },
+      1,
+      () => 1,
+    );
+    return ws;
+  };
+
   const internals: StreamsInternals = {
     INTERNAL,
+    isTransformStream: (x) => slotOf(x)?.tag === 'TS',
+    writableLocked: (x) => isWritableLocked(writableOf(x)),
+    transformParts: (x) => {
+      const ts = slotOf(x);
+      return [ts.readable.obj, ts.writable.obj];
+    },
+    transferReadable: (x, port) => {
+      const ws = setUpCrossRealmWritable(port);
+      markHandled(
+        readableStreamPipeTo(readableOf(x), ws, false, false, false, undefined),
+      );
+    },
+    transferWritable: (x, port) => {
+      const rs = setUpCrossRealmReadable(port);
+      markHandled(
+        readableStreamPipeTo(rs, writableOf(x), false, false, false, undefined),
+      );
+    },
+    crossRealmReadable: (port) => setUpCrossRealmReadable(port).obj,
+    crossRealmWritable: (port) => setUpCrossRealmWritable(port).obj,
+    transformOf: (readable, writable) => {
+      const obj = made(TransformStream);
+      own(obj, {
+        tag: 'TS',
+        obj,
+        readable: readableOf(readable),
+        writable: writableOf(writable),
+        backpressure: undefined,
+        backpressureChangePromise: undefined,
+        controller: undefined,
+      });
+      return obj;
+    },
     isReadableStream: (x) => slotOf(x)?.tag === 'RS',
     isWritableStream: (x) => slotOf(x)?.tag === 'WS',
     readable: (start, pull, cancel, hwm, size, into) =>

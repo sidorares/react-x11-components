@@ -20288,6 +20288,12 @@ export function installDom(
       const tracks = listed.filter(isTrack);
       const outs = tracks.map((track) => mediaTransfer.transfer(track));
       const trackWires = tracks.map(() => `${WIRE_REALM}.${++wireSeq}`);
+      // and a stream as its kind, and the ports of a channel of its own
+      const streams = listed.filter(isStream);
+      const streamOuts = streams.map(streamOut);
+      const streamWires = streamOuts.map((out) =>
+        out.ports.map(() => `${WIRE_REALM}.${++wireSeq}`),
+      );
       try {
         global.__message(
           message,
@@ -20299,12 +20305,22 @@ export function installDom(
           outs.map((out) => out.data),
           trackWires,
           (module: Any) => wasmBytes.get(module) ?? null,
+          streams,
+          streamOuts.map((out) => out.kind),
+          streamWires,
         );
       } catch (error) {
         for (const out of outs) out.abort();
+        for (const out of streamOuts) out.abort();
         throw error;
       }
       const across = realmAcross(name);
+      streamOuts.forEach((out, i) => {
+        out.ports.forEach((port, j) => {
+          movePort(port, wireEnd(across, streamWires[i][j]));
+        });
+        out.commit();
+      });
       outs.forEach((out, i) => {
         out.commit();
         movePort(out.port, wireEnd(across, trackWires[i]));
@@ -42864,6 +42880,18 @@ export function installDom(
     });
     const moving: Any[] = [];
     list.forEach((item, i) => {
+      // a stream goes as a port of a channel of its own, and one a reader
+      // or a writer holds is no transferable (Streams 6.2.9, 6.3.11, 6.4.6)
+      if (isStream(item)) {
+        if (transferLocked(item)) {
+          throw new DOMException(
+            `${Object.prototype.toString.call(item).slice(8, -1)} at index ${i} is locked and could not be transferred.`,
+            'DataCloneError',
+          );
+        }
+        moving.push(item);
+        return;
+      }
       const name =
         item instanceof MessagePort
           ? 'Port'
@@ -42889,6 +42917,18 @@ export function installDom(
       }
       moving.push(item);
     });
+    // a transform stream's side listed with it: one of the two would find
+    // the other's pipe holding it (Streams 6.4.6)
+    for (const item of moving) {
+      if (!streamInternals.isTransformStream(item)) continue;
+      const parts = streamInternals.transformParts(item);
+      if (parts.some((part: Any) => moving.includes(part))) {
+        throw new DOMException(
+          'A TransformStream and its own readable or writable side could not be transferred together.',
+          'DataCloneError',
+        );
+      }
+    }
     return moving;
   };
   /** Whether a transferable was given up already: a buffer detached, a
@@ -42909,7 +42949,7 @@ export function installDom(
    *  before, found once it is (HTML 2.7.6, step 7). */
   const stillAttached = (list: Any[]): void => {
     list.forEach((item, i) => {
-      if (isDetached(item)) {
+      if (isDetached(item) || (isStream(item) && transferLocked(item))) {
         throw new DOMException(
           `Value at index ${i} is already detached.`,
           'DataCloneError',
@@ -42946,7 +42986,15 @@ export function installDom(
     // a track is made again here over a port back to where it was, which
     // serves its source once nothing has thrown
     const tracks = new Map<Any, Any>();
+    // a stream is made again here over the far end of a channel its near
+    // end is piped through, once nothing has thrown
+    const streams = new Map<Any, StreamOut>();
     const moved = moving.map((item) => {
+      if (isStream(item)) {
+        const out = streamOut(item);
+        streams.set(item, out);
+        return streamIn(out.kind, out.ports);
+      }
       if (item instanceof MessagePort) return madePort();
       if (item instanceof OffscreenCanvas) return new OffscreenCanvas(0, 0);
       if (isTrack(item)) {
@@ -42968,10 +43016,13 @@ export function installDom(
       stillAttached(list);
     } catch (error) {
       for (const out of tracks.values()) out.abort();
+      for (const out of streams.values()) out.abort();
       throw error;
     }
     moving.forEach((item, i) => {
-      if (item instanceof MessagePort) {
+      if (streams.has(item)) {
+        streams.get(item)!.commit();
+      } else if (item instanceof MessagePort) {
         moved[i]._waiting.push(...movePort(item, moved[i]));
       } else if (item instanceof OffscreenCanvas) {
         moveOffscreen(item, moved[i]);
@@ -43036,8 +43087,11 @@ export function installDom(
     try {
       made = deserializeWith(str(wrapper.d), across);
     } catch {
-      // what could not be made again is the port's `messageerror`
-      if (to instanceof MessagePort && !to._closed) {
+      // what could not be made again is the port's `messageerror`, or the
+      // transferred stream's it carries
+      if (to._crossError && !to._closed) {
+        to._crossError();
+      } else if (to instanceof MessagePort && !to._closed) {
         const ev = new MessageEvent('messageerror', {});
         ev.isTrusted = true;
         dispatch(to, ev);
@@ -43232,6 +43286,20 @@ export function installDom(
       wireOf.set(out.port, wire);
       trackWires.push(wire);
     }
+    // a stream crosses as its kind and the ports it goes as, whose wires
+    // are listed apart as a track's are: no message event lists them
+    const streamsOut = new Map<Any, { out: StreamOut; wires: string[] }>();
+    for (const item of moving) {
+      if (!isStream(item) || !transfer) continue;
+      const out = streamOut(item);
+      const wires = out.ports.map((port) => {
+        const wire = `${WIRE_REALM}.${++wireSeq}`;
+        wireOf.set(port, wire);
+        trackWires.push(wire);
+        return wire;
+      });
+      streamsOut.set(item, { out, wires });
+    }
     /** The token each canvas the value holds crossed with. */
     const tokens = new Map<Any, string>();
     const bytesOf = (b: Uint8Array): string => base64OfBytes(b);
@@ -43301,6 +43369,10 @@ export function installDom(
       }
       const wire = wireOf.get(v);
       if (wire !== undefined) return { i: index, t: 'Q', w: wire };
+      const stream = streamsOut.get(v);
+      if (stream) {
+        return { i: index, t: 'W', k: stream.out.kind, w: stream.wires };
+      }
       const track = trackOut.get(v);
       if (track) {
         return {
@@ -43479,6 +43551,7 @@ export function installDom(
       body = walk(value);
     } catch (error) {
       for (const out of trackOut.values()) out.abort();
+      for (const { out } of streamsOut.values()) out.abort();
       throw error;
     }
     for (const out of trackOut.values()) out.commit();
@@ -43511,6 +43584,9 @@ export function installDom(
         for (const [data, ports] of queued) end._deliver(data, ports);
       });
     }
+    // and each stream is piped through the near end of its channel, whose
+    // far end is a wire's now
+    for (const { out } of streamsOut.values()) out.commit();
     const exposed = [...wireOf.values()].filter((w) => !trackWires.includes(w));
     return JSON.stringify(
       trackWires.length
@@ -43587,6 +43663,15 @@ export function installDom(
           // a port the message transferred, made as the message arrived
           out = byWire.get(str(v.w)) ?? null;
           break;
+        case 'W': {
+          // a stream it transferred, made here over the ports it went as
+          const ports = (Array.isArray(v.w) ? v.w : []).map((w: Any) =>
+            byWire.get(str(w)),
+          );
+          out =
+            ports.length && ports.every(Boolean) ? streamIn(v.k, ports) : null;
+          break;
+        }
         case 'L':
           // a blob the host keeps, read from there as it is asked for
           if (typeof v.h === 'string') {
@@ -43936,6 +44021,129 @@ export function installDom(
       this.port2._other = this.port1;
     }
   }
+  /** Two ports of this realm's, entangled, which no page holds. */
+  const portPair = (): [Any, Any] => {
+    const near = madePort();
+    const far = madePort();
+    near._other = far;
+    far._other = near;
+    return [near, far];
+  };
+  /** A message through a port of this realm's own (HTML 9.4.4, "message
+   *  port post message steps"), with nothing transferred, and none of the
+   *  page's methods asked: what a transferred stream's chunks go as. */
+  const portPost = (port: Any, message: Any): void => {
+    const other = port._other;
+    const { data, moved } = cloneMoving(message, []);
+    if (port._closed || !other || other._closed) return;
+    if (port._owner && !activeToTheTop(port._owner)) return;
+    if (!(other instanceof MessagePort)) {
+      other._deliver(data, moved);
+      return;
+    }
+    setTimer(() => other._deliver(data, moved), 0, [], false);
+  };
+  /**
+   * A port of this realm's as a transferred stream's chunks go through it
+   * (Streams 9.1): what arrives is told to the stream, not dispatched as an
+   * event (`_tell`), and what could not be made again here is the stream's
+   * (`_crossError`, which `wireMessage` asks first).
+   */
+  const crossPort = (port: Any): Any => ({
+    post: (type: string, value: Any) => portPost(port, { type, value }),
+    listen: (message: (type: Any, value: Any) => void, error: () => void) => {
+      port._tell = (data: Any) => {
+        const object = data !== null && typeof data === 'object';
+        message(
+          object ? data.type : undefined,
+          object ? data.value : undefined,
+        );
+      };
+      port._crossError = error;
+      port.start();
+    },
+    close: () => port.close(),
+    cloneError: () =>
+      new DOMException(
+        'The message could not be deserialized.',
+        'DataCloneError',
+      ),
+  });
+  /** Whether a value is one of this realm's streams, which a message may
+   *  transfer (Streams 6.2.9, 6.3.11, 6.4.6). */
+  const isStream = (item: Any): boolean =>
+    streamInternals.isReadableStream(item) ||
+    streamInternals.isWritableStream(item) ||
+    streamInternals.isTransformStream(item);
+  /** Whether a stream is locked, which none that a message transfers may
+   *  be: a transform stream's either side. */
+  const transferLocked = (item: Any): boolean => {
+    const SI = streamInternals;
+    if (SI.isReadableStream(item)) return SI.locked(item);
+    if (SI.isWritableStream(item)) return SI.writableLocked(item);
+    const [readable, writable] = SI.transformParts(item);
+    return SI.locked(readable) || SI.writableLocked(writable);
+  };
+  /**
+   * A stream a message transfers, as it goes (Streams 6.2.9, 6.3.11,
+   * 6.4.6, "transfer steps"): `kind` R, W or T, and the ports it goes as,
+   * each the far end of a new channel — one, or a transform stream's
+   * readable's and writable's. Its near end takes the stream's chunks once
+   * the message is serialized (`commit`), or both are closed where it was
+   * not (`abort`).
+   */
+  interface StreamOut {
+    kind: 'R' | 'W' | 'T';
+    ports: Any[];
+    commit(): void;
+    abort(): void;
+  }
+  const streamOut = (stream: Any): StreamOut => {
+    const SI = streamInternals;
+    const kind = SI.isReadableStream(stream)
+      ? 'R'
+      : SI.isWritableStream(stream)
+        ? 'W'
+        : 'T';
+    const parts: Array<[string, Any]> =
+      kind === 'T'
+        ? (() => {
+            const [readable, writable] = SI.transformParts(stream);
+            return [
+              ['R', readable],
+              ['W', writable],
+            ] as Array<[string, Any]>;
+          })()
+        : [[kind, stream]];
+    const pairs = parts.map(([part, of]) => ({ part, of, ends: portPair() }));
+    return {
+      kind,
+      ports: pairs.map((p) => p.ends[1]),
+      commit: () => {
+        for (const p of pairs) {
+          if (p.part === 'R') SI.transferReadable(p.of, crossPort(p.ends[0]));
+          else SI.transferWritable(p.of, crossPort(p.ends[0]));
+        }
+      },
+      abort: () => {
+        for (const p of pairs) {
+          p.ends[0].close();
+          p.ends[1].close();
+        }
+      },
+    };
+  };
+  /** A stream made here of the ports another went as (Streams 6.2.9,
+   *  6.3.11, 6.4.6, "transfer-receiving steps"). */
+  const streamIn = (kind: Any, ports: Any[]): Any => {
+    const SI = streamInternals;
+    if (kind === 'R') return SI.crossRealmReadable(crossPort(ports[0]));
+    if (kind === 'W') return SI.crossRealmWritable(crossPort(ports[0]));
+    return SI.transformOf(
+      SI.crossRealmReadable(crossPort(ports[0])),
+      SI.crossRealmWritable(crossPort(ports[1])),
+    );
+  };
   // what could not be made again here (HTML 9.4.5): a track from another
   // agent cluster, say. Unlike `onmessage`, setting it starts nothing
   handlerProperty(MessagePort.prototype, 'messageerror');
@@ -65587,9 +65795,29 @@ export function installDom(
       trackData?: Any,
       trackWires?: Any,
       wasmOf?: Any,
+      streams?: Any,
+      streamKinds?: Any,
+      streamWires?: Any,
     ) => {
       const across = realmAcross(Number(from));
       const seen = new Map<Any, Any>();
+      // a stream it transfers, made here over ports at the end of the wires
+      // the channel it is piped through goes on along
+      if (
+        Array.isArray(streams) &&
+        Array.isArray(streamKinds) &&
+        Array.isArray(streamWires)
+      ) {
+        streams.forEach((foreign: Any, i: number) => {
+          const ports = (streamWires[i] as Any[]).map((wire: Any) => {
+            const port = madePort();
+            port._other = wireEnd(across, str(wire));
+            port._other._other = port;
+            return port;
+          });
+          seen.set(foreign, streamIn(streamKinds[i], ports));
+        });
+      }
       const ports: Any[] = [];
       if (Array.isArray(moving) && Array.isArray(named)) {
         moving.forEach((foreign: Any, i: number) => {
