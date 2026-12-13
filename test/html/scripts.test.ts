@@ -3996,6 +3996,42 @@ test('navigator.platform is the one the user agent names, in a worker as on the 
   );
 });
 
+test("a navigator's members are its interface's, read and not written, on the page, in a frame's window and in a worker", async () => {
+  // WPT's navigator/007 and 008.worker: as own data properties, an
+  // assignment changed what every script read after it
+  const probe =
+    'var was = navigator.userAgent; navigator.userAgent = "x"; navigator.onLine = 7;' +
+    'var threw = (function () { "use strict"; try { navigator.language = "x"; return "no"; } catch (e) { return e.name; } })();' +
+    // the interface's prototype is the window's Navigator's, or what a
+    // WorkerNavigator inherits from
+    'var proto = Object.getPrototypeOf(navigator);' +
+    'while (proto && !Object.prototype.hasOwnProperty.call(proto, "userAgent")) proto = Object.getPrototypeOf(proto);' +
+    'var illegal = (function () { try { return proto.userAgent; } catch (e) { return e.name; } })();' +
+    'var report = [navigator.userAgent === was, navigator.onLine, threw, Object.keys(navigator).length,' +
+    '  !!proto, illegal, typeof navigator.javaEnabled].join(" ");';
+  const doc = await hosted(
+    '<p id="out"></p><iframe id="f"></iframe><script>' +
+      probe +
+      'var got = ["page " + report];' +
+      'var fw = document.getElementById("f").contentWindow;' +
+      'fw.navigator.platform = "y";' +
+      'got.push("frame " + (fw.navigator.platform === navigator.platform) + " " + Object.keys(fw.navigator).length);' +
+      `var w = new Worker(URL.createObjectURL(new Blob([${JSON.stringify(`${probe} postMessage(report);`)}], { type: "application/javascript" })));` +
+      'w.onmessage = function (e) { got.push("worker " + e.data);' +
+      '  document.getElementById("out").textContent = got.join("|"); };' +
+      '</script>',
+  );
+  assert.deepEqual(
+    (await settled(doc, 'out', (t) => t !== '', 15000)).split('|'),
+    [
+      'page true true TypeError 0 true TypeError function',
+      'frame true 0',
+      'worker true true TypeError 0 true TypeError function',
+    ],
+    doc.logs.join('\n'),
+  );
+});
+
 test('a worker’s global has its own interfaces: a WorkerLocation, a WorkerNavigator, and a self no script replaces', async () => {
   const src =
     'var r = [location instanceof WorkerLocation, String(location) === location.href,' +
