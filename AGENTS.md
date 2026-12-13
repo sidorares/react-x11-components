@@ -7889,6 +7889,19 @@ with `respond(0)` after `close()`, or the reader waits for ever
 it after a change, through `scripts/conformance/testharness.tsx` and a
 list.
 
+**A stream a message transfers goes as the ports of a channel of its own**
+(Streams 9.1, `streamOut` and `streamIn` in `dom.ts`, the cross-realm
+transforms in `streams.ts`): the sending realm pipes it through the near
+end, once the message is serialized, and the far end crosses as any port
+does — made again in this realm by `cloneMoving`, handed to a linked realm
+by `deliverInto`, a wire across a thread or an origin by `serializeClone` —
+listed apart (`q`), as a track's port is, since no message event lists it.
+The ports are this realm's, which no page holds, and are driven past the
+page's methods: a chunk is posted by `portPost` and heard by the port's own
+`_tell`, never an event. So **a new way a message crosses carries a
+stream's ports where it carries a port's**, or a stream posted that way is
+a `DataCloneError`.
+
 - **A page's `CryptoKey` is a sealed string, and that string is the whole
   of the key** (`webcrypto.ts` in the page, `subtle.ts` on the host,
   docs/prd-webcrypto.md). The specification's split is the line between the
@@ -13979,6 +13992,21 @@ release behaviour in the config file.
 
 `bump-minor-pre-major` is what keeps a `feat:` bumping the minor instead of
 jumping to 1.0.0. Stay in 0.x until the API has actually been used.
+
+**The publish checks out the commit release-please tagged, not the one that
+started the run** (`steps.release.outputs.sha`), and refuses to publish a
+`package.json` whose version is not the release's. The two commits differ
+when a release PR is merged while the run for the push before it is still
+going: that run finds the PR merged and makes the release, and its own commit
+carries the old version. v0.62.0 went that way — its run built 0.61.0, npm
+refused it, and the release commit's run found the release made and skipped
+the publish, so a tag stood on GitHub with no package behind it. A release
+left so is published from its tag by hand, through the same workflow, so
+trusted publishing still applies:
+
+```bash
+gh workflow run release-please.yml -f tag=v0.62.0
+```
 
 Two one-time setup steps, neither of which the workflow can do:
 

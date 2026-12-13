@@ -27,6 +27,10 @@ export interface CanvasTextHost {
   fonts(): FontsLike | null;
   cascade(): Cascade | null;
   styleOf(element: Element): ComputedStyle | null;
+  /** Brings the styles up to date, as a page's read of a style does: a
+   *  `font` is read against the canvas's style and the root's as they are
+   *  now, not as the last build left them. */
+  styled?(): void;
   readonly webFonts: WebFonts;
   /** Where the faces are not the document's, the set families are read
    *  through: a worker's (`forWorker`). */
@@ -187,8 +191,14 @@ export class CanvasText {
   font(value: string, element: Element | null): CanvasFont | null {
     const cascade = this._host.cascade();
     if (!cascade) return null;
+    if (element) this._host.styled?.();
     const parent = element ? this._host.styleOf(element) : null;
-    const style = cascade.canvasFont(value, parent, this._host.families);
+    // the root element's, which `rem` and `rlh` are of, whatever the
+    // cascade last styled
+    let top = element;
+    while (top?.parent instanceof Element) top = top.parent;
+    const root = parent && top ? this._host.styleOf(top) : null;
+    const style = cascade.canvasFont(value, parent, this._host.families, root);
     if (!style) return null;
     return { text: canvasFontText(style), size: style.fontSize };
   }

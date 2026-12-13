@@ -8175,9 +8175,17 @@ containing block is outside — and one whose `overflow` scrolls is a scroll
 container (see [Scroll containers](#scroll-containers)).
 `clip` clips as `hidden` does and makes no scroll container, so it makes no
 formatting context and leaves a flex or grid item its automatic minimum;
-beside a value that scrolls, a `visible` axis is `auto` and a `clip` one
-`hidden`, though an anonymous scroll or view timeline still takes it for an
-axis the box does not scroll along.
+beside a value that scrolls, a `visible` axis is `auto`.
+A `clip` axis beside one that scrolls makes a single-axis scroll container
+(CSS Overflow 4, 3.1), as Chrome has it: `getComputedStyle` reads `clip`
+there, and nothing scrolls it on that axis — a script's `scrollTo` or
+`scrollTop`, `scrollIntoView`, the wheel and the keys — though `scrollHeight`
+still reaches its content.
+A sticky box in one sticks to the scroller outside it on that axis, the
+viewport where there is none, so a wide table's header in an `overflow-x:
+auto; overflow-y: clip` wrapper holds to the top of the page.
+An anonymous scroll or view timeline, and a snap area, take the scroller
+outside it there too.
 `clip` on one axis cuts only that one.
 `overlay`, the legacy name, is `auto`.
 `overflow-inline` and `overflow-block` are `overflow-x` and `overflow-y` by
@@ -12871,10 +12879,10 @@ a vertical line or one measured for its width.
 5's named features.**
 `anchor-position-follows-transforms` is true: an anchor drawn through a
 transform is placed against as it is drawn.
-`single-axis-scroll-container` is false, where Chrome answers true: a `clip`
-beside an axis that scrolls is `hidden` to the layout here.
+`single-axis-scroll-container` is true: a `clip` beside an axis that scrolls
+scrolls nothing on that axis, as `overflow` says above.
 `gamut-mapping` is true, where Chrome answers false: a colour outside the
-gamut it is drawn in is mapped into it, as below.
+gamut it is drawn in is mapped into it, as the colours above say.
 A name is read in any case, as Chrome reads it, and anything that is not one
 identifier is false.
 

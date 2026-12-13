@@ -9684,12 +9684,16 @@ export class Cascade {
    * and in CSS pixels, since a context has no scale of the display's. Null
    * for what is no font, which the context ignores: a CSS-wide keyword too,
    * and a `var()`, which only a style has. `families` are the faces it is
-   * set in where they are not the document's: a worker's.
+   * set in where they are not the document's: a worker's. `root` is the
+   * root element's style, which `rem` and `rlh` are of; and `lh` is the
+   * canvas's own line height, as a font size's is its parent's (CSS Values
+   * 4, 6.1.1), in CSS pixels as everything here is.
    */
   canvasFont(
     value: string,
     parent: ComputedStyle | null,
     families?: FontFamilies,
+    rootStyle?: ComputedStyle | null,
   ): ComputedStyle | null {
     if (!fontQuery(value) || /var\(/i.test(value)) return null;
     const unit = parent ? this.scale * parent.effectiveZoom : 1;
@@ -9697,11 +9701,15 @@ export class Cascade {
       ...(parent ?? this.initial),
       fontSize: parent ? parent.fontSize / unit : 10,
     };
-    const root = this._root ?? this.initial;
+    const root = rootStyle ?? this._root ?? this.initial;
+    const rootUnit = this.scale * root.effectiveZoom;
     const style = inherit(above, this.initial);
     applyDeclaration(style, above, 'font', value, {
       em: above.fontSize,
-      rem: root.fontSize / (this.scale * root.effectiveZoom),
+      rem: root.fontSize / rootUnit,
+      lh: () =>
+        parent ? this._lineHeightOf(parent) / unit : above.fontSize * 1.2,
+      rlh: () => this._lineHeightOf(root) / rootUnit,
       vw: this.viewportWidth / this.scale,
       vh: this.viewportHeight / this.scale,
       scale: 1,
