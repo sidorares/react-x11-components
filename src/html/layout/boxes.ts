@@ -1104,6 +1104,33 @@ export const DRAWING_SCALE = new WeakMap<Box, number>();
  *  when the host is asked for them. */
 export const GENERATED_FROM = new WeakMap<Box, Element>();
 
+/**
+ * A scroll container's `::scroll-marker-group`, by the scroller's box
+ * (`_scrollMarkers`). The group is the scroller's sibling and holds a marker
+ * of each element in the scroller, so a build of something in the scroller
+ * leaves it as it was: such a build is widened to the scroller
+ * (`insideMarkerScroller`), whose build makes the group again.
+ */
+const MARKER_GROUPS = new WeakMap<Box, Box>();
+/** Whether any build has made a `::scroll-marker-group`, which nearly no
+ *  document has: what keeps `insideMarkerScroller` from walking up. */
+let markerGroupsMade = false;
+
+/** Whether `el` is in a scroll container that has a `::scroll-marker-group`
+ *  (`MARKER_GROUPS`), as a build of it would leave the group's markers as
+ *  they were. */
+function insideMarkerScroller(
+  el: Element,
+  firstBoxes: ReadonlyMap<Element, Box>,
+): boolean {
+  if (!markerGroupsMade) return false;
+  for (let at = flatParentOf(el); at; at = flatParentOf(at)) {
+    const box = firstBoxes.get(at);
+    if (box && MARKER_GROUPS.has(box)) return true;
+  }
+  return false;
+}
+
 /** The elements a build has given a `::before` or an `::after`, whatever
  *  anonymous box the fix-up put it in, or a `display: contents` left it
  *  with no box of its element's to be found under. */
@@ -3340,7 +3367,11 @@ function tailRoot(
       !inLightTree(holder) ||
       holdsShadow(holder) ||
       flatChildrenOf(holder) !== holder.children ||
-      TAILS_REFUSED.has(tagOf(holder))
+      TAILS_REFUSED.has(tagOf(holder)) ||
+      // a tail of a scroller, or of what is in one, leaves its marker
+      // group as it was
+      MARKER_GROUPS.has(box) ||
+      insideMarkerScroller(holder, firstBoxes)
     ) {
       return null;
     }
@@ -3358,8 +3389,21 @@ function tailRoot(
   const before = kids[from - 1];
   const after = isElement(before) ? firstBoxes.get(before) : undefined;
   if (!after || !endsLine(after, before as Element, box)) return null;
-  const index = box.children.indexOf(after);
+  let index = box.children.indexOf(after);
   if (index < 0) return null;
+  // and the boxes it makes beside itself, its `::scroll-button()`s and a
+  // `::scroll-marker-group` placed after it, which are the element's and
+  // no part of the tail: built from the next node on, the tail makes none
+  // of them again, and a script's read in the middle of the parse left a
+  // carousel with no markers
+  while (
+    index + 1 < box.children.length &&
+    GENERATED_FROM.get(box.children[index + 1]) === before &&
+    (box.children[index + 1].pseudo === 'scroll-button' ||
+      box.children[index + 1].pseudo === 'scroll-marker-group')
+  ) {
+    index += 1;
+  }
   const ran = items ? 0 : ranBefore(after, box);
   if (ran < 0) return null;
   // where only floats and boxes out of the flow came before, whether they
@@ -3527,6 +3571,7 @@ export function canRebuild(
   if (box.outOfFlow && !placedApart(box, parent)) return false;
   if (box.style.overlay === 'auto') return false;
   if (parent.kind !== 'block' && parent.kind !== 'flex') return false;
+  if (insideMarkerScroller(el, firstBoxes)) return false;
   const tag = tagOf(el);
   return tag !== 'html' && tag !== 'body';
 }
@@ -5719,6 +5764,8 @@ class Builder {
     const group = new Box(boxKindFor(groupStyle.display), null, groupStyle);
     group.pseudo = 'scroll-marker-group';
     GENERATED_FROM.set(group, el);
+    MARKER_GROUPS.set(box, group);
+    markerGroupsMade = true;
     if (namesImages(groupStyle)) this._backgrounds.push(group);
     const visit = (at: Element): void => {
       for (const child of at.children) {

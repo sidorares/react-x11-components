@@ -26398,12 +26398,28 @@ function triggerDefiners(tree: BoxTree): TriggerDefiner[] {
   return out;
 }
 
+/** Each list of definers by its elements, for `triggerFor`. */
+const DEFINERS_BY_ELEMENT = new WeakMap<
+  readonly TriggerDefiner[],
+  Map<Element, TriggerDefiner>
+>();
+
 /**
- * The element whose trigger of `name` an animation of `el`'s hears: the
- * last in the document's order to define one that `el` can see — every
- * one, but one defined inside an element whose `trigger-scope` names it
- * (or is `all`), which only what that element holds sees (CSS Animation
- * Triggers 1). Undefined for none.
+ * The element whose trigger of `name` an animation of `el`'s hears: `el`
+ * itself or the nearest element around it in the flat tree that defines
+ * one, as Chrome finds it, short of an element whose `trigger-scope` names
+ * it (or is `all`), past which what `el` is in sees nothing; else the last
+ * in the document's order to define one that `el` can see — every one, but
+ * one defined inside such a scope, which only what that element holds sees
+ * (CSS Animation Triggers 1). Undefined for none.
+ *
+ * Animation Triggers 1 has same-named triggers attach to one instance,
+ * which any of them activates for every animation that hears the name;
+ * Chrome lets a card that defines `--t` and animates on it hear its own,
+ * and the cards of a page, each `timeline-trigger: --t view()` with
+ * `animation-trigger: --t`, play one at a time as each comes into view.
+ * Read off Chrome 158 in a few documents: an element that defines the name
+ * and one under it hear that one, and anything else the last.
  */
 function triggerFor(
   tree: BoxTree,
@@ -26415,9 +26431,21 @@ function triggerFor(
     const scope = tree.styles.get(at)?.style.triggerScope;
     return scope === 'all' || (Array.isArray(scope) && scope.includes(name));
   };
+  const defines = (definer: TriggerDefiner) =>
+    definer.triggers.some((t) => t.name === name);
+  let byElement = DEFINERS_BY_ELEMENT.get(definers);
+  if (!byElement) {
+    byElement = new Map(definers.map((d) => [d.el, d]));
+    DEFINERS_BY_ELEMENT.set(definers, byElement);
+  }
+  for (let at: Element | null = el; at; at = flatParentOf(at)) {
+    const definer = byElement.get(at);
+    if (definer && defines(definer)) return definer;
+    if (scopes(at)) break;
+  }
   let found: TriggerDefiner | undefined;
   for (const definer of definers) {
-    if (!definer.triggers.some((t) => t.name === name)) continue;
+    if (!defines(definer)) continue;
     let scope: Element | null = null;
     for (let at: Element | null = definer.el; at; at = flatParentOf(at)) {
       if (scopes(at)) {

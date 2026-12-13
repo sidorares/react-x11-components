@@ -5529,6 +5529,38 @@ test('a triggered animation waits at its start, plays forwards as its subject co
   assert.strictEqual(doc.opacity('card'), 0.5);
 });
 
+test('an animation hears the trigger its own element, or the nearest around it, defines before the last one of the name, as Chrome does', async (t) => {
+  // each card defines `--t` and animates on it, CSS Wrapped 2026's pattern:
+  // the one in view at load plays, and the one below waits for its own
+  const doc = await triggering(
+    t,
+    '.card{height:20px;timeline-trigger:--t view() contain;' +
+      'animation:fade 160ms linear both;' +
+      'animation-trigger:--t play-forwards play-backwards}' +
+      '#holder{timeline-trigger:--t view() contain}' +
+      '.anim{height:10px;animation:fade 160ms linear both;' +
+      'animation-trigger:--t play-forwards play-backwards}',
+    '<div class="card" id="top"></div>' +
+      // in view, under the holder's trigger: hears it, not the last card's
+      '<div id="holder"><div class="anim" id="under"></div></div>' +
+      // hears the last of the name, the card below, out of view
+      '<div class="anim" id="loose"></div>' +
+      '<div style="height:300px"></div><div class="card" id="bottom"></div>' +
+      '<div style="height:300px"></div>',
+  );
+  await doc.frames(25);
+  assert.strictEqual(doc.opacity('top'), 1, 'in view at load: played');
+  assert.strictEqual(doc.opacity('under'), 1, "its holder's trigger");
+  assert.strictEqual(doc.opacity('bottom'), 0, 'out of view: waits');
+  assert.strictEqual(doc.opacity('loose'), 0, "the last card's trigger");
+  // the bottom card comes into view, and the top one leaves
+  await doc.scroll(300);
+  await doc.frames(25);
+  assert.strictEqual(doc.opacity('bottom'), 1);
+  assert.strictEqual(doc.opacity('loose'), 1);
+  assert.strictEqual(doc.opacity('top'), 0);
+});
+
 test('a trigger pauses what it plays, and an animation hears the trigger its scope lets it see', async (t) => {
   const doc = await triggering(
     t,
