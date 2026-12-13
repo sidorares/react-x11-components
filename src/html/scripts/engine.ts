@@ -59,6 +59,7 @@ import { installDataChannels } from './datachannel.js';
 import { installMediaStreams } from './mediastream.js';
 import { installWebAudio } from './webaudio.js';
 import { installMse } from './mse.js';
+import { installEme } from './eme.js';
 import { installRaster } from './raster.js';
 import { installBase64 } from './base64.js';
 import { installMath } from './math.js';
@@ -466,6 +467,7 @@ const INSTALL = `(function () {
   const rtcTransports = (${installRtcTransports.toString()});
   const webaudio = (${installWebAudio.toString()});
   const mse = (${installMse.toString()});
+  const eme = (${installEme.toString()});
   const geometry = (${installGeometry.toString()});
   const svgDom = (${installSvgDom.toString()});
   const webcrypto = (${installWebCrypto.toString()});
@@ -499,7 +501,7 @@ const INSTALL = `(function () {
   delete globalThis.__bridge;
   delete globalThis.__named;
   delete globalThis.__worker;
-  install(bridge, webgl, raster, streams, transport, socket, media, channels, webrtc, rtcTransports, webaudio, mse, geometry, svgDom, webcrypto, transfers, clipboards, notifying, windowing, serviceWorkers, cacheStorage, uiEvents, pointers, editing, encoded, textTracks, csp, smil, storageManager, pathData, worklets, trustedTypes, sanitizer, resourceTiming, webgpu, idbKeys, webcodecs, webcodecsCodecs, mediaCapabilities, named, worker, stackNatives);
+  install(bridge, webgl, raster, streams, transport, socket, media, channels, webrtc, rtcTransports, webaudio, mse, eme, geometry, svgDom, webcrypto, transfers, clipboards, notifying, windowing, serviceWorkers, cacheStorage, uiEvents, pointers, editing, encoded, textTracks, csp, smil, storageManager, pathData, worklets, trustedTypes, sanitizer, resourceTiming, webgpu, idbKeys, webcodecs, webcodecsCodecs, mediaCapabilities, named, worker, stackNatives);
 })()`;
 
 /**

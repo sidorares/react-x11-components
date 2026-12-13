@@ -8364,6 +8364,19 @@ connection meets that first.
   kept apart from the blobs' (`mediaSourceUrls`), since a `fetch` finds
   nothing behind one, and an element goes through the load algorithm for one
   with no network, or a page waits for a `sourceopen` that never comes.
+- **Encrypted media is Clear Key's, and nothing in it decrypts yet**
+  (`eme.ts`). `requestMediaKeySystemAccess` takes `org.w3.clearkey` alone,
+  every other key system a `NotSupportedError`: a DRM system's module is a
+  platform's, signed, and none is here. Three things are load-bearing.
+  **Nothing it keeps outlives the document**: `persistentState: "required"`,
+  `distinctiveIdentifier: "required"` and a `persistent-license` session are
+  refused, so `load()` always fails. **A configuration is supported where a
+  media element plays its container** (`canPlayType`), and only for the
+  codecs Clear Key decrypts in it, so a host with no player supports none.
+  And **a licence is held by its session and handed to no player**: what is
+  played is opened by URL, so encrypted media plays with a key as it plays
+  without one, and the playback tests WPT's runner passes pass on its fake
+  player. Anything that hands a key to a player says so here first.
 - **A feed is a playlist that only grows, and what AVFoundation does with
   one decided its shape** (`feeds.ts`, `fmp4.ts`, `loopback.ts`, each found
   by playing a playlist to it, docs/components/html.md). The host keeps a
