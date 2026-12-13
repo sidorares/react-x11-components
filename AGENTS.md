@@ -5335,6 +5335,9 @@ key's route.
 An arrow up or down in a number field is the realm's alone (`numberStepKey`),
 since core's field steps nothing: the value `stepUp()` or `stepDown()` comes to,
 told as a `beforeinput`, then set, then an `input` and a `change`.
+A text field's keys are its own, a `contenteditable` on it or around it
+whatever (`editForKey`): taken for an editing host's, they were put in the
+field as children, where every engine's widget edits its value.
 
 **`execCommand` is the editing specification's reference implementation,
 ported, and it asks the page nothing the page could see** (`scripts/editing.ts`,

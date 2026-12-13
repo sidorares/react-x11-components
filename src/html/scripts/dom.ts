@@ -61179,6 +61179,15 @@ export function installDom(
   const editForKey = (target: Any, e: Any): boolean => {
     const key = String(e.key ?? '');
     const chord = e.ctrlKey || e.metaKey;
+    // a text field's keys are its own, a `contenteditable` on it or around
+    // it whatever: its widget edits its value, as every engine's does (WPT's
+    // tentative input-in-text-control-which-is-also-editing-host)
+    if (
+      target?.localName === 'textarea' ||
+      (target?.localName === 'input' && selects(target))
+    ) {
+      return false;
+    }
     const host = editingHostOf(target);
     if (!host) return false;
     const undoing = historyChord(e);
