@@ -3171,6 +3171,11 @@ tell each scroll container that scrolled since the last frame, in the order
 they scrolled, and what a `scroll` listener scrolls is told at the frame
 after, as browsers do; a transition's `transitionrun` comes at the first
 frame after the change that made it, before its paint has started it.
+A `CSSTransition` a page holds is pending, with no start time, until the
+frame after the change that made it, its `ready` resolved there; a style
+that takes its run away — a property no longer named, a new end, an element
+no longer displayed — cancels it, its `ready` rejected where it was still
+pending; and one the page cancelled runs again where the page plays it.
 
 **A scroll timeline is how far its source is scrolled** (Scroll Animations
 1): `ScrollTimeline` along its axis, and `ViewTimeline` as its subject

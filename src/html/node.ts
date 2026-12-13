@@ -17284,13 +17284,27 @@ export class HtmlViewNode extends Node {
     // and the placed values' (`_anchoredTimeline`), whose frames are layouts
     const nextOf = (at: number | null, or: number | null) =>
       at === null ? or : or === null ? at : Math.min(at, or);
-    const next =
+    let next =
       this._animating() && !this._cheap
         ? nextOf(
             this._timeline.nextFrame(this._skipLifted),
             this._anchoredTimeline.nextFrame(),
           )
         : null;
+    // and one waiting for a paint that is not coming starts anyway, at a
+    // frame armed for it (`_makeFrame`): a transition in its delay has no
+    // frame of its own before its start, and stayed pending, which a page
+    // reads as `pending` (CSS Transitions 2, 6.1)
+    const waits = this._timeline.pendingSince;
+    if (
+      waits < Infinity &&
+      this._animating() &&
+      !this._cheap &&
+      !this._suppressed() &&
+      this._timeline.transitPending()
+    ) {
+      next = nextOf(next, waits + PAINT_WAIT_MS);
+    }
     if (next === null) {
       this._disarmFrame();
       return;
@@ -21750,8 +21764,10 @@ export class HtmlViewNode extends Node {
         duration: run.duration,
         delay: run.start - run.created,
         easing: easingText(run.easing),
-        // waiting for the paint that first shows it, it has not begun
+        // waiting for the paint that first shows it, it has not begun, and
+        // is play-pending as a page sees it
         currentTime: run.pending ? 0 : now - run.created,
+        pending: !!run.pending,
       }));
   }
 
@@ -26503,6 +26519,8 @@ export interface CssTransitionInfo {
   delay: number;
   easing: string;
   currentTime: number;
+  /** Whether it waits for the paint that starts it (`startsAtPaint`). */
+  pending: boolean;
 }
 
 /** The timeline an element's `animation-timeline` names (Scroll-driven
