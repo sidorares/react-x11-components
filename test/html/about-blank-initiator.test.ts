@@ -80,7 +80,10 @@ test('a blank the page navigated a frame to keeps the page’s origin when anoth
   // HTML 7.4.6.2: a step back is no navigation with an initiator, and the
   // entry keeps the origin its blank was made with; taken from the realm
   // whose code ran, the blank was the other origin's, and the page could
-  // not reach it (WPT's content-security-policy/inheritance/history-iframe)
+  // not reach it (WPT's content-security-policy/inheritance/history-iframe).
+  // And the blank is an entry of the frame's history as it is put in: taken
+  // only as its view mounted, a page that sent the frame on as soon as the
+  // blank was there stepped back past it to b.html, which said "b" again
   const logs: string[] = [];
   await renderX11(
     React.createElement(Html, {
@@ -88,14 +91,16 @@ test('a blank the page navigated a frame to keeps the page’s origin when anoth
         '<!doctype html><html><body><script>' +
         'var f = document.createElement("iframe");' +
         'document.body.appendChild(f);' +
+        // at once, as the blank is in: a frame sent on from it the moment it
+        // is there has it in its history, which a step back comes to
         'function wait(then) {' +
-        '  var n = 0;' +
+        '  var until = Date.now() + 5000;' +
         '  (function poll() {' +
         '    try {' +
         '      if (f.contentWindow.location.href === "about:blank" &&' +
         '          f.contentDocument.readyState === "complete") return then();' +
         '    } catch (x) {}' +
-        '    if (++n < 60) setTimeout(poll, 50); else console.log("unreached");' +
+        '    if (Date.now() < until) setTimeout(poll, 0); else console.log("unreached");' +
         '  })();' +
         '}' +
         'onmessage = function (e) {' +

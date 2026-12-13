@@ -440,6 +440,7 @@ import {
   outboundParams,
   planSession,
   sessionView,
+  showBare,
   writeSession,
 } from './session.js';
 import type {
@@ -16005,6 +16006,14 @@ export class DomHost {
           this._blankInitiators.delete(frame);
           if (initiator) this._s.blankInitiators.set(blank, initiator);
           if (blankAt) this._frameAt.set(frame, blankAt);
+          // the next entry of the frame's session as it is put in, before
+          // anything the page does next can send the frame on from it: left
+          // to its view, which mounts a render later, a page that sent the
+          // frame on as soon as it saw the blank had that entry missing, and
+          // a step back from the next document went past it
+          showBare(frame, blank, blankAt ?? 'about:blank', () =>
+            this.referrerPolicyOfDocument(blank),
+          );
         }
         // the navigated blank's session, as a fetched document's is: a
         // push onto the frame's history where one was already showing

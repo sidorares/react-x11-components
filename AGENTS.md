@@ -2251,6 +2251,12 @@ asks for comes later; a query of a container around the element reads the
 container's laid-out size and its custom properties, so a container sought
 since its last style whose style now lays out otherwise, or holds other
 custom properties, is styled and laid out again before the read.
+So is the element itself where the page sought one of its own animations
+or transitions (`sought`, which a transition's seek sets too), since what a
+read takes from its box — an inset, a size — is where layout put it: a CSS
+animation of `left` sought half way read the left before the seek. A
+script's animation of the element is not laid out so, which a frame does,
+or every read of it would be a layout.
 **Anything new a page reads of an element's style asks it first**, as
 `computedStyle` and `customProperty` do, or a query under a container whose
 animation the page moved answers for where the animation was.
@@ -7071,7 +7077,17 @@ closes a way out a DOM binding opens by accident:
   takes the ports out first**, and makes it with `deliveredMessage`, whose
   `data` is what was posted: `new MessageEvent` reads an `undefined` member
   as none and makes it `null`, which is right for a page's event and was
-  every posted `undefined`'s. A thread is terminated only once it has said
+  every posted `undefined`'s.
+  **What a `postMessage` transfers is converted once, as Web IDL converts
+  it** (`transferListOf`, `windowTransfer`, `optionsTransfer`): a
+  `sequence<object>` read through its iterator, or a dictionary's
+  `transfer`, before anything is serialized, and the list it comes to is
+  all that `channelsTransferred`, `transfersOf` and `giveUp` read.
+  Read again from the argument, a getter or an iterator of the page's ran
+  twice, and null, a number and an old-style array were a list of nothing.
+  A port is no page's to make (`madePort`), and one `close()`d is given up
+  and entangled with nothing.
+  A thread is terminated only once it has said
   its modules are in (`up`, `PageWorkers.end`): in Node 24.14 to 24.18, 25.7
   to 25.9 and 26.0 to 26.3 a thread terminated in the middle of the native
   CommonJS lexer aborts the process (nodejs/node#63323, fixed in 24.19 and

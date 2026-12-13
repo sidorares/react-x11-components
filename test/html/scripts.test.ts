@@ -5901,6 +5901,39 @@ test("a worker's navigator.locks are its page's: the two contend for one lock, a
   );
 });
 
+test("navigator.locks is an accessor of the navigator's interface, each navigator's own LockManager, and a removed frame's refuses before it reads a name", async () => {
+  // WPT's web-locks/secure-context and idlharness: `locks` was the
+  // navigator's own property; and non-fully-active, where a removed
+  // frame's lock manager granted what it was asked
+  const doc = await hosted(
+    '<p id="out"></p><script>' +
+      'onload = function () {' +
+      '  var r = [], d = Object.getOwnPropertyDescriptor(Navigator.prototype, "locks");' +
+      '  r.push(Object.prototype.hasOwnProperty.call(navigator, "locks"), typeof d.get, d.enumerable);' +
+      '  r.push(["request", "query"].map(function (k) { return Object.getOwnPropertyDescriptor(LockManager.prototype, k).enumerable; }).join());' +
+      '  r.push(navigator.locks === navigator.locks, navigator.locks instanceof LockManager);' +
+      '  try { d.get.call({}); r.push("read"); } catch (e) { r.push(e.name); }' +
+      '  var f = document.body.appendChild(document.createElement("iframe"));' +
+      '  var locks = f.contentWindow.navigator.locks;' +
+      '  r.push(locks !== navigator.locks);' +
+      '  f.remove();' +
+      '  function said(p) { return p.then(function () { return "ran"; }, function (e) { return e.name; }); }' +
+      '  Promise.all([' +
+      '    said(locks.request("foo", function () {})),' +
+      '    said(locks.request("-", function () {})),' +
+      '    said(locks.query()),' +
+      '    navigator.locks.query().then(function (q) { return typeof q.held; })' +
+      '  ]).then(function (a) { r.push(a.join()); document.getElementById("out").textContent = r.join("|"); });' +
+      '};' +
+      '</script>',
+  );
+  assert.equal(
+    await settled(doc, 'out', (t) => t !== ''),
+    'false|function|true|true,true|true|true|TypeError|true|InvalidStateError,InvalidStateError,InvalidStateError,object',
+    doc.logs.join('\n'),
+  );
+});
+
 test('an XMLHttpRequest aborted while its body arrives fires abort, one whose body is lost fires error, and neither leaves a rejection', async () => {
   // Google's sign-in page aborts a request whose body is on the way, and
   // the body's read rejected with nothing to catch it
@@ -24573,6 +24606,34 @@ test('getAnimations() lists a CSS transition under way as a CSSTransition, befor
   );
 });
 
+test('a page that seeks an animation or a transition of an element reads what its box takes as the seek has it', async () => {
+  // A read takes an inset or a size from the element's box, where layout
+  // put it (`_usedBox`), and a seek of the element's own animation was laid
+  // out at the next frame: a CSS animation of `left` sought half way read
+  // the left it had, and a transition finished read where it was (WPT's
+  // css-animations missing-values-first-keyframe and -last-keyframe,
+  // css-transitions animations/change-duration-during-transition,
+  // transition-timing-function and transition-after-animation-001)
+  const doc = await hosted(
+    '<style>@keyframes move { 50% { left: 0 } 100% { left: 0 } }' +
+      ' #a { position: relative; left: 200px; width: 10px; height: 10px; animation: move 2s paused linear }' +
+      ' #b { position: absolute; top: 40px; left: 0px; width: 10px; height: 10px; transition: left 1s -0.75s linear }' +
+      ' #c { width: 10px; height: 10px; transition: height 10s linear }</style>' +
+      '<div id="a"></div><div id="b"></div><div id="c"></div><p id="out"></p><script>' +
+      'var r = [], a = document.getElementById("a"), b = document.getElementById("b"), c = document.getElementById("c");' +
+      'a.getAnimations()[0].currentTime = 500; r.push(getComputedStyle(a).left);' +
+      'getComputedStyle(b).left; b.style.left = "400px"; r.push(getComputedStyle(b).left);' +
+      'b.getAnimations()[0].finish(); r.push(getComputedStyle(b).left);' +
+      'getComputedStyle(c).height; c.style.height = "110px"; var t = c.getAnimations()[0]; t.currentTime = 5000; r.push(getComputedStyle(c).height);' +
+      "document.getElementById('out').textContent = JSON.stringify(r);</script>",
+  );
+  assert.deepEqual(
+    JSON.parse(doc.text('out')),
+    ['100px', '300px', '400px', '60px'],
+    doc.logs.join('\n'),
+  );
+});
+
 test("a CSS transition's effect lists the two keyframes it runs between, and its timing function is the effect's easing", async () => {
   // CSS Transitions 2, 4: getKeyframes() of a CSSTransition's effect is a
   // frame at 0 of the computed value it runs from and one at 1 of the one
@@ -28337,6 +28398,36 @@ test("a frame put in with a javascript: src runs it before the page's load, and 
       6000,
     ),
     '1|about:blank|made',
+    logs.join('\n'),
+  );
+});
+
+test("a frame's window's postMessage throws what it throws as that window's own errors", async () => {
+  // WPT's postMessage_invalid_targetOrigin and _dup_transfer_objects: the
+  // method is the frame's window's, so its exceptions are of its realm
+  const { text, logs } = await hostedFrames(
+    '<iframe id="f" srcdoc="<script>var own = 1;</script>"></iframe>' +
+      '<p id="out"></p><script>' +
+      'document.getElementById("f").onload = function () {' +
+      '  var w = this.contentWindow, p = new MessageChannel().port1;' +
+      '  document.getElementById("out").textContent = [' +
+      '    function () { w.postMessage("", "nowhere"); },' +
+      '    function () { w.postMessage("", "*", [p, p]); },' +
+      '    function () { w.postMessage("", "*", null); },' +
+      '  ].map(function (f) {' +
+      '    try { f(); return "ok"; }' +
+      '    catch (x) { return x.name + (x instanceof w.DOMException || x instanceof w.TypeError) + (x instanceof DOMException || x instanceof TypeError); }' +
+      '  }).join();' +
+      '};' +
+      '</script>',
+    {},
+  );
+  assert.equal(
+    await until(
+      () => text('page', 'out'),
+      (t) => t !== '',
+    ),
+    'SyntaxErrortruefalse,DataCloneErrortruefalse,TypeErrortruefalse',
     logs.join('\n'),
   );
 });
