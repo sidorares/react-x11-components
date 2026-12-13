@@ -45641,6 +45641,8 @@ export function installDom(
     'PerformanceTiming',
     // what a window's agent cluster is (HTML 7.2.2.1, `[Exposed=Window]`)
     'originAgentCluster',
+    // a video track's frames and stills (MediaStream Image Capture)
+    'ImageCapture',
     // a media element's tracks (`text-tracks.ts`)
     'TextTrack',
     'TextTrackCue',
@@ -64523,6 +64525,255 @@ export function installDom(
     });
     for (const name of Object.getOwnPropertyNames(media.interfaces)) {
       define(name, media.interfaces[name]);
+    }
+    // Image Capture (MediaStream Image Capture): a video track's frame as an
+    // `ImageBitmap`, and as a still a PNG. What it reads is the frame the
+    // track's source hands out, as a `<video srcObject>` drawn on a canvas
+    // reads it (`mdKeep`, `mdPixels`): a camera's, a canvas's or a peer's,
+    // every one the page's own, so it reaches no pixel a page could not
+    // draw already. A window's in a secure context, as `[SecureContext]`
+    // has it.
+    if (secure) {
+      const internals = media.internals;
+      const trackProto = (media.interfaces.MediaStreamTrack as Any).prototype;
+      const mutedOf = Object.getOwnPropertyDescriptor(
+        trackProto,
+        'muted',
+      )!.get!;
+      const kindOf = Object.getOwnPropertyDescriptor(trackProto, 'kind')!.get!;
+      const settingsOf = trackProto.getSettings;
+      /** How long a track's source has to hand out a frame. */
+      const FRAME_WAIT_MS = 5000;
+      const CAPTURES = new WeakMap<object, Any>();
+      /** The `mdPixels` answer's RGBA, or null where it holds none. */
+      const pixelsOfAnswer = (answer: unknown): Any => {
+        if (typeof answer !== 'string') return null;
+        const bar = answer.indexOf('|');
+        if (bar < 0) return null;
+        const [, w, h] = answer.slice(0, bar).split(',');
+        const width = Number(w);
+        const height = Number(h);
+        const bytes = bytesOfBase64(answer.slice(bar + 1));
+        if (!(width > 0 && height > 0) || bytes.length !== width * height * 4) {
+          return null;
+        }
+        return {
+          data: new Uint8ClampedArray(
+            bytes.buffer,
+            bytes.byteOffset,
+            bytes.length,
+          ),
+          width,
+          height,
+        };
+      };
+      /** A live, enabled, unmuted video track's next frame (MediaStream
+       *  Image Capture, `grabFrame()`), held for the call alone. */
+      const grab = (track: Any, what: string): Promise<Any> => {
+        const refused = (): Any =>
+          new DOMException(
+            `${what}: The associated Track is in an invalid state.`,
+            'InvalidStateError',
+          );
+        const source = internals.sourceOf(track);
+        if (
+          source < 0 ||
+          internals.output(track) !== 'enabled' ||
+          mutedOf.call(track)
+        ) {
+          return Promise.reject(refused());
+        }
+        return new Promise((resolve, reject) => {
+          call('mdKeep', source, true);
+          const started = now();
+          const look = (): void => {
+            if (internals.output(track) !== 'enabled') {
+              call('mdKeep', source, false);
+              reject(refused());
+              return;
+            }
+            const pixels = pixelsOfAnswer(call('mdPixels', source, ''));
+            if (pixels) {
+              call('mdKeep', source, false);
+              resolve(pixels);
+            } else if (now() - started > FRAME_WAIT_MS) {
+              call('mdKeep', source, false);
+              reject(
+                new DOMException(
+                  `${what}: No frame came from the track.`,
+                  'UnknownError',
+                ),
+              );
+            } else {
+              setTimer(look, 16, [], false);
+            }
+          };
+          look();
+        });
+      };
+      /** A track's settings' size, where it has one. */
+      const sizeOf = (track: Any): { width?: number; height?: number } => {
+        const settings = settingsOf.call(track);
+        return {
+          width: settings?.width,
+          height: settings?.height,
+        };
+      };
+      const capturing = (capture: Any, what: string): Any => {
+        const track = CAPTURES.get(capture);
+        if (!track) throw new TypeError(`${what}: Illegal invocation`);
+        return track;
+      };
+      /** What a photo's capabilities or settings come to, a task later
+       *  ("in parallel"): an `OperationError` where the track ended in
+       *  between. */
+      const gathered = (track: Any, what: string, out: Any): Promise<Any> =>
+        new Promise((resolve, reject) => {
+          setTimer(
+            () => {
+              if (internals.output(track) === 'ended') {
+                reject(
+                  new DOMException(
+                    `${what}: The associated Track ended.`,
+                    'OperationError',
+                  ),
+                );
+              } else {
+                resolve(out);
+              }
+            },
+            0,
+            [],
+            false,
+          );
+        });
+      const live = (track: Any, what: string): void => {
+        if (internals.output(track) === 'ended') {
+          throw new DOMException(
+            `${what}: The associated Track is in an invalid state.`,
+            'InvalidStateError',
+          );
+        }
+      };
+      class ImageCapture {
+        constructor(videoTrack: Any) {
+          const what = "Failed to construct 'ImageCapture'";
+          if (arguments.length < 1) {
+            throw new TypeError(
+              `${what}: 1 argument required, but only 0 present.`,
+            );
+          }
+          if (!internals.isTrack(videoTrack)) {
+            throw new TypeError(
+              `${what}: parameter 1 is not of type 'MediaStreamTrack'.`,
+            );
+          }
+          if (kindOf.call(videoTrack) !== 'video') {
+            throw new DOMException(
+              `${what}: Cannot construct an ImageCapture with a non-video MediaStreamTrack.`,
+              'NotSupportedError',
+            );
+          }
+          CAPTURES.set(this, videoTrack);
+        }
+        get track(): Any {
+          return CAPTURES.get(this);
+        }
+        /** The track's next frame, as an `ImageBitmap`. */
+        grabFrame(): Promise<Any> {
+          const what = "Failed to execute 'grabFrame' on 'ImageCapture'";
+          try {
+            const track = capturing(this, what);
+            return grab(track, what).then((p: Any) =>
+              makeBitmap(p.width, p.height, p.data),
+            );
+          } catch (error) {
+            return Promise.reject(error);
+          }
+        }
+        /** A still of the track's next frame, as a PNG: nothing here has
+         *  a camera's photo mode, so its settings change nothing. */
+        takePhoto(): Promise<Any> {
+          const what = "Failed to execute 'takePhoto' on 'ImageCapture'";
+          try {
+            const track = capturing(this, what);
+            const settings = arguments[0];
+            if (
+              settings !== undefined &&
+              settings !== null &&
+              typeof settings !== 'object' &&
+              typeof settings !== 'function'
+            ) {
+              throw new TypeError(
+                `${what}: The provided value is not of type 'PhotoSettings'.`,
+              );
+            }
+            live(track, what);
+            return grab(track, what).then((p: Any) => {
+              const bytes = encodedBitmap(p.width, p.height, p.data);
+              if (!bytes) {
+                throw new DOMException(
+                  `${what}: The photo could not be made.`,
+                  'UnknownError',
+                );
+              }
+              return new Blob([bytes], { type: 'image/png' });
+            });
+          } catch (error) {
+            return Promise.reject(error);
+          }
+        }
+        /** What a photo may be: the track's frame size alone, with no
+         *  red-eye reduction and no fill light. */
+        getPhotoCapabilities(): Promise<Any> {
+          const what =
+            "Failed to execute 'getPhotoCapabilities' on 'ImageCapture'";
+          try {
+            const track = capturing(this, what);
+            live(track, what);
+            const { width, height } = sizeOf(track);
+            const out: Any = { redEyeReduction: 'never', fillLightMode: [] };
+            if (height! > 0)
+              out.imageHeight = { max: height, min: height, step: 0 };
+            if (width! > 0)
+              out.imageWidth = { max: width, min: width, step: 0 };
+            return gathered(track, what, out);
+          } catch (error) {
+            return Promise.reject(error);
+          }
+        }
+        /** What a photo is taken with: the track's frame size. */
+        getPhotoSettings(): Promise<Any> {
+          const what = "Failed to execute 'getPhotoSettings' on 'ImageCapture'";
+          try {
+            const track = capturing(this, what);
+            live(track, what);
+            const { width, height } = sizeOf(track);
+            const out: Any = { redEyeReduction: false };
+            if (height! > 0) out.imageHeight = height;
+            if (width! > 0) out.imageWidth = width;
+            return gathered(track, what, out);
+          } catch (error) {
+            return Promise.reject(error);
+          }
+        }
+      }
+      idlAttributes(ImageCapture);
+      Object.defineProperty(ImageCapture.prototype, Symbol.toStringTag, {
+        value: 'ImageCapture',
+        configurable: true,
+      });
+      for (const key of Object.getOwnPropertyNames(ImageCapture.prototype)) {
+        if (key === 'constructor') continue;
+        const d = Object.getOwnPropertyDescriptor(ImageCapture.prototype, key)!;
+        if ('value' in d) {
+          Object.defineProperty(ImageCapture.prototype, key, {
+            ...d,
+            enumerable: true,
+          });
+        }
+      }
+      define('ImageCapture', ImageCapture);
     }
     for (const name of Object.getOwnPropertyNames(rtc)) define(name, rtc[name]);
     if (media.mediaDevices) {
