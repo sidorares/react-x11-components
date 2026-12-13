@@ -522,6 +522,64 @@ test("a frame's window has a WebSocket and an EventSource of its own, which reso
   );
 });
 
+test("HtmlNetwork sends a URL's credentials as the handshake's Basic authorization and hands the runtime the URL without them, and nothing else carries them", async (t) => {
+  /** The runtime's socket, which keeps what it was made with. */
+  class Kept {
+    static made: { url: string; headers: Record<string, string> }[] = [];
+    binaryType = '';
+    protocol = '';
+    extensions = '';
+    bufferedAmount = 0;
+    onopen: (() => void) | null = null;
+    onerror: ((event: object) => void) | null = null;
+    onclose: ((event: object) => void) | null = null;
+    onmessage: ((event: object) => void) | null = null;
+    constructor(url: string, init: { headers: Record<string, string> }) {
+      Kept.made.push({ url, headers: init.headers });
+      queueMicrotask(() => this.onopen?.());
+    }
+    send(): void {}
+    close(): void {}
+  }
+  const runtime = globalThis as { WebSocket?: unknown };
+  const before = runtime.WebSocket;
+  runtime.WebSocket = Kept;
+  t.after(() => {
+    runtime.WebSocket = before;
+  });
+  const sockets = new HtmlNetwork().webSockets('http://a.test/');
+  const events = { open() {}, message() {}, closed() {}, failed() {} };
+  const open = async (url: string) => {
+    const at = Kept.made.length;
+    sockets.connect({ url, origin: 'http://a.test', protocols: [] }, events);
+    for (let i = 0; i < 16 && Kept.made.length === at; i++) {
+      await Promise.resolve();
+    }
+    assert.equal(Kept.made.length, at + 1, `no socket made for ${url}`);
+    return Kept.made[at];
+  };
+  const basic = (pair: string) =>
+    `Basic ${Buffer.from(pair, 'utf8').toString('base64')}`;
+  const withCredentials = await open('ws://foo:bar@a.test/basic_auth');
+  assert.equal(withCredentials.url, 'ws://a.test/basic_auth');
+  assert.equal(withCredentials.headers.authorization, basic('foo:bar'));
+  // a name and a password as the URL escaped them, decoded, and a password
+  // alone
+  assert.equal(
+    (await open('ws://f%40o:b%3Ar%C3%A9@a.test:81/x?q')).headers.authorization,
+    basic('f@o:b:ré'),
+  );
+  const passwordAlone = await open('ws://:pw@a.test/y');
+  assert.equal(passwordAlone.url, 'ws://a.test/y');
+  assert.equal(passwordAlone.headers.authorization, basic(':pw'));
+  // the control: a later socket to the same host and path with none sends
+  // none, so nothing kept them for it
+  const after = await open('ws://a.test/basic_auth');
+  assert.equal(after.url, 'ws://a.test/basic_auth');
+  assert.equal(after.headers.authorization, undefined);
+  assert.ok(!Kept.made.some((m) => m.url.includes('@')));
+});
+
 runtimeTest(
   'a socket of no origin carries no cookie that keeps to its site',
   async () => {
