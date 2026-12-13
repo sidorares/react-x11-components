@@ -10,12 +10,14 @@ import { test } from 'node:test';
 import { pathToFileURL } from 'node:url';
 
 import {
+  canPlayMedia,
   mixedContent,
   HtmlNetwork,
   HTML_USER_AGENT,
   readDataUrl,
   resourceResult,
   stallClock,
+  videoSource,
 } from '../../src/html/network.js';
 import { Element } from 'domhandler';
 import { CookieJar } from '../../src/html/cookies.js';
@@ -2407,4 +2409,39 @@ test("a page's remote video reaches the player in byte ranges through the relay,
   } finally {
     server.close();
   }
+});
+
+test("a video's sources and canPlayType go by what the platform's player says of a type's codecs, and by the container where it cannot say", async () => {
+  // chrome.dev/css-wrapped-2026 lists each video's AV1 MP4 before its
+  // H.264 one: a Mac with no AV1 decoder was handed the AV1 file and drew
+  // nothing, where a browser plays the first source it can decode
+  const AV1 = 'video/mp4; codecs="av01.0.05M.10"';
+  const H264 = 'video/mp4; codecs="avc1.42E01E"';
+  const page = 'https://example.test/';
+  const url = 'https://example.test/v.mp4';
+  const m1 = (type: string) => !/av01/.test(type);
+  assert.strictEqual(videoSource(url, AV1, page, m1), null, 'passed over');
+  assert.strictEqual(videoSource(url, H264, page, m1), url);
+  assert.strictEqual(videoSource(url, undefined, page, m1), url, 'no type');
+  assert.strictEqual(canPlayMedia(AV1, m1), '');
+  assert.strictEqual(canPlayMedia(H264, m1), 'probably');
+  assert.strictEqual(canPlayMedia('video/mp4', m1), 'maybe');
+  // a player that cannot say leaves the container to decide, as before
+  const unsure = () => null;
+  assert.strictEqual(videoSource(url, AV1, page, unsure), url);
+  assert.strictEqual(canPlayMedia(AV1, unsure), 'maybe');
+  assert.strictEqual(canPlayMedia(AV1), 'maybe');
+  assert.strictEqual(canPlayMedia('video/webm', unsure), '');
+  assert.strictEqual(canPlayMedia(''), '');
+  // and the network's onResource hands the next source on, read through
+  // the relay
+  const network = new HtmlNetwork();
+  const ask = network.resources(page, { video: true, canPlayType: m1 });
+  assert.strictEqual(ask({ kind: 'video', url, type: AV1 } as never), null);
+  const answer = (await ask({ kind: 'video', url, type: H264 } as never)) as {
+    kind: string;
+    src: string;
+  };
+  assert.strictEqual(answer.kind, 'video');
+  assert.strictEqual(answer.src, await network.playerUrl(url, page));
 });

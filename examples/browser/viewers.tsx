@@ -6,7 +6,13 @@
 // A tab that never shows one loads none of this.
 import { useEffect, useMemo, useRef, useState } from 'react';
 import type { ReactElement, ReactNode } from 'react';
-import { Button, Slider, useApp, useSupports } from 'react-x11';
+import {
+  Button,
+  Slider,
+  canPlayMediaType,
+  useApp,
+  useSupports,
+} from 'react-x11';
 import type { AudioElementNode, VideoNode } from 'react-x11';
 import type { Style } from 'react-x11/style';
 
@@ -542,8 +548,13 @@ function VideoViewer({
   onSave(): void;
 }): ReactElement {
   const plays = useSupports('mediaPlayback');
+  const app = useApp();
   const [failed, setFailed] = useState(false);
-  const own = plays && canPlayMedia(type) ? videoSource(src, type, src) : null;
+  const platform = (t: string) => canPlayMediaType(app, t);
+  const own =
+    plays && canPlayMedia(type, platform)
+      ? videoSource(src, type, src, platform)
+      : null;
   if (failed) {
     return (
       <Refusal onSave={onSave} message="This video could not be played." />

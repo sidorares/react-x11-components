@@ -437,8 +437,8 @@ imports — `react-x11` itself plus `/host`, `/node`, `/style`, `/keysyms`,
 `/ntk`, `/yoga`, `/jsx-runtime`, and `/test` and `/debug` from the suite.
 Both specs are ordinary registry ranges:
 
-- `peerDependencies.react-x11` is `^3.10.0` — what a consumer must supply.
-- `devDependencies.react-x11` is `^3.10.0` — what the suite runs against.
+- `peerDependencies.react-x11` is `^3.14.0` — what a consumer must supply.
+- `devDependencies.react-x11` is `^3.14.0` — what the suite runs against.
 
 Keep them the same range. They are one decision written twice, and a
 devDependency that drifts above the peer range means the suite passes
@@ -1003,6 +1003,18 @@ it up. **The floor is a running one and moves often** — every move since
   The WPT tests they affect are css-view-transitions' inline and
   massive-element tests, css-anchor-position's `position-anchor-001` and
   css-highlight-api's `highlight-text`.
+
+- `^3.14.0` — `canPlayMediaType(app, type)` (react-x11#1121), over
+  @windowkit/appkit 0.39.0's `playerCanPlayType` (windowkit/appkit#164,
+  `isPlayableExtendedMIMEType:`): whether the platform's player plays a MIME
+  type with its `codecs`. AVFoundation decodes AV1 only on a Mac with an AV1
+  decoder, an M3 or later, so a page that lists its AV1 file before its
+  H.264 one — every video on chrome.dev/css-wrapped-2026 — was handed the
+  AV1 file and showed nothing on an M1. `<Html>` passes over a source the
+  player says it cannot play, and `canPlayType` answers by it, where a host
+  hands the answer in (`canPlayMedia`, `videoSource`); the example browser
+  does. A core without the export has nothing to import, so the floor moves
+  with the feature.
 
 Do not reach back for a `github:` spec to get at unreleased core — cut a core
 release instead.
@@ -7318,6 +7330,14 @@ closes a way out a DOM binding opens by accident:
   page may have (`_ending`), or a page that starts and ends them in a loop
   has threads without end. **Anything new that ends a thread goes through
   `end`.**
+  **A worker reads its page's blob URLs as its own** (`blobAt`): the store
+  is the agent's (File API 8.3), and one its realm did not make is asked of
+  the page process on the synchronous port (`ownerBlob`), which answers from
+  the realm that made the worker, or for a service worker from a client of
+  its origin, and for the worker's own origin alone, held on the host: a
+  data: URL's worker, and any of an opaque origin, reads none. So
+  **anything new a worker's realm resolves a blob URL by goes through
+  `blobAt`**, never `blobUrls` alone.
   **A worker's global is made of the window's by taking away**: what the
   window has that the worker's global does not is in `WINDOW_ONLY`, and its
   `on…` handlers are cut to `WORKER_HANDLERS`, since a script tells which
@@ -7974,8 +7994,13 @@ closes a way out a DOM binding opens by accident:
   **Anything new that asks the network for a document's subresource asks its
   client first**, and goes to the network only on an undefined. A navigation and
   a frame's document are the scope's, whatever the requester is
-  (`navigation`, `_navigationFetch`). A worker's own requests and scripts go
-  straight to the network (`_network`), or a worker hears itself.
+  (`navigation`, `_navigationFetch`), at each hop: a redirect the network
+  follows for a frame stops where a scope holds the next URL (`WorkerHop`,
+  thrown from `nextHop`), and the navigation goes on from there as from one
+  a worker answered, so **anything new that follows a navigation's redirects
+  asks `controls` of each hop**. A tab's own navigation (`HtmlNetwork.document`)
+  does not yet. A worker's own requests and scripts go straight to the
+  network (`_network`), or a worker hears itself.
 - **What a worker ran it can run again with the network off.** Its main script
   and each it imported are `Version.scripts`, kept with the registration, and a
   thread is started from them (`_importScript`, `load` in the thread), so **a

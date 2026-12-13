@@ -2124,6 +2124,20 @@ them, and to another peer the host can reach.
   here draws other canvases and a stream's video, never an image of
   another origin, so none is tainted and none is refused with a
   `SecurityError`.
+- **`ImageCapture` grabs a video track's frame** (MediaStream Image Capture,
+  in `src/html/scripts/dom.ts`), a secure context's.
+  `grabFrame()` waits for the next frame the track's source hands out, as a
+  `<video srcObject>` drawn on a canvas reads it, and answers an
+  `ImageBitmap`; a track that is disabled, muted or ended is an
+  `InvalidStateError`.
+  `takePhoto()` is that frame as a PNG, since nothing here has a camera's
+  photo mode, and `getPhotoCapabilities()` and `getPhotoSettings()` say the
+  track's frame size alone, a task later, an `OperationError` where the
+  track ended in between.
+  Every frame it can read is the page's own, a camera's, a canvas's or a
+  peer's, so it reaches nothing a page could not draw already.
+  `getUserMedia` refuses a range of `pan`, `tilt` or `zoom` with a
+  `TypeError`, as Image Capture has it.
 - **Web Audio is the whole API, and silent** (`src/html/scripts/webaudio.ts`):
   an `AudioContext` and every node Web Audio 1 has a factory for, their
   `AudioParam`s with their automation, connections and their errors, a
@@ -5615,6 +5629,18 @@ plays a playlist from its URL. Where the answer for MP4 is not `''` either,
 `canPlayMedia` answers for the platform's player, where
 `useSupports('mediaPlayback')` says there is one; the example browser hands
 it on.
+
+**A source's codecs are the player's to judge.** A page lists a video's AV1
+file before its H.264 one, and AVFoundation decodes AV1 only on a Mac with
+an AV1 decoder, an M3 or later: handed the AV1 file, an M1's player shows
+nothing and reports no error.
+So `canPlayMedia(type, platform)` and `videoSource(url, type, page,
+platform)`, and `HtmlNetwork.resources`' `canPlayType`, take what the player
+says of a type with its `codecs` (core's `canPlayMediaType(app, type)`):
+a source it cannot play is passed over for the next, and `canPlayType`
+answers `''` for it and `'probably'` for a type it plays that names its
+codecs.
+Where the player cannot say, the container decides, as before.
 
 **A remote file reaches the player through the network's relay**
 (`HtmlNetwork.playerUrl`, `media-relay.ts`), which `resources` hands the

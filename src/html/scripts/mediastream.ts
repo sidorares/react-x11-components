@@ -981,6 +981,31 @@ export function installMediaStreams(deps: MediaStreamsDeps): {
           ),
         );
       }
+      // pan, tilt and zoom are asked for by `getUserMedia` as booleans or a
+      // value alone: a range of one is a `TypeError` (Image Capture,
+      // `MediaTrackConstraintSet`)
+      if (video && typeof video === 'object') {
+        const sets = [
+          video,
+          ...(Array.isArray(video.advanced) ? video.advanced : []),
+        ];
+        for (const set of sets) {
+          for (const name of ['pan', 'tilt', 'zoom']) {
+            const c = set?.[name];
+            if (
+              c &&
+              typeof c === 'object' &&
+              ('min' in c || 'max' in c || 'exact' in c)
+            ) {
+              return P.reject(
+                typeError(
+                  `Failed to execute 'getUserMedia' on 'MediaDevices': Mandatory ${name} constraint is not supported`,
+                ),
+              );
+            }
+          }
+        }
+      }
       const plain = (c: Any): Any =>
         c === true ? true : requested(c) ? JSON.parse(stringify(c)) : false;
       return ask('mdGetUserMedia', {

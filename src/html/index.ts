@@ -381,6 +381,7 @@ export type {
   HtmlRequestKind,
   HtmlTransport,
   Loaded,
+  PlatformPlays,
   PostData,
   ResourceKind,
 } from './network.js';

@@ -830,6 +830,9 @@ export interface WorkerScope {
   close(): void;
   /** A script's source, fetched before this returns, or null. */
   importScript(url: string): string | null;
+  /** A blob URL's script an `importScripts` resolved as it parsed its URL,
+   *  held to what an import is held to, or null where it may not run. */
+  importBlob?(url: string, text: string, type: string): string | null;
   /** Where the last script `importScript` fetched came from in the end,
    *  after its redirects: what says whose its errors are. */
   importedUrl?(): string;
@@ -1603,6 +1606,11 @@ export interface HostSeams {
    *  another thread's: a worker's, whose page holds it (`opfs.ts`). Throws
    *  an `FsError` where the op failed. */
   opfs?(origin: string, op: string, a: string, b: string, c: string): Primitive;
+  /** A blob URL a worker's page made, which the worker's realm reads as its
+   *  own (`blobAt`): its type and its bytes as base64, asked of the page
+   *  process, which answers for the worker's own origin alone. Null for
+   *  none. */
+  ownerBlob?(url: string): { type: string; base64: string } | null;
   /** A `navigator.locks` op where this realm's locks are another thread's:
    *  a worker's, whose page process holds the origin's (`page-channels.ts`),
    *  which tells it what it was granted and what was stolen as
@@ -3819,6 +3827,31 @@ export interface FrameSource {
  *  take to be revealed and still run its view transition, as a tab's has
  *  (`INBOUND_TIMEOUT` in `./session.ts`): Chromium's four seconds. */
 const FRAME_INBOUND_MS = 4000;
+
+/** Where a frame's navigation went that a service worker's scope holds,
+ *  which stops the network's way to it (`_navigationFetch`). */
+class WorkerHop {
+  constructor(readonly url: string) {}
+}
+
+/** A navigation's referrer at the hop a redirect makes to `url`, worked out
+ *  again from what the hop before came to (Referrer Policy, 8.3), as the
+ *  network works it out at each hop it follows. */
+function rereferred(
+  request: FetchRequest,
+  url: string,
+): Pick<FetchRequest, 'referrer'> {
+  if (request.referrer === undefined) return {};
+  if (request.referrer === null) return { referrer: null };
+  return {
+    referrer: determineReferrer(
+      request.referrer,
+      url,
+      (referrerPolicyOf(request.referrerPolicy ?? '') ||
+        'strict-origin-when-cross-origin') as ReferrerPolicy,
+    ),
+  };
+}
 
 export class DomShared {
   /** The page's shared workers, by the origin that made each, its script
@@ -10450,9 +10483,14 @@ export class DomHost {
     [
       'importScript',
       function (op, a, b, c, d) {
-        // fetched before this returns, and run as a script of its own
+        // fetched before this returns, and run as a script of its own; a
+        // blob URL's, which the realm resolved as it parsed the URL, handed
+        // over (HTML 10.3.4, step 4)
         const url = text(a);
-        const code = this.workerScope?.importScript(url) ?? null;
+        const code =
+          typeof b === 'string'
+            ? (this.workerScope?.importBlob?.(url, b, text(c)) ?? null)
+            : (this.workerScope?.importScript(url) ?? null);
         if (code === null) return null;
         // whose it is, and so whether what it throws is muted, is where it
         // landed, a redirect to another origin's making it that origin's
@@ -14638,6 +14676,13 @@ export class DomHost {
       'opfs',
       function (op, a, b, c, d) {
         return this._opfs(text(a), text(b), text(c), text(d));
+      },
+    ],
+    [
+      'ownerBlob',
+      function (op, a, b, c, d) {
+        const blob = this._seams.ownerBlob?.(text(a)) ?? null;
+        return blob ? `${blob.type}\u0000${blob.base64}` : null;
       },
     ],
     [
@@ -23773,7 +23818,13 @@ export class DomHost {
           mode: 'navigate',
           destination: request.destination ?? 'iframe',
           credentials: 'include',
-          referrer: this.url,
+          // what the request was made with, under its policy (Fetch 4.1,
+          // "main fetch", step 7, before a worker hears of it): the
+          // document's whole address went to another origin's worker
+          referrer:
+            request.referrer === undefined
+              ? this.url
+              : (request.referrer ?? ''),
           clientId: this.serviceClient?.id,
         },
         signal,
@@ -23804,8 +23855,14 @@ export class DomHost {
             hops,
             null,
           );
+          // keeping the fragment it was asked for, where the redirect named
+          // none (Fetch 4.4, "HTTP-redirect fetch", step 6)
+          const hash = request.url.indexOf('#');
+          if (hash >= 0 && !next.url.includes('#')) {
+            next.url += request.url.slice(hash);
+          }
           return this._navigationFetch(
-            { ...request, ...next },
+            { ...request, ...next, ...rereferred(request, next.url) },
             signal,
             sandbox,
             hops + 1,
@@ -23835,27 +23892,71 @@ export class DomHost {
       : null;
     if (hop) clock!.hops.push(hop);
     const then = request.nextHop;
+    // a redirect the network follows is a navigation request of its own
+    // (HTML 7.4.5, its redirect mode manual), which the worker whose scope
+    // holds where it goes hears before the network does: the network's way
+    // stops there, and the navigation goes on from it, as it does from a
+    // redirect a worker answered with. A GET's alone, whose next hop is the
+    // same request at another URL
+    const intercepts =
+      !(sandbox & SB_ORIGIN) &&
+      !!keeper &&
+      (request.method ?? 'GET').toUpperCase() === 'GET';
     const timed: FetchRequest =
-      clock && hop
+      (clock && hop) || intercepts
         ? {
             ...request,
             nextHop: (to: string) => {
               const go = then ? then(to) : to;
+              if (go !== null && intercepts && keeper!.controls(go)) {
+                throw new WorkerHop(go);
+              }
+              if (!clock || !hop) return go;
               const now = performance.now();
-              hop!.answered = now;
-              hop!.headers = [];
+              hop.answered = now;
+              hop.headers = [];
               if (go !== null) {
                 hop = { url: go, sent: now };
-                clock!.hops.push(hop);
+                clock.hops.push(hop);
               }
               return go;
             },
           }
         : request;
-    let fetched = await this._fetchSeam(
-      cuts ? { ...timed, stream: true } : timed,
-      cuts ? stop.signal : signal,
-    );
+    let fetched: FetchResponse;
+    try {
+      fetched = await this._fetchSeam(
+        cuts ? { ...timed, stream: true } : timed,
+        cuts ? stop.signal : signal,
+      );
+    } catch (error) {
+      if (!(error instanceof WorkerHop)) throw error;
+      if (hops >= 20) throw new TypeError('Failed to fetch');
+      if (hop) {
+        hop.answered = performance.now();
+        hop.headers = [];
+      }
+      // where it goes keeps the fragment it was asked for, where the
+      // redirect named none (Fetch 4.4, "HTTP-redirect fetch", step 6)
+      const hash = request.url.indexOf('#');
+      const url =
+        hash >= 0 && !error.url.includes('#')
+          ? error.url + request.url.slice(hash)
+          : error.url;
+      const { nextHop: _hop, ...rest } = request;
+      return this._navigationFetch(
+        {
+          ...rest,
+          url,
+          ...rereferred(request, url),
+          ...(then ? { nextHop: then } : {}),
+        },
+        signal,
+        sandbox,
+        hops + 1,
+        clock,
+      );
+    }
     if (hop) {
       hop.url = fetched.url || hop.url;
       hop.answered = performance.now();

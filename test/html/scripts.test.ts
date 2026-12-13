@@ -4214,6 +4214,66 @@ test('a workerâ€™s global inherits from its own interface and WorkerGlobalScopeâ
   );
 });
 
+test("a worker reads a blob URL its page made, by fetch, XHR and importScripts, and a data: URL's worker, of no origin, reads none", async () => {
+  // WPT's SharedWorker_blobUrl and dedicated-worker-blob-url: the blob URL
+  // store is the agent's, and a worker had only its own realm's
+  const reader =
+    'onmessage = function (e) { var r = [];' +
+    '  var x = new XMLHttpRequest(); x.open("GET", e.data.text, false); x.send(); r.push(x.responseText);' +
+    '  importScripts(e.data.script); r.push(self.got);' +
+    '  try { importScripts(e.data.gone); r.push("ran"); } catch (err) { r.push(err.name); }' +
+    '  fetch(e.data.text).then(function (res) { return res.text(); }).then(function (text) {' +
+    '    r.push(text); postMessage(r.join(",")); }); };';
+  // the control: a data: URL's worker is of an opaque origin, which is no
+  // other's, and reads nothing of the page's
+  const opaque =
+    'onmessage = function (e) { fetch(e.data.text).then(function () { postMessage("read"); },' +
+    '  function (err) { postMessage(err.name); }); };';
+  const doc = await hosted(
+    '<p id="out"></p><script>' +
+      'var urls = { text: URL.createObjectURL(new Blob(["from the page"], { type: "text/plain" })),' +
+      '  script: URL.createObjectURL(new Blob(["self.got = \\"imported\\";"], { type: "text/javascript" })),' +
+      '  gone: URL.createObjectURL(new Blob(["self.got = \\"gone\\";"], { type: "text/javascript" })) };' +
+      'URL.revokeObjectURL(urls.gone);' +
+      'var got = [];' +
+      'function heard(t) { got.push(t); if (got.length === 2) document.getElementById("out").textContent = got.sort().join("|"); }' +
+      `var w = new Worker(URL.createObjectURL(new Blob([${JSON.stringify(reader)}], { type: "application/javascript" })));` +
+      'w.onmessage = function (e) { heard("same " + e.data); }; w.postMessage(urls);' +
+      `var d = new Worker("data:text/javascript," + encodeURIComponent(${JSON.stringify(opaque)}));` +
+      'd.onmessage = function (e) { heard("opaque " + e.data); }; d.postMessage(urls);' +
+      '</script>',
+  );
+  assert.equal(
+    await settled(doc, 'out', (t) => t !== '', 20000),
+    'opaque TypeError|same from the page,imported,NetworkError,from the page',
+    doc.logs.join('\n'),
+  );
+});
+
+test("importScripts parses every URL before it runs any, resolving its own blob URLs then, and holds a data: URL's script to a JavaScript type", async () => {
+  // WPT's importScripts/002 and blob-url.worker, and importscripts_mime_local
+  const src =
+    'var r = [];' +
+    'var run = URL.createObjectURL(new Blob(["self.n = (self.n || 0) + 1;"], { type: "text/javascript" }));' +
+    'var revoke = URL.createObjectURL(new Blob(["URL.revokeObjectURL(" + JSON.stringify(run) + ");"], { type: "text/javascript" }));' +
+    'importScripts(revoke, run); r.push(self.n);' +
+    'try { importScripts("data:text/javascript,self.n=10", "http://foo bar"); } catch (e) { r.push(e.name + " " + self.n); }' +
+    'try { importScripts("data:text/plain,self.n=20"); } catch (e) { r.push(e.name + " " + self.n); }' +
+    'importScripts("data:text/javascript,self.n=30"); r.push(self.n);' +
+    'postMessage(r.join(","));';
+  const doc = await hosted(
+    '<p id="out"></p><script>' +
+      `var w = new Worker(URL.createObjectURL(new Blob([${JSON.stringify(src)}], { type: "application/javascript" })));` +
+      'w.onmessage = function (e) { document.getElementById("out").textContent = e.data; };' +
+      '</script>',
+  );
+  assert.equal(
+    await settled(doc, 'out', (t) => t !== '', 20000),
+    '1,SyntaxError 1,NetworkError 1,30',
+    doc.logs.join('\n'),
+  );
+});
+
 test('a worker is at the URL its script came from after a redirect, with the fragment it was asked for', async () => {
   const doc = await hosted(
     '<p id="out"></p><script>' +
