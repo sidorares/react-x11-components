@@ -1281,6 +1281,81 @@ test("the page's own image, and one asked for by CORS, leave a canvas its own", 
   }
 });
 
+test("an SVG <image> is a canvas's image source, its pixels the page's only where its origin's, and a page that fools the facade's checks reads none of another's", async () => {
+  /** A drawing's `<image>` of `src`, handed to `code` once the page is in. */
+  const withSvgImage = async (src: string, code: string) => {
+    const logs: string[] = [];
+    await renderX11(
+      h(Html, {
+        source: `<!doctype html><body><svg width=4 height=4><image id=i href="${src}" width=1 height=1 /></svg><script>
+          ${READS}
+          onload = () => { const image = document.getElementById('i'); ${code} };
+        </script></body>`,
+        partial: false,
+        baseUrl: APP,
+        scripts: {
+          log: (level, text) => void logs.push(`${level}: ${text}`),
+        },
+        onResource: async () => ({
+          kind: 'image' as const,
+          bytes: Buffer.from(IMAGE, 'base64'),
+        }),
+        style: { flexGrow: 1 },
+      }),
+      FONTS
+        ? { width: 320, height: 200, fonts: FONTS }
+        : { backend: 'mock' as const },
+    );
+    return logs;
+  };
+  const draw = `
+    const x = document.createElement('canvas').getContext('2d');
+    x.drawImage(image, 0, 0);
+    read('pixels', () => x.getImageData(0, 0, 1, 1));
+    read('drawn ' + (() => {
+      try { return Array.from(x.getImageData(0, 0, 1, 1).data).join(','); }
+      catch { return 'none'; }
+    })(), () => {});
+    const y = document.createElement('canvas').getContext('2d');
+    y.fillStyle = y.createPattern(image, 'repeat');
+    y.fillRect(0, 0, 1, 1);
+    read('pattern', () => y.getImageData(0, 0, 1, 1));
+    createImageBitmap(image).then((bitmap) => {
+      console.log('size', bitmap.width, bitmap.height);
+      read('clone', () => structuredClone(bitmap));
+    });
+  `;
+  // the control: the page's own image, drawn and read
+  const own = await withSvgImage(`${APP}p.png`, draw);
+  assert.equal(await seen(own, 'pixels'), 'read');
+  assert.equal(await seen(own, 'drawn'), '255,0,0,127 read');
+  assert.equal(await seen(own, 'pattern'), 'read');
+  assert.equal(await seen(own, 'size'), '1 1');
+  assert.equal(await seen(own, 'clone'), 'read');
+  await cleanup();
+  // another origin's taints whatever it is drawn on
+  const away = await withSvgImage(`${OTHER}p.png`, draw);
+  assert.equal(await seen(away, 'pixels'), 'SecurityError');
+  assert.equal(await seen(away, 'pattern'), 'SecurityError');
+  assert.equal(await seen(away, 'clone'), 'DataCloneError');
+  await cleanup();
+  // a page that has the facade's taint check miss the image — instanceof
+  // answers yes as drawImage takes the source and asks for its pixels, and
+  // no the third time, as the taint is asked — has a canvas it may read,
+  // and nothing of the image on it: the host hands over no pixels of
+  // another origin's
+  const fooled = await withSvgImage(
+    `${OTHER}p.png`,
+    `let asked = 0;
+    Object.defineProperty(SVGImageElement, Symbol.hasInstance, {
+      value: (v) => v === image ? ++asked !== 3 : Object.getPrototypeOf(v) === SVGImageElement.prototype,
+    });
+    ${draw}`,
+  );
+  assert.equal(await seen(fooled, 'pixels'), 'read');
+  assert.equal(await seen(fooled, 'drawn'), '0,0,0,0 read');
+});
+
 test('an image whose redirects went through another origin taints a canvas, though it came home', async () => {
   // WPT's fetch/images/canvas-remote-read-remote-image-redirect: a no-cors
   // response is opaque once its way leaves the origin (Fetch 4.1, "main

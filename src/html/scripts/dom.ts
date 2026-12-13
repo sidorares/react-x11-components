@@ -21502,12 +21502,23 @@ export function installDom(
     }
     if (
       source instanceof HTMLImageElement ||
+      source instanceof SVGImageElement ||
       source instanceof HTMLVideoElement
     ) {
       return call('image', source._id, 'clean') !== false;
     }
     return true;
   };
+  /** The address an `<img>` or an SVG `<image>` was given (HTML 2.6.2's
+   *  `HTMLOrSVGImageElement`): its `src`, or its `href`, else `xlink:href`.
+   *  An image given none is no broken one, and draws nothing. */
+  const imageAddress = (el: Any): string =>
+    str(
+      (el instanceof SVGImageElement
+        ? (el.getAttribute('href') ??
+          el.getAttributeNS('http://www.w3.org/1999/xlink', 'href'))
+        : el.getAttribute('src')) ?? '',
+    ).trim();
   /** What refuses a canvas's pixels to a page, once it has been tainted. */
   const refuseTainted = (state: CanvasState, what: string): void => {
     if (state.tainted) {
@@ -24089,19 +24100,23 @@ export function installDom(
         ? 'OffscreenCanvasRenderingContext2D'
         : 'CanvasRenderingContext2D'
     }'`;
-    if (source instanceof HTMLImageElement) {
+    if (
+      source instanceof HTMLImageElement ||
+      source instanceof SVGImageElement
+    ) {
       if (call('image', source._id, 'complete') !== true) return false;
       if (call('image', source._id, 'available') === true) {
-        return !!source.naturalWidth && !!source.naturalHeight;
+        return (
+          !!call('image', source._id, 'width') &&
+          !!call('image', source._id, 'height')
+        );
       }
-      if (!str(source.getAttribute('src') ?? '').trim()) return false;
+      if (!imageAddress(source)) return false;
       throw new DOMException(
-        `${where}: The HTMLImageElement provided is in the 'broken' state.`,
+        `${where}: The ${source instanceof SVGImageElement ? 'SVGImageElement' : 'HTMLImageElement'} provided is in the 'broken' state.`,
         'InvalidStateError',
       );
     }
-    // an SVG `<image>`'s picture is nothing this realm is told of
-    if (source instanceof SVGImageElement) return false;
     if (source instanceof HTMLVideoElement) return source.readyState >= 2;
     if (
       source instanceof HTMLCanvasElement ||
@@ -24249,19 +24264,23 @@ export function installDom(
         );
       }
       from = canvasBitmap(source);
-    } else if (source instanceof HTMLImageElement) {
-      // what the host decoded; one still on its way, or with no address,
-      // draws nothing, and one whose address came to nothing throws
-      // (HTML 4.12.5.1.14, "check the usability of the image argument")
+    } else if (
+      source instanceof HTMLImageElement ||
+      source instanceof SVGImageElement
+    ) {
+      // what the host decoded, an `<img>`'s or an SVG `<image>`'s alike; one
+      // still on its way, or with no address, draws nothing, and one whose
+      // address came to nothing throws (HTML 4.12.5.1.14, "check the
+      // usability of the image argument")
       if (call('image', source._id, 'complete') !== true) return null;
       const pixels = imageElementPixels(source);
       if (pixels) {
         from = pixels;
       } else {
         if (call('image', source._id, 'available') === true) return null;
-        if (!str(source.getAttribute('src') ?? '').trim()) return null;
+        if (!imageAddress(source)) return null;
         throw new DOMException(
-          `${where}: The HTMLImageElement provided is in the 'broken' state.`,
+          `${where}: The ${source instanceof SVGImageElement ? 'SVGImageElement' : 'HTMLImageElement'} provided is in the 'broken' state.`,
           'InvalidStateError',
         );
       }
@@ -25094,11 +25113,17 @@ export function installDom(
       }
       if (
         image instanceof HTMLImageElement ||
+        image instanceof SVGImageElement ||
         image instanceof HTMLVideoElement
       ) {
         const video = image instanceof HTMLVideoElement;
-        const width = video ? image.videoWidth : image.naturalWidth;
-        const height = video ? image.videoHeight : image.naturalHeight;
+        // an SVG `<image>`'s natural size is the host's, as an `<img>`'s
+        const width = video
+          ? image.videoWidth
+          : Number(call('image', image._id, 'width')) || 0;
+        const height = video
+          ? image.videoHeight
+          : Number(call('image', image._id, 'height')) || 0;
         if (!width || !height) {
           throw unusable(
             video
