@@ -405,7 +405,7 @@ import {
   isDoctype,
 } from './ranges.js';
 import type { CharacterData } from './ranges.js';
-import { linkOpener, navigableFor } from './target.js';
+import { linkOpener, linkTarget, navigableFor } from './target.js';
 import { parseWindowFeatures } from '../popups.js';
 import type { HtmlNavigationSource, HtmlPopup, HtmlPopups } from '../popups.js';
 import type { PopupAsk, WindowGroup, windowOps } from './popups.js';
@@ -5022,6 +5022,14 @@ export class DomHost {
    * (HTML 4.6.4, "follow the hyperlink"). The window's seams hold it for
    * the view that mounts (`Popup.seams`). False where a view draws the
    * document, and said no, or it is no link.
+   *
+   * Only what the realm hands on as its own navigation to another document
+   * is followed here, and the host says so itself, whatever the realm
+   * asked: a `javascript:` URL is no navigation, and runs in the realm
+   * under its policies and Trusted Types (`navigateTo`), a `download` is
+   * a file and no navigation, and a target that is not the window itself
+   * is the realm's to choose a navigable for. Handed to the seam, each
+   * went past what it is held to.
    */
   private _followUndrawn(link: Element): boolean {
     if (this._handle.document) return false;
@@ -5029,8 +5037,10 @@ export class DomHost {
     if (tag !== 'a' && tag !== 'area') return false;
     const href = link.attribs.href;
     if (href === undefined) return false;
+    if (link.attribs.download !== undefined) return false;
+    if (!/^(|_self)$/i.test(linkTarget(link, this.document))) return false;
     const url = this._resolve(href.trim(), link, true);
-    if (!url) return false;
+    if (!url || /^javascript:/i.test(url)) return false;
     const source = this.navigationSource();
     this._seams.navigate(url, 'here', null, undefined, {
       ...source,

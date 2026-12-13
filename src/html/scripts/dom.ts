@@ -54796,6 +54796,12 @@ export function installDom(
     // a document whose navigations go untold: done, with no event, and
     // nothing settled of what a method handed back
     if (s.ctx.disabled?.()) {
+      // a download is still a download: a window's first `about:blank`
+      // saves what its link names, and goes nowhere (HTML, "download the
+      // hyperlink", where firing `navigate` answers true)
+      if (params.downloadRequest != null) {
+        return 'download';
+      }
       if (!params.sameDocument) return 'other';
       apply(false)?.();
       return 'same';

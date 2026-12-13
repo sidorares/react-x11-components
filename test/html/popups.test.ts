@@ -3753,3 +3753,128 @@ test('a link followed in a window just opened, before anything draws it, takes t
   // a press on what is no link sends its window nowhere
   assert.equal(s.popups[2].url, 'about:blank');
 });
+
+/** A page under `policy` that, on a press, opens two windows and clicks a
+ *  link in each before anything draws them: `run`, and `${APP}linked`. */
+const undrawnLinks = (policy: string, run: string): string =>
+  `<!doctype html><html><head><meta http-equiv="Content-Security-Policy" content="${policy}"></head>` +
+  `<body style="margin:0"><div style="height:100px">page</div><script nonce="n">` +
+  `addEventListener('message', (e) => console.log('heard', e.data));` +
+  `addEventListener('mousedown', () => {` +
+  `  const held = window.open();` +
+  `  held.document.addEventListener('securitypolicyviolation', (e) => console.log('refused', e.violatedDirective));` +
+  `  const a = held.document.createElement('a');` +
+  `  a.href = ${JSON.stringify(run)};` +
+  `  held.document.body.append(a);` +
+  `  a.click();` +
+  `  const linked = window.open();` +
+  `  const b = linked.document.createElement('a');` +
+  `  b.href = '${APP}linked';` +
+  `  linked.document.body.append(b);` +
+  `  b.click();` +
+  `  console.log('clicked');` +
+  `});` +
+  `</script></body></html>`;
+
+test('a javascript: link clicked in a window just opened, before anything draws it, runs nothing a policy without unsafe-inline refuses, beside the link that goes', async () => {
+  const run = "javascript:opener.postMessage('ran', '*')";
+  const s = await scene(
+    undrawnLinks(`script-src 'nonce-n'`, run),
+    { [`${APP}linked`]: page('') },
+    { popups: { unblocked: true } },
+  );
+  await s.press();
+  await s.until('clicked');
+  await s.when(
+    () => s.requests.includes(`GET ${APP}linked`),
+    'the link sent its window nowhere',
+  );
+  assert.equal(await s.until('refused'), 'script-src-elem');
+  assert.ok(!s.logs.some((l) => l.includes('heard')), 'the URL ran');
+  assert.ok(
+    !s.requests.some((r) => r.includes('javascript:')),
+    'the host was handed the javascript: URL to load',
+  );
+  assert.equal(s.popups[0].url, 'about:blank');
+});
+
+test('a javascript: link clicked in a window just opened, before anything draws it, runs nothing Trusted Types refuse, beside the link that goes', async () => {
+  const run = "javascript:opener.postMessage('ran', '*')";
+  const s = await scene(
+    undrawnLinks(
+      `script-src 'unsafe-inline'; require-trusted-types-for 'script'`,
+      run,
+    ),
+    { [`${APP}linked`]: page('') },
+    { popups: { unblocked: true } },
+  );
+  await s.press();
+  await s.until('clicked');
+  await s.when(
+    () => s.requests.includes(`GET ${APP}linked`),
+    'the link sent its window nowhere',
+  );
+  assert.equal(await s.until('refused'), 'require-trusted-types-for');
+  assert.ok(!s.logs.some((l) => l.includes('heard')), 'the URL ran');
+  assert.ok(
+    !s.requests.some((r) => r.includes('javascript:')),
+    'the host was handed the javascript: URL to load',
+  );
+});
+
+test('a window just opened, before anything draws it, is sent by the host to no javascript: URL, no download and no other target, whatever its realm asks', async () => {
+  // the realm hands the host a link to follow only where it is a navigation
+  // of the window to another document; a page that talks the realm round,
+  // here by its `RegExp`, still finds the host follow nothing else
+  const s = await scene(
+    pressed(`
+      const open = (href, attributes = {}) => {
+        const w = window.open();
+        const a = w.document.createElement('a');
+        a.href = href;
+        for (const [name, value] of Object.entries(attributes)) {
+          a.setAttribute(name, value);
+        }
+        w.document.body.append(a);
+        return { w, a };
+      };
+      const run = open("javascript:opener.postMessage('ran', '*')");
+      const test = run.w.RegExp.prototype.test;
+      run.w.RegExp.prototype.test = function (text) {
+        return String(text).startsWith('javascript:')
+          ? false
+          : test.call(this, text);
+      };
+      run.a.click();
+      run.w.RegExp.prototype.test = test;
+      open('${APP}saved', { download: 'saved.html' }).a.click();
+      open('${APP}elsewhere', { target: 'elsewhere' }).a.click();
+      open('${APP}linked').a.click();
+      console.log('clicked');
+    `),
+    {
+      [`${APP}linked`]: page(''),
+      [`${APP}saved`]: page(''),
+      [`${APP}elsewhere`]: page(''),
+    },
+    { popups: { unblocked: true } },
+  );
+  await s.press();
+  await s.until('clicked');
+  await s.when(
+    () => s.requests.includes(`GET ${APP}linked`),
+    'the link sent its window nowhere',
+  );
+  assert.ok(
+    !s.requests.some((r) => r.includes('javascript:')),
+    'the host was handed the javascript: URL to load',
+  );
+  assert.ok(!s.logs.some((l) => l.includes('heard')), 'the URL ran');
+  // a download saves, and sends no window anywhere
+  assert.ok(!s.requests.includes(`GET ${APP}saved`), 'the download was loaded');
+  // another target is a window of its own, which loads it once
+  assert.ok(
+    s.requests.filter((r) => r === `GET ${APP}elsewhere`).length <= 1,
+    'the window holding the link went where it sends another',
+  );
+});

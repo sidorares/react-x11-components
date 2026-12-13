@@ -5299,6 +5299,9 @@ and with none it is a link like any other. That goes for one a script made and
 clicked with no document around it, which is how a page saves what it has
 built. Another origin's `download` says nothing, as in a browser: the link is
 followed, and it is the response that decides.
+A link in a window's first `about:blank`, which a page has just opened and
+nothing draws yet, is a download the same way, and sends the window nowhere,
+where it went to the file.
 
 `HtmlDownloadRequest` is the `url`, the `filename` the attribute said, and for
 a `blob:` the `bytes` and `type`, which no network could reach.

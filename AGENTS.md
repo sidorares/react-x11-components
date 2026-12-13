@@ -6330,7 +6330,10 @@ closes a way out a DOM binding opens by accident:
   it starts has an answer with no view there: a link followed in it goes to its
   seams' `navigate` (`_followUndrawn`), as a `location` does, where following a
   link is otherwise the view's (`activate`, `onLink`), and was dropped with none.
-  **What reads as a window through a proxy goes through `seen`**:
+  The host follows only a navigation of the window to another document there,
+  and says so itself: a `javascript:` URL, a `download` and another target are
+  the realm's (`navigateTo`), under its policies, and handed to the seam each
+  went past them. **What reads as a window through a proxy goes through `seen`**:
   `popup.opener === window` needs this realm's name for it, since a proxy is a
   realm's own. **A slot is found by what a window's
   documents share** (`windowKey`): a host's `session`, a frame's element, so an
