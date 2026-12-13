@@ -57875,14 +57875,21 @@ export function installDom(
     return map;
   };
   for (const name of ARIA_STRINGS) {
+    // the attribute it stands for, which the host's accessibility tree
+    // reads it as where the element has none of its own
+    const attribute =
+      name === 'role' ? 'role' : `aria-${name.slice(4).toLowerCase()}`;
     Object.defineProperty(ElementInternals.prototype, name, {
       get(this: Any): string | null {
         return internalsAriaOf(this).get(name) ?? null;
       },
       set(this: Any, v: Any) {
         const map = internalsAriaOf(this);
-        if (v === null || v === undefined) map.delete(name);
-        else map.set(name, str(v));
+        const value = v === null || v === undefined ? null : str(v);
+        if (value === null) map.delete(name);
+        else map.set(name, value);
+        const id = nodeStateOf(this._el)?.id;
+        if (id !== undefined) call('ariaDefault', id, attribute, value);
       },
       enumerable: true,
       configurable: true,

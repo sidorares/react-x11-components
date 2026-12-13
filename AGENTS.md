@@ -5852,7 +5852,11 @@ which would ask its name again. And **a name reads the text as it is drawn**
 (`drawnTextOf`, `BoxTree.textNodes`), white space collapsed and
 `text-transform` applied, and only what is not drawn from the markup: what a
 reference names hidden, and what something around it draws, a `<select>`'s
-options and a drawing's elements, which have no boxes of their own.
+options and a drawing's elements, which have no boxes of their own. **An ARIA
+attribute is read through `aria()`**, which falls back to what a custom
+element's `ElementInternals` were given (`ARIA_DEFAULTS`, set by the
+`ariaDefault` op), never through `attr` alone, or the element's default
+semantics are none.
 
 Two things it changed elsewhere, both extractions rather than copies:
 

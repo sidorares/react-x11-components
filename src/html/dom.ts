@@ -527,6 +527,11 @@ export function namespaceIn(parent: AnyNode | null): string | undefined {
  *  it goes, where nothing around it says so (`namespaceOf`). */
 export const MADE_AS_HTML = new WeakSet<Element>();
 
+/** A custom element's default ARIA semantics, what its `ElementInternals`
+ *  were given (HTML 4.13.7.6), by the attribute each stands for — `role`,
+ *  `aria-label` — which an attribute of the element's own goes over. */
+export const ARIA_DEFAULTS = new WeakMap<Element, Map<string, string>>();
+
 /** Whether the parser has made a `<math>` in this process: until it has, no
  *  element the parser made is MathML's (`isMathMLElement`), and nothing
  *  walks up the tree to say so. */

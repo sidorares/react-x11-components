@@ -167,6 +167,7 @@ import {
   attributeNamespaceOf,
   ATTRIBUTE_SPACES,
   CDATA_SECTIONS,
+  ARIA_DEFAULTS,
   MADE_AS_HTML,
   XML_DOCUMENTS,
   anyXmlDocuments,
@@ -8086,6 +8087,20 @@ export class DomHost {
           this._owners.set(node, doc as Document);
         }
         return this.idOf(node);
+      }
+      // what a custom element's internals say of its ARIA semantics, by the
+      // attribute it stands for, which the accessibility tree reads where
+      // the element has no attribute of its own (`ARIA_DEFAULTS`)
+      case 'ariaDefault': {
+        const el = this._element(a);
+        let defaults = ARIA_DEFAULTS.get(el);
+        if (c === null || c === undefined) {
+          defaults?.delete(text(b));
+        } else {
+          if (!defaults) ARIA_DEFAULTS.set(el, (defaults = new Map()));
+          defaults.set(text(b), text(c));
+        }
+        return null;
       }
       case 'createDoctype': {
         const name = text(a);

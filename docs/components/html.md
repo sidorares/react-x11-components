@@ -3885,6 +3885,9 @@ back what was set. A list is one frozen array while it holds the same
 elements. Nothing reads them for an accessibility tree yet. A custom
 element's `ElementInternals` has the same `role`, `aria*` and element
 references, each null until a page sets one, with no attribute behind them.
+Its `role` and its strings are the element's default semantics in what an
+assistive technology is told, where the element has no attribute of its
+own.
 
 **Slots tell a page what they were assigned** (DOM 4.2.2): a slot whose
 assigned nodes changed hears `slotchange`, bubbling, in the mutation
