@@ -130,7 +130,13 @@ import {
   isQuirksDocument,
   userActionParentOf,
 } from './dom.js';
-import type { Document, HtmlChange, ParsedReplace, SheetRef } from './dom.js';
+import type {
+  Document,
+  HtmlChange,
+  ParsedReplace,
+  ParserCustom,
+  SheetRef,
+} from './dom.js';
 import {
   SCROLL_BUTTON_BITS,
   setScrollButtonsEnabled,
@@ -951,6 +957,10 @@ export interface HtmlViewProps {
   /** Host work that tells the page several things in a row, run under one
    *  watchdog where the page's scripts run (`ScriptRunner.batched`). */
   batched?: (fn: () => void) => void;
+  /** What constructs the page's custom elements as the parse meets their
+   *  start tags past a script it waited at (`HtmlSource.custom`), where the
+   *  page's scripts run. */
+  parserCustom?: ParserCustom;
   style?: Style | Style[];
 }
 
@@ -3349,6 +3359,7 @@ export class HtmlViewNode extends Node {
     // a parse that waits for its scripts, where a host runs them: turned
     // off while it waits, it reads on to the end of what it has
     const released = this._source.setYields(!!props.onParserBlocked);
+    this._source.custom = props.parserCustom ?? null;
     const complete = props.complete !== false;
     const changed = props.document
       ? this._source.adopt(props.document)
@@ -13292,12 +13303,19 @@ export class HtmlViewNode extends Node {
       if (!back) return null;
       [px, py] = mapPoint(back, px, py);
     }
-    const fragments = this._fragmentsOf(tree, box);
-    const corner = fragments?.first ?? box;
-    const inline = box.kind === 'inline' || box.kind === 'text';
+    // an inline box has no corner of its own: from its containing block's,
+    // less its own borders, as Chromium and WebKit measure it (WPT's
+    // shadow-dom/MouseEvent-prototype-offsetX-offsetY)
+    let corner: Box = box;
+    while (
+      (corner.kind === 'inline' || corner.kind === 'text') &&
+      corner.parent
+    ) {
+      corner = corner.parent;
+    }
     return [
-      (px - corner.x - (inline ? 0 : box.borderLeft)) / s,
-      (py - corner.y - (inline ? 0 : box.borderTop)) / s,
+      (px - corner.x - box.borderLeft) / s,
+      (py - corner.y - box.borderTop) / s,
     ];
   }
 
