@@ -5699,6 +5699,12 @@ each styled all of the page again. Six things are load-bearing:
   written markup closes is `_pending`: the rest of the write, and any later
   one, waits behind it, and it is held next, its writes going in front of
   them.
+  The insertion point is the parser's and not the script's: a script that
+  took itself out of the document still writes there (the host's `write`
+  asks `parserWrite` before it asks where the script is). A text is written
+  on only while it is just before the insertion point (`TreeHandler.ontext`).
+  domhandler grows its last text whatever a script did to it, and so wrote
+  into a text the script had taken out.
 - **`onParserBlocked` is told as `onParsed` is**: a microtask later, and
   held for the element's first layout (`useParsedOnceLaidOut`), so a head
   script measures a document laid out at its width.
