@@ -6,6 +6,7 @@ import assert from 'node:assert/strict';
 import { afterEach, test as nodeTest } from 'node:test';
 import { act, cleanup, fireEvent, renderX11, screen } from 'react-x11/test';
 import type { DrawnNode } from 'react-x11';
+import { Document, Element } from 'domhandler';
 
 import {
   Html,
@@ -18,6 +19,8 @@ import type {
   HtmlWakeLock,
 } from '../../src/html/index.js';
 import { SCRIPTS_CONTAINED } from '../../src/html/scripts/engine.js';
+import { DomHost } from '../../src/html/scripts/host.js';
+import type { HostSeams } from '../../src/html/scripts/host.js';
 import { FONTS, h } from './harness.js';
 
 afterEach(cleanup);
@@ -318,4 +321,149 @@ test('a page not in a secure context has no wake lock', async () => {
     },
   );
   assert.equal(await shown.until('reach'), 'false undefined undefined');
+});
+
+// --- what a realm talked round reaches ---------------------------------------------
+//
+// A page can replace whatever the facade reads, so the host asks again on
+// every `acquire`: these call its op straight, as a realm whose checks a page
+// got past would, beside a control the host lets through.
+
+/** A document's host at an address, its top elsewhere where a frame's. */
+function hostOf(
+  url: string,
+  seams: Partial<HostSeams>,
+  top: string | null = null,
+): DomHost {
+  return new DomHost(
+    new Document([]),
+    {
+      handle: {},
+      log() {},
+      fetch: async () => {
+        throw new Error('no network');
+      },
+      ...seams,
+    } as unknown as HostSeams,
+    url,
+    undefined,
+    top,
+  );
+}
+
+/** A frame of the top's document showing the host's, its `allow` as given. */
+function framed(host: DomHost, allow: string | null): void {
+  const frame = new Element('iframe', allow === null ? {} : { allow });
+  const top = new Document([frame]);
+  frame.parent = top;
+  host.shared.frames.set(frame, host.document);
+  host.shared.frameOf.set(host.document, frame);
+}
+
+test('the host keeps the screen on for no realm talked round, beside one it lets through', async () => {
+  const granted = () => permissions({ 'screen-wake-lock': 'granted' });
+  const shown = { hidden: () => false, watch: () => () => {} };
+
+  // the control: a secure page, shown, granted
+  const kept = screenLock();
+  const control = hostOf(PAGE, {
+    wakeLock: kept,
+    permissions: granted(),
+    visibility: shown,
+  });
+  assert.equal(control.bridge('wakeLock', 'acquire', 1), true);
+  // and a frame of another origin whose `allow` names the feature
+  const allowed = hostOf(
+    'https://other.test/frame.html',
+    { wakeLock: kept, permissions: granted(), visibility: shown },
+    PAGE,
+  );
+  framed(allowed, 'screen-wake-lock');
+  assert.equal(allowed.bridge('wakeLock', 'acquire', 1), true);
+
+  const refused = screenLock();
+  const seams = {
+    wakeLock: refused,
+    permissions: granted(),
+    visibility: shown,
+  };
+  // a page that is not a secure context
+  const insecure = hostOf('http://example.test/page.html', seams);
+  assert.equal(insecure.bridge('wakeLock', 'acquire', 1), false);
+  // a hidden page
+  const hidden = hostOf(PAGE, {
+    ...seams,
+    visibility: { hidden: () => true, watch: () => () => {} },
+  });
+  assert.equal(hidden.bridge('wakeLock', 'acquire', 1), false);
+  // a frame of another origin the policy does not reach
+  const outside = hostOf('https://other.test/frame.html', seams, PAGE);
+  framed(outside, null);
+  assert.equal(outside.bridge('wakeLock', 'acquire', 1), false);
+  // a frame taken out of its document: not fully active
+  const gone = hostOf(PAGE, seams, PAGE);
+  const frame = new Element('iframe', {});
+  gone.shared.frames.set(frame, gone.document);
+  gone.shared.frameOf.set(gone.document, frame);
+  assert.equal(gone.bridge('wakeLock', 'acquire', 1), false);
+  // a permission not granted, or not decided
+  const denied = hostOf(PAGE, {
+    ...seams,
+    permissions: permissions({ 'screen-wake-lock': 'denied' }),
+  });
+  assert.equal(denied.bridge('wakeLock', 'acquire', 1), false);
+  const undecided = hostOf(PAGE, { ...seams, permissions: permissions() });
+  assert.equal(undecided.bridge('wakeLock', 'acquire', 1), false);
+  // a worker's
+  const worker = hostOf(PAGE, seams);
+  worker.workerScope = {} as DomHost['workerScope'];
+  assert.equal(worker.bridge('wakeLock', 'acquire', 1), false);
+
+  // what is asked of the seam is asked a microtask on
+  await new Promise((r) => setTimeout(r, 0));
+  assert.equal(kept.taken, 2);
+  assert.equal(refused.taken, 0, 'the screen was kept on past the host');
+  worker.workerScope = null;
+  for (const host of [control, allowed, insecure, hidden, outside, gone]) {
+    host.dispose();
+  }
+  for (const host of [denied, undecided, worker]) host.dispose();
+});
+
+test('the host lets the screen go as the page is hidden, whatever its realm does', async () => {
+  const lock = screenLock();
+  let hidden = false;
+  const heard = new Set<() => void>();
+  const host = hostOf(PAGE, {
+    wakeLock: lock,
+    permissions: permissions({ 'screen-wake-lock': 'granted' }),
+    visibility: {
+      hidden: () => hidden,
+      watch: (listener: () => void) => {
+        heard.add(listener);
+        return () => heard.delete(listener);
+      },
+    },
+  });
+  assert.equal(host.bridge('wakeLock', 'acquire', 1), true);
+  assert.equal(host.bridge('wakeLock', 'acquire', 1), true);
+  await new Promise((r) => setTimeout(r, 0));
+  assert.equal(lock.taken, 1);
+  // the realm never releases either: the host does, as the page is hidden
+  hidden = true;
+  for (const listener of [...heard]) listener();
+  await new Promise((r) => setTimeout(r, 0));
+  assert.equal(lock.given, 1);
+  assert.equal(heard.size, 0, 'nothing left watching');
+  // and a hidden page takes none again
+  assert.equal(host.bridge('wakeLock', 'acquire', 1), false);
+  // a page that goes into the cache lets its screen go too
+  hidden = false;
+  assert.equal(host.bridge('wakeLock', 'acquire', 1), true);
+  await new Promise((r) => setTimeout(r, 0));
+  host.contextCleanup();
+  await new Promise((r) => setTimeout(r, 0));
+  assert.equal(lock.taken, 2);
+  assert.equal(lock.given, 2);
+  host.dispose();
 });

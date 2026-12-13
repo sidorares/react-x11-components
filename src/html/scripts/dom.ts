@@ -50110,7 +50110,7 @@ export function installDom(
     const at = held ? held.indexOf(sentinel) : -1;
     if (at < 0) return;
     held!.splice(at, 1);
-    if (!held!.length) call('wakeLock', 'release');
+    call('wakeLock', 'release', idOf(sentinel._doc));
     sentinel._released = true;
     dispatch(sentinel, asTrusted(new Event('release')));
   };
@@ -50181,12 +50181,17 @@ export function installDom(
                 reject(refused('The requesting page is not visible.'));
                 return;
               }
+              // the host asks everything again, and counts what it lets
+              // through: what the realm found is no answer of its
+              if (call('wakeLock', 'acquire', idOf(doc)) !== true) {
+                reject(refused('Wake Lock permission request denied.'));
+                return;
+              }
               let held = wakeLocksHeld.get(doc);
               if (!held) {
                 held = [];
                 wakeLocksHeld.set(doc, held);
               }
-              if (!held.length) call('wakeLock', 'acquire');
               makingWakeLock = true;
               let sentinel: Any;
               try {
