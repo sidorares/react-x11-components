@@ -28,6 +28,7 @@ import {
   isElement,
   isCheckable,
   isDropDown,
+  baseSelectOf,
   isInputButton,
   isText,
   inImpliedHead,
@@ -534,6 +535,7 @@ export class Box {
     | 'scroll-button'
     | 'details-content'
     | 'view-transition'
+    | 'checkmark'
     | null = null;
 
   /**
@@ -4764,8 +4766,15 @@ class Builder {
     const mathOnly = holdsMathBoxes(role);
     if (role === 'space') return;
     // an option of a list box shows its label, its `label` or else its text,
-    // as one line whatever elements it holds (HTML 15.5.15)
-    if (owner !== null && tagOf(owner) === 'option' && inSelect(owner)) {
+    // as one line whatever elements it holds (HTML 15.5.15) — but in a
+    // customizable select, where it shows what it holds, as Chromium's
+    // slot for it does, unless it has a `label`
+    if (
+      owner !== null &&
+      tagOf(owner) === 'option' &&
+      inSelect(owner) &&
+      !(baseSelectOf(owner) && !attr(owner, 'label'))
+    ) {
       this._textNode(optionShown(owner), into, parentStyle, owner);
       return;
     }
@@ -5428,6 +5437,12 @@ class Builder {
         this._insideMarker(insideMarker, style, markerStyle, box, el);
         this._firstLetter = search;
       }
+      // an option of a customizable select shows its `::checkmark` first
+      // (CSS UI 4), before its `::before`
+      if (box.kind !== 'inline' && el.name === 'option' && baseSelectOf(el)) {
+        const mark = this._options.cascade.checkmarkStyleFor(el, style);
+        if (mark) this._pseudo(el, 'checkmark', style, box, mark);
+      }
       this._pseudo(el, 'before', style, box);
       if (brokenAlt) this._textNode(brokenAlt, box, style, el);
       else this._children(el, box, style, childInFlex, el, key);
@@ -5934,11 +5949,19 @@ class Builder {
    */
   private _pseudo(
     el: Element,
-    which: 'before' | 'after',
+    which: 'before' | 'after' | 'checkmark',
     elementStyle: ComputedStyle,
     into: Box,
+    /** Its style, where it is worked out apart (`checkmarkStyleFor`). */
+    given?: ComputedStyle,
   ): void {
-    const own = this._options.cascade.pseudoStyleFor(el, which, elementStyle);
+    const own =
+      given ??
+      this._options.cascade.pseudoStyleFor(
+        el,
+        which as 'before' | 'after',
+        elementStyle,
+      );
     if (!own || own.display === 'none') return;
     const style =
       own.display === 'contents'
@@ -6014,7 +6037,11 @@ class Builder {
     let marker = written?.text ?? '';
     // its own `::marker`, the `::before::marker` rules', where any reach it
     const markerStyle = marker
-      ? this._options.cascade.markerStyle(el, style, which)
+      ? this._options.cascade.markerStyle(
+          el,
+          style,
+          which === 'checkmark' ? undefined : which,
+        )
       : null;
     if (marker && style.listStylePosition !== 'inside') {
       box.marker = {

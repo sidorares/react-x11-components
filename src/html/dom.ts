@@ -527,6 +527,11 @@ export function namespaceIn(parent: AnyNode | null): string | undefined {
  *  it goes, where nothing around it says so (`namespaceOf`). */
 export const MADE_AS_HTML = new WeakSet<Element>();
 
+/** A custom element's default ARIA semantics, what its `ElementInternals`
+ *  were given (HTML 4.13.7.6), by the attribute each stands for — `role`,
+ *  `aria-label` — which an attribute of the element's own goes over. */
+export const ARIA_DEFAULTS = new WeakMap<Element, Map<string, string>>();
+
 /** The custom elements whose definitions disable shadow
  *  (`disabledFeatures`), which take no declarative shadow root the parser
  *  meets once they are custom (HTML 13.2.6.4.4, "attach a shadow root"). */
@@ -1807,6 +1812,28 @@ export function hasPicker(el: Element): boolean {
 
 /** Whether a `<select>` is a drop-down box, which has a picker to open, and
  *  not a list box (HTML 4.10.7: no `multiple`, and a display size of 1). */
+/**
+ * The selects whose author `appearance` is `base-select` (CSS UI 4,
+ * customizable select), as the cascade worked their style out: their
+ * options are the document's boxes, styled by the UA sheet's
+ * `:-rx-base-select` rules, and show what they hold rather than their
+ * label. Set as each select's candidates are gathered
+ * (`Cascade._baseSelect`), which is before any option in it is styled.
+ */
+export const BASE_SELECTS = new WeakSet<Element>();
+
+/** The select an option or an optgroup is in, through an optgroup, where
+ *  that select is a base-select one (`BASE_SELECTS`); null otherwise. */
+export function baseSelectOf(el: Element): Element | null {
+  let at = el.parent as Element | null;
+  for (let i = 0; i < 2 && at && at.type === 'tag'; i += 1) {
+    if (at.name === 'select') return BASE_SELECTS.has(at) ? at : null;
+    if (at.name !== 'optgroup') return null;
+    at = at.parent as Element | null;
+  }
+  return null;
+}
+
 export function isDropDown(el: Element): boolean {
   if (el.name !== 'select' || el.attribs.multiple !== undefined) return false;
   const size = el.attribs.size;
