@@ -1291,6 +1291,10 @@ async function driver(what: string, body: string | null): Promise<string> {
     return '{}';
   }
   if (what === 'accessibility') {
+    // a driver is across a socket: the page's task, and what it changed,
+    // is over before it is asked, or a role is read of a tree not yet told
+    // of the element the test just put in
+    await wait(0);
     const { path } = JSON.parse(body ?? '{}') as { path?: number[] };
     const el = elementAtPath(handle?.document ?? null, path ?? []);
     const told = el && handle?.accessibility(el);
