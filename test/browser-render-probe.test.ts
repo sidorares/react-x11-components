@@ -82,6 +82,7 @@ test('nothing of the probe is on the frame path until a probe is on, and switchi
     animation: true,
     shifts: true,
     layers: true,
+    fps: true,
   });
   assert.deepEqual(
     ownWrapped(win, WINDOW_METHODS).sort(),
@@ -99,6 +100,7 @@ test('nothing of the probe is on the frame path until a probe is on, and switchi
     animation: false,
     shifts: false,
     layers: false,
+    fps: false,
   });
   assert.deepEqual(ownWrapped(win, WINDOW_METHODS), [], 'off again');
   assert.equal(doc._frame, ownFrame, 'its own frame back');
@@ -243,7 +245,14 @@ test('the probes switch over the protocol: Overlay’s rendering switches, Layer
   await cdp.send('Overlay.setShowLayoutShiftRegions', { result: true });
   assert.deepEqual(
     { ...probe.switches },
-    { paint: false, blit: true, animation: true, shifts: true, layers: false },
+    {
+      paint: false,
+      blit: true,
+      animation: true,
+      shifts: true,
+      layers: false,
+      fps: false,
+    },
   );
   const set = await cdp.send('ReactX11.setRenderProbes', { paint: true });
   assert.equal((set.switches as Node).paint, true);
@@ -269,6 +278,19 @@ test('the probes switch over the protocol: Overlay’s rendering switches, Layer
   assert.equal(blitted.blit!.result, 'blitted');
   const kept = await cdp.send('ReactX11.getRenderFrames');
   assert.ok((kept.frames as unknown[]).length >= 1);
+
+  await assert.rejects(
+    cdp.send('ReactX11.getFrameStats'),
+    /not being measured/,
+  );
+  await cdp.send('Overlay.setShowFPSCounter', { show: true });
+  await act(() => pane.scrollTo({ y: 120 }));
+  await act();
+  const stats = await cdp.send('ReactX11.getFrameStats', { windowMs: 60000 });
+  assert.ok((stats.timings as unknown[]).length >= 1, JSON.stringify(stats));
+  assert.ok(((stats.stats as Node).frames as number) >= 1);
+  await cdp.send('Overlay.setShowFPSCounter', { show: false });
+  assert.equal(probe.timings.length, 0);
 
   await cdp.send('LayerTree.disable');
   assert.equal(probe.switches.layers, false);
@@ -312,4 +334,45 @@ test('the animation probe counts the frames restyled in place and names the anim
   assert.equal(clocked.length, 1);
   assert.equal(clocked[0].pseudo, '');
   probe.set({ animation: false });
+});
+
+test('the frame rate probe times each frame that painted, the page’s apart, and wraps only the frame', async (t) => {
+  if (!FONTS) return t.skip('needs the in-process server');
+  const { doc, win, pane } = await page();
+  const probe = new RenderProbe(() => doc);
+  probe.set({ fps: true });
+  assert.deepEqual(ownWrapped(win, WINDOW_METHODS).sort(), [
+    '_flushFrame',
+    '_takeDamage',
+    'invalidate',
+  ]);
+  for (const y of [40, 80, 120]) {
+    await act(() => pane.scrollTo({ y }));
+    await act();
+  }
+  assert.ok(probe.timings.length >= 3, JSON.stringify(probe.timings));
+  assert.ok(probe.timings.every((f) => f.ms >= 0));
+  assert.ok(
+    probe.timings.some((f) => f.page),
+    'a scroll repaints the page',
+  );
+  const stats = probe.frameStats(60000);
+  assert.ok(stats.frames >= 3);
+  assert.ok(stats.worst >= stats.p95 && stats.p95 >= stats.median);
+  // a frame that is not the page's: a repaint beside the document only
+  const before = probe.timings.length;
+  await act(() =>
+    (win.invalidate as (...a: unknown[]) => void)(
+      false,
+      { x: 0, y: 330, width: 50, height: 20 },
+      'content',
+    ),
+  );
+  await act();
+  const last = probe.timings[probe.timings.length - 1];
+  if (probe.timings.length > before) assert.equal(last.page, false);
+  assert.equal(probe.frames.length, 0, 'fps alone keeps no frame log');
+  probe.set({ fps: false });
+  assert.deepEqual(ownWrapped(win, WINDOW_METHODS), []);
+  assert.equal(probe.timings.length, 0);
 });

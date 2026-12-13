@@ -960,6 +960,21 @@ export class PageAgent {
       case 'Overlay.setShowLayoutShiftRegions':
         this._probe().set({ shifts: !!p.result });
         return;
+      case 'Overlay.setShowFPSCounter':
+        this._probe().set({ fps: !!p.show });
+        return;
+      case 'ReactX11.getFrameStats': {
+        const probe = this._probe();
+        if (!probe.switches.fps) {
+          throw new CdpError(
+            'The frame rate is not being measured: Overlay.setShowFPSCounter turns it on.',
+          );
+        }
+        return {
+          stats: probe.frameStats(num(p.windowMs) ?? 1000),
+          timings: probe.timings.map((t) => ({ ...t })),
+        };
+      }
       case 'Overlay.setShowDebugBorders':
         this._probe().set({ animation: !!p.show });
         return;

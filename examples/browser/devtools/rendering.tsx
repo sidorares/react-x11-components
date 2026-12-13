@@ -10,7 +10,12 @@ import type { ReactElement } from 'react';
 import { Button, Checkbox } from 'react-x11';
 
 import { describeFrame } from './render-probe.js';
-import type { ProbeFrame, ProbeSwitches, RenderProbe } from './render-probe.js';
+import type {
+  FrameTiming,
+  ProbeFrame,
+  ProbeSwitches,
+  RenderProbe,
+} from './render-probe.js';
 import { FLASH_COLOURS, LAYER_COLOURS } from './render-overlay.js';
 
 /** How often the log is drawn again while a probe is on: drawing it on
@@ -34,6 +39,11 @@ const PROBES: { key: keyof ProbeSwitches; label: string; hint: string }[] = [
     key: 'animation',
     label: 'Layer borders',
     hint: 'Animations a presenter lifted onto layers of their own (cyan) against those the document’s clock paints (orange); frames that rebuilt against those restyled in place, in the log.',
+  },
+  {
+    key: 'fps',
+    label: 'Frame rendering stats',
+    hint: 'Frames a second that repainted the page, and how long each took to lay out and paint, as a chart of the last few seconds: a bar a frame, over the 16.7 ms line red. Frames that drew only these tools are grey and not counted.',
   },
   {
     key: 'shifts',
@@ -101,6 +111,7 @@ export function RenderingPanel({
           </box>
         ))}
       </box>
+      {switches.fps ? <FrameChart probe={probe} /> : null}
       {on ? (
         <box style={{ flexDirection: 'row', gap: 12, flexWrap: 'wrap' }}>
           {switches.blit ? (
@@ -187,6 +198,70 @@ function Legend(): ReactElement {
       {swatch(FLASH_COLOURS.whole, 'whole window')}
       {swatch(LAYER_COLOURS.lifted, 'lifted')}
       {swatch(LAYER_COLOURS.clocked, 'clock')}
+    </box>
+  );
+}
+
+/** How often the chart is drawn again: each drawing is a frame of the
+ *  tools' own, which the chart counts apart from the page's. */
+const CHART_MS = 500;
+/** How much time the chart spans. */
+const CHART_SPAN_MS = 5000;
+/** The duration at the chart's top. */
+const CHART_TOP_MS = 50;
+
+/**
+ * Chrome's FPS meter, in the panel rather than over the page: drawn over
+ * the page it would be a claim in the pane twice a second, which a scroll's
+ * blit would meet. The frame rate over the last second, a frame's median,
+ * 95th percentile and worst time, and a bar a frame for the last five
+ * seconds, as tall as the frame took.
+ */
+function FrameChart({ probe }: { probe: RenderProbe }): ReactElement {
+  const [view, setView] = useState<{
+    timings: FrameTiming[];
+    now: number;
+  }>({ timings: [], now: performance.now() });
+  useEffect(() => {
+    const tick = () =>
+      setView({ timings: probe.timings.slice(), now: performance.now() });
+    tick();
+    const timer = setInterval(tick, CHART_MS);
+    return () => clearInterval(timer);
+  }, [probe]);
+  const stats = probe.frameStats(1000, view.now);
+  const ms = (n: number) => n.toFixed(1);
+  return (
+    <box style={{ gap: 3 }}>
+      <text style={{ fontFamily: '$monoFamily', fontSize: 12 }}>
+        {`${stats.fps.toFixed(0)} fps (${stats.allFps.toFixed(0)} with the tools) · median ${ms(stats.median)} ms · p95 ${ms(stats.p95)} ms · worst ${ms(stats.worst)} ms · ${stats.slow} over 16.7 ms`}
+      </text>
+      <canvas
+        style={{ height: 60, alignSelf: 'stretch' }}
+        onDraw={(ctx, info) => {
+          const w = info.width;
+          const h = info.height;
+          ctx.fillStyle = '#1e1e1e';
+          ctx.fillRect(0, 0, w, h);
+          const y = (d: number) =>
+            h - (Math.min(d, CHART_TOP_MS) / CHART_TOP_MS) * h;
+          const bar = Math.max(info.scale, 2 * info.scale);
+          for (const t of view.timings) {
+            const age = view.now - t.at;
+            if (age > CHART_SPAN_MS) continue;
+            const x = w - (age / CHART_SPAN_MS) * w;
+            ctx.fillStyle = !t.page
+              ? '#666666'
+              : t.ms > 1000 / 60
+                ? '#ff4136'
+                : '#2ecc40';
+            ctx.fillRect(x - bar, y(t.ms), bar, h - y(t.ms));
+          }
+          // the budget of a frame at 60 Hz
+          ctx.fillStyle = '#ffdc00';
+          ctx.fillRect(0, Math.round(y(1000 / 60)), w, info.scale);
+        }}
+      />
     </box>
   );
 }

@@ -119,6 +119,12 @@ shaped it, what using it found, and what comes next.
     clock paints, orange, dashed where it is a pseudo-element's; the log
     and a counter say how many animation frames restyled in place
     (`_restyleInPlace`) and how many built subtrees again (`_rebuildFrame`).
+  - **Frame rendering stats** is Chrome's FPS meter, in the panel rather
+    than over the page, where it would be a claim in the pane twice a
+    second: the frame rate over the last second, a frame's median, 95th
+    percentile and worst time (`_flushFrame`, layout and paint), and a bar
+    a frame for the last five seconds, red over 16.7 ms. A frame that drew
+    only the tools' own panel is grey and not counted.
   - **Layout shift regions** flashes where a layout a change owed moved or
     reshaped boxes (`_claimLaidOut`'s claims).
 

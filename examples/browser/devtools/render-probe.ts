@@ -113,6 +113,30 @@ export interface ProbeFrame {
   shifts: ProbeRect[] | null;
 }
 
+/** One frame that painted, for the frame rate: when it ended, how long it
+ *  took, and whether it repainted any of the document (a frame that drew
+ *  only the tools' own panel is not the page's). */
+export interface FrameTiming {
+  at: number;
+  ms: number;
+  page: boolean;
+}
+
+/** The frame rate over a window of time, as `frameStats` works it out. */
+export interface FrameStats {
+  /** Frames a second that repainted the document, and all the window's. */
+  fps: number;
+  allFps: number;
+  /** How long a page frame took: the median, the 95th percentile, the
+   *  longest, in milliseconds. */
+  median: number;
+  p95: number;
+  worst: number;
+  /** Page frames over 16.7 ms. */
+  slow: number;
+  frames: number;
+}
+
 export interface ProbeSwitches {
   /** Each frame's damage, by kind. */
   paint: boolean;
@@ -126,6 +150,10 @@ export interface ProbeSwitches {
   /** Each frame's damage and the layers, recorded and not drawn: what a
    *  remote client's `LayerTree.enable` asks for. */
   layers: boolean;
+  /** Frame rate: when each frame painted and how long the frame took
+   *  (`_flushFrame`, layout and paint), page frames told apart from those
+   *  that painted only what is beside the document. */
+  fps: boolean;
 }
 
 const OFF: ProbeSwitches = {
@@ -134,6 +162,7 @@ const OFF: ProbeSwitches = {
   animation: false,
   shifts: false,
   layers: false,
+  fps: false,
 };
 
 /** The nodes the probe wraps, typed as loosely as they are reached. */
@@ -160,6 +189,7 @@ type Through = (...args: unknown[]) => unknown;
 
 /** The names the probe wraps, for a test to look for. */
 export const WINDOW_METHODS = [
+  '_flushFrame',
   'invalidate',
   '_applyScrollBlits',
   '_takeDamage',
@@ -178,6 +208,8 @@ export const DOCUMENT_METHODS = [
 
 /** The most frames kept. */
 const KEPT_FRAMES = 120;
+/** The most frame timings kept: some four seconds at 120 Hz. */
+const KEPT_TIMINGS = 512;
 
 const LIMIT_PINS = 0.25;
 
@@ -205,6 +237,16 @@ function inside(inner: ProbeRect, outer: ProbeRect): boolean {
     inner.y >= outer.y &&
     inner.x + inner.width <= outer.x + outer.width &&
     inner.y + inner.height <= outer.y + outer.height
+  );
+}
+
+/** Whether a rect is a thin one along a pane's right or bottom edge: the
+ *  scrollbar's thumb and track, which a blit repairs after the copy. */
+function alongEdge(r: ProbeRect, vp: ProbeRect): boolean {
+  const reach = 40;
+  return (
+    (r.width <= reach && r.x + r.width >= vp.x + vp.width - reach) ||
+    (r.height <= reach && r.y + r.height >= vp.y + vp.height - reach)
   );
 }
 
@@ -267,6 +309,10 @@ export class RenderProbe {
   private _seq = 0;
   /** The frames seen, newest last. */
   readonly frames: ProbeFrame[] = [];
+  /** The frames timed while `fps` is on, newest last. */
+  readonly timings: FrameTiming[] = [];
+  /** Whether the frame under way repainted the document. */
+  private _pagePainted = false;
   /** The node the overlay draws in, whose claims are its own. */
   overlayRoot: unknown = null;
 
@@ -307,7 +353,7 @@ export class RenderProbe {
   /** Whether any probe is on, and so whether anything is wrapped. */
   get on(): boolean {
     const s = this._switches;
-    return s.paint || s.blit || s.animation || s.shifts || s.layers;
+    return s.paint || s.blit || s.animation || s.shifts || s.layers || s.fps;
   }
 
   /** The `<Html>` node watched. */
@@ -355,7 +401,28 @@ export class RenderProbe {
     this._switches = switches;
     if (this.on) this._install(switches);
     else this.frames.length = 0;
+    if (!switches.fps) this.timings.length = 0;
     this._tell();
+  }
+
+  /** The frame rate over the last `ms` milliseconds of timings. */
+  frameStats(ms = 1000, now = performance.now()): FrameStats {
+    const recent = this.timings.filter((t) => t.at > now - ms);
+    const page = recent.filter((t) => t.page).map((t) => t.ms);
+    page.sort((a, b) => a - b);
+    const at = (q: number) =>
+      page.length
+        ? page[Math.min(page.length - 1, Math.floor(q * page.length))]
+        : 0;
+    return {
+      fps: (page.length * 1000) / ms,
+      allFps: (recent.length * 1000) / ms,
+      median: at(0.5),
+      p95: at(0.95),
+      worst: page.length ? page[page.length - 1] : 0,
+      slow: page.filter((d) => d > 1000 / 60).length,
+      frames: page.length,
+    };
   }
 
   /** The animations a presenter has on layers of their own, and those the
@@ -428,6 +495,19 @@ export class RenderProbe {
     const doc = this._document;
     if (!win) return;
     this._resetFrame();
+    if (s.fps) {
+      this._wrap(win, '_flushFrame', (through) => (...args) => {
+        this._pagePainted = false;
+        const start = performance.now();
+        const painted = through(...args);
+        if (painted) {
+          const at = performance.now();
+          this.timings.push({ at, ms: at - start, page: this._pagePainted });
+          if (this.timings.length > KEPT_TIMINGS) this.timings.shift();
+        }
+        return painted;
+      });
+    }
     // `invalidate` is what tells a claim the overlay made from the page's,
     // and who poisoned a blit; the paint probe needs the first, the blit
     // probe both
@@ -589,12 +669,21 @@ export class RenderProbe {
       };
       const gates = this._gates;
       const poison = this._poison.get(node) ?? null;
+      const early = earlyGate(
+        win,
+        node,
+        from,
+        viewport,
+        args[0] as number,
+        args[1] as number,
+        !!args[2],
+      );
       try {
         return through(...args);
       } finally {
         this._restoreTarget?.();
         this._gates = null;
-        this._blit = this._outcome(nodes, from, viewport, gates, poison);
+        this._blit = this._outcome(nodes, from, viewport, gates, poison, early);
       }
     });
   }
@@ -608,6 +697,7 @@ export class RenderProbe {
     viewport: ProbeRect | null,
     gates: NonNullable<RenderProbe['_gates']>,
     poison: Claim | null,
+    early: string | null,
   ): BlitOutcome {
     const base = { viewport, dx: gates.dx, dy: gates.dy };
     const pins = gates.pins ?? [];
@@ -719,7 +809,8 @@ export class RenderProbe {
       gate: gates.kept === undefined ? 'early' : 'ledger',
       why:
         gates.kept === undefined
-          ? 'An early gate: a border or radius on the pane, a fraction of a pixel, a diagonal step, a small pane, or most of it scrolled away.'
+          ? (early ??
+            'An early gate: none of those the probe checks for (a border or radius, a fraction of a pixel, a diagonal step, a small pane, most of it scrolled away) — perhaps a pane nobody can see, or no surface to copy on.')
           : 'What changed inside the pane while the blit was armed would repaint over a quarter of it.',
     };
   }
@@ -771,8 +862,12 @@ export class RenderProbe {
           ) {
             kind = 'strip';
           } else if (blitted.pins?.some((p) => overlap(r, p))) kind = 'pin';
-          else if (!inside(r, blitted.viewport)) kind = 'bar';
-          else kind = 'ledger';
+          else if (
+            !inside(r, blitted.viewport) ||
+            alongEdge(r, blitted.viewport)
+          ) {
+            kind = 'bar';
+          } else kind = 'ledger';
         }
         damage.push({ ...r, kind });
       }
@@ -793,8 +888,9 @@ export class RenderProbe {
     const shifts = s.shifts ? this._shifts : [];
     const nothing =
       (pageRects !== null && pageRects.length === 0) || overlayOnly;
+    this._pagePainted = !nothing;
     const keep =
-      !nothing ||
+      (!nothing && (s.paint || s.layers || s.blit)) ||
       (s.blit && this._blit) ||
       animation ||
       (s.shifts && shifts && shifts.length) ||
@@ -840,6 +936,80 @@ export class RenderProbe {
   }
 }
 
+/**
+ * Which of core's early blit gates a scroll meets, read before
+ * `_applyScrollBlits` runs, in the order it asks them
+ * (react-x11 `src/nodes/scrollblit.js`), or null where none does. Only
+ * what can be read from outside: the gates it shares with nothing else.
+ */
+function earlyGate(
+  win: Wrappable,
+  node: Wrappable,
+  from: { x?: number; y?: number } | null,
+  vp: ProbeRect | null,
+  width: number,
+  height: number,
+  layoutMoved: boolean,
+): string | null {
+  if (win._highlight || win._traceUpdates) {
+    return 'A debug overlay (the element highlight, or traced updates) is drawn over the window, which a copy would drag.';
+  }
+  if (!Array.isArray(win._damage)) {
+    return 'The frame repaints the whole window already.';
+  }
+  if (layoutMoved) {
+    return 'The layout moved something else this frame: it is no pure scroll.';
+  }
+  if (!vp || !from || typeof from.x !== 'number') return null;
+  const scrollX = node.scrollX as number;
+  const scrollY = node.scrollY as number;
+  if (from.x === scrollX && from.y === scrollY) return null;
+  const style = (node.style ?? {}) as Record<string, unknown>;
+  const bordered = [
+    'borderWidth',
+    'borderTopWidth',
+    'borderRightWidth',
+    'borderBottomWidth',
+    'borderLeftWidth',
+    'borderRadius',
+  ].some((k) => typeof style[k] === 'number' && (style[k] as number) > 0);
+  if (bordered) {
+    return 'The pane has a border or rounded corners, which a copy would shift with its content.';
+  }
+  const whole = (n: number) => Number.isInteger(n);
+  if (
+    ![vp.x, vp.y, vp.width, vp.height].every(whole) ||
+    !whole(from.x) ||
+    !whole(from.y ?? 0)
+  ) {
+    return 'The pane or its offsets are at a fraction of a pixel: only a whole-pixel shift is a copy.';
+  }
+  const dx = scrollX - from.x;
+  const dy = scrollY - (from.y ?? 0);
+  if (dx !== 0 && dy !== 0) {
+    return 'The step went both ways at once; a blit copies along one axis.';
+  }
+  if (Math.abs(dx) >= vp.width || Math.abs(dy) >= vp.height) {
+    return 'The step scrolled the whole pane away.';
+  }
+  const area = vp.width * vp.height;
+  if (area < 48 * 1024) {
+    return 'The pane is small enough that one repaint is cheaper than the copy.';
+  }
+  if ((vp.width - Math.abs(dx)) * (vp.height - Math.abs(dy)) < area / 2) {
+    return 'Less than half the pane survives the step.';
+  }
+  if (
+    vp.x < 0 ||
+    vp.y < 0 ||
+    vp.x + vp.width > width ||
+    vp.y + vp.height > height
+  ) {
+    return 'The pane reaches past the window, where there is nothing to copy.';
+  }
+  return null;
+}
+
 /** The strip a blit's shift exposed, as core works it out. */
 export function stripOf(b: BlitOutcome): ProbeRect | null {
   const vp = b.viewport;
@@ -873,7 +1043,13 @@ export function describeFrame(frame: ProbeFrame): string {
       counts.set(d.kind, (counts.get(d.kind) ?? 0) + 1);
     parts.push([...counts].map(([kind, n]) => `${n} ${kind}`).join(', '));
   }
-  if (frame.blit) parts.push(`blit ${frame.blit.result}: ${frame.blit.why}`);
+  if (frame.blit) {
+    parts.push(
+      frame.blit.result === 'blitted'
+        ? `blit copied${frame.blit.pinShare ? ` (pins ${Math.round(frame.blit.pinShare * 100)}%)` : ''}`
+        : `blit ${frame.blit.result}: ${frame.blit.why}`,
+    );
+  }
   if (frame.animation) {
     const a = frame.animation;
     parts.push(
