@@ -50764,12 +50764,37 @@ export function installDom(
       makingLock = false;
     }
   };
+  /** Whether a lock manager's document is fully active (Web Locks, the
+   *  request and query steps): a removed frame's navigator's is not. A
+   *  worker's and the realm's own document's answer the host's. */
+  const locksActive = (manager: Any): boolean => {
+    const doc = manager._docOf?.();
+    return !doc || doc === document || activeToTheTop(doc);
+  };
+  /** The lock managers this realm made, which an operation is called on or
+   *  rejects with a `TypeError` (Web IDL 3.7.6, a promise operation). */
+  const LOCK_MANAGERS = new WeakSet<object>();
+  const locksInactive = (on: string): Any =>
+    new DOMException(
+      `Failed to execute '${on}' on 'LockManager': The document is not fully active.`,
+      'InvalidStateError',
+    );
   class LockManager {
+    /** The document of the navigator it is the `locks` of. */
+    _docOf: (() => Any) | null = null;
     constructor() {
       if (!makingLock) throw new TypeError('Illegal constructor');
     }
-    request(name: Any, second: Any, third?: Any): Any {
+    // two arguments, as its first overload has (Web IDL 3.7.6: the
+    // shortest), and the third as it is passed
+    request(name: Any, second: Any): Any {
+      const third = arguments.length > 2 ? arguments[2] : undefined;
       return new Promise((resolve, reject) => {
+        if (!LOCK_MANAGERS.has(this)) {
+          throw new TypeError(
+            "Failed to execute 'request' on 'LockManager': Illegal invocation",
+          );
+        }
         const callback = third === undefined ? second : third;
         const options = third === undefined ? {} : (second ?? {});
         if (typeof callback !== 'function') {
@@ -50777,6 +50802,8 @@ export function installDom(
             "Failed to execute 'request' on 'LockManager': parameter 2 is not of type 'LockGrantedCallback'.",
           );
         }
+        // before the name is looked at (WPT's non-fully-active)
+        if (!locksActive(this)) throw locksInactive('request');
         const lockName = str(name);
         const mode =
           options.mode === undefined ? 'exclusive' : str(options.mode);
@@ -50885,6 +50912,14 @@ export function installDom(
       });
     }
     query(): Any {
+      if (!LOCK_MANAGERS.has(this)) {
+        return Promise.reject(
+          new TypeError(
+            "Failed to execute 'query' on 'LockManager': Illegal invocation",
+          ),
+        );
+      }
+      if (!locksActive(this)) return Promise.reject(locksInactive('query'));
       try {
         return Promise.resolve(JSON.parse(str(call('lockQuery'))));
       } catch (error) {
@@ -50893,20 +50928,59 @@ export function installDom(
     }
   }
   // `classes` says this of the rest: these two are defined where a context
-  // is secure (`secureGlobals`)
+  // is secure (`secureGlobals`); an operation is enumerable (Web IDL 3.7.6)
   for (const Kind of [Lock, LockManager]) {
     Object.defineProperty(Kind.prototype, Symbol.toStringTag, {
       value: Kind.name,
       configurable: true,
     });
   }
-  const madeLocks = (): Any => {
-    makingLock = true;
-    try {
-      return new LockManager();
-    } finally {
-      makingLock = false;
+  for (const key of ['request', 'query']) {
+    const d = Object.getOwnPropertyDescriptor(LockManager.prototype, key)!;
+    Object.defineProperty(LockManager.prototype, key, {
+      ...d,
+      enumerable: true,
+    });
+  }
+  /** Each navigator's `locks` (Web Locks, 3.1): one of its own, the
+   *  page's, a frame's window's and a worker's, so a frame put back has a
+   *  new one with its new navigator. */
+  const lockManagers = new WeakMap<object, Any>();
+  const locksOf = (nav: object): Any => {
+    let made = lockManagers.get(nav);
+    if (!made) {
+      makingLock = true;
+      try {
+        made = new LockManager();
+      } finally {
+        makingLock = false;
+      }
+      made._docOf = NAVIGATOR_DOCS.get(nav) ?? null;
+      LOCK_MANAGERS.add(made);
+      lockManagers.set(nav, made);
     }
+    return made;
+  };
+  /** Whether this realm has `navigator.locks` now: a secure context's. */
+  let locksSecure = false;
+  /** `locks` is `Navigator`'s attribute, `[SecureContext]` (Web Locks,
+   *  3.1), and `WorkerNavigator`'s: on the prototype the navigator has now,
+   *  where it was the navigator's own and `idlharness` found none. */
+  const placeLocks = (): void => {
+    const proto = Object.getPrototypeOf(navigator);
+    for (const on of [navigator, proto]) delete (on as Any).locks;
+    if (!locksSecure) return;
+    const target = proto === Object.prototype ? navigator : proto;
+    const get = function (this: Any) {
+      if (!NAVIGATOR_DOCS.has(this)) throw new TypeError('Illegal invocation');
+      return locksOf(this);
+    };
+    Object.defineProperty(get, 'name', { value: 'get locks' });
+    Object.defineProperty(target, 'locks', {
+      get,
+      enumerable: true,
+      configurable: true,
+    });
   };
 
   // --- session history and the Navigation API (HTML 7.4 and 7.2.6) ------------
@@ -59641,6 +59715,8 @@ export function installDom(
    *  address (`[SecureContext]`, Web IDL 3.3.17). */
   const secureGlobals = (secure: boolean): void => {
     storageGlobals(secure);
+    locksSecure = secure;
+    placeLocks();
     UI_EVENTS.secure(secure);
     // `pointerrawupdate`'s handler is `[SecureContext]` (Pointer Events 3)
     for (const on of [HTMLElement.prototype, Document.prototype, G]) {
@@ -59654,7 +59730,6 @@ export function installDom(
         handlerProperty(on, 'pointerrawupdate');
       }
     }
-    delete (navigator as Any).locks;
     delete G.Lock;
     delete G.LockManager;
     delete G.caches;
@@ -59666,11 +59741,6 @@ export function installDom(
     define('caches', CACHES.caches);
     define('Lock', Lock);
     define('LockManager', LockManager);
-    Object.defineProperty(navigator, 'locks', {
-      value: madeLocks(),
-      enumerable: true,
-      configurable: true,
-    });
   };
   secureGlobals(call('secureContext') === true);
   // `[Replaceable]`: a page's own `scheduler` takes its place
@@ -60135,8 +60205,10 @@ export function installDom(
     }
     Object.defineProperty(locationOwn, key, d);
   }
-  // `storage` is `Navigator`'s attribute, on the prototype it has now
+  // `storage` and `locks` are `Navigator`'s attributes, on the prototype it
+  // has now
   placeStorage();
+  placeLocks();
   // `gpu` is `Navigator`'s too, [SecureContext], and only where the host
   // has an engine: with none, `'gpu' in navigator` is false, as in Firefox on
   // Linux (`webgpu.ts`)
@@ -62637,6 +62709,7 @@ export function installDom(
     {
       const was = Object.getPrototypeOf(navigator);
       delete was.storage;
+      delete was.locks;
       // a window's alone (`[Exposed=Window]`, Beacon 3.1)
       delete was.sendBeacon;
       const WorkerNavigator = function WorkerNavigator() {
@@ -62666,6 +62739,7 @@ export function installDom(
         delete (navigator as Any)[name];
       }
       placeStorage();
+      placeLocks();
     }
     // `persist()` is a window's (`[Exposed=Window]`), and the sync access
     // handle a dedicated worker's (`[Exposed=DedicatedWorker]`)
