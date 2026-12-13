@@ -5904,6 +5904,17 @@ is the Navigation API (`navigate()`, a precommit handler's `redirect()`),
 which "parses a URL" where `pushState` encoding-parses: a URL HTML resolves
 is encoding-parsed only where the spec's step says so.
 
+**A page's `URL` and `URLSearchParams` keep their state in slots, and the
+facade reads them there** (`URL_RECORDS`, `PARAMS`, URL Standard 6): a
+URL's query object is made once and kept in step by its `href` and
+`search` setters (`requery`), and its own changes write the URL's query
+(`paramsUpdate`). The urlencoded parser and serializer work on bytes
+(`formParse`, `formSerialize`): a body, a form's query and a page's
+`toString()` all go through them, so **anything new that writes or reads
+`application/x-www-form-urlencoded` calls them**, never a
+`URLSearchParams`'s methods, which a page can replace, and never
+`decodeURIComponent`, which gives up on a malformed escape.
+
 **A reporting endpoint is a URL against its response** (Reporting 3.2,
 `endpointUrl`): a `Reporting-Endpoints` or `Report-To` group written
 relative, as WPT writes every one, is resolved against the URL of the
