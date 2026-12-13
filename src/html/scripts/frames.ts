@@ -41,23 +41,10 @@ import {
   SB_PROPAGATES,
   SB_TOP_GESTURE,
 } from './sandbox.js';
-import { HtmlSessionHistory } from './session.js';
+import { frameSessionOf, showBare } from './session.js';
 import { linkOpener, linkTarget, navigableFor } from './target.js';
 
 const h = React.createElement;
-
-/** Each frame's session history across the documents it shows, kept on
- *  the frame so every view of it — drawn or held — shares one history. */
-const FRAME_SESSIONS = new WeakMap<Element, HtmlSessionHistory>();
-
-function sessionOf(frame: Element): HtmlSessionHistory {
-  let session = FRAME_SESSIONS.get(frame);
-  if (!session) {
-    session = new HtmlSessionHistory();
-    FRAME_SESSIONS.set(frame, session);
-  }
-  return session;
-}
 
 /** What a frame takes of the page's `<Html>`: how its documents look and
  *  move, and where their resources come from. */
@@ -257,7 +244,7 @@ function FrameDocument({
   const outer = context.seams;
   // the frame's own history across the documents it shows, shared by every
   // view of this frame (`bindFrame` takes each document as the next of it)
-  const session = sessionOf(frame);
+  const session = frameSessionOf(frame);
   /** What the document's sandbox takes from it, which only the host knows. */
   const sandbox = host.shared.sandboxes.get(document) ?? 0;
   // a document of the page realm's has its own policies held to its styles,
@@ -400,17 +387,15 @@ function FrameDocument({
     };
   }, [realm, host, document, handle]);
   // a navigated `about:blank` or `srcdoc` has no realm of its own, so
-  // nothing calls `arriveAt` for it: the frame's session takes it here.
-  // The frame's first `about:blank` is skipped — it is not an entry the
-  // Navigation API shows (HTML 7.4.1).
-  const shownBare = useRef(false);
+  // nothing calls `arriveAt` for it: the frame's session takes it as the
+  // host puts it in, and else here, once a document (`showBare`)
   useEffect(() => {
-    if (realm || shownBare.current) return;
-    if (session.entries.length === 0) return;
-    shownBare.current = true;
+    if (realm) return;
     // its policy is the page realm's to read, which loaded it
-    session.show(url, () => host.referrerPolicyOfDocument(document));
-  }, [realm, session, url]);
+    showBare(frame, document, url, () =>
+      host.referrerPolicyOfDocument(document),
+    );
+  }, [realm, frame, document, url]);
   // a frame in this frame is a frame of this frame's realm, and in a document
   // with no realm of its own one of the page's, which loads it
   // (`DomHost._holdsFrames`)
