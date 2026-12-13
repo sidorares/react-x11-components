@@ -9,7 +9,7 @@ import { cleanup } from 'react-x11/test';
 
 import { preloadHtmlScripts } from '../../src/html/index.js';
 import { SCRIPTS_CONTAINED } from '../../src/html/scripts/engine.js';
-import { scriptedPage } from './harness.js';
+import { FONTS, scriptedPage } from './harness.js';
 
 afterEach(cleanup);
 await preloadHtmlScripts();
@@ -156,3 +156,62 @@ test('a clone of a manual root is manual', async () => {
   );
   assert.equal(out, 'manual');
 });
+
+test('a slot a constructor makes hears slotchange for what it is assigned, before its listener and as the parser puts children in', async () => {
+  // DOM 4.2.2.5, "signal a slot change"; WPT
+  // shadow-dom/slotchange-customelements
+  const page = await scriptedPage(
+    `<up-made id="upgraded"><b></b></up-made>
+     <script>
+     var calls = [];
+     class Made extends HTMLElement {
+       constructor() {
+         super();
+         this.attachShadow({ mode: 'open' }).innerHTML = '<slot></slot>';
+         // read as it is heard: the parser gives it its id after this
+         var self = this;
+         this.shadowRoot.firstChild.addEventListener('slotchange', function () {
+           calls.push(self.id);
+         });
+       }
+     }
+     customElements.define('up-made', Made);
+     class Later extends HTMLElement {
+       connectedCallback() {
+         this.attachShadow({ mode: 'open' }).innerHTML = '<slot></slot>';
+         var id = this.id;
+         this.shadowRoot.firstChild.addEventListener('slotchange', function () {
+           calls.push(id);
+         });
+       }
+     }
+     customElements.define('later-made', Later);
+     </script>
+     <up-made id="parsed"><b></b></up-made>
+     <later-made id="connected"><b></b></later-made>
+     <script>console.log('out ' + JSON.stringify(calls.sort()));</script>`,
+  );
+  assert.deepEqual(JSON.parse(await page.until('out')), [
+    'connected',
+    'parsed',
+    'upgraded',
+  ]);
+  page.result.unmount();
+});
+
+(FONTS ? test : nodeTest.skip)(
+  'what assign() gives a slot is drawn in place of its fallback',
+  async () => {
+    // HTML 4.12.4; WPT shadow-dom/imperative-slot-fallback-clear
+    const out = await inPage(
+      `var host = document.getElementById('host');
+       host.appendChild(document.createElement('span'));
+       var root = host.attachShadow({ mode: 'open', slotAssignment: 'manual' });
+       root.innerHTML = '<slot>fallback</slot>';
+       var before = host.offsetHeight;
+       root.firstChild.assign(host.firstChild);
+       return [before > 0, host.offsetHeight];`,
+    );
+    assert.deepEqual(out, [true, 0]);
+  },
+);

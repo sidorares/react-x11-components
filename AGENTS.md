@@ -6196,6 +6196,24 @@ closes a way out a DOM binding opens by accident:
   `appendChild` over a held `getElementsByTagName` in a document of 6,000
   elements take 57 ms, where a snapshot took 1 and went on answering what the
   tree no longer held.
+- **The global's own members check what they are called on, and its prototypes
+  are immutable** (`globalThisOf`, `brandGlobal`, Web IDL 3.7.6, 3.7.7 and
+  3.7.1). An attribute or an operation of the window's, read through an object
+  made of it, a proxy of it or `document.all`, is a TypeError, and on null or
+  undefined it is the window's. The pass makes each again around the function
+  it was, once the install is over and again as a worker's global gives up the
+  window's, so **anything defined on the global later is not checked**, and
+  anything not configurable is made checked as it is defined (`branded`, as
+  `unforgeable` and `location` are). It runs before `realmGlobals` and
+  `realmGetters` are taken, so a frame's window in the page's realm shares the
+  checked functions, and is a window to them (`windowMethods`), as
+  Contentsquare and Sentry, which take the page's `fetch` from a frame, need.
+  A window proxy hands a getter what it was read for, not its window
+  (`windowProxy`'s `receiver`), or `Object.create(frame.contentWindow)` reads
+  through to the frame's global. `Object.setPrototypeOf`,
+  `Reflect.setPrototypeOf` and the `__proto__` setter refuse to move any
+  object of the global's chain, walked as it is: **the facade moves it with
+  `setPrototypeOwn`**, as `__becomeWorker` does.
 - **A page's stacks are its own frames** (`stacks.ts`). Every task is
   entered from the host, and the runtime wrote every frame into an error's
   `stack`: any page read the user's home directory and the install's
@@ -11682,7 +11700,12 @@ that document orders as it always did. The rules at a tree's edges —
 place asks, so one that tests the pointer or the focus builds the boxes
 again on a change of it (`Cascade._noteEdge`); and they are compiled as the
 sheets are read, so the cascade's css-select adapter exists before the
-first sheet does.
+first sheet does. **What changes a slot's assignment and no node's place —
+`assign()` — tells the view as a shadow tree attached does** (`assignSlot`),
+or the flat tree drawn is the one before it, its fallback and all; and what
+the parser puts in a host or a shadow tree goes through `_slotsMoved` as a
+script's insertion does (`parserInserted`), or its slots hear no
+`slotchange`.
 
 **A `:has()` in a `:host` compound asks what the host's shadow tree holds**
 (`_hostHas`, Selectors 4, 3.6): `:host:has(> .c)` is a child at the tree's
