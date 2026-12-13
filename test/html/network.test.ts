@@ -2315,3 +2315,96 @@ test("a subresource's URL credentials go as Basic where a 401 asks for them, and
     'and not outside its directory',
   );
 });
+
+test("a page's remote video reaches the player in byte ranges through the relay, whether its origin answers ranges or sends the whole file", async () => {
+  // AVFoundation gives up on an MP4 whose server answers a range with the
+  // whole file and a 200 ("Operation Stopped"), as chrome.dev's does
+  const body = new Uint8Array(100_000).map((_, i) => i % 251);
+  const seen: { path: string; range: string | null; cookie: string | null }[] =
+    [];
+  const server = createServer((req, res) => {
+    const range = req.headers.range ?? null;
+    seen.push({ path: req.url!, range, cookie: req.headers.cookie ?? null });
+    const m =
+      req.url!.startsWith('/ranged') &&
+      range &&
+      /bytes=(\d+)-(\d*)/.exec(range);
+    if (m) {
+      const a = Number(m[1]);
+      const b = m[2] ? Number(m[2]) : body.length - 1;
+      res.writeHead(206, {
+        'content-type': 'video/mp4',
+        'accept-ranges': 'bytes',
+        'content-range': `bytes ${a}-${b}/${body.length}`,
+        'content-length': b - a + 1,
+      });
+      res.end(body.subarray(a, b + 1));
+      return;
+    }
+    res.writeHead(200, {
+      'content-type': 'video/mp4',
+      'content-length': body.length,
+    });
+    res.end(body);
+  });
+  await new Promise<void>((resolve) => server.listen(0, '127.0.0.1', resolve));
+  const origin = `http://127.0.0.1:${(server.address() as AddressInfo).port}`;
+  const jar = new CookieJar();
+  jar.setDocumentCookie(`${origin}/`, 'session=1', null);
+  const network = new HtmlNetwork({ cookies: jar });
+  try {
+    for (const kind of ['whole', 'ranged']) {
+      const at = await network.playerUrl(
+        `${origin}/${kind}/clip.mp4`,
+        `${origin}/page`,
+      );
+      assert.match(at, /^http:\/\/127\.0\.0\.1:\d+\/[0-9a-f]{32}\/clip\.mp4$/);
+      assert.strictEqual(
+        await network.playerUrl(`${origin}/${kind}/clip.mp4`, `${origin}/page`),
+        at,
+        'the same file is one relay',
+      );
+      const first = await fetch(at, { headers: { range: 'bytes=0-1' } });
+      assert.strictEqual(first.status, 206, kind);
+      assert.strictEqual(
+        first.headers.get('content-range'),
+        `bytes 0-1/${body.length}`,
+      );
+      assert.deepStrictEqual(
+        [...new Uint8Array(await first.arrayBuffer())],
+        [0, 1],
+      );
+      const middle = await fetch(at, {
+        headers: { range: 'bytes=50000-50009' },
+      });
+      assert.strictEqual(middle.status, 206);
+      assert.deepStrictEqual(
+        [...new Uint8Array(await middle.arrayBuffer())],
+        [...body.subarray(50000, 50010)],
+      );
+      const head = await fetch(at, {
+        method: 'HEAD',
+        headers: { range: 'bytes=0-' },
+      });
+      assert.strictEqual(
+        head.headers.get('content-length'),
+        String(body.length),
+      );
+    }
+    // the origin that sends the whole file is asked once; the one that
+    // answers ranges is asked each time, with the player's range
+    const whole = seen.filter((s) => s.path.startsWith('/whole'));
+    assert.strictEqual(whole.length, 1);
+    const ranged = seen.filter((s) => s.path.startsWith('/ranged'));
+    assert.deepStrictEqual(
+      ranged.map((s) => s.range),
+      ['bytes=0-1', 'bytes=50000-50009', 'bytes=0-'],
+    );
+    assert.ok(
+      seen.every((s) => s.cookie === 'session=1'),
+      "the page's cookies",
+    );
+  } finally {
+    server.close();
+  }
+});

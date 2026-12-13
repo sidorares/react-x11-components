@@ -5585,6 +5585,20 @@ plays a playlist from its URL. Where the answer for MP4 is not `''` either,
 `useSupports('mediaPlayback')` says there is one; the example browser hands
 it on.
 
+**A remote file reaches the player through the network's relay**
+(`HtmlNetwork.playerUrl`, `media-relay.ts`), which `resources` hands the
+player in its place: a URL on the loopback server feeds are read from, which
+answers in byte ranges whatever the origin does.
+AVFoundation reads a progressive MP4 a range at a time and plays nothing
+from a server that answers a range with the whole file and a `200`, with
+"Operation Stopped": chrome.dev serves its videos so.
+An origin that answers `206` is passed each range as the player asks it,
+and one that sends the whole file is read once and kept as it arrives, each
+range answered from it, up to 512 MB across every file and let go a minute
+after its last read.
+Each request is the page's, with its cookies, its referrer and
+`Sec-Fetch-Dest: video`.
+
 A `src` the player then fails on — a container it has no reader for, a URL
 that does not answer — is the next source's turn too, as HTML's `<source>`
 list goes. **Which sources those are is decided once**, for the document as
