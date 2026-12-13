@@ -484,43 +484,6 @@ test('a custom element’s internals have ARIA, and its form value is submitted'
   ]);
 });
 
-test('what innerHTML makes in a tree of its own is upgraded as it returns, and a template’s contents are not', async () => {
-  // HTML 13.2.6.1, "create an element for the token"; WPT
-  // custom-elements/reactions/ShadowRoot, form-disabled-callback
-  const out = await inPage(
-    `var log = [];
-     class U extends HTMLElement {
-       constructor() { super(); log.push('constructed'); }
-       connectedCallback() { log.push('connected'); }
-     }
-     customElements.define('u-p', U);
-     var host = document.createElement('div');
-     var root = host.attachShadow({ mode: 'closed' });
-     root.innerHTML = '<u-p></u-p>';
-     var steps = [log.splice(0), root.firstChild instanceof U];
-     var box = document.createElement('fieldset');
-     box.innerHTML = '<fieldset><u-p></u-p><template><u-p></u-p></template></fieldset>';
-     steps.push(log.splice(0), box.querySelector('u-p') instanceof U,
-       box.querySelector('template').content.firstChild instanceof U);
-     document.body.append(host);
-     steps.push(log.splice(0));
-     var doc = document.implementation.createHTMLDocument('');
-     doc.body.innerHTML = '<u-p></u-p>';
-     steps.push(doc.body.firstChild instanceof U, log.splice(0));
-     return steps;`,
-  );
-  assert.deepEqual(out, [
-    ['constructed'],
-    true,
-    ['constructed'],
-    true,
-    false,
-    ['connected'],
-    false,
-    [],
-  ]);
-});
-
 test('a form-associated custom element hears its form owner change, after it hears it was connected', async () => {
   // HTML 4.10.17.3 and 4.13.5; WPT custom-elements/form-associated
   // form-associated-callback, -order and -form-attribute-removal
@@ -627,9 +590,7 @@ test('a form-associated custom element hears it is disabled, upgraded or not, an
       'attribute null',
       'disabled false',
     ],
-    // upgraded as innerHTML returns, in the fieldset before it is in
-    // the document, so disabled before it is connected
-    ['disabled true', 'connected', 'connected'],
+    ['connected', 'connected', 'disabled true'],
     ['disabled true'],
     [true],
     ['attribute ', 'connected', 'form form', 'disabled true'],

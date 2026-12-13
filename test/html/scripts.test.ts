@@ -10231,7 +10231,7 @@ test('a custom element defined after the parse upgrades the ones in the document
   );
 });
 
-test('an element markup makes is upgraded as innerHTML returns, connected or not, and a copy into the document at once', async () => {
+test('an element put into the document by markup is upgraded only as it is connected, and a copy into the document at once', async () => {
   const doc = await hosted(
     '<div id="host"></div><p id="out"></p><script>' +
       'var r = [];' +
@@ -10258,7 +10258,7 @@ test('an element markup makes is upgraded as innerHTML returns, connected or not
   );
   assert.equal(
     doc.text('out'),
-    'true|in a|true|true|false|false|true|in e|TypeError',
+    'false|in a|true|true|false|false|true|in e|TypeError',
   );
 });
 

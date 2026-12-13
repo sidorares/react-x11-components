@@ -466,6 +466,35 @@ optgroup { display: block; font-weight: bolder; }
 optgroup > option { padding-inline-start: 20px; }
 option:checked { background-color: light-dark(#c8c8c8, #545454); }
 select:focus option:checked { background-color: SelectedItem; color: SelectedItemText; }
+/* A customizable select's options (CSS UI 4, \`appearance: base-select\`),
+   as Chromium's base values have them: a flex row each, at least 24px
+   tall, a checkmark before what it holds, shown on the checked ones; the
+   checked one no colour of its own, a hover a tenth of the text's colour
+   over it. */
+select:-rx-base-select option {
+  display: flex; align-items: center; gap: 0.5em;
+  padding: 0 0.5em; min-inline-size: 24px; min-block-size: max(24px, 1lh);
+  font-weight: inherit;
+}
+select:-rx-base-select optgroup option { padding-inline-start: 0.5em; font-weight: normal; }
+select:-rx-base-select option:checked,
+select:-rx-base-select:focus option:checked {
+  background-color: transparent; color: inherit;
+}
+select:-rx-base-select option:enabled:hover {
+  background-color: color-mix(currentColor 10%, transparent);
+}
+select:-rx-base-select option:enabled:active {
+  background-color: color-mix(currentColor 20%, transparent);
+}
+select:-rx-base-select option:disabled {
+  color: color-mix(currentColor 50%, transparent);
+}
+select:-rx-base-select option::checkmark { content: '\\2713' / ''; }
+/* by the \`selected\` attribute, which is an option's selectedness here
+   (\`setSelectedness\`): a pseudo-element's rule that tests \`:checked\`
+   builds the boxes again at every tick of a radio in the document */
+select:-rx-base-select option:not([selected])::checkmark { visibility: hidden; }
 /* A <button> is drawn rather than mounted: its content is the document's —
    an icon, a label in spans, a pill of the page's own design, which is what
    most buttons on the web are — and the page restyles it as it restyles
