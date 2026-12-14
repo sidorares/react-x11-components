@@ -2123,8 +2123,9 @@ async function runReftest(test: string, source: string): Promise<Outcome> {
  * `focus({ preventScroll })`), so a surface the window's width at the
  * document's left took a page scrolled across back to its left edge. The
  * scroll is put back if that pass moves it, for the frames that pass may
- * come in, and only while the same document is shown: the harness's window
- * is the next test's once this one is done.
+ * come in, only while the same document is shown — the harness's window
+ * is the next test's once this one is done — and only from where that pass
+ * takes it.
  */
 function focusSurface(
   surface:
@@ -2158,7 +2159,12 @@ function focusSurface(
   const put = () => {
     if ((view as { destroyed?: boolean } | null)?.destroyed || !pane) return;
     if (pane.scrollX !== at.x) {
-      pane.scrollTo({ x: at.x / at.s });
+      // only from the left edge, where core's scroll into view takes a
+      // surface the window's width at the document's left: any other move is
+      // someone else's, the page's own `scrollLeft` among them, which put
+      // back left an anchored box read in the next frame where the page had
+      // not scrolled (WPT's anchor-scroll-position-try-005, one run in two)
+      if (pane.scrollX === 0) pane.scrollTo({ x: at.x / at.s });
       return;
     }
     if (--left > 0) setTimeout(put, 16);
