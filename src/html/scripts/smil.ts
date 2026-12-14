@@ -26,6 +26,10 @@
 export interface SmilDeps {
   DOMException: unknown;
   Event: unknown;
+  /** The facade's own `Map` and `Set`, whose methods a page that breaks
+   *  `Map.prototype` or `Set.prototype` cannot reach (`installDom`). */
+  Map: MapConstructor;
+  Set: SetConstructor;
   /** An event dispatched as the user agent does. */
   fire(target: unknown, event: unknown): void;
   /** A timer of the facade's own, which a page's cannot cancel. */
@@ -92,7 +96,7 @@ export function installSmil(deps: SmilDeps): SmilInstall {
   type Any = any;
   const DOMException: Any = deps.DOMException;
   const Event: Any = deps.Event;
-  const { getAttr } = deps;
+  const { getAttr, Map, Set } = deps;
   const isFinite = Number.isFinite;
   const floor = Math.floor;
   const min = Math.min;
