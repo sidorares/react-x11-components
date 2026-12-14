@@ -247,6 +247,10 @@ export { memoryNotifications, useHtmlNotifications } from './notifications.js';
 export { useHtmlWakeLock } from './wake-lock.js';
 export type { HtmlWakeLock } from './wake-lock.js';
 export type {
+  HtmlPictureInPicture,
+  HtmlPictureInPictureSize,
+} from './picture-in-picture.js';
+export type {
   HtmlDevices,
   HtmlBatteryStatus,
   HtmlShareData,

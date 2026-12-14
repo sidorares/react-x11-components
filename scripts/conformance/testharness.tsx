@@ -31,6 +31,7 @@
 //   name the element by its path from the document and are answered by the
 //   handle's `accessibility()`, what `<Html>` tells an assistive technology.
 //   `set_device_posture` emulates a folded screen for `devices.posture`.
+//   A video's Picture-in-Picture window opens, 400 pixels wide at its aspect.
 //   `get_all_cookies` and `get_named_cookie` answer from the test's jar,
 //   as WebDriver serializes a cookie; `create_window` opens a window at
 //   `about:blank` and answers its handle, and `navigate` loads an address
@@ -898,6 +899,19 @@ function Tab(props: {
       notifications: page.notifications,
       // a browser keeps a screen on, which here is nobody's to keep
       wakeLock: async () => () => {},
+      // a Picture-in-Picture window, as a browser wptrunner drives opens
+      // one: a fixed width at the video's aspect
+      pictureInPicture: {
+        open: async (video) => {
+          const width = 400;
+          const height =
+            video.width > 0
+              ? Math.round((width * video.height) / video.width)
+              : 225;
+          return { width, height };
+        },
+        close: () => {},
+      },
       // a screen that does not fold, until `set_device_posture` emulates one
       devices: {
         posture: () => page.posture ?? 'continuous',
