@@ -53,13 +53,6 @@ import type { Element } from 'domhandler';
 import { corsAllows, originOf } from './scripts/fetch-hops.js';
 import { referrerPolicyOfHeaders } from './referrer.js';
 import type { ReferrerPolicy } from './referrer.js';
-import {
-  bytesKey,
-  decodedImagePending,
-  holdDecodedImage,
-  keepDecodedImage,
-  takeDecodedImage,
-} from './media-cache.js';
 
 /** What the host is asked for. */
 export interface ResourceRequest {
@@ -1310,33 +1303,6 @@ function pngStills(): Promise<DecodePng> {
  * back `{ image, width, height }` and never reaches this.
  */
 function decodeImage(bytes: Uint8Array): ImageLike | Promise<ImageLike> | null {
-  const key = bytesKey(bytes);
-  const held = takeDecodedImage(key);
-  if (held) return held as ImageLike;
-  const pending = decodedImagePending(key);
-  if (pending) return pending as Promise<ImageLike>;
-  const decoded = decodeImageBytes(bytes);
-  if (isPromise(decoded)) {
-    const ready = decoded.then((image) => {
-      rememberImage(key, image);
-      return image;
-    });
-    holdDecodedImage(key, ready);
-    return ready;
-  }
-  if (decoded) rememberImage(key, decoded);
-  return decoded;
-}
-
-function rememberImage(key: string, image: ImageLike): void {
-  const raster = rasterOf(image);
-  if (!raster) return;
-  keepDecodedImage(key, image, raster.width * raster.height * 4);
-}
-
-function decodeImageBytes(
-  bytes: Uint8Array,
-): ImageLike | Promise<ImageLike> | null {
   try {
     const gif = readGif(bytes);
     if (gif) {
@@ -1542,23 +1508,11 @@ function asStored(image: unknown, orientation: number): unknown {
 }
 
 /** A decoded image's samples made sRGB's where its file names another
- *  space (`png-colour.ts`), on a copy: the image as decoded is kept for
- *  the process (`media-cache.ts`), and converted in place it would be
- *  converted again by every document that takes it. */
+ *  space (`png-colour.ts`), in place: the image was made for this. */
 function inSrgb(image: ImageLike, space: 'display-p3' | null): ImageLike {
   const raster = space ? rasterOf(image) : null;
-  if (!raster) return image;
-  const data = new Uint8ClampedArray(raster.data);
-  p3ToSrgb(data);
-  try {
-    return new raster.constructor({
-      width: raster.width,
-      height: raster.height,
-      data,
-    }) as ImageLike;
-  } catch {
-    return image;
-  }
+  if (raster) p3ToSrgb(raster.data);
+  return image;
 }
 
 /**

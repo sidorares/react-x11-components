@@ -1514,9 +1514,9 @@ withFonts(
       message: 'no cICP: as it is',
     });
     await waitForPixel(result.ctx, 1, 9, '#1b689d', { tolerance: 2 });
-    // a decode is kept for the process (`media-cache.ts`), and a second
-    // document takes the picture the first decoded: converted on a copy,
-    // or each document converts the kept picture again
+    // a second and a third document draw it as the first did: a picture
+    // decoded once and shared between documents has to be converted on a
+    // copy, or each document converts it again (#3299 did, before its fix)
     for (let again = 0; again < 2; again += 1) {
       const next = await mount(
         '<style>body{margin:0}img{display:block}</style><img src="p3.png">',
