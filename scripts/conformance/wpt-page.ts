@@ -163,6 +163,12 @@ export const DRIVER = `(function () {
   internal.clear_device_posture = function () {
     return post('posture', { posture: null }).then(function () {});
   };
+  internal.set_display_features = function (features) {
+    return post('display', { features: features }).then(function () {});
+  };
+  internal.clear_display_features = function () {
+    return post('display', { features: [] }).then(function () {});
+  };
   internal.set_permission = function (params) {
     return post('permission', { name: params.descriptor && params.descriptor.name, state: params.state }).then(function () {});
   };

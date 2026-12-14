@@ -468,6 +468,16 @@ export interface MediaCondition {
    *  scripts (`mediaMatches`' `scripting`): `enabled` or `none`, since
    *  `initial-only` holds for neither. */
   scripting?: 'enabled' | 'none';
+  /** How many segments the viewport is cut into across and down by a fold
+   *  or a hinge (CSS Viewport Segments 1, 4): `horizontal-` and
+   *  `vertical-viewport-segments`, answered from `mediaMatches`' `display`. */
+  minColumns?: number;
+  maxColumns?: number;
+  minRows?: number;
+  maxRows?: number;
+  /** `device-posture` (Device Posture API, 2.3), answered from
+   *  `mediaMatches`' `display`. */
+  posture?: 'continuous' | 'folded';
   /** Set when the query could not be evaluated as any of these tests:
    *  `true` keeps the rule, `false` drops it, and neither depends on the
    *  viewport or the theme. */
@@ -3554,7 +3564,9 @@ function featureRange(
   const parts = inner.split(/\s*(<=|>=|<|>|=)\s*/);
   if (parts.length !== 3 && parts.length !== 5) return undefined;
   const isFeature = (part: string) =>
-    RANGED_FEATURES.test(part) || RANGED_NUMBERS.has(part.toLowerCase());
+    RANGED_FEATURES.test(part) ||
+    RANGED_NUMBERS.has(part.toLowerCase()) ||
+    /^(?:horizontal|vertical)-viewport-segments$/i.test(part);
   const at = parts.length === 3 && isFeature(parts[0]) ? 0 : 2;
   if (!isFeature(parts[at])) return undefined;
   const name = parts[at].toLowerCase();
@@ -3566,6 +3578,32 @@ function featureRange(
     // the two the same way round, and neither an `=`
     if (parts[1][0] !== parts[3][0] || parts[1] === '=') return null;
     tests.push([parts[3], parts[4]]);
+  }
+  const segments = SEGMENT_FEATURES.exec(name);
+  if (segments && !segments[1]) {
+    // the viewport's segments, answered live: each bound an integer one
+    const [lo, hi]: [Bound, Bound] =
+      segments[2] === 'horizontal'
+        ? ['minColumns', 'maxColumns']
+        : ['minRows', 'maxRows'];
+    const out: MediaCondition = {};
+    for (const [op, value] of tests) {
+      if (!/^[+-]?\d+$/.test(value)) return null;
+      const n = Number(value);
+      const at: [number | undefined, number | undefined] =
+        op === '='
+          ? [n, n]
+          : op === '<'
+            ? [undefined, n - 1]
+            : op === '<='
+              ? [undefined, n]
+              : op === '>'
+                ? [n + 1, undefined]
+                : [n, undefined];
+      if (at[0] !== undefined) out[lo] = Math.max(out[lo] ?? -Infinity, at[0]);
+      if (at[1] !== undefined) out[hi] = Math.min(out[hi] ?? Infinity, at[1]);
+    }
+    return out;
   }
   const numeric = RANGED_NUMBERS.get(name);
   if (numeric !== undefined) {
@@ -3609,6 +3647,11 @@ function featureRange(
 const RANGED_FEATURES = /^(?:(?:device-)?aspect-ratio|resolution)$/i;
 
 /** What a desktop screen answers the numeric features with. */
+/** `horizontal-` and `vertical-viewport-segments`, `min-` and `max-` among
+ *  them (CSS Viewport Segments 1, 4). */
+const SEGMENT_FEATURES =
+  /^(min-|max-)?(horizontal|vertical)-viewport-segments$/;
+
 const RANGED_NUMBERS = new Map([
   ['color', 8],
   ['monochrome', 0],
@@ -5176,7 +5219,11 @@ export type Bound =
   | 'minDeviceHeight'
   | 'maxDeviceHeight'
   | 'minDeviceAspect'
-  | 'maxDeviceAspect';
+  | 'maxDeviceAspect'
+  | 'minColumns'
+  | 'maxColumns'
+  | 'minRows'
+  | 'maxRows';
 const BOUNDS: [Bound, Bound, number][] = [
   ['min', 'max', MAX_EDGE],
   ['minHeight', 'maxHeight', MAX_EDGE],
@@ -5185,6 +5232,8 @@ const BOUNDS: [Bound, Bound, number][] = [
   ['minDevice', 'maxDevice', MAX_EDGE],
   ['minDeviceHeight', 'maxDeviceHeight', MAX_EDGE],
   ['minDeviceAspect', 'maxDeviceAspect', RATIO_EDGE],
+  ['minColumns', 'maxColumns', 1],
+  ['minRows', 'maxRows', 1],
 ];
 
 /** Two runs of tests as one, or null where nothing passes both. */
@@ -5211,6 +5260,10 @@ function meet(a: MediaCondition, b: MediaCondition): MediaCondition | null {
       return null;
     }
     out.scripting = b.scripting;
+  }
+  if (b.posture !== undefined) {
+    if (out.posture !== undefined && out.posture !== b.posture) return null;
+    out.posture = b.posture;
   }
   return out;
 }
@@ -5240,6 +5293,9 @@ function opposites(test: MediaCondition): MediaCondition[] {
   }
   if (test.scripting) {
     out.push({ scripting: test.scripting === 'none' ? 'enabled' : 'none' });
+  }
+  if (test.posture) {
+    out.push({ posture: test.posture === 'folded' ? 'continuous' : 'folded' });
   }
   return out;
 }
@@ -5363,6 +5419,26 @@ function featureTest(term: string): MediaCondition | boolean | null {
     if (scripting === 'initial-only') return false;
     return scripting === 'enabled' || scripting === 'none'
       ? { scripting }
+      : null;
+  }
+  const segments = SEGMENT_FEATURES.exec(key);
+  if (segments && /^\s*[+-]?\d+\s*$/.test(value)) {
+    // the viewport's segments, answered live (`mediaMatches`' `display`)
+    const n = Number(value);
+    const [lo, hi]: [Bound, Bound] =
+      segments[2] === 'horizontal'
+        ? ['minColumns', 'maxColumns']
+        : ['minRows', 'maxRows'];
+    const out: MediaCondition = {};
+    if (segments[1] !== 'max-') out[lo] = n;
+    if (segments[1] !== 'min-') out[hi] = n;
+    return out;
+  }
+  if (key === 'device-posture') {
+    // the screen's posture, answered live (`mediaMatches`' `display`)
+    const posture = value.trim().toLowerCase();
+    return posture === 'continuous' || posture === 'folded'
+      ? { posture }
       : null;
   }
   if (key === 'orientation') {
@@ -5808,15 +5884,15 @@ function desktopFeature(key: string, value: string | null): boolean | null {
       );
     case '-webkit-transform-3d':
       return keyword({ 1: true, 0: false }, true);
-    // a screen that does not fold (Device Posture API, 2.3), which a host's
-    // posture does not reach yet: what `navigator.devicePosture` is told
-    // moves no query
+    // in the boolean context, which every posture holds (Device Posture
+    // API, 2.3); one with a value is answered live (`featureTest`), and so
+    // is a calculation of the viewport segments here, as one segment
     case 'device-posture':
       return keyword({ continuous: true, folded: false }, true);
   }
   return (
-    // the viewport is one segment, as on a display with no fold or hinge
-    // (CSS Viewport Segments, 4)
+    // in the boolean context, which a viewport of at least one segment
+    // always holds (CSS Viewport Segments, 4)
     numeric('horizontal-viewport-segments', 1) ??
     numeric('vertical-viewport-segments', 1) ??
     numeric('color', 8) ??
@@ -5880,6 +5956,15 @@ function relativeHolds(
 
 /** Whether a rule's `@media` blocks all hold at this viewport width, under
  *  this colour scheme and this preference for motion. */
+/** What a display's shape answers media queries with (`mediaMatches`'
+ *  `display`): `device-posture`, and the viewport segments a fold cuts
+ *  across and down. */
+export interface MediaDisplay {
+  posture: 'continuous' | 'folded';
+  columns: number;
+  rows: number;
+}
+
 export function mediaMatches(
   media: MediaCondition[][] | null,
   width: number,
@@ -5898,8 +5983,15 @@ export function mediaMatches(
   /** The screen's size in CSS pixels, which the `device-` features are
    *  answered from; the viewport's where none is given. */
   screen: { width: number; height: number } | null = null,
+  /** The display's shape: its posture and how many segments its folds cut
+   *  the viewport into, across and down. A continuous screen in one
+   *  segment where none is given, as a frame's document is answered. */
+  display: MediaDisplay | null = null,
 ): boolean {
   if (!media) return true;
+  const columns = display?.columns ?? 1;
+  const rows = display?.rows ?? 1;
+  const posture = display?.posture ?? 'continuous';
   const deviceWidth = screen ? screen.width : width;
   const deviceHeight = screen ? screen.height : height;
   for (const block of media) {
@@ -5932,6 +6024,11 @@ export function mediaMatches(
         (c.motion === undefined || (c.motion === 'reduce') === reducedMotion) &&
         (c.scripting === undefined ||
           (c.scripting === 'enabled') === scripting) &&
+        (c.minColumns === undefined || columns >= c.minColumns) &&
+        (c.maxColumns === undefined || columns <= c.maxColumns) &&
+        (c.minRows === undefined || rows >= c.minRows) &&
+        (c.maxRows === undefined || rows <= c.maxRows) &&
+        (c.posture === undefined || c.posture === posture) &&
         (c.relative === undefined ||
           relativeHolds(c.relative, width, height, deviceWidth, deviceHeight))
       ) {

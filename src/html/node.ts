@@ -42,6 +42,12 @@ import { connected as elementConnected } from './layout/boxes.js';
 import { mathTableOf } from './math-table.js';
 import { isMathMLElement, modalBlockerOf, topLayerOf } from './dom.js';
 import type { Videos } from './videos.js';
+import {
+  displayKey,
+  displayShape,
+  type DisplayShape,
+  type HtmlDisplay,
+} from './display.js';
 import { repaintWatch } from './repaint-watch.js';
 import { setNativeApp } from './native-canvas.js';
 import {
@@ -921,6 +927,11 @@ export interface HtmlViewProps {
   animate?: boolean;
   /** Whether the desktop has asked for less motion: what
    *  `prefers-reduced-motion` is answered from. Default false. */
+  /** The screen the document is on, where it folds (`HtmlDisplay`):
+   *  `device-posture`, the viewport segment media features, the
+   *  `viewport-segment-*` environment variables and `viewport.segments`
+   *  are answered from it. A flat screen of one piece where absent. */
+  foldingScreen?: HtmlDisplay;
   reducedMotion?: boolean;
   /** Whether an editing host's caret blinks, and how long it stays in each
    *  state: the desktop's (`useDesktopSettings()`), and false — the desktop
@@ -5530,6 +5541,8 @@ export class HtmlViewNode extends Node {
     // over the sheets as they were parsed, as a width across a breakpoint is
     const reducedMotion = props.reducedMotion ?? false;
     this._cascade.reducedMotion = reducedMotion;
+    // a folding screen, which only the page's own document is told of
+    this._cascade.displaySource = props.foldingScreen ?? null;
     const scripting = props.scripting ?? false;
     this._cascade.scripting = scripting;
     this._cascade.styleGate = scripting
@@ -10362,7 +10375,8 @@ export class HtmlViewNode extends Node {
       this._languageMoved(next, prev) ||
       // a page's `prefers-reduced-motion` rules hold or fail now, as its
       // `prefers-color-scheme` rules do when the palette changes
-      (next.reducedMotion ?? false) !== (prev.reducedMotion ?? false)
+      (next.reducedMotion ?? false) !== (prev.reducedMotion ?? false) ||
+      !sameDisplay(next.foldingScreen, prev.foldingScreen)
     ) {
       this._invalidate(Stale.Style);
     } else if ((next.animate ?? true) !== (prev.animate ?? true)) {
@@ -11780,7 +11794,23 @@ export class HtmlViewNode extends Node {
       preferredSchemeOf(props.look),
       props.reducedMotion ?? false,
       props.scripting ?? false,
+      displayKey(this.displayShape()),
     ].join(' ');
+  }
+
+  /** The display's shape over the viewport as it is now (`HtmlDisplay`):
+   *  its posture and the viewport's segments, in CSS pixels. Null for a
+   *  flat screen of one piece, where `<Html foldingScreen>` says nothing. */
+  displayShape(): DisplayShape | null {
+    const display = this._props().foldingScreen;
+    if (!display) return null;
+    const s = this._scale;
+    const width = this.abs.width || this._cascade?.viewportWidth || 1;
+    return displayShape(
+      display,
+      Math.max(1, Math.floor(width)) / s,
+      this._viewportHeight() / s,
+    );
   }
 
   /** Whether media conditions hold, as the document's `@media` rules are
@@ -11797,6 +11827,8 @@ export class HtmlViewNode extends Node {
       s,
       props.reducedMotion ?? false,
       props.scripting ?? false,
+      null,
+      this.displayShape(),
     );
   }
 
@@ -32647,4 +32679,19 @@ function targetMayMove(
     }
   }
   return false;
+}
+
+/** Whether two `<Html foldingScreen>` props say the same of the screen. */
+function sameDisplay(
+  a: HtmlDisplay | undefined,
+  b: HtmlDisplay | undefined,
+): boolean {
+  if (a === b) return true;
+  const key = (d: HtmlDisplay | undefined): string =>
+    d
+      ? `${d.posture ?? 'continuous'} ${(d.features ?? [])
+          .map((f) => `${f.orientation},${f.offset},${f.maskLength}`)
+          .join(' ')}`
+      : 'continuous ';
+  return key(a) === key(b);
 }

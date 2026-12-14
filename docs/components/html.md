@@ -5367,7 +5367,11 @@ has it (`navigator-apis.ts`), until a host's `scripts.devices` says more.
 - `navigator.install()` (Web Install, tentative): every check, then aborted, since nothing here installs a web app.
 - `window.viewport` (CSS Viewport 1): one segment, the viewport, and null in a frame.
 
-The `device-posture` media feature answers `continuous` and the viewport segment features 1, whatever `devices.posture` says: a host's posture reaches the script interface and not the cascade yet, and nor does an emulated fold.
+A folding screen is `foldingScreen` (`HtmlDisplay`): its `posture`, and the `features` across the viewport, each a fold or hinge `vertical` or `horizontal` at an `offset` with a `maskLength`, in CSS pixels.
+`device-posture`, `horizontal-` and `vertical-viewport-segments` (in any of their forms), the `viewport-segment-*` environment variables, `viewport.segments` and `navigator.devicePosture` are all answered from it, and each follows it as it changes: a list hears `change`, and the posture its own.
+A feature that does not lie wholly inside the viewport cuts nothing, and a frame's document is told none of it (CSS Viewport Segments 1, 6).
+Where `devices.posture` answers, the posture is its, ahead of `foldingScreen`'s.
+Absent, the screen is flat and of one piece.
 `battery`, `keyboard-map`, `web-share` and `web-app-installation` are Permissions Policy features, so a frame of another origin has none of them without an `allow`.
 
 ### Picture-in-Picture
@@ -5396,6 +5400,16 @@ With none, `document.pictureInPictureEnabled` is false and every request is refu
 A request is checked as Picture-in-Picture 4.1 has it before the host is asked: the `picture-in-picture` policy feature, the video's metadata and video track, `disablePictureInPicture`, and the user's gesture, which it spends.
 The element is its document's `pictureInPictureElement`, retargeted for a shadow root, and `:picture-in-picture` matches it; one shown before is exited, `leavepictureinpicture` told, in the task the new one enters.
 It exits as the page calls `exitPictureInPicture()`, as `disablePictureInPicture` is set, and as its document unloads, and it plays on when taken out of the document.
+
+### Document Picture-in-Picture
+
+`documentPictureInPicture.requestWindow({ width, height })` opens an `about:blank` window the page fills, through `scripts.popups` (see [Windows](#windows)), with `pictureInPicture` in the features it hands the host, so the host knows to keep it above the others at the size asked for.
+With no popups, nothing opens and the request is refused with `NotAllowedError`.
+Its checks are Document Picture-in-Picture 2.1's: a top-level window, and no Picture-in-Picture window itself, with the user's gesture, which it spends, and a width only with a height.
+One window at a time: the one before closes.
+Its document is in its opener's mode, and `enter` is told after the request resolves.
+The window and its opener share the user's activation either way, its `resizeTo()` and `resizeBy()` need it, it shows nothing fullscreen, and it closes as its opener's document goes and as its own does.
+A node a script appends from the opener's document into it is not yet taken out of the opener's.
 
 ### Hardware there is none of
 

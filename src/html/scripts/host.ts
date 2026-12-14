@@ -1316,6 +1316,10 @@ export interface HandleInternals {
   ): import('../picture-in-picture.js').HtmlPictureInPicturePicture | undefined;
   /** Its picture back in the document (`Videos.release`). */
   releasePicture?(element: Element): void;
+  /** The display's shape over the viewport (`HtmlViewNode.displayShape`):
+   *  what `viewport.segments` and `navigator.devicePosture` read where a
+   *  host says the screen folds. Null for a flat screen of one piece. */
+  displayShape?(): import('../display.js').DisplayShape | null;
   /** Whether an element is drawn where the viewport is — fixed to it, or
    *  in a box that is — so that no scroll of the pane around the document
    *  moves it (`HtmlViewNode.atViewport`). */
@@ -6368,8 +6372,27 @@ export class DomHost {
   private _signalSlots: Element[] = [];
   private _selectionSeen = '';
 
+  /** The screen's posture: the devices seam's, else what `<Html foldingScreen>`
+   *  says, else continuous (Device Posture API, 2). */
+  private _posture(): 'continuous' | 'folded' {
+    const told =
+      this._seams.devices?.posture?.() ??
+      this._seams.handle.displayShape?.()?.posture;
+    if (this._postureSeen === null) this._postureSeen = told ?? 'continuous';
+    return told === 'folded' ? 'folded' : 'continuous';
+  }
+  /** The posture the page was last told of, null before it asked. */
+  private _postureSeen: 'continuous' | 'folded' | null = null;
+
   renderingMoved(): void {
-    if (this._disposed || !this.entries || this._viewportsWoken) return;
+    if (this._disposed || !this.entries) return;
+    // a posture `<Html foldingScreen>` moved, which no seam's watcher tells,
+    // and which a paint is the first to show
+    if (this._postureSeen !== null && this._posture() !== this._postureSeen) {
+      this._postureSeen = this._posture();
+      this.entries.call('__devicePosture', null);
+    }
+    if (this._viewportsWoken) return;
     // a focus whose element lost what took it, which the next rendering
     // update fixes up (`focusFixup`)
     // and so is one told that nothing took, whose element is no focusable
@@ -8065,6 +8088,24 @@ export class DomHost {
         }
       }
     }
+    // a document Picture-in-Picture window and its opener share their
+    // activation, either way (Document Picture-in-Picture, 2.5)
+    const group = this._s.windows;
+    const topHost = this._realmOf(docs[docs.length - 1]);
+    const mine =
+      group && topHost
+        ? [...group.slots].find((slot) => slot.runner?.host === topHost)
+        : undefined;
+    if (group && mine) {
+      const pipOf = (a: typeof mine, b: typeof mine): boolean =>
+        !!a.popup?.features.pictureInPicture && a.opener === b;
+      for (const slot of group.slots) {
+        const shown = slot.runner?.host.document;
+        if (shown && (pipOf(slot, mine) || pipOf(mine, slot))) {
+          docs.push(shown);
+        }
+      }
+    }
     const told = new Map<DomHost, number[]>([[this, []]]);
     for (const at of docs) {
       const host = this._realmOf(at);
@@ -8098,6 +8139,28 @@ export class DomHost {
       if (!shown || !this._isAbove(top, shown)) continue;
       const host = this._realmOf(shown);
       if (host) hosts.add(host);
+    }
+    // and in a document Picture-in-Picture window's and its opener's, each
+    // with the frames it holds (Document Picture-in-Picture, 2.5)
+    const group = this._s.windows;
+    const mine =
+      group && topHost
+        ? [...group.slots].find((slot) => slot.runner?.host === topHost)
+        : undefined;
+    if (group && mine) {
+      const pipOf = (a: typeof mine, b: typeof mine): boolean =>
+        !!a.popup?.features.pictureInPicture && a.opener === b;
+      for (const slot of group.slots) {
+        const other = slot.runner?.host;
+        if (!other || !(pipOf(slot, mine) || pipOf(mine, slot))) continue;
+        hosts.add(other);
+        for (const frame of this._s.frameList) {
+          const shown = this._s.frames.get(frame);
+          if (!shown || !this._isAbove(other.document, shown)) continue;
+          const host = this._realmOf(shown);
+          if (host) hosts.add(host);
+        }
+      }
     }
     hosts.delete(this);
     for (const host of hosts) host.entries?.call(entry, null);
@@ -14176,7 +14239,17 @@ export class DomHost {
       'windowOpen',
       function (op, a, b, c, d) {
         if (this.sandbox & SB_POPUPS) return 0;
-        return this.windows?.open(JSON.parse(text(a)) as PopupAsk) ?? 0;
+        const ask = JSON.parse(text(a)) as PopupAsk;
+        const id = this.windows?.open(ask) ?? 0;
+        // a document Picture-in-Picture window's document is in its
+        // opener's mode (Document Picture-in-Picture, 2.1, step 13)
+        if (id && ask.features.pictureInPicture) {
+          for (const slot of this._s.windows?.slots ?? []) {
+            const doc = slot.id === id ? slot.runner?.host.document : null;
+            if (doc) setQuirksDocument(doc, isQuirksDocument(this.document));
+          }
+        }
+        return id;
       },
     ],
     [
@@ -22122,7 +22195,14 @@ export class DomHost {
     const devices = this._seams.devices;
     switch (what) {
       case 'posture':
-        return JSON.stringify(devices?.posture?.() ?? 'continuous');
+        return JSON.stringify(this._posture());
+      case 'segments': {
+        // the top-level document's alone, and only where a fold cuts it
+        const shape = this._seams.handle.displayShape?.() ?? null;
+        return shape && shape.segments.length > 1
+          ? JSON.stringify(shape.segments)
+          : null;
+      }
       case 'battery': {
         const status = devices?.battery?.() ?? null;
         return status ? JSON.stringify(status) : null;
