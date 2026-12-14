@@ -34,7 +34,7 @@ import {
   scrollMarkerGroupFocused,
   scrollMarkerPseudoState,
   scrollMarkerState,
-} from '../scroll-target-group.js';
+} from '../scroll-marker-state.js';
 import { directionOf } from '../direction.js';
 import {
   addRegistered,

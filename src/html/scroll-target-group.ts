@@ -30,88 +30,17 @@ import type { Element } from 'domhandler';
 import type { Box } from './layout/boxes.js';
 import { isScroller, scrollStateOf } from './layout/scroll.js';
 
-/** Where a scroll marker is in its group: the active one, or before or
- *  after it in the group's order. */
-export type ScrollMarkerState = 'current' | 'before' | 'after';
-
-const STATES = new WeakMap<Element, ScrollMarkerState>();
-
-/** What `:target-current`, `:target-before` and `:target-after` read. */
-export function scrollMarkerState(el: Element): ScrollMarkerState | null {
-  return STATES.get(el) ?? null;
-}
-
-/** Set a marker's state; whether that changed anything. */
-export function setScrollMarkerState(
-  el: Element,
-  state: ScrollMarkerState | null,
-): boolean {
-  if ((STATES.get(el) ?? null) === state) return false;
-  if (state) STATES.set(el, state);
-  else STATES.delete(el);
-  return true;
-}
-
-/** Each `::scroll-marker`'s state, by its element: apart from the
- *  element's own, since an `<a>` in a carousel's item can be a link marker
- *  of a group and the item's marker both. */
-const PSEUDO_STATES = new WeakMap<Element, ScrollMarkerState>();
-
-/** What `::scroll-marker:target-current` and its kin read. */
-export function scrollMarkerPseudoState(el: Element): ScrollMarkerState | null {
-  return PSEUDO_STATES.get(el) ?? null;
-}
-
-/** Set a `::scroll-marker`'s state; whether that changed anything. */
-export function setScrollMarkerPseudoState(
-  el: Element,
-  state: ScrollMarkerState | null,
-): boolean {
-  if ((PSEUDO_STATES.get(el) ?? null) === state) return false;
-  if (state) PSEUDO_STATES.set(el, state);
-  else PSEUDO_STATES.delete(el);
-  return true;
-}
-
-/** The element whose `::scroll-marker` has the focus, by element: whether
- *  the focus shows, `:focus-visible` (CSS Overflow 5, 7.2). */
-const MARKER_FOCUS = new WeakMap<Element, boolean>();
-
-/** What `::scroll-marker:focus` reads: null where the marker has no
- *  focus, and else whether it shows. */
-export function scrollMarkerFocus(el: Element): boolean | null {
-  return MARKER_FOCUS.get(el) ?? null;
-}
-
-/** Give an element's `::scroll-marker` the focus, or take it; whether that
- *  changed anything. */
-export function setScrollMarkerFocus(
-  el: Element,
-  visible: boolean | null,
-): boolean {
-  if ((MARKER_FOCUS.get(el) ?? null) === visible) return false;
-  if (visible === null) MARKER_FOCUS.delete(el);
-  else MARKER_FOCUS.set(el, visible);
-  return true;
-}
-
-/** The scroll containers one of whose `::scroll-marker`s has the focus,
- *  whose `::scroll-marker-group` is `:focus-within` (CSS Overflow 5, 7.2). */
-const GROUP_FOCUS = new WeakSet<Element>();
-
-/** What `::scroll-marker-group:focus-within` reads, of its scroller. */
-export function scrollMarkerGroupFocused(el: Element): boolean {
-  return GROUP_FOCUS.has(el);
-}
-
-/** Say whether one of a scroller's markers has the focus; whether that
- *  changed anything. */
-export function setScrollMarkerGroupFocus(el: Element, on: boolean): boolean {
-  if (GROUP_FOCUS.has(el) === on) return false;
-  if (on) GROUP_FOCUS.add(el);
-  else GROUP_FOCUS.delete(el);
-  return true;
-}
+export {
+  scrollMarkerState,
+  setScrollMarkerState,
+  scrollMarkerPseudoState,
+  setScrollMarkerPseudoState,
+  scrollMarkerFocus,
+  setScrollMarkerFocus,
+  scrollMarkerGroupFocused,
+  setScrollMarkerGroupFocus,
+} from './scroll-marker-state.js';
+export type { ScrollMarkerState } from './scroll-marker-state.js';
 
 /** A link of a group, and the element it scrolls to. */
 export interface ScrollMarker {
