@@ -111,6 +111,7 @@ import type {
   HtmlPermissionState,
   HtmlDisplay,
   HtmlDisplayFeature,
+  HtmlSensorReading,
   HtmlPopup,
   HtmlNavigationSource,
   HtmlPopups,
@@ -307,6 +308,21 @@ interface Current {
    *  what hears them and the posture move: the main window's `foldingScreen`. */
   features: HtmlDisplayFeature[];
   displayWatchers: Set<() => void>;
+  /** The virtual sensors `create_virtual_sensor` made, by type. */
+  sensors: Map<string, VirtualSensor>;
+}
+
+/** A virtual sensor (Generic Sensor, 9.2): what it says of itself, its
+ *  newest reading and when it was taken, and the watches on it. */
+interface VirtualSensor {
+  connected: boolean;
+  minSamplingFrequency?: number;
+  maxSamplingFrequency?: number;
+  latest: { reading: HtmlSensorReading; time: number } | null;
+  watches: Set<{
+    frequency: number;
+    listener: (reading: HtmlSensorReading, time: number) => void;
+  }>;
 }
 
 /**
@@ -940,6 +956,32 @@ function Tab(props: {
           page.deviceWatchers.add(listener);
           return () => page.deviceWatchers.delete(listener);
         },
+        // none, until `create_virtual_sensor` makes one
+        sensors: {
+          source: (type) => {
+            const v = page.sensors.get(type);
+            return v
+              ? {
+                  connected: v.connected,
+                  minSamplingFrequency: v.minSamplingFrequency,
+                  maxSamplingFrequency: v.maxSamplingFrequency,
+                }
+              : null;
+          },
+          watch: (type, frequency, listener) => {
+            const v = page.sensors.get(type);
+            const watch = { frequency, listener };
+            v?.watches.add(watch);
+            // the newest reading it has, at once
+            if (v?.latest) listener(v.latest.reading, v.latest.time);
+            return {
+              frequency: (hz) => {
+                watch.frequency = hz;
+              },
+              stop: () => void v?.watches.delete(watch),
+            };
+          },
+        },
       },
       // minimized by `minimize_window`, and shown again by `set_window_rect`
       visibility: {
@@ -1327,6 +1369,53 @@ async function driver(what: string, body: string | null): Promise<string> {
     current.posture = posture;
     for (const listener of current.displayWatchers) listener();
     return '{}';
+  }
+  if (what === 'sensor') {
+    const ask = JSON.parse(body ?? '{}') as {
+      op?: string;
+      type?: string;
+      params?: Record<string, unknown>;
+      reading?: HtmlSensorReading;
+    };
+    if (!current) throw new Error('no document');
+    const type = String(ask.type);
+    const v = current.sensors.get(type);
+    await wait(0);
+    if (ask.op === 'create') {
+      if (v) throw new Error('invalid argument: virtual sensor exists');
+      const p = ask.params ?? {};
+      const hz = (n: unknown): number | undefined =>
+        typeof n === 'number' && n > 0 ? n : undefined;
+      current.sensors.set(type, {
+        connected: p.connected !== false,
+        minSamplingFrequency: hz(p.minSamplingFrequency),
+        maxSamplingFrequency: hz(p.maxSamplingFrequency),
+        latest: null,
+        watches: new Set(),
+      });
+      return '{}';
+    }
+    if (!v) throw new Error('invalid argument: no virtual sensor');
+    if (ask.op === 'update') {
+      const reading = ask.reading ?? {};
+      const time = performance.timeOrigin + performance.now();
+      v.latest = { reading, time };
+      for (const watch of [...v.watches]) watch.listener(reading, time);
+      return '{}';
+    }
+    if (ask.op === 'remove') {
+      current.sensors.delete(type);
+      v.watches.clear();
+      return '{}';
+    }
+    if (ask.op === 'info') {
+      let requested = 0;
+      for (const watch of v.watches) {
+        requested = Math.max(requested, watch.frequency);
+      }
+      return JSON.stringify({ requestedSamplingFrequency: requested });
+    }
+    throw new Error('invalid argument');
   }
   if (what === 'display') {
     const { features } = JSON.parse(body ?? '{}') as { features?: unknown };
@@ -1814,6 +1903,7 @@ async function render(
     deviceWatchers: new Set(),
     features: [],
     displayWatchers: new Set(),
+    sensors: new Map(),
   };
   current = page;
   let doc;
@@ -2075,6 +2165,7 @@ async function runTestharness(test: string, source: string): Promise<Outcome> {
     deviceWatchers: new Set(),
     features: [],
     displayWatchers: new Set(),
+    sensors: new Map(),
   };
   current = page;
   let doc;
