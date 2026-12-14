@@ -436,6 +436,7 @@ import {
   SB_PROPAGATES,
   SB_SCRIPTS,
   SB_STORAGE_ACCESS,
+  SB_PRESENTATION,
   SB_TOP,
   SB_TOP_GESTURE,
   parseSandbox,
@@ -22106,6 +22107,14 @@ export class DomHost {
           this._secureContext() &&
           this._featureAllowed('web-share')
         );
+      case 'presentationSandboxed': {
+        const doc =
+          a === null || a === undefined ? this.document : this._node(a);
+        return (
+          doc instanceof Document &&
+          ((this._s.sandboxes.get(doc) ?? 0) & SB_PRESENTATION) !== 0
+        );
+      }
       case 'sandboxed': {
         const doc =
           a === null || a === undefined ? this.document : this._node(a);

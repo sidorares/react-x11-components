@@ -5382,6 +5382,19 @@ A request is checked as Picture-in-Picture 4.1 has it before the host is asked: 
 The element is its document's `pictureInPictureElement`, retargeted for a shadow root, and `:picture-in-picture` matches it; one shown before is exited, `leavepictureinpicture` told, in the task the new one enters.
 It exits as the page calls `exitPictureInPicture()`, as `disablePictureInPicture` is set, and as its document unloads, and it plays on when taken out of the document.
 
+### Hardware there is none of
+
+What a page asks of hardware this engine has none of answers that there is
+none, after the checks its specification makes first (`peripheral-apis.ts`).
+
+- **Presentation API**: a request's availability is `false`, and `start()` and `reconnect()` find no display (`NotFoundError`), after its URLs, mixed content, the user's gesture and the `allow-presentation` sandbox flag.
+- **Web MIDI**: `requestMIDIAccess()` is the `midi` permission's and policy feature's, and resolves with maps of no ports.
+- **Ink API** (tentative): a presenter checks the event and the style it is handed and draws no trail, which is a compositor's to draw ahead of the pointer.
+- **Region Capture**: `CropTarget.fromElement()` makes a token for each element, which only a captured tab's track would crop to.
+- **Capture Handle**: `setCaptureHandleConfig()` checks and keeps a configuration for a capturer nothing here is. It does not yet tell a frame's `mediaDevices` from the page's, so it throws for neither.
+
+Periodic Background Sync is left out: a page that finds `registration.periodicSync` registers tags it waits on, and nothing here would fire one.
+
 ### Downloads
 
 ```jsx
