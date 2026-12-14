@@ -5381,6 +5381,11 @@ A folding screen is `foldingScreen` (`HtmlDisplay`): its `posture`, and the `fea
 A feature that does not lie wholly inside the viewport cuts nothing, and a frame's document is told none of it (CSS Viewport Segments 1, 6).
 Where `devices.posture` answers, the posture is its, ahead of `foldingScreen`'s.
 Absent, the screen is flat and of one piece.
+How the screen is turned is `screenOrientation` (`HtmlScreenOrientation`): a `type`, and the `natural` way it stands at an angle of 0, landscape where it is not given — WebDriver BiDi's `emulation.ScreenOrientation`, whose angle `orientationAngle` works out.
+`screen.orientation`'s `type` and `angle` read it, in every document of the tree, and each hears `change` as it changes.
+A motion sensor made with `referenceFrame: 'screen'` turns its readings about the device's z axis by that angle, as Chromium turns them.
+Absent, the screen is a desktop's display, landscape at its natural angle, and `change` never fires; a `lock()` is refused either way, since nothing here turns a screen.
+It moves nothing the layout reads: `screen.width` and the `orientation` media feature stay the pane's.
 `battery`, `keyboard-map`, `web-share` and `web-app-installation` are Permissions Policy features, so a frame of another origin has none of them without an `allow`.
 
 ### Picture-in-Picture

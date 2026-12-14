@@ -18,6 +18,7 @@
 // `storage` keeps it — memory, gone with the process, unless the host keeps
 // a profile; a cookie is what the host's jar lets the document's address
 // have; a navigation is a link the browser follows.
+import { orientationAngle } from '../display.js';
 import { quirkyLength } from '../css/quirks.js';
 import type { ModuleType } from './script-origin.js';
 import type { SharedThread } from './workers.js';
@@ -1328,6 +1329,9 @@ export interface HandleInternals {
    *  what `viewport.segments` and `navigator.devicePosture` read where a
    *  host says the screen folds. Null for a flat screen of one piece. */
   displayShape?(): import('../display.js').DisplayShape | null;
+  /** How the screen is turned (`<Html screenOrientation>`), null where the
+   *  host says nothing. */
+  screenOrientation?(): import('../display.js').HtmlScreenOrientation | null;
   /** Whether an element is drawn where the viewport is — fixed to it, or
    *  in a box that is — so that no scroll of the pane around the document
    *  moves it (`HtmlViewNode.atViewport`). */
@@ -3972,6 +3976,9 @@ export class DomShared {
    *  a paint of any realm's view may move what they measure through the
    *  frames, so each other is asked to look again (`othersPainted`). */
   readonly observing = new Set<DomHost>();
+  /** The hosts whose realms have read the screen's orientation, which a
+   *  turn of it is told to (`DomHost.screenTurned`). */
+  readonly screenReaders = new Set<DomHost>();
   /** The hosts whose realms gave a node a scoped registry (`ceScoped`):
    *  what is connected in a document of the group, by any realm, is noted
    *  for each, since a registry of one realm is associated with a document
@@ -6425,6 +6432,35 @@ export class DomHost {
   /** The posture the page was last told of, null before it asked. */
   private _postureSeen: 'continuous' | 'folded' | null = null;
 
+  /** How the screen is turned, as `type angle` (Screen Orientation, 5): what
+   *  the top-level document's `<Html screenOrientation>` says, else a
+   *  desktop's display, landscape at its natural angle. Every document of a
+   *  tree is on the one screen. */
+  private _screenOrientation(): string {
+    const top = this._topOf(this.document);
+    const handle = (this._s.drawn.get(top) ??
+      this._seams.handle) as HostSeams['handle'];
+    const told = handle.screenOrientation?.() ?? null;
+    const angle = orientationAngle(told);
+    return angle === null ? 'landscape-primary 0' : `${told!.type} ${angle}`;
+  }
+  /** The orientation this realm last read or was told of. */
+  private _screenSeen = '';
+
+  /** The screen turned: each realm of the tree that has read how it is
+   *  turned is told, and fires `change` at its `screen.orientation`
+   *  (Screen Orientation, "screen orientation change steps"). */
+  screenTurned(): void {
+    for (const host of [...this._s.screenReaders]) host._tellScreen();
+  }
+  private _tellScreen(): void {
+    if (this._disposed || !this.entries) return;
+    const now = this._screenOrientation();
+    if (now === this._screenSeen) return;
+    this._screenSeen = now;
+    this.entries.call('__screenOrientation', now);
+  }
+
   renderingMoved(): void {
     if (this._disposed || !this.entries) return;
     // a posture `<Html foldingScreen>` moved, which no seam's watcher tells,
@@ -7274,6 +7310,7 @@ export class DomHost {
   dispose(): void {
     this._disposed = true;
     this._s.observing.delete(this);
+    this._s.screenReaders.delete(this);
     this._s.scopedHosts.delete(this);
     // a preload nothing took goes with its document
     for (const made of this._preloads.values()) {
@@ -8321,6 +8358,14 @@ export class DomHost {
    * compared an op's name with every case before it.
    */
   private static readonly _ops: ReadonlyMap<string, OpHandler> = opTable([
+    // how the screen is turned, as `type angle` (`screen.orientation`)
+    [
+      'screenOrientation',
+      function () {
+        this._s.screenReaders.add(this);
+        return (this._screenSeen = this._screenOrientation());
+      },
+    ],
     // --- the tree
     [
       'info',

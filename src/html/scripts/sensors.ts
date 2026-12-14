@@ -53,6 +53,8 @@ export interface SensorDeps {
   isShared(view: unknown): boolean;
   /** The realm's `DOMMatrix`, or undefined. */
   DOMMatrix(): unknown;
+  /** The angle the screen is turned to (`screen.orientation.angle`). */
+  screenAngle(): number;
   /** Dispatch a trusted event at the realm's window. */
   fireWindow(event: unknown): void;
   /** Whether the realm's window has a listener of a type. */
@@ -146,6 +148,52 @@ export function installSensors(deps: SensorDeps): SensorInternals {
       cx * cy * cz - sx * sy * sz,
     ];
   };
+  /** A reading in the screen's coordinates (Generic Sensor, "reference
+   *  frame"; Accelerometer 4.2, Orientation Sensor 6.2): turned about the
+   *  device's z axis by the screen's angle, as Chromium turns it. A vector's
+   *  x and y, and a bias's, go round; a quaternion is multiplied by the turn
+   *  back. What has neither is as it was. */
+  const inScreenFrame = (values: Any, angle: number): Any => {
+    if (!values || !angle) return values;
+    const turn = (x: Any, y: Any): [Any, Any] => {
+      if (typeof x !== 'number' || typeof y !== 'number') return [x, y];
+      if (angle === 90) return [-y, x];
+      if (angle === 180) return [-x, -y];
+      if (angle === 270) return [y, -x];
+      return [x, y];
+    };
+    const out = { ...values };
+    if ('x' in values && 'y' in values) {
+      [out.x, out.y] = turn(values.x, values.y);
+    }
+    if ('xBias' in values && 'yBias' in values) {
+      [out.xBias, out.yBias] = turn(values.xBias, values.yBias);
+    }
+    const q = values.quaternion;
+    if (Array.isArray(q) && q.length === 4) {
+      // q × the turn about z by -angle
+      const h = (-angle * PI) / 360;
+      const s = Math.sin(h);
+      const c = Math.cos(h);
+      const [x, y, z, w] = q as number[];
+      const clean = (v: number) => (Math.abs(v) < 1e-12 ? 0 : v);
+      out.quaternion = [
+        clean(w * 0 + x * c + y * s - z * 0),
+        clean(w * 0 - x * s + y * c + z * 0),
+        clean(w * s + x * 0 - y * 0 + z * c),
+        clean(w * c - x * 0 - y * 0 - z * s),
+      ];
+    }
+    return out;
+  };
+  /** What a sensor is handed of a platform reading: as it is, or in the
+   *  screen's coordinates where it was made with `referenceFrame:
+   *  'screen'`, at the angle the screen is at as it is handed over. */
+  const valuesFor = (s: Any, values: Any): Any =>
+    s.referenceFrame === 'screen'
+      ? inScreenFrame(values, D.screenAngle())
+      : values;
+
   /** Ambient light, to the nearest 50 lux, and only where it moved by at
    *  least 25 lux from the last one taken (Ambient Light Sensor, 5). */
   const ALS_STEP = 50;
@@ -278,7 +326,7 @@ export function installSensors(deps: SensorDeps): SensorInternals {
     if (s.delivered === p.latest) return;
     if (!exposing()) return;
     s.delivered = p.latest;
-    s.values = p.latest.values;
+    s.values = valuesFor(s, p.latest.values);
     s.timestamp = p.latest.time - D.timeOrigin();
     fire(sensor, new Event('reading'));
   };
@@ -484,7 +532,7 @@ export function installSensors(deps: SensorDeps): SensorInternals {
         const had = p.latest && exposing() ? p.latest : null;
         if (had) {
           s.delivered = had;
-          s.values = had.values;
+          s.values = valuesFor(s, had.values);
           s.timestamp = had.time - D.timeOrigin();
         }
         fire(sensor, new Event('activate'));
