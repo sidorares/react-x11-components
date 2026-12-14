@@ -156,6 +156,11 @@ export interface HtmlDomEvent {
   /** For `focusin` the element losing the focus, for `focusout` the one
    *  taking it, where it is the document's. */
   relatedTarget?: Element | null;
+  /** The pseudo-element of the target's a press, a release or a click is
+   *  on, as `pseudo()` names it with no `::` — `after`,
+   *  `scroll-button(inline-end)` — which a page reads as its
+   *  `pseudoTarget`. */
+  pseudo?: string;
   /** For a `paste`, what was on the clipboard, where the host handed a
    *  clipboard and it was read first. */
   clipboard?: HtmlClipboardData;

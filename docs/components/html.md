@@ -4234,6 +4234,27 @@ A frame repaints the boxes that drew the image, as an animated GIF's does,
 and nothing ticks for an image no paint reaches; `animate={false}` draws it
 as written.
 
+### Pseudo-elements as objects
+
+`element.pseudo(type)` hands a page a `CSSPseudoElement` (CSS Pseudo-Elements 4, 4): one object for each pseudo-element and name, the same object each time, whether or not the pseudo-element is generated, and for an element in no document as well.
+It names:
+
+- `::before`, `::after`, `::marker`, `::backdrop`, `::scroll-marker` and `::scroll-marker-group`.
+- `::scroll-button()` with one direction, logical or physical, its `type` `::scroll-button` and its `selectorText` the direction as written, in lower case.
+- On a `::before` or an `::after`, its `::marker`, whose `parent` is that pseudo-element.
+
+Anything else, `::scroll-button(*)` and a name with no `::` among it, is null, as in Chrome.
+`type`, `element`, `parent` and `selectorText` are read as WPT has them, and the constructor throws.
+`getBoxQuads({ box })` is the box `box` names, `border` where it says none, `margin`, `padding` or `content` otherwise, as one `DOMQuad` in the viewport's coordinates; none where the pseudo-element has no box.
+A physical scroll button is the logical one it comes to in its scroller's writing mode and direction as the quads are asked for: `left` is `inline-end` from right to left, and `block-end` in `vertical-rl`.
+A list marker on its item's line holds no box of its own here, and has no quad.
+
+A user's press, release, click, double click and context menu on a `::before`, an `::after`, a `::scroll-marker` or a `::scroll-button()` carry it as their `pseudoTarget`, with the element it is of as their target.
+A click carries it where the press and the release were on the same one.
+A boundary event, `mouseover` and its kin, and a wheel carry null, and so does any event a script makes.
+An `AnimationEvent`'s and a `TransitionEvent`'s `pseudoTarget` is its target's pseudo-element its `pseudoElement` names.
+A focus on a `::scroll-marker` carries none yet, and a click on a list marker none either.
+
 ### Windows
 
 ```js
