@@ -55670,12 +55670,26 @@ export function installDom(
     s.focusChanged = false;
   };
 
+  /** What each session last told the host started its ongoing
+   *  navigation (`:navigation-source`). */
+  const toldSources = new WeakMap<Session, Any>();
+  /** Tell the host what started a session's ongoing navigation, the
+   *  element `:navigation-source` matches (CSS Navigation 1): its
+   *  `sourceElement`, from the `navigate` event until it ends, or none. */
+  const tellSource = (s: Session): void => {
+    const el = s.ongoing?.event?.sourceElement ?? null;
+    if ((toldSources.get(s) ?? null) === el) return;
+    toldSources.set(s, el);
+    call('navigationSource', el ? el._id : 0);
+  };
+
   /** End a session's ongoing navigation as aborted: its signal,
    *  `navigateerror`, and its promises rejected. */
   const abortOngoing = (s: Session, ...error: Any[]): void => {
     const running = s.ongoing;
     if (!running) return;
     s.ongoing = null;
+    tellSource(s);
     s.focusChanged = false;
     // an event still being dispatched is canceled with it (HTML 7.2.6.10,
     // "abort the ongoing navigation"), which its listeners read
@@ -55834,6 +55848,7 @@ export function installDom(
     );
     const tracker = params.tracker ?? null;
     s.ongoing = { controller, tracker, event, transition: null };
+    tellSource(s);
     s.focusChanged = false;
     noteBusy(s);
     event._dispatching = true;
@@ -55931,6 +55946,7 @@ export function installDom(
           }
           event._state = 'finished';
           s.ongoing = null;
+          tellSource(s);
           // `navigatesuccess` while the transition is still the
           // navigation's, then the method's promise with the entry, then the
           // transition's with nothing

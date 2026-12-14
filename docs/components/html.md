@@ -2705,6 +2705,7 @@ before, from any form, and so does its navigation to another document by
 anything else: a `location` set after a `submit()` aimed at a frame is where
 the frame goes, and one form aimed at three frames in turn navigates all
 three, as in every engine.
+`:navigation-source` (CSS Navigation 1) matches the `sourceElement` of the navigation going on, the link, the submit button, or the form with none, from its `navigate` event until it ends: through its handlers, and no longer once `navigatesuccess` or `navigateerror` is told or another navigation aborts it.
 Inside a click on a form's control, or its `requestSubmit()`, the last
 submission made is the one that goes, as the click ends, so a `submit()` in a
 submit button's click handler gives way to the button's own, whatever frame

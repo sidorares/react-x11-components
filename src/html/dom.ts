@@ -1789,6 +1789,22 @@ export function isPopoverOpen(el: Element): boolean {
   return IN_TOP_LAYER.get(el)?.kind === 'popover';
 }
 
+/** The elements that started a navigation still going on (`:navigation-
+ *  source`, CSS Navigation 1): a link, a submit button, or a form with
+ *  none, as the page's Navigation API has its `sourceElement`. */
+const NAVIGATION_SOURCES = new WeakSet<Element>();
+
+/** Whether `:navigation-source` matches an element. */
+export function isNavigationSource(el: Element): boolean {
+  return NAVIGATION_SOURCES.has(el);
+}
+
+/** An element starts being, or stops being, a navigation's source. */
+export function setNavigationSource(el: Element, on: boolean): void {
+  if (on) NAVIGATION_SOURCES.add(el);
+  else NAVIGATION_SOURCES.delete(el);
+}
+
 /** The controls whose picker is open: a `<select>`'s menu, down, or a
  *  date input's calendar or a time input's columns. */
 const PICKER_OPEN = new WeakSet<Element>();
