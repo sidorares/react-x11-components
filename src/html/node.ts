@@ -152,6 +152,7 @@ import {
   activeScrollMarker,
   scrollMarkersOf,
   scrollTargetGroups,
+  setScrollMarkerPseudoState,
   setScrollMarkerState,
 } from './scroll-target-group.js';
 import type {
@@ -340,6 +341,7 @@ import {
   CUT_BLOCKS,
   FIRST_LINE,
   GENERATED_FROM,
+  scrollMarkerGroupsIn,
   COLUMN_BOXES,
   GENERATED_ON,
   GRID_TRACKS,
@@ -15162,6 +15164,8 @@ export class HtmlViewNode extends Node {
    * keeps nothing (`_markers`).
    */
   private _markers = new Set<Element>();
+  /** The elements whose `::scroll-marker` was last given a state. */
+  private _pseudoMarkers = new Set<Element>();
   /** Where the document was when the markers were last worked out: a
    *  scroll that moved nothing they read leaves them as they were. */
   private _markersAt = '';
@@ -15173,14 +15177,23 @@ export class HtmlViewNode extends Node {
   private _noteScrollMarkers(): void {
     const tree = this._tree;
     if (!tree) return;
-    if (!this._cascade?.markerSensitive && !this._markers.size) return;
+    if (
+      !this._cascade?.markerSensitive &&
+      !this._markers.size &&
+      !this._pseudoMarkers.size
+    )
+      return;
     const viewport = this._viewportInDocument();
     const at = `${treeGeneration()}:${this._geometry}:${
       viewport
         ? `${viewport.x},${viewport.y},${viewport.width},${viewport.height}`
         : ''
     }:${this._documentWidth},${this._documentHeight}`;
-    if (at === this._markersAt && this._markers.size) return;
+    if (
+      at === this._markersAt &&
+      (this._markers.size || this._pseudoMarkers.size)
+    )
+      return;
     this._markersAt = at;
     const groups = this._cascade?.markerSensitive
       ? scrollTargetGroups(tree.root)
@@ -15244,6 +15257,37 @@ export class HtmlViewNode extends Node {
     for (const el of this._markers) if (!states.has(el)) tell(el, null);
     for (const [el, state] of states) tell(el, state);
     this._markers = new Set(states.keys());
+    // a carousel's `::scroll-marker`s, each of whose target is its element
+    // (CSS Overflow 5, 3.1.1), kept apart from a link's state
+    const pseudo = new Map<Element, ScrollMarkerState>();
+    if (this._cascade?.markerSensitive) {
+      for (const group of scrollMarkerGroupsIn(tree.root)) {
+        const markers = group.map((el) => ({ marker: el, target: el }));
+        const active = activeScrollMarker(markers, geometry);
+        if (!active) continue;
+        let seen = false;
+        for (const el of group) {
+          if (el === active) {
+            seen = true;
+            pseudo.set(el, 'current');
+          } else pseudo.set(el, seen ? 'after' : 'before');
+        }
+      }
+    }
+    const tellPseudo = (el: Element, state: ScrollMarkerState | null): void => {
+      if (setScrollMarkerPseudoState(el, state)) {
+        changes.push({
+          type: 'attributes',
+          target: el,
+          attributeName: '-rx-scroll-marker',
+        });
+      }
+    };
+    for (const el of this._pseudoMarkers) {
+      if (!pseudo.has(el)) tellPseudo(el, null);
+    }
+    for (const [el, state] of pseudo) tellPseudo(el, state);
+    this._pseudoMarkers = new Set(pseudo.keys());
     if (changes.length)
       void Promise.resolve().then(() => this.touchDocument(changes));
   }
