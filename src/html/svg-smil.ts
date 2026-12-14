@@ -167,6 +167,9 @@ export class SmilImage {
     const engine = installSmil({
       DOMException: Inert,
       Event: Inert,
+      // no page runs here, so the host's own are its own
+      Map,
+      Set,
       fire: () => {},
       // the engine's own updates are for its events, which an image has
       // none of: what is drawn is sampled as each paint asks (`indexAt`)

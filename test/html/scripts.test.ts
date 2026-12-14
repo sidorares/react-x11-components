@@ -26066,6 +26066,41 @@ test('a page that freezes a Map.prototype of broken methods breaks none of the t
   );
 });
 
+test('a page that freezes a Set.prototype of broken methods breaks none of the sets its events, signals, frames and states are kept in', async () => {
+  // WPT's setlike tampered-prototype test breaks `Set.prototype` so and
+  // never puts it back, and the facade's own tables were `Set`s: the
+  // event timings, the held timelines and a signal's dependents threw, and
+  // the harness's cleanup timed out
+  const doc = await hosted(
+    '<p id="out"></p><script>' +
+      'customElements.define("x-s", class extends HTMLElement {' +
+      '  constructor() { super(); this.i = this.attachInternals(); } });' +
+      'var s = new Set([1, 2]); var values = Set.prototype.values;' +
+      'var p = Set.prototype; delete p.size;' +
+      'p.add = "x"; p.has = 0; p.delete = ""; p.clear = false;' +
+      'p.entries = null; p.keys = 1; p.values = 1; p.forEach = undefined;' +
+      'p[Symbol.iterator] = true; Object.freeze(p);' +
+      'var r = [];' +
+      'var copy = structuredClone(s);' +
+      'r.push(Object.getPrototypeOf(copy) === Set.prototype,' +
+      '  Array.from(values.call(copy)).join());' +
+      'var c = new AbortController(); var any = AbortSignal.any([c.signal]);' +
+      'c.abort(); r.push(any.aborted);' +
+      'var el = document.createElement("x-s"); document.body.append(el);' +
+      'el.i.states.add("on"); r.push(el.matches(":state(on)"));' +
+      'document.body.addEventListener("x", function () { r.push("heard"); });' +
+      'document.body.dispatchEvent(new Event("x"));' +
+      'requestAnimationFrame(function () { r.push("frame");' +
+      '  document.getElementById("out").textContent = r.join(" "); });' +
+      '</script>',
+  );
+  assert.equal(
+    await settled(doc, 'out', (t) => t !== ''),
+    'true 1,2 true true heard frame',
+    doc.logs.join('\n'),
+  );
+});
+
 metric(
   'a fade a script starts is drawn, and filling forwards it holds its last frame once it has finished',
   async () => {

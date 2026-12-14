@@ -174,6 +174,27 @@ export function installDom(
     }
     return OwnMap as MapConstructor;
   })();
+  /** The realm's own `Set`, which a clone of a page's set is made as, and
+   *  which a page's sets are told apart by. */
+  const NativeSet: SetConstructor = G.Set;
+  /** This facade's own sets, as `Map` above is its own maps: a page that
+   *  breaks `Set.prototype` breaks none of them — the event timings, the
+   *  held timelines, a signal's dependents (WPT's
+   *  `Highlight-setlike-tampered-Set-prototype`). It shadows the global in
+   *  all that follows, so nothing here may name `Set` before it, and what
+   *  is handed to a page is a `NativeSet`. */
+  const Set: SetConstructor = (() => {
+    class OwnSet extends NativeSet<Any> {}
+    for (const key of Reflect.ownKeys(NativeSet.prototype)) {
+      if (key === 'constructor') continue;
+      Object.defineProperty(
+        OwnSet.prototype,
+        key,
+        Object.getOwnPropertyDescriptor(NativeSet.prototype, key)!,
+      );
+    }
+    return OwnSet as SetConstructor;
+  })();
   /** The realm's own `Function` and `eval`, taken before a policy can put a
    *  guard over them (`csp-page.ts`): what compiles the facade's own code,
    *  and an `on…` attribute's, which a policy holds to other rules. */
@@ -44523,9 +44544,12 @@ export function installDom(
       }
       return out;
     } else if (tag === 'Set') {
-      out = new Set();
+      // through the realm's own methods, which a page's tampering misses
+      out = new NativeSet();
       seen.set(value, out);
-      for (const v of value) out.add(structuredCopy(v, seen));
+      for (const v of Set.prototype.values.call(value)) {
+        Set.prototype.add.call(out, structuredCopy(v, seen));
+      }
       return out;
     } else if (tag === 'Error') {
       // one of the native errors by its name, else an `Error`, with its own
@@ -45414,7 +45438,11 @@ export function installDom(
         };
       }
       if (tag === 'Set') {
-        return { i: index, t: 'S', e: [...v].map((x) => walk(x)) };
+        return {
+          i: index,
+          t: 'S',
+          e: [...Set.prototype.values.call(v)].map((x) => walk(x)),
+        };
       }
       if (v instanceof DOMException) {
         return {
@@ -59808,25 +59836,30 @@ export function installDom(
   registriesMatter = false;
 
   /** A custom element's states: a set of strings the host is told of as
-   *  they change, which `:state()` reads. */
-  class CustomStateSet extends Set<string> {
+   *  they change, which `:state()` reads. A page's set, so a `NativeSet`,
+   *  kept through the facade's own methods. */
+  class CustomStateSet extends NativeSet<string> {
     _el: Any = null;
     _told(): void {
       if (this._el)
-        call('customStates', this._el._id, [...this].join('\u0000'));
+        call(
+          'customStates',
+          this._el._id,
+          [...Set.prototype.values.call(this)].join('\u0000'),
+        );
     }
     override add(value: Any): this {
-      super.add(str(value));
+      Set.prototype.add.call(this, str(value));
       this._told();
       return this;
     }
     override delete(value: Any): boolean {
-      const had = super.delete(str(value));
+      const had = Set.prototype.delete.call(this, str(value));
       this._told();
       return had;
     }
     override clear(): void {
-      super.clear();
+      Set.prototype.clear.call(this);
       this._told();
     }
   }
@@ -62733,6 +62766,8 @@ export function installDom(
   SMIL = smilApi({
     DOMException,
     Event,
+    Map,
+    Set,
     fire: (target: Any, event: Any) => {
       event.isTrusted = true;
       dispatch(target, event);
@@ -67392,7 +67427,7 @@ export function installDom(
     if (v === undefined) return '';
     const out: Any[] = [];
     try {
-      if (v instanceof NativeMap || v instanceof Set) {
+      if (v instanceof NativeMap || v instanceof NativeSet) {
         out.push({ k: '[[Entries]]', v: previewOf(Array.from(v)), e: false });
       }
       const names = Object.getOwnPropertyNames(v);
@@ -67489,7 +67524,7 @@ export function installDom(
       if (v instanceof RegExp) return 'regexp';
       if (v instanceof Date) return 'date';
       if (v instanceof NativeMap) return 'map';
-      if (v instanceof Set) return 'set';
+      if (v instanceof NativeSet) return 'set';
       if (v instanceof PromiseOf) return 'promise';
     } catch {
       // a proxy that throws is an object and no more

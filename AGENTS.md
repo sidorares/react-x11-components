@@ -7068,6 +7068,11 @@ closes a way out a DOM binding opens by accident:
   `installDom` names `Map` above that line, and a map handed to a page is
   a `NativeMap`**, read and written through `Map.prototype`'s copies, as a
   clone's is.
+  Its `Set`s are the same (`NativeSet`), for WPT's setlike test, and a
+  module of source text `installDom` calls is handed the two in its deps,
+  as `installSmil` is: **anything new of source text that keeps a table
+  takes the facade's `Map` and `Set` from what it is handed**, since it
+  closes over nothing and the global ones are the page's.
   A builtin a realm may lack is the same, and worse: `installBase64` puts
   the proposal's `Uint8Array.fromBase64` and `toBase64` in every realm
   whose runtime has none, a byte at a time into a `number[]`, and the
