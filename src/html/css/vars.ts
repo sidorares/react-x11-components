@@ -304,6 +304,7 @@ export function substituteIn(
         INHERIT_CALL.test(value) ||
         (env.attribute && ATTR_CALL.test(value)) ||
         (env.randomItem && ITEM_CALL.test(value)) ||
+        (env.environment && SEGMENT_ENV.test(value)) ||
         (env.functionsReadMedia && DASHED_CALL.test(value))))
   ) {
     return substituteUntainted(value, props, env);
@@ -412,6 +413,10 @@ const URL_STRINGS = new Set(['image', 'image-set', '-webkit-image-set']);
 const SUBSTITUTED = new WeakMap<CustomProps, Map<string, string | null>>();
 
 const MEDIA = /(?:^|[^\w-])media\(/i;
+
+/** An `env()` of a viewport segment, which the display says and not the
+ *  custom properties, so it is no value kept by them. */
+const SEGMENT_ENV = /env\(\s*viewport-segment-/i;
 
 /** Whether a value has a `random-item()` in it. */
 export function hasRandomItem(value: string): boolean {
@@ -612,6 +617,10 @@ export interface IfEnvironment {
   /** The property the value is the declaration of, which an `inherit()`
    *  with no name inherits. */
   property?: string;
+  /** An environment variable the user agent defines for this document
+   *  alone, at its indices — a viewport segment's (`display.ts`) — or
+   *  undefined, which leaves it to the ones every document has. */
+  environment?(name: string, indices: readonly number[]): string | undefined;
   /** The element's attribute of a name, which an `attr()` reads (CSS
    *  Values 5, 7.7), in a namespace where one is given and in none where
    *  it is null; undefined where it has none. Absent, an `attr()` is
@@ -842,10 +851,10 @@ export function substitute(
         // define falls back as an undefined custom property does
         if (!ENV_HEAD.test(name)) return null;
         const [ident, ...indices] = name.split(/\s+/);
-        replacement = environmentValue(
-          unescapeName(ident),
-          indices.map(Number),
-        );
+        const at = indices.map(Number);
+        replacement =
+          env?.environment?.(unescapeName(ident), at) ??
+          environmentValue(unescapeName(ident), at);
       } else {
         if (!NAME.test(name)) return null;
         replacement = get(unescapeName(name));

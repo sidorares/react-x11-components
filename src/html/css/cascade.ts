@@ -123,6 +123,13 @@ import {
   supportsCondition,
 } from './parse.js';
 import type { MediaCondition, PropertyRule, SheetSource } from './parse.js';
+import {
+  displayKey,
+  displayShape,
+  segmentEnvironment,
+  type DisplayShape,
+  type HtmlDisplay,
+} from '../display.js';
 import type {
   Declaration,
   FunctionRule,
@@ -5839,6 +5846,53 @@ export class Cascade {
    *  answered from: the page's viewport for a frame's document, and null
    *  for a page's, whose screen is its own viewport. */
   screen: { width: number; height: number } | null = null;
+  /** The display's shape — its posture and the viewport's segments — which
+   *  `device-posture`, the segment media features and the
+   *  `viewport-segment-*` environment variables are answered from; null
+   *  for a continuous screen of one segment, and for a frame's document,
+   *  which is told nothing of the display (CSS Viewport Segments 1, 6).
+   *  Worked out from `displaySource` at the viewport's size. */
+  get display(): DisplayShape | null {
+    return this._displayAt(this.viewportWidth, this.viewportHeight);
+  }
+  /** What the host says of the display (`<Html foldingScreen>`): set before a
+   *  restyle, as `screen` is. */
+  displaySource: HtmlDisplay | null = null;
+  private _displayMade: {
+    source: HtmlDisplay;
+    width: number;
+    height: number;
+    scale: number;
+    shape: DisplayShape;
+    key: string;
+  } | null = null;
+  /** The display's shape over a viewport of a size in device pixels. */
+  private _displayAt(width: number, height: number): DisplayShape | null {
+    const source = this.displaySource;
+    if (!source) return null;
+    const made = this._displayMade;
+    if (
+      made?.source === source &&
+      made.width === width &&
+      made.height === height &&
+      made.scale === this.scale
+    ) {
+      return made.shape;
+    }
+    const shape = displayShape(source, width / this.scale, height / this.scale);
+    this._displayMade = {
+      source,
+      width,
+      height,
+      scale: this.scale,
+      shape,
+      key: displayKey(shape),
+    };
+    return shape;
+  }
+  private get _displayKey(): string {
+    return this.display ? this._displayMade!.key : '';
+  }
   /** What the document's Content Security Policy says of a `style`
    *  attribute (`style-src-attr`), where its host holds one: set before a
    *  restyle, as `scripting` is. */
@@ -6174,9 +6228,14 @@ export class Cascade {
         this.reducedMotion,
         this.scripting,
         this.screen,
+        this.display,
       );
     },
     supports: (condition) => supportsCondition(condition) !== false,
+    environment: (name, indices) =>
+      this.displaySource
+        ? segmentEnvironment(this.display, name, indices)
+        : undefined,
     fn: (name) => this._functionNamed(name),
     matches: matchesSyntax,
   };
@@ -6585,6 +6644,7 @@ export class Cascade {
       this.reducedMotion,
       this.scripting,
       this.screen,
+      this.display,
     );
   }
 
@@ -7822,6 +7882,7 @@ export class Cascade {
             this.reducedMotion,
             this.scripting,
             this.screen,
+            this.display,
           )
         ) {
           continue;
@@ -7914,6 +7975,7 @@ export class Cascade {
         this.reducedMotion,
         this.scripting,
         this.screen,
+        this.display,
       );
     for (const list of [
       this._mediaOutsideRules,
@@ -8059,6 +8121,7 @@ export class Cascade {
    *  page again at every step of a drag. */
   mediaBand(width: number, height: number): string {
     const cssWidth = width / this.scale;
+    const display = this._displayAt(width, height);
     let band = 0;
     for (const bp of this.breakpoints) {
       if (cssWidth >= bp) band += 1;
@@ -8075,10 +8138,13 @@ export class Cascade {
         this.reducedMotion,
         this.scripting,
         this.screen,
+        display,
       )
         ? '1'
         : '0';
     }
+    // the viewport's segments move with its size, which no breakpoint says
+    if (display) key += ` ${this._displayMade!.key}`;
     return key;
   }
 
@@ -8145,6 +8211,7 @@ export class Cascade {
           this.reducedMotion,
           this.scripting,
           this.screen,
+          this.display,
         )
       ) {
         continue;
@@ -8184,6 +8251,7 @@ export class Cascade {
             this.reducedMotion,
             this.scripting,
             this.screen,
+            this.display,
           )
         ) {
           continue;
@@ -8969,6 +9037,7 @@ export class Cascade {
         this.reducedMotion,
         this.scripting,
         this.screen,
+        this.display,
       ) &&
       (!rule.containers || this._containersHold(rule.containers, el, self))
     );
@@ -10104,7 +10173,7 @@ export class Cascade {
       (this.previous?.(el, '') ?? UNRENDERED) === UNRENDERED;
     const local =
       `${key.slice(key.indexOf('\u0001'))}` +
-      `\u0001x${this.scale}\u0001${this._pageScheme()}`;
+      `\u0001x${this.scale}\u0001${this._pageScheme()}\u0001${this._displayKey}`;
     // under the style a parent's copy was made from, which it is to the
     // field: a row's children are found under the row's style however
     // many rows have had a copy of it
@@ -13973,6 +14042,7 @@ export class Cascade {
             this.reducedMotion,
             this.scripting,
             this.screen,
+            this.display,
           )
         ) {
           continue;
