@@ -146,6 +146,7 @@ import type {
 } from './dom.js';
 import {
   SCROLL_BUTTON_BITS,
+  scrollButtonEnabled,
   setScrollButtonsEnabled,
 } from './scroll-buttons.js';
 import {
@@ -341,6 +342,7 @@ import {
   CUT_BLOCKS,
   FIRST_LINE,
   GENERATED_FROM,
+  SCROLL_BUTTON_OF,
   scrollMarkerGroupsIn,
   COLUMN_BOXES,
   GENERATED_ON,
@@ -21379,6 +21381,74 @@ export class HtmlViewNode extends Node {
       pad(ps?.scrollPaddingLeft, width),
     ];
     return [...margins, ...paddings].map((v) => v / s);
+  }
+
+  /**
+   * A click on a `::scroll-marker` or a `::scroll-button()` at a logical
+   * window point does what it does (CSS Overflow 5, 3.1.5 and 4), and
+   * answers whether it was one. A marker scrolls its element into view,
+   * `start` on both axes, in the scroll container its group is of; a
+   * button scrolls its element a page its way, as Page Up and Page Down
+   * do (`scrollForKey`), where it is enabled. Neither takes the focus yet,
+   * and a button's direction is read as a horizontal flow from left to
+   * right has it.
+   */
+  activateScrollControlAt(x: number, y: number): boolean {
+    this._prepare(this.abs.width || 1);
+    const tree = this._tree;
+    if (!tree || this._suppressed()) return false;
+    const origin = this._scrolledOrigin();
+    const local = this._toDocument(x, y, origin);
+    const hit = selectionHit(local);
+    deepestAt(
+      tree,
+      local.x,
+      local.y,
+      undefined,
+      this._fixedShift(origin),
+      hit,
+      this._capturedHoles(tree),
+    );
+    let box: Box | null =
+      hit.box ?? (hit.run >= 0 ? textBoxAt(tree.textBoxes, hit.run) : null);
+    while (
+      box &&
+      box.pseudo !== 'scroll-marker' &&
+      box.pseudo !== 'scroll-button'
+    ) {
+      box = box.parent;
+    }
+    const el = box ? GENERATED_FROM.get(box) : undefined;
+    if (!box || !el) return false;
+    if (box.pseudo === 'scroll-button') {
+      const direction = SCROLL_BUTTON_OF.get(box);
+      if (!direction || !scrollButtonEnabled(el, direction)) return true;
+      const axis = direction.startsWith('block') ? 'y' : 'x';
+      this.scrollForKey(axis, 'page', direction.endsWith('start') ? -1 : 1, el);
+      return true;
+    }
+    const group = box.parent;
+    const scroller = group ? GENERATED_FROM.get(group) : undefined;
+    if (!scroller) return true;
+    const port = this._scrollerOf(scroller);
+    const target = this._rectOf(el);
+    const around = this._rectOf(scroller);
+    if (!port || !target || !around) return true;
+    const s = this._scale;
+    const state = scrollStateOf(port);
+    const [mt, , , ml, pt, , , pl] = this.scrollInsets(el, scroller);
+    const startX = around.x + state.clientLeft / s + pl;
+    const startY = around.y + state.clientTop / s + pt;
+    this.scrollElementTo(
+      scroller,
+      {
+        x: (state.x - state.originX) / s + (target.x - ml - startX),
+        y: (state.y - state.originY) / s + (target.y - mt - startY),
+      },
+      false,
+      el,
+    );
+    return true;
   }
 
   scrollMoves(scroller: Element, element: Element): boolean {
