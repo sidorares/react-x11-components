@@ -201,3 +201,56 @@ test('ambient light is told to the nearest 50 lux, and only where it moved by 25
     shown.logs.join('\n'),
   );
 });
+
+test('deviceorientation reads relative orientation, falls back to absolute, and is nulls with neither', async () => {
+  const fake = fakeSensors();
+  fake.create('absolute-orientation');
+  fake.update('absolute-orientation', {
+    alpha: 1.23456,
+    beta: 2.2,
+    gamma: 3.3,
+  });
+  const shown = await page(
+    `<script>
+    let sync = true;
+    addEventListener('deviceorientation', (e) => console.log('o', sync,
+      e.alpha, e.beta, e.gamma, e.absolute, e instanceof DeviceOrientationEvent), { once: true });
+    ondeviceorientationabsolute = (e) => { console.log('abs', e.alpha, e.absolute); ondeviceorientationabsolute = null; };
+    sync = false;
+    console.log('made', document.createEvent('DeviceOrientationEvent').alpha,
+      new DeviceMotionEvent('x', { acceleration: { x: 1 } }).acceleration.y);
+  </script>`,
+    { sensors: fake.sensors },
+  );
+  assert.equal(await shown.until('made'), 'null null');
+  assert.equal(
+    await shown.until('o'),
+    'false 1.2000000000000002 2.2 3.3000000000000003 true true',
+  );
+  assert.equal(await shown.until('abs'), '1.2000000000000002 true');
+});
+
+test('devicemotion is told of every sensor there is, and nulls of the rest', async () => {
+  const fake = fakeSensors();
+  fake.create('linear-acceleration');
+  fake.create('gyroscope');
+  const shown = await page(
+    `<script>
+    addEventListener('devicemotion', (e) => console.log('m',
+      e.acceleration.x, e.accelerationIncludingGravity.x, e.rotationRate.alpha,
+      e.interval), { once: true });
+  </script>`,
+    { sensors: fake.sensors },
+  );
+  await act(() => new Promise((r) => setTimeout(r, 30)));
+  await act(async () =>
+    fake.update('linear-acceleration', { x: 1.04, y: 0, z: 0 }),
+  );
+  await act(() => new Promise((r) => setTimeout(r, 30)));
+  assert.ok(
+    !shown.logs.some((l) => l.startsWith('m ')),
+    'waits for the gyroscope',
+  );
+  await act(async () => fake.update('gyroscope', { x: Math.PI, y: 0, z: 0 }));
+  assert.equal(await shown.until('m'), '1 null 180 16');
+});

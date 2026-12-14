@@ -5406,6 +5406,15 @@ A reading is rounded as the specifications round for privacy: motion to 0.1 metr
 A reading is held back from a document that is hidden, or whose top-level traversable's focus is in a document of another origin, and told, with the time it was taken, once it may be.
 A reading in the `screen` reference frame is not turned to the screen yet, since `screen.orientation` here is never turned.
 
+### Device orientation and motion
+
+`deviceorientation`, `deviceorientationabsolute` and `devicemotion` on the window (DeviceOrientation Event) read the same `devices.sensors`, from when something comes to listen for one: relative orientation, falling back to absolute where there is no relative one; absolute orientation; and the accelerometer, linear acceleration and gyroscope together.
+A sensor the host does not have, or a permission that is not granted, gives one event of nulls, and a motion has nulls for each sensor that is not there.
+Orientation is told as it changes, and a motion every 16 milliseconds, of the newest reading of each sensor once every one there has a new one, so an event never mixes an old reading with a new.
+Values are to 0.1, degrees for orientation and rotation; nothing is told to a hidden document, which is told what it missed as it is shown, and an event is never fired from inside the `addEventListener()` that asked for it.
+`requestPermission()` on each event answers what the permissions say, and asks the host where one is yet to be decided and the user's gesture is behind it.
+Only the page's own window hears them yet, and not a frame's window in the page's realm.
+
 ### Hardware there is none of
 
 What a page asks of hardware this engine has none of answers that there is
