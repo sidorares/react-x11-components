@@ -1,5 +1,55 @@
 # Changelog
 
+## [0.64.0](https://github.com/sidorares/react-x11-components/compare/v0.63.0...v0.64.0) (2026-12-14)
+
+
+### Features
+
+* **examples:** an Emulation panel in the browser's devtools — colour scheme, a turned or folding screen, location, device orientation, battery and compute pressure ([#3469](https://github.com/sidorares/react-x11-components/issues/3469)) ([d592bff](https://github.com/sidorares/react-x11-components/commit/d592bfff104ff117644cbc94e3b99b00cf01eeea))
+* **html:** :navigation-source matches the link, the submit button or the form that started the navigation going on ([#3471](https://github.com/sidorares/react-x11-components/issues/3471)) ([654cecb](https://github.com/sidorares/react-x11-components/commit/654cecb67329413a59ef877c989e59a21862c08c))
+* **html:** &lt;Html screenOrientation&gt; turns the screen: screen.orientation follows it with change, and a screen-frame sensor turns its readings ([#3464](https://github.com/sidorares/react-x11-components/issues/3464)) ([7891965](https://github.com/sidorares/react-x11-components/commit/7891965d2b0d434d4b615be9b9700b73658c23f5))
+* **html:** a ::scroll-marker takes the focus: every marker a Tab stop in links mode, the active one alone in tabs mode with the arrow keys between them ([#3452](https://github.com/sidorares/react-x11-components/issues/3452)) ([6993074](https://github.com/sidorares/react-x11-components/commit/6993074f2947582bc8ca3ce5611d2b7bfa2fab4e))
+* **html:** a carousel's ::scroll-marker for what it is scrolled to is :target-current, and scroll-marker-group takes a links or tabs mode after its side ([#3449](https://github.com/sidorares/react-x11-components/issues/3449)) ([22a77ea](https://github.com/sidorares/react-x11-components/commit/22a77ea2c82b83ac2a1860ac2d2e4ac8796c29e3))
+* **html:** a carousel's active marker in tabs mode owns its slide for Tab, a slide is a tabpanel, the group is :focus-within, and an enabled ::scroll-button() takes the focus ([#3455](https://github.com/sidorares/react-x11-components/issues/3455)) ([d9bc9bc](https://github.com/sidorares/react-x11-components/commit/d9bc9bc88a86c6d1b14ac91b91a69c6decbee9d6))
+* **html:** a click on a carousel's ::scroll-marker scrolls its slide into view, and on an enabled ::scroll-button() scrolls a page its way ([#3450](https://github.com/sidorares/react-x11-components/issues/3450)) ([d747876](https://github.com/sidorares/react-x11-components/commit/d747876270e3cdaef4489880b9bc50b401844717))
+* **html:** a folding screen's posture and segments, answered live in media queries, env() and viewport.segments ([#3447](https://github.com/sidorares/react-x11-components/issues/3447)) ([0036270](https://github.com/sidorares/react-x11-components/commit/00362704c0a7f23fab2b5ff77852cd1854ccb3ca))
+* **html:** CSSPseudoElement — element.pseudo() hands a page one object a pseudo-element, getBoxQuads() measures its box, and a press on one carries it as pseudoTarget ([#3467](https://github.com/sidorares/react-x11-components/issues/3467)) ([65b46e0](https://github.com/sidorares/react-x11-components/commit/65b46e024e5464782ced104e1742ffaa70cd4355))
+* **html:** deviceorientation, deviceorientationabsolute and devicemotion from the host's sensors ([#3453](https://github.com/sidorares/react-x11-components/issues/3453)) ([f823139](https://github.com/sidorares/react-x11-components/commit/f82313969a924e9d3f455fedef8f33c3682ad98e))
+* **html:** document Picture-in-Picture, a window the page fills, opened through the popup seam ([#3446](https://github.com/sidorares/react-x11-components/issues/3446)) ([82c4606](https://github.com/sidorares/react-x11-components/commit/82c46064e24b11ddd94af34e6b1991451f56d8b3))
+* **html:** focusgroup — one Tab stop for a set of items the arrow keys move between, with its behaviors' axes, wrapping, memory, segments and implied roles ([#3463](https://github.com/sidorares/react-x11-components/issues/3463)) ([2ac1dbf](https://github.com/sidorares/react-x11-components/commit/2ac1dbf7cb254f7c06c30b86e9595df051fe88f3))
+* **html:** navigator.geolocation reads a host's position source, devices.geolocation, with the cached position, accuracyMode and watches ([#3466](https://github.com/sidorares/react-x11-components/issues/3466)) ([80f26cf](https://github.com/sidorares/react-x11-components/commit/80f26cfe610343dc957471fa0dd1c3cae53fefaf))
+* **html:** Picture-in-Picture shows the video itself, in an always-on-top window through core's &lt;video&gt; ([#3448](https://github.com/sidorares/react-x11-components/issues/3448)) ([ab59d09](https://github.com/sidorares/react-x11-components/commit/ab59d09afc84502a26bc3c8776739c4e1d703541))
+* **html:** presentation, MIDI, ink, crop targets and capture handles, each answering that there is no such hardware ([#3443](https://github.com/sidorares/react-x11-components/issues/3443)) ([f139164](https://github.com/sidorares/react-x11-components/commit/f139164d570379e864211d81dabf7be18df797a1))
+* **html:** the Compute Pressure API, told by a host's devices.pressure, in windows and workers ([#3456](https://github.com/sidorares/react-x11-components/issues/3456)) ([748c874](https://github.com/sidorares/react-x11-components/commit/748c87495150f322f0fbe42c15126f375e9f9f56))
+* **html:** the Generic Sensor API and its sensors, read from a host's devices.sensors ([#3451](https://github.com/sidorares/react-x11-components/issues/3451)) ([41d8124](https://github.com/sidorares/react-x11-components/commit/41d81240edbada0ad9fa0bc31d26092325ef6a7e))
+* **html:** the HTML insertion and streaming methods — appendHTML, prependHTML, beforeHTML, afterHTML, replaceWithHTML, their Unsafe forms, and a stream…HTML WritableStream of each and of setHTML ([#3474](https://github.com/sidorares/react-x11-components/issues/3474)) ([3b005fb](https://github.com/sidorares/react-x11-components/commit/3b005fbc5ceea051e22d931e485569c9dbbda6a0))
+* **html:** the small navigator interfaces, each answering what a machine with nothing behind it answers ([#3442](https://github.com/sidorares/react-x11-components/issues/3442)) ([2e3ee0f](https://github.com/sidorares/react-x11-components/commit/2e3ee0fbe90f63919d51721001014c669d32ccef))
+* **html:** video Picture-in-Picture over a host's window, refused where there is none ([#3445](https://github.com/sidorares/react-x11-components/issues/3445)) ([4d8d6ab](https://github.com/sidorares/react-x11-components/commit/4d8d6ab969bffdeea83374432f954f232b8c451f))
+
+
+### Bug Fixes
+
+* **conformance:** the harness puts back only the scroll its focus made, so a page's own scroll in the frame after load is not undone ([#3461](https://github.com/sidorares/react-x11-components/issues/3461)) ([2fe38de](https://github.com/sidorares/react-x11-components/commit/2fe38de1ae34eb0cdd3b148b3898067ead5cfa8b))
+* **html:** a box turned in boxes turned that draw nothing is drawn through their projections together, in one resample ([#3460](https://github.com/sidorares/react-x11-components/issues/3460)) ([71a6845](https://github.com/sidorares/react-x11-components/commit/71a68456580c051193adfbda49665edf8a9b16b9))
+* **html:** a frame's document a script writes a script into takes its realm as the writing starts, and runs each script inside write ([#3458](https://github.com/sidorares/react-x11-components/issues/3458)) ([955e53e](https://github.com/sidorares/react-x11-components/commit/955e53eedca1d954b878dcf8f75d5e8686309c2a))
+* **html:** a page that breaks Set.prototype breaks none of the facade's own sets ([#3473](https://github.com/sidorares/react-x11-components/issues/3473)) ([33f2009](https://github.com/sidorares/react-x11-components/commit/33f2009f18c1a54e2ac756f166666d13244cadfb))
+* **html:** a page's read of an element whose scroll-driven animation a frame passed over out of the viewport is where its timeline is ([#3457](https://github.com/sidorares/react-x11-components/issues/3457)) ([79a606f](https://github.com/sidorares/react-x11-components/commit/79a606ff24f67a6d79e96f2fdae8f4fa56cb25cd))
+* **html:** a realm reads the screen's orientation as it is made, so a page that only listens hears it turn ([#3468](https://github.com/sidorares/react-x11-components/issues/3468)) ([dd16f11](https://github.com/sidorares/react-x11-components/commit/dd16f11c76b989e24568bc1f29483c8921fa3d84))
+* **html:** a resize observer is told a change that paints nothing, so unkernel.dev's terminal is not left black ([#3475](https://github.com/sidorares/react-x11-components/issues/3475)) ([5c5bedf](https://github.com/sidorares/react-x11-components/commit/5c5bedf2b39cdf1e3d1b353cf219a5717fd764b4))
+* **html:** a src() image computes to the url() it names ([#3454](https://github.com/sidorares/react-x11-components/issues/3454)) ([a5b010e](https://github.com/sidorares/react-x11-components/commit/a5b010e554386e044c26ac8722e5b53c11fa365a))
+* **html:** a window's shadow root takes a scoped registry of its opener's, attached and upgraded by the registry's own realm ([#3459](https://github.com/sidorares/react-x11-components/issues/3459)) ([bdfd61a](https://github.com/sidorares/react-x11-components/commit/bdfd61ae7dd887d430166469b30f0bf8ed73a118))
+* **html:** a worker's thread holds 16 MB of young space and loads none of the renderer, some 50 MB less a worker ([#3462](https://github.com/sidorares/react-x11-components/issues/3462)) ([a365ade](https://github.com/sidorares/react-x11-components/commit/a365adeb95b7b58a313659bae74e46298c4e52f8))
+
+
+### Performance Improvements
+
+* **html:** keep decoded images and rebuilt WOFF2 files for the process ([#3299](https://github.com/sidorares/react-x11-components/issues/3299)) ([ef246cb](https://github.com/sidorares/react-x11-components/commit/ef246cb7edf237367efd9308887af91ba1e069b6))
+
+
+### Reverts
+
+* **html:** keep no decoded images or rebuilt WOFF2 files for the process ([#3472](https://github.com/sidorares/react-x11-components/issues/3472)) ([8596f62](https://github.com/sidorares/react-x11-components/commit/8596f6218b65db57a5255275b08fbd1d8992d12b))
+
 ## [0.63.0](https://github.com/sidorares/react-x11-components/compare/v0.62.0...v0.63.0) (2026-12-13)
 
 
