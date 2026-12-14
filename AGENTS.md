@@ -7306,7 +7306,13 @@ closes a way out a DOM binding opens by accident:
 - **A worker is a thread, and a string is all that reaches it.** Each
   `Worker` is a `worker_threads` thread with an engine, a host over an
   empty document and the facade made a worker's global
-  (`__becomeWorker`); a message is serialized where it is posted
+  (`__becomeWorker`). **What the thread's entry imports it loads whole and
+  keeps the source of**, per thread, since no bundler shakes a
+  `worker_threads` entry: the script host's module graph reaches no
+  renderer (`<Html>`'s node, paint, layout, React), which a test in
+  `test/treeshake.test.ts` holds, so **anything the host takes from a
+  module that loads the renderer moves to a module of its own**, as
+  `animation-clock.ts` and `scroll-marker-state.ts` did; a message is serialized where it is posted
   (`serializeClone`) and made again where it lands. The thread's network
   is the page process's, and `importScripts` waits for its answer on a
   shared word (`Atomics.wait`, `receiveMessageOnPort`), which blocks the

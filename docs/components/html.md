@@ -2608,11 +2608,14 @@ in one `addAll` — holds the bodies still arriving and not all of them.
 
 **A worker's thread has a heap limit, and it is smaller than a browser's.**
 Each worker, dedicated, shared or service, is a thread whose V8 heap Node holds
-to 256 MB of old space and 64 MB of young, some 90 MB of which the engine uses
+to 256 MB of old space and 16 MB of young, some 90 MB of which the engine uses
 before the worker's script runs; Chrome gives a worker gigabytes. Past it Node
 ends the thread, and a service worker's page logs
 `A service worker threw: Worker terminated due to reaching memory limit`. Bun
 does not enforce the limit.
+A worker its page no longer reaches is not ended, as Chrome ends one, so a page
+that makes many and ends none holds every thread: some 120 MB each with the
+process's own share, and WPT's `transfer-datachannel` makes 45.
 
 **What keeps them decides how long they last.** In memory, a registration goes
 with the process. With `HtmlProfile.serviceWorkers` a registration, its

@@ -98,11 +98,11 @@ import type {
   MoveGranularity,
   ScriptRequest,
 } from '../node.js';
-import { animationClock } from '../node.js';
+import { animationClock } from '../animation-clock.js';
 import type { MarginLength } from '../paint.js';
 import type { ImageResponse } from '../resources.js';
 import type { MediaEventKind } from '../media.js';
-import { attachShadow, parseFragment, shadowRootOf } from '../index.js';
+import { attachShadow, parseFragment, shadowRootOf } from '../dom.js';
 import type { AdoptedSheet, ParsedReplace } from '../dom.js';
 import { sanitizeNodes } from '../sanitize.js';
 import { IdbEngine, packStrings } from './idb-engine.js';
@@ -209,7 +209,7 @@ import {
   choosesSource,
   imageUrlOf,
 } from '../dom.js';
-import { scrollMarkerState } from '../scroll-target-group.js';
+import { scrollMarkerState } from '../scroll-marker-state.js';
 import {
   canonicalHighlights,
   composeShorthand,

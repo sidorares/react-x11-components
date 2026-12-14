@@ -21,6 +21,7 @@ import { test } from 'node:test';
 import assert from 'node:assert';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
+import { existsSync, readFileSync } from 'node:fs';
 import * as esbuild from 'esbuild';
 
 const ROOT = path.resolve(fileURLToPath(import.meta.url), '../..');
@@ -449,5 +450,54 @@ test('each component is also importable on its own', async () => {
         `globalThis.__keep = ${exportName};\n`,
     );
     assert.ok(out.length > 0, `${subpath} produced an empty bundle`);
+  }
+});
+
+/**
+ * A page's worker is a thread of its own, which loads every module the
+ * thread's entry imports, whole: no bundler shakes what a `worker_threads`
+ * entry imports, and V8 keeps each module's source for as long as the
+ * thread lives. The renderer is the page's alone, and some 13 MB of each
+ * thread were `<Html>`'s node, paint, layout and React, reached through the
+ * script host for a clock, three DOM helpers and a WeakMap — and WPT's
+ * `transfer-datachannel`, 45 workers none of which its page ends, ran past
+ * the conformance run's memory limit. So this walks `dist`'s static imports
+ * from the thread's entry, as Node loads them.
+ */
+test("a worker's thread loads none of the renderer", () => {
+  const entry = path.join(ROOT, 'dist/html/scripts/worker-thread.js');
+  const from = new Map<string, string | null>([[entry, null]]);
+  const queue = [entry];
+  while (queue.length) {
+    const file = queue.shift()!;
+    if (!existsSync(file)) continue;
+    const text = readFileSync(file, 'utf8');
+    for (const [, spec] of text.matchAll(
+      /^(?:import|export)\s+(?!type\b)(?:[^'";]*?\sfrom\s+)?['"](\.[^'"]+)['"]/gm,
+    )) {
+      const next = path.resolve(path.dirname(file), spec);
+      if (from.has(next)) continue;
+      from.set(next, file);
+      queue.push(next);
+    }
+  }
+  const chain = (file: string): string => {
+    const out: string[] = [];
+    for (let at: string | null = file; at; at = from.get(at) ?? null) {
+      out.unshift(path.relative(path.join(ROOT, 'dist/html'), at));
+    }
+    return out.join(' -> ');
+  };
+  for (const renderer of [
+    'node.js',
+    'index.js',
+    'paint.js',
+    'layout/block.js',
+  ]) {
+    const file = path.join(ROOT, 'dist/html', renderer);
+    assert.ok(
+      !from.has(file),
+      `a worker's thread should not load ${renderer}: ${chain(file)}`,
+    );
   }
 });
