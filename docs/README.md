@@ -76,6 +76,10 @@ parts.
 - [A page's canvas on the GPU](prd-native-canvas-gpu.md) — what is left
   after the native context: a canvas shown on a layer with no copy, and why
   Skia over Metal and a shared readback were measured and not built.
+- [A worker its page no longer reaches](prd-worker-lifetime.md) — design:
+  why a page's unreferenced workers cost gigabytes here, what HTML allows and
+  Chrome and Firefox do, and how the facade, the thread and the page process
+  would end a worker nothing can reach.
 - [A pure-JS VT backend for `<Terminal>`](prd-vt-terminal.md) — the design
   behind `backend="vt"`.
 - [Composable, cost-bounded charts](prd-charts.md) — the decimation
