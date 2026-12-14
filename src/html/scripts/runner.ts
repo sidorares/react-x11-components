@@ -41,6 +41,7 @@ import type {
   HtmlHandle,
   ScriptRequest,
 } from '../index.js';
+import { makeHtmlHandle } from '../index.js';
 import {
   blocksParser,
   isClassicScriptType,
@@ -83,7 +84,13 @@ import type {
   WorkerInit,
 } from './host.js';
 import type { Popup, PopupAsk } from './popups.js';
-import { arriveAt, forgetKept, liveSession, seedSession } from './session.js';
+import {
+  arriveAt,
+  forgetKept,
+  frameSessionOf,
+  liveSession,
+  seedSession,
+} from './session.js';
 import { openApart, slotFor, windowOps } from './popups.js';
 import type { WindowSlot } from './popups.js';
 import type { HtmlNavigationSource } from '../popups.js';
@@ -429,6 +436,21 @@ export class ScriptRunner {
     // and a script of this document a script reopened, as one of its own
     this.host.runOwnScript = (code, url, element) =>
       void this.engine.exec(code, url, this.host.idOf(element));
+    // and its end, which a view tells of a document it parses: in a task,
+    // as HTML's "the end" queues what it tells, since a `close` reaches it
+    // from inside the page's op, and a frame's `onload` set after it heard
+    // nothing
+    this.host.ownWritten = () => {
+      setTimeout(() => {
+        if (this._disposed) return;
+        void this.parsed();
+        this.loaded();
+      }, 0);
+    };
+    // a frame's document a script of this one writes a script into, given
+    // a realm as the writing starts (`takeWrittenFrame`)
+    this.host.takeWrittenFrame = (doc, frame) =>
+      this.takeWrittenFrame(doc, frame)?.host ?? null;
     this.host.onLoadDelayed = (on) => {
       if (on) this._delaying += 1;
       else this._delayed();
@@ -1083,6 +1105,55 @@ export class ScriptRunner {
     view: RunnerSeams,
   ): ScriptRunner | null {
     if (this._disposed) return null;
+    const seat = this._seatFor(document, url, frame, view);
+    seat.views.push(view);
+    seat.last = view;
+    if (seat.sheets.length) view.adopt?.(seat.sheets);
+    this._tellViews();
+    return seat.runner;
+  }
+
+  /**
+   * The runner of a frame's document a script is writing a script into,
+   * made as the first such write is (HTML 8.4.3): so what it writes runs
+   * in a realm of its own before `write` returns, as a browser runs it,
+   * where made as a view mounts it ran a turn later or more, after the
+   * page had read what it wrote. It runs with the page's seams until a
+   * view of it lends its own (`bindFrame`), as a window's first document
+   * does (`Popup.seams`). Null where this runner is gone.
+   */
+  takeWrittenFrame(document: Document, frame: Element): ScriptRunner | null {
+    if (this._disposed) return null;
+    const known = this._seats.get(document);
+    if (known) return known.runner;
+    const url =
+      this.host.frames().find((f) => f.document === document)?.url ??
+      'about:blank';
+    const idle = makeHtmlHandle({ current: null }, () => {});
+    const page = this._options;
+    const standIn = new Proxy({} as RunnerSeams, {
+      get: (_, key) => {
+        if (key === 'handle') return idle;
+        // the frame's own history across the documents it shows, as a
+        // view's seams have it (`FrameDocument`)
+        if (key === 'session') return frameSessionOf(frame);
+        if (key === 'headers') return this.host.responseHeadersOf(document);
+        if (key === 'navigationTiming') return undefined;
+        if (key === 'prefetched') return false;
+        return Reflect.get(page, key);
+      },
+    });
+    return this._seatFor(document, url, frame, standIn).runner;
+  }
+
+  /** A frame's document's seat, made where it has none, its first seams
+   *  `first` (`bindFrame`, `takeWrittenFrame`). */
+  private _seatFor(
+    document: Document,
+    url: string,
+    frame: Element,
+    view: RunnerSeams,
+  ): FrameSeat {
     let seat = this._seats.get(document);
     if (!seat) {
       const made: Omit<FrameSeat, 'runner'> = {
@@ -1142,11 +1213,7 @@ export class ScriptRunner {
       this._seats.set(document, seat);
       this._seatsWatched ??= this._watchSeats();
     }
-    seat.views.push(view);
-    seat.last = view;
-    if (seat.sheets.length) view.adopt?.(seat.sheets);
-    this._tellViews();
-    return seat.runner;
+    return seat;
   }
 
   /** Be told as a frame's document comes or goes, to drop the seats of

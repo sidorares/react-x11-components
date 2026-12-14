@@ -301,6 +301,35 @@ test("a frame's about:blank a script wrote a script into is of the page's origin
   );
 });
 
+test("a frame's document a script writes a script into runs it in its own realm before write returns", async () => {
+  // HTML 8.4.3: the parser a write feeds runs what it closes there and
+  // then. The realm was made as the writing ended, and its scripts ran a
+  // turn later (WPT's execution-timing/070, and a written declarative
+  // shadow root's scoped registry in Element-customElementRegistry-exceptions)
+  const s = await scene(
+    `<iframe id=f></iframe>${script(`
+      const f = document.getElementById('f');
+      const order = [];
+      window.mark = (what) => order.push(what);
+      const d = f.contentDocument;
+      d.open();
+      d.write("<div id=host></div><script>var kept = 1; parent.mark('one ' + typeof host);<\\/script>");
+      order.push('written');
+      d.write("<script>parent.mark('two ' + kept);<\\/script>");
+      d.close();
+      order.push('closed');
+      const w = f.contentWindow;
+      console.log('order', order.join(', '), w.kept, !!w.document.getElementById('host'));
+      f.onload = () => console.log('frame load');
+    `)}`,
+  );
+  assert.equal(
+    await until(s, 'order'),
+    'one object, written, two 1, closed 1 true',
+  );
+  assert.equal(await until(s, 'frame load'), '');
+});
+
 test("a frame's about:blank a script wrote a script into keeps the page's policies, its address moved or not", async () => {
   // WPT's content-security-policy/unsafe-eval/eval-blocked-in-about-blank-iframe
   // and upgrade-insecure-requests/gen/iframe-blank-inherit.meta: `open` moves
