@@ -30,6 +30,11 @@ import {
 import type { AnyNode, ChildNode, Element, ParentNode } from './dom.js';
 import { formOwner, isDisabled, isFormAssociated, rootOf } from './form.js';
 import { readingFlowContainer } from './reading.js';
+import {
+  aheadOfScroller,
+  markerPlace,
+  standInIndex,
+} from './marker-stand-ins.js';
 
 /**
  * A place in the flat tree no element stands at: before `next` among what
@@ -589,7 +594,7 @@ function radiosPassed(stops: readonly FocusStop[]): Set<FocusStop> | null {
 
 /** Whether `a` comes before `b` in the flat tree's order, which is the
  *  stops' — around it, or ahead of it. */
-function precedes(a: Element, b: ChildNode): boolean {
+export function precedes(a: Element, b: ChildNode): boolean {
   if (a === b) return false;
   const chain = (el: ChildNode): ParentNode[] => {
     const out: ParentNode[] = [];
@@ -602,6 +607,14 @@ function precedes(a: Element, b: ChildNode): boolean {
     for (; at; at = at.parent) out.push(at);
     return out.reverse();
   };
+  // a marker of a group placed before its scroller comes before the
+  // scroller itself (CSS Overflow 5, 7.3), which is around it
+  const before = (m: unknown, s: unknown): boolean => {
+    const place = markerPlace(m);
+    return !!place && aheadOfScroller(place) && place.scroller === s;
+  };
+  if (before(a, b)) return true;
+  if (before(b, a)) return false;
   const above = chain(a);
   const below = chain(b);
   let i = 0;
@@ -611,7 +624,15 @@ function precedes(a: Element, b: ChildNode): boolean {
   if (i === below.length || i === 0) return false;
   const siblings = flatChildrenOf(above[i - 1]);
   return (
-    siblings.indexOf(above[i] as ChildNode) <
-    siblings.indexOf(below[i] as ChildNode)
+    siblingIndex(siblings, above[i] as ChildNode) <
+    siblingIndex(siblings, below[i] as ChildNode)
   );
+}
+
+/** Where a node stands among its siblings: a scroll marker's stand-in,
+ *  which none of them is, before them all or after them all
+ *  (`marker-stand-ins.ts`). */
+function siblingIndex(siblings: readonly ChildNode[], node: ChildNode): number {
+  const place = markerPlace(node);
+  return place ? standInIndex(place, siblings) : siblings.indexOf(node);
 }

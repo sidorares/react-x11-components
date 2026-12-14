@@ -53,6 +53,13 @@ export interface SensorDeps {
   isShared(view: unknown): boolean;
   /** The realm's `DOMMatrix`, or undefined. */
   DOMMatrix(): unknown;
+  /** Dispatch a trusted event at the realm's window. */
+  fireWindow(event: unknown): void;
+  /** Whether the realm's window has a listener of a type. */
+  listened(type: string): boolean;
+  hasTransientActivation(): boolean;
+  /** Run a function every `ms` milliseconds, until the answer is called. */
+  every(fn: () => void, ms: number): () => void;
 }
 
 /** What `installDom` has of this. */
@@ -61,6 +68,9 @@ export interface SensorInternals {
   interfaces(worker: boolean, secure: boolean): Record<string, unknown>;
   /** Every interface name this may define. */
   names: readonly string[];
+  /** A listener of `devicemotion`, `deviceorientation` or
+   *  `deviceorientationabsolute` was added to the window. */
+  listening(type: string): void;
 }
 
 export function installSensors(deps: SensorDeps): SensorInternals {
@@ -283,6 +293,7 @@ export function installSensors(deps: SensorDeps): SensorInternals {
         for (const p of platforms.values()) {
           for (const sensor of [...p.sensors]) deliver(sensor);
         }
+        if (visible()) deviceShown();
       }),
     );
   };
@@ -337,6 +348,7 @@ export function installSensors(deps: SensorDeps): SensorInternals {
 
   D.entry('__sensor', (): void => {
     const { id, reading, time } = D.input();
+    if (deviceReading(Number(id), reading, Number(time))) return;
     const p = byId.get(Number(id));
     if (!p) return;
     const values = p.kind.round(
@@ -770,6 +782,438 @@ export function installSensors(deps: SensorDeps): SensorInternals {
   }
   idlAttributes(AmbientLightSensor);
 
+  // --- Device Orientation and Motion events ------------------------------------
+  //
+  // `deviceorientation`, `deviceorientationabsolute` and `devicemotion` on
+  // the window (DeviceOrientation Event), read from the same host sensors:
+  // relative orientation, falling back to absolute; absolute orientation;
+  // and the accelerometer, linear acceleration and gyroscope together. A
+  // sensor a host does not have, or a permission not granted, gives one
+  // event of nulls; one that comes and goes gives its values or nulls.
+
+  /** A `double?` member of a dictionary, read as Web IDL reads it. */
+  const nullableDouble = (dict: Any, key: string): number | null => {
+    const v = dict[key];
+    if (v === undefined || v === null) return null;
+    const n = Number(v);
+    if (!Number.isFinite(n)) {
+      throw new TypeError(`The provided double value is non-finite.`);
+    }
+    return n;
+  };
+  const dictOf = (value: Any): Any => {
+    if (value === undefined || value === null) return {};
+    if (typeof value !== 'object' && typeof value !== 'function') {
+      throw new TypeError('The provided value is not of type dictionary.');
+    }
+    return value;
+  };
+  let makingPart = false;
+  class DeviceMotionEventAcceleration {
+    declare _x: number | null;
+    declare _y: number | null;
+    declare _z: number | null;
+    constructor() {
+      if (!makingPart) throw new TypeError('Illegal constructor');
+    }
+    get x(): number | null {
+      return this._x;
+    }
+    get y(): number | null {
+      return this._y;
+    }
+    get z(): number | null {
+      return this._z;
+    }
+  }
+  idlAttributes(DeviceMotionEventAcceleration);
+  class DeviceMotionEventRotationRate {
+    declare _alpha: number | null;
+    declare _beta: number | null;
+    declare _gamma: number | null;
+    constructor() {
+      if (!makingPart) throw new TypeError('Illegal constructor');
+    }
+    get alpha(): number | null {
+      return this._alpha;
+    }
+    get beta(): number | null {
+      return this._beta;
+    }
+    get gamma(): number | null {
+      return this._gamma;
+    }
+  }
+  idlAttributes(DeviceMotionEventRotationRate);
+  const part = (Kind: Any, fields: Record<string, number | null>): Any => {
+    makingPart = true;
+    let made: Any;
+    try {
+      made = new Kind();
+    } finally {
+      makingPart = false;
+    }
+    for (const key of Object.keys(fields)) {
+      Object.defineProperty(made, `_${key}`, { value: fields[key] });
+    }
+    return made;
+  };
+  /** An acceleration of a `DeviceMotionEventAccelerationInit`, its members
+   *  read in their order (`x`, `y`, `z`), or null where it was not given. */
+  const accelerationOf = (init: Any, key: string): Any => {
+    const given = init[key];
+    if (given === undefined) return null;
+    const d = dictOf(given);
+    const x = nullableDouble(d, 'x');
+    const y = nullableDouble(d, 'y');
+    const z = nullableDouble(d, 'z');
+    return part(DeviceMotionEventAcceleration, { x, y, z });
+  };
+  const rotationOf = (init: Any): Any => {
+    const given = init.rotationRate;
+    if (given === undefined) return null;
+    const d = dictOf(given);
+    const alpha = nullableDouble(d, 'alpha');
+    const beta = nullableDouble(d, 'beta');
+    const gamma = nullableDouble(d, 'gamma');
+    return part(DeviceMotionEventRotationRate, { alpha, beta, gamma });
+  };
+
+  /** `requestPermission()` (DeviceOrientation Event, 9): granted where every
+   *  permission the events need is, asked of the host where one is yet to
+   *  be decided and the user's gesture is behind it. */
+  const requestFor = (names: string[]): Promise<string> =>
+    new Promise((resolve, reject) => {
+      const states = names.map((n) => D.permission(n));
+      if (states.every((s: string) => s === 'granted'))
+        return resolve('granted');
+      if (states.some((s: string) => s === 'denied')) return resolve('denied');
+      if (!D.hasTransientActivation()) {
+        reject(
+          new DOMException(
+            'requestPermission() requires a user gesture.',
+            'NotAllowedError',
+          ),
+        );
+        return;
+      }
+      const next = (i: number): void => {
+        if (i === names.length) return resolve('granted');
+        if (D.permission(names[i]) === 'granted') return next(i + 1);
+        D.askPermission(names[i], (answer: string) =>
+          answer === 'granted' ? next(i + 1) : resolve('denied'),
+        );
+      };
+      next(0);
+    });
+  const MOTION_PERMISSIONS = ['accelerometer', 'gyroscope'];
+  const ORIENTATION_PERMISSIONS = ['accelerometer', 'gyroscope'];
+  const ABSOLUTE_PERMISSIONS = ['accelerometer', 'gyroscope', 'magnetometer'];
+
+  class DeviceOrientationEvent extends Event {
+    declare _o: Any;
+    constructor(type: Any, init: Any = undefined) {
+      if (arguments.length < 1) {
+        throw new TypeError(
+          "Failed to construct 'DeviceOrientationEvent': 1 argument required, but only 0 present.",
+        );
+      }
+      const d = dictOf(init);
+      const absolute = !!d.absolute;
+      const alpha = nullableDouble(d, 'alpha');
+      const beta = nullableDouble(d, 'beta');
+      const gamma = nullableDouble(d, 'gamma');
+      super(type, d);
+      Object.defineProperty(this, '_o', {
+        value: { alpha, beta, gamma, absolute },
+      });
+    }
+    get alpha(): number | null {
+      return this._o.alpha;
+    }
+    get beta(): number | null {
+      return this._o.beta;
+    }
+    get gamma(): number | null {
+      return this._o.gamma;
+    }
+    get absolute(): boolean {
+      return this._o.absolute;
+    }
+    static requestPermission(absolute: Any = false): Promise<string> {
+      return requestFor(
+        absolute ? ABSOLUTE_PERMISSIONS : ORIENTATION_PERMISSIONS,
+      );
+    }
+  }
+  idlAttributes(DeviceOrientationEvent);
+  class DeviceMotionEvent extends Event {
+    declare _m: Any;
+    constructor(type: Any, init: Any = undefined) {
+      if (arguments.length < 1) {
+        throw new TypeError(
+          "Failed to construct 'DeviceMotionEvent': 1 argument required, but only 0 present.",
+        );
+      }
+      const d = dictOf(init);
+      // the members in their order: acceleration,
+      // accelerationIncludingGravity, interval, rotationRate
+      const acceleration = accelerationOf(d, 'acceleration');
+      const withGravity = accelerationOf(d, 'accelerationIncludingGravity');
+      const interval = d.interval === undefined ? 0 : Number(d.interval);
+      if (!Number.isFinite(interval)) {
+        throw new TypeError(
+          "Failed to construct 'DeviceMotionEvent': The provided double value is non-finite.",
+        );
+      }
+      const rotationRate = rotationOf(d);
+      super(type, d);
+      Object.defineProperty(this, '_m', {
+        value: { acceleration, withGravity, rotationRate, interval },
+      });
+    }
+    get acceleration(): Any {
+      return this._m.acceleration;
+    }
+    get accelerationIncludingGravity(): Any {
+      return this._m.withGravity;
+    }
+    get rotationRate(): Any {
+      return this._m.rotationRate;
+    }
+    get interval(): number {
+      return this._m.interval;
+    }
+    static requestPermission(): Promise<string> {
+      return requestFor(MOTION_PERMISSIONS);
+    }
+  }
+  idlAttributes(DeviceMotionEvent);
+  for (const Kind of [DeviceOrientationEvent, DeviceMotionEvent]) {
+    Object.defineProperty(Kind.prototype, Symbol.toStringTag, {
+      value: Kind.name,
+      configurable: true,
+    });
+    Object.defineProperty(Kind, 'requestPermission', { enumerable: true });
+  }
+
+  /** Values to 0.1, as the events give them (DeviceOrientation Event, 10). */
+  const tenth = (v: Any): number | null => {
+    const n = num(v);
+    return n === null ? null : Math.round(n / 0.1) * 0.1;
+  };
+  const MOTION_INTERVAL = 16;
+
+  /** One of the window's events while something listens to it: the host
+   *  sensors it reads, by the realm's number for each watch. */
+  interface DeviceSource {
+    type: string;
+    ids: Map<number, string>;
+    latest: Map<string, { reading: Any; time: number }>;
+    /** The sensors that are there to read. */
+    sensors: string[];
+    /** The time of each sensor's reading the last event was made of. */
+    used: Map<string, number>;
+    /** The last event's values, which a motion repeats at its interval. */
+    snapshot: Any;
+    timer: (() => void) | null;
+    /** Whether the last snapshot was told since the document was hidden. */
+    told: boolean;
+    absolute: boolean;
+  }
+  const devices = new Map<string, DeviceSource>();
+  const deviceIds = new Map<number, DeviceSource>();
+
+  const visible = (): boolean => !D.hidden();
+  /** Fire one of the window's events of what the source last read, or the
+   *  nulls of one that reads nothing. */
+  const fireDevice = (src: DeviceSource): void => {
+    if (!visible() || !src.snapshot) return;
+    src.told = true;
+    const v = src.snapshot;
+    if (src.type === 'devicemotion') {
+      D.fireWindow(
+        new DeviceMotionEvent('devicemotion', {
+          acceleration: v.acceleration,
+          accelerationIncludingGravity: v.withGravity,
+          rotationRate: v.rotationRate,
+          interval: MOTION_INTERVAL,
+        }),
+      );
+    } else {
+      D.fireWindow(new DeviceOrientationEvent(src.type, v));
+    }
+    // a listener that went with the event — `once` — leaves nothing to
+    // tell, and the next one starts the sensors again, as they are then
+    if (!D.listened(src.type) && devices.get(src.type) === src) {
+      stopDevice(src);
+    }
+  };
+  /** The source's values of its sensors' newest readings, where each sensor
+   *  that is there has one newer than the last event's. */
+  const snapshotOf = (src: DeviceSource): Any => {
+    for (const sensor of src.sensors) {
+      const at = src.latest.get(sensor);
+      if (!at) return null;
+      if (src.used.get(sensor) === at.time) return null;
+    }
+    for (const sensor of src.sensors) {
+      src.used.set(sensor, src.latest.get(sensor)!.time);
+    }
+    const r = (sensor: string): Any => src.latest.get(sensor)?.reading ?? null;
+    if (src.type === 'devicemotion') {
+      const lin = r('linear-acceleration');
+      const acc = r('accelerometer');
+      const gyr = r('gyroscope');
+      const deg = (v: Any): number | null => {
+        const n = num(v);
+        return n === null ? null : tenth((n * 180) / PI);
+      };
+      return {
+        acceleration: lin
+          ? { x: tenth(lin.x), y: tenth(lin.y), z: tenth(lin.z) }
+          : { x: null, y: null, z: null },
+        withGravity: acc
+          ? { x: tenth(acc.x), y: tenth(acc.y), z: tenth(acc.z) }
+          : { x: null, y: null, z: null },
+        rotationRate: gyr
+          ? { alpha: deg(gyr.x), beta: deg(gyr.y), gamma: deg(gyr.z) }
+          : { alpha: null, beta: null, gamma: null },
+      };
+    }
+    const o = src.sensors.length ? r(src.sensors[0]) : null;
+    return {
+      alpha: o ? tenth(o.alpha) : null,
+      beta: o ? tenth(o.beta) : null,
+      gamma: o ? tenth(o.gamma) : null,
+      absolute: src.absolute,
+    };
+  };
+  const NULL_MOTION = {
+    acceleration: { x: null, y: null, z: null },
+    withGravity: { x: null, y: null, z: null },
+    rotationRate: { alpha: null, beta: null, gamma: null },
+  };
+  /** A sensor of a type the host has connected now. */
+  const connected = (type: string): boolean => {
+    const told = call('sensor', 'info', type);
+    const info = typeof told === 'string' ? parse(told) : null;
+    return !!info?.connected;
+  };
+  const stopDevice = (src: DeviceSource): void => {
+    devices.delete(src.type);
+    for (const id of src.ids.keys()) {
+      deviceIds.delete(id);
+      call('sensor', 'stop', id);
+    }
+    src.timer?.();
+    src.timer = null;
+  };
+  /** Start an event's sensors as something comes to listen for it. */
+  const startDevice = (type: string): void => {
+    if (devices.has(type) || !D.active()) return;
+    const absoluteEvent = type === 'deviceorientationabsolute';
+    const src: DeviceSource = {
+      type,
+      ids: new Map(),
+      latest: new Map(),
+      sensors: [],
+      used: new Map(),
+      snapshot: null,
+      timer: null,
+      told: false,
+      absolute: absoluteEvent,
+    };
+    devices.set(type, src);
+    const names =
+      type === 'devicemotion'
+        ? MOTION_PERMISSIONS
+        : absoluteEvent
+          ? ABSOLUTE_PERMISSIONS
+          : ORIENTATION_PERMISSIONS;
+    const granted = names.every((n) => D.permission(n) === 'granted');
+    if (granted) {
+      if (type === 'devicemotion') {
+        src.sensors = [
+          'accelerometer',
+          'linear-acceleration',
+          'gyroscope',
+        ].filter(connected);
+      } else if (absoluteEvent) {
+        src.sensors = connected('absolute-orientation')
+          ? ['absolute-orientation']
+          : [];
+      } else if (connected('relative-orientation')) {
+        src.sensors = ['relative-orientation'];
+      } else if (connected('absolute-orientation')) {
+        // relative orientation falls back to absolute (8.1)
+        src.sensors = ['absolute-orientation'];
+        src.absolute = true;
+      }
+    }
+    if (!src.sensors.length) {
+      // a UA that can never say fires one event of nulls (8.1, 8.3)
+      src.snapshot =
+        type === 'devicemotion'
+          ? NULL_MOTION
+          : { alpha: null, beta: null, gamma: null, absolute: absoluteEvent };
+      task(() => {
+        if (devices.get(type) === src) fireDevice(src);
+      });
+      return;
+    }
+    for (const sensor of src.sensors) {
+      const id = nextId++;
+      src.ids.set(id, sensor);
+      deviceIds.set(id, src);
+      call(
+        'sensor',
+        'watch',
+        sensor,
+        type === 'devicemotion' ? 1000 / MOTION_INTERVAL : DEFAULT_FREQUENCY,
+        id,
+      );
+    }
+    if (type === 'devicemotion') {
+      // a motion is told at its interval, of the newest values it has
+      src.timer = D.every(() => {
+        if (!D.listened(type)) return stopDevice(src);
+        fireDevice(src);
+      }, MOTION_INTERVAL);
+    }
+    watchVisibility();
+  };
+  const deviceReading = (id: number, reading: Any, time: number): boolean => {
+    const src = deviceIds.get(id);
+    if (!src) return false;
+    if (!D.listened(src.type)) {
+      stopDevice(src);
+      return true;
+    }
+    src.latest.set(src.ids.get(id)!, { reading: reading ?? {}, time });
+    const made = snapshotOf(src);
+    if (!made) return true;
+    src.snapshot = made;
+    src.told = false;
+    // never from inside the call that brought it
+    if (src.type !== 'devicemotion') {
+      task(() => {
+        if (devices.get(src.type) === src) fireDevice(src);
+      });
+    }
+    return true;
+  };
+  /** A document shown again tells what it holds back. */
+  const deviceShown = (): void => {
+    for (const src of devices.values()) {
+      if (!D.listened(src.type)) {
+        stopDevice(src);
+        continue;
+      }
+      if (src.type !== 'devicemotion' && src.snapshot) fireDevice(src);
+    }
+  };
+
   type Exposure = { window: boolean; worker: boolean };
   const exposed = new Map<string, [Any, Exposure]>();
   const expose = (Kind: Any, e: Exposure): void => {
@@ -814,9 +1258,16 @@ export function installSensors(deps: SensorDeps): SensorInternals {
   expose(AbsoluteOrientationSensor, WINDOW);
   expose(RelativeOrientationSensor, WINDOW);
   expose(AmbientLightSensor, WINDOW);
+  expose(DeviceOrientationEvent, WINDOW);
+  expose(DeviceMotionEvent, WINDOW);
+  expose(DeviceMotionEventAcceleration, WINDOW);
+  expose(DeviceMotionEventRotationRate, WINDOW);
 
   return {
     names: [...exposed.keys()],
+    listening(type: string): void {
+      startDevice(type);
+    },
     interfaces(worker: boolean, secure: boolean): Record<string, unknown> {
       const out: Record<string, unknown> = {};
       if (!secure) return out;

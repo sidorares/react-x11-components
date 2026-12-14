@@ -43,6 +43,7 @@ import type { installMediaCapabilities } from './media-capabilities.js';
 import type { installNavigatorApis } from './navigator-apis.js';
 import type { installPeripheralApis } from './peripheral-apis.js';
 import type { installSensors } from './sensors.js';
+import type { installPressure } from './pressure.js';
 import type { installWebRTC } from './webrtc.js';
 import type { installRtcTransports } from './rtc-transports.js';
 import type { installWebGL } from './webgl.js';
@@ -137,6 +138,7 @@ export function installDom(
   navigatorApisApi: typeof installNavigatorApis,
   peripheralApisApi: typeof installPeripheralApis,
   sensorsApi: typeof installSensors,
+  pressureApi: typeof installPressure,
   namedAccess: boolean,
   inWorker: boolean,
   /** Marks what `lockStacks` made that a page can reach as a built-in's,
@@ -2284,6 +2286,10 @@ export function installDom(
       if (!fn) return;
       noteHeard(String(type));
       const list = (this._listeners[type] ??= []);
+      if (this === windowTarget && DEVICE_EVENTS.has(type)) {
+        // told once the listener is in its list
+        Promise.resolve().then(() => deviceListen?.(type));
+      }
       const capture = opts.capture;
       if (list.some((l) => l.fn === fn && l.capture === capture)) return;
       const signal = opts.signal;
@@ -2393,6 +2399,14 @@ export function installDom(
   /** A page came to listen for `type`. Told once, however many listen, with
    *  what the pointer is over answered, so that it hears nothing of having
    *  been there all along. */
+  /** The device's events on the window (`sensors.ts`), whose sensors start
+   *  as something comes to listen. */
+  const DEVICE_EVENTS = new Set([
+    'devicemotion',
+    'deviceorientation',
+    'deviceorientationabsolute',
+  ]);
+  let deviceListen: ((type: string) => void) | null = null;
   const noteHeard = (type: string): void => {
     if (type === 'pointerrawupdate') rawUpdateHeard = true;
     if (type === 'slotchange' && !slotsHeard) {
@@ -2632,6 +2646,9 @@ export function installDom(
    *  Called before the value is set, so that it reads the one before. */
   const activateHandler = (target: Any, type: string, now = false): void => {
     noteHeard(type);
+    if (target === windowTarget && DEVICE_EVENTS.has(type)) {
+      Promise.resolve().then(() => deviceListen?.(type));
+    }
     const list: Listener[] = ((target._listeners ??= Object.create(null))[
       type
     ] ??= []);
@@ -65384,7 +65401,21 @@ export function installDom(
       Object.prototype.toString.call(view?.buffer) ===
       '[object SharedArrayBuffer]',
     DOMMatrix: () => G.DOMMatrix,
+    fireWindow: (event: Any) => {
+      if (!document._unloaded) dispatch(windowTarget, asTrusted(event));
+    },
+    listened: (type: string) =>
+      !document._unloaded &&
+      (windowTarget._listeners[type] ?? []).some(
+        (l: Any) => l.fn || (l.handler && windowTarget._handlers[type]),
+      ),
+    hasTransientActivation: () => hasTransientActivation(),
+    every: (fn: () => void, ms: number) => {
+      const id = setTimer(fn, ms, [], true);
+      return () => clearTimer(id);
+    },
   });
+  deviceListen = (type: string) => SENSORS.listening(type);
   /** `sensors.ts`'s interfaces on the global. */
   const placeSensors = (): void => {
     for (const name of SENSORS.names) delete G[name];
@@ -65393,8 +65424,62 @@ export function installDom(
       call('secureContext') === true,
     );
     for (const name of Object.keys(made)) define(name, made[name]);
+    // the window's handlers of the device's events, a secure context's
+    // (`[SecureContext] attribute EventHandler`, DeviceOrientation Event)
+    for (const type of DEVICE_EVENTS) {
+      if (made.DeviceMotionEvent) {
+        Object.defineProperty(G, `on${type}`, windowHandler(type));
+        windowHandlerTypes.add(type);
+      } else {
+        delete G[`on${type}`];
+      }
+    }
+    if (made.DeviceMotionEvent) {
+      CREATED_EVENTS.devicemotionevent = () => G.DeviceMotionEvent;
+      CREATED_EVENTS.deviceorientationevent = () => G.DeviceOrientationEvent;
+    }
   };
   placeSensors();
+
+  // --- how hard the device is working -------------------------------------------
+  //
+  // `pressure.ts`: the Compute Pressure API, told by the host's pressure seam
+  // (the `pressure` op and `__pressure` entry).
+  const PRESSURE = pressureApi({
+    call: call as Any,
+    entry: (name: string, fn: () => Any) => {
+      navigatorEntries.push([name, fn]);
+    },
+    input: () => input(),
+    DOMException,
+    task: (fn: () => void) => {
+      setTimer(fn, 0, [], false);
+    },
+    after: (fn: () => void, ms: number) => {
+      const id = setTimer(fn, ms, [], false);
+      return () => clearTimer(id);
+    },
+    allowed: (feature: string) => call('featureAllowed', feature) === true,
+    active: () =>
+      workerGlobal || (!document._unloaded && call('fullyActive') !== false),
+    exposing: () =>
+      workerGlobal ||
+      (!document._hidden && call('sensor', 'exposing') === true),
+    timeOrigin: () => Number(G.performance?.timeOrigin) || 0,
+    now: () =>
+      (Number(G.performance?.timeOrigin) || 0) +
+      (Number(G.performance?.now?.()) || 0),
+    report: (error: Any) => report(error),
+  });
+  /** `pressure.ts`'s interfaces on the global: a window's and a dedicated
+   *  or shared worker's, a secure context's
+   *  (`[Exposed=(DedicatedWorker,SharedWorker,Window), SecureContext]`). */
+  const placePressure = (service = false): void => {
+    for (const name of PRESSURE.names) delete G[name];
+    const made = PRESSURE.interfaces(call('secureContext') === true, service);
+    for (const name of Object.keys(made)) define(name, made[name]);
+  };
+  placePressure();
   // `window.viewport` (CSS Viewport 1), `[SameObject, Replaceable]`: a
   // window's alone, its segments only where it is the top-level one
   if (!inWorker) {
@@ -68059,6 +68144,7 @@ export function installDom(
       if (service || shared) {
         for (const name of SENSORS.names) delete G[name];
       } else placeSensors();
+      placePressure(service);
     }
     // a window's and a service worker's alone (Cookie Store API,
     // `[Exposed=(ServiceWorker,Window)]`), and its `onchange` a window's
