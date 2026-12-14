@@ -437,10 +437,16 @@ const MAX_WORKERS = 64;
  *  the worker's own code has the rest, where Chrome gives one gigabytes: a
  *  worker that holds a lot at once is ours to keep small (`handing` in
  *  `caches.ts`). Exported from this module though not from the package, so a
- *  test can lower it, as `stallClock` is held. */
+ *  test can lower it, as `stallClock` is held.
+ *
+ *  The young space is a cap V8 grows to as a thread starts, which allocates
+ *  fast, and then keeps: at 64 every thread held 67 MB of it whatever its
+ *  worker went on to do, a third of what a worker cost, and WPT's
+ *  `transfer-datachannel`, 45 workers none of which its page ends, peaked
+ *  past 7 GB. At 16 a thread holds some 10 MB of it, and starts as fast. */
 export const workerResourceLimits = {
   maxOldGenerationSizeMb: 256,
-  maxYoungGenerationSizeMb: 64,
+  maxYoungGenerationSizeMb: 16,
 };
 
 let pageWorkersMade = 0;

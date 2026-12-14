@@ -30584,23 +30584,8 @@ export const hoverClock = {
   },
 };
 
-/**
- * The clock the document's animations run on, as `hoverClock` is a held
- * hover's: through `globalThis`, unref'd, and exported for a test to hold.
- */
-export const animationClock = {
-  now(): number {
-    return Date.now();
-  },
-  arm(step: () => void, ms: number): unknown {
-    const handle = timers.setTimeout?.(step, ms) ?? null;
-    (handle as { unref?(): void } | null)?.unref?.();
-    return handle;
-  },
-  disarm(handle: unknown): void {
-    timers.clearTimeout?.(handle);
-  },
-};
+import { animationClock } from './animation-clock.js';
+export { animationClock };
 
 /** The old states of cross-document view transitions handed out by the
  *  views of documents that went (`transitionOutbound`), by number, until
