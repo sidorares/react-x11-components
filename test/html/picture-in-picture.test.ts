@@ -79,3 +79,17 @@ test('with one, a video with no metadata yet is refused before the window is ask
   assert.equal(await shown.until('request'), 'InvalidStateError');
   assert.equal(opened, 0);
 });
+
+test('a document Picture-in-Picture window is asked for only after its checks, and with no windows is refused', async () => {
+  const shown = await page(`<iframe srcdoc="x"></iframe><script>
+    const pip = documentPictureInPicture;
+    console.log('same', pip === documentPictureInPicture, pip.window,
+      typeof DocumentPictureInPictureEvent);
+    pip.requestWindow().catch((e) => console.log('no gesture', e.name));
+    onload = () => frames[0].documentPictureInPicture.requestWindow()
+      .catch((e) => console.log('frame', e.name));
+  </script>`);
+  assert.equal(await shown.until('same'), 'true null function');
+  assert.equal(await shown.until('no gesture'), 'NotAllowedError');
+  assert.equal(await shown.until('frame'), 'NotAllowedError');
+});

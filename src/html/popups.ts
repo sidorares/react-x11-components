@@ -25,6 +25,10 @@ export interface HtmlPopupFeatures {
   /** Where its top left is on the screen, in CSS pixels. */
   left?: number;
   top?: number;
+  /** A document Picture-in-Picture window (Document Picture-in-Picture):
+   *  one a host keeps above the others, at the size asked for, which the
+   *  page made with `documentPictureInPicture.requestWindow()`. */
+  pictureInPicture?: boolean;
 }
 
 /** A window a page opened, as its host is handed it: what it asked for, and

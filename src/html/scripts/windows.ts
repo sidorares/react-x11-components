@@ -112,6 +112,11 @@ export interface WindowInternals {
   screen(across: boolean): number;
   /** A frame's window's bars, which it has as long as it is in a document. */
   bars(win: unknown, shown: () => boolean): void;
+  /** Open a document Picture-in-Picture window of a size, at
+   *  `about:blank`: its WindowProxy, or null where no window opened. */
+  openPictureInPicture(width: number, height: number): unknown;
+  /** Whether this window is one, which opens none of its own. */
+  pictureInPicture(): boolean;
 }
 
 export function installWindows(deps: WindowDeps): WindowInternals {
@@ -489,9 +494,12 @@ export function installWindows(deps: WindowDeps): WindowInternals {
   /** What this realm's global held before any page code ran: what a page
    *  put on it after that is what a window reused keeps. */
   let baseline: Set<string> | null = null;
+  /** Whether this window is a document Picture-in-Picture window. */
+  let isPipWindow = false;
 
   entry('__windowSelf', () => {
-    const [id, opener, name, popup, blank, left, top] = input();
+    const [id, opener, name, popup, blank, left, top, pip] = input();
+    isPipWindow = !!pip;
     selfId = Number(id);
     openerId = Number(opener);
     isPopup = !!popup;
@@ -565,6 +573,26 @@ export function installWindows(deps: WindowDeps): WindowInternals {
 
   return {
     open,
+    openPictureInPicture(width: number, height: number): Any {
+      const seam = str(call('windowPopups'));
+      if (seam === 'sandboxed' || seam === 'none') return null;
+      const read: Any = { popup: true, pictureInPicture: true };
+      if (width > 0) read.width = width;
+      if (height > 0) read.height = height;
+      const id = Number(
+        call(
+          'windowOpen',
+          JSON.stringify({
+            url: 'about:blank',
+            name: '',
+            features: read,
+            user: true,
+          }),
+        ),
+      );
+      return id ? windowOf(id) : null;
+    },
+    pictureInPicture: () => isPipWindow,
     close() {
       if (!closing.has(selfId)) call('windowClose', 0);
     },
