@@ -5377,10 +5377,25 @@ Absent, the screen is flat and of one piece.
 ### Picture-in-Picture
 
 ```tsx
-<Html source={source} scripts={{ pictureInPicture: { open, close, watch } }} />
+const pip = usePictureInPictureWindow();
+
+<>
+  <window>
+    <Html
+      source={source}
+      scripts={{ pictureInPicture: pip.pictureInPicture }}
+    />
+  </window>
+  {pip.window}
+</>;
 ```
 
 `video.requestPictureInPicture()` shows the video in a window of its own, which `scripts.pictureInPicture` opens (`HtmlPictureInPicture`): `open` is handed the video's size and resolves with the window's, `close` closes it, and `watch` tells the page the user resized or closed it.
+`open` is also handed the video's picture (`HtmlPictureInPicturePicture`): core's `<video>`, with the source and the state the document's player had, which `render(size)` gives back to draw in the window, and `watch` says when to draw again.
+The document's player moves into the window, sought to where it was, so the video plays on there; the document shows a black box saying where it went, and gets the player back, from where the window's had come to, as the window closes.
+`usePictureInPictureWindow` is a host that does all of it: an always-on-top `<window>` of the video's aspect, `width` wide (400 by default), which the application renders at its root beside its own window, since a `<window>` inside another is a child window.
+Closing it is the user leaving Picture-in-Picture, and a resize is told to the page.
+The example browser runs its tabs in `<Frame>` panes and does not host it yet; `npm run examples:html-pip` does.
 With none, `document.pictureInPictureEnabled` is false and every request is refused with `NotSupportedError`, as in a browser that has no such window.
 A request is checked as Picture-in-Picture 4.1 has it before the host is asked: the `picture-in-picture` policy feature, the video's metadata and video track, `disablePictureInPicture`, and the user's gesture, which it spends.
 The element is its document's `pictureInPictureElement`, retargeted for a shadow root, and `:picture-in-picture` matches it; one shown before is exited, `leavepictureinpicture` told, in the task the new one enters.

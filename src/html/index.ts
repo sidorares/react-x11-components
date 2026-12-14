@@ -248,8 +248,15 @@ export { useHtmlWakeLock } from './wake-lock.js';
 export type { HtmlWakeLock } from './wake-lock.js';
 export type {
   HtmlPictureInPicture,
+  HtmlPictureInPicturePicture,
   HtmlPictureInPictureSize,
+  HtmlPictureInPictureVideo,
 } from './picture-in-picture.js';
+export { usePictureInPictureWindow } from './picture-in-picture-window.js';
+export type {
+  PictureInPictureWindow,
+  PictureInPictureWindowOptions,
+} from './picture-in-picture-window.js';
 export type {
   HtmlDevices,
   HtmlBatteryStatus,
@@ -1623,6 +1630,10 @@ function HtmlDocument(props: InternalHtmlProps): ReactElement {
   // core's `<video>` over each video the document can show one over
   // (`videos.ts`)
   const videos = useVideos(viewNode);
+  // what a Picture-in-Picture window takes a video's picture from
+  React.useLayoutEffect(() => {
+    if (viewNode.current) viewNode.current.pictures = videos;
+  });
   // core's `<audio>` for each that a page's script plays (`sounds.ts`)
   const sounds = useSounds(viewNode);
   // what the host shows in the iframes, canvases and embeds (`embedded.ts`)
@@ -2231,6 +2242,10 @@ export function makeHtmlHandle(
     canvasText: () => nodeRef.current?.canvasText() ?? null,
     foreignRect: (element) => nodeRef.current?.foreignRect(element) ?? null,
     mediaEnvironment: () => nodeRef.current?.mediaEnvironment() ?? '',
+    pictureOf: (element: Element) =>
+      nodeRef.current?.pictures?.pictureOf(element),
+    releasePicture: (element: Element) =>
+      nodeRef.current?.pictures?.release(element),
     displayShape: () => nodeRef.current?.displayShape() ?? null,
     scriptsUnblocked: (script?: Element | null) =>
       nodeRef.current?.scriptsUnblocked(script ?? null) ?? Promise.resolve(),
