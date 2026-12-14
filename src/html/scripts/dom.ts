@@ -16365,6 +16365,32 @@ export function installDom(
           this._setAttr(attr, str(v));
         },
       );
+  // what the `focusgroup` attribute takes, `focusgroup.ts`'s list again,
+  // since this closes over nothing
+  const FOCUSGROUP_TOKENS = [
+    'toolbar',
+    'tablist',
+    'radiogroup',
+    'listbox',
+    'menu',
+    'menubar',
+    'wrap',
+    'nowrap',
+    'inline',
+    'block',
+    'nomemory',
+    'none',
+    'feed',
+    'grid',
+    'itemcontrols',
+    'noitemcontrols',
+    'manual',
+    'rowwrap',
+    'colwrap',
+    'flow',
+    'rowflow',
+    'colflow',
+  ];
   // what Chromium's link types are (HTML 4.6.7)
   const LINK_TYPES = [
     'alternate',
@@ -34622,6 +34648,10 @@ export function installDom(
         // what moves a heading's level, and where that stops (`headingLevel`)
         headingOffset: unsigned(0),
         headingReset: FLAG,
+        // a focusgroup's behavior and its modifiers, and the item Tab
+        // enters it at (`focusgroup.ts`)
+        focusGroup: named('focusgroup', tokens(FOCUSGROUP_TOKENS)),
+        focusGroupStart: named('focusgroupstart', FLAG),
         nonce: NONCE,
         tabIndex: integer(tabStop),
         enterKeyHint: keyword([
@@ -35194,7 +35224,15 @@ export function installDom(
 
   // HTMLOrSVGElement is a mixin as well: without it `focus()` on an element
   // of a drawing threw, and `tabIndex` was an expando that said nothing
-  for (const name of ['focus', 'blur', 'tabIndex', 'nonce', 'autofocus']) {
+  for (const name of [
+    'focus',
+    'blur',
+    'tabIndex',
+    'nonce',
+    'autofocus',
+    'focusGroup',
+    'focusGroupStart',
+  ]) {
     const d = Object.getOwnPropertyDescriptor(HTMLElement.prototype, name);
     if (d) Object.defineProperty(SVGElement.prototype, name, d);
     if (d) Object.defineProperty(MathMLElement.prototype, name, d);

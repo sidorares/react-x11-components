@@ -6332,6 +6332,32 @@ from the layout, after every one, so a window that wraps a row's items
 onto another line changes where Tab goes. Shift+Tab goes back the same
 way.
 
+**`focusgroup`** (HTML's focusgroup attribute, the Open UI scoped
+focusgroup explainer) makes a set of focusable descendants one Tab stop
+that the arrow keys move between.
+An element owns a focusgroup where its attribute names a behavior,
+wherever the token stands, and each behavior implies its axes and whether
+a step past the end wraps:
+
+- `toolbar`: the inline axis, no wrap.
+- `tablist` and `menubar`: the inline axis, wrapping.
+- `radiogroup`: both axes, wrapping.
+- `listbox`: the block axis, no wrap.
+- `menu`: the block axis, wrapping.
+- `feed`: the block axis, never wrapping.
+
+`inline` and `block` set the axes instead, `wrap` and `nowrap` the wrapping, and `nomemory` stops Tab coming back to the item that last had the focus.
+An attribute with no behavior, or with `none` anywhere in it, owns nothing; `none` opts what its element holds out of the focusgroup around it.
+A focusable element is an item of the nearest owner around it in the flat tree, never of one outside the top layer it is in; a nested owner that takes the focus itself is an item of the outer one, and what it holds is its own.
+Tab reaches one item of each segment, a run of an owner's items with nothing focusable between them that is not one of its items: what opts out, a nested group's items, and an item that takes the arrow keys itself cut the runs.
+The item Tab enters a segment at is the one that last had the focus, else the first with `focusgroupstart`, else the first, and from any item of a segment, a `tabindex="-1"` one too, Tab leaves the segment.
+The arrow keys go through all of an owner's items in the markup's order, past those `tabindex="-1"` keeps from Tab, by the owner's writing mode and direction: in a right-to-left owner Left is forward, and in a vertical one Down is.
+Home and End go to the first and the last.
+A field, a text area, a drop-down, a radio button, what can be edited, and a scroller along an axis it scrolls keep their arrow keys, as they do in Chrome.
+An owner with no role of its own takes its behavior's, and an item with a generic one, or a button, the one that goes in it — `tab`, `radio`, `option`, `menuitem`, a feed's `article` — where the owner's role is the behavior's.
+`focusGroup` is a token list over the attribute and `focusGroupStart` a flag, on HTML, SVG and MathML elements.
+`grid`, whose navigation is in two dimensions, owns no focusgroup yet.
+
 **The focus is the document's to draw.** The element Tab reaches is
 `:focus` and `:focus-visible`, and every element around it `:focus-within`,
 so a page's focus styles show — the Zen Garden's `a:focus`, a 5px outline

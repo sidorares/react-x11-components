@@ -40,7 +40,9 @@ import type {
 } from 'react-x11';
 import {
   XK_DOWN,
+  XK_END,
   XK_ESCAPE,
+  XK_HOME,
   XK_KP_ENTER,
   XK_LEFT,
   XK_RETURN,
@@ -58,7 +60,15 @@ import { hx } from './hx.js';
 import { coreRoleOf } from './accessibility.js';
 import { attr, isBaseDropDown, isCheckable } from './dom.js';
 import type { Element } from './dom.js';
-import { holds, isPlace, stepFrom, tabOrder } from './focus.js';
+import { holds, isPlace, radiosPassed, stepFrom, tabOrder } from './focus.js';
+import {
+  arrowStep,
+  focusGroupOf,
+  focusGroupStep,
+  focusGroupsOf,
+  takesArrows,
+} from './focusgroup.js';
+import type { ArrowKey } from './focusgroup.js';
 import { markerPlace } from './marker-stand-ins.js';
 import type { FocusPlace, FocusStop } from './focus.js';
 import { fireDomEvent, modifiersOf } from './dom-events.js';
@@ -199,8 +209,60 @@ export function useFocusStops(options: StopsOptions): Stops {
     return true;
   };
 
+  /** An arrow key, Home or End on an item of a focusgroup: the focus to
+   *  the next or the previous item along an axis the group moves in, or
+   *  to its first or its last (`focusgroup.ts`). */
+  const focusGroupKey = (ev: X11KeyboardEvent<DrawnNode>): void => {
+    const arrow: ArrowKey | null =
+      ev.keysym === XK_LEFT
+        ? 'left'
+        : ev.keysym === XK_RIGHT
+          ? 'right'
+          : ev.keysym === XK_UP
+            ? 'up'
+            : ev.keysym === XK_DOWN
+              ? 'down'
+              : null;
+    const edge =
+      ev.keysym === XK_HOME ? 'first' : ev.keysym === XK_END ? 'last' : null;
+    if (!arrow && !edge) return;
+    if (ev.ctrlKey || ev.altKey || ev.metaKey || ev.shiftKey) return;
+    const node = view.current;
+    if (!node) return;
+    const target = ev.target as DrawnNode;
+    const el = boxes.elementOf(target) ?? forms.controlOf(target);
+    if (!el) return;
+    const current = node.stopsNow();
+    const from = current.find((s) => s.element === el);
+    if (!from) return;
+    const radios = radiosPassed(current);
+    const groups = focusGroupsOf(current, el, radios);
+    const owner = groups?.owners.get(from);
+    const group = owner && focusGroupOf(owner);
+    if (!groups || !owner || !group) return;
+    let move: 'forward' | 'backward' | 'first' | 'last';
+    if (arrow) {
+      if (takesArrows(el, arrow, node.userScrollAxes(el))) return;
+      const step = arrowStep(arrow, node.flowOf(owner));
+      if (!group[step.axis]) return;
+      move = step.forward ? 'forward' : 'backward';
+    } else {
+      // a field's Home and End are its own
+      if (takesArrows(el, 'left', null)) return;
+      move = edge!;
+    }
+    const to = focusGroupStep(current, groups, from, move, radios);
+    if (!to) return;
+    ev.preventDefault();
+    go(to);
+  };
+
   const onKeyDown = (ev: X11KeyboardEvent<DrawnNode>) => {
-    if (ev.defaultPrevented || ev.keysym !== XK_TAB) return;
+    if (ev.defaultPrevented) return;
+    if (ev.keysym !== XK_TAB) {
+      focusGroupKey(ev);
+      return;
+    }
     // Ctrl+Tab and its kin are the application's chords, not traversal
     if (ev.ctrlKey || ev.altKey || ev.metaKey) return;
     const node = view.current;
