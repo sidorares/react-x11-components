@@ -19410,6 +19410,19 @@ export class DomHost {
     return host;
   }
 
+  /** Whether this realm's own document is being written by its own parser
+   *  (`writeOwn`), which runs the scripts it makes and tells the runner its
+   *  end (`ownWritten`): what a view tells of the same document waits. */
+  get writingOwn(): boolean {
+    return this._openParsers.has(this.document);
+  }
+
+  /** Whether a script is one a parser of a written document made, which
+   *  that parser runs (`_frameDrive`). */
+  madeByWriting(el: Element): boolean {
+    return this._frameParserMade.has(el);
+  }
+
   /** What a page writes into this realm's own document, which a script of
    *  another realm opened as it was made (`_writtenRealm`). */
   writeOwn(markup: string): boolean {

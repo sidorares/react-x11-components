@@ -2541,3 +2541,29 @@ test("a script written into a frame's about:blank runs with no close, as Kraken'
   );
   assert.equal(await until(s, 'recorded'), '7');
 });
+
+test("a frame's document written and never closed goes where its window's location sends it, and the page stays", async () => {
+  // WPT's execution-timing/083: its realm was made before any view, with
+  // the page's seams, and the frame's `location` navigated the page, whose
+  // runner went, and its timers with it
+  const s = await scene(
+    `<iframe src="about:blank"></iframe>${script(`
+      window.order = [];
+      const doc = frames[0].document;
+      doc.open('text/html');
+      doc.write('<script>top.order.push("iframe script"); top.document.addEventListener("foo", function (e) { top.order.push("event " + e.type); });<\\/script>');
+      window.fire = () => { const e = document.createEvent('Event'); e.initEvent('foo', true, true); document.dispatchEvent(e); };
+      console.log('step', 'written', order.join(','));
+    `)}${script(`
+      fire();
+      frames[0].location = 'about:blank';
+      console.log('step', 'navigated');
+      setTimeout(() => console.log('timer', 'ran'), 50);
+      onload = () => console.log('loaded', 'yes');
+    `)}`,
+  );
+  assert.equal(await until(s, 'step'), 'written iframe script');
+  assert.equal(await until(s, 'loaded', 3000), 'yes');
+  assert.equal(await until(s, 'timer', 3000), 'ran');
+  assert.deepEqual(s.navigated, [], 'the page went nowhere');
+});
