@@ -2284,6 +2284,10 @@ export function installDom(
       if (!fn) return;
       noteHeard(String(type));
       const list = (this._listeners[type] ??= []);
+      if (this === windowTarget && DEVICE_EVENTS.has(type)) {
+        // told once the listener is in its list
+        Promise.resolve().then(() => deviceListen?.(type));
+      }
       const capture = opts.capture;
       if (list.some((l) => l.fn === fn && l.capture === capture)) return;
       const signal = opts.signal;
@@ -2393,6 +2397,14 @@ export function installDom(
   /** A page came to listen for `type`. Told once, however many listen, with
    *  what the pointer is over answered, so that it hears nothing of having
    *  been there all along. */
+  /** The device's events on the window (`sensors.ts`), whose sensors start
+   *  as something comes to listen. */
+  const DEVICE_EVENTS = new Set([
+    'devicemotion',
+    'deviceorientation',
+    'deviceorientationabsolute',
+  ]);
+  let deviceListen: ((type: string) => void) | null = null;
   const noteHeard = (type: string): void => {
     if (type === 'pointerrawupdate') rawUpdateHeard = true;
     if (type === 'slotchange' && !slotsHeard) {
@@ -2632,6 +2644,9 @@ export function installDom(
    *  Called before the value is set, so that it reads the one before. */
   const activateHandler = (target: Any, type: string, now = false): void => {
     noteHeard(type);
+    if (target === windowTarget && DEVICE_EVENTS.has(type)) {
+      Promise.resolve().then(() => deviceListen?.(type));
+    }
     const list: Listener[] = ((target._listeners ??= Object.create(null))[
       type
     ] ??= []);
@@ -65384,7 +65399,21 @@ export function installDom(
       Object.prototype.toString.call(view?.buffer) ===
       '[object SharedArrayBuffer]',
     DOMMatrix: () => G.DOMMatrix,
+    fireWindow: (event: Any) => {
+      if (!document._unloaded) dispatch(windowTarget, asTrusted(event));
+    },
+    listened: (type: string) =>
+      !document._unloaded &&
+      (windowTarget._listeners[type] ?? []).some(
+        (l: Any) => l.fn || (l.handler && windowTarget._handlers[type]),
+      ),
+    hasTransientActivation: () => hasTransientActivation(),
+    every: (fn: () => void, ms: number) => {
+      const id = setTimer(fn, ms, [], true);
+      return () => clearTimer(id);
+    },
   });
+  deviceListen = (type: string) => SENSORS.listening(type);
   /** `sensors.ts`'s interfaces on the global. */
   const placeSensors = (): void => {
     for (const name of SENSORS.names) delete G[name];
@@ -65393,6 +65422,20 @@ export function installDom(
       call('secureContext') === true,
     );
     for (const name of Object.keys(made)) define(name, made[name]);
+    // the window's handlers of the device's events, a secure context's
+    // (`[SecureContext] attribute EventHandler`, DeviceOrientation Event)
+    for (const type of DEVICE_EVENTS) {
+      if (made.DeviceMotionEvent) {
+        Object.defineProperty(G, `on${type}`, windowHandler(type));
+        windowHandlerTypes.add(type);
+      } else {
+        delete G[`on${type}`];
+      }
+    }
+    if (made.DeviceMotionEvent) {
+      CREATED_EVENTS.devicemotionevent = () => G.DeviceMotionEvent;
+      CREATED_EVENTS.deviceorientationevent = () => G.DeviceOrientationEvent;
+    }
   };
   placeSensors();
   // `window.viewport` (CSS Viewport 1), `[SameObject, Replaceable]`: a
