@@ -41,6 +41,7 @@ import { rememberSize } from './layout/block.js';
 import { connected as elementConnected } from './layout/boxes.js';
 import { mathTableOf } from './math-table.js';
 import { isMathMLElement, modalBlockerOf, topLayerOf } from './dom.js';
+import type { Videos } from './videos.js';
 import { repaintWatch } from './repaint-watch.js';
 import { setNativeApp } from './native-canvas.js';
 import {
@@ -11765,6 +11766,10 @@ export class HtmlViewNode extends Node {
    * scripting. A page's media query lists are asked again where it moves
    * (HTML's "evaluate media queries and report changes"), and only there.
    */
+  /** The players over the document (`useVideos`), which a video's picture
+   *  is taken from for a Picture-in-Picture window and given back to. */
+  pictures: Pick<Videos, 'pictureOf' | 'release'> | null = null;
+
   mediaEnvironment(): string {
     const props = this._props();
     const width = this.abs.width || this._cascade?.viewportWidth || 1;

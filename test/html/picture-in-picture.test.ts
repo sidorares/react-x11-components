@@ -2,7 +2,8 @@
 // the `pictureInPicture` seam opens, and what a page is told with none.
 import assert from 'node:assert/strict';
 import { afterEach, test as nodeTest } from 'node:test';
-import { act, cleanup, renderX11 } from 'react-x11/test';
+import React from 'react';
+import { act, cleanup, fireEvent, renderX11, screen } from 'react-x11/test';
 
 import { Html, preloadHtmlScripts } from '../../src/html/index.js';
 import type { HtmlPictureInPicture } from '../../src/html/index.js';
@@ -78,4 +79,102 @@ test('with one, a video with no metadata yet is refused before the window is ask
   assert.equal(await shown.until('enabled'), 'true null function');
   assert.equal(await shown.until('request'), 'InvalidStateError');
   assert.equal(opened, 0);
+});
+
+test('a host’s window shows the video itself, and the document gets it back as it leaves', async () => {
+  const { usePictureInPictureWindow } = await import('../../src/html/index.js');
+  const logs: string[] = [];
+  function Root() {
+    const pip = usePictureInPictureWindow({ width: 200 });
+    return React.createElement(
+      React.Fragment,
+      null,
+      h(Html, {
+        source: `<!doctype html><canvas id=c width=160 height=90></canvas>
+          <video id=v muted></video><script>
+          const ctx = c.getContext('2d');
+          ctx.fillStyle = 'red';
+          ctx.fillRect(0, 0, 160, 90);
+          v.srcObject = c.captureStream();
+          v.onloadedmetadata = () => console.log('ready', v.videoWidth);
+          v.play();
+          setInterval(() => ctx.fillRect(0, 0, 160, 90), 20);
+          v.onenterpictureinpicture = () => {
+            console.log('entered');
+            setTimeout(() => document.exitPictureInPicture()
+              .then(() => console.log('out')), 300);
+          };
+          document.addEventListener('mouseup', () =>
+            v.requestPictureInPicture().then(
+                  (w) => console.log('in', w.width, w.height),
+                  (e) => console.log('in', e.name)));
+          v.onleavepictureinpicture = () => console.log('left');
+        </script>`,
+        partial: false,
+        baseUrl: 'https://example.test/page.html',
+        'data-testname': 'doc',
+        scripts: {
+          pictureInPicture: pip.pictureInPicture,
+          log: (_level: string, text: string) => void logs.push(text),
+        },
+      }),
+      pip.window,
+    );
+  }
+  const result = await renderX11(
+    React.createElement(Root),
+    FONTS ? { width: 300, height: 200, fonts: FONTS } : { backend: 'mock' },
+  );
+  const until = async (prefix: string): Promise<string> => {
+    const end = Date.now() + 5000;
+    const found = () =>
+      logs.find((l) => l.startsWith(`${prefix} `) || l === prefix);
+    while (!found() && Date.now() < end) {
+      await act(() => new Promise((r) => setTimeout(r, 5)));
+    }
+    const line = found();
+    assert.ok(line, `no "${prefix}" in:\n${logs.join('\n')}`);
+    return line.slice(prefix.length).trim();
+  };
+  type Walked = {
+    kind?: string;
+    props?: Record<string, unknown>;
+    children?: Walked[];
+  };
+  const players = (): { inWindow: boolean }[] => {
+    const out: { inWindow: boolean }[] = [];
+    const walk = (node: Walked, inWindow: boolean): void => {
+      const here =
+        inWindow ||
+        (node.kind === 'window' && node.props?.title === 'Picture in picture');
+      if (node.kind === 'video') out.push({ inWindow: here });
+      for (const child of node.children ?? []) walk(child, here);
+    };
+    walk(result.windowNode as unknown as Walked, false);
+    return out;
+  };
+  assert.equal(await until('ready'), '160');
+  await act(() => new Promise((r) => setTimeout(r, 50)));
+  assert.deepEqual(
+    players(),
+    [{ inWindow: false }],
+    'the player is the document’s',
+  );
+  const doc = screen.getByTestName('doc');
+  await act(async () => {
+    fireEvent.mouseDown(doc, {});
+    fireEvent.mouseUp(doc, {});
+  });
+  assert.equal(await until('in'), '200 113');
+  await until('entered');
+  await act(() => new Promise((r) => setTimeout(r, 50)));
+  assert.deepEqual(
+    players(),
+    [{ inWindow: true }],
+    'the player moved to the window',
+  );
+  await until('out');
+  await until('left');
+  await act(() => new Promise((r) => setTimeout(r, 50)));
+  assert.deepEqual(players(), [{ inWindow: false }], 'the player is back');
 });
