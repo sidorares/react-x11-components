@@ -62574,6 +62574,10 @@ export function installDom(
   }
   handlers(ScreenOrientation, ['change']);
   const screenOrientation = new ScreenOrientation();
+  // read once as the realm is made: how the screen is turned now, which a
+  // turn is told against (`DomHost.screenTurned`), whether or not the page
+  // ever reads it before its `change`
+  screenNow();
 
   // --- the global ------------------------------------------------------------------
 
