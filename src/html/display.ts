@@ -27,6 +27,49 @@ export interface HtmlDisplay {
   features?: readonly HtmlDisplayFeature[];
 }
 
+/** A screen's orientation (Screen Orientation, 3): one of the four. */
+export type HtmlOrientationType =
+  | 'portrait-primary'
+  | 'portrait-secondary'
+  | 'landscape-primary'
+  | 'landscape-secondary';
+
+/** What `<Html screenOrientation>` says of the screen: the way it is turned,
+ *  and which way it stands at an angle of 0, landscape where it is not given.
+ *  WebDriver BiDi's `emulation.ScreenOrientation` has this shape. */
+export interface HtmlScreenOrientation {
+  type: HtmlOrientationType;
+  natural?: 'landscape' | 'portrait';
+}
+
+const ORIENTATION_TYPES: readonly string[] = [
+  'portrait-primary',
+  'portrait-secondary',
+  'landscape-primary',
+  'landscape-secondary',
+];
+
+/** The angle a screen turned to `type` is at from its natural orientation
+ *  (Screen Orientation, "screen orientation values lists"): the primary
+ *  orientation of its natural kind at 0, the other kind's primary at 90, and
+ *  the secondaries at 180 and 270. Null for what is no orientation. */
+export function orientationAngle(
+  orientation: HtmlScreenOrientation | null | undefined,
+): number | null {
+  if (!orientation || !ORIENTATION_TYPES.includes(orientation.type)) {
+    return null;
+  }
+  const natural = orientation.natural === 'portrait' ? 'portrait' : 'landscape';
+  const other = natural === 'portrait' ? 'landscape' : 'portrait';
+  const order = [
+    `${natural}-primary`,
+    `${other}-primary`,
+    `${natural}-secondary`,
+    `${other}-secondary`,
+  ];
+  return order.indexOf(orientation.type) * 90;
+}
+
 /** A segment of the viewport, in CSS pixels from its corner. */
 export interface ViewportSegment {
   x: number;
