@@ -103,7 +103,12 @@ import { animationClock } from '../animation-clock.js';
 import type { MarginLength } from '../paint.js';
 import type { ImageResponse } from '../resources.js';
 import type { MediaEventKind } from '../media.js';
-import { attachShadow, parseFragment, shadowRootOf } from '../dom.js';
+import {
+  attachShadow,
+  parseFragment,
+  shadowRootOf,
+  streamingFragment,
+} from '../dom.js';
 import type { AdoptedSheet, ParsedReplace } from '../dom.js';
 import { sanitizeNodes } from '../sanitize.js';
 import { IdbEngine, packStrings } from './idb-engine.js';
@@ -10132,6 +10137,92 @@ export class DomHost {
         } else {
           throw new DomError('SyntaxError', `'${where}' is not a position.`);
         }
+        return null;
+      },
+    ],
+    // the HTML insertion methods (HTML 8.5.2): `appendHTML`, `prependHTML`,
+    // `beforeHTML`, `afterHTML`, `replaceWithHTML` and their `Unsafe`
+    // forms. `c` is where, then whether it is the safe form and whether
+    // its scripts run; `d` the sanitizer's JSON, or none
+    [
+      'insertHtml',
+      function (op, a, b, c, d) {
+        const [where, flags = ''] = text(c).split(':');
+        const node = this._node(a);
+        const place = this._insertionPlace(node, where, false);
+        if (!place) return null;
+        if (flags[0] === '1' && DomHost._scriptContext(place.context)) {
+          return null;
+        }
+        const kids = this._insertable(
+          parseFragment(text(b), true, place.context),
+          typeof d === 'string' ? d : null,
+          flags[1] === '1',
+        );
+        this._put(place.parent, kids, place.before);
+        if (where === 'replace' && node.parent === place.parent) {
+          this._take(node as ChildNode);
+        }
+        if (!this._inDocument(place.parent)) this._imagesMade(kids);
+        return null;
+      },
+    ],
+    // the HTML streaming methods (HTML 8.5.4): a parser for the place,
+    // made ready as the stream is, its number handed to the page
+    [
+      'streamHtml',
+      function (op, a, b, c, d) {
+        const where = text(b);
+        const flags = text(c);
+        const node = this._node(a);
+        const place = this._insertionPlace(node, where, true)!;
+        if (DomHost._scriptContext(place.context)) {
+          throw new DomError(
+            'NotSupportedError',
+            'A script element takes no stream of HTML.',
+          );
+        }
+        if (where === 'set') this._replaceAll(place.parent, []);
+        if (where === 'replace') this._take(node as ChildNode);
+        const n = this._htmlStreamNext++;
+        this._htmlStreams.set(n, {
+          parser: streamingFragment(place.context),
+          parent: place.parent,
+          before: place.before,
+          sanitizer: typeof d === 'string' ? d : null,
+          runScripts: flags[1] === '1',
+        });
+        return n;
+      },
+    ],
+    [
+      'streamHtmlWrite',
+      function (op, a, b, c, d) {
+        const stream = this._htmlStreams.get(Number(a));
+        if (!stream)
+          throw new DomError('InvalidStateError', 'The stream ended.');
+        this._streamPut(Number(a), stream.parser.write(text(b)));
+        return null;
+      },
+    ],
+    [
+      'streamHtmlClose',
+      function (op, a, b, c, d) {
+        const stream = this._htmlStreams.get(Number(a));
+        if (!stream)
+          throw new DomError('InvalidStateError', 'The stream ended.');
+        try {
+          this._streamPut(Number(a), stream.parser.end());
+        } finally {
+          this._htmlStreams.delete(Number(a));
+        }
+        return null;
+      },
+    ],
+    [
+      'streamHtmlAbort',
+      function (op, a, b, c, d) {
+        this._htmlStreams.delete(Number(a));
         return null;
       },
     ],
@@ -21160,6 +21251,138 @@ export class DomHost {
       declarative,
       context instanceof Element ? context : null,
     );
+  }
+
+  /** Whether an element is HTML's `<html>`, which no insertion method puts
+   *  anything in or beside. */
+  private static _htmlRoot(el: Element): boolean {
+    return tagOf(el) === 'html' && namespaceOf(el) === HTML_NAMESPACE;
+  }
+
+  /** Where an insertion method puts what it parsed inside a node: a
+   *  template's contents, or the node (HTML 8.5.2, "target for HTML
+   *  insertion"). */
+  private _insertionTarget(node: AnyNode): ParentNode {
+    if (node instanceof Element) {
+      return tagOf(node) === 'template'
+        ? (TEMPLATE_CONTENTS.get(node) ?? templateContent(node))
+        : node;
+    }
+    if (node instanceof Document) return node;
+    throw hierarchy('This node has no children.');
+  }
+
+  /** Where an insertion method puts what it parses (HTML 8.5.2): the parent,
+   *  the child it goes before, and the context it is parsed in. `set` and
+   *  `append` and `prepend` are inside the node, the rest beside it. Null
+   *  where nothing goes anywhere: a node with no parent, for the methods
+   *  that are not streams, which throw. Throws where HTML refuses the
+   *  place. */
+  private _insertionPlace(
+    node: AnyNode,
+    where: string,
+    stream: boolean,
+  ): {
+    parent: ParentNode;
+    before: ChildNode | null;
+    context: Element | null;
+  } | null {
+    if (where === 'set' || where === 'append' || where === 'prepend') {
+      const target = this._insertionTarget(node);
+      if (
+        where !== 'set' &&
+        target instanceof Element &&
+        DomHost._htmlRoot(target)
+      ) {
+        throw hierarchy('Nothing is inserted into an html element.');
+      }
+      return {
+        parent: target,
+        before: where === 'prepend' ? (target.children[0] ?? null) : null,
+        context: node instanceof Element ? node : null,
+      };
+    }
+    const parent = node.parent;
+    if (!parent) {
+      if (stream) throw hierarchy('The node has no parent.');
+      return null;
+    }
+    // HTML 8.5.2, "parent for HTML insertion"
+    if (
+      (parent instanceof Element && tagOf(parent) === 'template') ||
+      (!(parent instanceof Element) && !(parent instanceof ShadowRoot))
+    ) {
+      throw hierarchy('Nothing is inserted beside a child of this node.');
+    }
+    if (parent instanceof Element && DomHost._htmlRoot(parent)) {
+      throw hierarchy('Nothing is inserted into an html element.');
+    }
+    return {
+      parent,
+      before:
+        where === 'before' ? (node as ChildNode) : (node as ChildNode).next,
+      context: parent instanceof Element ? parent : null,
+    };
+  }
+
+  /** Whether markup is parsed in a script's context, which a safe insertion
+   *  puts nothing in and a stream refuses. */
+  private static _scriptContext(context: Element | null): boolean {
+    return (
+      context !== null &&
+      tagOf(context) === 'script' &&
+      namespaceOf(context) !== MATHML_NS
+    );
+  }
+
+  /** What a parse made, made ready to insert (HTML 8.5.2, "parse HTML for
+   *  insertion"): sanitized where a configuration is named, and its scripts
+   *  inert unless the page asked them to run. */
+  private _insertable(
+    kids: ChildNode[],
+    sanitizer: string | null,
+    runScripts: boolean,
+  ): ChildNode[] {
+    if (sanitizer !== null) kids = this._sanitized(kids, sanitizer);
+    if (!runScripts) {
+      for (const el of DomUtils.findAll((e) => e.name === 'script', kids)) {
+        this.inert.add(el);
+      }
+      for (const kid of kids) {
+        if (kid instanceof Element && kid.name === 'script') {
+          this.inert.add(kid);
+        }
+      }
+    }
+    return kids;
+  }
+
+  /** The HTML streaming methods' parsers, by the number the page holds. */
+  private _htmlStreams = new Map<
+    number,
+    {
+      parser: ReturnType<typeof streamingFragment>;
+      parent: ParentNode;
+      before: ChildNode | null;
+      sanitizer: string | null;
+      runScripts: boolean;
+    }
+  >();
+  private _htmlStreamNext = 1;
+
+  /** What a stream's parser settled, put where the stream inserts: before
+   *  the child it was made to go before, which has to be there still. */
+  private _streamPut(n: number, kids: ChildNode[]): void {
+    const stream = this._htmlStreams.get(n);
+    if (!stream) throw new DomError('InvalidStateError', 'The stream ended.');
+    if (stream.before && stream.before.parent !== stream.parent) {
+      this._htmlStreams.delete(n);
+      throw hierarchy('The child the stream inserts before has moved.');
+    }
+    if (!kids.length) return;
+    const made = this._insertable(kids, stream.sanitizer, stream.runScripts);
+    this._put(stream.parent, made, stream.before);
+    if (!this._inDocument(stream.parent)) this._imagesMade(made);
   }
 
   /** What a parse made, sanitized by a configuration the page's realm made

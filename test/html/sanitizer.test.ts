@@ -85,3 +85,100 @@ test('sanitizeNodes: an SVG attribute the parser keeps in lower case matches the
   });
   assert.equal(getOuterHTML(kept), '<svg viewBox="0 0 1 1"><set/></svg>');
 });
+
+scripted(
+  'appendHTML and its kin insert parsed markup in and beside a node, the safe forms sanitized, the Unsafe forms running scripts only when asked',
+  async () => {
+    const page = await policed(
+      '',
+      `<div id="d"><p id="m">m</p></div><template id="t"></template><script>
+      var out = [], d = document.getElementById('d'), m = document.getElementById('m');
+      window.ran = 0;
+      d.appendHTML('<b onclick="x()">a</b><script>ran++<\\/script>');
+      d.prependHTML('<i>p</i>');
+      m.beforeHTML('<u>b</u>');
+      m.afterHTML('<s>f</s>');
+      out.push(d.innerHTML);
+      m.firstChild.replaceWithHTML('<em>t</em>');
+      m.replaceWithHTML('<q>r</q>');
+      out.push(d.innerHTML);
+      d.appendHTMLUnsafe('<span onclick="y()">u</span><script>ran++<\\/script>');
+      out.push(String(ran));
+      d.appendHTMLUnsafe('<script>ran++<\\/script>', { runScripts: true });
+      out.push(String(ran));
+      document.getElementById('t').appendHTML('<p>in</p>');
+      out.push(document.getElementById('t').content.childNodes.length + ',' + document.getElementById('t').childNodes.length);
+      var lone = document.createElement('p');
+      lone.afterHTML('<b>x</b>');
+      try { document.documentElement.appendHTML('<p>x</p>'); } catch (e) { out.push(e.name); }
+      try { document.body.parentNode.firstChild.afterHTML('<p>x</p>'); } catch (e) { out.push(e.name); }
+      out.push(Object.getOwnPropertyNames(Element.prototype).filter(function (n) { return /HTML/.test(n); }).sort().join(' '));
+      out.push(Object.getOwnPropertyNames(ShadowRoot.prototype).filter(function (n) { return /HTML/.test(n); }).sort().join(' '));
+      console.log('out ' + out.join('|'));
+    </script>`,
+    );
+    const out = (await page.until('out')).split('|');
+    assert.equal(out[0], '<i>p</i><u>b</u><p id="m">m</p><s>f</s><b>a</b>');
+    assert.equal(out[1], '<i>p</i><u>b</u><q>r</q><s>f</s><b>a</b>');
+    assert.equal(out[2], '0', 'an Unsafe script runs only when asked');
+    assert.equal(out[3], '1');
+    assert.equal(out[4], '1,0', "a template's contents take it");
+    assert.equal(out[5], 'HierarchyRequestError');
+    assert.equal(out[6], 'HierarchyRequestError');
+    assert.equal(
+      out[7],
+      'afterHTML afterHTMLUnsafe appendHTML appendHTMLUnsafe beforeHTML beforeHTMLUnsafe getHTML innerHTML insertAdjacentHTML outerHTML prependHTML prependHTMLUnsafe replaceWithHTML replaceWithHTMLUnsafe setHTML setHTMLUnsafe streamAfterHTML streamAfterHTMLUnsafe streamAppendHTML streamAppendHTMLUnsafe streamBeforeHTML streamBeforeHTMLUnsafe streamHTML streamHTMLUnsafe streamPrependHTML streamPrependHTMLUnsafe streamReplaceWithHTML streamReplaceWithHTMLUnsafe',
+    );
+    assert.equal(
+      out[8],
+      'appendHTML appendHTMLUnsafe getHTML innerHTML prependHTML prependHTMLUnsafe setHTML setHTMLUnsafe streamAppendHTML streamAppendHTMLUnsafe streamHTML streamHTMLUnsafe streamPrependHTML streamPrependHTMLUnsafe',
+    );
+    page.unmount();
+  },
+);
+
+scripted(
+  'a stream of HTML puts in what each chunk settles, before the child it was made to go before, and errors when that child moves',
+  async () => {
+    const page = await policed(
+      '',
+      `<div id="d"><p id="m">m</p></div><div id="e"><i id="k">k</i></div><script>
+      (async function () {
+        var out = [], d = document.getElementById('d'), m = document.getElementById('m');
+        var w = m.streamBeforeHTML().getWriter();
+        await w.write('<b>one</b><b>tw');
+        out.push(d.innerHTML);
+        await w.write('o</b><scr');
+        await w.write('ipt>window.ran = 1<\\/script>');
+        await w.close();
+        out.push(d.innerHTML.replace(/<script>.*<\\/script>/, 'S') + ',' + (window.ran || 0));
+        var s = d.streamHTML();
+        out.push(String(d.childNodes.length));
+        var sw = s.getWriter(); await sw.write('<u>x</u>'); await sw.close();
+        out.push(d.innerHTML);
+        var e = document.getElementById('e'), k = document.getElementById('k');
+        var w2 = e.streamPrependHTML().getWriter();
+        k.remove();
+        try { await w2.write('<b>z</b>'); } catch (err) { out.push(err.name); }
+        var w3 = document.getElementById('e').streamAppendHTMLUnsafe({ runScripts: true }).getWriter();
+        await w3.write('<script>window.ran = 2<\\/script>');
+        await w3.close();
+        out.push(String(window.ran));
+        console.log('out ' + out.join('|'));
+      })();
+    </script>`,
+    );
+    const out = (await page.until('out')).split('|');
+    assert.equal(out[0], '<b>one</b><p id="m">m</p>', 'the last node waits');
+    assert.equal(
+      out[1],
+      '<b>one</b><b>two</b><p id="m">m</p>,0',
+      'a safe stream keeps no script',
+    );
+    assert.equal(out[2], '0', 'streamHTML empties the node at once');
+    assert.equal(out[3], '<u>x</u>');
+    assert.equal(out[4], 'HierarchyRequestError');
+    assert.equal(out[5], '2');
+    page.unmount();
+  },
+);

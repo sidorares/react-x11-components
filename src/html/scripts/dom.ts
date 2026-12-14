@@ -324,6 +324,10 @@ export function installDom(
         op === 'move' ||
         op === 'remove' ||
         op === 'setHtml' ||
+        op === 'insertHtml' ||
+        op === 'streamHtml' ||
+        op === 'streamHtmlWrite' ||
+        op === 'streamHtmlClose' ||
         op === 'replaceChildren')
     ) {
       // a media element given children is one whose tracks are kept
@@ -694,6 +698,10 @@ export function installDom(
     'setStyle',
     'setHtml',
     'adjacent',
+    'insertHtml',
+    'streamHtml',
+    'streamHtmlWrite',
+    'streamHtmlClose',
     'setTitle',
     'write',
     'assignSlot',
@@ -27158,7 +27166,13 @@ export function installDom(
     // as it was before page code ran (`mutatesHas`, `setSize`)
     const inserts = mutatesHas.call(INSERTING_OPS, op);
     const parent = inserts && typeof a === 'number' ? wrappers.get(a) : null;
-    const adjacent = op === 'adjacent';
+    // what may go in anywhere, beside its node as much as in it
+    const adjacent =
+      op === 'adjacent' ||
+      op === 'insertHtml' ||
+      op === 'streamHtml' ||
+      op === 'streamHtmlWrite' ||
+      op === 'streamHtmlClose';
     const removals = mediaRemovals();
     if (
       !setSize.call(selectingMedia) &&
@@ -63317,6 +63331,212 @@ export function installDom(
           height,
         }),
       ];
+    }
+  }
+  // --- the HTML insertion and streaming methods (HTML 8.5.2, 8.5.4) -----
+  // `appendHTML`, `prependHTML`, `beforeHTML`, `afterHTML`,
+  // `replaceWithHTML`, each `Unsafe` as well, and a `stream…` of each and of
+  // `setHTML`. The safe forms sanitize with the default where no sanitizer
+  // is named and never run a script; the `Unsafe` forms are Trusted Types
+  // sinks, sanitize only where asked and run scripts where `runScripts`
+  // says. Inserted on the host, where the parse is: a stream's parser is
+  // the host's too, and what it settles goes in as each chunk is written.
+  /** `runScripts` of an `Unsafe` form's options, read first, as Web IDL
+   *  reads a dictionary's members in their order. */
+  const runScriptsOf = (options: Any): boolean =>
+    options !== undefined &&
+    options !== null &&
+    typeof options === 'object' &&
+    !!options.runScripts;
+  const insertionPlaces: [string, string, string][] = [
+    ['append', 'appendHTML', 'append'],
+    ['prepend', 'prependHTML', 'prepend'],
+    ['before', 'beforeHTML', 'before'],
+    ['after', 'afterHTML', 'after'],
+    ['replace', 'replaceWithHTML', 'replaceWith'],
+  ];
+  const insertionOwners = (where: string): [Any, string][] =>
+    where === 'append' || where === 'prepend'
+      ? [
+          [Element, 'Element'],
+          [ShadowRoot, 'ShadowRoot'],
+        ]
+      : [
+          [Element, 'Node'],
+          [CharacterData, 'Node'],
+        ];
+  /** The `{flags}` an op is handed: the safe form's, then whether scripts
+   *  run. */
+  const insertionFlags = (safe: boolean, runScripts: boolean): string =>
+    (safe ? '1' : '0') + (runScripts ? '1' : '0');
+  /** The stream a `stream…HTML` method hands back, over the host's parser
+   *  `n` (HTML 8.5.4, "stream HTML"): a chunk is a string, written as it
+   *  comes; close ends the parse; an error the host throws errors it. */
+  const htmlStream = (n: number): Any => {
+    let failed: Any = null;
+    let stream: Any = null;
+    const fail = (error: Any): Any => {
+      failed = error;
+      if (stream) streamInternals.errorWritable(stream, error);
+      call('streamHtmlAbort', n);
+      return Promise.reject(error);
+    };
+    stream = streamInternals.writable(
+      () => undefined,
+      (chunk: Any) => {
+        if (failed) return Promise.reject(failed);
+        let html: string;
+        try {
+          html = str(chunk);
+        } catch (error) {
+          return fail(error);
+        }
+        try {
+          call('streamHtmlWrite', n, html);
+        } catch (error) {
+          return fail(error);
+        }
+        upgradeParsed(document);
+        return Promise.resolve(undefined);
+      },
+      () => {
+        if (failed) return Promise.reject(failed);
+        try {
+          call('streamHtmlClose', n);
+        } catch (error) {
+          return fail(error);
+        }
+        upgradeParsed(document);
+        return Promise.resolve(undefined);
+      },
+      () => {
+        call('streamHtmlAbort', n);
+        return Promise.resolve(undefined);
+      },
+    );
+    return stream;
+  };
+  const defineInsertion = (proto: Any, name: string, fn: Any): void => {
+    Object.defineProperty(proto, name, {
+      value: fn,
+      writable: true,
+      enumerable: true,
+      configurable: true,
+    });
+  };
+  for (const [where, method, stem] of insertionPlaces) {
+    for (const [Owner, sinkOwner] of insertionOwners(where)) {
+      const proto = Owner.prototype;
+      const owner = Owner === ShadowRoot ? 'ShadowRoot' : sinkOwner;
+      const iface =
+        Owner === ShadowRoot
+          ? 'ShadowRoot'
+          : Owner === Element
+            ? 'Element'
+            : 'CharacterData';
+      const needs = (self: Any, name: string, count: number): void => {
+        if (!(self instanceof Owner)) {
+          throw new TypeError('Illegal invocation');
+        }
+        if (count < 1) {
+          throw new TypeError(
+            `Failed to execute '${name}' on '${iface}': 1 argument required, but only 0 present.`,
+          );
+        }
+      };
+      defineInsertion(
+        proto,
+        method,
+        {
+          [method](this: Any, html: Any, options: Any = undefined): void {
+            needs(this, method, arguments.length);
+            const text = str(html);
+            const json = sanitizerJson(options, true, method);
+            const around = this.parentNode ?? this;
+            call('insertHtml', this._id, text, `${where}:10`, json);
+            upgradeParsed(around);
+          },
+        }[method],
+      );
+      const unsafe = `${method}Unsafe`;
+      defineInsertion(
+        proto,
+        unsafe,
+        {
+          [unsafe](this: Any, html: Any, options: Any = undefined): void {
+            needs(this, unsafe, arguments.length);
+            const text = trustedString(
+              html,
+              'TrustedHTML',
+              `${owner} ${unsafe}`,
+            );
+            const run = runScriptsOf(options);
+            const json = sanitizerJson(options, false, unsafe);
+            const around = this.parentNode ?? this;
+            call(
+              'insertHtml',
+              this._id,
+              text,
+              `${where}:${insertionFlags(false, run)}`,
+              json,
+            );
+            upgradeParsed(around);
+          },
+        }[unsafe],
+      );
+      const streamName = `stream${stem[0].toUpperCase()}${stem.slice(1)}HTML`;
+      for (const safe of [true, false]) {
+        const name = safe ? streamName : `${streamName}Unsafe`;
+        defineInsertion(
+          proto,
+          name,
+          {
+            [name](this: Any, options: Any = undefined): Any {
+              if (!(this instanceof Owner)) {
+                throw new TypeError('Illegal invocation');
+              }
+              const run = !safe && runScriptsOf(options);
+              const json = sanitizerJson(options, safe, name);
+              const n = call(
+                'streamHtml',
+                this._id,
+                where,
+                insertionFlags(safe, run),
+                json,
+              );
+              return htmlStream(Number(n));
+            },
+          }[name],
+        );
+      }
+    }
+  }
+  // `streamHTML` and `streamHTMLUnsafe`: the children replaced, by what the
+  // stream brings
+  for (const [Owner] of [[Element], [ShadowRoot]] as Any[]) {
+    for (const safe of [true, false]) {
+      const name = safe ? 'streamHTML' : 'streamHTMLUnsafe';
+      defineInsertion(
+        Owner.prototype,
+        name,
+        {
+          [name](this: Any, options: Any = undefined): Any {
+            if (!(this instanceof Owner)) {
+              throw new TypeError('Illegal invocation');
+            }
+            const run = !safe && runScriptsOf(options);
+            const json = sanitizerJson(options, safe, name);
+            const n = call(
+              'streamHtml',
+              this._id,
+              'set',
+              insertionFlags(safe, run),
+              json,
+            );
+            return htmlStream(Number(n));
+          },
+        }[name],
+      );
     }
   }
   Object.defineProperty(CSSPseudoElement.prototype, Symbol.toStringTag, {
