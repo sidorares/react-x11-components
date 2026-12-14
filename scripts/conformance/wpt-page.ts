@@ -261,6 +261,17 @@ export const DRIVER = `(function () {
   internal.get_virtual_sensor_information = function (type) {
     return post('sensor', { op: 'info', type: String(type) });
   };
+  // Compute Pressure's virtual pressure sources (Compute Pressure, 8): the
+  // runner's \`devices.pressure\`
+  internal.create_virtual_pressure_source = function (source, options) {
+    return post('pressure', { op: 'create', source: String(source), options: options || {} }).then(function () {});
+  };
+  internal.update_virtual_pressure_source = function (source, state, estimate) {
+    return post('pressure', { op: 'update', source: String(source), state: String(state), estimate: estimate }).then(function () {});
+  };
+  internal.remove_virtual_pressure_source = function (source) {
+    return post('pressure', { op: 'remove', source: String(source) }).then(function () {});
+  };
 })();`;
 
 /** A WebDriver key value as an X keysym. */

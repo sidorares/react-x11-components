@@ -51,6 +51,28 @@ export interface HtmlDevices {
    *  its concrete sensors). Absent, the device has none, and a page's
    *  sensor fails to start with `NotReadableError`. */
   sensors?: HtmlSensors;
+  /** How hard the device is working (Compute Pressure). Absent, no source is
+   *  supported, and a page's `observe()` rejects with `NotSupportedError`. */
+  pressure?: HtmlPressure;
+}
+
+/** A source of pressure (Compute Pressure, 4.1). */
+export type HtmlPressureSource = 'cpu';
+/** How hard it is working (Compute Pressure, 4.2). */
+export type HtmlPressureState = 'nominal' | 'fair' | 'serious' | 'critical';
+
+export interface HtmlPressure {
+  /** Whether the device can tell a source's pressure. */
+  supported(source: HtmlPressureSource): boolean;
+  /**
+   * Be told a source's state as it changes, with the time it was taken, in
+   * milliseconds on `performance.timeOrigin`'s clock (`timeOrigin + now()`):
+   * the newest state at once where there is one. Answers how to stop.
+   */
+  watch(
+    source: HtmlPressureSource,
+    listener: (state: HtmlPressureState, time: number) => void,
+  ): () => void;
 }
 
 /** A sensor a host may have, by the name WebDriver's virtual sensors use

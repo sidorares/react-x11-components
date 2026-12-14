@@ -85,6 +85,7 @@ import { installMediaCapabilities } from './media-capabilities.js';
 import { installNavigatorApis } from './navigator-apis.js';
 import { installPeripheralApis } from './peripheral-apis.js';
 import { installSensors } from './sensors.js';
+import { installPressure } from './pressure.js';
 import { installCsp } from './csp-page.js';
 import { installWorklets } from './worklets.js';
 import { installTrustedTypes } from './trusted-types.js';
@@ -501,13 +502,14 @@ const INSTALL = `(function () {
   const navigatorApis = (${installNavigatorApis.toString()});
   const peripheralApis = (${installPeripheralApis.toString()});
   const sensors = (${installSensors.toString()});
+  const pressure = (${installPressure.toString()});
   const bridge = globalThis.__bridge;
   const named = globalThis.__named === true;
   const worker = globalThis.__worker === true;
   delete globalThis.__bridge;
   delete globalThis.__named;
   delete globalThis.__worker;
-  install(bridge, webgl, raster, streams, transport, socket, media, channels, webrtc, rtcTransports, webaudio, mse, eme, geometry, svgDom, webcrypto, transfers, clipboards, notifying, windowing, serviceWorkers, cacheStorage, uiEvents, pointers, editing, encoded, textTracks, csp, smil, storageManager, pathData, worklets, trustedTypes, sanitizer, resourceTiming, webgpu, idbKeys, webcodecs, webcodecsCodecs, mediaCapabilities, navigatorApis, peripheralApis, sensors, named, worker, stackNatives);
+  install(bridge, webgl, raster, streams, transport, socket, media, channels, webrtc, rtcTransports, webaudio, mse, eme, geometry, svgDom, webcrypto, transfers, clipboards, notifying, windowing, serviceWorkers, cacheStorage, uiEvents, pointers, editing, encoded, textTracks, csp, smil, storageManager, pathData, worklets, trustedTypes, sanitizer, resourceTiming, webgpu, idbKeys, webcodecs, webcodecsCodecs, mediaCapabilities, navigatorApis, peripheralApis, sensors, pressure, named, worker, stackNatives);
 })()`;
 
 /**

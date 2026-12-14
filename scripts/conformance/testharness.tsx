@@ -112,6 +112,7 @@ import type {
   HtmlDisplay,
   HtmlDisplayFeature,
   HtmlSensorReading,
+  HtmlPressureState,
   HtmlPopup,
   HtmlNavigationSource,
   HtmlPopups,
@@ -310,6 +311,16 @@ interface Current {
   displayWatchers: Set<() => void>;
   /** The virtual sensors `create_virtual_sensor` made, by type. */
   sensors: Map<string, VirtualSensor>;
+  /** The virtual pressure sources `create_virtual_pressure_source` made,
+   *  and what watches each source, made or not. */
+  pressure: Map<
+    string,
+    { supported: boolean; latest: [string, number] | null }
+  >;
+  pressureWatches: Map<
+    string,
+    Set<(state: HtmlPressureState, time: number) => void>
+  >;
 }
 
 /** A virtual sensor (Generic Sensor, 9.2): what it says of itself, its
@@ -956,6 +967,21 @@ function Tab(props: {
           page.deviceWatchers.add(listener);
           return () => page.deviceWatchers.delete(listener);
         },
+        // the test machine's processor, which tells nothing until
+        // `create_virtual_pressure_source` stands in for it
+        pressure: {
+          supported: (source) => page.pressure.get(source)?.supported ?? true,
+          watch: (source, listener) => {
+            let set = page.pressureWatches.get(source);
+            if (!set) page.pressureWatches.set(source, (set = new Set()));
+            set.add(listener);
+            const v = page.pressure.get(source);
+            if (v?.latest) {
+              listener(v.latest[0] as HtmlPressureState, v.latest[1]);
+            }
+            return () => void set.delete(listener);
+          },
+        },
         // none, until `create_virtual_sensor` makes one
         sensors: {
           source: (type) => {
@@ -1369,6 +1395,43 @@ async function driver(what: string, body: string | null): Promise<string> {
     current.posture = posture;
     for (const listener of current.displayWatchers) listener();
     return '{}';
+  }
+  if (what === 'pressure') {
+    const ask = JSON.parse(body ?? '{}') as {
+      op?: string;
+      source?: string;
+      options?: { supported?: boolean };
+      state?: string;
+    };
+    if (!current) throw new Error('no document');
+    const source = String(ask.source);
+    await wait(0);
+    if (ask.op === 'create') {
+      if (current.pressure.has(source)) {
+        throw new Error('invalid argument: virtual pressure source exists');
+      }
+      current.pressure.set(source, {
+        supported: ask.options?.supported !== false,
+        latest: null,
+      });
+      return '{}';
+    }
+    const v = current.pressure.get(source);
+    if (!v) throw new Error('invalid argument: no virtual pressure source');
+    if (ask.op === 'update') {
+      const state = String(ask.state) as HtmlPressureState;
+      const time = performance.timeOrigin + performance.now();
+      v.latest = [state, time];
+      for (const listener of [...(current.pressureWatches.get(source) ?? [])]) {
+        listener(state, time);
+      }
+      return '{}';
+    }
+    if (ask.op === 'remove') {
+      current.pressure.delete(source);
+      return '{}';
+    }
+    throw new Error('invalid argument');
   }
   if (what === 'sensor') {
     const ask = JSON.parse(body ?? '{}') as {
@@ -1904,6 +1967,8 @@ async function render(
     features: [],
     displayWatchers: new Set(),
     sensors: new Map(),
+    pressure: new Map(),
+    pressureWatches: new Map(),
   };
   current = page;
   let doc;
@@ -2166,6 +2231,8 @@ async function runTestharness(test: string, source: string): Promise<Outcome> {
     features: [],
     displayWatchers: new Set(),
     sensors: new Map(),
+    pressure: new Map(),
+    pressureWatches: new Map(),
   };
   current = page;
   let doc;

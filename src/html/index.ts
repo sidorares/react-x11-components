@@ -267,6 +267,9 @@ export type {
   HtmlSensorSource,
   HtmlSensorReading,
   HtmlSensorType,
+  HtmlPressure,
+  HtmlPressureSource,
+  HtmlPressureState,
 } from './devices.js';
 import type {
   HtmlDisplay,

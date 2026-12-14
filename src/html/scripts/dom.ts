@@ -43,6 +43,7 @@ import type { installMediaCapabilities } from './media-capabilities.js';
 import type { installNavigatorApis } from './navigator-apis.js';
 import type { installPeripheralApis } from './peripheral-apis.js';
 import type { installSensors } from './sensors.js';
+import type { installPressure } from './pressure.js';
 import type { installWebRTC } from './webrtc.js';
 import type { installRtcTransports } from './rtc-transports.js';
 import type { installWebGL } from './webgl.js';
@@ -137,6 +138,7 @@ export function installDom(
   navigatorApisApi: typeof installNavigatorApis,
   peripheralApisApi: typeof installPeripheralApis,
   sensorsApi: typeof installSensors,
+  pressureApi: typeof installPressure,
   namedAccess: boolean,
   inWorker: boolean,
   /** Marks what `lockStacks` made that a page can reach as a built-in's,
@@ -65438,6 +65440,46 @@ export function installDom(
     }
   };
   placeSensors();
+
+  // --- how hard the device is working -------------------------------------------
+  //
+  // `pressure.ts`: the Compute Pressure API, told by the host's pressure seam
+  // (the `pressure` op and `__pressure` entry).
+  const PRESSURE = pressureApi({
+    call: call as Any,
+    entry: (name: string, fn: () => Any) => {
+      navigatorEntries.push([name, fn]);
+    },
+    input: () => input(),
+    DOMException,
+    task: (fn: () => void) => {
+      setTimer(fn, 0, [], false);
+    },
+    after: (fn: () => void, ms: number) => {
+      const id = setTimer(fn, ms, [], false);
+      return () => clearTimer(id);
+    },
+    allowed: (feature: string) => call('featureAllowed', feature) === true,
+    active: () =>
+      workerGlobal || (!document._unloaded && call('fullyActive') !== false),
+    exposing: () =>
+      workerGlobal ||
+      (!document._hidden && call('sensor', 'exposing') === true),
+    timeOrigin: () => Number(G.performance?.timeOrigin) || 0,
+    now: () =>
+      (Number(G.performance?.timeOrigin) || 0) +
+      (Number(G.performance?.now?.()) || 0),
+    report: (error: Any) => report(error),
+  });
+  /** `pressure.ts`'s interfaces on the global: a window's and a dedicated
+   *  or shared worker's, a secure context's
+   *  (`[Exposed=(DedicatedWorker,SharedWorker,Window), SecureContext]`). */
+  const placePressure = (service = false): void => {
+    for (const name of PRESSURE.names) delete G[name];
+    const made = PRESSURE.interfaces(call('secureContext') === true, service);
+    for (const name of Object.keys(made)) define(name, made[name]);
+  };
+  placePressure();
   // `window.viewport` (CSS Viewport 1), `[SameObject, Replaceable]`: a
   // window's alone, its segments only where it is the top-level one
   if (!inWorker) {
@@ -68102,6 +68144,7 @@ export function installDom(
       if (service || shared) {
         for (const name of SENSORS.names) delete G[name];
       } else placeSensors();
+      placePressure(service);
     }
     // a window's and a service worker's alone (Cookie Store API,
     // `[Exposed=(ServiceWorker,Window)]`), and its `onchange` a window's

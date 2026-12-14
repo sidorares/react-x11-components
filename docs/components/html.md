@@ -5430,6 +5430,16 @@ Values are to 0.1, degrees for orientation and rotation; nothing is told to a hi
 `requestPermission()` on each event answers what the permissions say, and asks the host where one is yet to be decided and the user's gesture is behind it.
 Only the page's own window hears them yet, and not a frame's window in the page's realm.
 
+### Compute pressure
+
+`PressureObserver` and `PressureRecord` (Compute Pressure), in a window and in dedicated and shared workers of a secure context, are told what `devices.pressure` says of a source's state (`HtmlPressure`): whether it is supported, and its states with the time each was taken.
+With none, no source is supported, and `observe()` rejects with `NotSupportedError`; `knownSources` is `['cpu']` whatever the host has.
+A realm's observers of a source share one connection, and an observer that connects late is told the newest state at once.
+A record goes to an observer where the state changed, or, with a `sampleInterval`, where the interval has passed since its last record; an update that comes sooner is held and told once it has, timed then.
+`unobserve()` and `disconnect()` reject what is still pending with `AbortError` and forget what was told, so the same state after them is news.
+A worker's observers read the page's source across the thread, and a dedicated worker is held to its owner's `compute-pressure` policy.
+Nothing reaches a document that is hidden, or whose focus is in a frame of another origin.
+
 ### Hardware there is none of
 
 What a page asks of hardware this engine has none of answers that there is
