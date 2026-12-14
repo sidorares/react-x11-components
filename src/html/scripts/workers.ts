@@ -56,6 +56,7 @@ import type {
   HtmlNotifications,
   HtmlShownNotification,
 } from '../notifications.js';
+import type { HtmlPressure, HtmlPressureSource } from '../devices.js';
 import type { ChannelRelay } from './peers.js';
 import { FsError, opfsOp, releaseOwner } from './opfs.js';
 import {
@@ -110,6 +111,8 @@ export interface PageWorkersSeams {
   sharedWorkers?(): Map<string, SharedThread>;
   /** What a worker's `Notification`s reach: the page's own seam. */
   readonly notifications?: HtmlNotifications;
+  /** What a worker's `PressureObserver`s read: the page's source. */
+  readonly pressure?: HtmlPressure;
   /** Where each permission stands for the page, handed to a worker as it
    *  starts. */
   permissions?(): Record<string, string>;
@@ -205,6 +208,9 @@ export type FromWorker =
   | { kind: 'notification'; id: number; show: HtmlNotification }
   | { kind: 'notification'; id: number; close: true }
   | { kind: 'notification'; id: number; focus: true }
+  /** A worker's pressure connection, over the page's seam. */
+  | { kind: 'pressure'; id: number; source: string }
+  | { kind: 'pressure'; id: number; stop: true }
   | { kind: 'message'; data: string }
   | {
       kind: 'error';
@@ -255,6 +261,8 @@ export type ToWorker =
   | { kind: 'permission'; name: string; state: string }
   /** What became of a worker's notification. */
   | { kind: 'notification'; id: number; told: string }
+  /** A pressure source's state, for one of the worker's connections. */
+  | { kind: 'pressure'; id: number; state: string; time: number }
   /** What another channel of the worker's channel's posted. */
   | { kind: 'bc'; id: number; message: string }
   | {
@@ -320,6 +328,8 @@ type SyncAsk =
   | { id: number; opfs: [string, string, string, string, string] }
   /** A blob URL the worker's page made (`PageWorkersSeams.blob`). */
   | { id: number; blob: string }
+  /** Whether the page's pressure source is supported (`pressure.ts`). */
+  | { id: number; pressure: string }
   /** A `navigator.locks` op (`HostSeams.locks`), which this process holds
    *  by origin for the page, its frames and every worker of theirs. */
   | {
@@ -386,6 +396,8 @@ interface Running {
   sockets: SocketRelay | null;
   /** Its notifications that are showing. */
   shown: Map<number, HtmlShownNotification | null>;
+  /** Its pressure connections, by its number for each. */
+  pressure: Map<number, () => void>;
   /** Its WebGL contexts, made on the page's GPU as it opens them. */
   gl: Map<number, HtmlGLContext>;
   /** What its canvases set text in: the page's engine and its own faces,
@@ -593,6 +605,7 @@ export class PageWorkers implements PageWorkersLike {
       gpuInflight,
       fetches: new Map(),
       shown: new Map(),
+      pressure: new Map(),
       gl: new Map(),
       text: null,
       transports: null,
@@ -699,6 +712,16 @@ export class PageWorkers implements PageWorkersLike {
           }
         }
         answer({ id: m.id, value });
+        return;
+      }
+      if ('pressure' in m) {
+        answer({
+          id: m.id,
+          value:
+            this._seams.pressure?.supported(
+              m.pressure as HtmlPressureSource,
+            ) === true,
+        });
         return;
       }
       if ('opfs' in m) {
@@ -869,6 +892,8 @@ export class PageWorkers implements PageWorkersLike {
     running.transports?.dispose();
     running.sockets?.dispose();
     for (const shown of running.shown.values()) closeNotification(shown);
+    for (const stop of running.pressure.values()) stop();
+    running.pressure.clear();
     if (running.gpu) {
       // a context of its own is let go of by the thread that made it, and
       // the thread ended once it has, or after a moment where it cannot
@@ -1483,6 +1508,25 @@ export class PageWorkers implements PageWorkersLike {
       case 'notification':
         this._notification(id, running, m);
         return;
+      case 'pressure': {
+        running.pressure.get(m.id)?.();
+        running.pressure.delete(m.id);
+        if ('stop' in m) return;
+        const stop = this._seams.pressure?.watch(
+          m.source as HtmlPressureSource,
+          (state, time) => {
+            if (this._running.get(id) !== running) return;
+            running.thread.postMessage({
+              kind: 'pressure',
+              id: m.id,
+              state,
+              time,
+            } satisfies ToWorker);
+          },
+        );
+        if (stop) running.pressure.set(m.id, stop);
+        return;
+      }
       case 'bc':
         this._broadcast(id, running, m);
         return;

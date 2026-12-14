@@ -543,7 +543,11 @@ import type {
   HtmlShownNotification,
 } from '../notifications.js';
 import type { HtmlWakeLock } from '../wake-lock.js';
-import type { HtmlDevices, HtmlSensorType } from '../devices.js';
+import type {
+  HtmlDevices,
+  HtmlPressureSource,
+  HtmlSensorType,
+} from '../devices.js';
 import type { HtmlPictureInPicture } from '../picture-in-picture.js';
 import * as ntk from 'react-x11/ntk';
 import { decodeGif } from '../gif.js';
@@ -797,6 +801,10 @@ export interface WorkerInit {
    *  isolation mode, which a dedicated worker's is, being its owner's
    *  (HTML 10.2.6.4). A shared and a service worker's is `none`. */
   isolated?: boolean;
+  /** The policy-controlled features a worker's realm can use that its
+   *  owner's document may not: a dedicated worker's policy is its owner's
+   *  (Permissions Policy, 9.10). */
+  refused?: string[];
   /** A shared worker's (HTML 10.2.6.4), whose global takes connections
    *  rather than messages of its own. */
   shared?: boolean;
@@ -4092,6 +4100,11 @@ function opTable(
   return table;
 }
 
+/** The policy-controlled features a worker's realm can use
+ *  (`[Exposed=…Worker]` and decided by a policy), which a dedicated worker
+ *  takes from its owner's document. */
+const WORKER_FEATURES = ['compute-pressure'];
+
 export class DomHost {
   private _ids = new WeakMap<AnyNode, number>();
   private _nodes = new Map<number, AnyNode>();
@@ -7240,6 +7253,8 @@ export class DomHost {
     this._unwatchDevices?.();
     for (const watch of this._sensorWatches.values()) watch.stop();
     this._sensorWatches.clear();
+    for (const stop of this._pressureWatches.values()) stop();
+    this._pressureWatches.clear();
     this._unwatchPip?.();
     if (this._pipOpen) {
       this._pipOpen = false;
@@ -10538,6 +10553,9 @@ export class DomHost {
           ]),
           ...(this.csp.upgrades && { upgrades: true }),
           ...(this.prohibitsMixedContent() && { mixed: true }),
+          ...(!init.shared && {
+            refused: WORKER_FEATURES.filter((f) => !this._featureAllowed(f)),
+          }),
         });
       },
     ],
@@ -15227,6 +15245,13 @@ export class DomHost {
       'sensor',
       function (op, a, b, c, d) {
         return this._sensor(text(a), b, c, d);
+      },
+    ],
+    // how hard the device is working (`pressure.ts`)
+    [
+      'pressure',
+      function (op, a, b, c, d) {
+        return this._pressure(text(a), b, c);
       },
     ],
     [
@@ -21915,6 +21940,40 @@ export class DomHost {
    * `permissions` has nobody to ask, so what it handed a seam for has that
    * seam's answer, and anything else has been refused.
    */
+  /** The watches the realm's pressure connections hold, by its number for
+   *  each. */
+  private readonly _pressureWatches = new Map<number, () => void>();
+  private _pressure(what: string, a: Primitive, b: Primitive): Primitive {
+    const seam = this._seams.devices?.pressure;
+    switch (what) {
+      case 'supported':
+        return seam?.supported(text(a) as HtmlPressureSource) === true;
+      case 'watch': {
+        const id = Number(b);
+        if (!seam) return null;
+        this._pressureWatches.get(id)?.();
+        const stop = seam.watch(
+          text(a) as HtmlPressureSource,
+          (state, time) =>
+            // the host may answer from inside the op that asked
+            void Promise.resolve().then(() => {
+              if (this._disposed || !this._pressureWatches.has(id)) return;
+              this.entries?.call('__pressure', { id, state, time });
+            }),
+        );
+        this._pressureWatches.set(id, stop);
+        return null;
+      }
+      case 'stop': {
+        const id = Number(a);
+        this._pressureWatches.get(id)?.();
+        this._pressureWatches.delete(id);
+        return null;
+      }
+    }
+    return null;
+  }
+
   /** The watches the realm's platform sensors hold on the host's
    *  sensors, by the realm's number for each. */
   private readonly _sensorWatches = new Map<
@@ -22491,10 +22550,15 @@ export class DomHost {
   /** Whether this document may use a policy-controlled feature
    *  (Permissions Policy 9.10, "is feature enabled in document for origin"
    *  with its own origin), or a document of this realm's a page asks of. */
+  /** A dedicated worker's owner's refused features (`WorkerInit.refused`),
+   *  which its realm may not use either. */
+  featuresRefused: Set<string> | null = null;
+
   private _featureAllowed(
     feature: string,
     doc: Document = this.document,
   ): boolean {
+    if (this.featuresRefused?.has(feature)) return false;
     return this._featureValue(doc, feature, null);
   }
 

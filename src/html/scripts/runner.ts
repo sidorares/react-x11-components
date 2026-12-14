@@ -648,6 +648,10 @@ export class ScriptRunner {
             get notifications() {
               return _options.notifications;
             },
+            // a worker's pressure observers read the page's source
+            get pressure() {
+              return _options.devices?.pressure;
+            },
             permissions: () => this.host.permissionStates(),
             log: (level, text) => this._options.log(level, text),
             get userAgent() {

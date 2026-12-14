@@ -8,6 +8,7 @@ import { trustworthy } from '../fetch-metadata.js';
 import { referrerPolicyOf } from '../referrer.js';
 import { Document } from 'domhandler';
 
+import type { HtmlPressure, HtmlPressureState } from '../devices.js';
 import type { HtmlHandle } from '../index.js';
 import { ScriptEngine } from './engine.js';
 import { DomHost } from './host.js';
@@ -259,6 +260,36 @@ const heardNotification = (id: number, told: string): void => {
   }
 };
 
+/** The page's pressure source, which this worker's `PressureObserver`s
+ *  read (`PageWorkers`): whether it is supported is asked on the
+ *  synchronous port, and its states come as messages. */
+const pressureListeners = new Map<
+  number,
+  (state: HtmlPressureState, time: number) => void
+>();
+let nextPressure = 1;
+const pressureThrough: HtmlPressure = {
+  supported(source) {
+    const id = ++syncSeq;
+    sync.postMessage({ id, pressure: source });
+    const answer = waitFor(
+      (m): m is { id: number; value?: unknown } =>
+        (m as { id?: number }).id === id,
+      performance.now() + 10_000,
+    );
+    return answer?.value === true;
+  },
+  watch(source, listener) {
+    const id = nextPressure++;
+    pressureListeners.set(id, listener);
+    tell({ kind: 'pressure', id, source });
+    return () => {
+      if (!pressureListeners.delete(id)) return;
+      tell({ kind: 'pressure', id, stop: true });
+    };
+  },
+};
+
 /** What this worker's `caches` asked, across the thread: its store is the
  *  page's. */
 const cacheAsks = new Map<number, (answer: HtmlCacheAnswer) => void>();
@@ -303,6 +334,7 @@ const seams: HostSeams = {
   caches: cachesThrough,
   permissions: permissionsCopied,
   ...(notifies && { notifications: notificationsThrough }),
+  devices: { pressure: pressureThrough },
   userAgent,
   language,
   secureContext: init.secure,
@@ -638,6 +670,7 @@ if (/^(blob|data):/i.test(init.url) || init.service) {
 host.csp.upgradeInherited = !!init.upgrades;
 // and Mixed Content where its owner is held to it, whatever its address
 host.ownerProhibitsMixed = !!init.mixed;
+host.featuresRefused = init.refused?.length ? new Set(init.refused) : null;
 /** What the worker's own script is to Fetch (HTML 10.2.5.1). */
 const OWN_SCRIPT = {
   destination: init.service
@@ -935,6 +968,8 @@ port.on('message', (m: ToWorker) => {
     for (const listener of permissionWatchers) listener(m.name);
   } else if (m.kind === 'notification') {
     heardNotification(m.id, m.told);
+  } else if (m.kind === 'pressure') {
+    pressureListeners.get(m.id)?.(m.state as HtmlPressureState, m.time);
   } else if (m.kind === 'suspended') {
     followPage();
   } else if (m.kind === 'lock') {
