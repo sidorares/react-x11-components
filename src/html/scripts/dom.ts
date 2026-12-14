@@ -14322,6 +14322,19 @@ export function installDom(
      *  host's boxes are the tree's, with the host's children in its
      *  slots. */
     attachShadow(init: Any): Any {
+      // a registry of another realm of this group, a window's opener's or a
+      // popup's: the shadow root is attached by that registry's realm, whose
+      // definitions and upgrades its elements are (`__attachShadowFor`), as
+      // a browser's one platform object is every realm's
+      const named = init?.customElementRegistry;
+      if (
+        named &&
+        typeof named === 'object' &&
+        !registryStates.has(named) &&
+        typeof named.__attachShadowFor === 'function'
+      ) {
+        return named.__attachShadowFor(this, init);
+      }
       const mode = init?.mode;
       if (mode !== 'open' && mode !== 'closed') {
         throw new TypeError(
@@ -59439,6 +59452,10 @@ export function installDom(
       }
       customElementsDefined = true;
       takesNotes = true;
+      // what another realm of the group put in a document since this one
+      // last took the host's notes — a popup's script, in this task — is
+      // what a scoped registry's document set is made of
+      if (state.scoped) takeReactions(false);
       withReactions(() => {
         // the elements of the name whose registry this is, connected in its
         // window's document, or, for a scoped one, in each document of its
@@ -69300,6 +69317,22 @@ export function installDom(
   // reports it in the callback's realm (`reportFor`)
   Object.defineProperty(G, '__reportHere', {
     value: (error: Any) => report(error),
+    configurable: false,
+    enumerable: false,
+    writable: false,
+  });
+  // a shadow root another realm of this group asks this one to attach with
+  // one of its registries (`attachShadow`): its host handed across, and the
+  // root, its elements and their upgrades this realm's
+  Object.defineProperty(CustomElementRegistry.prototype, '__attachShadowFor', {
+    value(this: Any, host: Any, init: Any) {
+      if (!registryStates.has(this)) {
+        throw new TypeError(
+          "Failed to execute 'attachShadow' on 'Element': The provided value is not of type 'CustomElementRegistry'.",
+        );
+      }
+      return wrap(idOf(host)).attachShadow(init);
+    },
     configurable: false,
     enumerable: false,
     writable: false,

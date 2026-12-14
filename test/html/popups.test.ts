@@ -376,6 +376,30 @@ test('a press opens a window, and it is the same object through every document i
   assert.equal(s.popups[0].url, `${APP}one`);
 });
 
+test("a shadow root in a window's document takes a scoped registry of its opener's, and the opener's define upgrades what is in it", async () => {
+  // WPT's scoped-registry-define-upgrade-criteria: the popup's realm turned
+  // the opener's registry down as no CustomElementRegistry of its own, and
+  // once it took it, the opener's define found no document of the popup's
+  // in the registry's scoped document set
+  const s = await scene(
+    pressed(`
+      const registry = new CustomElementRegistry();
+      const w = window.open('about:blank');
+      const host = w.document.createElement('div');
+      const shadow = host.attachShadow({ mode: 'open', customElementRegistry: registry });
+      shadow.innerHTML = '<x-pop></x-pop>';
+      const node = shadow.querySelector('x-pop');
+      w.document.body.appendChild(host);
+      class Pop extends HTMLElement {}
+      registry.define('x-pop', Pop);
+      console.log('upgraded', node instanceof Pop, node.customElementRegistry === registry);
+    `),
+    {},
+  );
+  await s.press();
+  assert.equal(await s.until('upgraded'), 'true true');
+});
+
 test('a window opened at about:blank with a fragment is at it at once, and its initial about:blank tells no entry changes', async () => {
   // HTML's window open steps: an `about:blank` address is no navigation,
   // its query or fragment the document's at once, and an initial

@@ -3634,6 +3634,12 @@ HTML 4.13.4).
   `initialize()` gave it to an element in. `define()` upgrades them
   document by document in the order each was first associated, not the
   order the documents stand in, and each document in tree order.
+- **Windows.** A window's document takes a registry of its opener's, or of
+  any window of its origin it reaches: `attachShadow` there attaches the
+  root through the registry's own window, and that window's `define()`
+  upgrades what the root holds. The other window's own object for such an
+  element is another than the registry's window's, and is no instance of
+  the class.
 - **Frames.** A frame's window has a registry of its own, which defines,
   upgrades and constructs in the frame's document, `new` on a class that
   extends the frame's `HTMLElement` among them. A custom element's
