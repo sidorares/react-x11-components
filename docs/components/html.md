@@ -12460,13 +12460,24 @@ the focus at the scroller, its `activeElement` while a marker has the focus
 another.
 A marker is a `link` in `links` mode and a `tab` in `tabs` mode to an
 assistive technology.
-Each marker is stood in for by an element of no document's
+Each marker and each button is stood in for by an element of no document's
 (`marker-stand-ins.ts`), whose parent is the scroller, so the stops, Tab's
 order and the focus, which are all of elements, take it as one.
-Not yet: the group's own `:focus-within`, a slide's implicit `tabpanel`
-role in `tabs` mode, Tab going from a marker into its slide and passing over
-the slides that are not active, a button's focus, and text `content`, such
-as a `counter()` or an `attr()`.
+In `tabs` mode a marker owns its slide as a focus navigation scope: the
+active marker stands in Tab's order just before its slide, so Tab goes from
+it into what the slide holds, and what the slides that are not active hold
+is passed over, focusable by a press and not by Tab; each such slide is a
+`tabpanel` to an assistive technology where nothing gives it another role.
+The group is `:focus-within` while one of its markers has the focus.
+An enabled `::scroll-button()` takes the focus too, a Tab stop before its
+scroller, ahead of a group placed `before` it, in the order the buttons are
+made (7.3); a disabled one is no focusable area, as WPT's
+scroll-button-disabled-no-focus has it.
+Enter and Space on a focused button scroll a page its way, and the button is
+`:focus`, and `:focus-visible` where the focus shows; the page hears the
+focus at the scroller, as for a marker.
+Not yet: what is in a slide that is not active hidden from an assistive
+technology, and text `content`, such as a `counter()` or an `attr()`.
 
 **A scroll marker group of links lights the one scrolled to** (CSS Overflow
 5, 3.1.2 and 3.1.7):

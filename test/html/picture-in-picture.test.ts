@@ -153,6 +153,19 @@ test('a host’s window shows the video itself, and the document gets it back as
     walk(result.windowNode as unknown as Walked, false);
     return out;
   };
+  /** The players once they are where `inWindow` says, or as they are when
+   *  two seconds have gone: a render moves the player, and a slow runner
+   *  spent more than one frame on it. */
+  const playersSettled = async (inWindow: boolean) => {
+    const until = Date.now() + 2000;
+    for (;;) {
+      const now = players();
+      if (now.every((p) => p.inWindow === inWindow) || Date.now() > until) {
+        return now;
+      }
+      await act(() => new Promise((r) => setTimeout(r, 25)));
+    }
+  };
   assert.equal(await until('ready'), '160');
   await act(() => new Promise((r) => setTimeout(r, 50)));
   assert.deepEqual(
@@ -167,16 +180,18 @@ test('a host’s window shows the video itself, and the document gets it back as
   });
   assert.equal(await until('in'), '200 113');
   await until('entered');
-  await act(() => new Promise((r) => setTimeout(r, 50)));
   assert.deepEqual(
-    players(),
+    await playersSettled(true),
     [{ inWindow: true }],
     'the player moved to the window',
   );
   await until('out');
   await until('left');
-  await act(() => new Promise((r) => setTimeout(r, 50)));
-  assert.deepEqual(players(), [{ inWindow: false }], 'the player is back');
+  assert.deepEqual(
+    await playersSettled(false),
+    [{ inWindow: false }],
+    'the player is back',
+  );
 });
 
 test('a document Picture-in-Picture window is asked for only after its checks, and with no windows is refused', async () => {

@@ -147,6 +147,7 @@ import type {
 import {
   SCROLL_BUTTON_BITS,
   scrollButtonEnabled,
+  setScrollButtonFocus,
   setScrollButtonsEnabled,
 } from './scroll-buttons.js';
 import {
@@ -154,6 +155,7 @@ import {
   scrollMarkerPseudoState,
   scrollMarkersOf,
   setScrollMarkerFocus,
+  setScrollMarkerGroupFocus,
   scrollTargetGroups,
   setScrollMarkerPseudoState,
   setScrollMarkerState,
@@ -679,11 +681,13 @@ import {
   isEditingHost,
   isInert,
   isPlace,
+  holds as holdsElement,
   isTabbable,
   precedes,
   tabindexStays,
 } from './focus.js';
 import { markerPlace, markerStandIn, standInOf } from './marker-stand-ins.js';
+import type { MarkerPlace } from './marker-stand-ins.js';
 import type { FocusPlace, FocusStop } from './focus.js';
 import { inReadingOrder } from './reading.js';
 import type { BareField, ControlRect, CoverAnswer } from './controls.js';
@@ -10254,8 +10258,14 @@ export class HtmlViewNode extends Node {
     // and each `::scroll-marker`, by its stand-in, where the focus
     // navigation order of CSS Overflow 5, 7.3 puts it
     const markers = this._markerStops(tree);
-    if (markers.length)
-      ({ stops: all, boxes } = withMarkers(all, boxes, markers));
+    if (markers.stops.length) {
+      ({ stops: all, boxes } = withMarkers(
+        all,
+        boxes,
+        markers.stops,
+        markers.passed,
+      ));
+    }
     const widgets = this._widgetElements();
     // Asked after every restyle in place, a pointer's included, and the
     // answer is nearly always the last: compared as it is found, and a new
@@ -10305,10 +10315,18 @@ export class HtmlViewNode extends Node {
    * A stop for each `::scroll-marker` of a tree (CSS Overflow 5, 3.1.4), by
    * its stand-in (`markerStandIn`): Tab reaches every marker of a group in
    * `links` mode, and in `tabs` mode only the active one, or the first where
-   * none is, the rest focusable by the arrow keys alone.
+   * none is, the rest focusable by the arrow keys alone. That one stands
+   * just before its slide, the scope it owns, so Tab goes from it into the
+   * slide, and the slides not active are passed over (`passed`). And one
+   * for each `::scroll-button()` that is enabled (4, 7): a disabled one
+   * takes no focus.
    */
-  private _markerStops(tree: BoxTree): { stop: FocusStop; box: Box }[] {
-    const out: { stop: FocusStop; box: Box }[] = [];
+  private _markerStops(tree: BoxTree): {
+    stops: { stop: FocusStop; box: Box }[];
+    passed: Element[];
+  } {
+    const stops: { stop: FocusStop; box: Box }[] = [];
+    const passed: Element[] = [];
     for (const { scroller, markers } of scrollMarkerGroupBoxes(tree.root)) {
       const scrollerBox = this._boxOf(tree, scroller);
       const [side, mode] = (
@@ -10317,24 +10335,63 @@ export class HtmlViewNode extends Node {
       const after = side !== 'before';
       const tabs = mode === 'tabs';
       const origins = markers.map((m) => GENERATED_FROM.get(m)!);
-      const current = origins.findIndex(
+      const found = origins.findIndex(
         (el) => scrollMarkerPseudoState(el) === 'current',
       );
+      const current = found < 0 ? 0 : found;
       markers.forEach((box, index) => {
         const origin = origins[index];
-        const standIn = markerStandIn({ origin, scroller, after, index, tabs });
+        const active = index === current;
+        if (tabs && !active) passed.push(origin);
+        const standIn = markerStandIn({
+          kind: 'marker',
+          origin,
+          scroller,
+          after,
+          index,
+          tabs,
+          beside: tabs && active ? origin : null,
+        });
         this._markerBoxes.set(standIn, box);
-        out.push({
+        stops.push({
           box,
-          stop: {
-            element: standIn,
-            tabbable: !tabs || index === (current < 0 ? 0 : current),
-            widget: false,
-          },
+          stop: { element: standIn, tabbable: !tabs || active, widget: false },
         });
       });
     }
-    return out;
+    if (tree.scrollButtons) {
+      const walk = (box: Box): void => {
+        let index = 0;
+        for (const child of box.children) {
+          if (child.pseudo === 'scroll-button') {
+            const scroller = GENERATED_FROM.get(child);
+            const direction = SCROLL_BUTTON_OF.get(child);
+            if (
+              scroller &&
+              direction &&
+              scrollButtonEnabled(scroller, direction)
+            ) {
+              const standIn = markerStandIn({
+                kind: 'button',
+                origin: scroller,
+                scroller,
+                after: false,
+                index: index++,
+                tabs: false,
+                direction,
+              });
+              this._markerBoxes.set(standIn, child);
+              stops.push({
+                box: child,
+                stop: { element: standIn, tabbable: true, widget: false },
+              });
+            }
+          } else walk(child);
+        }
+      };
+      walk(tree.root);
+    }
+    return { stops, passed };
   }
 
   /** The elements whose widgets are mounted, as last reported. */
@@ -11692,7 +11749,10 @@ export class HtmlViewNode extends Node {
     this._settle();
     const tree = this._tree;
     if (!tree) return null;
-    return accessibleElement(element, this._accessibilitySeams(tree));
+    return asTabPanel(
+      element,
+      accessibleElement(element, this._accessibilitySeams(tree)),
+    );
   }
 
   /** `accessibility` of the document as it was last built, which a render
@@ -11709,7 +11769,10 @@ export class HtmlViewNode extends Node {
     const at = treeGeneration();
     const kept = this._told.get(element);
     if (kept && kept.tree === tree && kept.at === at) return kept.told;
-    const told = accessibleElement(element, this._accessibilitySeams(tree));
+    const told = asTabPanel(
+      element,
+      accessibleElement(element, this._accessibilitySeams(tree)),
+    );
     this._told.set(element, { tree, at, told });
     return told;
   }
@@ -13989,15 +14052,31 @@ export class HtmlViewNode extends Node {
     if (element && element !== was.element) this._start = element;
     // a `::scroll-marker`'s focus is the marker's (CSS Overflow 5, 7.2),
     // told of its element as its other states are
+    // — and a scroll button's the button's, and while a marker has it its
+    // group is `:focus-within`, each told of its scroller
     const markerChanges: HtmlChange[] = [];
+    const tellFocus = (place: MarkerPlace, on: boolean | null): void => {
+      if (place.kind === 'button') {
+        if (setScrollButtonFocus(place.scroller, place.direction!, on)) {
+          markerChanges.push({
+            type: 'attributes',
+            target: place.scroller,
+            attributeName: '-rx-scroll-buttons',
+          });
+        }
+        return;
+      }
+      if (setScrollMarkerFocus(place.origin, on)) {
+        markerChanges.push(markerChange(place.origin));
+      }
+      if (setScrollMarkerGroupFocus(place.scroller, on !== null)) {
+        markerChanges.push(markerChange(place.scroller));
+      }
+    };
     const wasMarker = markerPlace(was.element);
     const nowMarker = markerPlace(element);
-    if (wasMarker && setScrollMarkerFocus(wasMarker.origin, null)) {
-      markerChanges.push(markerChange(wasMarker.origin));
-    }
-    if (nowMarker && setScrollMarkerFocus(nowMarker.origin, visible)) {
-      markerChanges.push(markerChange(nowMarker.origin));
-    }
+    if (wasMarker) tellFocus(wasMarker, null);
+    if (nowMarker) tellFocus(nowMarker, visible);
     if (markerChanges.length) {
       void Promise.resolve().then(() => this.touchDocument(markerChanges));
     }
@@ -21507,9 +21586,7 @@ export class HtmlViewNode extends Node {
     if (!box || !el) return false;
     if (box.pseudo === 'scroll-button') {
       const direction = SCROLL_BUTTON_OF.get(box);
-      if (!direction || !scrollButtonEnabled(el, direction)) return true;
-      const axis = direction.startsWith('block') ? 'y' : 'x';
-      this.scrollForKey(axis, 'page', direction.endsWith('start') ? -1 : 1, el);
+      if (direction) this.activateScrollButton(el, direction);
       return true;
     }
     const group = box.parent;
@@ -21523,6 +21600,17 @@ export class HtmlViewNode extends Node {
     if (standIn && markerPlace(standIn)?.tabs) return standIn;
     this._start = el;
     return true;
+  }
+
+  /**
+   * A `::scroll-button()` activated, by a click or a key on it where it has
+   * the focus: its element scrolled a page its way, as Page Up and Page Down
+   * do (`scrollForKey`), where it is enabled (CSS Overflow 5, 4).
+   */
+  activateScrollButton(el: Element, direction: string): void {
+    if (!scrollButtonEnabled(el, direction)) return;
+    const axis = direction.startsWith('block') ? 'y' : 'x';
+    this.scrollForKey(axis, 'page', direction.endsWith('start') ? -1 : 1, el);
   }
 
   /**
@@ -26986,6 +27074,21 @@ interface Candidates {
 
 const CANDIDATES = new WeakMap<BoxTree, Candidates>();
 
+/** An element whose `::scroll-marker` is in a group in `tabs` mode is a
+ *  `tabpanel` where nothing gives it another role (CSS Overflow 5,
+ *  3.1.4). */
+function asTabPanel<T extends AccessibleElement | null>(
+  el: Element,
+  told: T,
+): T {
+  if (!told || told.role !== 'generic') return told;
+  const standIn = standInOf(el);
+  const place = standIn ? markerPlace(standIn) : null;
+  return place?.tabs && place.origin === el
+    ? ({ ...told, role: 'tabpanel' } as T)
+    : told;
+}
+
 /** A change of a scroll marker's state, told of its element. */
 function markerChange(el: Element): HtmlChange {
   return { type: 'attributes', target: el, attributeName: '-rx-scroll-marker' };
@@ -26997,8 +27100,17 @@ function withMarkers(
   stops: readonly FocusStop[],
   boxes: readonly Box[],
   markers: readonly { stop: FocusStop; box: Box }[],
+  /** The slides of a group in `tabs` mode that are not active, whose
+   *  content Tab passes over (CSS Overflow 5, 3.1.4). */
+  passed: readonly Element[] = [],
 ): { stops: FocusStop[]; boxes: Box[] } {
-  const outStops = [...stops];
+  const outStops = passed.length
+    ? stops.map((stop) =>
+        stop.tabbable && passed.some((el) => holdsElement(el, stop.element))
+          ? { ...stop, tabbable: false }
+          : stop,
+      )
+    : [...stops];
   const outBoxes = [...boxes];
   for (const { stop, box } of markers) {
     let lo = 0;

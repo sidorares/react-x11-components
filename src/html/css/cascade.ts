@@ -28,9 +28,10 @@ import { hasRandom, itemBase, randomBase, resolveRandoms } from './random.js';
 import type { AnyNode, Element } from 'domhandler';
 
 import { CONTROL_PSEUDOS } from '../control-state.js';
-import { scrollButtonEnabled } from '../scroll-buttons.js';
+import { scrollButtonEnabled, scrollButtonFocus } from '../scroll-buttons.js';
 import {
   scrollMarkerFocus,
+  scrollMarkerGroupFocused,
   scrollMarkerPseudoState,
   scrollMarkerState,
 } from '../scroll-target-group.js';
@@ -1214,7 +1215,7 @@ interface KeptPart {
  *  `::-webkit-slider-runnable-track` are a range's, which only Chrome's and
  *  Safari's names reach, and every page that draws one writes. */
 const PSEUDO_ELEMENT =
-  /::?(before|after|first-letter|first-line)$|::(marker|selection|placeholder|file-selector-button|backdrop|scroll-marker-group|details-content|checkmark|picker-icon|picker\(\s*select\s*\)|column|target-text|spelling-error|grammar-error|-webkit-input-placeholder|-webkit-file-upload-button|-webkit-scrollbar|-webkit-slider-thumb|-webkit-slider-runnable-track)$|::highlight\(\s*((?:\\[0-9a-fA-F]{1,6}[ \t\n\r\f]?|\\[^\n\r\f]|[^\s()\\])+)\s*\)$|::scroll-button\(\s*([a-zA-Z*-]+)\s*\)((?::(?:enabled|disabled))*)$|::scroll-marker((?::(?:target-(?:current|before|after)|focus-visible|focus))*)$/i;
+  /::?(before|after|first-letter|first-line)$|::(marker|selection|placeholder|file-selector-button|backdrop|details-content|checkmark|picker-icon|picker\(\s*select\s*\)|column|target-text|spelling-error|grammar-error|-webkit-input-placeholder|-webkit-file-upload-button|-webkit-scrollbar|-webkit-slider-thumb|-webkit-slider-runnable-track)$|::highlight\(\s*((?:\\[0-9a-fA-F]{1,6}[ \t\n\r\f]?|\\[^\n\r\f]|[^\s()\\])+)\s*\)$|::scroll-button\(\s*([a-zA-Z*-]+)\s*\)((?::(?:enabled|disabled|focus-visible|focus))*)$|::scroll-marker((?::(?:target-(?:current|before|after)|focus-visible|focus))*)$|::scroll-marker-group((?::focus-within)*)$/i;
 
 /**
  * The rules a `::scroll-button()` rule is filed as, by direction: its rule
@@ -1673,6 +1674,18 @@ function splitPseudoElement(rule: StyleRule): {
   // `:target-current` and its kin after a `::scroll-marker` are its state,
   // asked of its element (`scrollMarkerPseudoState`) as
   // `:-rx-scroll-marker(current)`, counted in the rule's specificity
+  // `:focus-within` after a `::scroll-marker-group` is where one of its
+  // markers has the focus, asked of its scroller (`scrollMarkerGroupFocused`)
+  if (m[7] !== undefined) {
+    const within = /focus-within/i.test(m[7]);
+    return {
+      which: 'scroll-marker-group',
+      rule: {
+        ...rule,
+        selector: within ? `${selector}:-rx-scroll-marker-group` : selector,
+      },
+    };
+  }
   if (m[6] !== undefined) {
     const tests = (
       m[6].toLowerCase().match(/current|before|after|focus-visible|focus/g) ??
@@ -1690,7 +1703,9 @@ function splitPseudoElement(rule: StyleRule): {
     if (!buttons) return null;
     // `:enabled` and `:disabled` after it are its state, asked of its
     // element by direction (`scrollButtonRules`)
-    const states = (m[5] ?? '').toLowerCase().match(/enabled|disabled/g);
+    const states = (m[5] ?? '')
+      .toLowerCase()
+      .match(/enabled|disabled|focus-visible|focus/g);
     return {
       which: 'scroll-button',
       rule: { ...rule, selector },
@@ -4842,7 +4857,10 @@ function scanFunctionChanges(
     for (const key of ['a:headingoffset', 'a:headingreset']) {
       note(key, has ? bits : bits | CHANGES_BELOW, has, subject ?? stable);
     }
-  } else if (name === '-rx-scroll-marker') {
+  } else if (
+    name === '-rx-scroll-marker' ||
+    name === '-rx-scroll-marker-group'
+  ) {
     // a `::scroll-marker`'s state, told as a change of this attribute
     // nothing has (`noteScrollMarkers`)
     note('a:-rx-scroll-marker', bits, has, subject, stable, undefined, parent);
@@ -14959,9 +14977,15 @@ const PSEUDOS = {
   // a `::scroll-button()`'s state, by direction (`scrollButtonRules`)
   '-rx-scroll-button': (el: Element, arg?: string | null): boolean => {
     const [direction, state] = (arg ?? '').split(' ');
+    if (state === 'focus') return scrollButtonFocus(el, direction) !== null;
+    if (state === 'focus-visible') {
+      return scrollButtonFocus(el, direction) === true;
+    }
     const enabled = scrollButtonEnabled(el, direction);
     return state === 'enabled' ? enabled : !enabled;
   },
+  // a `::scroll-marker-group` one of whose markers has the focus
+  '-rx-scroll-marker-group': (el: Element) => scrollMarkerGroupFocused(el),
   // a `::scroll-marker`'s state in its group (`splitPseudoElement`)
   '-rx-scroll-marker': (el: Element, arg?: string | null): boolean =>
     arg === 'focus'

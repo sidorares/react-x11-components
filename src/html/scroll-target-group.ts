@@ -95,6 +95,24 @@ export function setScrollMarkerFocus(
   return true;
 }
 
+/** The scroll containers one of whose `::scroll-marker`s has the focus,
+ *  whose `::scroll-marker-group` is `:focus-within` (CSS Overflow 5, 7.2). */
+const GROUP_FOCUS = new WeakSet<Element>();
+
+/** What `::scroll-marker-group:focus-within` reads, of its scroller. */
+export function scrollMarkerGroupFocused(el: Element): boolean {
+  return GROUP_FOCUS.has(el);
+}
+
+/** Say whether one of a scroller's markers has the focus; whether that
+ *  changed anything. */
+export function setScrollMarkerGroupFocus(el: Element, on: boolean): boolean {
+  if (GROUP_FOCUS.has(el) === on) return false;
+  if (on) GROUP_FOCUS.add(el);
+  else GROUP_FOCUS.delete(el);
+  return true;
+}
+
 /** A link of a group, and the element it scrolls to. */
 export interface ScrollMarker {
   marker: Element;

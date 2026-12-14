@@ -33,3 +33,34 @@ export function setScrollButtonsEnabled(el: Element, bits: number): boolean {
   else ENABLED.delete(el);
   return true;
 }
+
+const FOCUSED = new WeakMap<Element, { direction: string; visible: boolean }>();
+
+/** What `::scroll-button():focus` reads: null where the element's button
+ *  for a direction has no focus, and else whether it shows (CSS Overflow
+ *  5, 7.2). */
+export function scrollButtonFocus(
+  el: Element,
+  direction: string,
+): boolean | null {
+  const at = FOCUSED.get(el);
+  return at && at.direction === direction ? at.visible : null;
+}
+
+/** Give an element's button for a direction the focus, or take it; whether
+ *  that changed anything. */
+export function setScrollButtonFocus(
+  el: Element,
+  direction: string,
+  visible: boolean | null,
+): boolean {
+  const at = FOCUSED.get(el);
+  if (visible === null) {
+    if (!at || at.direction !== direction) return false;
+    FOCUSED.delete(el);
+    return true;
+  }
+  if (at && at.direction === direction && at.visible === visible) return false;
+  FOCUSED.set(el, { direction, visible });
+  return true;
+}
