@@ -542,6 +542,7 @@ export class ScriptRunner {
     // from inside the page's op, and a frame's `onload` set after it heard
     // nothing
     this.host.ownWritten = () => {
+      this.engine.call('__writing', [false]);
       setTimeout(() => {
         if (this._disposed) return;
         void this.parsed();

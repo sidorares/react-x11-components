@@ -19404,6 +19404,7 @@ export class DomHost {
     const host = frame && this.takeWrittenFrame?.(doc, frame);
     if (!frame || !host) return null;
     this._writtenRealms.set(doc, host);
+    host.entries?.call('__writing', [true]);
     this._s.realms.add(doc);
     this._framesShown.delete(frame);
     this._s.framesChanged();
