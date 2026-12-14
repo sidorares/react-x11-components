@@ -255,6 +255,12 @@ export type {
   HtmlBatteryStatus,
   HtmlShareData,
 } from './devices.js';
+import type {
+  HtmlDisplay,
+  HtmlDisplayFeature,
+  ViewportSegment,
+} from './display.js';
+export type { HtmlDisplay, HtmlDisplayFeature, ViewportSegment };
 export { parseWindowFeatures } from './popups.js';
 export type {
   HtmlNavigationSource,
@@ -560,6 +566,16 @@ export interface HtmlProps {
    * every machine.
    */
   reducedMotion?: boolean;
+  /**
+   * The screen the document is on, where it folds: its posture, and the
+   * folds or hinges across the viewport (`HtmlDisplay`). `device-posture`,
+   * `horizontal-` and `vertical-viewport-segments`, the
+   * `viewport-segment-*` environment variables, `viewport.segments` and
+   * `navigator.devicePosture` are answered from it, as on a folding phone.
+   * Default: a flat screen of one piece. A frame's document is told none
+   * of it (CSS Viewport Segments 1, 6).
+   */
+  foldingScreen?: HtmlDisplay;
   /**
    * The colour scheme a document that does not say which it is drawn in —
    * `color-scheme: normal`, the initial value — is drawn in: the user
@@ -1735,6 +1751,7 @@ function HtmlDocument(props: InternalHtmlProps): ReactElement {
     domRevision,
     animate,
     reducedMotion,
+    foldingScreen: props.foldingScreen,
     caretBlink,
     caretBlinkMs,
     windowFocused,
@@ -2207,6 +2224,7 @@ export function makeHtmlHandle(
     canvasText: () => nodeRef.current?.canvasText() ?? null,
     foreignRect: (element) => nodeRef.current?.foreignRect(element) ?? null,
     mediaEnvironment: () => nodeRef.current?.mediaEnvironment() ?? '',
+    displayShape: () => nodeRef.current?.displayShape() ?? null,
     scriptsUnblocked: (script?: Element | null) =>
       nodeRef.current?.scriptsUnblocked(script ?? null) ?? Promise.resolve(),
     beforeUnload: () => nodeRef.current?.unloadCheck?.() ?? true,

@@ -30,7 +30,8 @@
 //   test's fake devices answer. `get_computed_role` and `get_computed_label`
 //   name the element by its path from the document and are answered by the
 //   handle's `accessibility()`, what `<Html>` tells an assistive technology.
-//   `set_device_posture` emulates a folded screen for `devices.posture`.
+//   `set_device_posture` and `set_display_features` emulate a folding
+//   screen through `foldingScreen`.
 //   A video's Picture-in-Picture window opens, 400 pixels wide at its aspect.
 //   `get_all_cookies` and `get_named_cookie` answer from the test's jar,
 //   as WebDriver serializes a cookie; `create_window` opens a window at
@@ -108,6 +109,8 @@ import type {
   HtmlHandle,
   HtmlNotifications,
   HtmlPermissionState,
+  HtmlDisplay,
+  HtmlDisplayFeature,
   HtmlPopup,
   HtmlNavigationSource,
   HtmlPopups,
@@ -300,6 +303,10 @@ interface Current {
    *  machine's (`clear_device_posture`), and what hears it move. */
   posture: 'continuous' | 'folded' | null;
   deviceWatchers: Set<(what: 'posture' | 'battery') => void>;
+  /** The folds `set_display_features` emulates across the viewport, and
+   *  what hears them and the posture move: the main window's `foldingScreen`. */
+  features: HtmlDisplayFeature[];
+  displayWatchers: Set<() => void>;
 }
 
 /**
@@ -651,6 +658,20 @@ function Tab(props: {
 }): React.ReactElement | null {
   const handleOf = useHtmlHandle();
   const { network, page, main, popup } = props;
+  // a folding screen, as `set_device_posture` and `set_display_features`
+  // emulate one: the main window's alone
+  const [display, setDisplay] = useState<HtmlDisplay | undefined>(undefined);
+  useEffect(() => {
+    if (!main) return;
+    const watch = (): void =>
+      setDisplay(
+        page.posture || page.features.length
+          ? { posture: page.posture ?? 'continuous', features: page.features }
+          : undefined,
+      );
+    page.displayWatchers.add(watch);
+    return () => void page.displayWatchers.delete(watch);
+  }, [main, page]);
   // a tab a page opened with no opener is a top-level window of its own,
   // with its own session storage; a popup's is its opener's, copied
   const [storage] = useState(() =>
@@ -913,8 +934,8 @@ function Tab(props: {
         close: () => {},
       },
       // a screen that does not fold, until `set_device_posture` emulates one
+      // through `display`
       devices: {
-        posture: () => page.posture ?? 'continuous',
         watch: (listener) => {
           page.deviceWatchers.add(listener);
           return () => page.deviceWatchers.delete(listener);
@@ -1011,6 +1032,7 @@ function Tab(props: {
       contentType: doc.contentType,
       charset: doc.charset,
       partial: false,
+      ...(main && display && { foldingScreen: display }),
       baseUrl: at,
       // a browser's own defaults, as `wpt.tsx` has them: `medium` is 16px
       // and the default face a serif one. Left to the palette, a document
@@ -1303,7 +1325,28 @@ async function driver(what: string, body: string | null): Promise<string> {
     // a driver is across a socket, and a page's next microtask is before it
     await wait(0);
     current.posture = posture;
-    for (const listener of current.deviceWatchers) listener('posture');
+    for (const listener of current.displayWatchers) listener();
+    return '{}';
+  }
+  if (what === 'display') {
+    const { features } = JSON.parse(body ?? '{}') as { features?: unknown };
+    if (!current) throw new Error('no document');
+    if (!Array.isArray(features)) throw new Error('invalid argument');
+    const read: HtmlDisplayFeature[] = [];
+    for (const f of features as Record<string, unknown>[]) {
+      const orientation = f?.orientation;
+      if (orientation !== 'vertical' && orientation !== 'horizontal') {
+        throw new Error('invalid argument');
+      }
+      read.push({
+        orientation,
+        offset: Number(f.offset) || 0,
+        maskLength: Number(f.maskLength) || 0,
+      });
+    }
+    await wait(0);
+    current.features = read;
+    for (const listener of current.displayWatchers) listener();
     return '{}';
   }
   if (what === 'permission') {
@@ -1769,6 +1812,8 @@ async function render(
     storage: testStorage(),
     posture: null,
     deviceWatchers: new Set(),
+    features: [],
+    displayWatchers: new Set(),
   };
   current = page;
   let doc;
@@ -2028,6 +2073,8 @@ async function runTestharness(test: string, source: string): Promise<Outcome> {
     storage: testStorage(),
     posture: null,
     deviceWatchers: new Set(),
+    features: [],
+    displayWatchers: new Set(),
   };
   current = page;
   let doc;

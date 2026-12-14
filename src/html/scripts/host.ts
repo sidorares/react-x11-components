@@ -1309,6 +1309,10 @@ export interface HandleInternals {
   /** What the document's media queries are answered from, as a key that
    *  moves where an answer may (`HtmlViewNode.mediaEnvironment`). */
   mediaEnvironment(): string;
+  /** The display's shape over the viewport (`HtmlViewNode.displayShape`):
+   *  what `viewport.segments` and `navigator.devicePosture` read where a
+   *  host says the screen folds. Null for a flat screen of one piece. */
+  displayShape?(): import('../display.js').DisplayShape | null;
   /** Whether an element is drawn where the viewport is — fixed to it, or
    *  in a box that is — so that no scroll of the pane around the document
    *  moves it (`HtmlViewNode.atViewport`). */
@@ -6361,8 +6365,27 @@ export class DomHost {
   private _signalSlots: Element[] = [];
   private _selectionSeen = '';
 
+  /** The screen's posture: the devices seam's, else what `<Html foldingScreen>`
+   *  says, else continuous (Device Posture API, 2). */
+  private _posture(): 'continuous' | 'folded' {
+    const told =
+      this._seams.devices?.posture?.() ??
+      this._seams.handle.displayShape?.()?.posture;
+    if (this._postureSeen === null) this._postureSeen = told ?? 'continuous';
+    return told === 'folded' ? 'folded' : 'continuous';
+  }
+  /** The posture the page was last told of, null before it asked. */
+  private _postureSeen: 'continuous' | 'folded' | null = null;
+
   renderingMoved(): void {
-    if (this._disposed || !this.entries || this._viewportsWoken) return;
+    if (this._disposed || !this.entries) return;
+    // a posture `<Html foldingScreen>` moved, which no seam's watcher tells,
+    // and which a paint is the first to show
+    if (this._postureSeen !== null && this._posture() !== this._postureSeen) {
+      this._postureSeen = this._posture();
+      this.entries.call('__devicePosture', null);
+    }
+    if (this._viewportsWoken) return;
     // a focus whose element lost what took it, which the next rendering
     // update fixes up (`focusFixup`)
     // and so is one told that nothing took, whose element is no focusable
@@ -22094,7 +22117,14 @@ export class DomHost {
     const devices = this._seams.devices;
     switch (what) {
       case 'posture':
-        return JSON.stringify(devices?.posture?.() ?? 'continuous');
+        return JSON.stringify(this._posture());
+      case 'segments': {
+        // the top-level document's alone, and only where a fold cuts it
+        const shape = this._seams.handle.displayShape?.() ?? null;
+        return shape && shape.segments.length > 1
+          ? JSON.stringify(shape.segments)
+          : null;
+      }
       case 'battery': {
         const status = devices?.battery?.() ?? null;
         return status ? JSON.stringify(status) : null;

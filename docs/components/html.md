@@ -5367,7 +5367,11 @@ has it (`navigator-apis.ts`), until a host's `scripts.devices` says more.
 - `navigator.install()` (Web Install, tentative): every check, then aborted, since nothing here installs a web app.
 - `window.viewport` (CSS Viewport 1): one segment, the viewport, and null in a frame.
 
-The `device-posture` media feature answers `continuous` and the viewport segment features 1, whatever `devices.posture` says: a host's posture reaches the script interface and not the cascade yet, and nor does an emulated fold.
+A folding screen is `foldingScreen` (`HtmlDisplay`): its `posture`, and the `features` across the viewport, each a fold or hinge `vertical` or `horizontal` at an `offset` with a `maskLength`, in CSS pixels.
+`device-posture`, `horizontal-` and `vertical-viewport-segments` (in any of their forms), the `viewport-segment-*` environment variables, `viewport.segments` and `navigator.devicePosture` are all answered from it, and each follows it as it changes: a list hears `change`, and the posture its own.
+A feature that does not lie wholly inside the viewport cuts nothing, and a frame's document is told none of it (CSS Viewport Segments 1, 6).
+Where `devices.posture` answers, the posture is its, ahead of `foldingScreen`'s.
+Absent, the screen is flat and of one piece.
 `battery`, `keyboard-map`, `web-share` and `web-app-installation` are Permissions Policy features, so a frame of another origin has none of them without an `allow`.
 
 ### Picture-in-Picture

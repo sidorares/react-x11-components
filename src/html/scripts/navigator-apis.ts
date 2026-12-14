@@ -803,8 +803,9 @@ export function installNavigatorApis(
   // --- CSS Viewport ----------------------------------------------------------
 
   /** `window.viewport` (CSS Viewport 1, 3): a display with no fold or hinge
-   *  has one segment, the viewport whole; a frame's document is told
-   *  nothing of the display, which is null. */
+   *  has one segment, the viewport whole, and one a host says folds the
+   *  segments its folds cut the viewport into (`<Html foldingScreen>`); a frame's
+   *  document is told nothing of the display, which is null. */
   class Viewport {
     constructor() {
       illegal();
@@ -813,11 +814,24 @@ export function installNavigatorApis(
       const s = slot(this, 'viewport');
       const size = s.size();
       if (!size) return null;
-      // the same frozen array while the viewport keeps its size
-      if (!s.last || s.width !== size.width || s.height !== size.height) {
-        s.width = size.width;
-        s.height = size.height;
-        s.last = freeze([new DOMRect(0, 0, size.width, size.height)]);
+      const raw = call('navigatorApi', 'segments');
+      const told = typeof raw === 'string' ? parse(raw) : null;
+      const key = `${size.width} ${size.height} ${raw ?? ''}`;
+      // the same frozen array while the segments stay as they are
+      if (!s.last || s.key !== key) {
+        s.key = key;
+        const rects: Any[] = Array.isArray(told)
+          ? told.map(
+              (r: Any) =>
+                new DOMRect(
+                  Number(r.x),
+                  Number(r.y),
+                  Number(r.width),
+                  Number(r.height),
+                ),
+            )
+          : [new DOMRect(0, 0, size.width, size.height)];
+        s.last = freeze(rects);
       }
       return s.last;
     }
@@ -1226,8 +1240,7 @@ export function installNavigatorApis(
         kind: 'viewport',
         size,
         last: null,
-        width: 0,
-        height: 0,
+        key: '',
       });
       return made;
     },
