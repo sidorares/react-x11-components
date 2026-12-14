@@ -30,7 +30,11 @@ import {
 import type { AnyNode, ChildNode, Element, ParentNode } from './dom.js';
 import { formOwner, isDisabled, isFormAssociated, rootOf } from './form.js';
 import { readingFlowContainer } from './reading.js';
-import { markerPlace } from './marker-stand-ins.js';
+import {
+  aheadOfScroller,
+  markerPlace,
+  standInIndex,
+} from './marker-stand-ins.js';
 
 /**
  * A place in the flat tree no element stands at: before `next` among what
@@ -607,7 +611,7 @@ export function precedes(a: Element, b: ChildNode): boolean {
   // scroller itself (CSS Overflow 5, 7.3), which is around it
   const before = (m: unknown, s: unknown): boolean => {
     const place = markerPlace(m);
-    return !!place && !place.after && place.scroller === s;
+    return !!place && aheadOfScroller(place) && place.scroller === s;
   };
   if (before(a, b)) return true;
   if (before(b, a)) return false;
@@ -630,6 +634,5 @@ export function precedes(a: Element, b: ChildNode): boolean {
  *  (`marker-stand-ins.ts`). */
 function siblingIndex(siblings: readonly ChildNode[], node: ChildNode): number {
   const place = markerPlace(node);
-  if (!place) return siblings.indexOf(node);
-  return place.after ? siblings.length + place.index : place.index - 1e9;
+  return place ? standInIndex(place, siblings) : siblings.indexOf(node);
 }

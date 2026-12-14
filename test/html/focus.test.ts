@@ -1447,7 +1447,15 @@ metric(
       animate: false,
     });
     const at = markerAware(el, focused);
-    assert.deepStrictEqual(await tabs(5, at), ['before', 'a', 'in', 'm0', 'b']);
+    // the link in the second slide, which is not active, is passed over
+    assert.deepStrictEqual(await tabs(5, at), [
+      'before',
+      'a',
+      'm0',
+      'b',
+      'after',
+    ]);
+    await tabs(1, at, true);
     await tabs(1, at, true);
     assert.strictEqual(at(), 'm0');
     await act(async () => {
@@ -1464,14 +1472,15 @@ metric(
     await act();
     assert.strictEqual(at(), 'm0');
     assert.strictEqual(carouselScroll(el), 0);
-    // and the stop Tab reaches moves with the active marker
+    // and the stop Tab reaches moves with the active marker, and Tab goes
+    // from it into its slide, the scope it owns (3.1.4)
     await act(async () => {
       await userEvent.key(XK_RIGHT);
     });
     await act();
     await act();
-    assert.deepStrictEqual(await tabs(2, at), ['b', 'after']);
-    assert.deepStrictEqual(await tabs(2, at, true), ['b', 'm1']);
+    assert.deepStrictEqual(await tabs(2, at), ['in', 'b']);
+    assert.deepStrictEqual(await tabs(3, at, true), ['in', 'm1', 'a']);
   },
 );
 
@@ -1547,5 +1556,106 @@ metric(
     await act();
     assert.strictEqual(carouselScroll(el), 200);
     assert.strictEqual(at(), 'm2');
+  },
+);
+
+/** The style of each box made for `pseudo`, in the tree's order. */
+function pseudoStyles(
+  el: HtmlViewNode,
+  pseudo: string,
+): { backgroundColor: string; outlineWidth: number; outlineStyle: string }[] {
+  type Laid = {
+    pseudo?: string;
+    style: {
+      backgroundColor: string;
+      outlineWidth: number;
+      outlineStyle: string;
+    };
+    children: Laid[];
+  };
+  const out: Laid['style'][] = [];
+  const walk = (box: Laid): void => {
+    if (box.pseudo === pseudo) out.push(box.style);
+    for (const child of box.children) walk(child);
+  };
+  walk((el as unknown as { _tree: { root: Laid } })._tree.root);
+  return out;
+}
+
+metric(
+  'a slide of a group in tabs mode is a tabpanel, and the group is :focus-within while one of its markers has the focus',
+  async () => {
+    // CSS Overflow 5, 3.1.4 and 7.2
+    const { el, focused } = await renderBetween(
+      markerCarousel('after tabs').replace(
+        '</style>',
+        '#c::scroll-marker-group:focus-within{background-color:rgb(0,128,0)}</style>',
+      ),
+      { animate: false },
+    );
+    const slide = findById(el.document, 'c')!.children.find(
+      (c) => (c as DocElement).name === 'div',
+    ) as DocElement;
+    assert.strictEqual(el.accessibility(slide)?.role, 'tabpanel');
+    const at = markerAware(el, focused);
+    const group = () => pseudoStyles(el, 'scroll-marker-group')[0];
+    assert.notStrictEqual(group().backgroundColor, '#008000');
+    await tabs(3, at);
+    assert.strictEqual(at(), 'm0');
+    await act();
+    await act();
+    assert.strictEqual(group().backgroundColor, '#008000');
+    await tabs(1, at);
+    await act();
+    await act();
+    assert.notStrictEqual(group().backgroundColor, '#008000');
+  },
+);
+
+metric(
+  'an enabled ::scroll-button() is a Tab stop before its scroller, Enter scrolls a page its way, and a disabled one takes no focus',
+  async () => {
+    // CSS Overflow 5, 4 and 7.3: the buttons come before the scroller
+    // itself, a disabled one is no focusable area (WPT's
+    // scroll-button-disabled-no-focus)
+    const { el, focused } = await renderBetween(
+      markerCarousel('after').replace(
+        '</style>',
+        '#c::scroll-button(*){content:"";display:block;width:10px;height:10px}' +
+          '#c::scroll-button(*):focus{outline:3px solid rgb(0,0,255)}</style>',
+      ),
+      { animate: false },
+    );
+    const at = (): string | undefined => {
+      const place = markerPlace(el.focusedElement);
+      if (place?.kind === 'button') return place.direction;
+      return markerAware(el, focused)();
+    };
+    // at the start, only inline-end can scroll
+    assert.deepStrictEqual(await tabs(4, at), [
+      'before',
+      'a',
+      'inline-end',
+      'in',
+    ]);
+    await tabs(1, at, true);
+    assert.strictEqual(at(), 'inline-end');
+    await act();
+    await act();
+    assert.deepStrictEqual(
+      pseudoStyles(el, 'scroll-button').map((s) =>
+        s.outlineStyle === 'none' ? 0 : s.outlineWidth,
+      ),
+      [0, 0, 3, 0],
+      'the focused button has its :focus outline',
+    );
+    await act(async () => {
+      await userEvent.key(XK_RETURN);
+    });
+    await act();
+    await act();
+    assert.strictEqual(carouselScroll(el), 87.5);
+    // and now inline-start can scroll back, and is a stop before it
+    assert.deepStrictEqual(await tabs(1, at, true), ['inline-start']);
   },
 );

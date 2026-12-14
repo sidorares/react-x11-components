@@ -296,6 +296,14 @@ export function useFocusStops(options: StopsOptions): Stops {
     // an arrow key moves the focus to the marker before or after it in its
     // group and activates that (CSS Overflow 5, 3.1.4 and 3.1.5)
     const marker = markerPlace(el);
+    // a `::scroll-button()`: Enter and Space scroll a page its way (4)
+    if (node && marker?.kind === 'button') {
+      if (enter || space) {
+        node.activateScrollButton(marker.scroller, marker.direction!);
+        ev.preventDefault();
+      }
+      return;
+    }
     if (node && marker) {
       if (enter || space) {
         node.activateMarker(marker.origin, marker.scroller);
@@ -310,7 +318,10 @@ export function useFocusStops(options: StopsOptions): Stops {
             : 0;
       if (!marker.tabs || !step) return;
       const group = order
-        .filter((s) => markerPlace(s.element)?.scroller === marker.scroller)
+        .filter((s) => {
+          const place = markerPlace(s.element);
+          return place?.kind === 'marker' && place.scroller === marker.scroller;
+        })
         .sort(
           (a, b) =>
             markerPlace(a.element)!.index - markerPlace(b.element)!.index,
