@@ -147,6 +147,7 @@ import {
   placed3d,
   depth3d,
   threeDParent,
+  preserves3d,
   threeDRoot,
   fragmentMatrix,
   containsOutOfFlow,
@@ -3586,6 +3587,26 @@ function paintProjected(
 ): void {
   const opacity = opacityOf(box);
   if (opacity <= 0) return;
+  // a box that draws nothing of its own and holds one box drawn through a
+  // matrix is drawn as that box through the two, as one resample: drawn on
+  // a surface and that drawn through its projection, a box turned in a box
+  // turned in a box came out three resamples soft, and its view
+  // transition's image, drawn through the same matrix once, sharp (WPT's
+  // css-view-transitions/new-content-flat-transform-ancestor)
+  const sole = soleTransformedChild(box);
+  if (sole) {
+    if (options.lifted?.has(sole) || options.captured?.has(sole)) return;
+    const inner = placedMatrix(sole)!;
+    const left = sole.x + options.originX;
+    const top = sole.y + options.originY;
+    const moved = projectionMoved(
+      projectionOf(inner),
+      options.originX + Math.round(left) - left,
+      options.originY + Math.round(top) - top,
+    );
+    paintProjected(ctx, sole, options, projectionTimes(through, moved));
+    return;
+  }
   if (
     !options.surface ||
     !ctx.drawImage ||
@@ -3724,6 +3745,61 @@ function paintProjected(
   } finally {
     ctx.restore();
   }
+}
+
+/**
+ * The one child of a box drawn through a projection, where the box draws
+ * nothing of its own over it and leaves it as it is — no fade, filter,
+ * mask, clip, blend, shadow, outline or 3D context of its own — and the
+ * child is drawn through a matrix itself (`paintProjected`); null for any
+ * other box.
+ */
+function soleTransformedChild(box: Box): Box | null {
+  if (box.children.length !== 1) return null;
+  const child = box.children[0];
+  const style = box.style;
+  if (
+    style.opacity !== 1 ||
+    style.filter !== null ||
+    style.backdropFilter !== null ||
+    style.clipPath !== null ||
+    style.boxShadow !== null ||
+    style.mixBlendMode !== 'normal' ||
+    (style.outlineStyle !== 'none' && style.outlineWidth > 0) ||
+    masked(style) ||
+    clipsOverflow(box) ||
+    drawsOwn(box) ||
+    box.kind === 'replaced' ||
+    box.marker ||
+    (box.lines?.length ?? 0) > 0 ||
+    preserves3d(box) ||
+    preserves3d(child) ||
+    !hasRect(child) ||
+    !placedMatrix(child)
+  ) {
+    return null;
+  }
+  return child;
+}
+
+/** A matrix of the plane as the projection it is. */
+function projectionOf(m: Placed): Projection {
+  return m.length === 9 ? m : [m[0], m[2], m[4], m[1], m[3], m[5], 0, 0, 1];
+}
+
+/** `a` after `b`, as projections. */
+function projectionTimes(a: Projection, b: Projection): Projection {
+  return [
+    a[0] * b[0] + a[1] * b[3] + a[2] * b[6],
+    a[0] * b[1] + a[1] * b[4] + a[2] * b[7],
+    a[0] * b[2] + a[1] * b[5] + a[2] * b[8],
+    a[3] * b[0] + a[4] * b[3] + a[5] * b[6],
+    a[3] * b[1] + a[4] * b[4] + a[5] * b[7],
+    a[3] * b[2] + a[4] * b[5] + a[5] * b[8],
+    a[6] * b[0] + a[7] * b[3] + a[8] * b[6],
+    a[6] * b[1] + a[7] * b[4] + a[8] * b[7],
+    a[6] * b[2] + a[7] * b[5] + a[8] * b[8],
+  ];
 }
 
 /** How far a tile's matrix may put a point of the surface from where the
