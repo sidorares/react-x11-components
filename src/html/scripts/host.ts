@@ -543,7 +543,7 @@ import type {
   HtmlShownNotification,
 } from '../notifications.js';
 import type { HtmlWakeLock } from '../wake-lock.js';
-import type { HtmlDevices } from '../devices.js';
+import type { HtmlDevices, HtmlSensorType } from '../devices.js';
 import type { HtmlPictureInPicture } from '../picture-in-picture.js';
 import * as ntk from 'react-x11/ntk';
 import { decodeGif } from '../gif.js';
@@ -7238,6 +7238,8 @@ export class DomHost {
     this._shown.clear();
     this._unwatchPermissions?.();
     this._unwatchDevices?.();
+    for (const watch of this._sensorWatches.values()) watch.stop();
+    this._sensorWatches.clear();
     this._unwatchPip?.();
     if (this._pipOpen) {
       this._pipOpen = false;
@@ -15219,6 +15221,14 @@ export class DomHost {
     ],
     // whether this document, or a document of this realm's a page names,
     // may use a policy-controlled feature (`_featureAllowed`)
+    // a device's sensors (`sensors.ts`): what one is, the watch the realm
+    // holds on it, and whether its readings may reach the document now
+    [
+      'sensor',
+      function (op, a, b, c, d) {
+        return this._sensor(text(a), b, c, d);
+      },
+    ],
     [
       'featureAllowed',
       function (op, a, b, c, d) {
@@ -21905,6 +21915,80 @@ export class DomHost {
    * `permissions` has nobody to ask, so what it handed a seam for has that
    * seam's answer, and anything else has been refused.
    */
+  /** The watches the realm's platform sensors hold on the host's
+   *  sensors, by the realm's number for each. */
+  private readonly _sensorWatches = new Map<
+    number,
+    { frequency(hz: number): void; stop(): void }
+  >();
+  private _sensor(
+    what: string,
+    a: Primitive,
+    b: Primitive,
+    c: Primitive,
+  ): Primitive {
+    const sensors = this._seams.devices?.sensors;
+    switch (what) {
+      case 'info': {
+        const source = sensors?.source(text(a) as HtmlSensorType) ?? null;
+        return source ? JSON.stringify(source) : null;
+      }
+      case 'watch': {
+        const id = Number(c);
+        if (!sensors) return null;
+        this._sensorWatches.get(id)?.stop();
+        const watch = sensors.watch(
+          text(a) as HtmlSensorType,
+          Number(b) || 0,
+          (reading, time) => {
+            // the host may answer at once, from inside the op that asked:
+            // the page is entered after it
+            void Promise.resolve().then(() => {
+              if (this._disposed || !this._sensorWatches.has(id)) return;
+              this.entries?.call('__sensor', { id, reading, time });
+            });
+          },
+        );
+        this._sensorWatches.set(id, watch);
+        return null;
+      }
+      case 'frequency':
+        this._sensorWatches.get(Number(a))?.frequency(Number(b) || 0);
+        return null;
+      case 'stop': {
+        const id = Number(a);
+        this._sensorWatches.get(id)?.stop();
+        this._sensorWatches.delete(id);
+        return null;
+      }
+      case 'exposing':
+        return this._sensorsExposed();
+    }
+    return null;
+  }
+
+  /** Whether readings may reach this document as far as focus goes
+   *  (Generic Sensor, "can expose sensor readings"): the focus of its
+   *  top-level traversable is in a document of its origin-domain. Whether it
+   *  is visible is the realm's to say. */
+  private _sensorsExposed(): boolean {
+    let top: Document = this.document;
+    for (let at = this._frameParent(top); at; at = this._frameParent(at)) {
+      top = at;
+    }
+    // the focused document, where it is still one of this page's frames: a
+    // frame that held the focus and was taken out leaves it at the top
+    let focused = this._s.focused ?? top;
+    let up: Document = focused;
+    for (let at = this._frameParent(up); at; at = this._frameParent(at)) {
+      up = at;
+    }
+    if (up !== top) focused = top;
+    const host = this._realmOf(focused);
+    if (!host || host._disposed) return false;
+    return host === this || this.sameOriginDomainWith(host);
+  }
+
   private _permissionState(name: string): HtmlPermissionState {
     const seams = this._seams;
     const origin = this._origin();

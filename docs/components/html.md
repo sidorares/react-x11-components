@@ -5396,6 +5396,16 @@ Its document is in its opener's mode, and `enter` is told after the request reso
 The window and its opener share the user's activation either way, its `resizeTo()` and `resizeBy()` need it, it shows nothing fullscreen, and it closes as its opener's document goes and as its own does.
 A node a script appends from the opener's document into it is not yet taken out of the opener's.
 
+### Sensors
+
+`Accelerometer`, `LinearAccelerationSensor`, `GravitySensor`, `Gyroscope`, `Magnetometer`, `UncalibratedMagnetometer`, `AbsoluteOrientationSensor`, `RelativeOrientationSensor` and `AmbientLightSensor` (the Generic Sensor API and its concrete sensors) read what `devices.sensors` hands them (`HtmlSensors`): what each sensor is, and a watch at a sampling frequency whose readings come with the time they were taken.
+With none, a sensor's `start()` fires `error` with a `NotReadableError` once its permissions and its policy features let it through, `NotAllowedError` where they do not, and a sensor is never handed a reading nobody took.
+A sensor's policy features are checked as it is made, a `SecurityError` where one is not allowed, and an orientation sensor needs `accelerometer` and `gyroscope`, and `magnetometer` too where it is absolute.
+The sensors of a type in a realm share one platform sensor: the host is asked for the greatest frequency any of them asks, held between what the sensor takes and 60 hertz, and a reading is every one's at once, with one timestamp.
+A reading is rounded as the specifications round for privacy: motion to 0.1 metres per second squared, rotation to 0.1 degrees a second, a magnetometer to 0.1 microtesla, an orientation's Euler angles to 0.1 degrees before its quaternion is made, and ambient light to the nearest 50 lux, told only where it moved by 25 since the last taken.
+A reading is held back from a document that is hidden, or whose top-level traversable's focus is in a document of another origin, and told, with the time it was taken, once it may be.
+A reading in the `screen` reference frame is not turned to the screen yet, since `screen.orientation` here is never turned.
+
 ### Hardware there is none of
 
 What a page asks of hardware this engine has none of answers that there is
