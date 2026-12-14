@@ -12347,7 +12347,7 @@ and under what is painted after it, a box positioned over its edge among it.
 A container in a positioned box that is no stacking context is painted with
 that box, and its bars with it, over the box's flow.
 
-**Scroll markers are built in phases: so far their boxes, where they go, and the buttons' boxes** (CSS
+**Scroll markers are built in phases: so far their boxes, where they go, which is active, and the buttons' boxes** (CSS
 Overflow 5, 3). A scroll container whose `scroll-marker-group` says `before`
 or `after` has a `::scroll-marker-group` box, its sibling before or after it,
 styled by the rules for it, made whether or not one reaches it, and
@@ -12374,10 +12374,20 @@ Blink makes them whether or not the element scrolls, and so does this. A button 
 that can scroll its way from where it is, by its writing mode and direction,
 and `:disabled` otherwise: the view works that out after each layout and
 each scroll, and tells a change as one of `-rx-scroll-buttons`, an attribute
-nothing has, which a rule naming the state reads. What a press on a button
-does, `:target-current` on the `::scroll-marker` of what is scrolled to and a marker's press
-scrolling to its element are later phases, as is text `content`, such as a
-`counter()` or an `attr()`.
+nothing has, which a rule naming the state reads.
+`scroll-marker-group` takes a mode after its side, `links` or `tabs`, as
+Chrome and WPT's scroll-markers-invalid.tentative have it: `links after`
+and `tabs` alone are refused, though the draft's `||` would take them, and
+it computes with the mode said, `after links` for `after`.
+A `::scroll-marker` is `:target-current`, `:target-before` or
+`:target-after` by where its element is in the group's order, worked out as
+a group of links is (below), with each slide its marker's target; the state
+is the marker's, kept apart from its element's own, so a slide that is an
+`<a>` in a group of links has both.
+What a press on a button does, a marker's press scrolling to its element,
+and the focus each mode gives the markers (all of them tab stops in `links`
+mode, the active one alone in `tabs` mode, the arrow keys between them) are
+later phases, as is text `content`, such as a `counter()` or an `attr()`.
 
 **A scroll marker group of links lights the one scrolled to** (CSS Overflow
 5, 3.1.2 and 3.1.7):

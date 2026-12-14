@@ -52,6 +52,27 @@ export function setScrollMarkerState(
   return true;
 }
 
+/** Each `::scroll-marker`'s state, by its element: apart from the
+ *  element's own, since an `<a>` in a carousel's item can be a link marker
+ *  of a group and the item's marker both. */
+const PSEUDO_STATES = new WeakMap<Element, ScrollMarkerState>();
+
+/** What `::scroll-marker:target-current` and its kin read. */
+export function scrollMarkerPseudoState(el: Element): ScrollMarkerState | null {
+  return PSEUDO_STATES.get(el) ?? null;
+}
+
+/** Set a `::scroll-marker`'s state; whether that changed anything. */
+export function setScrollMarkerPseudoState(
+  el: Element,
+  state: ScrollMarkerState | null,
+): boolean {
+  if ((PSEUDO_STATES.get(el) ?? null) === state) return false;
+  if (state) PSEUDO_STATES.set(el, state);
+  else PSEUDO_STATES.delete(el);
+  return true;
+}
+
 /** A link of a group, and the element it scrolls to. */
 export interface ScrollMarker {
   marker: Element;

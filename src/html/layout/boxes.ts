@@ -1137,6 +1137,34 @@ const MARKER_GROUPS = new WeakMap<Box, Box>();
  *  document has: what keeps `insideMarkerScroller` from walking up. */
 let markerGroupsMade = false;
 
+/**
+ * The `::scroll-marker-group`s of a tree, each with the elements whose
+ * `::scroll-marker` it holds, in its order: the groups of a carousel whose
+ * active marker the element view works out (`noteScrollMarkers`). None
+ * where no build has made one.
+ */
+export function scrollMarkerGroupsIn(root: Box): Element[][] {
+  if (!markerGroupsMade) return [];
+  const out: Element[][] = [];
+  const walk = (box: Box): void => {
+    for (const child of box.children) {
+      if (child.pseudo === 'scroll-marker-group') {
+        const markers: Element[] = [];
+        for (const marker of child.children) {
+          const el =
+            marker.pseudo === 'scroll-marker'
+              ? GENERATED_FROM.get(marker)
+              : null;
+          if (el) markers.push(el);
+        }
+        if (markers.length) out.push(markers);
+      } else walk(child);
+    }
+  };
+  walk(root);
+  return out;
+}
+
 /** Whether `el` is in a scroll container that has a `::scroll-marker-group`
  *  (`MARKER_GROUPS`), as a build of it would leave the group's markers as
  *  they were. */
@@ -6043,7 +6071,7 @@ class Builder {
     box: Box,
     into: Box,
   ): void {
-    const side = style.passive['scroll-marker-group'];
+    const side = style.passive['scroll-marker-group']?.split(' ')[0];
     if (side !== 'before' && side !== 'after') return;
     if (style.overflowX === 'visible' && style.overflowY === 'visible') return;
     const cascade = this._options.cascade;
