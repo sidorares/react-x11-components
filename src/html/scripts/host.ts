@@ -3972,6 +3972,12 @@ export class DomShared {
    *  a paint of any realm's view may move what they measure through the
    *  frames, so each other is asked to look again (`othersPainted`). */
   readonly observing = new Set<DomHost>();
+  /** The hosts whose realms gave a node a scoped registry (`ceScoped`):
+   *  what is connected in a document of the group, by any realm, is noted
+   *  for each, since a registry of one realm is associated with a document
+   *  another realm put one of its nodes in (HTML 4.13.4) — a popup's,
+   *  whose shadow root a registry of its opener's was given. */
+  readonly scopedHosts = new Set<DomHost>();
   /** The changes made to each drawn frame's document since its `<Html>`
    *  was last told. */
   readonly changes = new Map<Document, HtmlChange[]>();
@@ -4245,6 +4251,15 @@ export class DomHost {
    *  set). Null until the page gives a node a scoped registry
    *  (`ceScoped`), so a page that never does pays nothing for it. */
   private _scoped: Primitive[][] | null = null;
+  /** A node connected in `doc`, noted for each realm of the group whose
+   *  scoped registries may be associated with it (`DomShared.scopedHosts`),
+   *  in that realm's own ids. */
+  private _noteScoped(node: AnyNode, doc: AnyNode): void {
+    for (const host of this._s.scopedHosts) {
+      if (host._disposed || !host._scoped) continue;
+      host._scoped.push(['s', host.idOf(node), host.idOf(doc)]);
+    }
+  }
   /** The `<template>`s' contents (`content`), whose node document is an
    *  inert one in a browser: nothing in them is a custom element, and a
    *  copy of them none either, until it is put in the document. */
@@ -5871,7 +5886,8 @@ export class DomHost {
         this._slotsMoved(parent, { type: 'childList' } as HtmlChange);
       }
     }
-    const fresh = this._custom || this._scoped ? new Set<AnyNode>(list) : null;
+    const fresh =
+      this._custom || this._s.scopedHosts.size ? new Set<AnyNode>(list) : null;
     let body = false;
     let next = 0;
     // what the parser put in a selectedcontent in place of what it held,
@@ -5921,7 +5937,7 @@ export class DomHost {
         while (above instanceof ShadowRoot) above = above.host;
         if (!fresh.has(above)) {
           if (this._custom) this._customLog('c', node);
-          this._scoped?.push(['s', this.idOf(node), this.idOf(this.document)]);
+          this._noteScoped(node, this.document);
         }
       }
     }
@@ -7258,6 +7274,7 @@ export class DomHost {
   dispose(): void {
     this._disposed = true;
     this._s.observing.delete(this);
+    this._s.scopedHosts.delete(this);
     // a preload nothing took goes with its document
     for (const made of this._preloads.values()) {
       made.then(release, () => {});
@@ -9720,6 +9737,7 @@ export class DomHost {
       'ceScoped',
       function (op, a, b, c, d) {
         this._scoped ??= [];
+        this._s.scopedHosts.add(this);
         return null;
       },
     ],
@@ -16409,7 +16427,7 @@ export class DomHost {
     // a custom element is connected, and disconnected, in any document
     // (DOM 4.2.3, "insert", and 4.2.3, "remove"): a frame's, or one a page
     // made, as much as this one
-    if (this._custom || this._scoped) {
+    if (this._custom || this._s.scopedHosts.size) {
       const root = shadowIncludingRoot(parent);
       if (this._isDocument(root)) {
         if (this._custom && this._moving) {
@@ -16418,11 +16436,7 @@ export class DomHost {
           for (const node of removed) this._customLog('d', node);
           for (const node of added) this._customLog('c', node);
         }
-        if (this._scoped) {
-          for (const node of added) {
-            this._scoped.push(['s', this.idOf(node), this.idOf(root)]);
-          }
-        }
+        for (const node of added) this._noteScoped(node, root);
       }
     }
     if (this._observers.size && !this._unobserved) {

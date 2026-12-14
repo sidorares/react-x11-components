@@ -6469,7 +6469,17 @@ closes a way out a DOM binding opens by accident:
   `MUTATES`**, or what the host noted waits in its log for the next op that
   takes notes, which may be one a constructor makes after a `define()` has
   come to the element: `frameWrite` was not, and an element written into a
-  frame was upgraded in the middle of another element's constructor. `:defined` is the cascade's
+  frame was upgraded in the middle of another element's constructor.
+  **A registry is its realm's, and another realm of the group hands it
+  back what it is asked to do with one** (`__attachShadowFor`): a popup's
+  `attachShadow` given its opener's registry has the opener's realm attach
+  the root, so the root, its elements and their upgrades are that realm's.
+  What any realm connects is noted for every realm that gave a node a
+  scoped registry (`DomShared.scopedHosts`, `_noteScoped`), in that realm's
+  ids, and a scoped `define()` takes the notes first, since another realm's
+  op may have connected a node in this realm's task. The popup's own
+  wrapper of such an element is another object than the opener's, and is
+  not an instance of the opener's class. `:defined` is the cascade's
   (`isDefinedElement`), told of an upgrade as a change of `-rx-defined`, an
   attribute no element has. A constructor gives its element NewTarget's
   prototype, which may be no node's, and a node's id is an accessor on
