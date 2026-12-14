@@ -2197,6 +2197,11 @@ function isSelector(s: string, supports = false): boolean {
               // a scroll button's state (CSS Overflow 5, 4.1)
               (endedBy === 'scroll-button' &&
                 /^(?:enabled|disabled)$/i.test(readIdent(s, i + 1).value)) ||
+              // a scroll marker's place in its group (3.1.7)
+              (endedBy === 'scroll-marker' &&
+                /^target-(?:current|before|after)$/i.test(
+                  readIdent(s, i + 1).value,
+                )) ||
               (supports &&
                 endedBy === 'details-content' &&
                 !STRUCTURAL.test(readIdent(s, i + 1).value))

@@ -29,7 +29,10 @@ import type { AnyNode, Element } from 'domhandler';
 
 import { CONTROL_PSEUDOS } from '../control-state.js';
 import { scrollButtonEnabled } from '../scroll-buttons.js';
-import { scrollMarkerState } from '../scroll-target-group.js';
+import {
+  scrollMarkerPseudoState,
+  scrollMarkerState,
+} from '../scroll-target-group.js';
 import { directionOf } from '../direction.js';
 import {
   addRegistered,
@@ -1210,7 +1213,7 @@ interface KeptPart {
  *  `::-webkit-slider-runnable-track` are a range's, which only Chrome's and
  *  Safari's names reach, and every page that draws one writes. */
 const PSEUDO_ELEMENT =
-  /::?(before|after|first-letter|first-line)$|::(marker|selection|placeholder|file-selector-button|backdrop|scroll-marker|scroll-marker-group|details-content|checkmark|picker-icon|picker\(\s*select\s*\)|column|target-text|spelling-error|grammar-error|-webkit-input-placeholder|-webkit-file-upload-button|-webkit-scrollbar|-webkit-slider-thumb|-webkit-slider-runnable-track)$|::highlight\(\s*((?:\\[0-9a-fA-F]{1,6}[ \t\n\r\f]?|\\[^\n\r\f]|[^\s()\\])+)\s*\)$|::scroll-button\(\s*([a-zA-Z*-]+)\s*\)((?::(?:enabled|disabled))*)$/i;
+  /::?(before|after|first-letter|first-line)$|::(marker|selection|placeholder|file-selector-button|backdrop|scroll-marker-group|details-content|checkmark|picker-icon|picker\(\s*select\s*\)|column|target-text|spelling-error|grammar-error|-webkit-input-placeholder|-webkit-file-upload-button|-webkit-scrollbar|-webkit-slider-thumb|-webkit-slider-runnable-track)$|::highlight\(\s*((?:\\[0-9a-fA-F]{1,6}[ \t\n\r\f]?|\\[^\n\r\f]|[^\s()\\])+)\s*\)$|::scroll-button\(\s*([a-zA-Z*-]+)\s*\)((?::(?:enabled|disabled))*)$|::scroll-marker((?::target-(?:current|before|after))*)$/i;
 
 /**
  * The rules a `::scroll-button()` rule is filed as, by direction: its rule
@@ -1666,6 +1669,18 @@ function splitPseudoElement(rule: StyleRule): {
     : head !== trimmed || /[>+~]$/.test(trimmed)
       ? `${trimmed} *`
       : trimmed;
+  // `:target-current` and its kin after a `::scroll-marker` are its state,
+  // asked of its element (`scrollMarkerPseudoState`) as
+  // `:-rx-scroll-marker(current)`, counted in the rule's specificity
+  if (m[6] !== undefined) {
+    const tests = (m[6].toLowerCase().match(/current|before|after/g) ?? [])
+      .map((state) => `:-rx-scroll-marker(${state})`)
+      .join('');
+    return {
+      which: 'scroll-marker',
+      rule: { ...rule, selector: selector + tests },
+    };
+  }
   if (m[4] !== undefined) {
     const buttons = SCROLL_BUTTON_NAMES[m[4].toLowerCase()];
     if (!buttons) return null;
@@ -2633,7 +2648,8 @@ const TARGET_PSEUDO = /:target(?![\w-])/i;
 
 /** `:target-current`, `:target-before` or `:target-after` anywhere in a
  *  selector: a scroll marker's state (CSS Overflow 5, 3.1.7). */
-const MARKER_PSEUDO = /:target-(?:current|before|after)(?![\w-])/i;
+const MARKER_PSEUDO =
+  /:(?:target-(?:current|before|after)(?![\w-])|-rx-scroll-marker\()/i;
 
 /** A selector whose matcher keeps answers (`cacheResults`): css-select
  *  keeps what a `:has()`, a `:contains()` or an `:icontains()` answered for
@@ -4822,6 +4838,10 @@ function scanFunctionChanges(
     for (const key of ['a:headingoffset', 'a:headingreset']) {
       note(key, has ? bits : bits | CHANGES_BELOW, has, subject ?? stable);
     }
+  } else if (name === '-rx-scroll-marker') {
+    // a `::scroll-marker`'s state, told as a change of this attribute
+    // nothing has (`noteScrollMarkers`)
+    note('a:-rx-scroll-marker', bits, has, subject, stable, undefined, parent);
   } else if (name === '-rx-scroll-button') {
     // a `::scroll-button()` enabled or disabled, told as a change of this
     // attribute nothing has (`setScrollButtonsEnabled`)
@@ -14938,6 +14958,9 @@ const PSEUDOS = {
     const enabled = scrollButtonEnabled(el, direction);
     return state === 'enabled' ? enabled : !enabled;
   },
+  // a `::scroll-marker`'s state in its group (`splitPseudoElement`)
+  '-rx-scroll-marker': (el: Element, arg?: string | null): boolean =>
+    scrollMarkerPseudoState(el) === arg,
   // the host, which nothing in its tree is: a `:host` this reads in a
   // compound of its own is the host's (`readHost`), and one inside a
   // function's list, `:not(:host)`, is nothing's

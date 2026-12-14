@@ -5377,10 +5377,25 @@ Absent, the screen is flat and of one piece.
 ### Picture-in-Picture
 
 ```tsx
-<Html source={source} scripts={{ pictureInPicture: { open, close, watch } }} />
+const pip = usePictureInPictureWindow();
+
+<>
+  <window>
+    <Html
+      source={source}
+      scripts={{ pictureInPicture: pip.pictureInPicture }}
+    />
+  </window>
+  {pip.window}
+</>;
 ```
 
 `video.requestPictureInPicture()` shows the video in a window of its own, which `scripts.pictureInPicture` opens (`HtmlPictureInPicture`): `open` is handed the video's size and resolves with the window's, `close` closes it, and `watch` tells the page the user resized or closed it.
+`open` is also handed the video's picture (`HtmlPictureInPicturePicture`): core's `<video>`, with the source and the state the document's player had, which `render(size)` gives back to draw in the window, and `watch` says when to draw again.
+The document's player moves into the window, sought to where it was, so the video plays on there; the document shows a black box saying where it went, and gets the player back, from where the window's had come to, as the window closes.
+`usePictureInPictureWindow` is a host that does all of it: an always-on-top `<window>` of the video's aspect, `width` wide (400 by default), which the application renders at its root beside its own window, since a `<window>` inside another is a child window.
+Closing it is the user leaving Picture-in-Picture, and a resize is told to the page.
+The example browser runs its tabs in `<Frame>` panes and does not host it yet; `npm run examples:html-pip` does.
 With none, `document.pictureInPictureEnabled` is false and every request is refused with `NotSupportedError`, as in a browser that has no such window.
 A request is checked as Picture-in-Picture 4.1 has it before the host is asked: the `picture-in-picture` policy feature, the video's metadata and video track, `disablePictureInPicture`, and the user's gesture, which it spends.
 The element is its document's `pictureInPictureElement`, retargeted for a shadow root, and `:picture-in-picture` matches it; one shown before is exited, `leavepictureinpicture` told, in the task the new one enters.
@@ -12366,7 +12381,7 @@ and under what is painted after it, a box positioned over its edge among it.
 A container in a positioned box that is no stacking context is painted with
 that box, and its bars with it, over the box's flow.
 
-**Scroll markers are built in phases: so far their boxes, where they go, and the buttons' boxes** (CSS
+**Scroll markers are built in phases: so far their boxes, where they go, which is active, and what a click on a marker or a button does** (CSS
 Overflow 5, 3). A scroll container whose `scroll-marker-group` says `before`
 or `after` has a `::scroll-marker-group` box, its sibling before or after it,
 styled by the rules for it, made whether or not one reaches it, and
@@ -12393,9 +12408,28 @@ Blink makes them whether or not the element scrolls, and so does this. A button 
 that can scroll its way from where it is, by its writing mode and direction,
 and `:disabled` otherwise: the view works that out after each layout and
 each scroll, and tells a change as one of `-rx-scroll-buttons`, an attribute
-nothing has, which a rule naming the state reads. What a press on a button
-does, `:target-current` on the `::scroll-marker` of what is scrolled to and a marker's press
-scrolling to its element are later phases, as is text `content`, such as a
+nothing has, which a rule naming the state reads.
+`scroll-marker-group` takes a mode after its side, `links` or `tabs`, as
+Chrome and WPT's scroll-markers-invalid.tentative have it: `links after`
+and `tabs` alone are refused, though the draft's `||` would take them, and
+it computes with the mode said, `after links` for `after`.
+A `::scroll-marker` is `:target-current`, `:target-before` or
+`:target-after` by where its element is in the group's order, worked out as
+a group of links is (below), with each slide its marker's target; the state
+is the marker's, kept apart from its element's own, so a slide that is an
+`<a>` in a group of links has both.
+A click on a marker scrolls its element into view, `start` on both axes,
+in the scroller its group is of, lined up as a snap area where the scroller
+snaps (3.1.5; `activateScrollControlAt`).
+A click on an enabled button scrolls its element a page its way, as Page
+Down does, seven eighths of the scrollport, and on a disabled one does
+nothing (4); a button's direction is read as a horizontal flow from left
+to right has it.
+The page hears the click on the element the marker or the button is of,
+and cancelling it scrolls nothing.
+The focus each mode gives the markers (all of them tab stops in `links`
+mode, the active one alone in `tabs` mode, the arrow keys between them),
+and a button's focus, are a later phase, as is text `content`, such as a
 `counter()` or an `attr()`.
 
 **A scroll marker group of links lights the one scrolled to** (CSS Overflow

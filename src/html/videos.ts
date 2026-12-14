@@ -58,6 +58,10 @@ import { keptMount } from './widgets.js';
 import type { Element } from './dom.js';
 import type { EmbeddedRect, MediaRect } from './media.js';
 import type { MediaVideoFrame, ShownSource } from './media-devices.js';
+import type {
+  HtmlPictureInPicturePicture,
+  HtmlPictureInPictureSize,
+} from './picture-in-picture.js';
 import type { HtmlViewNode } from './node.js';
 
 export interface Videos {
@@ -65,6 +69,20 @@ export interface Videos {
   onMedia: (rects: MediaRect[]) => void;
   /** The players, in the order the document has the videos. */
   render(): ReactNode[];
+  /** A video's picture for a Picture-in-Picture window
+   *  (`HtmlPictureInPicturePicture`): its player moves there, playing on
+   *  from where it was, and the document shows where it went. */
+  pictureOf(el: Element): HtmlPictureInPicturePicture;
+  /** The picture is back in the document, its player mounted there again,
+   *  from where the window's had come to. */
+  release(el: Element): void;
+}
+
+/** A video shown in a Picture-in-Picture window: the latest rect the
+ *  element reported for it, and who draws it there. */
+interface Picture {
+  rect: MediaRect | null;
+  listeners: Set<() => void>;
 }
 
 /** The players over a document, kept as the rects the element reported. */
@@ -91,17 +109,83 @@ export function useVideos(view: {
       node.seek(seek.time);
     }
   }, [rects, players, sought]);
+  // the time a player was at as its picture moved to a window or back,
+  // which the player mounted in its place is sought to
+  const handoff = React.useRef(new WeakMap<Element, number>()).current;
   const playerOf = (el: Element) => (node: VideoNode | null) => {
-    if (node) players.set(el, node);
-    else players.delete(el);
+    if (!node) {
+      players.delete(el);
+      return;
+    }
+    players.set(el, node);
+    const at = handoff.get(el);
+    if (at !== undefined) {
+      handoff.delete(el);
+      node.seek(at);
+    }
   };
+  const pictures = React.useRef(new Map<Element, Picture>()).current;
+  const [, setMoved] = React.useState(0);
+  const moving = (el: Element): void => {
+    const time = players.get(el)?.currentTime;
+    if (time !== undefined && time > 0) handoff.set(el, time);
+    setMoved((n) => n + 1);
+  };
+  // a window's picture told it changed, once the rects it draws are in
+  React.useLayoutEffect(() => {
+    for (const [el, picture] of pictures) {
+      const rect = rects.find((r) => r.element === el) ?? null;
+      if (rect === picture.rect) continue;
+      picture.rect = rect;
+      for (const listener of [...picture.listeners]) listener();
+    }
+  });
   return {
     onMedia: React.useCallback((reported: MediaRect[]) => {
       setRects(reported);
     }, []),
+    pictureOf(el) {
+      let picture = pictures.get(el);
+      if (!picture) {
+        picture = {
+          rect: rects.find((r) => r.element === el) ?? null,
+          listeners: new Set(),
+        };
+        pictures.set(el, picture);
+        moving(el);
+      }
+      const held = picture;
+      return {
+        render: (size) =>
+          held.rect && pictures.get(el) === held
+            ? renderPicture(held.rect, `${idOf(el)}`, size, view, playerOf(el))
+            : null,
+        watch(listener) {
+          held.listeners.add(listener);
+          return () => void held.listeners.delete(listener);
+        },
+      };
+    },
+    release(el) {
+      const picture = pictures.get(el);
+      if (!picture) return;
+      pictures.delete(el);
+      moving(el);
+      for (const listener of [...picture.listeners]) listener();
+    },
     render: () =>
       rects.flatMap((rect) => {
         const id = `${idOf(rect.element)}`;
+        // a video shown in a window of its own is shown there alone, and
+        // the document says where it went, as a browser's does
+        if (pictures.has(rect.element)) {
+          return keptMount(
+            rect,
+            `video-kept:${id}`,
+            renderElsewhere(rect, id),
+            null,
+          );
+        }
         const over = renderCovers(rect, id, view);
         const video = renderVideo(rect, id, view, playerOf(rect.element));
         return keptMount(rect, `video-kept:${id}`, video, over);
@@ -304,6 +388,72 @@ function renderVideo(
         }),
       }),
     ),
+  );
+}
+
+/** Where a video in a Picture-in-Picture window was: a black box the
+ *  size of the port, saying so. */
+function renderElsewhere(rect: MediaRect, id: string): ReactNode {
+  const port = rect.clip ?? rect;
+  return hx(
+    'box',
+    {
+      key: `video:${id}:elsewhere`,
+      selectable: false,
+      style: {
+        position: 'absolute',
+        left: port.x,
+        top: port.y,
+        width: port.width,
+        height: port.height,
+        backgroundColor: '#000',
+        justifyContent: 'center',
+        alignItems: 'center',
+        pointerEvents: 'none',
+        ...(rect.clipRadius && {
+          borderRadius: rect.clipRadius,
+          overflow: 'hidden',
+        }),
+      },
+    },
+    port.width >= 120 && port.height >= 40
+      ? hx('text', {
+          style: { color: '#bbb', fontSize: 13 },
+          children: 'Playing in picture-in-picture',
+        })
+      : null,
+  );
+}
+
+/** A video's player for a Picture-in-Picture window, filling `size`: the
+ *  player the document would mount, with the same source and the same
+ *  state, its picture fitted into the window whole. */
+function renderPicture(
+  rect: MediaRect,
+  id: string,
+  size: HtmlPictureInPictureSize,
+  view: { readonly current: HtmlViewNode | null },
+  ref: (node: VideoNode | null) => void,
+): ReactNode {
+  return renderVideo(
+    {
+      ...rect,
+      x: 0,
+      y: 0,
+      width: size.width,
+      height: size.height,
+      fit: 'contain',
+      clip: undefined,
+      clipRadius: undefined,
+      radius: undefined,
+      opacity: undefined,
+      hidden: false,
+      // a press in the window plays and pauses, as a browser's does
+      controls: true,
+    },
+    `${id}:pip`,
+    view,
+    ref,
   );
 }
 
