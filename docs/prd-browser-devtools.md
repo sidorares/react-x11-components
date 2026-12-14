@@ -1,8 +1,8 @@
 # Developer tools for the example browser
 
 The example browser (`examples/browser/`) has developer tools: Elements,
-Console, Sources, Network, Storage and Rendering panels, docked beside a tab's
-page. They are made of react-x11's
+Console, Sources, Network, Storage, Rendering and Emulation panels, docked
+beside a tab's page. They are made of react-x11's
 widgets and this package's components, with no HTML drawn by `<Html>`.
 They have two jobs. One is to show where `<Html>` gets a page wrong, from
 inside the page. The other is to use the components here in an app the
@@ -131,6 +131,44 @@ shaped it, what using it found, and what comes next.
   A remote client switches the same probes (`Overlay.setShowPaintRects`
   and its kin, `LayerTree`; see
   [remote debugging](browser-remote-debugging.md)).
+
+- **Emulation.** What Chrome spreads over its Sensors panel, its device
+  toolbar and its Rendering panel's media emulation, in one place. Each
+  section is a box, outlined and dotted in the accent colour while it
+  overrides the machine, with its own Reset, and the strip's tab says how
+  many are in force; Reset all ends them.
+  - **Appearance**: `prefers-color-scheme` and `prefers-reduced-motion`.
+  - **Screen**: how it is turned (`<Html screenOrientation>`: the type and
+    the natural orientation, the angle said under it, a picture of the
+    screen turned) and a folding screen (`<Html foldingScreen>`: its
+    posture and a hinge across the middle of the viewport).
+  - **Location**: a place from Chrome's list, or Melbourne, or one typed
+    in, or "Location unavailable", with the point on a map of meridians and
+    parallels (`devices.geolocation`).
+  - **Device orientation**: how the phone is held, as Chrome's presets or
+    α, β and γ on sliders, drawn as a phone seen from in front and above,
+    its screen lit where it faces the reader (the orientation sensors,
+    `devices.sensors`, which `deviceorientation` reads).
+  - **Battery**: a preset or a level and whether it is charging
+    (`devices.battery`).
+  - **Compute pressure**: the state of the `cpu` source (`devices.pressure`).
+
+  They all change one record, the tab's `Emulation` (`emulation.ts`), a
+  field at a time, which a remote client's `Emulation.setEmulatedMedia`,
+  `setGeolocationOverride`, `setPressureStateOverride` and
+  `DeviceOrientation.setDeviceOrientationOverride` change too, so the two
+  see each other's work. A page is told at once: `<Html>` reads the screen
+  and the media from its props, and the devices a page asks are the tab's
+  emulated ones (`emulatedDevices`), whose watchers hear each change. What
+  is left at "No override" is the machine's own answer, which for each
+  device is that it has none.
+
+  What is not there, and why: the window's size is the browser's (a remote
+  client's `Emulation.setDeviceMetricsOverride` sizes the pane); a time
+  zone and a locale are the process's, which every page's `Intl` reads and
+  nothing can move for one tab; `navigator.onLine` and network throttling
+  have no seam yet. The User Agent and JavaScript settings stay in the
+  Develop menu, where they were.
 
 ## The decisions
 

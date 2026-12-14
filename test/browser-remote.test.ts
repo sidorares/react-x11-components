@@ -438,6 +438,58 @@ test('a screenshot at 2x is twice as large, and a click lands where it is drawn'
   );
 });
 
+test('Emulation sets where the device is, how it is held and its pressure, into the tab’s emulation', async (t) => {
+  const page = await driven(t, '<script>var ready = true</script>');
+  if (!page) return;
+  const { client } = page;
+  await client.send('Emulation.setGeolocationOverride', {
+    latitude: 51.5,
+    longitude: -0.12,
+    accuracy: 20,
+  });
+  assert.deepEqual(page.emulation().geolocation, {
+    latitude: 51.5,
+    longitude: -0.12,
+    accuracy: 20,
+    altitude: null,
+    altitudeAccuracy: null,
+    heading: null,
+    speed: null,
+  });
+  // none: a position that cannot be told, as Chrome has it
+  await client.send('Emulation.setGeolocationOverride', {});
+  assert.equal(page.emulation().geolocation, 'unavailable');
+  await client.send('Emulation.clearGeolocationOverride');
+  assert.equal(page.emulation().geolocation, undefined);
+  await client.send('DeviceOrientation.setDeviceOrientationOverride', {
+    alpha: 10,
+    beta: 20,
+    gamma: 30,
+  });
+  assert.deepEqual(page.emulation().attitude, {
+    alpha: 10,
+    beta: 20,
+    gamma: 30,
+  });
+  await client.send('DeviceOrientation.clearDeviceOrientationOverride');
+  assert.equal(page.emulation().attitude, undefined);
+  await client.send('Emulation.setPressureStateOverride', {
+    source: 'cpu',
+    state: 'critical',
+  });
+  assert.equal(page.emulation().pressure, 'critical');
+  const refused = await client.raw('Emulation.setPressureStateOverride', {
+    source: 'cpu',
+    state: 'melting',
+  });
+  assert.ok(refused.error);
+  // and each leaves what the others set as it was
+  await client.send('Emulation.setEmulatedMedia', {
+    features: [{ name: 'prefers-color-scheme', value: 'dark' }],
+  });
+  assert.equal(page.emulation().pressure, 'critical');
+});
+
 test('Emulation answers the page’s media queries, and a new document runs the client’s scripts first', async (t) => {
   const page = await driven(t, '<script>var ready = true</script>');
   if (!page) return;

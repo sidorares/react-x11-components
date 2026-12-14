@@ -162,9 +162,11 @@ function Row({
         <box
           style={{
             flexDirection: 'row',
+            flexWrap: 'wrap',
             alignItems: 'center',
             gap: 8,
             flexGrow: 1,
+            flexShrink: 1,
           }}
         >
           {children}
@@ -357,13 +359,13 @@ function ScreenSection({
                     },
             })
           }
-          style={{ width: 180 }}
+          style={{ width: 200 }}
         />
         <Select<string>
           value={o?.natural ?? 'portrait'}
           options={[
-            { value: 'portrait', label: 'portrait at 0° (a phone)' },
-            { value: 'landscape', label: 'landscape at 0° (a tablet)' },
+            { value: 'portrait', label: 'Natural: portrait' },
+            { value: 'landscape', label: 'Natural: landscape' },
           ]}
           onChange={(ev) =>
             o &&
@@ -374,7 +376,7 @@ function ScreenSection({
               },
             })
           }
-          style={{ width: 200, opacity: o ? 1 : 0.5 }}
+          style={{ width: 160, opacity: o ? 1 : 0.5 }}
         />
       </Row>
       <Row
@@ -404,8 +406,8 @@ function ScreenSection({
           value={feature?.orientation ?? OFF}
           options={[
             { value: OFF, label: 'No hinge' },
-            { value: 'vertical', label: 'Vertical hinge, in the middle' },
-            { value: 'horizontal', label: 'Horizontal hinge, in the middle' },
+            { value: 'vertical', label: 'Vertical hinge' },
+            { value: 'horizontal', label: 'Horizontal hinge' },
           ]}
           onChange={(ev) => {
             const posture = fold?.posture ?? 'continuous';
@@ -426,7 +428,7 @@ function ScreenSection({
               ],
             });
           }}
-          style={{ width: 240 }}
+          style={{ width: 170 }}
         />
       </Row>
     </Section>
@@ -684,7 +686,7 @@ function AttitudeSection({
   );
   return (
     <Section
-      title="Orientation"
+      title="Device orientation"
       active={!!a}
       onReset={() => onEmulate({ attitude: undefined })}
       picture={<PhoneGlyph attitude={a ?? null} />}
@@ -752,23 +754,21 @@ function PhoneGlyph({ attitude }: { attitude: Attitude | null }): ReactElement {
           m[1][0] * x + m[1][1] * y + m[1][2] * z,
           m[2][0] * x + m[2][1] * y + m[2][2] * z,
         ];
-        // looked at from the south, a little above: y is away, z is up
-        const project = ([x, y, z]: number[]) => {
-          const depth = 4 + y * 0.6 - z * 0.8;
-          const f = 30 / depth;
-          return [
-            48 * s + x * f * s * 8,
-            52 * s - (z * 0.6 + y * 0.8) * f * s * 8,
-          ];
-        };
+        // looked at from the south, from 35° above: right is x, up the
+        // picture is y and z seen at that angle
+        const e = r(35);
+        const project = ([x, y, z]: number[]) => [
+          48 * s + x * 26 * s,
+          50 * s - (y * Math.sin(e) + z * Math.cos(e)) * 26 * s,
+        ];
         const corners = [
           [-1, -2],
           [1, -2],
           [1, 2],
           [-1, 2],
-        ].map(([x, y]) => project(world(x * 0.55, y * 0.55, 0)));
+        ].map(([x, y]) => project(world(x * 0.5, y * 0.5, 0)));
         const normal = world(0, 0, 1);
-        const facing = normal[2] * 0.8 - normal[1] * 0.6 > 0;
+        const facing = normal[2] * Math.sin(e) - normal[1] * Math.cos(e) > 0;
         ctx.fillStyle = theme.background;
         ctx.fillRect(0, 0, info.width, info.height);
         ctx.beginPath();
@@ -789,7 +789,7 @@ function PhoneGlyph({ attitude }: { attitude: Attitude | null }): ReactElement {
         ctx.strokeStyle = theme.background;
         ctx.lineWidth = 2 * info.scale;
         ctx.beginPath();
-        const top = [world(-0.25, 0.95, 0), world(0.25, 0.95, 0)].map(project);
+        const top = [world(-0.2, 0.85, 0), world(0.2, 0.85, 0)].map(project);
         ctx.moveTo(top[0][0], top[0][1]);
         ctx.lineTo(top[1][0], top[1][1]);
         ctx.stroke();
