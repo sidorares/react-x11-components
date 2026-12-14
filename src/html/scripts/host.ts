@@ -1317,6 +1317,13 @@ export interface HandleInternals {
   /** What the document's media queries are answered from, as a key that
    *  moves where an answer may (`HtmlViewNode.mediaEnvironment`). */
   mediaEnvironment(): string;
+  /** A video's picture for a Picture-in-Picture window, its player moved
+   *  there from the document (`Videos.pictureOf`). */
+  pictureOf?(
+    element: Element,
+  ): import('../picture-in-picture.js').HtmlPictureInPicturePicture | undefined;
+  /** Its picture back in the document (`Videos.release`). */
+  releasePicture?(element: Element): void;
   /** The display's shape over the viewport (`HtmlViewNode.displayShape`):
    *  what `viewport.segments` and `navigator.devicePosture` read where a
    *  host says the screen folds. Null for a flat screen of one piece. */
@@ -22217,6 +22224,17 @@ export class DomHost {
    * change of an attribute nothing has. The feature's policy is asked again
    * here, whatever the realm found.
    */
+  /** The video whose picture is in the Picture-in-Picture window, its
+   *  player moved there (`HandleInternals.pictureOf`). */
+  private _pipShown: Element | null = null;
+  /** Its picture goes back to its document. */
+  private _pipLetGo(): void {
+    const el = this._pipShown;
+    if (!el) return;
+    this._pipShown = null;
+    this._seams.handle.releasePicture?.(el);
+  }
+
   private _pip(
     what: string,
     a: Primitive,
@@ -22241,15 +22259,20 @@ export class DomHost {
         if (!seam || !this._featureAllowed('picture-in-picture')) {
           return false;
         }
-        void el;
         const [width, height] = text(b).split('x').map(Number);
         const id = Number(c);
+        // the video's picture, its player moved to the window: the one in
+        // there before goes back to its document
+        this._pipLetGo();
+        const picture = this._seams.handle.pictureOf?.(el) ?? undefined;
+        if (picture) this._pipShown = el;
         this._pipOpen = true;
         this._unwatchPip ??=
           seam.watch?.((size) => {
             if (this._disposed || !this._pipOpen) return;
             if (size === null) {
               this._pipOpen = false;
+              this._pipLetGo();
               this.entries?.call('__pip', { closed: true });
             } else {
               this.entries?.call('__pip', {
@@ -22260,7 +22283,10 @@ export class DomHost {
             }
           }) ?? null;
         seam
-          .open({ width: width || 0, height: height || 0 }, this._origin())
+          .open(
+            { width: width || 0, height: height || 0, picture },
+            this._origin(),
+          )
           .then(
             (size) => {
               if (this._disposed) return;
@@ -22274,6 +22300,7 @@ export class DomHost {
             () => {
               if (this._disposed) return;
               this._pipOpen = false;
+              this._pipLetGo();
               this.entries?.call('__pip', { id, ok: false });
             },
           );
@@ -22284,6 +22311,7 @@ export class DomHost {
           this._pipOpen = false;
           seam?.close();
         }
+        this._pipLetGo();
         return null;
       case 'state': {
         const el = this._element(a);

@@ -11,7 +11,7 @@
 // set, and a change makes a new record, so a style that shares one with
 // its parent or the initial style changes neither.
 
-import { readString } from './grammars.js';
+import { readString, scrollMarkerGroup } from './grammars.js';
 import { parseMathNumberWith } from './calc.js';
 import { AUTO, parseLength } from './values.js';
 import type { Len, UnitContext } from './values.js';
@@ -565,7 +565,14 @@ export const PASSIVE: Record<string, PassiveProperty> = Object.assign(
     // it holds changes (`HtmlViewNode.fieldChanged`); a change of it builds
     // the box again, as a change of any passive property does
     'field-sizing': own('fixed', keyword('fixed', 'content')),
-    'scroll-marker-group': own('none', keyword('none', 'before', 'after')),
+    // where a scroll container's `::scroll-marker-group` goes and the mode
+    // it is in (CSS Overflow 5, 3.1.3), as written; computed with the mode
+    // said, `links` where none is, as WPT's scroll-markers-computed has it
+    'scroll-marker-group': {
+      ...own('none', scrollMarkerGroup),
+      computed: (v: string) =>
+        v === 'before' || v === 'after' ? `${v} links` : v,
+    },
     // whether an element is a scroll marker group container, whose links
     // to what is in the document are its scroll markers (CSS Overflow 5,
     // 3.1.2): read by the element view as it works out the active one

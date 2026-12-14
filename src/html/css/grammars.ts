@@ -387,6 +387,21 @@ function caretColor(word: string): null | undefined {
   return words.length === 1 && !/^[+-]?[\d.]/.test(words[0]) ? undefined : null;
 }
 
+/** `scroll-marker-group` (CSS Overflow 5, 3.1.3): `none`, or `before` or
+ *  `after` with `links` or `tabs` after it or none. The draft's `||` takes
+ *  the two in either order, and no engine does, nor WPT's parsing tests
+ *  (scroll-markers-invalid.tentative: `links after` is refused). */
+export function scrollMarkerGroup(word: string): string | null {
+  const words = splitValue(word).map((w) => w.toLowerCase());
+  if (words.length === 1 && words[0] === 'none') return 'none';
+  if (!words.length || words.length > 2) return null;
+  if (words[0] !== 'before' && words[0] !== 'after') return null;
+  if (words.length === 2 && words[1] !== 'links' && words[1] !== 'tabs') {
+    return null;
+  }
+  return words.join(' ');
+}
+
 /** One keyword of a few, in lower case. */
 const oneOf =
   (...words: string[]) =>
@@ -690,7 +705,7 @@ export const GRAMMARS: Readonly<
   'baseline-source': oneOf('auto', 'first', 'last'),
   'hanging-punctuation': hangingPunctuation,
   'block-ellipsis': blockEllipsis,
-  'scroll-marker-group': oneOf('none', 'before', 'after'),
+  'scroll-marker-group': scrollMarkerGroup,
   'scroll-target-group': oneOf('none', 'auto'),
   'max-lines': maxLines,
   'border-shape': borderShape,
