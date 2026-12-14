@@ -3418,6 +3418,29 @@ where what it is given is not well-formed, and XSLT is not here.
 `setHTMLUnsafe` and `setHTML` read HTML in any document, as HTML's fragment
 parsing algorithm is theirs whatever the document is.
 
+**Markup goes in beside and inside a node, and as a stream** (HTML 8.5.2
+and 8.5.4).
+
+- `appendHTML` and `prependHTML`, on an element and a shadow root.
+- `beforeHTML`, `afterHTML` and `replaceWithHTML`, on an element and a text
+  or comment node.
+- Each of those `Unsafe` as well, and a `stream…HTML` of each and of
+  `setHTML`, which hands back a `WritableStream` of strings.
+
+The safe forms sanitize with the default where no sanitizer is named and
+never run a script.
+The `Unsafe` forms are Trusted Types sinks, sanitize only where one is named,
+and run what they put in where `runScripts` is true.
+A stream's parser is the host's (`streamingFragment`), and each chunk puts in
+what it settled: every top-level node but the last, which may still be open
+or a text still growing, so the last comes in with the next one or at
+`close()`.
+That is coarser than a browser, which puts nodes in as they are parsed.
+A stream before a child errors with `HierarchyRequestError` once that child
+has moved, and `streamHTML` empties its node as it is called.
+`runScripts` takes no `TrustedHTMLParserOptions` yet, and a stream's
+`Unsafe` form asks no policy for its parser options.
+
 **The page's selection is the reader's** (Selection API 2). What the
 reader selects in the document — a press and a drag, a double click, Ctrl+A
 — is what `getSelection()` answers the next time the page reads it, as a

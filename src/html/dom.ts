@@ -7687,6 +7687,52 @@ export function parseFragment(
   return kids;
 }
 
+/** A fragment parser fed a piece at a time, for the HTML streaming methods
+ *  (HTML 8.5.4, "stream HTML"): `write` hands back what the markup so far
+ *  has settled, and `end` the rest. What is settled is every top-level
+ *  node but the last: open elements are a path from the root, so only the
+ *  last can still be open or a text still growing, and a node handed back
+ *  is never touched by the parser again. */
+export function streamingFragment(
+  context: Element | null,
+  declarative = true,
+): { write(html: string): ChildNode[]; end(): ChildNode[] } {
+  const { parser, handler } = createParser(declarative);
+  if (context) {
+    handler.root.parent = context;
+    const namespace = namespaceIn(context);
+    parser.readIn(
+      namespace,
+      namespace === undefined ? context.name : '',
+      formAround(context),
+    );
+  } else {
+    parser.readIn(undefined, 'template', null);
+  }
+  const take = (all: boolean): ChildNode[] => {
+    const kids = handler.root.children;
+    const n = all ? kids.length : Math.max(0, kids.length - 1);
+    const out = kids.splice(0, n);
+    for (const kid of out) {
+      kid.parent = null;
+      kid.prev = null;
+      kid.next = null;
+    }
+    if (kids[0]) kids[0].prev = null;
+    return out;
+  };
+  return {
+    write(html) {
+      parser.write(html);
+      return take(false);
+    },
+    end() {
+      parser.end();
+      return take(true);
+    },
+  };
+}
+
 /** The nearest `<form>` at or around an element, which `innerHTML` reads with
  *  the form pointer on (HTML 13.4). */
 function formAround(context: Element): Element | null {
