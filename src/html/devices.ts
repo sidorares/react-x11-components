@@ -54,6 +54,38 @@ export interface HtmlDevices {
   /** How hard the device is working (Compute Pressure). Absent, no source is
    *  supported, and a page's `observe()` rejects with `NotSupportedError`. */
   pressure?: HtmlPressure;
+  /** Where the device is (Geolocation API). Absent, it cannot be told, and a
+   *  page's request that gets past its permission comes to
+   *  `POSITION_UNAVAILABLE`. */
+  geolocation?: HtmlGeolocation;
+}
+
+/** Where a device is (Geolocation API, `GeolocationCoordinates`): degrees
+ *  of latitude and longitude, and metres. What is not known is left out or
+ *  null. */
+export interface HtmlGeolocationCoordinates {
+  latitude: number;
+  longitude: number;
+  /** How far the device may be from where it says, in metres. */
+  accuracy: number;
+  altitude?: number | null;
+  altitudeAccuracy?: number | null;
+  /** Degrees clockwise from true north. */
+  heading?: number | null;
+  /** Metres a second. */
+  speed?: number | null;
+}
+
+/** A host's position source. */
+export interface HtmlGeolocation {
+  /** Where the device is now, or null where that cannot be told: what a
+   *  page's request comes to, `POSITION_UNAVAILABLE` for null. An
+   *  `approximate` request is the host's to coarsen to a larger area, as it
+   *  sees fit; a page is handed no altitude, heading or speed with it. */
+  position(mode: 'precise' | 'approximate'): HtmlGeolocationCoordinates | null;
+  /** Be told that the position moved, which a page's watches acquire
+   *  again. Answers how to stop. */
+  watch?(listener: () => void): () => void;
 }
 
 /** A source of pressure (Compute Pressure, 4.1). */

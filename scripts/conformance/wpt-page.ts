@@ -247,6 +247,14 @@ export const DRIVER = `(function () {
       return post('permission', { name: d.name, state: params.state }).then(function () {});
     };
   }
+  // WebDriver BiDi's emulation.setGeolocationOverride: the runner's
+  // \`devices.geolocation\`, nowhere for an error or for none
+  if (internal.bidi && internal.bidi.emulation) {
+    internal.bidi.emulation.set_geolocation_override = function (params) {
+      var c = params && params.coordinates;
+      return post('geolocation', { coordinates: c || null }).then(function () {});
+    };
+  }
   // Generic Sensor's virtual sensors (Generic Sensor, 9.2): the runner's
   // \`devices.sensors\`
   internal.create_virtual_sensor = function (type, params) {
