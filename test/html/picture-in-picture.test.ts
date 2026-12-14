@@ -5,7 +5,11 @@ import { afterEach, test as nodeTest } from 'node:test';
 import React from 'react';
 import { act, cleanup, fireEvent, renderX11, screen } from 'react-x11/test';
 
-import { Html, preloadHtmlScripts } from '../../src/html/index.js';
+import {
+  Html,
+  preloadHtmlScripts,
+  useHtmlHandle,
+} from '../../src/html/index.js';
 import type { HtmlPictureInPicture } from '../../src/html/index.js';
 import { SCRIPTS_CONTAINED } from '../../src/html/scripts/engine.js';
 import { FONTS, h } from './harness.js';
@@ -84,8 +88,10 @@ test('with one, a video with no metadata yet is refused before the window is ask
 test('a host’s window shows the video itself, and the document gets it back as it leaves', async () => {
   const { usePictureInPictureWindow } = await import('../../src/html/index.js');
   const logs: string[] = [];
+  let handle: ReturnType<typeof useHtmlHandle> | null = null;
   function Root() {
     const pip = usePictureInPictureWindow({ width: 200 });
+    handle = useHtmlHandle();
     return React.createElement(
       React.Fragment,
       null,
@@ -99,20 +105,21 @@ test('a host’s window shows the video itself, and the document gets it back as
           v.onloadedmetadata = () => console.log('ready', v.videoWidth);
           v.play();
           setInterval(() => ctx.fillRect(0, 0, 160, 90), 20);
-          v.onenterpictureinpicture = () => {
-            console.log('entered');
-            setTimeout(() => document.exitPictureInPicture()
-              .then(() => console.log('out')), 300);
-          };
+          v.onenterpictureinpicture = () => console.log('entered');
           document.addEventListener('mouseup', () =>
             v.requestPictureInPicture().then(
-                  (w) => console.log('in', w.width, w.height),
-                  (e) => console.log('in', e.name)));
+              (w) => console.log('in', w.width, w.height),
+              (e) => console.log('in', e.name)));
+          // what leaves the window, which the test runs once it has looked:
+          // a timer of the page's ran out before a slow runner looked
+          window.leave = () => document.exitPictureInPicture()
+            .then(() => console.log('out'));
           v.onleavepictureinpicture = () => console.log('left');
         </script>`,
         partial: false,
         baseUrl: 'https://example.test/page.html',
         'data-testname': 'doc',
+        ref: handle!.ref,
         scripts: {
           pictureInPicture: pip.pictureInPicture,
           log: (_level: string, text: string) => void logs.push(text),
@@ -155,7 +162,8 @@ test('a host’s window shows the video itself, and the document gets it back as
   };
   /** The players once they are where `inWindow` says, or as they are when
    *  two seconds have gone: a render moves the player, and a slow runner
-   *  spent more than one frame on it. */
+   *  spent more than one frame on it. Nothing moves it back meanwhile: the
+   *  page leaves the window only when the test runs its `leave()`. */
   const playersSettled = async (inWindow: boolean) => {
     const until = Date.now() + 2000;
     for (;;) {
@@ -185,6 +193,7 @@ test('a host’s window shows the video itself, and the document gets it back as
     [{ inWindow: true }],
     'the player moved to the window',
   );
+  await act(async () => void handle!.evaluate('leave()'));
   await until('out');
   await until('left');
   assert.deepEqual(
