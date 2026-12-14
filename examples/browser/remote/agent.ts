@@ -17,7 +17,10 @@
 //   its backend would (`input.ts`), and text typed with no key.
 // - `Emulation`: the colour scheme and the preference for motion a page's
 //   media queries are answered from, its scripts switched off, its user
-//   agent.
+//   agent, where the device is (`setGeolocationOverride`), how it is held
+//   (`DeviceOrientation.setDeviceOrientationOverride`) and how hard it works
+//   (`setPressureStateOverride`) — the record the devtools' Emulation panel
+//   changes as well (`../emulation.ts`).
 // - `Network` and `Fetch`: what goes over the wire, and a request held for
 //   the client to continue, answer or fail (`network.ts`).
 // - `Overlay`'s rendering switches and `LayerTree`: the devtools' Rendering
@@ -68,15 +71,8 @@ import type { Command, Params } from './protocol.js';
 import { acceptWebSocket } from './websocket.js';
 import type { WebSocketConnection } from './websocket.js';
 
-/** What a client may emulate, which the page draws its documents with. */
-export interface Emulation {
-  colorScheme?: 'light' | 'dark';
-  reducedMotion?: boolean;
-  scriptsDisabled?: boolean;
-  userAgent?: string;
-  /** `Page.addScriptToEvaluateOnNewDocument`'s scripts, in order. */
-  preludes: string[];
-}
+import type { Emulation } from '../emulation.js';
+export type { Emulation } from '../emulation.js';
 
 /** What the agent asks of the page it drives (`page.tsx`). */
 export interface AgentPage {
@@ -96,7 +92,10 @@ export interface AgentPage {
   /** A step through the history. */
   go(delta: number): void;
   history(): { entries: { url: string; title: string }[]; index: number };
-  emulate(emulation: Emulation): void;
+  /** What the tab emulates now, which the devtools change too. */
+  emulation(): Emulation;
+  /** Change a part of it. */
+  emulate(change: Partial<Emulation>): void;
   bringToFront(): void;
   network: NetworkTap;
   /** Forget what the network's caches keep, so nothing kept before is used
@@ -289,7 +288,6 @@ const nextTick = (ms: number) =>
 export class PageAgent {
   private readonly _clients = new Set<Client>();
   private _server: Server | null = null;
-  private _emulation: Emulation = { preludes: [] };
   private readonly _preludes = new Map<string, string>();
   private _preludeNext = 0;
   private _loader = 0;
@@ -526,8 +524,7 @@ export class PageAgent {
   }
 
   private _emulate(change: Partial<Emulation>): void {
-    this._emulation = { ...this._emulation, ...change };
-    this._page.emulate(this._emulation);
+    this._page.emulate(change);
   }
 
   private _watchNetwork(): void {
@@ -614,7 +611,7 @@ export class PageAgent {
           protocolVersion: PROTOCOL_VERSION,
           product: PRODUCT,
           revision: '0',
-          userAgent: this._emulation.userAgent ?? '',
+          userAgent: this._page.emulation().userAgent ?? '',
           jsVersion: process.versions.v8,
         };
       case 'Target.getTargetInfo':
@@ -832,6 +829,58 @@ export class PageAgent {
       case 'Emulation.setUserAgentOverride':
       case 'Network.setUserAgentOverride':
         this._emulate({ userAgent: str(p.userAgent) || undefined });
+        return;
+      // where the device is: a position, or with none, one that cannot be
+      // told, as Chrome has it; cleared, the machine's
+      case 'Emulation.setGeolocationOverride': {
+        const latitude = num(p.latitude);
+        const longitude = num(p.longitude);
+        this._emulate({
+          geolocation:
+            latitude === undefined || longitude === undefined
+              ? 'unavailable'
+              : {
+                  latitude,
+                  longitude,
+                  accuracy: num(p.accuracy) ?? 1,
+                  altitude: num(p.altitude) ?? null,
+                  altitudeAccuracy: num(p.altitudeAccuracy) ?? null,
+                  heading: num(p.heading) ?? null,
+                  speed: num(p.speed) ?? null,
+                },
+        });
+        return;
+      }
+      case 'Emulation.clearGeolocationOverride':
+        this._emulate({ geolocation: undefined });
+        return;
+      case 'DeviceOrientation.setDeviceOrientationOverride':
+        this._emulate({
+          attitude: {
+            alpha: num(p.alpha) ?? 0,
+            beta: num(p.beta) ?? 0,
+            gamma: num(p.gamma) ?? 0,
+          },
+        });
+        return;
+      case 'DeviceOrientation.clearDeviceOrientationOverride':
+        this._emulate({ attitude: undefined });
+        return;
+      case 'Emulation.setPressureStateOverride': {
+        const state = str(p.state);
+        if (
+          state !== 'nominal' &&
+          state !== 'fair' &&
+          state !== 'serious' &&
+          state !== 'critical'
+        ) {
+          throw new CdpError('Invalid pressure state.', INVALID_PARAMS);
+        }
+        this._emulate({ pressure: state });
+        return;
+      }
+      case 'Emulation.setPressureSourceOverrideEnabled':
+        if (p.enabled === false) this._emulate({ pressure: undefined });
         return;
       // `Emulation.setDeviceMetricsOverride` sizes the tab's pane, which
       // is the browser's: the endpoint answers it and never sends it here

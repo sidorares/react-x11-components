@@ -19,7 +19,13 @@ import type {
 
 /** The panels the tools open on. */
 export type DevtoolsPanel =
-  'elements' | 'console' | 'sources' | 'network' | 'storage' | 'rendering';
+  | 'elements'
+  | 'console'
+  | 'sources'
+  | 'network'
+  | 'storage'
+  | 'rendering'
+  | 'emulation';
 
 /** The side of the page the tools are docked on. */
 export type DockSide = 'bottom' | 'right' | 'left';

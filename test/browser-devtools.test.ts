@@ -225,6 +225,8 @@ function Tab({
         dock: 'bottom',
         onDock: () => {},
         onClose: () => {},
+        emulation: { preludes: [] },
+        onEmulate: () => {},
       }),
     ),
   );

@@ -220,6 +220,7 @@ test('the probes switch over the protocol: Overlay’s rendering switches, Layer
     reload: () => {},
     go: () => {},
     history: () => ({ entries: [], index: 0 }),
+    emulation: () => ({ preludes: [] }),
     emulate: () => {},
     bringToFront: () => {},
     network: new NetworkTap(),

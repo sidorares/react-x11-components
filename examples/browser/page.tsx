@@ -179,7 +179,9 @@ import { NetworkLog } from './devtools/network-log.js';
 import type { DevtoolsPanel, DockSide } from './devtools/model.js';
 import { HOST_RULES_ENV, HOST_RULES_SETUP } from './host-rules.js';
 import { PageAgent } from './remote/agent.js';
-import type { AgentPage, Emulation } from './remote/agent.js';
+import type { AgentPage } from './remote/agent.js';
+import { NO_EMULATION, emulatedDevices } from './emulation.js';
+import type { Emulation } from './emulation.js';
 import { NetworkTap } from './remote/network.js';
 import {
   BLANK,
@@ -518,7 +520,6 @@ export interface PageProps {
 
 /** What a page is drawn with where no remote debugging client emulates
  *  anything. */
-const NO_EMULATION: Emulation = { preludes: [] };
 
 /** The navigation number of the `about:blank` a window opened with, which no
  *  load made. */
@@ -964,13 +965,24 @@ export default function Page(props: PageProps): ReactElement {
   // process they are stubs that may be new ones with every update.
   const live = useRef(props);
   live.current = props;
-  // What a remote debugging client emulates (`remote/agent.ts`): the
-  // reader's colour scheme and motion, scripts off, another user agent and
-  // scripts to run in each new document. The scripts' switch and the agent
-  // take on the next document, as the Develop menu's do.
-  const [emulation, setEmulation] = useState<Emulation>(NO_EMULATION);
+  // What the tab emulates (`emulation.ts`), which the devtools' Emulation
+  // panel and a remote debugging client (`remote/agent.ts`) each change a
+  // part of: the reader's colour scheme and motion, scripts off, another
+  // user agent and scripts to run in each new document, a turned or folding
+  // screen, and the devices a page asks. The scripts' switch and the agent
+  // take on the next document, as the Develop menu's do; the rest at once.
+  const [emulation, setEmulationState] = useState<Emulation>(NO_EMULATION);
   const emulationNow = useRef(emulation);
   emulationNow.current = emulation;
+  const emulated = useRef(emulatedDevices(() => emulationNow.current)).current;
+  const emulate = useRef((change: Partial<Emulation>) => {
+    const before = emulationNow.current;
+    const after = { ...before, ...change };
+    // what a page reads at once, ahead of the render that draws it
+    emulationNow.current = after;
+    emulated.moved(before);
+    setEmulationState(after);
+  }).current;
   /** Whether a document loaded now runs its scripts. */
   const scriptsOn = () =>
     live.current.scripts && !emulationNow.current.scriptsDisabled;
@@ -1872,6 +1884,9 @@ export default function Page(props: PageProps): ReactElement {
       // what a page asks for goes to the bar above it, and what it is told
       // stays in the profile; its notifications go to the desktop
       permissions: pagePermissions,
+      // where the device is, how it is held, its battery and its load, as
+      // the tab emulates them, and none of them where it does not
+      devices: emulated.devices,
       // whether the tab is behind another, which its documents are told
       visibility: pageVisibility,
       notifications: pageNotifications,
@@ -2043,7 +2058,8 @@ export default function Page(props: PageProps): ReactElement {
         entries: session.entries.map((e) => ({ url: e.url, title: '' })),
         index: session.index,
       }),
-      emulate: (next) => setEmulation(next),
+      emulation: () => emulationNow.current,
+      emulate,
       bringToFront: () => live.current.onBringForward(),
       network: networkTap,
       clearCache: () => network.clear(),
@@ -2268,6 +2284,10 @@ export default function Page(props: PageProps): ReactElement {
                   // where one does (`Emulation.setEmulatedMedia`)
                   preferredColorScheme={emulation.colorScheme}
                   reducedMotion={emulation.reducedMotion}
+                  // and a turned or folding screen, which the devtools'
+                  // Emulation panel emulates
+                  screenOrientation={emulation.screenOrientation}
+                  foldingScreen={emulation.foldingScreen}
                   onParsed={
                     visible
                       ? () => agent.current?.domContentLoaded()
@@ -2403,6 +2423,8 @@ export default function Page(props: PageProps): ReactElement {
               dock={props.devtoolsDock}
               onDock={(side) => live.current.onDevtoolsDock(side)}
               onClose={() => live.current.onDevtools(false)}
+              emulation={emulation}
+              onEmulate={emulate}
             />
           </Suspense>
         ) : null
