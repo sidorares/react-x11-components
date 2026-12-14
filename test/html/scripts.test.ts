@@ -38,6 +38,7 @@ import {
   shadowRootOf,
   useHtmlHandle,
 } from '../../src/html/index.js';
+import { wheelClock } from '../../src/html/node.js';
 import type {
   FormSubmission,
   HtmlHandle,
@@ -30905,7 +30906,14 @@ metric(
 
 metric(
   'a wheel transaction keeps the target its first wheel went to, until the pointer moves',
-  async () => {
+  async (t) => {
+    // the transaction's time held, which a slow runner spent between two
+    // wheels and ended it
+    const was = wheelClock.now;
+    wheelClock.now = () => 0;
+    t.after(() => {
+      wheelClock.now = was;
+    });
     const { text, logs } = await hostedFrames(
       '<style>body{margin:0} div{position:absolute;left:0;top:0;width:100px;height:50px}' +
         ' #b{display:none}</style>' +

@@ -67,6 +67,7 @@ import {
 import { TopLayer } from './top-layer.js';
 import { documentReferrerPolicy, referrerPolicyOf } from './referrer.js';
 import type { Document, Element, HtmlChange } from './dom.js';
+import { markerPlace } from './marker-stand-ins.js';
 import type { AnyNode } from 'domhandler';
 import {
   ELEMENT,
@@ -74,6 +75,7 @@ import {
   TOUCH_SLOP_PX,
   registerHtmlView,
   snapClock,
+  wheelClock,
 } from './node.js';
 import type {
   DocumentInteraction,
@@ -1954,10 +1956,12 @@ function HtmlDocument(props: InternalHtmlProps): ReactElement {
         // cancel: then no link is followed and no button pressed
         if (!events.clicked(ev)) return;
         // a scroll marker or a scroll button scrolls its carousel
-        if (
+        const activated =
           ev.button === 1 &&
-          viewNode.current?.activateScrollControlAt(ev.x, ev.y)
-        ) {
+          viewNode.current?.activateScrollControlAt(ev.x, ev.y);
+        if (activated) {
+          // a marker in `tabs` mode keeps the focus (CSS Overflow 5, 3.1.5)
+          if (activated !== true) stops.focus(activated);
           return;
         }
         links.onMouseUp(ev);
@@ -2090,7 +2094,7 @@ export function makeHtmlHandle(
       nodeRef.current?.effectiveZoomOf(element) ?? 1,
     pointerElement: () => nodeRef.current?.pointerElement() ?? null,
     focusState: () => ({
-      element: nodeRef.current?.focusedElement ?? null,
+      element: activeOf(nodeRef.current?.focusedElement ?? null),
       visible: nodeRef.current?.focusShows ?? false,
     }),
     pointerDrawn: () => nodeRef.current?.pointerDrawn() ?? null,
@@ -3132,7 +3136,7 @@ function useDocumentEvents(
       // element the transaction's first went to, whatever has come under
       // the pointer since, as long as that is still in the document
       // and a pointer that moved ends it
-      const now = Date.now();
+      const now = wheelClock.now();
       const was = wheeling.current;
       const target =
         was &&
@@ -3361,4 +3365,11 @@ function inDocument(el: Element): boolean {
   let at: { parent: unknown; type?: unknown } = el;
   while (at.parent) at = at.parent as typeof at;
   return at.type === 'root';
+}
+
+/** What the page has as its active element for what has the focus: a
+ *  `::scroll-marker`'s scroll container for the marker (CSS Overflow 5,
+ *  7.1). */
+function activeOf(el: Element | null): Element | null {
+  return markerPlace(el)?.scroller ?? el;
 }

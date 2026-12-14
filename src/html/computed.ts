@@ -693,8 +693,8 @@ export function cssomColor(
 /**
  * `background-image` as it computes, from the layers as they were written
  * (`ComputedStyle.backgroundImageText`), as Chrome serializes it: a URL
- * as a `url()` of a string, and so the string an `image()`, a `src()` or
- * an `image-set()` names one by; a gradient's colours as computed colours,
+ * as a `url()` of a string, and so the string an `image()` or an
+ * `image-set()` names one by, and a `src()` as the `url()` it names; a gradient's colours as computed colours,
  * its direction left out where it is the one it would have, `to bottom`;
  * an `image-set()` option's resolution in `dppx`, `1dppx` where it gives
  * none. What none of that reads is as written.
@@ -760,7 +760,12 @@ function imageText(text: string): string {
     if (!quoted) return text;
     const url = parseUrl(quoted[1]) ?? '';
     const rest = quoted[2].trim();
-    return `src(${urlText(url)}${rest ? ` ${rest}` : ''})`;
+    // a `src()` computes to the `url()` it names (CSS Values 5, 4.5.1),
+    // its request URL modifiers with it
+    if (!rest) return urlText(url);
+    const modified = parseModifiedUrl(`url(${quoted[1]} ${rest})`);
+    if (modified) return modifiedUrlText(url, modified.modifiers);
+    return `src(${urlText(url)} ${rest})`;
   }
   const args = splitCommas(inner).map((arg) => arg.trim());
   if (name === 'image') {
