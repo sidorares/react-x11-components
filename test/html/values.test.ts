@@ -2226,7 +2226,8 @@ test('an inherited tainted custom property stays tainted, and an untainted one t
 
 test('background-image computes to the images as written, its urls, colours and resolutions serialized', async () => {
   // CSSOM, as Chrome answers getComputedStyle: a url as a url() of a
-  // string, and so the strings image(), src() and image-set() take; a
+  // string, and so the strings image() and image-set() take, and a src()
+  // as the url() it names; a
   // gradient's colours computed and its default direction and centre left
   // out; an image-set() option's resolution in dppx, 1dppx where it has none
   const u = 'https://does-not-exist.test/404.png';
@@ -2239,7 +2240,12 @@ test('background-image computes to the images as written, its urls, colours and 
       `image-set("a.png" 1x, url(b.png) 2X type("image/png"), "c.png" 192dpi)`,
       'image-set(url("a.png") 1dppx, url("b.png") 2dppx type("image/png"), url("c.png") 2dppx)',
     ],
-    ['src', `src("${u}")`, `src(url("${u}"))`],
+    ['src', `src("${u}")`, `url("${u}")`],
+    [
+      'srcmod',
+      `src("${u}" referrer-policy(no-referrer) cross-origin(anonymous))`,
+      `url("${u}" cross-origin(anonymous) referrer-policy(no-referrer))`,
+    ],
     ['image', `image("${u}")`, `image(url("${u}"))`],
     [
       'linear',

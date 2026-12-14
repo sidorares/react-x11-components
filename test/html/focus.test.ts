@@ -17,6 +17,7 @@ import type { Context2D } from 'react-x11/node';
 import {
   XK_DOWN,
   XK_ESCAPE,
+  XK_LEFT,
   XK_RETURN,
   XK_RIGHT,
   XK_SHIFT_L,
@@ -38,6 +39,7 @@ import {
   stepFrom,
 } from '../../src/html/focus.js';
 import type { FocusStop } from '../../src/html/focus.js';
+import { markerPlace } from '../../src/html/marker-stand-ins.js';
 import {
   FONTS,
   boxOf,
@@ -1359,5 +1361,191 @@ metric(
     await userEvent.key(XK_ESCAPE);
     assert.ok(!open(), 'Escape shuts it');
     assert.strictEqual(focused(), 'd', 'and the focus stays');
+  },
+);
+
+/** A carousel of three slides between two links, its markers in a group
+ *  after it, or before it, in a mode. */
+function markerCarousel(group: string): string {
+  return (
+    '<style>#c{display:flex;overflow-x:auto;width:100px;height:40px;' +
+    `scroll-marker-group:${group}}#c>div{flex:0 0 100%}` +
+    '#c::scroll-marker-group{display:flex}' +
+    '#c>div::scroll-marker{content:"";width:8px;height:8px;' +
+    'background-color:rgb(0,0,0)}' +
+    '#c>div::scroll-marker:target-current{background-color:rgb(0,0,255)}' +
+    '#c>div::scroll-marker:focus{outline:2px solid rgb(255,0,0)}' +
+    '</style><a id="a" href="#">a</a>' +
+    '<div id="c"><div>1</div><div><a id="in" href="#">in</a></div>' +
+    '<div>3</div></div><a id="b" href="#">b</a>'
+  );
+}
+
+/** What holds the focus, a scroll marker by its place in its group. */
+function markerAware(
+  el: HtmlViewNode,
+  focused: () => string | undefined,
+): () => string | undefined {
+  return () => {
+    const place = markerPlace(el.focusedElement);
+    return place ? `m${place.index}` : focused();
+  };
+}
+
+metric(
+  'in links mode Tab reaches every ::scroll-marker, after what the scroller holds where the group is after it',
+  async () => {
+    // CSS Overflow 5, 3.1.4 and 7.3
+    const { el, focused } = await renderBetween(markerCarousel('after'));
+    const at = markerAware(el, focused);
+    assert.deepStrictEqual(await tabs(7, at), [
+      'before',
+      'a',
+      'in',
+      'm0',
+      'm1',
+      'm2',
+      'b',
+    ]);
+    assert.deepStrictEqual(
+      await tabs(4, at, true),
+      ['m2', 'm1', 'm0', 'in'],
+      'and back',
+    );
+  },
+);
+
+/** How far the carousel is scrolled across, in CSS pixels. */
+function carouselScroll(el: HtmlViewNode): number {
+  return el.scrollElementTo(findById(el.document, 'c')!, {}, true)?.x ?? NaN;
+}
+
+/** The outline width of each `::scroll-marker`, in the group's order. */
+function markerOutlines(el: HtmlViewNode): number[] {
+  type Laid = {
+    pseudo?: string;
+    style: { outlineWidth: number; outlineStyle: string };
+    children: Laid[];
+  };
+  const out: number[] = [];
+  const walk = (box: Laid): void => {
+    if (box.pseudo === 'scroll-marker') {
+      out.push(box.style.outlineStyle === 'none' ? 0 : box.style.outlineWidth);
+    }
+    for (const child of box.children) walk(child);
+  };
+  walk((el as unknown as { _tree: { root: Laid } })._tree.root);
+  return out;
+}
+
+metric(
+  'in tabs mode Tab reaches the active ::scroll-marker alone, and an arrow key moves the focus to the next and scrolls to its slide',
+  async () => {
+    // CSS Overflow 5, 3.1.4: a group in tabs mode is one stop, its active
+    // marker, the others reached by the arrow keys, which activate them
+    const { el, focused } = await renderBetween(markerCarousel('after tabs'), {
+      animate: false,
+    });
+    const at = markerAware(el, focused);
+    assert.deepStrictEqual(await tabs(5, at), ['before', 'a', 'in', 'm0', 'b']);
+    await tabs(1, at, true);
+    assert.strictEqual(at(), 'm0');
+    await act(async () => {
+      await userEvent.key(XK_RIGHT);
+    });
+    await act();
+    await act();
+    assert.strictEqual(at(), 'm1', 'the arrow moved the focus');
+    assert.strictEqual(carouselScroll(el), 100, 'and scrolled to the slide');
+    await act(async () => {
+      await userEvent.key(XK_LEFT);
+    });
+    await act();
+    await act();
+    assert.strictEqual(at(), 'm0');
+    assert.strictEqual(carouselScroll(el), 0);
+    // and the stop Tab reaches moves with the active marker
+    await act(async () => {
+      await userEvent.key(XK_RIGHT);
+    });
+    await act();
+    await act();
+    assert.deepStrictEqual(await tabs(2, at), ['b', 'after']);
+    assert.deepStrictEqual(await tabs(2, at, true), ['b', 'm1']);
+  },
+);
+
+metric(
+  'Enter on a focused ::scroll-marker scrolls to its slide, the marker matches :focus, and the page has the scroller for its active element',
+  async () => {
+    const events: string[] = [];
+    const { el, focused } = await renderBetween(markerCarousel('after'), {
+      animate: false,
+      onDomEvent: (e: { type: string; target: DocElement }) => {
+        if (e.type === 'focusin' || e.type === 'focusout') {
+          events.push(`${e.type}:${e.target.attribs.id ?? e.target.name}`);
+        }
+      },
+    });
+    const at = markerAware(el, focused);
+    await tabs(5, at);
+    assert.strictEqual(at(), 'm1');
+    await act();
+    await act();
+    assert.deepStrictEqual(
+      markerOutlines(el),
+      [0, 2, 0],
+      'the focused marker has its :focus outline',
+    );
+    await act(async () => {
+      await userEvent.key(XK_RETURN);
+    });
+    await act();
+    assert.strictEqual(carouselScroll(el), 100);
+    // each focus the page heard of is the scroller's, and a move from one
+    // marker to the next is none it hears
+    await tabs(1, at);
+    assert.strictEqual(at(), 'm2');
+    assert.deepStrictEqual(events.slice(events.indexOf('focusin:in')), [
+      'focusin:in',
+      'focusout:in',
+      'focusin:c',
+    ]);
+  },
+);
+
+metric(
+  'a click on a ::scroll-marker in tabs mode gives it the focus, after it scrolls to its slide',
+  async () => {
+    const { el, focused } = await renderBetween(markerCarousel('after tabs'), {
+      animate: false,
+    });
+    const at = markerAware(el, focused);
+    type Laid = {
+      pseudo?: string;
+      x: number;
+      y: number;
+      width: number;
+      height: number;
+      children: Laid[];
+    };
+    const markers: Laid[] = [];
+    const walk = (box: Laid): void => {
+      if (box.pseudo === 'scroll-marker') markers.push(box);
+      for (const child of box.children) walk(child);
+    };
+    walk((el as unknown as { _tree: { root: Laid } })._tree.root);
+    const box = markers[2];
+    const t = el as unknown as DrawnNode;
+    const dx = box.x + box.width / 2 - t.abs.width / 2;
+    const dy = box.y + box.height / 2 - t.abs.height / 2;
+    await act(async () => {
+      fireEvent.mouseDown(t, { dx, dy });
+      fireEvent.mouseUp(t, { dx, dy });
+    });
+    await act();
+    await act();
+    assert.strictEqual(carouselScroll(el), 200);
+    assert.strictEqual(at(), 'm2');
   },
 );

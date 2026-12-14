@@ -73,6 +73,28 @@ export function setScrollMarkerPseudoState(
   return true;
 }
 
+/** The element whose `::scroll-marker` has the focus, by element: whether
+ *  the focus shows, `:focus-visible` (CSS Overflow 5, 7.2). */
+const MARKER_FOCUS = new WeakMap<Element, boolean>();
+
+/** What `::scroll-marker:focus` reads: null where the marker has no
+ *  focus, and else whether it shows. */
+export function scrollMarkerFocus(el: Element): boolean | null {
+  return MARKER_FOCUS.get(el) ?? null;
+}
+
+/** Give an element's `::scroll-marker` the focus, or take it; whether that
+ *  changed anything. */
+export function setScrollMarkerFocus(
+  el: Element,
+  visible: boolean | null,
+): boolean {
+  if ((MARKER_FOCUS.get(el) ?? null) === visible) return false;
+  if (visible === null) MARKER_FOCUS.delete(el);
+  else MARKER_FOCUS.set(el, visible);
+  return true;
+}
+
 /** A link of a group, and the element it scrolls to. */
 export interface ScrollMarker {
   marker: Element;

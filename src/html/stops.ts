@@ -42,7 +42,9 @@ import {
   XK_DOWN,
   XK_ESCAPE,
   XK_KP_ENTER,
+  XK_LEFT,
   XK_RETURN,
+  XK_RIGHT,
   XK_UP,
   XK_SPACE,
   XK_TAB,
@@ -57,6 +59,7 @@ import { coreRoleOf } from './accessibility.js';
 import { attr, isBaseDropDown, isCheckable } from './dom.js';
 import type { Element } from './dom.js';
 import { holds, isPlace, stepFrom, tabOrder } from './focus.js';
+import { markerPlace } from './marker-stand-ins.js';
 import type { FocusPlace, FocusStop } from './focus.js';
 import { fireDomEvent, modifiersOf } from './dom-events.js';
 import type { DomEventHandler } from './dom-events.js';
@@ -289,6 +292,37 @@ export function useFocusStops(options: StopsOptions): Stops {
       if (to) return;
     }
     const node = view.current;
+    // a `::scroll-marker`: Enter and Space activate it, and in `tabs` mode
+    // an arrow key moves the focus to the marker before or after it in its
+    // group and activates that (CSS Overflow 5, 3.1.4 and 3.1.5)
+    const marker = markerPlace(el);
+    if (node && marker) {
+      if (enter || space) {
+        node.activateMarker(marker.origin, marker.scroller);
+        ev.preventDefault();
+        return;
+      }
+      const step =
+        ev.keysym === XK_LEFT || ev.keysym === XK_UP
+          ? -1
+          : ev.keysym === XK_RIGHT || ev.keysym === XK_DOWN
+            ? 1
+            : 0;
+      if (!marker.tabs || !step) return;
+      const group = order
+        .filter((s) => markerPlace(s.element)?.scroller === marker.scroller)
+        .sort(
+          (a, b) =>
+            markerPlace(a.element)!.index - markerPlace(b.element)!.index,
+        );
+      const at = group.findIndex((s) => s.element === el);
+      const to = group[(at + step + group.length) % group.length];
+      if (!to || to.element === el) return;
+      ev.preventDefault();
+      go(to);
+      node.activateMarker(markerPlace(to.element)!.origin, marker.scroller);
+      return;
+    }
     if (!node || !el || !(enter || space)) return;
     // a box is ticked before its click is told, by Space alone (HTML's
     // legacy pre-activation behaviour), which `activate` does
