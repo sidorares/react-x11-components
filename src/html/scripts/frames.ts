@@ -34,6 +34,7 @@ import type {
 import { hx } from '../hx.js';
 import { throughWorker, useScripts } from './hook.js';
 import type { DomHost, FramePost } from './host.js';
+import { frameSeams } from './runner.js';
 import type { ScriptRunner, ScriptsOptions } from './runner.js';
 import {
   SB_FORMS,
@@ -281,72 +282,16 @@ function FrameDocument({
       const { zoom } = outer.viewport();
       scroller.current?.scrollTo({ x: x * zoom, y: y * zoom });
     },
-    // a frame's `location` goes on in the frame, and its `open` in a tab
-    navigate: (to, how, post, name, source) => {
-      if (how === 'tab') {
-        outer.navigate(to, 'tab', post, name, source);
-        return;
-      }
-      // a fragment the document went to in place, which its realm tells as
-      // a page's tells its address bar, is at its address already, and loads
-      // nothing: sent on, the frame loaded its document again, and a script
-      // that set the hash as it loaded did so for good
-      if (!post && to.includes('#') && scripts.runner?.()?.host.url === to) {
-        return;
-      }
-      // the document it leaves loads no further, and tells no `load` (HTML
-      // 7.4.2.2, "navigate"); it is referred from the frame's document, as
-      // it stands, under its policy
-      scripts.runner?.()?.abortLoad();
-      const own = scripts.runner?.()?.host;
-      host.navigateFrame(
-        frame,
-        to,
-        post ?? null,
-        '',
-        '',
-        own
-          ? {
-              url: own.referrerSourceUrl(),
-              policy: own.documentReferrerPolicy(),
-            }
-          : null,
-      );
-    },
-    reload: () => {
-      session.reload();
-      host.navigateFrame(
-        frame,
-        session.current?.url ?? url,
-        null,
-        '',
-        'reload',
-      );
-    },
-    // a step past this document's own entries loads the entry's document
-    // into the frame; one among them the engine traverses itself
-    go: (delta) => {
-      const to = session.go(delta);
-      // a step to another document's entry, which keeps what that entry was
-      // made with: a blank's origin is not the stepping document's
-      if (to) host.navigateFrame(frame, to.url, null, '', 'traverse');
-    },
-    // nothing of the window it is in is a frame's
-    popup: null,
-    close: undefined,
-    windowName: undefined,
-    // what the frame asks for is the frame's, its `Origin` and `Referer`:
-    // made as the page's, a CORS answer to the page's origin was held to
-    // the frame's, and refused
-    fetch: (request, signal) =>
-      outer.fetch({ ...request, client: request.client ?? url }, signal),
-    session,
-    title: () => {},
-    log: (level, text) => outer.log(level, `[frame ${url}] ${text}`),
-    drawsFrames: true,
-    // what this view mounts over its frames is `FramePage`, whatever the
-    // page's host mounts over the page's
-    framesFollowed: true,
+    // where its `location` goes, its history, its log: the frame's
+    // (`frameSeams`)
+    ...frameSeams(
+      host,
+      frame,
+      url,
+      outer,
+      session,
+      () => scripts.runner?.() ?? null,
+    ),
     undrawn,
   };
   // whether the viewport shows scroll bars, as its document's root and the

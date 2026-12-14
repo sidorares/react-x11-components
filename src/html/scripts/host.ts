@@ -4935,6 +4935,18 @@ export class DomHost {
    *  into, run as a classic script of the realm's (`_frameRun`): set by the
    *  runner, which holds the engine. */
   runOwnScript?: (code: string, url: string, element: Element) => void;
+  /** The realm's own document, written by its own parser
+   *  (`_frameWrite`), has come to its end: set by the runner, which then
+   *  takes it as parsed and loaded, as a view would tell it. */
+  ownWritten: (() => void) | null = null;
+  /** The host of a realm of its own made now for a frame's document a
+   *  script is writing a script into (`ScriptRunner.takeWrittenFrame`):
+   *  set by the runner. Null where none can be made. */
+  takeWrittenFrame: ((doc: Document, frame: Element) => DomHost | null) | null =
+    null;
+  /** The frames' documents a script writes into whose realms were made as
+   *  the writing started, which what is written goes on to (`writeOwn`). */
+  private readonly _writtenRealms = new WeakMap<Document, DomHost>();
   /** The source of a classic script a frame's document holds, asked for as
    *  this document's script would be (its runner's `_scriptFrom`): what a
    *  script-created parser waits at (`_frameDrive`). Null where it did not
@@ -11867,6 +11879,7 @@ export class DomHost {
       'openDocument',
       function (op, a, b, c, d) {
         this._openParsers.delete(this._node(a) as Document);
+        this._writtenRealms.delete(this._node(a) as Document);
         // in no-quirks mode until what is written says otherwise (HTML
         // 8.4.2, step 14)
         setQuirksDocument(this._node(a) as Document, false);
@@ -19096,6 +19109,9 @@ export class DomHost {
    * the end of the task that wrote it if no `close` does.
    */
   private _frameWrite(doc: Document, markup: string): boolean | 'realm' {
+    // one whose realm was made as its writing started, which parses it
+    const into = this._writtenRealms.get(doc);
+    if (into) return into.writeOwn(markup);
     // the realm's own, reopened once its parse ended, where the runner runs
     // its scripts as the realm's (`runOwnScript`); and a frame's of it
     if (doc === this.document) {
@@ -19114,7 +19130,8 @@ export class DomHost {
       // none was in no tree until `close`, and a page that reads back what
       // it wrote, as custom-elements' `test_with_window` does, found nothing
       if (this._takesRealmWritten(doc) && /<script/i.test(markup)) {
-        return 'realm';
+        const made = this._writtenRealm(doc);
+        return made ? made.writeOwn(markup) : 'realm';
       }
       const source = new HtmlSource();
       source.setScripting(true);
@@ -19150,6 +19167,8 @@ export class DomHost {
   /** `document.close` of a frame's document `_frameWrite` parses: the end
    *  of its input, read once what the parse waits for has run. */
   private _frameClose(doc: Document): boolean {
+    const into = this._writtenRealms.get(doc);
+    if (into) return into.closeOwn();
     const parser = this._openParsers.get(doc);
     if (!parser) return false;
     parser.source.setSource(parser.text, true);
@@ -19344,6 +19363,7 @@ export class DomHost {
       if (!el) {
         this._openParsers.delete(doc);
         this._wroteFrame(doc);
+        if (doc === this.document) this.ownWritten?.();
         return;
       }
       this._frameFetch(doc, parser, el, next);
@@ -19392,6 +19412,52 @@ export class DomHost {
       doc,
       !!this._treeRead && isQuirksDocument(this._treeRead),
     );
+  }
+
+  /**
+   * A frame's document a script writes a script into, made a document of a
+   * realm of its own as the writing starts (HTML 8.4.3), whose own parser
+   * reads what is written and runs its scripts as that realm's before
+   * `write` returns: made as its writing ended (`_writtenLive`), its
+   * scripts ran a turn later or more, after the page had read what they
+   * set (WPT's execution-timing 070 to 075, and a scoped registry a
+   * written declarative shadow root's script makes). Null where the
+   * runner makes none, which leaves it to `_writtenLive`.
+   */
+  private _writtenRealm(doc: Document): DomHost | null {
+    const frame = this._frameOf.get(doc);
+    const host = frame && this.takeWrittenFrame?.(doc, frame);
+    if (!frame || !host) return null;
+    this._writtenRealms.set(doc, host);
+    host.entries?.call('__writing', [true]);
+    this._s.realms.add(doc);
+    this._framesShown.delete(frame);
+    this._s.framesChanged();
+    return host;
+  }
+
+  /** Whether this realm's own document is being written by its own parser
+   *  (`writeOwn`), which runs the scripts it makes and tells the runner its
+   *  end (`ownWritten`): what a view tells of the same document waits. */
+  get writingOwn(): boolean {
+    return this._openParsers.has(this.document);
+  }
+
+  /** Whether a script is one a parser of a written document made, which
+   *  that parser runs (`_frameDrive`). */
+  madeByWriting(el: Element): boolean {
+    return this._frameParserMade.has(el);
+  }
+
+  /** What a page writes into this realm's own document, which a script of
+   *  another realm opened as it was made (`_writtenRealm`). */
+  writeOwn(markup: string): boolean {
+    return this._frameWrite(this.document, markup) === true;
+  }
+
+  /** And its `close`. */
+  closeOwn(): boolean {
+    return this._frameClose(this.document);
   }
 
   /** Whether a frame's document a script writes takes a realm of its own

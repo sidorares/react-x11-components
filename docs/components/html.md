@@ -6842,8 +6842,12 @@ as much as its properties, and nothing for one of a document with no window.
 A frame's document a page writes with `open`, `write` and `close` is parsed as
 it is written, and the frame hears `load` a task after `close`.
 What a write puts there is in the document as `write` returns, where a page
-reads it back, but in a document whose first write has a script: that one
-takes a realm of its own, and is filled as its writing ends. `open` ends
+reads it back.
+A document whose first write has a script takes a realm of its own as that
+write starts, and its own parser runs each script inside the `write` that
+closes it, so a `var` one declares is the next one's, and what it sets is
+there for the page when `write` returns.
+`open` ends
 whatever the frame was loading, so a frame written straight after it goes in
 tells `load` once, and one opened and never closed tells none and holds up no
 `load` of the page's. `open` erases every listener and handler of the

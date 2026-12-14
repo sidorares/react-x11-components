@@ -301,6 +301,35 @@ test("a frame's about:blank a script wrote a script into is of the page's origin
   );
 });
 
+test("a frame's document a script writes a script into runs it in its own realm before write returns", async () => {
+  // HTML 8.4.3: the parser a write feeds runs what it closes there and
+  // then. The realm was made as the writing ended, and its scripts ran a
+  // turn later (WPT's execution-timing/070, and a written declarative
+  // shadow root's scoped registry in Element-customElementRegistry-exceptions)
+  const s = await scene(
+    `<iframe id=f></iframe>${script(`
+      const f = document.getElementById('f');
+      const order = [];
+      window.mark = (what) => order.push(what);
+      const d = f.contentDocument;
+      d.open();
+      d.write("<div id=host></div><script>var kept = 1; parent.mark('one ' + typeof host);<\\/script>");
+      order.push('written');
+      d.write("<script>parent.mark('two ' + kept);<\\/script>");
+      d.close();
+      order.push('closed');
+      const w = f.contentWindow;
+      console.log('order', order.join(', '), w.kept, !!w.document.getElementById('host'));
+      f.onload = () => console.log('frame load');
+    `)}`,
+  );
+  assert.equal(
+    await until(s, 'order'),
+    'one object, written, two 1, closed 1 true',
+  );
+  assert.equal(await until(s, 'frame load'), '');
+});
+
 test("a frame's about:blank a script wrote a script into keeps the page's policies, its address moved or not", async () => {
   // WPT's content-security-policy/unsafe-eval/eval-blocked-in-about-blank-iframe
   // and upgrade-insecure-requests/gen/iframe-blank-inherit.meta: `open` moves
@@ -2511,4 +2540,30 @@ test("a script written into a frame's about:blank runs with no close, as Kraken'
     `)}`,
   );
   assert.equal(await until(s, 'recorded'), '7');
+});
+
+test("a frame's document written and never closed goes where its window's location sends it, and the page stays", async () => {
+  // WPT's execution-timing/083: its realm was made before any view, with
+  // the page's seams, and the frame's `location` navigated the page, whose
+  // runner went, and its timers with it
+  const s = await scene(
+    `<iframe src="about:blank"></iframe>${script(`
+      window.order = [];
+      const doc = frames[0].document;
+      doc.open('text/html');
+      doc.write('<script>top.order.push("iframe script"); top.document.addEventListener("foo", function (e) { top.order.push("event " + e.type); });<\\/script>');
+      window.fire = () => { const e = document.createEvent('Event'); e.initEvent('foo', true, true); document.dispatchEvent(e); };
+      console.log('step', 'written', order.join(','));
+    `)}${script(`
+      fire();
+      frames[0].location = 'about:blank';
+      console.log('step', 'navigated');
+      setTimeout(() => console.log('timer', 'ran'), 50);
+      onload = () => console.log('loaded', 'yes');
+    `)}`,
+  );
+  assert.equal(await until(s, 'step'), 'written iframe script');
+  assert.equal(await until(s, 'loaded', 3000), 'yes');
+  assert.equal(await until(s, 'timer', 3000), 'ran');
+  assert.deepEqual(s.navigated, [], 'the page went nowhere');
 });

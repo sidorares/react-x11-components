@@ -5775,17 +5775,31 @@ each styled all of the page again. Six things are load-bearing:
   puts into such a document runs from `_prepareFrameScript`. Where the host
   has no parser for it, `close` still fills the document whole
   (`fillDocument`), through `_writtenLive`. **A document that takes a realm
-  as its writing ends is never this parser's** (`_takesRealmWritten`): run
-  here, in the page's realm with the frame's window for their names, a
-  `var` one script declares is the function's and gone for the next, and a
-  cross-origin message to the document reaches no listener. So the parser
-  has the documents no realm is made for, and WPT's execution-timing 070 to
-  075 and 101, which write into a frame that does take one and look at what
-  ran before `write` returned, wait for that realm to be made as the writing
-  starts. Only one whose first write has a script is such a document: held
-  for a realm, markup with none was in no tree until `close`, and a page
-  that read back what it had just written, as custom-elements'
-  `test_with_window` does, found nothing.
+  of its own is never this parser's** (`_takesRealmWritten`): run here, in
+  the page's realm with the frame's window for their names, a `var` one
+  script declares is the function's and gone for the next, and a
+  cross-origin message to the document reaches no listener. So its realm is
+  made as its first write is (`_writtenRealm`, `ScriptRunner.takeWrittenFrame`,
+  with the page's seams until a view lends its own, as a popup's first
+  document has), and what is written goes on to that realm's own parser
+  (`writeOwn`, `closeOwn`), which runs each script inside the `write` that
+  closed it, as the realm's own. Made as the writing ended, its scripts ran
+  a turn later: WPT's execution-timing 070 to 075 read what ran before
+  `write` returned, and a written declarative shadow root's script made the
+  scoped registry a page read straight after `close`. Only one whose first
+  write has a script is such a document: markup with none is this parser's,
+  and a page that reads back what it has just written, as custom-elements'
+  `test_with_window` does, finds it. The end of its parse is told the runner
+  a task later (`ownWritten`), as HTML's "the end" queues what it tells, so
+  a frame's `onload` set after `close` hears it. Two things hold it up.
+  **A view of it that mounts while its parser waits tells the runner
+  nothing that parser owns**: no classic script it made (`madeByWriting`)
+  and no end before its own (`writingOwn`); taken from the view, a script
+  with a source was marked started and fetched again, and the parser went
+  on past it to an inline script that needed it. A module and an import map
+  are the runner's still. And **its seams before a view are the frame's**
+  (`frameSeams`, which `FrameDocument` takes too), never the page's: handed
+  the page's `navigate`, the frame's `location` sent the page away.
 - **A write with no insertion point opens the realm's own document**
   (HTML 8.4.3, "document write steps"): once its parse is over, a
   `document.write` from a timer, a promise or a module's code after its
@@ -8880,8 +8894,9 @@ not before. Three things are load-bearing:
   page realm makes finds its document's elements by name** (`windowNames`),
   through the proxy the realm's own window finds the page's by: it is the
   only window a document with no realm has. **What a script writes into a
-  frame's document with a script in it takes a realm as `close()` ends the
-  writing** (`DomHost._writtenLive`): the same document, in
+  frame's document with a script in it takes a realm** — as its writing
+  starts where the page's runner makes one (`_writtenRealm`), else as
+  `close()` ends it (`DomHost._writtenLive`): the same document, in
   `DomShared.realms` from then on, its view mounted again with a runner (`FramePage`'s key says
   whether it is a realm's), which runs its scripts and tells its frame's
   `load`. Filled as the page realm's, it ran nothing: WPT's security-features

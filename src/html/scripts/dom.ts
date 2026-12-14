@@ -68658,6 +68658,18 @@ export function installDom(
     return true;
   });
 
+  // its document opened for writing as this realm was made, by a script of
+  // the realm around it (`DomHost._writtenRealm`), and its writing over:
+  // what a script here writes into it, and its `close`, go to the parser
+  // that is reading it, as they do once a script here opened it, since
+  // the page's `contentDocument` is this document from then on
+  entry('__writing', () => {
+    const [open] = input();
+    document._written = open ? '' : null;
+    document._parsing = open ? true : undefined;
+    return true;
+  });
+
   // where the document has got to: `DOMContentLoaded`, then `load`
   entry('__ready', () => {
     const [state, framed, phase] = input();
