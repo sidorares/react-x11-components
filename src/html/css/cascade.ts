@@ -30,6 +30,7 @@ import type { AnyNode, Element } from 'domhandler';
 import { CONTROL_PSEUDOS } from '../control-state.js';
 import { scrollButtonEnabled } from '../scroll-buttons.js';
 import {
+  scrollMarkerFocus,
   scrollMarkerPseudoState,
   scrollMarkerState,
 } from '../scroll-target-group.js';
@@ -1213,7 +1214,7 @@ interface KeptPart {
  *  `::-webkit-slider-runnable-track` are a range's, which only Chrome's and
  *  Safari's names reach, and every page that draws one writes. */
 const PSEUDO_ELEMENT =
-  /::?(before|after|first-letter|first-line)$|::(marker|selection|placeholder|file-selector-button|backdrop|scroll-marker-group|details-content|checkmark|picker-icon|picker\(\s*select\s*\)|column|target-text|spelling-error|grammar-error|-webkit-input-placeholder|-webkit-file-upload-button|-webkit-scrollbar|-webkit-slider-thumb|-webkit-slider-runnable-track)$|::highlight\(\s*((?:\\[0-9a-fA-F]{1,6}[ \t\n\r\f]?|\\[^\n\r\f]|[^\s()\\])+)\s*\)$|::scroll-button\(\s*([a-zA-Z*-]+)\s*\)((?::(?:enabled|disabled))*)$|::scroll-marker((?::target-(?:current|before|after))*)$/i;
+  /::?(before|after|first-letter|first-line)$|::(marker|selection|placeholder|file-selector-button|backdrop|scroll-marker-group|details-content|checkmark|picker-icon|picker\(\s*select\s*\)|column|target-text|spelling-error|grammar-error|-webkit-input-placeholder|-webkit-file-upload-button|-webkit-scrollbar|-webkit-slider-thumb|-webkit-slider-runnable-track)$|::highlight\(\s*((?:\\[0-9a-fA-F]{1,6}[ \t\n\r\f]?|\\[^\n\r\f]|[^\s()\\])+)\s*\)$|::scroll-button\(\s*([a-zA-Z*-]+)\s*\)((?::(?:enabled|disabled))*)$|::scroll-marker((?::(?:target-(?:current|before|after)|focus-visible|focus))*)$/i;
 
 /**
  * The rules a `::scroll-button()` rule is filed as, by direction: its rule
@@ -1673,7 +1674,10 @@ function splitPseudoElement(rule: StyleRule): {
   // asked of its element (`scrollMarkerPseudoState`) as
   // `:-rx-scroll-marker(current)`, counted in the rule's specificity
   if (m[6] !== undefined) {
-    const tests = (m[6].toLowerCase().match(/current|before|after/g) ?? [])
+    const tests = (
+      m[6].toLowerCase().match(/current|before|after|focus-visible|focus/g) ??
+      []
+    )
       .map((state) => `:-rx-scroll-marker(${state})`)
       .join('');
     return {
@@ -14960,7 +14964,11 @@ const PSEUDOS = {
   },
   // a `::scroll-marker`'s state in its group (`splitPseudoElement`)
   '-rx-scroll-marker': (el: Element, arg?: string | null): boolean =>
-    scrollMarkerPseudoState(el) === arg,
+    arg === 'focus'
+      ? scrollMarkerFocus(el) !== null
+      : arg === 'focus-visible'
+        ? scrollMarkerFocus(el) === true
+        : scrollMarkerPseudoState(el) === arg,
   // the host, which nothing in its tree is: a `:host` this reads in a
   // compound of its own is the host's (`readHost`), and one inside a
   // function's list, `:not(:host)`, is nothing's

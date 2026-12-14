@@ -1148,20 +1148,34 @@ let markerGroupsMade = false;
  * where no build has made one.
  */
 export function scrollMarkerGroupsIn(root: Box): Element[][] {
+  return scrollMarkerGroupBoxes(root).map((g) =>
+    g.markers.map((m) => GENERATED_FROM.get(m)!),
+  );
+}
+
+/** A `::scroll-marker-group`'s box, the scroll container it is of, and the
+ *  boxes of the markers in it that have an element. */
+export interface MarkerGroupBoxes {
+  scroller: Element;
+  group: Box;
+  markers: Box[];
+}
+
+/** The `::scroll-marker-group`s of a tree as boxes (`scrollMarkerGroupsIn`),
+ *  each with a marker at least. */
+export function scrollMarkerGroupBoxes(root: Box): MarkerGroupBoxes[] {
   if (!markerGroupsMade) return [];
-  const out: Element[][] = [];
+  const out: MarkerGroupBoxes[] = [];
   const walk = (box: Box): void => {
     for (const child of box.children) {
       if (child.pseudo === 'scroll-marker-group') {
-        const markers: Element[] = [];
-        for (const marker of child.children) {
-          const el =
-            marker.pseudo === 'scroll-marker'
-              ? GENERATED_FROM.get(marker)
-              : null;
-          if (el) markers.push(el);
+        const scroller = GENERATED_FROM.get(child);
+        const markers = child.children.filter(
+          (m) => m.pseudo === 'scroll-marker' && GENERATED_FROM.has(m),
+        );
+        if (scroller && markers.length) {
+          out.push({ scroller, group: child, markers });
         }
-        if (markers.length) out.push(markers);
       } else walk(child);
     }
   };
