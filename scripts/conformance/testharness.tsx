@@ -17,6 +17,9 @@
 // - **Reftests** are rendered with their scripts on, held until
 //   `reftest-wait` is gone, read back at 800×600 and compared with their
 //   reference within the `fuzzy` the test allows.
+// - **Ahem is a system font**, as wptrunner's `--install-fonts` installs
+//   WPT's `fonts/Ahem.ttf` for every browser wpt.fyi runs: a test may name
+//   it with no `@font-face`.
 // - **Crashtests** pass when the document loads and the renderer neither
 //   throws nor hangs.
 // - **`test_driver`** is answered by this host: the vendor script it loads
@@ -27,6 +30,13 @@
 //   test's fake devices answer. `get_computed_role` and `get_computed_label`
 //   name the element by its path from the document and are answered by the
 //   handle's `accessibility()`, what `<Html>` tells an assistive technology.
+//   `set_device_posture` and `set_display_features` emulate a folding
+//   screen through `foldingScreen`.
+//   A video's Picture-in-Picture window opens, 400 pixels wide at its aspect.
+//   `get_all_cookies` and `get_named_cookie` answer from the test's jar,
+//   as WebDriver serializes a cookie; `create_window` opens a window at
+//   `about:blank` and answers its handle, and `navigate` loads an address
+//   in the window a handle or a WindowProxy names, as its user would.
 // - **Media devices are fake**, as wptrunner runs a browser with fake
 //   devices: a camera drawing a test pattern, a microphone playing a tone
 //   and a screen (`fakeMediaDevices`), a fresh set a test. Their permission
@@ -81,10 +91,14 @@ import {
   HtmlServiceWorkers,
   HtmlSessionHistory,
   canPlayMedia,
+  defaultStorage,
+  domainMatch,
   fakeMediaDevices,
   isXmlType,
   memoryClipboard,
   memoryNotifications,
+  memoryStorage,
+  pathMatch,
   shadowRootOf,
   useHtmlHandle,
 } from '../../src/html/index.js';
@@ -95,11 +109,16 @@ import type {
   HtmlHandle,
   HtmlNotifications,
   HtmlPermissionState,
+  HtmlDisplay,
+  HtmlDisplayFeature,
+  HtmlSensorReading,
+  HtmlPressureState,
   HtmlPopup,
   HtmlNavigationSource,
   HtmlPopups,
   HtmlProps,
   HtmlScripts,
+  HtmlStorage,
   ResourceClock,
   ResourceRequest,
 } from '../../src/html/index.js';
@@ -110,6 +129,8 @@ import { rootWaits } from './reftest-wait.js';
 import { connectDisplay, xtestServer } from './xvfb.js';
 import {
   DRIVER,
+  HOST,
+  HTTP_PORT,
   MARK,
   REPORTER,
   SHIFTED,
@@ -278,6 +299,66 @@ interface Current {
   notifications: HtmlNotifications;
   /** The clipboard its page reaches, a fresh one for each test. */
   clipboard: HtmlClipboard;
+  /** What its documents store (`testStorage`). */
+  storage: HtmlStorage;
+  /** The device posture `set_device_posture` emulates, or null for the
+   *  machine's (`clear_device_posture`), and what hears it move. */
+  posture: 'continuous' | 'folded' | null;
+  deviceWatchers: Set<(what: 'posture' | 'battery') => void>;
+  /** The folds `set_display_features` emulates across the viewport, and
+   *  what hears them and the posture move: the main window's `foldingScreen`. */
+  features: HtmlDisplayFeature[];
+  displayWatchers: Set<() => void>;
+  /** The virtual sensors `create_virtual_sensor` made, by type. */
+  sensors: Map<string, VirtualSensor>;
+  /** The virtual pressure sources `create_virtual_pressure_source` made,
+   *  and what watches each source, made or not. */
+  pressure: Map<
+    string,
+    { supported: boolean; latest: [string, number] | null }
+  >;
+  pressureWatches: Map<
+    string,
+    Set<(state: HtmlPressureState, time: number) => void>
+  >;
+}
+
+/** A virtual sensor (Generic Sensor, 9.2): what it says of itself, its
+ *  newest reading and when it was taken, and the watches on it. */
+interface VirtualSensor {
+  connected: boolean;
+  minSamplingFrequency?: number;
+  maxSamplingFrequency?: number;
+  latest: { reading: HtmlSensorReading; time: number } | null;
+  watches: Set<{
+    frequency: number;
+    listener: (reading: HtmlSensorReading, time: number) => void;
+  }>;
+}
+
+/**
+ * A test's storage: the process's, or `WPT_PROFILE`'s, with
+ * `sessionStorage` of its own. A test's window is a top-level window of its
+ * own, whose session storage nothing before it wrote and a window it opens
+ * copies (HTML 12.2.2): shared with every test the process ran, a test that
+ * left an item in it gave it to the window the next one opened.
+ */
+function testStorage(): HtmlStorage {
+  return ownSession(PROFILE?.storage ?? defaultStorage());
+}
+
+/** A storage with `sessionStorage` of its own over `base`: a top-level
+ *  window's, which a tab a page opened with no opener is too. */
+function ownSession(base: HtmlStorage): HtmlStorage {
+  const session = memoryStorage();
+  return {
+    local: (origin) => base.local(origin),
+    session: (origin) => session.session(origin),
+    ...(base.tell && { tell: (change) => base.tell!(change) }),
+    ...(base.watch && { watch: (listener) => base.watch!(listener) }),
+    ...(base.indexedDB && { indexedDB: base.indexedDB }),
+    ...(base.caches && { caches: base.caches }),
+  };
 }
 
 let current: Current | null = null;
@@ -289,6 +370,14 @@ let harness: RenderX11Result | null = null;
  *  window a page opens is drawn beside the test's, outside its window, where
  *  no pointer reaches. */
 let fronting: ((url: string | null) => void) | null = null;
+/** The test's windows as WebDriver reaches them: `create_window` opens one
+ *  at `about:blank` and answers its handle, and `navigate` loads an address
+ *  in the window a handle names, or the one that shows `at` (a
+ *  WindowProxy's address), or the test's where neither is given. */
+let windows: {
+  create(): string;
+  navigate(url: string, handle: string | null, at: string | null): boolean;
+} | null = null;
 /** The document's node, whose parent is the surface it is drawn on. */
 let view: { parent?: { focus?(): void } | null } | null = null;
 
@@ -364,6 +453,33 @@ function Run(props: {
     if (props.page !== current) return;
     add(url, undefined, name, source);
   };
+  /** How each window loads an address as its user would: the test's under
+   *  0, each it opened under its tab id. */
+  const loaders = useRef(new Map<number, (url: string) => void>());
+  if (props.page === current) {
+    windows = {
+      create: () => `window-${add('about:blank')}`,
+      navigate: (url, handle, at) => {
+        let id: number | null = handle
+          ? Number(/^window-(\d+)$/.exec(handle)?.[1] ?? NaN)
+          : null;
+        if (id === null && at !== null) {
+          const bare = (u: string) => u.split('#')[0];
+          for (const [tab, session] of sessions.current) {
+            const shows = session.current?.url;
+            if (shows && bare(shows) === bare(at)) id = tab;
+          }
+          // no window of the test's shows it, and the test's own is never
+          // taken for one by mistake
+          if (id === null) return false;
+        }
+        const load = loaders.current.get(id ?? 0);
+        if (!load) return false;
+        load(url);
+        return true;
+      },
+    };
+  }
   const popups: HtmlPopups = {
     // as wptrunner runs a browser
     unblocked: true,
@@ -385,6 +501,7 @@ function Run(props: {
   };
   const closed = (id: number) => {
     sessions.current.delete(id);
+    loaders.current.delete(id);
     setFront((f) => (f === id ? null : f));
     setOpened((all) => all.filter((tab) => tab.id !== id));
     setSizes((all) => {
@@ -407,6 +524,8 @@ function Run(props: {
         id === undefined
           ? undefined
           : (session: HtmlSessionHistory) => sessions.current.set(id, session),
+      onLoader: (load: (url: string) => void) =>
+        loaders.current.set(id ?? 0, load),
       first,
       network: props.network,
       page: props.page,
@@ -561,9 +680,30 @@ function Tab(props: {
   source?: HtmlNavigationSource;
   /** Hears the window's session, as it is made. */
   onSession?: (session: HtmlSessionHistory) => void;
+  /** Hears how the window loads an address as its user would. */
+  onLoader?: (load: (url: string) => void) => void;
 }): React.ReactElement | null {
   const handleOf = useHtmlHandle();
   const { network, page, main, popup } = props;
+  // a folding screen, as `set_device_posture` and `set_display_features`
+  // emulate one: the main window's alone
+  const [display, setDisplay] = useState<HtmlDisplay | undefined>(undefined);
+  useEffect(() => {
+    if (!main) return;
+    const watch = (): void =>
+      setDisplay(
+        page.posture || page.features.length
+          ? { posture: page.posture ?? 'continuous', features: page.features }
+          : undefined,
+      );
+    page.displayWatchers.add(watch);
+    return () => void page.displayWatchers.delete(watch);
+  }, [main, page]);
+  // a tab a page opened with no opener is a top-level window of its own,
+  // with its own session storage; a popup's is its opener's, copied
+  const [storage] = useState(() =>
+    main || popup ? page.storage : ownSession(page.storage),
+  );
   if (main) handle = handleOf;
   const [session] = useState(() => {
     const made = new HtmlSessionHistory(undefined, {
@@ -691,6 +831,9 @@ function Tab(props: {
       load(to, undefined, popup?.post, popup?.source ?? props.source);
     }
     opening.current = null;
+    // a user's navigation, which WebDriver's Navigate To is: what it reads
+    // is all the window's own and lives as long as it
+    props.onLoader?.((url) => load(url));
     return popup?.onClose(() => props.close?.());
   }, []);
   useEffect(() => {
@@ -783,8 +926,9 @@ function Tab(props: {
       },
       // `document.cookie` is the jar the network sends with, a jar a test
       cookies: network.cookies ?? undefined,
-      // `WPT_PROFILE`: the page's storage a profile's, IndexedDB in SQLite
-      ...(PROFILE && { storage: PROFILE.storage }),
+      // the test's, its session storage its own; `WPT_PROFILE`: a
+      // profile's, IndexedDB in SQLite
+      storage,
       // WPT's WebTransport server, `./wpt serve --webtransport-h3`, over quico
       webTransport: network.webTransport,
       // WPT's pywebsocket handlers, on the ports the server chose, over the
@@ -801,6 +945,70 @@ function Tab(props: {
       canPlayType: canPlayMedia,
       clipboard: page.clipboard,
       notifications: page.notifications,
+      // a browser keeps a screen on, which here is nobody's to keep
+      wakeLock: async () => () => {},
+      // a Picture-in-Picture window, as a browser wptrunner drives opens
+      // one: a fixed width at the video's aspect
+      pictureInPicture: {
+        open: async (video) => {
+          const width = 400;
+          const height =
+            video.width > 0
+              ? Math.round((width * video.height) / video.width)
+              : 225;
+          return { width, height };
+        },
+        close: () => {},
+      },
+      // a screen that does not fold, until `set_device_posture` emulates one
+      // through `display`
+      devices: {
+        watch: (listener) => {
+          page.deviceWatchers.add(listener);
+          return () => page.deviceWatchers.delete(listener);
+        },
+        // the test machine's processor, which tells nothing until
+        // `create_virtual_pressure_source` stands in for it
+        pressure: {
+          supported: (source) => page.pressure.get(source)?.supported ?? true,
+          watch: (source, listener) => {
+            let set = page.pressureWatches.get(source);
+            if (!set) page.pressureWatches.set(source, (set = new Set()));
+            set.add(listener);
+            const v = page.pressure.get(source);
+            if (v?.latest) {
+              listener(v.latest[0] as HtmlPressureState, v.latest[1]);
+            }
+            return () => void set.delete(listener);
+          },
+        },
+        // none, until `create_virtual_sensor` makes one
+        sensors: {
+          source: (type) => {
+            const v = page.sensors.get(type);
+            return v
+              ? {
+                  connected: v.connected,
+                  minSamplingFrequency: v.minSamplingFrequency,
+                  maxSamplingFrequency: v.maxSamplingFrequency,
+                }
+              : null;
+          },
+          watch: (type, frequency, listener) => {
+            const v = page.sensors.get(type);
+            const watch = { frequency, listener };
+            v?.watches.add(watch);
+            // the newest reading it has, at once
+            if (v?.latest) listener(v.latest.reading, v.latest.time);
+            return {
+              frequency: (hz) => {
+                watch.frequency = hz;
+              },
+              stop: () => void v?.watches.delete(watch),
+            };
+          },
+        },
+      },
       // minimized by `minimize_window`, and shown again by `set_window_rect`
       visibility: {
         hidden: () => page.hidden,
@@ -892,6 +1100,7 @@ function Tab(props: {
       contentType: doc.contentType,
       charset: doc.charset,
       partial: false,
+      ...(main && display && { foldingScreen: display }),
       baseUrl: at,
       // a browser's own defaults, as `wpt.tsx` has them: `medium` is 16px
       // and the default face a serif one. Left to the palette, a document
@@ -1047,6 +1256,7 @@ async function show(element: React.ReactElement | null): Promise<void> {
         });
       }
     }
+    await installAhem(harness.app as Parameters<typeof loadFont>[0]);
   }
   const rendered = harness;
   if (restless) {
@@ -1055,6 +1265,27 @@ async function show(element: React.ReactElement | null): Promise<void> {
     await restless;
   }
   await rested(inTurn(() => rendered.rerender(tree(element))));
+}
+
+/**
+ * WPT's Ahem (`fonts/Ahem.ttf`), installed as a system font under its own
+ * name, as wptrunner's `--install-fonts` installs it for every browser
+ * wpt.fyi runs: a test may name `Ahem` with no `@font-face`
+ * (`infrastructure/assumptions/ahem.html` checks it is there). Fetched from
+ * the server, which serves the checkout; a server with none, a unit test's,
+ * installs nothing. Registered last, so a character the other faces have is
+ * never set in it as a fallback: a family no list names trails them all.
+ */
+async function installAhem(app: Parameters<typeof loadFont>[0]): Promise<void> {
+  try {
+    const response = await fetch(`http://${HOST}:${HTTP_PORT}/fonts/Ahem.ttf`);
+    if (!response.ok) return;
+    loadFont(app, new Uint8Array(await response.arrayBuffer()), {
+      family: 'Ahem',
+    });
+  } catch {
+    // no server, or no font there: the run goes on without it
+  }
 }
 
 const wait = (ms: number) => new Promise((r) => setTimeout(r, ms));
@@ -1106,6 +1337,170 @@ async function driver(what: string, body: string | null): Promise<string> {
     current?.cookies.clear();
     return '{}';
   }
+  if (what === 'cookies') {
+    const { url, name } = JSON.parse(body ?? '{}') as {
+      url?: string | null;
+      name?: string;
+    };
+    if (!current || !url) throw new Error('no such window');
+    return JSON.stringify({
+      cookies: associatedCookies(current.cookies, url, name),
+    });
+  }
+  if (what === 'create-window') {
+    if (!windows) throw new Error('no session');
+    const made = windows.create();
+    // a driver is across a socket: the window is open by its answer
+    await pump(20);
+    return JSON.stringify({ handle: made });
+  }
+  if (what === 'navigate') {
+    const {
+      url,
+      handle: named,
+      window: at,
+    } = JSON.parse(body ?? '{}') as {
+      url?: string;
+      handle?: string;
+      window?: string | null;
+    };
+    if (!url) throw new Error('invalid argument');
+    // a window just opened is in once it is drawn
+    for (let i = 0; i < 100; i++) {
+      if (windows?.navigate(url, named ?? null, at ?? null)) {
+        await pump(20);
+        return '{}';
+      }
+      await pump(20);
+    }
+    throw new Error('no such window');
+  }
+  if (what === 'report') {
+    const { message } = JSON.parse(body ?? '{}') as { message?: string };
+    // a driver is across a socket, and a page's next microtask is before it
+    await wait(0);
+    if (!handle?.generateTestReport(String(message ?? ''))) {
+      throw new Error('no document to report for');
+    }
+    return '{}';
+  }
+  if (what === 'posture') {
+    const { posture } = JSON.parse(body ?? '{}') as { posture?: unknown };
+    if (!current) throw new Error('no document');
+    if (posture !== null && posture !== 'continuous' && posture !== 'folded') {
+      throw new Error('invalid argument');
+    }
+    // a driver is across a socket, and a page's next microtask is before it
+    await wait(0);
+    current.posture = posture;
+    for (const listener of current.displayWatchers) listener();
+    return '{}';
+  }
+  if (what === 'pressure') {
+    const ask = JSON.parse(body ?? '{}') as {
+      op?: string;
+      source?: string;
+      options?: { supported?: boolean };
+      state?: string;
+    };
+    if (!current) throw new Error('no document');
+    const source = String(ask.source);
+    await wait(0);
+    if (ask.op === 'create') {
+      if (current.pressure.has(source)) {
+        throw new Error('invalid argument: virtual pressure source exists');
+      }
+      current.pressure.set(source, {
+        supported: ask.options?.supported !== false,
+        latest: null,
+      });
+      return '{}';
+    }
+    const v = current.pressure.get(source);
+    if (!v) throw new Error('invalid argument: no virtual pressure source');
+    if (ask.op === 'update') {
+      const state = String(ask.state) as HtmlPressureState;
+      const time = performance.timeOrigin + performance.now();
+      v.latest = [state, time];
+      for (const listener of [...(current.pressureWatches.get(source) ?? [])]) {
+        listener(state, time);
+      }
+      return '{}';
+    }
+    if (ask.op === 'remove') {
+      current.pressure.delete(source);
+      return '{}';
+    }
+    throw new Error('invalid argument');
+  }
+  if (what === 'sensor') {
+    const ask = JSON.parse(body ?? '{}') as {
+      op?: string;
+      type?: string;
+      params?: Record<string, unknown>;
+      reading?: HtmlSensorReading;
+    };
+    if (!current) throw new Error('no document');
+    const type = String(ask.type);
+    const v = current.sensors.get(type);
+    await wait(0);
+    if (ask.op === 'create') {
+      if (v) throw new Error('invalid argument: virtual sensor exists');
+      const p = ask.params ?? {};
+      const hz = (n: unknown): number | undefined =>
+        typeof n === 'number' && n > 0 ? n : undefined;
+      current.sensors.set(type, {
+        connected: p.connected !== false,
+        minSamplingFrequency: hz(p.minSamplingFrequency),
+        maxSamplingFrequency: hz(p.maxSamplingFrequency),
+        latest: null,
+        watches: new Set(),
+      });
+      return '{}';
+    }
+    if (!v) throw new Error('invalid argument: no virtual sensor');
+    if (ask.op === 'update') {
+      const reading = ask.reading ?? {};
+      const time = performance.timeOrigin + performance.now();
+      v.latest = { reading, time };
+      for (const watch of [...v.watches]) watch.listener(reading, time);
+      return '{}';
+    }
+    if (ask.op === 'remove') {
+      current.sensors.delete(type);
+      v.watches.clear();
+      return '{}';
+    }
+    if (ask.op === 'info') {
+      let requested = 0;
+      for (const watch of v.watches) {
+        requested = Math.max(requested, watch.frequency);
+      }
+      return JSON.stringify({ requestedSamplingFrequency: requested });
+    }
+    throw new Error('invalid argument');
+  }
+  if (what === 'display') {
+    const { features } = JSON.parse(body ?? '{}') as { features?: unknown };
+    if (!current) throw new Error('no document');
+    if (!Array.isArray(features)) throw new Error('invalid argument');
+    const read: HtmlDisplayFeature[] = [];
+    for (const f of features as Record<string, unknown>[]) {
+      const orientation = f?.orientation;
+      if (orientation !== 'vertical' && orientation !== 'horizontal') {
+        throw new Error('invalid argument');
+      }
+      read.push({
+        orientation,
+        offset: Number(f.offset) || 0,
+        maskLength: Number(f.maskLength) || 0,
+      });
+    }
+    await wait(0);
+    current.features = read;
+    for (const listener of current.displayWatchers) listener();
+    return '{}';
+  }
   if (what === 'permission') {
     const { name, state } = JSON.parse(body ?? '{}') as {
       name?: string;
@@ -1130,6 +1525,10 @@ async function driver(what: string, body: string | null): Promise<string> {
     return '{}';
   }
   if (what === 'accessibility') {
+    // a driver is across a socket: the page's task, and what it changed,
+    // is over before it is asked, or a role is read of a tree not yet told
+    // of the element the test just put in
+    await wait(0);
     const { path } = JSON.parse(body ?? '{}') as { path?: number[] };
     const el = elementAtPath(handle?.document ?? null, path ?? []);
     const told = el && handle?.accessibility(el);
@@ -1155,6 +1554,76 @@ async function driver(what: string, body: string | null): Promise<string> {
   });
   sequences = turn.catch(() => {});
   return turn;
+}
+
+/** A cookie as WebDriver serializes one. */
+interface DriverCookie {
+  name: string;
+  value: string;
+  path: string;
+  domain: string;
+  secure: boolean;
+  httpOnly: boolean;
+  expiry?: number;
+  sameSite: 'Strict' | 'Lax' | 'None';
+}
+
+const DRIVER_SAME_SITE = {
+  strict: 'Strict',
+  lax: 'Lax',
+  none: 'None',
+  // what WebDriver says of a cookie that names no policy
+  default: 'None',
+} as const;
+
+/**
+ * The cookies WebDriver's Get All Cookies answers for the document at
+ * `url` (its "associated cookies"): those its domain and path match, the
+ * secure ones only for a secure address, `HttpOnly` ones too, in the order a
+ * request would send them, or those named `name`. A host-only cookie's
+ * domain is its host and a domain cookie's has its dot, as ChromeDriver
+ * writes them, and a session cookie has no `expiry`.
+ */
+function associatedCookies(
+  jar: CookieJar,
+  url: string,
+  name?: string,
+): DriverCookie[] {
+  let at: URL;
+  try {
+    at = new URL(url);
+  } catch {
+    return [];
+  }
+  const host = at.hostname.toLowerCase();
+  const secure =
+    at.protocol === 'https:' ||
+    at.protocol === 'wss:' ||
+    host === 'localhost' ||
+    host === '127.0.0.1';
+  return jar
+    .all()
+    .filter(
+      (c) =>
+        (c.hostOnly ? c.domain === host : domainMatch(host, c.domain)) &&
+        pathMatch(at.pathname || '/', c.path) &&
+        (secure || !c.secure) &&
+        (name === undefined || c.name === name),
+    )
+    .sort((a, b) => b.path.length - a.path.length || a.created - b.created)
+    .map((c) => ({
+      name: c.name,
+      value: c.value,
+      path: c.path,
+      // the cookie's domain as it is kept (WebDriver's serialized cookie),
+      // a domain cookie's as much as a host-only one's, with no dot before
+      // it: cookieListItem_attributes reads it so
+      domain: c.domain,
+      secure: c.secure,
+      httpOnly: c.httpOnly,
+      ...(c.expires !== null && { expiry: Math.floor(c.expires / 1000) }),
+      sameSite: DRIVER_SAME_SITE[c.sameSite],
+    }));
 }
 
 /** The element a path from the vendor script's `pathOf` leads to in the
@@ -1253,8 +1722,29 @@ async function perform(
   // worth of focus among it, has been done by the time it arrives
   await pump(20);
   const ticks = Math.max(0, ...actions.map((s) => s.actions.length));
+  // where the server's one pointer is, and where each pointer source is:
+  // WebDriver keeps a position per source, and two sources' presses are
+  // each at their own, so the pointer goes to a source's place before its
+  // press or release
   let px = pointerX;
   let py = pointerY;
+  const places = new Map<unknown, { x: number; y: number }>();
+  const placeOf = (source: { id?: unknown }) => {
+    let place = places.get(source.id);
+    if (!place) places.set(source.id, (place = { x: pointerX, y: pointerY }));
+    return place;
+  };
+  const goTo = (place: { x: number; y: number }) => {
+    if (
+      Math.round(place.x) === Math.round(px) &&
+      Math.round(place.y) === Math.round(py)
+    ) {
+      return;
+    }
+    px = place.x;
+    py = place.y;
+    server.injectPointerMove(Math.round(px), Math.round(py));
+  };
   tagInput(harness?.window);
   for (let tick = 0; tick < ticks; tick++) {
     let lifted = false;
@@ -1271,15 +1761,19 @@ async function perform(
       } else if (type === 'pointerMove' || type === 'scroll') {
         const x = Number(a.x ?? 0);
         const y = Number(a.y ?? 0);
-        const fromX = px;
-        const fromY = py;
+        const place = placeOf(source as { id?: unknown });
+        const fromX = place.x;
+        const fromY = place.y;
         if (a.origin === 'pointer') {
-          px += x;
-          py += y;
+          place.x += x;
+          place.y += y;
         } else {
-          px = x;
-          py = y;
+          place.x = x;
+          place.y = y;
         }
+        if (fromX !== px || fromY !== py) goTo({ x: fromX, y: fromY });
+        px = place.x;
+        py = place.y;
         // a move over a time is a move at each frame of it, as WebDriver's
         // "perform a pointer move" interpolates it
         const steps =
@@ -1306,6 +1800,7 @@ async function perform(
           }
         }
       } else if (type === 'pointerDown' || type === 'pointerUp') {
+        goTo(placeOf(source as { id?: unknown }));
         const button = Number(a.button ?? 0);
         const x =
           button === 1
@@ -1384,10 +1879,16 @@ function sameBytes(a: Uint8ClampedArray, b: Uint8ClampedArray): boolean {
  * in XHTML's namespace to be a script at all. The root's class is read as an
  * attribute: an SVG root's `className` is an `SVGAnimatedString`.
  */
-function withTestRendered(source: string, type: string): string {
-  const wait = /\bclass\s*=\s*["']?[^"'>]*\b((?:ref)?test-wait)\b/i.exec(
-    source,
-  )?.[1];
+function withTestRendered(
+  source: string,
+  type: string,
+  crashtest = false,
+): string {
+  const wait = (
+    crashtest
+      ? /\bclass\s*=\s*["']?[^"'>]*(?<![\w-])(test-wait)\b/i
+      : /\bclass\s*=\s*["']?[^"'>]*\b((?:ref)?test-wait)\b/i
+  ).exec(source)?.[1];
   if (!wait) return source;
   const script =
     '(function(){var s=document.currentScript;if(s)s.remove();' +
@@ -1410,9 +1911,13 @@ function withTestRendered(source: string, type: string): string {
   return `${source.slice(0, end)}<script xmlns="http://www.w3.org/1999/xhtml"><![CDATA[${script}]]></script>${source.slice(end)}`;
 }
 
-/** Whether the root still says `reftest-wait` or `test-wait`. */
-function stillWaiting(): boolean {
-  return rootWaits(handle?.document as Parameters<typeof rootWaits>[0]);
+/** Whether the root still says `reftest-wait` or `test-wait`, or for a
+ *  crashtest `test-wait` (`waitClass`). */
+function stillWaiting(crashtest = false): boolean {
+  return rootWaits(
+    handle?.document as Parameters<typeof rootWaits>[0],
+    crashtest,
+  );
 }
 
 /** Load a document, run it until it has loaded and stopped waiting, and
@@ -1420,6 +1925,7 @@ function stillWaiting(): boolean {
 async function render(
   url: string,
   budgetMs: number,
+  crashtest = false,
 ): Promise<{
   page: Current;
   pixels: Uint8ClampedArray | null;
@@ -1455,6 +1961,14 @@ async function render(
     shownWatchers: new Set(),
     notifications: memoryNotifications(),
     clipboard: memoryClipboard(),
+    storage: testStorage(),
+    posture: null,
+    deviceWatchers: new Set(),
+    features: [],
+    displayWatchers: new Set(),
+    sensors: new Map(),
+    pressure: new Map(),
+    pressureWatches: new Map(),
   };
   current = page;
   let doc;
@@ -1467,7 +1981,7 @@ async function render(
     h(Run, {
       key: `${serial++}`,
       first: {
-        source: withTestRendered(doc.source, doc.type),
+        source: withTestRendered(doc.source, doc.type, crashtest),
         baseUrl: doc.url,
         charset: doc.charset,
         contentType: doc.type,
@@ -1481,10 +1995,13 @@ async function render(
     }),
   );
   const deadline = performance.now() + budgetMs;
-  while ((!page.loaded || stillWaiting()) && performance.now() < deadline) {
+  while (
+    (!page.loaded || stillWaiting(crashtest)) &&
+    performance.now() < deadline
+  ) {
     await pump(10);
   }
-  if (!page.loaded || stillWaiting()) {
+  if (!page.loaded || stillWaiting(crashtest)) {
     return { page, pixels: null, source: doc.source, error: 'TIMEOUT' };
   }
   // wptrunner waits two animation frames once the document is ready for
@@ -1606,8 +2123,9 @@ async function runReftest(test: string, source: string): Promise<Outcome> {
  * `focus({ preventScroll })`), so a surface the window's width at the
  * document's left took a page scrolled across back to its left edge. The
  * scroll is put back if that pass moves it, for the frames that pass may
- * come in, and only while the same document is shown: the harness's window
- * is the next test's once this one is done.
+ * come in, only while the same document is shown — the harness's window
+ * is the next test's once this one is done — and only from where that pass
+ * takes it.
  */
 function focusSurface(
   surface:
@@ -1641,7 +2159,12 @@ function focusSurface(
   const put = () => {
     if ((view as { destroyed?: boolean } | null)?.destroyed || !pane) return;
     if (pane.scrollX !== at.x) {
-      pane.scrollTo({ x: at.x / at.s });
+      // only from the left edge, where core's scroll into view takes a
+      // surface the window's width at the document's left: any other move is
+      // someone else's, the page's own `scrollLeft` among them, which put
+      // back left an anchored box read in the next frame where the page had
+      // not scrolled (WPT's anchor-scroll-position-try-005, one run in two)
+      if (pane.scrollX === 0) pane.scrollTo({ x: at.x / at.s });
       return;
     }
     if (--left > 0) setTimeout(put, 16);
@@ -1708,6 +2231,14 @@ async function runTestharness(test: string, source: string): Promise<Outcome> {
     shownWatchers: new Set(),
     notifications: memoryNotifications(),
     clipboard: memoryClipboard(),
+    storage: testStorage(),
+    posture: null,
+    deviceWatchers: new Set(),
+    features: [],
+    displayWatchers: new Set(),
+    sensors: new Map(),
+    pressure: new Map(),
+    pressureWatches: new Map(),
   };
   current = page;
   let doc;
@@ -1771,7 +2302,7 @@ async function runTestharness(test: string, source: string): Promise<Outcome> {
 
 async function runCrashtest(test: string): Promise<Outcome> {
   const started = performance.now();
-  const shot = await render(urlFor(test), 10000);
+  const shot = await render(urlFor(test), 10000, true);
   return {
     test,
     kind: 'crashtest',

@@ -59,6 +59,7 @@ import { installDataChannels } from './datachannel.js';
 import { installMediaStreams } from './mediastream.js';
 import { installWebAudio } from './webaudio.js';
 import { installMse } from './mse.js';
+import { installEme } from './eme.js';
 import { installRaster } from './raster.js';
 import { installBase64 } from './base64.js';
 import { installMath } from './math.js';
@@ -70,6 +71,8 @@ import { installDataTransfer } from './datatransfer.js';
 import { installUIEvents } from './ui-events.js';
 import { installPointers } from './pointers.js';
 import { installEditing } from './editing.js';
+import { installWebCodecs } from './webcodecs.js';
+import { installWebCodecsCodecs } from './webcodecs-codecs.js';
 import { installEncodedTransform } from './encoded-transform.js';
 import { installSmil } from './smil.js';
 import { installPathData } from './path-data.js';
@@ -78,6 +81,11 @@ import { installStorageManager } from './storage-manager.js';
 import { installResourceTiming } from './resource-timing.js';
 import { installWebGPU } from './webgpu.js';
 import { installIdbKeys } from './idb-codec.js';
+import { installMediaCapabilities } from './media-capabilities.js';
+import { installNavigatorApis } from './navigator-apis.js';
+import { installPeripheralApis } from './peripheral-apis.js';
+import { installSensors } from './sensors.js';
+import { installPressure } from './pressure.js';
 import { installCsp } from './csp-page.js';
 import { installWorklets } from './worklets.js';
 import { installTrustedTypes } from './trusted-types.js';
@@ -167,6 +175,37 @@ async function enableJspi(): Promise<void> {
   }
 }
 await enableJspi();
+
+/**
+ * The scheduling state a page's task runs with, carried to what descends
+ * from it through the page's promises (Prioritized Task Scheduling, the
+ * patches to HostMakeJobCallback and HostCallJobCallback): the state the
+ * runtime keeps with a promise reaction as it is made and puts back as the
+ * reaction runs, which a page's `await` reaches and no script can. One
+ * store for the process, holding which engine the state is of and a number
+ * the page's realm knows it by (`scheduling` and `enterScheduling` in
+ * `_bridge`), so a frame's realm inherits none of the page's. Where the
+ * runtime has none, the page's realm keeps the state for its task alone.
+ *
+ * **What it holds is a string, never an object.** Where `AsyncLocalStorage`
+ * is built on `async_hooks` — Node 20 and 22 — the store is written onto
+ * every promise made under it as a symbol-keyed own property, the page's
+ * promises included, where `Object.getOwnPropertySymbols` reads it. An
+ * object there was the host's, and its `constructor.constructor` the host's
+ * `Function`; the engine itself was one. From Node 24 it rides V8's
+ * continuation data, which no script reads, and Bun's is its own.
+ */
+interface AsyncStore<T> {
+  getStore(): T | undefined;
+  enterWith(store: T | undefined): void;
+}
+const schedulingStore = await nodeModule<{
+  AsyncLocalStorage?: new <T>() => AsyncStore<T>;
+}>('async_hooks').then(
+  (hooks) =>
+    hooks.AsyncLocalStorage ? new hooks.AsyncLocalStorage<string>() : null,
+  () => null,
+);
 
 export interface EngineOptions {
   /** How long the page's own code may run in one task — an entry, and
@@ -432,6 +471,7 @@ const INSTALL = `(function () {
   const rtcTransports = (${installRtcTransports.toString()});
   const webaudio = (${installWebAudio.toString()});
   const mse = (${installMse.toString()});
+  const eme = (${installEme.toString()});
   const geometry = (${installGeometry.toString()});
   const svgDom = (${installSvgDom.toString()});
   const webcrypto = (${installWebCrypto.toString()});
@@ -456,13 +496,20 @@ const INSTALL = `(function () {
   const resourceTiming = (${installResourceTiming.toString()});
   const webgpu = (${installWebGPU.toString()});
   const idbKeys = (${installIdbKeys.toString()});
+  const webcodecs = (${installWebCodecs.toString()});
+  const webcodecsCodecs = (${installWebCodecsCodecs.toString()});
+  const mediaCapabilities = (${installMediaCapabilities.toString()});
+  const navigatorApis = (${installNavigatorApis.toString()});
+  const peripheralApis = (${installPeripheralApis.toString()});
+  const sensors = (${installSensors.toString()});
+  const pressure = (${installPressure.toString()});
   const bridge = globalThis.__bridge;
   const named = globalThis.__named === true;
   const worker = globalThis.__worker === true;
   delete globalThis.__bridge;
   delete globalThis.__named;
   delete globalThis.__worker;
-  install(bridge, webgl, raster, streams, transport, socket, media, channels, webrtc, rtcTransports, webaudio, mse, geometry, svgDom, webcrypto, transfers, clipboards, notifying, windowing, serviceWorkers, cacheStorage, uiEvents, pointers, editing, encoded, textTracks, csp, smil, storageManager, pathData, worklets, trustedTypes, sanitizer, resourceTiming, webgpu, idbKeys, named, worker, stackNatives);
+  install(bridge, webgl, raster, streams, transport, socket, media, channels, webrtc, rtcTransports, webaudio, mse, eme, geometry, svgDom, webcrypto, transfers, clipboards, notifying, windowing, serviceWorkers, cacheStorage, uiEvents, pointers, editing, encoded, textTracks, csp, smil, storageManager, pathData, worklets, trustedTypes, sanitizer, resourceTiming, webgpu, idbKeys, webcodecs, webcodecsCodecs, mediaCapabilities, navigatorApis, peripheralApis, sensors, pressure, named, worker, stackNatives);
 })()`;
 
 /**
@@ -848,6 +895,13 @@ export class ScriptEngine {
   private readonly _context: VmContext;
   private readonly _promises: object;
   private _depth = 0;
+  /** Whether the page has run a task with a scheduling state
+   *  (`schedulingStore`), which a task of the host's is begun without. */
+  private _scheduling = false;
+  /** Which engine a scheduling state is of, in the string the store holds:
+   *  a number, which nothing of the host's can be reached from. */
+  private static _serials = 0;
+  private readonly _serial = String((ScriptEngine._serials += 1));
   private _broken = false;
   private _disposed = false;
   /** An entry has timed out since the host last asked (`timedOutSince`).
@@ -1803,8 +1857,10 @@ export class ScriptEngine {
    * name a script looks up that the window has not got: what a CSV run as a
    * script is, word by word. Nothing here can run a page's code, since a
    * proxy is told from anything else without asking it. Browsers keep a
-   * proxy off the window's own chain by making it immutable; here a page can
-   * put one there, and a polyfill may add to any of it. The window's named
+   * proxy off the window's own chain by making it immutable, and the facade
+   * does (`setPrototypeOwn`), but only against its own realm's builtins: a
+   * same-origin frame's `Object.setPrototypeOf` guards that frame's window
+   * alone, and puts one on this one's. The window's named
    * properties are the facade's proxy, which hears nothing while such a
    * script runs (`namesUnheard`).
    */
@@ -2293,6 +2349,22 @@ export class ScriptEngine {
    */
   private _bridge(bridge: Bridge): Bridge {
     return (op, a, b, c, d) => {
+      // the scheduling state's, which are never refused: what the page's
+      // realm knows the state it runs with by, or 0, and its own to set
+      if (op === 'scheduling') {
+        if (!schedulingStore) return null;
+        const state = schedulingStore.getStore();
+        const at = typeof state === 'string' ? state.indexOf(':') : -1;
+        return at > 0 && state!.slice(0, at) === this._serial
+          ? Number(state!.slice(at + 1)) || 0
+          : 0;
+      }
+      if (op === 'enterScheduling') {
+        const id = Number(a) || 0;
+        if (id) this._scheduling = true;
+        schedulingStore?.enterWith(id ? `${this._serial}:${id}` : undefined);
+        return null;
+      }
       if (!this._depth) return bridge(op, a, b, c, d);
       const was = this._stretch(false);
       if (this._spent() && !UNREFUSED.has(op)) {
@@ -2365,6 +2437,12 @@ export class ScriptEngine {
     };
     ScriptEngine._entered.push(this);
     if (this._depth++ === 0) {
+      // a task begins with no scheduling state: what the host armed while a
+      // scheduled task ran — a timer, a request — kept the state the
+      // runtime had then, and its task is no descendant of that one's
+      if (this._scheduling && schedulingStore?.getStore() !== undefined) {
+        schedulingStore.enterWith(undefined);
+      }
       this._options.entered?.();
       this._taskFrom = this._since = taskClock.now();
       this._pageUsed = 0;

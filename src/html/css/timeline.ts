@@ -290,6 +290,13 @@ export class AnimationTimeline {
   /** Where each transition was last seen to be, for the events its moving
    *  owes (`_seenAt`). This timeline's own: a fork shares the runs. */
   private _phases = new WeakMap<Transit, TransitPhase>();
+  /** The transitions a page cancelled, by key, which its `play()` takes up
+   *  again (`seekTransition`), while their element keeps its transitions
+   *  (`CANCELLED_KEPT` of them at most). */
+  private _cancelledTransits = new Map<
+    number,
+    { el: object; pseudo: string; field: string; run: Transit }
+  >();
   /** The transition events owed the page, in the order they came about
    *  (`takeCssEvents`). */
   private _cssEvents: CssEventRecord[] = [];
@@ -1120,6 +1127,27 @@ export class AnimationTimeline {
     return this._targets.has(el) || this._transitions.has(el);
   }
 
+  /** Whether an animation of an element's, or of a pseudo-element's,
+   *  runs on a scroll's or a view's timeline, whose time is the scroll's
+   *  and no clock's. */
+  drivenByScroll(el: object, pseudo = ''): boolean {
+    return !!this._targets.get(el)?.get(pseudo)?.scrolled;
+  }
+
+  /** Every element, and pseudo-element ('' for the element's own), with an
+   *  animation a scroll drives: whether it is styled again at the next
+   *  frame or not, which `live` goes by and a scroll turns on and off at
+   *  every step. */
+  scrollDriven(): { el: object; pseudo: string }[] {
+    const out: { el: object; pseudo: string }[] = [];
+    for (const [el, targets] of this._targets) {
+      for (const [pseudo, target] of targets) {
+        if (target.scrolled) out.push({ el, pseudo });
+      }
+    }
+    return out;
+  }
+
   /** Whether an animation of an element's, or of a pseudo-element of its,
    *  changes as time passes — of `pseudo`'s alone where it is given, ''
    *  for the element's own. */
@@ -1288,6 +1316,8 @@ export class AnimationTimeline {
      *  Properties and Values 1, 2.6). */
     registered: (name: string) => Registration | null = () => null,
   ): ComputedStyle {
+    // styled again, with whatever a page sought of its transitions
+    if (this._sought.size) this._sought.delete(el);
     const fields = transitionFields(after.transitions, after);
     let states = this._transitions.get(el);
     let state = states?.get(pseudo);
@@ -1869,6 +1899,18 @@ export class AnimationTimeline {
     return { pending: true };
   }
 
+  /** Whether a transition waits for its paint: one in its delay has no
+   *  frame of its own before its start to start it where no paint comes
+   *  (`pendingSince`). */
+  transitPending(): boolean {
+    for (const states of this._transitions.values()) {
+      for (const state of states.values()) {
+        for (const run of state.running.values()) if (run.pending) return true;
+      }
+    }
+    return false;
+  }
+
   /** `startPending` for one element's animations alone: one no paint
    *  will show, in a subtree `content-visibility` skips. */
   startPendingOf(el: object, now: number): void {
@@ -2121,6 +2163,10 @@ export class AnimationTimeline {
           state.running.delete(field);
           state.completed.set(field, run.to);
           state.next = 0;
+          const kept = this._cancelledTransits;
+          kept.set(key, { el, pseudo, field, run });
+          if (kept.size > CANCELLED_KEPT)
+            kept.delete(kept.keys().next().value!);
           return el;
         }
       }
@@ -2171,13 +2217,41 @@ export class AnimationTimeline {
           if (phase) this._phases.set(moved, phase);
           state.running.set(field, moved);
           state.next = 0;
+          // which a read asks for before the next frame (`sought`)
+          this._sought.add(el);
           return el;
         }
       }
     }
-    return null;
+    // one the page cancelled, which its `play()` runs again from where the
+    // seek has it (CSS Transitions 2, 6.1): a run of its own phase, which
+    // owes `transitionrun` again, where its property has none now
+    const cancelled = this._cancelledTransits.get(key);
+    const states = cancelled && this._transitions.get(cancelled.el);
+    const state = states?.get(cancelled!.pseudo);
+    if (!cancelled || !state || state.running.has(cancelled.field)) return null;
+    this._cancelledTransits.delete(key);
+    const { run, field, el } = cancelled;
+    const created = this.now - currentTime;
+    const moved: Transit = {
+      ...run,
+      created,
+      start: created + (run.start - run.created),
+      pending: false,
+      holds,
+    };
+    TRANSIT_KEYS.set(moved, key);
+    state.running.set(field, moved);
+    state.completed.delete(field);
+    state.next = 0;
+    this._sought.add(el);
+    return el;
   }
 }
+
+/** How many transitions a page cancelled a timeline keeps for a `play()`
+ *  to take up again (`cancelTransition`). */
+const CANCELLED_KEPT = 64;
 
 /** Whether two `animation-timeline` entries name one timeline, as two
  *  styles computed apart hold it. */

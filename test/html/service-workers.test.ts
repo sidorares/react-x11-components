@@ -15,6 +15,7 @@ import React from 'react';
 import { act, cleanup, renderX11 } from 'react-x11/test';
 
 import {
+  CookieJar,
   Html,
   HtmlNetwork,
   HtmlProfile,
@@ -250,11 +251,24 @@ async function installed(
   cleanup();
 }
 
+/** Registers `/sw.js` and says `ready` once its worker is activated.
+ *  `navigator.serviceWorker.ready` is the registration's active worker,
+ *  which it has from the start of `activating`, before what the activate
+ *  handler's `waitUntil` holds is done: a subscription, a cache it fills.
+ *  Said at `ready`, a test went on before them, as often as not on a slow
+ *  runner. */
 const REGISTER = `<!doctype html><p id="state"></p><script>
 navigator.serviceWorker.register('/sw.js').then(function () {
   return navigator.serviceWorker.ready;
-}).then(function () {
-  document.getElementById('state').textContent = 'ready';
+}).then(function (registration) {
+  var worker = registration.active;
+  function done() {
+    if (worker.state === 'activated') {
+      document.getElementById('state').textContent = 'ready';
+    }
+  }
+  worker.addEventListener('statechange', done);
+  done();
 });
 </script>`;
 
@@ -279,6 +293,139 @@ test("a worker's answer takes the network's place, and one it leaves alone goes 
   const page = await show(site.url('/page'), network, keeper);
   assert.equal(await page.text('out'), 'the worker: cors  a client');
   assert.ok(!site.asked.includes('/made'), 'the network never heard');
+});
+
+test("a service worker's global is its own interface's, with no XMLHttpRequest or blob URL, and its serviceWorker and registration are only read", async (t) => {
+  // WPT's interface-requirements-sw, global-serviceworker and
+  // immutable-prototype-serviceworker
+  const site = await serve(
+    {
+      '/register': REGISTER,
+      '/page': ANSWERED,
+      '/sw.js': `
+        var chain = [];
+        for (var o = Object.getPrototypeOf(self); o; o = Object.getPrototypeOf(o)) {
+          chain.push(o.constructor.name);
+        }
+        var before = self.serviceWorker;
+        self.serviceWorker = null;
+        self.registration = null;
+        var report = [
+          chain.join('>'),
+          'XMLHttpRequest' in self,
+          'createObjectURL' in URL,
+          'onclick' in self,
+          'onmessage' in self,
+          self.serviceWorker === before && before instanceof ServiceWorker,
+          self.registration instanceof ServiceWorkerRegistration,
+        ].join('|');
+        self.addEventListener('fetch', function (e) {
+          if (new URL(e.request.url).pathname === '/made') {
+            e.respondWith(new Response(report));
+          }
+        });`,
+    },
+    t,
+  );
+  const keeper = new HtmlServiceWorkers();
+  const network = new HtmlNetwork({ serviceWorkers: keeper });
+  await installed(site, keeper, network);
+  const page = await show(site.url('/page'), network, keeper);
+  assert.equal(
+    await page.text('out'),
+    'ServiceWorkerGlobalScope>WorkerGlobalScope>EventTarget>Object|false|false|false|true|true|true',
+    page.logs.join('\n'),
+  );
+});
+
+test('an undefined posted either way between a page and its worker is undefined heard, a post to a redundant worker is dropped, and setHeaderValue needs its argument', async (t) => {
+  // WPT's navigation-preload/get-state and postmessage: an undefined was
+  // null by the time it was heard, and a redundant worker's postMessage threw
+  const site = await serve(
+    {
+      '/page': `<!doctype html><p id="out"></p><script>
+        var r = [];
+        navigator.serviceWorker.onmessage = function (e) {
+          r.push('page heard ' + typeof e.data);
+          navigator.serviceWorker.getRegistration().then(function (reg) {
+            return reg.navigationPreload.setHeaderValue().then(
+              function () { r.push('set'); },
+              function (err) { r.push(err.name); });
+          }).then(function () {
+            return navigator.serviceWorker.register('/two.js');
+          }).then(function (reg) {
+            var next = reg.installing;
+            return new Promise(function (go) {
+              next.onstatechange = function () { if (next.state === 'activated') go(); };
+            });
+          }).then(function () {
+            try { first.postMessage('late'); r.push(first.state + ' dropped'); }
+            catch (err) { r.push(err.name); }
+            document.getElementById('out').textContent = r.join(', ');
+          });
+        };
+        var first;
+        navigator.serviceWorker.register('/one.js').then(function (reg) {
+          first = reg.installing;
+          return new Promise(function (go) {
+            first.onstatechange = function () { if (first.state === 'activated') go(); };
+          });
+        }).then(function () { first.postMessage(undefined); });
+        </script>`,
+      '/one.js': `self.onmessage = function (e) {
+        e.source.postMessage(e.data === undefined ? undefined : 'not undefined: ' + e.data);
+      };`,
+      '/two.js': `self.oninstall = function () { self.skipWaiting(); };`,
+    },
+    t,
+  );
+  const keeper = new HtmlServiceWorkers();
+  const network = new HtmlNetwork({ serviceWorkers: keeper });
+  const page = await show(site.url('/page'), network, keeper);
+  assert.equal(
+    await page.text('out'),
+    'page heard undefined, TypeError, redundant dropped',
+    page.logs.join('\n'),
+  );
+});
+
+test('a service worker reads a blob URL a client of its origin made, and none that was revoked', async (t) => {
+  // WPT's postmessage-blob-url: a worker has no page of its own, and the
+  // blob URL store is the agent's
+  const site = await serve(
+    {
+      '/register': REGISTER,
+      '/page': `<!doctype html><p id="out"></p><script>
+        var made = URL.createObjectURL(new Blob(['from the client']));
+        var gone = URL.createObjectURL(new Blob(['gone']));
+        URL.revokeObjectURL(gone);
+        navigator.serviceWorker.onmessage = function (e) {
+          document.getElementById('out').textContent = e.data;
+        };
+        navigator.serviceWorker.ready.then(function (r) {
+          r.active.postMessage([made, gone]);
+        });
+        </script>`,
+      '/sw.js': `self.onmessage = function (e) {
+        var read = function (url) {
+          return fetch(url).then(function (r) { return r.text(); }, function (err) { return err.name; });
+        };
+        Promise.all(e.data.map(read)).then(function (texts) {
+          e.source.postMessage(texts.join('|'));
+        });
+      };`,
+    },
+    t,
+  );
+  const keeper = new HtmlServiceWorkers();
+  const network = new HtmlNetwork({ serviceWorkers: keeper });
+  await installed(site, keeper, network);
+  const page = await show(site.url('/page'), network, keeper);
+  assert.equal(
+    await page.text('out'),
+    'from the client|TypeError',
+    page.logs.join('\n'),
+  );
 });
 
 test("a dedicated worker's script reaches the controller as a worker's, same-origin", async (t) => {
@@ -783,6 +930,100 @@ test("a frame the scope of a worker holds is that worker's client", async (t) =>
   assert.equal(await page.text('out'), site.url('/sw.js'));
 });
 
+test("a client's url is the address its document was created at, which a pushState, a replaceState and a fragment leave it at", async (t) => {
+  const site = await serve(
+    {
+      '/register': REGISTER,
+      '/sw.js': `self.addEventListener('message', function (e) {
+        var source = e.source;
+        e.waitUntil(clients.matchAll().then(function (all) {
+          var mine = all.filter(function (c) { return c.id === source.id; });
+          source.postMessage(source.url + ' ' + mine.map(function (c) { return c.url; }).join(','));
+        }));
+      });`,
+      '/page': `<!doctype html><p id="moved"></p><p id="out"></p><script>
+        history.pushState({}, '', '/page?pushed');
+        history.replaceState({}, '', '/page?replaced');
+        location.hash = '#fragment';
+        document.getElementById('moved').textContent = location.href;
+        navigator.serviceWorker.onmessage = function (e) {
+          document.getElementById('out').textContent = e.data;
+        };
+        navigator.serviceWorker.controller.postMessage('url');
+        </script>`,
+    },
+    t,
+  );
+  const keeper = new HtmlServiceWorkers();
+  const network = new HtmlNetwork({ serviceWorkers: keeper });
+  await installed(site, keeper, network);
+  const page = await show(site.url('/page'), network, keeper);
+  // the document did move, and its client stays where it was made
+  assert.equal(await page.text('moved'), site.url('/page?replaced#fragment'));
+  assert.equal(
+    await page.text('out'),
+    `${site.url('/page')} ${site.url('/page')}`,
+  );
+});
+
+test("a frame's redirect the network follows into a worker's scope is that worker's to answer, and the worker is asked about its script after it", async (t) => {
+  // WPT's navigation-redirect and update-after-navigation-redirect: the
+  // network followed the redirect to the end, and the worker whose scope
+  // held where it went heard nothing of it
+  const site = await serve(
+    {
+      '/in/register': `<!doctype html><p id="state"></p><script>
+        navigator.serviceWorker.register('/in/sw.js', { scope: '/in/' }).then(function () {
+          return navigator.serviceWorker.ready;
+        }).then(function () {
+          document.getElementById('state').textContent = 'ready';
+        });
+        </script>`,
+      '/in/sw.js': `self.addEventListener('fetch', function (e) {
+        if (new URL(e.request.url).pathname !== '/in/page') return;
+        e.respondWith(new Response('<title>the worker ' + e.request.mode + ' ' + e.request.referrer + '</title>',
+          { headers: { 'content-type': 'text/html' } }));
+      });`,
+      '/framed': `<!doctype html><p id="out"></p><script>
+        var f = document.createElement('iframe');
+        f.referrerPolicy = 'origin';
+        f.src = '/away#frag';
+        f.onload = function () {
+          document.getElementById('out').textContent =
+            f.contentDocument.title + ' at ' + f.contentWindow.location.pathname +
+            f.contentWindow.location.hash;
+        };
+        document.body.appendChild(f);
+        </script>`,
+      '/away': ['redirect', '/in/page'],
+      '/in/page': '<!doctype html><title>the network</title>',
+    },
+    t,
+  );
+  const keeper = new HtmlServiceWorkers();
+  const network = new HtmlNetwork({ serviceWorkers: keeper });
+  const register = await show(site.url('/in/register'), network, keeper);
+  await register.text('state', (text) => text === 'ready');
+  cleanup();
+  const asked = site.asked.filter((path) => path === '/in/sw.js').length;
+  const page = await show(site.url('/framed'), network, keeper);
+  // referred as its policy says, at the hop the worker hears: the page's
+  // whole address went to the worker, whatever the frame's policy
+  assert.equal(
+    await page.text('out'),
+    `the worker navigate ${site.url('/')} at /in/page#frag`,
+    page.logs.join('\n'),
+  );
+  assert.ok(site.asked.includes('/away'));
+  assert.ok(!site.asked.includes('/in/page'), 'the network never heard');
+  // and soft updated, as a navigation into the scope is (Service Workers 1,
+  // "Handle Fetch")
+  await page.text(
+    'out',
+    () => site.asked.filter((path) => path === '/in/sw.js').length > asked,
+  );
+});
+
 test('a frame a worker answers with a redirect its own fetch saw goes where that redirect said, from where it was, kept by a cache and a clone', async (t) => {
   const site = await serve(
     {
@@ -1033,6 +1274,194 @@ test("a page cannot read another origin's opaque body by writing the number it i
   const network = new HtmlNetwork({ serviceWorkers: keeper });
   const page = await show(site.url('/page'), network, keeper);
   assert.equal(await page.text('out'), 'opaque::0');
+});
+
+test("a registration's cookie change subscriptions are kept with it, held to its scope, and gone with it", async (t) => {
+  // WPT's cookiestore/cookieStoreManager_getSubscriptions_*,
+  // cookieStore_subscribe_arguments and the subscriptions' reset:
+  // registration.cookies was undefined
+  const site = await serve(
+    {
+      '/register': REGISTER,
+      '/sw.js': '',
+      '/page': `<!doctype html><p id="out"></p><script>
+      var out = [];
+      var said = function (sub) { return ('name' in sub ? sub.name : '-') + '@' + sub.url.replace(location.origin, ''); };
+      var w = new Worker(URL.createObjectURL(new Blob(
+        ['postMessage(typeof CookieStoreManager + " " + ("ServiceWorkerRegistration" in self && "cookies" in ServiceWorkerRegistration.prototype))'],
+        { type: 'text/javascript' })));
+      var dedicated = new Promise(function (go) { w.onmessage = function (e) { go(e.data); }; });
+      navigator.serviceWorker.ready.then(function (r) {
+        out.push(r.cookies === r.cookies, r.cookies.constructor.name);
+        return r.cookies.subscribe([{ name: ' a\\t' }, { url: r.scope + 'sub' }, {}, { name: ' a\\t' }]).then(function () {
+          return r.cookies.subscribe([{ url: 'https://example.com/' }]).then(function () { out.push('elsewhere taken'); },
+            function (e) { out.push('elsewhere ' + e.name); });
+        }).then(function () {
+          return r.cookies.unsubscribe([{}]);
+        }).then(function () {
+          return r.cookies.getSubscriptions();
+        }).then(function (subs) {
+          out.push(subs.map(said).join(','));
+          return dedicated;
+        }).then(function (d) {
+          out.push(d);
+          return r.unregister();
+        }).then(function () {
+          return navigator.serviceWorker.register('/sw.js');
+        }).then(function (again) {
+          return again.cookies.getSubscriptions();
+        }).then(function (subs) {
+          out.push('again ' + subs.length);
+          document.getElementById('out').textContent = out.join(' | ');
+        });
+      }).catch(function (e) { document.getElementById('out').textContent = 'threw ' + e; });
+      </script>`,
+    },
+    t,
+  );
+  const keeper = new HtmlServiceWorkers();
+  const network = new HtmlNetwork({ serviceWorkers: keeper });
+  await installed(site, keeper, network);
+  const page = await show(site.url('/page'), network, keeper);
+  assert.equal(
+    await page.text('out'),
+    'true | CookieStoreManager | elsewhere TypeError | a@/,-@/sub | undefined false | again 0',
+  );
+});
+
+test("a worker's cookieStore is its page's jar, its own origin's cookies and no others, and none HttpOnly", async (t) => {
+  // WPT's cookiestore/*.serviceworker.html: a worker's host had no jar, so
+  // every set was "The cookie was not set." and every list empty
+  const site = await serve({ '/register': REGISTER }, t);
+  const other = site.url('/').replace('localhost', '127.0.0.1');
+  site.pages.set(
+    '/sw.js',
+    `self.addEventListener('fetch', function (e) {
+      if (new URL(e.request.url).pathname !== '/cookies') return;
+      e.respondWith(cookieStore.set('worker', 'w').then(function () {
+        return cookieStore.getAll();
+      }).then(function (list) {
+        var said = list.map(function (c) { return c.name + '=' + c.value; }).sort().join(' ');
+        return cookieStore.set({ name: 'away', value: 'x', domain: 'example.com' }).then(
+          function () { return said + ' away-set'; },
+          function (err) { return said + ' away-' + err.name; });
+      }).then(function (said) {
+        // past the realm's own check: a URL that says another origin's
+        var Real = self.URL;
+        self.URL = function () { return new Real(${JSON.stringify(other)}); };
+        var back = function (out) { self.URL = Real; return out; };
+        return cookieStore.getAll({ url: ${JSON.stringify(other)} }).then(
+          function (l) { return back(said + ' other:' + l.map(function (c) { return c.name; }).join(',')); },
+          function (err) { return back(said + ' other-' + err.name); });
+      }).then(function (said) {
+        return new Response(said);
+      }));
+    });`,
+  );
+  site.pages.set(
+    '/page',
+    `<!doctype html><p id="out"></p><script>
+    // a dedicated worker has none (\`[Exposed=(ServiceWorker,Window)]\`)
+    var w = new Worker(URL.createObjectURL(new Blob(
+      ['postMessage(typeof cookieStore + " " + typeof CookieStore)'],
+      { type: 'text/javascript' })));
+    var dedicated = new Promise(function (go) { w.onmessage = function (e) { go(e.data); }; });
+    fetch('/cookies').then(function (r) { return r.text(); }).then(function (text) {
+      return dedicated.then(function (d) {
+        document.getElementById('out').textContent = text + ' | ' + document.cookie + ' | ' + d;
+      });
+    });
+    </script>`,
+  );
+  const jar = new CookieJar();
+  const http = { http: true, sameSite: true };
+  jar.store(site.url('/'), ['page=p', 'hidden=h; HttpOnly'], http);
+  jar.store(other, ['secret=s'], http);
+  const keeper = new HtmlServiceWorkers();
+  const network = new HtmlNetwork({ serviceWorkers: keeper, cookies: jar });
+  await installed(site, keeper, network);
+  const page = await show(site.url('/page'), network, keeper, {
+    cookies: jar,
+  });
+  const said = await page.text('out');
+  // the control: its own origin's, set and listed, which the page reads
+  assert.match(said, /^page=p worker=w away-TypeError other/);
+  assert.match(said, /\| page=p; worker=w \| undefined undefined$/);
+  // and what it may not reach: another origin's, and an HttpOnly one
+  assert.ok(!said.includes('secret'), said);
+  assert.ok(!said.includes('hidden'), said);
+  assert.ok(
+    !jar.all().some((c) => c.name === 'away'),
+    'nothing set for another host',
+  );
+});
+
+test("a worker hears a cookiechange for each change its registration's subscriptions match, from whoever made it, and none of another name", async (t) => {
+  // WPT's cookiestore/serviceworker_cookiechange_*: nothing woke a worker
+  // for a cookie, and ExtendableCookieChangeEvent was not defined
+  const site = await serve(
+    {
+      '/register': REGISTER,
+      '/sw.js': `
+      self.addEventListener('activate', function (e) {
+        e.waitUntil(registration.cookies.subscribe([{ name: 'watched', url: registration.scope }]));
+      });
+      // kept where a thread started again for the next event finds it
+      self.addEventListener('cookiechange', function (e) {
+        var said = [
+          e instanceof ExtendableCookieChangeEvent && e instanceof ExtendableEvent,
+          e.changed.map(function (c) { return c.name + '=' + c.value; }).join(','),
+          e.deleted.map(function (c) { return c.name; }).join(','),
+        ].join(' ');
+        // in the order the events came: a thread started again has another
+        // clock origin but a later Date.now(), and two in one millisecond
+        // are told apart by the thread's own clock
+        var key = '/e/' + String(Date.now()).padStart(16, '0') +
+          performance.now().toFixed(3).padStart(16, '0');
+        e.waitUntil(caches.open('heard').then(function (c) {
+          return c.put(key, new Response(said));
+        }));
+      });
+      self.addEventListener('fetch', function (e) {
+        if (new URL(e.request.url).pathname === '/heard') {
+          e.respondWith(caches.open('heard').then(function (c) {
+            return c.keys().then(function (keys) {
+              keys.sort(function (a, b) { return a.url < b.url ? -1 : 1; });
+              return Promise.all(keys.map(function (k) { return c.match(k).then(function (r) { return r.text(); }); }));
+            });
+          }).then(function (all) { return new Response(all.join(' | ')); }));
+        }
+      });`,
+    },
+    t,
+  );
+  site.pages.set(
+    '/page',
+    `<!doctype html><p id="out"></p><script>
+    var tries = 0;
+    function ask() {
+      fetch('/heard').then(function (r) { return r.text(); }).then(function (text) {
+        if (text.split(' | ').length < 2 && ++tries < 600) { setTimeout(ask, 20); return; }
+        document.getElementById('out').textContent = text;
+      });
+    }
+    ask();
+    </script>`,
+  );
+  const jar = new CookieJar();
+  const keeper = new HtmlServiceWorkers();
+  const network = new HtmlNetwork({ serviceWorkers: keeper, cookies: jar });
+  await installed(site, keeper, network);
+  // set over HTTP, beside one of another name, and then gone
+  const http = { http: true, sameSite: true };
+  jar.store(site.url('/'), ['watched=1', 'other=2'], http);
+  // a task apart, so the two are two events and not one change
+  await new Promise((go) => setImmediate(go));
+  jar.store(site.url('/'), ['watched=; Max-Age=0'], http);
+  const page = await show(site.url('/page'), network, keeper, {
+    cookies: jar,
+  });
+  assert.equal(await page.text('out'), 'true watched=1  | true  watched');
 });
 
 test('a second process finds what the first registered, in the same profile, and each runs its own worker', async (t) => {

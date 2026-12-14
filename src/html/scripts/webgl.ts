@@ -69,6 +69,11 @@ export interface WebGLHost {
   pixelsOf(
     source: unknown,
   ): { width: number; height: number; data: Uint8Array } | null;
+  /** Whether a value is a `TexImageSource` (WebGL 2, 3.7): an image, a
+   *  canvas, a video, an `ImageBitmap`, an `ImageData`, an
+   *  `OffscreenCanvas` or a `VideoFrame`, which Web IDL takes no other
+   *  object for. */
+  isSource(value: unknown): boolean;
 }
 
 export function installWebGL(Event: unknown, host: WebGLHost): WebGLInstall {
@@ -546,6 +551,56 @@ export function installWebGL(Event: unknown, host: WebGLHost): WebGLInstall {
     return s;
   };
 
+  /**
+   * What `vertexAttribPointer` and its kin said of an attribute: the array
+   * state, which is the bound vertex array's (WebGL 2, 3.7.10), its own or
+   * the context's default one's, and the current value, which is the
+   * context's (`CURRENT_VERTEX_ATTRIB`). Read back by `getVertexAttrib`.
+   */
+  const attribArrays = new WeakMap<object, Map<number, Any>>();
+  const arrayOf = (gl: Any, index: Any): Any => {
+    const s = own(gl);
+    const owner = s.params.VERTEX_ARRAY_BINDING ?? s;
+    let arrays = attribArrays.get(owner);
+    if (!arrays) attribArrays.set(owner, (arrays = new Map()));
+    const i = Number(index) >>> 0;
+    let a = arrays.get(i);
+    if (!a) {
+      a = {
+        enabled: false,
+        size: 4,
+        stride: 0,
+        type: K.FLOAT,
+        normalized: false,
+        integer: false,
+        divisor: 0,
+        buffer: null,
+        offset: 0,
+      };
+      arrays.set(i, a);
+    }
+    return a;
+  };
+  /** An attribute's current value, as its setter last made it: four
+   *  floats, ints or unsigned ints, and `0, 0, 0, 1` until one is set. */
+  const currentOf = (gl: Any, index: Any): Any => {
+    const s = own(gl);
+    s.current ??= new Map();
+    const i = Number(index) >>> 0;
+    return s.current.get(i) ?? { kind: Float32Array, values: [0, 0, 0, 1] };
+  };
+  /** A vertex attribute's current value set, from four numbers or a list
+   *  of as many as its setter takes, the rest from `0, 0, 0, 1`. */
+  const setCurrent = (gl: Any, index: Any, kind: Any, given: Any[]): void => {
+    const s = own(gl);
+    s.current ??= new Map();
+    const values = [0, 0, 0, 1];
+    for (let i = 0; i < given.length && i < 4; i += 1) {
+      values[i] = Number(given[i]);
+    }
+    s.current.set(Number(index) >>> 0, { kind, values });
+  };
+
   /** The methods both contexts have, WebGL 1's, by what they answer. */
   const methods: Record<string, (this: Any, ...args: Any[]) => Any> = {
     getContextAttributes() {
@@ -579,6 +634,13 @@ export function installWebGL(Event: unknown, host: WebGLHost): WebGLInstall {
           : 'WebGL GLSL ES 1.0 (OpenGL ES GLSL ES 1.0 Chromium)';
       }
       if (name in s.enabled) return s.enabled[name];
+      // the drawing buffer's, as the context was asked to make it, where
+      // no framebuffer of the page's is bound
+      if (!s.params.FRAMEBUFFER_BINDING) {
+        if (name === 'ALPHA_BITS') return s.attributes.alpha ? 8 : 0;
+        if (name === 'DEPTH_BITS') return s.attributes.depth ? 24 : 0;
+        if (name === 'STENCIL_BITS') return s.attributes.stencil ? 8 : 0;
+      }
       if (name in s.params) {
         const v = s.params[name];
         if (name === 'COLOR_WRITEMASK') return v.slice();
@@ -904,12 +966,82 @@ export function installWebGL(Event: unknown, host: WebGLHost): WebGLInstall {
     getFramebufferAttachmentParameter() {
       return null;
     },
-    getVertexAttrib() {
+    getVertexAttrib(index: Any, pname: Any) {
+      if (own(this).lost) return null;
+      if (pname === K.CURRENT_VERTEX_ATTRIB) {
+        const { kind, values } = currentOf(this, index);
+        return new kind(values);
+      }
+      const a = arrayOf(this, index);
+      switch (pname) {
+        case K.VERTEX_ATTRIB_ARRAY_ENABLED:
+          return a.enabled;
+        case K.VERTEX_ATTRIB_ARRAY_SIZE:
+          return a.size;
+        case K.VERTEX_ATTRIB_ARRAY_STRIDE:
+          return a.stride;
+        case K.VERTEX_ATTRIB_ARRAY_TYPE:
+          return a.type;
+        case K.VERTEX_ATTRIB_ARRAY_NORMALIZED:
+          return a.normalized;
+        case K.VERTEX_ATTRIB_ARRAY_BUFFER_BINDING:
+          return a.buffer;
+      }
+      if (own(this).two) {
+        if (pname === K.VERTEX_ATTRIB_ARRAY_INTEGER) return a.integer;
+        if (pname === K.VERTEX_ATTRIB_ARRAY_DIVISOR) return a.divisor;
+      }
       return null;
     },
-    getVertexAttribOffset() {
-      return 0;
+    getVertexAttribOffset(index: Any, pname: Any) {
+      return pname === K.VERTEX_ATTRIB_ARRAY_POINTER
+        ? arrayOf(this, index).offset
+        : 0;
     },
+    vertexAttribPointer(
+      index: Any,
+      size: Any,
+      type: Any,
+      normalized: Any,
+      stride: Any,
+      offset: Any,
+    ) {
+      const a = arrayOf(this, index);
+      a.size = Number(size);
+      a.type = Number(type);
+      a.normalized = !!normalized;
+      a.stride = Number(stride);
+      a.offset = Number(offset);
+      a.integer = false;
+      a.buffer = own(this).params.ARRAY_BUFFER_BINDING ?? null;
+    },
+    enableVertexAttribArray(index: Any) {
+      arrayOf(this, index).enabled = true;
+    },
+    disableVertexAttribArray(index: Any) {
+      arrayOf(this, index).enabled = false;
+    },
+    ...Object.fromEntries(
+      ['1', '2', '3', '4'].flatMap((n) => [
+        [
+          `vertexAttrib${n}f`,
+          function (this: Any, index: Any, ...v: Any[]) {
+            setCurrent(this, index, Float32Array, v.slice(0, Number(n)));
+          },
+        ],
+        [
+          `vertexAttrib${n}fv`,
+          function (this: Any, index: Any, v: Any) {
+            setCurrent(
+              this,
+              index,
+              Float32Array,
+              Array.from(v ?? []).slice(0, Number(n)),
+            );
+          },
+        ],
+      ]),
+    ),
   };
   // what draws, uploads or sets what a draw reads: taken, and nothing done
   for (const name of [
@@ -960,6 +1092,37 @@ export function installWebGL(Event: unknown, host: WebGLHost): WebGLInstall {
 
   /** WebGL 2's own. */
   const methods2: Record<string, (this: Any, ...args: Any[]) => Any> = {
+    vertexAttribIPointer(
+      index: Any,
+      size: Any,
+      type: Any,
+      stride: Any,
+      offset: Any,
+    ) {
+      const a = arrayOf(this, index);
+      a.size = Number(size);
+      a.type = Number(type);
+      a.normalized = false;
+      a.stride = Number(stride);
+      a.offset = Number(offset);
+      a.integer = true;
+      a.buffer = own(this).params.ARRAY_BUFFER_BINDING ?? null;
+    },
+    vertexAttribDivisor(index: Any, divisor: Any) {
+      arrayOf(this, index).divisor = Number(divisor) >>> 0;
+    },
+    vertexAttribI4i(index: Any, ...v: Any[]) {
+      setCurrent(this, index, Int32Array, v);
+    },
+    vertexAttribI4iv(index: Any, v: Any) {
+      setCurrent(this, index, Int32Array, Array.from(v ?? []));
+    },
+    vertexAttribI4ui(index: Any, ...v: Any[]) {
+      setCurrent(this, index, Uint32Array, v);
+    },
+    vertexAttribI4uiv(index: Any, v: Any) {
+      setCurrent(this, index, Uint32Array, Array.from(v ?? []));
+    },
     createQuery() {
       return make(WebGLQuery, ALIVE);
     },
@@ -1670,16 +1833,278 @@ export function installWebGL(Event: unknown, host: WebGLHost): WebGLInstall {
     soon(s);
     return out;
   };
+  /**
+   * Whether Web IDL's overload resolution finds no `texImage2D` or
+   * `texSubImage2D` for a call (WebGL 1, 5.14; WebGL 2, 3.7.6): its short
+   * form takes a `TexImageSource` alone, and its long one's last argument
+   * is a view, null, or in WebGL 2 an offset or a source. An object that is
+   * none of those is a `TypeError`, whatever it says of its size.
+   */
+  const unresolved = (s: Any, name: string, args: Any[]): boolean => {
+    const short = name === 'texImage2D' ? 6 : 7;
+    const long = 9;
+    if (args.length === short) return !host.isSource(args[short - 1]);
+    if (args.length !== long) return false;
+    const last = args[long - 1];
+    if (last === null || last === undefined || typeof last !== 'object') {
+      return false;
+    }
+    return !isView(last) && !(s.two && host.isSource(last));
+  };
+  // --- what WebGL checks before a driver hears of a call ---------------------
+  //
+  // A call WebGL turns down records an error, which `getError` hands back
+  // and clears, and goes no further: not to the context's state, nor to a
+  // driver, which checks by desktop GL's rules and not WebGL's. With no GPU
+  // there is no other error to tell; with one, the driver's comes after.
+
+  /** The compressed formats each extension brings, which a texture takes
+   *  only once the extension is enabled (WebGL 1, 5.14.8). */
+  const COMPRESSED: Record<string, number[]> = {
+    webgl_compressed_texture_s3tc: [0x83f0, 0x83f1, 0x83f2, 0x83f3],
+    webgl_compressed_texture_s3tc_srgb: [0x8c4c, 0x8c4d, 0x8c4e, 0x8c4f],
+    webgl_compressed_texture_etc1: [0x8d64],
+    webgl_compressed_texture_etc: [
+      0x9270, 0x9271, 0x9272, 0x9273, 0x9274, 0x9275, 0x9276, 0x9277, 0x9278,
+      0x9279,
+    ],
+    webgl_compressed_texture_pvrtc: [0x8c00, 0x8c01, 0x8c02, 0x8c03],
+    webgl_compressed_texture_astc: Array.from({ length: 28 }, (_, i) =>
+      i < 14 ? 0x93b0 + i : 0x93d0 + i - 14,
+    ),
+    ext_texture_compression_bptc: [0x8e8c, 0x8e8d, 0x8e8e, 0x8e8f],
+    ext_texture_compression_rgtc: [0x8dbb, 0x8dbc, 0x8dbd, 0x8dbe],
+  };
+  const ANY_COMPRESSED = new Set(Object.values(COMPRESSED).flat());
+  /** Whether a page has enabled an extension: `getExtension` takes a name
+   *  in any case, and an old one under `WEBKIT_`. */
+  const enabled = (s: Any, name: string): boolean => {
+    for (const key of Object.keys(s.found ?? {})) {
+      const k = key.toLowerCase();
+      if (k === name || k === `webkit_${name}`) return true;
+    }
+    return false;
+  };
+  const compressedTaken = (s: Any, format: number): boolean => {
+    for (const [ext, formats] of Object.entries(COMPRESSED)) {
+      if (formats.includes(format) && enabled(s, ext)) return true;
+    }
+    return false;
+  };
+  /** The types a texture's pixels may be of: WebGL 1's own and what its
+   *  extensions bring, and WebGL 2's, which has no `HALF_FLOAT_OES`. */
+  const TYPES1 = [
+    K.UNSIGNED_BYTE,
+    K.UNSIGNED_SHORT_5_6_5,
+    K.UNSIGNED_SHORT_4_4_4_4,
+    K.UNSIGNED_SHORT_5_5_5_1,
+  ];
+  const TYPES2 = new Set([
+    ...TYPES1,
+    K.BYTE,
+    K.SHORT,
+    K.UNSIGNED_SHORT,
+    K.INT,
+    K.UNSIGNED_INT,
+    K.HALF_FLOAT,
+    K.FLOAT,
+    K.UNSIGNED_INT_2_10_10_10_REV,
+    K.UNSIGNED_INT_10F_11F_11F_REV,
+    K.UNSIGNED_INT_5_9_9_9_REV,
+    K.UNSIGNED_INT_24_8,
+    K.FLOAT_32_UNSIGNED_INT_24_8_REV,
+  ]);
+  const typeTaken = (s: Any, type: number): boolean => {
+    if (s.two) return TYPES2.has(type);
+    if (TYPES1.includes(type)) return true;
+    if (type === K.FLOAT) return enabled(s, 'oes_texture_float');
+    if (type === 0x8d61) return enabled(s, 'oes_texture_half_float');
+    return (
+      (type === K.UNSIGNED_SHORT ||
+        type === K.UNSIGNED_INT ||
+        type === K.UNSIGNED_INT_24_8) &&
+      enabled(s, 'webgl_depth_texture')
+    );
+  };
+  /** A texture format that names no size, which storage is not made of. */
+  const UNSIZED = new Set([
+    K.ALPHA,
+    K.LUMINANCE,
+    K.LUMINANCE_ALPHA,
+    K.RGB,
+    K.RGBA,
+    K.DEPTH_COMPONENT,
+    K.DEPTH_STENCIL,
+    K.RED,
+    K.RG,
+  ]);
+  const DEPTH_FORMATS = new Set([
+    K.DEPTH_COMPONENT16,
+    K.DEPTH_COMPONENT24,
+    K.DEPTH_COMPONENT32F,
+    K.DEPTH24_STENCIL8,
+    K.DEPTH32F_STENCIL8,
+  ]);
+  /** The values that are WebGL 1's, which a WebGL 1 context asks about. */
+  const ONE_VALUES = new Set(ONE.map(([, value]) => value));
+  /** What each framebuffer has attached, by attachment point. */
+  const attachedTo = new WeakMap<object, Set<number>>();
+  /** The largest image a level of a texture of `max` texels may hold, or
+   *  -1 for a level past its smallest. */
+  const levelMost = (max: number, level: number): number =>
+    level < 0 || level > Math.log2(max) ? -1 : max >> level;
+  /** Whether a size is one a level of a texture holds. */
+  const fits = (most: number, ...sizes: number[]): boolean =>
+    most >= 0 && sizes.every((n) => n >= 0 && n <= most);
+  const CUBE_FACES = new Set([0x8515, 0x8516, 0x8517, 0x8518, 0x8519, 0x851a]);
+  /** The least each overload set takes (Web IDL 3.6.8), where a call's
+   *  arity is checked before anything else. */
+  const LEAST: Record<string, number> = {
+    compressedTexImage2D: 7,
+    compressedTexSubImage2D: 8,
+    compressedTexImage3D: 8,
+    compressedTexSubImage3D: 10,
+  };
+  /** The error a call is turned down with, or 0. */
+  const vetted = (s: Any, name: string, args: Any[]): number => {
+    const n = (i: number) => Number(args[i]);
+    switch (name) {
+      case 'compressedTexImage2D':
+      case 'compressedTexImage3D':
+        return compressedTaken(s, n(2)) ? 0 : K.INVALID_ENUM;
+      case 'compressedTexSubImage2D':
+        return compressedTaken(s, n(6)) ? 0 : K.INVALID_ENUM;
+      case 'compressedTexSubImage3D':
+        return compressedTaken(s, n(8)) ? 0 : K.INVALID_ENUM;
+      case 'texStorage2D':
+      case 'texStorage3D': {
+        const format = n(2);
+        if (UNSIZED.has(format)) return K.INVALID_ENUM;
+        if (ANY_COMPRESSED.has(format) && !compressedTaken(s, format)) {
+          return K.INVALID_ENUM;
+        }
+        if (n(0) === K.TEXTURE_3D && DEPTH_FORMATS.has(format)) {
+          return K.INVALID_OPERATION;
+        }
+        return 0;
+      }
+      case 'texImage2D': {
+        // the long forms (…, format, type, …) and the short one with a
+        // source (target, level, internalformat, format, type, source)
+        const long = args.length >= 8;
+        if (!typeTaken(s, n(long ? 7 : 4))) return K.INVALID_ENUM;
+        if (!long) return 0;
+        const target = n(0);
+        if (CUBE_FACES.has(target)) {
+          const most = levelMost(LIMITS.MAX_CUBE_MAP_TEXTURE_SIZE, n(1));
+          return fits(most, n(3), n(4)) && n(3) === n(4) ? 0 : K.INVALID_VALUE;
+        }
+        return fits(levelMost(LIMITS.MAX_TEXTURE_SIZE, n(1)), n(3), n(4))
+          ? 0
+          : K.INVALID_VALUE;
+      }
+      case 'texSubImage2D':
+        return typeTaken(s, n(args.length >= 9 ? 7 : 5)) ? 0 : K.INVALID_ENUM;
+      case 'texImage3D': {
+        if (!typeTaken(s, n(8))) return K.INVALID_ENUM;
+        const [level, width, height, depth] = [n(1), n(3), n(4), n(5)];
+        if (n(0) === K.TEXTURE_3D) {
+          const most = levelMost(LIMITS2.MAX_3D_TEXTURE_SIZE, level);
+          return fits(most, width, height, depth) ? 0 : K.INVALID_VALUE;
+        }
+        const most = levelMost(LIMITS.MAX_TEXTURE_SIZE, level);
+        return fits(most, width, height) &&
+          depth >= 0 &&
+          depth <= LIMITS2.MAX_ARRAY_TEXTURE_LAYERS
+          ? 0
+          : K.INVALID_VALUE;
+      }
+      case 'texSubImage3D':
+        return typeTaken(s, n(9)) ? 0 : K.INVALID_ENUM;
+      case 'getParameter': {
+        // a value no context has, or WebGL 2's asked of WebGL 1, which an
+        // extension of WebGL 1's may bring
+        const pname = n(0);
+        const known = NAMES[pname] !== undefined;
+        const ours = known && (s.two || ONE_VALUES.has(pname));
+        return ours || Object.keys(s.found ?? {}).length ? 0 : K.INVALID_ENUM;
+      }
+      case 'readPixels': {
+        // a framebuffer of a page's with nothing where it reads from
+        const fb = s.two
+          ? s.params.READ_FRAMEBUFFER_BINDING
+          : s.params.FRAMEBUFFER_BINDING;
+        if (!fb) return 0;
+        const from = s.params.READ_BUFFER;
+        if (from === K.NONE) return K.INVALID_OPERATION;
+        const point = from === K.BACK ? K.COLOR_ATTACHMENT0 : from;
+        return attachedTo.get(fb)?.has(point) ? 0 : K.INVALID_OPERATION;
+      }
+    }
+    return 0;
+  };
+  /** What a call that went through attached, for `readPixels` to ask. */
+  const noted = (s: Any, name: string, args: Any[]): void => {
+    if (
+      name !== 'framebufferRenderbuffer' &&
+      name !== 'framebufferTexture2D' &&
+      name !== 'framebufferTextureLayer'
+    ) {
+      return;
+    }
+    const fb =
+      Number(args[0]) === K.READ_FRAMEBUFFER
+        ? s.params.READ_FRAMEBUFFER_BINDING
+        : s.params.FRAMEBUFFER_BINDING;
+    if (!fb) return;
+    let points = attachedTo.get(fb);
+    if (!points) attachedTo.set(fb, (points = new Set()));
+    const object = name === 'framebufferTextureLayer' ? args[2] : args[3];
+    const at = Number(args[1]);
+    for (const point of at === K.DEPTH_STENCIL_ATTACHMENT
+      ? [K.DEPTH_ATTACHMENT, K.STENCIL_ATTACHMENT, at]
+      : [at]) {
+      if (object) points.add(point);
+      else points.delete(point);
+    }
+  };
+
   for (const C of [WebGLRenderingContext, WebGL2RenderingContext]) {
     for (const name of Object.getOwnPropertyNames(C.prototype)) {
       const fn = Object.getOwnPropertyDescriptor(C.prototype, name)?.value;
       if (typeof fn !== 'function' || name === 'constructor') continue;
+      const uploads = name === 'texImage2D' || name === 'texSubImage2D';
+      const least = LEAST[name];
       const forward = {
         [name](this: Any, ...args: Any[]) {
           const s = own(this);
-          return s.live
+          if (least !== undefined && args.length < least) {
+            throw new TypeError(
+              `Failed to execute '${name}' on '${s.two ? 'WebGL2RenderingContext' : 'WebGLRenderingContext'}': ${least} arguments required, but only ${args.length} present.`,
+            );
+          }
+          if (uploads && unresolved(s, name, args)) {
+            throw new TypeError(
+              `Failed to execute '${name}' on '${s.two ? 'WebGL2RenderingContext' : 'WebGLRenderingContext'}': Overload resolution failed.`,
+            );
+          }
+          if (!s.lost) {
+            if (name === 'getError' && s.error) {
+              const error = s.error;
+              s.error = 0;
+              return error;
+            }
+            const error = vetted(s, name, args);
+            if (error) {
+              s.error ||= error;
+              return KEPT.test(name) ? null : undefined;
+            }
+          }
+          const out = s.live
             ? liveCall(this, s, name, fn, args)
             : apply(fn, this, args);
+          if (!s.lost) noted(s, name, args);
+          return out;
         },
       }[name];
       Object.defineProperty(forward, 'length', { value: fn.length });

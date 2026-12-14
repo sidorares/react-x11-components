@@ -135,6 +135,7 @@ import {
   redirectTainted,
 } from './scripts/fetch-hops.js';
 import { nodeModule } from './scripts/platform.js';
+import { MediaRelay } from './media-relay.js';
 import { lenientFetch, parseFailed, unsendable } from './lenient-http.js';
 import {
   fetchIsRuntimes,
@@ -179,7 +180,7 @@ declare const ReadableStream: new (source: {
 }) => object;
 declare const TextDecoder: new (
   label?: string,
-  options?: { fatal?: boolean },
+  options?: { fatal?: boolean; ignoreBOM?: boolean },
 ) => {
   decode(bytes: Uint8Array): string;
 };
@@ -879,6 +880,10 @@ export class HtmlNetwork {
         get userAgent() {
           return network.userAgent;
         },
+        // a service worker's `cookieStore` is this jar, as its page's is
+        get cookies() {
+          return network.cookies;
+        },
       };
     }
   }
@@ -967,6 +972,53 @@ export class HtmlNetwork {
    * the server takes one (RFC 8441), and HTTP/1.1 where it does not, so a
    * server that speaks HTTP/2 alone is reached.
    */
+  /**
+   * Where the platform's player reads a page's remote video or audio from:
+   * a loopback URL that answers in byte ranges whatever the origin does
+   * (`media-relay.ts`), each request the page's — its cookies, its referrer
+   * and `Sec-Fetch-Dest: video` — or `url` itself where it is no `http:` or
+   * `https:` one. AVFoundation plays nothing from a server that answers a
+   * range with the whole file, which chrome.dev's does.
+   */
+  playerUrl(
+    url: string,
+    page: string,
+    kind: 'video' | 'audio' = 'video',
+  ): Promise<string> {
+    const scheme = schemeOf(url);
+    if (scheme !== 'http' && scheme !== 'https') return Promise.resolve(url);
+    this._mediaRelay ??= new MediaRelay(
+      async (target, range, from, as, signal) => {
+        const response = await this.request(
+          {
+            url: target,
+            method: 'GET',
+            headers: [
+              ...(range ? ([['Range', range]] as [string, string][]) : []),
+              ['Accept-Encoding', 'identity'],
+            ],
+            body: null,
+            stream: true,
+            credentials: 'include',
+            mode: 'no-cors',
+            destination: as,
+            cache: 'no-store',
+          },
+          from,
+          signal,
+        );
+        return {
+          status: response.status,
+          headers: response.headers,
+          chunks: response.chunks ?? single(response.bytes),
+        };
+      },
+    );
+    return this._mediaRelay.url(url, page, kind);
+  }
+
+  private _mediaRelay: MediaRelay | null = null;
+
   webSockets(page: string): HtmlWebSocket {
     if (!this._webSocket) return NO_WEBSOCKET;
     const site = page.split('#')[0];
@@ -2663,6 +2715,9 @@ export class HtmlNetwork {
       redirect?: 'follow' | 'error' | 'manual';
       /** An `Origin` of `null` (`FetchRequest.opaqueOrigin`). */
       opaqueOrigin?: boolean;
+      /** The address whose site is its site for cookies, where `page` is
+       *  not it (`FetchRequest.site`). */
+      site?: string;
       /** What `Sec-Fetch-*` says of it (`FetchRequest.mode` and the rest). */
       mode?: FetchMode;
       destination?: string;
@@ -2901,8 +2956,10 @@ export class HtmlNetwork {
           {
             credentials: request.credentials ?? 'same-origin',
             origin: request.opaqueOrigin ? 'null' : originOf(client),
-            // no document of no origin is same-site with anything
-            site: request.opaqueOrigin ? null : page,
+            // no document of no origin is same-site with anything, and a
+            // top-level `about:blank`'s site is its creator's, which the host
+            // says (`FetchRequest.site`)
+            site: request.opaqueOrigin ? null : (request.site ?? page),
             topLevel: false,
             initiator: null,
           },
@@ -3057,18 +3114,25 @@ export class HtmlNetwork {
    */
   resources(
     page: string,
-    options: { signal?: AbortSignalLike; video?: boolean } = {},
+    options: {
+      signal?: AbortSignalLike;
+      video?: boolean;
+      /** What the platform's player says of a source's `type`, its codecs
+       *  counted (`videoSource`): core's `canPlayMediaType`. */
+      canPlayType?: PlatformPlays;
+    } = {},
   ): (request: ResourceRequest) => Promise<ResourceResult | null> | null {
     return (request) => {
       if (request.kind === 'video' || request.kind === 'audio') {
         const src = options.video
-          ? videoSource(request.url, request.type, page)
+          ? videoSource(request.url, request.type, page, options.canPlayType)
           : null;
         if (!src) return null;
-        return Promise.resolve(
-          request.kind === 'audio'
-            ? { kind: 'audio', src }
-            : { kind: 'video', src },
+        const kind = request.kind;
+        return this.playerUrl(src, page, kind).then((at) =>
+          kind === 'audio'
+            ? { kind: 'audio', src: at }
+            : { kind: 'video', src: at },
         );
       }
       const kind = request.kind;
@@ -3421,7 +3485,11 @@ function utf8Field(field: string): string {
   const bytes = new Uint8Array(field.length);
   for (let i = 0; i < field.length; i += 1) bytes[i] = field.charCodeAt(i);
   try {
-    return new TextDecoder('utf-8', { fatal: true }).decode(bytes);
+    // a byte order mark a field starts with is the name's first character,
+    // which a decoder takes off unless told to keep it
+    return new TextDecoder('utf-8', { fatal: true, ignoreBOM: true }).decode(
+      bytes,
+    );
   } catch {
     return field;
   }
@@ -3626,6 +3694,13 @@ function runtimeSocket(
   };
   const cookie = jar?.header(request.url, context);
   if (cookie) headers.cookie = utf8Bytes(cookie);
+  // the URL's credentials are the handshake's (WebSockets, "establish a
+  // WebSocket connection": the request's use-URL-credentials flag), as
+  // Basic, as a subresource's go, and no part of the URL the runtime is
+  // handed
+  const credentials = urlCredentials(request.url);
+  if (credentials) headers.authorization = basicAuthorization(credentials);
+  const address = credentials?.url ?? request.url;
 
   const turn = socketTurn(options.turns, request.url);
   let ws: RuntimeWebSocket | null = null;
@@ -3648,7 +3723,7 @@ function runtimeSocket(
     }
     let socket: RuntimeWebSocket;
     try {
-      socket = open(request.url, { protocols: request.protocols, headers });
+      socket = open(address, { protocols: request.protocols, headers });
     } catch (error) {
       done = true;
       turn.done();
@@ -3967,15 +4042,38 @@ const PLAYABLE = new Set([
 ]);
 
 /**
- * What a media element's `canPlayType` answers where the platform's player
- * plays what the page's `<video>` asks for (`videoSource`): `'maybe'` for a
- * type it has a reader for — none of a type's codecs is checked, so never
- * `'probably'` — and `''` for the rest. A page asks before it loads a
- * stream: an HLS player `MediaSource` supports no type for sets the
- * playlist as the `src` only where this is not `''`.
+ * Whether the platform's player plays a MIME type, its `codecs` parameter
+ * counted: react-x11's `canPlayMediaType(app, type)`, handed in by a host.
+ * Null where the player cannot say, which leaves the container to decide.
  */
-export function canPlayMedia(type: string): '' | 'maybe' {
+export type PlatformPlays = (type: string) => boolean | null;
+
+/** Whether a MIME type names its codecs, which a player's yes to makes
+ *  `'probably'` rather than `'maybe'`. */
+function namesCodecs(type: string): boolean {
+  return /;\s*codecs\s*=/i.test(type);
+}
+
+/**
+ * What a media element's `canPlayType` answers where the platform's player
+ * plays what the page's `<video>` asks for (`videoSource`). Where the host
+ * hands in what the player says (`platform`, core's `canPlayMediaType`),
+ * that decides: `''` where it cannot play the type, `'probably'` where it
+ * can and the type names its codecs, `'maybe'` where it names none.
+ * Otherwise `'maybe'` for a type it has a reader for — no codec checked —
+ * and `''` for the rest. A page asks before it loads a stream (an HLS
+ * player `MediaSource` supports no type for sets the playlist as the `src`
+ * only where this is not `''`), and before it picks one of its sources.
+ */
+export function canPlayMedia(
+  type: string,
+  platform?: PlatformPlays,
+): '' | 'maybe' | 'probably' {
   const media = type.split(';')[0].trim().toLowerCase();
+  if (!media) return '';
+  const plays = platform?.(type) ?? null;
+  if (plays === false) return '';
+  if (plays === true) return namesCodecs(type) ? 'probably' : 'maybe';
   return PLAYABLE.has(media) ? 'maybe' : '';
 }
 
@@ -3986,16 +4084,20 @@ export function canPlayMedia(type: string): '' | 'maybe' {
  * nothing here fetches it — under the rules a subresource is: upgraded on a
  * secure page, `file:` only for a `file:` page, and no other scheme. Null
  * where none of that holds, or its `<source type>` is a container the
- * player does not read, which leaves the video to its next source or its
- * poster.
+ * player does not read, or one the player says it cannot play (`platform`,
+ * core's `canPlayMediaType`, its codecs counted: AV1 on a Mac with no AV1
+ * decoder), which leaves the video to its next source or its poster. A
+ * source with no `type` goes to the player, as a browser tries it.
  */
 export function videoSource(
   url: string,
   type: string | undefined,
   page: string,
+  platform?: PlatformPlays,
 ): string | null {
   const media = (type ?? '').split(';')[0].trim().toLowerCase();
   if (UNPLAYABLE.has(media)) return null;
+  if (media && platform?.(type!) === false) return null;
   const allowed = mixedContent(url, 'video', page);
   if (allowed === null) return null;
   const scheme = schemeOf(allowed);
@@ -4728,4 +4830,9 @@ export function useHtmlNetwork(
     }),
     [net, address, plays, controller],
   );
+}
+
+/** A body read whole, as the chunks a relay passes on. */
+async function* single(bytes: Uint8Array): AsyncIterable<Uint8Array> {
+  if (bytes.length) yield bytes;
 }

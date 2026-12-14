@@ -437,8 +437,8 @@ imports — `react-x11` itself plus `/host`, `/node`, `/style`, `/keysyms`,
 `/ntk`, `/yoga`, `/jsx-runtime`, and `/test` and `/debug` from the suite.
 Both specs are ordinary registry ranges:
 
-- `peerDependencies.react-x11` is `^3.10.0` — what a consumer must supply.
-- `devDependencies.react-x11` is `^3.10.0` — what the suite runs against.
+- `peerDependencies.react-x11` is `^3.14.0` — what a consumer must supply.
+- `devDependencies.react-x11` is `^3.14.0` — what the suite runs against.
 
 Keep them the same range. They are one decision written twice, and a
 devDependency that drifts above the peer range means the suite passes
@@ -1003,6 +1003,18 @@ it up. **The floor is a running one and moves often** — every move since
   The WPT tests they affect are css-view-transitions' inline and
   massive-element tests, css-anchor-position's `position-anchor-001` and
   css-highlight-api's `highlight-text`.
+
+- `^3.14.0` — `canPlayMediaType(app, type)` (react-x11#1121), over
+  @windowkit/appkit 0.39.0's `playerCanPlayType` (windowkit/appkit#164,
+  `isPlayableExtendedMIMEType:`): whether the platform's player plays a MIME
+  type with its `codecs`. AVFoundation decodes AV1 only on a Mac with an AV1
+  decoder, an M3 or later, so a page that lists its AV1 file before its
+  H.264 one — every video on chrome.dev/css-wrapped-2026 — was handed the
+  AV1 file and showed nothing on an M1. `<Html>` passes over a source the
+  player says it cannot play, and `canPlayType` answers by it, where a host
+  hands the answer in (`canPlayMedia`, `videoSource`); the example browser
+  does. A core without the export has nothing to import, so the floor moves
+  with the feature.
 
 Do not reach back for a `github:` spec to get at unreleased core — cut a core
 release instead.
@@ -2251,6 +2263,12 @@ asks for comes later; a query of a container around the element reads the
 container's laid-out size and its custom properties, so a container sought
 since its last style whose style now lays out otherwise, or holds other
 custom properties, is styled and laid out again before the read.
+So is the element itself where the page sought one of its own animations
+or transitions (`sought`, which a transition's seek sets too), since what a
+read takes from its box — an inset, a size — is where layout put it: a CSS
+animation of `left` sought half way read the left before the seek. A
+script's animation of the element is not laid out so, which a frame does,
+or every read of it would be a layout.
 **Anything new a page reads of an element's style asks it first**, as
 `computedStyle` and `customProperty` do, or a query under a container whose
 animation the page moved answers for where the animation was.
@@ -2347,10 +2365,17 @@ one algorithm a host that delegates its focus and a dialog are asked by, and
 `autofocusDelegate` what a popover is: **anything new that picks what takes
 the focus in an element goes through them**, never a selector of what might
 be focusable, which took a hidden `autofocus` textarea and a button in a
-closed dialog. A script's `focus()` of an element in no document does
-nothing, and leaves the focus where it was; nor does one of an element that
-is not being rendered (`_renderedForFocus`), which a `focus()` had put the
-focus on, owed, to wait for a widget that never came. What has no box is
+closed dialog. What the host focuses itself, a press (`pressLanded`) and a
+label's activation (`activateLabel`), asks the view's `focusDelegate`, the
+host's twin of the realm's (`focusDelegateOf`), since a declarative shadow
+root delegates its focus with no script to ask: **a change to what one
+picks goes in the other**. A host that delegates its focus is never the
+focus of a press itself, whatever its own `tabindex`: what in it has the
+focus keeps it, and else its delegate takes it. A script's `focus()` of an
+element in no document does nothing, and leaves the focus where it was;
+nor does one of an element that is not being rendered (`_renderedForFocus`),
+which a `focus()` had put the focus on, owed, to wait for a widget that
+never came. What has no box is
 rendered where it is relevant canvas fallback content — under a canvas
 that has one, in the flat tree, with `display: none` between counting only
 where the canvas's document runs no scripts and the canvas shows its
@@ -2373,14 +2398,19 @@ before then goes through `Forms.focused` or `letGo`, which take the debt
 back, and a press on the document does, as it lands (`pressLanded`). A
 dialog with nothing in it to focus takes the focus itself the same way
 (HTML 4.11.4.2): owed, with no widget or stop ever to take it, until
-something else does or it closes, which lets it go (`closeDialog`).
+something else does or it closes, which lets it go (`closeDialog`). And one
+whose element stops being a focusable area before anything took it — a host
+its own `:focus` makes `display: none` — is the rendering update's fixup's
+(`_waitingFocus`), as a stop's is, and the paint that finds it so wakes a
+frame for it.
 
 **The cascade has a focus before the page hears of it** (`Forms.focused`):
 the document's `:focus` and `:focus-visible` are set before `focusin` and
 `focus` are told, so a listener that reads its element's computed style
 finds the ring, as WPT's focus-visible tests read it. Told first, the
 listener read the style of before the focus. **Anything new that tells a
-page of a focus sets the document's first.**
+page of a focus sets the document's first**, and a blur clears it first
+(`letGo`), or a `blur` listener reads the style of the focus it lost.
 
 **And the keys are held while it is owed** (`stops.hold`, `keyHolder`). With
 no focused node core sends a key to the window, past `<Html>`'s root, so a
@@ -2981,7 +3011,14 @@ line is laid out from is `laidRuns`, and what follows it is `segment`'s**:
 anything new that asks what is past the line reads the segment, or it finds
 the start's end for the paragraph's. And **order is the paragraph's levels'
 to say** (`levelPieces`), whatever a start's resolve to, so a start wrongly
-taken costs a fragment split and never an order.
+taken costs a fragment split and never an order. **A paragraph nothing in
+which reads right to left has its lines from a start too** (`lineOfStart`),
+for the engines that do not shorten such text themselves, as ntk does: one
+layout of a start of some two lines, kept where a place a line is certain
+to break is past its line's end, and the whole where it is not, after two
+tries. A second layout to check the first cost what the start saved.
+`test/html/line-starts.test.ts` holds its lines to the whole's with
+`lineStartsOn(false)`, and fails without the check.
 
 **`text-spacing-trim` asks the face for its own half-width punctuation,
 and a line start takes it back** (`spacingTrimmed`, `layout/spacing-trim.ts`,
@@ -4085,7 +4122,17 @@ the builder carries across siblings is a root's to bring to a known
 value, or a refusal**: a new one goes in the table in the design record.
 **Anything new a `BoxTree` lists in document order is spliced in
 `buildSubtrees`**, or a subtree build leaves an entry of the old
-subtree, or none of the new. A root is in the document's own tree and in no
+subtree, or none of the new. **What a list keeps is found by the tree's
+order, not by a walk** (`StyleEntry.order` and `end`, `orderRuns`): a build
+numbers each element it styles, a build of subtrees numbers what it makes
+between what it replaced and what follows, and an entry is the old
+subtree's where its element's number is in a root's run. That stands on
+everything a change takes out or moves being in a run, since what held it
+is a seed and a root holds the seed: **anything new that takes an element
+out of what a build reaches without seeding what held it joins `gone`**,
+and **anything new that replaces a `tree.styles` entry outside a build
+keeps its numbers** (`{ ...entry, style }`), or what it held is asked by a
+walk again. A root is in the document's own tree and in no
 slot (`inLightTree`), so a change in a shadow tree is built with the host
 around it, and a root may hold a host: **anything in the splice that asks
 what a root held, or whether an element is still drawn, asks of the flat
@@ -4144,7 +4191,14 @@ column the widest, from each item's words, widths and edges, with no layout of
 it. A probe at no width found the same by laying all of it out: a webmail
 page's body took 44,000 boxes to find, a strip of 2,499 senders among them,
 twice a load. It answers or it turns down, and null is the probe, as a grid, a
-table and an edge that is a percentage of the room are. Three things are
+table and an edge that is a percentage of the room are. **One refusal costs
+everything around it**: a flex box with one item the walk turns down is probed
+whole at no width, its other items with it. A box under size containment is
+its `contain-intrinsic-size` or none (`exactInner`), as `intrinsicWidth` has
+it; turned down, CodeMirror's `contain: size` layers had its scroller probed,
+and every wrapping line of the editor laid out a character a line, four times
+the suite's time. So a refusal is for what no rule here says, never for what
+is merely unusual. Three things are
 load-bearing. **A box no layout has reached has no lines**, and reads as nothing
 (`layoutSerial` 0): a flex box asks about an item before its first layout. So
 is a box a restyle gave other lengths in place (`forgetLayout`) or a block set
@@ -5125,6 +5179,12 @@ what submits holds its wrapper or the proxy over it), the last held going as
 it ends: so a `submit()` in a click handler gives way to the button's own
 whatever frame each is aimed at. **Anything new that submits a form goes
 through `submitForm`'s `go`**, or a listener's submission is not held.
+A `javascript:` action is planned as any is, its URL as written, GET or
+POST, and goes through `navigateTo` as a link's does, so its script runs in
+the form's document under its Trusted Types and CSP checks: handed to the
+host, it ran nowhere. A link or a form whose target is its own window's
+name is aimed at `_self` (`namesOwnNavigable`, HTML 7.3.1.7): taken for
+another window, its `javascript:` URL went past those checks.
 
 **What happens to a document is told before what it does**
 (`onDomEvent`, `dom-events.ts`), and a host's `false` stops it — the seam a
@@ -5288,7 +5348,10 @@ of the two passes it is in, since a target runs its capturing listeners first.
 **Anything new that dispatches goes through `dispatch`, or `runPath` with steps
 of its own**, as IndexedDB's `fireAt` does: nothing else keeps `target`,
 `composedPath()` and `window.event` true. A step's `seen` is what its listeners
-hear it as, the window for `windowTarget`. A `ToggleEvent`'s and a
+hear it as, the window for `windowTarget`. A touch event's touches are
+retargeted at each step as well (`touchesSeenAt`, a path's touch target list),
+and against the document once it is over, so a kept `Touch` names no node of a
+closed tree. A `ToggleEvent`'s and a
 `CommandEvent`'s source is handed to the path as well, and ends it where it
 retargets to the node the path would go on to, as a `relatedTarget` does, with
 no part in anything else: a button in a shadow tree commands its own host and
@@ -5307,6 +5370,15 @@ key's route.
 An arrow up or down in a number field is the realm's alone (`numberStepKey`),
 since core's field steps nothing: the value `stepUp()` or `stepDown()` comes to,
 told as a `beforeinput`, then set, then an `input` and a `change`.
+A field a key's `keydown`, `keypress` or `beforeinput` listener hid or took
+out is typed nothing in, and a command in a field a style hid edits nothing
+(`fieldShown`), as in every engine: the focus stays until the rendering
+update's fixup, and the widget would still take the key. The host is asked
+only where the page ran an op since (`opEpoch`), so a keystroke no listener
+answered costs nothing more.
+A text field's keys are its own, a `contenteditable` on it or around it
+whatever (`editForKey`): taken for an editing host's, they were put in the
+field as children, where every engine's widget edits its value.
 
 **`execCommand` is the editing specification's reference implementation,
 ported, and it asks the page nothing the page could see** (`scripts/editing.ts`,
@@ -5346,6 +5418,24 @@ user and not for a script, as at a link's edge, the command is told it was
 typed (`execCommand`'s third argument), and `editing/run`, which is a
 script's, keeps the specification's answer. One step of the reference threw (an end block taken for its own
 parent) and is put right where it stands.
+A run of white space made canonical is the browsers' sequence, not the
+reference's (`canonicalSpaceSequence`): a no-break space first, alternating,
+and one last where a line ends or the count is odd. `editing/data` takes
+either, but under `white-space: nowrap`, which keeps the reference's, as
+Chromium does. An insertion at a caret leaves a run of no-break spaces as
+it is, where the reference rebalances the whole run first: the selection's
+deletion canonicalizes only a run with a space (0x0020) in it (`inserting`,
+`spaced`), and each insertion rebalances what the browsers do.
+`insertLineBreak` rebalances the text after its `<br>`, and `insertImage` and
+`insertHTML` the text before the element they put in.
+`insertParagraph` canonicalizes either half only where a space in it would
+collapse.
+That rebalancing is one text node's (`rebalanceInText`), as Chromium's is,
+since the reference's walk goes on over an element of no length into the run
+on its other side.
+**Anything new that splits a run, or puts an element in one, at a caret says
+which side it rebalances**, or a half starts or ends in a space that
+collapses.
 
 **A selection is its document's, and a range in a shadow tree of that
 document is one of its ranges** (`Selection._doc`, `_holds`, `selectionOf`,
@@ -5543,11 +5633,16 @@ becomes, and the largest; the realm's frame asks it (`lcp`) and is handed
 the largest that frame painted first, where it beats every one before, so
 there is one entry a frame at most. A paint that brings a larger candidate
 wakes a frame (`renderingMoved`), and nothing else does: no paint is made
-for an entry. Three things are load-bearing. **The walk runs only where
+for an entry. Four things are load-bearing. **The walk runs only where
 `contentKey` moved** — the layout, a restyle in place, a scroll, an image
 told of (`ResourceStore.arrivals`) — so a still page costs a string
 compare a frame, and anything new that changes what is drawn without
-moving one of those has to move it. **The user's first press, key or wheel
+moving one of those has to move it. **Nothing a paint asks lays the
+document out**: where a layout is pending (`layoutPending`) the walk waits
+for the paint that layout makes, which asks again, and `contentKey` reads
+`_staleness`, not `_stale`, whose getter makes a compared build. Asked from
+the timer after a paint, while the page was still changing it, the walk
+laid out Speedometer's documents a toggle at a time. **The user's first press, key or wheel
 ends it** (`LCP_ENDS`, in `DomHost.dispatch`), and a script's scroll does
 not. And **its entries are no timeline's** (`lcpEntries`): an observer's
 `buffered` reads them, and `getEntries()` does not.
@@ -5643,6 +5738,12 @@ each styled all of the page again. Six things are load-bearing:
   written markup closes is `_pending`: the rest of the write, and any later
   one, waits behind it, and it is held next, its writes going in front of
   them.
+  The insertion point is the parser's and not the script's: a script that
+  took itself out of the document still writes there (the host's `write`
+  asks `parserWrite` before it asks where the script is). A text is written
+  on only while it is just before the insertion point (`TreeHandler.ontext`).
+  domhandler grows its last text whatever a script did to it, and so wrote
+  into a text the script had taken out.
 - **`onParserBlocked` is told as `onParsed` is**: a microtask later, and
   held for the element's first layout (`useParsedOnceLaidOut`), so a head
   script measures a document laid out at its width.
@@ -5674,14 +5775,31 @@ each styled all of the page again. Six things are load-bearing:
   puts into such a document runs from `_prepareFrameScript`. Where the host
   has no parser for it, `close` still fills the document whole
   (`fillDocument`), through `_writtenLive`. **A document that takes a realm
-  as its writing ends is never this parser's** (`_takesRealmWritten`): run
-  here, in the page's realm with the frame's window for their names, a
-  `var` one script declares is the function's and gone for the next, and a
-  cross-origin message to the document reaches no listener. So the parser
-  has the documents no realm is made for, and WPT's execution-timing 070 to
-  075 and 101, which write into a frame that does take one and look at what
-  ran before `write` returned, wait for that realm to be made as the writing
-  starts.
+  of its own is never this parser's** (`_takesRealmWritten`): run here, in
+  the page's realm with the frame's window for their names, a `var` one
+  script declares is the function's and gone for the next, and a
+  cross-origin message to the document reaches no listener. So its realm is
+  made as its first write is (`_writtenRealm`, `ScriptRunner.takeWrittenFrame`,
+  with the page's seams until a view lends its own, as a popup's first
+  document has), and what is written goes on to that realm's own parser
+  (`writeOwn`, `closeOwn`), which runs each script inside the `write` that
+  closed it, as the realm's own. Made as the writing ended, its scripts ran
+  a turn later: WPT's execution-timing 070 to 075 read what ran before
+  `write` returned, and a written declarative shadow root's script made the
+  scoped registry a page read straight after `close`. Only one whose first
+  write has a script is such a document: markup with none is this parser's,
+  and a page that reads back what it has just written, as custom-elements'
+  `test_with_window` does, finds it. The end of its parse is told the runner
+  a task later (`ownWritten`), as HTML's "the end" queues what it tells, so
+  a frame's `onload` set after `close` hears it. Two things hold it up.
+  **A view of it that mounts while its parser waits tells the runner
+  nothing that parser owns**: no classic script it made (`madeByWriting`)
+  and no end before its own (`writingOwn`); taken from the view, a script
+  with a source was marked started and fetched again, and the parser went
+  on past it to an inline script that needed it. A module and an import map
+  are the runner's still. And **its seams before a view are the frame's**
+  (`frameSeams`, which `FrameDocument` takes too), never the page's: handed
+  the page's `navigate`, the frame's `location` sent the page away.
 - **A write with no insertion point opens the realm's own document**
   (HTML 8.4.3, "document write steps"): once its parse is over, a
   `document.write` from a timer, a promise or a module's code after its
@@ -5698,6 +5816,33 @@ each styled all of the page again. Six things are load-bearing:
   `async` script's write, and a module's own, still write nothing. **Anything
   new that runs a script element's code from a file raises it too**, or the
   page that script was written for is replaced by what it writes.
+
+**The parser constructs a custom element its page defined as it meets the
+start tag** (`ParserCustom`, HTML 13.2.6.1, "create an element for the
+token", where "will execute script"): the handler asks the runner, which
+tells the page what the parser made before the tag (its observers, and the
+microtask checkpoint the step asks for, since the entry ends), has the
+page's definition run the constructor (`__construct`), then checks what it
+made and gives it the token's attributes (`__constructed`), and once the
+parser has put it in the tree tells it as made in an element queue of its
+own (`__parserInserted`), so its `connectedCallback` runs before anything
+is put in it. Four things are load-bearing. **It constructs only as the
+parse reads on past a script or reads what one writes**
+(`HtmlSource._constructing`): a stream's chunk is read in `<Html>`'s
+render, where no page code may run, and its custom elements are upgraded
+after, as are those of a frame's document, which is parsed whole. **The
+constructor and the check are two entries**, so the microtasks the
+constructor queued run between them, as they do in a browser where the
+stack is empty, and one that gave it an attribute fails the check: so
+**anything that calls `__construct` calls `__constructed`**, which pops the
+element queue the first pushed. **The document's throw-on-dynamic-markup-
+insertion counter is up through both** (`markupInsertionHeld`), so
+neither the constructor nor a reaction writes into the input the parser
+is reading. And **what the constructor put somewhere is taken from there
+before the parser inserts it**, as an insert takes a node (DOM 4.2.3),
+and where it took its intended parent into itself the parser opens it
+and puts it nowhere (`onopentag`): inserted, it would hold a node that
+holds it, and every walk of the tree would go round for good.
 
 **While the parse waits, what it has yet to read is read ahead of it**
 (`speculate.ts`, `HtmlViewNode._speculate`, HTML 13.2.7): a browser's
@@ -5812,7 +5957,11 @@ which would ask its name again. And **a name reads the text as it is drawn**
 (`drawnTextOf`, `BoxTree.textNodes`), white space collapsed and
 `text-transform` applied, and only what is not drawn from the markup: what a
 reference names hidden, and what something around it draws, a `<select>`'s
-options and a drawing's elements, which have no boxes of their own.
+options and a drawing's elements, which have no boxes of their own. **An ARIA
+attribute is read through `aria()`**, which falls back to what a custom
+element's `ElementInternals` were given (`ARIA_DEFAULTS`, set by the
+`ariaDefault` op), never through `attr` alone, or the element's default
+semantics are none.
 
 Two things it changed elsewhere, both extractions rather than copies:
 
@@ -5891,6 +6040,17 @@ is the Navigation API (`navigate()`, a precommit handler's `redirect()`),
 which "parses a URL" where `pushState` encoding-parses: a URL HTML resolves
 is encoding-parsed only where the spec's step says so.
 
+**A page's `URL` and `URLSearchParams` keep their state in slots, and the
+facade reads them there** (`URL_RECORDS`, `PARAMS`, URL Standard 6): a
+URL's query object is made once and kept in step by its `href` and
+`search` setters (`requery`), and its own changes write the URL's query
+(`paramsUpdate`). The urlencoded parser and serializer work on bytes
+(`formParse`, `formSerialize`): a body, a form's query and a page's
+`toString()` all go through them, so **anything new that writes or reads
+`application/x-www-form-urlencoded` calls them**, never a
+`URLSearchParams`'s methods, which a page can replace, and never
+`decodeURIComponent`, which gives up on a malformed escape.
+
 **A reporting endpoint is a URL against its response** (Reporting 3.2,
 `endpointUrl`): a `Reporting-Endpoints` or `Report-To` group written
 relative, as WPT writes every one, is resolved against the URL of the
@@ -5922,7 +6082,8 @@ never its document's. A `<style>`'s, and a `style` attribute's, are the
 document's. So **a host that answers a stylesheet hands back its `headers`**,
 or every sheet is of the default policy, and **anything new that asks for
 what a sheet names goes through the node's `ask`**, which is the one place
-that looks the URL up.
+that looks the URL up. A URL is noted with its fragment and without, since a
+drawing asks for the document a `url(paint.svg#g)` names without it.
 
 **The browser runs each tab's page in a `<Frame>`, and two things about a
 pane are worth knowing before the next example makes one.** A pane is a
@@ -6010,6 +6171,13 @@ closes a way out a DOM binding opens by accident:
   non-configurable data property, so no page puts a setter where the host
   writes; and no entry lets a page's exception out, so the host never reads
   a page's object. An op that answered an object would be a way out.
+- **An op is an entry of `DomHost._ops`**, a function of its own that `_opIn`
+  finds by name. It was one `switch` of 514 cases: past the size V8's
+  optimizing compiler takes, it ran in Maglev and compared an op's name with
+  every case before it, some 100 ns a call where the table's lookup is 35.
+  **Anything new adds an entry, never a branch in `_opIn`**, but for a
+  family of ops a module of its own answers, which `_opIn` hands on by
+  prefix before the table, as WebTransport's and WebSocket's are.
 - **The tree changes are `<Html>`'s once a task.** An op marks the host
   dirty; the outermost entry's end refreshes (`settled`), and an op that
   asks the layout anything flushes first, since it has to answer from the
@@ -6103,6 +6271,14 @@ closes a way out a DOM binding opens by accident:
   those members itself through the proxy, so `<input name=submit>` would take
   `submit()` from the facade's own code. **Anything new the facade reads off a
   form reads a member or a `_` field**, never a name a control could have.
+- **A `DOMException` is made by `Error` for `new.target`, and holds nothing
+  of its own** (`EXCEPTIONS`, Web IDL 3.14.1): so it is an error to
+  `Error.isError` and has a stack, while its `name`, `message` and `code`
+  are its prototype's branded getters and its interface object inherits
+  only `Function.prototype`. A subclass's state is a slot of its own too
+  (`QUOTAS`). **Anything that reads an exception's name or message reads
+  the getter**, never an own property, which a page's `defineProperty` is
+  all that makes.
 - **A list is a proxy, and is live by a count kept in the realm** (`itemsOf`,
   `LIST_PROXY`). `NodeList`, `HTMLCollection` and the lists like them are
   legacy platform objects, whose indices are own properties nobody can set,
@@ -6126,6 +6302,24 @@ closes a way out a DOM binding opens by accident:
   `appendChild` over a held `getElementsByTagName` in a document of 6,000
   elements take 57 ms, where a snapshot took 1 and went on answering what the
   tree no longer held.
+- **The global's own members check what they are called on, and its prototypes
+  are immutable** (`globalThisOf`, `brandGlobal`, Web IDL 3.7.6, 3.7.7 and
+  3.7.1). An attribute or an operation of the window's, read through an object
+  made of it, a proxy of it or `document.all`, is a TypeError, and on null or
+  undefined it is the window's. The pass makes each again around the function
+  it was, once the install is over and again as a worker's global gives up the
+  window's, so **anything defined on the global later is not checked**, and
+  anything not configurable is made checked as it is defined (`branded`, as
+  `unforgeable` and `location` are). It runs before `realmGlobals` and
+  `realmGetters` are taken, so a frame's window in the page's realm shares the
+  checked functions, and is a window to them (`windowMethods`), as
+  Contentsquare and Sentry, which take the page's `fetch` from a frame, need.
+  A window proxy hands a getter what it was read for, not its window
+  (`windowProxy`'s `receiver`), or `Object.create(frame.contentWindow)` reads
+  through to the frame's global. `Object.setPrototypeOf`,
+  `Reflect.setPrototypeOf` and the `__proto__` setter refuse to move any
+  object of the global's chain, walked as it is: **the facade moves it with
+  `setPrototypeOwn`**, as `__becomeWorker` does.
 - **A page's stacks are its own frames** (`stacks.ts`). Every task is
   entered from the host, and the runtime wrote every frame into an error's
   `stack`: any page read the user's home directory and the install's
@@ -6196,9 +6390,15 @@ closes a way out a DOM binding opens by accident:
   proxy over that number. Eight things are load-bearing. **A window's first document
   is made inside the op** (`Popup.seams`), before any `<Html>`, with its opener's
   seams until a view lends its own, so anything new a realm asks of its seams as
-  it starts has an answer with no view there. **What reads as a window through a
-  proxy goes through `seen`**: `popup.opener === window` needs this realm's name
-  for it, since a proxy is a realm's own. **A slot is found by what a window's
+  it starts has an answer with no view there: a link followed in it goes to its
+  seams' `navigate` (`_followUndrawn`), as a `location` does, where following a
+  link is otherwise the view's (`activate`, `onLink`), and was dropped with none.
+  The host follows only a navigation of the window to another document there,
+  and says so itself: a `javascript:` URL, a `download` and another target are
+  the realm's (`navigateTo`), under its policies, and handed to the seam each
+  went past them. **What reads as a window through a proxy goes through `seen`**:
+  `popup.opener === window` needs this realm's name for it, since a proxy is a
+  realm's own. **A slot is found by what a window's
   documents share** (`windowKey`): a host's `session`, a frame's element, so an
   opener's next document reaches its popups; `SLOTS` is by that key, and anything
   new that makes a top-level document goes through `ScriptRunner`'s constructor.
@@ -6222,7 +6422,12 @@ closes a way out a DOM binding opens by accident:
   is a frame's `about:blank` that takes a realm of its own, of the document its
   frame is in: **anything new that makes a runner for an `about:blank` sets its
   `creator`**, or the document's origin is `null` and it may start no worker of
-  its own origin. And
+  its own origin. A window's `about:blank` a navigation made is of the document
+  that asked for it, which need not be its opener: the session's plan carries
+  that document's base, origin, origin root and policies (`SessionInitiator`,
+  from the realm whose code is running as the plan is made), kept by the
+  document's number for a step back to it or a reload, and the runner takes them
+  over the opener's. And
   **a group is
   kept out of the back-forward cache** (`salvageable`): a window another reaches
   stays where it can be reached. A host answers `popups.open`, and shows a window
@@ -6260,9 +6465,43 @@ closes a way out a DOM binding opens by accident:
   worked out again later. **Anything new that puts a node into the tree,
   takes one out or changes an attribute goes through `_childList`, `_adopt`
   or `_changed`**, or its custom elements hear nothing of it, and a scoped
-  registry's `define()` misses the document. `:defined` is the cascade's
+  registry's `define()` misses the document; **and the op that does it is in
+  `MUTATES`**, or what the host noted waits in its log for the next op that
+  takes notes, which may be one a constructor makes after a `define()` has
+  come to the element: `frameWrite` was not, and an element written into a
+  frame was upgraded in the middle of another element's constructor.
+  **A registry is its realm's, and another realm of the group hands it
+  back what it is asked to do with one** (`__attachShadowFor`): a popup's
+  `attachShadow` given its opener's registry has the opener's realm attach
+  the root, so the root, its elements and their upgrades are that realm's.
+  What any realm connects is noted for every realm that gave a node a
+  scoped registry (`DomShared.scopedHosts`, `_noteScoped`), in that realm's
+  ids, and a scoped `define()` takes the notes first, since another realm's
+  op may have connected a node in this realm's task. The popup's own
+  wrapper of such an element is another object than the opener's, and is
+  not an instance of the opener's class. `:defined` is the cascade's
   (`isDefinedElement`), told of an upgrade as a change of `-rx-defined`, an
-  attribute no element has.
+  attribute no element has. A constructor gives its element NewTarget's
+  prototype, which may be no node's, and a node's id is an accessor on
+  `Node.prototype`: **what the facade tells the host of an element once its
+  constructor has run uses the id it read before** (`upgrade`,
+  `constructCustom`).
+- **A form-associated custom element is told its form owner and its being
+  disabled by what they come to, not by what moved them** (`faceWatched`,
+  HTML 4.10.17.3 and 4.13.7). HTML resets a control's form owner in the
+  steps of an insert, a removal, a `form` attribute and an id anywhere in
+  its tree, and no note says which of those a form's id was. So after each
+  op that may move either (`facesMoveWith`) and at each entry, the facade
+  asks the host for every watched element's owner and state in one op
+  (`faceStates`), and queues `formAssociatedCallback` or
+  `formDisabledCallback` for what moved, after what the op's notes queued,
+  so a control put into a form hears it was connected first. An upgrade
+  asks the same of its element (`watchFace`). Two things are load-bearing.
+  **What the host answers is what `internals.form` answers**
+  (`customFormOwner` beside the facade's `formOf`): where the two differ, a
+  callback is told an owner the element does not have. And **the parser's
+  form pointer is none of a form-associated custom element's** (HTML
+  13.2.6.1), in either.
 - **`moveBefore` is the host's `move` op, which runs no removing or
   insertion steps** (DOM 4.2.3, "move"; `DomHost._moving`): an open popover,
   a modal dialog and a fullscreen element stay in the top layer, a script is
@@ -6365,7 +6604,11 @@ closes a way out a DOM binding opens by accident:
   its stall calls it**. The fetch is a resource timing entry of the
   element's, its local name the initiator type, told as the fetch ends
   however it ends (`timeIt`): it calls the fetch seam itself, not
-  `_fetchFor`, so its one hop is stamped on the final response.
+  `_fetchFor`, so its one hop is stamped on the final response. **A
+  `data:` or a `blob:` source is read on the host, never asked of the seam**
+  (`_mediaDataResponse`, `_blobResponse`), which refuses every scheme but
+  HTTP's, and is timed by nothing, as Resource Timing times HTTP(S) alone:
+  anything new that fetches for a media element reads those two first.
 - **A module is linked once and evaluated once** (`_linked`, `_evaluated`),
   however many `import()`s wait on it — the runtime allows each only once,
   and two concurrent imports handed a module mid-evaluation read its
@@ -6879,7 +7122,14 @@ closes a way out a DOM binding opens by accident:
   its own metrics and the guesses.
 - **A canvas's pixels are the page realm's** (`CanvasState` in `dom.ts`),
   and the host is told what changed once a task (`markCanvas`,
-  `canvasPut`). Anything new that draws on a canvas marks the rectangle it
+  `canvasPut`). **So no pixel a page may not read ever enters the realm**:
+  the host's `image` op hands over none of another origin's
+  (`_imageClean`), and that refusal is the guard, since a page reaches
+  whatever the realm holds. A canvas's taint and an `ImageBitmap`'s are
+  kept for what HTML has a page told (a `SecurityError`, a
+  `DataCloneError`), and a bitmap's state is in a slot by the bitmap
+  (`bitmapOf`, `bitmapData`), never in a field a page reads or sets.
+  Anything new that draws on a canvas marks the rectangle it
   changed, or the browser shows the canvas as it was, and one made with
   `alpha: false` keeps what it left there translucent, where marking makes
   it opaque (`opaqueWithin`). Paths are
@@ -6983,7 +7233,15 @@ closes a way out a DOM binding opens by accident:
   offset, and sent whole, ut2004.dev's first `clearBufferfv` was 512 MB of
   base64. Anything new with a view and an offset joins `windowed`, and an
   upload whose length WebGL 2 leaves to the image's size works it out there
-  (`imageCount`).
+  (`imageCount`). **What WebGL turns down before a driver is turned down in
+  the facade, with a GPU or none** (`vetted`): a compressed format no
+  enabled extension brought, storage of a format with no size, a type the
+  version does not take, a texture past its level's limits, a name WebGL 1
+  does not have, a read of a framebuffer with nothing where it reads. The
+  call goes no further, and `getError` hands back the first such error and
+  clears it before it asks a driver, which judges by desktop GL's rules.
+  Anything new WebGL checks before a driver goes in `vetted`, and what a
+  check reads of a call that went through is kept by `noted`.
 - **An asynchronous `XMLHttpRequest` tells what it tells in XHR's order,
   and a page's listener may end it between any two events** (`send`,
   `_receivedAll`, `_fail`). Each dispatch is followed by a check that the
@@ -7048,7 +7306,13 @@ closes a way out a DOM binding opens by accident:
 - **A worker is a thread, and a string is all that reaches it.** Each
   `Worker` is a `worker_threads` thread with an engine, a host over an
   empty document and the facade made a worker's global
-  (`__becomeWorker`); a message is serialized where it is posted
+  (`__becomeWorker`). **What the thread's entry imports it loads whole and
+  keeps the source of**, per thread, since no bundler shakes a
+  `worker_threads` entry: the script host's module graph reaches no
+  renderer (`<Html>`'s node, paint, layout, React), which a test in
+  `test/treeshake.test.ts` holds, so **anything the host takes from a
+  module that loads the renderer moves to a module of its own**, as
+  `animation-clock.ts` and `scroll-marker-state.ts` did; a message is serialized where it is posted
   (`serializeClone`) and made again where it lands. The thread's network
   is the page process's, and `importScripts` waits for its answer on a
   shared word (`Atomics.wait`, `receiveMessageOnPort`), which blocks the
@@ -7058,7 +7322,18 @@ closes a way out a DOM binding opens by accident:
   (`wirePort`): its messages share the thread's one channel tagged with
   the connection, `{ c, d }`, and the first is `{ c, connect }`. **Anything
   new that crosses to a worker goes over that channel**, tagged where it
-  is a shared worker's, or a connection hears another's messages. A port
+  is a shared worker's, or a connection hears another's messages. A shared
+  worker is the page's and not a realm's (`DomShared.sharedWorkers`, by the
+  origin that made it, its script and its name; an opaque origin's is its
+  own): a frame's realm, which has a set of workers of its own, connects to
+  the thread the page's made, and each realm is a number on the thread's
+  channel (`SharedThread`, `sharedUp`), what it posts reaching the thread as
+  `{ r, t }` and what the thread posts to it going back the same way, so
+  two realms' connections and wires never meet. **Anything new the thread
+  sends a realm goes through that realm's side** (`across.send`), never
+  `UP`, which reaches only the realm that made it. The thread runs in the
+  set of the realm that made it and goes with the last realm connected to
+  it, that realm gone first or not (`_disconnect`). A port
   a message transfers there is a wire over the same channel (`wireEnd`,
   `{ q, d }`), and over another realm of the page, its `__wire`: **anything
   new that posts across a thread or a realm hands `serializeClone` what
@@ -7071,7 +7346,17 @@ closes a way out a DOM binding opens by accident:
   takes the ports out first**, and makes it with `deliveredMessage`, whose
   `data` is what was posted: `new MessageEvent` reads an `undefined` member
   as none and makes it `null`, which is right for a page's event and was
-  every posted `undefined`'s. A thread is terminated only once it has said
+  every posted `undefined`'s.
+  **What a `postMessage` transfers is converted once, as Web IDL converts
+  it** (`transferListOf`, `windowTransfer`, `optionsTransfer`): a
+  `sequence<object>` read through its iterator, or a dictionary's
+  `transfer`, before anything is serialized, and the list it comes to is
+  all that `channelsTransferred`, `transfersOf` and `giveUp` read.
+  Read again from the argument, a getter or an iterator of the page's ran
+  twice, and null, a number and an old-style array were a list of nothing.
+  A port is no page's to make (`madePort`), and one `close()`d is given up
+  and entangled with nothing.
+  A thread is terminated only once it has said
   its modules are in (`up`, `PageWorkers.end`): in Node 24.14 to 24.18, 25.7
   to 25.9 and 26.0 to 26.3 a thread terminated in the middle of the native
   CommonJS lexer aborts the process (nodejs/node#63323, fixed in 24.19 and
@@ -7082,6 +7367,23 @@ closes a way out a DOM binding opens by accident:
   page may have (`_ending`), or a page that starts and ends them in a loop
   has threads without end. **Anything new that ends a thread goes through
   `end`.**
+  **A worker reads its page's blob URLs as its own** (`blobAt`): the store
+  is the agent's (File API 8.3), and one its realm did not make is asked of
+  the page process on the synchronous port (`ownerBlob`), which answers from
+  the realm that made the worker, or for a service worker from a client of
+  its origin, and for the worker's own origin alone, held on the host: a
+  data: URL's worker, and any of an opaque origin, reads none. So
+  **anything new a worker's realm resolves a blob URL by goes through
+  `blobAt`**, never `blobUrls` alone.
+  **A worker's global is made of the window's by taking away**: what the
+  window has that the worker's global does not is in `WINDOW_ONLY`, and its
+  `on…` handlers are cut to `WORKER_HANDLERS`, since a script tells which
+  global it is in by asking for them (`'onmessage' in self` is how WPT's
+  shared worker scripts know they are no dedicated one's). So **anything new
+  a window defines that is `[Exposed=Window]` joins `WINDOW_ONLY`**, or every
+  worker has it. Its chain is its own interface's prototype, then
+  `WorkerGlobalScope`'s, then `EventTarget`'s, straight from the global,
+  with none of the window's named properties between.
 - **A realm never holds another origin's global, or any object of that
   realm.** The facade runs in the page's realm, so a page can replace all it
   calls: `String`, `Map.prototype.get`, `WeakMap.prototype.get`. An origin
@@ -7379,16 +7681,27 @@ closes a way out a DOM binding opens by accident:
   it holds and never through its `toString`. **Anything new that takes a
   string as script or as a script's URL asks `comply` first**, or a page
   under `require-trusted-types-for` runs it unchecked and reports nothing.
+  And it asks once: a sink built on another sink puts what `comply` gave it
+  past the other's check (`setParsedHtml`), since a second check refuses the
+  string a policy made and tells the default policy the other sink's name,
+  as `createContextualFragment` over `innerHTML` did.
 - **A script's `[[ScriptText]]` is what the parser closed it with or a
   Trusted Types sink set** (`SCRIPT_TEXTS` in `dom.ts`, set by the parser's
-  `onclosetag`, the `scriptText` op the script sinks call, and a copy), and
+  `onclosetag` and the `scriptText` op the script sinks call; a copy has
+  none, and `Node`'s `textContent` is no sink of a script's), and
   `_prepareScript` holds a script whose child text is something else to the
   default policy (`_trustedScriptText`, through `__scriptText`), where a
   policy requires Trusted Types. **Anything new that sets a script's text as
   a sink of Trusted Types calls `scriptText` after it**, or the script it
   trusted is refused, and nothing else does, or a `Text` appended to a
   script runs unchecked. A refused script is marked started, since the
-  document's later look at its scripts would run it otherwise.
+  document's later look at its scripts would run it otherwise, and one the
+  policy emptied is noted (`emptiedByPolicy`) for the runner to start
+  nothing of, since that look hands it over with the text it holds. The
+  policy is asked before the script's type is read (HTML 4.12.1.1, step 5
+  before step 8), since it may change the type, and **on the host's word
+  that Trusted Types are required** (`comply`'s `known`): a `<meta>` the
+  running script put in reaches the realm only once that script returns.
 - **The Sanitizer API is two halves, and the configuration crosses as
   data** (`scripts/sanitizer.ts`, `sanitize.ts`). The page's realm reads a
   `Sanitizer` or a `SanitizerConfig` as Web IDL does, makes it canonical,
@@ -7576,6 +7889,30 @@ closes a way out a DOM binding opens by accident:
   Node fires a timeout past 2^31 - 1ms after 1ms, and a Web Audio automation
   event 1e300s away ran every timer the page had, the harness's own timeout
   among them. A wait that long is armed a part at a time.
+- **A task's scheduling state rides the runtime's promise reactions**
+  (`schedulingStore` in `engine.ts`, Prioritized Task Scheduling's patches
+  to HostMakeJobCallback): what `scheduler.yield()` inherits is kept with
+  each reaction as it is made and put back as it runs, which a page's
+  `await` reaches and no script can, so the host's `AsyncLocalStorage`
+  holds it, as which engine and a number the realm knows the state by
+  (`withScheduling`, `currentScheduling`). Kept by the realm for the task
+  alone, every yield after the first `await` was at user-visible priority.
+  **What the store holds is a string**: on Node 20 and 22 it is built on
+  `async_hooks`, which writes it onto each of the page's promises as a
+  symbol-keyed own property, so an object there is the host's within the
+  page's reach, and the engine was one (the scheduled-task escape test walks
+  that route).
+  Three more things are load-bearing. **A task the host begins has no state**
+  (`_enter`): what the host armed while a scheduled task ran, a timer or a
+  request, keeps the state the runtime had then. **A state is of its
+  scheduler**, and a yield on another's inherits nothing, as Chromium has
+  it for a frame's scheduler and a frame's realm. **Anything new that runs
+  a page's callback at a priority goes through `withScheduling`**, as an
+  idle callback does at background. And a continuation of user-visible
+  priority or above, or a user-blocking task, is `urgent`: the host runs
+  it ahead of the timers due (`_runUrgent`, at most `URGENT_RUNS` a turn),
+  as Chromium ranks its queues, and no idle period starts while the
+  scheduler has a task waiting.
 - **A document in the back-forward cache is frozen at its engine, and its
   `<Html>` is the host's to keep** (`backForwardCache`, `swapOut` and
   `reactivate` in `session.ts`, `ScriptRunner.freeze`). The context runs
@@ -7694,13 +8031,31 @@ closes a way out a DOM binding opens by accident:
   **Anything new that asks the network for a document's subresource asks its
   client first**, and goes to the network only on an undefined. A navigation and
   a frame's document are the scope's, whatever the requester is
-  (`navigation`, `_navigationFetch`). A worker's own requests and scripts go
-  straight to the network (`_network`), or a worker hears itself.
+  (`navigation`, `_navigationFetch`), at each hop: a redirect the network
+  follows for a frame stops where a scope holds the next URL (`WorkerHop`,
+  thrown from `nextHop`), and the navigation goes on from there as from one
+  a worker answered, so **anything new that follows a navigation's redirects
+  asks `controls` of each hop**. A tab's own navigation (`HtmlNetwork.document`)
+  does not yet. A worker's own requests and scripts go straight to the
+  network (`_network`), or a worker hears itself.
 - **What a worker ran it can run again with the network off.** Its main script
   and each it imported are `Version.scripts`, kept with the registration, and a
   thread is started from them (`_importScript`, `load` in the thread), so **a
   script a worker's thread loads goes through `script`**, and past `installing` an
   import it did not make is no script, as the specification has it.
+- **What a registration keeps is in its record.** Its navigation preload
+  state and its cookie change subscriptions (`registration.cookies`, Cookie
+  Store API) are saved with it (`_persist`) and read back with it
+  (`_restore`), so another process of the profile has them, and a
+  registration made again for the same scope starts with none: **anything
+  new kept with a registration goes in both.**
+  The subscriptions are watched on the process's jar (`_watchCookies`, by
+  the URL each names, from the registration's scope), as they change and as
+  the record is read, and what one change of the jar tells is one
+  `cookiechange` at the active worker (`_cookieBatches`): so **anything new
+  that changes the subscriptions calls `_watchCookies`**, or the worker
+  hears nothing of them. A change made in another process of the profile is
+  that process's to tell.
 - **An opaque response stays on the host** (`_opaques`, `held`). A realm is told
   status 0 and a number, and `respondWith` and `put` hand the number back, so a
   site that answers a cross-origin `<img>` with `fetch(e.request)`, or caches one,
@@ -7809,6 +8164,19 @@ with `respond(0)` after `close()`, or the reader waits for ever
 it after a change, through `scripts/conformance/testharness.tsx` and a
 list.
 
+**A stream a message transfers goes as the ports of a channel of its own**
+(Streams 9.1, `streamOut` and `streamIn` in `dom.ts`, the cross-realm
+transforms in `streams.ts`): the sending realm pipes it through the near
+end, once the message is serialized, and the far end crosses as any port
+does — made again in this realm by `cloneMoving`, handed to a linked realm
+by `deliverInto`, a wire across a thread or an origin by `serializeClone` —
+listed apart (`q`), as a track's port is, since no message event lists it.
+The ports are this realm's, which no page holds, and are driven past the
+page's methods: a chunk is posted by `portPost` and heard by the port's own
+`_tell`, never an event. So **a new way a message crosses carries a
+stream's ports where it carries a port's**, or a stream posted that way is
+a `DataCloneError`.
+
 - **A page's `CryptoKey` is a sealed string, and that string is the whole
   of the key** (`webcrypto.ts` in the page, `subtle.ts` on the host,
   docs/prd-webcrypto.md). The specification's split is the line between the
@@ -7894,8 +8262,11 @@ host tells it what moved (`__wsOpen`, `__wsMessage`, `__wsSent`,
 bytes wait (`bufferedAmount()`), not when they go, so `SendWatch` asks it a
 task after a send and while some wait. **A seam's `failed` is the page's
 `error` and `close` of 1006**, every failure alike, and anything new the
-host refuses — a bad port, mixed content, `connect-src` — goes through
-`_fail`, before the seam is asked. **A seam that answers while it is
+host refuses — a bad port, `connect-src`, mixed content — goes through
+`_fail`, before the seam is asked, the policy before Mixed Content, as every
+engine asks it: WPT's Trusted Types tests end their waits on a `ws:`
+endpoint `connect-src 'none'` refuses, from secure pages and workers, and
+took no violation for mixed content. **A seam that answers while it is
 asked is told a task later** (`PageSockets._tell`, `_inOp`), or the page
 hears `open` inside the constructor that has not returned. A worker's
 sockets cross its thread as a `SocketProxy` and a `SocketRelay`
@@ -8086,6 +8457,62 @@ connection meets that first.
   its track is silent with nothing failing. A node is kept by what it is
   connected to (`inputs`), never by its context, since a page makes one a
   note.
+  A context is its document's: a frame window's own constructor notes the
+  document it was made for (`constructingIn`), and **anything new a context
+  is asked checks `live` first**, which closes a context whose document is
+  no longer fully active and says so to nobody.
+  An audio worklet's processors are made in its scope (`worklet-scope.ts`),
+  source text that closes over nothing, and the host calls in through its
+  hooks with strings and numbers and reads strings back: **anything new the
+  host asks of a worklet's scope is a hook there**, never a function or an
+  object handed in, whose `constructor.constructor` is the host's.
+- **WebCodecs' data is bytes in the page's realm, and a frame's bytes are a
+  resource its clones share** (`webcodecs.ts`): `VideoFrame`, `AudioData`
+  and the chunks validate, lay out, convert and copy themselves there, with
+  nothing of the host but an image's pixels. What a frame is made of is
+  copied tight at its size, whatever layout it came in, so every later step
+  reads one layout; a frame of a buffer is its visible rect. Four things are
+  load-bearing. **A frame of an image asks `videoFrameImage`**, which asks
+  the host's origin-clean answer before it reads a pixel, and the host's
+  `pixels` op refuses another origin's image whatever the realm asks.
+  **Anything new a message carries them by goes through
+  `webCodecsOf`**: `structuredCopy` within the realm, `serializeClone` to a
+  thread (`WC`, with the agent cluster it was posted from, as a module's
+  `J`), and a linked realm's `__message`, whose sender hands its `partsOf`
+  across (`codecsOf`), since the receiver's slots do not know the frame.
+  **A store's clone says so** (`cloningForStorage`, which IndexedDB's
+  `idbClone` sets): `structuredCopy` has no `forStorage` of its own, and a
+  frame no store may keep went into one. And **a frame transferred is
+  closed where every transfer is given up** — `cloneMoving`,
+  `serializeClone`'s list and `deliverInto` — after the copy, never before.
+- **WebCodecs' codecs are the realm's model over the host's coding**
+  (`webcodecs-codecs.ts`, `codecs.ts`): a codec's state, its control
+  message queue, its queue size, `dequeue`, flushes and resets are the
+  realm's, in the specification's order, and what it codes "in parallel"
+  is asked of the host by the codec's number and told back through
+  `__codec`. Five things are load-bearing. **A codec runs one control
+  message at a time** (`busy`): what is queued waits for the one before it
+  to finish coding, and the queue size falls as each starts. **An output
+  is told a task each, to the epoch it was coded in**: a reset and a close
+  move the epoch, and an output of an earlier one is dropped where it
+  lands, or a page that resets in its output callback hears the rest; a
+  configure moves none, since an encoder's codes what it holds first
+  (`flushOnConfigure`). **A WebCodecs codec sits on the codecs' thread** a call codes on,
+  opened with its configuration (`web-audio-decoder`, `web-video-decoder`,
+  `web-video-encoder`, `web-audio-encoder`), and **what a call there
+  answers is moved back**, so a codec that keeps what it answers with
+  answers with a copy: the encoder's `OpusHead` went back detached, and its
+  pre-skip read as nothing. A page holds the thread while it has a codec
+  and a few seconds after (`holdCodecThread`), or a page that makes one
+  codec after another loads libav.js for each. A flush tells libavcodec
+  its input ended, so the next input after it opens a codec of its own.
+  **The host reads the config again** (`configOf`): the realm's JSON is a
+  page's to forge, so nothing the host opens a codec with is taken from it
+  unchecked, and a frame an encoder is handed is made a picture on the
+  host (`encoder-picture.ts`), out of the page's time and out of its
+  reach. And **libvpx is opened with a time base of the frame rate**: it
+  reads its frame rate off the time base until it has seen two pictures,
+  and at 1/90000 its first key frame came out at its coarsest quantizer.
 - **`MediaSource` streams fragmented MP4 to the platform's player, and holds
   a clip of VP9 for it** (`mse.ts`, `feeds.ts`, `clips.ts`). What plays a
   page's media is a player that opens a URL and is handed no bytes, so what a
@@ -8122,6 +8549,19 @@ connection meets that first.
   kept apart from the blobs' (`mediaSourceUrls`), since a `fetch` finds
   nothing behind one, and an element goes through the load algorithm for one
   with no network, or a page waits for a `sourceopen` that never comes.
+- **Encrypted media is Clear Key's, and nothing in it decrypts yet**
+  (`eme.ts`). `requestMediaKeySystemAccess` takes `org.w3.clearkey` alone,
+  every other key system a `NotSupportedError`: a DRM system's module is a
+  platform's, signed, and none is here. Three things are load-bearing.
+  **Nothing it keeps outlives the document**: `persistentState: "required"`,
+  `distinctiveIdentifier: "required"` and a `persistent-license` session are
+  refused, so `load()` always fails. **A configuration is supported where a
+  media element plays its container** (`canPlayType`), and only for the
+  codecs Clear Key decrypts in it, so a host with no player supports none.
+  And **a licence is held by its session and handed to no player**: what is
+  played is opened by URL, so encrypted media plays with a key as it plays
+  without one, and the playback tests WPT's runner passes pass on its fake
+  player. Anything that hands a key to a player says so here first.
 - **A feed is a playlist that only grows, and what AVFoundation does with
   one decided its shape** (`feeds.ts`, `fmp4.ts`, `loopback.ts`, each found
   by playing a playlist to it, docs/components/html.md). The host keeps a
@@ -8175,7 +8615,10 @@ connection meets that first.
   `<Html>` is handed the same read (`_readClipboard`, `frames.ts`). An `<Html>`
   host's chord is the primary modifier (`clipboardChord`), which is Cmd on a
   Mac: a chord tested on `ctrlKey` did nothing there, as `stops.ts`'s Ctrl+C
-  did until this.
+  did until this. With Shift, V is a paste as plain text (`'pasteText'`): the
+  same read, and the page handed `text/plain` alone, so **anything new a
+  paste is told with goes through the filter in `clipboardKey`**, or a plain
+  paste hands a page the markup it was asked not to.
 - **What a page reads or writes of the clipboard crosses as text**
   (`clipboard.ts`, the `clipboard` op and `__clipboard`): JSON of `{ t, s }`
   and `{ t, b }`, bytes as base64, and `__clipboard` is no `HELD_ONCE`, since it
@@ -8222,6 +8665,22 @@ connection meets that first.
   `_permissionMoved`**: a host's `watch`, and a `request` a page made. A worker
   has no way to ask its page at once, so it reads a copy made as it starts
   (`WorkerThreadData.permissions`), which `permissionMoved` keeps current.
+- **A document's Permissions Policy is worked out on the host, up its frames,
+  once** (`_featureAllowed`, `_policyInherited`, `permissions-policy.ts`,
+  Permissions Policy 9.7 and 9.8). Three things are load-bearing. **What a
+  frame's `allow` says is what it said as the navigation began**
+  (`startedContainers`, taken in `_loadFrame`, handed to the document at its
+  two commits by `_takeContainer`): anything new that puts a document in a
+  frame calls `_takeContainer`, or a page sets `allow` after the load and
+  gives the document what it was refused. **An opaque origin is held by `*`
+  alone** (`allowlistMatches`), since `'null'` says nothing of which opaque
+  origin it is: two sandboxes are never one origin to a policy, and the
+  document's own `self` is told apart by `own`. And **anything that asks
+  whether a document may use a feature asks `_featureAllowed` with that
+  document**, never a frame's attributes, as `fullscreenEnabled` names its
+  own through the `featureAllowed` op: read from the frame alone, a frame of
+  the page's origin took no `'none'`, and one of another origin took any
+  naming of a feature for leave to use it.
 - **`Notification` is there with no seam, and a seam's origin is the host's**
   (`notifications.ts` twice: the seam in `src/html/`, the page's in `scripts/`).
   Leaving it out would send a page down a path no browser takes, so a host with
@@ -8240,10 +8699,59 @@ connection meets that first.
   `HtmlStorage.tell` of each change that changed something; every host
   watches the storage and hands another document's change to its realm as
   a `StorageEvent` (`__storage`). Anything new that writes an area goes
-  through `_storage`, or no other document hears of it. `document.cookie`
+  through `_storage`, or no other document hears of it. A window a page
+  opens with an opener has `sessionStorage` of its own, a copy of its
+  opener's as it opened (`WindowSlot.session`, `DomHost.copySessionShed`),
+  and a change to it is told only in that window (`HtmlStorageChange.shed`):
+  **anything new that reads or writes a session area asks
+  `_sessionArea`**, never `storage.session()`. `document.cookie`
   and `cookieStore` are the `cookie` op, which names the document's
   address — **held to the realm's origin in the host**, since a page can
-  set anything the facade reads off a document.
+  set anything the facade reads off a document. A navigation request carries the
+  cookies of wherever it goes (Fetch's `include`), so **anything new that
+  makes one says `credentials: 'include'`**: a `FetchRequest` that says
+  none is `same-origin`, a page's `fetch`'s default, and a frame of another
+  origin was asked for with no cookies.
+  An `about:blank` or `about:srcdoc` document's address is its creator's
+  there, and a top-level one's site for cookies is its creator's too
+  (`DomHost.top`), which a request says to the network
+  (`FetchRequest.site`), since the fetcher's page is the window's own
+  `about:blank`: **anything new that calls the fetch seam goes through
+  `_fetchSeam`**, or a window `window.open("")` made asks as of no site.
+  A service worker's
+  `cookieStore` is the same op over the jar its network keeps
+  (`HtmlServiceWorkerNetwork.cookies`), asked across its thread and slept
+  on, and held to its registration's origin again by the registry
+  (`ServiceWorkerRegistry._cookie`): **anything new a worker's thread asks of the
+  jar is checked in the page process**, whatever its own host checked.
+  A window's `cookieStore` hears a `change` for each change to the cookies it can read, whoever made
+  it: its host watches the jar from the document's creation URL
+  (`CookieJar.watchFor`, which filters as a script's read does, `HttpOnly`
+  and all), and the realm dispatches each in a task of its own, before the
+  task that settles its own write's promise. **Anything new that changes a
+  jar's cookies tells its listeners through `_tell`, with what went
+  apart**, and a cookie set again as it was is no change.
+  `cookieStore` reads and writes its realm's creation URL
+  (`cookieCreationUrl`), which no `pushState` moves, as `document.cookie`
+  reads the address the document is at now; and a `CookieListItem` is a
+  name and a value and nothing else of the cookie. A sandbox's is refused at
+  the host as its `document.cookie` is.
+- **Storage access is the host's to grant** (`DomHost._storageAccess`,
+  Storage Access API 3.2): `hasStorageAccess()` and `requestStorageAccess()`
+  ask it, and the realm only settles their promises. A top-level or
+  same-site document has access; another site's frame has it by the
+  `storage-access` permission, asked of a host's seam only behind a press or
+  a key the host saw (`_transientlyActive`), never on the realm's say. A
+  sandbox without `allow-storage-access-by-user-activation` asks for
+  nothing, and what a user refused reads as `prompt` to a page. **The
+  permission is a pair of sites**: the host asks a seam's `state` and
+  `request` for it with the top-level origin as well, and a host keeps the
+  answer by both, or the user's yes to a site's frame in one page answers
+  for it in every page. The grant
+  sets the window's flag and changes no cookie: this jar sends third-party
+  cookies unless a host makes it with `thirdParty: false`, and none does, so
+  **what the flag unblocks is to be built with the first host that blocks
+  them**, through `CookieContext` and not around it.
 - **IndexedDB's API is the realm's, and its records are the host's**
   (`idb-engine.ts`, over `HtmlIndexedDB`: memory for the document, or the
   profile's `indexeddb.sqlite`). The realm keeps the schema, the
@@ -8268,7 +8776,10 @@ connection meets that first.
   answer is made with own properties** (`Array.from`, `ownData` in
   `remake`, `defineProperty` in the codec): a page's setter on
   `Object.prototype` for an index is reached by a `push`, and WPT holds a
-  key to it. **A cursor's records read ahead are good while its
+  key to it.
+  So is what `serializeClone` gathers of an object or an array (`map`):
+  every message a worker's harness posts goes through it.
+  **A cursor's records read ahead are good while its
   transaction asks no write** (`_ahead`, `_writes`): anything new that
   writes through the host counts in `_writes`. And **a database another
   document committed to has its schema read again as a transaction starts**
@@ -8314,6 +8825,11 @@ connection meets that first.
   worker that ended holds its file for the process's life. And **the
   host's `text()` drops what is no string**, so every argument the realm
   hands the op is made a string first, or an offset comes to 0.
+  The work is done as a method is called, and what it answers settles in a
+  task (`settle`), as the spec's storage task does: settled at once, a head
+  script's chain ran before the parser had made the body. **A promise an op
+  answers is followed at once**, its outcome handed on in the task, or its
+  rejection is nobody's until then and the page is told of it.
 - **Run it on Bun too.** `test/html/scripts.test.ts` runs on Node, and
   Bun's `vm` differs in ways no probe found until the whole browser ran
   there: its `DONT_CONTEXTIFY` context drops a script's `var`s, its
@@ -8394,8 +8910,9 @@ not before. Three things are load-bearing:
   page realm makes finds its document's elements by name** (`windowNames`),
   through the proxy the realm's own window finds the page's by: it is the
   only window a document with no realm has. **What a script writes into a
-  frame's document with a script in it takes a realm as `close()` ends the
-  writing** (`DomHost._writtenLive`): the same document, in
+  frame's document with a script in it takes a realm** — as its writing
+  starts where the page's runner makes one (`_writtenRealm`), else as
+  `close()` ends it (`DomHost._writtenLive`): the same document, in
   `DomShared.realms` from then on, its view mounted again with a runner (`FramePage`'s key says
   whether it is a realm's), which runs its scripts and tells its frame's
   `load`. Filled as the page realm's, it ran nothing: WPT's security-features
@@ -9196,6 +9713,12 @@ A page reads it as the instruction's: the instruction's `sheet` is the
 `sheetInstruction`). Its `href` is parsed in UTF-8 whatever the document is in
 (CSSOM 6.4.2), so it is percent-encoded as UTF-8 as the `<link>` is made
 (`utf8Escaped`), which the document's encoding leaves as it is.
+An HTML document's is one too, where a script put it before the root, as
+Chromium and Firefox apply it: HTML's parser reads `<?…?>` as a comment, so
+only a script makes one there, and it holds no script, as a script's `<link>`
+holds none (`PARSER_SHEETS` is an XML document's alone). **Anything new that
+reads the prolog's instructions reads an HTML document's as well**, and
+`holdsFacts` counts one put in or taken out, or the scan never sees it.
 
 **A script asks a drawing where things are, and the attributes answer.**
 Nothing here lays out what an `<svg>` holds, so `getBBox`, `getCTM`,
@@ -9337,6 +9860,10 @@ one under way says when it next changes**, and is asked again then
 of the document's reaches it. And **the root's animations are its box's**,
 which the document runs, so the root is never sampled here. Anything new a
 drawing's animation sets joins `mix`, or goes from frame to frame half way.
+An element no rule reaches is resolved where its `style` says how it moves
+(`INLINE_MOTION`), an `animation` among it: **anything new a shape's
+`style` can set that `SvgView` does not draw joins `INLINE_MOTION`**, or it
+is read only where a rule happens to reach the element too.
 
 **A `transform` attribute is the cascade's where `SvgView` would draw it
 otherwise** (`presentedMotion`, `underAttributes`). SvgView reads no
@@ -9456,12 +9983,41 @@ holds its `SvgDrawing` notes it for the drawing's document, which moves
 `externalGeneration` and makes every inline drawing new. `copyTree` copies the
 element the fragment names, finding what it names by a `url(#…)` or a `<use>`
 among that document's ids first (`foreign`), and `drawnFrom` reads it into the
-raster's key, refusing a raster while it is not in. Two things are
-load-bearing. **Anything new that looks an id up while copying asks `foreign`
-first**, or a sprite's gradient is no paint server. And **an `askImage` whose
+raster's key, refusing a raster while it is not in. Three things are
+load-bearing. **Only a document the page may read is drawn from**
+(`readableDocument`, over `ResourceStore.readable`, which `noteExternalDocument`
+keeps beside each): of its origin by every address its way went through, or
+let through by CORS, as browsers draw one. Another origin's names nothing, and
+a redirect from the page's origin to another is another origin's, so
+**anything new that finds an element of another document asks
+`readableDocument`**. **Anything new that looks an id up while copying asks
+`foreign` first**, or a sprite's gradient is no paint server. And **an
+`askImage` whose
 image landed between the paint and its microtask repaints its box**: another
 box's ask answered at once tells only the boxes it knew of, and the second
 icon a sprite draws stayed empty.
+
+**A `url()` of another document's element in a `fill`, a `stroke`, a
+`clip-path`, a `filter`, a `marker` or a `mask` is a `<use>`'s sprite again**
+(`urlDocuments`, CSS Masking 1, 5.1): asked for by the paint, from an
+attribute, a `style` and a rule alike (`shapeDocuments`; no rule gives a
+marker, which the shape cascade does not read), and once in, the
+element it names brought into the copy under an id of its own, as a `data:`
+document's is (`dataRefs`, run again after the rules are written in). Three
+things are load-bearing. **Only a document the page may read is drawn from**
+(`readableDocument`, over `ResourceStore.readable`): of its origin by every
+address its way went through, or let through by CORS, as browsers load one.
+Another origin's names nothing, as an id the page's own document lacks does,
+and a redirect from the page's origin to another is another origin's, as for
+a `<use>` above. **What resolves an id in the copy knows the ids the
+copy brings in** (`readReferences`' `find` asks `fromData` first): a rule's
+`fill:url(…);` ends in a `;`, which sends it there, and a gradient brought in
+came to its fallback. And **the images a rule masks a drawing's elements by
+are asked for as the drawing is painted** (`shapeMaskImages`), whatever its
+elements draw: one filled with a paint server that is not there draws
+nothing, and its mask was asked for by nothing. All of it is still the paint's
+to ask, so a drawing nothing has painted, below the fold, has asked for
+nothing, where a browser fetches what a style names.
 
 **A percentage in the copy is of the viewport it is drawn in** (`viewport`
 in `copyTree`): `SvgView` reads one in a shape as the number before it, so
@@ -9575,7 +10131,11 @@ hands it over, fitted by the element's `preserveAspectRatio`
 the picture's**, which only the paint knows: the stand is a user unit there,
 to be drawn at all, and `svgImagePlace` sizes it. And **a drawing with an
 `<image>` keeps no raster** (`drawnFrom`): the picture lands after the paint
-that asked for it.
+that asked for it. A canvas draws one as it draws an `<img>`, through the
+host's `image` op, its taint included (`originClean`, `drawnPixels`,
+`patternSource`, `createImageBitmap`): **anything new that takes a canvas's
+image source takes `HTMLOrSVGImageElement` whole**, and its address from
+`imageAddress`, never `src`.
 
 **A transform is two halves, and inside one every number is the box's
 own.** Its translation is layout's — `applyRelativeOffsets` moves the box
@@ -9667,6 +10227,11 @@ never indexes it as a matrix: `paintTransformed` sends a projection to
 `paintProjected`, and that paints the box on a surface and draws the
 surface a tile of whole device pixels at a time, each tile through the
 matrix nearest the projection over it and clipped to it (`drawProjected`).
+A box that draws nothing over its one child, itself drawn through a matrix,
+hands the child on through the two projections composed
+(`soleTransformedChild`), one resample where a surface a level was one each:
+**anything new a box can draw of its own, or do to what it holds, joins
+`soleTransformedChild`'s refusals**, or it is dropped for such a box.
 Whole pixels are the point: clips cut through a pixel leave it half covered
 twice over, which shows as a seam, and tiles that overlap draw a fade
 twice. A tile is cut until its matrix is within a quarter of a logical
@@ -9952,7 +10517,14 @@ A page's `CSSTransition` is a run by its key, and its effect asks the host
 for the run's two ends as `getComputedStyle` reads them
 (`cssTransitionFramesOf`), once: a run is never changed, only replaced, so
 **anything new a page reads of a transition's effect is read by the key**,
-and a target the page took away changes none of it.
+and a target the page took away changes none of it. The object follows its
+run as the cascade has it (`followTransition`): pending while the run waits
+for its paint, or since the task that made it, started at a frame alone,
+and cancelled once no run has its key. **A transition the page cancelled is
+kept by its key** (`_cancelledTransits`), which its `play()` takes up
+through `seekTransition`. A run in its delay has no frame of its own before
+its start, so `_scheduleFrame` arms one for the paint that does not come
+(`transitPending`), where it had stayed pending for good.
 
 **A logical property runs on the physical ones it stands for, by the
 element's writing mode and direction** (CSS Logical Properties 1, 4). A
@@ -10026,7 +10598,16 @@ made from.**
 (`INHERITS_EXPLICITLY`, noted as a declaration of `inherit` is applied,
 read by `_animationReach`): a frame restyles what holds an animated element
 only where the property inherits, so `height: inherit` under a parent whose
-height ran kept the height it started at, after the end too.
+height ran kept the height it started at, after the end too. A frame
+restyles in place up to an eighth of the document, as a viewport restyle
+does (`_makeFrame`): a scroll-driven custom property on a list of 320
+reached every child, and 300 was a rebuild of every box of the page. One
+whose ink is out of the pane and that hands nothing on waits until a
+scroll brings it back. **Out of the pane, not of no area in it**: an empty
+`<div>`'s ink has none, and taken for out, no frame sampled it and its
+transition never told `transitionend`. And **where a page hears CSS events
+nothing is skipped**, as `_drawsNothing` skips nothing there: its events
+come of its frames.
 
 **An element taken out of the document has no transition and no
 animation left** (`_takenOut`, from the change records a refresh is told,
@@ -11071,7 +11652,20 @@ with none (`stillLiftOf`), because on macOS the document draws it a tile
 at a time, and CoreGraphics' medium interpolation resamples the whole
 surface a tile is cut from for each one, at every paint that reaches it:
 Zen Garden 219's tilted sidebar was most of every frame there, and a
-browser gives every box with a 3D transform a layer anyway. Three
+browser gives every box with a 3D transform a layer anyway. One a scroll
+or a view drives goes over the same way (`scrollLiftOf`): the document
+restyles it, and the layer takes the matrix of that restyle; it stays out
+of `_liftedTargets`, so its frames are the clock's. A part out of the
+plane is cut to the pane, and to the side of a sticky header painted
+over it (`_cutTiltedPart`): the header is as wide as the pane and meets
+its scrollbar, which a part keeps clear of, so the presenter turns the
+header down and with it every earlier part the header overlaps. Cut to
+below the header, chrome.dev's teaser cards stay on a layer while they
+pass under the site header. The cut leaves a few device pixels, so the
+padded extents the presenter tests do not meet. A live
+ancestor refuses a lift, but one whose animation a scroll drives does
+not: the stack of those cards stays live for as long as a scroll can
+still turn them. Three
 things are load-bearing. A part out of the plane is a layer of the
 window's alone (`liftableBox`'s `within`): in a parent's layer it would be
 seen in the parent's plane, which a perspective outside the parent does not
@@ -11098,7 +11692,7 @@ a layer: 219's preamble hangs over a corner of the sidebar
 or none, no more than `MAX_OVER_PARTS`, none larger than what shows the
 document, which would be a raster as large, and never for a part in the plane,
 which the document draws as cheaply as what is over it — the badge over a
-fading card stays the document's. And a part's `version`, which a
+fading card stays the document's — but for one a scroll drives (below). And a part's `version`, which a
 presenter paints its raster again for, survives a build a frame made for
 boxes laid out apart, where none of them is the part's element, inside it
 or around it (`_quietBuild`, `repaints`): the marquees beside 219's
@@ -11108,6 +11702,67 @@ inside a lifted part claims nothing of the document's — its ink is a hole
 **Anything new that builds the boxes again and can say what it changed
 records it the same way**, or every part on a layer is painted again with
 each build.
+
+**A box a scroll drives in the plane goes on a layer too, where all a
+scroll moves of it is what a layer carries** (`scrollLiftOf`'s `inPlane`).
+Each frame of one restyles it and repaints its ink where it was and where
+it is: chrome.dev's hero is a sticky stage of a dozen large pictures a view
+timeline turns and moves apart, and its every step of a scroll repainted
+the window, 50–120 ms on a Mac. On layers, the paint and the rasters come
+to some 15 ms. Five things are load-bearing. **What a scroll drives is
+found by `scrollDriven`, never `live`**: a scroll-driven target is live only
+in the frame after a step, so asked by `live` its part was given back at
+every other frame, a flash of the bitmap each time — and `scrollLiftOf`
+asks `drivenByScroll` alone, for the same reason, of a 3D part as well. An
+element with an animation on the clock beside it, or a transition under
+way, is the document's (`clockMoves`). **Such a part is cut to the pane,
+and to what an opaque band of a box painted after it hides, and to nothing
+else** (`bandCut`, over `opaqueWithin`): left reaching past the pane, over
+its scrollbar, the presenter turned it down and gave back the parts under
+it, and asked for another frame to decide the same, a thousand frames in
+ten seconds; cut to the largest piece beside a coverer (`cutAway`), what
+the cut left out was shown by no one, and the page's red star went
+missing. **A 3D part is not cut by such a part**, which is a layer over it
+(`_cutTiltedPart`'s `layers`), or the tilted banner under the pictures was
+cut to nothing. **A part's raster is painted again only where what it
+draws changed**: a box inside it whose style is a new object field for
+field the same keeps it (`spriteChange`), where an anonymous block took a
+new style at each of its element's frames; and a sticky box the pane's
+scroll moves makes the parts in it again where they are, raster kept
+(`_partsMovedWith`), where it painted every part's raster again
+(`_spriteGen`). **A part's cache key holds where its box is**, or one the
+scroll held moved under a part kept from where it was. A layer is a raster
+drawn at the box's size and transformed by the render server, a second
+resampling, so edges and fine textures differ from the document's by a
+level or so: check a change here against a run with `sprites()` turned off,
+screenshot to screenshot, settled and mid-scroll.
+
+**A sticky box the viewport holds, with a part in it, is a part of its own,
+and the parts in it go in its layer** (`heldLiftOf`). Its pin made every
+step a repaint of the window: chrome.dev's hero stage is held over the
+whole viewport, and only once it is a layer does the scroll blit copy what
+is under it (`_heldRects` leaves a lifted one out). Its raster is what the
+viewport shows of it (`Lift.bound`, from the box's corner, so it is the
+same while the box is held), since a held box's ink can reach far past the
+pane. Five things are load-bearing. **The presenter lifts a part inside
+another only where it stays in the other's raster**, so a part in a held
+one is clipped to that raster and to what cuts it, the header's band
+among them, or it is turned down. **The parts in a layer are asked from
+the last painted down, as the top ones are** (`offer`'s `kids`): asked in
+the order they were made, a picture painted under another kept neither on
+a layer. **A part out of the plane may go in a held part's layer**, which
+only moves flat with its box (`liftableBox`'s `flatWithin`), its
+perspective conjugated about where its origin is in the document
+(`solidFrames`' `px`, `py`). **The held boxes are placed against the pane
+before the parts are made** (`_placeAgainstPane` in `_offerSprites`), and
+**a part is placed from the element's corner for the offsets the pane has
+now** (`_scrolledOrigin`), never `abs`: the presenter asks between a
+scroll and the pass that moves `abs`, and between it and the paint that
+places the held boxes, and either way a held layer was a step of the scroll
+off and then put back, a stutter at every step. And **a restyle in a held
+part that is no part of its own paints the held part's raster again**,
+which is a viewport-sized raster: a filtered picture in chrome.dev's hero,
+which no layer can carry, does so at every step.
 
 **A custom highlight's style is worked out as it is painted, and on ntk
 its text is drawn again, never cast.** `BoxTree.highlightStyler` asks the
@@ -11384,7 +12039,12 @@ that document orders as it always did. The rules at a tree's edges —
 place asks, so one that tests the pointer or the focus builds the boxes
 again on a change of it (`Cascade._noteEdge`); and they are compiled as the
 sheets are read, so the cascade's css-select adapter exists before the
-first sheet does.
+first sheet does. **What changes a slot's assignment and no node's place —
+`assign()` — tells the view as a shadow tree attached does** (`assignSlot`),
+or the flat tree drawn is the one before it, its fallback and all; and what
+the parser puts in a host or a shadow tree goes through `_slotsMoved` as a
+script's insertion does (`parserInserted`), or its slots hear no
+`slotchange`.
 
 **A `:has()` in a `:host` compound asks what the host's shadow tree holds**
 (`_hostHas`, Selectors 4, 3.6): `:host:has(> .c)` is a child at the tree's
@@ -12368,7 +13028,7 @@ draws nothing, since a pinned rect is repainted at every frame and past
 three quarters of the viewport the scroll is a repaint. Docusaurus keeps
 its menu's backdrop, fixed over the viewport and hidden, in its sticky
 navbar, and every Docusaurus page repainted its whole pane at each notch
-of the wheel. **The scroll keys are `<Html>`'s root's**, since clicking a
+of the wheel. What is told is what of that ink the viewport shows. **The scroll keys are `<Html>`'s root's**, since clicking a
 document focuses it and core runs `defaultKeyDown` on the focused node
 alone: `scrollForKey` chains from the focused link or the last press out
 to the pane. And **a container's bars are painted at its place in the
@@ -12421,7 +13081,9 @@ told as a change of `-rx-scroll-marker`, an attribute nothing has, which
 new that moves what a group's targets are scrolled to without one of those
 calls `_noteScrollMarkers`**, or a link stays lit for a section that has
 gone. It is gated on a rule that tests one of the three
-(`Cascade.markerSensitive`), so a page with none walks nothing.
+(`Cascade.markerSensitive`), so a page with none walks nothing. The ids a
+fragment names are indexed once a tree, each hash link keeps the element
+it named, and a pass that moved nothing the markers read leaves them.
 
 **`float` and `clear` of `inline-start` and `inline-end` keep the keyword
 for a page and the side for layout** (CSS Logical Properties 1, 2.1):
@@ -13826,6 +14488,21 @@ release behaviour in the config file.
 
 `bump-minor-pre-major` is what keeps a `feat:` bumping the minor instead of
 jumping to 1.0.0. Stay in 0.x until the API has actually been used.
+
+**The publish checks out the commit release-please tagged, not the one that
+started the run** (`steps.release.outputs.sha`), and refuses to publish a
+`package.json` whose version is not the release's. The two commits differ
+when a release PR is merged while the run for the push before it is still
+going: that run finds the PR merged and makes the release, and its own commit
+carries the old version. v0.62.0 went that way — its run built 0.61.0, npm
+refused it, and the release commit's run found the release made and skipped
+the publish, so a tag stood on GitHub with no package behind it. A release
+left so is published from its tag by hand, through the same workflow, so
+trusted publishing still applies:
+
+```bash
+gh workflow run release-please.yml -f tag=v0.62.0
+```
 
 Two one-time setup steps, neither of which the workflow can do:
 

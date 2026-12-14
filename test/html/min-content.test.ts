@@ -722,6 +722,60 @@ test('a text that breaks at punctuation, or through boxes with no room of their 
   assert.ok(answeredAny > 0, 'none was answered');
 });
 
+test('a box under size containment comes to what a probe finds, with no layout of what is around it', async () => {
+  // CodeMirror's scroller is a row of its gutters, its content and layers
+  // under `contain: size`; refused for the layers, the scroller was probed
+  // at no width, which laid every line of the editor out a character a line
+  let answeredAny = 0;
+  for (let seed = FROM; seed < FROM + Math.ceil(SEEDS / 4); seed += 1) {
+    const random = mulberry32(seed * 6151);
+    const ids: string[] = [];
+    let source = '<style>body{margin:0;font:14px sans-serif}</style>';
+    for (let p = 0; p < 6; p += 1) {
+      const contain = random() < 0.5 ? 'size' : 'inline-size';
+      const css = [`contain:${contain}`];
+      if (random() < 0.4) {
+        css.push(`contain-intrinsic-size:${Math.floor(random() * 50)}px`);
+      }
+      if (random() < 0.4) css.push(`padding:0 ${Math.floor(random() * 9)}px`);
+      if (random() < 0.3) css.push('border:2px solid');
+      const held = random() < 0.5 ? 'a long word in it' : '';
+      ids.push(`i${p}`);
+      source +=
+        `<div style="display:flex;width:${Math.floor(random() * 80)}px">` +
+        `<div id="i${p}" style="display:flex">` +
+        `<div style="${css.join(';')}">${held}</div>` +
+        `<div>some words here</div></div>` +
+        '<div style="flex:none;width:30px"></div></div>';
+    }
+    const widths = async (exactly: boolean): Promise<number[]> => {
+      answerMinContentExactly(exactly);
+      const { node } = await render(source, 400);
+      const out = ids.map((id) => boxOf(view(node), id).width);
+      await cleanup();
+      return out;
+    };
+    const before = minContentsExact();
+    const answered = await widths(true);
+    // each row's contained box and the flex box it is in, at the least
+    const answeredNow = minContentsExact() - before;
+    assert.ok(
+      answeredNow >= ids.length * 2,
+      `seed ${seed}: ${answeredNow} answered with no layout`,
+    );
+    answeredAny += answeredNow;
+    const probed = await widths(false);
+    answerMinContentExactly(true);
+    for (let i = 0; i < ids.length; i += 1) {
+      assert.ok(
+        Math.abs(answered[i] - probed[i]) < 0.01,
+        `seed ${seed}, #${ids[i]}: ${answered[i]} answered, ${probed[i]} probed`,
+      );
+    }
+  }
+  assert.ok(answeredAny > 0, 'none was answered');
+});
+
 test("a flex item's automatic minimum lays out no word of a paragraph its lines hold", async () => {
   // asked only whether the item's content at its narrowest is wider than
   // the item, a line that holds its words within its box answers for them

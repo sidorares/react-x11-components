@@ -60,12 +60,15 @@ export interface ServiceWorkerDeps {
     ports: unknown[];
   };
   transfersOf(list: unknown[]): unknown[];
-  transferListOf(transfer: unknown): unknown[];
+  transferListOf(transfer: unknown, iface?: string): unknown[];
   giveUp(transfer: unknown): void;
   wireMessage(across: unknown, text: string): boolean;
   /** Notes the origin a trusted message came from, which `Origin.from`
    *  reads off its event. */
   messageOrigin(event: unknown, origin: string): void;
+  /** A `CookieList` of a dictionary's member, as `CookieChangeEvent` takes
+   *  one (Cookie Store API). */
+  cookieList(list: unknown, what: string): unknown[];
   /** A `Request` as a `fetch` event hands it to a worker. */
   requestFrom(wire: unknown, signal: unknown): unknown;
   /** A response made of what the registry preloaded. */
@@ -182,26 +185,24 @@ export function installServiceWorkers(
           "Failed to execute 'postMessage' on 'ServiceWorker': 1 argument required, but only 0 present.",
         );
       }
-      if (this._state === 'redundant') {
-        throw new DOMException(
-          "Failed to execute 'postMessage' on 'ServiceWorker': ServiceWorker is in redundant state.",
-          'InvalidStateError',
-        );
-      }
+      // dropped, and nothing thrown (Service Workers 1, 3.1.3, step 2): it
+      // threw once, and WPT's postmessage holds a browser to not throwing
+      if (this._state === 'redundant') return;
       if (!D.fullyActive()) {
         throw new DOMException(
           "Failed to execute 'postMessage' on 'ServiceWorker': The document is detached.",
           'InvalidStateError',
         );
       }
+      const list = D.transferListOf(transfer, 'ServiceWorker');
       const later: Array<() => void> = [];
       const across = acrossTo(`w${this._id}`);
       const text = D.serializeClone(message, undefined, {
         across,
-        moving: D.transfersOf(D.transferListOf(transfer)),
+        moving: D.transfersOf(list),
         later,
       });
-      D.giveUp(transfer);
+      D.giveUp(list);
       across.send(text);
       for (const go of later) go();
     }
@@ -244,6 +245,15 @@ export function installServiceWorkers(
       return this._ask('disable').then(() => undefined);
     }
     setHeaderValue(value: Any): Any {
+      // a `ByteString` it has to be given (Web IDL), as a rejection, the
+      // operation returning a promise
+      if (!arguments.length) {
+        return rejected(
+          new TypeError(
+            "Failed to execute 'setHeaderValue' on 'NavigationPreloadManager': 1 argument required, but only 0 present.",
+          ),
+        );
+      }
       const text = `${value}`;
       if (!/^[\t -~\u0080-ÿ]*$/.test(text)) {
         return rejected(
@@ -263,6 +273,109 @@ export function installServiceWorkers(
   }
   idlAttributes(NavigationPreloadManager);
 
+  /** A `sequence<CookieStoreGetOptions>` (Cookie Store API), as Web IDL
+   *  converts one, each made the subscription it stands for: its name
+   *  normalized, or null, and its URL parsed against the realm's base, or
+   *  the registration's scope. */
+  const subscriptionsOf = (list: Any, scope: string): Any[] => {
+    if (
+      list === null ||
+      typeof list !== 'object' ||
+      typeof list[Symbol.iterator] !== 'function'
+    ) {
+      throw new TypeError(
+        'The subscriptions are not a sequence of CookieStoreGetOptions.',
+      );
+    }
+    const out: Any[] = [];
+    for (const entry of list) {
+      if (entry !== undefined && entry !== null && typeof entry !== 'object') {
+        throw new TypeError('A subscription is not a dictionary.');
+      }
+      const name = entry?.name;
+      const url = entry?.url;
+      let href = scope;
+      if (url !== undefined) {
+        try {
+          href = new D.URL(`${url}`, D.base()).href;
+        } catch {
+          throw new TypeError(`'${url}' is not a URL.`);
+        }
+      }
+      if (!href.startsWith(scope)) {
+        throw new TypeError(
+          "A subscription's URL is the registration's scope's.",
+        );
+      }
+      out.push({
+        // each without the tabs and spaces around it (Cookie Store API,
+        // "normalize")
+        name:
+          name === undefined ? null : `${name}`.replace(/^[\t ]+|[\t ]+$/g, ''),
+        url: href,
+      });
+    }
+    return out;
+  };
+
+  /** `registration.cookies` (Cookie Store API): which cookie changes its
+   *  worker is woken for, kept by the registry with the registration. */
+  /** Whether an operation of the manager's is called on one: a promise's
+   *  operation rejects where Web IDL's brand check fails. */
+  const brandless = (it: Any): Any =>
+    it instanceof CookieStoreManager
+      ? null
+      : rejected(new TypeError('Illegal invocation'));
+  class CookieStoreManager {
+    _registration: Any;
+    constructor(...made: Any[]) {
+      if (made[0] !== KEY) throw new TypeError('Illegal constructor');
+      this._registration = made[1];
+    }
+    _ask(what: string, list?: Any[]): Any {
+      return ask({
+        op: 'cookieSubscriptions',
+        registration: this._registration._id,
+        what,
+        list: list ?? [],
+      });
+    }
+    subscribe(subscriptions: Any): Any {
+      const refused = brandless(this);
+      if (refused) return refused;
+      let list: Any[];
+      try {
+        list = subscriptionsOf(subscriptions, this._registration._scope);
+      } catch (error) {
+        return rejected(error);
+      }
+      return this._ask('subscribe', list).then(() => undefined);
+    }
+    getSubscriptions(): Any {
+      const refused = brandless(this);
+      if (refused) return refused;
+      return this._ask('get').then((answer: Any) =>
+        (answer.list as Any[]).map((sub: Any) => {
+          const made: Any = {};
+          if (sub.name !== null) made.name = `${sub.name}`;
+          made.url = `${sub.url}`;
+          return made;
+        }),
+      );
+    }
+    unsubscribe(subscriptions: Any): Any {
+      const refused = brandless(this);
+      if (refused) return refused;
+      let list: Any[];
+      try {
+        list = subscriptionsOf(subscriptions, this._registration._scope);
+      } catch (error) {
+        return rejected(error);
+      }
+      return this._ask('unsubscribe', list).then(() => undefined);
+    }
+  }
+
   class ServiceWorkerRegistration extends EventTarget {
     _id = '';
     _scope = '';
@@ -271,6 +384,7 @@ export function installServiceWorkers(
     _waiting: Any = null;
     _active: Any = null;
     _preload: Any = null;
+    _cookies: Any = null;
     constructor(key?: Any) {
       if (key !== KEY) throw new TypeError('Illegal constructor');
       super();
@@ -292,6 +406,9 @@ export function installServiceWorkers(
     }
     get navigationPreload(): Any {
       return (this._preload ??= new NavigationPreloadManager(KEY, this));
+    }
+    get cookies(): Any {
+      return (this._cookies ??= new CookieStoreManager(KEY, this));
     }
     update(): Any {
       return ask({ op: 'update', registration: this._id }).then((answer: Any) =>
@@ -381,6 +498,9 @@ export function installServiceWorkers(
       source,
       ports: made.ports,
     });
+    // what was posted, `undefined` among it, which the init reads as none
+    // and makes `null` (`deliveredMessage`)
+    ev.data = made.data;
     ev.isTrusted = true;
     dispatch(container, ev);
   };
@@ -908,6 +1028,38 @@ export function installServiceWorkers(
   }
   idlAttributes(ExtendableMessageEvent);
 
+  /** `cookiechange` at a service worker (Cookie Store API): the cookies its
+   *  registration's subscriptions match that were set, by name and value,
+   *  and those gone, by name. */
+  class ExtendableCookieChangeEvent extends ExtendableEvent {
+    _changed: Any[];
+    _deleted: Any[];
+    constructor(type: string, init: Any = {}) {
+      if (arguments.length < 1) {
+        throw new TypeError(
+          "Failed to construct 'ExtendableCookieChangeEvent': 1 argument required, but only 0 present.",
+        );
+      }
+      super(type, init);
+      this._changed = D.cookieList(init?.changed, 'changed') as Any[];
+      this._deleted = D.cookieList(init?.deleted, 'deleted') as Any[];
+    }
+    get changed(): Any[] {
+      return this._changed;
+    }
+    get deleted(): Any[] {
+      return this._deleted;
+    }
+  }
+  idlAttributes(ExtendableCookieChangeEvent);
+  // a service worker's alone, so in no list of a window's interfaces that
+  // says each one's name (Web IDL 3.7.3)
+  Object.defineProperty(
+    ExtendableCookieChangeEvent.prototype,
+    Symbol.toStringTag,
+    { value: 'ExtendableCookieChangeEvent', configurable: true },
+  );
+
   class NotificationEvent extends ExtendableEvent {
     _init: Any;
     constructor(type: Any, init: Any) {
@@ -1103,14 +1255,15 @@ export function installServiceWorkers(
           "Failed to execute 'postMessage' on 'Client': 1 argument required, but only 0 present.",
         );
       }
+      const list = D.transferListOf(transfer, 'Client');
       const later: Array<() => void> = [];
       const across = acrossTo(`c${this._view.id}`);
       const text = D.serializeClone(message, undefined, {
         across,
-        moving: D.transfersOf(D.transferListOf(transfer)),
+        moving: D.transfersOf(list),
         later,
       });
-      D.giveUp(transfer);
+      D.giveUp(list);
       across.send(text);
       for (const go of later) go();
     }
@@ -1263,8 +1416,20 @@ export function installServiceWorkers(
         source,
         ports: made.ports,
       });
+      // and here: an `undefined` posted is `undefined` heard
+      ev._data = made.data;
       D.messageOrigin(ev, origin);
       void lifetime(ev).then(done);
+      return;
+    }
+    if (m.event === 'cookiechange') {
+      const ev = new ExtendableCookieChangeEvent('cookiechange', {
+        changed: m.changed,
+        deleted: m.deleted,
+      });
+      void lifetime(ev).then((ok: boolean) => {
+        send({ op: 'done', e: m.n, ok });
+      });
       return;
     }
     // `install` and `activate`
@@ -1370,26 +1535,17 @@ export function installServiceWorkers(
     return true;
   });
 
-  const scope = (label: string): Any => {
-    const fn: Any = function () {
-      throw new TypeError('Illegal constructor');
-    };
-    Object.defineProperty(fn, 'name', { value: label });
-    Object.defineProperty(fn, Symbol.hasInstance, {
-      value: (v: Any) => v === globalThis,
-    });
-    return fn;
-  };
-
   // an interface's operations are enumerable, as Web IDL has them (3.7.7)
   for (const Kind of [
     ServiceWorker,
     NavigationPreloadManager,
+    CookieStoreManager,
     ServiceWorkerRegistration,
     ServiceWorkerContainer,
     ExtendableEvent,
     InstallEvent,
     ExtendableMessageEvent,
+    ExtendableCookieChangeEvent,
     NotificationEvent,
     FetchEvent,
     Client,
@@ -1405,6 +1561,7 @@ export function installServiceWorkers(
       ServiceWorkerRegistration,
       ServiceWorkerContainer,
       NavigationPreloadManager,
+      CookieStoreManager,
     },
     container,
     inWorker: () => self !== null,
@@ -1417,18 +1574,28 @@ export function installServiceWorkers(
         registration: registrationOf(service.registration),
       };
       const define = D.define;
-      define('ServiceWorkerGlobalScope', scope('ServiceWorkerGlobalScope'));
       define('ExtendableEvent', ExtendableEvent);
       define('InstallEvent', InstallEvent);
       define('ExtendableMessageEvent', ExtendableMessageEvent);
+      define('ExtendableCookieChangeEvent', ExtendableCookieChangeEvent);
       define('FetchEvent', FetchEvent);
       define('Client', Client);
       define('WindowClient', WindowClient);
       define('Clients', Clients);
       define('clients', new Clients(KEY));
       define('NotificationEvent', NotificationEvent);
-      define('registration', self.registration);
-      define('serviceWorker', self.worker);
+      // `[SameObject] readonly attribute`s of the global (Service Workers 1,
+      // 4.1): read, and not written (WPT's `global-serviceworker`)
+      for (const [name, value] of [
+        ['registration', self.registration],
+        ['serviceWorker', self.worker],
+      ] as const) {
+        Object.defineProperty(globalThis, name, {
+          get: () => value,
+          enumerable: true,
+          configurable: true,
+        });
+      }
       define('skipWaiting', function skipWaiting(): Any {
         return ask({ op: 'skipWaiting' }).then(() => undefined);
       });
@@ -1440,6 +1607,7 @@ export function installServiceWorkers(
         'fetch',
         'notificationclick',
         'notificationclose',
+        'cookiechange',
       ]) {
         Object.defineProperty(globalThis, `on${type}`, {
           get: () => windowTarget._handlers?.[type] ?? null,

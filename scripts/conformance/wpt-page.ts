@@ -74,15 +74,23 @@ export const DRIVER = `(function () {
   var internal = window.test_driver_internal;
   if (!internal) return;
   function post(what, body) {
-    return fetch('/__testdriver__/' + what, { method: 'POST', body: JSON.stringify(body || {}) })
+    // from the document's own address, which a page's <base> moves nothing of
+    return fetch(new URL('/__testdriver__/' + what, location.href).href, { method: 'POST', body: JSON.stringify(body || {}) })
       .then(function (r) { return r.text(); })
       .then(function (t) { var o = JSON.parse(t || '{}'); if (o.error) throw new Error(o.error); return o; });
   }
   // in the top document's viewport, which is what WebDriver's origin is: an
   // element of a frame is that far in
+  // WebDriver's in-view centre point: the middle of the element's first box
+  // as much of it as is in its viewport, floored
   function centre(el) {
-    var r = el.getBoundingClientRect();
-    var at = { x: r.left + r.width / 2, y: r.top + r.height / 2 };
+    var r = el.getClientRects()[0] || el.getBoundingClientRect();
+    var win = el.ownerDocument.defaultView || window;
+    var left = Math.max(0, Math.min(r.left, r.right));
+    var right = Math.min(win.innerWidth, Math.max(r.left, r.right));
+    var top = Math.max(0, Math.min(r.top, r.bottom));
+    var bottom = Math.min(win.innerHeight, Math.max(r.top, r.bottom));
+    var at = { x: Math.floor((left + right) / 2), y: Math.floor((top + bottom) / 2) };
     try {
       for (var w = el.ownerDocument.defaultView; w && w.frameElement; w = w.parent) {
         var f = w.frameElement.getBoundingClientRect();
@@ -149,6 +157,18 @@ export const DRIVER = `(function () {
     });
     return post('actions', { window: at, actions: out });
   };
+  internal.set_device_posture = function (posture) {
+    return post('posture', { posture: String(posture) }).then(function () {});
+  };
+  internal.clear_device_posture = function () {
+    return post('posture', { posture: null }).then(function () {});
+  };
+  internal.set_display_features = function (features) {
+    return post('display', { features: features }).then(function () {});
+  };
+  internal.clear_display_features = function () {
+    return post('display', { features: [] }).then(function () {});
+  };
   internal.set_permission = function (params) {
     return post('permission', { name: params.descriptor && params.descriptor.name, state: params.state }).then(function () {});
   };
@@ -178,6 +198,36 @@ export const DRIVER = `(function () {
   internal.get_computed_role = function (el) { return told(el).then(function (o) { return o.role; }); };
   internal.get_computed_label = function (el) { return told(el).then(function (o) { return o.name; }); };
   internal.delete_all_cookies = function () { return post('delete-cookies', {}).then(function () {}); };
+  // the address of the document a command's context names, for the host to
+  // find it by: this window's where the context is none
+  function hrefOf(context) {
+    try {
+      return String((context || window).location.href);
+    } catch (e) {
+      return null;
+    }
+  }
+  // WebDriver's Get All Cookies and Get Named Cookie, of that document
+  internal.get_all_cookies = function (context) {
+    return post('cookies', { url: hrefOf(context) }).then(function (o) { return o.cookies; });
+  };
+  internal.get_named_cookie = function (name, context) {
+    return post('cookies', { url: hrefOf(context), name: String(name) }).then(function (o) { return o.cookies[0] || null; });
+  };
+  // WebDriver's New Window, at about:blank, and Navigate To in a window it
+  // names by its handle, or by a WindowProxy's address
+  internal.create_window = function () {
+    return post('create-window', {}).then(function (o) { return o.handle; });
+  };
+  internal.navigate = function (url, context) {
+    var to = typeof context === 'string'
+      ? { handle: context }
+      : { window: context ? hrefOf(context) : null };
+    to.url = String(url);
+    return post('navigate', to).then(function () {});
+  };
+  // WebDriver's Generate Test Report, of the document the driver is in
+  internal.generate_test_report = function (message) { return post('report', { message: String(message) }).then(function () {}); };
   // a minimized window's documents are hidden, and one whose rect is set
   // again is shown (\`set_window_rect\` is how window_state_context restores)
   internal.minimize_window = function () { return post('minimize', {}); };
@@ -190,6 +240,38 @@ export const DRIVER = `(function () {
     };
   }
   internal.set_window_rect = function () { return post('restore', {}).then(function () {}); };
+  // WebDriver BiDi's permissions.setPermission, for the document's origin
+  if (internal.bidi && internal.bidi.permissions) {
+    internal.bidi.permissions.set_permission = function (params) {
+      var d = (params && params.descriptor) || {};
+      return post('permission', { name: d.name, state: params.state }).then(function () {});
+    };
+  }
+  // Generic Sensor's virtual sensors (Generic Sensor, 9.2): the runner's
+  // \`devices.sensors\`
+  internal.create_virtual_sensor = function (type, params) {
+    return post('sensor', { op: 'create', type: String(type), params: params || {} }).then(function () {});
+  };
+  internal.update_virtual_sensor = function (type, reading) {
+    return post('sensor', { op: 'update', type: String(type), reading: reading || {} }).then(function () {});
+  };
+  internal.remove_virtual_sensor = function (type) {
+    return post('sensor', { op: 'remove', type: String(type) }).then(function () {});
+  };
+  internal.get_virtual_sensor_information = function (type) {
+    return post('sensor', { op: 'info', type: String(type) });
+  };
+  // Compute Pressure's virtual pressure sources (Compute Pressure, 8): the
+  // runner's \`devices.pressure\`
+  internal.create_virtual_pressure_source = function (source, options) {
+    return post('pressure', { op: 'create', source: String(source), options: options || {} }).then(function () {});
+  };
+  internal.update_virtual_pressure_source = function (source, state, estimate) {
+    return post('pressure', { op: 'update', source: String(source), state: String(state), estimate: estimate }).then(function () {});
+  };
+  internal.remove_virtual_pressure_source = function (source) {
+    return post('pressure', { op: 'remove', source: String(source) }).then(function () {});
+  };
 })();`;
 
 /** A WebDriver key value as an X keysym. */

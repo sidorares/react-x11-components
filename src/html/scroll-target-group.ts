@@ -30,27 +30,17 @@ import type { Element } from 'domhandler';
 import type { Box } from './layout/boxes.js';
 import { isScroller, scrollStateOf } from './layout/scroll.js';
 
-/** Where a scroll marker is in its group: the active one, or before or
- *  after it in the group's order. */
-export type ScrollMarkerState = 'current' | 'before' | 'after';
-
-const STATES = new WeakMap<Element, ScrollMarkerState>();
-
-/** What `:target-current`, `:target-before` and `:target-after` read. */
-export function scrollMarkerState(el: Element): ScrollMarkerState | null {
-  return STATES.get(el) ?? null;
-}
-
-/** Set a marker's state; whether that changed anything. */
-export function setScrollMarkerState(
-  el: Element,
-  state: ScrollMarkerState | null,
-): boolean {
-  if ((STATES.get(el) ?? null) === state) return false;
-  if (state) STATES.set(el, state);
-  else STATES.delete(el);
-  return true;
-}
+export {
+  scrollMarkerState,
+  setScrollMarkerState,
+  scrollMarkerPseudoState,
+  setScrollMarkerPseudoState,
+  scrollMarkerFocus,
+  setScrollMarkerFocus,
+  scrollMarkerGroupFocused,
+  setScrollMarkerGroupFocus,
+} from './scroll-marker-state.js';
+export type { ScrollMarkerState } from './scroll-marker-state.js';
 
 /** A link of a group, and the element it scrolls to. */
 export interface ScrollMarker {

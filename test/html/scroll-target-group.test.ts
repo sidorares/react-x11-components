@@ -4,7 +4,8 @@
 // to says (`scroll-target-group.ts`, `HtmlViewNode._noteScrollMarkers`).
 import { afterEach, test } from 'node:test';
 import assert from 'node:assert/strict';
-import { act, cleanup } from 'react-x11/test';
+import { act, cleanup, fireEvent } from 'react-x11/test';
+import type { DrawnNode } from 'react-x11';
 
 import type { HtmlViewNode } from '../../src/html/index.js';
 import { findById, paneOf, renderScrolled } from './harness.js';
@@ -156,6 +157,31 @@ test("targets the page scrolls are the viewport's, and a scroll of the pane move
   ]);
 });
 
+test('a hash that names an id, then an `<a>` of that name, finds the element a walk of the document would', async () => {
+  const { indicatedElement } = await import('../../src/html/dom.js');
+  const { el: node } = await renderScrolled(
+    SPY.replace(
+      '<div class="sec" id="s4"></div></div>',
+      '<div class="sec" id="s4"></div><a name="named"></a><div id="s5"></div></div>',
+    ),
+    300,
+  );
+  await settle();
+  const document = node.document;
+  assert.strictEqual(
+    indicatedElement(document, 's2'),
+    findById(document, 's2'),
+    'the id',
+  );
+  assert.strictEqual(
+    indicatedElement(document, 'named')?.attribs.name,
+    'named',
+    'the name, where no id is that',
+  );
+  assert.strictEqual(indicatedElement(document, 'nothing'), null);
+  assert.deepEqual(states(node, LINKS), ['current', 'after', 'after', 'after']);
+});
+
 test('a document with no rule for a marker state works nothing out', async () => {
   const { el: node } = await renderScrolled(
     SPY.replace(STATES, 'a{color:rgb(0,0,0)}'),
@@ -165,4 +191,192 @@ test('a document with no rule for a marker state works nothing out', async () =>
   const link = findById(node.document, 'l1')!;
   assert.equal(link.attribs['-rx-scroll-marker'], undefined);
   assert.equal(node.computedStyle(link)!.color, 'rgb(0, 0, 0)');
+});
+
+/** A carousel of three slides 100px wide, each with a `::scroll-marker` in
+ *  a group after it, the active one blue and those before and after it
+ *  their own colours. */
+const CAROUSEL =
+  '<style>body{margin:0}#c{display:flex;overflow-x:auto;width:100px;' +
+  'height:40px;scroll-marker-group:after}#c>div{flex:0 0 100%}' +
+  '#c::scroll-marker-group{display:flex}' +
+  '#c>div::scroll-marker{content:"";width:8px;height:8px;' +
+  'background-color:rgb(0,0,0)}' +
+  '#c>div::scroll-marker:target-current{background-color:rgb(0,0,255)}' +
+  '#c>div::scroll-marker:target-before{background-color:rgb(255,0,0)}' +
+  '#c>div::scroll-marker:target-after{background-color:rgb(0,255,0)}' +
+  '</style><div id="c"><div id="a">1</div><div>2</div><div>3</div></div>';
+
+/** Each `::scroll-marker`'s background, in the group's order. */
+function markerColours(node: HtmlViewNode): string[] {
+  type Laid = {
+    pseudo?: string;
+    style: { backgroundColor: string };
+    children: Laid[];
+  };
+  const out: string[] = [];
+  const walk = (box: Laid): void => {
+    if (box.pseudo === 'scroll-marker') out.push(box.style.backgroundColor);
+    for (const child of box.children) walk(child);
+  };
+  walk((node as unknown as { _tree: { root: Laid } })._tree.root);
+  return out;
+}
+
+test("a carousel's ::scroll-marker for what it is scrolled to is :target-current, and those before and after it :target-before and :target-after", async () => {
+  // CSS Overflow 5, 3.1.7: each `::scroll-marker`'s target is its element,
+  // and the pseudo-classes after it are its own, not its element's
+  const { el: node } = await renderScrolled(CAROUSEL, 300);
+  await settle();
+  const BLUE = 'rgb(0, 0, 255)';
+  const RED = 'rgb(255, 0, 0)';
+  const GREEN = 'rgb(0, 255, 0)';
+  const colours = (): string[] =>
+    markerColours(node).map((c) =>
+      c === '#0000ff' || c === BLUE
+        ? 'current'
+        : c === '#ff0000' || c === RED
+          ? 'before'
+          : c === '#00ff00' || c === GREEN
+            ? 'after'
+            : c,
+    );
+  assert.deepEqual(colours(), ['current', 'after', 'after']);
+  const c = findById(node.document, 'c')!;
+  node.scrollElementTo(c, { x: 100 });
+  await settle();
+  assert.deepEqual(colours(), ['before', 'current', 'after']);
+  node.scrollElementTo(c, { x: 1000 });
+  await settle();
+  assert.deepEqual(colours(), ['before', 'before', 'current']);
+  // the slide itself takes none of it: `:target-current` is the marker's
+  const slide = node.computedStyle(findById(node.document, 'a')!)!;
+  assert.equal(slide['background-color'], 'rgba(0, 0, 0, 0)');
+});
+
+test("scroll-marker-group takes a mode after its side, links or tabs, and computes with it said, as Chrome's does", async () => {
+  // CSS Overflow 5, 3.1.3, as WPT's scroll-markers-computed.tentative and
+  // scroll-markers-invalid.tentative hold it: the side first, `links` the
+  // mode where none is said, and no mode alone
+  const cases: [string, boolean, string][] = [
+    ['after', true, 'after links'],
+    ['before', true, 'before links'],
+    ['after tabs', true, 'after tabs'],
+    ['before links', true, 'before links'],
+    ['none', true, 'none'],
+    ['tabs', false, 'none'],
+    ['tabs after', false, 'none'],
+    ['after after', false, 'none'],
+  ];
+  for (const [value, valid, computed] of cases) {
+    const { el: node } = await renderScrolled(
+      '<style>p{color:rgb(0,0,0)}' +
+        `@supports (scroll-marker-group: ${value}){p{color:rgb(255,0,0)}}</style>` +
+        `<div id="d" style="overflow:auto;scroll-marker-group:${value}"></div><p id="p">x</p>`,
+      100,
+    );
+    const d = findById(node.document, 'd')!;
+    assert.equal(
+      node.computedStyle(d)!['scroll-marker-group'],
+      computed,
+      `computed ${value}`,
+    );
+    assert.equal(
+      node.computedStyle(findById(node.document, 'p')!)!.color,
+      valid ? 'rgb(255, 0, 0)' : 'rgb(0, 0, 0)',
+      `supports ${value}`,
+    );
+    cleanup();
+  }
+});
+
+test('a carousel in tabs mode has its group and markers as one in links mode does', async () => {
+  const { el: node } = await renderScrolled(
+    CAROUSEL.replace(
+      'scroll-marker-group:after',
+      'scroll-marker-group:after tabs',
+    ),
+    300,
+  );
+  await settle();
+  assert.equal(markerColours(node).length, 3);
+});
+
+/** A click at the middle of the first box made for `pseudo`, the
+ *  `index`th, through the element's own handlers. */
+async function clickPseudo(
+  node: HtmlViewNode,
+  pseudo: string,
+  index = 0,
+): Promise<void> {
+  type Laid = {
+    pseudo?: string;
+    x: number;
+    y: number;
+    width: number;
+    height: number;
+    children: Laid[];
+  };
+  const found: Laid[] = [];
+  const walk = (box: Laid): void => {
+    if (box.pseudo === pseudo) found.push(box);
+    for (const child of box.children) walk(child);
+  };
+  walk((node as unknown as { _tree: { root: Laid } })._tree.root);
+  const box = found[index];
+  assert.ok(box, `no ${pseudo} ${index}`);
+  const t = node as unknown as DrawnNode;
+  const dx = box.x + box.width / 2 - t.abs.width / 2;
+  const dy = box.y + box.height / 2 - t.abs.height / 2;
+  await act(async () => {
+    fireEvent.mouseDown(t, { dx, dy });
+    fireEvent.mouseUp(t, { dx, dy });
+  });
+  await settle();
+}
+
+/** How far the carousel is scrolled across, in CSS pixels. */
+function scrolledAcross(node: HtmlViewNode): number {
+  const c = findById(node.document, 'c')!;
+  return node.scrollElementTo(c, {}, true)?.x ?? NaN;
+}
+
+test("a click on a carousel's ::scroll-marker scrolls its slide to the start of the scroller, and the marker becomes :target-current", async () => {
+  // CSS Overflow 5, 3.1.5: the marker's target scrolled into view, `start`
+  // on both axes, in the scroll container of its group
+  const { el: node } = await renderScrolled(CAROUSEL, 300, 400, {
+    animate: false,
+  });
+  await settle();
+  await clickPseudo(node, 'scroll-marker', 2);
+  assert.equal(scrolledAcross(node), 200);
+  assert.deepEqual(
+    markerColours(node).map((c) => (c === '#0000ff' ? 'current' : 'other')),
+    ['other', 'other', 'current'],
+  );
+  await clickPseudo(node, 'scroll-marker', 0);
+  assert.equal(scrolledAcross(node), 0);
+});
+
+test('a click on an enabled ::scroll-button() scrolls its element a page its way, and on a disabled one does nothing', async () => {
+  // CSS Overflow 5, 4: a page, as Page Down's, seven eighths of the
+  // scrollport here, as Chrome has a page
+  const { el: node } = await renderScrolled(
+    CAROUSEL.replace(
+      '</style>',
+      '#c::scroll-button(*){content:"";display:block;width:10px;height:10px}</style>',
+    ),
+    300,
+    400,
+    { animate: false },
+  );
+  await settle();
+  // block-start, inline-start, inline-end, block-end: inline-start is
+  // disabled at the start, then inline-end, then back
+  await clickPseudo(node, 'scroll-button', 1);
+  assert.equal(scrolledAcross(node), 0);
+  await clickPseudo(node, 'scroll-button', 2);
+  assert.equal(scrolledAcross(node), 87.5);
+  await clickPseudo(node, 'scroll-button', 1);
+  assert.equal(scrolledAcross(node), 0);
 });

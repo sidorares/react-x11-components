@@ -28,6 +28,7 @@
 
 import type { VmContext, VmModule, VmScript } from './platform.js';
 import { nodeModule } from './platform.js';
+import { workletScope } from './worklet-scope.js';
 
 declare const URL: new (url: string, base?: string) => { href: string };
 
@@ -59,40 +60,70 @@ const SourceTextModule = vm.SourceTextModule as ModuleClass | undefined;
  *  worklet's (Web Audio 1, 1.32; CSS Painting API 1, 4). */
 export type WorkletKind = 'audio' | 'paint';
 
-/** What a worklet's global scope is given, as source text run in it. */
+/** What a worklet's global scope is given, as source text run in it
+ *  (`worklet-scope.ts`). */
 function scopeSource(kind: WorkletKind, sampleRate: number): string {
+  // with the one name a transpiler may call that the scope does not define,
+  // as the facade's source has it (`engine.ts`'s `INSTALL`)
   return `(() => {
-    'use strict';
-    const names = [];
-    const define = (name, value) => Object.defineProperty(globalThis, name, {
-      value, writable: true, configurable: true, enumerable: false });
-    const register = (what) => function (name, definition) {
-      name = String(name);
-      if (name === '') throw new TypeError('The name of a ' + what + ' is empty.');
-      if (typeof definition !== 'function') {
-        throw new TypeError('A ' + what + ' is a class.');
-      }
-      if (names.includes(name)) {
-        throw new TypeError('A ' + what + ' named ' + name + ' is registered already.');
-      }
-      names.push(name);
+    const __name = (target, value) => {
+      try { Object.defineProperty(target, 'name', { value, configurable: true }); } catch {}
+      return target;
     };
-    Object.defineProperty(globalThis, '__registered', {
-      value: () => JSON.stringify(names) });
-    const nothing = () => {};
-    define('console', { log: nothing, info: nothing, warn: nothing, error: nothing,
-      debug: nothing, trace: nothing, assert: nothing });
-    ${
-      kind === 'audio'
-        ? `define('registerProcessor', register('processor'));
-    define('AudioWorkletProcessor', class AudioWorkletProcessor {});
-    define('sampleRate', ${Number(sampleRate) || 0});
-    define('currentFrame', 0);
-    define('currentTime', 0);`
-        : `define('registerPaint', register('painter'));
-    define('devicePixelRatio', 1);`
-    }
+    (${workletScope.toString()})(${JSON.stringify(kind)}, ${
+      Number(sampleRate) || 0
+    });
   })()`;
+}
+
+/** An `AudioParamDescriptor` a processor registered, as the host reads it
+ *  back (Web Audio 1, 1.32.4.1). */
+export interface WorkletParam {
+  name: string;
+  defaultValue: number;
+  minValue: number;
+  maxValue: number;
+  automationRate: 'a-rate' | 'k-rate';
+}
+
+/** What a scope has registered, read back from its string: each name and
+ *  a processor's parameters, and nothing a scope's code made of it that is
+ *  not that shape. */
+export function readRegistered(text: unknown): [string, WorkletParam[]][] {
+  let list: unknown;
+  try {
+    list = typeof text === 'string' ? JSON.parse(text) : [];
+  } catch {
+    return [];
+  }
+  if (!Array.isArray(list)) return [];
+  const num = (v: unknown): number =>
+    typeof v === 'number' && Number.isFinite(v) ? v : 0;
+  return list.flatMap((entry): [string, WorkletParam[]][] => {
+    // a scope before parameters said its names alone
+    if (typeof entry === 'string') return [[entry, []]];
+    if (!Array.isArray(entry) || typeof entry[0] !== 'string') return [];
+    const params = Array.isArray(entry[1]) ? entry[1] : [];
+    return [
+      [
+        entry[0],
+        params.flatMap((p: Record<string, unknown>) =>
+          p && typeof p.name === 'string'
+            ? [
+                {
+                  name: p.name,
+                  defaultValue: num(p.defaultValue),
+                  minValue: num(p.minValue),
+                  maxValue: num(p.maxValue),
+                  automationRate:
+                    p.automationRate === 'k-rate' ? 'k-rate' : 'a-rate',
+                } as WorkletParam,
+              ]
+            : [],
+        ),
+      ],
+    ];
+  });
 }
 
 /** What the host hands the worklets. */
@@ -115,7 +146,8 @@ export interface WorkletSeams {
  *  name of the error a module of it could not be compiled with. */
 export interface WorkletAdded {
   status: 'ok' | 'abort' | 'syntax';
-  names: string[];
+  /** Each name its scope has registered, with a processor's parameters. */
+  names: [string, WorkletParam[]][];
 }
 
 interface Scope {
@@ -206,16 +238,15 @@ export class PageWorklets {
   ): Promise<WorkletAdded> {
     const scope = this._scope(id, kind, sampleRate);
     const destination = `${kind}worklet`;
-    const names = (): string[] => {
+    const names = (): [string, WorkletParam[]][] => {
       try {
-        const read = (
-          new vm.Script('__registered()', {
-            importModuleDynamically: scope.refuse as never,
-          }) as VmScript
-        ).runInContext(scope.context);
-        const list =
-          typeof read === 'string' ? (JSON.parse(read) as unknown) : [];
-        return Array.isArray(list) ? list.map(String) : [];
+        return readRegistered(
+          (
+            new vm.Script('__registered()', {
+              importModuleDynamically: scope.refuse as never,
+            }) as VmScript
+          ).runInContext(scope.context),
+        );
       } catch {
         return [];
       }
@@ -248,6 +279,109 @@ export class PageWorklets {
       // added all the same
     }
     return { status: 'ok', names: names() };
+  }
+
+  /** A hook of a scope's called with strings and numbers alone, and
+   *  under the timeout a module's evaluation is (`worklet-scope.ts`): what
+   *  it returns where that is a string or a number, or null where it threw,
+   *  ran out or answered anything else. */
+  private _hook(
+    scope: Scope,
+    name: string,
+    args: (string | number)[],
+  ): string | number | null {
+    try {
+      const give = (
+        new vm.Script('__args', {
+          importModuleDynamically: scope.refuse as never,
+        }) as VmScript
+      ).runInContext(scope.context) as (...a: (string | number)[]) => void;
+      give(...args);
+      const said = (
+        new vm.Script(`${name}()`, {
+          importModuleDynamically: scope.refuse as never,
+        }) as VmScript
+      ).runInContext(scope.context, { timeout: 2000 });
+      // a string or a number, and nothing else: the callers `String()` what
+      // they are handed, which on an object of the scope's would run its
+      // `toString` in the host's call, so a hook that ever came to answer
+      // one is answered as one that failed
+      return typeof said === 'string' || typeof said === 'number' ? said : null;
+    } catch {
+      return null;
+    }
+  }
+
+  /**
+   * A processor made for an `AudioWorkletNode` (Web Audio 1, 1.32.4.2), in
+   * its scope, with the node's options as `serializeClone` wrote them and
+   * the context's frame: `ok`, `missing` where no processor has the name,
+   * or `error` and what its constructor threw — its message and where it
+   * was thrown, as JSON — which is the node's `processorerror`.
+   */
+  construct(
+    id: number,
+    sampleRate: number,
+    port: number,
+    name: string,
+    options: string,
+    frame: number,
+  ): { status: 'ok' | 'missing' | 'error'; error: string } {
+    const scope = this._scope(id, 'audio', sampleRate);
+    const said = this._hook(scope, '__construct', [port, name, options, frame]);
+    if (said === 'ok' || said === 'missing') return { status: said, error: '' };
+    // what its constructor threw, read back as data alone
+    let error: Record<string, unknown> = {};
+    try {
+      const read = JSON.parse(String(said)) as unknown;
+      if (read && typeof read === 'object') {
+        error = read as Record<string, unknown>;
+      }
+    } catch {}
+    return {
+      status: 'error',
+      error: JSON.stringify({
+        message: String(error.message ?? ''),
+        filename: String(error.filename ?? ''),
+        lineno: Number(error.lineno) || 0,
+        colno: Number(error.colno) || 0,
+      }),
+    };
+  }
+
+  /** A message to a port of an audio worklet's scope: 0 its own, the rest
+   *  its processors'. */
+  post(id: number, sampleRate: number, port: number, text: string): void {
+    const scope = this._scope(id, 'audio', sampleRate);
+    this._hook(scope, '__deliver', [port, text]);
+  }
+
+  /** What a scope has posted since it was last asked, each a port's number
+   *  and the message as `serializeClone` writes it, and the names it has
+   *  registered now, which a message it heard may have added to. */
+  drain(id: number): {
+    messages: [number, string][];
+    names: [string, WorkletParam[]][];
+  } {
+    const scope = this._scopes.get(id);
+    if (!scope) return { messages: [], names: [] };
+    let messages: [number, string][] = [];
+    try {
+      const list = JSON.parse(
+        String(this._hook(scope, '__drain', [])),
+      ) as unknown;
+      if (Array.isArray(list)) {
+        messages = list.flatMap((m): [number, string][] =>
+          Array.isArray(m) && typeof m[1] === 'string'
+            ? [[Number(m[0]) || 0, m[1]]]
+            : [],
+        );
+      }
+    } catch {}
+    return {
+      messages,
+      names: readRegistered(this._hook(scope, '__registered', [])),
+    };
   }
 
   /** The worklets are let go with their document. */

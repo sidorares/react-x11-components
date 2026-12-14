@@ -34,6 +34,7 @@ import type {
 import { hx } from '../hx.js';
 import { throughWorker, useScripts } from './hook.js';
 import type { DomHost, FramePost } from './host.js';
+import { frameSeams } from './runner.js';
 import type { ScriptRunner, ScriptsOptions } from './runner.js';
 import {
   SB_FORMS,
@@ -41,23 +42,10 @@ import {
   SB_PROPAGATES,
   SB_TOP_GESTURE,
 } from './sandbox.js';
-import { HtmlSessionHistory } from './session.js';
+import { frameSessionOf, showBare } from './session.js';
 import { linkOpener, linkTarget, navigableFor } from './target.js';
 
 const h = React.createElement;
-
-/** Each frame's session history across the documents it shows, kept on
- *  the frame so every view of it — drawn or held — shares one history. */
-const FRAME_SESSIONS = new WeakMap<Element, HtmlSessionHistory>();
-
-function sessionOf(frame: Element): HtmlSessionHistory {
-  let session = FRAME_SESSIONS.get(frame);
-  if (!session) {
-    session = new HtmlSessionHistory();
-    FRAME_SESSIONS.set(frame, session);
-  }
-  return session;
-}
 
 /** What a frame takes of the page's `<Html>`: how its documents look and
  *  move, and where their resources come from. */
@@ -257,7 +245,7 @@ function FrameDocument({
   const outer = context.seams;
   // the frame's own history across the documents it shows, shared by every
   // view of this frame (`bindFrame` takes each document as the next of it)
-  const session = sessionOf(frame);
+  const session = frameSessionOf(frame);
   /** What the document's sandbox takes from it, which only the host knows. */
   const sandbox = host.shared.sandboxes.get(document) ?? 0;
   // a document of the page realm's has its own policies held to its styles,
@@ -294,72 +282,16 @@ function FrameDocument({
       const { zoom } = outer.viewport();
       scroller.current?.scrollTo({ x: x * zoom, y: y * zoom });
     },
-    // a frame's `location` goes on in the frame, and its `open` in a tab
-    navigate: (to, how, post, name, source) => {
-      if (how === 'tab') {
-        outer.navigate(to, 'tab', post, name, source);
-        return;
-      }
-      // a fragment the document went to in place, which its realm tells as
-      // a page's tells its address bar, is at its address already, and loads
-      // nothing: sent on, the frame loaded its document again, and a script
-      // that set the hash as it loaded did so for good
-      if (!post && to.includes('#') && scripts.runner?.()?.host.url === to) {
-        return;
-      }
-      // the document it leaves loads no further, and tells no `load` (HTML
-      // 7.4.2.2, "navigate"); it is referred from the frame's document, as
-      // it stands, under its policy
-      scripts.runner?.()?.abortLoad();
-      const own = scripts.runner?.()?.host;
-      host.navigateFrame(
-        frame,
-        to,
-        post ?? null,
-        '',
-        '',
-        own
-          ? {
-              url: own.referrerSourceUrl(),
-              policy: own.documentReferrerPolicy(),
-            }
-          : null,
-      );
-    },
-    reload: () => {
-      session.reload();
-      host.navigateFrame(
-        frame,
-        session.current?.url ?? url,
-        null,
-        '',
-        'reload',
-      );
-    },
-    // a step past this document's own entries loads the entry's document
-    // into the frame; one among them the engine traverses itself
-    go: (delta) => {
-      const to = session.go(delta);
-      // a step to another document's entry, which keeps what that entry was
-      // made with: a blank's origin is not the stepping document's
-      if (to) host.navigateFrame(frame, to.url, null, '', 'traverse');
-    },
-    // nothing of the window it is in is a frame's
-    popup: null,
-    close: undefined,
-    windowName: undefined,
-    // what the frame asks for is the frame's, its `Origin` and `Referer`:
-    // made as the page's, a CORS answer to the page's origin was held to
-    // the frame's, and refused
-    fetch: (request, signal) =>
-      outer.fetch({ ...request, client: request.client ?? url }, signal),
-    session,
-    title: () => {},
-    log: (level, text) => outer.log(level, `[frame ${url}] ${text}`),
-    drawsFrames: true,
-    // what this view mounts over its frames is `FramePage`, whatever the
-    // page's host mounts over the page's
-    framesFollowed: true,
+    // where its `location` goes, its history, its log: the frame's
+    // (`frameSeams`)
+    ...frameSeams(
+      host,
+      frame,
+      url,
+      outer,
+      session,
+      () => scripts.runner?.() ?? null,
+    ),
     undrawn,
   };
   // whether the viewport shows scroll bars, as its document's root and the
@@ -400,17 +332,15 @@ function FrameDocument({
     };
   }, [realm, host, document, handle]);
   // a navigated `about:blank` or `srcdoc` has no realm of its own, so
-  // nothing calls `arriveAt` for it: the frame's session takes it here.
-  // The frame's first `about:blank` is skipped — it is not an entry the
-  // Navigation API shows (HTML 7.4.1).
-  const shownBare = useRef(false);
+  // nothing calls `arriveAt` for it: the frame's session takes it as the
+  // host puts it in, and else here, once a document (`showBare`)
   useEffect(() => {
-    if (realm || shownBare.current) return;
-    if (session.entries.length === 0) return;
-    shownBare.current = true;
+    if (realm) return;
     // its policy is the page realm's to read, which loaded it
-    session.show(url, () => host.referrerPolicyOfDocument(document));
-  }, [realm, session, url]);
+    showBare(frame, document, url, () =>
+      host.referrerPolicyOfDocument(document),
+    );
+  }, [realm, frame, document, url]);
   // a frame in this frame is a frame of this frame's realm, and in a document
   // with no realm of its own one of the page's, which loads it
   // (`DomHost._holdsFrames`)

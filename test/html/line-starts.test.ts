@@ -8,6 +8,7 @@ import { bidiJs } from '../../src/html/direction.js';
 import { layoutDocument } from '../../src/html/layout/block.js';
 import type { Box, BoxTree } from '../../src/html/layout/boxes.js';
 import type { FontsLike } from '../../src/html/layout/inline.js';
+import { lineStartsOn } from '../../src/html/layout/inline.js';
 import { mulberry32 } from '../mulberry32.js';
 import { metric, render, view } from './harness.js';
 
@@ -329,5 +330,102 @@ metric(
         cleanup();
       }
     }
+  },
+);
+
+/** A paragraph of Latin text and what has it made a line at a time: a
+ *  larger word, a float, a `<strong>` of a line height of its own, an
+ *  inline block, an indent. */
+function leftToRight(seed: number): string {
+  const random = mulberry32(seed * 7919 + 13);
+  const pick = <T>(from: readonly T[]): T =>
+    from[Math.floor(random() * from.length)];
+  const kinds: (() => string)[] = [
+    () => pick(LATIN),
+    () => pick(LATIN).toLowerCase(),
+    () =>
+      `<strong style="line-height:${pick([1, 2, 3])}">${pick(LATIN)} ${pick(LATIN)}</strong>`,
+    () => `<big>${pick(LATIN)}</big>`,
+    () => `<em>${pick(LATIN)}</em>`,
+    () => pick(['24', '3.5', '1,000', '(a)', '—', '&shy;', 'co-op', 'e.g.']),
+    () =>
+      `<span style="display:inline-block;width:${pick([4, 30, 120])}px;height:6px"></span>`,
+    () => `${pick(LATIN)}&shy;${pick(LATIN)}`,
+    () => 'x'.repeat(1 + Math.floor(random() * 60)),
+    () => pick(['👨‍👩‍👧‍👦', '👋🏽', 'AVAVAV', 'ffi fl']),
+  ];
+  const of = Array.from({ length: 2 + Math.floor(random() * 5) }, () =>
+    pick(kinds),
+  );
+  of.push(kinds[0]);
+  let body = '';
+  for (let i = 0; i < 400; i += 1) {
+    body += pick(of)();
+    body += random() < 0.01 ? '\n' : random() < 0.05 ? '  ' : ' ';
+  }
+  const float =
+    random() < 0.4
+      ? `<div style="float:${pick(['left', 'right'])};width:${pick([30, 90])}px;height:${pick([40, 400])}px"></div>`
+      : '';
+  const style =
+    `width:${pick([60, 140, 380])}px;${pick(['', `${LINED};`])}` +
+    pick([
+      '',
+      'text-align:justify',
+      'text-align:center',
+      'white-space:pre-wrap',
+      'white-space:pre-line',
+      'overflow-wrap:anywhere',
+      'word-break:break-all',
+      'hyphens:auto',
+      'letter-spacing:1px',
+      'word-spacing:5px',
+      'text-transform:uppercase',
+    ]);
+  return `${float}<p style="margin:0;${style}">${body}</p>`;
+}
+
+metric(
+  'a line of left-to-right text made from a start is the line the whole makes',
+  async () => {
+    // CoreText and DirectWrite prepare all the text they are handed, so a
+    // line at a time is made from a start of the rest (`lineOfStart`): the
+    // lines are those of the layouts of the whole, character for character
+    const handed = [0, 0];
+    for (let seed = FROM; seed < FROM + SEEDS * 4; seed += 1) {
+      const { tree, fonts } = await laid(leftToRight(seed));
+      const lines = (): string[] => {
+        const at = lineStartsOnNow ? 1 : 0;
+        layoutDocument(
+          tree,
+          {
+            layout: (runs, style, options) => {
+              for (const run of runs) handed[at] += run.text.length;
+              return fonts.layout(runs, style, options);
+            },
+            match: (...args) => fonts.match(...args),
+          },
+          400,
+          600,
+        );
+        return linesIn(tree);
+      };
+      let lineStartsOnNow = false;
+      lineStartsOn(false);
+      let whole: string[];
+      try {
+        whole = lines();
+      } finally {
+        lineStartsOn(true);
+      }
+      lineStartsOnNow = true;
+      const cut = lines();
+      assert.strictEqual(cut.length, whole.length, `seed ${seed}: lines`);
+      for (let i = 0; i < whole.length; i += 1) {
+        assert.strictEqual(cut[i], whole[i], `seed ${seed}: line ${i}`);
+      }
+      cleanup();
+    }
+    assert.ok(handed[1] < handed[0] / 2, `the engine: ${handed}`);
   },
 );

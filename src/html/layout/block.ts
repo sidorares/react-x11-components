@@ -2449,6 +2449,8 @@ export function layoutApart(
    *  whose boxes reached nowhere before: the boxes they replace, and what
    *  those held, are the caller's to have held to `was`. */
   made?: ReadonlySet<Box>,
+  /** The boxes that build took boxes out of. */
+  parents?: readonly Box[],
 ): LayoutResult | null {
   if (
     tree.anchors ||
@@ -2536,10 +2538,28 @@ export function layoutApart(
     applyScrollOffsetsIn(tree, root, translate);
     if (!made && !boundsAfterMove(root, tree.movedInline, done)) return null;
   }
-  // what a build took out, or made smaller, inked boxes around it that it
-  // no longer does: the ink is worked out whole, which also makes paint's
-  // lists of the children it changed again
-  if (made) computePaintBounds(tree.root, tree.movedInline);
+  // What a build took out, put in or made smaller changes the ink of the
+  // boxes around it, which are walked again, and of nothing else: every
+  // other block's ink is kept from the walk before (`KeptInk`), which the
+  // walk also makes paint's lists of the children it changed again with.
+  // Worked out whole, NewsSite's dropdown walked the ink of every box of
+  // the page at each of its toggles.
+  if (made) {
+    if (parents) {
+      const moves = new Set<Box>();
+      const up = (from: Box | null): void => {
+        for (let at = from; at && !moves.has(at); at = at.parent) {
+          moves.add(at);
+        }
+      };
+      for (const root of roots) up(root.parent);
+      for (const parent of parents) up(parent);
+      computePaintBounds(tree.root, tree.movedInline, {
+        moves,
+        kept: new Set([tree.root]),
+      });
+    } else computePaintBounds(tree.root, tree.movedInline);
+  }
   stackAfterLayout(tree, layerMarks.moved !== marks, false);
   // the document's foot, which only a box that reaches past what else
   // does can move, as `layoutDocument` reads it
@@ -8852,8 +8872,7 @@ export function exactMinContent(
   if (!answersExactly || (box.kind === 'flex' && stopped)) return null;
   if (
     !lengthEdges(box.style) ||
-    (!content && hasWidths(box.style, noWidthInNoRoom)) ||
-    contained(box, CONTAIN_WIDTH)
+    (!content && hasWidths(box.style, noWidthInNoRoom))
   ) {
     return null;
   }
@@ -8883,6 +8902,16 @@ export function minContentsExact(): number {
  *  out, whose lines say its words: an item a flex box asks about first has
  *  none, and read as nothing it was held to no width at all. */
 function exactInner(box: Box, fonts: FontsLike): number | null {
+  // under size containment, as though it held nothing: what its
+  // `contain-intrinsic-size` gives it, or none, as `intrinsicWidth` has it,
+  // but for a grid's tracks and a multicol container's columns, which are
+  // there with nothing in them. CodeMirror's layers are `contain: size`
+  // boxes in its scroller's row, and refused, they had the scroller probed
+  // at no width, which laid every line of the editor out a character a line
+  if (contained(box, CONTAIN_WIDTH)) {
+    if (box.style.grid || box.style.columns !== 0) return null;
+    return intrinsicContained(box, 'width') ?? 0;
+  }
   if (box.layoutSerial === 0) return null;
   if (box.kind === 'flex') return exactItems(box, fonts);
   return box.kind === 'block' || box.kind === 'table-cell'
@@ -8955,7 +8984,7 @@ function exactContribution(
     style.lineClamp !== null ||
     style.columns !== 0 ||
     style.visibility === 'collapse' ||
-    contained(child, CONTAIN_WIDTH) ||
+    (child.kind === 'replaced' && contained(child, CONTAIN_WIDTH)) ||
     (framed.any && FRAMES.has(child))
   ) {
     return null;
@@ -14823,8 +14852,12 @@ export function rememberSize(box: Box): void {
   if (!autoBlock) forget(el, 'block');
   if (!autoInline && !autoBlock) return;
   if (!containmentApplies(box, CONTAIN_SIZE) || skipsItsContents(box)) return;
-  const width = Math.max(0, box.width - box.horizontalExtra);
-  const height = Math.max(0, box.height - box.verticalExtra);
+  // a box columns took apart is the size it was laid out at, all its
+  // fragments' (csswg-drafts#7598, WPT's contain-intrinsic-size/auto-010),
+  // and not the rect that takes its pieces in, columns and gaps across
+  const whole = columned.any && COLUMN_PIECES.has(box) ? stripOf(box) : null;
+  const width = Math.max(0, (whole ?? box).width - box.horizontalExtra);
+  const height = Math.max(0, (whole ?? box).height - box.verticalExtra);
   remember(el, {
     inline: autoInline ? (inline ? width : height) : undefined,
     block: autoBlock ? (inline ? height : width) : undefined,
@@ -16360,7 +16393,7 @@ export function usedMargins(box: Box): [number, number, number, number] {
  * the viewport (CSS Position 3, 3.4; csswg-drafts#3185, WPT's
  * position-sticky-escape-scroller-004).
  */
-function stickyPortOf(box: Box): Box | null {
+function stickyPortOf(box: Box, axis?: 'x' | 'y'): Box | null {
   /** The containing block an out-of-flow box below is placed against: what
    *  is between them is in no chain of the box's. */
   let skip: Box | null | undefined;
@@ -16371,9 +16404,22 @@ function stickyPortOf(box: Box): Box | null {
       if (at !== skip) continue;
       skip = undefined;
     }
-    if (scrolls(at.style)) return at;
+    // a single-axis scroll container scrolls nothing on the axis it clips
+    // (CSS Overflow 4, 3.1): a box in it sticks to the one outside it there
+    if (scrolls(at.style) && (!axis || scrollsAlong(at.style, axis))) {
+      return at;
+    }
   }
   return null;
+}
+
+/** The axes a scroll container scrolls on, as `placeSticky` takes them: 1
+ *  across, 2 down, both but for a single-axis scroll container's. */
+function axesOf(box: Box): number {
+  return (
+    (scrollsAlong(box.style, 'x') ? 1 : 0) |
+    (scrollsAlong(box.style, 'y') ? 2 : 0)
+  );
 }
 
 function stickyOffset(
@@ -16385,9 +16431,13 @@ function stickyOffset(
   // the scroll container a sticky box keeps to: the nearest box that
   // scrolls in its containing block chain (`stickyPortOf`), or the
   // viewport, whose are the root's and the body's overflow
-  const port = stickyPortOf(box);
-  const el = port?.el;
-  const inside = !!el && tagOf(el) !== 'body' && !isRootElement(el);
+  // on each axis: a single-axis scroll container keeps it on one alone
+  const portX = stickyPortOf(box, 'x');
+  const portY = stickyPortOf(box, 'y');
+  const within = (port: Box | null): port is Box =>
+    !!port?.el && tagOf(port.el) !== 'body' && !isRootElement(port.el);
+  const insideX = within(portX);
+  const insideY = within(portY);
   const cb = stickyContainer(box);
   const size = stickySizeOf(box);
   if (!cb || !size) return [0, 0];
@@ -16396,16 +16446,14 @@ function stickyOffset(
   const [tx, ty] = movedByTransforms(box, box.parent);
   // the scrollport, at its start: a scroll container's padding box, or
   // the viewport, which the document's top is at
-  const px = port && inside ? port.x + port.borderLeft : 0;
-  const py = port && inside ? port.y + port.borderTop : 0;
-  const pw =
-    port && inside
-      ? port.width - port.borderLeft - port.borderRight
-      : viewportWidth;
-  const ph =
-    port && inside
-      ? port.height - port.borderTop - port.borderBottom
-      : viewportHeight;
+  const px = insideX ? portX.x + portX.borderLeft : 0;
+  const py = insideY ? portY.y + portY.borderTop : 0;
+  const pw = insideX
+    ? portX.width - portX.borderLeft - portX.borderRight
+    : viewportWidth;
+  const ph = insideY
+    ? portY.height - portY.borderTop - portY.borderBottom
+    : viewportHeight;
   const dx = stuck(
     box.x - tx,
     size.width,
@@ -16416,7 +16464,7 @@ function stickyOffset(
     px,
     pw,
     resolveOrNull(style.left, pw),
-    inside ? resolveOrNull(style.right, pw) : null,
+    insideX ? resolveOrNull(style.right, pw) : null,
     // `left` wins where both hold, or `right` in a right-to-left block
     cb.style.direction !== 'rtl',
   );
@@ -16430,7 +16478,7 @@ function stickyOffset(
     py,
     ph,
     resolveOrNull(style.top, ph),
-    inside ? resolveOrNull(style.bottom, ph) : null,
+    insideY ? resolveOrNull(style.bottom, ph) : null,
     true,
   );
   return [dx, dy];
@@ -16633,19 +16681,23 @@ function stuck(
  */
 export function restickWithin(scroller: Box): boolean {
   let moved = false;
-  const visit = (box: Box): void => {
+  const visit = (box: Box, axes: number): void => {
     for (const child of box.children) {
       if (child.style.position === 'sticky' && stickyBox(child)) {
-        if (restick(child, scroller)) moved = true;
+        if (restick(child, scroller, axes)) moved = true;
       }
-      // a scroll container inside keeps its own, and what is placed against
-      // something outside this one is no sticky box's of it (`stickyPortOf`)
-      if (isScroller(child)) continue;
+      // a scroll container inside keeps its own, on the axes it scrolls on,
+      // and what is placed against something outside this one is no sticky
+      // box's of it (`stickyPortOf`)
+      let inner = axes;
+      if (isScroller(child)) inner &= ~axesOf(child);
+      if (!inner) continue;
       if (child.outOfFlow && escapesScroller(child, scroller)) continue;
-      visit(child);
+      visit(child, inner);
     }
   };
-  visit(scroller);
+  const axes = axesOf(scroller);
+  if (axes) visit(scroller, axes);
   return moved;
 }
 
@@ -16664,32 +16716,58 @@ function restickAll(
   fixedPort?: { x: number; y: number; width: number; height: number },
 ): Box[] | null {
   let viewport: Box[] | null = null;
-  const visit = (box: Box, port: Box | null, fixed: boolean): void => {
+  // the port on each axis: a single-axis scroll container is one on the
+  // axis it scrolls on alone (CSS Overflow 4, 3.1)
+  const visit = (
+    box: Box,
+    portX: Box | null,
+    portY: Box | null,
+    fixed: boolean,
+  ): void => {
     for (const child of box.children) {
       if (moved && !moved.has(child)) continue;
       if (child.style.position === 'sticky' && stickyBox(child)) {
-        if (port) restick(child, port);
-        else if (!fixed) (viewport ??= []).push(child);
-        else if (fixedPort) restickToViewport([child], fixedPort);
+        if (portX === portY) {
+          VIEWPORT_AXES.delete(child);
+          if (portX) restick(child, portX);
+          else if (!fixed) (viewport ??= []).push(child);
+          else if (fixedPort) restickToViewport([child], fixedPort);
+        } else {
+          if (portX) restick(child, portX, 1);
+          if (portY) restick(child, portY, 2);
+          VIEWPORT_AXES.set(child, portX ? 2 : 1);
+          if (!fixed) (viewport ??= []).push(child);
+          else if (fixedPort) restickToViewport([child], fixedPort);
+        }
       }
       // an out-of-flow box placed against something outside the port is
       // scrolled by the scroll container of its own chain (`stickyPortOf`)
-      const escaping =
-        !isScroller(child) &&
-        port !== null &&
-        child.outOfFlow &&
-        escapesScroller(child, port);
-      const inner = isScroller(child)
-        ? child
-        : escaping
-          ? scrollerOrViewport(stickyPortOf(child))
-          : port;
-      visit(child, inner, fixed || (inner === null && fixedToViewport(child)));
+      const next = (port: Box | null, axis: 'x' | 'y'): Box | null => {
+        if (isScroller(child))
+          return scrollsAlong(child.style, axis) ? child : port;
+        if (port !== null && child.outOfFlow && escapesScroller(child, port)) {
+          return scrollerOrViewport(stickyPortOf(child, axis));
+        }
+        return port;
+      };
+      const nx = next(portX, 'x');
+      const ny = next(portY, 'y');
+      visit(
+        child,
+        nx,
+        ny,
+        fixed || ((nx === null || ny === null) && fixedToViewport(child)),
+      );
     }
   };
-  visit(root, null, false);
+  visit(root, null, null, false);
   return viewport;
 }
+
+/** The axes the viewport keeps a sticky box on, where a single-axis scroll
+ *  container keeps it on the other (`restickAll`): 1 across, 2 down. Absent
+ *  where the viewport keeps it on both. */
+const VIEWPORT_AXES = new WeakMap<Box, number>();
 
 /** Whether an out-of-flow box is placed against something outside a box,
  *  which a scroll of that box then does not move. */
@@ -16757,9 +16835,12 @@ export function heldShift(
       const stuck = STUCK.get(at);
       shift ??= { x: 0, y: 0 };
       if (stuck) {
+        // on the axes the viewport keeps it on: a single-axis scroll
+        // container keeps it on the other, whose scroll moves it there
+        const axes = VIEWPORT_AXES.get(at) ?? 3;
         const k = scaleAround?.(at) ?? 1;
-        shift.x += k * stuck[0];
-        shift.y += k * stuck[1];
+        if (axes & 1) shift.x += k * stuck[0];
+        if (axes & 2) shift.y += k * stuck[1];
       }
     }
     if (at.style.position === 'fixed') fixed = at;
@@ -16811,6 +16892,7 @@ export function restickToViewport(
       cb.contentY,
       cb.contentWidth,
       cb.contentHeight,
+      VIEWPORT_AXES.get(box) ?? 3,
     );
     if (at) (moved ??= []).push(box);
   }
@@ -16820,7 +16902,7 @@ export function restickToViewport(
 /** A sticky box placed again against the scrollport of its scroll
  *  container, as `stickyOffset` places it, where the container is
  *  scrolled to; whether it moved. */
-function restick(box: Box, port: Box): boolean {
+function restick(box: Box, port: Box, axes = 3): boolean {
   const cb = stickyContainer(box);
   if (!cb) return false;
   // the containing block where it is the scroll container is all it
@@ -16859,6 +16941,7 @@ function restick(box: Box, port: Box): boolean {
     cby,
     cbw,
     cbh,
+    axes,
   );
 }
 
@@ -16880,6 +16963,9 @@ function placeSticky(
   cby: number,
   cbw: number,
   cbh: number,
+  /** The axes it is placed on, 1 across and 2 down: where a single-axis
+   *  scroll container keeps it on one, the other is left as it is. */
+  axes = 3,
 ): boolean {
   const size = stickySizeOf(box);
   if (!size) return false;
@@ -16887,32 +16973,36 @@ function placeSticky(
   const style = box.style;
   const [ownX, ownY] = movedByTransforms(box, cb);
   const [withX, withY] = movedByTransforms(cb, scroller);
-  const dx = stuck(
-    box.x - was[0] - ownX - withX,
-    size.width,
-    box.marginLeft,
-    box.marginRight,
-    cbx - withX,
-    cbw,
-    px,
-    pw,
-    resolveOrNull(style.left, pw),
-    resolveOrNull(style.right, pw),
-    cb.style.direction !== 'rtl',
-  );
-  const dy = stuck(
-    box.y - was[1] - ownY - withY,
-    size.height,
-    ownMarginTop(box, cb),
-    ownMarginBottom(box, cb),
-    cby - withY,
-    cbh,
-    py,
-    ph,
-    resolveOrNull(style.top, ph),
-    resolveOrNull(style.bottom, ph),
-    true,
-  );
+  const dx = !(axes & 1)
+    ? was[0]
+    : stuck(
+        box.x - was[0] - ownX - withX,
+        size.width,
+        box.marginLeft,
+        box.marginRight,
+        cbx - withX,
+        cbw,
+        px,
+        pw,
+        resolveOrNull(style.left, pw),
+        resolveOrNull(style.right, pw),
+        cb.style.direction !== 'rtl',
+      );
+  const dy = !(axes & 2)
+    ? was[1]
+    : stuck(
+        box.y - was[1] - ownY - withY,
+        size.height,
+        ownMarginTop(box, cb),
+        ownMarginBottom(box, cb),
+        cby - withY,
+        cbh,
+        py,
+        ph,
+        resolveOrNull(style.top, ph),
+        resolveOrNull(style.bottom, ph),
+        true,
+      );
   const mx = dx - was[0];
   const my = dy - was[1];
   noteStuck(box, dx, dy);

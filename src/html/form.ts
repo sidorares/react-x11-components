@@ -24,6 +24,7 @@ import type { AnyNode, Element } from 'domhandler';
 import type { HtmlFile } from './files.js';
 import {
   ATTRIBUTE_SPACES,
+  HTML_NAMESPACE,
   NON_RENDERED,
   attr,
   childrenOf,
@@ -32,6 +33,7 @@ import {
   isElement,
   isForeign,
   isStyleOrScript,
+  namespaceOf,
   parsedForm,
   tagOf,
   treeGeneration,
@@ -243,8 +245,40 @@ function ownerOf(
   for (let at = el.parent; at && isElement(at); at = at.parent) {
     if (tagOf(at) === 'form') return at;
   }
+  // the parser's form pointer associates no form-associated custom element
+  // (HTML 13.2.6.1, "create an element for a token")
+  if (FORM_ASSOCIATED.has(el)) return null;
   const parsed = parsedForm(el);
   return parsed && rootOf(parsed) === root ? parsed : null;
+}
+
+/**
+ * A form-associated custom element's form owner (HTML 4.10.17.3), as its
+ * internals' `form` reads it: the form its `form` attribute names, only
+ * while it is connected, else the nearest form around it, and never the
+ * parser's form pointer. What `formAssociatedCallback` is told of, so it
+ * has to agree with the facade's `formOf`, which answers a page.
+ */
+export function customFormOwner(
+  el: Element,
+  connected: boolean,
+): Element | null {
+  const id = attr(el, 'form');
+  if (id !== undefined && connected) {
+    if (!id) return null;
+    const named = elementById(rootOf(el), id);
+    return named &&
+      tagOf(named) === 'form' &&
+      namespaceOf(named) === HTML_NAMESPACE
+      ? named
+      : null;
+  }
+  for (let at = el.parent; at && isElement(at); at = at.parent) {
+    if (tagOf(at) === 'form' && namespaceOf(at) === HTML_NAMESPACE) {
+      return at;
+    }
+  }
+  return null;
 }
 
 /** The first element in the document with an id, as `getElementById`
@@ -1221,9 +1255,11 @@ export function plainText(entries: readonly [string, string][]): string {
 }
 
 /** A name in a `Content-Disposition` header: its quote and its line breaks
- *  percent-encoded, as browsers write them (HTML 4.10.21.8). */
-function dispositionName(name: string): string {
-  return crlf(name).replace(/[\r\n"]/g, (c) =>
+ *  percent-encoded, as browsers write them (HTML 4.10.21.8). A field's name
+ *  has its line breaks made CRLF first, and a file's name keeps them as they
+ *  are (the multipart/form-data encoding algorithm, step 1). */
+function dispositionName(name: string, normalized = true): string {
+  return (normalized ? crlf(name) : name).replace(/[\r\n"]/g, (c) =>
     c === '"' ? '%22' : c === '\r' ? '%0D' : '%0A',
   );
 }
@@ -1243,7 +1279,7 @@ function multipart(
       continue;
     }
     const type = chosen?.type || 'application/octet-stream';
-    body += `; filename="${dispositionName(value)}"\r\nContent-Type: ${type}\r\n\r\n`;
+    body += `; filename="${dispositionName(value, false)}"\r\nContent-Type: ${type}\r\n\r\n`;
     if (chosen?.bytes.length) {
       parts.push(body, chosen.bytes);
       body = '';
@@ -1442,6 +1478,8 @@ export function implicitSubmission(
 function labelable(el: Element): boolean {
   const tag = tagOf(el);
   if (tag === 'input') return inputType(el) !== 'hidden';
+  // a form-associated custom element is labelable (HTML 4.10.2)
+  if (FORM_ASSOCIATED.has(el)) return true;
   return (
     tag === 'button' ||
     tag === 'select' ||

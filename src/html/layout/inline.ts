@@ -64,6 +64,7 @@ import {
   layerMarks,
   LINE_BOX_RAISES,
   PADDED_FACES,
+  FIT_FACTORS,
   RUBY_COLUMNS,
   laidApart,
   letteredAfter,
@@ -1034,6 +1035,10 @@ export interface InlineOptions {
    *  at a time: the document index of each space a line is to end on,
    *  which is made a line separator (`prettyAgain`). */
   prettyAt?: readonly number[];
+  /** What `text-fit` scales each line's text by (`fitLines`): the
+   *  document index each line starts at, and its factor, for lines made
+   *  again at their first breaks, which `prettyAt` asks for. */
+  fit?: { starts: readonly number[]; factors: readonly number[] };
   /** Where in the document's text an opening punctuation `text-spacing-trim`
    *  would trim for what is before it starts a line, and is set whole
    *  (`spacingTrimmed`). */
@@ -1527,6 +1532,9 @@ function layoutLines(block: Box, options: InlineOptions): InlineResult {
     options.startTrimmedAt,
   );
   if (options.fonts) rubyOverhang(items, options.fonts);
+  if (options.fit) {
+    scaleForFit(items, options.fit, block.style.textSize);
+  }
   // the paragraphs of a block of `unicode-bidi: plaintext`, each in the
   // direction its own text gives it, where they are not all of one
   const paragraphs =
@@ -1573,11 +1581,232 @@ function layoutLines(block: Box, options: InlineOptions): InlineResult {
     const better = layoutLines(block, { ...options, prettyAt: again });
     if (brokenAt(better.lines, result.lines.length, again)) return better;
   }
+  // `text-fit`: each line's text scaled to fill it, the lines made again
+  // at the breaks they had — and kept where the engine broke at each
+  const fit = options.fit
+    ? null
+    : fitLines(block, options, items, result.lines, floatCount);
+  if (fit) {
+    const fitted = fittedLayout(block, { ...options, ...fit });
+    if (sameStarts(fitted.lines, result.lines)) {
+      fittedFaces(block, items, fit.fit!, fitted.lines);
+      return fitted;
+    }
+  }
   // whichever way the lines were made, one pass over them
   if (statics.length) {
     staticPositions(statics, items, result.lines, block, options);
   }
   return result;
+}
+
+/**
+ * `text-fit` (CSS Text 5, 2): what each line's text is scaled by, and the
+ * spaces its lines end on, for its lines to be made again at those breaks
+ * with each line's runs at their sizes times its factor. Null where it
+ * fits nothing: `none`, a probe of the block's width, a vertical line, and
+ * a block beside a float, which would move a line's room as it grew
+ * (where the specification turns it off).
+ *
+ * As Chrome 158 does it: a line's factor is its scalable text and the room
+ * it has, over its scalable text — what is not scaled being its atomics,
+ * the edges of its inline boxes, its fixed letter spacing and its indent —
+ * and `consistent`, the mode a fit names none of, scales every line by the
+ * least; then `grow` takes no factor under 1 and `shrink` none over, and a
+ * percentage is the most `grow` takes, or the least `shrink` does, where it
+ * is that side of 100%. `per-line` leaves the last line, and one a forced
+ * break ends, as they are. The lines keep where they broke, so a line that
+ * broke anywhere but at a space or a forced break, which no separator can
+ * ask for, fits nothing (`separateAt`).
+ */
+function fitLines(
+  block: Box,
+  options: InlineOptions,
+  items: Item[],
+  lines: LineBox[],
+  floatCount: number,
+): Pick<InlineOptions, 'fit' | 'prettyAt'> | null {
+  const setting = block.style.passiveInherited['text-fit'];
+  if (!setting || setting.startsWith('none') || !lines.length) return null;
+  if (!options.fonts || !Number.isFinite(options.width)) return null;
+  if (block.style.writingMode !== 'horizontal-tb') return null;
+  if (floatCount > 0 || (options.floats && !options.floats.isEmpty)) {
+    return null;
+  }
+  const words = setting.split(' ');
+  const grow = words[0] === 'grow';
+  const mode = /^per-line/.test(words[1] ?? '') ? words[1] : 'consistent';
+  const pct = /%$/.test(words[words.length - 1])
+    ? parseFloat(words[words.length - 1]) / 100
+    : NaN;
+  // what of each line's text is where in the document, for its spacing and
+  // what ends it
+  const texts = items.filter(
+    (it): it is Extract<Item, { kind: 'text' }> =>
+      it.kind === 'text' && !it.control,
+  );
+  const charAt = (at: number): string => {
+    for (const it of texts) {
+      if (at >= it.start && at < it.start + it.length) {
+        return it.run.text[at - it.start] ?? '';
+      }
+    }
+    return '';
+  };
+  const indents = blockIndents(block, options.width);
+  const raw = lines.map((line, i) => {
+    let fixed = 0;
+    for (const atomic of line.atomics) fixed += atomic.box.width;
+    for (const edge of line.edges ?? []) fixed += edge.width;
+    for (const it of texts) {
+      const from = Math.max(it.start, line.textStart);
+      const to = Math.min(it.start + it.length, line.textEnd);
+      if (to > from)
+        fixed += (to - from) * Math.max(0, it.run.letterSpacing ?? 0);
+    }
+    const scalable = line.width - fixed;
+    const room = options.width - (i === 0 ? indents.first : 0) - line.width;
+    if (!(scalable > 0) || Math.abs(room) < 0.01) return 1;
+    // a quarter of a pixel short of the line: each run's part of a line is
+    // rounded up to a 64th (`PARAGRAPH_FIT`), and a line cut into more runs
+    // than it was would otherwise break before its last word
+    return (scalable + room - 0.25) / scalable;
+  });
+  const clamp = (f: number): number => {
+    let out = grow ? Math.max(1, f) : Math.min(1, f);
+    if (grow && pct >= 1) out = Math.min(out, pct);
+    if (!grow && pct <= 1) out = Math.max(out, pct);
+    return out;
+  };
+  const forced = (line: LineBox): boolean =>
+    charAt(line.textEnd) === '\n' || charAt(line.textEnd - 1) === '\n';
+  const least = Math.min(...raw);
+  const factors = lines.map((line, i) => {
+    if (mode === 'consistent') return clamp(least);
+    if (mode === 'per-line' && (i === lines.length - 1 || forced(line))) {
+      return 1;
+    }
+    return clamp(raw[i]);
+  });
+  if (factors.every((f) => f === 1)) return null;
+  // the space each soft break is at, which is made a line separator
+  const at: number[] = [];
+  for (let i = 0; i + 1 < lines.length; i += 1) {
+    if (forced(lines[i])) continue;
+    const space = lines[i + 1].textStart - 1;
+    if (!/^[ \t]$/.test(charAt(space))) return null;
+    at.push(space);
+  }
+  return {
+    fit: { starts: lines.map((l) => l.textStart), factors },
+    prettyAt: at,
+  };
+}
+
+/** Each text item at its line's size for `text-fit` (`fitLines`), cut
+ *  where a line starts inside it. */
+function scaleForFit(
+  items: Item[],
+  fit: NonNullable<InlineOptions['fit']>,
+  base: number,
+): void {
+  const { starts, factors } = fit;
+  const lineOf = (at: number): number => {
+    let lo = 0;
+    let hi = starts.length - 1;
+    while (lo < hi) {
+      const mid = (lo + hi + 1) >> 1;
+      if (starts[mid] <= at) lo = mid;
+      else hi = mid - 1;
+    }
+    return lo;
+  };
+  for (let k = 0; k < items.length; k += 1) {
+    const item = items[k];
+    if (item.kind !== 'text' || item.control) continue;
+    // cut at the first line start inside it; the rest is the next item
+    const end = item.start + item.length;
+    const cut = starts.find((s) => s > item.start && s < end);
+    if (cut !== undefined && item.run.text.length === item.length) {
+      const n = cut - item.start;
+      items.splice(k + 1, 0, {
+        ...item,
+        start: cut,
+        length: item.length - n,
+        run: { ...item.run, text: item.run.text.slice(n) },
+      });
+      item.length = n;
+      item.run = { ...item.run, text: item.run.text.slice(0, n) };
+    }
+    const f = factors[lineOf(item.start)];
+    if (f !== 1) item.run = { ...item.run, size: (item.run.size ?? base) * f };
+  }
+}
+
+/**
+ * What `text-fit` scaled, said where it is read after the lines: each
+ * line's factor (`FIT_FACTORS`), and each inline box's face, where it draws
+ * one, at the factor of the first line its text is on — every line's, in
+ * the `consistent` mode a fit names by default.
+ */
+function fittedFaces(
+  block: Box,
+  items: readonly Item[],
+  fit: NonNullable<InlineOptions['fit']>,
+  lines: readonly LineBox[],
+): void {
+  lines.forEach((line, i) => {
+    if (fit.factors[i] !== 1) FIT_FACTORS.set(line, fit.factors[i]);
+  });
+  const seen = new Set<Box>();
+  for (const item of items) {
+    if (item.kind !== 'text' || item.control) continue;
+    let i = 0;
+    while (i + 1 < fit.starts.length && fit.starts[i + 1] <= item.start) {
+      i += 1;
+    }
+    const f = fit.factors[i];
+    for (let box = item.box.parent; box && box !== block; box = box.parent) {
+      if (seen.has(box)) continue;
+      seen.add(box);
+      const face = box.decoration ?? PADDED_FACES.get(box);
+      if (f === 1 || !face || face === NO_EXTENT) continue;
+      const scaled = { ascent: face.ascent * f, descent: face.descent * f };
+      if (box.decoration) box.decoration = scaled;
+      else PADDED_FACES.set(box, scaled);
+    }
+  }
+}
+
+/**
+ * The lines `text-fit` makes again, with the block's own face scaled too
+ * where every line is scaled alike, as the strut that holds a line open is
+ * in Chrome: a line shrunk to fit is as tall as its smaller text.
+ */
+function fittedLayout(block: Box, options: InlineOptions): InlineResult {
+  const factors = options.fit!.factors;
+  const f = factors[0];
+  if (f === 1 || factors.some((x) => x !== f)) {
+    return layoutLines(block, options);
+  }
+  const style = block.style;
+  block.style = {
+    ...style,
+    textSize: style.textSize * f,
+    fontSize: style.fontSize * f,
+  };
+  try {
+    return layoutLines(block, options);
+  } finally {
+    block.style = style;
+  }
+}
+
+/** Whether two sets of lines start at the same places. */
+function sameStarts(a: readonly LineBox[], b: readonly LineBox[]): boolean {
+  return (
+    a.length === b.length && a.every((l, i) => l.textStart === b[i].textStart)
+  );
 }
 
 /** The lines of a block's inline content, gathered into `items`. */
@@ -2689,16 +2918,39 @@ function linesOf(
             wraps(style) ? (room - tied) / style.fontSize : Infinity,
           )
         : null;
-    const laidRuns = starting ?? segment.runs;
-    let fragment = fragmentLayout(
-      fonts,
-      laidRuns,
-      lineBase,
-      style,
-      lineHeight,
-      wrapWords,
-      room - tied,
-    );
+    let laidRuns = starting ?? segment.runs;
+    // and in a paragraph nothing in which reads right to left, a start of
+    // the rest whose first line is the whole's, where one holds
+    // (`lineOfStart`)
+    let fragment =
+      !paraBidi && !onFirst && wraps(style)
+        ? lineOfStart(
+            segment.runs,
+            (runs) =>
+              fragmentLayout(
+                fonts,
+                runs,
+                lineBase,
+                style,
+                lineHeight,
+                wrapWords,
+                room - tied,
+              ),
+            (room - tied) / style.fontSize,
+          )
+        : null;
+    if (fragment) laidRuns = LAYOUT_START.get(fragment)!;
+    else {
+      fragment = fragmentLayout(
+        fonts,
+        laidRuns,
+        lineBase,
+        style,
+        lineHeight,
+        wrapWords,
+        room - tied,
+      );
+    }
     let first = fragment.lines[0];
     if (!first) {
       index = segment.nextIndex;
@@ -4732,6 +4984,10 @@ function finishLine(
   // In a quirks-mode document a line with no text and no inline box with
   // an edge across it takes none: its root inline box has no line height
   // (Quirks Mode Standard 3.3), so an image alone on a line is its height.
+  // A ruby column is no atomic to CSS Ruby but the inline boxes the fix-up
+  // made it of, so one that came to nothing holds no line either, as an
+  // empty inline box does not: an empty `<rb>` made one, and what is
+  // positioned in it stood on its baseline (WPT's contain-paint-005)
   const quirky = strut !== null && QUIRK_STRUTS.has(strut);
   const held =
     strut &&
@@ -4739,6 +4995,7 @@ function finishLine(
       open.atomics.some(
         (placed) =>
           placed.box.style.display.startsWith('inline') &&
+          !emptyRubyColumn(placed.box) &&
           (!quirky ||
             placed.box.marginTop !== 0 ||
             placed.box.marginBottom !== 0),
@@ -5342,6 +5599,71 @@ function startOf(
     const runs = runsUpTo(segment.runs, at - para);
     const { lines } = layout(runs);
     if (lines.length >= START_LINES && lines[2].end <= settled) return runs;
+  }
+  return null;
+}
+
+/** The runs a line's layout from a start was made of (`lineOfStart`). */
+const LAYOUT_START = new WeakMap<TextLayoutLike, TextRun[]>();
+
+/** Whether `lineOfStart` takes starts, which a test turns off to hold the
+ *  lines made from them to the whole's. */
+let lineStarts = true;
+export function lineStartsOn(on: boolean): void {
+  lineStarts = on;
+}
+
+/**
+ * The first line of a segment of a paragraph nothing in which reads right
+ * to left, laid out from a start of it, where the line is the whole
+ * segment's: null where the segment is short, or no start holds. A line
+ * breaks at the last place it may that leaves what is before it in the
+ * room, which it knows from the text up to the end of the word after it;
+ * a cut changes the breaks, the joining and the kerning of the word it
+ * falls in alone. So a start holds where a place a line is certain to
+ * break (`CERTAIN_BREAK`) is past its line's end. ntk shortens such text
+ * itself before it lays it out, and CoreText and DirectWrite do not: a
+ * line of a paragraph its inline boxes' leading has laid out a line at a
+ * time shaped the whole rest of it, and Speedometer's TipTap book, whose
+ * `<strong>`s are of a face of other line metrics, was 2.6 million letters
+ * a load for some 230,000. One layout of the start, and of the whole only
+ * where it does not hold, since a second layout to check the first was
+ * what the letters it saved cost.
+ */
+function lineOfStart(
+  runs: TextRun[],
+  layout: (runs: TextRun[]) => TextLayoutLike,
+  /** The room for the line, in ems. */
+  ems: number,
+): TextLayoutLike | null {
+  if (!lineStarts || !Number.isFinite(ems)) return null;
+  let rest = 0;
+  for (const run of runs) rest += run.text.length;
+  // four letters an em is two lines of Latin text, and four times as many
+  // where that falls short, while the start is half the rest at most: text
+  // with no such place a line breaks at after its first line — code, a run
+  // of ideographs — is laid out whole after two tries
+  for (
+    let length = Math.max(64, Math.ceil(ems * 4)), tries = 0;
+    length * 2 <= rest && tries < 2;
+    length *= 4, tries += 1
+  ) {
+    let start = runsUpTo(runs, length);
+    let text = '';
+    for (const run of start) text += run.text;
+    // a surrogate pair is not cut
+    const code = text.charCodeAt(text.length - 1);
+    if (code >= 0xd800 && code < 0xdc00) {
+      start = runsUpTo(runs, length + 1);
+      text = '';
+      for (const run of start) text += run.text;
+    }
+    const laid = layout(start);
+    const line = laid.lines[0];
+    if (!line) return null;
+    if (!CERTAIN_BREAK.test(text.slice(line.end))) continue;
+    LAYOUT_START.set(laid, start);
+    return laid;
   }
   return null;
 }
@@ -10863,6 +11185,21 @@ function alignShift(
     default:
       return rtl ? 1 : 0;
   }
+}
+
+/** Whether a box is a ruby column the fix-up made that came to nothing:
+ *  no width, no height and no margins, which an empty ruby's inline boxes
+ *  would have been (`RUBY_COLUMNS`). */
+function emptyRubyColumn(box: Box): boolean {
+  return (
+    RUBY_COLUMNS.has(box) &&
+    box.width === 0 &&
+    box.height === 0 &&
+    box.marginLeft === 0 &&
+    box.marginRight === 0 &&
+    box.marginTop === 0 &&
+    box.marginBottom === 0
+  );
 }
 
 /**

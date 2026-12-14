@@ -51,11 +51,23 @@ import type {} from 'react-x11/jsx-runtime';
 import { useLinkClicks, useSelectionMenu } from '../richtext/index.js';
 import { useFontPrewarm } from '../internal/prewarm.js';
 import { hx } from './hx.js';
-import { attr, flatParentOf, isElement, isXmlType, tagOf } from './dom.js';
-import { focusableElement, isEditable } from './focus.js';
+import {
+  attr,
+  flatParentOf,
+  isElement,
+  isXmlType,
+  shadowRootOf,
+  tagOf,
+} from './dom.js';
+import {
+  focusableElement,
+  isEditable,
+  shadowIncludingInclusiveAncestor,
+} from './focus.js';
 import { TopLayer } from './top-layer.js';
 import { documentReferrerPolicy, referrerPolicyOf } from './referrer.js';
 import type { Document, Element, HtmlChange } from './dom.js';
+import { markerPlace } from './marker-stand-ins.js';
 import type { AnyNode } from 'domhandler';
 import {
   ELEMENT,
@@ -63,6 +75,7 @@ import {
   TOUCH_SLOP_PX,
   registerHtmlView,
   snapClock,
+  wheelClock,
 } from './node.js';
 import type {
   DocumentInteraction,
@@ -233,6 +246,37 @@ export type {
 } from './download.js';
 export type { HtmlPermissions, HtmlPermissionState } from './permissions.js';
 export { memoryNotifications, useHtmlNotifications } from './notifications.js';
+export { useHtmlWakeLock } from './wake-lock.js';
+export type { HtmlWakeLock } from './wake-lock.js';
+export type {
+  HtmlPictureInPicture,
+  HtmlPictureInPicturePicture,
+  HtmlPictureInPictureSize,
+  HtmlPictureInPictureVideo,
+} from './picture-in-picture.js';
+export { usePictureInPictureWindow } from './picture-in-picture-window.js';
+export type {
+  PictureInPictureWindow,
+  PictureInPictureWindowOptions,
+} from './picture-in-picture-window.js';
+export type {
+  HtmlDevices,
+  HtmlBatteryStatus,
+  HtmlShareData,
+  HtmlSensors,
+  HtmlSensorSource,
+  HtmlSensorReading,
+  HtmlSensorType,
+  HtmlPressure,
+  HtmlPressureSource,
+  HtmlPressureState,
+} from './devices.js';
+import type {
+  HtmlDisplay,
+  HtmlDisplayFeature,
+  ViewportSegment,
+} from './display.js';
+export type { HtmlDisplay, HtmlDisplayFeature, ViewportSegment };
 export { parseWindowFeatures } from './popups.js';
 export type {
   HtmlNavigationSource,
@@ -368,6 +412,7 @@ export type {
   HtmlRequestKind,
   HtmlTransport,
   Loaded,
+  PlatformPlays,
   PostData,
   ResourceKind,
 } from './network.js';
@@ -537,6 +582,16 @@ export interface HtmlProps {
    * every machine.
    */
   reducedMotion?: boolean;
+  /**
+   * The screen the document is on, where it folds: its posture, and the
+   * folds or hinges across the viewport (`HtmlDisplay`). `device-posture`,
+   * `horizontal-` and `vertical-viewport-segments`, the
+   * `viewport-segment-*` environment variables, `viewport.segments` and
+   * `navigator.devicePosture` are answered from it, as on a folding phone.
+   * Default: a flat screen of one piece. A frame's document is told none
+   * of it (CSS Viewport Segments 1, 6).
+   */
+  foldingScreen?: HtmlDisplay;
   /**
    * The colour scheme a document that does not say which it is drawn in —
    * `color-scheme: normal`, the initial value — is drawn in: the user
@@ -1090,6 +1145,14 @@ export interface HtmlHandle {
    */
   evaluateScript(ask: RemoteAsk): Promise<string | null>;
   /**
+   * WebDriver's Generate Test Report (Reporting API 1, 9.1), which automation
+   * asks of a document: a report of type `test`, its body `{ message }`, that
+   * the document's `ReportingObserver`s hear and that is sent to the
+   * `default` group of its `Reporting-Endpoints` where it names one. False
+   * where the document runs no scripts.
+   */
+  generateTestReport(message: string): boolean;
+  /**
    * The classes, or the ids, that would bring one more of the document's
    * rules onto an element were it to carry them, besides those it has: a
    * name a rule's subject asks for, where the rule's whole selector matches
@@ -1463,6 +1526,8 @@ function HtmlDocument(props: InternalHtmlProps): ReactElement {
   releaseValues.current = props._releaseValues;
   const evaluateScript = React.useRef(props._evaluateScript);
   evaluateScript.current = props._evaluateScript;
+  const testReport = React.useRef(props._testReport);
+  testReport.current = props._testReport;
   const viewRef = React.useCallback(
     (node: HtmlViewNode | null) => {
       viewNode.current = node;
@@ -1474,6 +1539,7 @@ function HtmlDocument(props: InternalHtmlProps): ReactElement {
         node.releaseValues = () => releaseValues.current?.();
         node.evaluateScript = (ask) =>
           evaluateScript.current?.(ask) ?? Promise.resolve(null);
+        node.testReport = (message) => testReport.current?.(message) ?? false;
       }
       if (typeof outerRef === 'function') outerRef(node);
       else if (outerRef) (outerRef as React.RefObject<unknown>).current = node;
@@ -1573,6 +1639,10 @@ function HtmlDocument(props: InternalHtmlProps): ReactElement {
   // core's `<video>` over each video the document can show one over
   // (`videos.ts`)
   const videos = useVideos(viewNode);
+  // what a Picture-in-Picture window takes a video's picture from
+  React.useLayoutEffect(() => {
+    if (viewNode.current) viewNode.current.pictures = videos;
+  });
   // core's `<audio>` for each that a page's script plays (`sounds.ts`)
   const sounds = useSounds(viewNode);
   // what the host shows in the iframes, canvases and embeds (`embedded.ts`)
@@ -1701,6 +1771,7 @@ function HtmlDocument(props: InternalHtmlProps): ReactElement {
     domRevision,
     animate,
     reducedMotion,
+    foldingScreen: props.foldingScreen,
     caretBlink,
     caretBlinkMs,
     windowFocused,
@@ -1711,6 +1782,7 @@ function HtmlDocument(props: InternalHtmlProps): ReactElement {
     onLayout: lifecycle.onLayout,
     onSheet: onDomEvent ? handleSheet : undefined,
     batched: props._batched,
+    parserCustom: props._parserCustom,
     ref: viewRef as React.Ref<unknown>,
     // grown with the component, where an application grows it: the root's
     // background covers the whole of it, as a page's covers the window
@@ -1883,6 +1955,15 @@ function HtmlDocument(props: InternalHtmlProps): ReactElement {
         // the click the press and the release made, which the page may
         // cancel: then no link is followed and no button pressed
         if (!events.clicked(ev)) return;
+        // a scroll marker or a scroll button scrolls its carousel
+        const activated =
+          ev.button === 1 &&
+          viewNode.current?.activateScrollControlAt(ev.x, ev.y);
+        if (activated) {
+          // a marker in `tabs` mode keeps the focus (CSS Overflow 5, 3.1.5)
+          if (activated !== true) stops.focus(activated);
+          return;
+        }
         links.onMouseUp(ev);
         forms.onMouseUp(ev);
       },
@@ -2008,11 +2089,12 @@ export function makeHtmlHandle(
     paintTiming: () => nodeRef.current?.paintTiming() ?? null,
     contentCandidates: () => nodeRef.current?.contentCandidates() ?? [],
     contentKey: () => nodeRef.current?.contentKey() ?? '',
+    layoutPending: () => nodeRef.current?.layoutPending() ?? false,
     effectiveZoom: (element: Element) =>
       nodeRef.current?.effectiveZoomOf(element) ?? 1,
     pointerElement: () => nodeRef.current?.pointerElement() ?? null,
     focusState: () => ({
-      element: nodeRef.current?.focusedElement ?? null,
+      element: activeOf(nodeRef.current?.focusedElement ?? null),
       visible: nodeRef.current?.focusShows ?? false,
     }),
     pointerDrawn: () => nodeRef.current?.pointerDrawn() ?? null,
@@ -2171,6 +2253,11 @@ export function makeHtmlHandle(
     canvasText: () => nodeRef.current?.canvasText() ?? null,
     foreignRect: (element) => nodeRef.current?.foreignRect(element) ?? null,
     mediaEnvironment: () => nodeRef.current?.mediaEnvironment() ?? '',
+    pictureOf: (element: Element) =>
+      nodeRef.current?.pictures?.pictureOf(element),
+    releasePicture: (element: Element) =>
+      nodeRef.current?.pictures?.release(element),
+    displayShape: () => nodeRef.current?.displayShape() ?? null,
     scriptsUnblocked: (script?: Element | null) =>
       nodeRef.current?.scriptsUnblocked(script ?? null) ?? Promise.resolve(),
     beforeUnload: () => nodeRef.current?.unloadCheck?.() ?? true,
@@ -2179,6 +2266,8 @@ export function makeHtmlHandle(
     releaseValues: () => nodeRef.current?.releaseValues?.(),
     evaluateScript: (ask: RemoteAsk) =>
       nodeRef.current?.evaluateScript?.(ask) ?? Promise.resolve(null),
+    generateTestReport: (message: string) =>
+      nodeRef.current?.testReport?.(message) ?? false,
     namesThatStyle: (element: Element, attribute: 'class' | 'id') =>
       nodeRef.current?.namesThatStyle(element, attribute) ?? [],
     matchedRules: (element: Element) =>
@@ -2354,15 +2443,35 @@ function documentInteraction(
       const now = live.current;
       if (!now) return;
       const held = view.current?.focusedElement ?? null;
+      const keep = (el: Element): void => {
+        // and its ring as it was: a press that moves no focus changes
+        // nothing of whether it shows
+        const shows = !!view.current?.focusShows;
+        this.focus(el);
+        if (shows) view.current?.setFocus(el, true);
+      };
       let area = false;
       for (let el = at; el; el = flatParentOf(el)) {
         if (el === held) {
-          // and its ring as it was: a press that moves no focus changes
-          // nothing of whether it shows
-          const shows = !!view.current?.focusShows;
-          this.focus(el);
-          if (shows) view.current?.setFocus(el, true);
+          keep(el);
           return;
+        }
+        // a host whose root delegates its focus is focused through what in
+        // it takes the focus, whatever its own tabindex: what in it has the
+        // focus keeps it, and else its focus delegate takes it (HTML 6.6.3,
+        // "get the focusable area"), as every engine has it
+        if (shadowRootOf(el)?.delegatesFocus) {
+          if (held && shadowIncludingInclusiveAncestor(el, held)) {
+            keep(held);
+            return;
+          }
+          const delegate = view.current?.focusDelegate(el) ?? null;
+          if (delegate) {
+            area = true;
+            if (this.focus(delegate)) return;
+            break;
+          }
+          continue;
         }
         if (focusableElement(el)) {
           area = true;
@@ -2789,13 +2898,26 @@ function useDocumentEvents(
   const clipboardKey = (ev: X11KeyboardEvent<DrawnNode>) => {
     if (!onDomEvent || ev.defaultPrevented || ev.composing) return;
     if (embedded.contains(ev.target as DrawnNode)) return;
-    const type = clipboardChord(ev, view.current?.app);
-    const target = type && keyedAt(ev.target as DrawnNode);
-    if (!type || !target) return;
+    const chord = clipboardChord(ev, view.current?.app);
+    const target = chord && keyedAt(ev.target as DrawnNode);
+    if (!chord || !target) return;
+    // a paste as plain text is a paste of the text alone: the page hears
+    // no other type, and inserts what it is handed (WPT's tentative
+    // paste-as-plaintext-data)
+    const plain = chord === 'pasteText';
+    const type = plain ? 'paste' : chord;
     if (type === 'paste' && readClipboard) {
       ev.preventDefault();
       const told = (clipboard: HtmlClipboardData) => {
-        if (view.current) fire('paste', target, { clipboard });
+        if (!view.current) return;
+        const text = clipboard['text/plain'];
+        fire('paste', target, {
+          clipboard: !plain
+            ? clipboard
+            : typeof text === 'string'
+              ? { 'text/plain': text }
+              : {},
+        });
       };
       readClipboard().then(told, () => told({}));
       return;
@@ -3014,7 +3136,7 @@ function useDocumentEvents(
       // element the transaction's first went to, whatever has come under
       // the pointer since, as long as that is still in the document
       // and a pointer that moved ends it
-      const now = Date.now();
+      const now = wheelClock.now();
       const was = wheeling.current;
       const target =
         was &&
@@ -3243,4 +3365,11 @@ function inDocument(el: Element): boolean {
   let at: { parent: unknown; type?: unknown } = el;
   while (at.parent) at = at.parent as typeof at;
   return at.type === 'root';
+}
+
+/** What the page has as its active element for what has the focus: a
+ *  `::scroll-marker`'s scroll container for the marker (CSS Overflow 5,
+ *  7.1). */
+function activeOf(el: Element | null): Element | null {
+  return markerPlace(el)?.scroller ?? el;
 }

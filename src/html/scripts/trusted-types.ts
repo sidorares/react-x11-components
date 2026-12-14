@@ -366,14 +366,21 @@ export function installTrustedTypes(deps: TrustedTypesDeps) {
    * its string; anything else is its string where nothing requires Trusted
    * Types, and else what the default policy makes of it, which is handed
    * the type and the sink's name. Where that is nothing, the host is told,
-   * and an enforced policy makes it a `TypeError`.
+   * and an enforced policy makes it a `TypeError`. `known` is the host's
+   * word that Trusted Types are required, which it may give before this
+   * realm has heard of the policy that requires them.
    */
-  const comply = (value: Any, type: string, sink: string): string => {
+  const comply = (
+    value: Any,
+    type: string,
+    sink: string,
+    known = false,
+  ): string => {
     const [kind, member] = KINDS[type];
     const held = DATA.get(value);
     if (held && held.kind === kind) return held.data;
     const text = String(value);
-    if (!required) return text;
+    if (!required && !known) return text;
     const p = defaultPolicy ? POLICIES.get(defaultPolicy) : null;
     const fn = p?.[member];
     if (fn) {

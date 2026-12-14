@@ -2022,6 +2022,10 @@ export interface ComputedStyle {
   // flex — handed to yoga rather than interpreted here
   flexDirection: 'row' | 'row-reverse' | 'column' | 'column-reverse';
   flexWrap: 'nowrap' | 'wrap' | 'wrap-reverse';
+  /** `flex-wrap: balance` (CSS Flexbox 2): lines broken so that they are
+   *  as near one length as they can be, where `flexWrap` says which way
+   *  they stack, `wrap` or `wrap-reverse` (`balancedLines` in flex.ts). */
+  flexBalance: boolean;
   /** `start` and `end` are the writing mode's, and `left` and `right`
    *  the page's sides, which a flex box resolves against its direction
    *  (`flex.ts`); `flex-start` and `flex-end` are its main axis's. */
@@ -2073,7 +2077,7 @@ export interface ComputedStyle {
    *  `-webkit-box-flex`. Null for every other box. */
   flexRead: Pick<
     ComputedStyle,
-    'flexDirection' | 'flexWrap' | 'flexGrow' | 'flexShrink'
+    'flexDirection' | 'flexWrap' | 'flexBalance' | 'flexGrow' | 'flexShrink'
   > | null;
   /** The alignment properties as a page reads them (`alignmentText`). The
    *  fields above and below are what layout reads, one keyword of each
@@ -2760,6 +2764,7 @@ export function initialStyle(look: RootLook, scale = 1): ComputedStyle {
 
     flexDirection: 'row',
     flexWrap: 'nowrap',
+    flexBalance: false,
     justifyContent: 'normal',
     alignItems: 'normal',
     alignSelf: 'auto',
@@ -3426,6 +3431,9 @@ export const APPEARANCE_KEYWORDS: ReadonlySet<string> = new Set([
   'meter',
   'progress-bar',
   'button',
+  // a customizable select's (CSS UI 4): its own look, the base one, where
+  // the element is a select (`Cascade._baseSelect`), and `auto` elsewhere
+  'base-select',
 ]);
 
 /** The standard name of a property a `-webkit-` alias names, which a
@@ -6356,21 +6364,24 @@ export function applyDeclaration(
       return;
     }
     case 'flex-wrap': {
-      const v = value.toLowerCase();
-      if (v === 'nowrap' || v === 'wrap' || v === 'wrap-reverse')
-        style.flexWrap = v;
+      const wrap = flexWrapOf(splitValue(value.toLowerCase()));
+      if (wrap) [style.flexWrap, style.flexBalance] = wrap;
       return;
     }
     case 'flex-flow': {
       // a shorthand is one declaration, and sets what it leaves out
       const parts = splitValue(value.toLowerCase());
       const direction = parts.filter((p) => FLEX_DIRECTIONS.has(p));
-      const wrap = parts.filter((p) => FLEX_WRAPS.has(p));
-      if (direction.length > 1 || wrap.length > 1) return;
-      if (direction.length + wrap.length !== parts.length) return;
+      const words = parts.filter((p) => !FLEX_DIRECTIONS.has(p));
+      if (direction.length > 1) return;
+      const wrap = words.length ? flexWrapOf(words) : ['nowrap', false];
+      if (!wrap) return;
       style.flexDirection = (direction[0] ??
         'row') as ComputedStyle['flexDirection'];
-      style.flexWrap = (wrap[0] ?? 'nowrap') as ComputedStyle['flexWrap'];
+      [style.flexWrap, style.flexBalance] = wrap as [
+        ComputedStyle['flexWrap'],
+        boolean,
+      ];
       return;
     }
     case 'justify-content': {
@@ -10747,11 +10758,33 @@ const FLEX_DIRECTIONS: ReadonlySet<string> = new Set([
   'column',
   'column-reverse',
 ]);
-const FLEX_WRAPS: ReadonlySet<string> = new Set([
-  'nowrap',
-  'wrap',
-  'wrap-reverse',
-]);
+/** `nowrap | [ wrap | wrap-reverse ] || balance` (CSS Flexbox 2, 5.2):
+ *  which way lines stack, and whether they are balanced, `balance` alone
+ *  wrapping; null for none. */
+function flexWrapOf(
+  words: readonly string[],
+): [ComputedStyle['flexWrap'], boolean] | null {
+  if (words.length === 1) {
+    const w = words[0];
+    if (w === 'nowrap' || w === 'wrap' || w === 'wrap-reverse') {
+      return [w, false];
+    }
+    return w === 'balance' ? ['wrap', true] : null;
+  }
+  if (words.length !== 2 || !words.includes('balance')) return null;
+  const other = words[0] === 'balance' ? words[1] : words[0];
+  return other === 'wrap' || other === 'wrap-reverse' ? [other, true] : null;
+}
+
+/** A flex box's `flex-wrap` as a page reads it: `balance` after the way
+ *  it wraps, which says nothing where it is `wrap` (`flexWrapOf`). */
+export function flexWrapText(style: {
+  flexWrap: ComputedStyle['flexWrap'];
+  flexBalance: boolean;
+}): string {
+  if (!style.flexBalance) return style.flexWrap;
+  return style.flexWrap === 'wrap-reverse' ? 'wrap-reverse balance' : 'balance';
+}
 
 /** A `flex-grow` or a `flex-shrink`: a number, nought or more, or null. A
  *  calculation below nought is nought and no error (CSS Values 4, 10.12),
@@ -13678,8 +13711,8 @@ const INHERIT_TARGETS: Record<string, readonly (keyof ComputedStyle)[]> = {
   'text-overflow': ['textOverflow', 'textOverflowMark'],
   // a flex box's and its items', and a grid's
   'flex-direction': ['flexDirection'],
-  'flex-wrap': ['flexWrap'],
-  'flex-flow': ['flexDirection', 'flexWrap'],
+  'flex-wrap': ['flexWrap', 'flexBalance'],
+  'flex-flow': ['flexDirection', 'flexWrap', 'flexBalance'],
   'justify-content': ['justifyContent', 'justifyContentText'],
   'align-items': ['alignItems', 'alignItemsText'],
   'align-self': ['alignSelf', 'alignAnchorCenter', 'alignSelfText'],
@@ -14455,6 +14488,7 @@ export function settleClamp(
           ? 'row-reverse'
           : 'row';
       style.flexWrap = 'nowrap';
+      style.flexBalance = false;
       style.justifyContent = style.webkitBoxPack ?? 'flex-start';
       style.alignItems = style.webkitBoxAlign ?? 'stretch';
     }
@@ -14480,6 +14514,7 @@ function keepFlexRead(style: ComputedStyle): void {
   style.flexRead ??= {
     flexDirection: style.flexDirection,
     flexWrap: style.flexWrap,
+    flexBalance: style.flexBalance,
     flexGrow: style.flexGrow,
     flexShrink: style.flexShrink,
   };

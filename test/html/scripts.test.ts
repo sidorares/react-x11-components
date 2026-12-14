@@ -38,6 +38,7 @@ import {
   shadowRootOf,
   useHtmlHandle,
 } from '../../src/html/index.js';
+import { wheelClock } from '../../src/html/node.js';
 import type {
   FormSubmission,
   HtmlHandle,
@@ -60,6 +61,11 @@ import {
 } from '../../src/html/scripts/engine.js';
 import { DomHost } from '../../src/html/scripts/host.js';
 import { PageWorkers } from '../../src/html/scripts/workers.js';
+import {
+  closeChannel,
+  openChannel,
+  postChannel,
+} from '../../src/html/scripts/page-channels.js';
 import { HtmlSource } from '../../src/html/dom.js';
 import { webmStream } from '../webm-fixture.js';
 import type { HtmlGLCommand, HtmlWebGL } from '../../src/html/webgl.js';
@@ -519,6 +525,86 @@ test('nothing of the host is reachable from a page', async () => {
       .sort()
       .join(','),
   );
+});
+
+test('nothing of the host is reachable from a scheduled task or a yield’s continuation, the scheduling state the host carries for them included', async () => {
+  // what `scheduler.yield()` inherits rides the host's AsyncLocalStorage
+  // (`schedulingStore`), which on Node 20 and 22 is written onto each of
+  // the page's promises as a symbol-keyed property: so from inside a task
+  // and a continuation, the promises there, their symbols' values, the
+  // scheduler, a controller and its signal are walked, and every object's
+  // `constructor.constructor` asked for `process`. The control is the walk
+  // itself: it reaches the page's own `Function`, which answers, and a
+  // symbol-keyed value is a primitive or the page's
+  const doc = await hosted(
+    '<p id="out"></p>' +
+      '<script>' +
+      'var bad = [], walked = 0, symbols = 0, seen = new Set();' +
+      'function isObject(v) { return v !== null && (typeof v === "object" || typeof v === "function"); }' +
+      'function check(v, path) {' +
+      '  if (!isObject(v) || seen.has(v) || v === globalThis) return false;' +
+      '  seen.add(v); walked++;' +
+      '  var made; try { made = v.constructor && v.constructor.constructor; } catch (e) { return true; }' +
+      '  if (typeof made === "function") {' +
+      '    var t; try { t = made("return typeof process")(); } catch (e) { t = "threw"; }' +
+      '    if (t !== "undefined" && t !== "threw") bad.push(path + ":" + t);' +
+      '  }' +
+      '  return true;' +
+      '}' +
+      'function walk(root, path, depth) {' +
+      '  if (!check(root, path) || depth === 0) return;' +
+      '  var keys; try { keys = Reflect.ownKeys(root); } catch (e) { return; }' +
+      '  for (var i = 0; i < keys.length; i++) {' +
+      '    var k = keys[i], d; try { d = Object.getOwnPropertyDescriptor(root, k); } catch (e) { continue; }' +
+      '    if (!d) continue;' +
+      '    if (typeof k === "symbol" && "value" in d) {' +
+      '      symbols++;' +
+      '      if (isObject(d.value)) walk(d.value, path + "[symbol]", depth);' +
+      '    }' +
+      '    var name = path + "." + String(k);' +
+      '    if ("value" in d) walk(d.value, name, depth - 1);' +
+      '    if (d.get) walk(d.get, name + "/get", depth - 1);' +
+      '    if (d.set) walk(d.set, name + "/set", depth - 1);' +
+      '  }' +
+      '  walk(Object.getPrototypeOf(root), path + ".__proto__", depth - 1);' +
+      '}' +
+      'var controller = new TaskController({ priority: "background" });' +
+      'var roots = [["scheduler", scheduler], ["TaskController", TaskController], ["TaskSignal", TaskSignal],' +
+      '  ["controller", controller], ["signal", controller.signal]];' +
+      'var posted = scheduler.postTask(async function () {' +
+      '  roots.push(["task", [arguments, Promise.resolve(1), (async function () {})()]]);' +
+      '  var yielded = scheduler.yield();' +
+      '  roots.push(["yield", yielded]);' +
+      '  await yielded;' +
+      '  roots.push(["continuation", [arguments, Promise.resolve(2), (async function () {})(), Promise.resolve().then(function () {})]]);' +
+      '}, { signal: controller.signal });' +
+      'roots.push(["posted", posted]);' +
+      'posted.then(function () {' +
+      '  roots.forEach(function (root) { walk(root[1], root[0], 4); });' +
+      // the control: the page's own Function, which the walk reaches
+      '  var control = (function () {}).constructor("return typeof process")();' +
+      '  document.getElementById("out").textContent =' +
+      '    JSON.stringify({ bad: bad, reached: walked > 100, control: control, roots: roots.map(function (r) { return r[0]; }) });' +
+      '});' +
+      '</script>',
+  );
+  await waitFor(() => assert.notEqual(doc.text('out'), ''));
+  assert.deepEqual(JSON.parse(doc.text('out')), {
+    bad: [],
+    reached: true,
+    control: 'undefined',
+    roots: [
+      'scheduler',
+      'TaskController',
+      'TaskSignal',
+      'controller',
+      'signal',
+      'posted',
+      'task',
+      'yield',
+      'continuation',
+    ],
+  });
 });
 
 test('a facade function stringifies as native code; a page function as its source', async () => {
@@ -1197,6 +1283,36 @@ test('what document.write writes is parsed where the script is, before what foll
   assert.equal(doc.text('x'), 'in');
   assert.equal(doc.text('open'), '\ninside');
   assert.ok(doc.view.textContent().includes('written found'), 'drawn');
+});
+
+test('a script that took itself out of the document still writes at the insertion point', async () => {
+  const doc = await hosted(
+    '<!doctype html><html id="root"><head><script>' +
+      ROOT_NOTE +
+      '</script></head><body><p id="a">a</p><script>' +
+      "document.body.textContent = '';" +
+      'document.write(\'<p id="w">written</p>\');' +
+      "note([document.getElementById('w') ? document.getElementById('w').textContent : 'none', document.body.childNodes.length].join(','));" +
+      '</script><p id="b">b</p></body></html>',
+  );
+  assert.equal(await rootLog(doc), 'written,1');
+  assert.equal(doc.text('w'), 'written');
+  assert.equal(doc.text('b'), 'b');
+});
+
+test('text a write puts after a text a script took out, or put something after, is a text of its own', async () => {
+  const doc = await hosted(
+    '<!doctype html><html id="root"><head><script>' +
+      ROOT_NOTE +
+      '</script></head><body><script>' +
+      "document.write('first'); var t = document.body.lastChild; t.remove();" +
+      "document.write('second'); var u = document.body.lastChild;" +
+      "document.body.appendChild(document.createElement('hr'));" +
+      "document.write('third'); var v = document.body.lastChild;" +
+      "note([t.data, u.data, u.nextSibling.nodeName, v.data, v.previousSibling.nodeName].join(','));" +
+      '</script></body></html>',
+  );
+  assert.equal(await rootLog(doc), 'first,second,HR,third,HR');
 });
 
 test('a window hears load and pageshow with the document for their target', async () => {
@@ -1986,6 +2102,52 @@ test('largest contentful paint reports the largest text a frame paints first, on
   assert.equal(
     await rootLog(doc, (l) => l.includes('|')),
     'function|b:true::0:true:true:b e:true::0:true:true:e|true|0',
+    doc.logs.join('\n'),
+  );
+});
+
+test('largest contentful paint lays nothing out to look for candidates, and finds them at the next paint', async () => {
+  // the host looks for candidates after each paint (`renderingMoved`); a
+  // change the page made since is a paint to come, so the look waits for
+  // it rather than laying the document out from a timer while the page is
+  // still changing it (Speedometer's steps were laid out once a toggle for
+  // this alone)
+  const doc = await hosted(
+    '<html id="root"><head><style>div { font-size: 20px }</style><script>' +
+      ROOT_NOTE +
+      'var seen = [];' +
+      'new PerformanceObserver(function (list) {' +
+      '  list.getEntries().forEach(function (e) { seen.push(e.id) });' +
+      '}).observe({ type: "largest-contentful-paint", buffered: true });' +
+      'function frames(n, then) {' +
+      '  n ? requestAnimationFrame(function () { frames(n - 1, then) }) : then();' +
+      '}' +
+      '</script></head><body><div id="a">AB</div></body></html>',
+  );
+  doc.run('frames(3, function () { note("ready") })');
+  await rootLog(doc, (l) => l.includes('ready'));
+  const view = doc.view;
+  let walkedOwed = 0;
+  const walk = view.contentCandidates.bind(view);
+  view.contentCandidates = () => {
+    if (view.layoutPending()) walkedOwed += 1;
+    return walk();
+  };
+  doc.run(
+    'var d = document.createElement("div"); d.id = "b";' +
+      'd.textContent = "ABCDEFGHIJKLMNOPQRST"; document.body.appendChild(d);',
+  );
+  assert.ok(view.layoutPending(), 'the change is a layout owed');
+  doc.runner()?.host.renderingMoved();
+  assert.equal(walkedOwed, 0, 'the walk laid the document out');
+  assert.ok(
+    view.layoutPending(),
+    'the look laid the document out ahead of the frame',
+  );
+  doc.run('frames(4, function () { note("seen:" + seen.join(",")) })');
+  assert.equal(
+    await rootLog(doc, (l) => l.includes('seen:')),
+    'ready seen:a,b',
     doc.logs.join('\n'),
   );
 });
@@ -3336,6 +3498,125 @@ test(
   },
 );
 
+test("a shared worker is the page's: a frame's realm connects to the thread the page's made, and a channel the worker hands each realm joins the two", async () => {
+  // WPT's multiple-workers/004 and 008 and SharedWorker_dataUrl: a frame with
+  // a script runs in a realm of its own, which made a thread of its own
+  const src =
+    'var n = 0, ch = new MessageChannel();' +
+    'onconnect = function (e) { n += 1; e.ports[0].postMessage(n, n < 3 ? [ch["port" + n]] : []); };';
+  const url = `data:text/javascript,${encodeURIComponent(src)}`;
+  const frame =
+    `<script>var w = new SharedWorker(${JSON.stringify(url)});` +
+    'w.port.onmessage = function (e) { e.ports[0].postMessage("the frame was " + e.data); };</script>';
+  const { text, logs } = await hostedFrames(
+    '<p id="out"></p><script>' +
+      `var w = new SharedWorker(${JSON.stringify(url)});` +
+      'w.port.onmessage = function (e) { var n = e.data;' +
+      '  e.ports[0].onmessage = function (m) {' +
+      '    document.getElementById("out").textContent = "the page was " + n + ", " + m.data; }; };' +
+      '</script>' +
+      `<iframe srcdoc='${frame}'></iframe>`,
+    {},
+  );
+  assert.equal(
+    await until(
+      () => text('page', 'out'),
+      (t) => t !== '',
+      15000,
+    ),
+    'the page was 1, the frame was 2',
+    logs.join('\n'),
+  );
+});
+
+test(
+  "a shared worker's thread goes on while a realm is connected to it, the one that made it gone, and goes with the last",
+  { timeout: 120_000 },
+  async (t) => {
+    const terminate = t.mock.method(Worker.prototype, 'terminate');
+    const index = new Map();
+    const heard = new Map<string, string[]>();
+    const set = (who: string) => {
+      heard.set(who, []);
+      const workers = new PageWorkers({
+        fetch: async () => {
+          throw new Error('no network');
+        },
+        log: () => {},
+        error: () => {},
+        letGo: () => {},
+        message: (_id, data) => void heard.get(who)!.push(data),
+        sharedWorkers: () => index,
+        userAgent: 'test',
+        language: 'en-US',
+      });
+      t.after(() => workers.dispose());
+      return workers;
+    };
+    const a = set('a');
+    const b = set('b');
+    const init = {
+      url: 'data:text/javascript,shared',
+      type: 'classic' as const,
+      name: 's',
+      origin: new URL(PAGE).origin,
+      source:
+        'var n = 0; onconnect = function (e) { n += 1; e.ports[0].postMessage("conn-" + n); };',
+      secure: true,
+      keySecrets: [],
+      shared: true,
+      sharedOptions: 'o',
+    };
+    // each realm numbers its connections from 1, which the thread tells
+    // apart by the realm they come from
+    const connect = (workers: PageWorkers, id: number, c: number) =>
+      workers.post(id, JSON.stringify({ c, connect: true }));
+    const said = (who: string, n: number) =>
+      heard.get(who)!.some((m) => m.includes(`conn-${n}`));
+    const until = async (done: () => boolean) => {
+      while (!done()) {
+        t.signal.throwIfAborted();
+        await new Promise((resolve) => setTimeout(resolve, 5));
+      }
+    };
+    const ida = a.start(init);
+    const idb = b.start(init);
+    assert.equal(index.size, 1);
+    connect(a, ida, 1);
+    await until(() => said('a', 1));
+    connect(b, idb, 1);
+    await until(() => said('b', 2));
+    // the realm that made it goes, and the thread is still there for b
+    a.dispose();
+    assert.equal(terminate.mock.callCount(), 0);
+    connect(b, idb, 2);
+    await until(() => said('b', 3));
+    assert.deepEqual(
+      heard.get('a')!.map((m) => JSON.parse(m).c),
+      [1],
+    );
+    assert.deepEqual(
+      heard.get('b')!.map((m) => JSON.parse(m).c),
+      [1, 2],
+    );
+    // and goes with the last realm connected to it
+    b.dispose();
+    assert.equal(terminate.mock.callCount(), 1);
+    assert.equal(index.size, 0);
+    // and two opaque origins are not one: each sandbox has a thread of its
+    // own, which the other's realm cannot reach by naming its script
+    const c = set('c');
+    const d = set('d');
+    const idc = c.start({ ...init, origin: 'null' });
+    const idd = d.start({ ...init, origin: 'null' });
+    assert.equal(index.size, 0);
+    connect(c, idc, 1);
+    connect(d, idd, 1);
+    await until(() => said('c', 1) && said('d', 1));
+    assert.ok(!said('d', 2), heard.get('d')!.join('\n'));
+  },
+);
+
 test('a shared worker is one thread for a script and a name, which each SharedWorker connects to through a port of its own', async () => {
   const doc = await hosted(
     '<p id="out"></p><script>' +
@@ -3716,6 +3997,42 @@ test('navigator.platform is the one the user agent names, in a worker as on the 
   );
 });
 
+test("a navigator's members are its interface's, read and not written, on the page, in a frame's window and in a worker", async () => {
+  // WPT's navigator/007 and 008.worker: as own data properties, an
+  // assignment changed what every script read after it
+  const probe =
+    'var was = navigator.userAgent; navigator.userAgent = "x"; navigator.onLine = 7;' +
+    'var threw = (function () { "use strict"; try { navigator.language = "x"; return "no"; } catch (e) { return e.name; } })();' +
+    // the interface's prototype is the window's Navigator's, or what a
+    // WorkerNavigator inherits from
+    'var proto = Object.getPrototypeOf(navigator);' +
+    'while (proto && !Object.prototype.hasOwnProperty.call(proto, "userAgent")) proto = Object.getPrototypeOf(proto);' +
+    'var illegal = (function () { try { return proto.userAgent; } catch (e) { return e.name; } })();' +
+    'var report = [navigator.userAgent === was, navigator.onLine, threw, Object.keys(navigator).length,' +
+    '  !!proto, illegal, typeof navigator.javaEnabled].join(" ");';
+  const doc = await hosted(
+    '<p id="out"></p><iframe id="f"></iframe><script>' +
+      probe +
+      'var got = ["page " + report];' +
+      'var fw = document.getElementById("f").contentWindow;' +
+      'fw.navigator.platform = "y";' +
+      'got.push("frame " + (fw.navigator.platform === navigator.platform) + " " + Object.keys(fw.navigator).length);' +
+      `var w = new Worker(URL.createObjectURL(new Blob([${JSON.stringify(`${probe} postMessage(report);`)}], { type: "application/javascript" })));` +
+      'w.onmessage = function (e) { got.push("worker " + e.data);' +
+      '  document.getElementById("out").textContent = got.join("|"); };' +
+      '</script>',
+  );
+  assert.deepEqual(
+    (await settled(doc, 'out', (t) => t !== '', 15000)).split('|'),
+    [
+      'page true true TypeError 0 true TypeError function',
+      'frame true 0',
+      'worker true true TypeError 0 true TypeError function',
+    ],
+    doc.logs.join('\n'),
+  );
+});
+
 test('a worker’s global has its own interfaces: a WorkerLocation, a WorkerNavigator, and a self no script replaces', async () => {
   const src =
     'var r = [location instanceof WorkerLocation, String(location) === location.href,' +
@@ -3845,6 +4162,119 @@ test('a worker starts a worker of its own, which posts to it and is terminated b
   );
 });
 
+test('a dedicated and a shared worker’s global say which they are as a string, and the window’s still says Window', async () => {
+  const dedicated = 'postMessage(String(globalThis));';
+  const shared =
+    'onconnect = function (e) { e.ports[0].postMessage(Object.prototype.toString.call(self)); };';
+  const doc = await hosted(
+    '<p id="out"></p><script>' +
+      'var got = [String(globalThis)];' +
+      'function heard(t) { got.push(t); if (got.length === 3) document.getElementById("out").textContent = got.join("|"); }' +
+      `var w = new Worker(URL.createObjectURL(new Blob([${JSON.stringify(dedicated)}], { type: "application/javascript" })));` +
+      'w.onmessage = function (e) { heard(e.data); };' +
+      `var s = new SharedWorker(URL.createObjectURL(new Blob([${JSON.stringify(shared)}], { type: "application/javascript" })));` +
+      's.port.onmessage = function (e) { heard(e.data); };' +
+      '</script>',
+  );
+  const out = (await settled(doc, 'out', (t) => t !== '', 20000)).split('|');
+  assert.equal(out[0], '[object Window]', doc.logs.join('\n'));
+  assert.deepEqual(out.slice(1).sort(), [
+    '[object DedicatedWorkerGlobalScope]',
+    '[object SharedWorkerGlobalScope]',
+  ]);
+});
+
+test('a worker’s global inherits from its own interface and WorkerGlobalScope’s, and has none of a window’s members', async () => {
+  // WPT's unexpected-self-properties, unexpected-global-properties,
+  // multiple-workers/001 and name-property: a shared worker's global has no
+  // onmessage, which 001.js reads to tell which worker it is in
+  const probe =
+    'var names = ["onmessage", "onload", "onclick", "onerror", "innerWidth", "screen", "DOMParser", "Image", "getSelection", "length", "event"];' +
+    'var chain = []; for (var o = Object.getPrototypeOf(self); o; o = Object.getPrototypeOf(o)) chain.push(o.constructor && o.constructor.name);' +
+    'var named = Object.getOwnPropertyDescriptor(self, "name");' +
+    'var report = [names.filter(function (n) { return n in self; }).join(","), chain.join(">"), self.constructor.name, named.enumerable, self instanceof WorkerGlobalScope].join("|");';
+  const dedicated = `${probe} postMessage(report);`;
+  const shared = `${probe} onconnect = function (e) { e.ports[0].postMessage(report); };`;
+  const doc = await hosted(
+    '<p id="out"></p><script>' +
+      'var got = [];' +
+      'function heard(t) { got.push(t); if (got.length === 2) document.getElementById("out").textContent = got.sort().join("\\n"); }' +
+      `var w = new Worker(URL.createObjectURL(new Blob([${JSON.stringify(dedicated)}], { type: "application/javascript" })));` +
+      'w.onmessage = function (e) { heard("dedicated " + e.data); };' +
+      `var s = new SharedWorker(URL.createObjectURL(new Blob([${JSON.stringify(shared)}], { type: "application/javascript" })));` +
+      's.port.onmessage = function (e) { heard("shared " + e.data); };' +
+      '</script>',
+  );
+  assert.deepEqual(
+    (await settled(doc, 'out', (t) => t !== '', 20000)).split('\n'),
+    [
+      'dedicated onmessage,onerror|DedicatedWorkerGlobalScope>WorkerGlobalScope>EventTarget>Object|DedicatedWorkerGlobalScope|true|true',
+      'shared onerror|SharedWorkerGlobalScope>WorkerGlobalScope>EventTarget>Object|SharedWorkerGlobalScope|true|true',
+    ],
+    doc.logs.join('\n'),
+  );
+});
+
+test("a worker reads a blob URL its page made, by fetch, XHR and importScripts, and a data: URL's worker, of no origin, reads none", async () => {
+  // WPT's SharedWorker_blobUrl and dedicated-worker-blob-url: the blob URL
+  // store is the agent's, and a worker had only its own realm's
+  const reader =
+    'onmessage = function (e) { var r = [];' +
+    '  var x = new XMLHttpRequest(); x.open("GET", e.data.text, false); x.send(); r.push(x.responseText);' +
+    '  importScripts(e.data.script); r.push(self.got);' +
+    '  try { importScripts(e.data.gone); r.push("ran"); } catch (err) { r.push(err.name); }' +
+    '  fetch(e.data.text).then(function (res) { return res.text(); }).then(function (text) {' +
+    '    r.push(text); postMessage(r.join(",")); }); };';
+  // the control: a data: URL's worker is of an opaque origin, which is no
+  // other's, and reads nothing of the page's
+  const opaque =
+    'onmessage = function (e) { fetch(e.data.text).then(function () { postMessage("read"); },' +
+    '  function (err) { postMessage(err.name); }); };';
+  const doc = await hosted(
+    '<p id="out"></p><script>' +
+      'var urls = { text: URL.createObjectURL(new Blob(["from the page"], { type: "text/plain" })),' +
+      '  script: URL.createObjectURL(new Blob(["self.got = \\"imported\\";"], { type: "text/javascript" })),' +
+      '  gone: URL.createObjectURL(new Blob(["self.got = \\"gone\\";"], { type: "text/javascript" })) };' +
+      'URL.revokeObjectURL(urls.gone);' +
+      'var got = [];' +
+      'function heard(t) { got.push(t); if (got.length === 2) document.getElementById("out").textContent = got.sort().join("|"); }' +
+      `var w = new Worker(URL.createObjectURL(new Blob([${JSON.stringify(reader)}], { type: "application/javascript" })));` +
+      'w.onmessage = function (e) { heard("same " + e.data); }; w.postMessage(urls);' +
+      `var d = new Worker("data:text/javascript," + encodeURIComponent(${JSON.stringify(opaque)}));` +
+      'd.onmessage = function (e) { heard("opaque " + e.data); }; d.postMessage(urls);' +
+      '</script>',
+  );
+  assert.equal(
+    await settled(doc, 'out', (t) => t !== '', 20000),
+    'opaque TypeError|same from the page,imported,NetworkError,from the page',
+    doc.logs.join('\n'),
+  );
+});
+
+test("importScripts parses every URL before it runs any, resolving its own blob URLs then, and holds a data: URL's script to a JavaScript type", async () => {
+  // WPT's importScripts/002 and blob-url.worker, and importscripts_mime_local
+  const src =
+    'var r = [];' +
+    'var run = URL.createObjectURL(new Blob(["self.n = (self.n || 0) + 1;"], { type: "text/javascript" }));' +
+    'var revoke = URL.createObjectURL(new Blob(["URL.revokeObjectURL(" + JSON.stringify(run) + ");"], { type: "text/javascript" }));' +
+    'importScripts(revoke, run); r.push(self.n);' +
+    'try { importScripts("data:text/javascript,self.n=10", "http://foo bar"); } catch (e) { r.push(e.name + " " + self.n); }' +
+    'try { importScripts("data:text/plain,self.n=20"); } catch (e) { r.push(e.name + " " + self.n); }' +
+    'importScripts("data:text/javascript,self.n=30"); r.push(self.n);' +
+    'postMessage(r.join(","));';
+  const doc = await hosted(
+    '<p id="out"></p><script>' +
+      `var w = new Worker(URL.createObjectURL(new Blob([${JSON.stringify(src)}], { type: "application/javascript" })));` +
+      'w.onmessage = function (e) { document.getElementById("out").textContent = e.data; };' +
+      '</script>',
+  );
+  assert.equal(
+    await settled(doc, 'out', (t) => t !== '', 20000),
+    '1,SyntaxError 1,NetworkError 1,30',
+    doc.logs.join('\n'),
+  );
+});
+
 test('a worker is at the URL its script came from after a redirect, with the fragment it was asked for', async () => {
   const doc = await hosted(
     '<p id="out"></p><script>' +
@@ -3870,6 +4300,45 @@ test('a worker is at the URL its script came from after a redirect, with the fra
     await settled(doc, 'out', (t) => t !== '', 15000),
     'https://example.test/dir/gamma/w.js?q#frag #frag /dir/gamma/x.js',
     doc.logs.join('\n'),
+  );
+});
+
+test("a worker's script is resolved against the document's base URL, a <base href> among it, and a SharedWorker's the same", async () => {
+  // WPT's constructors/Worker/use-base-url: it was resolved against the
+  // document's address, and fetched from where nothing was
+  const asked: string[] = [];
+  const doc = await hosted(
+    '<base href="/based/"><p id="out"></p><script>' +
+      'var got = []; function heard(t) { got.push(t); if (got.length === 2) document.getElementById("out").textContent = got.sort().join("|"); }' +
+      'new Worker("w.js").onmessage = function (e) { heard("dedicated " + e.data); };' +
+      'new SharedWorker("s.js").port.onmessage = function (e) { heard("shared " + e.data); };' +
+      '</script>',
+    {
+      answer: (request) => {
+        asked.push(new URL(request.url).pathname);
+        const name = request.url.slice(request.url.lastIndexOf('/') + 1);
+        const body =
+          name === 'w.js'
+            ? 'postMessage(location.pathname);'
+            : name === 's.js'
+              ? 'onconnect = function (e) { e.ports[0].postMessage(location.pathname); };'
+              : null;
+        if (body === null) return null;
+        return {
+          url: request.url,
+          status: 200,
+          statusText: 'OK',
+          redirected: false,
+          headers: [['content-type', 'text/javascript']],
+          body,
+        };
+      },
+    },
+  );
+  assert.equal(
+    await settled(doc, 'out', (t) => t !== '', 15000),
+    'dedicated /based/w.js|shared /based/s.js',
+    `${asked.join(' ')}\n${doc.logs.join('\n')}`,
   );
 });
 
@@ -5127,6 +5596,184 @@ test("scheduler.postTask runs each task in a turn of its own, by priority, and a
   });
 });
 
+test('scheduler.yield() continues at the priority of the task it descends from, through the promises between, and ahead of the timers due after it', async () => {
+  // WPT's scheduler/tentative/yield/: the scheduling state rides each promise
+  // reaction from where it was made (HostMakeJobCallback), which a page's
+  // `await` reaches and no script can, so the host's store carries it
+  const doc = await hosted(
+    `<p id=out></p>
+     <script>
+       const results = {};
+       const race = (ids) => {
+         const task = scheduler.postTask(() => ids.push('task'), {
+           priority: 'user-visible',
+         });
+         return scheduler.yield().then(() => {
+           ids.push('continuation');
+           return task;
+         });
+       };
+       const inherited = async (name, body) => {
+         const ids = [];
+         await scheduler.postTask(() => body(ids), { priority: 'background' });
+         results[name] = ids.join();
+       };
+       (async () => {
+         await inherited('direct', (ids) => race(ids));
+         await inherited('pending', async (ids) => {
+           await new Promise((r) => setTimeout(r));
+           await race(ids);
+         });
+         await inherited('settled', async (ids) => {
+           await null;
+           await race(ids);
+         });
+         await inherited('thenable', async (ids) => {
+           await { then(r) { r(); } };
+           await race(ids);
+         });
+         // a timer a task sets is a task of its own, with no state
+         await inherited('timer', (ids) =>
+           new Promise((done) => setTimeout(() => race(ids).then(done))),
+         );
+         const posted = [];
+         await Promise.all([
+           scheduler.postTask(async () => {
+             posted.push('y0');
+             for (let i = 1; i < 4; i++) {
+               await scheduler.yield();
+               posted.push('y' + i);
+             }
+           }, { priority: 'user-blocking' }),
+           scheduler.postTask(() => posted.push('ub1'), { priority: 'user-blocking' }),
+           scheduler.postTask(() => posted.push('uv1')),
+         ]);
+         results.posted = posted.join();
+         const timed = [];
+         await Promise.all([
+           new Promise((done) => setTimeout(async () => {
+             timed.push('t1');
+             for (let i = 1; i < 4; i++) {
+               await scheduler.yield();
+               timed.push('y' + i);
+             }
+             done();
+           })),
+           new Promise((done) => setTimeout(() => { timed.push('t2'); done(); })),
+           new Promise((done) => setTimeout(() => { timed.push('t3'); done(); })),
+         ]);
+         results.timed = timed.join();
+         const idle = [];
+         await new Promise((done) => requestIdleCallback(async () => {
+           idle.push('i1');
+           const subtasks = [
+             scheduler.postTask(() => idle.push('uv1')),
+             scheduler.postTask(() => idle.push('bg1'), { priority: 'background' }),
+             new Promise((r) => requestIdleCallback(() => { idle.push('i2'); r(); })),
+           ];
+           for (let i = 1; i < 3; i++) {
+             await scheduler.yield();
+             idle.push('y' + i);
+           }
+           await Promise.all(subtasks);
+           done();
+         }));
+         results.idle = idle.join();
+         document.getElementById('out').textContent = JSON.stringify(results);
+       })();
+     </script>`,
+  );
+  await waitFor(() => assert.notEqual(doc.text('out'), ''), { timeout: 4000 });
+  assert.deepEqual(JSON.parse(doc.text('out')), {
+    direct: 'task,continuation',
+    pending: 'task,continuation',
+    settled: 'task,continuation',
+    thenable: 'task,continuation',
+    timer: 'continuation,task',
+    posted: 'y0,y1,y2,y3,ub1,uv1',
+    timed: 't1,y1,y2,y3,t2,t3',
+    idle: 'i1,uv1,y1,y2,bg1,i2',
+  });
+});
+
+test("a frame's window has a scheduler of its own, which runs nothing once the frame is gone, and a signal follows its priority's source", async () => {
+  const doc = await hosted(
+    `<p id=out></p>
+     <script>
+       onload = async () => {
+         const frame = document.body.appendChild(document.createElement('iframe'));
+         const theirs = frame.contentWindow.scheduler;
+         const ran = [];
+         theirs.postTask(() => ran.push('task'));
+         theirs.yield().then(() => ran.push('continuation'));
+         frame.remove();
+         // the page's own of the same priority come after the frame's
+         await scheduler.postTask(() => {});
+         await scheduler.yield();
+         const after = await theirs.yield().then(
+           () => 'resolved',
+           (e) => e.name,
+         );
+         const controller = new TaskController();
+         const heard = [];
+         const first = [0, 1].map((n) => {
+           const signal = TaskSignal.any([], { priority: controller.signal });
+           signal.onprioritychange = () => heard.push(n);
+           return signal;
+         });
+         for (const [n, from] of first.entries()) {
+           TaskSignal.any([], { priority: from }).onprioritychange = () =>
+             heard.push(n + 2);
+         }
+         controller.setPriority('background');
+         document.getElementById('out').textContent = JSON.stringify({
+           own: theirs !== scheduler && theirs instanceof Scheduler,
+           ran,
+           after,
+           heard,
+         });
+       };
+     </script>`,
+  );
+  await waitFor(() => assert.notEqual(doc.text('out'), ''));
+  assert.deepEqual(JSON.parse(doc.text('out')), {
+    own: true,
+    ran: [],
+    after: 'NotSupportedError',
+    heard: [0, 1, 2, 3],
+  });
+});
+
+test("scheduler.postTask takes a signal another of the page's realms made, and a yield in a frame's realm inherits nothing of the page's task", async () => {
+  const { text, logs } = await hostedFrames(
+    '<iframe id="f" srcdoc="<script>' +
+      'window.signal = new TaskController().signal;' +
+      'window.task = async function () { await scheduler.yield(); return &quot;inner&quot;; };' +
+      '</script>"></iframe>' +
+      '<p id="out"></p><script>' +
+      'document.getElementById("f").onload = async function () {' +
+      '  var w = this.contentWindow, r = [];' +
+      '  await scheduler.postTask(function () { r.push("ran"); }, { signal: w.signal });' +
+      '  var results = [];' +
+      '  var a = scheduler.postTask(w.task, { priority: "user-blocking" }).then(function (v) { results.push(v); });' +
+      '  var b = scheduler.postTask(function () { return "outer"; }, { priority: "user-blocking" }).then(function (v) { results.push(v); });' +
+      '  await Promise.all([a, b]);' +
+      '  r.push(results.join());' +
+      '  document.getElementById("out").textContent = r.join("|");' +
+      '};' +
+      '</script>',
+    {},
+  );
+  assert.equal(
+    await until(
+      () => text('page', 'out'),
+      (t) => t !== '',
+    ),
+    'ran|outer,inner',
+    logs.join('\n'),
+  );
+});
+
 test('navigator.permissions answers what a browser answers before it has asked, and refuses a name it does not know', async () => {
   const doc = await hosted(
     `<p id=out></p>
@@ -5613,6 +6260,196 @@ test('a BroadcastChannel reaches the other channels of its name, a frame among t
   });
 });
 
+test("what a frame window's MessageChannel and BroadcastChannel make is the frame's document's: it works while the frame shows it, and posts and hears nothing once the frame is taken out", async () => {
+  // WPT's message-channels/detached-iframe, broadcastchannel/detached-iframe
+  // and multi-globals/messageport-current: the page's own constructors,
+  // shared with the frame's window, made ports and channels of the page
+  const doc = await hosted(
+    // made once the frame shows its srcdoc document: on the initial
+    // about:blank before it, they would stop as the srcdoc document came in
+    '<iframe id="f" srcdoc="<p>frame"></iframe><p id="out"></p><script>' +
+      'var f = document.getElementById("f");' +
+      'function shown() { return f.contentDocument && f.contentDocument.body && f.contentDocument.body.textContent === "frame"; }' +
+      '(function wait() { if (shown()) start(); else setTimeout(wait, 10); })();' +
+      'function start() {' +
+      '  var FM = f.contentWindow.MessageChannel, FB = f.contentWindow.BroadcastChannel;' +
+      '  var heard = [];' +
+      '  var live = new FM();' +
+      '  live.port2.onmessage = function (e) { heard.push("port " + e.data); step(); };' +
+      '  var fb = new FB("n"), pb = new BroadcastChannel("n");' +
+      '  fb.onmessage = function (e) { heard.push("frame heard " + e.data); };' +
+      '  pb.onmessage = function (e) { heard.push("page heard " + e.data); step(); };' +
+      '  live.port1.postMessage("attached");' +
+      '  fb.postMessage("attached");' +
+      '  var waiting = 2;' +
+      '  function step() {' +
+      '    if (--waiting) return;' +
+      '    f.remove();' +
+      '    live.port1.postMessage("after");' +
+      '    var made = new FM();' +
+      '    made.port2.onmessage = function (e) { heard.push("made " + e.data); };' +
+      '    made.port1.postMessage("after");' +
+      '    fb.postMessage("after");' +
+      '    pb.postMessage("after");' +
+      // what was posted above would have come ahead of these
+      '    var ctl = new MessageChannel(), pc = new BroadcastChannel("n"), ends = 2;' +
+      '    function end() { if (!--ends) document.getElementById("out").textContent = heard.join("|"); }' +
+      '    ctl.port2.onmessage = end;' +
+      '    pb.onmessage = function (e) { heard.push("page heard " + e.data); end(); };' +
+      '    ctl.port1.postMessage("end");' +
+      '    pc.postMessage("end");' +
+      '  }' +
+      '};' +
+      '</script>',
+  );
+  assert.equal(
+    await settled(doc, 'out', (t) => t !== '', 15000),
+    'port attached|page heard attached|page heard end',
+    doc.logs.join('\n'),
+  );
+});
+
+test("a worker's BroadcastChannels are its page's: each hears what the other posts, a worker that closed posts nothing, and another name and an opaque origin hear neither", async () => {
+  // a worker's thread had channels of its own, so a page and its worker
+  // never heard each other
+  const doc = await hosted(
+    '<p id="out"></p><script>' +
+      'var code = function (name) {' +
+      '  var c = new BroadcastChannel("x");' +
+      '  c.onmessage = function (e) {' +
+      '    if (e.data === "close") { close(); c.postMessage(name + " after close"); postMessage("closed"); return; }' +
+      '    c.postMessage(name + " echo " + e.data + " " + e.origin);' +
+      '  };' +
+      '  postMessage("ready");' +
+      '};' +
+      'function start(name) { return new Worker(URL.createObjectURL(new Blob(["(" + code + ")(" + JSON.stringify(name) + ")"], { type: "application/javascript" }))); }' +
+      'var heard = [];' +
+      'var c = new BroadcastChannel("x");' +
+      'var y = new BroadcastChannel("y");' +
+      'y.onmessage = function () { heard.push("y heard"); };' +
+      // the escape: a data: worker's origin is opaque, so its channel of
+      // the same name is none of the page's, either way
+      'var opaque = new Worker("data:application/javascript," + encodeURIComponent(' +
+      "  \"var c = new BroadcastChannel('x'); c.onmessage = function (e) { postMessage('opaque heard ' + e.data); };\" +" +
+      "  \"c.postMessage('opaque post'); postMessage('ready');\"));" +
+      'var first;' +
+      'opaque.onmessage = function (e) {' +
+      '  if (e.data !== "ready") { heard.push(e.data); return; }' +
+      '  first = start("first");' +
+      '  first.onmessage = heardFirst;' +
+      '};' +
+      'function heardFirst(e) {' +
+      '  if (e.data === "ready") c.postMessage("hi");' +
+      // what the first posted after it closed would have come before what
+      // a worker started after it posts
+      '  if (e.data === "closed") start("second").onmessage = function (e) { if (e.data === "ready") c.postMessage("hi"); };' +
+      '}' +
+      'c.onmessage = function (e) {' +
+      '  heard.push(e.data);' +
+      '  if (e.data.indexOf("first echo") === 0) c.postMessage("close");' +
+      '  if (e.data.indexOf("second echo") === 0) document.getElementById("out").textContent = heard.join("|");' +
+      '};' +
+      '</script>',
+  );
+  assert.equal(
+    await settled(doc, 'out', (t) => t !== '', 15000),
+    'first echo hi https://example.test|second echo hi https://example.test',
+    doc.logs.join('\n'),
+  );
+});
+
+test("an opaque worker's channels are told apart in the page process by the worker, never by a token its thread made: two opaque workers, and an opaque realm here with their token, hear none of each other, and a worker of a tuple origin is heard", async (t) => {
+  // every thread loads its own host.ts, whose tokens start again at h1, so
+  // an opaque worker's channel keyed by its thread's token was every other
+  // opaque worker's, and an opaque realm's of this process whose token was
+  // h1: two opaque origins on one channel
+  const ready = new Set<number>();
+  const said = new Set<number>();
+  const reports = new Map<number, string>();
+  const workers = new PageWorkers({
+    fetch: async () => {
+      throw new Error('no network');
+    },
+    log: () => {},
+    error: () => {},
+    letGo: () => {},
+    message: (id, data) => {
+      const text = JSON.parse(data) as string;
+      if (text === 'ready') ready.add(id);
+      else if (text === 'said') said.add(id);
+      else if (text.startsWith('report:')) reports.set(id, text.slice(7));
+    },
+    userAgent: 'test',
+    language: 'en-US',
+  });
+  t.after(() => workers.dispose());
+  // each worker has two channels named x, and the second keeps what it hears
+  // until its own worker's probe, which came the way anything posted before
+  // it did
+  const source =
+    "var a = new BroadcastChannel('x'), b = new BroadcastChannel('x'), heard = [];" +
+    "b.onmessage = function (e) { if (e.data === 'probe') postMessage('report:' + heard.join(',')); else heard.push(e.data); };" +
+    "onmessage = function (e) { if (e.data === 'probe') { a.postMessage('probe'); return; } a.postMessage('from ' + self.name); postMessage('said'); };" +
+    "postMessage('ready');";
+  const start = (name: string, url: string, origin: string) =>
+    workers.start({
+      url,
+      type: 'classic',
+      name,
+      origin,
+      source,
+      secure: true,
+      keySecrets: [],
+    });
+  const opaqueA = start('A', 'data:application/javascript,a', 'null');
+  const opaqueB = start('B', 'data:application/javascript,b', 'null');
+  const site = start('C', new URL('c.js', PAGE).href, new URL(PAGE).origin);
+  // what this process's realms key their channels by: an opaque one by its
+  // host's token, which a first host's is, and a tuple origin by itself
+  const heardHere: string[] = [];
+  const heardSite: string[] = [];
+  const here = { id: 1, tell: (_: number, m: string) => heardHere.push(m) };
+  const page = { id: 2, tell: (_: number, m: string) => heardSite.push(m) };
+  const siteKey = `${new URL(PAGE).origin} x`;
+  openChannel('h1 x', here);
+  openChannel(siteKey, page);
+  t.after(() => {
+    closeChannel('h1 x', here);
+    closeChannel(siteKey, page);
+  });
+  const until = async (done: () => boolean) => {
+    while (!done()) {
+      t.signal.throwIfAborted();
+      await new Promise((resolve) => setTimeout(resolve, 5));
+    }
+  };
+  const all = [opaqueA, opaqueB, site];
+  await until(() => all.every((id) => ready.has(id)));
+  for (const id of all) workers.post(id, JSON.stringify('say'));
+  postChannel('h1 x', here, '"from here"', (fn) => setTimeout(fn, 0));
+  postChannel(siteKey, page, '"from page"', (fn) => setTimeout(fn, 0));
+  await until(() => all.every((id) => said.has(id)));
+  for (const id of all) workers.post(id, JSON.stringify('probe'));
+  await until(() => all.every((id) => reports.has(id)));
+  const sorted = (list: string) => list.split(',').sort().join(',');
+  assert.deepEqual(
+    {
+      A: reports.get(opaqueA),
+      B: reports.get(opaqueB),
+      C: sorted(reports.get(site) ?? ''),
+      here: heardHere,
+      page: heardSite.map((m) => JSON.parse(m) as string),
+    },
+    {
+      A: 'from A',
+      B: 'from B',
+      C: 'from C,from page',
+      here: [],
+      page: ['from C', 'probe'],
+    },
+  );
+});
+
 test("a worker's navigator.locks are its page's: the two contend for one lock, and each reads what the other holds", async () => {
   // a worker's thread had a table of its own, so a page and its worker
   // could both hold one exclusive lock
@@ -5639,6 +6476,39 @@ test("a worker's navigator.locks are its page's: the two contend for one lock, a
   assert.equal(
     await settled(doc, 'out', (t) => t !== '', 15000),
     'try:null|held:w|released|got:exclusive',
+    doc.logs.join('\n'),
+  );
+});
+
+test("navigator.locks is an accessor of the navigator's interface, each navigator's own LockManager, and a removed frame's refuses before it reads a name", async () => {
+  // WPT's web-locks/secure-context and idlharness: `locks` was the
+  // navigator's own property; and non-fully-active, where a removed
+  // frame's lock manager granted what it was asked
+  const doc = await hosted(
+    '<p id="out"></p><script>' +
+      'onload = function () {' +
+      '  var r = [], d = Object.getOwnPropertyDescriptor(Navigator.prototype, "locks");' +
+      '  r.push(Object.prototype.hasOwnProperty.call(navigator, "locks"), typeof d.get, d.enumerable);' +
+      '  r.push(["request", "query"].map(function (k) { return Object.getOwnPropertyDescriptor(LockManager.prototype, k).enumerable; }).join());' +
+      '  r.push(navigator.locks === navigator.locks, navigator.locks instanceof LockManager);' +
+      '  try { d.get.call({}); r.push("read"); } catch (e) { r.push(e.name); }' +
+      '  var f = document.body.appendChild(document.createElement("iframe"));' +
+      '  var locks = f.contentWindow.navigator.locks;' +
+      '  r.push(locks !== navigator.locks);' +
+      '  f.remove();' +
+      '  function said(p) { return p.then(function () { return "ran"; }, function (e) { return e.name; }); }' +
+      '  Promise.all([' +
+      '    said(locks.request("foo", function () {})),' +
+      '    said(locks.request("-", function () {})),' +
+      '    said(locks.query()),' +
+      '    navigator.locks.query().then(function (q) { return typeof q.held; })' +
+      '  ]).then(function (a) { r.push(a.join()); document.getElementById("out").textContent = r.join("|"); });' +
+      '};' +
+      '</script>',
+  );
+  assert.equal(
+    await settled(doc, 'out', (t) => t !== ''),
+    'false|function|true|true,true|true|true|TypeError|true|InvalidStateError,InvalidStateError,InvalidStateError,object',
     doc.logs.join('\n'),
   );
 });
@@ -7458,6 +8328,56 @@ test('a port crosses to a worker and back, and talks across the thread', async (
   );
 });
 
+test("a blob's parts are taken one at a time and converted as they are, before its options, and a slice's edges are clamped long longs", async () => {
+  // WPT's FileAPI/blob/Blob-constructor*, Blob-slice
+  const doc = await hosted(
+    '<select id="s"><option>o</option></select><p id="out"></p><script>' +
+      'var r = [], seen = [];' +
+      // what the iterator hands is converted before the next is asked for,
+      // and a part that empties the list ends it
+      'var parts = ["a", { toString: function () { parts.pop(); return "b"; } }, "c"];' +
+      'r.push(new Blob(parts).size);' +
+      // the options are read after every part
+      'try { new Blob([{ toString: function () { throw new Error("part"); } }], { get type() { seen.push("type"); return ""; } }); }' +
+      'catch (e) { r.push(e.message, seen.length); }' +
+      // a buffer sent elsewhere is no bytes, and is no throw
+      'var buffer = new ArrayBuffer(4), view = new Uint8Array(buffer);' +
+      'structuredClone(buffer, { transfer: [buffer] });' +
+      'r.push(new Blob([buffer, view]).size);' +
+      // a select is iterated by its options, as an indexed getter is
+      'r.push(new Blob(document.getElementById("s")).size);' +
+      // [Clamp] rounds to the nearest, an even one at a half
+      'var abcd = new Blob(["abcd"]);' +
+      'r.push(abcd.slice(1.5).size, abcd.slice(2.5).size, abcd.slice(0, 0.5).size, abcd.slice(-1.5).size);' +
+      'r.push(File.length);' +
+      'document.getElementById("out").textContent = r.join("|");' +
+      '</script>',
+  );
+  const text = await settled(doc, 'out', (t) => t !== '');
+  // a transfer detaches through the runtime's own `ArrayBuffer.prototype.
+  // transfer()`, which Node 20 has none of, and there the buffer is kept
+  // (`giveUp`), its four bytes and its view's
+  const detaches =
+    typeof (ArrayBuffer.prototype as { transfer?: unknown }).transfer ===
+    'function';
+  assert.equal(
+    text,
+    [
+      '2',
+      'part',
+      '0',
+      detaches ? '0' : '8',
+      String('[object HTMLOptionElement]'.length),
+      '2',
+      '2',
+      '0',
+      '2',
+      '2',
+    ].join('|'),
+    doc.logs.join('\n'),
+  );
+});
+
 test('blobs, files, form data and the media a page reads at rest', async () => {
   const doc = await hosted(
     '<form id="f"><input name="a" value="1"><input type="checkbox" name="b" checked>' +
@@ -8977,6 +9897,227 @@ test('a canvas has a WebGL context of either version, which keeps what a page se
   );
 });
 
+test("a WebGL context reads back each vertex attribute as it was set, its array the bound vertex array's, and its drawing buffer's bits as it was asked to make it", async () => {
+  // WPT's webgl/vertexAttrib-keeps-array-type and webgl2-drawing-buffer-bits
+  const doc = await hosted(
+    '<p id="out"></p><script>' +
+      'var r = []; var gl = document.createElement("canvas").getContext("webgl2", { alpha: false, stencil: true });' +
+      'var at = function (i, p) { var v = gl.getVertexAttrib(i, p); return ArrayBuffer.isView(v) ? v.constructor.name + ":" + Array.from(v).join(",") : v; };' +
+      'r.push(at(0, gl.VERTEX_ATTRIB_ARRAY_TYPE), at(0, gl.VERTEX_ATTRIB_ARRAY_SIZE), at(0, gl.VERTEX_ATTRIB_ARRAY_ENABLED), at(0, gl.CURRENT_VERTEX_ATTRIB));' +
+      'var buf = gl.createBuffer(); gl.bindBuffer(gl.ARRAY_BUFFER, buf);' +
+      'gl.vertexAttribPointer(0, 3, gl.UNSIGNED_BYTE, true, 8, 4); gl.enableVertexAttribArray(0);' +
+      // a current value set leaves the array as it was
+      'gl.vertexAttrib4f(0, 1, 2, 3, 4);' +
+      'r.push(at(0, gl.VERTEX_ATTRIB_ARRAY_TYPE), at(0, gl.VERTEX_ATTRIB_ARRAY_SIZE), at(0, gl.VERTEX_ATTRIB_ARRAY_NORMALIZED),' +
+      '  at(0, gl.VERTEX_ATTRIB_ARRAY_STRIDE), at(0, gl.VERTEX_ATTRIB_ARRAY_ENABLED), at(0, gl.VERTEX_ATTRIB_ARRAY_BUFFER_BINDING) === buf,' +
+      '  gl.getVertexAttribOffset(0, gl.VERTEX_ATTRIB_ARRAY_POINTER), at(0, gl.CURRENT_VERTEX_ATTRIB));' +
+      'gl.vertexAttrib2fv(1, [5, 6]); gl.vertexAttribI4ui(2, 7, 8, 9, 10);' +
+      'r.push(at(1, gl.CURRENT_VERTEX_ATTRIB), at(2, gl.CURRENT_VERTEX_ATTRIB));' +
+      'gl.vertexAttribIPointer(3, 2, gl.INT, 0, 0); gl.vertexAttribDivisor(3, 2);' +
+      'r.push(at(3, gl.VERTEX_ATTRIB_ARRAY_INTEGER), at(3, gl.VERTEX_ATTRIB_ARRAY_DIVISOR));' +
+      // a vertex array of its own has arrays of its own, and the current value is the context's
+      'var vao = gl.createVertexArray(); gl.bindVertexArray(vao);' +
+      'r.push(at(0, gl.VERTEX_ATTRIB_ARRAY_TYPE), at(0, gl.VERTEX_ATTRIB_ARRAY_ENABLED), at(0, gl.CURRENT_VERTEX_ATTRIB));' +
+      'gl.bindVertexArray(null); r.push(at(0, gl.VERTEX_ATTRIB_ARRAY_TYPE));' +
+      'r.push(gl.getParameter(gl.ALPHA_BITS), gl.getParameter(gl.DEPTH_BITS), gl.getParameter(gl.STENCIL_BITS));' +
+      'var none = document.createElement("canvas").getContext("webgl", { depth: false });' +
+      'r.push(none.getParameter(none.ALPHA_BITS), none.getParameter(none.DEPTH_BITS), none.getParameter(none.STENCIL_BITS));' +
+      "document.getElementById('out').textContent = r.join('|');" +
+      '</script>',
+  );
+  assert.equal(
+    doc.text('out'),
+    [
+      5126,
+      4,
+      false,
+      'Float32Array:0,0,0,1',
+      5121,
+      3,
+      true,
+      8,
+      true,
+      true,
+      4,
+      'Float32Array:1,2,3,4',
+      'Float32Array:5,6,0,1',
+      'Uint32Array:7,8,9,10',
+      true,
+      2,
+      5126,
+      false,
+      'Float32Array:1,2,3,4',
+      5121,
+      0,
+      24,
+      8,
+      8,
+      0,
+      0,
+    ].join('|'),
+  );
+});
+
+test('texImage2D and texSubImage2D take a TexImageSource and nothing that only looks like one, as Web IDL resolves their overloads', async () => {
+  // WPT's webgl/texImage2D and texSubImage2D: a window, or an object with
+  // the members an ImageData has, is a TypeError, not an upload of nothing
+  const doc = await hosted(
+    '<p id="out"></p><script>' +
+      'var r = []; var t = function (f) { try { f(); return "ok"; } catch (e) { return e.name; } };' +
+      'var fake = { get width() { throw 7; }, get height() { throw 7; }, data: new Uint8ClampedArray(10) };' +
+      'var one = document.createElement("canvas").getContext("webgl");' +
+      'var two = document.createElement("canvas").getContext("webgl2");' +
+      'var canvas = document.createElement("canvas");' +
+      '[one, two].forEach(function (gl) {' +
+      '  r.push(t(function () { gl.texImage2D(0, 0, 0, 0, 0, window); }),' +
+      '    t(function () { gl.texImage2D(0, 0, 0, 0, 0, fake); }),' +
+      '    t(function () { gl.texSubImage2D(0, 0, 0, 0, 0, 0, window); }),' +
+      '    t(function () { gl.texSubImage2D(0, 0, 0, 0, 0, 0, fake); }),' +
+      '    t(function () { gl.texImage2D(0, 0, 0, 0, 0, new ImageData(1, 1)); }),' +
+      '    t(function () { gl.texImage2D(0, 0, 0, 0, 0, canvas); }),' +
+      '    t(function () { gl.texImage2D(0, 0, 0, 1, 1, 0, 0, 0, null); }),' +
+      '    t(function () { gl.texImage2D(0, 0, 0, 1, 1, 0, 0, 0, new Uint8Array(4)); }),' +
+      '    t(function () { gl.texImage2D(0, 0, 0, 1, 1, 0, 0, 0, canvas); }),' +
+      '    t(function () { gl.texImage2D(0, 0, 0, 1, 1, 0, 0, 0, {}); }));' +
+      '});' +
+      "document.getElementById('out').textContent = r.join('|');" +
+      '</script>',
+  );
+  // a source in the long form is WebGL 2's alone
+  const each = (twoTakesSource: boolean) => [
+    'TypeError',
+    'TypeError',
+    'TypeError',
+    'TypeError',
+    'ok',
+    'ok',
+    'ok',
+    'ok',
+    twoTakesSource ? 'ok' : 'TypeError',
+    'TypeError',
+  ];
+  assert.equal(doc.text('out'), [...each(false), ...each(true)].join('|'));
+});
+
+test('a WebGL context turns down what WebGL turns down before a driver hears of it, and getError tells the first, once', async () => {
+  // WPT's webgl/compressedTexImage2D, compressedTexSubImage2D,
+  // texStorage-format-checks, texImage-half-float-type, texImage3D-size-limits,
+  // getParameter-texture-binding-webgl1 and framebuffer-without-color-attachment
+  const doc = await hosted(
+    '<p id="out"></p><script>' +
+      'var r = []; var gl = document.createElement("canvas").getContext("webgl2");' +
+      'var e = function () { return gl.getError(); };' +
+      'gl.bindTexture(gl.TEXTURE_2D, gl.createTexture());' +
+      // a compressed format no enabled extension brought, and too few arguments
+      'gl.compressedTexImage2D(gl.TEXTURE_2D, 0, 0x83F0, 4, 4, 0, new Uint8Array(8)); r.push(e(), e());' +
+      'gl.compressedTexSubImage2D(gl.TEXTURE_2D, 0, 0, 0, 4, 4, 0x83F0, new Uint8Array(8)); r.push(e());' +
+      'try { gl.compressedTexImage2D(gl.TEXTURE_2D, 0, 0x83F0, 4, 4, 0); } catch (x) { r.push(x.name); }' +
+      // storage of a format with no size, or of depth in three dimensions
+      'gl.texStorage2D(gl.TEXTURE_2D, 1, gl.RGBA, 4, 4); r.push(e());' +
+      'gl.texStorage2D(gl.TEXTURE_2D, 1, 0x83F0, 4, 4); r.push(e());' +
+      'gl.texStorage2D(gl.TEXTURE_2D, 1, gl.RGBA8, 4, 4); r.push(e());' +
+      'gl.bindTexture(gl.TEXTURE_3D, gl.createTexture());' +
+      'gl.texStorage3D(gl.TEXTURE_3D, 1, gl.DEPTH_COMPONENT16, 4, 4, 4); r.push(e());' +
+      // past a level's largest, or past the last level
+      'gl.texImage3D(gl.TEXTURE_3D, 0, gl.RGBA8, 2048, 1, 1, 0, gl.RGBA, gl.UNSIGNED_BYTE, null); r.push(e());' +
+      'gl.texImage3D(gl.TEXTURE_3D, 1, gl.RGBA8, 1025, 1, 1, 0, gl.RGBA, gl.UNSIGNED_BYTE, null); r.push(e());' +
+      'gl.texImage3D(gl.TEXTURE_3D, 12, gl.RGBA8, 1, 1, 1, 0, gl.RGBA, gl.UNSIGNED_BYTE, null); r.push(e());' +
+      'gl.bindTexture(gl.TEXTURE_2D_ARRAY, gl.createTexture());' +
+      'gl.texImage3D(gl.TEXTURE_2D_ARRAY, 0, gl.RGBA8, 1, 1, 2049, 0, gl.RGBA, gl.UNSIGNED_BYTE, null); r.push(e());' +
+      // a type of WebGL 1's extension, which WebGL 2 does not take
+      'gl.texImage2D(gl.TEXTURE_2D, 0, gl.RGBA16F, 1, 1, 0, gl.RGBA, 0x8D61, null); r.push(e());' +
+      'gl.texImage2D(gl.TEXTURE_2D, 0, gl.RGBA16F, 1, 1, 0, gl.RGBA, gl.HALF_FLOAT, null); r.push(e());' +
+      // the first error is kept until it is read
+      'gl.texImage2D(gl.TEXTURE_2D, 0, gl.RGBA, 8193, 1, 0, gl.RGBA, gl.UNSIGNED_BYTE, null);' +
+      'gl.texStorage2D(gl.TEXTURE_2D, 1, gl.RGBA, 1, 1); r.push(e(), e());' +
+      // a framebuffer with nothing to read from
+      'var fb = gl.createFramebuffer(); gl.bindFramebuffer(gl.FRAMEBUFFER, fb);' +
+      'var rb = gl.createRenderbuffer(); gl.bindRenderbuffer(gl.RENDERBUFFER, rb);' +
+      'var px = new Uint8Array(4);' +
+      'gl.framebufferRenderbuffer(gl.FRAMEBUFFER, gl.DEPTH_ATTACHMENT, gl.RENDERBUFFER, rb);' +
+      'gl.clear(gl.DEPTH_BUFFER_BIT); r.push(e());' +
+      'gl.readPixels(0, 0, 1, 1, gl.RGBA, gl.UNSIGNED_BYTE, px); r.push(e());' +
+      'gl.framebufferRenderbuffer(gl.FRAMEBUFFER, gl.COLOR_ATTACHMENT0, gl.RENDERBUFFER, rb);' +
+      'gl.readPixels(0, 0, 1, 1, gl.RGBA, gl.UNSIGNED_BYTE, px); r.push(e());' +
+      'gl.framebufferRenderbuffer(gl.FRAMEBUFFER, gl.COLOR_ATTACHMENT0, gl.RENDERBUFFER, null);' +
+      'gl.readPixels(0, 0, 1, 1, gl.RGBA, gl.UNSIGNED_BYTE, px); r.push(e());' +
+      'gl.bindFramebuffer(gl.FRAMEBUFFER, null);' +
+      'gl.readPixels(0, 0, 1, 1, gl.RGBA, gl.UNSIGNED_BYTE, px); r.push(e());' +
+      // WebGL 2's names asked of WebGL 1, and its float type, with no extension
+      'var one = document.createElement("canvas").getContext("webgl");' +
+      'r.push(one.getParameter(0x8C1D), one.getError(), one.getParameter(one.TEXTURE_BINDING_2D), one.getError());' +
+      'one.bindTexture(one.TEXTURE_2D, one.createTexture());' +
+      'one.texImage2D(one.TEXTURE_2D, 0, one.RGBA, 1, 1, 0, one.RGBA, one.FLOAT, null); r.push(one.getError());' +
+      'one.texImage2D(one.TEXTURE_2D, 0, one.RGBA, 1, 1, 0, one.RGBA, one.UNSIGNED_BYTE, null); r.push(one.getError());' +
+      "document.getElementById('out').textContent = r.join('|');" +
+      '</script>',
+  );
+  assert.equal(
+    doc.text('out'),
+    [
+      1280,
+      0,
+      1280,
+      'TypeError',
+      1280,
+      1280,
+      0,
+      1282,
+      0,
+      1281,
+      1281,
+      1281,
+      1280,
+      0,
+      1281,
+      0,
+      0,
+      1282,
+      0,
+      1282,
+      0,
+      '',
+      1280,
+      '',
+      0,
+      1280,
+      0,
+    ].join('|'),
+  );
+});
+
+test("a call WebGL turns down never reaches the host's GL, and an extension a page enabled lets it through", async () => {
+  const calls: HtmlGLCommand[] = [];
+  const webgl: HtmlWebGL = {
+    open: () => ({
+      extensions: ['WEBGL_compressed_texture_s3tc'],
+      run(commands) {
+        calls.push(...commands);
+        return commands[commands.length - 1][0] === 'getError' ? 0 : undefined;
+      },
+      resize() {},
+      present() {},
+      dispose() {},
+    }),
+  };
+  const doc = await hosted(
+    '<canvas id="c"></canvas><p id="out"></p><script>' +
+      'var r = []; var gl = document.getElementById("c").getContext("webgl2");' +
+      'gl.bindTexture(gl.TEXTURE_2D, gl.createTexture());' +
+      'gl.compressedTexImage2D(gl.TEXTURE_2D, 0, 0x83F0, 4, 4, 0, new Uint8Array(8)); r.push(gl.getError(), gl.getError());' +
+      'r.push(!!gl.getExtension("WEBGL_compressed_texture_s3tc"));' +
+      'gl.compressedTexImage2D(gl.TEXTURE_2D, 0, 0x83F1, 4, 4, 0, new Uint8Array(8)); r.push(gl.getError());' +
+      "document.getElementById('out').textContent = r.join('|');" +
+      '</script>',
+    { webgl },
+  );
+  assert.equal(doc.text('out'), '1280|0|true|0');
+  const sent = calls
+    .filter(([name]) => name === 'compressedTexImage2D')
+    .map((c) => c[3]);
+  assert.deepEqual(sent, [0x83f1], 'only the call the extension let through');
+});
+
 test('a box that is no scroll container has the scrollable overflow of what it holds for scrollHeight and scrollWidth', async () => {
   // React Aria's virtualizer measures each row as the scrollHeight of a
   // wrapper that `contain: size` makes no taller than nothing, with its
@@ -9535,7 +10676,7 @@ test('a custom element defined after the parse upgrades the ones in the document
   );
 });
 
-test('an element put into the document by markup is upgraded only as it is connected, and a copy into the document at once', async () => {
+test('an element markup makes is upgraded as innerHTML returns, connected or not, and a copy into the document at once', async () => {
   const doc = await hosted(
     '<div id="host"></div><p id="out"></p><script>' +
       'var r = [];' +
@@ -9562,7 +10703,7 @@ test('an element put into the document by markup is upgraded only as it is conne
   );
   assert.equal(
     doc.text('out'),
-    'false|in a|true|true|false|false|true|in e|TypeError',
+    'true|in a|true|true|false|false|true|in e|TypeError',
   );
 });
 
@@ -11924,6 +13065,68 @@ async function withWidgetHeld(
   });
   await settle();
 }
+
+test('a key typed in a text field that is contenteditable, or in one, edits its value and puts nothing in it', async () => {
+  const doc = await hosted(
+    '<!doctype html><html><body>' +
+      '<input id="own" contenteditable><textarea id="area" contenteditable></textarea>' +
+      '<div contenteditable><input id="inner"></div><pre id="out"></pre>' +
+      '</body></html>',
+  );
+  await settle();
+  for (const id of ['own', 'area', 'inner']) {
+    await act(() => doc.run(`document.getElementById("${id}").focus()`));
+    await settle();
+    const field = screen.getAllByRole('textbox').find((n) => n.focused) as
+      DrawnNode | undefined;
+    assert.ok(field, `${id}'s widget has the focus`);
+    await act(async () => fireEvent.char('x', { target: field }));
+    await settle();
+  }
+  await act(() =>
+    doc.run(
+      'document.getElementById("out").textContent = ["own", "area", "inner"]' +
+        '  .map(function (id) { var f = document.getElementById(id); return f.value + ":" + f.childNodes.length; }).join("|");',
+    ),
+  );
+  await settle();
+  assert.equal(doc.text('out'), 'x:0|x:0|x:0');
+});
+
+test('a key whose keydown, keypress or beforeinput listener hid its field types nothing in it, and a command edits no hidden field', async () => {
+  const doc = await hosted(
+    '<!doctype html><html><body>' +
+      '<input id="down" value="v"><input id="press" value="v"><input id="before" value="v"><input id="shown" value="v">' +
+      '<pre id="out"></pre><script>' +
+      'function hideOn(id, type) { var f = document.getElementById(id);' +
+      '  f.addEventListener(type, function () { f.style.display = "none"; }); }' +
+      'hideOn("down", "keydown"); hideOn("press", "keypress"); hideOn("before", "beforeinput");' +
+      '</script></body></html>',
+  );
+  await settle();
+  for (const id of ['down', 'press', 'before', 'shown']) {
+    await act(() => doc.run(`document.getElementById("${id}").focus()`));
+    await settle();
+    const field = screen.getAllByRole('textbox').find((n) => n.focused) as
+      DrawnNode | undefined;
+    assert.ok(field, `${id}'s widget has the focus`);
+    await act(async () => fireEvent.char('x', { target: field }));
+    await settle();
+  }
+  // and a command in a field a style just hid, beside one shown
+  await act(() =>
+    doc.run(
+      'var s = document.getElementById("shown"); s.focus();' +
+        'var ran = document.execCommand("insertText", false, "y");' +
+        's.style.display = "none";' +
+        'var after = document.execCommand("insertText", false, "z");' +
+        'document.getElementById("out").textContent = ["down", "press", "before", "shown"]' +
+        '  .map(function (id) { return document.getElementById(id).value; }).join("|") + "|" + ran + "|" + after;',
+    ),
+  );
+  await settle();
+  assert.equal(doc.text('out'), 'v|v|v|vxy|true|false');
+});
 
 test('a field a script focuses before its widget is mounted has the focus from then on, and the widget takes it however late it comes', async () => {
   // Monaco's load: it believes it has the focus from then on, so a press on
@@ -15632,6 +16835,37 @@ test('a media element loads its source where there is a network: its events, its
   assert.deepEqual(asked?.headers, [['range', 'bytes=0-']]);
 });
 
+test('a media element loads a data: or a blob: source, which no network has, and makes no resource timing entry of it', async () => {
+  const clip = mp4(3, 160, 120, 2000);
+  let binary = '';
+  for (const b of clip) binary += String.fromCharCode(b);
+  const doc = await hosted(
+    '<p id="out"></p><script>' +
+      'var r = [];' +
+      'function load(src) { return new Promise(function (res) {' +
+      '  var v = document.createElement("video"); v.preload = "auto";' +
+      '  v.oncanplaythrough = function () { res([v.readyState, v.duration, v.videoWidth, v.videoHeight]); };' +
+      '  v.onerror = function () { res(["error", v.error.code]); };' +
+      '  v.src = src; }); }' +
+      `var data = "data:video/mp4;base64,${btoa(binary)}";` +
+      'load(data).then(function (a) { r.push(a);' +
+      '  return fetch(data).then(function (b) { return b.blob(); });' +
+      '}).then(function (blob) { return load(URL.createObjectURL(blob));' +
+      '}).then(function (a) { r.push(a); return load("data:video/mp4;base64,AAAA");' +
+      '}).then(function (a) { r.push(a);' +
+      '  r.push(performance.getEntriesByType("resource").filter(function (e) {' +
+      '    return /^(data|blob):/.test(e.name); }).length);' +
+      '  document.getElementById("out").textContent = JSON.stringify(r); });' +
+      '</script>',
+    { network: true, answer: () => null },
+  );
+  assert.equal(
+    await settled(doc, 'out', (t) => t !== '', 4000),
+    JSON.stringify([[4, 3, 160, 120], [4, 3, 160, 120], ['error', 4], 0]),
+    doc.logs.join('\n'),
+  );
+});
+
 test('a media element whose source media-src refuses errors, after its violation', async () => {
   const doc = await hosted(
     '<meta http-equiv="Content-Security-Policy" content="media-src \'self\'"><p id="out"></p><script>' +
@@ -18212,6 +19446,44 @@ test('a FileReader reads a blob in a later task, as text, a data URL, a binary s
     '0,1,2,',
     'abort:2 loadend:2',
   ]);
+});
+
+test("File API's interfaces are as their IDL has them: operations enumerable, a reader's state on its prototype, and a blob read as a stream of text", async () => {
+  // WPT's FileAPI/idlharness*
+  const doc = await hosted(
+    '<p id="out">-</p><script>' +
+      'var r = [];' +
+      'var on = function (proto, name) { var d = Object.getOwnPropertyDescriptor(proto, name); return d ? d.enumerable : "none"; };' +
+      'r.push(["slice", "stream", "text", "arrayBuffer", "bytes", "textStream"].map(function (n) { return on(Blob.prototype, n); }).join(","));' +
+      'r.push(["readAsText", "abort", "onload"].map(function (n) { return on(FileReader.prototype, n); }).join(","));' +
+      'r.push(on(URL, "createObjectURL"), on(FileList.prototype, "item"));' +
+      'var fr = new FileReader();' +
+      'r.push(["readyState", "result", "error", "EMPTY", "DONE"].some(function (k) { return fr.hasOwnProperty(k); }), "readyState" in FileReader.prototype, fr.hasOwnProperty("DONE"), FileReader.prototype.DONE);' +
+      'try { Object.getOwnPropertyDescriptor(FileReader.prototype, "result").get.call({}); r.push("read"); } catch (e) { r.push(e.name); }' +
+      'r.push(File.length, typeof FileReaderSync);' +
+      'var reader = new Blob(["hé"]).textStream().getReader();' +
+      'reader.read().then(function (x) { r.push(x.value); document.getElementById("out").textContent = r.join("|"); });' +
+      '</script>',
+  );
+  const text = await settled(doc, 'out', (t) => t !== '-');
+  assert.equal(
+    text,
+    [
+      'true,true,true,true,true,true',
+      'true,true,true',
+      'true',
+      'true',
+      'false',
+      'true',
+      'false',
+      '2',
+      'TypeError',
+      '2',
+      // a window has none: it is a worker's
+      'undefined',
+      'hé',
+    ].join('|'),
+  );
 });
 
 test("a script whose src is a blob URL runs the blob's text, though the URL is revoked once it is in", async () => {
@@ -24315,6 +25587,34 @@ test('getAnimations() lists a CSS transition under way as a CSSTransition, befor
   );
 });
 
+test('a page that seeks an animation or a transition of an element reads what its box takes as the seek has it', async () => {
+  // A read takes an inset or a size from the element's box, where layout
+  // put it (`_usedBox`), and a seek of the element's own animation was laid
+  // out at the next frame: a CSS animation of `left` sought half way read
+  // the left it had, and a transition finished read where it was (WPT's
+  // css-animations missing-values-first-keyframe and -last-keyframe,
+  // css-transitions animations/change-duration-during-transition,
+  // transition-timing-function and transition-after-animation-001)
+  const doc = await hosted(
+    '<style>@keyframes move { 50% { left: 0 } 100% { left: 0 } }' +
+      ' #a { position: relative; left: 200px; width: 10px; height: 10px; animation: move 2s paused linear }' +
+      ' #b { position: absolute; top: 40px; left: 0px; width: 10px; height: 10px; transition: left 1s -0.75s linear }' +
+      ' #c { width: 10px; height: 10px; transition: height 10s linear }</style>' +
+      '<div id="a"></div><div id="b"></div><div id="c"></div><p id="out"></p><script>' +
+      'var r = [], a = document.getElementById("a"), b = document.getElementById("b"), c = document.getElementById("c");' +
+      'a.getAnimations()[0].currentTime = 500; r.push(getComputedStyle(a).left);' +
+      'getComputedStyle(b).left; b.style.left = "400px"; r.push(getComputedStyle(b).left);' +
+      'b.getAnimations()[0].finish(); r.push(getComputedStyle(b).left);' +
+      'getComputedStyle(c).height; c.style.height = "110px"; var t = c.getAnimations()[0]; t.currentTime = 5000; r.push(getComputedStyle(c).height);' +
+      "document.getElementById('out').textContent = JSON.stringify(r);</script>",
+  );
+  assert.deepEqual(
+    JSON.parse(doc.text('out')),
+    ['100px', '300px', '400px', '60px'],
+    doc.logs.join('\n'),
+  );
+});
+
 test("a CSS transition's effect lists the two keyframes it runs between, and its timing function is the effect's easing", async () => {
   // CSS Transitions 2, 4: getKeyframes() of a CSSTransition's effect is a
   // frame at 0 of the computed value it runs from and one at 1 of the one
@@ -24364,6 +25664,57 @@ test("a CSS transition's effect lists the two keyframes it runs between, and its
       '["0px","30px"]',
       '["a",""]',
       1,
+    ],
+    doc.logs.join('\n'),
+  );
+});
+
+test('a CSS transition a page holds is pending until its first frame, is cancelled where a style cancels its run, and a page cancels it and plays it again', async () => {
+  // CSS Transitions 2, 6.1, and WPT's CSSTransition-ready.tentative and
+  // CSSTransition-canceling.tentative: one waiting for the paint that
+  // starts it is play-pending, with no start time; a style that takes its
+  // run away — a property no longer named, a new end — cancels it, its
+  // ready promise rejected where it was pending; and one the page
+  // cancelled runs again as it plays it
+  const doc = await hosted(
+    '<p id="t">t</p><p id="u">u</p><p id="out"></p><script>' +
+      'var r = [], t = document.getElementById("t"), u = document.getElementById("u");' +
+      'function done() { document.getElementById("out").textContent = JSON.stringify(r); }' +
+      't.style.marginLeft = "0px"; getComputedStyle(t).marginLeft;' +
+      't.style.transition = "margin-left 100s"; t.style.marginLeft = "100px"; getComputedStyle(t).marginLeft;' +
+      'var a = t.getAnimations()[0]; r.push(a.pending, a.startTime);' +
+      'var ready = a.ready;' +
+      't.style.transitionProperty = "none"; getComputedStyle(t).transitionProperty;' +
+      'ready.then(function () { r.push("fulfilled"); done(); }, function (e) {' +
+      '  r.push(e.name, a.playState);' +
+      '  u.style.marginLeft = "0px"; getComputedStyle(u).marginLeft;' +
+      '  u.style.transition = "margin-left 100s"; u.style.marginLeft = "1000px";' +
+      '  var b = u.getAnimations()[0];' +
+      '  b.ready.then(function () {' +
+      '    b.cancel(); r.push(getComputedStyle(u).marginLeft);' +
+      '    b.play(); r.push(getComputedStyle(u).marginLeft);' +
+      '    b.ready.then(function () {' +
+      '      r.push(b.playState, u.getAnimations()[0] === b);' +
+      '      u.style.marginLeft = "0px"; getComputedStyle(u).marginLeft;' +
+      '      r.push(b.playState); done();' +
+      '    });' +
+      '  });' +
+      '});' +
+      '</script>',
+  );
+  const text = await settled(doc, 'out', (t) => t !== '', 6000);
+  assert.deepEqual(
+    JSON.parse(text || 'null'),
+    [
+      true,
+      null,
+      'AbortError',
+      'idle',
+      '1000px',
+      '0px',
+      'running',
+      true,
+      'idle',
     ],
     doc.logs.join('\n'),
   );
@@ -28083,6 +29434,36 @@ test("a frame put in with a javascript: src runs it before the page's load, and 
   );
 });
 
+test("a frame's window's postMessage throws what it throws as that window's own errors", async () => {
+  // WPT's postMessage_invalid_targetOrigin and _dup_transfer_objects: the
+  // method is the frame's window's, so its exceptions are of its realm
+  const { text, logs } = await hostedFrames(
+    '<iframe id="f" srcdoc="<script>var own = 1;</script>"></iframe>' +
+      '<p id="out"></p><script>' +
+      'document.getElementById("f").onload = function () {' +
+      '  var w = this.contentWindow, p = new MessageChannel().port1;' +
+      '  document.getElementById("out").textContent = [' +
+      '    function () { w.postMessage("", "nowhere"); },' +
+      '    function () { w.postMessage("", "*", [p, p]); },' +
+      '    function () { w.postMessage("", "*", null); },' +
+      '  ].map(function (f) {' +
+      '    try { f(); return "ok"; }' +
+      '    catch (x) { return x.name + (x instanceof w.DOMException || x instanceof w.TypeError) + (x instanceof DOMException || x instanceof TypeError); }' +
+      '  }).join();' +
+      '};' +
+      '</script>',
+    {},
+  );
+  assert.equal(
+    await until(
+      () => text('page', 'out'),
+      (t) => t !== '',
+    ),
+    'SyntaxErrortruefalse,DataCloneErrortruefalse,TypeErrortruefalse',
+    logs.join('\n'),
+  );
+});
+
 async function hostedFrames(
   source: string,
   files: Record<string, string>,
@@ -29525,7 +30906,14 @@ metric(
 
 metric(
   'a wheel transaction keeps the target its first wheel went to, until the pointer moves',
-  async () => {
+  async (t) => {
+    // the transaction's time held, which a slow runner spent between two
+    // wheels and ended it
+    const was = wheelClock.now;
+    wheelClock.now = () => 0;
+    t.after(() => {
+      wheelClock.now = was;
+    });
     const { text, logs } = await hostedFrames(
       '<style>body{margin:0} div{position:absolute;left:0;top:0;width:100px;height:50px}' +
         ' #b{display:none}</style>' +

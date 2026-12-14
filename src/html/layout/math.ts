@@ -988,6 +988,17 @@ function layoutMathBox(
   const inner = box.width - box.horizontalExtra;
   const centred = role === 'fraction' || role === 'underover';
   settle(box, content, centred ? (inner - content.width) / 2 : 0, inner);
+  // a token's text is its own line, laid out as wide as it is, which
+  // `settle` moves nothing of: right to left, its right edge is at the
+  // content box's, the inline-start, whether the box is wider than it or it
+  // overflows the box to the left (WPT's width-height-002 and -005)
+  const room = inner - content.width;
+  if (room !== 0 && rtl(style) && (role === 'token' || role === 'operator')) {
+    const { x, y } = box;
+    translate(box, room, 0);
+    box.x = x;
+    box.y = y;
+  }
   placeOutOfFlow(box, ctx);
   const above = box.marginTop + box.borderTop + box.padTop + content.ascent;
   const below = box.height + box.marginTop + box.marginBottom - above;
@@ -1108,9 +1119,24 @@ function rowContent(
       descent = Math.max(descent, m.inkDescent);
     }
     if (toStretch.length) {
+      // with nothing else in the row, what its operators come to stretched
+      // to nothing is what they stretch to (MathML Core 3.3.1.2, "if
+      // L_NotToStretch is empty"): an `<mrow>` that is an embellished
+      // operator holds its other children, an `<mspace>` beside its `<mo>`,
+      // which its operator is then stretched over (WPT's
+      // embellished-operator-004)
       if (metrics.size === 0) {
         ascent = 0;
         descent = 0;
+        for (const kid of toStretch) {
+          const m = layoutChild(kid, ctx, avail, {
+            axis: 'block',
+            ascent: 0,
+            descent: 0,
+          });
+          ascent = Math.max(ascent, m.inkAscent);
+          descent = Math.max(descent, m.inkDescent);
+        }
       }
       for (const kid of toStretch) {
         metrics.set(

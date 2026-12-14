@@ -16,6 +16,7 @@
 import type { AbortSignalLike } from './scripts/platform.js';
 import type { FetchRequest, FetchResponse } from './scripts/host.js';
 import type { HtmlCacheStore } from './cache-storage.js';
+import type { HtmlDocumentCookies } from './cookies.js';
 
 /** The engine, as `./scripts/runtime.ts` exports it. */
 type ScriptRuntime = typeof import('./scripts/runtime.js');
@@ -63,10 +64,20 @@ export interface HtmlServiceWorkerRecord {
   updateViaCache: HtmlServiceWorkerUpdateViaCache;
   /** `registration.navigationPreload`. */
   preload: { enabled: boolean; header: string };
+  /** `registration.cookies`' subscriptions (Cookie Store API), where it has
+   *  any. */
+  cookies?: CookieSubscription[];
   /** When its script was last asked about, in milliseconds. */
   lastCheck: number;
   active: HtmlServiceWorkerVersion | null;
   waiting: HtmlServiceWorkerVersion | null;
+}
+
+/** A cookie change subscription (Cookie Store API): changes to a cookie
+ *  of this name, or any where null, that a document at `url` could read. */
+export interface CookieSubscription {
+  name: string | null;
+  url: string;
 }
 
 /**
@@ -148,6 +159,9 @@ export interface HtmlServiceWorkerNetwork {
     signal: AbortSignalLike,
   ): Promise<FetchResponse>;
   readonly userAgent: string;
+  /** What a service worker's `cookieStore` reads and writes: the jar the
+   *  network sends with, or none. */
+  readonly cookies?: HtmlDocumentCookies | null;
 }
 
 /** Whether a URL is under a scope (Service Workers 1, "Scope to Registration

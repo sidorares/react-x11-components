@@ -1391,3 +1391,35 @@ test("a gap rule's inset is held to its grammar as el.style sets it", async () =
   const each = ['', '', '', '10px 20px / 30px -10px'];
   assert.deepEqual(out, [...each, ...each, ...each]);
 });
+
+test('a single-axis scroll container scrolls nothing on the axis it clips, and a sticky box in it sticks to the scroller outside it there', async () => {
+  // CSS Overflow 4, 3.1; each number is Chrome 158's
+  const page = await scriptedPage(
+    `<style>
+    #s{width:200px;height:100px;overflow-x:auto;overflow-y:clip}
+    #c{width:400px;height:300px}
+    #o{width:300px;height:200px;overflow:auto}
+    #i{width:200px;height:100px;overflow-x:clip;overflow-y:auto}
+    #st{position:sticky;top:0;left:0;width:20px;height:20px}
+    </style>
+    <div id=s><div id=c><div id=t style="position:relative;left:300px;top:250px;width:10px;height:10px"></div></div></div>
+    <div id=o><div style="height:600px;width:600px"><div style="height:120px"></div>
+    <div id=i><div id=st></div><div style="height:400px;width:400px"></div></div></div></div>
+    <script>
+    var s = document.getElementById('s'), o = document.getElementById('o');
+    var i = document.getElementById('i'), st = document.getElementById('st');
+    var out = [getComputedStyle(s).overflow, s.scrollWidth, s.scrollHeight];
+    s.scrollTo(50, 50); out.push(s.scrollLeft, s.scrollTop);
+    s.scrollTop = 30; out.push(s.scrollTop);
+    s.scrollTo(0, 0); document.getElementById('t').scrollIntoView();
+    out.push(s.scrollLeft, s.scrollTop);
+    o.scrollTo(40, 0); i.scrollTo(0, 50);
+    out.push(st.getBoundingClientRect().x - i.getBoundingClientRect().x,
+      st.getBoundingClientRect().y - i.getBoundingClientRect().y);
+    console.log('out ' + JSON.stringify(out));
+    </script>`,
+  );
+  const out = JSON.parse(await page.until('out'));
+  page.result.unmount();
+  assert.deepEqual(out, ['auto clip', 400, 300, 50, 0, 0, 110, 0, 40, 0]);
+});

@@ -28,6 +28,10 @@ import {
   isElement,
   isCheckable,
   isDropDown,
+  baseSelectOf,
+  isBaseDropDown,
+  BASE_SELECTS,
+  isPickerOpen,
   isInputButton,
   isText,
   inImpliedHead,
@@ -42,7 +46,7 @@ import {
   isQuirksDocument,
 } from '../dom.js';
 import { MATH_ROLES, holdsMathBoxes, mathRoleOfTag } from './math-boxes.js';
-import { optionShown } from '../form.js';
+import { optionShown, selectedOptions } from '../form.js';
 import {
   SCROLL_BUTTONS,
   ShapeCopies,
@@ -534,6 +538,9 @@ export class Box {
     | 'scroll-button'
     | 'details-content'
     | 'view-transition'
+    | 'checkmark'
+    | 'picker-icon'
+    | 'picker'
     | null = null;
 
   /**
@@ -802,6 +809,20 @@ export const LINE_BOX_RAISES = new WeakMap<LineBox, Map<Box, number>>();
  *  still reach past its lines by the padding, and count in the scrollable
  *  overflow of the block they are in (`computePaintBounds`). */
 export const PADDED_FACES = new WeakMap<Box, InlineDecoration>();
+
+/** What `text-fit` scaled a line's text by (`fitLines` in inline.ts),
+ *  where it scaled it: what an inline box's fragment on the line measures
+ *  its face by (`fittedFace`). */
+export const FIT_FACTORS = new WeakMap<LineBox, number>();
+
+/** A face's extent on a line `text-fit` scaled, or as it is. */
+export function fittedFace(
+  face: InlineDecoration,
+  line: LineBox | undefined,
+): InlineDecoration {
+  const f = line && FIT_FACTORS.get(line);
+  return f ? { ascent: face.ascent * f, descent: face.descent * f } : face;
+}
 
 /** The table cells wholly in columns `visibility: collapse` took out of
  *  their table (CSS 2.1 17.5.5), which the paint pass leaves out: a cell is
@@ -1104,6 +1125,79 @@ export const DRAWING_SCALE = new WeakMap<Box, number>();
  *  when the host is asked for them. */
 export const GENERATED_FROM = new WeakMap<Box, Element>();
 
+/** Each `::scroll-button()`'s box, by its logical direction: what a press
+ *  on it scrolls its element by a page in (`activateScrollControlAt`). */
+export const SCROLL_BUTTON_OF = new WeakMap<Box, string>();
+
+/**
+ * A scroll container's `::scroll-marker-group`, by the scroller's box
+ * (`_scrollMarkers`). The group is the scroller's sibling and holds a marker
+ * of each element in the scroller, so a build of something in the scroller
+ * leaves it as it was: such a build is widened to the scroller
+ * (`insideMarkerScroller`), whose build makes the group again.
+ */
+const MARKER_GROUPS = new WeakMap<Box, Box>();
+/** Whether any build has made a `::scroll-marker-group`, which nearly no
+ *  document has: what keeps `insideMarkerScroller` from walking up. */
+let markerGroupsMade = false;
+
+/**
+ * The `::scroll-marker-group`s of a tree, each with the elements whose
+ * `::scroll-marker` it holds, in its order: the groups of a carousel whose
+ * active marker the element view works out (`noteScrollMarkers`). None
+ * where no build has made one.
+ */
+export function scrollMarkerGroupsIn(root: Box): Element[][] {
+  return scrollMarkerGroupBoxes(root).map((g) =>
+    g.markers.map((m) => GENERATED_FROM.get(m)!),
+  );
+}
+
+/** A `::scroll-marker-group`'s box, the scroll container it is of, and the
+ *  boxes of the markers in it that have an element. */
+export interface MarkerGroupBoxes {
+  scroller: Element;
+  group: Box;
+  markers: Box[];
+}
+
+/** The `::scroll-marker-group`s of a tree as boxes (`scrollMarkerGroupsIn`),
+ *  each with a marker at least. */
+export function scrollMarkerGroupBoxes(root: Box): MarkerGroupBoxes[] {
+  if (!markerGroupsMade) return [];
+  const out: MarkerGroupBoxes[] = [];
+  const walk = (box: Box): void => {
+    for (const child of box.children) {
+      if (child.pseudo === 'scroll-marker-group') {
+        const scroller = GENERATED_FROM.get(child);
+        const markers = child.children.filter(
+          (m) => m.pseudo === 'scroll-marker' && GENERATED_FROM.has(m),
+        );
+        if (scroller && markers.length) {
+          out.push({ scroller, group: child, markers });
+        }
+      } else walk(child);
+    }
+  };
+  walk(root);
+  return out;
+}
+
+/** Whether `el` is in a scroll container that has a `::scroll-marker-group`
+ *  (`MARKER_GROUPS`), as a build of it would leave the group's markers as
+ *  they were. */
+function insideMarkerScroller(
+  el: Element,
+  firstBoxes: ReadonlyMap<Element, Box>,
+): boolean {
+  if (!markerGroupsMade) return false;
+  for (let at = flatParentOf(el); at; at = flatParentOf(at)) {
+    const box = firstBoxes.get(at);
+    if (box && MARKER_GROUPS.has(box)) return true;
+  }
+  return false;
+}
+
 /** The elements a build has given a `::before` or an `::after`, whatever
  *  anonymous box the fix-up put it in, or a `display: contents` left it
  *  with no box of its element's to be found under. */
@@ -1388,7 +1482,7 @@ export interface BoxTree {
   /** Each element the build gave a style, with it and whether its parent
    *  was a flex container: what a pointer move restyles an element from
    *  where it did not change the rest (`HtmlViewNode._hoverInPlace`). */
-  styles: Map<Element, { style: ComputedStyle; inFlex: boolean }>;
+  styles: Map<Element, StyleEntry>;
   /** Each size container's box (`container-type`), where some style read
    *  one's size: what a layout measures the containers by
    *  (`HtmlViewNode._containersMoved`), and a read between layouts
@@ -1693,7 +1787,7 @@ interface SubtreeBuild {
   unselectable: number[];
   textNodes: TextSource[];
   textStyles: Set<ComputedStyle>;
-  styles: Map<Element, { style: ComputedStyle; inFlex: boolean }>;
+  styles: Map<Element, StyleEntry>;
   controls: Box[];
   media: Box[];
   embedded: Box[];
@@ -1738,6 +1832,24 @@ interface SubtreeBuild {
  * children its old boxes are; and the part of the document's text they
  * had.
  */
+/**
+ * An element's style in a tree, and its place in the tree's order: `order`
+ * is a number that grows in the order a build styles elements, which is
+ * the document's flat order, and `end` the `order` of the last element
+ * styled inside it, so what an element holds is every entry from its
+ * `order` to its `end`. A whole build numbers them from 0; a build of
+ * subtrees numbers what it makes between the numbers of what it replaced
+ * and what follows (`buildSubtrees`), which is how it finds what a
+ * subtree held in each of the tree's lists without a walk of the document.
+ * An entry made anywhere else has none, and is asked about by a walk.
+ */
+export interface StyleEntry {
+  style: ComputedStyle;
+  inFlex: boolean;
+  order?: number;
+  end?: number;
+}
+
 interface SubtreeRoot {
   /** The root's element, or the element whose children a tail is of: null
    *  for the document's own. */
@@ -2184,6 +2296,20 @@ export function buildSubtrees(
     if (next ? styledAt.has(next) : last.length) return null;
   }
 
+  // Where each root's old subtree is in the tree's order (`StyleEntry`):
+  // the run of every list a root held, from its element's `order` to its
+  // `end`, and the place the new subtree is numbered in, up to the `order`
+  // of what follows. What a script took out of the document or moved
+  // elsewhere was held by a seed, which a root holds, so it is in a run
+  // too, and what is outside every run stays where it is: no entry of any
+  // list is asked where its element is, which was a walk of the document a
+  // build (`goneElement`). A tail's run is its holder's end, past the
+  // element before it. Not at the document's end, which keeps what is
+  // before the first root anyway, nor where an entry has no number, made
+  // outside a build.
+  const labels = atEnd ? null : orderRuns(olds, tree.styles, built, goneSet);
+  if (!labels) numberAtEnd(tree.styles, built, atEnd);
+
   // the boxes around each root and tail, before they hold the new boxes:
   // where the line of one of them ends is past it
   const around = olds.map((o) => {
@@ -2355,7 +2481,13 @@ export function buildSubtrees(
     for (const entry of list) {
       if (gone(entry)) continue;
       const el = elementOf(entry);
-      while (next < olds.length && el && !beforeRoot(el, entry, olds[next])) {
+      while (
+        next < olds.length &&
+        el &&
+        !(labels
+          ? labels.before(el, entry, next)
+          : beforeRoot(el, entry, olds[next]))
+      ) {
         out.push(...parts(built[next]));
         next += 1;
       }
@@ -2448,7 +2580,16 @@ export function buildSubtrees(
     goneSet.has(el) || !isConnected(el) || insideAny(el) || outOfFlat(el);
   // and from a list, one no box is made for now: what a script moved out of
   // a root to under an element of `display: none`
-  const goneEntry = (el: Element): boolean => goneElement(el) || undrawn(el);
+  const goneEntryWalked = (el: Element): boolean =>
+    goneElement(el) || undrawn(el);
+  // by its place in the tree's order where it has one (`orderRuns`): in a
+  // root's old run, or in what a gone seed held
+  const placed = (el: Element): number | undefined =>
+    labels ? tree.styles.get(el)?.order : undefined;
+  const goneEntry = (el: Element): boolean => {
+    const at = placed(el);
+    return at === undefined ? goneEntryWalked(el) : labels!.inRun(at);
+  };
   // by its box, and by its element: a list holds the box an element made
   // before the fix-up broke it around a block, which is in no tree
   const elementOfBox = (box: Box): Element | null =>
@@ -2519,11 +2660,14 @@ export function buildSubtrees(
     // back all it had starts at its subtree's end
     const node = source.node as unknown as ChildNode;
     const holder = node.parent as Element | null;
+    const at = holder && isElement(holder) ? placed(holder) : undefined;
     if (
       !holder ||
-      !isConnected(node as unknown as Element) ||
-      insideAny(node) ||
-      (isElement(holder) && outOfFlat(holder)) ||
+      (at === undefined
+        ? !isConnected(node as unknown as Element) ||
+          insideAny(node) ||
+          (isElement(holder) && outOfFlat(holder))
+        : labels!.inRun(at)) ||
       olds.some(
         (o) =>
           // one moved out of a root to where nothing draws it, at its end
@@ -2620,9 +2764,7 @@ export function buildSubtrees(
   }
 
   // the styles, in the order a build sets them, which is the tree's
-  const styles = atEnd
-    ? new Map(tree.styles)
-    : new Map<Element, { style: ComputedStyle; inFlex: boolean }>();
+  const styles = atEnd ? new Map(tree.styles) : new Map<Element, StyleEntry>();
   if (atEnd) {
     // what each held, which ends the document: the old with what came, by
     // the document as it is; and what each built, after it
@@ -2672,10 +2814,17 @@ export function buildSubtrees(
     }
     const boxless = unboxed.get(el);
     if (boxless) {
-      styles.set(el, boxless);
+      styles.set(el, { ...boxless, order: entry.order, end: entry.end });
       continue;
     }
-    if (fresh.has(el) || goneElement(el)) continue;
+    if (
+      fresh.has(el) ||
+      (labels && entry.order !== undefined
+        ? labels.inRun(entry.order)
+        : goneElement(el))
+    ) {
+      continue;
+    }
     styles.set(el, entry);
   }
   if (!atEnd) {
@@ -2685,7 +2834,10 @@ export function buildSubtrees(
   // and none under an element of `display: none`, which a build styles and
   // goes no further into: one a script moved out of a root, into one — at
   // the document's end, of what was built, where nothing kept moved
-  const restyled = atEnd ? built.flatMap((b) => [...b.styles.keys()]) : null;
+  const restyled =
+    atEnd || labels
+      ? [...built.flatMap((b) => [...b.styles.keys()]), ...unboxed.keys()]
+      : null;
   const hiddenKnown = new Map<Element, boolean>();
   const hidesHere = (at: Element): boolean =>
     styles.get(at)?.style.display === 'none';
@@ -2936,6 +3088,185 @@ function insideRoot(node: ChildNode, o: SubtreeRoot): boolean {
 /** Whether a list's entry for a box of `el` comes before what a build of a
  *  root or a tail adds to the list (`before`): a tail's holder's own
  *  entries do, but for its `::after`, which the tail builds. */
+/** The fewest a number may move by, as a share of its size, before what a
+ *  build of subtrees numbers between two others is too close to tell
+ *  apart (`orderRuns`). */
+const ORDER_PRECISION = 2 ** -40;
+
+/** A build of subtrees' runs in the tree's order (`StyleEntry`). */
+interface OrderRuns {
+  /** Whether a place is in a root's old subtree, or in what a gone seed
+   *  held. */
+  inRun(order: number): boolean;
+  /** Whether an entry of a list, whose element is in no run, comes before
+   *  root `i`'s new entries: an element before the root's, or one around
+   *  it, but for its `::after`. Asked by a walk where its element has no
+   *  number (`beforeRoot`). */
+  before(el: Element, entry: unknown, i: number): boolean;
+}
+
+/**
+ * Where each root's old subtree is in the tree's order, from its element's
+ * `order` to its `end`, or a tail's past the element before it to the end
+ * of what holds it, and where what follows starts; and what each built,
+ * numbered there, with what is around it made to hold the new numbers.
+ * Null where a root or a tail has no number, or what it builds would be
+ * numbered too finely to tell apart (`ORDER_PRECISION`): that build goes
+ * by the walks, and leaves what it built with no number. The places of
+ * what a gone seed held are runs too, where they have numbers. One pass of
+ * the numbers alone, where finding each entry's element in the document
+ * was a walk.
+ */
+function orderRuns(
+  olds: readonly SubtreeRoot[],
+  styles: ReadonlyMap<Element, StyleEntry>,
+  built: readonly SubtreeBuild[],
+  gone: ReadonlySet<Element>,
+): OrderRuns | null {
+  // each root's run from its element's number to its end; a tail's past
+  // the end of the element before it, to the end of what holds it — the
+  // document's end for the document's own children
+  const los: number[] = [];
+  const ends: number[] = [];
+  const open: boolean[] = [];
+  /** The number of what holds a tail, and its end: what is around it. */
+  const holders: [number, number][] = [];
+  for (const o of olds) {
+    if (o.tail) {
+      const before = o.tail.node.children[o.tail.from - 1];
+      const prev = isElement(before) ? styles.get(before) : undefined;
+      if (prev?.end === undefined) return null;
+      let holder: [number, number] = [-Infinity, Infinity];
+      if (o.el) {
+        const at = styles.get(o.el);
+        if (at?.order === undefined || at.end === undefined) return null;
+        holder = [at.order, at.end];
+      }
+      los.push(prev.end);
+      ends.push(holder[1]);
+      open.push(true);
+      holders.push(holder);
+      continue;
+    }
+    if (!o.el) return null;
+    const entry = styles.get(o.el);
+    if (entry?.order === undefined || entry.end === undefined) return null;
+    los.push(entry.order);
+    ends.push(entry.end);
+    open.push(false);
+    holders.push([entry.order, entry.end]);
+  }
+  const runs: [number, number, boolean][] = olds.map((_, i) => [
+    los[i],
+    ends[i],
+    open[i],
+  ]);
+  for (const el of gone) {
+    const entry = styles.get(el);
+    if (entry?.order !== undefined && entry.end !== undefined) {
+      runs.push([entry.order, entry.end, false]);
+    }
+  }
+  // what follows each old subtree: the least number past its end
+  const his = ends.map(() => Infinity);
+  for (const entry of styles.values()) {
+    const at = entry.order;
+    if (at === undefined) continue;
+    for (let i = 0; i < ends.length; i += 1) {
+      if (at > ends[i] && at < his[i]) his[i] = at;
+    }
+  }
+  // and where the new entries go: a root's from its element's number, a
+  // tail's past its start
+  const steps: number[] = [];
+  for (let i = 0; i < olds.length; i += 1) {
+    const count = Math.max(1, built[i].styles.size) + (open[i] ? 1 : 0);
+    const hi = Number.isFinite(his[i])
+      ? his[i]
+      : (Number.isFinite(ends[i]) ? ends[i] : los[i]) + count + 1;
+    const step = (hi - los[i]) / count;
+    if (!(step > Math.max(1, Math.abs(los[i])) * ORDER_PRECISION)) return null;
+    steps.push(step);
+  }
+  // numbered now, and what is around each made to hold what it numbered
+  for (let i = 0; i < olds.length; i += 1) {
+    const base = los[i] + (open[i] ? steps[i] : 0);
+    let last = -Infinity;
+    for (const entry of built[i].styles.values()) {
+      if (entry.order === undefined || entry.end === undefined) continue;
+      entry.order = base + entry.order * steps[i];
+      entry.end = base + entry.end * steps[i];
+      if (entry.end > last) last = entry.end;
+    }
+    const o = olds[i];
+    for (
+      let at: Element | null = o.tail ? o.el : o.el && flatParentOf(o.el);
+      at;
+      at = flatParentOf(at)
+    ) {
+      const entry = styles.get(at);
+      if (entry?.end === undefined) break;
+      if (entry.end < last) entry.end = last;
+    }
+  }
+  const inRun = (at: number): boolean => {
+    for (const [lo, end, after] of runs) {
+      if ((after ? at > lo : at >= lo) && at <= end) return true;
+    }
+    return false;
+  };
+  return {
+    inRun,
+    before(el, entry, i) {
+      const at = styles.get(el);
+      if (at?.order === undefined || at.end === undefined) {
+        return beforeRoot(el, entry, olds[i]);
+      }
+      // what is around the root, or what holds the tail and is around it:
+      // before it, but for its `::after`
+      const [order, end] = holders[i];
+      const around = open[i]
+        ? at.order <= order && at.end >= end
+        : at.order < order && at.end >= order;
+      if (around) {
+        const box = entry instanceof Box ? entry : null;
+        return box?.pseudo !== 'after';
+      }
+      return open[i] ? at.order <= los[i] : at.order < los[i];
+    },
+  };
+}
+
+/** A build's new entries numbered after every number of the tree's, where
+ *  they end the document (`buildSubtrees`' `atEnd`), or numbered not at
+ *  all, where nothing says where they go. */
+function numberAtEnd(
+  styles: ReadonlyMap<Element, StyleEntry>,
+  built: readonly SubtreeBuild[],
+  numbered: boolean,
+): void {
+  let next = -Infinity;
+  if (numbered) {
+    for (const entry of styles.values()) {
+      if (entry.end !== undefined && entry.end > next) next = entry.end;
+    }
+    next = Number.isFinite(next) ? next + 1 : 0;
+  }
+  for (const b of built) {
+    let size = 0;
+    for (const entry of b.styles.values()) {
+      if (entry.order === undefined || entry.end === undefined || !numbered) {
+        entry.order = entry.end = undefined;
+        continue;
+      }
+      entry.order += next;
+      entry.end += next;
+      size = Math.max(size, entry.end - next + 1);
+    }
+    next += size;
+  }
+}
+
 function beforeRoot(el: Element, entry: unknown, o: SubtreeRoot): boolean {
   if (!o.tail) return before(el, entry, o.el!);
   if (insideRoot(el, o)) return false;
@@ -3340,7 +3671,11 @@ function tailRoot(
       !inLightTree(holder) ||
       holdsShadow(holder) ||
       flatChildrenOf(holder) !== holder.children ||
-      TAILS_REFUSED.has(tagOf(holder))
+      TAILS_REFUSED.has(tagOf(holder)) ||
+      // a tail of a scroller, or of what is in one, leaves its marker
+      // group as it was
+      MARKER_GROUPS.has(box) ||
+      insideMarkerScroller(holder, firstBoxes)
     ) {
       return null;
     }
@@ -3358,8 +3693,21 @@ function tailRoot(
   const before = kids[from - 1];
   const after = isElement(before) ? firstBoxes.get(before) : undefined;
   if (!after || !endsLine(after, before as Element, box)) return null;
-  const index = box.children.indexOf(after);
+  let index = box.children.indexOf(after);
   if (index < 0) return null;
+  // and the boxes it makes beside itself, its `::scroll-button()`s and a
+  // `::scroll-marker-group` placed after it, which are the element's and
+  // no part of the tail: built from the next node on, the tail makes none
+  // of them again, and a script's read in the middle of the parse left a
+  // carousel with no markers
+  while (
+    index + 1 < box.children.length &&
+    GENERATED_FROM.get(box.children[index + 1]) === before &&
+    (box.children[index + 1].pseudo === 'scroll-button' ||
+      box.children[index + 1].pseudo === 'scroll-marker-group')
+  ) {
+    index += 1;
+  }
   const ran = items ? 0 : ranBefore(after, box);
   if (ran < 0) return null;
   // where only floats and boxes out of the flow came before, whether they
@@ -3527,6 +3875,7 @@ export function canRebuild(
   if (box.outOfFlow && !placedApart(box, parent)) return false;
   if (box.style.overlay === 'auto') return false;
   if (parent.kind !== 'block' && parent.kind !== 'flex') return false;
+  if (insideMarkerScroller(el, firstBoxes)) return false;
   const tag = tagOf(el);
   return tag !== 'html' && tag !== 'body';
 }
@@ -3970,10 +4319,7 @@ class Builder {
   private _textBoxes: Box[] = [];
   private _textNodes: TextSource[] = [];
   private _textStyles = new Set<ComputedStyle>();
-  private _styles = new Map<
-    Element,
-    { style: ComputedStyle; inFlex: boolean }
-  >();
+  private _styles = new Map<Element, StyleEntry>();
   /** The last text box's style: runs of text share their parent's, so
    *  most text boxes repeat it and add nothing to `_textStyles`. */
   private _lastTextStyle: ComputedStyle | null = null;
@@ -4704,9 +5050,21 @@ class Builder {
     const role = this._mathml ? MATH_ROLES.get(into) : undefined;
     const mathOnly = holdsMathBoxes(role);
     if (role === 'space') return;
+    // a customizable drop-down is its button and its picker
+    if (owner === node && owner.name === 'select' && isBaseDropDown(owner)) {
+      this._baseDropDown(owner, into, parentStyle, parentKey);
+      return;
+    }
     // an option of a list box shows its label, its `label` or else its text,
-    // as one line whatever elements it holds (HTML 15.5.15)
-    if (owner !== null && tagOf(owner) === 'option' && inSelect(owner)) {
+    // as one line whatever elements it holds (HTML 15.5.15) — but in a
+    // customizable select, where it shows what it holds, as Chromium's
+    // slot for it does, unless it has a `label`
+    if (
+      owner !== null &&
+      tagOf(owner) === 'option' &&
+      inSelect(owner) &&
+      !(baseSelectOf(owner) && !attr(owner, 'label'))
+    ) {
       this._textNode(optionShown(owner), into, parentStyle, owner);
       return;
     }
@@ -4844,6 +5202,25 @@ class Builder {
     inFlex: boolean,
     parentKey: number,
     onlyColumns = false,
+  ): void {
+    // its place in the build's order, and the place of the last element
+    // styled in it (`StyleEntry`)
+    const order = this._styles.size;
+    this._elementBody(el, into, parentStyle, inFlex, parentKey, onlyColumns);
+    const entry = this._styles.get(el);
+    if (entry && entry.order === undefined) {
+      entry.order = order;
+      entry.end = this._styles.size - 1;
+    }
+  }
+
+  private _elementBody(
+    el: Element,
+    into: Box,
+    parentStyle: ComputedStyle,
+    inFlex: boolean,
+    parentKey: number,
+    onlyColumns: boolean,
   ): void {
     const tag = tagOf(el);
     if (NON_RENDERED.has(tag) || inImpliedHead(el, tag)) return;
@@ -5369,6 +5746,12 @@ class Builder {
         this._insideMarker(insideMarker, style, markerStyle, box, el);
         this._firstLetter = search;
       }
+      // an option of a customizable select shows its `::checkmark` first
+      // (CSS UI 4), before its `::before`
+      if (box.kind !== 'inline' && el.name === 'option' && baseSelectOf(el)) {
+        const mark = this._options.cascade.checkmarkStyleFor(el, style);
+        if (mark) this._pseudo(el, 'checkmark', style, box, mark);
+      }
       this._pseudo(el, 'before', style, box);
       if (brokenAlt) this._textNode(brokenAlt, box, style, el);
       else this._children(el, box, style, childInFlex, el, key);
@@ -5662,6 +6045,7 @@ class Builder {
         buttonStyle,
       );
       button.pseudo = 'scroll-button';
+      SCROLL_BUTTON_OF.set(button, which.slice('scroll-button-'.length));
       this._scrollButtonsMade = true;
       GENERATED_FROM.set(button, el);
       into.append(button);
@@ -5706,7 +6090,7 @@ class Builder {
     box: Box,
     into: Box,
   ): void {
-    const side = style.passive['scroll-marker-group'];
+    const side = style.passive['scroll-marker-group']?.split(' ')[0];
     if (side !== 'before' && side !== 'after') return;
     if (style.overflowX === 'visible' && style.overflowY === 'visible') return;
     const cascade = this._options.cascade;
@@ -5719,6 +6103,8 @@ class Builder {
     const group = new Box(boxKindFor(groupStyle.display), null, groupStyle);
     group.pseudo = 'scroll-marker-group';
     GENERATED_FROM.set(group, el);
+    MARKER_GROUPS.set(box, group);
+    markerGroupsMade = true;
     if (namesImages(groupStyle)) this._backgrounds.push(group);
     const visit = (at: Element): void => {
       for (const child of at.children) {
@@ -5867,17 +6253,66 @@ class Builder {
   }
 
   /**
+   * A customizable drop-down's content (CSS UI 4), as Chromium's shadow
+   * tree has it: its first child where that is a `<button>`, which the UA
+   * sheet makes `display: contents`, or else the label of its selected
+   * option; its `::picker-icon`; and while its picker is open, its
+   * `::picker(select)`, a box in the top layer anchored to it and placed
+   * by `position-area`, holding the rest of what it holds. A closed one
+   * has no picker, and its options no boxes.
+   */
+  private _baseDropDown(
+    el: Element,
+    into: Box,
+    style: ComputedStyle,
+    key: number,
+  ): void {
+    const cascade = this._options.cascade;
+    const first = el.children.find(isElement) as Element | undefined;
+    const button = first && tagOf(first) === 'button' ? first : null;
+    if (button) this._element(button, into, style, true, key);
+    else {
+      const selected = selectedOptions(el)[0];
+      this._textNode(selected ? optionShown(selected) : '', into, style, el);
+    }
+    const icon = cascade.selectPartStyleFor(el, 'picker-icon', style);
+    if (icon) this._pseudo(el, 'picker-icon', style, into, icon);
+    if (!isPickerOpen(el)) return;
+    const picker = cascade.selectPartStyleFor(el, 'picker', style);
+    if (!picker || picker.display === 'none') return;
+    const box = new Box(boxKindFor(picker.display), null, picker);
+    box.pseudo = 'picker';
+    box.topLayer = true;
+    GENERATED_FROM.set(box, el);
+    into.append(box);
+    placeInFlow(box, picker, into);
+    this._anchors = true;
+    for (const child of el.children) {
+      if (child === button || !isElement(child)) continue;
+      this._element(child, box, picker, false, key);
+    }
+  }
+
+  /**
    * An element's `::before` or `::after`, when a rule gives it content: a
    * box of its own `display`, holding the text its `content` comes to, which
    * goes through the same white-space processing as the document's text.
    */
   private _pseudo(
     el: Element,
-    which: 'before' | 'after',
+    which: 'before' | 'after' | 'checkmark' | 'picker-icon',
     elementStyle: ComputedStyle,
     into: Box,
+    /** Its style, where it is worked out apart (`checkmarkStyleFor`). */
+    given?: ComputedStyle,
   ): void {
-    const own = this._options.cascade.pseudoStyleFor(el, which, elementStyle);
+    const own =
+      given ??
+      this._options.cascade.pseudoStyleFor(
+        el,
+        which as 'before' | 'after',
+        elementStyle,
+      );
     if (!own || own.display === 'none') return;
     const style =
       own.display === 'contents'
@@ -5953,7 +6388,11 @@ class Builder {
     let marker = written?.text ?? '';
     // its own `::marker`, the `::before::marker` rules', where any reach it
     const markerStyle = marker
-      ? this._options.cascade.markerStyle(el, style, which)
+      ? this._options.cascade.markerStyle(
+          el,
+          style,
+          which === 'before' || which === 'after' ? which : undefined,
+        )
       : null;
     if (marker && style.listStylePosition !== 'inside') {
       box.marker = {
@@ -7732,8 +8171,10 @@ function replacedKind(el: Element, tag: string): ReplacedKind {
       return 'gauge';
     // a list box is the document's, its options boxes in a box that
     // scrolls (`settleListBox`); a drop-down box is a widget
+    // and so is a customizable drop-down, its button and its picker
+    // (`_baseDropDown`)
     case 'select':
-      return isDropDown(el) ? 'select' : 'none';
+      return isDropDown(el) && !BASE_SELECTS.has(el) ? 'select' : 'none';
     // A `<button>` is not one: its content is the document's, laid out and
     // drawn like any box's (the UA sheet's `button` rule), where an
     // `<input type=submit>` has only a value to show and is a widget.

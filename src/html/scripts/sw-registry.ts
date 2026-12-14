@@ -30,8 +30,10 @@ import {
 } from './script-origin.js';
 import type { PageWorkersSeams } from './workers.js';
 import type { FetchRequest, FetchResponse } from './host.js';
+import type { Primitive } from './dom.js';
 import { inScope, keepRegistry, registryKept } from '../service-workers.js';
 import type {
+  CookieSubscription,
   HtmlServiceWorkerRecord,
   HtmlServiceWorkerRegistry,
   HtmlServiceWorkerRequest,
@@ -52,6 +54,7 @@ import type {
   HtmlCacheStore,
 } from '../cache-storage.js';
 import { defaultStorage } from '../storage.js';
+import type { CookieListItem } from '../cookies.js';
 
 declare const URL: UrlClass;
 declare const AbortController: AbortControllerClass;
@@ -65,6 +68,7 @@ declare const Buffer: {
 };
 declare const setTimeout: (fn: () => void, ms?: number) => { unref?(): void };
 declare const clearTimeout: (id: unknown) => void;
+declare const queueMicrotask: (fn: () => void) => void;
 declare const crypto: { randomUUID(): string };
 
 /** How many workers a process may have running at once. */
@@ -104,8 +108,9 @@ const JS_MIME =
 
 /** A registry's side of a document or a worker that is one of its clients. */
 export interface ServiceClientSeams {
+  /** The address it was created at, which a worker's scope is held to and
+   *  `Client.url` answers, whatever a fragment or `pushState` did since. */
   url(): string;
-  /** The address it was created at, which a worker's scope is held to. */
   type: 'window' | 'worker' | 'sharedworker';
   frameType(): 'top-level' | 'nested' | 'auxiliary' | 'none';
   /** Its origin, where its address does not say: the `about:blank` a window
@@ -125,6 +130,8 @@ export interface ServiceClientSeams {
   /** What a worker started while it is the latest is given of the page. */
   workerSeams(): Partial<PageWorkersSeams> & { keySecrets?: Uint8Array[] };
   caches(origin: string, ask: HtmlCacheAsk): HtmlCacheAnswer;
+  /** A blob URL its realm made, for a worker of its origin that reads it. */
+  blob?(url: string): { type: string; base64: string } | null;
 }
 
 interface Version {
@@ -169,6 +176,9 @@ interface Registration {
   origin: string;
   updateViaCache: HtmlServiceWorkerUpdateViaCache;
   preload: { enabled: boolean; header: string };
+  /** Its cookie change subscription list (Cookie Store API): the changes
+   *  its worker is woken for, each a name or null and a URL. */
+  cookies: CookieSubscription[];
   lastCheck: number;
   installing: Version | null;
   waiting: Version | null;
@@ -509,6 +519,7 @@ export class ServiceWorkerRegistry implements HtmlServiceWorkerRegistry {
       origin: record.origin,
       updateViaCache: record.updateViaCache,
       preload: record.preload,
+      cookies: record.cookies ?? [],
       lastCheck: record.lastCheck,
       installing: null,
       waiting: null,
@@ -518,6 +529,8 @@ export class ServiceWorkerRegistry implements HtmlServiceWorkerRegistry {
       stored: true,
     };
     registration.preload = record.preload;
+    registration.cookies = record.cookies ?? [];
+    this._watchCookies(registration);
     registration.lastCheck = record.lastCheck;
     if (record.active) {
       const was = registration.active;
@@ -609,6 +622,7 @@ export class ServiceWorkerRegistry implements HtmlServiceWorkerRegistry {
       origin,
       updateViaCache: registration.updateViaCache,
       preload: registration.preload,
+      ...(registration.cookies.length ? { cookies: registration.cookies } : {}),
       lastCheck: registration.lastCheck,
       active: record(active),
       waiting: record(waiting),
@@ -750,9 +764,129 @@ export class ServiceWorkerRegistry implements HtmlServiceWorkerRegistry {
       script: (id, url, type) => this._importScript(id, url, type),
       exited: (id) => this._threadGone(id),
       caches: (origin, ask) => Promise.resolve(this.caches(origin, ask)),
+      cookie: (thread, op, url, arg) => this._cookie(thread, op, url, arg),
+      // a blob URL one of its origin's clients made: the store is the
+      // agent's, and a worker has no page of its own to ask (File API 8.3)
+      blob: (thread, url) => {
+        const origin = this._byThread.get(thread)?.registration.origin;
+        if (!origin) return null;
+        for (const client of this._clients.values()) {
+          if (client.origin !== origin || client.seams.frozen()) continue;
+          const blob = client.seams.blob?.(url);
+          if (blob) return blob;
+        }
+        return null;
+      },
     };
     this._threads = new PageWorkers(seams, MAX_THREADS, true);
     return this._threads;
+  }
+
+  /**
+   * A service worker's `cookieStore` (Cookie Store API), through the jar the
+   * network sends with: held here to the worker's registration's origin,
+   * whatever URL its thread names, and read as its own site's, the site for
+   * cookies of a service worker being its storage key's.
+   */
+  private _cookie(
+    thread: number,
+    op: string,
+    url: string,
+    arg: string,
+  ): Primitive {
+    const none = op === 'list' ? '[]' : false;
+    const version = this._byThread.get(thread);
+    const jar = this._keeper.network?.cookies;
+    if (!version || !jar) return none;
+    const { origin, scope } = version.registration;
+    if (!/^https?:/i.test(url) || originOf(url) !== origin) return none;
+    if (op === 'list') {
+      const name = arg ? (JSON.parse(arg) as string) : undefined;
+      return JSON.stringify(jar.list(url, scope, name));
+    }
+    if (op === 'store') return jar.setFromInit(url, JSON.parse(arg), scope);
+    return none;
+  }
+
+  /** What stops the jar telling each registration of the changes its
+   *  subscriptions match. */
+  private readonly _cookieWatches = new Map<Registration, () => void>();
+  /** The changes one change of the jar's told a registration, by each URL
+   *  it watches, gathered for one `cookiechange`. */
+  private readonly _cookieBatches = new Map<
+    Registration,
+    {
+      changed: Map<string, CookieListItem>;
+      deleted: Map<string, CookieListItem>;
+    }
+  >();
+
+  /**
+   * A registration's subscriptions watched (Cookie Store API, "process
+   * cookie changes"): the jar is asked, for each URL they name, for the
+   * changes a script there would read, and those whose name a subscription
+   * of the URL names are its worker's `cookiechange`. Watched again whenever
+   * the list changes or the registration is read from the store.
+   */
+  private _watchCookies(registration: Registration): void {
+    this._cookieWatches.get(registration)?.();
+    this._cookieWatches.delete(registration);
+    const jar = this._keeper.network?.cookies;
+    if (!jar?.watchFor || !registration.cookies.length) return;
+    const urls = [...new Set(registration.cookies.map((sub) => sub.url))];
+    const stops = urls.map((url) =>
+      jar.watchFor!(url, registration.scope, (changed, deleted) =>
+        this._cookiesChanged(registration, url, changed, deleted),
+      ),
+    );
+    this._cookieWatches.set(registration, () => {
+      for (const stop of stops) stop();
+    });
+  }
+
+  private _cookiesChanged(
+    registration: Registration,
+    url: string,
+    changed: CookieListItem[],
+    deleted: CookieListItem[],
+  ): void {
+    if (
+      registration.uninstalling ||
+      this._registrations.get(registration.scope) !== registration
+    ) {
+      this._cookieWatches.get(registration)?.();
+      this._cookieWatches.delete(registration);
+      return;
+    }
+    const names = registration.cookies
+      .filter((sub) => sub.url === url)
+      .map((sub) => sub.name);
+    const wanted = (c: CookieListItem) =>
+      names.some((name) => name === null || name === c.name);
+    let batch = this._cookieBatches.get(registration);
+    if (!batch) {
+      batch = { changed: new Map(), deleted: new Map() };
+      this._cookieBatches.set(registration, batch);
+      // every URL's watch is told of one change at once: the event is sent
+      // as they are done, each cookie in it once
+      queueMicrotask(() => this._sendCookieChange(registration));
+    }
+    for (const c of changed.filter(wanted)) batch.changed.set(c.name, c);
+    for (const c of deleted.filter(wanted)) batch.deleted.set(c.name, c);
+  }
+
+  private _sendCookieChange(registration: Registration): void {
+    const batch = this._cookieBatches.get(registration);
+    this._cookieBatches.delete(registration);
+    const version = registration.active;
+    if (!batch || !version) return;
+    if (!batch.changed.size && !batch.deleted.size) return;
+    void this._extendable(version, 'cookiechange', {
+      changed: [...batch.changed.values()]
+        .filter((c) => !batch.deleted.has(c.name))
+        .map((c) => ({ name: c.name, value: c.value })),
+      deleted: [...batch.deleted.values()].map((c) => ({ name: c.name })),
+    });
   }
 
   /** `caches`, for a worker with a page to go by or none. */
@@ -1044,6 +1178,7 @@ export class ServiceWorkerRegistry implements HtmlServiceWorkerRegistry {
         origin: originOf(job.scope),
         updateViaCache: job.updateViaCache,
         preload: { enabled: false, header: 'true' },
+        cookies: [],
         lastCheck: 0,
         installing: null,
         waiting: null,
@@ -1945,6 +2080,54 @@ export class ServiceWorkerRegistry implements HtmlServiceWorkerRegistry {
         answer({ state: registration.preload });
         return null;
       }
+      // `registration.cookies` (Cookie Store API): the realm parsed each
+      // subscription, and its URL is held here to the scope again
+      case 'cookieSubscriptions': {
+        const registration = this._byId(m.registration, origin);
+        if (!registration) {
+          answer({
+            error: {
+              name: 'InvalidStateError',
+              message: 'The registration is gone.',
+            },
+          });
+          return null;
+        }
+        const asked = (Array.isArray(m.list) ? m.list : []).map(
+          (sub): CookieSubscription => ({
+            name: sub?.name === null ? null : String(sub?.name ?? ''),
+            url: String(sub?.url ?? ''),
+          }),
+        );
+        if (asked.some((sub) => !sub.url.startsWith(registration.scope))) {
+          answer({
+            error: {
+              name: 'TypeError',
+              message: "A subscription's URL is the registration's scope's.",
+            },
+          });
+          return null;
+        }
+        const same = (a: CookieSubscription, b: CookieSubscription) =>
+          a.name === b.name && a.url === b.url;
+        if (m.what === 'subscribe') {
+          for (const sub of asked) {
+            if (!registration.cookies.some((had) => same(had, sub))) {
+              registration.cookies.push(sub);
+            }
+          }
+        } else if (m.what === 'unsubscribe') {
+          registration.cookies = registration.cookies.filter(
+            (had) => !asked.some((sub) => same(had, sub)),
+          );
+        }
+        if (m.what !== 'get') {
+          this._persist(registration);
+          this._watchCookies(registration);
+        }
+        answer({ list: registration.cookies });
+        return null;
+      }
     }
     return null;
   }
@@ -2222,6 +2405,13 @@ type CommonAsk =
       registration: string;
       what: 'get' | 'enable' | 'disable' | 'header';
       value?: string;
+    }
+  | {
+      op: 'cookieSubscriptions';
+      n: number;
+      registration: string;
+      what: 'get' | 'subscribe' | 'unsubscribe';
+      list: { name: string | null; url: string }[];
     };
 
 type ClientAsk =

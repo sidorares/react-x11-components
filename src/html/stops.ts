@@ -39,8 +39,13 @@ import type {
   MouseEvent as X11MouseEvent,
 } from 'react-x11';
 import {
+  XK_DOWN,
+  XK_ESCAPE,
   XK_KP_ENTER,
+  XK_LEFT,
   XK_RETURN,
+  XK_RIGHT,
+  XK_UP,
   XK_SPACE,
   XK_TAB,
   ctrlChordLetter,
@@ -51,9 +56,10 @@ import type {} from 'react-x11/jsx-runtime';
 
 import { hx } from './hx.js';
 import { coreRoleOf } from './accessibility.js';
-import { attr, isCheckable } from './dom.js';
+import { attr, isBaseDropDown, isCheckable } from './dom.js';
 import type { Element } from './dom.js';
 import { holds, isPlace, stepFrom, tabOrder } from './focus.js';
+import { markerPlace } from './marker-stand-ins.js';
 import type { FocusPlace, FocusStop } from './focus.js';
 import { fireDomEvent, modifiersOf } from './dom-events.js';
 import type { DomEventHandler } from './dom-events.js';
@@ -271,7 +277,63 @@ export function useFocusStops(options: StopsOptions): Stops {
     }
     const enter = ev.keysym === XK_RETURN || ev.keysym === XK_KP_ENTER;
     const space = ev.keysym === XK_SPACE || ev.codepoint === 32;
+    // a customizable drop-down: Escape shuts its picker, an arrow opens
+    // it, and Enter and Space turn it over, as Chrome's keys do
+    if (el && isBaseDropDown(el)) {
+      const to =
+        ev.keysym === XK_ESCAPE
+          ? 'close'
+          : ev.keysym === XK_DOWN || ev.keysym === XK_UP
+            ? 'open'
+            : enter || space
+              ? 'toggle'
+              : null;
+      if (to && forms.selectPicker(el, to)) ev.preventDefault();
+      if (to) return;
+    }
     const node = view.current;
+    // a `::scroll-marker`: Enter and Space activate it, and in `tabs` mode
+    // an arrow key moves the focus to the marker before or after it in its
+    // group and activates that (CSS Overflow 5, 3.1.4 and 3.1.5)
+    const marker = markerPlace(el);
+    // a `::scroll-button()`: Enter and Space scroll a page its way (4)
+    if (node && marker?.kind === 'button') {
+      if (enter || space) {
+        node.activateScrollButton(marker.scroller, marker.direction!);
+        ev.preventDefault();
+      }
+      return;
+    }
+    if (node && marker) {
+      if (enter || space) {
+        node.activateMarker(marker.origin, marker.scroller);
+        ev.preventDefault();
+        return;
+      }
+      const step =
+        ev.keysym === XK_LEFT || ev.keysym === XK_UP
+          ? -1
+          : ev.keysym === XK_RIGHT || ev.keysym === XK_DOWN
+            ? 1
+            : 0;
+      if (!marker.tabs || !step) return;
+      const group = order
+        .filter((s) => {
+          const place = markerPlace(s.element);
+          return place?.kind === 'marker' && place.scroller === marker.scroller;
+        })
+        .sort(
+          (a, b) =>
+            markerPlace(a.element)!.index - markerPlace(b.element)!.index,
+        );
+      const at = group.findIndex((s) => s.element === el);
+      const to = group[(at + step + group.length) % group.length];
+      if (!to || to.element === el) return;
+      ev.preventDefault();
+      go(to);
+      node.activateMarker(markerPlace(to.element)!.origin, marker.scroller);
+      return;
+    }
     if (!node || !el || !(enter || space)) return;
     // a box is ticked before its click is told, by Space alone (HTML's
     // legacy pre-activation behaviour), which `activate` does

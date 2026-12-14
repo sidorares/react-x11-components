@@ -134,6 +134,7 @@ import {
   inFront,
   invertProjection,
   project,
+  projectRect,
   projectionAfter,
   projectionMoved,
   tangentAt,
@@ -146,6 +147,7 @@ import {
   placed3d,
   depth3d,
   threeDParent,
+  preserves3d,
   threeDRoot,
   fragmentMatrix,
   containsOutOfFlow,
@@ -259,6 +261,8 @@ import {
   concreteSize,
   inlineDrawing,
   noteExternalDocument,
+  shapeDocuments,
+  shapeMaskImages,
   quotedFamilies,
   shapesMaskImage,
   svgImagePlace,
@@ -595,6 +599,10 @@ export interface PaintOptions {
   /** Whether an image a paint asked for came to nothing: a drawing's mask
    *  layer of it is left out (`MaskImagePainter.failed`). */
   imageFailed?(url: string): boolean;
+  /** Whether a loaded image is the document's to read (`ResourceStore.
+   *  readable`): an SVG document a drawing names an element of by a `url()`
+   *  is drawn from only where it is. Absent, none is. */
+  imageReadable?(url: string): boolean;
   /** The whole element in window coordinates: the canvas the root's
    *  background covers (CSS 2.1 14.2). Absent, the root box is it. */
   canvas?: Rect;
@@ -3579,6 +3587,26 @@ function paintProjected(
 ): void {
   const opacity = opacityOf(box);
   if (opacity <= 0) return;
+  // a box that draws nothing of its own and holds one box drawn through a
+  // matrix is drawn as that box through the two, as one resample: drawn on
+  // a surface and that drawn through its projection, a box turned in a box
+  // turned in a box came out three resamples soft, and its view
+  // transition's image, drawn through the same matrix once, sharp (WPT's
+  // css-view-transitions/new-content-flat-transform-ancestor)
+  const sole = soleTransformedChild(box);
+  if (sole) {
+    if (options.lifted?.has(sole) || options.captured?.has(sole)) return;
+    const inner = placedMatrix(sole)!;
+    const left = sole.x + options.originX;
+    const top = sole.y + options.originY;
+    const moved = projectionMoved(
+      projectionOf(inner),
+      options.originX + Math.round(left) - left,
+      options.originY + Math.round(top) - top,
+    );
+    paintProjected(ctx, sole, options, projectionTimes(through, moved));
+    return;
+  }
   if (
     !options.surface ||
     !ctx.drawImage ||
@@ -3617,6 +3645,9 @@ function paintProjected(
     reach && outer
       ? mapRect(outer, reach.x, reach.y, reach.width, reach.height)
       : reach;
+  // nothing of it lands in the damage: the tiles would all miss, and a
+  // hero scrolled out of the viewport is not drawn again for a strip
+  if (bound && !meetsProjected(total, box, options, bound)) return;
   const tolerance = TILE_ERROR * (options.scale ?? 1);
   ctx.save();
   try {
@@ -3714,6 +3745,61 @@ function paintProjected(
   } finally {
     ctx.restore();
   }
+}
+
+/**
+ * The one child of a box drawn through a projection, where the box draws
+ * nothing of its own over it and leaves it as it is — no fade, filter,
+ * mask, clip, blend, shadow, outline or 3D context of its own — and the
+ * child is drawn through a matrix itself (`paintProjected`); null for any
+ * other box.
+ */
+function soleTransformedChild(box: Box): Box | null {
+  if (box.children.length !== 1) return null;
+  const child = box.children[0];
+  const style = box.style;
+  if (
+    style.opacity !== 1 ||
+    style.filter !== null ||
+    style.backdropFilter !== null ||
+    style.clipPath !== null ||
+    style.boxShadow !== null ||
+    style.mixBlendMode !== 'normal' ||
+    (style.outlineStyle !== 'none' && style.outlineWidth > 0) ||
+    masked(style) ||
+    clipsOverflow(box) ||
+    drawsOwn(box) ||
+    box.kind === 'replaced' ||
+    box.marker ||
+    (box.lines?.length ?? 0) > 0 ||
+    preserves3d(box) ||
+    preserves3d(child) ||
+    !hasRect(child) ||
+    !placedMatrix(child)
+  ) {
+    return null;
+  }
+  return child;
+}
+
+/** A matrix of the plane as the projection it is. */
+function projectionOf(m: Placed): Projection {
+  return m.length === 9 ? m : [m[0], m[2], m[4], m[1], m[3], m[5], 0, 0, 1];
+}
+
+/** `a` after `b`, as projections. */
+function projectionTimes(a: Projection, b: Projection): Projection {
+  return [
+    a[0] * b[0] + a[1] * b[3] + a[2] * b[6],
+    a[0] * b[1] + a[1] * b[4] + a[2] * b[7],
+    a[0] * b[2] + a[1] * b[5] + a[2] * b[8],
+    a[3] * b[0] + a[4] * b[3] + a[5] * b[6],
+    a[3] * b[1] + a[4] * b[4] + a[5] * b[7],
+    a[3] * b[2] + a[4] * b[5] + a[5] * b[8],
+    a[6] * b[0] + a[7] * b[3] + a[8] * b[6],
+    a[6] * b[1] + a[7] * b[4] + a[8] * b[7],
+    a[6] * b[2] + a[7] * b[5] + a[8] * b[8],
+  ];
 }
 
 /** How far a tile's matrix may put a point of the surface from where the
@@ -3866,6 +3952,24 @@ function drawProjected(
     ctx.restore();
   }
   ctx.restore();
+}
+
+/** Whether any of a box drawn through `p` lands in `bound`. */
+function meetsProjected(
+  p: Projection,
+  box: Box,
+  options: PaintOptions,
+  bound: Rect,
+): boolean {
+  const own = ownBounds(box);
+  const at = projectRect(
+    p,
+    own.x + options.originX,
+    own.y + options.originY,
+    own.width,
+    own.height,
+  );
+  return at.width > 0 && at.height > 0 && meets(at, bound);
 }
 
 /** What a tile is (`tileFit`): none of the surface, or cut in two across
@@ -4853,6 +4957,9 @@ function spriteKey(
     if (id === undefined) STYLER_IDS.set(lit.styler, (id = ++stylerIds));
     selected += ` h${id}:${from}-${to}`;
   }
+  // The projection is not in it: a box drawn through one is painted on
+  // the surface as it was laid out, and the tiles are the paint's. A
+  // scroll that only changes the projection keeps the raster.
   const kind = through ? 'turned' : 'group';
   return `${kind} ${fractionX} ${fractionY} ${options.scale ?? 1} ${selected}`;
 }
@@ -9034,8 +9141,10 @@ function paintShadows(
           { x, y, width, height },
         );
       // what of the shadow falls under the box is not drawn
-      if (covered || !ctx.clip || !ctx.rect || !ctx.save) cast();
-      else {
+      if (!ctx.clip || !ctx.rect || !ctx.save) cast();
+      else if (covered) {
+        castAround(ctx, x, y, width, height, reach, own, cast);
+      } else {
         castOutside(
           ctx,
           {
@@ -9225,6 +9334,76 @@ function castOutside(
     ctx.clip!();
     ctx.setTransform(m.a, m.b, m.c, m.d, m.e, m.f);
     if (i === 4) outline();
+    cast();
+    ctx.restore!();
+  }
+}
+
+/**
+ * `cast`, an outer shadow, drawn in the bands around `own`, the box it is
+ * cast from, where the box hides what falls under it: what it hides is not
+ * drawn and painted over. The box less its corners' radii, rounded in to
+ * whole pixels of the surface, is left out, so nothing a pixel of its edge
+ * or a corner lets through is; each band is clipped to a rectangle, which
+ * is no mask. Drawn whole, a shadow under TodoMVC's app was its full area
+ * again under the app at every paint, 43% of what its shadows drew.
+ */
+function castAround(
+  ctx: PaintContext,
+  x: number,
+  y: number,
+  width: number,
+  height: number,
+  reach: number,
+  own: { rect: Rect; corners: Corners } | null,
+  cast: () => void,
+): void {
+  const m = ctx.getTransform?.();
+  if (
+    !own ||
+    !m ||
+    !ctx.setTransform ||
+    m.b !== 0 ||
+    m.c !== 0 ||
+    !(m.a > 0 && m.d > 0)
+  ) {
+    cast();
+    return;
+  }
+  const bx = x - reach - 1;
+  const by = y - reach - 1;
+  const x0 = Math.floor(m.a * bx + m.e);
+  const y0 = Math.floor(m.d * by + m.f);
+  const x1 = Math.ceil(m.a * (bx + width + 2 * reach + 2) + m.e);
+  const y1 = Math.ceil(m.d * (by + height + 2 * reach + 2) + m.f);
+  const r = own.rect;
+  const c = own.corners;
+  const radius = Math.max(...c.x, ...c.y);
+  const clampX = (v: number) => Math.min(x1, Math.max(x0, v));
+  const clampY = (v: number) => Math.min(y1, Math.max(y0, v));
+  const hx0 = clampX(Math.ceil(m.a * (r.x + radius) + m.e));
+  const hy0 = clampY(Math.ceil(m.d * (r.y + radius) + m.f));
+  const hx1 = clampX(Math.floor(m.a * (r.x + r.width - radius) + m.e));
+  const hy1 = clampY(Math.floor(m.d * (r.y + r.height - radius) + m.f));
+  if (!(hx1 > hx0 && hy1 > hy0)) {
+    cast();
+    return;
+  }
+  // above, below, to the left and to the right of what the box hides
+  const parts: [number, number, number, number][] = [
+    [x0, y0, x1, hy0],
+    [x0, hy1, x1, y1],
+    [x0, hy0, hx0, hy1],
+    [hx1, hy0, x1, hy1],
+  ];
+  for (const [px0, py0, px1, py1] of parts) {
+    if (!(px1 > px0 && py1 > py0)) continue;
+    ctx.save!();
+    ctx.setTransform(1, 0, 0, 1, 0, 0);
+    ctx.beginPath!();
+    ctx.rect!(px0, py0, px1 - px0, py1 - py0);
+    ctx.clip!();
+    ctx.setTransform(m.a, m.b, m.c, m.d, m.e, m.f);
     cast();
     ctx.restore!();
   }
@@ -19902,13 +20081,25 @@ function paintSvg(ctx: PaintContext, box: Box, options: PaintOptions): void {
   // a user unit is a CSS pixel, zoomed as the box's lengths are
   const scale = (options.scale ?? 1) * style.effectiveZoom;
   let drawing = inlineDrawing(box.el);
-  // the documents its `<use>`s name an element of, an icon sprite's, asked
-  // for where they are not in, whose arrival paints the box again; one that
-  // is in for the first time makes the drawings new, which may draw it now
-  if (externalSprites(drawing, box, options)) drawing = inlineDrawing(box.el);
+  const shapes = options.shapeStyler?.(box) ?? null;
+  // the documents its `<use>`s, and its elements' `url()`s, its rules' among
+  // them, name an element of, an icon sprite's, asked for where they are
+  // not in, whose arrival paints the box again; one that is in for the
+  // first time makes the drawings new, which may draw it now
+  if (externalSprites(drawing, box, options, shapeDocuments(shapes))) {
+    drawing = inlineDrawing(box.el);
+  }
+  // and the images its rules mask its elements by
+  for (const url of shapeMaskImages(shapes)) {
+    if (
+      !options.backgroundImageFor?.(url, box) &&
+      !options.imageFailed?.(url)
+    ) {
+      options.askImage?.(url, box);
+    }
+  }
   const fill = paint(style.fill);
   const stroke = paint(style.stroke);
-  const shapes = options.shapeStyler?.(box) ?? null;
   const size = style.fontSize / scale;
   const inherited = svgInherited(style);
   const units = options.drawingUnits?.() ?? null;
@@ -20005,14 +20196,20 @@ function externalSprites(
   drawing: SvgDrawing,
   box: Box,
   options: PaintOptions,
+  /** Those what the rules give its elements name (`shapeDocuments`). */
+  ruled: readonly string[] = [],
 ): boolean {
-  const urls = drawing.externalDocuments();
+  const own = drawing.externalDocuments();
+  const urls = ruled.length ? [...new Set([...own, ...ruled])] : own;
   if (!urls.length || !box.el) return false;
   let news = false;
   for (const url of urls) {
     const loaded = options.backgroundImageFor?.(url, box);
     if (loaded?.image instanceof SvgDrawing) {
-      if (noteExternalDocument(box.el, url, loaded.image)) news = true;
+      const readable = options.imageReadable?.(url) ?? false;
+      if (noteExternalDocument(box.el, url, loaded.image, readable)) {
+        news = true;
+      }
     } else if (!loaded && !options.imageFailed?.(url)) {
       options.askImage?.(url, box);
     }
@@ -20962,6 +21159,7 @@ function foreignOptions(
     selectionColor: options.selectionColor,
     imageFor: options.imageFor,
     backgroundImageFor: options.backgroundImageFor,
+    imageReadable: options.imageReadable,
     scrollbarHidden: options.scrollbarHidden,
     surface: options.surface,
     cached: options.cached,

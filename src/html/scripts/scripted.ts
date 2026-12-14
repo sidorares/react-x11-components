@@ -47,6 +47,7 @@ import { answeredBytes, sriMatches } from '../sri.js';
 import { originOf } from './fetch-hops.js';
 import { fireDomEvent } from '../dom-events.js';
 import { preloadCors, scriptTypeOf, tagOf } from '../dom.js';
+import type { ParserCustom } from '../dom.js';
 import type { ResourceClock, ResourceContext } from '../resource-timing.js';
 import { HTML_USER_AGENT } from '../network.js';
 import type { HtmlServiceWorkers } from '../service-workers.js';
@@ -70,6 +71,9 @@ import { NO_WEBSOCKET } from '../socket.js';
 import type { HtmlWebSocket } from '../socket.js';
 import type { HtmlClipboard, HtmlClipboardData } from '../clipboard.js';
 import type { HtmlNotifications } from '../notifications.js';
+import type { HtmlWakeLock } from '../wake-lock.js';
+import type { HtmlDevices } from '../devices.js';
+import type { HtmlPictureInPicture } from '../picture-in-picture.js';
 import type { HtmlNavigationSource, HtmlPopup, HtmlPopups } from '../popups.js';
 import type { HtmlPermissions } from '../permissions.js';
 import type { HtmlDocumentCookies } from '../cookies.js';
@@ -540,6 +544,30 @@ export interface HtmlScripts {
    */
   notifications?: HtmlNotifications;
   /**
+   * What keeps the screen on for a page that holds a screen wake lock
+   * (`HtmlWakeLock`). Default: none, so `navigator.wakeLock.request()` is
+   * refused, as where a platform has none. `useHtmlWakeLock()` is the
+   * machine's, over core's `keepAwake()`. A request also needs the
+   * `screen-wake-lock` permission, which `permissions` answers: a host that
+   * hands one and no `permissions` has decided, and a page is `granted`.
+   */
+  wakeLock?: HtmlWakeLock;
+  /**
+   * What a page's small navigator interfaces ask of the machine
+   * (`HtmlDevices`): a foldable screen's posture, the battery's status, the
+   * keyboard's layout and a share target. Default: none, so a page is told
+   * what a machine with none of them answers — a screen that does not fold,
+   * a battery that cannot be told, an empty layout, and no share target.
+   */
+  devices?: HtmlDevices;
+  /**
+   * What shows a page's video in a window of its own when it asks for
+   * Picture-in-Picture (`HtmlPictureInPicture`). Default: none, so
+   * `document.pictureInPictureEnabled` is false and every request is
+   * refused, as in a browser with no such window.
+   */
+  pictureInPicture?: HtmlPictureInPicture;
+  /**
    * What a page has been allowed (`HtmlPermissions`): what
    * `navigator.permissions.query()` and `Notification.permission` answer,
    * and what guards a page's read of the clipboard. Default: nothing has,
@@ -748,6 +776,9 @@ export interface InternalHtmlProps extends HtmlProps {
   _releaseValues?: () => void;
   /** And what a remote debugging client asks (`evaluateScript`). */
   _evaluateScript?: (ask: RemoteAsk) => Promise<string | null>;
+  /** WebDriver's Generate Test Report, which the handle's
+   *  `generateTestReport` asks. */
+  _testReport?: (message: string) => boolean;
   /** The parse waits at a script that blocks it, which the engine runs
    *  (`HtmlViewProps.onParserBlocked`): given, the parse yields to the
    *  page's scripts. */
@@ -755,6 +786,9 @@ export interface InternalHtmlProps extends HtmlProps {
   /** Host work that tells the page several things in a row, run under one
    *  watchdog (`HtmlViewProps.batched`). */
   _batched?: (fn: () => void) => void;
+  /** What constructs the page's custom elements as the parse meets their
+   *  start tags (`HtmlViewProps.parserCustom`). */
+  _parserCustom?: ParserCustom;
   /** The document's sandboxing flags (`./sandbox.ts`), which the host holds:
    *  what `<Html>` does itself that they take away — a form sent, a window a
    *  link opens, a download, `autofocus` — and that what it loads is asked for
@@ -1093,6 +1127,9 @@ export function useScriptedHtml(
     syncNetwork: config.syncNetwork ?? null,
     clipboard: config.clipboard,
     notifications: config.notifications,
+    wakeLock: config.wakeLock,
+    devices: config.devices,
+    pictureInPicture: config.pictureInPicture,
     permissions: config.permissions,
     visibility: config.visibility,
     webRTC: config.webRTC ?? NO_WEBRTC,
@@ -1195,6 +1232,10 @@ export function useScriptedHtml(
   );
   const releaseValues = useCallback(
     () => scripts.runner?.()?.releaseValues(),
+    [scripts.runner],
+  );
+  const testReport = useCallback(
+    (message: string) => scripts.runner?.()?.testReport(message) ?? false,
     [scripts.runner],
   );
 
@@ -1469,8 +1510,10 @@ export function useScriptedHtml(
     _inspectValue: inspectValue,
     _releaseValues: releaseValues,
     _evaluateScript: evaluateScript,
+    _testReport: testReport,
     _onParserBlocked: scripts._onParserBlocked,
     _batched: scripts._batched,
+    _parserCustom: scripts._parserCustom,
     _framed: scripts.framed,
     _movesHeard: movesHeard,
     ...(config.clipboard && {

@@ -726,7 +726,7 @@ export function parseColor(value: string): string | null {
   // five or seven, and a typo'd `#ff000` took the application down
   if (v.startsWith('#')) return HEX_COLOR.test(v) ? v : null;
   if (
-    /^(?:rgba?|hsla?|hwb|lab|lch|oklab|oklch|color|color-mix|contrast-color)\(/i.test(
+    /^(?:rgba?|hsla?|hwb|lab|lch|oklab|oklch|color|color-mix|contrast-color|alpha)\(/i.test(
       v,
     )
   ) {

@@ -28,8 +28,13 @@ import { hasRandom, itemBase, randomBase, resolveRandoms } from './random.js';
 import type { AnyNode, Element } from 'domhandler';
 
 import { CONTROL_PSEUDOS } from '../control-state.js';
-import { scrollButtonEnabled } from '../scroll-buttons.js';
-import { scrollMarkerState } from '../scroll-target-group.js';
+import { scrollButtonEnabled, scrollButtonFocus } from '../scroll-buttons.js';
+import {
+  scrollMarkerFocus,
+  scrollMarkerGroupFocused,
+  scrollMarkerPseudoState,
+  scrollMarkerState,
+} from '../scroll-marker-state.js';
 import { directionOf } from '../direction.js';
 import {
   addRegistered,
@@ -59,9 +64,11 @@ import {
   leftTopLayer,
   letGoOfModalPlacement,
   isFullscreen,
+  isPictureInPicture,
   isCheckable,
   hasPicker,
   isDropDown,
+  BASE_SELECTS,
   isPickerOpen,
   isPopoverOpen,
   isMuted,
@@ -121,6 +128,13 @@ import {
   supportsCondition,
 } from './parse.js';
 import type { MediaCondition, PropertyRule, SheetSource } from './parse.js';
+import {
+  displayKey,
+  displayShape,
+  segmentEnvironment,
+  type DisplayShape,
+  type HtmlDisplay,
+} from '../display.js';
 import type {
   Declaration,
   FunctionRule,
@@ -308,6 +322,74 @@ const enum Origin {
  *  agent's rules: before every one of the HTML sheet's, whose orders start
  *  at -1,000,000 (`uaStylesheet`). */
 const MATHML_ORDER = -2_000_000;
+
+/** Where a base-select's own declarations stand among the user agent's:
+ *  over every rule of the HTML sheet's, as `-internal-auto-base()`'s base
+ *  value stands over its auto one. */
+const BASE_SELECT_ORDER = -1;
+const BASE_SELECT_SPECIFICITY = 0x7fffffff;
+
+/** Whether the author's `appearance` that wins among an element's
+ *  candidates is `base-select`, as `stylesControl` reads it. */
+function authorBaseSelect(candidates: readonly Candidate[]): boolean {
+  let appearance = '';
+  for (const c of candidates) {
+    if (fromUserAgent(c.origin) || c.origin === Origin.Animation) continue;
+    for (const d of pick(c)) {
+      if (!APPEARANCE_NAMES.has(d.prop) && d.prop !== 'all') continue;
+      const value = d.value.trim().toLowerCase();
+      if (d.prop === 'all') appearance = '';
+      else if (value === 'revert' || value === 'revert-layer') appearance = '';
+      else if (APPEARANCE_KEYWORDS.has(value)) appearance = value;
+    }
+  }
+  return appearance === 'base-select';
+}
+
+/**
+ * A base-select list box's own look: Chromium's base values for a select
+ * (`-internal-auto-base()`'s second), a border of its colour, no fill, its
+ * font and its colour its parent's, as tall as `max(24px, 1lh)` a row, its
+ * `size` rows or four.
+ */
+function baseSelectDeclarations(el: Element): Declaration[] {
+  const size = parseInt(attr(el, 'size') ?? '', 10);
+  const rows = size > 0 ? size : 4;
+  let kept = BASE_SELECT_KEPT.get(rows);
+  if (!kept) {
+    kept = parseDeclarations(
+      'font: inherit; text-shadow: inherit; text-transform: initial;' +
+        'letter-spacing: inherit; word-spacing: inherit; text-align: initial;' +
+        'text-indent: initial; white-space: inherit; color: inherit;' +
+        'background-color: transparent; user-select: none;' +
+        'border: 1px solid currentColor; border-radius: 0;' +
+        'box-sizing: content-box; vertical-align: baseline;' +
+        'align-items: initial; overflow: auto;' +
+        'min-inline-size: calc-size(auto, max(size, 24px));' +
+        'min-block-size: calc-size(auto, max(size, 24px, 1lh));' +
+        `block-size: calc(max(24px, 1lh) * ${rows});`,
+    );
+    BASE_SELECT_KEPT.set(rows, kept);
+  }
+  return kept;
+}
+
+const BASE_SELECT_KEPT = new Map<number, Declaration[]>();
+
+/** A base-select drop-down's own look: Chromium's base values, an inline
+ *  flex box of its button and its icon, its colour's border with round
+ *  corners, padded a quarter and a half of an em, at least 24px. */
+const BASE_DROPDOWN_DECLARATIONS = parseDeclarations(
+  'font: inherit; text-shadow: inherit; text-transform: initial;' +
+    'letter-spacing: inherit; word-spacing: inherit; text-align: initial;' +
+    'text-indent: initial; white-space: inherit; color: inherit;' +
+    'background-color: transparent; user-select: none;' +
+    'display: inline-flex; align-items: normal; gap: 0.5em;' +
+    'border: 1px solid currentColor; border-radius: 0.5em;' +
+    'padding: 0.25em 0.5em; overflow: visible;' +
+    'min-inline-size: calc-size(auto, max(size, 24px));' +
+    'min-block-size: calc-size(auto, max(size, 24px, 1lh));',
+);
 
 /** Whether a candidate is the UA sheet's, normal or `!important`. */
 function fromUserAgent(origin: Origin): boolean {
@@ -867,7 +949,7 @@ interface IndexedRule {
  * controls.
  */
 const UNSHAREABLE =
-  /[+~]|:(?:first|last|only)-(?:child|of-type)|:nth-|:empty|:blank|:has\(|:has-slotted|:focus-within|:target|:scope|:-rx-modal-placed\b|:(?:checked|selected|parent|defined|modal|(?:user-)?(?:in)?valid|in-range|out-of-range|placeholder-shown|indeterminate|default|read-only|read-write)\b|:(?:state|dir)\(|:i?contains\(/i;
+  /[+~]|:(?:first|last|only)-(?:child|of-type)|:nth-|:empty|:blank|:has\(|:has-slotted|:focus-within|:target|:scope|:-rx-modal-placed\b|:picture-in-picture\b|:(?:checked|selected|parent|defined|modal|(?:user-)?(?:in)?valid|in-range|out-of-range|placeholder-shown|indeterminate|default|read-only|read-write)\b|:(?:state|dir)\(|:i?contains\(/i;
 
 /**
  * Rules bucketed by the key of their rightmost compound selector. An element
@@ -1099,6 +1181,10 @@ type PseudoElement =
   | 'scroll-marker-group'
   | ScrollButton
   | 'details-content'
+  | 'checkmark'
+  | 'picker-icon'
+  // a customizable select's `::picker(select)`, the one `::picker()` has
+  | 'picker'
   | 'column'
   // a `::marker` of a `::before` or an `::after` that is a list item, by
   // the element they are of (CSS Pseudo 4, 4.2)
@@ -1129,7 +1215,7 @@ interface KeptPart {
  *  `::-webkit-slider-runnable-track` are a range's, which only Chrome's and
  *  Safari's names reach, and every page that draws one writes. */
 const PSEUDO_ELEMENT =
-  /::?(before|after|first-letter|first-line)$|::(marker|selection|placeholder|file-selector-button|backdrop|scroll-marker|scroll-marker-group|details-content|column|target-text|spelling-error|grammar-error|-webkit-input-placeholder|-webkit-file-upload-button|-webkit-scrollbar|-webkit-slider-thumb|-webkit-slider-runnable-track)$|::highlight\(\s*((?:\\[0-9a-fA-F]{1,6}[ \t\n\r\f]?|\\[^\n\r\f]|[^\s()\\])+)\s*\)$|::scroll-button\(\s*([a-zA-Z*-]+)\s*\)((?::(?:enabled|disabled))*)$/i;
+  /::?(before|after|first-letter|first-line)$|::(marker|selection|placeholder|file-selector-button|backdrop|details-content|checkmark|picker-icon|picker\(\s*select\s*\)|column|target-text|spelling-error|grammar-error|-webkit-input-placeholder|-webkit-file-upload-button|-webkit-scrollbar|-webkit-slider-thumb|-webkit-slider-runnable-track)$|::highlight\(\s*((?:\\[0-9a-fA-F]{1,6}[ \t\n\r\f]?|\\[^\n\r\f]|[^\s()\\])+)\s*\)$|::scroll-button\(\s*([a-zA-Z*-]+)\s*\)((?::(?:enabled|disabled|focus-visible|focus))*)$|::scroll-marker((?::(?:target-(?:current|before|after)|focus-visible|focus))*)$|::scroll-marker-group((?::focus-within)*)$/i;
 
 /**
  * The rules a `::scroll-button()` rule is filed as, by direction: its rule
@@ -1585,12 +1671,41 @@ function splitPseudoElement(rule: StyleRule): {
     : head !== trimmed || /[>+~]$/.test(trimmed)
       ? `${trimmed} *`
       : trimmed;
+  // `:target-current` and its kin after a `::scroll-marker` are its state,
+  // asked of its element (`scrollMarkerPseudoState`) as
+  // `:-rx-scroll-marker(current)`, counted in the rule's specificity
+  // `:focus-within` after a `::scroll-marker-group` is where one of its
+  // markers has the focus, asked of its scroller (`scrollMarkerGroupFocused`)
+  if (m[7] !== undefined) {
+    const within = /focus-within/i.test(m[7]);
+    return {
+      which: 'scroll-marker-group',
+      rule: {
+        ...rule,
+        selector: within ? `${selector}:-rx-scroll-marker-group` : selector,
+      },
+    };
+  }
+  if (m[6] !== undefined) {
+    const tests = (
+      m[6].toLowerCase().match(/current|before|after|focus-visible|focus/g) ??
+      []
+    )
+      .map((state) => `:-rx-scroll-marker(${state})`)
+      .join('');
+    return {
+      which: 'scroll-marker',
+      rule: { ...rule, selector: selector + tests },
+    };
+  }
   if (m[4] !== undefined) {
     const buttons = SCROLL_BUTTON_NAMES[m[4].toLowerCase()];
     if (!buttons) return null;
     // `:enabled` and `:disabled` after it are its state, asked of its
     // element by direction (`scrollButtonRules`)
-    const states = (m[5] ?? '').toLowerCase().match(/enabled|disabled/g);
+    const states = (m[5] ?? '')
+      .toLowerCase()
+      .match(/enabled|disabled|focus-visible|focus/g);
     return {
       which: 'scroll-button',
       rule: { ...rule, selector },
@@ -1639,6 +1754,9 @@ function splitPseudoElement(rule: StyleRule): {
         rule: { ...rule, selector: element.trim() ? element : '*' },
       };
     }
+  }
+  if (name.startsWith('picker(')) {
+    return { which: 'picker', rule: { ...rule, selector } };
   }
   return {
     which: (VENDOR_PSEUDO_ELEMENTS[name] ?? name) as PseudoElement,
@@ -2549,7 +2667,8 @@ const TARGET_PSEUDO = /:target(?![\w-])/i;
 
 /** `:target-current`, `:target-before` or `:target-after` anywhere in a
  *  selector: a scroll marker's state (CSS Overflow 5, 3.1.7). */
-const MARKER_PSEUDO = /:target-(?:current|before|after)(?![\w-])/i;
+const MARKER_PSEUDO =
+  /:(?:target-(?:current|before|after)(?![\w-])|-rx-scroll-marker\()/i;
 
 /** A selector whose matcher keeps answers (`cacheResults`): css-select
  *  keeps what a `:has()`, a `:contains()` or an `:icontains()` answered for
@@ -4302,7 +4421,14 @@ const PSEUDO_READS: Record<string, readonly string[]> = {
   modal: ['a:-rx-modal'],
   // and as modal while it leaves, which the UA sheet places it by
   '-rx-modal-placed': ['a:-rx-modal'],
+  // a select whose author `appearance` is `base-select`, which its own
+  // style says, and so a change of that style restyles what it holds
+  '-rx-base-select': [],
+  '-rx-base-dropdown': ['a:multiple', 'a:size'],
   fullscreen: ['a:-rx-fullscreen'],
+  // a video in a Picture-in-Picture window, which the script engine tells
+  // as a change of this attribute nothing has (`DomHost`'s `pip`)
+  'picture-in-picture': ['a:-rx-picture-in-picture'],
   // nothing here fills a form in
   autofill: [],
   '-webkit-autofill': [],
@@ -4731,6 +4857,13 @@ function scanFunctionChanges(
     for (const key of ['a:headingoffset', 'a:headingreset']) {
       note(key, has ? bits : bits | CHANGES_BELOW, has, subject ?? stable);
     }
+  } else if (
+    name === '-rx-scroll-marker' ||
+    name === '-rx-scroll-marker-group'
+  ) {
+    // a `::scroll-marker`'s state, told as a change of this attribute
+    // nothing has (`noteScrollMarkers`)
+    note('a:-rx-scroll-marker', bits, has, subject, stable, undefined, parent);
   } else if (name === '-rx-scroll-button') {
     // a `::scroll-button()` enabled or disabled, told as a change of this
     // attribute nothing has (`setScrollButtonsEnabled`)
@@ -5602,6 +5735,9 @@ export class Cascade {
     'scroll-button-inline-end': new RuleIndex(true),
     'scroll-button-block-end': new RuleIndex(true),
     'details-content': new RuleIndex(true),
+    checkmark: new RuleIndex(true),
+    'picker-icon': new RuleIndex(true),
+    picker: new RuleIndex(true),
     column: new RuleIndex(true),
     'before-marker': new RuleIndex(true),
     'after-marker': new RuleIndex(true),
@@ -5752,6 +5888,53 @@ export class Cascade {
    *  answered from: the page's viewport for a frame's document, and null
    *  for a page's, whose screen is its own viewport. */
   screen: { width: number; height: number } | null = null;
+  /** The display's shape — its posture and the viewport's segments — which
+   *  `device-posture`, the segment media features and the
+   *  `viewport-segment-*` environment variables are answered from; null
+   *  for a continuous screen of one segment, and for a frame's document,
+   *  which is told nothing of the display (CSS Viewport Segments 1, 6).
+   *  Worked out from `displaySource` at the viewport's size. */
+  get display(): DisplayShape | null {
+    return this._displayAt(this.viewportWidth, this.viewportHeight);
+  }
+  /** What the host says of the display (`<Html foldingScreen>`): set before a
+   *  restyle, as `screen` is. */
+  displaySource: HtmlDisplay | null = null;
+  private _displayMade: {
+    source: HtmlDisplay;
+    width: number;
+    height: number;
+    scale: number;
+    shape: DisplayShape;
+    key: string;
+  } | null = null;
+  /** The display's shape over a viewport of a size in device pixels. */
+  private _displayAt(width: number, height: number): DisplayShape | null {
+    const source = this.displaySource;
+    if (!source) return null;
+    const made = this._displayMade;
+    if (
+      made?.source === source &&
+      made.width === width &&
+      made.height === height &&
+      made.scale === this.scale
+    ) {
+      return made.shape;
+    }
+    const shape = displayShape(source, width / this.scale, height / this.scale);
+    this._displayMade = {
+      source,
+      width,
+      height,
+      scale: this.scale,
+      shape,
+      key: displayKey(shape),
+    };
+    return shape;
+  }
+  private get _displayKey(): string {
+    return this.display ? this._displayMade!.key : '';
+  }
   /** What the document's Content Security Policy says of a `style`
    *  attribute (`style-src-attr`), where its host holds one: set before a
    *  restyle, as `scripting` is. */
@@ -6087,9 +6270,14 @@ export class Cascade {
         this.reducedMotion,
         this.scripting,
         this.screen,
+        this.display,
       );
     },
     supports: (condition) => supportsCondition(condition) !== false,
+    environment: (name, indices) =>
+      this.displaySource
+        ? segmentEnvironment(this.display, name, indices)
+        : undefined,
     fn: (name) => this._functionNamed(name),
     matches: matchesSyntax,
   };
@@ -6498,6 +6686,7 @@ export class Cascade {
       this.reducedMotion,
       this.scripting,
       this.screen,
+      this.display,
     );
   }
 
@@ -7735,6 +7924,7 @@ export class Cascade {
             this.reducedMotion,
             this.scripting,
             this.screen,
+            this.display,
           )
         ) {
           continue;
@@ -7827,6 +8017,7 @@ export class Cascade {
         this.reducedMotion,
         this.scripting,
         this.screen,
+        this.display,
       );
     for (const list of [
       this._mediaOutsideRules,
@@ -7972,6 +8163,7 @@ export class Cascade {
    *  page again at every step of a drag. */
   mediaBand(width: number, height: number): string {
     const cssWidth = width / this.scale;
+    const display = this._displayAt(width, height);
     let band = 0;
     for (const bp of this.breakpoints) {
       if (cssWidth >= bp) band += 1;
@@ -7988,10 +8180,13 @@ export class Cascade {
         this.reducedMotion,
         this.scripting,
         this.screen,
+        display,
       )
         ? '1'
         : '0';
     }
+    // the viewport's segments move with its size, which no breakpoint says
+    if (display) key += ` ${this._displayMade!.key}`;
     return key;
   }
 
@@ -8058,6 +8253,7 @@ export class Cascade {
           this.reducedMotion,
           this.scripting,
           this.screen,
+          this.display,
         )
       ) {
         continue;
@@ -8097,6 +8293,7 @@ export class Cascade {
             this.reducedMotion,
             this.scripting,
             this.screen,
+            this.display,
           )
         ) {
           continue;
@@ -8882,6 +9079,7 @@ export class Cascade {
         this.reducedMotion,
         this.scripting,
         this.screen,
+        this.display,
       ) &&
       (!rule.containers || this._containersHold(rule.containers, el, self))
     );
@@ -9684,12 +9882,16 @@ export class Cascade {
    * and in CSS pixels, since a context has no scale of the display's. Null
    * for what is no font, which the context ignores: a CSS-wide keyword too,
    * and a `var()`, which only a style has. `families` are the faces it is
-   * set in where they are not the document's: a worker's.
+   * set in where they are not the document's: a worker's. `root` is the
+   * root element's style, which `rem` and `rlh` are of; and `lh` is the
+   * canvas's own line height, as a font size's is its parent's (CSS Values
+   * 4, 6.1.1), in CSS pixels as everything here is.
    */
   canvasFont(
     value: string,
     parent: ComputedStyle | null,
     families?: FontFamilies,
+    rootStyle?: ComputedStyle | null,
   ): ComputedStyle | null {
     if (!fontQuery(value) || /var\(/i.test(value)) return null;
     const unit = parent ? this.scale * parent.effectiveZoom : 1;
@@ -9697,11 +9899,15 @@ export class Cascade {
       ...(parent ?? this.initial),
       fontSize: parent ? parent.fontSize / unit : 10,
     };
-    const root = this._root ?? this.initial;
+    const root = rootStyle ?? this._root ?? this.initial;
+    const rootUnit = this.scale * root.effectiveZoom;
     const style = inherit(above, this.initial);
     applyDeclaration(style, above, 'font', value, {
       em: above.fontSize,
-      rem: root.fontSize / (this.scale * root.effectiveZoom),
+      rem: root.fontSize / rootUnit,
+      lh: () =>
+        parent ? this._lineHeightOf(parent) / unit : above.fontSize * 1.2,
+      rlh: () => this._lineHeightOf(root) / rootUnit,
       vw: this.viewportWidth / this.scale,
       vh: this.viewportHeight / this.scale,
       scale: 1,
@@ -10009,7 +10215,7 @@ export class Cascade {
       (this.previous?.(el, '') ?? UNRENDERED) === UNRENDERED;
     const local =
       `${key.slice(key.indexOf('\u0001'))}` +
-      `\u0001x${this.scale}\u0001${this._pageScheme()}`;
+      `\u0001x${this.scale}\u0001${this._pageScheme()}\u0001${this._displayKey}`;
     // under the style a parent's copy was made from, which it is to the
     // field: a row's children are found under the row's style however
     // many rows have had a copy of it
@@ -10507,6 +10713,64 @@ export class Cascade {
     }
     blockify(style, true);
     return style;
+  }
+
+  /**
+   * The style of an option's `::checkmark` in a customizable select (CSS
+   * UI 4): what the rules for it make of it, the UA sheet's `✓` among
+   * them, inheriting from the option, blockified as a flex item. Null
+   * where nothing gives it a `content`, which makes no box.
+   */
+  checkmarkStyleFor(
+    el: Element,
+    elementStyle: ComputedStyle,
+  ): ComputedStyle | null {
+    return this.selectPartStyleFor(el, 'checkmark', elementStyle);
+  }
+
+  /**
+   * The style of a part of a customizable select (CSS UI 4): an option's
+   * `::checkmark`, a drop-down's `::picker-icon` — each null where nothing
+   * gives it a `content`, which makes no box — and a drop-down's
+   * `::picker(select)`, made whatever reaches it. Each inherits from its
+   * element, and the first two are blockified as the items of a flex box.
+   */
+  selectPartStyleFor(
+    el: Element,
+    which: 'checkmark' | 'picker-icon' | 'picker',
+    elementStyle: ComputedStyle,
+  ): ComputedStyle | null {
+    const candidates = this._partCandidates(el, which);
+    const generated = which !== 'picker';
+    if (generated && !candidates.some(setsContent)) return null;
+    candidates.sort(byCascade);
+    const style = this._computeStyle(
+      el,
+      elementStyle,
+      generated && holdsItems(elementStyle),
+      candidates,
+      false,
+      null,
+    );
+    if (!generated) return style;
+    if (style.content === 'normal' || style.content === 'none') return null;
+    return style;
+  }
+
+  /** The rules that reach an element's part of a customizable select. */
+  private _partCandidates(
+    el: Element,
+    which: 'checkmark' | 'picker-icon' | 'picker',
+  ): Candidate[] {
+    const index = this._pseudo[which];
+    const candidates: Candidate[] = [];
+    if (index.size > 0 && index.reaches(el)) {
+      this._matchInto(index, el, candidates);
+    }
+    if (this._scoped && this._scopedPseudos.has(which)) {
+      this._scopedInto(el, which, candidates);
+    }
+    return candidates;
   }
 
   /**
@@ -12013,7 +12277,10 @@ export class Cascade {
           }
           // a colour with its source beside it, the `oklab()` a mix with
           // no legacy colour at either end comes to (`colorFieldsOf`)
-          const colour = colorFieldsOf(key, value);
+          // — and a sum past the gamut clipped, as a computed value is,
+          // and not mapped as what is drawn is (`settleSums`): the field is
+          // read here, before the record is settled
+          const colour = colorFieldsOf(key, settleSums(value));
           if (colour) Object.assign(computed, colour);
           else computed[key] = value;
         }
@@ -12196,8 +12463,8 @@ export class Cascade {
     // (CSS Writing Modes 4, 6.4), and is read before the declaration that
     // sets it wherever that comes later in cascade order — `margin-block:
     // 8px` in a rule ahead of the one that makes the element `vertical-rl`
-    // was its top and bottom margins. Applied again in their places below,
-    // which comes to what this does, but the direction. And where the
+    // was its top and bottom margins. Not applied again in their places
+    // below: what wins is in force from here on. And where the
     // element has a `dir`: its direction is a presentational hint, after the
     // user agent's rules, and the user agent's margins and paddings are
     // logical (HTML 15.3.7), so a `<ul dir="rtl">` was indented on the left.
@@ -12212,6 +12479,15 @@ export class Cascade {
         for (const d of pick(c)) {
           if (MAPPING_PROPS.has(d.prop)) {
             this._apply(style, parentStyle, d, ctxParent);
+          } else if (d.prop === 'all') {
+            // which sets the writing mode as well, in its place, and not
+            // the direction (CSS Cascade 4, 3.2)
+            this._apply(
+              style,
+              parentStyle,
+              { ...d, prop: 'writing-mode' },
+              ctxParent,
+            );
           }
         }
       }
@@ -12369,14 +12645,21 @@ export class Cascade {
       authored = !fromUserAgent(c.origin);
       for (const d of pick(c)) {
         if (d.prop === 'font-size' || d.custom) continue;
-        // the one that wins is in force already
-        if (mapped && d.prop === 'direction') continue;
+        // the one that wins is in force already, the writing mode as much
+        // as the direction: applied again in its place, an author's
+        // `writing-mode` held the element's logical properties to itself
+        // until a later `!important` one, the user agent's on `<math>`
+        // among them, took it back
+        if (mapped && MAPPING_PROPS.has(d.prop)) continue;
         this._apply(
           style,
           parentStyle,
           d,
           d.prop === 'line-height' ? ctxLine : ctx,
         );
+        if (mapped && d.prop === 'all') {
+          style.writingMode = writingAhead as typeof style.writingMode;
+        }
         if (scoped && ANIMATION_NAMES.has(d.prop)) animationTree = c.tree;
         if (scoped && TREE_SCOPED.has(d.prop)) noteTree(style, d, c.tree);
       }
@@ -12461,12 +12744,14 @@ export class Cascade {
     if (own && root && style.display === 'contents') style.display = 'block';
     // and where it has no meaning it is `none` (Appendix B): what is
     // replaced, a form control and a break have no contents to hand on,
-    // and an `<object>`'s or an `<audio>`'s fallback is no such thing
+    // and an `<object>`'s or an `<audio>`'s fallback is no such thing; nor
+    // has a MathML element, whose children its own layout places (MathML
+    // Core, 2.1.1), as Blink, Gecko and WebKit compute it
     else if (
       own &&
       style.display === 'contents' &&
-      el.name.length <= 8 &&
-      CONTENTS_IS_NONE.has(tagOf(el))
+      ((el.name.length <= 8 && CONTENTS_IS_NONE.has(tagOf(el))) ||
+        isMathMLElement(el))
     ) {
       style.display = 'none';
     }
@@ -13799,6 +14084,7 @@ export class Cascade {
             this.reducedMotion,
             this.scripting,
             this.screen,
+            this.display,
           )
         ) {
           continue;
@@ -13937,6 +14223,48 @@ export class Cascade {
   /** Every rule and hint that applies to `el`, in cascade order — and, into
    *  `matched` when it is passed, the ids of the rules, in the order they
    *  were tried. */
+  /**
+   * A select whose author `appearance` is `base-select` takes its base
+   * look (CSS UI 4, customizable select), as Chromium's sheet has it
+   * through `-internal-auto-base()`: the base values over the UA sheet's
+   * own, and under every author's, pushed as the UA's of the greatest
+   * specificity. Noted in `BASE_SELECTS` for its options' rules. A
+   * drop-down is one only where its `::picker(select)` is at
+   * `base-select` too, as Chrome asks of both: one whose picker is not is
+   * the palette's widget, where Chrome drops its own menu under the
+   * page's button.
+   */
+  private _baseSelect(
+    el: Element,
+    out: Candidate[],
+    tree: { depth: number; root: ShadowRoot | null },
+  ): void {
+    const dropDown = isDropDown(el);
+    if (
+      tagOf(el) !== 'select' ||
+      !authorBaseSelect(out) ||
+      (dropDown && !authorBaseSelect(this._partCandidates(el, 'picker')))
+    ) {
+      BASE_SELECTS.delete(el);
+      return;
+    }
+    BASE_SELECTS.add(el);
+    pushRule(
+      out,
+      {
+        declarations: dropDown
+          ? BASE_DROPDOWN_DECLARATIONS
+          : baseSelectDeclarations(el),
+        layer: null,
+        specificity: BASE_SELECT_SPECIFICITY,
+        order: BASE_SELECT_ORDER,
+      } as unknown as StyleRule,
+      Origin.UserAgent,
+      tree.depth,
+      tree.root,
+    );
+  }
+
   private _candidates(el: Element, matched?: number[]): Candidate[] {
     const out: Candidate[] = [];
     this._matchInto(this._index, el, out, matched);
@@ -14023,6 +14351,10 @@ export class Cascade {
       }
       pushInline(out, declarations, tree.depth, tree.root);
     }
+    // a select's base look, over the UA sheet's (`baseSelectDeclarations`):
+    // after the inline style, whose `appearance: base-select` counts as a
+    // rule's does, as a page that sets it from a script needs
+    if (el.name === 'select') this._baseSelect(el, out, tree);
 
     out.sort(byCascade);
     dropPaletteChrome(el, out);
@@ -14086,6 +14418,8 @@ function settleListBox(
   line: number,
   scale: number,
 ): void {
+  // a base-select list box's are its base look's (`_baseSelect`)
+  if (BASE_SELECTS.has(el)) return;
   style.overflowX = 'hidden';
   style.overflowY = 'auto';
   style.userSelect = 'none';
@@ -14643,9 +14977,22 @@ const PSEUDOS = {
   // a `::scroll-button()`'s state, by direction (`scrollButtonRules`)
   '-rx-scroll-button': (el: Element, arg?: string | null): boolean => {
     const [direction, state] = (arg ?? '').split(' ');
+    if (state === 'focus') return scrollButtonFocus(el, direction) !== null;
+    if (state === 'focus-visible') {
+      return scrollButtonFocus(el, direction) === true;
+    }
     const enabled = scrollButtonEnabled(el, direction);
     return state === 'enabled' ? enabled : !enabled;
   },
+  // a `::scroll-marker-group` one of whose markers has the focus
+  '-rx-scroll-marker-group': (el: Element) => scrollMarkerGroupFocused(el),
+  // a `::scroll-marker`'s state in its group (`splitPseudoElement`)
+  '-rx-scroll-marker': (el: Element, arg?: string | null): boolean =>
+    arg === 'focus'
+      ? scrollMarkerFocus(el) !== null
+      : arg === 'focus-visible'
+        ? scrollMarkerFocus(el) === true
+        : scrollMarkerPseudoState(el) === arg,
   // the host, which nothing in its tree is: a `:host` this reads in a
   // compound of its own is the host's (`readHost`), and one inside a
   // function's list, `:not(:host)`, is nothing's
@@ -14696,6 +15043,11 @@ const PSEUDOS = {
   // what the UA sheet places as a modal dialog — a cascade's own, which
   // asks what drew it (`Cascade._modalPlaced`), and only `:modal` here
   '-rx-modal-placed': (el: Element) => isModal(el),
+  // a select in its base look (`BASE_SELECTS`), whose options the UA
+  // sheet styles as a customizable select's
+  '-rx-base-select': (el: Element) => BASE_SELECTS.has(el),
+  // and a drop-down one, a button and a picker
+  '-rx-base-dropdown': (el: Element) => BASE_SELECTS.has(el) && isDropDown(el),
   // a popover a page's scripts showed (`isPopoverOpen`)
   'popover-open': (el: Element) => isPopoverOpen(el),
   // the root while a view transition is active, and of one of the types
@@ -14715,6 +15067,8 @@ const PSEUDOS = {
   'volume-locked': (_el: Element) => false,
   // the document's fullscreen element (`isFullscreen`, Fullscreen 2, 4)
   fullscreen: (el: Element) => isFullscreen(el),
+  // the document's Picture-in-Picture element (Picture-in-Picture, 4.4)
+  'picture-in-picture': (el: Element) => isPictureInPicture(el),
   // a media element playing or paused, as its `paused` is (`isPaused`),
   // and seeking, buffering or stalled as the page's script engine loads
   // it (`hasMediaFlag`)
@@ -15290,7 +15644,7 @@ function shapeClipAttribute(el: Element): string | undefined {
 }
 
 const INLINE_MOTION =
-  /(?:^|[;\s])(?:transform(?:-origin|-box)?|translate|rotate|scale)\s*:/i;
+  /(?:^|[;\s])(?:transform(?:-origin|-box)?|translate|rotate|scale|animation(?:-[a-z-]+)?)\s*:/i;
 
 /** An element's presentation attributes of a shape's properties that have
  *  a `var()` in them, as declarations to substitute, or null for none. One

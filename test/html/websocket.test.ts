@@ -345,6 +345,28 @@ test('a socket is held to the document’s connect-src, a secure page’s ws: en
   await q.until('plain|open|');
 });
 
+test('a secure page’s ws: endpoint its connect-src refuses is told as a connect-src violation, as every engine asks the policy before Mixed Content', async () => {
+  const sockets = new FakeSockets((c) => c.open());
+  const p = await page(
+    LOG +
+      'document.addEventListener("securitypolicyviolation", function (e) {' +
+      '  log("violation", e.effectiveDirective, e.blockedURI); });' +
+      // WPT's Trusted Types tests end what they wait for so, from https
+      'trace(new WebSocket("ws:/common/blank.html"), "both");',
+    {
+      webSocket: sockets,
+      head: `<meta http-equiv="Content-Security-Policy" content="connect-src 'none'">`,
+    },
+  );
+  assert.equal(
+    await p.until('violation|'),
+    'connect-src|ws://common/blank.html',
+  );
+  assert.equal(await p.until('both|close|'), '3|1006,"",false,true');
+  assert.equal(sockets.connections.length, 0);
+  assert.ok(!p.logs.some((l) => l.startsWith('error: Mixed Content')));
+});
+
 test('a message comes only to an open socket, and a CloseEvent is made as the standard has it', async () => {
   const sockets = new FakeSockets((c) => c.open());
   const p = await page(
@@ -474,6 +496,110 @@ test('HtmlNetwork opens one handshake to a host and port at a time, each waiting
   assert.equal((await made()).length, 4);
   while (await held.frame());
   assert.equal((await made()).length, 5);
+});
+
+test("a frame's window has a WebSocket and an EventSource of its own, which resolve their URLs against the frame's document and are no function calls", async () => {
+  const logs: string[] = [];
+  const frame =
+    '<!doctype html><base href=&quot;https://other.test/dir/&quot;><p>frame';
+  await renderX11(
+    h(Html, {
+      source:
+        `<!doctype html><html><body><iframe srcdoc="${frame}"></iframe><script>` +
+        LOG +
+        // once the frame shows its srcdoc document, and not the initial
+        // about:blank before it
+        'var f = document.querySelector("iframe");' +
+        '(function wait() { if (f.contentDocument && f.contentDocument.body && f.contentDocument.body.textContent === "frame") run(); else setTimeout(wait, 10); })();' +
+        'function run() {' +
+        '  var F = frames[0].WebSocket, out = [];' +
+        '  var ws = new F("foo"); out.push(ws.url, ws instanceof F, ws.readyState, F === WebSocket, F.length, F.name);' +
+        '  try { new F("ftp://x/"); } catch (e) { out.push(e.name); }' +
+        '  out.push(new WebSocket("foo").url);' +
+        '  try { F("foo"); } catch (e) { out.push(e.name); }' +
+        '  var E = frames[0].EventSource, es = new E("x?y");' +
+        '  out.push(es.url, es instanceof E, E === EventSource, E.length, new EventSource("x").url);' +
+        '  es.close();' +
+        '  try { E("x"); } catch (e) { out.push(e.name); }' +
+        '  log("frame", out.join(","));' +
+        '}' +
+        '</script></body></html>',
+      partial: false,
+      baseUrl: PAGE,
+      scripts: {
+        webSocket: new FakeSockets(),
+        log: (level: string, text: string) =>
+          void logs.push(`${level}: ${text}`),
+      },
+    }),
+    FONTS ? { width: 200, height: 100, fonts: FONTS } : { backend: 'mock' },
+  );
+  await waitFor(
+    () => logs.some((l) => l.startsWith('log: frame|')),
+    `no frame line in:\n${logs.join('\n')}`,
+  );
+  assert.equal(
+    logs.find((l) => l.startsWith('log: frame|')),
+    'log: frame|wss://other.test/dir/foo,true,0,false,1,WebSocket,SyntaxError,wss://example.test/foo,TypeError,https://other.test/dir/x?y,true,false,1,https://example.test/x,TypeError',
+  );
+});
+
+test("HtmlNetwork sends a URL's credentials as the handshake's Basic authorization and hands the runtime the URL without them, and nothing else carries them", async (t) => {
+  /** The runtime's socket, which keeps what it was made with. */
+  class Kept {
+    static made: { url: string; headers: Record<string, string> }[] = [];
+    binaryType = '';
+    protocol = '';
+    extensions = '';
+    bufferedAmount = 0;
+    onopen: (() => void) | null = null;
+    onerror: ((event: object) => void) | null = null;
+    onclose: ((event: object) => void) | null = null;
+    onmessage: ((event: object) => void) | null = null;
+    constructor(url: string, init: { headers: Record<string, string> }) {
+      Kept.made.push({ url, headers: init.headers });
+      queueMicrotask(() => this.onopen?.());
+    }
+    send(): void {}
+    close(): void {}
+  }
+  const runtime = globalThis as { WebSocket?: unknown };
+  const before = runtime.WebSocket;
+  runtime.WebSocket = Kept;
+  t.after(() => {
+    runtime.WebSocket = before;
+  });
+  const sockets = new HtmlNetwork().webSockets('http://a.test/');
+  const events = { open() {}, message() {}, closed() {}, failed() {} };
+  const open = async (url: string) => {
+    const at = Kept.made.length;
+    sockets.connect({ url, origin: 'http://a.test', protocols: [] }, events);
+    for (let i = 0; i < 16 && Kept.made.length === at; i++) {
+      await Promise.resolve();
+    }
+    assert.equal(Kept.made.length, at + 1, `no socket made for ${url}`);
+    return Kept.made[at];
+  };
+  const basic = (pair: string) =>
+    `Basic ${Buffer.from(pair, 'utf8').toString('base64')}`;
+  const withCredentials = await open('ws://foo:bar@a.test/basic_auth');
+  assert.equal(withCredentials.url, 'ws://a.test/basic_auth');
+  assert.equal(withCredentials.headers.authorization, basic('foo:bar'));
+  // a name and a password as the URL escaped them, decoded, and a password
+  // alone
+  assert.equal(
+    (await open('ws://f%40o:b%3Ar%C3%A9@a.test:81/x?q')).headers.authorization,
+    basic('f@o:b:ré'),
+  );
+  const passwordAlone = await open('ws://:pw@a.test/y');
+  assert.equal(passwordAlone.url, 'ws://a.test/y');
+  assert.equal(passwordAlone.headers.authorization, basic(':pw'));
+  // the control: a later socket to the same host and path with none sends
+  // none, so nothing kept them for it
+  const after = await open('ws://a.test/basic_auth');
+  assert.equal(after.url, 'ws://a.test/basic_auth');
+  assert.equal(after.headers.authorization, undefined);
+  assert.ok(!Kept.made.some((m) => m.url.includes('@')));
 });
 
 runtimeTest(

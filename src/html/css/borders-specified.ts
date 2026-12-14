@@ -61,6 +61,7 @@ const COLOR_FUNCTIONS = new Set([
   'light-dark',
   'contrast-color',
   'device-cmyk',
+  'alpha',
 ]);
 const LEGACY = /^(?:rgba?|hsla?)\(/i;
 const HWB = /^hwb\(/i;

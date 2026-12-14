@@ -1,7 +1,7 @@
 # Developer tools for the example browser
 
 The example browser (`examples/browser/`) has developer tools: Elements,
-Console, Sources, Network and Storage panels, docked beside a tab's
+Console, Sources, Network, Storage and Rendering panels, docked beside a tab's
 page. They are made of react-x11's
 widgets and this package's components, with no HTML drawn by `<Html>`.
 They have two jobs. One is to show where `<Html>` gets a page wrong, from
@@ -97,6 +97,40 @@ shaped it, what using it found, and what comes next.
   IndexedDB record decoded from the realm's encoding into the value it
   was. An entry is deleted, and a store or the site's cookies cleared,
   from the toolbar.
+
+- **Rendering.** Chrome's panel of that name, for what `<Html>` and core do
+  to draw a page. Four probes, each a box:
+  - **Paint flashing** tints each frame's damage over the page, by what it
+    was for: green an ordinary repaint, blue the strip a scroll blit's
+    shift exposed, purple furniture the blit pinned (a fixed header, a
+    rounded ancestor's corners), orange what changed under an armed blit
+    and was repaired after the copy; a red outline round the document is a
+    repaint of the whole window.
+  - **Scrolling performance issues** logs what became of each scroll's
+    blit: copied, poisoned or declined, and why. A poisoned one names the
+    claim that poisoned it — its rect, the reason it was given, the node
+    that made it — and a click on the line shows the claim's stack. A
+    declined one names the gate: something else claimed in the viewport, a
+    node over the pane the copy would drag, the late gate (the repairs
+    would repaint over 75% of the pane), pins that cover too much of it, or
+    an early geometric gate. The pins are outlined dashed over the page.
+  - **Layer borders** outlines the animations a presenter (macOS's)
+    lifted onto layers of their own, cyan, against those the document's
+    clock paints, orange, dashed where it is a pseudo-element's; the log
+    and a counter say how many animation frames restyled in place
+    (`_restyleInPlace`) and how many built subtrees again (`_rebuildFrame`).
+  - **Frame rendering stats** is Chrome's FPS meter, in the panel rather
+    than over the page, where it would be a claim in the pane twice a
+    second: the frame rate over the last second, a frame's median, 95th
+    percentile and worst time (`_flushFrame`, layout and paint), and a bar
+    a frame for the last five seconds, red over 16.7 ms. A frame that drew
+    only the tools' own panel is grey and not counted.
+  - **Layout shift regions** flashes where a layout a change owed moved or
+    reshaped boxes (`_claimLaidOut`'s claims).
+
+  A remote client switches the same probes (`Overlay.setShowPaintRects`
+  and its kin, `LayerTree`; see
+  [remote debugging](browser-remote-debugging.md)).
 
 ## The decisions
 
@@ -262,6 +296,36 @@ Nothing tells the host that a page's script changed the DOM. Each second,
 the tree reads its open branches again and the sidebar reads the element
 again. Flattening only the open branches is cheap however large the
 document is.
+
+**The Rendering probes cost nothing while they are off, and that is
+structural.** Nothing in `<Html>` or core keeps a frame's record for them.
+Switching a probe on wraps the methods it watches, as own properties of
+the two nodes it watches — the window's root node (`invalidate`,
+`_applyScrollBlits`, `_takeDamage` and the blit's gates) and the
+`<Html>` node (`_frame`, `_restyleInPlace`, `_rebuildFrame`,
+`_claimLaidOut`) — and switching every probe off deletes them, so the
+prototypes are never touched (`devtools/render-probe.ts`;
+`test/browser-render-probe.test.ts` holds the prototypes and the nodes to
+it). Those are react-x11's and `<Html>`'s internals, reached on purpose:
+no seam should exist for a debugging aid alone, and a release that renames
+one makes the probe report less and never breaks the page. The overlay
+over the page renders nothing while the drawing probes are off.
+
+**What is measured is disturbed a little, and says so.** With the blit
+probe on every claim captures a stack. The overlay's boxes are claims of
+their own: the probe knows them by the overlay's root node, so a frame that
+redrew only the overlay is not logged, and a blit the overlay poisoned is
+marked as the overlay's. The log needs no overlay, so a poisoning can be
+chased with Scrolling performance issues alone and nothing drawn over the
+page. A reason the probe gives for a declined blit is read from which of
+core's gates were asked and what they answered, not from a reason core
+reports, so the early geometric gates are named together.
+
+**Not built: an Animation domain over the protocol.** Chrome's `Animation`
+events are each animation's start, its timing and its source; `<Html>`'s
+timeline could answer them, but that is a protocol of its own, not a probe
+of how frames reach the screen, and it would need a hook on every
+animation's start, which costs whether or not anything listens.
 
 ## What using it found
 

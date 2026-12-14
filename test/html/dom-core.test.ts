@@ -484,6 +484,501 @@ test('a custom element’s internals have ARIA, and its form value is submitted'
   ]);
 });
 
+test('a constructor a frame’s window defines constructs in its document, with NewTarget’s prototype as it is then', async () => {
+  // HTML 3.2.3, [HTMLConstructor]; WPT custom-elements/htmlconstructor/
+  // newtarget, enqueue-custom-element-callback-reactions-inside-another-callback
+  const page = await scriptedPage(
+    `<script>
+     var frame = document.createElement('iframe');
+     frame.srcdoc = '';
+     frame.onload = function () {
+       var w = frame.contentWindow;
+       var log = [];
+       class Parent extends w.HTMLElement {
+         connectedCallback() { log.push('begin'); this.firstChild.remove(); log.push('end'); }
+       }
+       class Child extends w.HTMLElement {
+         connectedCallback() { log.push('connected'); }
+         disconnectedCallback() { log.push('disconnected'); }
+       }
+       w.customElements.define('p-a', Parent);
+       w.customElements.define('c-a', Child);
+       var parent = new Parent();
+       parent.appendChild(new Child());
+       w.document.body.appendChild(parent);
+       // a prototype read as the element is made, and one that is no
+       // object leaves the element its interface's
+       var before = true, notObject = false;
+       var later = { later: true };
+       function T() { return Reflect.construct(w.HTMLElement, [], new.target); }
+       var P = new Proxy(T, { get: function (t, n) {
+         if (n !== 'prototype') return t[n];
+         return notObject ? null : before ? {} : later;
+       } });
+       w.customElements.define('t-p', P);
+       before = false;
+       var made = new P();
+       notObject = true;
+       var plain = new P();
+       console.log('out ' + JSON.stringify([log,
+         parent.ownerDocument === w.document,
+         Object.getPrototypeOf(made) === later,
+         Object.getPrototypeOf(plain) === HTMLElement.prototype,
+         plain.localName]));
+     };
+     document.body.appendChild(frame);
+     </script>`,
+  );
+  assert.deepEqual(JSON.parse(await page.until('out')), [
+    ['begin', 'connected', 'disconnected', 'end'],
+    true,
+    true,
+    true,
+    't-p',
+  ]);
+  page.result.unmount();
+});
+
+test('what innerHTML makes in a tree of its own is upgraded as it returns, and a template’s contents are not', async () => {
+  // HTML 13.2.6.1, "create an element for the token"; WPT
+  // custom-elements/reactions/ShadowRoot, form-disabled-callback
+  const out = await inPage(
+    `var log = [];
+     class U extends HTMLElement {
+       constructor() { super(); log.push('constructed'); }
+       connectedCallback() { log.push('connected'); }
+     }
+     customElements.define('u-p', U);
+     var host = document.createElement('div');
+     var root = host.attachShadow({ mode: 'closed' });
+     root.innerHTML = '<u-p></u-p>';
+     var steps = [log.splice(0), root.firstChild instanceof U];
+     var box = document.createElement('fieldset');
+     box.innerHTML = '<fieldset><u-p></u-p><template><u-p></u-p></template></fieldset>';
+     steps.push(log.splice(0), box.querySelector('u-p') instanceof U,
+       box.querySelector('template').content.firstChild instanceof U);
+     document.body.append(host);
+     steps.push(log.splice(0));
+     var doc = document.implementation.createHTMLDocument('');
+     doc.body.innerHTML = '<u-p></u-p>';
+     steps.push(doc.body.firstChild instanceof U, log.splice(0));
+     return steps;`,
+  );
+  assert.deepEqual(out, [
+    ['constructed'],
+    true,
+    ['constructed'],
+    true,
+    false,
+    ['connected'],
+    false,
+    [],
+  ]);
+});
+
+test('a form-associated custom element hears its form owner change, after it hears it was connected', async () => {
+  // HTML 4.10.17.3 and 4.13.5; WPT custom-elements/form-associated
+  // form-associated-callback, -order and -form-attribute-removal
+  const out = await inPage(
+    `var log = [];
+     customElements.define('f-a', class extends HTMLElement {
+       static formAssociated = true;
+       connectedCallback() { log.push(this.id + ' connected'); }
+       disconnectedCallback() { log.push(this.id + ' disconnected'); }
+       formAssociatedCallback(f) { log.push(this.id + ' form ' + (f ? f.id : null)); }
+     });
+     var form = document.createElement('form');
+     form.id = 'f1';
+     document.body.append(form);
+     var a = document.createElement('f-a');
+     a.id = 'a';
+     var wrap = document.createElement('div');
+     var b = document.createElement('f-a');
+     b.id = 'b';
+     var c = document.createElement('f-a');
+     c.id = 'c';
+     wrap.append(b, c);
+     form.append(a);
+     form.append(wrap);
+     wrap.remove();
+     var steps = [log.splice(0)];
+     // a form attribute, and the forms with its id coming and going
+     var one = document.createElement('form');
+     one.id = 'dup';
+     var two = document.createElement('form');
+     two.id = 'dup';
+     a.setAttribute('form', 'dup');
+     document.body.append(one, two);
+     steps.push(log.splice(0));
+     one.remove();
+     steps.push(log.splice(0), [a.attachInternals().form === two]);
+     two.removeAttribute('id');
+     a.removeAttribute('form');
+     steps.push(log.splice(0));
+     return steps;`,
+  );
+  assert.deepEqual(out, [
+    [
+      'a connected',
+      'a form f1',
+      'b connected',
+      'b form f1',
+      'c connected',
+      'c form f1',
+      'b disconnected',
+      'b form null',
+      'c disconnected',
+      'c form null',
+    ],
+    ['a form null', 'a form dup'],
+    ['a form dup'],
+    [true],
+    ['a form null', 'a form f1'],
+  ]);
+});
+
+test('a form-associated custom element hears it is disabled, upgraded or not, and the parser’s form pointer is none of its', async () => {
+  // HTML 4.13.5 step 12 and 13.2.6.1; WPT custom-elements/form-associated
+  // form-disabled-callback, form-disabled-legend, form-upgrade-reactions
+  const out = await inPage(
+    `var log = [];
+     var D = class extends HTMLElement {
+       static formAssociated = true;
+       static observedAttributes = ['disabled'];
+       connectedCallback() { log.push('connected'); }
+       attributeChangedCallback(n, was, now) { log.push('attribute ' + now); }
+       formAssociatedCallback(f) { log.push('form ' + (f ? f.localName : null)); }
+       formDisabledCallback(d) { log.push('disabled ' + d); }
+     };
+     customElements.define('f-d', D);
+     var lone = new D();
+     lone.setAttribute('disabled', '');
+     lone.setAttribute('disabled', 'again');
+     lone.removeAttribute('disabled');
+     var steps = [log.splice(0)];
+     var box = document.createElement('div');
+     box.innerHTML = '<fieldset disabled><legend><f-d></f-d></legend><f-d></f-d></fieldset>';
+     document.body.append(box);
+     var shielded = box.querySelectorAll('f-d')[0];
+     steps.push(log.splice(0));
+     box.firstChild.prepend(document.createElement('legend'));
+     steps.push(log.splice(0), [shielded.matches(':disabled')]);
+     // upgraded where it already stands: what it is told after its
+     // attribute and its being connected
+     var form = document.createElement('form');
+     var later = document.createElement('f-later');
+     later.setAttribute('disabled', '');
+     form.append(later);
+     document.body.append(form);
+     customElements.define('f-later', class extends D {});
+     steps.push(log.splice(0));
+     return steps;`,
+  );
+  assert.deepEqual(out, [
+    [
+      'attribute ',
+      'disabled true',
+      'attribute again',
+      'attribute null',
+      'disabled false',
+    ],
+    // upgraded as innerHTML returns, in the fieldset before it is in
+    // the document, so disabled before it is connected
+    ['disabled true', 'connected', 'connected'],
+    ['disabled true'],
+    [true],
+    ['attribute ', 'connected', 'form form', 'disabled true'],
+  ]);
+  // the parser's form pointer gives a table's rows a form, and not a
+  // form-associated custom element in them
+  const page = await scriptedPage(
+    `<script>
+     customElements.define('f-p', class extends HTMLElement {
+       static formAssociated = true;
+       constructor() { super(); this.i = this.attachInternals(); }
+     });
+     </script>
+     <table><form id="tf"><tr><td><f-p id="cell"></f-p></td></tr>
+     <tr><td><input id="in"></td></tr></form></table>
+     <script>
+     var tf = document.getElementById('tf');
+     console.log('out ' + JSON.stringify([
+       document.getElementById('cell').i.form,
+       document.getElementById('in').form === tf, tf.elements.length]));
+     </script>`,
+  );
+  assert.deepEqual(JSON.parse(await page.until('out')), [null, true, 1]);
+  page.result.unmount();
+});
+
+test('a form’s reset reaches its form-associated custom elements, their internals have its labels, and one disabled takes no focus', async () => {
+  // HTML 4.10.22, 4.10.2 and 6.6.2; WPT custom-elements/form-associated
+  // form-reset-callback, ElementInternals-labels, focusability
+  const out = await inPage(
+    `var log = [];
+     customElements.define('f-r', class extends HTMLElement {
+       static formAssociated = true;
+       constructor() { super(); this.i = this.attachInternals(); }
+       formResetCallback() { log.push('reset ' + this.parentNode.lastChild.value); }
+     });
+     document.body.insertAdjacentHTML('beforeend',
+       '<form id="rf"><label id="l">x <f-r></f-r></label>' +
+       '<input type="reset"><output>default</output></form>');
+     var form = document.getElementById('rf');
+     var field = form.querySelector('f-r');
+     var output = form.querySelector('output');
+     output.value = 'updated';
+     form.appendChild(field);
+     form.appendChild(output);
+     form.reset();
+     var steps = [log.splice(0)];
+     form.querySelector('[type=reset]').click();
+     steps.push(log.splice(0));
+     var label = document.getElementById('l');
+     label.appendChild(field);
+     steps.push([field.i.labels.length, field.i.labels[0] === label,
+       label.form === form]);
+     // disabled, it is no focusable area, whatever its tabindex
+     field.tabIndex = 0;
+     field.setAttribute('disabled', '');
+     field.focus();
+     var refused = document.activeElement === field;
+     field.removeAttribute('disabled');
+     field.focus();
+     steps.push([refused, document.activeElement === field]);
+     return steps;`,
+  );
+  assert.deepEqual(out, [
+    ['reset default'],
+    [],
+    [1, true, true],
+    [false, true],
+  ]);
+});
+
+test('createElementNS gives a custom element its prefix after its constructor, a range constructs the copies it makes in tree order, and HTMLElement refuses what HTML refuses', async () => {
+  // DOM 4.9 "create an element" 6.1.3.9 and 5.5; HTML 3.2.3; WPT
+  // custom-elements Document-createElementNS-prefix-timing,
+  // range-and-constructors, HTMLElement-constructor, upgrading/Node-cloneNode
+  // and upgrading-parser-created-element
+  const out = await inPage(
+    `var seen = [];
+     class P extends HTMLElement {
+       constructor() { super(); seen.push([this.prefix, this.tagName]); }
+     }
+     customElements.define('pre-fixed', P);
+     var made = document.createElementNS('http://www.w3.org/1999/xhtml', 'p:pre-fixed');
+     var steps = [seen.splice(0)];
+     // a copy is made with its prefix, and upgraded after
+     var copy = made.cloneNode(false);
+     steps.push(seen.splice(0), made.prefix, made.tagName,
+       copy instanceof P, copy.prefix, copy.tagName);
+     var order = [];
+     customElements.define('r-c', class extends HTMLElement {
+       constructor() { super(); order.push(this.id); }
+     });
+     var box = document.getElementById('box');
+     box.innerHTML = '<r-c id="a"><r-c id="b"><r-c id="c"></r-c><i id="s"></i></r-c></r-c><r-c id="d"></r-c><i id="e"></i>';
+     order.length = 0;
+     var range = new Range();
+     range.setStart(document.getElementById('s'), 0);
+     range.setEnd(document.getElementById('e'), 0);
+     range.cloneContents();
+     steps.push(order.splice(0));
+     range.extractContents();
+     steps.push(order.splice(0));
+     var thrown = function (f) { try { f(); return 'none'; } catch (e) { return e.name; } };
+     customElements.define('h-e', HTMLElement);
+     class Para extends HTMLParagraphElement {}
+     customElements.define('not-a-para', Para);
+     // an upgrade's second super() finds the element already constructed
+     var waiting = document.createElement('t-w');
+     var reported = [];
+     window.onerror = function (m, s, l, c, e) { reported.push(e.name); return true; };
+     customElements.define('t-w', class extends HTMLElement {
+       constructor() { super(); super(); }
+     });
+     customElements.upgrade(waiting);
+     window.onerror = null;
+     steps.push(thrown(function () { new HTMLElement(); }),
+       thrown(function () { new Para(); }), reported);
+     return steps;`,
+  );
+  assert.deepEqual(out, [
+    [[null, 'PRE-FIXED']],
+    [['p', 'P:PRE-FIXED']],
+    'p',
+    'P:PRE-FIXED',
+    true,
+    'p',
+    'P:PRE-FIXED',
+    ['a', 'b', 'd'],
+    ['a', 'b'],
+    'TypeError',
+    'TypeError',
+    ['TypeError'],
+  ]);
+});
+
+test('what a script writes into a frame’s document is in it as write returns, and is upgraded with its own reactions alone', async () => {
+  // HTML 8.4.3 and 4.13.5; WPT custom-elements
+  // upgrading/upgrading-enqueue-reactions and custom-element-reaction-queue
+  const page = await scriptedPage(
+    `<script>
+     customElements.define('w-e', class extends HTMLElement {});
+     var f = document.createElement('iframe');
+     f.srcdoc = '';
+     f.onload = function () {
+       // once: a document written and closed tells its frame load again
+       f.onload = null;
+       var w = f.contentWindow, d = w.document;
+       d.write('<w-e id="one">');
+       d.write('<w-e id="two">');
+       var one = d.getElementById('one'), two = d.getElementById('two');
+       var log = [];
+       class E extends w.HTMLElement {
+         constructor() {
+           super();
+           log.push('made ' + this.id);
+           if (this === one) {
+             two.setAttribute('title', 'x');
+             two.removeAttribute('title');
+             two.setAttribute('class', 'y');
+           }
+         }
+         connectedCallback() { log.push('connected ' + this.id); }
+         attributeChangedCallback(n, was, now) { log.push(this.id + ' ' + n + '=' + now); }
+         static get observedAttributes() { return ['id', 'class', 'title']; }
+       }
+       w.customElements.define('w-e', E);
+       console.log('out ' + JSON.stringify([!!one, !!two, log]));
+     };
+     document.body.append(f);
+     </script>`,
+  );
+  assert.deepEqual(JSON.parse(await page.until('out')), [
+    true,
+    true,
+    [
+      'made one',
+      'one id=one',
+      'connected one',
+      'made two',
+      'two id=two',
+      'two class=y',
+      'connected two',
+    ],
+  ]);
+  page.result.unmount();
+});
+
+test('a declarative shadow root under a custom element whose definition disables shadow is an ordinary template', async () => {
+  // HTML 13.2.6.4.4 and DOM 4.2.14, "attach a shadow root"; WPT
+  // shadow-dom/declarative/declarative-with-disabled-shadow
+  const page = await scriptedPage(
+    `<script>
+     customElements.define('no-shadow', class extends HTMLElement {
+       static get disabledFeatures() { return ['shadow']; }
+     });
+     customElements.define('with-shadow', class extends HTMLElement {});
+     </script>
+     <no-shadow id="off"><template shadowrootmode="open"><i></i></template></no-shadow>
+     <with-shadow id="on"><template shadowrootmode="open"><i></i></template></with-shadow>
+     <script>
+     var off = document.getElementById('off'), on = document.getElementById('on');
+     console.log('out ' + JSON.stringify([
+       !!off.shadowRoot, !!off.querySelector('template'),
+       !!on.shadowRoot, !!on.querySelector('template')]));
+     </script>`,
+  );
+  assert.deepEqual(JSON.parse(await page.until('out')), [
+    false,
+    true,
+    true,
+    false,
+  ]);
+  page.result.unmount();
+});
+
+test('the parser constructs a custom element its page defined as it meets the start tag, past a script and in a document.write', async () => {
+  // HTML 13.2.6.1, "create an element for the token"; WPT
+  // custom-elements/parser/*, microtasks-and-constructors,
+  // parser-constructs-custom-element-in-document-write
+  const page = await scriptedPage(
+    `<script>
+     var log = [];
+     class X extends HTMLElement {
+       static observedAttributes = ['a'];
+       constructor() {
+         super();
+         log.push('made ' + this.attributes.length + ' ' +
+           document.getElementById('box').childNodes.length + ' ' +
+           (document.getElementById('after') === null));
+       }
+       attributeChangedCallback(n, was, now) {
+         log.push('attribute ' + n + '=' + now + ' ' + this.isConnected);
+       }
+       connectedCallback() { log.push('connected ' + this.childNodes.length); }
+     }
+     customElements.define('x-p', X);
+     customElements.define('x-bad', class extends HTMLElement {
+       constructor() {
+         super();
+         // run as the constructor returns, the stack empty: the element it
+         // made has an attribute by the time it is checked
+         Promise.resolve().then(() => this.setAttribute('late', ''));
+       }
+     });
+     customElements.define('x-w', class extends HTMLElement {
+       constructor() {
+         super();
+         try { document.write('<i></i>'); } catch (e) { log.push(e.name); }
+       }
+     });
+     customElements.define('d-p', class extends HTMLDivElement {
+       constructor() { super(); log.push('built-in ' + this.attributes.length); }
+     }, { extends: 'div' });
+     // one that takes what it was to go in into itself: the insertion is
+     // aborted, and the parse goes on (WPT custom-button-abort-insertion-crash)
+     customElements.define('b-x', class extends HTMLButtonElement {
+       constructor() {
+         super();
+         window.taker = this;
+         this.appendChild(document.getElementById('f'));
+       }
+     }, { extends: 'button' });
+     </script><form id="f"><button is="b-x"></button></form><div id="box"><span></span><x-p a="1"><b></b></x-p><x-bad></x-bad><x-w></x-w><div is="d-p" title="t"></div></div><p id="after"><a name="n"></a></p>
+     <script>
+     document.write('<x-p a="2"><b></b></x-p>');
+     console.log('out ' + JSON.stringify([log,
+       document.querySelector('x-bad') instanceof HTMLUnknownElement,
+       !!document.querySelector('i'),
+       document.querySelector('[is=d-p]').title,
+       document.anchors.length,
+       taker.firstChild.id, taker.parentNode]));
+     </script>`,
+  );
+  assert.deepEqual(JSON.parse(await page.until('out')), [
+    [
+      'made 0 1 true',
+      'attribute a=1 false',
+      'connected 0',
+      'InvalidStateError',
+      'built-in 0',
+      'made 0 5 false',
+      'attribute a=2 false',
+      'connected 0',
+    ],
+    true,
+    false,
+    't',
+    1,
+    'f',
+    null,
+  ]);
+  page.result.unmount();
+});
+
 test('an input’s list is the datalist its list attribute names first in its tree, where list applies', async () => {
   // HTML 4.10.5.3.9; WPT forms/the-input-element/input-list
   const out = await inPage(

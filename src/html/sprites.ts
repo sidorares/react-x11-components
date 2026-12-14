@@ -30,6 +30,8 @@
 // animation goes over too where a perspective shows it, as a part with
 // none (`stillLiftOf`): the render server draws it through the matrix on
 // the GPU, where the document draws it a tile at a time at every paint.
+// One a scroll drives goes over the same way (`scrollLiftOf`): the
+// document restyles it, and the layer takes the matrix of that restyle.
 //
 // The frames go over as values the document computed: the element's style
 // is sampled at times through one cycle of its animation — two iterations
@@ -221,6 +223,11 @@ export interface Lift {
    *  clock runs on and paints the layer again for at each of its frames
    *  (`clockedLiftOf`). */
   clocked?: boolean;
+  /** What of its box's ink the layer holds, in the document's coordinates,
+   *  where that is less than all of it: a sticky box the viewport holds,
+   *  whose ink reaches past what the viewport shows of it
+   *  (`heldLiftOf`). */
+  bound?: Rect;
 }
 
 /**
@@ -409,6 +416,132 @@ export function stillLiftOf(host: SpriteHost, box: Box): Lift | null {
 }
 
 /**
+ * A box turned out of the plane whose own animation a scroll drives, as a
+ * part with no animation: the document restyles it at each scroll, and
+ * the layer takes the matrix that restyle made, where the document drew
+ * the box a tile at a time through the new projection. The raster stays
+ * while all that changed is the transform or the opacity, which the
+ * layer carries. Null for a box whose animation a clock drives — that is
+ * `liftOf`'s, where the layer can carry it — and where `stillLiftOf` is.
+ * `clocked` where the animation sets what a layer cannot carry, so the
+ * document paints the layer again at each frame rather than tiling the
+ * projection.
+ *
+ * `inPlane` takes a box in the plane as well, but only where all its
+ * animation sets is what a layer carries: each frame of such a box is a
+ * repaint of its ink where it was and where it is now, and chrome.dev's
+ * hero, a dozen large pictures a view timeline turns and moves apart,
+ * claimed the whole window at every step of a scroll for it. On a layer
+ * its hole claims nothing, and the layer takes each restyle's matrix. One
+ * the document would paint again at each frame anyway is left to it.
+ */
+export function scrollLiftOf(
+  host: SpriteHost,
+  box: Box,
+  inPlane = false,
+): Lift | null {
+  const placed = placedMatrix(box);
+  if (inPlane ? placed?.length === 9 : !placed || placed.length !== 9) {
+    return null;
+  }
+  const which = box.pseudo;
+  if (
+    which === 'first-letter' ||
+    which === 'backdrop' ||
+    which === 'scroll-marker' ||
+    which === 'scroll-marker-group' ||
+    which === 'scroll-button' ||
+    which === 'details-content' ||
+    which === 'view-transition' ||
+    which === 'checkmark' ||
+    which === 'picker-icon' ||
+    which === 'picker'
+  ) {
+    return null;
+  }
+  const pseudo: Pseudo = which ?? '';
+  const el = pseudo ? GENERATED_FROM.get(box) : box.el;
+  if (!el) return null;
+  const own = pseudo ? host.pseudoBox(el, pseudo) : host.boxes.get(el);
+  // a scroll drives it whether or not this frame restyles it: a scroll's
+  // step turns `isLive` on and the frame after turns it off, and asked
+  // that, the part was given back and lifted again at every step
+  if (own !== box || !host.timeline.drivenByScroll(el, pseudo)) return null;
+  if (host.cascade.scripts?.has(el)) return null;
+  const clocked = scrollDraws(host, el, pseudo, box.style);
+  if (inPlane && (clocked || clockMoves(host, el, pseudo, box.style))) {
+    return null;
+  }
+  return {
+    el,
+    pseudo,
+    box,
+    tracks: [],
+    id: 'scroll',
+    moves: false,
+    clocked,
+  };
+}
+
+/** Whether anything but a scroll moves a box: an animation on the
+ *  document's clock beside the one a scroll drives, or a transition under
+ *  way, which the restyle a scroll asks for would not follow. */
+function clockMoves(
+  host: SpriteHost,
+  el: Element,
+  pseudo: Pseudo,
+  style: ComputedStyle,
+): boolean {
+  const animations = style.animations;
+  const timelines = style.animationTimeline;
+  for (let index = 0; index < animations.names.length; index += 1) {
+    const name = animations.names[index];
+    if (name === null) continue;
+    if (!host.cascade.keyframes(name, animationTree(animations))) continue;
+    if (
+      !timelines.length ||
+      timelines[index % timelines.length].kind === 'auto'
+    ) {
+      return true;
+    }
+  }
+  const transits = host.timeline.transitsOf(el, pseudo);
+  if (transits) {
+    for (const [, run] of transits) {
+      if (host.now < run.start + run.duration) return true;
+    }
+  }
+  return false;
+}
+
+/** Whether a scroll-driven animation, or a transition beside it, sets
+ *  what a layer cannot carry, so the document has to paint the layer
+ *  again at each frame. */
+function scrollDraws(
+  host: SpriteHost,
+  el: Element,
+  pseudo: Pseudo,
+  style: ComputedStyle,
+): boolean {
+  const animations = style.animations;
+  for (const name of animations.names) {
+    if (name === null) continue;
+    const rule = host.cascade.keyframes(name, animationTree(animations));
+    if (!rule) continue;
+    for (const prop of tracksOf(rule).keys()) {
+      if (!LIFTABLE.has(prop)) return true;
+    }
+  }
+  const transits = host.timeline.transitsOf(el, pseudo);
+  if (transits) {
+    for (const field of transits.keys()) {
+      if (field !== 'visibility' && !LIFTABLE.has(field)) return true;
+    }
+  }
+  return false;
+}
+
+/**
  * A box as a part with no animation, whatever it draws: one the document
  * paints over a part (`HtmlViewNode.sprites`), whose layer then stands
  * over the other's, as the document draws it over the other — or the other
@@ -428,7 +561,10 @@ export function overLiftOf(host: SpriteHost, box: Box): Lift | null {
     which === 'scroll-marker-group' ||
     which === 'scroll-button' ||
     which === 'details-content' ||
-    which === 'view-transition'
+    which === 'view-transition' ||
+    which === 'checkmark' ||
+    which === 'picker-icon' ||
+    which === 'picker'
   ) {
     return null;
   }
@@ -438,6 +574,39 @@ export function overLiftOf(host: SpriteHost, box: Box): Lift | null {
   const own = pseudo ? host.pseudoBox(el, pseudo) : host.boxes.get(el);
   if (own !== box || host.timeline.isLive(el, pseudo)) return null;
   return { el, pseudo, box, tracks: [], id: 'still', moves: false };
+}
+
+/**
+ * A sticky box the viewport holds, as a part with no animation of what of
+ * it the viewport shows (`bound`, in the document's coordinates): its
+ * layer stays where the viewport is while the pane scrolls the document
+ * under it, and the parts in it go in its layer. The scroll blit copies
+ * what is under it rather than repainting it at every step: chrome.dev's
+ * hero stage is held over the whole viewport, with the pictures a scroll
+ * drives in it, and each step repainted the window. Null where it is not
+ * held, or is no part an over-part could be (`overLiftOf`), or moves on
+ * its own: a transform, a fade or an animation of its own.
+ */
+export function heldLiftOf(
+  host: SpriteHost,
+  box: Box,
+  bound: Rect,
+): Lift | null {
+  const lift = overLiftOf(host, box);
+  if (!lift || host.timeline.drivenByScroll(lift.el, lift.pseudo)) {
+    return null;
+  }
+  const style = box.style;
+  if (
+    style.opacity < 1 ||
+    style.transform !== null ||
+    style.translate !== null ||
+    style.rotate !== null ||
+    style.scale !== null
+  ) {
+    return null;
+  }
+  return { ...lift, id: 'held', bound };
 }
 
 /**
@@ -499,6 +668,7 @@ function liftableBox(
   box: Box,
   within: Box | null = null,
   shadowed = false,
+  flatWithin = false,
 ): boolean {
   if (box.kind === 'inline' || box.kind === 'text' || box.kind === 'break') {
     return false;
@@ -518,7 +688,9 @@ function liftableBox(
   // layer of the window's, whose matrix carries the perspective it is seen
   // in: inside another part's, it would be seen in the other's plane,
   // which a perspective outside it does not move with
-  if (within && outOfPlane(box.style)) return false;
+  // — but for one in a held part's (`heldLiftOf`), which only moves where
+  // the box it is in moves, flat, and is made again where it moves
+  if (within && !flatWithin && outOfPlane(box.style)) return false;
   // a motion path's transform is layout's, by the box, which the frames a
   // layer is handed are sampled without (`css/motion.ts`)
   if (box.style.motion) return false;
@@ -566,8 +738,18 @@ function liftableBox(
     if (style.filter !== null && !(shadowed && shadowsOnly(style.filter))) {
       return false;
     }
-    // its own: a pseudo-element's beside the box is no ancestor of it
-    if (at.el && host.timeline.isLive(at.el, '')) return false;
+    // its own: a pseudo-element's beside the box is no ancestor of it.
+    // One a scroll drives may stay live for as long as the scroll can
+    // still move it, and a card under such a stack would never go on a
+    // layer: its raster follows a restyle of what it inherits, and its
+    // matrix the place its ancestors leave it.
+    if (
+      at.el &&
+      host.timeline.isLive(at.el, '') &&
+      !host.timeline.drivenByScroll(at.el, '')
+    ) {
+      return false;
+    }
   }
   return true;
 }
@@ -928,16 +1110,20 @@ function solidFrames(
   box: Box,
   ox: number,
   oy: number,
+  px = 0,
+  py = 0,
 ): SolidFrames | null {
   const style = box.style;
   const oz = style.transformOriginZ;
   const around = perspectiveAround(box);
   // the perspective about the layer's origin: T(-o) · P · T(o)
+  const dx = ox + px;
+  const dy = oy + py;
   const seen =
     around &&
     multiply4(
-      translate4(-ox, -oy, 0),
-      multiply4(around, translate4(ox, oy, 0)),
+      translate4(-dx, -dy, 0),
+      multiply4(around, translate4(dx, dy, 0)),
     );
   const key = `${oz}:${seen ? seen.join(',') : ''}`;
   if (sampled.layer?.key === key) return sampled.layer.frames;
@@ -991,7 +1177,12 @@ export function partOf(
   const tree = host.tree;
   const kept = tree.styles.get(el);
   const within = parent?.lift.box ?? null;
-  if (!kept || !liftableBox(host, box, within, lift.canvas)) return null;
+  if (
+    !kept ||
+    !liftableBox(host, box, within, lift.canvas, parent?.lift.id === 'held')
+  ) {
+    return null;
+  }
   // in a layer that stays where the viewport is, or not, as its parent is
   const atViewport = drawnAtViewport(box);
   if (parent && parent.atViewport !== atViewport) return null;
@@ -1013,7 +1204,9 @@ export function partOf(
   const now = matrixOf(box.style, box.width, box.height);
   const bx = box.x - now[4] - px;
   const by = box.y - now[5] - py;
-  const own = ownBounds(box);
+  const ink = ownBounds(box);
+  const own = lift.bound ? meet(ink, lift.bound) : ink;
+  if (!own) return null;
   const reach = {
     x: own.x - now[4] - px,
     y: own.y - now[5] - py,
@@ -1058,6 +1251,12 @@ export function partOf(
           parent: parentStyle,
           // a loop's rest is the style it has, wherever it is
           rest: known!.rest === known!.style ? box.style : known!.rest,
+          // a still or a scroll-driven part's matrix is its rest's: kept
+          // from the style it had, the layer would hold the last one
+          layer:
+            known!.rest === known!.style && box.style !== known!.style
+              ? undefined
+              : known!.layer,
         }
     : {
         id: lift.id,
@@ -1076,7 +1275,9 @@ export function partOf(
   let transform: LayerMatrix;
   let turns: LayerMatrix[][];
   if (sampled.solid) {
-    const solid = solidFrames(sampled, box, ox, oy);
+    // its perspective is the document's, about where its origin is in the
+    // document: a parent's space is the document's moved by `px`, `py`
+    const solid = solidFrames(sampled, box, ox, oy, px, py);
     if (!solid) return null;
     transform = solid.rest;
     turns = solid.tracks;
@@ -1107,12 +1308,40 @@ export function partOf(
   });
   const cut = clipFor(box, toDocument(extent), host.scale, within);
   if (cut === null) return null;
-  const clip = cut && {
-    x: cut.rect.x - px,
-    y: cut.rect.y - py,
-    width: cut.rect.width,
-    height: cut.rect.height,
-  };
+  let clip: Rect | null = cut
+    ? {
+        x: cut.rect.x - px,
+        y: cut.rect.y - py,
+        width: cut.rect.width,
+        height: cut.rect.height,
+      }
+    : null;
+  let radius = cut?.radius ?? 0;
+  // and in a held part, by what of the held box its raster holds: the
+  // presenter lifts a part inside another only where it stays in the
+  // other's raster, and a held part's is what the viewport shows of it
+  const holder = parent?.lift.bound ? parent.reach : null;
+  if (holder) {
+    const inRaster = {
+      x: holder.x - px,
+      y: holder.y - py,
+      width: holder.width,
+      height: holder.height,
+    };
+    const inside = clip ? meet(clip, inRaster) : inRaster;
+    if (!inside) return null;
+    // round corners are the clip's, where the raster cuts it no further
+    if (
+      !clip ||
+      inside.x !== clip.x ||
+      inside.y !== clip.y ||
+      inside.width !== clip.width ||
+      inside.height !== clip.height
+    ) {
+      radius = 0;
+    }
+    clip = inside;
+  }
   const shows = clip ? meet(extent, clip) : extent;
   if (!shows) return null;
   // What is painted before it is under the layer as it is under it, and
@@ -1163,7 +1392,7 @@ export function partOf(
     animations,
     begins,
     clip: clip ?? null,
-    clipRadius: cut?.radius ?? 0,
+    clipRadius: radius,
     extent: shows,
     // asked of a part in the document's layer alone: one inside another's
     // goes where the other does

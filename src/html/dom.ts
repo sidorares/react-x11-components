@@ -527,6 +527,16 @@ export function namespaceIn(parent: AnyNode | null): string | undefined {
  *  it goes, where nothing around it says so (`namespaceOf`). */
 export const MADE_AS_HTML = new WeakSet<Element>();
 
+/** A custom element's default ARIA semantics, what its `ElementInternals`
+ *  were given (HTML 4.13.7.6), by the attribute each stands for — `role`,
+ *  `aria-label` — which an attribute of the element's own goes over. */
+export const ARIA_DEFAULTS = new WeakMap<Element, Map<string, string>>();
+
+/** The custom elements whose definitions disable shadow
+ *  (`disabledFeatures`), which take no declarative shadow root the parser
+ *  meets once they are custom (HTML 13.2.6.4.4, "attach a shadow root"). */
+export const SHADOW_DISABLED = new WeakSet<Element>();
+
 /** Whether the parser has made a `<math>` in this process: until it has, no
  *  element the parser made is MathML's (`isMathMLElement`), and nothing
  *  walks up the tree to say so. */
@@ -1024,16 +1034,9 @@ export function indicatedElement(
   fragment: string,
 ): Element | null {
   if (!fragment) return null;
-  const find = (name: string): Element | null => {
-    let anchor: Element | null = null;
-    for (const el of elementsIn(document)) {
-      if (attr(el, 'id') === name) return el;
-      if (!anchor && tagOf(el) === 'a' && attr(el, 'name') === name) {
-        anchor = el;
-      }
-    }
-    return anchor;
-  };
+  const index = indicatedIndex(document);
+  const find = (name: string): Element | null =>
+    index.ids.get(name) ?? index.names.get(name) ?? null;
   const found = find(fragment);
   if (found) return found;
   let decoded: string;
@@ -1044,6 +1047,38 @@ export function indicatedElement(
   }
   return decoded === fragment ? null : find(decoded);
 }
+
+/** A document's ids, and the names of its `<a>`s, as `indicatedElement`
+ *  looks them up: one walk of it, the first time a fragment is asked for
+ *  after the tree moved (`treeGeneration`). A table of contents of a
+ *  hundred links asked this of every link at every scroll, and each ask
+ *  walked the document. */
+function indicatedIndex(document: AnyNode): {
+  ids: Map<string, Element>;
+  names: Map<string, Element>;
+} {
+  let kept = INDICATED.get(document);
+  const at = treeGeneration();
+  if (kept && kept.at === at) return kept;
+  const ids = new Map<string, Element>();
+  const names = new Map<string, Element>();
+  for (const el of elementsIn(document)) {
+    const id = attr(el, 'id');
+    if (id && !ids.has(id)) ids.set(id, el);
+    if (tagOf(el) === 'a') {
+      const name = attr(el, 'name');
+      if (name && !names.has(name)) names.set(name, el);
+    }
+  }
+  kept = { at, ids, names };
+  INDICATED.set(document, kept);
+  return kept;
+}
+
+const INDICATED = new WeakMap<
+  object,
+  { at: number; ids: Map<string, Element>; names: Map<string, Element> }
+>();
 
 // --- shadow trees ------------------------------------------------------------
 //
@@ -1656,6 +1691,24 @@ export function setFullscreen(el: Element, on: boolean): boolean {
   return was?.kind === 'fullscreen' && leaveTopLayer(el);
 }
 
+/** The elements shown in a Picture-in-Picture window, which
+ *  `:picture-in-picture` matches (Picture-in-Picture, 4.4). */
+const PICTURE_IN_PICTURE = new WeakSet<Element>();
+
+/** Make an element its document's Picture-in-Picture element, or take it
+ *  out. False where nothing changed. */
+export function setPictureInPicture(el: Element, on: boolean): boolean {
+  if (on === PICTURE_IN_PICTURE.has(el)) return false;
+  if (on) PICTURE_IN_PICTURE.add(el);
+  else PICTURE_IN_PICTURE.delete(el);
+  return true;
+}
+
+/** Whether `:picture-in-picture` matches an element. */
+export function isPictureInPicture(el: Element): boolean {
+  return PICTURE_IN_PICTURE.has(el);
+}
+
 /** Whether `:fullscreen` matches an element (Fullscreen 2, 4). */
 export function isFullscreen(el: Element): boolean {
   return IN_TOP_LAYER.get(el)?.kind === 'fullscreen';
@@ -1777,6 +1830,34 @@ export function hasPicker(el: Element): boolean {
 
 /** Whether a `<select>` is a drop-down box, which has a picker to open, and
  *  not a list box (HTML 4.10.7: no `multiple`, and a display size of 1). */
+/**
+ * The selects whose author `appearance` is `base-select` (CSS UI 4,
+ * customizable select), as the cascade worked their style out: their
+ * options are the document's boxes, styled by the UA sheet's
+ * `:-rx-base-select` rules, and show what they hold rather than their
+ * label. Set as each select's candidates are gathered
+ * (`Cascade._baseSelect`), which is before any option in it is styled.
+ */
+export const BASE_SELECTS = new WeakSet<Element>();
+
+/** The select an option or an optgroup is in, through an optgroup, where
+ *  that select is a base-select one (`BASE_SELECTS`); null otherwise. */
+export function baseSelectOf(el: Element): Element | null {
+  let at = el.parent as Element | null;
+  for (let i = 0; i < 2 && at && at.type === 'tag'; i += 1) {
+    if (at.name === 'select') return BASE_SELECTS.has(at) ? at : null;
+    if (at.name !== 'optgroup') return null;
+    at = at.parent as Element | null;
+  }
+  return null;
+}
+
+/** Whether a select is a customizable drop-down: a base-select one that
+ *  is a drop-down (`BASE_SELECTS`), drawn as its button and its picker. */
+export function isBaseDropDown(el: Element): boolean {
+  return BASE_SELECTS.has(el) && isDropDown(el);
+}
+
 export function isDropDown(el: Element): boolean {
   if (el.name !== 'select' || el.attribs.multiple !== undefined) return false;
   const size = el.attribs.size;
@@ -2241,6 +2322,27 @@ export class HtmlSource {
     this.document = handler.root;
   }
 
+  /** What constructs the page's custom elements as the parse meets their
+   *  start tags, which it asks only as it reads on past a script or reads
+   *  what one writes: a stream's chunk is read in `<Html>`'s render, where
+   *  no page code may run, and its custom elements are upgraded after. */
+  set custom(custom: ParserCustom | null) {
+    this._handler.custom = custom;
+  }
+
+  /** `read` with the page's custom elements constructed as the parse meets
+   *  them (`custom`). */
+  private _constructing<T>(read: () => T): T {
+    const handler = this._handler;
+    const was = handler.constructs;
+    handler.constructs = !!handler.custom;
+    try {
+      return read();
+    } finally {
+      handler.constructs = was;
+    }
+  }
+
   /** Wait at the scripts that block the parser, or not. Turned off while
    *  the parse waits, it reads on to the end of what it has without
    *  stopping. True where the tree changed. */
@@ -2620,7 +2722,9 @@ export class HtmlSource {
     if (this._pending) return true;
     for (;;) {
       const at = this._recorded(() =>
-        this._feed(this._ahead, 0, this._insertion, true),
+        this._constructing(() =>
+          this._feed(this._ahead, 0, this._insertion, true),
+        ),
       );
       if (at > 0) {
         this._ahead = this._ahead.slice(at);
@@ -2685,7 +2789,7 @@ export class HtmlSource {
       this._insertion = 0;
       return false;
     }
-    const read = this._recorded(() => this._readOn());
+    const read = this._recorded(() => this._constructing(() => this._readOn()));
     if (read) this._changed();
     return read;
   }
@@ -2905,16 +3009,16 @@ export class HtmlSource {
     const trees: { root: ParentNode; sheets: SheetRef[] }[] = [
       { root: this.document, sheets: facts.sheets },
     ];
-    // what an XML document's prolog links, ahead of all it holds
-    if (XML_DOCUMENTS.has(this.document)) {
-      scanElements(
-        facts,
-        instructionSheets(this.document),
-        facts.sheets,
-        false,
-        null,
-      );
-    }
+    // what the document's prolog links, ahead of all it holds: an XML
+    // document's parser's, or one a script put before an HTML document's
+    // root, which HTML's parser never makes
+    scanElements(
+      facts,
+      instructionSheets(this.document),
+      facts.sheets,
+      false,
+      null,
+    );
     for (let i = 0; i < trees.length; i += 1) {
       const { root, sheets } = trees[i];
       const shadow = root instanceof ShadowRoot;
@@ -3352,9 +3456,12 @@ function changesFacts(changes: readonly HtmlChange[]): boolean {
 }
 
 /** Whether a node, or what is in it, is anything `scanElements` reads: an
- *  element of `FACT_TAGS`, a `<picture>`'s `<source>`, a shadow host. */
+ *  element of `FACT_TAGS`, a `<picture>`'s `<source>`, a shadow host, an
+ *  `<?xml-stylesheet?>` (`instructionSheets`). */
 function holdsFacts(node: AnyNode): boolean {
-  if (!isElement(node)) return false;
+  if (!isElement(node)) {
+    return node.type === 'directive' && node.name === '?xml-stylesheet';
+  }
   const stack: Element[] = [node];
   while (stack.length) {
     const el = stack.pop()!;
@@ -3444,6 +3551,12 @@ class TreeHandler extends DomHandler {
    *  takeAppended`). */
   recording: ParseRecord | null = null;
 
+  /** What constructs the page's custom elements as their start tags are
+   *  met, and whether it may now (`HtmlSource.custom`): the HTML parser's
+   *  handler asks it. */
+  custom: ParserCustom | null = null;
+  constructs = false;
+
   /** Where the next node goes where that is not the end of the current
    *  node: in front of a table, for what is foster parented, at the end of
    *  the `<html>` or the document, for a comment after the body (HTML
@@ -3495,9 +3608,20 @@ class TreeHandler extends DomHandler {
   }
 
   override ontext(data: string): void {
+    // a text is written on only where it is still just before the insertion
+    // point (HTML 13.2.6.1, "insert a character"): one a script took out of
+    // the document, or put something after, while the parse waited at it is
+    // left as it is, and the text goes in a new one, where `document.write`
+    // after `document.body.innerText = ''` wrote into the text it took out
+    let last = this.lastNode;
+    if (
+      last &&
+      (last.next || last.parent !== this.tagStack[this.tagStack.length - 1])
+    ) {
+      this.lastNode = last = null;
+    }
     // a text written on to that a chunk before this one put in
     const record = this.recording;
-    const last = this.lastNode;
     if (
       record &&
       last instanceof Text &&
@@ -3509,6 +3633,27 @@ class TreeHandler extends DomHandler {
     }
     super.ontext(data);
   }
+}
+
+/**
+ * What a document's parser asks of the page's scripts as it meets the start
+ * tag of an element they defined (HTML 13.2.6.1, "create an element for the
+ * token", where "will execute script" is true): the element their
+ * definition constructs for it, given the token's attributes, and, once it
+ * is in the tree, its reactions run. Only a parse the page's scripts drive
+ * asks (`HtmlSource.constructs`).
+ */
+export interface ParserCustom {
+  /** Whether the page's scripts defined `name`, or an `is` for it. */
+  defined(name: string, is: string | undefined): boolean;
+  /** The element constructed for the start tag, null where none was. */
+  construct(
+    name: string,
+    attribs: Record<string, string>,
+    parent: ParentNode,
+  ): Element | null;
+  /** The constructed element is in the tree. */
+  inserted(el: Element): void;
 }
 
 /**
@@ -3565,7 +3710,20 @@ class Handler extends TreeHandler {
   override onopentag(name: string, attribs: Record<string, string>): void {
     if (name === 'p') this.paragraphs += 1;
     if (name === 'template' && this._shadowRoot(attribs)) return;
-    super.onopentag(name, attribs);
+    const made = this._constructed(name, attribs);
+    if (made) {
+      // where its constructor took what it was to go in into itself, the
+      // insertion is aborted, and it is open all the same (HTML 13.2.6.1,
+      // "insert an element at the adjusted insertion location")
+      const stack = this.tagStack;
+      const parent = this.place?.parent ?? stack[stack.length - 1];
+      let inside = false;
+      for (let at: AnyNode | null = parent; at; at = at.parent) {
+        if (at === made) inside = true;
+      }
+      if (!inside) this.addNode(made);
+      stack.push(made);
+    } else super.onopentag(name, attribs);
     const opened = this.tagStack[this.tagStack.length - 1] as Element;
     if (this.marksSheets && (name === 'link' || name === 'style')) {
       PARSER_SHEETS.add(opened);
@@ -3608,6 +3766,36 @@ class Handler extends TreeHandler {
       const select = selectOf(opened);
       if (select) this._updateSelectedContents(select);
     }
+    // in the tree, its connectedCallback runs before anything is put in it
+    // (HTML 13.2.6.1, "insert an element at the adjusted insertion
+    // location")
+    if (made) this.custom!.inserted(made);
+  }
+
+  /**
+   * The element the page's definition constructs for a start tag, where
+   * its scripts defined its name and they drive this parse: an HTML
+   * element, in no template, whose intended parent is the node open or the
+   * place foster parenting puts it (HTML 13.2.6.1, "will execute script").
+   * Null for the parser to make its own.
+   */
+  private _constructed(
+    name: string,
+    attribs: Record<string, string>,
+  ): Element | null {
+    const custom = this.custom;
+    if (!custom || !this.constructs) return null;
+    if (!name.includes('-') && attribs.is === undefined) return null;
+    if (!custom.defined(name, attribs.is)) return null;
+    const stack = this.tagStack;
+    const parent = this.place?.parent ?? stack[stack.length - 1];
+    if (!parent || stack.length > MAX_DEPTH) return null;
+    const namespace = namespaceIn(parent);
+    if (namespace !== undefined && namespace !== HTML_NAMESPACE) return null;
+    for (const open of stack) {
+      if (open instanceof Element && open.name === 'template') return null;
+    }
+    return custom.construct(name, attribs, parent);
   }
 
   /** A select's selectedcontent elements made to hold copies of what its
@@ -3673,7 +3861,8 @@ class Handler extends TreeHandler {
       stack.length > MAX_DEPTH ||
       !isElement(host) ||
       SHADOW_ROOTS.has(host) ||
-      !canHostShadow(host)
+      !canHostShadow(host) ||
+      SHADOW_DISABLED.has(host)
     ) {
       return false;
     }
@@ -3873,9 +4062,11 @@ const INSTRUCTION_SHEETS = new WeakMap<AnyNode, Element>();
 const SHEET_INSTRUCTIONS = new WeakMap<Element, AnyNode>();
 
 /**
- * The style sheets an XML document's prolog links (CSSOM's "xml-stylesheet"
+ * The style sheets a document's prolog links (CSSOM's "xml-stylesheet"
  * rules): an `<?xml-stylesheet?>` before the root element, of no type or of
- * CSS's, that is no alternate. Each is a `<link>` of the document's that is
+ * CSS's, that is no alternate. An XML document's parser makes one, and a
+ * script may put one before an HTML document's root, which HTML's parser
+ * reads as a comment and never makes. Each is a `<link>` of the document's that is
  * in no element, so everything that holds a page or a script back for a sheet
  * of its parser's holds them for this one, and takes it to come first
  * (`compareDocumentPosition` finds it among no children).
@@ -3903,7 +4094,9 @@ export function instructionSheets(document: Document): Element[] {
       });
       link.namespace = HTML_NAMESPACE;
       link.parent = document;
-      PARSER_SHEETS.add(link);
+      // an XML document's parser's, which holds its scripts as a `<link>` in
+      // its head does; one a script put in holds nothing
+      if (XML_DOCUMENTS.has(document)) PARSER_SHEETS.add(link);
       INSTRUCTION_SHEETS.set(kid, link);
       SHEET_INSTRUCTIONS.set(link, kid);
     }

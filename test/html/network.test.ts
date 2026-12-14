@@ -10,12 +10,14 @@ import { test } from 'node:test';
 import { pathToFileURL } from 'node:url';
 
 import {
+  canPlayMedia,
   mixedContent,
   HtmlNetwork,
   HTML_USER_AGENT,
   readDataUrl,
   resourceResult,
   stallClock,
+  videoSource,
 } from '../../src/html/network.js';
 import { Element } from 'domhandler';
 import { CookieJar } from '../../src/html/cookies.js';
@@ -714,6 +716,214 @@ test("a frame's request carries the frame's Origin and Referer, and its own orig
     `${origin} ${origin}/frame?x=1 id=1`,
     ` ${origin}/frame?x=1 id=1`,
     'http://page.test http://page.test/ -',
+  ]);
+});
+
+test("a cookie's name keeps the byte order mark it starts with, which a UTF-8 decoder takes off unless told to keep it", async () => {
+  // WPT's cookiestore/encoding: `\uFEFFcookie=value` came to be `cookie`
+  const jar = new CookieJar();
+  const network = new HtmlNetwork({
+    cookies: jar,
+    fetch: async (url) => ({
+      url,
+      status: 200,
+      statusText: 'OK',
+      redirected: false,
+      // the field as fetch hands it over, a byte a character
+      headers: new Headers({
+        'set-cookie':
+          '\u00ef\u00bb\u00bfcookie=\u00ef\u00bb\u00bfvalue; Path=/',
+      }),
+      body: null,
+    }),
+  });
+  await network.fetcher('https://app.example/')(
+    {
+      url: 'https://app.example/set',
+      method: 'GET',
+      headers: [],
+      body: null,
+      credentials: 'include',
+    },
+    new AbortController().signal,
+  );
+  assert.deepEqual(
+    jar.all().map((c) => [c.name, c.value]),
+    [['\uFEFFcookie', '\uFEFFvalue']],
+  );
+});
+
+test("a request's site for cookies is the one it says, where its page is a top-level about:blank whose creator's it is", async () => {
+  const jar = new CookieJar();
+  jar.store(
+    'https://app.example/',
+    [
+      'plain=1; Path=/',
+      'lax=1; Path=/; SameSite=Lax',
+      'strict=1; Path=/; SameSite=Strict',
+    ],
+    { http: true, sameSite: true, topLevel: true },
+  );
+  const seen: string[] = [];
+  const network = new HtmlNetwork({
+    cookies: jar,
+    fetch: async (url, init) => {
+      seen.push(init.headers.cookie ?? '-');
+      return {
+        url,
+        status: 200,
+        statusText: 'OK',
+        redirected: false,
+        headers: new Headers(),
+        body: null,
+      };
+    },
+  });
+  const signal = new AbortController().signal;
+  const ask = (site?: string) =>
+    network.fetcher('about:blank')(
+      {
+        url: 'https://app.example/data',
+        method: 'GET',
+        headers: [],
+        body: null,
+        credentials: 'include',
+        client: 'https://app.example/page',
+        ...(site ? { site } : {}),
+      },
+      signal,
+    );
+  // the window's page is `about:blank`, of no site, and its host says its
+  // creator's (`DomHost.top`)
+  await ask();
+  await ask('https://app.example/page');
+  assert.deepEqual(seen, ['plain=1', 'plain=1; lax=1; strict=1']);
+});
+
+test("a frame's navigation sends and sets its own site's cookies, and another site's frame only those SameSite lets go with a nested navigation, at every hop after a cross-site one too", async () => {
+  // what `_loadFrame` asks for a frame's document: a navigation, whose
+  // credentials mode is `include` (Fetch 4.2), so the jar decides by
+  // SameSite against the page's site (RFC 6265bis 5.8.3)
+  const SET = [
+    'plain=1; Path=/',
+    'none=1; Path=/; SameSite=None; Secure',
+    'lax=1; Path=/; SameSite=Lax',
+    'strict=1; Path=/; SameSite=Strict',
+  ];
+  const run = async (jar: CookieJar) => {
+    const seen: string[] = [];
+    const network = new HtmlNetwork({
+      cookies: jar,
+      fetch: async (url, init) => {
+        const at = new URL(url);
+        // the cookies it was seeded with, and not those a response set
+        const sent = (init.headers.cookie ?? '')
+          .split('; ')
+          .filter((c) => c && !c.startsWith('got-'))
+          .join('; ');
+        seen.push(`${at.host}${at.pathname} ${sent || '-'}`);
+        const to = at.searchParams.get('to');
+        return {
+          url,
+          status: to ? 302 : 200,
+          statusText: to ? 'Found' : 'OK',
+          redirected: false,
+          headers: new Headers([
+            ...(to ? [['location', to] as [string, string]] : []),
+            // what the frame's response sets, each kind under a name of
+            // its own
+            ...SET.map((c): [string, string] => [
+              'set-cookie',
+              `got-${at.pathname.slice(1)}-${c}`,
+            ]),
+          ]),
+          body: null,
+        };
+      },
+    });
+    jar.store('https://frames.example/', SET, {
+      http: true,
+      sameSite: true,
+      topLevel: true,
+    });
+    const signal = new AbortController().signal;
+    const frame = async (page: string, url: string) => {
+      await network.fetcher(page)(
+        {
+          url,
+          method: 'GET',
+          headers: [],
+          body: null,
+          mode: 'navigate',
+          credentials: 'include',
+          destination: 'iframe',
+        },
+        signal,
+      );
+    };
+    // a same-site frame of another origin
+    await frame('https://app.frames.example/page', 'https://frames.example/a');
+    // another site's frame
+    await frame('https://page.example/inbox', 'https://frames.example/b');
+    // a same-site frame sent home by way of another site
+    await frame(
+      'https://app.frames.example/page',
+      'https://frames.example/c?to=' +
+        encodeURIComponent(
+          'https://other.example/d?to=https://frames.example/e',
+        ),
+    );
+    const kept = jar
+      .all()
+      .map((c) => c.name)
+      .filter((n) => n.startsWith('got-'))
+      .sort();
+    return { seen, kept };
+  };
+  const on = await run(new CookieJar());
+  assert.deepEqual(on.seen, [
+    'frames.example/a plain=1; none=1; lax=1; strict=1',
+    'frames.example/b plain=1; none=1',
+    'frames.example/c plain=1; none=1; lax=1; strict=1',
+    'other.example/d -',
+    // the hop after another site's is cross-site, whatever the page's site
+    'frames.example/e plain=1; none=1',
+  ]);
+  assert.deepEqual(on.kept, [
+    'got-a-lax',
+    'got-a-none',
+    'got-a-plain',
+    'got-a-strict',
+    'got-b-none',
+    'got-b-plain',
+    'got-c-lax',
+    'got-c-none',
+    'got-c-plain',
+    'got-c-strict',
+    'got-d-none',
+    'got-d-plain',
+    'got-e-none',
+    'got-e-plain',
+  ]);
+  // with third-party cookies off, another site's frame, and the hop after
+  // another site's, send and set none
+  const off = await run(new CookieJar({ thirdParty: false }));
+  assert.deepEqual(off.seen, [
+    'frames.example/a plain=1; none=1; lax=1; strict=1',
+    'frames.example/b -',
+    'frames.example/c plain=1; none=1; lax=1; strict=1',
+    'other.example/d -',
+    'frames.example/e -',
+  ]);
+  assert.deepEqual(off.kept, [
+    'got-a-lax',
+    'got-a-none',
+    'got-a-plain',
+    'got-a-strict',
+    'got-c-lax',
+    'got-c-none',
+    'got-c-plain',
+    'got-c-strict',
   ]);
 });
 
@@ -2106,4 +2316,132 @@ test("a subresource's URL credentials go as Basic where a 401 asks for them, and
     [null],
     'and not outside its directory',
   );
+});
+
+test("a page's remote video reaches the player in byte ranges through the relay, whether its origin answers ranges or sends the whole file", async () => {
+  // AVFoundation gives up on an MP4 whose server answers a range with the
+  // whole file and a 200 ("Operation Stopped"), as chrome.dev's does
+  const body = new Uint8Array(100_000).map((_, i) => i % 251);
+  const seen: { path: string; range: string | null; cookie: string | null }[] =
+    [];
+  const server = createServer((req, res) => {
+    const range = req.headers.range ?? null;
+    seen.push({ path: req.url!, range, cookie: req.headers.cookie ?? null });
+    const m =
+      req.url!.startsWith('/ranged') &&
+      range &&
+      /bytes=(\d+)-(\d*)/.exec(range);
+    if (m) {
+      const a = Number(m[1]);
+      const b = m[2] ? Number(m[2]) : body.length - 1;
+      res.writeHead(206, {
+        'content-type': 'video/mp4',
+        'accept-ranges': 'bytes',
+        'content-range': `bytes ${a}-${b}/${body.length}`,
+        'content-length': b - a + 1,
+      });
+      res.end(body.subarray(a, b + 1));
+      return;
+    }
+    res.writeHead(200, {
+      'content-type': 'video/mp4',
+      'content-length': body.length,
+    });
+    res.end(body);
+  });
+  await new Promise<void>((resolve) => server.listen(0, '127.0.0.1', resolve));
+  const origin = `http://127.0.0.1:${(server.address() as AddressInfo).port}`;
+  const jar = new CookieJar();
+  jar.setDocumentCookie(`${origin}/`, 'session=1', null);
+  const network = new HtmlNetwork({ cookies: jar });
+  try {
+    for (const kind of ['whole', 'ranged']) {
+      const at = await network.playerUrl(
+        `${origin}/${kind}/clip.mp4`,
+        `${origin}/page`,
+      );
+      assert.match(at, /^http:\/\/127\.0\.0\.1:\d+\/[0-9a-f]{32}\/clip\.mp4$/);
+      assert.strictEqual(
+        await network.playerUrl(`${origin}/${kind}/clip.mp4`, `${origin}/page`),
+        at,
+        'the same file is one relay',
+      );
+      const first = await fetch(at, { headers: { range: 'bytes=0-1' } });
+      assert.strictEqual(first.status, 206, kind);
+      assert.strictEqual(
+        first.headers.get('content-range'),
+        `bytes 0-1/${body.length}`,
+      );
+      assert.deepStrictEqual(
+        [...new Uint8Array(await first.arrayBuffer())],
+        [0, 1],
+      );
+      const middle = await fetch(at, {
+        headers: { range: 'bytes=50000-50009' },
+      });
+      assert.strictEqual(middle.status, 206);
+      assert.deepStrictEqual(
+        [...new Uint8Array(await middle.arrayBuffer())],
+        [...body.subarray(50000, 50010)],
+      );
+      const head = await fetch(at, {
+        method: 'HEAD',
+        headers: { range: 'bytes=0-' },
+      });
+      assert.strictEqual(
+        head.headers.get('content-length'),
+        String(body.length),
+      );
+    }
+    // the origin that sends the whole file is asked once; the one that
+    // answers ranges is asked each time, with the player's range
+    const whole = seen.filter((s) => s.path.startsWith('/whole'));
+    assert.strictEqual(whole.length, 1);
+    const ranged = seen.filter((s) => s.path.startsWith('/ranged'));
+    assert.deepStrictEqual(
+      ranged.map((s) => s.range),
+      ['bytes=0-1', 'bytes=50000-50009', 'bytes=0-'],
+    );
+    assert.ok(
+      seen.every((s) => s.cookie === 'session=1'),
+      "the page's cookies",
+    );
+  } finally {
+    server.close();
+  }
+});
+
+test("a video's sources and canPlayType go by what the platform's player says of a type's codecs, and by the container where it cannot say", async () => {
+  // chrome.dev/css-wrapped-2026 lists each video's AV1 MP4 before its
+  // H.264 one: a Mac with no AV1 decoder was handed the AV1 file and drew
+  // nothing, where a browser plays the first source it can decode
+  const AV1 = 'video/mp4; codecs="av01.0.05M.10"';
+  const H264 = 'video/mp4; codecs="avc1.42E01E"';
+  const page = 'https://example.test/';
+  const url = 'https://example.test/v.mp4';
+  const m1 = (type: string) => !/av01/.test(type);
+  assert.strictEqual(videoSource(url, AV1, page, m1), null, 'passed over');
+  assert.strictEqual(videoSource(url, H264, page, m1), url);
+  assert.strictEqual(videoSource(url, undefined, page, m1), url, 'no type');
+  assert.strictEqual(canPlayMedia(AV1, m1), '');
+  assert.strictEqual(canPlayMedia(H264, m1), 'probably');
+  assert.strictEqual(canPlayMedia('video/mp4', m1), 'maybe');
+  // a player that cannot say leaves the container to decide, as before
+  const unsure = () => null;
+  assert.strictEqual(videoSource(url, AV1, page, unsure), url);
+  assert.strictEqual(canPlayMedia(AV1, unsure), 'maybe');
+  assert.strictEqual(canPlayMedia(AV1), 'maybe');
+  assert.strictEqual(canPlayMedia('video/webm', unsure), '');
+  assert.strictEqual(canPlayMedia(''), '');
+  // and the network's onResource hands the next source on, read through
+  // the relay
+  const network = new HtmlNetwork();
+  const ask = network.resources(page, { video: true, canPlayType: m1 });
+  assert.strictEqual(ask({ kind: 'video', url, type: AV1 } as never), null);
+  const answer = (await ask({ kind: 'video', url, type: H264 } as never)) as {
+    kind: string;
+    src: string;
+  };
+  assert.strictEqual(answer.kind, 'video');
+  assert.strictEqual(answer.src, await network.playerUrl(url, page));
 });

@@ -57,6 +57,7 @@ import type { FramePost } from './host.js';
 import type { RunnerSeams, ScriptRunner } from './runner.js';
 import { SB_ORIGIN, sandboxOfPolicy } from './sandbox.js';
 import type { SetTimeout, UrlClass } from './platform.js';
+import type { HtmlStorageArea } from '../storage.js';
 
 declare const setTimeout: SetTimeout;
 declare const URL: UrlClass;
@@ -210,6 +211,10 @@ export class WindowSlot {
   /** The window left its group through this slot, and goes on in another:
    *  what the document it showed asks of the group reaches nothing. */
   severed = false;
+  /** Its `sessionStorage` areas by origin, where it has its own: a window a
+   *  page opened with an opener is given a copy of its opener's as it opens
+   *  (`DomHost.copySessionShed`). Null where the storage's are its. */
+  session: Map<string, HtmlStorageArea> | null = null;
   /** A document of this window has been shown. */
   private _shown = false;
   /** The windows whose realms this one's is linked with, holding each
@@ -239,6 +244,7 @@ export class WindowSlot {
     const opened = !this._shown && !!this.opener;
     this.runner = runner;
     runner.slot = this;
+    runner.host.sessionShed = this.session;
     this.name =
       String(
         runner.engine.call('__windowSelf', [
@@ -251,6 +257,7 @@ export class WindowSlot {
           this.blank && !was,
           this.popup?.features.left ?? 0,
           this.popup?.features.top ?? 0,
+          this.popup?.features.pictureInPicture ?? false,
         ]) ?? this.name,
       ) || this.name;
     if (this.popup && this._shown) {
@@ -1030,6 +1037,7 @@ export function windowOps(
     popup.creatorCsp = runner.host.csp as PageCsp<unknown>;
     if (!popups.open(popup)) return 0;
     const slot = new WindowSlot(from.group, from, popup, popup.id);
+    slot.session = runner.host.copySessionShed();
     startWindow(
       popup,
       slot,

@@ -1208,6 +1208,89 @@ test("getComputedStyle reads a mix or a contrast of currentColor with the elemen
   assert.strictEqual(bg('mix'), 'color(srgb 0.5 0 0.5)');
 });
 
+test('alpha() is its colour with another alpha, in the space the colour keeps, as Chrome reads it', async () => {
+  // CSS Color 5, 4.1; each answer is Chrome 158's `getComputedStyle`, and
+  // '' a value it refuses, which leaves the background transparent
+  const withAlpha = (origin: string, a: string) =>
+    colorFormText(origin)!.replace(/\)$/, ` / ${a})`);
+  const CHROME: [string, string][] = [
+    ['alpha(from red / 50%)', 'color(srgb 1 0 0 / 0.5)'],
+    ['alpha(from red / 0.5)', 'color(srgb 1 0 0 / 0.5)'],
+    ['alpha(from red / none)', 'color(srgb 1 0 0 / none)'],
+    ['alpha(from red / 2)', 'color(srgb 1 0 0)'],
+    ['alpha(from red / -1)', 'color(srgb 1 0 0 / 0)'],
+    [
+      'alpha(from rgb(255 0 0 / .4) / calc(alpha * 0.5))',
+      'color(srgb 1 0 0 / 0.2)',
+    ],
+    [
+      'alpha(from hotpink / calc(alpha * 0.25))',
+      'color(srgb 1 0.411765 0.705882 / 0.25)',
+    ],
+    ['alpha(from #ff000080 / alpha)', 'color(srgb 1 0 0 / 0.501961)'],
+    ['alpha(from oklch(0.6 0.2 250) / 0.3)', 'oklch(0.6 0.2 250 / 0.3)'],
+    ['alpha(from lab(50 20 30) / .5)', 'lab(50 20 30 / 0.5)'],
+    ['alpha(from hsl(120 50% 50%) / .5)', 'color(srgb 0.25 0.75 0.25 / 0.5)'],
+    ['alpha(from hwb(120 10% 10%) / .5)', 'color(srgb 0.1 0.9 0.1 / 0.5)'],
+    [
+      'alpha(from color(display-p3 1 0 0) / .5)',
+      'color(display-p3 1 0 0 / 0.5)',
+    ],
+    // Chrome's OKLab digits differ from ours past the fourth place, in the
+    // origin as much as here: the origin's own form, with the new alpha
+    [
+      'alpha(from color-mix(in oklab, red, blue) / .5)',
+      withAlpha('color-mix(in oklab, red, blue)', '0.5'),
+    ],
+    [
+      'alpha(from color-mix(in srgb, red, blue) / .5)',
+      'color(srgb 0.5 0 0.5 / 0.5)',
+    ],
+    [
+      'alpha(from currentcolor / .5)',
+      'color(srgb 0.0392157 0.0784314 0.117647 / 0.5)',
+    ],
+    [
+      'alpha(from alpha(from red / .5) / calc(alpha * .5))',
+      'color(srgb 1 0 0 / 0.25)',
+    ],
+    [
+      'alpha(from oklch(from red l c h) / .5)',
+      withAlpha('oklch(from red l c h)', '0.5'),
+    ],
+    ['alpha(from transparent / 1)', 'color(srgb 0 0 0)'],
+    ['alpha(from rgb(none 0 0) / .5)', 'color(srgb none 0 0 / 0.5)'],
+    ['ALPHA(FROM RED / .5)', 'color(srgb 1 0 0 / 0.5)'],
+    ['alpha(from red / calc(50%))', 'color(srgb 1 0 0 / 0.5)'],
+    ['alpha(from light-dark(red, blue) / .5)', 'color(srgb 1 0 0 / 0.5)'],
+    ['alpha(from red / 1)', 'color(srgb 1 0 0)'],
+    ['alpha(from red)', ''],
+    ['alpha(from red / 50deg)', ''],
+    ['alpha(red / .5)', ''],
+    ['alpha(from red, .5)', ''],
+  ];
+  const { node } = await render(
+    '<style>div{color:rgb(10 20 30 / .5)}</style>' +
+      CHROME.map(
+        ([v], i) => `<div id="c${i}" style="background-color:${v}"></div>`,
+      ).join(''),
+  );
+  const el = view(node);
+  const wrong = CHROME.flatMap(([value, want], i) => {
+    const got = el.computedStyle(findById(el.document, `c${i}`)!)?.[
+      'background-color'
+    ];
+    return got === (want || 'rgba(0, 0, 0, 0)') ? [] : [`${value}: ${got}`];
+  });
+  assert.deepStrictEqual(wrong, []);
+  // what a context is handed: sRGB, its alpha with it
+  assert.strictEqual(
+    parseColor('alpha(from red / 50%)'),
+    'rgba(255, 0, 0, 0.5)',
+  );
+  assert.strictEqual(parseColor('alpha(from red)'), null);
+});
+
 test('text-combine-upright computes to its keyword and inherits', async () => {
   // CSS Writing Modes 4, 9.1: `none` initially, inherited, and `digits`
   // is `digits 2`. A computed style that had no such property read ''.
@@ -2143,7 +2226,8 @@ test('an inherited tainted custom property stays tainted, and an untainted one t
 
 test('background-image computes to the images as written, its urls, colours and resolutions serialized', async () => {
   // CSSOM, as Chrome answers getComputedStyle: a url as a url() of a
-  // string, and so the strings image(), src() and image-set() take; a
+  // string, and so the strings image() and image-set() take, and a src()
+  // as the url() it names; a
   // gradient's colours computed and its default direction and centre left
   // out; an image-set() option's resolution in dppx, 1dppx where it has none
   const u = 'https://does-not-exist.test/404.png';
@@ -2156,7 +2240,12 @@ test('background-image computes to the images as written, its urls, colours and 
       `image-set("a.png" 1x, url(b.png) 2X type("image/png"), "c.png" 192dpi)`,
       'image-set(url("a.png") 1dppx, url("b.png") 2dppx type("image/png"), url("c.png") 2dppx)',
     ],
-    ['src', `src("${u}")`, `src(url("${u}"))`],
+    ['src', `src("${u}")`, `url("${u}")`],
+    [
+      'srcmod',
+      `src("${u}" referrer-policy(no-referrer) cross-origin(anonymous))`,
+      `url("${u}" cross-origin(anonymous) referrer-policy(no-referrer))`,
+    ],
     ['image', `image("${u}")`, `image(url("${u}"))`],
     [
       'linear',

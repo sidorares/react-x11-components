@@ -12,11 +12,17 @@ import {
   screen,
 } from 'react-x11/test';
 import type { DrawnNode } from 'react-x11';
+import type { Element as DomElement } from 'domhandler';
 import {
   CounterStyles,
   counterStyleRule,
 } from '../../src/html/css/counter-styles.js';
 import type { CounterStyleRule } from '../../src/html/css/counter-styles.js';
+import {
+  appendChild,
+  createHtmlElement as createElement,
+  removeNode,
+} from '../../src/html/index.js';
 import { parseStylesheet } from '../../src/html/css/parse.js';
 import { parseColor } from '../../src/html/css/values.js';
 import {
@@ -28,6 +34,7 @@ import {
 import type { ComputedStyle } from '../../src/html/css/style.js';
 import {
   SVG_NS,
+  FONTS,
   boxOf,
   bytesApart,
   documentText,
@@ -2669,6 +2676,143 @@ test('a ::scroll-marker-group no rule styles is made, a block, and holds its pos
   );
 });
 
+/** A carousel: a scroller of `slides` 20px squares, its markers 6px
+ *  squares in a flex group after it that no rule gives a height, and a
+ *  button after it, with `after` following it in the document. */
+function carousel(slides: number, after = ''): string {
+  return (
+    '<style>body{margin:0}#s{display:flex;width:20px;height:20px;' +
+    'overflow-x:auto;scroll-marker-group:after}#s>div{flex:0 0 100%}' +
+    '#s::scroll-marker-group{display:flex}' +
+    '#s>div::scroll-marker{content:"";width:6px;height:6px}' +
+    '#s>.big::scroll-marker{width:10px}#s>.big{color:#ff0000}' +
+    '#s::scroll-button(right){content:"";display:block;width:4px;height:4px}' +
+    `</style><div id="w"><div id="s">${'<div></div>'.repeat(slides)}</div></div>` +
+    after
+  );
+}
+
+/** What the scroller's parent holds after it: its button and its group,
+ *  with how many markers the group holds. */
+function besideScroller(el: HtmlViewNode): string[] {
+  type Laid = LaidBox & { parent: Laid | null; pseudo?: string; kind: string };
+  const s = boxOf(el, 's') as Laid;
+  const kids = s.parent!.children as Laid[];
+  return kids
+    .slice(kids.indexOf(s) + 1)
+    .map((b) =>
+      b.pseudo === 'scroll-marker-group'
+        ? `group of ${b.children.length}`
+        : (b.pseudo ?? b.kind),
+    );
+}
+
+test("a stream's chunk after a carousel keeps the ::scroll-marker-group and ::scroll-button() made beside it", async () => {
+  // a tail of what holds the scroller is built from the node after it, and
+  // left out what the scroller made beside itself: a script's read in the
+  // middle of the parse, then a line feed after it, took every marker away
+  const doc = (source: string) =>
+    h(
+      'box',
+      { style: { width: 200, flexDirection: 'column' } },
+      h(Html, { source, partial: true, 'data-testname': 'doc' }),
+    );
+  const head = carousel(2)
+    .replace('<div id="w">', '')
+    .replace(/<\/div>$/, '');
+  const result = await renderX11(
+    doc(head),
+    FONTS ? { width: 240, height: 200, fonts: FONTS } : { backend: 'mock' },
+  );
+  await act();
+  const el = view(screen.getByTestName('doc') as DrawnNode);
+  assert.deepStrictEqual(besideScroller(el), ['scroll-button', 'group of 2']);
+  await act(() => result.rerender(doc(head + '\n<p>after</p>')));
+  await act();
+  assert.deepStrictEqual(
+    besideScroller(el),
+    ['scroll-button', 'group of 2', 'block'],
+    'the button and the group, then the paragraph',
+  );
+  if (FONTS) {
+    const drawn = await snapshot(result, el);
+    assert.strictEqual(bytesApart(drawn, await rebuilt(result, el)), 0);
+  }
+});
+
+test('a slide added to a carousel or taken out of it has its ::scroll-marker in the group, as a build of the whole document makes it', async () => {
+  // the group is the scroller's sibling: a build of something in the
+  // scroller, a tail of it here, left the group with the markers it had
+  const { result, node } = await render(
+    carousel(2)
+      .replace('<div id="w">', '')
+      .replace(/<\/div>$/, '') + '<p>after</p>',
+    200,
+  );
+  const el = view(node);
+  await snapshot(result, el);
+  const s = findById(el.document, 's')!;
+  const last = s.children[s.children.length - 1] as DomElement;
+  const slide = createElement('div', {}, []);
+  appendChild(s, slide);
+  // where it went, as a script's record says
+  el.touchDocument([
+    {
+      type: 'childList',
+      target: s,
+      addedNodes: [slide],
+      removedNodes: [],
+      previousSibling: last,
+      nextSibling: null,
+    },
+  ]);
+  await act();
+  assert.deepStrictEqual(besideScroller(el), [
+    'scroll-button',
+    'group of 3',
+    'block',
+  ]);
+  const drawn = await snapshot(result, el);
+  assert.strictEqual(bytesApart(drawn, await rebuilt(result, el)), 0);
+  removeNode(slide);
+  el.touchDocument([
+    {
+      type: 'childList',
+      target: s,
+      addedNodes: [],
+      removedNodes: [slide],
+      previousSibling: last,
+      nextSibling: null,
+    },
+  ]);
+  await act();
+  assert.deepStrictEqual(besideScroller(el), [
+    'scroll-button',
+    'group of 2',
+    'block',
+  ]);
+  // and a slide restyled, which only its marker shows: a build of the slide
+  // made the slide again and left its marker as it was
+  last.attribs.class = 'big';
+  el.touchDocument([
+    { type: 'attributes', target: last, attributeName: 'class' },
+  ]);
+  await act();
+  type Laid = LaidBox & { parent: Laid | null; pseudo?: string };
+  const scroller = boxOf(el, 's') as Laid;
+  const kids = scroller.parent!.children as Laid[];
+  const group = kids.find((b) => b.pseudo === 'scroll-marker-group')!;
+  assert.deepStrictEqual(
+    group.children.map((m) => m.width),
+    [6, 10],
+    'the restyled marker',
+  );
+  assert.strictEqual(
+    bytesApart(await snapshot(result, el), await rebuilt(result, el)),
+    0,
+  );
+});
+
 test('an element has a ::scroll-button() box for each direction a rule gives a content, after it', async () => {
   // siblings after the element, in the order block-start, inline-start,
   // inline-end, block-end, `*` naming each and `right` the inline end, and
@@ -2836,4 +2980,29 @@ test('a ::before that is a list item has a marker, which ::before::marker styles
   assert.strictEqual(marker('plain').style.fontVariantNumeric, 'tnum=1');
   assert.notStrictEqual(marker('plain').style.color, '#0000ff');
   assert.ok(drawnText(el).includes('3. x'), drawnText(el));
+});
+
+test('content takes an alternative text after a slash, which draws nothing and reads back after the content', async () => {
+  // CSS Content 3, 2: `<content-list> / [ <string> | <counter> | attr() ]+`,
+  // what the UA sheet gives a customizable select's `::checkmark`; read as
+  // no value, every `content` with one drew nothing; each read is Chrome 158's
+  const { node } = await render(
+    '<style>#a::before{content:"x" / "alt"}' +
+      '#b::before{content:"y" / attr(title) counter(c)}' +
+      '#c::before{content:"z" /}#d::before{content:/ "w"}' +
+      '#e::before{content:"v" / url(a.png)}</style>' +
+      '<p id="a">A</p><p id="b" title="t">B</p><p id="c">C</p>' +
+      '<p id="d">D</p><p id="e">E</p>',
+  );
+  const el = view(node);
+  const read = (id: string) =>
+    el.computedStyle(findById(el.document, id)!, 'before')!.content;
+  assert.strictEqual(read('a'), '"x" / "alt"');
+  // its `attr()` substituted, as Chrome's is
+  assert.strictEqual(read('b'), '"y" / "t" counter(c)');
+  // a slash with nothing after it, or nothing before it, is no value, and
+  // an image is no alternative text
+  for (const id of ['c', 'd', 'e']) assert.strictEqual(read(id), 'none', id);
+  assert.ok(drawnText(el).includes('x'), 'and the content is drawn');
+  assert.ok(!drawnText(el).includes('alt'), 'the alternative is not');
 });

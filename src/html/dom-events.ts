@@ -25,6 +25,7 @@ import { ctrlChordLetter, primaryModifierHeld } from 'react-x11/keysyms';
 import type { HtmlClipboardData } from './clipboard.js';
 import type { Element } from './dom.js';
 import type { HtmlDragData } from './drag.js';
+import { markerPlace } from './marker-stand-ins.js';
 
 /** What can happen to a document that `<Html>` tells its host about. */
 export type HtmlDomEventType =
@@ -246,6 +247,14 @@ export type DomEventInit = Partial<
  * `beforetoggle` as something opens and not as it closes, a dialog's
  * `cancel` and not a file input's.
  */
+/** The events of a focus moving. */
+const FOCUS_TYPES: ReadonlySet<string> = new Set([
+  'focus',
+  'blur',
+  'focusin',
+  'focusout',
+]);
+
 export function fireDomEvent(
   handler: DomEventHandler | undefined,
   type: HtmlDomEventType,
@@ -254,6 +263,17 @@ export function fireDomEvent(
   cancelable: boolean = CANCELABLE.has(type),
 ): boolean {
   if (!handler) return true;
+  // a `::scroll-marker` is no node of the page's: what happens at one is
+  // the page's at its scroll container, the active element while a marker
+  // has the focus (CSS Overflow 5, 7.1), and a focus moved between two
+  // markers of one scroller is none the page can see
+  const marker = markerPlace(target);
+  const related = markerPlace(init.relatedTarget);
+  if (marker || related) {
+    if (marker) target = marker.scroller;
+    if (related) init = { ...init, relatedTarget: related.scroller };
+    if (FOCUS_TYPES.has(type) && init.relatedTarget === target) return true;
+  }
   const answer = handler({
     ...NO_MODIFIERS,
     ...init,
@@ -265,12 +285,16 @@ export function fireDomEvent(
 }
 
 /** The clipboard event a key is the chord of, on this backend's primary
- *  modifier: Ctrl on X11, Cmd on a Mac. */
+ *  modifier: Ctrl on X11, Cmd on a Mac. With Shift too, V is a paste of the
+ *  clipboard's text alone (`'pasteText'`), as Chromium and Gecko have
+ *  Ctrl+Shift+V, and with Alt as well, as Safari has Cmd+Alt+Shift+V. */
 export function clipboardChord(
   ev: X11KeyboardEvent<DrawnNode>,
   app: Parameters<typeof primaryModifierHeld>[1],
-): 'copy' | 'cut' | 'paste' | null {
-  if (ev.shiftKey || ev.altKey || !primaryModifierHeld(ev, app)) return null;
+): 'copy' | 'cut' | 'paste' | 'pasteText' | null {
+  if (!primaryModifierHeld(ev, app)) return null;
+  if (ev.shiftKey) return ctrlChordLetter(ev) === 0x76 ? 'pasteText' : null;
+  if (ev.altKey) return null;
   const letter = ctrlChordLetter(ev);
   return letter === 0x63
     ? 'copy'

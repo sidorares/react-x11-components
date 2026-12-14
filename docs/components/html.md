@@ -81,46 +81,47 @@ links[0].attribs.href = '#changed';
 handle.refresh();
 ```
 
-| Member                                                                                  | What it is                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                     |
-| --------------------------------------------------------------------------------------- | ---------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
-| `document`                                                                              | The live DOM — [domhandler]'s tree, which [domutils] speaks natively.                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                          |
-| `refresh(changes?)`                                                                     | The DOM changed — its nodes, attributes or text: restyle, re-lay-out, repaint, every element read as it is now. Told what changed, shaped as `MutationObserver` records (`HtmlChange`), it restyles only what a selector that tests the change reaches — see [Telling it what changed](#telling-it-what-changed).                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                              |
-| `elementAt(x, y)`                                                                       | The element under a point, in the window's logical coordinates — the ones a mouse event's `x`/`y` carry — in the document as it is now: one changed since the last paint is laid out first, as `elementRect` lays it out. In whichever tree it is: one in a shadow tree is that element, not its host. A point in the viewport past what the document lays out is the root element, which paints the canvas, as a browser has it.                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                              |
-| `hrefAt(x, y)`                                                                          | The link under a point, resolved as `onLink` is handed one — for a status bar, or a menu on a link.                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                            |
-| `elementRect(element)`                                                                  | Where an element is, in logical pixels from the document's top left — the space a scrolling box's offset is in. A block's border box; an inline element's across its fragments, padding and border included, as `getBoundingClientRect` measures it, and as tall as its lines — and, where a block inside it broke it in pieces, across the lines of those blocks too, from where clearance moved a block down from, as a browser's is. An inline element with nothing in it is a rectangle of no width where it stands among what is on its lines, as tall as its font. A box fixed to the viewport, and what is in it, is where the scroll draws it. Null for an element with no box.                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                        |
-| `indicatedPart()`                                                                       | Where `baseUrl`'s fragment points, laid out first, for the host to scroll there: `{ element, rect, block }` — the text its [text directives](#text-fragments) found, `element` null and `block` `'center'`, or the element it names, `block` `'start'` — with `rect` in `elementRect`'s coordinates. Null where it points at neither.                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                          |
-| `offsetRect(element)`                                                                   | Where an element is as `offsetParent`, `offsetLeft`, `offsetTop`, `offsetWidth` and `offsetHeight` measure it, laid out first — `{ parent, x, y, width, height }`: its offset parent, which is the nearest positioned, transformed or contained element around it, or a `<td>`, a `<th>` or a `<table>` around one that is not positioned, or the `<body>`; and its border box from that one's padding edge, in logical pixels, where layout put it before a transform or a scroll moved it. As Chrome has them where it parts from CSSOM View's words: see [Offsets](#offsets). Null for an element with no box.                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                              |
-| `accessibility(element)`                                                                | What an assistive technology is told of an element, laid out first — `{ role, name }`: its computed role, by the names WebDriver's Get Computed Role answers (`generic` for none, `image`, `none` for a presentational one), and its accessible name by accname 1.2 and HTML-AAM. What the document's focus stops and form widgets hand the platform's accessibility tree, and what WPT's `test_driver` reads: see [What an assistive technology is told](#what-an-assistive-technology-is-told). Null with no document.                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                       |
-| `scrollState(element)`                                                                  | Where a scroll container is scrolled to, how far it can be and its scrollport, in CSS pixels — `{ x, y, width, height, clientWidth, clientHeight, clientTop, clientLeft }`, what `scrollLeft`, `scrollTop`, `scrollWidth`, `scrollHeight` and their kin answer — laid out first. Null for an element that is no scroll container.                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                              |
-| `canvasChanged(element)`                                                                | A `<canvas>`'s picture (`canvasImage`) changed: repaint it where it is.                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                        |
-| `setMediaState(el, state)`                                                              | Tell a `<video>`'s or an `<audio>`'s player what a script asked of it — `{ paused, muted, volume, playbackRate, currentTime }`, each only where it was set, `currentTime` a seek — as a page's `play()`, `pause()` and setters do. Kept for the element, so a player mounted later is told it too; an `<audio>` is asked for the first time it is told it plays. See [Video](#video) and [Audio](#audio).                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                      |
-| `setScriptAnimation(el, id, effect, play)`                                              | Draw an animation a script made (`Element.animate()`): its effect, as the JSON the scripts' realm describes it — the pseudo-element, the frames at their computed offsets with their easings and values, and the timing — and where its time is, `1,<time>,<rate>` running from that time and `0,<time>,<rate>` held there, by an id that is its composite order. Either null takes it off the element. Sampled on the clock CSS's animations run on; see [Scripts](#scripts).                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                 |
-| `adoptSheets(sheets)`                                                                   | The sheets a page's script adopted on its document (`document.adoptedStyleSheets`), as text, applied after the document's own at once, so the task that adopted them reads what they style; they stand until the next render hands the view its `stylesheet`.                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                  |
-| `scriptAnimationValues(el, id, properties)`                                             | What `commitStyles()` writes: each of `properties` as the element's animations come to now, those made after `id` left out, as `getComputedStyle` serializes it — `prop\u0000value` pairs joined by `\u0001` — or null where the element is not rendered.                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                      |
-| `scrollElementTo(element, { x?, y? }, relative?, target?)`                              | Scroll a scroll container to an offset in CSS pixels, an axis left out left where it is, kept within how far it can be, as a script sets `scrollTop`; `relative` for a `scrollBy()`, which a snap container snaps the way it went, and `target` for the element a scroll into view brings in, which it lines up. Answers where it came to, or null.                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                            |
-| `title`                                                                                 | The document's `<title>`, if it had one.                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                       |
-| `base`                                                                                  | What the document's relative URLs resolve against — its `<base href>`, or `baseUrl` — or null.                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                 |
-| `computedStyle(el, pseudo?)`                                                            | An element's style as `getComputedStyle` reads it, laid out first: the properties a script reads, lengths in CSS pixels, colours in the space their computed values keep (`rgb()`, `oklch()`, `color(srgb …)`, …), a `transform` as the `matrix()` or `matrix3d()` it comes to for the box, a `background-image` as its layers were written with each url a `url("…")`, each colour computed and each `image-set()` option's resolution in `dppx`, a `font-family` as the sheets wrote it and Chrome serializes it, never the names a document's faces go by here, each shorthand by its name, composed from its longhands as they resolve and `''` where they cannot be said in it, as in a browser, though `Object.keys()` and `JSON.stringify()` of the record see the longhands alone, a size that is a keyword as the keyword, a `min-width` or a `min-height` of `auto` as `0px` but on a flex or a grid item with a box, the flex and alignment properties as Chrome reads them whatever layout makes of them, and the size and edges of its box as laid out; every property a style has reads a string, `''` where nothing answers for it, as of an element in no document. `pseudo` is `'before'` or `'after'` — styled by its rules whether or not they give it a `content`, as a browser answers; `'marker'`, a list item's marker in its own style, `inline` inside and `block` outside, and an outside one the size of its box; a highlight's — `'selection'`, `'target-text'`, `'spelling-error'`, `'grammar-error'` or `'highlight(name)'` — as though that highlight were the one active; or for the root element one of a view transition's, `'view-transition-group(name)'`. |
-| `customProperty(el, name, pseudo?)`                                                     | A custom property's computed value, as `getComputedStyle` reads it by its name — case and all, `--Tabs-x` and `--tabs-x` being two — with every `var()` in it replaced, and `''` where nothing sets it. Not in `computedStyle`'s record, which would carry every one a theme sets on the root to each element. Null as `computedStyle` is.                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                     |
-| `matchMedia(query)`                                                                     | Whether a media query holds, as `matchMedia` answers: from the same width, viewport height, scale, colour scheme, preference for motion and scripting the document's own `@media` rules are matched against, so a page's script and its sheets never disagree.                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                 |
-| `scriptsUnblocked(script?)`                                                             | Settled once no style sheet holds back a script the parser met, as HTML's "style sheet that is blocking scripts" does: of the sheets the parse made, the ones before `script`, or all of them for a deferred script or a module, each while its `media` holds — a `<link>` until its `load` or `error` is told, a `<style>` until what it imports is in. A host runs the script then, so it reads the document as those sheets style it.                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                       |
-| `beforeUnload()`                                                                        | Ask the document whether it may be left, before the host goes to another — a typed address, Reload, a tab closed: with `scripts` on its `beforeunload` is told, and it stays only where it asks to be confirmed, the user has pressed or typed in it, and `scripts.promptToUnload` says to stay. True to leave it, and true with no scripts.                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                   |
-| `evaluate(code)`                                                                        | Run what a console typed in the document's realm, as the page's own code at its global scope, and answer `{ text, threw, value }`: what it came to, or what it threw, written out as the page's `console.log` writes a value — a string quoted, an element its tag. Only the string crosses, so nothing of the page's reaches the host; `value` describes an object, an array or a function by an id `inspectValue` reads a level of. Null where no scripts run.                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                               |
-| `namesThatStyle(el, attr)`                                                              | The classes, or the ids, that would bring one more of the document's rules onto an element were it to carry them: a name a rule's subject asks for, where the whole selector matches the element with it, under the media as they hold and with the pointer and the focus wherever the rule wants them. What a developer's tools complete a `class` or an `id` from. Nothing is changed.                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                       |
-| `styleSheets()`                                                                         | The sheets the document is styled by, in the cascade's order, an `@import`ed one and a shadow tree's among them, each `{ url, element, text }`: its own address, the `<style>` or `<link>` it is, and the text it was parsed from, which a rule's `source` counts in. `url` is null for one written in the page, and `element` for one an `@import` brought in. A sheet with neither is the host's or was made by a page's script. What a rule's `source.sheet` is, for as long as the sheets read the same.                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                   |
-| `matchedRules(el)`                                                                      | The rules that match an element, as a developer's tools list them: its own `style` first, then its tree's rules in the order they win — the author's before the user agent's, a later layer first, the more specific first and of two alike the later — and HTML's presentational hints, each `{ selector, origin, specificity, media, declarations, source }` with its declarations as written. Which declaration wins is the reader's to work out from the order. A shadow tree's edge rules are not listed. `source` says where a rule was written, `{ sheet, offset, line, column }`, the offset and the line and column (each from 1) those of its own selector in `sheet.text`; it is null for the element's `style`, the hints and the user agent's rules.                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                              |
-| `inspectValue(id)`                                                                      | A level of an object `evaluate` came to, by its `value.id`: its own properties, each a `ConsoleValue` as a result is — a getter left unread, as an `accessor` — and its `[[Prototype]]`. The page's realm keeps the newest five hundred; null for one it no longer keeps.                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                      |
-| `releaseValues()`                                                                       | Let go of every object the realm kept for `inspectValue`: a console cleared.                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                   |
-| `evaluateScript(ask)`                                                                   | What a remote debugging client asks the realm — `{ kind: 'eval', expression }`, `{ kind: 'call', functionDeclaration, objectId, arguments }`, `{ kind: 'properties', objectId }` or `{ kind: 'release' }`, with `awaitPromise` and `returnByValue` — answered as JSON in the Chrome DevTools Protocol's shape: `{ result }`, a `RemoteObject`, or `{ exceptionDetails }`. An object comes back by value where asked, else by an `objectId` the realm keeps until released; an awaited promise is what it settles to. Null where no scripts run. The example browser's remote debugging stands on it (`examples/browser/remote/`).                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                              |
-| `controlValue(el)`                                                                      | What a control holds: typed text, or its markup's value where nothing was typed; the option a `<select>` shows; whether a box or a radio is checked. Null for what is no control.                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                              |
-| `setControlValue(el, v)`                                                                | Set it, as a script sets `value` or `checked`: no event, and a field's widget shows it in place, its focus and caret kept.                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                     |
-| `controlSelection(el)`                                                                  | A text field's selection, as a script reads `selectionStart`, `selectionEnd` and `selectionDirection`: `{ start, end, direction }` in UTF-16 code units into what it holds — its widget's, the user's caret and what they selected, where core's field says, and else what was last set; a caret at the end of its text where nothing was. Null for what is no text field.                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                     |
-| `setControlSelection(el, start, end, direction?)`                                       | Select in it, as `setSelectionRange()` does: clamped to its text, no event, shown by its widget while it has the focus where core's field takes a selection, and kept for the widget mounted next.                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                             |
-| `showPicker(el)`                                                                        | Drop a control's picker, as a page's `showPicker()` does once it is allowed to: a drop-down `<select>`'s menu, or a date or time input's calendar or columns, which `:open` matches while it is down. No focus moves. False where nothing drops: a list box, a disabled or read-only control, an `<input>` of another type, or an older core's select.                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                         |
-| `focus(el)` / `blur()`                                                                  | Give an element the focus, as Tab would — a control, a link, a button, a `tabindex` — or take it off the document. `focus` answers false where the element takes none.                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                         |
-| `activeElement`                                                                         | The element whose widget or stop has the focus, or null.                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                       |
-| `activate(el)`                                                                          | What a click on it does, with no click told of: a link followed through `onLink`, a button pressed, a `<details>` opened.                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                      |
-| `submitForm(form, submitter?)` / `reportValidity(form, submitter?)` / `resetForm(form)` | A form sent as `form.submit()` sends it, validated as a submission validates it, or put back as `form.reset()` does after its event.                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                           |
+| Member                                                                                  | What it is                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                           |
+| --------------------------------------------------------------------------------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------ |
+| `document`                                                                              | The live DOM — [domhandler]'s tree, which [domutils] speaks natively.                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                |
+| `refresh(changes?)`                                                                     | The DOM changed — its nodes, attributes or text: restyle, re-lay-out, repaint, every element read as it is now. Told what changed, shaped as `MutationObserver` records (`HtmlChange`), it restyles only what a selector that tests the change reaches — see [Telling it what changed](#telling-it-what-changed).                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                    |
+| `elementAt(x, y)`                                                                       | The element under a point, in the window's logical coordinates — the ones a mouse event's `x`/`y` carry — in the document as it is now: one changed since the last paint is laid out first, as `elementRect` lays it out. In whichever tree it is: one in a shadow tree is that element, not its host. A point in the viewport past what the document lays out is the root element, which paints the canvas, as a browser has it.                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                    |
+| `hrefAt(x, y)`                                                                          | The link under a point, resolved as `onLink` is handed one — for a status bar, or a menu on a link.                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                  |
+| `elementRect(element)`                                                                  | Where an element is, in logical pixels from the document's top left — the space a scrolling box's offset is in. A block's border box; an inline element's across its fragments, padding and border included, as `getBoundingClientRect` measures it, and as tall as its lines — and, where a block inside it broke it in pieces, across the lines of those blocks too, from where clearance moved a block down from, as a browser's is. An inline element with nothing in it is a rectangle of no width where it stands among what is on its lines, as tall as its font. A box fixed to the viewport, and what is in it, is where the scroll draws it. Null for an element with no box.                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                              |
+| `indicatedPart()`                                                                       | Where `baseUrl`'s fragment points, laid out first, for the host to scroll there: `{ element, rect, block }` — the text its [text directives](#text-fragments) found, `element` null and `block` `'center'`, or the element it names, `block` `'start'` — with `rect` in `elementRect`'s coordinates. Null where it points at neither.                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                |
+| `offsetRect(element)`                                                                   | Where an element is as `offsetParent`, `offsetLeft`, `offsetTop`, `offsetWidth` and `offsetHeight` measure it, laid out first — `{ parent, x, y, width, height }`: its offset parent, which is the nearest positioned, transformed or contained element around it, or a `<td>`, a `<th>` or a `<table>` around one that is not positioned, or the `<body>`; and its border box from that one's padding edge, in logical pixels, where layout put it before a transform or a scroll moved it. As Chrome has them where it parts from CSSOM View's words: see [Offsets](#offsets). Null for an element with no box.                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                    |
+| `accessibility(element)`                                                                | What an assistive technology is told of an element, laid out first — `{ role, name }`: its computed role, by the names WebDriver's Get Computed Role answers (`generic` for none, `image`, `none` for a presentational one), and its accessible name by accname 1.2 and HTML-AAM. What the document's focus stops and form widgets hand the platform's accessibility tree, and what WPT's `test_driver` reads: see [What an assistive technology is told](#what-an-assistive-technology-is-told). Null with no document.                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                             |
+| `scrollState(element)`                                                                  | Where a scroll container is scrolled to, how far it can be and its scrollport, in CSS pixels — `{ x, y, width, height, clientWidth, clientHeight, clientTop, clientLeft }`, what `scrollLeft`, `scrollTop`, `scrollWidth`, `scrollHeight` and their kin answer — laid out first. Null for an element that is no scroll container.                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                    |
+| `canvasChanged(element)`                                                                | A `<canvas>`'s picture (`canvasImage`) changed: repaint it where it is.                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                              |
+| `setMediaState(el, state)`                                                              | Tell a `<video>`'s or an `<audio>`'s player what a script asked of it — `{ paused, muted, volume, playbackRate, currentTime }`, each only where it was set, `currentTime` a seek — as a page's `play()`, `pause()` and setters do. Kept for the element, so a player mounted later is told it too; an `<audio>` is asked for the first time it is told it plays. See [Video](#video) and [Audio](#audio).                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                            |
+| `setScriptAnimation(el, id, effect, play)`                                              | Draw an animation a script made (`Element.animate()`): its effect, as the JSON the scripts' realm describes it — the pseudo-element, the frames at their computed offsets with their easings and values, and the timing — and where its time is, `1,<time>,<rate>` running from that time and `0,<time>,<rate>` held there, by an id that is its composite order. Either null takes it off the element. Sampled on the clock CSS's animations run on; see [Scripts](#scripts).                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                       |
+| `adoptSheets(sheets)`                                                                   | The sheets a page's script adopted on its document (`document.adoptedStyleSheets`), as text, applied after the document's own at once, so the task that adopted them reads what they style; they stand until the next render hands the view its `stylesheet`.                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                        |
+| `scriptAnimationValues(el, id, properties)`                                             | What `commitStyles()` writes: each of `properties` as the element's animations come to now, those made after `id` left out, as `getComputedStyle` serializes it — `prop\u0000value` pairs joined by `\u0001` — or null where the element is not rendered.                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                            |
+| `scrollElementTo(element, { x?, y? }, relative?, target?)`                              | Scroll a scroll container to an offset in CSS pixels, an axis left out left where it is, kept within how far it can be, as a script sets `scrollTop`; `relative` for a `scrollBy()`, which a snap container snaps the way it went, and `target` for the element a scroll into view brings in, which it lines up. Answers where it came to, or null.                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                  |
+| `title`                                                                                 | The document's `<title>`, if it had one.                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                             |
+| `base`                                                                                  | What the document's relative URLs resolve against — its `<base href>`, or `baseUrl` — or null.                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                       |
+| `computedStyle(el, pseudo?)`                                                            | An element's style as `getComputedStyle` reads it, laid out first: the properties a script reads, lengths in CSS pixels, colours in the space their computed values keep (`rgb()`, `oklch()`, `color(srgb …)`, …), a `transform` as the `matrix()` or `matrix3d()` it comes to for the box, a `background-image` as its layers were written with each url a `url("…")` and each `src()` the `url()` it names, each colour computed and each `image-set()` option's resolution in `dppx`, a `font-family` as the sheets wrote it and Chrome serializes it, never the names a document's faces go by here, each shorthand by its name, composed from its longhands as they resolve and `''` where they cannot be said in it, as in a browser, though `Object.keys()` and `JSON.stringify()` of the record see the longhands alone, a size that is a keyword as the keyword, a `min-width` or a `min-height` of `auto` as `0px` but on a flex or a grid item with a box, the flex and alignment properties as Chrome reads them whatever layout makes of them, and the size and edges of its box as laid out; every property a style has reads a string, `''` where nothing answers for it, as of an element in no document. `pseudo` is `'before'` or `'after'` — styled by its rules whether or not they give it a `content`, as a browser answers; `'marker'`, a list item's marker in its own style, `inline` inside and `block` outside, and an outside one the size of its box; a highlight's — `'selection'`, `'target-text'`, `'spelling-error'`, `'grammar-error'` or `'highlight(name)'` — as though that highlight were the one active; or for the root element one of a view transition's, `'view-transition-group(name)'`. |
+| `customProperty(el, name, pseudo?)`                                                     | A custom property's computed value, as `getComputedStyle` reads it by its name — case and all, `--Tabs-x` and `--tabs-x` being two — with every `var()` in it replaced, and `''` where nothing sets it. Not in `computedStyle`'s record, which would carry every one a theme sets on the root to each element. Null as `computedStyle` is.                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                           |
+| `matchMedia(query)`                                                                     | Whether a media query holds, as `matchMedia` answers: from the same width, viewport height, scale, colour scheme, preference for motion and scripting the document's own `@media` rules are matched against, so a page's script and its sheets never disagree.                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                       |
+| `scriptsUnblocked(script?)`                                                             | Settled once no style sheet holds back a script the parser met, as HTML's "style sheet that is blocking scripts" does: of the sheets the parse made, the ones before `script`, or all of them for a deferred script or a module, each while its `media` holds — a `<link>` until its `load` or `error` is told, a `<style>` until what it imports is in. A host runs the script then, so it reads the document as those sheets style it.                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                             |
+| `beforeUnload()`                                                                        | Ask the document whether it may be left, before the host goes to another — a typed address, Reload, a tab closed: with `scripts` on its `beforeunload` is told, and it stays only where it asks to be confirmed, the user has pressed or typed in it, and `scripts.promptToUnload` says to stay. True to leave it, and true with no scripts.                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                         |
+| `evaluate(code)`                                                                        | Run what a console typed in the document's realm, as the page's own code at its global scope, and answer `{ text, threw, value }`: what it came to, or what it threw, written out as the page's `console.log` writes a value — a string quoted, an element its tag. Only the string crosses, so nothing of the page's reaches the host; `value` describes an object, an array or a function by an id `inspectValue` reads a level of. Null where no scripts run.                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                     |
+| `namesThatStyle(el, attr)`                                                              | The classes, or the ids, that would bring one more of the document's rules onto an element were it to carry them: a name a rule's subject asks for, where the whole selector matches the element with it, under the media as they hold and with the pointer and the focus wherever the rule wants them. What a developer's tools complete a `class` or an `id` from. Nothing is changed.                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                             |
+| `styleSheets()`                                                                         | The sheets the document is styled by, in the cascade's order, an `@import`ed one and a shadow tree's among them, each `{ url, element, text }`: its own address, the `<style>` or `<link>` it is, and the text it was parsed from, which a rule's `source` counts in. `url` is null for one written in the page, and `element` for one an `@import` brought in. A sheet with neither is the host's or was made by a page's script. What a rule's `source.sheet` is, for as long as the sheets read the same.                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                         |
+| `matchedRules(el)`                                                                      | The rules that match an element, as a developer's tools list them: its own `style` first, then its tree's rules in the order they win — the author's before the user agent's, a later layer first, the more specific first and of two alike the later — and HTML's presentational hints, each `{ selector, origin, specificity, media, declarations, source }` with its declarations as written. Which declaration wins is the reader's to work out from the order. A shadow tree's edge rules are not listed. `source` says where a rule was written, `{ sheet, offset, line, column }`, the offset and the line and column (each from 1) those of its own selector in `sheet.text`; it is null for the element's `style`, the hints and the user agent's rules.                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                    |
+| `inspectValue(id)`                                                                      | A level of an object `evaluate` came to, by its `value.id`: its own properties, each a `ConsoleValue` as a result is — a getter left unread, as an `accessor` — and its `[[Prototype]]`. The page's realm keeps the newest five hundred; null for one it no longer keeps.                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                            |
+| `releaseValues()`                                                                       | Let go of every object the realm kept for `inspectValue`: a console cleared.                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                         |
+| `evaluateScript(ask)`                                                                   | What a remote debugging client asks the realm — `{ kind: 'eval', expression }`, `{ kind: 'call', functionDeclaration, objectId, arguments }`, `{ kind: 'properties', objectId }` or `{ kind: 'release' }`, with `awaitPromise` and `returnByValue` — answered as JSON in the Chrome DevTools Protocol's shape: `{ result }`, a `RemoteObject`, or `{ exceptionDetails }`. An object comes back by value where asked, else by an `objectId` the realm keeps until released; an awaited promise is what it settles to. Null where no scripts run. The example browser's remote debugging stands on it (`examples/browser/remote/`).                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                    |
+| `generateTestReport(message)`                                                           | WebDriver's Generate Test Report (Reporting API 1, 9.1): a report of type `test`, its body `{ message }`, that the document's `ReportingObserver`s hear and that is sent to the `default` group of its `Reporting-Endpoints` where it names one. What WPT's `test_driver.generate_test_report` asks. False where no scripts run.                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                     |
+| `controlValue(el)`                                                                      | What a control holds: typed text, or its markup's value where nothing was typed; the option a `<select>` shows; whether a box or a radio is checked. Null for what is no control.                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                    |
+| `setControlValue(el, v)`                                                                | Set it, as a script sets `value` or `checked`: no event, and a field's widget shows it in place, its focus and caret kept.                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                           |
+| `controlSelection(el)`                                                                  | A text field's selection, as a script reads `selectionStart`, `selectionEnd` and `selectionDirection`: `{ start, end, direction }` in UTF-16 code units into what it holds — its widget's, the user's caret and what they selected, where core's field says, and else what was last set; a caret at the end of its text where nothing was. Null for what is no text field.                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                           |
+| `setControlSelection(el, start, end, direction?)`                                       | Select in it, as `setSelectionRange()` does: clamped to its text, no event, shown by its widget while it has the focus where core's field takes a selection, and kept for the widget mounted next.                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                   |
+| `showPicker(el)`                                                                        | Drop a control's picker, as a page's `showPicker()` does once it is allowed to: a drop-down `<select>`'s menu, or a date or time input's calendar or columns, which `:open` matches while it is down. No focus moves. False where nothing drops: a list box, a disabled or read-only control, an `<input>` of another type, or an older core's select.                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                               |
+| `focus(el)` / `blur()`                                                                  | Give an element the focus, as Tab would — a control, a link, a button, a `tabindex` — or take it off the document. `focus` answers false where the element takes none.                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                               |
+| `activeElement`                                                                         | The element whose widget or stop has the focus, or null.                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                             |
+| `activate(el)`                                                                          | What a click on it does, with no click told of: a link followed through `onLink`, a button pressed, a `<details>` opened.                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                            |
+| `submitForm(form, submitter?)` / `reportValidity(form, submitter?)` / `resetForm(form)` | A form sent as `form.submit()` sends it, validated as a submission validates it, or put back as `form.reset()` does after its event.                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                 |
 
 `refresh()` is explicit rather than observed, and that is a decision — see
 [Manipulating the DOM](#manipulating-the-dom).
@@ -1539,6 +1540,8 @@ since this component navigates nowhere by itself:
 | `mediaDevices`   | none: no devices          | The cameras, microphones and screens a page's `navigator.mediaDevices` lists and opens (`HtmlMediaDevices`). `coreMediaDevices(app)` is one. See below.                             |
 | `clipboard`      | none: reaches none        | The clipboard a page's `copy`, `cut`, `paste` and `navigator.clipboard` reach (`HtmlClipboard`). `useHtmlClipboard()` is the machine's. See below.                                  |
 | `notifications`  | none: reaches none        | What a page's `Notification`s reach (`HtmlNotifications`). `useHtmlNotifications()` is the desktop's. See below.                                                                    |
+| `wakeLock`       | none: refused             | What keeps the screen on while a page holds a `navigator.wakeLock` sentinel (`HtmlWakeLock`). `useHtmlWakeLock()` is core's `keepAwake`. See below.                                 |
+| `devices`        | none: a machine with none | What a page's small navigator interfaces ask of the machine (`HtmlDevices`): a screen's posture, the battery, the keyboard's layout, a share target.                                |
 | `permissions`    | none: nothing is granted  | What a page has been allowed (`HtmlPermissions`): what `navigator.permissions` and `Notification.permission` answer, and what guards a read of the clipboard. See below.            |
 | `visibility`     | none: always shown        | Whether the page's window is hidden (`HtmlVisibility`): what `document.visibilityState` answers, and a view transition under way is skipped as it is hidden.                        |
 | `webgl`          | none: draws nothing       | What a page's WebGL contexts draw through (`HtmlWebGL`). `await gpuWebGL()` is one, on the GPU through x11-dri. See below.                                                          |
@@ -1591,10 +1594,14 @@ is over, where a connection lost is made again. `CompressionStream` and `Decompr
 on the runtime's zlib, a chunk at a time, for `gzip`, `deflate`, `deflate-raw`
 and `brotli`.
 
-**`BroadcastChannel` and `navigator.locks` reach as far as a tab's realms**: the
-page and its frames. A worker's thread keeps its own, and so does each tab, which
-is a process of its own, so a channel does not cross to a worker and a lock
-excludes nothing in another tab.
+**`BroadcastChannel` and `navigator.locks` reach as far as a tab's process**: the
+page, its frames and their workers, whose channels and locks the page process
+holds, each keyed by its realm's origin, so an opaque origin's reach only
+themselves.
+Each tab is a process of its own, so a channel does not cross to another tab and
+a lock excludes nothing there.
+A worker that has called `close()` is no longer eligible for messaging: what its
+channels post goes nowhere, and they hear nothing.
 
 **`Math.sumPrecise` is the realm's where the runtime has none**, in a page, a
 frame's realm and a worker, and a runtime's own is left alone: Node has none yet
@@ -1738,6 +1745,9 @@ the handshake was answered with — Node's from 24, through undici's
 `undici:websocket:open` diagnostics channel — its `Set-Cookie` is kept in
 the jar before the page hears `open`; Bun's says nothing of it. Node 20 has
 no `WebSocket`, and there every socket fails as with no network.
+A URL's user name and password go as the handshake's Basic `Authorization`,
+percent-decoded as a subresource's are, and the runtime is handed the URL
+without them; nothing keeps them for a later socket.
 **A `wss:` socket goes over HTTP/2 where the optional peer `undici` is
 installed**, 8.11.2 or later, through its own `WebSocket`: an extended
 CONNECT (RFC 8441) where the server says it takes one, and HTTP/1.1 where it
@@ -2046,6 +2056,9 @@ them, and to another peer the host can reach.
   Its first live audio track is heard while it plays, through core's
   `<audio srcObject>` or an `AudioFrames` sink, on the output `setSinkId`
   chose.
+  `setSinkId` of the output an element plays on already resolves at once,
+  and a document the `speaker-selection` feature is not allowed in is
+  refused at once with a `NotAllowedError` (Audio Output Devices API 2).
 - **A stream's `<video>` the document draws through a filter is painted by
   the document.** A player is a sibling over the document, so a video under
   a `filter`, a mask, a clip path or a turn has none, and a file's shows its
@@ -2117,6 +2130,20 @@ them, and to another peer the host can reach.
   here draws other canvases and a stream's video, never an image of
   another origin, so none is tainted and none is refused with a
   `SecurityError`.
+- **`ImageCapture` grabs a video track's frame** (MediaStream Image Capture,
+  in `src/html/scripts/dom.ts`), a secure context's.
+  `grabFrame()` waits for the next frame the track's source hands out, as a
+  `<video srcObject>` drawn on a canvas reads it, and answers an
+  `ImageBitmap`; a track that is disabled, muted or ended is an
+  `InvalidStateError`.
+  `takePhoto()` is that frame as a PNG, since nothing here has a camera's
+  photo mode, and `getPhotoCapabilities()` and `getPhotoSettings()` say the
+  track's frame size alone, a task later, an `OperationError` where the
+  track ended in between.
+  Every frame it can read is the page's own, a camera's, a canvas's or a
+  peer's, so it reaches nothing a page could not draw already.
+  `getUserMedia` refuses a range of `pan`, `tilt` or `zoom` with a
+  `TypeError`, as Image Capture has it.
 - **Web Audio is the whole API, and silent** (`src/html/scripts/webaudio.ts`):
   an `AudioContext` and every node Web Audio 1 has a factory for, their
   `AudioParam`s with their automation, connections and their errors, a
@@ -2129,13 +2156,18 @@ them, and to another peer the host can reach.
   samples the host keeps while it is asked, and its frequency data Web
   Audio's windowed transform, smoothed. Nothing else on a path is
   rendered, an `OfflineAudioContext` renders silence, its `length` frames
-  of it a task after `startRendering`, with `complete`,
+  of it a task after `startRendering`, with `complete`, stopping where
+  `suspend(time)` asked it to until `resume()`,
   `decodeAudioData` reads WAV and gives anything else the `EncodingError` a
   browser gives what it cannot decode, and nothing is heard, since core has
   no audio output.
   A page that feature-detects `AudioContext` gets an API that never throws
   where a browser's would not, and silence where a browser with no
   speakers has silence; WPT's WebRTC tests make their audio from one.
+  A frame's window has an `AudioContext` and an `OfflineAudioContext` of
+  its own, whose contexts are its document's: once that document is not
+  fully active (its frame taken out), the context is closed and what it is
+  asked rejects with an `InvalidStateError`, and the constructors throw one.
 - **A worklet's modules run where nothing of the page's is**
   (`src/html/scripts/worklets.ts`, the host's half `worklet-host.ts`):
   `Worklet`, a context's `audioWorklet` and `CSS.paintWorklet`, whose
@@ -2148,10 +2180,26 @@ them, and to another peer the host can reach.
   where an enforced policy refuses the page's, and its `import()` always is.
   The promise is settled a task after the graph has run: an `AbortError`
   where a module of it did not come, a `SyntaxError` where one did not
-  compile, and resolved whatever its code threw. An `AudioWorkletNode` is
-  made only for a name the worklet's modules registered, and is silent, its
-  `port` a channel's whose other end no processor holds. No processor's
-  `process` runs, since nothing renders, and no `paint()` image is drawn,
+  compile, and resolved whatever its code threw. A module of a blob URL the
+  page made is read from the page, where the blob's type is a script's.
+  `registerProcessor` checks what Web Audio checks — a name not yet had, a
+  constructor, and `parameterDescriptors` an iterable whose names are its
+  own and whose defaults are in their ranges — and throws the
+  `NotSupportedError`, `InvalidStateError` or `TypeError` it says.
+  An `AudioWorkletNode` is made only for a name the worklet's modules
+  registered, with a parameter for each descriptor, its value
+  `parameterData`'s, and its `processorOptions` cloned as it is made, so
+  shared memory is a `DataCloneError`.
+  Its processor is made in the worklet's scope as the node is made, handed
+  its options, with a port whose other end is the node's `port`, and the
+  scope's own `port` is the other end of `audioWorklet.port`: messages cross
+  as strings, of the values a scope makes (numbers, strings, objects,
+  arrays, buffers and their views, maps, sets, dates, errors).
+  A constructor that throws, or options the scope cannot make again (a
+  `Blob`), is the node's `processorerror`, an `ErrorEvent` with where an
+  Error was thrown; a thrown string has no place to tell.
+  The node is silent.
+  No processor's `process` runs, since nothing renders, and no `paint()` image is drawn,
   which the cascade reads none of; `CSS.layoutWorklet` and
   `CSS.animationWorklet` are not there, as no browser ships them.
 - **A canvas's text is drawn in the document's fonts**: `fillText`,
@@ -2230,6 +2278,72 @@ dawnWebGPU()` is one, Dawn's own `webgpu` package (an optional peer, 137 MB
   uploaded to the display as it is first drawn and freed by `destroy()`
   alone, so a canvas that changes at every frame, as a WebGL stage does, made
   one of its whole size each frame and kept every one.
+- **WebCodecs' data is a page's and its dedicated worker's**
+  (`src/html/scripts/webcodecs.ts`): `VideoFrame`, `AudioData`,
+  `EncodedVideoChunk`, `EncodedAudioChunk` and `VideoColorSpace`.
+  A frame is made of bytes in any of WebCodecs' pixel formats, of an image,
+  a canvas, a bitmap, a video or another frame, and copies itself out as it
+  is laid out or converted to RGBA, RGBX, BGRA or BGRX through its colour
+  space's matrix.
+  A canvas draws one, `createImageBitmap` takes one, and WebGL uploads one.
+  An `AudioData` copies out in any sample format.
+  A clone, a frame posted within the page and one transferred share the
+  bytes, and one posted to a worker crosses as them; a shared or a service
+  worker has none of them, and no store keeps one.
+  A frame of a buffer is its visible rect, as Chromium crops it.
+  A frame of an image of another origin that no CORS let through is a
+  `SecurityError`, as `drawImage` taints for it.
+  `AudioDecoder` decodes linear PCM and G.711 in the page, and Opus and
+  FLAC on libav.js's thread where libav.js is installed; AAC, MP3 and
+  Vorbis are unsupported, as `isConfigSupported` says.
+  `VideoDecoder` decodes VP8 and VP9 profiles 0 and 1 at 8 bits on the
+  same thread, to I420, I422 or I444 frames; H.264, HEVC and AV1 are
+  unsupported.
+  `VideoEncoder` encodes VP8 and VP9's profile 0 the same way, at the
+  configured size from any frame, RGB converted in BT.601 at limited
+  range, with temporal layers `L1T2` and `L1T3`; the `quantizer` bitrate
+  mode, alpha and hardware acceleration are unsupported, since libvpx
+  through libav.js sets no quantizer a frame at a time.
+  `AudioEncoder` encodes Opus on the same thread, in packets of any
+  multiple of 2.5 ms up to 120 (one Opus packet of several frames where
+  libopus codes no packet that long), at any rate from 3 kHz, resampled
+  to 48 kHz where it is not one of Opus's, and up to 255 channels; its
+  first output's `decoderConfig` carries libopus's `OpusHead`.
+  What libavcodec decodes comes out interleaved (`f32`), as Chromium's
+  decoders hand it, and an encoder's `configure()` codes what it holds
+  under the configuration before.
+- **`navigator.mediaSession` keeps what a page says it plays, and shows it
+  nowhere** (Media Session, in `src/html/scripts/dom.ts`), a window's
+  alone.
+  `MediaMetadata` and its `ChapterInformation` are the standard's, their
+  artwork frozen and parsed against the realm's base URL in UTF-8.
+  `playbackState`, `setPositionState()` and `setActionHandler()` take what
+  their types take and refuse the rest as the specification has it, and
+  `setMicrophoneActive()`, `setCameraActive()` and `setScreenshareActive()`
+  resolve.
+  No platform's now-playing panel is told, no artwork is fetched, and no
+  action is ever asked of a handler.
+- **Media Capabilities answers from what plays and codes here**
+  (`src/html/scripts/media-capabilities.ts`), in a window and a worker:
+  `decodingInfo()` of a file is what a media element's `canPlayType` says,
+  of a media source what `MediaSource.isTypeSupported` says, and of a call
+  the codecs a peer connection offers, which a worker makes none of.
+  A configuration is checked first as the specification has it: one codec
+  of its kind, a frame rate past nothing, HDR members for a file or a media
+  source alone, and a VP9 string's colours fitting the colour gamut and
+  transfer function asked about.
+  `encodingInfo()` of a recording is unsupported, since nothing records,
+  and so is anything with a key system configuration, which is a secure
+  context's: `keySystemAccess` is null.
+- **A media element's `remote` finds no device** (Remote Playback API, in
+  `src/html/scripts/dom.ts`): nothing here plays anywhere but here.
+  `watchAvailability()` resolves with an id and tells its callback, a task
+  later, that no device is available; `prompt()` is refused without the
+  user's gesture and finds no device with one; `state` stays
+  `disconnected`.
+  `disableRemotePlayback` refuses all three with an `InvalidStateError`.
+  So a page that shows a cast button only where a device is available shows
+  none, and nothing a page does here reaches a device or the network.
 - **`MediaSource` streams fragmented MP4 of H.264 and AAC, and holds a clip
   of VP9** (`src/html/scripts/mse.ts`, `feeds.ts`, `clips.ts`): a media
   element opens one through its object URL. Where the host's player reads
@@ -2247,6 +2361,24 @@ dawnWebGPU()` is one, Dawn's own `webgpu` package (an optional peer, 137 MB
   path such a page has for a type it cannot decode, and on X11 and Wayland,
   with no player, every type does. A window's alone: a worker has none, and
   `canConstructInDedicatedWorker` is false.
+- **Encrypted Media Extensions, for Clear Key alone**
+  (`src/html/scripts/eme.ts`): `navigator.requestMediaKeySystemAccess`,
+  `MediaKeySystemAccess`, `MediaKeys`, `MediaKeySession` and its
+  `MediaKeyStatusMap`, the `message` and `keystatuseschange` events, and a
+  media element's `mediaKeys`, `setMediaKeys`, `onencrypted` and
+  `onwaitingforkey`.
+  A session's request names the key IDs its `cenc`, `keyids` or `webm`
+  initialization data holds, and it takes a JSON Web Key Set as its licence.
+  Every other key system is a `NotSupportedError`, and so is a configuration
+  that asks for persistent state or a distinctive identifier as `required`,
+  or a `persistent-license` session: nothing is kept past the document.
+  A configuration is supported only where a media element plays its
+  container (`canPlayType`).
+  **Clear Key content does not play yet**: no player here is handed a key,
+  and no `encrypted` event is told, since nothing reads a stream's
+  initialization data.
+  A secure context's and a window's, but for `MediaEncryptedEvent` and the
+  two handlers, which a window has in any context.
 
 `HtmlNetwork.webRTC` is a real one, over
 [werift](https://github.com/shinyoshiaki/werift-webrtc): ICE with STUN and
@@ -2481,11 +2613,14 @@ in one `addAll` — holds the bodies still arriving and not all of them.
 
 **A worker's thread has a heap limit, and it is smaller than a browser's.**
 Each worker, dedicated, shared or service, is a thread whose V8 heap Node holds
-to 256 MB of old space and 64 MB of young, some 90 MB of which the engine uses
+to 256 MB of old space and 16 MB of young, some 90 MB of which the engine uses
 before the worker's script runs; Chrome gives a worker gigabytes. Past it Node
 ends the thread, and a service worker's page logs
 `A service worker threw: Worker terminated due to reaching memory limit`. Bun
 does not enforce the limit.
+A worker its page no longer reaches is not ended, as Chrome ends one, so a page
+that makes many and ends none holds every thread: some 120 MB each with the
+process's own share, and WPT's `transfer-datachannel` makes 45.
 
 **What keeps them decides how long they last.** In memory, a registration goes
 with the process. With `HtmlProfile.serviceWorkers` a registration, its
@@ -2610,7 +2745,14 @@ the document it came to arrived by a replace. A frame's window has every
 `on…` handler the page's has, `onhashchange` and `onpopstate` among them,
 and its document has a base URL of its own, from its `<base>` and its
 address, which its `navigation.navigate()` resolves against; an
-`about:blank` or `about:srcdoc` document's is the page's. A window opened
+`about:blank` or `about:srcdoc` document's is the page's.
+Its own `WebSocket` and `EventSource` resolve their URLs against that base
+too, where the page's resolve against the page's (whatwg/websockets#46).
+What its own `MessageChannel` and `BroadcastChannel` make is its document's:
+the ports and the channels post and hear nothing once that document is no
+longer fully active, its frame taken out or sent to another document (HTML
+9.4.4, 9.5.1).
+A window opened
 at an `about:blank` address with a query or a fragment is at it at once,
 with no navigation. A document whose entries and events are disabled (HTML
 7.2.6.1) — a frame's initial `about:blank`, a window's, a document of an
@@ -3174,6 +3316,11 @@ tell each scroll container that scrolled since the last frame, in the order
 they scrolled, and what a `scroll` listener scrolls is told at the frame
 after, as browsers do; a transition's `transitionrun` comes at the first
 frame after the change that made it, before its paint has started it.
+A `CSSTransition` a page holds is pending, with no start time, until the
+frame after the change that made it, its `ready` resolved there; a style
+that takes its run away — a property no longer named, a new end, an element
+no longer displayed — cancels it, its `ready` rejected where it was still
+pending; and one the page cancelled runs again where the page plays it.
 
 **A scroll timeline is how far its source is scrolled** (Scroll Animations
 1): `ScrollTimeline` along its axis, and `ViewTimeline` as its subject
@@ -3452,9 +3599,9 @@ until its animations are over, when it is finished.
 **A list is live, as the DOM has it.** `childNodes`, `children`,
 `getElementsByTagName`, `getElementsByClassName`, `getElementsByName`, a
 form's `elements`, a select's `options` and `selectedOptions`, a table's
-`rows` and the document's `forms`, `images`, `links` and `scripts` hold what
-the tree holds when they are read, and an attribute hands out the same list
-each time. `querySelectorAll` holds what it found. None of them is an array:
+`rows` and the document's `forms`, `images`, `links`, `anchors` and `scripts`
+hold what the tree holds when they are read, and an attribute hands out the
+same list each time. `querySelectorAll` holds what it found. None of them is an array:
 `Array.isArray` says no, `Array.prototype.slice.call` gives a plain array, and
 a `NodeList` has `forEach`, `keys`, `values` and `entries` where an
 `HTMLCollection` has only its iterator. A `<select>` itself has no indexed
@@ -3495,14 +3642,40 @@ HTML 4.13.4).
   `initialize()` gave it to an element in. `define()` upgrades them
   document by document in the order each was first associated, not the
   order the documents stand in, and each document in tree order.
+- **Windows.** A window's document takes a registry of its opener's, or of
+  any window of its origin it reaches: `attachShadow` there attaches the
+  root through the registry's own window, and that window's `define()`
+  upgrades what the root holds. The other window's own object for such an
+  element is another than the registry's window's, and is no instance of
+  the class.
 - **Frames.** A frame's window has a registry of its own, which defines,
-  upgrades and constructs in the frame's document. A custom element's
-  callbacks run in whatever document it is connected in.
+  upgrades and constructs in the frame's document, `new` on a class that
+  extends the frame's `HTMLElement` among them. A custom element's
+  callbacks run in whatever document it is connected in. An element takes
+  NewTarget's prototype as it is when the element is made, and keeps its
+  interface's where that is no object.
+- **The parser.** Past a script it waited at, and in what a script writes,
+  it constructs a custom element the page defined as it meets the start
+  tag, before what follows is parsed: the constructor sees no attributes,
+  no children and none of the document after it, its attributes come
+  after with their callbacks, and its `connectedCallback` runs before its
+  children are put in. A constructor that writes into the document, opens
+  it or closes it throws `InvalidStateError`. What a stream's later chunk
+  and a frame's document hold is upgraded once it is in.
 - **`innerHTML`.** It upgrades what it makes in a tree of a scoped registry
   at once, connected or not. Under the window's registry, an element is
   upgraded as it is connected, as Chrome has it.
 - **Constructors.** A class with no definition but a scoped one constructs
   nothing, since its `super()` looks it up in the window's registry.
+  `new HTMLElement()` throws a `TypeError`, and so does a class whose
+  element interface is not its definition's: an autonomous one's has to
+  be `HTMLElement`, a customized built-in's its local name's. A second
+  `super()` in an upgrade throws a `TypeError` too, as HTML has it now.
+- **Prefixes.** `createElementNS` makes a custom element under a prefix,
+  giving it the prefix once its constructor has returned, and a copy keeps
+  it.
+- **Ranges.** `cloneContents` and `extractContents` construct the custom
+  elements they copy, in tree order, as they return.
 - **`customelementregistry`.** An element the parser makes with the
   attribute has no registry, and so does what it holds. That holds for the
   HTML parser, and for the XML parser.
@@ -3597,6 +3770,8 @@ does a document nothing draws.
 An SVG `<image>` has the same `decode()`, waiting for what its `href` or
 `xlink:href` names, as Blink and WebKit have it, and a new `href` takes
 its request over as a new `src` takes an `<img>`'s.
+A canvas draws one, makes a pattern of one and makes an `ImageBitmap` of one
+as of an `<img>`, tainted by another origin's as an `<img>`'s taints.
 
 **A media element is `:muted`** (Selectors 4, 12.3) where its `muted`
 attribute says or a script set `muted`, which holds whatever the attribute
@@ -3771,7 +3946,25 @@ moves the second block's first line alone, up to its `<br>` or a line feed it
 keeps, in a `<span>` with that white space, where an element of its own does
 not already keep it, and leaves the rest where it was, while a `<pre>`'s
 white space, its element's, joins as the specification has it; and a delete
-never removes the `<body>`. A selection that holds a line or a line break and
+never removes the `<body>`.
+A run of white space an edit makes canonical, typed in a rich editing host or
+made by `execCommand`, is the sequence Chromium makes and Gecko follows, where
+the specification's differs: a no-break space first, alternating, and one
+last where a line ends or the count is odd, so three spaces between letters
+are `&nbsp; &nbsp;` where the specification makes a space, `&nbsp;` and a
+space.
+Under `white-space: nowrap` it is the specification's, as Chromium has it.
+WPT's `editing/whitespaces/chrome-compat` holds the browsers' sequence, and
+`editing/run` takes either.
+An insertion at a caret, by a key or by `execCommand`, leaves a run of no-break
+spaces around it as it is, where the specification rebalances the whole run
+first.
+A run with a space in it, which may collapse, is made canonical as the
+specification has it.
+Of the halves it leaves, a line break rebalances the line it starts, an image
+or markup put in rebalances the text before it, ending it with a no-break
+space, and a paragraph rebalances neither, as Chromium does and Gecko follows.
+A selection that holds a line or a line break and
 ends in a block inside the one it starts in is deleted with that block left
 whole, the caret at its start, where the specification joins its first line
 to the line before. A paragraph inserted where the editing host is
@@ -3857,14 +4050,20 @@ back what was set. A list is one frozen array while it holds the same
 elements. Nothing reads them for an accessibility tree yet. A custom
 element's `ElementInternals` has the same `role`, `aria*` and element
 references, each null until a page sets one, with no attribute behind them.
+Its `role` and its strings are the element's default semantics in what an
+assistive technology is told, where the element has no attribute of its
+own.
 
 **Slots tell a page what they were assigned** (DOM 4.2.2): a slot whose
 assigned nodes changed hears `slotchange`, bubbling, in the mutation
 observer microtask after the observers, and so does one with nothing
-assigned whose fallback changed. The assignment is watched only once a page
-listens for `slotchange` anywhere. A root attached with `slotAssignment:
-'manual'` assigns each slot what its `assign()` named, in that order, and a
-copy of such a root is manual too.
+assigned whose fallback changed. The assignment is watched once a page
+listens for `slotchange` anywhere or its script attaches a shadow root, so a
+constructor that makes a slot and listens after it hears what the slot was
+assigned, and so does a slot the parser puts children past. A root attached
+with `slotAssignment: 'manual'` assigns each slot what its `assign()` named,
+in that order, and draws it in place of the fallback at once, and a copy of
+such a root is manual too.
 
 **What `dom/` asks of the core interfaces**: a `DOMTokenList` is the
 attribute's tokens as an ordered set, indexed and iterable, its arguments
@@ -3880,6 +4079,13 @@ A range's offset in a processing instruction counts its data.
 was made, and a form-associated custom element submits what `setFormValue`
 set. A query whose selector ends in a pseudo-element matches nothing rather
 than throwing.
+A form-associated custom element hears `formAssociatedCallback` as its form
+owner changes, after it hears it was connected or disconnected,
+`formDisabledCallback` as it comes to be disabled or not, and
+`formResetCallback` as its form is reset, at once from `reset()` and at a
+microtask from a reset button.
+Disabled, it takes no focus, its internals' `labels` are its labels, and the
+parser's form pointer gives it no form.
 
 **What the parser makes in a `<math>` is MathML's** (HTML 13.2.6.5): a
 page reads a `<math>` and what it holds as `MathMLElement`s in MathML's
@@ -4443,6 +4649,27 @@ in a frame of another's, refuses. The frame shows that it did, in a document of
 no origin, and hears `load`, as it would for any failure to show one. A
 service worker's answer is held to the same.
 
+**What a document may use is its Permissions Policy, worked out on the host**
+(`src/html/permissions-policy.ts`, Permissions Policy 9.7): its frame's
+`allow`, read with its allowlist, `'none'` and `'self'` and an origin as much
+as `*`, and `allowfullscreen`, up through every frame to the top, and the
+`Permissions-Policy` its response and each document around it came with.
+A frame of the page's own origin is refused what its `allow` takes from it,
+and one of another origin has what its `allow` names only for the origins the
+allowlist holds.
+A frame is held by what the frame around it may use, so a frame of the page's
+origin inside another origin's frame has only what that frame hands it, and a
+frame handed a feature hands it on by default to the frames of its own origin
+it holds.
+What `allow` says is read as the frame's navigation begins, so a page that
+changes it after changes nothing of the document that navigation brought.
+An opaque origin is held by `*` alone: `'src'` of a sandboxed frame is no
+document's, where Chromium's holds the sandbox's first document.
+`document.fullscreenEnabled` and `requestFullscreen()` ask it, beside every
+permission a policy-controlled feature decides (`navigator.permissions`,
+geolocation, the camera and microphone, wake locks, storage access) and a
+synchronous `XMLHttpRequest`.
+
 **A frame whose document is a network error shows an error page of no
 origin** — a connection that failed, a response the runtime's HTTP parser
 refuses — and hears `load`, as Chromium's does: its `contentDocument` is
@@ -4484,6 +4711,9 @@ was pasted later. What is not text on the clipboard reaches a paste as a file,
 so a picture is `clipboardData.files[0]`, `image.png`. A paste into a field or
 a host is the text alone, and what `text/html` means for the page is a
 listener's to decide.
+The chord with Shift as well, Ctrl+Shift+V (Cmd+Shift+V, or Safari's
+Cmd+Alt+Shift+V, on a Mac), is a paste as plain text: its `clipboardData`
+holds `text/plain` alone, as Chromium and Gecko hand it.
 
 `navigator.clipboard` has its gates here rather than in the seam. A write needs
 a press or a key behind it that is recent, which the host saw and not only the
@@ -5070,6 +5300,15 @@ which is `DomHost._permissionState`:
    `clipboard-write` is `prompt` beside a `clipboard`, since a press is all a
    write needs. Everything else is `denied`, since there is nobody to ask.
 
+**`navigator.geolocation` has no position source**, and no seam hands one, so a
+page hears the reason a browser's request would stop at first: `PERMISSION_DENIED`
+outside a secure context, where the `geolocation` feature does not reach the
+document, or where the permission is not `granted`; then `TIMEOUT` for a `timeout`
+of 0, and `POSITION_UNAVAILABLE` for anything else, each in a task after the call,
+as Chrome answers on a machine with no location service.
+Nobody is asked for the permission, since nothing would come of a yes, and nothing
+of where the machine is reaches a page.
+
 A `PermissionStatus` with a listener hears `change` when a state moves, which a
 host says through `HtmlPermissions.watch`, and a page's own `requestPermission()`
 says for itself. A worker has a copy of its page's answers, kept up to date, since
@@ -5084,6 +5323,149 @@ behind is `denied`.
 
 `memoryNotifications()` reaches nothing, for a test: what is showing is its
 `shown`, each with its `click()` and `close()`.
+
+### Keeping the screen on
+
+```tsx
+import { useHtmlWakeLock } from '@react-x11/components/html';
+
+const wakeLock = useHtmlWakeLock();
+<Html source={source} scripts={{ wakeLock }} />;
+```
+
+`navigator.wakeLock.request('screen')` keeps the screen on for as long as the
+document holds a sentinel, through `scripts.wakeLock`: asked as the document takes
+its first and let go as it lets its last go, so two sentinels are one ask.
+`useHtmlWakeLock()` is core's `keepAwake()`: `SetThreadExecutionState` on
+Windows, and on Linux the portal, the screensaver service or the X server's.
+It has no rung on a Mac yet, where a page holds its sentinel and the screen
+blanks as it would have, which is what core makes of a desktop that ignores the
+ask.
+With no seam a request is refused, as it is where a browser has no wake lock.
+A request is refused, too, in a document hidden or not fully active, where the
+policy feature is off, and where the `screen-wake-lock` permission is not
+granted: a host with `permissions` says, with a press behind the request to ask
+on, and one that hands a `wakeLock` and no `permissions` has decided, as it has
+for its notifications.
+A document hidden lets every lock it holds go, each told `release`, before it
+hears `visibilitychange`, and so does one unloaded.
+**The host asks every check again as a lock is taken**, whatever the page's realm
+found, since a page can talk its realm round (`DomHost._wakeLockAllowed`), and
+lets the screen go itself as the page is hidden, unloaded or kept in the
+back-forward cache, whether or not the realm releases anything.
+It is a window's, in a secure context, as the specification has it: a worker has
+no `navigator.wakeLock`.
+
+### The small navigator interfaces
+
+```tsx
+<Html source={source} scripts={{ devices: { posture: () => 'folded' } }} />
+```
+
+A page that finds an interface uses it, so each of these is there, and each
+answers what a machine with nothing behind it answers, as its specification
+has it (`navigator-apis.ts`), until a host's `scripts.devices` says more.
+
+- `navigator.cpuPerformance` (CPU Performance, WICG): 0, the tier that says nothing is known of the processor.
+- `navigator.vibrate()` (Vibration API): there is nothing to vibrate, so a valid pattern answers `true`.
+- `navigator.getAutoplayPolicy()` (Autoplay Policy Detection): `allowed`, since a media element and an audio context start here with no gesture.
+- `navigator.audioSession` (Audio Session, W3C draft): `auto` and `inactive`, a type the page sets kept.
+- `navigator.virtualKeyboard` and `virtualKeyboardPolicy` (VirtualKeyboard API, tentative): no keyboard on the screen, so its rect is empty.
+- `navigator.scheduling.isInputPending()` (WICG, tentative): `false`, since input reaches a page only between its tasks.
+- `navigator.connection` (Network Information, WICG): `unknown`, with no estimate, so the fastest bucket and an unbounded `downlinkMax`.
+- `navigator.userAgentData` (User-Agent Client Hints, WICG): its brands are the products the user agent string names, with GREASE, its platform the one it names, and `getHighEntropyValues()` says the machine's architecture and nothing it does not know.
+- `navigator.keyboard` (Keyboard Lock and Keyboard Map, WICG): a lock is registered in the top-level document and holds nothing outside full screen; the layout is `devices.keyboardLayout`'s, else an empty map.
+- `navigator.devicePosture` (Device Posture API): `devices.posture`, else `continuous`.
+- `navigator.getBattery()` (Battery Status API): `devices.battery`, else the specification's default values, what a user agent answers that cannot tell.
+- `navigator.share()` and `canShare()` (Web Share API): `devices.share`, handed the data and each file's bytes after a press of the user's; with none, a share passes every check and is aborted.
+- `navigator.install()` (Web Install, tentative): every check, then aborted, since nothing here installs a web app.
+- `window.viewport` (CSS Viewport 1): one segment, the viewport, and null in a frame.
+
+A folding screen is `foldingScreen` (`HtmlDisplay`): its `posture`, and the `features` across the viewport, each a fold or hinge `vertical` or `horizontal` at an `offset` with a `maskLength`, in CSS pixels.
+`device-posture`, `horizontal-` and `vertical-viewport-segments` (in any of their forms), the `viewport-segment-*` environment variables, `viewport.segments` and `navigator.devicePosture` are all answered from it, and each follows it as it changes: a list hears `change`, and the posture its own.
+A feature that does not lie wholly inside the viewport cuts nothing, and a frame's document is told none of it (CSS Viewport Segments 1, 6).
+Where `devices.posture` answers, the posture is its, ahead of `foldingScreen`'s.
+Absent, the screen is flat and of one piece.
+`battery`, `keyboard-map`, `web-share` and `web-app-installation` are Permissions Policy features, so a frame of another origin has none of them without an `allow`.
+
+### Picture-in-Picture
+
+```tsx
+const pip = usePictureInPictureWindow();
+
+<>
+  <window>
+    <Html
+      source={source}
+      scripts={{ pictureInPicture: pip.pictureInPicture }}
+    />
+  </window>
+  {pip.window}
+</>;
+```
+
+`video.requestPictureInPicture()` shows the video in a window of its own, which `scripts.pictureInPicture` opens (`HtmlPictureInPicture`): `open` is handed the video's size and resolves with the window's, `close` closes it, and `watch` tells the page the user resized or closed it.
+`open` is also handed the video's picture (`HtmlPictureInPicturePicture`): core's `<video>`, with the source and the state the document's player had, which `render(size)` gives back to draw in the window, and `watch` says when to draw again.
+The document's player moves into the window, sought to where it was, so the video plays on there; the document shows a black box saying where it went, and gets the player back, from where the window's had come to, as the window closes.
+`usePictureInPictureWindow` is a host that does all of it: an always-on-top `<window>` of the video's aspect, `width` wide (400 by default), which the application renders at its root beside its own window, since a `<window>` inside another is a child window.
+Closing it is the user leaving Picture-in-Picture, and a resize is told to the page.
+The example browser runs its tabs in `<Frame>` panes and does not host it yet; `npm run examples:html-pip` does.
+With none, `document.pictureInPictureEnabled` is false and every request is refused with `NotSupportedError`, as in a browser that has no such window.
+A request is checked as Picture-in-Picture 4.1 has it before the host is asked: the `picture-in-picture` policy feature, the video's metadata and video track, `disablePictureInPicture`, and the user's gesture, which it spends.
+The element is its document's `pictureInPictureElement`, retargeted for a shadow root, and `:picture-in-picture` matches it; one shown before is exited, `leavepictureinpicture` told, in the task the new one enters.
+It exits as the page calls `exitPictureInPicture()`, as `disablePictureInPicture` is set, and as its document unloads, and it plays on when taken out of the document.
+
+### Document Picture-in-Picture
+
+`documentPictureInPicture.requestWindow({ width, height })` opens an `about:blank` window the page fills, through `scripts.popups` (see [Windows](#windows)), with `pictureInPicture` in the features it hands the host, so the host knows to keep it above the others at the size asked for.
+With no popups, nothing opens and the request is refused with `NotAllowedError`.
+Its checks are Document Picture-in-Picture 2.1's: a top-level window, and no Picture-in-Picture window itself, with the user's gesture, which it spends, and a width only with a height.
+One window at a time: the one before closes.
+Its document is in its opener's mode, and `enter` is told after the request resolves.
+The window and its opener share the user's activation either way, its `resizeTo()` and `resizeBy()` need it, it shows nothing fullscreen, and it closes as its opener's document goes and as its own does.
+A node a script appends from the opener's document into it is not yet taken out of the opener's.
+
+### Sensors
+
+`Accelerometer`, `LinearAccelerationSensor`, `GravitySensor`, `Gyroscope`, `Magnetometer`, `UncalibratedMagnetometer`, `AbsoluteOrientationSensor`, `RelativeOrientationSensor` and `AmbientLightSensor` (the Generic Sensor API and its concrete sensors) read what `devices.sensors` hands them (`HtmlSensors`): what each sensor is, and a watch at a sampling frequency whose readings come with the time they were taken.
+With none, a sensor's `start()` fires `error` with a `NotReadableError` once its permissions and its policy features let it through, `NotAllowedError` where they do not, and a sensor is never handed a reading nobody took.
+A sensor's policy features are checked as it is made, a `SecurityError` where one is not allowed, and an orientation sensor needs `accelerometer` and `gyroscope`, and `magnetometer` too where it is absolute.
+The sensors of a type in a realm share one platform sensor: the host is asked for the greatest frequency any of them asks, held between what the sensor takes and 60 hertz, and a reading is every one's at once, with one timestamp.
+A reading is rounded as the specifications round for privacy: motion to 0.1 metres per second squared, rotation to 0.1 degrees a second, a magnetometer to 0.1 microtesla, an orientation's Euler angles to 0.1 degrees before its quaternion is made, and ambient light to the nearest 50 lux, told only where it moved by 25 since the last taken.
+A reading is held back from a document that is hidden, or whose top-level traversable's focus is in a document of another origin, and told, with the time it was taken, once it may be.
+A reading in the `screen` reference frame is not turned to the screen yet, since `screen.orientation` here is never turned.
+
+### Device orientation and motion
+
+`deviceorientation`, `deviceorientationabsolute` and `devicemotion` on the window (DeviceOrientation Event) read the same `devices.sensors`, from when something comes to listen for one: relative orientation, falling back to absolute where there is no relative one; absolute orientation; and the accelerometer, linear acceleration and gyroscope together.
+A sensor the host does not have, or a permission that is not granted, gives one event of nulls, and a motion has nulls for each sensor that is not there.
+Orientation is told as it changes, and a motion every 16 milliseconds, of the newest reading of each sensor once every one there has a new one, so an event never mixes an old reading with a new.
+Values are to 0.1, degrees for orientation and rotation; nothing is told to a hidden document, which is told what it missed as it is shown, and an event is never fired from inside the `addEventListener()` that asked for it.
+`requestPermission()` on each event answers what the permissions say, and asks the host where one is yet to be decided and the user's gesture is behind it.
+Only the page's own window hears them yet, and not a frame's window in the page's realm.
+
+### Compute pressure
+
+`PressureObserver` and `PressureRecord` (Compute Pressure), in a window and in dedicated and shared workers of a secure context, are told what `devices.pressure` says of a source's state (`HtmlPressure`): whether it is supported, and its states with the time each was taken.
+With none, no source is supported, and `observe()` rejects with `NotSupportedError`; `knownSources` is `['cpu']` whatever the host has.
+A realm's observers of a source share one connection, and an observer that connects late is told the newest state at once.
+A record goes to an observer where the state changed, or, with a `sampleInterval`, where the interval has passed since its last record; an update that comes sooner is held and told once it has, timed then.
+`unobserve()` and `disconnect()` reject what is still pending with `AbortError` and forget what was told, so the same state after them is news.
+A worker's observers read the page's source across the thread, and a dedicated worker is held to its owner's `compute-pressure` policy.
+Nothing reaches a document that is hidden, or whose focus is in a frame of another origin.
+
+### Hardware there is none of
+
+What a page asks of hardware this engine has none of answers that there is
+none, after the checks its specification makes first (`peripheral-apis.ts`).
+
+- **Presentation API**: a request's availability is `false`, and `start()` and `reconnect()` find no display (`NotFoundError`), after its URLs, mixed content, the user's gesture and the `allow-presentation` sandbox flag.
+- **Web MIDI**: `requestMIDIAccess()` is the `midi` permission's and policy feature's, and resolves with maps of no ports.
+- **Ink API** (tentative): a presenter checks the event and the style it is handed and draws no trail, which is a compositor's to draw ahead of the pointer.
+- **Region Capture**: `CropTarget.fromElement()` makes a token for each element, which only a captured tab's track would crop to.
+- **Capture Handle**: `setCaptureHandleConfig()` checks and keeps a configuration for a capturer nothing here is. It does not yet tell a frame's `mediaDevices` from the page's, so it throws for neither.
+
+Periodic Background Sync is left out: a page that finds `registration.periodicSync` registers tags it waits on, and nothing here would fire one.
 
 ### Downloads
 
@@ -5373,6 +5755,32 @@ plays a playlist from its URL. Where the answer for MP4 is not `''` either,
 `canPlayMedia` answers for the platform's player, where
 `useSupports('mediaPlayback')` says there is one; the example browser hands
 it on.
+
+**A source's codecs are the player's to judge.** A page lists a video's AV1
+file before its H.264 one, and AVFoundation decodes AV1 only on a Mac with
+an AV1 decoder, an M3 or later: handed the AV1 file, an M1's player shows
+nothing and reports no error.
+So `canPlayMedia(type, platform)` and `videoSource(url, type, page,
+platform)`, and `HtmlNetwork.resources`' `canPlayType`, take what the player
+says of a type with its `codecs` (core's `canPlayMediaType(app, type)`):
+a source it cannot play is passed over for the next, and `canPlayType`
+answers `''` for it and `'probably'` for a type it plays that names its
+codecs.
+Where the player cannot say, the container decides, as before.
+
+**A remote file reaches the player through the network's relay**
+(`HtmlNetwork.playerUrl`, `media-relay.ts`), which `resources` hands the
+player in its place: a URL on the loopback server feeds are read from, which
+answers in byte ranges whatever the origin does.
+AVFoundation reads a progressive MP4 a range at a time and plays nothing
+from a server that answers a range with the whole file and a `200`, with
+"Operation Stopped": chrome.dev serves its videos so.
+An origin that answers `206` is passed each range as the player asks it,
+and one that sends the whole file is read once and kept as it arrives, each
+range answered from it, up to 512 MB across every file and let go a minute
+after its last read.
+Each request is the page's, with its cookies, its referrer and
+`Sec-Fetch-Dest: video`.
 
 A `src` the player then fails on — a container it has no reader for, a URL
 that does not answer — is the next source's turn too, as HTML's `<source>`
@@ -5944,6 +6352,10 @@ document, whose selection Ctrl+A and Ctrl+C belong to, and a click on a
 link follows it. A press on what has the focus leaves it there, whether it
 had it before or a page's `mousedown` just gave it, as a page that focuses a
 button itself expects of the browsers that focus none on a click.
+A press in a shadow host whose root delegates its focus, and a click on its
+label, focus what in it has the focus already, else its focus delegate,
+whatever the host's own `tabindex`, and `blur()` on such a host blurs what in
+its shadow tree has the focus.
 Tab after a press goes on from where it landed, as from a
 link pressed or from text between links, which is HTML's sequential focus
 navigation starting point (6.6.4).
@@ -5960,6 +6372,9 @@ animation frame callbacks and resize observers, which blurs it (HTML
 8.1.7.3, the focus fixup); one taken out loses it at once.
 That update asks the element itself, as the change left it, so the first
 frame after the change blurs it however late the document is redrawn.
+A focus no widget or stop has taken yet is fixed up the same way, a host its
+own `:focus` rule hides among them, and its `blur` reads the style it has
+without the focus.
 The element focused is scrolled into
 view, by the box around the document that scrolls. An element a page's
 script focuses is `:focus-visible` only where the user's last input in the
@@ -6061,7 +6476,8 @@ Not yet: the document itself is one node of core's tree, and of what is in
 it only the mounted focus stops and the widgets are nodes, so an assistive
 technology walking the tree finds the links and controls on screen and not
 the headings around them; `content: … / "alt"`, CSS's alternative text, is
-not read, nor a `::marker`'s; and `text-transform: full-size-kana` is in the
+parsed, draws nothing and reads back after the content, as in Chrome, and is
+in no name yet, nor a `::marker`'s; and `text-transform: full-size-kana` is in the
 name as drawn, where browsers leave it out.
 
 ## Events before their defaults
@@ -6228,6 +6644,8 @@ in the order Chromium has it, which is what WPT holds a browser to:
   the mouse's events of a tap, and `touchcancel` after the `pointercancel`
   of a pan.
   They go to what the finger first pressed, with the one touch, numbered 0.
+  A touch's `target` is retargeted where the event is heard, as the event's
+  is, so a listener outside a shadow tree reads its host.
   A `touchstart` or a `touchmove` is cancelable only where a listener on its
   way is not passive, as DOM 2.7's default makes one on the window, the
   document, its root and its body.
@@ -6249,6 +6667,10 @@ An event's `target` and `relatedTarget` are retargeted across shadow trees
 and the path goes through a slot, as DOM 2.9 has it, and a listener at a
 target hears capturing listeners first. `window.event` is the event a
 listener outside a shadow tree is in.
+A mouse event's `offsetX` and `offsetY` are from the padding edge of its
+target as it is retargeted where they are read, the host's outside a shadow
+tree, and an inline target's are from its containing block's, as Chromium
+and WebKit measure them.
 
 A key in a field is told as a `keydown`, a `keypress` where it makes a
 character and no chord does, a `beforeinput` the page can cancel and Chromium's
@@ -6431,8 +6853,15 @@ as much as its properties, and nothing for one of a document with no window.
 `onwebkitanimationend` and its three kin run for the legacy events,
 `webkitAnimationEnd` and the rest.
 
-A frame's document a page writes with `open`, `write` and `close` is parsed at
-`close`, as a document is, and the frame hears `load` a task later. `open` ends
+A frame's document a page writes with `open`, `write` and `close` is parsed as
+it is written, and the frame hears `load` a task after `close`.
+What a write puts there is in the document as `write` returns, where a page
+reads it back.
+A document whose first write has a script takes a realm of its own as that
+write starts, and its own parser runs each script inside the `write` that
+closes it, so a `var` one declares is the next one's, and what it sets is
+there for the page when `write` returns.
+`open` ends
 whatever the frame was loading, so a frame written straight after it goes in
 tells `load` once, and one opened and never closed tells none and holds up no
 `load` of the page's. `open` erases every listener and handler of the
@@ -6656,6 +7085,16 @@ only a `viewBox`, the column's.
 An item with something in it that takes a percentage of a height is fitted to
 the column, though: it is measured before the flex layout makes that height
 definite, where Chrome measures it at that height.
+`flex-wrap: balance` (CSS Flexbox 2) breaks a row's lines as Chromium's line
+breaker does: as many lines as `wrap` makes, each scored as the square of the
+room it leaves, and the breaks that score least taken, so four items of 80 in
+a row of 300 are two and two where `wrap` puts three and one.
+`flex-line-count` asks for at least that many lines.
+Yoga breaks lines greedily, and is handed a node as wide as the row between
+two lines and as tall as the gap, which it puts on a line of its own.
+Not done: a column, which breaks as `wrap` does, since Yoga breaks a column of
+no height nowhere; and a row with room across that `align-content` shares out
+among its lines, which would give such a node a share, and breaks greedily too.
 In a column that wraps, each line is as wide as its widest item, every item
 `fit-content` (9.4, steps 7 and 8), and is placed across the box by this
 engine, Yoga laying out only what goes down it: `align-content` centres, ends
@@ -8095,9 +8534,17 @@ containing block is outside — and one whose `overflow` scrolls is a scroll
 container (see [Scroll containers](#scroll-containers)).
 `clip` clips as `hidden` does and makes no scroll container, so it makes no
 formatting context and leaves a flex or grid item its automatic minimum;
-beside a value that scrolls, a `visible` axis is `auto` and a `clip` one
-`hidden`, though an anonymous scroll or view timeline still takes it for an
-axis the box does not scroll along.
+beside a value that scrolls, a `visible` axis is `auto`.
+A `clip` axis beside one that scrolls makes a single-axis scroll container
+(CSS Overflow 4, 3.1), as Chrome has it: `getComputedStyle` reads `clip`
+there, and nothing scrolls it on that axis — a script's `scrollTo` or
+`scrollTop`, `scrollIntoView`, the wheel and the keys — though `scrollHeight`
+still reaches its content.
+A sticky box in one sticks to the scroller outside it on that axis, the
+viewport where there is none, so a wide table's header in an `overflow-x:
+auto; overflow-y: clip` wrapper holds to the top of the page.
+An anonymous scroll or view timeline, and a snap area, take the scroller
+outside it there too.
 `clip` on one axis cuts only that one.
 `overlay`, the legacy name, is `auto`.
 `overflow-inline` and `overflow-block` are `overflow-x` and `overflow-y` by
@@ -8469,6 +8916,12 @@ corner of the box is behind the viewer.
 Zen Garden 219's sidebar, repainted at every frame by the marquees in it, was
 some 260 tiles a frame there: 12 frames a second against 25 drawn whole, on a
 VM's GPU.
+A box turned in a box turned that draws nothing of its own — no background,
+border, text, fade, filter or clip, and holds nothing else — is drawn through
+the two projections together, once: drawn on the outer one's surface and that
+drawn through its projection, a box three levels down was resampled three times
+and its edges came out soft beside its own view transition's image, which is
+drawn once through what they come to.
 X11 has no such call, since glamor draws RENDER's projective transform folded
 along its diagonal.
 On macOS such a box goes on a layer of its own instead, which the render
@@ -8588,6 +9041,12 @@ A view timeline's subject is where layout placed it: a transform on it, an
 animated one included, or on a box between it and its scroller moves nothing
 of its timeline; an inline box is the rectangle around its fragments, and a
 sticky inline box around a block holds the block as a sticky block would.
+An element whose scroll-driven animation runs out of the viewport is
+passed over by a frame, and a page's `getComputedStyle` of it styles and
+lays it out where its timelines are at the read, its size included, as a
+browser brings style and layout up to date for a read.
+A document with a vertical writing mode's frame passes nothing over for
+that, since its boxes' ink is in the frame's axes.
 `animation-timeline`, `scroll-timeline-name` and `-axis`,
 `view-timeline-name`, `-axis` and `-inset`, the `scroll-timeline` and
 `view-timeline` shorthands, and `timeline-scope` answer `getComputedStyle` as
@@ -8652,7 +9111,17 @@ A `::before`'s and an `::after`'s animations run; a marker's, a first letter's
 and a first line's are drawn at rest, as below.
 
 A frame restyles the elements an animation is under way on, and what they hold
-where it animates an inherited property.
+where it animates an inherited property — up to an eighth of the document, as
+a viewport restyle already takes, past which the build of all of it costs
+less. One whose ink is out of the pane and that hands nothing on waits until a
+scroll brings it back.
+A box of no area in the pane is in it, and where the page listens for CSS
+events nothing waits, since what it tells comes of the frames.
+A box turned out of the plane is offered as a layer cut to the pane, and to
+below a sticky header painted over it, so the header can stay in the bitmap
+and the card stay on its layer while it passes under the header. The cut
+leaves a few device pixels, so the padded extents a layer is tested at do
+not meet.
 Where all it changes is what a hover may change in place — a colour, an
 opacity, a visibility, a transform, a `z-index` — it repaints their ink and
 nothing else, an element's box and a `::before`'s or an `::after`'s alike.
@@ -8739,9 +9208,16 @@ range's; a name of `none` in a list defines no trigger at its place.
 `getComputedStyle` reads each of them back as Chromium writes them, lengths
 resolved and a source in its canonical form.
 It is asked after each layout and each scroll, an element's or the pane's.
-An animation hears the last element in the document's order to define the
-name, but one defined inside an element whose `trigger-scope` names it, or is
-`all`, is heard only inside that element.
+An animation hears the trigger its own element defines, or the nearest
+element around it in the flat tree, short of an element whose
+`trigger-scope` names it.
+Where none does, it hears the last element in the document's order to define
+the name, but one defined inside an element whose `trigger-scope` names it,
+or is `all`, is heard only inside that element.
+That is Chrome's, read off Chrome 158: Animation Triggers 1 has every
+definition of a name attach to one trigger, which any of them activates for
+all that hear it, and Chrome lets each card of a page that defines `--t` and
+animates on it play as it comes into view.
 A script's `TimelineTrigger` is the same over a timeline it is handed, a
 document's timeline being always inside its ranges: `addAnimation()` holds an
 animation at its start until the trigger first acts, each action is what the
@@ -8952,6 +9428,11 @@ perspective shows it, as a part with no animation: the document draws such a
 box a tile at a time through its perspective at every paint that reaches it,
 and the render server draws the layer through the whole matrix on the GPU — as
 a browser gives every box with a 3D transform a layer of its own.
+One a scroll or a view drives goes on a layer the same way: the document
+restyles it at each scroll, and the layer takes the matrix of that restyle,
+its raster kept while all that changed is the transform or the opacity. One
+whose animation sets what a layer cannot carry paints the layer again at each
+frame, rather than tiling the projection.
 Zen Garden 219 tilts its sidebar `rotateY(40deg)` in a `perspective: 1000px`,
 and the marquees inside it repaint it at every frame.
 Not where a corner of the box goes behind the viewer, at rest or on the way,
@@ -9297,7 +9778,25 @@ A `<use>` of another document's element, `<use href="/icons.svg#arrow">`, is
 drawn once that document is in: a paint asks for it through `onResource` as
 an image, and its arrival draws the icon, what the symbol names by a `url()`
 found in the sprite (SVG 2, 5.6).
+Only a document of the page's origin, by every address its way went through,
+or one CORS let through, is drawn from: another origin's sprite names
+nothing, as an id the page does not have names nothing, and a redirect from
+the page's origin to another counts as another origin's.
 The document's rules do not reach what such a `<use>` copies.
+A `fill`, a `stroke`, a `clip-path`, a `filter`, a `marker` and a `mask` that
+name another document's element, `fill="url(/paints.svg#g)"`, are drawn the
+same way, from an attribute, a `style` or a rule, and a rule's ask is
+referred by its sheet (CSS Masking 1, 5.1).
+Only a document of the page's origin, by every address its way went through,
+or one CORS let through, is drawn from: another origin's names nothing, as an
+id the page does not have names nothing, and a redirect from the page's
+origin to another counts as another origin's.
+A marker is read from an attribute or a `style` alone: no rule gives a
+drawing's element a marker.
+An image a rule masks a drawing's element by is asked for as the drawing is
+painted, whatever the element draws.
+Both are asked for by the paint, so a drawing nothing has painted yet, below
+the fold, has asked for neither, where a browser fetches what a style names.
 An SVG image's root `background-color`, in its `style`, covers the whole
 image, as a browser paints it over the canvas.
 An SVG image's fragment that is an `svgView()`, or the id of a `<view>`, puts
@@ -9427,8 +9926,8 @@ component left `none`), and in sRGB otherwise (CSS Images 4, 3.5.2).
 A transition mixed in another space, or eased by a hint between two stops, is
 drawn as many straight runs between colours worked out in that space; one stop
 fills the box with its colour.
-Stop colours are clipped to sRGB as they are read, so a transition through
-colours outside it is drawn through the clipped ones.
+A transition is mixed from its stops' colours as written, and each colour it
+comes to is gamut mapped into sRGB, as a stop's own colour is (below).
 A `radial-gradient()` is drawn the same way (CSS Images 3, 3.2): a circle or
 an ellipse, to the nearest or the furthest side or corner of its box or of the
 radii it names, centred where `at` puts it, its stops along the ray from the
@@ -10802,11 +11301,22 @@ Neither is worked out for an SVG shape's properties, nor for `zoom`.
 - `color()` in its predefined spaces.
 
 They are read here and handed to the drawing context as `#rrggbb` or `rgba()`,
-which every backend reads alike, and one outside sRGB is clipped into it.
+which every backend reads alike.
+One outside sRGB is gamut mapped into it, as CSS Color 4, 13.2 has it, where
+Chrome clips each channel: its chroma in OkLCh is brought down until clipping
+what is left moves it by less than one just noticeable difference (0.02 in
+deltaEOK), so its lightness and hue stand.
+`color(display-p3 1 0 0)` is `#ff0b0c`, and `color(srgb 1.2 0.5 -0.1)`
+`#ff9f6b` where clipping made it `#ff8000`; colorjs.io's CSS gamut mapping
+comes to the same, to the level.
+A canvas maps a colour into its own colour space, so a `display-p3` canvas
+keeps what is in P3's gamut and maps the rest into it.
+What a page reads back is not mapped: `getComputedStyle` reads the colour as
+its computed value keeps it, and `rgb()`'s channels are clamped as they are
+parsed, as is a sum of colours an animation adds past the gamut.
 A `lab()`, `lch()`, `oklab()` or `oklch()` at either end of its lightness is
 white or black whatever its chroma, and so is one within a millionth of the
-range of an end, where the clipping would make it a strong colour beside the
-white or the black.
+range of an end.
 `color-mix()` mixes in any of the spaces above, premultiplied, so a colour
 mixed with `transparent` keeps its hue: Tailwind 4's `bg-blue-500/50` is
 written that way; with no space named it mixes in `oklab`.
@@ -10821,6 +11331,12 @@ above and reads its channels by name, each one kept, swapped, set or worked
 out with `calc()`: `oklch(from var(--brand) calc(l + 0.1) c h / 50%)`.
 The names are numbers in the function's own range (`r` up to 255, `s` and `l`
 up to 100, a hue in degrees), and an alpha left out is the origin's.
+`alpha()` (CSS Color 5) is the colour after `from` with only its alpha set,
+`alpha(from var(--brand) / 50%)`, in which `alpha` is the origin's:
+`calc(alpha * 0.25)`.
+As in Chrome, the slash and its alpha are not optional, an alpha is clamped to
+0 and 1, and the colour keeps its own form, a `color(srgb …)` for a legacy
+colour and an `oklch()`, a `lab()`, a `color()` space or a mix's for the rest.
 A mix, a contrast or a relative colour with `currentColor` in it is worked out
 where the colour is used, so it inherits as itself and an element with another
 colour works it out again.
@@ -11523,6 +12039,8 @@ A fixed box that draws nothing — faded to nothing, or hidden with nothing in
 it shown — is left out, since the copy drags nothing of it: GitHub's page-load
 bar, fixed across the top of every page at `opacity: 0`, made every scroll
 under a contents list stuck at `top: 0` a repaint.
+What of a pinned rect the viewport shows is what is told: ink a 3D transform
+threw past the viewport is no part of what the copy drags.
 A form control in a fixed box has its widget kept there too, by a position the
 component registers with core (`registerPosition`), which moves it with the
 box in the frame the pane scrolls, as core keeps a sticky header; the widget
@@ -11903,7 +12421,7 @@ and under what is painted after it, a box positioned over its edge among it.
 A container in a positioned box that is no stacking context is painted with
 that box, and its bars with it, over the box's flow.
 
-**Scroll markers are built in phases: so far their boxes, where they go, and the buttons' boxes** (CSS
+**Scroll markers are built in phases: so far their boxes, where they go, which is active, and what a click on a marker or a button does** (CSS
 Overflow 5, 3). A scroll container whose `scroll-marker-group` says `before`
 or `after` has a `::scroll-marker-group` box, its sibling before or after it,
 styled by the rules for it, made whether or not one reaches it, and
@@ -11912,7 +12430,10 @@ flow, `fixed` ones as well; in it is the `::scroll-marker` of
 each element the scroller holds, in the order of the tree, where a rule gives
 the marker a `content`, an item of the group where the group is a flex box
 or a grid. A marker draws its box and no text yet: `content: ""` is all
-these read. An element's `::scroll-button()`s are boxes too (4): one for
+these read.
+The group and the buttons are the scroller's, and outside it: a build of
+what is in a scroller with a group widens to the scroller, which makes the
+group again, and a tail of what holds the scroller starts after them. An element's `::scroll-button()`s are boxes too (4): one for
 each direction a rule gives a `content`, `*` naming all four and `up`,
 `left`, `right` and `down` the logical ones as a horizontal flow from left
 to right has them, siblings after the element and its `::after` and before
@@ -11927,10 +12448,60 @@ Blink makes them whether or not the element scrolls, and so does this. A button 
 that can scroll its way from where it is, by its writing mode and direction,
 and `:disabled` otherwise: the view works that out after each layout and
 each scroll, and tells a change as one of `-rx-scroll-buttons`, an attribute
-nothing has, which a rule naming the state reads. What a press on a button
-does, `:target-current` on the `::scroll-marker` of what is scrolled to and a marker's press
-scrolling to its element are later phases, as is text `content`, such as a
-`counter()` or an `attr()`.
+nothing has, which a rule naming the state reads.
+`scroll-marker-group` takes a mode after its side, `links` or `tabs`, as
+Chrome and WPT's scroll-markers-invalid.tentative have it: `links after`
+and `tabs` alone are refused, though the draft's `||` would take them, and
+it computes with the mode said, `after links` for `after`.
+A `::scroll-marker` is `:target-current`, `:target-before` or
+`:target-after` by where its element is in the group's order, worked out as
+a group of links is (below), with each slide its marker's target; the state
+is the marker's, kept apart from its element's own, so a slide that is an
+`<a>` in a group of links has both.
+A click on a marker scrolls its element into view, `start` on both axes,
+in the scroller its group is of, lined up as a snap area where the scroller
+snaps (3.1.5; `activateScrollControlAt`).
+A click on an enabled button scrolls its element a page its way, as Page
+Down does, seven eighths of the scrollport, and on a disabled one does
+nothing (4); a button's direction is read as a horizontal flow from left
+to right has it.
+The page hears the click on the element the marker or the button is of,
+and cancelling it scrolls nothing.
+A marker takes the focus (3.1.4, 7): in `links` mode Tab reaches every
+marker of a group, and in `tabs` mode only the active one, or the first
+where none is, the left and up arrows moving the focus to the marker
+before it and the right and down ones to the one after it, round the group,
+each scrolling to its slide.
+Enter and Space on a focused marker scroll to its slide, and a click on a
+marker in `tabs` mode leaves the focus on it, where in `links` mode Tab goes
+on from the slide.
+Tab reaches a group placed `before` its scroller ahead of the scroller, and
+one placed `after` after everything the scroller holds (7.3).
+The marker is `:focus`, and `:focus-visible` where the focus shows; the
+scroller and everything around it are `:focus-within`; and the page hears
+the focus at the scroller, its `activeElement` while a marker has the focus
+(7.1), and hears nothing of a move from one marker of a scroller to
+another.
+A marker is a `link` in `links` mode and a `tab` in `tabs` mode to an
+assistive technology.
+Each marker and each button is stood in for by an element of no document's
+(`marker-stand-ins.ts`), whose parent is the scroller, so the stops, Tab's
+order and the focus, which are all of elements, take it as one.
+In `tabs` mode a marker owns its slide as a focus navigation scope: the
+active marker stands in Tab's order just before its slide, so Tab goes from
+it into what the slide holds, and what the slides that are not active hold
+is passed over, focusable by a press and not by Tab; each such slide is a
+`tabpanel` to an assistive technology where nothing gives it another role.
+The group is `:focus-within` while one of its markers has the focus.
+An enabled `::scroll-button()` takes the focus too, a Tab stop before its
+scroller, ahead of a group placed `before` it, in the order the buttons are
+made (7.3); a disabled one is no focusable area, as WPT's
+scroll-button-disabled-no-focus has it.
+Enter and Space on a focused button scroll a page its way, and the button is
+`:focus`, and `:focus-visible` where the focus shows; the page hears the
+focus at the scroller, as for a marker.
+Not yet: what is in a slide that is not active hidden from an assistive
+technology, and text `content`, such as a `counter()` or an `attr()`.
 
 **A scroll marker group of links lights the one scrolled to** (CSS Overflow
 5, 3.1.2 and 3.1.7):
@@ -11954,7 +12525,9 @@ more than half a scrollport behind.
 The view works it out after each layout and each scroll, the pane's
 included, and tells a change as one of `-rx-scroll-marker`, an attribute
 nothing has (`noteScrollMarkers`), and only a document with a rule that
-tests one of the three pays for it.
+tests one of the three pays for it. The ids and the names a fragment finds
+are indexed once a tree, each hash link keeps the element it named, and a
+scroll that moved nothing the markers read leaves them as they were.
 Not here: the scroller's current scroll target, so a link pressed is active
 where its target ends up rather than at once, a smooth scroll's eventual
 place, and the axes of a vertical writing mode, which are read as the page
@@ -11975,7 +12548,10 @@ own, the light children, and its shadow root is `shadowRootOf(host)`
 (`htmlShadowRootOf` through the barrel). A second one, one under an element
 that hosts none, one of another `shadowrootmode`, and one in markup read by
 `parseFragment` — which reads as `innerHTML` does — are ordinary templates,
-and inert. An application builds a shadow root itself with
+and inert.
+So is one under a custom element the parser has made already whose
+definition disables shadow (`disabledFeatures`).
+An application builds a shadow root itself with
 `attachShadow(host, { mode })`, fills it with `appendChild`, and calls
 `refresh()`, or `refresh([{ type: 'shadowRoot', target: host }])`, which
 styles and builds the host and all it holds and leaves the rest of the
@@ -12414,6 +12990,44 @@ pressed, where a drop-down box shows its first. It has no widget, and the
 palette has no look for it, so one the page leaves alone is the web's. The
 keyboard does not move its selection, and an `<optgroup>` draws no label.
 
+**A list box at `appearance: base-select` is a customizable select's**
+(CSS UI 4), as Chrome 158 draws one.
+Its look is Chromium's base values over the UA sheet's: a 1px border of its
+colour, no fill, its font and colour its parent's, and `max(24px, 1lh)` a
+row, its `size` rows tall or four.
+Its options are flex rows at least 24px tall, `0.5em` padded and spaced,
+showing the markup they hold rather than their label, unless they have a
+`label`.
+Each has a `::checkmark` first, `✓` by the UA sheet, hidden where the option
+is not selected, which a page restyles as any pseudo-element.
+A checked option takes no colour of its own, a hover a tenth of the text's
+colour over it.
+It is pushed in the cascade as the UA's where the author's winning
+`appearance` is `base-select`, so a page's own rules for it win, and its
+options' rules are under an internal `:-rx-base-select`.
+**A drop-down at `appearance: base-select` is drawn by the document**, where
+its `::picker(select)` is at `base-select` too, as Chrome asks of both: one
+whose picker is not is the palette's widget, where Chrome drops its own menu
+under the page's button.
+It is an inline flex box of its button and its `::picker-icon`, a disclosure
+triangle at the end of its row, with Chromium's base look: a border of its
+colour with `0.5em` corners, padded `0.25em` and `0.5em`, a hover tinting it.
+Its button is the page's own `<button>`, where its first child is one, which
+the UA sheet makes `display: contents` and a press on which is a press on
+the select, a `<selectedcontent>` in it showing a copy of the selected
+option; or else the selected option's label.
+A press opens its picker, and so do an arrow key, Enter and Space while it
+has the focus: a box in the top layer anchored to it, below it and as wide
+at least by `position-area` and its fallbacks, framed, holding its options
+as the page styles them, each with its `::checkmark`.
+A press on an option picks it as the button comes up and shuts the picker;
+a press anywhere else, a second press on the select, Enter, Space and Escape
+shut it, and its `:open` follows.
+A closed picker has no boxes, so its options have none.
+Not yet: arrow keys moving among the options of an open picker, typing to
+find one, and a `<select multiple>` drop-down, which Chrome draws as a
+popup of checkboxes.
+
 **A meter and a progress bar are the size HTML gives them.** 5em and 10em
 wide, 1em tall, border-box, as Blink and WebKit size them; they took no room
 at all. One the page leaves alone is core's `<ProgressBar>`, half as thick
@@ -12713,6 +13327,45 @@ image or an inline-block. An inline box in a font or a line height of its
 own, or a `text-indent`, has its lines made a piece at a time, and they are
 scored and made again with the breaks asked for.
 
+**`text-fit` scales a line's text to fill it, as Chrome 158 does.**
+CSS Text 5's `grow` and `shrink` set each line's text at its size times the
+factor that makes the line as wide as its box.
+The factor is the line's scalable text and the room left over, over its
+scalable text: an atomic inline, an inline box's edges, a letter spacing of a
+length and a `text-indent` are not scaled.
+
+- `consistent`, the mode a fit names none of, scales every line by the least
+  factor.
+- `per-line` scales each line by its own, but for the last line and a line a
+  forced break ends.
+- `per-line-all` scales every line by its own.
+- A percentage is the most `grow` scales by where it is 100% or more, and the
+  least `shrink` does where it is 100% or less.
+
+`grow` takes no factor under 1, and `shrink` none over.
+The lines keep where they broke, a quarter of a pixel short of the line, and
+the lines stand where the scaled ones would break anywhere else: a line that
+broke where no space is, or where the scaled text would go past it.
+An inline box's rect and background are as tall as its scaled text, at the
+factor of the first line it is on.
+Where every line is scaled alike, the block's own face is too, so a line
+shrunk to fit is as tall as its smaller text, as in Chrome.
+A block beside a float fits nothing, as the specification has it, and nor does
+a vertical line or one measured for its width.
+`getComputedStyle` reads `text-fit` without `consistent`, with nothing after
+`none` and with a calculation as the percentage it comes to, and it inherits.
+
+**`@supports named-feature()` is true for what this does of CSS Conditional
+5's named features.**
+`anchor-position-follows-transforms` is true: an anchor drawn through a
+transform is placed against as it is drawn.
+`single-axis-scroll-container` is true: a `clip` beside an axis that scrolls
+scrolls nothing on that axis, as `overflow` says above.
+`gamut-mapping` is true, where Chrome answers false: a colour outside the
+gamut it is drawn in is mapped into it, as the colours above say.
+A name is read in any case, as Chrome reads it, and anything that is not one
+identifier is false.
+
 **A table's rows go in the row group HTML's parser implies.** A `<tr>`
 straight in a `<table>` opens a `<tbody>` round it, as does a cell, which
 opens the row too; a cell in a section opens its row, and a `<col>` its
@@ -12852,6 +13505,9 @@ What that changes:
 - **`<?xml-stylesheet?>` in the prolog links a sheet**, of `type="text/css"` or
   none and no `alternate="yes"`, ahead of every sheet in the document, and holds
   the scripts after it as a `<link>` does.
+  So does one a script puts before an HTML document's root, as Chromium and
+  Firefox apply it, holding no script; one an HTML document's markup writes is
+  a comment.
 
 **Scripts run**, where `scripts` is on, as HTML 13.4 has an XML parser run
 them: a `<script>` in XHTML's or SVG's namespace, in tree order, each where the

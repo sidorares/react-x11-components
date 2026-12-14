@@ -20,7 +20,7 @@ import {
 } from '../../src/html/layout/math-boxes.js';
 import { mathFontScale } from '../../src/html/css/mathml.js';
 import { VALUE_NAMES, parseMathTable } from '../../src/html/math-table.js';
-import { FONTS, boxOf, metric, render, view } from './harness.js';
+import { FONTS, boxOf, findById, metric, render, view } from './harness.js';
 
 afterEach(cleanup);
 
@@ -280,25 +280,54 @@ metric(
  */
 function faceWithMathTable(
   values: Partial<Record<(typeof VALUE_NAMES)[number], number>>,
+  /** Characters whose glyphs have a vertical construction of no variants
+   *  and no assembly: a stretch draws their own glyph, placed on the
+   *  stretch's target as a stretched one is. */
+  stretchy: string[] = [],
 ): { path: string; unitsPerEm: number } | null {
   const from = FONTS?.['sans-serif'];
   if (!from) return null;
   const font = readFileSync(from);
   const tables: { tag: string; bytes: Buffer }[] = [];
   let unitsPerEm = 1000;
+  let cmap: Buffer | null = null;
   for (let i = 0; i < font.readUInt16BE(4); i += 1) {
     const record = 12 + i * 16;
     const tag = font.toString('latin1', record, record + 4);
     const at = font.readUInt32BE(record + 8);
     const bytes = font.subarray(at, at + font.readUInt32BE(record + 12));
     if (tag === 'head') unitsPerEm = bytes.readUInt16BE(18);
+    if (tag === 'cmap') cmap = bytes;
     if (tag !== 'MATH') tables.push({ tag, bytes });
   }
+  const glyphs = stretchy
+    .map((ch) => glyphIdIn(cmap!, ch.codePointAt(0)!))
+    .sort((a, b) => a - b);
   // a header, and MathConstants: two percentages, two heights, the values
-  // as MathValueRecords and the degree's raise
-  const math = Buffer.alloc(10 + 8 + VALUE_NAMES.length * 4 + 2);
+  // as MathValueRecords and the degree's raise; then MathVariants, where a
+  // character is stretchy: its overlap, its vertical coverage, its counts,
+  // a construction for each glyph and the coverage of them
+  const constantsEnd = 10 + 8 + VALUE_NAMES.length * 4 + 2;
+  const variantsSize = glyphs.length
+    ? 10 + glyphs.length * 2 + glyphs.length * 4 + 4 + glyphs.length * 2
+    : 0;
+  const math = Buffer.alloc(constantsEnd + variantsSize);
   math.writeUInt16BE(1, 0);
   math.writeUInt16BE(10, 4);
+  if (glyphs.length) {
+    const v = constantsEnd;
+    math.writeUInt16BE(v, 8);
+    const constructions = 10 + glyphs.length * 2;
+    const coverage = constructions + glyphs.length * 4;
+    math.writeUInt16BE(coverage, v + 2);
+    math.writeUInt16BE(glyphs.length, v + 6);
+    glyphs.forEach((glyph, i) => {
+      math.writeUInt16BE(constructions + i * 4, v + 10 + i * 2);
+      math.writeUInt16BE(glyph, v + coverage + 4 + i * 2);
+    });
+    math.writeUInt16BE(1, v + coverage);
+    math.writeUInt16BE(glyphs.length, v + coverage + 2);
+  }
   math.writeInt16BE(70, 10);
   math.writeInt16BE(50, 12);
   VALUE_NAMES.forEach((name, i) => {
@@ -328,6 +357,30 @@ function faceWithMathTable(
   const path = join(mkdtempSync(join(tmpdir(), 'math-face-')), 'math.ttf');
   writeFileSync(path, out);
   return { path, unitsPerEm };
+}
+
+/** A character's glyph in a face's `cmap`, by its format 4 subtable for
+ *  Unicode's basic plane; 0 where it has none. */
+function glyphIdIn(cmap: Buffer, cp: number): number {
+  for (let i = 0; i < cmap.readUInt16BE(2); i += 1) {
+    const sub = cmap.readUInt32BE(4 + i * 8 + 4);
+    if (cmap.readUInt16BE(sub) !== 4) continue;
+    const segments = cmap.readUInt16BE(sub + 6) / 2;
+    const ends = sub + 14;
+    const starts = ends + segments * 2 + 2;
+    const deltas = starts + segments * 2;
+    const ranges = deltas + segments * 2;
+    for (let s = 0; s < segments; s += 1) {
+      const start = cmap.readUInt16BE(starts + s * 2);
+      if (cp < start || cp > cmap.readUInt16BE(ends + s * 2)) continue;
+      const delta = cmap.readUInt16BE(deltas + s * 2);
+      const range = cmap.readUInt16BE(ranges + s * 2);
+      if (range === 0) return (cp + delta) & 0xffff;
+      const g = cmap.readUInt16BE(ranges + s * 2 + range + (cp - start) * 2);
+      return g ? (g + delta) & 0xffff : 0;
+    }
+  }
+  return 0;
 }
 
 metric(
@@ -390,6 +443,70 @@ metric(
     // the first postscript right after the base, the prescripts before it
     const after = boxIn(node, 'after');
     assert.ok(Math.abs(after.x - right(boxIn(node, 'b'))) < 0.01);
+  },
+);
+
+metric(
+  'an operator alone in a row stretches to what it came to stretched to nothing: an embellished mrow’s over the mspace beside it',
+  async () => {
+    // a row whose children are all stretchy lays them out stretched to
+    // nothing and stretches them to what that came to (MathML Core 3.3.1.2):
+    // an embellished `<mrow>` holds its `<mspace>`, so its `<mo>` is placed
+    // on the mspace's extent, where it was on the axis (WPT's
+    // embellished-operator-004)
+    const face = faceWithMathTable({ axisHeight: 500 }, ['\u21A8'])!;
+    await renderX11(
+      h(
+        'box',
+        { style: { width: 400, flexDirection: 'column' } },
+        h(Html, {
+          source:
+            '<!doctype html><body style="margin:0"><math style="font-size:20px">' +
+            '<mrow><mo id=o symmetric=false>&#x21A8;</mo>' +
+            '<mspace id=s width=1px height=50px depth=50px /></mrow></math>',
+          partial: false,
+          'data-testname': 'doc',
+        }),
+      ),
+      { width: 440, height: 300, fonts: { ...FONTS!, math: face.path } },
+    );
+    const node = screen.getByTestName('doc') as DrawnNode;
+    const centre = (b: Box) => b.y + b.height / 2;
+    const o = boxIn(node, 'o');
+    const s = boxIn(node, 's');
+    // its target 50px either side of the baseline, the axis 500 units up
+    assert.ok(
+      Math.abs(centre(o) - centre(s)) < 0.5,
+      `the operator centred ${centre(s) - centre(o)} above the mspace`,
+    );
+  },
+);
+
+metric(
+  'a token’s text right to left ends at its content box’s right edge, whether the box is wider than it or narrower',
+  async () => {
+    // its text is a line of its own, which nothing moved to the box's
+    // inline-start: it stayed at the left (WPT's width-height-002 and -005)
+    const { node } = await render(
+      '<math dir=rtl><mtext id=w style="width:200px"><span id=a>X</span></mtext></math>' +
+        '<br><math dir=rtl><mtext id=n style="width:2px"><span id=b>XXXX</span></mtext></math>' +
+        '<br><math><mtext id=l style="width:200px"><span id=c>X</span></mtext></math>',
+    );
+    const el = view(node);
+    const rect = (id: string) => el.elementRect(findById(el.document, id)!)!;
+    for (const [token, text] of [
+      ['w', 'a'],
+      ['n', 'b'],
+    ]) {
+      const t = rect(token);
+      const r = rect(text);
+      assert.ok(
+        Math.abs(r.x + r.width - (t.x + t.width)) < 0.5,
+        `${text} ends at ${r.x + r.width}, ${token} at ${t.x + t.width}`,
+      );
+    }
+    // left to right, at its left edge
+    assert.ok(Math.abs(rect('c').x - rect('l').x) < 0.5);
   },
 );
 

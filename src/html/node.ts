@@ -41,6 +41,13 @@ import { rememberSize } from './layout/block.js';
 import { connected as elementConnected } from './layout/boxes.js';
 import { mathTableOf } from './math-table.js';
 import { isMathMLElement, modalBlockerOf, topLayerOf } from './dom.js';
+import type { Videos } from './videos.js';
+import {
+  displayKey,
+  displayShape,
+  type DisplayShape,
+  type HtmlDisplay,
+} from './display.js';
 import { repaintWatch } from './repaint-watch.js';
 import { setNativeApp } from './native-canvas.js';
 import {
@@ -130,15 +137,27 @@ import {
   isQuirksDocument,
   userActionParentOf,
 } from './dom.js';
-import type { Document, HtmlChange, ParsedReplace, SheetRef } from './dom.js';
+import type {
+  Document,
+  HtmlChange,
+  ParsedReplace,
+  ParserCustom,
+  SheetRef,
+} from './dom.js';
 import {
   SCROLL_BUTTON_BITS,
+  scrollButtonEnabled,
+  setScrollButtonFocus,
   setScrollButtonsEnabled,
 } from './scroll-buttons.js';
 import {
   activeScrollMarker,
+  scrollMarkerPseudoState,
   scrollMarkersOf,
+  setScrollMarkerFocus,
+  setScrollMarkerGroupFocus,
   scrollTargetGroups,
+  setScrollMarkerPseudoState,
   setScrollMarkerState,
 } from './scroll-target-group.js';
 import type {
@@ -327,6 +346,9 @@ import {
   CUT_BLOCKS,
   FIRST_LINE,
   GENERATED_FROM,
+  SCROLL_BUTTON_OF,
+  scrollMarkerGroupBoxes,
+  scrollMarkerGroupsIn,
   COLUMN_BOXES,
   GENERATED_ON,
   GRID_TRACKS,
@@ -344,6 +366,7 @@ import {
   anonymousMade,
   awaitedIntrinsics,
   columned,
+  fittedFace,
   intrinsicsOf,
   textFade,
 } from './layout/boxes.js';
@@ -520,12 +543,14 @@ import {
   describeShadows,
   liftOf,
   overLiftOf,
+  heldLiftOf,
   canvasLiftOf,
   clockedLiftOf,
   partOf,
   shadowLiftOf,
   shadowPartOf,
   shadowsCovered,
+  scrollLiftOf,
   stillLiftOf,
 } from './sprites.js';
 import type {
@@ -650,13 +675,19 @@ import {
   textAreaContent,
 } from './controls.js';
 import {
+  focusDelegateOf,
   inertTest,
   isEditable,
   isEditingHost,
+  isInert,
   isPlace,
+  holds as holdsElement,
   isTabbable,
+  precedes,
   tabindexStays,
 } from './focus.js';
+import { markerPlace, markerStandIn, standInOf } from './marker-stand-ins.js';
+import type { MarkerPlace } from './marker-stand-ins.js';
 import type { FocusPlace, FocusStop } from './focus.js';
 import { inReadingOrder } from './reading.js';
 import type { BareField, ControlRect, CoverAnswer } from './controls.js';
@@ -909,6 +940,11 @@ export interface HtmlViewProps {
   animate?: boolean;
   /** Whether the desktop has asked for less motion: what
    *  `prefers-reduced-motion` is answered from. Default false. */
+  /** The screen the document is on, where it folds (`HtmlDisplay`):
+   *  `device-posture`, the viewport segment media features, the
+   *  `viewport-segment-*` environment variables and `viewport.segments`
+   *  are answered from it. A flat screen of one piece where absent. */
+  foldingScreen?: HtmlDisplay;
   reducedMotion?: boolean;
   /** Whether an editing host's caret blinks, and how long it stays in each
    *  state: the desktop's (`useDesktopSettings()`), and false — the desktop
@@ -947,6 +983,10 @@ export interface HtmlViewProps {
   /** Host work that tells the page several things in a row, run under one
    *  watchdog where the page's scripts run (`ScriptRunner.batched`). */
   batched?: (fn: () => void) => void;
+  /** What constructs the page's custom elements as the parse meets their
+   *  start tags past a script it waited at (`HtmlSource.custom`), where the
+   *  page's scripts run. */
+  parserCustom?: ParserCustom;
   style?: Style | Style[];
 }
 
@@ -1682,6 +1722,9 @@ export class HtmlViewNode extends Node {
   /** What a remote debugging client asks the document's scripts: the
    *  handle's `evaluateScript`. */
   evaluateScript: ((ask: RemoteAsk) => Promise<string | null>) | null = null;
+  /** WebDriver's Generate Test Report, set by the component: the handle's
+   *  `generateTestReport`. */
+  testReport: ((message: string) => boolean) | null = null;
   private _source = new HtmlSource();
   /** Where the document's relative URLs resolve: its `<base href>` against
    *  the `baseUrl` prop, or the prop, or nowhere (`url.ts`). */
@@ -2112,6 +2155,8 @@ export class HtmlViewNode extends Node {
     tree: BoxTree;
     roots: readonly Box[];
     made?: ReadonlySet<Box>;
+    /** What the build took boxes out of, whose children paint indexes. */
+    parents?: readonly Box[];
   } | null = null;
   /** The boxes whose sizes, and those of what holds them, a build of
    *  subtrees left to be forgotten by a layout of the whole document, which
@@ -2355,7 +2400,12 @@ export class HtmlViewNode extends Node {
     )) {
       const written = m[1] ?? m[2] ?? m[3] ?? m[4] ?? m[5];
       if (written && !written.startsWith('#')) {
-        this._sheetNamed.set(resolveUrl(written, base), named);
+        const url = resolveUrl(written, base);
+        this._sheetNamed.set(url, named);
+        // and the document a `url()` names an element of, which is asked
+        // for without its fragment (`urlDocuments`)
+        const hash = url.indexOf('#');
+        if (hash > 0) this._sheetNamed.set(url.slice(0, hash), named);
       }
     }
   }
@@ -3342,6 +3392,7 @@ export class HtmlViewNode extends Node {
     // a parse that waits for its scripts, where a host runs them: turned
     // off while it waits, it reads on to the end of what it has
     const released = this._source.setYields(!!props.onParserBlocked);
+    this._source.custom = props.parserCustom ?? null;
     const complete = props.complete !== false;
     const changed = props.document
       ? this._source.adopt(props.document)
@@ -5503,6 +5554,8 @@ export class HtmlViewNode extends Node {
     // over the sheets as they were parsed, as a width across a breakpoint is
     const reducedMotion = props.reducedMotion ?? false;
     this._cascade.reducedMotion = reducedMotion;
+    // a folding screen, which only the page's own document is told of
+    this._cascade.displaySource = props.foldingScreen ?? null;
     const scripting = props.scripting ?? false;
     this._cascade.scripting = scripting;
     this._cascade.styleGate = scripting
@@ -5883,6 +5936,13 @@ export class HtmlViewNode extends Node {
     if (!tree || !viewport) return null;
     if (hasFixedBackground(tree)) return [viewport];
     const out: Rect[] = [];
+    // what of a pinned rect the viewport shows: ink a 3D transform threw
+    // past it is no part of what the copy drags, and a pin larger than
+    // the viewport made every scroll a repaint
+    const pin = (rect: Rect): void => {
+      const cut = rectWithin(rect, viewport);
+      if (cut) out.push(cut);
+    };
     // laid out against the viewport at the document's top, and drawn at the
     // viewport (`atViewport`) — but for one that draws nothing, which the
     // copy drags nothing of. A pinned rect costs more than its area: core
@@ -5897,7 +5957,7 @@ export class HtmlViewNode extends Node {
       if (!(box.boundsWidth > 0 && box.boundsHeight > 0)) continue;
       const ink = drawnInkOf(box);
       if (!ink) continue;
-      out.push({
+      pin({
         x: viewport.x + ink.x,
         y: viewport.y + ink.y,
         width: ink.width,
@@ -5913,10 +5973,10 @@ export class HtmlViewNode extends Node {
     // copy put where it lands as it is caught or let go.
     if (VIEWPORT_STICKY.has(tree)) {
       this._followViewport();
-      out.push(...this._stuckDrawn);
+      for (const rect of this._stuckDrawn) pin(rect);
       for (const rect of this._heldRects(tree)) {
         if (!this._stuckDrawn.some((was) => sameRect(was, rect))) {
-          out.push(rect);
+          pin(rect);
         }
       }
     }
@@ -5925,10 +5985,10 @@ export class HtmlViewNode extends Node {
     // it was drawn, and where it is drawn now.
     if (tree.anchors && anchorScrollsOf(tree.root).size) {
       this._followViewport();
-      out.push(...this._anchoredDrawn);
+      for (const rect of this._anchoredDrawn) pin(rect);
       for (const rect of this._anchoredRects(tree)) {
         if (!this._anchoredDrawn.some((was) => sameRect(was, rect))) {
-          out.push(rect);
+          pin(rect);
         }
       }
     }
@@ -5961,8 +6021,12 @@ export class HtmlViewNode extends Node {
   private _heldRects(tree: BoxTree): Rect[] {
     const boxes = VIEWPORT_STICKY.get(tree);
     if (!boxes) return NO_RECTS;
+    // but for one on a layer of its own, which the document draws nothing
+    // of, and which stays where the viewport is (`heldLiftOf`)
+    const lifted = this._liftedBoxes(tree);
     let out: Rect[] | null = null;
     for (const box of boxes) {
+      if (lifted?.has(box)) continue;
       const stuck = STUCK.get(box);
       if (!stuck || !(stuck[0] || stuck[1])) continue;
       // what of it draws: Docusaurus's navbar, stuck at the top, holds its
@@ -6075,10 +6139,7 @@ export class HtmlViewNode extends Node {
     }
     for (const box of moved) this._dropSprites(box, false);
     // a layer may now be over a box that moved, or hold one
-    if (this._lifted.size) {
-      this._spriteGen += 1;
-      this.spritesChanged();
-    }
+    if (this._lifted.size || this._offered.size) this._partsMovedWith(moved);
     // what is mounted beside the document is told at the paint
     this._stickyMoved = true;
   }
@@ -7392,6 +7453,7 @@ export class HtmlViewNode extends Node {
                   partial: this._partial,
                 },
                 owed.made,
+                owed.parents,
               )
             : null;
         if (result) {
@@ -8610,7 +8672,22 @@ export class HtmlViewNode extends Node {
   /** What `contentCandidates` would answer moves with: the layout, a
    *  restyle in place, a scroll, an image arriving. */
   contentKey(): string {
-    return `${this._geometry} ${this._stale} ${this._resources.arrivals} ${this.abs.width}x${this.abs.height}`;
+    // `_staleness`, not `_stale`: the key is asked after every paint, and
+    // reading `_stale` makes a compared build owed to the frame
+    return `${this._geometry} ${this._staleness}${this._compared ? '+' : ''} ${this._resources.arrivals} ${this.abs.width}x${this.abs.height}`;
+  }
+
+  /** Whether the document changed since it was laid out at its width, so
+   *  that the next frame lays it out again and paints what moved. Asks
+   *  nothing and lays nothing out: what waits on a paint (Largest
+   *  Contentful Paint's walk) waits for that frame's paint instead of
+   *  laying the document out ahead of it. */
+  layoutPending(): boolean {
+    return (
+      this._compared !== null ||
+      this._staleness !== Stale.Nothing ||
+      this._laidOutWidth !== Math.max(1, Math.floor(this.abs.width || 1))
+    );
   }
 
   private _renderBlocked(): boolean {
@@ -9785,6 +9862,20 @@ export class HtmlViewNode extends Node {
     const cascade = this._cascade;
     if (!tree || !cascade) return;
     let moved: Set<Element> | null = null;
+    // and the element itself, where a page sought one of its own: what a
+    // read takes from its box — an inset, a size — is where layout put it
+    // (`_usedBox`), so a seek of an animation of `left` read the left it
+    // had before — and one a frame passed over out of the viewport
+    // (`_unsampled`), whose box is as the frames before left it (not a script's animation, which a frame lays out; a page
+    // reads its style as it runs, and a layout at each read would cost
+    // what the frames save)
+    if (this._timeline.sought(element) || this._unsampled.has(element)) {
+      const kept = this._styleOf(element);
+      const now = kept && this._styledNow(element);
+      if (kept && now && laidOutDiffers(kept, now)) {
+        (moved ??= new Set()).add(element);
+      }
+    }
     for (
       let at = flatParentOf(element);
       at && isElement(at);
@@ -9816,9 +9907,16 @@ export class HtmlViewNode extends Node {
       (this._animating() &&
         (this._timeline.transiting(element) ||
           this._timeline.animatesOnClock(element) ||
-          this._timeline.sought(element)))
+          this._timeline.sought(element) ||
+          this._unsampled.has(element)))
     );
   }
+
+  /** The elements a frame passed over for being out of the viewport
+   *  (`_animationReach`) since a frame last styled them: their style in the
+   *  tree is from before, so a page's read styles one at the moment it
+   *  reads, with its timelines where they are now (`_atNow`). */
+  private readonly _unsampled = new WeakSet<Element>();
 
   /** What `style` works out with the cascade on a fork of the timeline at
    *  this moment, where a script animates `element` or a transition runs
@@ -9832,8 +9930,10 @@ export class HtmlViewNode extends Node {
       const fork = this._timeline.fork(element);
       fork.now = animationClock.now();
       // and the scrolls its scroll-driven animations run on, where the
-      // last frame had them
-      fork.scrollProgress = this._timeline.heldProgress;
+      // last frame had them, or where they are for one no frame sampled
+      fork.scrollProgress = this._unsampled.has(element)
+        ? this._timeline.scrollProgress
+        : this._timeline.heldProgress;
       cascade.timeline = fork;
     } else cascade.timeline = null;
     try {
@@ -10155,6 +10255,17 @@ export class HtmlViewNode extends Node {
     // in the order a container's `reading-flow` reads its items in, where
     // one does, which is layout's to say
     if (tree.readingFlow) ({ stops: all, boxes } = inReadingOrder(all, boxes));
+    // and each `::scroll-marker`, by its stand-in, where the focus
+    // navigation order of CSS Overflow 5, 7.3 puts it
+    const markers = this._markerStops(tree);
+    if (markers.stops.length) {
+      ({ stops: all, boxes } = withMarkers(
+        all,
+        boxes,
+        markers.stops,
+        markers.passed,
+      ));
+    }
     const widgets = this._widgetElements();
     // Asked after every restyle in place, a pointer's included, and the
     // answer is nearly always the last: compared as it is found, and a new
@@ -10195,6 +10306,92 @@ export class HtmlViewNode extends Node {
       this._watchedRects.set(el, rect);
     }
     if (changed) report([...this._stops]);
+  }
+
+  /** Each `::scroll-marker` stand-in's box, as its stops were last made. */
+  private _markerBoxes = new WeakMap<Element, Box>();
+
+  /**
+   * A stop for each `::scroll-marker` of a tree (CSS Overflow 5, 3.1.4), by
+   * its stand-in (`markerStandIn`): Tab reaches every marker of a group in
+   * `links` mode, and in `tabs` mode only the active one, or the first where
+   * none is, the rest focusable by the arrow keys alone. That one stands
+   * just before its slide, the scope it owns, so Tab goes from it into the
+   * slide, and the slides not active are passed over (`passed`). And one
+   * for each `::scroll-button()` that is enabled (4, 7): a disabled one
+   * takes no focus.
+   */
+  private _markerStops(tree: BoxTree): {
+    stops: { stop: FocusStop; box: Box }[];
+    passed: Element[];
+  } {
+    const stops: { stop: FocusStop; box: Box }[] = [];
+    const passed: Element[] = [];
+    for (const { scroller, markers } of scrollMarkerGroupBoxes(tree.root)) {
+      const scrollerBox = this._boxOf(tree, scroller);
+      const [side, mode] = (
+        scrollerBox?.style.passive['scroll-marker-group'] ?? ''
+      ).split(' ');
+      const after = side !== 'before';
+      const tabs = mode === 'tabs';
+      const origins = markers.map((m) => GENERATED_FROM.get(m)!);
+      const found = origins.findIndex(
+        (el) => scrollMarkerPseudoState(el) === 'current',
+      );
+      const current = found < 0 ? 0 : found;
+      markers.forEach((box, index) => {
+        const origin = origins[index];
+        const active = index === current;
+        if (tabs && !active) passed.push(origin);
+        const standIn = markerStandIn({
+          kind: 'marker',
+          origin,
+          scroller,
+          after,
+          index,
+          tabs,
+          beside: tabs && active ? origin : null,
+        });
+        this._markerBoxes.set(standIn, box);
+        stops.push({
+          box,
+          stop: { element: standIn, tabbable: !tabs || active, widget: false },
+        });
+      });
+    }
+    if (tree.scrollButtons) {
+      const walk = (box: Box): void => {
+        let index = 0;
+        for (const child of box.children) {
+          if (child.pseudo === 'scroll-button') {
+            const scroller = GENERATED_FROM.get(child);
+            const direction = SCROLL_BUTTON_OF.get(child);
+            if (
+              scroller &&
+              direction &&
+              scrollButtonEnabled(scroller, direction)
+            ) {
+              const standIn = markerStandIn({
+                kind: 'button',
+                origin: scroller,
+                scroller,
+                after: false,
+                index: index++,
+                tabs: false,
+                direction,
+              });
+              this._markerBoxes.set(standIn, child);
+              stops.push({
+                box: child,
+                stop: { element: standIn, tabbable: true, widget: false },
+              });
+            }
+          } else walk(child);
+        }
+      };
+      walk(tree.root);
+    }
+    return { stops, passed };
   }
 
   /** The elements whose widgets are mounted, as last reported. */
@@ -10298,7 +10495,8 @@ export class HtmlViewNode extends Node {
       this._languageMoved(next, prev) ||
       // a page's `prefers-reduced-motion` rules hold or fail now, as its
       // `prefers-color-scheme` rules do when the palette changes
-      (next.reducedMotion ?? false) !== (prev.reducedMotion ?? false)
+      (next.reducedMotion ?? false) !== (prev.reducedMotion ?? false) ||
+      !sameDisplay(next.foldingScreen, prev.foldingScreen)
     ) {
       this._invalidate(Stale.Style);
     } else if ((next.animate ?? true) !== (prev.animate ?? true)) {
@@ -11490,6 +11688,7 @@ export class HtmlViewNode extends Node {
       fonts: () => this._fonts(),
       cascade: () => this._cascade,
       styleOf: (element) => this._styleOf(element),
+      styled: () => this._prepareBoxes(this.abs.width || 1),
       webFonts: this._webFonts,
     });
     return this._canvasText;
@@ -11550,7 +11749,10 @@ export class HtmlViewNode extends Node {
     this._settle();
     const tree = this._tree;
     if (!tree) return null;
-    return accessibleElement(element, this._accessibilitySeams(tree));
+    return asTabPanel(
+      element,
+      accessibleElement(element, this._accessibilitySeams(tree)),
+    );
   }
 
   /** `accessibility` of the document as it was last built, which a render
@@ -11560,10 +11762,17 @@ export class HtmlViewNode extends Node {
   accessibleNow(element: Element): AccessibleElement | null {
     const tree = this._tree;
     if (!tree) return null;
+    // a `::scroll-marker` is a link in `links` mode and a tab in `tabs`
+    // mode (CSS Overflow 5, 3.1.4), named by nothing yet
+    const marker = markerPlace(element);
+    if (marker) return { role: marker.tabs ? 'tab' : 'link', name: '' };
     const at = treeGeneration();
     const kept = this._told.get(element);
     if (kept && kept.tree === tree && kept.at === at) return kept.told;
-    const told = accessibleElement(element, this._accessibilitySeams(tree));
+    const told = asTabPanel(
+      element,
+      accessibleElement(element, this._accessibilitySeams(tree)),
+    );
     this._told.set(element, { tree, at, told });
     return told;
   }
@@ -11701,6 +11910,10 @@ export class HtmlViewNode extends Node {
    * scripting. A page's media query lists are asked again where it moves
    * (HTML's "evaluate media queries and report changes"), and only there.
    */
+  /** The players over the document (`useVideos`), which a video's picture
+   *  is taken from for a Picture-in-Picture window and given back to. */
+  pictures: Pick<Videos, 'pictureOf' | 'release'> | null = null;
+
   mediaEnvironment(): string {
     const props = this._props();
     const width = this.abs.width || this._cascade?.viewportWidth || 1;
@@ -11711,7 +11924,23 @@ export class HtmlViewNode extends Node {
       preferredSchemeOf(props.look),
       props.reducedMotion ?? false,
       props.scripting ?? false,
+      displayKey(this.displayShape()),
     ].join(' ');
+  }
+
+  /** The display's shape over the viewport as it is now (`HtmlDisplay`):
+   *  its posture and the viewport's segments, in CSS pixels. Null for a
+   *  flat screen of one piece, where `<Html foldingScreen>` says nothing. */
+  displayShape(): DisplayShape | null {
+    const display = this._props().foldingScreen;
+    if (!display) return null;
+    const s = this._scale;
+    const width = this.abs.width || this._cascade?.viewportWidth || 1;
+    return displayShape(
+      display,
+      Math.max(1, Math.floor(width)) / s,
+      this._viewportHeight() / s,
+    );
   }
 
   /** Whether media conditions hold, as the document's `@media` rules are
@@ -11728,6 +11957,8 @@ export class HtmlViewNode extends Node {
       s,
       props.reducedMotion ?? false,
       props.scripting ?? false,
+      null,
+      this.displayShape(),
     );
   }
 
@@ -13267,12 +13498,19 @@ export class HtmlViewNode extends Node {
       if (!back) return null;
       [px, py] = mapPoint(back, px, py);
     }
-    const fragments = this._fragmentsOf(tree, box);
-    const corner = fragments?.first ?? box;
-    const inline = box.kind === 'inline' || box.kind === 'text';
+    // an inline box has no corner of its own: from its containing block's,
+    // less its own borders, as Chromium and WebKit measure it (WPT's
+    // shadow-dom/MouseEvent-prototype-offsetX-offsetY)
+    let corner: Box = box;
+    while (
+      (corner.kind === 'inline' || corner.kind === 'text') &&
+      corner.parent
+    ) {
+      corner = corner.parent;
+    }
     return [
-      (px - corner.x - (inline ? 0 : box.borderLeft)) / s,
-      (py - corner.y - (inline ? 0 : box.borderTop)) / s,
+      (px - corner.x - box.borderLeft) / s,
+      (py - corner.y - box.borderTop) / s,
     ];
   }
 
@@ -13812,6 +14050,36 @@ export class HtmlViewNode extends Node {
       return false;
     }
     if (element && element !== was.element) this._start = element;
+    // a `::scroll-marker`'s focus is the marker's (CSS Overflow 5, 7.2),
+    // told of its element as its other states are
+    // — and a scroll button's the button's, and while a marker has it its
+    // group is `:focus-within`, each told of its scroller
+    const markerChanges: HtmlChange[] = [];
+    const tellFocus = (place: MarkerPlace, on: boolean | null): void => {
+      if (place.kind === 'button') {
+        if (setScrollButtonFocus(place.scroller, place.direction!, on)) {
+          markerChanges.push({
+            type: 'attributes',
+            target: place.scroller,
+            attributeName: '-rx-scroll-buttons',
+          });
+        }
+        return;
+      }
+      if (setScrollMarkerFocus(place.origin, on)) {
+        markerChanges.push(markerChange(place.origin));
+      }
+      if (setScrollMarkerGroupFocus(place.scroller, on !== null)) {
+        markerChanges.push(markerChange(place.scroller));
+      }
+    };
+    const wasMarker = markerPlace(was.element);
+    const nowMarker = markerPlace(element);
+    if (wasMarker) tellFocus(wasMarker, null);
+    if (nowMarker) tellFocus(nowMarker, visible);
+    if (markerChanges.length) {
+      void Promise.resolve().then(() => this.touchDocument(markerChanges));
+    }
     // and every element around it in the flat tree (Selectors 4, 9.5), up
     // to one in the top layer
     const within = new Set<Element>();
@@ -14685,7 +14953,7 @@ export class HtmlViewNode extends Node {
       // one a later build keeps for it (`KeptStyles`).
       this._stylesMoved();
       for (const [el, style] of changed) {
-        tree.styles.set(el, { style, inFlex: tree.styles.get(el)!.inFlex });
+        tree.styles.set(el, { ...tree.styles.get(el)!, style });
       }
       // and one a drag's layout set aside is owed its build as surely as
       // one beside a box restyled here: a page's handler that changed the
@@ -14797,14 +15065,30 @@ export class HtmlViewNode extends Node {
         // placed against. Kept, a progress bar painted at each of its
         // frames was placed against where its slide had been, and jumped
         // about as the slide came in.
-        const carried =
+        // And not for a box inside it that draws what it did, where it did:
+        // an anonymous block takes a new style from its element's at each
+        // of the element's frames, field for field the same, and each frame
+        // of chrome.dev's hero painted every decal's raster again for it.
+        const own =
           (box.el ?? GENERATED_FROM.get(box)) === around.el &&
-          (box.pseudo ?? '') === around.pseudo &&
-          carriedChange(was, style);
-        const by = carried ? this._partMoves : this._partGens;
-        let gens = by.get(around.el);
-        if (!gens) by.set(around.el, (gens = {}));
-        gens[around.pseudo] = (gens[around.pseudo] ?? 0) + 1;
+          (box.pseudo ?? '') === around.pseudo;
+        const carried = own
+          ? carriedChange(was, style)
+          : spriteChange(was, style) === SpriteChange.None;
+        this._bumpPart(carried ? this._partMoves : this._partGens, around);
+      }
+      // a part a scroll drives is restyled here, and the layer takes the
+      // matrix of that restyle: kept by the stamp it had, the offer would
+      // hold the last one
+      const driven = box.el ?? GENERATED_FROM.get(box);
+      const which: Pseudo =
+        box.pseudo === 'before' || box.pseudo === 'after' ? box.pseudo : '';
+      if (driven && this._timeline.drivenByScroll(driven, which)) {
+        reoffer = true;
+        this._bumpPart(
+          carriedChange(was, style) ? this._partMoves : this._partGens,
+          { el: driven, pseudo: which },
+        );
       }
       if (
         (box.el && moving.has(box.el) && box.kind !== 'text') ||
@@ -14836,7 +15120,7 @@ export class HtmlViewNode extends Node {
     }
     this._stylesMoved();
     for (const [el, style] of changed) {
-      tree.styles.set(el, { style, inFlex: tree.styles.get(el)!.inFlex });
+      tree.styles.set(el, { ...tree.styles.get(el)!, style });
     }
     for (const ink of redraw()) inks.push(ink);
     // A box that moved moves what is in it, as layout moved it the first
@@ -15038,10 +15322,37 @@ export class HtmlViewNode extends Node {
    * keeps nothing (`_markers`).
    */
   private _markers = new Set<Element>();
+  /** The elements whose `::scroll-marker` was last given a state. */
+  private _pseudoMarkers = new Set<Element>();
+  /** Where the document was when the markers were last worked out: a
+   *  scroll that moved nothing they read leaves them as they were. */
+  private _markersAt = '';
+  /** Each hash link's target, by the href and the tree it was found in. */
+  private readonly _markerTargets = new WeakMap<
+    Element,
+    { href: string; at: number; target: Element | null }
+  >();
   private _noteScrollMarkers(): void {
     const tree = this._tree;
     if (!tree) return;
-    if (!this._cascade?.markerSensitive && !this._markers.size) return;
+    if (
+      !this._cascade?.markerSensitive &&
+      !this._markers.size &&
+      !this._pseudoMarkers.size
+    )
+      return;
+    const viewport = this._viewportInDocument();
+    const at = `${treeGeneration()}:${this._geometry}:${
+      viewport
+        ? `${viewport.x},${viewport.y},${viewport.width},${viewport.height}`
+        : ''
+    }:${this._documentWidth},${this._documentHeight}`;
+    if (
+      at === this._markersAt &&
+      (this._markers.size || this._pseudoMarkers.size)
+    )
+      return;
+    this._markersAt = at;
     const groups = this._cascade?.markerSensitive
       ? scrollTargetGroups(tree.root)
       : [];
@@ -15049,21 +15360,31 @@ export class HtmlViewNode extends Node {
     const document = this._source.document;
     const page = (this._props().baseUrl ?? '').split('#')[0]!;
     const base = this._urls.base ?? page;
+    const generation = treeGeneration();
     const targetOf = (link: Element): Element | null => {
       const href = (link.attribs.href ?? '').trim();
-      const hash = href.indexOf('#');
-      if (hash < 0) return null;
-      if (hash > 0) {
-        // a link to this document by its address, with a fragment
-        const to = base ? resolveUrl(href.slice(0, hash), base) : null;
-        if (!to || to.split('#')[0] !== page) return null;
+      const kept = this._markerTargets.get(link);
+      if (kept && kept.href === href && kept.at === generation) {
+        return kept.target;
       }
-      return indicatedElement(document, href.slice(hash + 1));
+      const hash = href.indexOf('#');
+      let target: Element | null = null;
+      if (hash >= 0) {
+        let ours = true;
+        if (hash > 0) {
+          // a link to this document by its address, with a fragment
+          const to = base ? resolveUrl(href.slice(0, hash), base) : null;
+          ours = !!to && to.split('#')[0] === page;
+        }
+        if (ours) target = indicatedElement(document, href.slice(hash + 1));
+      }
+      this._markerTargets.set(link, { href, at: generation, target });
+      return target;
     };
     const first = this._firstBoxesOf(tree);
     const geometry: MarkerGeometry = {
       boxOf: (el) => first.get(el) ?? null,
-      viewport: this._viewportInDocument(),
+      viewport,
       documentWidth: this._documentWidth,
       documentHeight: this._documentHeight,
     };
@@ -15094,6 +15415,37 @@ export class HtmlViewNode extends Node {
     for (const el of this._markers) if (!states.has(el)) tell(el, null);
     for (const [el, state] of states) tell(el, state);
     this._markers = new Set(states.keys());
+    // a carousel's `::scroll-marker`s, each of whose target is its element
+    // (CSS Overflow 5, 3.1.1), kept apart from a link's state
+    const pseudo = new Map<Element, ScrollMarkerState>();
+    if (this._cascade?.markerSensitive) {
+      for (const group of scrollMarkerGroupsIn(tree.root)) {
+        const markers = group.map((el) => ({ marker: el, target: el }));
+        const active = activeScrollMarker(markers, geometry);
+        if (!active) continue;
+        let seen = false;
+        for (const el of group) {
+          if (el === active) {
+            seen = true;
+            pseudo.set(el, 'current');
+          } else pseudo.set(el, seen ? 'after' : 'before');
+        }
+      }
+    }
+    const tellPseudo = (el: Element, state: ScrollMarkerState | null): void => {
+      if (setScrollMarkerPseudoState(el, state)) {
+        changes.push({
+          type: 'attributes',
+          target: el,
+          attributeName: '-rx-scroll-marker',
+        });
+      }
+    };
+    for (const el of this._pseudoMarkers) {
+      if (!pseudo.has(el)) tellPseudo(el, null);
+    }
+    for (const [el, state] of pseudo) tellPseudo(el, state);
+    this._pseudoMarkers = new Set(pseudo.keys());
     if (changes.length)
       void Promise.resolve().then(() => this.touchDocument(changes));
   }
@@ -15414,12 +15766,8 @@ export class HtmlViewNode extends Node {
       (x < overX - 0.5 ? RIGHT_EDGE : 0);
     if (scrolls(style)) {
       const st = scrollStateOf(box);
-      scrollable = edges(
-        st.x,
-        st.y,
-        st.width - st.clientWidth,
-        st.height - st.clientHeight,
-      );
+      // a single-axis scroll container's clipped axis scrolls nowhere
+      scrollable = edges(st.x, st.y, maxScroll(st, 'x'), maxScroll(st, 'y'));
     } else if (box === this._tree?.root || !flatParentOf(el)) {
       // the root, which the pane the document is in scrolls
       const viewport = this._viewportInDocument();
@@ -15816,6 +16164,8 @@ export class HtmlViewNode extends Node {
   private _boxOf(tree: BoxTree, element: Element): Box | null {
     const found = CANDIDATES.get(tree)?.byElement.get(element);
     if (found) return found;
+    // a `::scroll-marker`'s stand-in is its marker's box
+    if (markerPlace(element)) return this._markerBoxes.get(element) ?? null;
     const first = this._firstBoxesOf(tree).get(element);
     if (!first) return null;
     return heldBack(tree, first) ? boxFor(tree.root, element) : first;
@@ -15965,13 +16315,33 @@ export class HtmlViewNode extends Node {
       width: Math.ceil(r.width) + 1,
       height: Math.ceil(r.height) + 1,
     });
-    if (inks.length > 6) {
-      let all = inks[0];
-      for (const r of inks) all = unionRect(all, r);
-      this.invalidate(false, place(all), reason);
+    // what of each is on the window: a restyle of a box the pane has
+    // scrolled past is no claim of the whole document, which a scroll
+    // blit's ledger takes as a repaint of the window
+    const window = this.root?.abs;
+    const shown =
+      window && window.height > 0
+        ? {
+            x: window.x,
+            y: window.y,
+            width: window.width,
+            height: window.height,
+          }
+        : null;
+    const clipped: Rect[] = [];
+    for (const r of inks) {
+      const placed = place(r);
+      const cut = shown ? rectWithin(placed, shown) : placed;
+      if (cut) clipped.push(cut);
+    }
+    if (!clipped.length) return;
+    if (clipped.length > 6) {
+      let all = clipped[0];
+      for (const r of clipped) all = unionRect(all, r);
+      this.invalidate(false, all, reason);
       return;
     }
-    for (const r of inks) this.invalidate(false, place(r), reason);
+    for (const r of clipped) this.invalidate(false, r, reason);
   }
 
   /**
@@ -17087,13 +17457,28 @@ export class HtmlViewNode extends Node {
     notDue = true,
   ): {
     reach: Set<Element>;
+    /** Of those, the elements whose own animations run, and what they
+     *  hand on to by `inherit` (`INHERITS_EXPLICITLY`): `reach` less what
+     *  is in it only for inheriting what one of them animates. */
+    own: Set<Element>;
     generated: boolean;
     markers: Set<Element>;
   } {
     const reach = new Set<Element>();
+    const own = new Set<Element>();
     const markers = new Set<Element>();
     let generated = false;
-    if (!this._animating()) return { reach, generated, markers };
+    if (!this._animating()) return { reach, own, generated, markers };
+    // what a frame tells the page comes of its frames, so where a page
+    // hears CSS events nothing out of the viewport is skipped, as nothing
+    // that draws nothing is (`_drawsNothing`)
+    // — nor in a tree with a vertical writing mode's frame, whose boxes'
+    // ink is in the frame's axes and not the page's (`onPage`)
+    const shown =
+      this._props().cssEventsHeard?.() || tree.vertical
+        ? null
+        : this._viewportInDocument();
+    const first = shown ? this._firstBoxesOf(tree) : null;
     for (const {
       el,
       inherits,
@@ -17120,7 +17505,30 @@ export class HtmlViewNode extends Node {
       }
       if (!notDue && !this._timeline.due(element)) continue;
       if (targets.includes('marker')) markers.add(element);
+      // one whose ink is out of the viewport and that hands nothing on
+      // changes nothing anyone sees: a hero scrolled past is restyled
+      // again when a scroll brings it back (`restyleScrolled`). Out, and
+      // not only sharing no area with it: a box of no height in view,
+      // an empty `<div>`, has ink of no area, and taken for one out of
+      // it, no frame sampled it and a transition it ran never ended
+      if (shown && !inherits && first) {
+        const box = first.get(element);
+        if (
+          box &&
+          box.boundsX !== Infinity &&
+          !drawnAtViewport(box) &&
+          (box.boundsX > shown.x + shown.width ||
+            box.boundsX + box.boundsWidth < shown.x ||
+            box.boundsY > shown.y + shown.height ||
+            box.boundsY + box.boundsHeight < shown.y)
+        ) {
+          this._unsampled.add(element);
+          continue;
+        }
+      }
+      this._unsampled.delete(element);
       generated ||= pseudo;
+      own.add(element);
       // and, where what changes is not inherited, the children that take
       // a property of theirs as `inherit` (`INHERITS_EXPLICITLY`), down
       // the chain of them
@@ -17131,11 +17539,12 @@ export class HtmlViewNode extends Node {
         reach.add(at);
         for (const child of at.children) {
           if (!isElement(child)) continue;
+          if (INHERITS_EXPLICITLY.has(child)) own.add(child);
           if (inherits || INHERITS_EXPLICITLY.has(child)) stack.push(child);
         }
       }
     }
-    return { reach, generated, markers };
+    return { reach, own, generated, markers };
   }
 
   /** The elements a build that keeps styles styles again, and every one an
@@ -17174,13 +17583,27 @@ export class HtmlViewNode extends Node {
     // and the placed values' (`_anchoredTimeline`), whose frames are layouts
     const nextOf = (at: number | null, or: number | null) =>
       at === null ? or : or === null ? at : Math.min(at, or);
-    const next =
+    let next =
       this._animating() && !this._cheap
         ? nextOf(
             this._timeline.nextFrame(this._skipLifted),
             this._anchoredTimeline.nextFrame(),
           )
         : null;
+    // and one waiting for a paint that is not coming starts anyway, at a
+    // frame armed for it (`_makeFrame`): a transition in its delay has no
+    // frame of its own before its start, and stayed pending, which a page
+    // reads as `pending` (CSS Transitions 2, 6.1)
+    const waits = this._timeline.pendingSince;
+    if (
+      waits < Infinity &&
+      this._animating() &&
+      !this._cheap &&
+      !this._suppressed() &&
+      this._timeline.transitPending()
+    ) {
+      next = nextOf(next, waits + PAINT_WAIT_MS);
+    }
     if (next === null) {
       this._disarmFrame();
       return;
@@ -17418,10 +17841,19 @@ export class HtmlViewNode extends Node {
     const tree = this._tree;
     const cascade = this._cascade;
     if (!tree || !cascade) return null;
+    // the sticky boxes the viewport holds, where the pane has scrolled the
+    // document to: the presenter asks before the paint that places them,
+    // and a part offered from where the last step left one was a step of
+    // the scroll off, then put back, a jump at every step
+    this._placeAgainstPane();
     const live = animating ? this._timeline.live() : [];
     const tilted = this._tiltedBoxes(tree);
     const layered = this._layeredBoxes(tree);
-    if (!live.length && !tilted.length && !layered.length) return null;
+    // and what a scroll drives, which `live` has only right after a step
+    const driven = animating ? this._timeline.scrollDriven() : [];
+    if (!live.length && !driven.length && !tilted.length && !layered.length) {
+      return null;
+    }
     const now = animationClock.now();
     // the pane that scrolls the element, whose viewport a box fixed to it
     // is drawn at
@@ -17465,6 +17897,29 @@ export class HtmlViewNode extends Node {
     // and the boxes whose animations no layer carries, for a part of their
     // own inside a part around them (`clockedLiftOf`)
     const clocked: Box[] = [];
+    // whether a box is in the viewport, or near enough to it to be drawn:
+    // one scrolled out of it is drawn by nobody, and a layer of it is a
+    // raster kept for nothing
+    const seen = (box: Box): boolean => {
+      if (!viewport || drawnAtViewport(box) || box.boundsX === Infinity) {
+        return true;
+      }
+      const shown = {
+        x: viewport.x - this.abs.x,
+        y: viewport.y - this.abs.y,
+        width: viewport.width,
+        height: viewport.height,
+      };
+      const ink = {
+        x: box.boundsX,
+        y: box.boundsY,
+        width: box.boundsWidth,
+        height: box.boundsHeight,
+      };
+      return rectWithin(ink, shown) !== null;
+    };
+    // a few at most: each is a raster to keep
+    let scrolled = MAX_SCROLLED_PARTS;
     for (const { el, targets } of live) {
       const element = el as Element;
       for (const name of targets) {
@@ -17487,15 +17942,60 @@ export class HtmlViewNode extends Node {
         const box = name
           ? host.pseudoBox(element, name)
           : host.boxes.get(element);
-        if (box) clocked.push(box);
+        if (!box) continue;
+        // one a scroll drives is asked about below, live this frame or not
+        if (!this._timeline.drivenByScroll(element, name)) clocked.push(box);
+      }
+    }
+    // each box a scroll drives in the plane, setting only what a layer
+    // carries: on a layer, its frames claim nothing (`scrollLiftOf`). All
+    // of them, whatever this frame restyles: `live` has one only in the
+    // frame after a step of the scroll, and one given back between steps
+    // was lifted again at the next, a flash of the bitmap each time.
+    for (const { el, pseudo } of driven) {
+      if (scrolled === 0) break;
+      if (pseudo !== '' && pseudo !== 'before' && pseudo !== 'after') continue;
+      const element = el as Element;
+      const which = pseudo as Pseudo;
+      const box = which
+        ? host.pseudoBox(element, which)
+        : host.boxes.get(element);
+      if (!box || !seen(box)) continue;
+      const scroll = scrollLiftOf(host, box, true);
+      if (scroll) {
+        lifts.push(scroll);
+        scrolled -= 1;
+      } else if (live.some((l) => l.el === el && l.targets.includes(pseudo))) {
+        clocked.push(box);
       }
     }
     // and each box turned out of the plane and seen in a perspective that
     // no animation of its own is moving: still, and drawn by the render
     // server through its whole matrix (`stillLiftOf`)
     for (const box of tilted) {
-      const lift = stillLiftOf(host, box);
+      if (!seen(box)) continue;
+      // one a scroll drives first: still between two steps of the scroll,
+      // it would be a part of another kind at every other frame
+      const lift = scrollLiftOf(host, box) ?? stillLiftOf(host, box);
       if (lift) lifts.push(lift);
+    }
+    // and each sticky box the viewport holds with a part in it: a layer of
+    // what the viewport shows of it, which stays where the viewport is
+    // while the pane scrolls the document under it, with the parts in it
+    // in its layer (`heldLiftOf`). The scroll blit then copies what is
+    // under it, where the box pinned the whole of it to be repainted at
+    // every step (`viewportFixedRects`): chrome.dev's hero stage is held
+    // over the whole viewport.
+    if (viewport && lifts.length) {
+      for (const box of VIEWPORT_STICKY.get(tree) ?? NO_BOXES) {
+        const stuck = STUCK.get(box);
+        if (!stuck || !(stuck[0] || stuck[1])) continue;
+        if (!lifts.some((l) => holds(box, l.box))) continue;
+        const shown = this._heldBound(box, viewport);
+        if (!shown) continue;
+        const lift = heldLiftOf(host, box, shown);
+        if (lift) lifts.push(lift);
+      }
     }
     // and each canvas whose frames are in a layer surface, which shows
     // them as they are (`layered`)
@@ -17525,12 +18025,23 @@ export class HtmlViewNode extends Node {
       for (let at = lift.box.parent; at && !parent; at = at.parent) {
         parent = madeBoxes.get(at) ?? null;
       }
+      // and what of a held box it holds, from the box's corner: the same
+      // while the box is held, and another raster where it is let go
+      const bound = lift.bound
+        ? `#${lift.bound.x - lift.box.x},${lift.bound.y - lift.box.y},` +
+          `${lift.bound.width}x${lift.bound.height}`
+        : '';
       const own =
-        `${lift.id}:${this._partGens.get(element)?.[pseudo] ?? 0}` +
+        `${lift.id}${bound}:${this._partGens.get(element)?.[pseudo] ?? 0}` +
         (parent ? `|${parent.key}` : '');
       const moves = this._partMoves.get(element)?.[pseudo] ?? 0;
+      // and where its box is now: a sticky box the pane's scroll holds
+      // moves with no build and no restyle, and a part kept from where it
+      // was put chrome.dev's header's layer five steps of a scroll above
+      // the header. Made again, its raster is kept (`version`).
+      const at = lift.box;
       const stamped =
-        `${stamp}|${own}~${moves}` +
+        `${stamp}|${own}~${moves}@${at.x},${at.y}` +
         (parent ? `:${serialOf(parent.part)}` : '');
       let offers = this._spriteOffers.get(element);
       if (!offers) this._spriteOffers.set(element, (offers = {}));
@@ -17605,6 +18116,82 @@ export class HtmlViewNode extends Node {
       const lift = clockedLiftOf(host, box);
       if (lift && make(lift)) clocks -= 1;
     }
+    // A part a scroll drives in the plane, and one made of what is over
+    // it, is cut to the pane that shows it and to the side of what an
+    // opaque band of a box painted after it hides — the site header — and
+    // to nothing else: a box's bounds say nothing of where it is opaque,
+    // and cut by them, chrome.dev's red star went missing. Left reaching
+    // past the pane over its scrollbar, the presenter turned such a part
+    // down, gave back the parts under it, and asked for another frame to
+    // decide the same again: a thousand frames in ten seconds. And cut
+    // here, before what covers a part is made a part of its own, the
+    // header stays in the bitmap rather than going on a layer of its own
+    // the presenter turns down for the same scrollbar.
+    const uncut: {
+      part: Part;
+      clip: Rect | null;
+      clipRadius: number;
+      over: Rect;
+      extent: Rect;
+      fixedOver?: Rect | null;
+    }[] = [];
+    const keep = (part: Part): void => {
+      uncut.push({
+        part,
+        clip: part.clip,
+        clipRadius: part.clipRadius,
+        over: part.over,
+        extent: part.extent,
+        fixedOver: part.fixedOver,
+      });
+    };
+    const flatCut = (entry: Made): void => {
+      if (!viewport || entry.parent) return;
+      if (entry.part.transform.length === 16) return;
+      const id = entry.lift.id;
+      if (id !== 'scroll' && id !== 'still' && id !== 'held') return;
+      keep(entry.part);
+      if (entry.part.atViewport) {
+        this._cutToViewport(entry.part, viewport);
+        return;
+      }
+      this._cutTiltedPart(
+        entry.part,
+        {
+          x: viewport.x - this.abs.x,
+          y: viewport.y - this.abs.y,
+          width: viewport.width,
+          height: viewport.height,
+        },
+        true,
+      );
+      // and the parts in a held one's layer by what cuts it: they show
+      // nowhere it does not, and the header over it covers none of them
+      const cut = entry.part.clip;
+      if (id !== 'held' || !cut) return;
+      // a kid's space is the document's less its parent's translation
+      const [tx, ty] = entry.part.translation;
+      const inKid = {
+        x: cut.x - tx,
+        y: cut.y - ty,
+        width: cut.width,
+        height: cut.height,
+      };
+      for (const kid of entry.kids) {
+        const was = kid.part.clip ?? kid.part.extent;
+        const clip = rectWithin(was, inKid);
+        if (clip && sameRect(clip, was)) continue;
+        keep(kid.part);
+        kid.part.clip = clip ?? { ...inKid, width: 0, height: 0 };
+        kid.part.clipRadius = 0;
+        kid.part.over = rectWithin(kid.part.over, cut) ?? {
+          ...cut,
+          width: 0,
+          height: 0,
+        };
+      }
+    };
+    for (const entry of made) flatCut(entry);
     // What the document paints over a part turned out of the plane, made a
     // part of its own where it can be one, so that its layer stands over
     // the other's as it is painted over it (`overLiftOf`) — or the other
@@ -17613,11 +18200,19 @@ export class HtmlViewNode extends Node {
     // sidebar. A browser gives a box a layer for the same reason. Only what
     // is over such a part, all of it or none, and no more than a few in
     // all: a layer is a raster to keep. A part in the plane the document
-    // draws as cheaply as anything over it, and is left to it.
+    // draws as cheaply as anything over it, and is left to it — but for
+    // one a scroll drives, whose every frame the document would repaint:
+    // chrome.dev's narrative comes up over its hero's pictures.
     let room = MAX_OVER_PARTS;
     for (const entry of made.slice()) {
       if (entry.parent || room === 0) continue;
-      if (entry.part.transform.length !== 16) continue;
+      if (
+        entry.part.transform.length !== 16 &&
+        entry.lift.id !== 'scroll' &&
+        entry.lift.id !== 'held'
+      ) {
+        continue;
+      }
       const over = coverersAfter(
         entry.lift.box,
         entry.part.over,
@@ -17644,8 +18239,45 @@ export class HtmlViewNode extends Node {
       }
       if (!covers.length || covers.length > room) continue;
       for (const lift of covers) {
-        if (!make(lift)) break;
+        const over = make(lift);
+        if (!over) break;
+        flatCut(over);
         room -= 1;
+      }
+    }
+    // A part out of the plane is cut to the pane that shows it, and to the
+    // side of a sticky header painted over it: the header is as wide as the
+    // pane and meets its scrollbar, which a part keeps clear of, so the
+    // presenter turns the header down and with it every earlier part the
+    // header overlaps. Cut to below the header, the card's layer and the
+    // header in the bitmap do not meet, and the card stays on its layer.
+    // chrome.dev's teaser cards were drawn a tile at a time for as long as
+    // they passed under the site header.
+    if (viewport) {
+      const shown = {
+        x: viewport.x - this.abs.x,
+        y: viewport.y - this.abs.y,
+        width: viewport.width,
+        height: viewport.height,
+      };
+      // a part a scroll drives is a layer over this one, which the
+      // presenter takes, cut to the pane: cut by them, chrome.dev's tilted
+      // "wrapped" banner was cut beside each picture over it, to nothing.
+      // What else covers it is cut by, the header among them, whose layer
+      // the presenter turns down where it meets the pane's scrollbar.
+      const layers = new Set(
+        made.filter((m) => m.lift.id === 'scroll').map((m) => m.lift.box),
+      );
+      for (const entry of made) {
+        if (
+          entry.parent ||
+          entry.part.atViewport ||
+          entry.part.transform.length !== 16
+        ) {
+          continue;
+        }
+        keep(entry.part);
+        this._cutTiltedPart(entry.part, shown, false, layers);
       }
     }
     // What the document paints after a part, asked from the last painted
@@ -17681,19 +18313,25 @@ export class HtmlViewNode extends Node {
     kept.reverse();
     let options: PaintOptions | null = null;
     let out: (DocumentSprite | DocumentShadowSprite)[] | null = null;
+    let cornerNow: { x: number; y: number } | null = null;
     // each top part in the order it is painted, and the parts inside it
     // after it — a parent ahead of what is in its layer
     const offer = (entry: Made): void => {
       const { lift, key, part, parent } = entry;
-      if (parent && coveredAfter(tree, part, above)) return;
       this._offered.set(key, {
         el: lift.el,
         pseudo: lift.pseudo,
         clocked: lift.clocked,
       });
       const painted = (options ??= this._paintOptions(range, null));
-      // from the viewport's corner, for one the document draws there
-      const origin = part.atViewport && viewport ? viewport : this.abs;
+      // from the viewport's corner, for one the document draws there, and
+      // from the element's for the offsets the pane has now: asked between
+      // a scroll and the pass that moves `abs`, a held box's layer was a
+      // step of the scroll off, then put back
+      const origin =
+        part.atViewport && viewport
+          ? viewport
+          : (cornerNow ??= this._scrolledOrigin());
       const sprite = describe(
         part,
         key,
@@ -17722,7 +18360,22 @@ export class HtmlViewNode extends Node {
         delete (sprite as { animations?: unknown }).animations;
       }
       (out ??= []).push(sprite);
-      for (const kid of entry.kids) offer(kid);
+      // the parts in its layer, asked as the top ones are, from the last
+      // painted to the first: one is a layer over those painted before it.
+      // Asked in the order they were made, a picture of chrome.dev's hero
+      // stage painted under another kept neither on a layer.
+      const kids = entry.kids
+        .map((kid) => ({ kid, order: paintOrderOf(kid.lift.box) }))
+        .sort((a, b) =>
+          a.order && b.order ? byPaintOrder(b.order, a.order) : 0,
+        );
+      const keptKids: Made[] = [];
+      for (const { kid } of kids) {
+        if (coveredAfter(tree, kid.part, above)) continue;
+        above.add(kid.lift.box);
+        keptKids.push(kid);
+      }
+      for (let i = keptKids.length - 1; i >= 0; i -= 1) offer(keptKids[i]);
     };
     for (const top of kept) {
       if (top.made) {
@@ -17732,8 +18385,21 @@ export class HtmlViewNode extends Node {
       const { part, key } = top.shadow!;
       this._offeredShadows.set(key, part.lift.el);
       (out ??= []).push(
-        describeShadows(part, key, this.abs.x, this.abs.y, now),
+        describeShadows(
+          part,
+          key,
+          (cornerNow ??= this._scrolledOrigin()).x,
+          cornerNow.y,
+          now,
+        ),
       );
+    }
+    for (const was of uncut) {
+      was.part.clip = was.clip;
+      was.part.clipRadius = was.clipRadius;
+      was.part.over = was.over;
+      was.part.extent = was.extent;
+      if (was.fixedOver !== undefined) was.part.fixedOver = was.fixedOver;
     }
     return out;
   }
@@ -17821,8 +18487,10 @@ export class HtmlViewNode extends Node {
     this._lifted = next;
     this._liftedTargets = new Map();
     for (const { el, pseudo, clocked } of next.values()) {
-      // a clocked part's animation stays on the document's clock
-      if (clocked) continue;
+      // a clocked part's animation stays on the document's clock, and so
+      // does one a scroll drives: its time is the scroll's, which no
+      // layer has
+      if (clocked || this._timeline.drivenByScroll(el, pseudo)) continue;
       let lifted = this._liftedTargets.get(el);
       if (!lifted) this._liftedTargets.set(el, (lifted = new Set()));
       lifted.add(pseudo);
@@ -17910,6 +18578,133 @@ export class HtmlViewNode extends Node {
     } finally {
       this._followingLifted = false;
     }
+  }
+
+  /** A part drawn at the viewport cut to the pane that shows it, in the
+   *  part's own coordinates, which are laid out from the viewport's
+   *  corner (`Part.atViewport`): what reaches past the pane is over its
+   *  scrollbar, which the presenter keeps a layer clear of. */
+  /**
+   * What the viewport shows of a sticky box it holds, in the document's
+   * coordinates, in whole device pixels from the box's corner: the same
+   * while the box is held, so the layer of it keeps its raster as the pane
+   * scrolls (`heldLiftOf`). Null where none of it shows.
+   */
+  private _heldBound(box: Box, viewport: Rect): Rect | null {
+    const ink = {
+      x: box.boundsX,
+      y: box.boundsY,
+      width: box.boundsWidth,
+      height: box.boundsHeight,
+    };
+    const shown = rectWithin(ink, {
+      x: viewport.x - this.abs.x,
+      y: viewport.y - this.abs.y,
+      width: viewport.width,
+      height: viewport.height,
+    });
+    if (!shown) return null;
+    const x = box.x + Math.floor(shown.x - box.x);
+    const y = box.y + Math.floor(shown.y - box.y);
+    return {
+      x,
+      y,
+      width: Math.ceil(shown.x + shown.width - x),
+      height: Math.ceil(shown.y + shown.height - y),
+    };
+  }
+
+  private _cutToViewport(part: Part, viewport: Rect): void {
+    const pane = { x: 0, y: 0, width: viewport.width, height: viewport.height };
+    const clip = rectWithin(part.clip ?? part.extent, pane) ?? {
+      ...pane,
+      width: 0,
+      height: 0,
+    };
+    part.clip = clip;
+    part.clipRadius = 0;
+    part.extent = rectWithin(part.extent, clip) ?? clip;
+    if (part.fixedOver) part.fixedOver = part.extent;
+  }
+
+  /** Cut a part out of the plane to `shown`, the pane in the document's
+   *  coordinates, and to the largest rectangle of that which no later
+   *  coverer meets where the coverer takes an edge of it — or, `flat`, a
+   *  part in the plane, to what is left of it beside an opaque band of a
+   *  coverer (`bandCut`). Not by `layers`, which are layers over it. */
+  private _cutTiltedPart(
+    part: Part,
+    shown: Rect,
+    flat = false,
+    layers: ReadonlySet<Box> | null = null,
+  ): void {
+    // `clip` and `extent` are in the space of the part's translation;
+    // `over` is in the document's. The pane and the coverers are asked
+    // in the document's.
+    const ox = part.over.x - part.extent.x;
+    const oy = part.over.y - part.extent.y;
+    const toDoc = (r: Rect): Rect => ({
+      x: r.x + ox,
+      y: r.y + oy,
+      width: r.width,
+      height: r.height,
+    });
+    const fromDoc = (r: Rect): Rect => ({
+      x: r.x - ox,
+      y: r.y - oy,
+      width: r.width,
+      height: r.height,
+    });
+    const start = part.clip
+      ? rectWithin(toDoc(part.clip), shown)
+      : rectWithin(part.over, shown);
+    if (!start) {
+      const empty = { x: shown.x, y: shown.y, width: 0, height: 0 };
+      part.clip = fromDoc(empty);
+      part.clipRadius = 0;
+      part.over = empty;
+      part.extent = fromDoc(empty);
+      return;
+    }
+    let clip = start;
+    for (let n = 0; n < 4; n += 1) {
+      const over = coverersAfter(part.lift.box, clip, part.fixedOver, layers);
+      if (!over?.length) break;
+      let cut = false;
+      for (const box of over) {
+        if (flat) {
+          // only what an opaque fill of it hides, and only a band of it
+          // across the part (`bandCut`): what a cut leaves out has to be
+          // what the cover hides, or it is a hole nobody paints
+          for (const filled of opaqueWithin(box, clip)) {
+            const next = bandCut(clip, filled);
+            if (!next || sameRect(next, clip)) continue;
+            clip = next;
+            cut = true;
+          }
+          continue;
+        }
+        const ink = this._inkOf(box, true);
+        // the presenter pads a part's reach out to whole pixels and two
+        // device pixels past that for antialiasing, so a clip that only
+        // meets the header at an edge still overlaps it there
+        const padded = ink && {
+          x: ink.x - 4,
+          y: ink.y - 4,
+          width: ink.width + 8,
+          height: ink.height + 8,
+        };
+        const next = padded && cutAway(clip, padded);
+        if (!next || sameRect(next, clip)) continue;
+        clip = next;
+        cut = true;
+      }
+      if (!cut) break;
+    }
+    part.clip = fromDoc(clip);
+    part.clipRadius = 0;
+    part.over = clip;
+    part.extent = rectWithin(part.extent, fromDoc(clip)) ?? fromDoc(clip);
   }
 
   /** The boxes `tree` turns out of the plane, an element's or a
@@ -18004,6 +18799,55 @@ export class HtmlViewNode extends Node {
     return boxes;
   }
 
+  /** One more generation of a part's, in `by`: `_partGens` paints its
+   *  raster again, `_partMoves` only makes it again where it is now. */
+  private _bumpPart(
+    by: WeakMap<Element, Partial<Record<Pseudo, number>>>,
+    target: SpriteTarget,
+  ): void {
+    let gens = by.get(target.el);
+    if (!gens) by.set(target.el, (gens = {}));
+    gens[target.pseudo] = (gens[target.pseudo] ?? 0) + 1;
+  }
+
+  /**
+   * The lifted parts what the pane's scroll moved (`_placeAgainstPane`)
+   * reaches: a part in a sticky box that moved is made again where it is
+   * now, its raster kept, and the part a moved box is in paints its raster
+   * again. What lies over what is asked again at every offer. It had been
+   * every part's raster painted again: chrome.dev's hero is a sticky stage
+   * of a dozen layers, held at every step of a scroll, and every step
+   * painted all of them.
+   */
+  private _partsMovedWith(moved: readonly Box[]): void {
+    const tree = this._tree;
+    if (!tree || !moved.length) return;
+    const first = this._firstBoxesOf(tree);
+    let any = false;
+    for (const target of new Set([
+      ...this._lifted.values(),
+      ...this._offered.values(),
+    ])) {
+      const box = target.pseudo
+        ? this._pseudoBoxOf(tree, target.el, target.pseudo)
+        : first.get(target.el);
+      if (!box) continue;
+      for (const m of moved) {
+        if (holds(m, box)) {
+          this._bumpPart(this._partMoves, target);
+          any = true;
+          break;
+        }
+        if (holds(box, m)) {
+          this._bumpPart(this._partGens, target);
+          any = true;
+          break;
+        }
+      }
+    }
+    if (any) this.spritesChanged();
+  }
+
   /** The nearest lifted box around `box`, or `box` itself, and whose it
    *  is: what a change of its style is that part's raster to show. */
   private _liftedAround(box: Box): SpriteTarget | null {
@@ -18067,20 +18911,45 @@ export class HtmlViewNode extends Node {
     // layout, which places them where the transitions have come to
     if (this._anchoredTimeline.live().length) this._invalidate(Stale.Layout);
     const claims = this._claims;
-    const { reach, generated, markers } = this._animationReach(tree);
+    const { reach, own, generated, markers } = this._animationReach(tree);
     // the one pass whose scroll-driven timelines are where the layout has
     // them, which decides what their animations owe the page
     this._timeline.framing = true;
     try {
-      if (
-        reach.size &&
-        !this._restyleInPlace(
-          reach,
-          (el) => this._timeline.isLive(el),
-          generated ? HOVER_PSEUDO_GENERATED : HOVER_PSEUDO_NONE,
-        )
-      ) {
-        this._rebuildFrame(reach);
+      if (reach.size) {
+        // an eighth of the document, as a viewport restyle already takes:
+        // a scroll-driven animation of a custom property reaches what
+        // inherits it, and 300 was a rebuild of every box of the page
+        const limit = Math.max(HOVER_RESTYLE_LIMIT, tree.styles.size >> 3);
+        const grown = withDescendants(reach, limit);
+        // Past that, followed down from the animated elements alone, to
+        // each child whose parent's style came out other than it was: an
+        // inherited custom property a root's view-timeline animation sets
+        // to one value all through its range — chrome.dev's
+        // `--main-in-view` — reaches the whole document and changes nothing
+        // in it at nearly every frame of a scroll. Handed the whole reach,
+        // every such frame built and laid out the document, and claimed
+        // all of it in the middle of the pane's scroll blit.
+        if (
+          !this._restyleInPlace(
+            grown ?? EMPTY_SET,
+            (el) => this._timeline.isLive(el),
+            generated ? HOVER_PSEUDO_GENERATED : HOVER_PSEUDO_NONE,
+            limit,
+            grown ? null : own,
+          )
+        ) {
+          // the pane's scroll blit in this frame keeps what it can, and a
+          // build of the frame claims the whole element, which leaves it
+          // nothing: so the build waits for the frame after, once
+          // (`_scrollOwesFrame`)
+          if (this._scrollOwesFrame()) {
+            this._frameDeferred = true;
+          } else {
+            this._frameDeferred = false;
+            this._rebuildFrame(reach);
+          }
+        } else this._frameDeferred = false;
       }
       // an animated marker is drawn in its item's box, built again
       if (markers.size) this._invalidate(Stale.Boxes, markers, true, markers);
@@ -18092,6 +18961,28 @@ export class HtmlViewNode extends Node {
     }
     this._scheduleFrame();
   };
+
+  /**
+   * Whether a frame of the animations that has to build the boxes waits for
+   * the next: the pane scrolled the document since the last paint, so its
+   * scroll blit is armed for the frame this one would claim the whole
+   * element in, and a claim of the viewport leaves the blit nothing to keep
+   * (react-x11's ledger poisons it). The scroll frame blits, and the build
+   * is the frame after's, a frame late. Once: a frame put off already is
+   * built whatever scrolled, or a scroll that never stops would leave the
+   * animation where it was for as long as it went on.
+   */
+  private _scrollOwesFrame(): boolean {
+    if (this._frameDeferred) return false;
+    const pane = this._pane();
+    const placed = this._placedAt;
+    if (!pane || !placed) return false;
+    return pane.scrollX !== placed.scrollX || pane.scrollY !== placed.scrollY;
+  }
+
+  /** Whether the last frame's build waited for this one
+   *  (`_scrollOwesFrame`). */
+  private _frameDeferred = false;
 
   /** When a frame of the animations first asked for a repaint the window
    *  has not painted since, on the animation clock; -1 where none is owed
@@ -19355,6 +20246,7 @@ export class HtmlViewNode extends Node {
         tree: built.tree,
         roots: apart,
         made: new Set(apart),
+        parents: built.parents,
       };
       this._forgetOwed = built.made;
     } else {
@@ -19849,7 +20741,10 @@ export class HtmlViewNode extends Node {
       // a restyle in place takes, followed down from them: a `:has()` that
       // anchors at the root puts the root among them for a change to a
       // `<script>` in the head (`_restyleInPlace`'s `from`)
-      const reach = withDescendants(scope.own, HOVER_RESTYLE_LIMIT);
+      const limit = this._tree
+        ? Math.max(HOVER_RESTYLE_LIMIT, this._tree.styles.size >> 3)
+        : HOVER_RESTYLE_LIMIT;
+      const reach = withDescendants(scope.own, limit);
       // what is laid out apart from all around it is built again and
       // repainted where it was and is (`_rebuildFrame`), where it cannot
       // be restyled here
@@ -19863,7 +20758,7 @@ export class HtmlViewNode extends Node {
           reach ?? EMPTY_SET,
           (el) => scope.own.has(el),
           scope.pseudo,
-          HOVER_RESTYLE_LIMIT,
+          limit,
           reach ? null : scope.own,
           // a box's lengths, and not a text's size: a root's is every
           // `rem`'s, which a build follows (`_rootMoved`)
@@ -20152,8 +21047,9 @@ export class HtmlViewNode extends Node {
   private _drawnOtherwise(box: Box, inks: Rect[]): void {
     this._dropSprites(box, true);
     // a lifted box's pixels are its layer's, painted again in a frame
-    if (this._lifted.size && this._insideLifted(box)) {
-      this._spriteGen += 1;
+    const around = this._lifted.size ? this._liftedAround(box) : null;
+    if (around) {
+      this._bumpPart(this._partGens, around);
       this.spritesChanged();
       return;
     }
@@ -20519,6 +21415,21 @@ export class HtmlViewNode extends Node {
   }
 
   /**
+   * What takes the focus of a host whose shadow root delegates it, as a
+   * press on it or a click on its label asks (HTML 6.6.3, "focus
+   * delegate"): what in its tree is `autofocus`, else the first focusable
+   * area, rendered and not inert. Null for any other element.
+   */
+  focusDelegate(host: Element): Element | null {
+    return focusDelegateOf(
+      host,
+      (el) =>
+        !isInert(el) &&
+        this.checkVisibility(el, { opacity: false, visibility: true }),
+    );
+  }
+
+  /**
    * Whether an element is drawn, as a script's `checkVisibility` asks
    * (CSSOM View 6.1), laid out first: it has a box — which nothing under
    * `display: none` has, nor a `display: contents` element, nor what a
@@ -20633,6 +21544,104 @@ export class HtmlViewNode extends Node {
       pad(ps?.scrollPaddingLeft, width),
     ];
     return [...margins, ...paddings].map((v) => v / s);
+  }
+
+  /**
+   * A click on a `::scroll-marker` or a `::scroll-button()` at a logical
+   * window point does what it does (CSS Overflow 5, 3.1.5 and 4), and
+   * answers whether it was one. A marker scrolls its element into view,
+   * `start` on both axes, in the scroll container its group is of; a
+   * button scrolls its element a page its way, as Page Up and Page Down
+   * do (`scrollForKey`), where it is enabled. A marker in `tabs` mode
+   * answers its stand-in, which takes the focus; a button takes none yet,
+   * and its direction is read as a horizontal flow from left to right has
+   * it.
+   */
+  activateScrollControlAt(x: number, y: number): boolean | Element {
+    this._prepare(this.abs.width || 1);
+    const tree = this._tree;
+    if (!tree || this._suppressed()) return false;
+    const origin = this._scrolledOrigin();
+    const local = this._toDocument(x, y, origin);
+    const hit = selectionHit(local);
+    deepestAt(
+      tree,
+      local.x,
+      local.y,
+      undefined,
+      this._fixedShift(origin),
+      hit,
+      this._capturedHoles(tree),
+    );
+    let box: Box | null =
+      hit.box ?? (hit.run >= 0 ? textBoxAt(tree.textBoxes, hit.run) : null);
+    while (
+      box &&
+      box.pseudo !== 'scroll-marker' &&
+      box.pseudo !== 'scroll-button'
+    ) {
+      box = box.parent;
+    }
+    const el = box ? GENERATED_FROM.get(box) : undefined;
+    if (!box || !el) return false;
+    if (box.pseudo === 'scroll-button') {
+      const direction = SCROLL_BUTTON_OF.get(box);
+      if (direction) this.activateScrollButton(el, direction);
+      return true;
+    }
+    const group = box.parent;
+    const scroller = group ? GENERATED_FROM.get(group) : undefined;
+    if (!scroller) return true;
+    this._scrollToMarker(el, scroller);
+    // where the focus goes after (3.1.5): in `tabs` mode the marker keeps
+    // it, which the stops give it, and in `links` mode Tab goes on from the
+    // element it scrolled to
+    const standIn = standInOf(el);
+    if (standIn && markerPlace(standIn)?.tabs) return standIn;
+    this._start = el;
+    return true;
+  }
+
+  /**
+   * A `::scroll-button()` activated, by a click or a key on it where it has
+   * the focus: its element scrolled a page its way, as Page Up and Page Down
+   * do (`scrollForKey`), where it is enabled (CSS Overflow 5, 4).
+   */
+  activateScrollButton(el: Element, direction: string): void {
+    if (!scrollButtonEnabled(el, direction)) return;
+    const axis = direction.startsWith('block') ? 'y' : 'x';
+    this.scrollForKey(axis, 'page', direction.endsWith('start') ? -1 : 1, el);
+  }
+
+  /**
+   * A `::scroll-marker` activated, by a key on it where it has the focus,
+   * or a click: its element scrolled into view, `start` on both axes, in
+   * the scroll container its group is of (CSS Overflow 5, 3.1.5).
+   */
+  activateMarker(el: Element, scroller: Element): void {
+    this._prepare(this.abs.width || 1);
+    this._scrollToMarker(el, scroller);
+  }
+
+  private _scrollToMarker(el: Element, scroller: Element): void {
+    const port = this._scrollerOf(scroller);
+    const target = this._rectOf(el);
+    const around = this._rectOf(scroller);
+    if (!port || !target || !around) return;
+    const s = this._scale;
+    const state = scrollStateOf(port);
+    const [mt, , , ml, pt, , , pl] = this.scrollInsets(el, scroller);
+    const startX = around.x + state.clientLeft / s + pl;
+    const startY = around.y + state.clientTop / s + pt;
+    this.scrollElementTo(
+      scroller,
+      {
+        x: (state.x - state.originX) / s + (target.x - ml - startX),
+        y: (state.y - state.originY) / s + (target.y - mt - startY),
+      },
+      false,
+      el,
+    );
   }
 
   scrollMoves(scroller: Element, element: Element): boolean {
@@ -21501,8 +22510,10 @@ export class HtmlViewNode extends Node {
         duration: run.duration,
         delay: run.start - run.created,
         easing: easingText(run.easing),
-        // waiting for the paint that first shows it, it has not begun
+        // waiting for the paint that first shows it, it has not begun, and
+        // is play-pending as a page sees it
         currentTime: run.pending ? 0 : now - run.created,
+        pending: !!run.pending,
       }));
   }
 
@@ -24977,6 +25988,7 @@ export class HtmlViewNode extends Node {
         else void Promise.resolve().then(ask);
       },
       imageFailed: (url) => this._resources.state(url) === 'failed',
+      imageReadable: (url) => this._resources.readable(url),
       surface: (width, height) => this._surface(width, height),
       tilesKept: (key, width, height, draw) =>
         (this._tileBlocks ??= new SurfaceCache(this.app)).get(
@@ -25944,6 +26956,90 @@ function unionRect(a: Rect, b: Rect): Rect {
   };
 }
 
+/** The largest piece of `rect` that `cover` does not meet, where `cover`
+ *  takes an edge of it. Null where `cover` sits in the middle and no one
+ *  rectangle is left, and `rect` itself where they do not meet. */
+function cutAway(rect: Rect, cover: Rect): Rect | null {
+  if (!rectWithin(rect, cover)) return rect;
+  const pieces: Rect[] = [];
+  if (cover.y > rect.y) {
+    pieces.push({
+      x: rect.x,
+      y: rect.y,
+      width: rect.width,
+      height: cover.y - rect.y,
+    });
+  }
+  const coverBottom = cover.y + cover.height;
+  const rectBottom = rect.y + rect.height;
+  if (coverBottom < rectBottom) {
+    pieces.push({
+      x: rect.x,
+      y: coverBottom,
+      width: rect.width,
+      height: rectBottom - coverBottom,
+    });
+  }
+  if (cover.x > rect.x) {
+    pieces.push({
+      x: rect.x,
+      y: rect.y,
+      width: cover.x - rect.x,
+      height: rect.height,
+    });
+  }
+  const coverRight = cover.x + cover.width;
+  const rectRight = rect.x + rect.width;
+  if (coverRight < rectRight) {
+    pieces.push({
+      x: coverRight,
+      y: rect.y,
+      width: rectRight - coverRight,
+      height: rect.height,
+    });
+  }
+  let best: Rect | null = null;
+  for (const piece of pieces) {
+    if (!(piece.width > 0 && piece.height > 0)) continue;
+    if (rectWithin(piece, cover)) continue;
+    if (!best || piece.width * piece.height > best.width * best.height) {
+      best = piece;
+    }
+  }
+  return best;
+}
+
+/**
+ * `rect` less `cover`, where `cover` lies across it from one side to the
+ * other and meets one of its edges, so that what is left is one rectangle
+ * and all that is cut away is under `cover`. `rect` itself where they do
+ * not meet, and null where what is left is no such rectangle.
+ */
+function bandCut(rect: Rect, cover: Rect): Rect | null {
+  if (!rectWithin(rect, cover)) return rect;
+  const right = rect.x + rect.width;
+  const bottom = rect.y + rect.height;
+  const coverRight = cover.x + cover.width;
+  const coverBottom = cover.y + cover.height;
+  if (cover.x <= rect.x && coverRight >= right) {
+    if (cover.y <= rect.y && coverBottom < bottom) {
+      return { ...rect, y: coverBottom, height: bottom - coverBottom };
+    }
+    if (coverBottom >= bottom && cover.y > rect.y) {
+      return { ...rect, height: cover.y - rect.y };
+    }
+  }
+  if (cover.y <= rect.y && coverBottom >= bottom) {
+    if (cover.x <= rect.x && coverRight < right) {
+      return { ...rect, x: coverRight, width: right - coverRight };
+    }
+    if (coverRight >= right && cover.x > rect.x) {
+      return { ...rect, width: cover.x - rect.x };
+    }
+  }
+  return null;
+}
+
 function textOf(el: Element): string {
   let out = '';
   for (const child of el.children) {
@@ -25977,6 +27073,58 @@ interface Candidates {
 }
 
 const CANDIDATES = new WeakMap<BoxTree, Candidates>();
+
+/** An element whose `::scroll-marker` is in a group in `tabs` mode is a
+ *  `tabpanel` where nothing gives it another role (CSS Overflow 5,
+ *  3.1.4). */
+function asTabPanel<T extends AccessibleElement | null>(
+  el: Element,
+  told: T,
+): T {
+  if (!told || told.role !== 'generic') return told;
+  const standIn = standInOf(el);
+  const place = standIn ? markerPlace(standIn) : null;
+  return place?.tabs && place.origin === el
+    ? ({ ...told, role: 'tabpanel' } as T)
+    : told;
+}
+
+/** A change of a scroll marker's state, told of its element. */
+function markerChange(el: Element): HtmlChange {
+  return { type: 'attributes', target: el, attributeName: '-rx-scroll-marker' };
+}
+
+/** A document's stops with its scroll markers' among them, each where the
+ *  flat tree's order has its stand-in (`precedes`). */
+function withMarkers(
+  stops: readonly FocusStop[],
+  boxes: readonly Box[],
+  markers: readonly { stop: FocusStop; box: Box }[],
+  /** The slides of a group in `tabs` mode that are not active, whose
+   *  content Tab passes over (CSS Overflow 5, 3.1.4). */
+  passed: readonly Element[] = [],
+): { stops: FocusStop[]; boxes: Box[] } {
+  const outStops = passed.length
+    ? stops.map((stop) =>
+        stop.tabbable && passed.some((el) => holdsElement(el, stop.element))
+          ? { ...stop, tabbable: false }
+          : stop,
+      )
+    : [...stops];
+  const outBoxes = [...boxes];
+  for (const { stop, box } of markers) {
+    let lo = 0;
+    let hi = outStops.length;
+    while (lo < hi) {
+      const mid = (lo + hi) >> 1;
+      if (precedes(outStops[mid].element, stop.element)) lo = mid + 1;
+      else hi = mid;
+    }
+    outStops.splice(lo, 0, stop);
+    outBoxes.splice(lo, 0, box);
+  }
+  return { stops: outStops, boxes: outBoxes };
+}
 
 /**
  * A tree's focusables, found once a tree. A box a subtree build kept takes
@@ -26080,12 +27228,28 @@ function triggerDefiners(tree: BoxTree): TriggerDefiner[] {
   return out;
 }
 
+/** Each list of definers by its elements, for `triggerFor`. */
+const DEFINERS_BY_ELEMENT = new WeakMap<
+  readonly TriggerDefiner[],
+  Map<Element, TriggerDefiner>
+>();
+
 /**
- * The element whose trigger of `name` an animation of `el`'s hears: the
- * last in the document's order to define one that `el` can see — every
- * one, but one defined inside an element whose `trigger-scope` names it
- * (or is `all`), which only what that element holds sees (CSS Animation
- * Triggers 1). Undefined for none.
+ * The element whose trigger of `name` an animation of `el`'s hears: `el`
+ * itself or the nearest element around it in the flat tree that defines
+ * one, as Chrome finds it, short of an element whose `trigger-scope` names
+ * it (or is `all`), past which what `el` is in sees nothing; else the last
+ * in the document's order to define one that `el` can see — every one, but
+ * one defined inside such a scope, which only what that element holds sees
+ * (CSS Animation Triggers 1). Undefined for none.
+ *
+ * Animation Triggers 1 has same-named triggers attach to one instance,
+ * which any of them activates for every animation that hears the name;
+ * Chrome lets a card that defines `--t` and animates on it hear its own,
+ * and the cards of a page, each `timeline-trigger: --t view()` with
+ * `animation-trigger: --t`, play one at a time as each comes into view.
+ * Read off Chrome 158 in a few documents: an element that defines the name
+ * and one under it hear that one, and anything else the last.
  */
 function triggerFor(
   tree: BoxTree,
@@ -26097,9 +27261,21 @@ function triggerFor(
     const scope = tree.styles.get(at)?.style.triggerScope;
     return scope === 'all' || (Array.isArray(scope) && scope.includes(name));
   };
+  const defines = (definer: TriggerDefiner) =>
+    definer.triggers.some((t) => t.name === name);
+  let byElement = DEFINERS_BY_ELEMENT.get(definers);
+  if (!byElement) {
+    byElement = new Map(definers.map((d) => [d.el, d]));
+    DEFINERS_BY_ELEMENT.set(definers, byElement);
+  }
+  for (let at: Element | null = el; at; at = flatParentOf(at)) {
+    const definer = byElement.get(at);
+    if (definer && defines(definer)) return definer;
+    if (scopes(at)) break;
+  }
   let found: TriggerDefiner | undefined;
   for (const definer of definers) {
-    if (!definer.triggers.some((t) => t.name === name)) continue;
+    if (!defines(definer)) continue;
     let scope: Element | null = null;
     for (let at: Element | null = definer.el; at; at = flatParentOf(at)) {
       if (scopes(at)) {
@@ -26201,6 +27377,8 @@ export interface CssTransitionInfo {
   delay: number;
   easing: string;
   currentTime: number;
+  /** Whether it waits for the paint that starts it (`startsAtPaint`). */
+  pending: boolean;
 }
 
 /** The timeline an element's `animation-timeline` names (Scroll-driven
@@ -27568,8 +28746,9 @@ function fragmentHeights(box: Box, bands: Rect[], fonts: FontsLike): void {
     // with nothing on the line to say it of
     const raised = !band.width || SHIFTED_LINES.has(line);
     const baseline = line.y + line.baseline - (raised ? raiseOn(line, box) : 0);
-    const top = baseline - face.ascent - box.padTop - box.borderTop;
-    const bottom = baseline + face.descent + box.padBottom + box.borderBottom;
+    const fitted = fittedFace(face, line);
+    const top = baseline - fitted.ascent - box.padTop - box.borderTop;
+    const bottom = baseline + fitted.descent + box.padBottom + box.borderBottom;
     bands[i] = { x: band.x, y: top, width: band.width, height: bottom - top };
   }
 }
@@ -29382,6 +30561,15 @@ const timers = globalThis as {
  * done. One object, exported from this module though not from the package,
  * so a test can hold it and say when the rest is over (`test/held-clock.ts`).
  */
+/**
+ * The time a page's wheel transaction is read by (`WHEEL_TRANSACTION_MS` in
+ * index.ts). One object, exported from this module though not from the
+ * package, so a test can hold it: a runner slow enough to spend the
+ * transaction between two wheels it sends ended it, and the second went
+ * elsewhere.
+ */
+export const wheelClock = { now: (): number => Date.now() };
+
 export const hoverClock = {
   now(): number {
     return Date.now();
@@ -29396,23 +30584,8 @@ export const hoverClock = {
   },
 };
 
-/**
- * The clock the document's animations run on, as `hoverClock` is a held
- * hover's: through `globalThis`, unref'd, and exported for a test to hold.
- */
-export const animationClock = {
-  now(): number {
-    return Date.now();
-  },
-  arm(step: () => void, ms: number): unknown {
-    const handle = timers.setTimeout?.(step, ms) ?? null;
-    (handle as { unref?(): void } | null)?.unref?.();
-    return handle;
-  },
-  disarm(handle: unknown): void {
-    timers.clearTimeout?.(handle);
-  },
-};
+import { animationClock } from './animation-clock.js';
+export { animationClock };
 
 /** The old states of cross-document view transitions handed out by the
  *  views of documents that went (`transitionOutbound`), by number, until
@@ -30491,6 +31664,10 @@ const MAX_OVER_PARTS = 4;
 /** No more parts than this are made of boxes whose animations the
  *  document's clock runs inside a part (`clockedLiftOf`). */
 const MAX_CLOCKED_PARTS = 4;
+
+/** The most boxes a scroll drives in the plane that go on layers of their
+ *  own in a frame (`scrollLiftOf`): chrome.dev's hero has a dozen. */
+const MAX_SCROLLED_PARTS = 24;
 
 /**
  * Whether a build that changed `roots`, each laid out apart from the rest
@@ -31742,9 +32919,9 @@ function scrollButtonBits(box: Box): number {
   if (style.overflowX === 'visible' && style.overflowY === 'visible') return 0;
   const state = scrollStateOf(box);
   const left = state.x > 0.5;
-  const right = state.x < state.width - state.clientWidth - 0.5;
+  const right = state.x < maxScroll(state, 'x') - 0.5;
   const up = state.y > 0.5;
-  const down = state.y < state.height - state.clientHeight - 0.5;
+  const down = state.y < maxScroll(state, 'y') - 0.5;
   const rtl = style.direction === 'rtl';
   const mode = style.writingMode;
   let blockStart = up;
@@ -31855,4 +33032,19 @@ function targetMayMove(
     }
   }
   return false;
+}
+
+/** Whether two `<Html foldingScreen>` props say the same of the screen. */
+function sameDisplay(
+  a: HtmlDisplay | undefined,
+  b: HtmlDisplay | undefined,
+): boolean {
+  if (a === b) return true;
+  const key = (d: HtmlDisplay | undefined): string =>
+    d
+      ? `${d.posture ?? 'continuous'} ${(d.features ?? [])
+          .map((f) => `${f.orientation},${f.offset},${f.maskLength}`)
+          .join(' ')}`
+      : 'continuous ';
+  return key(a) === key(b);
 }

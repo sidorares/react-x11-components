@@ -8,6 +8,7 @@ import { trustworthy } from '../fetch-metadata.js';
 import { referrerPolicyOf } from '../referrer.js';
 import { Document } from 'domhandler';
 
+import type { HtmlPressure, HtmlPressureState } from '../devices.js';
 import type { HtmlHandle } from '../index.js';
 import { ScriptEngine } from './engine.js';
 import { DomHost } from './host.js';
@@ -20,6 +21,7 @@ import { addKeySecret } from './subtle.js';
 import { FsError } from './opfs.js';
 import {
   MODULE_ACCEPT,
+  blobModuleAllowed,
   judgeScript,
   type ValueModule,
 } from './script-origin.js';
@@ -43,6 +45,7 @@ import { setFrameIdBase, takeFrame } from '../frame-store.js';
 import type { GLAsk, TextAsk } from './workers.js';
 import type { CanvasText } from '../canvas-text.js';
 import type { FontFaceInit } from '../css/parse.js';
+import type { CookieListItem } from '../cookies.js';
 
 declare const AbortController: AbortControllerClass;
 declare const setImmediate: (fn: () => void) => unknown;
@@ -257,6 +260,36 @@ const heardNotification = (id: number, told: string): void => {
   }
 };
 
+/** The page's pressure source, which this worker's `PressureObserver`s
+ *  read (`PageWorkers`): whether it is supported is asked on the
+ *  synchronous port, and its states come as messages. */
+const pressureListeners = new Map<
+  number,
+  (state: HtmlPressureState, time: number) => void
+>();
+let nextPressure = 1;
+const pressureThrough: HtmlPressure = {
+  supported(source) {
+    const id = ++syncSeq;
+    sync.postMessage({ id, pressure: source });
+    const answer = waitFor(
+      (m): m is { id: number; value?: unknown } =>
+        (m as { id?: number }).id === id,
+      performance.now() + 10_000,
+    );
+    return answer?.value === true;
+  },
+  watch(source, listener) {
+    const id = nextPressure++;
+    pressureListeners.set(id, listener);
+    tell({ kind: 'pressure', id, source });
+    return () => {
+      if (!pressureListeners.delete(id)) return;
+      tell({ kind: 'pressure', id, stop: true });
+    };
+  },
+};
+
 /** What this worker's `caches` asked, across the thread: its store is the
  *  page's. */
 const cacheAsks = new Map<number, (answer: HtmlCacheAnswer) => void>();
@@ -301,6 +334,7 @@ const seams: HostSeams = {
   caches: cachesThrough,
   permissions: permissionsCopied,
   ...(notifies && { notifications: notificationsThrough }),
+  devices: { pressure: pressureThrough },
   userAgent,
   language,
   secureContext: init.secure,
@@ -344,6 +378,63 @@ seams.locks = (origin, client, op, id, name, exclusive, flags) => {
   const answer = waitFor(
     (m): m is { id: number; value?: Primitive } =>
       (m as { id?: number }).id === ask,
+    performance.now() + 60_000,
+  );
+  return answer?.value ?? null;
+};
+
+/** `BroadcastChannel`s, which the page process holds for every realm of the
+ *  process: a worker's meet its page's, and what another posts comes back
+ *  as a message (`bc`). A worker whose closing flag is set is no longer
+ *  eligible for messaging, so what it posts goes nowhere (HTML 9.5.1). */
+seams.broadcast = (op, id, origin, name, message) => {
+  if (op === 'post' && closing) return;
+  tell({ kind: 'bc', op, id, origin, name, message });
+};
+
+/** A service worker's `cookieStore`, through the jar the page process holds
+ *  (`PageWorkersSeams.cookie`): each op is asked there and slept on, since a
+ *  read answers at once. Only a service worker has one (Cookie Store API,
+ *  `[Exposed=(ServiceWorker,Window)]`); the page process holds what it asks
+ *  to the worker's own origin. */
+if (init.service) {
+  const askCookie = (op: string, url: string, arg: string): Primitive => {
+    const id = ++syncSeq;
+    sync.postMessage({ id, cookie: [op, url, arg] });
+    const answer = waitFor(
+      (m): m is { id: number; value?: Primitive } =>
+        (m as { id?: number }).id === id,
+      performance.now() + 60_000,
+    );
+    return answer?.value ?? null;
+  };
+  seams.cookies = {
+    documentCookie: () => '',
+    setDocumentCookie() {},
+    list: (url, _top, name) =>
+      JSON.parse(
+        String(
+          askCookie(
+            'list',
+            url,
+            name === undefined ? '' : JSON.stringify(name),
+          ) || '[]',
+        ),
+      ) as CookieListItem[],
+    setFromInit: (url, cookie) =>
+      askCookie('store', url, JSON.stringify(cookie)) === true,
+  };
+}
+
+/** A blob URL the worker's page made (`blobAt`), asked of the page process
+ *  and slept on, since a module's and a `fetch`'s reads of it are made at
+ *  once; the page answers for the worker's origin alone. */
+seams.ownerBlob = (url) => {
+  const id = ++syncSeq;
+  sync.postMessage({ id, blob: url });
+  const answer = waitFor(
+    (m): m is { id: number; value?: { type: string; base64: string } | null } =>
+      (m as { id?: number }).id === id,
     performance.now() + 60_000,
   );
   return answer?.value ?? null;
@@ -579,6 +670,7 @@ if (/^(blob|data):/i.test(init.url) || init.service) {
 host.csp.upgradeInherited = !!init.upgrades;
 // and Mixed Content where its owner is held to it, whatever its address
 host.ownerProhibitsMixed = !!init.mixed;
+host.featuresRefused = init.refused?.length ? new Set(init.refused) : null;
 /** What the worker's own script is to Fetch (HTML 10.2.5.1). */
 const OWN_SCRIPT = {
   destination: init.service
@@ -678,6 +770,14 @@ host.workerScope = {
     setImmediate(() => tell({ kind: 'close' }));
   },
   importScript,
+  // a blob URL's script: held to the worker's policies as any import is,
+  // and to a JavaScript type, as a response is (HTML 10.3.4, "fetch a
+  // classic worker-imported script")
+  importBlob: (url, text, type) => {
+    importedFrom = url;
+    if (!host.csp.request({ url, destination: 'script' })) return null;
+    return blobModuleAllowed(type, 'javascript') ? text : null;
+  },
   importedUrl: () => importedFrom,
   error: (message, filename, line, column, failed) =>
     tell({
@@ -868,10 +968,15 @@ port.on('message', (m: ToWorker) => {
     for (const listener of permissionWatchers) listener(m.name);
   } else if (m.kind === 'notification') {
     heardNotification(m.id, m.told);
+  } else if (m.kind === 'pressure') {
+    pressureListeners.get(m.id)?.(m.state as HtmlPressureState, m.time);
   } else if (m.kind === 'suspended') {
     followPage();
   } else if (m.kind === 'lock') {
     engine.call(m.stolen ? '__lockStolen' : '__lockGranted', [m.id]);
+  } else if (m.kind === 'bc') {
+    // a worker whose closing flag is set hears nothing (HTML 9.5.1)
+    if (!closing) engine.call('__bcMessage', [m.id, m.message]);
   } else if (m.kind === 'fetched') {
     const pending = fetches.get(m.id);
     if (!pending) return;

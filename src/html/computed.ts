@@ -41,6 +41,7 @@ import {
   CONTAIN_SIZE,
   CONTAIN_STYLE,
   computedOverflowOf,
+  flexWrapText,
   fontVariantPartText,
   fontVariantText,
   physicalSide,
@@ -49,7 +50,8 @@ import {
   urlOf,
   variationSettingsText,
 } from './css/style.js';
-import type { CounterChange } from './css/content.js';
+import type { ContentItem, CounterChange } from './css/content.js';
+import { CONTENT_ALT } from './css/content.js';
 import type { FilterFunction } from './css/filter.js';
 import type {
   BackgroundRepeat,
@@ -691,8 +693,8 @@ export function cssomColor(
 /**
  * `background-image` as it computes, from the layers as they were written
  * (`ComputedStyle.backgroundImageText`), as Chrome serializes it: a URL
- * as a `url()` of a string, and so the string an `image()`, a `src()` or
- * an `image-set()` names one by; a gradient's colours as computed colours,
+ * as a `url()` of a string, and so the string an `image()` or an
+ * `image-set()` names one by, and a `src()` as the `url()` it names; a gradient's colours as computed colours,
  * its direction left out where it is the one it would have, `to bottom`;
  * an `image-set()` option's resolution in `dppx`, `1dppx` where it gives
  * none. What none of that reads is as written.
@@ -758,7 +760,12 @@ function imageText(text: string): string {
     if (!quoted) return text;
     const url = parseUrl(quoted[1]) ?? '';
     const rest = quoted[2].trim();
-    return `src(${urlText(url)}${rest ? ` ${rest}` : ''})`;
+    // a `src()` computes to the `url()` it names (CSS Values 5, 4.5.1),
+    // its request URL modifiers with it
+    if (!rest) return urlText(url);
+    const modified = parseModifiedUrl(`url(${quoted[1]} ${rest})`);
+    if (modified) return modifiedUrlText(url, modified.modifiers);
+    return `src(${urlText(url)} ${rest})`;
   }
   const args = splitCommas(inner).map((arg) => arg.trim());
   if (name === 'image') {
@@ -1544,7 +1551,7 @@ function cssomAt(
     'flex-grow': float6(flex.flexGrow),
     'flex-shrink': float6(flex.flexShrink),
     'flex-direction': flex.flexDirection,
-    'flex-wrap': flex.flexWrap,
+    'flex-wrap': flexWrapText(flex),
     // an <integer>, which serializes as one however large (CSS Values 4,
     // 5.1; WPT's `order-computed`), where a <number> takes six figures
     order: String(style.order + 0),
@@ -2211,6 +2218,12 @@ function areasText(areas: GridAreas | null): string {
  *  breakpoint's name in, or of an icon's. */
 function contentText(content: ComputedStyle['content']): string {
   if (typeof content === 'string') return content;
+  const alt = CONTENT_ALT.get(content);
+  const shown = contentItemsText(content);
+  return alt ? `${shown} / ${contentItemsText(alt)}` : shown;
+}
+
+function contentItemsText(content: ContentItem[]): string {
   return content
     .map((item) => {
       switch (item.kind) {

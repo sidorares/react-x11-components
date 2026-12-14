@@ -56,14 +56,19 @@ import type {
   HtmlNotifications,
   HtmlShownNotification,
 } from '../notifications.js';
+import type { HtmlPressure, HtmlPressureSource } from '../devices.js';
 import type { ChannelRelay } from './peers.js';
 import { FsError, opfsOp, releaseOwner } from './opfs.js';
 import {
+  closeChannel,
+  openChannel,
+  postChannel,
   queryLocks,
   releaseClient,
   releaseLock,
   requestLock,
 } from './page-channels.js';
+import type { ChannelEnd } from './page-channels.js';
 import type { HtmlCacheAnswer, HtmlCacheAsk } from '../cache-storage.js';
 
 declare const TextDecoder: new () => { decode(bytes: Uint8Array): string };
@@ -96,8 +101,18 @@ export interface PageWorkersSeams {
   /** The page's text engine, which a worker's canvases set their text in:
    *  asked as each string is drawn or measured. */
   canvasText?(): CanvasText | null;
+  /** A blob URL the page made, for the worker `id` (`ownerBlob`): its type
+   *  and its bytes as base64, or null for none. Asked only for one of the
+   *  worker's own origin. */
+  blob?(id: number, url: string): { type: string; base64: string } | null;
+  /** The page's shared workers (`DomShared.sharedWorkers`), which every
+   *  realm of the page connects to: where there are none, each set of
+   *  workers has its own. */
+  sharedWorkers?(): Map<string, SharedThread>;
   /** What a worker's `Notification`s reach: the page's own seam. */
   readonly notifications?: HtmlNotifications;
+  /** What a worker's `PressureObserver`s read: the page's source. */
+  readonly pressure?: HtmlPressure;
   /** Where each permission stands for the page, handed to a worker as it
    *  starts. */
   permissions?(): Record<string, string>;
@@ -124,6 +139,10 @@ export interface PageWorkersSeams {
   ): void;
   /** What a worker's `caches` ask, in the store the page's are kept in. */
   caches?(origin: string, ask: HtmlCacheAsk): Promise<HtmlCacheAnswer>;
+  /** What a service worker's `cookieStore` asks of the jar (`DomHost`'s
+   *  `cookie` op: `list` or `store`, for `url`), which this process holds:
+   *  held here to the worker's own origin, whatever the thread says. */
+  cookie?(id: number, op: string, url: string, arg: string): Primitive;
   /** What a service worker's realm said to its registry, and the bytes of a
    *  body it handed on (`sw-registry.ts`). */
   service?(id: number, text: string, bytes?: Uint8Array): void;
@@ -189,6 +208,9 @@ export type FromWorker =
   | { kind: 'notification'; id: number; show: HtmlNotification }
   | { kind: 'notification'; id: number; close: true }
   | { kind: 'notification'; id: number; focus: true }
+  /** A worker's pressure connection, over the page's seam. */
+  | { kind: 'pressure'; id: number; source: string }
+  | { kind: 'pressure'; id: number; stop: true }
   | { kind: 'message'; data: string }
   | {
       kind: 'error';
@@ -211,6 +233,18 @@ export type FromWorker =
   | { kind: 'nested'; op: 'start'; child: number; init: WorkerInit }
   | { kind: 'nested'; op: 'post'; child: number; data: string }
   | { kind: 'nested'; op: 'end'; child: number }
+  /** A `BroadcastChannel` of the worker's opened, posted to or closed
+   *  (`HostSeams.broadcast`): every channel of the process is this one's.
+   *  It opens with the worker's origin, `''` for an opaque one, and its
+   *  name. */
+  | {
+      kind: 'bc';
+      op: 'open' | 'post' | 'close';
+      id: number;
+      origin: string;
+      name: string;
+      message: string;
+    }
   | TransportAsk
   | SocketAsk
   | ChannelRelay;
@@ -227,6 +261,10 @@ export type ToWorker =
   | { kind: 'permission'; name: string; state: string }
   /** What became of a worker's notification. */
   | { kind: 'notification'; id: number; told: string }
+  /** A pressure source's state, for one of the worker's connections. */
+  | { kind: 'pressure'; id: number; state: string; time: number }
+  /** What another channel of the worker's channel's posted. */
+  | { kind: 'bc'; id: number; message: string }
   | {
       kind: 'fetched';
       id: number;
@@ -288,6 +326,10 @@ type SyncAsk =
   /** An op on the origin private file system (`opfs.ts`), which this
    *  process holds for the worker's page and its workers alike. */
   | { id: number; opfs: [string, string, string, string, string] }
+  /** A blob URL the worker's page made (`PageWorkersSeams.blob`). */
+  | { id: number; blob: string }
+  /** Whether the page's pressure source is supported (`pressure.ts`). */
+  | { id: number; pressure: string }
   /** A `navigator.locks` op (`HostSeams.locks`), which this process holds
    *  by origin for the page, its frames and every worker of theirs. */
   | {
@@ -308,7 +350,10 @@ type SyncAsk =
   | { id: number; gl: GLAsk; quiet?: true }
   /** What a worker's canvas asks of the page's fonts (`canvas-text.ts`): a
    *  worker has no text engine, and sets its text in the page's. */
-  | { id: number; text: TextAsk };
+  | { id: number; text: TextAsk }
+  /** A service worker's `cookieStore` op (`PageWorkersSeams.cookie`): the
+   *  jar is this process's, and a read is answered at once. */
+  | { id: number; cookie: [string, string, string] };
 
 /** What a worker's canvas asks of the fonts, as `CanvasText` has them; and
  *  `face`, a face of its `fonts` that loaded, or with no bytes one taken
@@ -351,6 +396,8 @@ interface Running {
   sockets: SocketRelay | null;
   /** Its notifications that are showing. */
   shown: Map<number, HtmlShownNotification | null>;
+  /** Its pressure connections, by its number for each. */
+  pressure: Map<number, () => void>;
   /** Its WebGL contexts, made on the page's GPU as it opens them. */
   gl: Map<number, HtmlGLContext>;
   /** What its canvases set text in: the page's engine and its own faces,
@@ -361,6 +408,8 @@ interface Running {
   /** The clients the worker's locks went by, and their origins: let go of
    *  as its thread ends. */
   lockClients: Map<string, string>;
+  /** Its `BroadcastChannel`s, closed as its thread ends. */
+  channels: Map<number, { key: string; end: ChannelEnd }>;
   nested: {
     workers: PageWorkers;
     ids: Map<number, number>;
@@ -388,13 +437,53 @@ const MAX_WORKERS = 64;
  *  the worker's own code has the rest, where Chrome gives one gigabytes: a
  *  worker that holds a lot at once is ours to keep small (`handing` in
  *  `caches.ts`). Exported from this module though not from the package, so a
- *  test can lower it, as `stallClock` is held. */
+ *  test can lower it, as `stallClock` is held.
+ *
+ *  The young space is a cap V8 grows to as a thread starts, which allocates
+ *  fast, and then keeps: at 64 every thread held 67 MB of it whatever its
+ *  worker went on to do, a third of what a worker cost, and WPT's
+ *  `transfer-datachannel`, 45 workers none of which its page ends, peaked
+ *  past 7 GB. At 16 a thread holds some 10 MB of it, and starts as fast. */
 export const workerResourceLimits = {
   maxOldGenerationSizeMb: 256,
-  maxYoungGenerationSizeMb: 64,
+  maxYoungGenerationSizeMb: 16,
 };
 
 let pageWorkersMade = 0;
+
+/** A blob URL's origin, as its path names it (`blob:<origin>/<id>`), or
+ *  null where it names none. */
+function blobOrigin(url: string): string | null {
+  const m = /^blob:(.*)\/[^/]*$/i.exec(url.replace(/#.*$/, ''));
+  if (!m) return null;
+  try {
+    return new URL(m[1]).origin;
+  } catch {
+    return null;
+  }
+}
+
+/**
+ * A shared worker's thread, which every realm of a page connects to (HTML
+ * 10.2.6.4, "the SharedWorker constructor": one for the origin that made
+ * it, its script and its name), its frames' with a script among them, each
+ * of which has a set of workers of its own. It runs in the set of the realm
+ * that made it, and each realm that connects is a number on its one
+ * channel: what a realm posts reaches the thread as `{ r, t }`, and what
+ * the thread posts as `{ r, t }` goes to that realm alone, so the
+ * connections and the ports of two realms never meet (`sharedMessage`).
+ */
+export interface SharedThread {
+  key: string;
+  /** The set it runs in, and its number there. */
+  owner: PageWorkers;
+  id: number;
+  options: string;
+  /** Each realm connected, by its number on the channel: its set, and the
+   *  number it knows the thread by. */
+  realms: Map<number, { workers: PageWorkers; id: number }>;
+  next: number;
+}
 
 export class PageWorkers implements PageWorkersLike {
   private _running = new Map<number, Running>();
@@ -410,6 +499,14 @@ export class PageWorkers implements PageWorkersLike {
    *  (`end`) and hold what a running thread holds, so they count against the
    *  limit: a page that starts and ends workers in a loop has no other. */
   private readonly _ending = new Set<Running>();
+  /** The shared workers this set is connected to, by the number each is
+   *  known by here, and its number on each's channel. */
+  private readonly _connections = new Map<
+    number,
+    { thread: SharedThread; r: number }
+  >();
+  /** The shared workers whose threads this set runs, by their number. */
+  private readonly _shares = new Map<number, SharedThread>();
 
   constructor(
     private readonly _seams: PageWorkersSeams,
@@ -443,6 +540,30 @@ export class PageWorkers implements PageWorkersLike {
   }
 
   start(init: WorkerInit): number {
+    // an opaque origin is no other's (HTML 7.1.1.1), so a sandbox's is a
+    // thread of its own, which no other realm connects to
+    const index =
+      init.shared && init.origin !== 'null'
+        ? this._seams.sharedWorkers?.()
+        : undefined;
+    const key = `${init.origin}\u0000${init.url}\u0000${init.name ?? ''}`;
+    const found = index?.get(key);
+    if (found && found.owner._running.has(found.id)) {
+      const id = ++this._seq;
+      if (this._disposed) return id;
+      // one made with other options is no connection to it: the
+      // `SharedWorker` hears `error`, a task later, and its port nothing
+      if (found.options !== (init.sharedOptions ?? '')) {
+        setTimeout(() => {
+          if (!this._disposed) this._seams.error(id, '', '', 0, 0, true);
+        }, 0);
+        return id;
+      }
+      const r = found.next++;
+      found.realms.set(r, { workers: this, id });
+      this._connections.set(id, { thread: found, r });
+      return id;
+    }
     const id = ++this._seq;
     if (this._disposed) return id;
     if ((this._root ?? this)._live() >= this._limit) {
@@ -490,14 +611,29 @@ export class PageWorkers implements PageWorkersLike {
       gpuInflight,
       fetches: new Map(),
       shown: new Map(),
+      pressure: new Map(),
       gl: new Map(),
       text: null,
       transports: null,
       sockets: null,
       nested: null,
       lockClients: new Map(),
+      channels: new Map(),
     };
     this._running.set(id, running);
+    if (index) {
+      const thread: SharedThread = {
+        key,
+        owner: this,
+        id,
+        options: init.sharedOptions ?? '',
+        realms: new Map([[1, { workers: this, id }]]),
+        next: 2,
+      };
+      index.set(key, thread);
+      this._shares.set(id, thread);
+      this._connections.set(id, { thread, r: 1 });
+    }
     this._seams.started?.(id, init);
     thread.on('message', (m: FromWorker) => this._heard(id, running, m));
     thread.on('error', (error: Error) => {
@@ -518,6 +654,7 @@ export class PageWorkers implements PageWorkersLike {
       running.text?.destroy();
       running.text = null;
       this._seams.exited?.(id);
+      this._unshare(id);
       this._running.delete(id);
       this._ending.delete(running);
       running.transports?.dispose();
@@ -550,6 +687,47 @@ export class PageWorkers implements PageWorkersLike {
       }
       if ('locks' in m) {
         answer({ id: m.id, value: this._locks(id, running, m.locks) });
+        return;
+      }
+      if ('cookie' in m) {
+        const [op, url, arg] = m.cookie;
+        let value: Primitive = null;
+        try {
+          value = this._seams.cookie?.(id, op, url, arg) ?? null;
+        } catch {
+          // a jar's throw is no answer the thread can be left without
+        }
+        answer({ id: m.id, value });
+        return;
+      }
+      if ('blob' in m) {
+        // a blob URL of the worker's own origin alone, whatever the thread
+        // names (File API 8.3, "resolve a blob URL"): an opaque origin's, a
+        // data: URL worker's among them, is no other's, and has its own
+        // realm's store and none of its page's
+        let value: { type: string; base64: string } | null = null;
+        if (
+          init.origin !== 'null' &&
+          !/^data:/i.test(init.url) &&
+          blobOrigin(m.blob) === init.origin
+        ) {
+          try {
+            value = this._seams.blob?.(id, m.blob) ?? null;
+          } catch {
+            // a page that cannot answer has no such blob
+          }
+        }
+        answer({ id: m.id, value });
+        return;
+      }
+      if ('pressure' in m) {
+        answer({
+          id: m.id,
+          value:
+            this._seams.pressure?.supported(
+              m.pressure as HtmlPressureSource,
+            ) === true,
+        });
         return;
       }
       if ('opfs' in m) {
@@ -629,8 +807,53 @@ export class PageWorkers implements PageWorkersLike {
   }
 
   post(id: number, data: string): void {
+    const shared = this._connections.get(id);
+    if (shared) {
+      // to the thread, wherever it runs, as this realm's
+      const { thread, r } = shared;
+      const message: ToWorker = {
+        kind: 'message',
+        data: JSON.stringify({ r, t: data }),
+      };
+      thread.owner._running.get(thread.id)?.thread.postMessage(message);
+      return;
+    }
     const message: ToWorker = { kind: 'message', data };
     this._running.get(id)?.thread.postMessage(message);
+  }
+
+  /** The connection this set's realm has by `id` to a shared worker goes.
+   *  The thread goes with the last realm connected to it (HTML 10.2.4, a
+   *  worker none of whose owners is left is closed), wherever it runs:
+   *  where the realm that made it goes first, the thread goes on for the
+   *  others in the set it was made in. True where it goes on, and so is
+   *  not to be ended here. */
+  private _disconnect(id: number): boolean {
+    const connection = this._connections.get(id);
+    if (!connection) return false;
+    this._connections.delete(id);
+    const { thread, r } = connection;
+    thread.realms.delete(r);
+    if (thread.realms.size > 0)
+      return thread.owner === this && thread.id === id;
+    if (thread.owner !== this || thread.id !== id) {
+      thread.owner.end(thread.id, true);
+    }
+    return false;
+  }
+
+  /** A shared worker's thread this set runs has gone, and no realm connects
+   *  to it after it. */
+  private _unshare(id: number): void {
+    const thread = this._shares.get(id);
+    if (!thread) return;
+    this._shares.delete(id);
+    const index = this._seams.sharedWorkers?.();
+    if (index?.get(thread.key) === thread) index.delete(thread.key);
+    for (const realm of thread.realms.values()) {
+      realm.workers._connections.delete(realm.id);
+    }
+    thread.realms.clear();
   }
 
   /** Whether something waits on a background thread, which keeps the process
@@ -659,14 +882,24 @@ export class PageWorkers implements PageWorkersLike {
    * left as its worker started took every page in the process with it. It can
    * go back to terminating at once when `engines` leaves those behind.
    */
-  end(id: number): void {
+  end(id: number, closing = false): void {
+    // a shared worker another realm is connected to goes on, but where it
+    // closed itself
+    if (this._disconnect(id) && !closing) return;
+    this._unshare(id);
     const running = this._running.get(id);
     if (!running) return;
     this._running.delete(id);
     for (const controller of running.fetches.values()) controller.abort();
+    for (const { key, end } of running.channels.values()) {
+      closeChannel(key, end);
+    }
+    running.channels.clear();
     running.transports?.dispose();
     running.sockets?.dispose();
     for (const shown of running.shown.values()) closeNotification(shown);
+    for (const stop of running.pressure.values()) stop();
+    running.pressure.clear();
     if (running.gpu) {
       // a context of its own is let go of by the thread that made it, and
       // the thread ended once it has, or after a moment where it cannot
@@ -678,13 +911,61 @@ export class PageWorkers implements PageWorkersLike {
 
   dispose(): void {
     this._disposed = true;
-    for (const id of [...this._running.keys()]) this.end(id);
+    // a shared worker's thread is its realm's connection too, and is ended
+    // once: a second `end` would take it from the realms still connected
+    for (const id of new Set([
+      ...this._running.keys(),
+      ...this._connections.keys(),
+    ])) {
+      this.end(id);
+    }
   }
 
   /** A permission moved: each thread's copy follows. */
   permissionMoved(name: string, state: string): void {
     for (const running of this._running.values()) {
       running.thread.postMessage({ kind: 'permission', name, state });
+    }
+  }
+
+  /** A worker's `BroadcastChannel` op, on the process's channels, which
+   *  its page's and every other realm's of the process are on as well. */
+  private _broadcast(
+    id: number,
+    running: Running,
+    m: Extract<FromWorker, { kind: 'bc' }>,
+  ): void {
+    if (m.op === 'open') {
+      // an opaque origin talks to itself alone, and what it is is decided
+      // here, by the worker: a token its thread made is every thread's
+      // first host's
+      const key = m.origin
+        ? `${m.origin} ${m.name}`
+        : `worker:${this._uid}:${id} ${m.name}`;
+      const end: ChannelEnd = {
+        id: m.id,
+        tell: (channel, message) => {
+          if (this._running.get(id) !== running) return;
+          running.thread.postMessage({
+            kind: 'bc',
+            id: channel,
+            message,
+          } satisfies ToWorker);
+        },
+      };
+      running.channels.set(m.id, { key, end });
+      openChannel(key, end);
+      return;
+    }
+    const channel = running.channels.get(m.id);
+    if (!channel) return;
+    if (m.op === 'post') {
+      postChannel(channel.key, channel.end, m.message, (fn) =>
+        setTimeout(fn, 0),
+      );
+    } else {
+      closeChannel(channel.key, channel.end);
+      running.channels.delete(m.id);
     }
   }
 
@@ -835,7 +1116,14 @@ export class PageWorkers implements PageWorkersLike {
     // URL to its scheme fetch before it asks whose it is (4.1, "main fetch")
     if (/^data:/i.test(url)) {
       const read = readDataUrl(url);
-      const source = read ? new TextDecoder().decode(read.bytes) : null;
+      // and what a classic script imports is one only where its type says
+      // so, whatever its scheme (HTML 8.1.5.1, "fetch a classic
+      // worker-imported script"), where the worker's own script is held to
+      // its type over HTTP(S) alone
+      const typed =
+        own || mode === 'cors' || !read || isClassicScriptType(read.type);
+      const source =
+        read && typed ? new TextDecoder().decode(read.bytes) : null;
       return own ? { source, policy: '' } : source;
     }
     try {
@@ -1174,24 +1462,45 @@ export class PageWorkers implements PageWorkersLike {
         running.up = true;
         if (this._ending.has(running)) void running.thread.terminate();
         return;
-      case 'message':
+      case 'message': {
+        // a shared worker's, to the realm it is for
+        const shared = this._shares.get(id);
+        if (shared && m.data.startsWith('{"r":')) {
+          let wrapper: { r?: unknown; t?: unknown };
+          try {
+            wrapper = JSON.parse(m.data);
+          } catch {
+            return;
+          }
+          const to = shared.realms.get(Number(wrapper.r));
+          to?.workers._seams.message(to.id, String(wrapper.t));
+          return;
+        }
         this._seams.message(id, m.data);
         return;
-      case 'error':
-        this._seams.error(
-          id,
-          m.message,
-          m.filename,
-          m.line,
-          m.column,
-          m.failed,
-        );
+      }
+      case 'error': {
+        // and a shared worker's to every realm it is connected to
+        const realms = this._shares.get(id)?.realms.values() ?? [
+          { workers: this as PageWorkers, id },
+        ];
+        for (const to of [...realms]) {
+          to.workers._seams.error(
+            to.id,
+            m.message,
+            m.filename,
+            m.line,
+            m.column,
+            m.failed,
+          );
+        }
         return;
+      }
       case 'log':
         this._seams.log(m.level, `[worker ${running.url}] ${m.text}`);
         return;
       case 'close':
-        this.end(id);
+        this.end(id, true);
         return;
       case 'nested':
         this._nested(id, running, m);
@@ -1204,6 +1513,28 @@ export class PageWorkers implements PageWorkersLike {
         return;
       case 'notification':
         this._notification(id, running, m);
+        return;
+      case 'pressure': {
+        running.pressure.get(m.id)?.();
+        running.pressure.delete(m.id);
+        if ('stop' in m) return;
+        const stop = this._seams.pressure?.watch(
+          m.source as HtmlPressureSource,
+          (state, time) => {
+            if (this._running.get(id) !== running) return;
+            running.thread.postMessage({
+              kind: 'pressure',
+              id: m.id,
+              state,
+              time,
+            } satisfies ToWorker);
+          },
+        );
+        if (stop) running.pressure.set(m.id, stop);
+        return;
+      }
+      case 'bc':
+        this._broadcast(id, running, m);
         return;
       case 'abort':
         running.fetches.get(m.id)?.abort();

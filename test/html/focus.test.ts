@@ -14,7 +14,15 @@ import {
 import { Button } from 'react-x11';
 import type { DrawnNode, MouseEvent as X11MouseEvent, Rect } from 'react-x11';
 import type { Context2D } from 'react-x11/node';
-import { XK_RETURN, XK_RIGHT, XK_SHIFT_L, XK_SPACE } from 'react-x11/keysyms';
+import {
+  XK_DOWN,
+  XK_ESCAPE,
+  XK_LEFT,
+  XK_RETURN,
+  XK_RIGHT,
+  XK_SHIFT_L,
+  XK_SPACE,
+} from 'react-x11/keysyms';
 import { Html } from '../../src/index.js';
 import type { HtmlViewNode } from '../../src/html/index.js';
 import {
@@ -31,6 +39,7 @@ import {
   stepFrom,
 } from '../../src/html/focus.js';
 import type { FocusStop } from '../../src/html/focus.js';
+import { markerPlace } from '../../src/html/marker-stand-ins.js';
 import {
   FONTS,
   boxOf,
@@ -40,11 +49,13 @@ import {
   metric,
   rebuilt,
   render,
+  scriptedPage,
   snapshot,
   treeOf,
   view,
 } from './harness.js';
 import type { LaidBox } from './harness.js';
+import { SCRIPTS_CONTAINED } from '../../src/html/scripts/engine.js';
 
 afterEach(cleanup);
 
@@ -755,6 +766,133 @@ metric(
 );
 
 metric(
+  'a press in a host whose root delegates its focus focuses its focus delegate, or keeps the focus in it, whatever its own tabindex',
+  async () => {
+    // HTML 6.6.3, "get the focusable area"; WPT shadow-dom/focus
+    // click-focus-delegatesFocus-*, focus-click-on-shadow-host
+    const { el } = await renderBetween(
+      '<div id="host" tabindex="0"><template shadowrootmode="open" ' +
+        'shadowrootdelegatesfocus><div id="space" style="height:40px">space</div>' +
+        '<div id="first" tabindex="2">first</div><input id="inner"><slot></slot>' +
+        '</template><span id="slotted" tabindex="1">slotted</span></div>' +
+        '<div id="plain"><template shadowrootmode="open"><div id="flat" ' +
+        'style="height:40px">flat</div><input id="kept"></template></div>',
+    );
+    const pressOn = async (id: string) => {
+      const b = boxOf(el, id);
+      const at = {
+        dx: b.x + 3 - el.abs.width / 2,
+        dy: b.y + 3 - el.abs.height / 2,
+      };
+      await act(async () => {
+        fireEvent.mouseDown(el as unknown as DrawnNode, at);
+        fireEvent.mouseUp(el as unknown as DrawnNode, at);
+      });
+      await act();
+    };
+    await pressOn('space');
+    assert.strictEqual(el.focusedElement?.attribs.id, 'first');
+    // what in the host has the focus keeps it, as a press on the inner field
+    // then on the space leaves the field
+    await pressOn('inner');
+    assert.strictEqual(el.focusedElement?.attribs.id, 'inner');
+    await pressOn('space');
+    assert.strictEqual(el.focusedElement?.attribs.id, 'inner');
+    // a host that keeps its focus to itself takes none from a press
+    await pressOn('flat');
+    assert.strictEqual(el.focusedElement, null);
+  },
+);
+
+(SCRIPTS_CONTAINED ? metric : test.skip)(
+  'a label of a form-associated custom element that delegates its focus focuses its delegate, and blur() on the host blurs it',
+  async () => {
+    // HTML 4.10.4 and 6.6.4; WPT custom-elements/form-associated
+    // label-delegatesFocus, shadow-dom/focus/blur-on-shadow-host-delegatesFocus
+    let loaded = false;
+    const { el } = await renderBetween(
+      `<script>
+       customElements.define('my-field', class extends HTMLElement {
+         static formAssociated = true;
+         constructor() {
+           super();
+           const root = this.attachShadow({ mode: 'open', delegatesFocus: true });
+           const input = document.createElement('input');
+           input.id = 'inner';
+           root.append(input);
+         }
+       });
+       </script>
+       <label id="lab" for="f" style="display:block">a label</label>
+       <my-field id="f"></my-field>`,
+      { scripts: {}, onLoaded: () => void (loaded = true) },
+    );
+    // the parse waits at the script until the engine has loaded and run
+    // it, which on a loaded runner took longer than five seconds: so wait
+    // for the document's load, which comes once the parse has ended and
+    // the document is laid out, and then for the label and the field's
+    // input to have boxes, bounded only far past any runner's load
+    const laidOut = (id: string): boolean => {
+      try {
+        boxOf(el, id);
+        return true;
+      } catch {
+        return false;
+      }
+    };
+    const end = Date.now() + 60_000;
+    while (
+      !(loaded && laidOut('lab') && laidOut('inner')) &&
+      Date.now() < end
+    ) {
+      await act(() => new Promise((r) => setTimeout(r, 20)));
+    }
+    assert.ok(loaded, 'the document loads');
+    await act(() => new Promise((r) => setTimeout(r, 50)));
+    const pressOn = async (id: string) => {
+      const b = boxOf(el, id);
+      const at = {
+        dx: b.x + 3 - el.abs.width / 2,
+        dy: b.y + 3 - el.abs.height / 2,
+      };
+      await act(async () => {
+        fireEvent.mouseDown(el as unknown as DrawnNode, at);
+        fireEvent.mouseUp(el as unknown as DrawnNode, at);
+      });
+      await act(() => new Promise((r) => setTimeout(r, 50)));
+    };
+    await pressOn('lab');
+    assert.strictEqual(el.focusedElement?.attribs.id, 'inner');
+    // blur() on the host blurs what in its tree has the focus, and not a
+    // slotted child of its own (HTML 6.6.4, the unfocusing steps)
+    const page = await scriptedPage(
+      `<div id="host"><input id="slotted"></div><script>
+       var host = document.getElementById('host');
+       var root = host.attachShadow({ mode: 'open', delegatesFocus: true });
+       root.innerHTML = '<input><slot></slot>';
+       host.focus();
+       var steps = [document.activeElement === host, !!root.activeElement];
+       host.blur();
+       steps.push(document.activeElement === document.body, root.activeElement);
+       var slotted = document.getElementById('slotted');
+       slotted.focus();
+       host.blur();
+       steps.push(document.activeElement === slotted);
+       console.log('out ' + JSON.stringify(steps));
+       </script>`,
+    );
+    assert.deepStrictEqual(JSON.parse(await page.until('out')), [
+      true,
+      true,
+      true,
+      null,
+      true,
+    ]);
+    page.result.unmount();
+  },
+);
+
+metric(
   'Enter follows the link that has the focus, with a click on it',
   async () => {
     // A browser activates a link from the keyboard with a click (HTML
@@ -1159,3 +1297,365 @@ test('the box a focus told to a page waits in draws nothing to the layers a wind
   assert.strictEqual(holders.length, 1, 'the key holder');
   assert.strictEqual(holders[0].style!.opacity, 0);
 });
+
+(SCRIPTS_CONTAINED ? test : test.skip)(
+  'a focus whose element its own :focus hides is let go by the rendering update, and its blur reads the style without it',
+  async () => {
+    // HTML 8.1.7.3, the focus fixup; WPT
+    // shadow-dom/focus/focus-shadowhost-display-none
+    const page = await scriptedPage(
+      `<style>#host:focus { display: none; }</style>
+       <script>
+       // made by the script, so no stop is there for it yet
+       var host = document.body.appendChild(document.createElement('div'));
+       host.id = 'host';
+       host.attachShadow({ mode: 'open' }).innerHTML = '<input>';
+       host.tabIndex = 0;
+       host.focus();
+       var steps = [getComputedStyle(host).display, document.activeElement === host];
+       host.addEventListener('blur', function () {
+         steps.push(getComputedStyle(host).display,
+           document.activeElement === document.body);
+         console.log('out ' + JSON.stringify(steps));
+       });
+       </script>`,
+    );
+    assert.deepStrictEqual(JSON.parse(await page.until('out')), [
+      'none',
+      true,
+      'block',
+      true,
+    ]);
+    page.result.unmount();
+  },
+);
+
+metric(
+  'a customizable drop-down takes the focus, and its keys open and shut its picker',
+  async () => {
+    // A base-select drop-down is drawn by the document, so a stop takes
+    // the focus for it; Enter and Space turn its picker over, an arrow
+    // opens it and Escape shuts it, as Chrome 158's keys do
+    const { el, focused } = await renderBetween(
+      '<style>.b,.b::picker(select){appearance:base-select}</style>' +
+        '<select class="b" id="d"><option id="oa">Apple</option>' +
+        '<option>Banana</option></select>',
+    );
+    const open = () => {
+      try {
+        return !!boxOf(el, 'oa');
+      } catch {
+        return false;
+      }
+    };
+    await tabs(2, focused);
+    assert.strictEqual(focused(), 'd');
+    await userEvent.key(XK_RETURN);
+    assert.ok(open(), 'Enter opens it');
+    await userEvent.key(XK_SPACE);
+    assert.ok(!open(), 'Space shuts it');
+    await userEvent.key(XK_DOWN);
+    assert.ok(open(), 'an arrow opens it');
+    await userEvent.key(XK_DOWN);
+    assert.ok(open(), 'and keeps it open');
+    await userEvent.key(XK_ESCAPE);
+    assert.ok(!open(), 'Escape shuts it');
+    assert.strictEqual(focused(), 'd', 'and the focus stays');
+  },
+);
+
+/** A carousel of three slides between two links, its markers in a group
+ *  after it, or before it, in a mode. */
+function markerCarousel(group: string): string {
+  return (
+    '<style>#c{display:flex;overflow-x:auto;width:100px;height:40px;' +
+    `scroll-marker-group:${group}}#c>div{flex:0 0 100%}` +
+    '#c::scroll-marker-group{display:flex}' +
+    '#c>div::scroll-marker{content:"";width:8px;height:8px;' +
+    'background-color:rgb(0,0,0)}' +
+    '#c>div::scroll-marker:target-current{background-color:rgb(0,0,255)}' +
+    '#c>div::scroll-marker:focus{outline:2px solid rgb(255,0,0)}' +
+    '</style><a id="a" href="#">a</a>' +
+    '<div id="c"><div>1</div><div><a id="in" href="#">in</a></div>' +
+    '<div>3</div></div><a id="b" href="#">b</a>'
+  );
+}
+
+/** What holds the focus, a scroll marker by its place in its group. */
+function markerAware(
+  el: HtmlViewNode,
+  focused: () => string | undefined,
+): () => string | undefined {
+  return () => {
+    const place = markerPlace(el.focusedElement);
+    return place ? `m${place.index}` : focused();
+  };
+}
+
+metric(
+  'in links mode Tab reaches every ::scroll-marker, after what the scroller holds where the group is after it',
+  async () => {
+    // CSS Overflow 5, 3.1.4 and 7.3
+    const { el, focused } = await renderBetween(markerCarousel('after'));
+    const at = markerAware(el, focused);
+    assert.deepStrictEqual(await tabs(7, at), [
+      'before',
+      'a',
+      'in',
+      'm0',
+      'm1',
+      'm2',
+      'b',
+    ]);
+    assert.deepStrictEqual(
+      await tabs(4, at, true),
+      ['m2', 'm1', 'm0', 'in'],
+      'and back',
+    );
+  },
+);
+
+/** How far the carousel is scrolled across, in CSS pixels. */
+function carouselScroll(el: HtmlViewNode): number {
+  return el.scrollElementTo(findById(el.document, 'c')!, {}, true)?.x ?? NaN;
+}
+
+/** The outline width of each `::scroll-marker`, in the group's order. */
+function markerOutlines(el: HtmlViewNode): number[] {
+  type Laid = {
+    pseudo?: string;
+    style: { outlineWidth: number; outlineStyle: string };
+    children: Laid[];
+  };
+  const out: number[] = [];
+  const walk = (box: Laid): void => {
+    if (box.pseudo === 'scroll-marker') {
+      out.push(box.style.outlineStyle === 'none' ? 0 : box.style.outlineWidth);
+    }
+    for (const child of box.children) walk(child);
+  };
+  walk((el as unknown as { _tree: { root: Laid } })._tree.root);
+  return out;
+}
+
+metric(
+  'in tabs mode Tab reaches the active ::scroll-marker alone, and an arrow key moves the focus to the next and scrolls to its slide',
+  async () => {
+    // CSS Overflow 5, 3.1.4: a group in tabs mode is one stop, its active
+    // marker, the others reached by the arrow keys, which activate them
+    const { el, focused } = await renderBetween(markerCarousel('after tabs'), {
+      animate: false,
+    });
+    const at = markerAware(el, focused);
+    // the link in the second slide, which is not active, is passed over
+    assert.deepStrictEqual(await tabs(5, at), [
+      'before',
+      'a',
+      'm0',
+      'b',
+      'after',
+    ]);
+    await tabs(1, at, true);
+    await tabs(1, at, true);
+    assert.strictEqual(at(), 'm0');
+    await act(async () => {
+      await userEvent.key(XK_RIGHT);
+    });
+    await act();
+    await act();
+    assert.strictEqual(at(), 'm1', 'the arrow moved the focus');
+    assert.strictEqual(carouselScroll(el), 100, 'and scrolled to the slide');
+    await act(async () => {
+      await userEvent.key(XK_LEFT);
+    });
+    await act();
+    await act();
+    assert.strictEqual(at(), 'm0');
+    assert.strictEqual(carouselScroll(el), 0);
+    // and the stop Tab reaches moves with the active marker, and Tab goes
+    // from it into its slide, the scope it owns (3.1.4)
+    await act(async () => {
+      await userEvent.key(XK_RIGHT);
+    });
+    await act();
+    await act();
+    assert.deepStrictEqual(await tabs(2, at), ['in', 'b']);
+    assert.deepStrictEqual(await tabs(3, at, true), ['in', 'm1', 'a']);
+  },
+);
+
+metric(
+  'Enter on a focused ::scroll-marker scrolls to its slide, the marker matches :focus, and the page has the scroller for its active element',
+  async () => {
+    const events: string[] = [];
+    const { el, focused } = await renderBetween(markerCarousel('after'), {
+      animate: false,
+      onDomEvent: (e: { type: string; target: DocElement }) => {
+        if (e.type === 'focusin' || e.type === 'focusout') {
+          events.push(`${e.type}:${e.target.attribs.id ?? e.target.name}`);
+        }
+      },
+    });
+    const at = markerAware(el, focused);
+    await tabs(5, at);
+    assert.strictEqual(at(), 'm1');
+    await act();
+    await act();
+    assert.deepStrictEqual(
+      markerOutlines(el),
+      [0, 2, 0],
+      'the focused marker has its :focus outline',
+    );
+    await act(async () => {
+      await userEvent.key(XK_RETURN);
+    });
+    await act();
+    assert.strictEqual(carouselScroll(el), 100);
+    // each focus the page heard of is the scroller's, and a move from one
+    // marker to the next is none it hears
+    await tabs(1, at);
+    assert.strictEqual(at(), 'm2');
+    assert.deepStrictEqual(events.slice(events.indexOf('focusin:in')), [
+      'focusin:in',
+      'focusout:in',
+      'focusin:c',
+    ]);
+  },
+);
+
+metric(
+  'a click on a ::scroll-marker in tabs mode gives it the focus, after it scrolls to its slide',
+  async () => {
+    const { el, focused } = await renderBetween(markerCarousel('after tabs'), {
+      animate: false,
+    });
+    const at = markerAware(el, focused);
+    type Laid = {
+      pseudo?: string;
+      x: number;
+      y: number;
+      width: number;
+      height: number;
+      children: Laid[];
+    };
+    const markers: Laid[] = [];
+    const walk = (box: Laid): void => {
+      if (box.pseudo === 'scroll-marker') markers.push(box);
+      for (const child of box.children) walk(child);
+    };
+    walk((el as unknown as { _tree: { root: Laid } })._tree.root);
+    const box = markers[2];
+    const t = el as unknown as DrawnNode;
+    const dx = box.x + box.width / 2 - t.abs.width / 2;
+    const dy = box.y + box.height / 2 - t.abs.height / 2;
+    await act(async () => {
+      fireEvent.mouseDown(t, { dx, dy });
+      fireEvent.mouseUp(t, { dx, dy });
+    });
+    await act();
+    await act();
+    assert.strictEqual(carouselScroll(el), 200);
+    assert.strictEqual(at(), 'm2');
+  },
+);
+
+/** The style of each box made for `pseudo`, in the tree's order. */
+function pseudoStyles(
+  el: HtmlViewNode,
+  pseudo: string,
+): { backgroundColor: string; outlineWidth: number; outlineStyle: string }[] {
+  type Laid = {
+    pseudo?: string;
+    style: {
+      backgroundColor: string;
+      outlineWidth: number;
+      outlineStyle: string;
+    };
+    children: Laid[];
+  };
+  const out: Laid['style'][] = [];
+  const walk = (box: Laid): void => {
+    if (box.pseudo === pseudo) out.push(box.style);
+    for (const child of box.children) walk(child);
+  };
+  walk((el as unknown as { _tree: { root: Laid } })._tree.root);
+  return out;
+}
+
+metric(
+  'a slide of a group in tabs mode is a tabpanel, and the group is :focus-within while one of its markers has the focus',
+  async () => {
+    // CSS Overflow 5, 3.1.4 and 7.2
+    const { el, focused } = await renderBetween(
+      markerCarousel('after tabs').replace(
+        '</style>',
+        '#c::scroll-marker-group:focus-within{background-color:rgb(0,128,0)}</style>',
+      ),
+      { animate: false },
+    );
+    const slide = findById(el.document, 'c')!.children.find(
+      (c) => (c as DocElement).name === 'div',
+    ) as DocElement;
+    assert.strictEqual(el.accessibility(slide)?.role, 'tabpanel');
+    const at = markerAware(el, focused);
+    const group = () => pseudoStyles(el, 'scroll-marker-group')[0];
+    assert.notStrictEqual(group().backgroundColor, '#008000');
+    await tabs(3, at);
+    assert.strictEqual(at(), 'm0');
+    await act();
+    await act();
+    assert.strictEqual(group().backgroundColor, '#008000');
+    await tabs(1, at);
+    await act();
+    await act();
+    assert.notStrictEqual(group().backgroundColor, '#008000');
+  },
+);
+
+metric(
+  'an enabled ::scroll-button() is a Tab stop before its scroller, Enter scrolls a page its way, and a disabled one takes no focus',
+  async () => {
+    // CSS Overflow 5, 4 and 7.3: the buttons come before the scroller
+    // itself, a disabled one is no focusable area (WPT's
+    // scroll-button-disabled-no-focus)
+    const { el, focused } = await renderBetween(
+      markerCarousel('after').replace(
+        '</style>',
+        '#c::scroll-button(*){content:"";display:block;width:10px;height:10px}' +
+          '#c::scroll-button(*):focus{outline:3px solid rgb(0,0,255)}</style>',
+      ),
+      { animate: false },
+    );
+    const at = (): string | undefined => {
+      const place = markerPlace(el.focusedElement);
+      if (place?.kind === 'button') return place.direction;
+      return markerAware(el, focused)();
+    };
+    // at the start, only inline-end can scroll
+    assert.deepStrictEqual(await tabs(4, at), [
+      'before',
+      'a',
+      'inline-end',
+      'in',
+    ]);
+    await tabs(1, at, true);
+    assert.strictEqual(at(), 'inline-end');
+    await act();
+    await act();
+    assert.deepStrictEqual(
+      pseudoStyles(el, 'scroll-button').map((s) =>
+        s.outlineStyle === 'none' ? 0 : s.outlineWidth,
+      ),
+      [0, 0, 3, 0],
+      'the focused button has its :focus outline',
+    );
+    await act(async () => {
+      await userEvent.key(XK_RETURN);
+    });
+    await act();
+    await act();
+    assert.strictEqual(carouselScroll(el), 87.5);
+    // and now inline-start can scroll back, and is a stop before it
+    assert.deepStrictEqual(await tabs(1, at, true), ['inline-start']);
+  },
+);

@@ -1152,6 +1152,75 @@ test("a registered angle, number or integer computes a sign() of lengths in the 
   ]);
 });
 
+test('a logical property maps by the writing mode the element comes to, a later !important one and an all among what decides it', async () => {
+  // An author's `writing-mode` was applied again in its place after it was
+  // read ahead, so a logical property after it mapped by it until a later
+  // `!important` one took it back: MathML's user agent sheet holds `<math>`
+  // to `horizontal-tb !important`, and WPT's reset-and-logicial-property
+  // padded its block start on the left
+  const cases: [string, string, string, string, string][] = [
+    [
+      'p{writing-mode:horizontal-tb!important}',
+      'writing-mode:vertical-lr;padding-block-start:9px',
+      'padding-top',
+      'p',
+      '9px',
+    ],
+    [
+      'p{writing-mode:horizontal-tb!important}',
+      'writing-mode:vertical-lr;padding-block-start:9px',
+      'padding-left',
+      'p',
+      '0px',
+    ],
+    [
+      'p{writing-mode:vertical-lr} p.r{all:unset}',
+      'padding-block-start:9px',
+      'padding-top',
+      'p',
+      '9px',
+    ],
+    [
+      'p{all:unset} p.r{writing-mode:vertical-lr}',
+      'padding-block-start:9px',
+      'padding-left',
+      'p',
+      '9px',
+    ],
+    [
+      '',
+      'writing-mode:vertical-lr;padding-block-start:9px',
+      'padding-top',
+      'math',
+      '9px',
+    ],
+    [
+      '',
+      'writing-mode:vertical-lr;padding-block-start:9px',
+      'padding-left',
+      'math',
+      '0px',
+    ],
+  ];
+  const got: string[] = [];
+  for (const [css, style, prop, tag] of cases) {
+    const { node } = await render(
+      `<!doctype html><style>body{font-size:16px;color:#000}${css}</style><${tag} id=t class=r style="${style}">x</${tag}>`,
+    );
+    const el = view(node);
+    got.push(
+      `${tag} ${css} ${style} -> ${el.computedStyle(findById(el.document, 't')!)![prop]}`,
+    );
+    await cleanup();
+  }
+  assert.deepStrictEqual(
+    got,
+    cases.map(
+      ([css, style, , tag, want]) => `${tag} ${css} ${style} -> ${want}`,
+    ),
+  );
+});
+
 test("logical properties are the physical ones of the element's direction", async () => {
   // CSS Logical Properties 1 in the horizontal writing mode: Tailwind 4
   // writes its spacing in them, `px-4` as `padding-inline` and `mx-auto`
@@ -3851,4 +3920,63 @@ test('an element’s language is its lang on an HTML, SVG or MathML element, and
   other.namespace = 'div';
   DomUtils.appendChild(find('c') as never, other);
   assert.strictEqual(languageOf(other as unknown as Element), 'nl');
+});
+
+test('display: contents on a MathML element computes to none, as on what is replaced', async () => {
+  // a MathML element's children are placed by its own layout, and have no
+  // box around them to be handed to (MathML Core, 2.1.1; WPT's MathML
+  // display-contents): it had kept `contents`, its children drawn in the
+  // row around it
+  const { node } = await render(
+    '<!doctype html><math id=m style="display:contents"><mi>x</mi></math>' +
+      '<math><mrow id=r style="display:contents"><mi>y</mi></mrow>' +
+      '<mi id=i style="display:contents">z</mi></math>' +
+      '<div id=d style="display:contents">w</div>',
+  );
+  const el = view(node);
+  const display = (id: string) =>
+    el.computedStyle(findById(el.document, id)!)!.display;
+  assert.deepStrictEqual(['m', 'r', 'i', 'd'].map(display), [
+    'none',
+    'none',
+    'none',
+    'contents',
+  ]);
+});
+
+test('named-feature() is true for what this does of the features CSS Conditional 5 names, in any case', async () => {
+  // Chrome 158 answers true for the first two and false for gamut-mapping;
+  // this follows an anchor's transforms, has single-axis scroll containers
+  // and maps colours into the gamut
+  const cases: [string, boolean][] = [
+    ['named-feature(anchor-position-follows-transforms)', true],
+    ['named-feature(ANCHOR-POSITION-FOLLOWS-TRANSFORMS)', true],
+    ['named-feature( anchor-position-follows-transforms )', true],
+    ['named-feature(single-axis-scroll-container)', true],
+    ['named-feature(gamut-mapping)', true],
+    ['named-feature(bogus)', false],
+    ['not named-feature(bogus)', true],
+    ['named-feature(a b)', false],
+    ['named-feature()', false],
+    ['named-feature(1)', false],
+    ['named-feature("anchor-position-follows-transforms")', false],
+    [
+      '(color: red) and named-feature(anchor-position-follows-transforms)',
+      true,
+    ],
+  ];
+  for (const [condition, want] of cases) {
+    assert.strictEqual(supportsCondition(condition), want, condition);
+  }
+  // and a sheet's `@supports` enters on it
+  const { node } = await render(
+    '<style>#a{color:#ff0000}' +
+      '@supports named-feature(anchor-position-follows-transforms){#a{color:#008000}}' +
+      '</style><p id="a">a</p>',
+  );
+  const el = view(node);
+  assert.strictEqual(
+    el.computedStyle(findById(el.document, 'a')!)?.color,
+    'rgb(0, 128, 0)',
+  );
 });

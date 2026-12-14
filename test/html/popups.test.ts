@@ -21,6 +21,7 @@ import {
 import type { DrawnNode } from 'react-x11';
 
 import {
+  CookieJar,
   Html,
   HtmlNetwork,
   HtmlServiceWorkers,
@@ -88,6 +89,9 @@ interface Scene {
   popups: HtmlPopup[];
   /** The URLs asked for, in order, with their method. */
   requests: string[];
+  /** The URLs asked for, each with the site for cookies it said, or `-`
+   *  where it said none (`FetchRequest.site`). */
+  sites: string[];
   /** The windows that are showing, by the address each shows. */
   shown(): string[];
   /** Wait until a log line starts with `prefix`, and answer the rest. */
@@ -125,11 +129,14 @@ async function scene(
     frames?: boolean;
     /** What the first document's response said of itself. */
     headers?: Headers;
+    /** The jar `document.cookie` reads. */
+    cookies?: CookieJar;
   } = {},
 ): Promise<Scene> {
   const logs: string[] = [];
   const popups: HtmlPopup[] = [];
   const requests: string[] = [];
+  const sites: string[] = [];
   const tabs: string[] = [];
   const showing = new Map<number, string>();
   let serial = 0;
@@ -140,6 +147,7 @@ async function scene(
   ): Promise<FetchResponse & { redirects?: HtmlDocumentHop[] }> => {
     let url = request.url.split('#')[0];
     requests.push(`${request.method} ${url}`);
+    sites.push(`${url} ${request.site ?? '-'}`);
     const redirects: HtmlDocumentHop[] = [];
     for (let hops = 0; hops < 5; hops += 1) {
       const answer = pages[url];
@@ -232,6 +240,7 @@ async function scene(
       popups: seam,
       close: options.close,
       ...(options.frames === false && { frames: false }),
+      ...(options.cookies && { cookies: options.cookies }),
       navigate: (to, how, post) => {
         if (how === 'tab') {
           tabs.push(to);
@@ -318,6 +327,7 @@ async function scene(
     logs,
     popups,
     requests,
+    sites,
     tabs,
     ctx: rendered.ctx,
     shown: () => [...showing.values()],
@@ -366,6 +376,30 @@ test('a press opens a window, and it is the same object through every document i
   assert.equal(s.popups[0].url, `${APP}one`);
 });
 
+test("a shadow root in a window's document takes a scoped registry of its opener's, and the opener's define upgrades what is in it", async () => {
+  // WPT's scoped-registry-define-upgrade-criteria: the popup's realm turned
+  // the opener's registry down as no CustomElementRegistry of its own, and
+  // once it took it, the opener's define found no document of the popup's
+  // in the registry's scoped document set
+  const s = await scene(
+    pressed(`
+      const registry = new CustomElementRegistry();
+      const w = window.open('about:blank');
+      const host = w.document.createElement('div');
+      const shadow = host.attachShadow({ mode: 'open', customElementRegistry: registry });
+      shadow.innerHTML = '<x-pop></x-pop>';
+      const node = shadow.querySelector('x-pop');
+      w.document.body.appendChild(host);
+      class Pop extends HTMLElement {}
+      registry.define('x-pop', Pop);
+      console.log('upgraded', node instanceof Pop, node.customElementRegistry === registry);
+    `),
+    {},
+  );
+  await s.press();
+  assert.equal(await s.until('upgraded'), 'true true');
+});
+
 test('a window opened at about:blank with a fragment is at it at once, and its initial about:blank tells no entry changes', async () => {
   // HTML's window open steps: an `about:blank` address is no navigation,
   // its query or fragment the document's at once, and an initial
@@ -387,6 +421,48 @@ test('a window opened at about:blank with a fragment is at it at once, and its i
   assert.equal(await s.until('then'), 'about:blank#2');
   await s.until('done');
   assert.ok(!s.logs.some((l) => l.includes('changed')), s.logs.join('\n'));
+});
+
+test("an about:blank window's cookies and site for cookies are its opener's, and its frame's first document reads its page's", async () => {
+  // WPT's cookies/samesite/about-blank-subresource and -toplevel: a window
+  // `window.open("")` made asked as of no site, and its Lax and Strict
+  // cookies stayed home; and cookies/navigated-away: a frame's first
+  // `about:blank` read none of its page's
+  const jar = new CookieJar();
+  jar.store(
+    APP,
+    [
+      'plain=1; Path=/',
+      'lax=1; Path=/; SameSite=Lax',
+      'strict=1; Path=/; SameSite=Strict',
+    ],
+    {
+      http: true,
+      sameSite: true,
+      topLevel: true,
+    },
+  );
+  const s = await scene(
+    `<iframe id="f"></iframe>` +
+      pressed(`
+      console.log('frame', document.getElementById('f').contentDocument.cookie);
+      const w = window.open('');
+      console.log('window', w.document.cookie);
+      w.fetch('${APP}data').then(() => console.log('fetched'));
+    `),
+    { [`${APP}data`]: 'ok' },
+    { cookies: jar },
+  );
+  await s.press();
+  const all = 'plain=1; lax=1; strict=1';
+  assert.equal(await s.until('frame'), all);
+  assert.equal(await s.until('window'), all);
+  await s.until('fetched');
+  assert.deepEqual(
+    s.sites.filter((x) => x.startsWith(`${APP}data`)),
+    [`${APP}data ${APP}`],
+    "the window's request says its opener's site",
+  );
 });
 
 test('a popup login comes home: another origin, a redirect, and the callback posts to its opener and closes', async () => {
@@ -512,6 +588,32 @@ test('window.open answers at once with a document a page may write', async () =>
   assert.equal(await s.until('held'), 'moved 2');
   assert.equal(await s.until('same'), 'true');
   assert.equal(s.popups.length, 1, 'a name finds the window it named');
+});
+
+test("a window opened with an opener has a copy of its opener's sessionStorage as it opened, which neither shares again, and a name that finds it copies nothing", async () => {
+  // WPT's webstorage/storage_session_window_open, _reopen and
+  // event_session_window_open_scope: every window of the process shared one
+  const s = await scene(
+    pressed(`
+      const heard = [];
+      addEventListener('storage', (e) => heard.push(e.key));
+      sessionStorage.setItem('kept', 'yes');
+      const w = window.open('', 'held');
+      sessionStorage.setItem('later', 'no');
+      console.log('copied', [w.sessionStorage.getItem('kept'), w.sessionStorage.getItem('later')].map(String).join(' '));
+      w.sessionStorage.setItem('own', '1');
+      console.log('apart', String(sessionStorage.getItem('own')));
+      const again = window.open('', 'held');
+      console.log('again', [again === w, again.sessionStorage.getItem('later')].map(String).join(' '));
+      setTimeout(() => console.log('quiet', heard.join(',') || 'none'), 50);
+    `),
+    {},
+  );
+  await s.press();
+  assert.equal(await s.until('copied'), 'yes null');
+  assert.equal(await s.until('apart'), 'null');
+  assert.equal(await s.until('again'), 'true null');
+  assert.equal(await s.until('quiet'), 'none');
 });
 
 test('a property a page fixes on a window it opened is one that window keeps, through every document', async () => {
@@ -727,6 +829,34 @@ test('an opener that navigates keeps its popup, which reaches its next document'
     `from the next document ${APP.slice(0, -1)}`,
   );
   assert.equal(s.popups.length, 1, 'the popup stayed');
+});
+
+test("an opener that sets its popup's location to a relative URL sends it where the URL is from the opener, not from the popup's address", async () => {
+  const s = await scene(
+    pressed(`
+      self.w = window.open('${APP}deep/start');
+      addEventListener('message', (e) => {
+        console.log('heard', e.data);
+        // relative to the entry settings object, this page's (HTML 7.2.4),
+        // not to the popup's own address under deep/
+        if (e.data === 'start') w.location.href = 'next';
+      });
+    `),
+    {
+      [`${APP}deep/start`]: page(`opener.postMessage('start', '*');`),
+      [`${APP}next`]: page(`opener.postMessage('next', '*');`),
+      [`${APP}deep/next`]: page(`opener.postMessage('wrong', '*');`),
+    },
+  );
+  await s.press();
+  await s.when(
+    () => s.logs.some((l) => l === 'log: heard next'),
+    'the popup went where the URL is from the opener',
+  );
+  assert.ok(
+    !s.requests.includes(`GET ${APP}deep/next`),
+    'nothing went to the popup-relative address',
+  );
 });
 
 test('another origin reaches what crosses origins and nothing else', async () => {
@@ -2047,6 +2177,44 @@ test("a javascript: address set on another origin's window goes to no host", asy
     !s.requests.some((r) => r.includes('javascript:')),
     s.requests.join(),
   );
+});
+
+test("a popup another window sends to about:blank is that window's origin and base: its opener of another origin gets nothing of it, whatever it replaces, where the window that sent it there scripts it", async () => {
+  const s = await scene(
+    pressed(`
+      self.w = window.open('${PROVIDER}side');
+      addEventListener('message', (e) => {
+        if (e.data === 'ready') { ${STEAL('self.w', 'console.log')} }
+      });
+    `),
+    {
+      [`${PROVIDER}side`]: page(`window.open('${PROVIDER}deep/init');`),
+      // the initiator: not the popup's opener, and of the popup's origin
+      [`${PROVIDER}deep/init`]: page(`
+        const side = opener;
+        side.location.href = 'about:blank';
+        const until = Date.now() + 4000;
+        (function poll() {
+          try {
+            if (side.location.href === 'about:blank' && side.document.readyState === 'complete') {
+              side.document.title = 'victim-title';
+              side.secret = 'victim-secret';
+              console.log('control', side.origin, side.document.baseURI === location.href);
+              side.opener.postMessage('ready', '*');
+              return;
+            }
+          } catch (e) {}
+          if (Date.now() < until) setTimeout(poll, 10); else console.log('control unreached');
+        })();
+      `),
+    },
+    // the popup opens the initiator with no press of its own
+    { popups: { unblocked: true } },
+  );
+  await s.press();
+  assert.equal(await s.until('control'), `${PROVIDER.slice(0, -1)} true`);
+  assert.equal(await s.until('attacked'), 'true []');
+  assert.ok(!s.logs.some((l) => /victim-/.test(l)), s.logs.join('\n'));
 });
 
 test('the same reach finds a window of one origin, so what finds nothing above can find something', async () => {
@@ -3567,4 +3735,189 @@ test('a window a page opened autofocuses what asks, whatever of the application 
   );
   await s.press();
   assert.equal(await s.until('focused'), 'DIV');
+});
+
+test('a link followed in a window just opened, before anything draws it, takes the window where it says, as its location would', async () => {
+  // WPT's fetch/metadata/generated/element-a: a page opens a window, puts a
+  // link in its first `about:blank` and clicks it at once, before a view is
+  // mounted over the window, which is what would hand the link to the host
+  const s = await scene(
+    pressed(`
+      const linked = window.open();
+      const a = linked.document.createElement('a');
+      a.href = '${APP}linked';
+      linked.document.body.append(a);
+      a.click();
+      const located = window.open();
+      located.location.href = '${APP}located';
+      const quiet = window.open();
+      const span = quiet.document.createElement('span');
+      quiet.document.body.append(span);
+      span.click();
+      console.log('clicked');
+    `),
+    {
+      [`${APP}linked`]: page(''),
+      [`${APP}located`]: page(''),
+    },
+    // three windows on one press
+    { popups: { unblocked: true } },
+  );
+  await s.press();
+  await s.until('clicked');
+  await s.when(
+    () => s.requests.includes(`GET ${APP}linked`),
+    'the link sent its window nowhere',
+  );
+  await s.when(
+    () => s.requests.includes(`GET ${APP}located`),
+    'the location sent its window nowhere',
+  );
+  assert.equal(s.popups.length, 3);
+  // a press on what is no link sends its window nowhere
+  assert.equal(s.popups[2].url, 'about:blank');
+});
+
+/** A page under `policy` that, on a press, opens two windows and clicks a
+ *  link in each before anything draws them: `run`, and `${APP}linked`. */
+const undrawnLinks = (policy: string, run: string): string =>
+  `<!doctype html><html><head><meta http-equiv="Content-Security-Policy" content="${policy}"></head>` +
+  `<body style="margin:0"><div style="height:100px">page</div><script nonce="n">` +
+  `addEventListener('message', (e) => console.log('heard', e.data));` +
+  `addEventListener('mousedown', () => {` +
+  `  const held = window.open();` +
+  `  held.document.addEventListener('securitypolicyviolation', (e) => console.log('refused', e.violatedDirective));` +
+  `  const a = held.document.createElement('a');` +
+  `  a.href = ${JSON.stringify(run)};` +
+  `  held.document.body.append(a);` +
+  `  a.click();` +
+  `  const linked = window.open();` +
+  `  const b = linked.document.createElement('a');` +
+  `  b.href = '${APP}linked';` +
+  `  linked.document.body.append(b);` +
+  `  b.click();` +
+  `  console.log('clicked');` +
+  `});` +
+  `</script></body></html>`;
+
+test('a javascript: link clicked in a window just opened, before anything draws it, runs nothing a policy without unsafe-inline refuses, beside the link that goes', async () => {
+  const run = "javascript:opener.postMessage('ran', '*')";
+  const s = await scene(
+    undrawnLinks(`script-src 'nonce-n'`, run),
+    { [`${APP}linked`]: page('') },
+    { popups: { unblocked: true } },
+  );
+  await s.press();
+  await s.until('clicked');
+  await s.when(
+    () => s.requests.includes(`GET ${APP}linked`),
+    'the link sent its window nowhere',
+  );
+  assert.equal(await s.until('refused'), 'script-src-elem');
+  assert.ok(!s.logs.some((l) => l.includes('heard')), 'the URL ran');
+  assert.ok(
+    !s.requests.some((r) => r.includes('javascript:')),
+    'the host was handed the javascript: URL to load',
+  );
+  assert.equal(s.popups[0].url, 'about:blank');
+});
+
+test('a javascript: link clicked in a window just opened, before anything draws it, runs nothing Trusted Types refuse, beside the link that goes', async () => {
+  const run = "javascript:opener.postMessage('ran', '*')";
+  const s = await scene(
+    undrawnLinks(
+      `script-src 'unsafe-inline'; require-trusted-types-for 'script'`,
+      run,
+    ),
+    { [`${APP}linked`]: page('') },
+    { popups: { unblocked: true } },
+  );
+  await s.press();
+  await s.until('clicked');
+  await s.when(
+    () => s.requests.includes(`GET ${APP}linked`),
+    'the link sent its window nowhere',
+  );
+  assert.equal(await s.until('refused'), 'require-trusted-types-for');
+  assert.ok(!s.logs.some((l) => l.includes('heard')), 'the URL ran');
+  assert.ok(
+    !s.requests.some((r) => r.includes('javascript:')),
+    'the host was handed the javascript: URL to load',
+  );
+});
+
+test('a window just opened, before anything draws it, is sent by the host to no javascript: URL, no download and no other target, whatever its realm asks', async () => {
+  // the realm hands the host a link to follow only where it is a navigation
+  // of the window to another document; a page that talks each window's realm
+  // round, here by its `RegExp` and its `hasAttribute`, still finds the host
+  // follow nothing else
+  const s = await scene(
+    pressed(`
+      const open = (href, attributes = {}) => {
+        const w = window.open();
+        const a = w.document.createElement('a');
+        a.href = href;
+        for (const [name, value] of Object.entries(attributes)) {
+          a.setAttribute(name, value);
+        }
+        w.document.body.append(a);
+        return { w, a };
+      };
+      const fooled = (w, proto, name, swap) => {
+        const was = proto[name];
+        proto[name] = function (...args) {
+          return swap(args[0]) ?? was.apply(this, args);
+        };
+        return () => (proto[name] = was);
+      };
+      // a javascript: URL the realm takes for none
+      const run = open("javascript:opener.postMessage('ran', '*')");
+      let undo = fooled(run.w, run.w.RegExp.prototype, 'test', (text) =>
+        String(text).startsWith('javascript:') ? false : undefined,
+      );
+      run.a.click();
+      undo();
+      // a download the realm takes for a link
+      const saved = open('${APP}saved', { download: 'saved.html' });
+      undo = fooled(saved.w, saved.w.Element.prototype, 'hasAttribute',
+        (name) => (name === 'download' ? false : undefined),
+      );
+      saved.a.click();
+      undo();
+      // another target the realm takes for the window's own
+      const elsewhere = open('${APP}elsewhere', { target: 'elsewhere' });
+      undo = fooled(elsewhere.w, elsewhere.w.RegExp.prototype, 'test',
+        (text) => (text === 'elsewhere' ? true : undefined),
+      );
+      elsewhere.a.click();
+      undo();
+      open('${APP}linked').a.click();
+      console.log('clicked');
+    `),
+    {
+      [`${APP}linked`]: page(''),
+      [`${APP}saved`]: page(''),
+      [`${APP}elsewhere`]: page(''),
+    },
+    { popups: { unblocked: true } },
+  );
+  await s.press();
+  await s.until('clicked');
+  await s.when(
+    () => s.requests.includes(`GET ${APP}linked`),
+    'the link sent its window nowhere',
+  );
+  assert.ok(
+    !s.requests.some((r) => r.includes('javascript:')),
+    'the host was handed the javascript: URL to load',
+  );
+  assert.ok(!s.logs.some((l) => l.includes('heard')), 'the URL ran');
+  assert.ok(
+    !s.requests.includes(`GET ${APP}saved`),
+    "the host sent the download link's window to the file",
+  );
+  assert.ok(
+    !s.requests.includes(`GET ${APP}elsewhere`),
+    'the host sent the window holding the link where it sends another',
+  );
 });

@@ -25,6 +25,7 @@ import {
 import {
   boxLayoutsMade,
   boxesMoved,
+  heldShift,
   moveTo,
 } from '../../src/html/layout/block.js';
 import type { Box } from '../../src/html/layout/boxes.js';
@@ -1092,6 +1093,38 @@ test('what draws nothing inside a sticky box or a fixed one is no part of what t
     rects.some((rect) => rect.width === 40 && rect.height === 20),
     `the tab is pinned: ${JSON.stringify(rects)}`,
   );
+});
+
+test('a sticky box whose ink a 3D transform throws past the viewport is pinned only where the viewport shows it', async () => {
+  // chrome.dev's hero is stuck at the top and turns decorations out of the
+  // plane; their ink reached past the pane, and every scroll of it was a
+  // repaint of the window
+  const { el } = await renderScrolled(
+    '<style>body{margin:0}#hero{position:sticky;top:0;height:180px;' +
+      'background:#00f;perspective:400px}' +
+      '#tilt{width:80px;height:80px;background:#f00;' +
+      'transform:rotateY(50deg) translateZ(80px)}' +
+      '</style><div id="hero"><div id="tilt"></div></div>' +
+      '<div style="height:2000px"></div>',
+    200,
+  );
+  await act(async () => paneOf(el).scrollTo(40));
+  const rects = (
+    el as unknown as { viewportFixedRects(): FixedRect[] | null }
+  ).viewportFixedRects();
+  assert.ok(rects?.length, 'the hero is pinned');
+  const pane = (
+    paneOf(el) as unknown as { contentBox(): FixedRect }
+  ).contentBox();
+  for (const rect of rects) {
+    assert.ok(
+      rect.x >= pane.x &&
+        rect.y >= pane.y &&
+        rect.x + rect.width <= pane.x + pane.width + 1 &&
+        rect.y + rect.height <= pane.y + pane.height + 1,
+      `pinned inside the viewport: ${JSON.stringify({ rects, pane })}`,
+    );
+  }
 });
 
 test('a sticky box keeps inside its containing block by its own margins, not by those its children take through its edges', async () => {
@@ -2255,3 +2288,42 @@ metric(
     );
   },
 );
+
+test('a sticky header in a single-axis scroll container holds to the viewport down and to the container across, as Chrome places it', async () => {
+  // a wide table's wrapper, `overflow-x: auto; overflow-y: clip`: the
+  // wrapper scrolls nothing down (CSS Overflow 4, 3.1), so its header
+  // sticks to the page as it scrolls, and to the wrapper as it does
+  const { el } = await renderScrolled(
+    '<style>body{margin:0}#w{width:300px;overflow-x:auto;overflow-y:clip;' +
+      'margin:100px 0 0 50px}#h{position:sticky;top:0;left:0;height:30px;' +
+      'width:100px;background:#008000}#b{height:2000px;width:600px}</style>' +
+      '<div id="w"><div id="h"></div><div id="b"></div></div>' +
+      '<div style="height:2000px"></div>',
+    600,
+  );
+  const pane = paneOf(el);
+  const h = findById(el.document, 'h')!;
+  const w = findById(el.document, 'w')!;
+  const at = () => {
+    const r = el.elementRect(h)!;
+    return [r.x, r.y];
+  };
+  // Chrome 158, in a page as the pane draws it
+  await act(async () => pane.scrollTo(500));
+  assert.deepStrictEqual(at(), [50, 500], 'held to the top of what is seen');
+  let to: unknown = null;
+  await act(async () => void (to = el.scrollElementTo(w, { x: 100, y: 50 })));
+  // where the wrapper is scrolled across, the header is at its left, and
+  // not the viewport's
+  assert.deepStrictEqual(at(), [50, 500], 'held across, and no scroll down');
+  assert.deepStrictEqual(to, { x: 100, y: 0 }, 'it scrolls across alone');
+  // and what the pane's scroll moves a widget in it by is the down alone,
+  // since the wrapper's scroll moved its content across
+  const tree = (el as unknown as { _tree: object })._tree;
+  assert.deepStrictEqual(heldShift(tree, boxOf(el, 'h') as unknown as Box), {
+    x: 0,
+    y: 400,
+  });
+  await act(async () => pane.scrollTo(0));
+  assert.deepStrictEqual(at(), [50, 100], 'and let go');
+});

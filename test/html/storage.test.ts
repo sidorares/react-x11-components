@@ -444,7 +444,7 @@ scripted(
         "document.cookie = 'sid=forged; Path=/';" +
         'r.push(document.cookie, typeof cookieStore);' +
         "cookieStore.set('store', 'v').then(function () { return cookieStore.get('store'); })" +
-        '.then(function (c) { r.push(c.name + "=" + c.value + " " + c.sameSite + " " + c.path);' +
+        '.then(function (c) { r.push(c.name + "=" + c.value + " " + Object.keys(c).join(","));' +
         "  return cookieStore.getAll(); }).then(function (all) { r.push(all.map(function (c) { return c.name; }).join(',')); " +
         "  return cookieStore.delete('store'); }).then(function () { r.push(document.cookie);" +
         "  document.getElementById('out').textContent = r.join(' | '); });" +
@@ -453,7 +453,7 @@ scripted(
     const text = await until(page, 'out', (t) => t.length > 0);
     assert.equal(
       text,
-      'true | theme=dark | theme=dark; mine=1 | object | store=v strict / | theme,mine,store | theme=dark; mine=1',
+      'true | theme=dark | theme=dark; mine=1 | object | store=v name,value | theme,mine,store | theme=dark; mine=1',
     );
     assert.equal(
       jar.header(url, { http: true, sameSite: true }),
@@ -496,6 +496,127 @@ scripted(
       await until(page, 'out', (t) => t.length > 0),
       'TypeError TypeError TypeError TypeError TypeError set deleted',
     );
+  },
+);
+
+scripted(
+  'a top-level document has storage access, asks for it at once, and a document not fully active is refused',
+  async () => {
+    // WPT's storage-access-api/requestStorageAccess, hasStorageAccess,
+    // non-fully-active and idlharness
+    const [page] = await pages({
+      url: `${ORIGIN}/page.html`,
+      scripts: {},
+      source:
+        '<p id="out"></p><script>var r = [];' +
+        "r.push(Object.getOwnPropertyDescriptor(Document.prototype, 'requestStorageAccess').enumerable);" +
+        "r.push(document.createElement('iframe').sandbox.supports('allow-storage-access-by-user-activation'));" +
+        'document.hasStorageAccess().then(function (has) { r.push(has); return document.requestStorageAccess(); })' +
+        ".then(function (v) { r.push(String(v)); return document.implementation.createHTMLDocument('').requestStorageAccess(); })" +
+        ".then(function () { r.push('made one granted'); }, function (e) { r.push(e.name); })" +
+        ".then(function () { document.getElementById('out').textContent = r.join(' '); });" +
+        '</script>',
+    });
+    assert.equal(
+      await until(page, 'out', (t) => t.length > 0),
+      'true true true undefined InvalidStateError',
+    );
+  },
+);
+
+scripted(
+  "a window's cookieStore hears a change to each cookie it can read, whoever made it, before its own write settles, and none it cannot read",
+  async () => {
+    // WPT's cookiestore/cookieStore_event_*, change_eventhandler_* and
+    // httponly_cookies: no change was ever told
+    const jar = new CookieJar();
+    const url = `${ORIGIN}/app/page.html`;
+    const [page] = await pages({
+      url,
+      scripts: { cookies: jar },
+      source:
+        '<p id="out"></p><script>' +
+        'var seen = [];' +
+        'function say(t) { seen.push(t); document.getElementById("out").textContent = seen.join(" | "); }' +
+        'cookieStore.onchange = function (e) {' +
+        '  say(e.constructor.name + " " + e.isTrusted + " " +' +
+        '    e.changed.map(function (c) { return c.name + "=" + c.value; }).join(",") + "/" +' +
+        '    e.deleted.map(function (c) { return c.name + ("value" in c ? "=" : ""); }).join(","));' +
+        '};' +
+        "cookieStore.set('a', '1').then(function () { say('set');" +
+        "  return cookieStore.set('a', '1'); })" +
+        ".then(function () { document.cookie = 'b=2; Path=/'; return cookieStore.delete('a'); })" +
+        ".then(function () { say('done'); });" +
+        '</script>',
+    });
+    const http = { http: true, sameSite: true, topLevel: true };
+    assert.equal(
+      await until(page, 'out', (t) => t.endsWith('done')),
+      'CookieChangeEvent true a=1/ | set | CookieChangeEvent true b=2/ | CookieChangeEvent true /a | done',
+    );
+    // what a response sets: told where the document reads it, and only there
+    jar.store(url, ['h=1; Path=/; HttpOnly', 'p=1; Path=/elsewhere'], http);
+    jar.store('https://other.test/', ['o=1'], http);
+    jar.store(url, ['fromhttp=1; Path=/'], http);
+    assert.match(
+      await until(page, 'out', (t) => t.includes('fromhttp')),
+      /done \| CookieChangeEvent true fromhttp=1\/$/,
+    );
+  },
+);
+
+scripted(
+  'cookieStore takes its arguments as the API has them: its creation URL, a max age, a default path, a name normalized, a domain in any case, and an item of a name and a value',
+  async () => {
+    // WPT's cookiestore/*_arguments, creation_url, set_maxAge, set_path,
+    // set_domain_parsing and idlharness
+    const jar = new CookieJar();
+    const url = `${ORIGIN}/app/page.html`;
+    const [page] = await pages({
+      url,
+      scripts: { cookies: jar },
+      source:
+        '<p id="out"></p><script>' +
+        'var r = []; function add(x) { r.push(x); }' +
+        'function fails(p) { return p.then(function () { return "ok"; }, function (e) { return e.name; }); }' +
+        // a pushState moves no cookie: the store reads its creation URL
+        "history.pushState({}, '', '/elsewhere/');" +
+        "cookieStore.set({ name: 'a', value: '1', path: '' })" +
+        ".then(function () { return cookieStore.get(' a \t'); })" +
+        '.then(function (c) { add(JSON.stringify(c)); add(document.cookie);' +
+        "  return cookieStore.set({ name: 'm', value: '2', maxAge: 60 }); })" +
+        ".then(function () { return cookieStore.set({ name: 'm', value: '2', maxAge: 0 }); })" +
+        ".then(function () { return cookieStore.get('m'); })" +
+        '.then(function (c) { add(String(c));' +
+        "  return Promise.all([fails(cookieStore.get()), fails(cookieStore.get({})), fails(cookieStore.delete()), fails(cookieStore.set({ name: 'x', value: '1', maxAge: 1, expires: Date.now() + 1000 })), fails(cookieStore.set({ name: '__Host-x', value: '1', path: '' })), fails(cookieStore.set({ name: 'd', value: '1', domain: 'EXAMPLE.test' })), fails(cookieStore.get.call(null, 'a'))]); })" +
+        '.then(function (all) { add(all.join(","));' +
+        "  return cookieStore.set('', 'nameless'); })" +
+        ".then(function () { return cookieStore.delete(''); })" +
+        ".then(function () { return cookieStore.get(''); })" +
+        '.then(function (c) { add(String(c));' +
+        '  var illegal; try { new CookieStore(); illegal = "made"; } catch (e) { illegal = e.name; }' +
+        '  var d = Object.getOwnPropertyDescriptor(window, "cookieStore");' +
+        '  add([illegal, typeof d.get, d.set, Object.getOwnPropertyDescriptor(CookieStore.prototype, "get").enumerable, CookieStore.prototype.get.length, CookieStore.prototype.set.length].join(","));' +
+        "  document.getElementById('out').textContent = r.join(' | '); });" +
+        '</script>',
+    });
+    const text = await until(page, 'out', (t) => t.length > 0);
+    assert.equal(
+      text,
+      [
+        '{"name":"a","value":"1"}',
+        // `document.cookie` reads the address the document is at now
+        '',
+        'null',
+        'TypeError,TypeError,TypeError,TypeError,TypeError,ok,TypeError',
+        'null',
+        'TypeError,function,,true,0,1',
+      ].join(' | '),
+    );
+    // the default path is the creation URL's, and the domain the host's
+    const kept = jar.all();
+    assert.equal(kept.find((c) => c.name === 'a')?.path, '/app');
+    assert.equal(kept.find((c) => c.name === 'd')?.domain, 'example.test');
   },
 );
 
@@ -553,6 +674,70 @@ scripted(
     await act(() => new Promise((r) => setTimeout(r, 100)));
     assert.equal(writer.text('out'), '');
     assert.equal(other.text('out'), '');
+  },
+);
+
+scripted(
+  "localStorage is a legacy platform object: an item shows only where nothing of its name is the object's own or its prototype's, and a define, a set and a delete by a string are its items'",
+  async () => {
+    // WPT's webstorage/defineProperty, set, symbol-props, missing_arguments,
+    // storage_key and storage_setitem
+    const [page] = await pages({
+      url: `${ORIGIN}/`,
+      scripts: { storage: memoryStorage() },
+      source:
+        '<p id="out"></p><script>var r = [];' +
+        'var s = localStorage; s.clear();' +
+        // a define by a string is an item, and no own property of the object
+        "Object.defineProperty(s, 'd', { value: { toString: function () { return 'v'; } } });" +
+        "r.push(s.getItem('d'), Object.getOwnPropertyDescriptor(s, 'd').value);" +
+        "try { Object.defineProperty(s, 'a', { get: function () {} }); r.push('accessor taken'); } catch (e) { r.push(e.name); }" +
+        // the prototype's name hides an item of it, which is set all the same
+        "Storage.prototype.p = 'proto'; s.p = 'item';" +
+        "r.push(s.p, s.getItem('p'), Object.getOwnPropertyDescriptor(s, 'p') === undefined, Object.keys(s).indexOf('p'));" +
+        'delete Storage.prototype.p;' +
+        // a symbol is the object's own property, which delete takes away
+        "var k = Symbol(); s[k] = 'sym'; r.push(s[k], delete s[k], s[k], s.length);" +
+        // any string is a key, a NUL and a U+0001 among them
+        "s.clear(); s.setItem('a\\0b', '\\u0001x'); r.push(s.length, JSON.stringify(s.key(0)), JSON.stringify(s.getItem('a\\0b')), s.getItem('a'));" +
+        // an unsigned long, modulo 2^32
+        'r.push(s.key(4294967296) === s.key(0));' +
+        "try { s.setItem('x'); r.push('one argument taken'); } catch (e) { r.push(e.name); }" +
+        "try { new StorageEvent(); r.push('no type taken'); } catch (e) { r.push(e.name); }" +
+        "r.push(new StorageEvent('t', { url: null }).url, new StorageEvent('t').key);" +
+        "document.getElementById('out').textContent = r.join(' | ');" +
+        '</script>',
+    });
+    assert.equal(
+      await until(page, 'out', (t) => t.length > 0),
+      'v | v | TypeError | proto | item | true | -1 | sym | true |  | 2 | 1 | "a\\u0000b" | "\\u0001x" |  | true | TypeError | TypeError | null | ',
+    );
+  },
+);
+
+scripted(
+  "another document's storage event comes in a task, not inside the write that told it",
+  async () => {
+    // WPT's webstorage/event_no_duplicates: a frame's EventWatcher heard
+    // the event inside its parent's setItem, before it was waiting
+    const [page] = await pages({
+      url: `${ORIGIN}/writer.html`,
+      scripts: { storage: memoryStorage() },
+      source:
+        '<p id="out"></p><iframe id="f" srcdoc="<script>window.ready = true</script>"></iframe><script>var r = [];' +
+        'function say(t) { r.push(t); document.getElementById("out").textContent = r.join(" | "); }' +
+        'onload = function () {' +
+        '  var heard = 0;' +
+        "  document.getElementById('f').contentWindow.addEventListener('storage', function (e) { heard += 1; say('heard ' + e.key); });" +
+        "  localStorage.setItem('k', String(Math.random()));" +
+        "  say('inside ' + heard);" +
+        '};' +
+        '</script>',
+    });
+    assert.equal(
+      await until(page, 'out', (t) => t.includes('heard')),
+      'inside 0 | heard k',
+    );
   },
 );
 

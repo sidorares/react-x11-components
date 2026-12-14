@@ -16,8 +16,10 @@ import { closingParen, topLevelComma } from './vars.js';
 // `rgb(0%, 50%, 0%)` was nearly black. Reading the value here also leaves a
 // document one reading of a colour on both backends.
 //
-// A colour outside sRGB is clipped into it channel by channel, which is what
-// an sRGB drawing context can show.
+// A colour outside sRGB is gamut mapped into it, as CSS Color 4, 13.2 has
+// it (`gamutMap`): its chroma in OkLCh brought down until clipping what is
+// left moves it by less than one just noticeable difference, so its
+// lightness and hue stand, where clipping each channel moved both.
 
 /** The value of a colour function, or null where it is not one. */
 export function functionalColor(value: string): string | null {
@@ -103,6 +105,18 @@ export function blend(a: string, b: string, t: number): string | null {
 }
 
 /**
+ * A colour in sRGB with each channel clipped and no gamut mapped: what an
+ * addition of colours past the gamut comes to once it has been
+ * interpolated (`settleSums`), a computed value and not what is drawn,
+ * which CSS Color 4 maps only as it is rendered (13). Null for a colour
+ * this cannot read.
+ */
+export function clippedColor(value: string): string | null {
+  const read = readRgba(value);
+  return read ? serialize(read.rgb, read.a, false) : null;
+}
+
+/**
  * A colour with its alpha multiplied by `by`: what the opacity of an
  * element around a thing fades it to, where it is drawn on its own rather
  * than in its element's group (CSS Color 4, 3.2). The colour as it was
@@ -122,12 +136,8 @@ export function fadeColor(color: string, by: number): string {
 export function rgbaOf(value: string): [number, number, number, number] | null {
   const read = readRgba(value);
   if (!read) return null;
-  return [
-    clamp01(read.rgb[0]),
-    clamp01(read.rgb[1]),
-    clamp01(read.rgb[2]),
-    clamp01(read.a),
-  ];
+  const rgb = gamutMap(read.rgb);
+  return [clamp01(rgb[0]), clamp01(rgb[1]), clamp01(rgb[2]), clamp01(read.a)];
 }
 
 /**
@@ -142,12 +152,9 @@ export function rgbaIn(
 ): [number, number, number, number] | null {
   const read = readRgba(value);
   if (!read) return null;
-  const rgb =
-    space === 'srgb'
-      ? read.rgb
-      : space === 'srgb-linear'
-        ? linearize(read.rgb)
-        : (toPredefined(space, read.rgb) ?? read.rgb);
+  // mapped into the canvas's gamut (CSS Color 4, 13: "the canvas color
+  // space"), where it was clipped there
+  const rgb = gamutMap(read.rgb, space);
   return [clamp01(rgb[0]), clamp01(rgb[1]), clamp01(rgb[2]), clamp01(read.a)];
 }
 
@@ -280,6 +287,7 @@ function readRgbaFunction(value: string): Rgba | null {
   if (body.endsWith(')')) body = body.slice(0, -1);
   if (name === 'color-mix') return mix(body);
   if (name === 'contrast-color') return contrast(body);
+  if (name === 'alpha') return alphaColor(body);
   if (RELATIVE.test(body)) return relative(name, body);
 
   let channels: Component[];
@@ -340,8 +348,11 @@ function readRgbaFunction(value: string): Rgba | null {
     a = clamp01(alpha.unit === '%' ? alpha.value / 100 : alpha.value);
   }
   const v = resolved(name, channels);
-  const rgb = v && toSrgb(name, space, v);
+  let rgb = v && toSrgb(name, space, v);
   if (!v || !rgb) return null;
+  // `rgb()`'s channels are clamped as they are parsed (CSS Color 4, 5.1),
+  // and so mapped into no gamut
+  if (name === 'rgb' || name === 'rgba') rgb = clip(rgb);
   for (let i = 0; i < 3; i += 1)
     if (channels[i].unit === 'none') none |= 1 << i;
   const form = absoluteForm(name, space, v, a, none);
@@ -418,6 +429,60 @@ function relative(name: string, body: string): Rgba | null {
   for (let i = 0; i < 3; i += 1)
     if (channels[i].unit === 'none') none |= 1 << i;
   return { rgb, a, form: relativeForm(name, space, v, rgb, a, none) };
+}
+
+/**
+ * `alpha()` (CSS Color 5, 4.1): the colour after `from`, its channels and
+ * the space it keeps as they are, and its alpha what comes after the `/`,
+ * in which `alpha` is the origin's. Read off Chrome 158: the slash and its
+ * alpha are not optional; an alpha is clamped to 0 and 1; a legacy origin,
+ * of `rgb()`, `hsl()`, `hwb()`, a hex or a name, is kept as
+ * `color(srgb …)`, and any other in the form its computed value has, an
+ * `oklch()`, a `lab()`, a `color()` space or a mix's.
+ */
+function alphaColor(body: string): Rgba | null {
+  const slash = topLevelParts(body, '/');
+  if (slash.length !== 2) return null;
+  const tokens = words(slash[0]);
+  if (tokens.length !== 2 || tokens[0].toLowerCase() !== 'from') return null;
+  const origin = readRgba(tokens[1]);
+  if (!origin) return null;
+  const token = words(slash[1]);
+  if (token.length !== 1) return null;
+  const alpha = relativeChannel(token[0], new Map([['alpha', origin.a]]));
+  if (!alpha) return null;
+  if (alpha.unit !== '' && alpha.unit !== '%' && alpha.unit !== 'none') {
+    return null;
+  }
+  const none = alpha.unit === 'none' ? ALPHA : 0;
+  const a =
+    alpha.unit === 'none'
+      ? 0
+      : clamp01(alpha.unit === '%' ? alpha.value / 100 : alpha.value);
+  const form = origin.form;
+  if (
+    form &&
+    form.space !== 'rgb' &&
+    form.space !== 'hsl' &&
+    form.space !== 'hwb'
+  ) {
+    return {
+      rgb: origin.rgb,
+      a,
+      form: { ...form, a, none: (form.none & ~ALPHA) | none },
+    };
+  }
+  // a legacy colour's channels in sRGB, with any `none` it was written with
+  const channels = form?.space === 'rgb' ? form.none & 7 : 0;
+  const c: Triple =
+    form?.space === 'rgb'
+      ? [form.c[0] / 255, form.c[1] / 255, form.c[2] / 255]
+      : [origin.rgb[0], origin.rgb[1], origin.rgb[2]];
+  return {
+    rgb: origin.rgb,
+    a,
+    form: { space: 'srgb', c, a, none: channels | none },
+  };
 }
 
 /** Each function's channel keywords, in order. */
@@ -1364,10 +1429,12 @@ function srgbToHsl([r, g, b]: Triple): Triple {
   return [h * 60, s * 100, l * 100];
 }
 
-function serialize(rgb: Triple, a: number): string {
+function serialize(rgb: Triple, a: number, mapped = true): string {
   // a level half way between two is the one above, whatever a
   // conversion's last bit says: `hwb(120 30% 50%)` is 127.49999… green
-  const [r, g, b] = rgb.map((x) => Math.round(clamp01(x) * 255 + 1e-9));
+  const [r, g, b] = (mapped ? gamutMap(rgb) : rgb).map((x) =>
+    Math.round(clamp01(x) * 255 + 1e-9),
+  );
   if (a === 1) return `#${hex2(r)}${hex2(g)}${hex2(b)}`;
   return `rgba(${r}, ${g}, ${b}, ${Math.round(a * 1000) / 1000})`;
 }
@@ -1380,12 +1447,98 @@ function serialize(rgb: Triple, a: number): string {
  * (WPT's gradient-longer-hue-hsl-002 and -006).
  */
 function serializeFine(rgb: Triple, a: number): string {
-  const [r, g, b] = rgb.map((x) => Math.round(clamp01(x) * 25500) / 100);
+  const [r, g, b] = gamutMap(rgb).map(
+    (x) => Math.round(clamp01(x) * 25500) / 100,
+  );
   return `rgba(${r}, ${g}, ${b}, ${Math.round(a * 1000) / 1000})`;
 }
 
 function hex2(n: number): string {
   return n.toString(16).padStart(2, '0');
+}
+
+/**
+ * A colour in gamma-encoded sRGB brought into the gamut of `space` — sRGB,
+ * or a canvas's — by CSS Color 4's gamut mapping (13.2): in gamut it is as
+ * it is; otherwise, at its OkLCh lightness and hue, the most chroma whose
+ * clipped colour is within the just noticeable difference (`JND`) of it in
+ * deltaEOK, found by halving, and that clipped. A lightness at either end
+ * is white or black. Answered in the destination's own channels, unclipped
+ * by no more than a rounding error, for the caller to clamp.
+ */
+export function gamutMap(rgb: Triple, space = 'srgb'): Triple {
+  const dest = inDestination(space, rgb);
+  if (inGamut(dest)) return dest;
+  const back = (d: Triple): Triple =>
+    space === 'srgb' ? d : (predefined(space, d) ?? d);
+  const toOk = (srgb: Triple): Triple => linearSrgbToOklab(linearize(srgb));
+  const [l, a, b] = toOk(rgb);
+  if (l >= 1) return inDestination(space, [1, 1, 1]);
+  if (l <= 0) return inDestination(space, [0, 0, 0]);
+  const h = Math.atan2(b, a);
+  const at = (c: number): Triple =>
+    inDestination(
+      space,
+      gamma(oklabToLinearSrgb(l, c * Math.cos(h), c * Math.sin(h))),
+    );
+  const deltaEOK = (x: Triple, y: Triple): number => {
+    const p = toOk(back(x));
+    const q = toOk(back(y));
+    return Math.hypot(p[0] - q[0], p[1] - q[1], p[2] - q[2]);
+  };
+  let current = dest;
+  let clipped = clip(current);
+  if (deltaEOK(clipped, current) < JND) return clipped;
+  let min = 0;
+  let max = Math.hypot(a, b);
+  let minInGamut = true;
+  while (max - min > GAMUT_EPSILON) {
+    const c = (min + max) / 2;
+    current = at(c);
+    if (minInGamut && inGamut(current)) {
+      min = c;
+      continue;
+    }
+    clipped = clip(current);
+    const e = deltaEOK(clipped, current);
+    if (e < JND) {
+      if (JND - e < GAMUT_EPSILON) return clipped;
+      minInGamut = false;
+      min = c;
+    } else max = c;
+  }
+  return clipped;
+}
+
+/** CSS Color 4's just noticeable difference in deltaEOK, and how near the
+ *  search comes to it (13.2). */
+const JND = 0.02;
+const GAMUT_EPSILON = 0.0001;
+
+/** What a rounding error of a conversion leaves past a channel's end and
+ *  still in gamut. */
+const GAMUT_SLACK = 1e-6;
+
+function inGamut(c: Triple): boolean {
+  return (
+    c[0] >= -GAMUT_SLACK &&
+    c[0] <= 1 + GAMUT_SLACK &&
+    c[1] >= -GAMUT_SLACK &&
+    c[1] <= 1 + GAMUT_SLACK &&
+    c[2] >= -GAMUT_SLACK &&
+    c[2] <= 1 + GAMUT_SLACK
+  );
+}
+
+function clip(c: Triple): Triple {
+  return [clamp01(c[0]), clamp01(c[1]), clamp01(c[2])];
+}
+
+/** Gamma-encoded sRGB in a canvas's colour space. */
+function inDestination(space: string, rgb: Triple): Triple {
+  if (space === 'srgb') return rgb;
+  if (space === 'srgb-linear') return linearize(rgb);
+  return toPredefined(space, rgb) ?? rgb;
 }
 
 function clamp01(x: number): number {

@@ -70,6 +70,7 @@ import type { ReactElement } from 'react';
 import * as DomUtils from 'domutils';
 import {
   ContextMenu,
+  canPlayMediaType,
   isFramed,
   matchesShortcut,
   useAccelerator,
@@ -171,6 +172,8 @@ import type { Command } from './keys.js';
 import type { TabIcon } from './favicon.js';
 import { PopupWindow, PopupWindows } from './popup-window.js';
 import { Dock, Highlight } from './devtools/dock.js';
+import { RenderOverlay } from './devtools/render-overlay.js';
+import { RenderProbe } from './devtools/render-probe.js';
 import { ConsoleLog, Inspection, levelOf } from './devtools/model.js';
 import { NetworkLog } from './devtools/network-log.js';
 import type { DevtoolsPanel, DockSide } from './devtools/model.js';
@@ -865,8 +868,12 @@ export default function Page(props: PageProps): ReactElement {
   // shares one profile, and its `sessionStorage` stays memory.
   if (isFramed()) profile?.forTab(props.tabKey || null);
   const cocoa = useSupports('nativeControls');
-  // whether a page's `<video>` is handed to the platform's player
+  // whether a page's `<video>` is handed to the platform's player, and
+  // what that player says of a type's codecs (AV1 on a Mac with no AV1
+  // decoder is a source to pass over for the next)
   const plays = useSupports('mediaPlayback');
+  const app = useApp();
+  const platformPlays = (type: string) => canPlayMediaType(app, type);
   const [docs, setDocs] = useState<ReadonlyMap<number, Doc>>(
     () => new Map(props.popup ? [[OPENED_SEQ, OPENED_DOC]] : []),
   );
@@ -901,6 +908,17 @@ export default function Page(props: PageProps): ReactElement {
   const tree = viewer?.kind === 'json' || viewer?.kind === 'xml';
   const handle = useHtmlHandle();
   const scroller = useRef<ScrollableNode | null>(null);
+  // The Rendering panel's probe, which wraps nothing until a probe is on
+  // (devtools/render-probe.ts); the node it watches is the document's,
+  // reached through the handle's ref, which is `<Html>`'s internals and
+  // the example's to reach
+  const renderProbe = useMemo(
+    () =>
+      new RenderProbe(
+        () => (handle.ref as { current?: unknown }).current ?? null,
+      ),
+    [],
+  );
   const [hoverLink, setHoverLink] = useState<string | null>(null);
   const [notice, setNotice] = useState<string | null>(null);
   // what a secondary press was on, which the context menu is about
@@ -1368,13 +1386,20 @@ export default function Page(props: PageProps): ReactElement {
       // a video, or an audio, is the player's to open, and nothing is
       // fetched here
       if (request.kind === 'video' || request.kind === 'audio') {
-        const src = plays && videoSource(request.url, request.type, pageUrl);
+        const src =
+          plays &&
+          videoSource(request.url, request.type, pageUrl, platformPlays);
         if (!src) return null;
-        return Promise.resolve(
-          request.kind === 'audio'
-            ? { kind: 'audio' as const, src }
-            : { kind: 'video' as const, src },
-        );
+        // read through the network's relay, which answers the player in
+        // byte ranges whatever the origin does, with the page's cookies
+        const kind = request.kind;
+        return network
+          .playerUrl(src, pageUrl, kind)
+          .then((at) =>
+            kind === 'audio'
+              ? { kind: 'audio' as const, src: at }
+              : { kind: 'video' as const, src: at },
+          );
       }
       return requestsOf(view.n).resource((signal) =>
         resource(request, pageUrl, signal),
@@ -1592,10 +1617,17 @@ export default function Page(props: PageProps): ReactElement {
   );
   const asked = useRef(0);
   const permissionsHeard = useRef(new Set<(name: string) => void>());
+  // a permission of a pair of sites, `storage-access`, is kept, and asked
+  // about, as the frame's origin in the page's: by its origin alone, the
+  // user's yes to a widget in one page was a yes to it in every page
+  const pairedOrigin = (name: string, origin: string, topLevel?: string) =>
+    topLevel && name === 'storage-access' ? `${origin} in ${topLevel}` : origin;
   const pagePermissions = useRef<HtmlPermissions>({
-    state: sitePermission,
-    request: (name, origin) =>
+    state: (name, origin, topLevel) =>
+      sitePermission(name, pairedOrigin(name, origin, topLevel)),
+    request: (name, embedded, topLevel) =>
       new Promise((resolve) => {
+        const origin = pairedOrigin(name, embedded, topLevel);
         if (FAKE_MEDIA_UI && MEDIA_PERMISSIONS.has(name)) {
           if (sitePermission(name, origin) === 'prompt') {
             unkeptPermissions.set(`${origin} ${name}`, 'granted');
@@ -1622,7 +1654,6 @@ export default function Page(props: PageProps): ReactElement {
   // capture, each kind asked of the user in the bar above the page as a
   // page first wants it, and the screen every time: the bar is the picker
   // where the display has none (X11)
-  const app = useApp();
   const [fakeMedia] = useState(() => (FAKE_MEDIA ? fakeMediaDevices() : null));
   const pageMedia = useMemo(
     () =>
@@ -1775,7 +1806,7 @@ export default function Page(props: PageProps): ReactElement {
       language: (process.env.LANG ?? 'en-US').split('.')[0].replace('_', '-'),
       // what the platform's player opens, where there is one: a stream's
       // playlist among it, which a page with no `MediaSource` hands it
-      canPlayType: (type) => (plays ? canPlayMedia(type) : ''),
+      canPlayType: (type) => (plays ? canPlayMedia(type, platformPlays) : ''),
       session,
       navigate: (to, how, post) => {
         if (how === 'tab') return live.current.onLink(to, 'tab', null);
@@ -2017,6 +2048,7 @@ export default function Page(props: PageProps): ReactElement {
       network: networkTap,
       clearCache: () => network.clear(),
       setPermission: setRemotePermission,
+      renderProbe: () => renderProbe,
     };
     const made = new PageAgent(target);
     agent.current = made;
@@ -2276,6 +2308,7 @@ export default function Page(props: PageProps): ReactElement {
           })}
           {/* over the document, in the pane that scrolls it */}
           <Highlight handle={handle} inspection={inspection} />
+          <RenderOverlay probe={renderProbe} handle={handle} />
         </box>
         {shown && viewer ? (
           // A node's scale is its life's, so a tree at a new zoom is a new
@@ -2364,6 +2397,7 @@ export default function Page(props: PageProps): ReactElement {
               url={url}
               cookies={cookies}
               storage={profile?.storage ?? null}
+              probe={renderProbe}
               panel={props.devtoolsPanel}
               ask={devtoolsAsk}
               dock={props.devtoolsDock}
