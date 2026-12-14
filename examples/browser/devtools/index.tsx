@@ -32,6 +32,9 @@ import { SourcesPanel } from './sources.js';
 import type { SourceLoader } from './sources.js';
 import { StoragePanel } from './storage.js';
 import { RenderingPanel } from './rendering.js';
+import { EmulationPanel } from './emulation.js';
+import { overrides } from '../emulation.js';
+import type { Emulation } from '../emulation.js';
 import type { RenderProbe } from './render-probe.js';
 import type { NetworkLog } from './network-log.js';
 import type { CookieJar, HtmlStorage } from '../../../src/html/index.js';
@@ -73,6 +76,9 @@ export interface DevToolsProps {
   dock: DockSide;
   onDock: (side: DockSide) => void;
   onClose: () => void;
+  /** What the tab emulates, and a change to a part of it. */
+  emulation: Emulation;
+  onEmulate: (change: Partial<Emulation>) => void;
 }
 
 export function DevTools({
@@ -91,7 +97,14 @@ export function DevTools({
   dock,
   onDock,
   onClose,
+  emulation,
+  onEmulate,
 }: DevToolsProps): ReactElement {
+  const emulating = overrides({
+    ...emulation,
+    scriptsDisabled: undefined,
+    userAgent: undefined,
+  });
   const [tab, setTab] = useState<string>(panel);
   useEffect(() => setTab(panel), [ask]);
   const picking = useStore(inspection.picking);
@@ -137,6 +150,9 @@ export function DevTools({
         <TabsTrigger value="network">Network</TabsTrigger>
         <TabsTrigger value="storage">Storage</TabsTrigger>
         <TabsTrigger value="rendering">Rendering</TabsTrigger>
+        <TabsTrigger value="emulation">
+          {emulating ? `Emulation (${emulating})` : 'Emulation'}
+        </TabsTrigger>
         <box style={{ flexGrow: 1 }} />
         <DockSideControl side={dock} onChange={onDock} />
         <Button
@@ -186,6 +202,13 @@ export function DevTools({
       </TabsContent>
       <TabsContent value="rendering" style={PANEL_CONTENT}>
         <RenderingPanel probe={probe} />
+      </TabsContent>
+      <TabsContent value="emulation" style={PANEL_CONTENT}>
+        <EmulationPanel
+          handle={handle}
+          emulation={emulation}
+          onEmulate={onEmulate}
+        />
       </TabsContent>
     </Tabs>
   );

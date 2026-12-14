@@ -168,7 +168,8 @@ async function driven(
     go: () => {},
     history: () => ({ entries: [{ url: PAGE, title: '' }], index: 0 }),
     // told from inside a command, between the turns `waitUntil` acts in
-    emulate: (e) => setEmulation(e),
+    emulation: () => emulation,
+    emulate: (e) => setEmulation({ ...emulation, ...e }),
     bringToFront: () => {},
     network,
   });
@@ -780,6 +781,7 @@ test('Network.setCacheDisabled forgets the cache now and at each navigation', as
     reload: () => {},
     go: () => {},
     history: () => ({ entries: [], index: 0 }),
+    emulation: () => ({ preludes: [] }),
     emulate: () => {},
     bringToFront: () => {},
     network: new NetworkTap(),
