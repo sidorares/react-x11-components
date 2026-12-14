@@ -12347,7 +12347,7 @@ and under what is painted after it, a box positioned over its edge among it.
 A container in a positioned box that is no stacking context is painted with
 that box, and its bars with it, over the box's flow.
 
-**Scroll markers are built in phases: so far their boxes, where they go, which is active, and the buttons' boxes** (CSS
+**Scroll markers are built in phases: so far their boxes, where they go, which is active, and what a click on a marker or a button does** (CSS
 Overflow 5, 3). A scroll container whose `scroll-marker-group` says `before`
 or `after` has a `::scroll-marker-group` box, its sibling before or after it,
 styled by the rules for it, made whether or not one reaches it, and
@@ -12384,10 +12384,19 @@ A `::scroll-marker` is `:target-current`, `:target-before` or
 a group of links is (below), with each slide its marker's target; the state
 is the marker's, kept apart from its element's own, so a slide that is an
 `<a>` in a group of links has both.
-What a press on a button does, a marker's press scrolling to its element,
-and the focus each mode gives the markers (all of them tab stops in `links`
-mode, the active one alone in `tabs` mode, the arrow keys between them) are
-later phases, as is text `content`, such as a `counter()` or an `attr()`.
+A click on a marker scrolls its element into view, `start` on both axes,
+in the scroller its group is of, lined up as a snap area where the scroller
+snaps (3.1.5; `activateScrollControlAt`).
+A click on an enabled button scrolls its element a page its way, as Page
+Down does, seven eighths of the scrollport, and on a disabled one does
+nothing (4); a button's direction is read as a horizontal flow from left
+to right has it.
+The page hears the click on the element the marker or the button is of,
+and cancelling it scrolls nothing.
+The focus each mode gives the markers (all of them tab stops in `links`
+mode, the active one alone in `tabs` mode, the arrow keys between them),
+and a button's focus, are a later phase, as is text `content`, such as a
+`counter()` or an `attr()`.
 
 **A scroll marker group of links lights the one scrolled to** (CSS Overflow
 5, 3.1.2 and 3.1.7):

@@ -4,7 +4,8 @@
 // to says (`scroll-target-group.ts`, `HtmlViewNode._noteScrollMarkers`).
 import { afterEach, test } from 'node:test';
 import assert from 'node:assert/strict';
-import { act, cleanup } from 'react-x11/test';
+import { act, cleanup, fireEvent } from 'react-x11/test';
+import type { DrawnNode } from 'react-x11';
 
 import type { HtmlViewNode } from '../../src/html/index.js';
 import { findById, paneOf, renderScrolled } from './harness.js';
@@ -299,4 +300,83 @@ test('a carousel in tabs mode has its group and markers as one in links mode doe
   );
   await settle();
   assert.equal(markerColours(node).length, 3);
+});
+
+/** A click at the middle of the first box made for `pseudo`, the
+ *  `index`th, through the element's own handlers. */
+async function clickPseudo(
+  node: HtmlViewNode,
+  pseudo: string,
+  index = 0,
+): Promise<void> {
+  type Laid = {
+    pseudo?: string;
+    x: number;
+    y: number;
+    width: number;
+    height: number;
+    children: Laid[];
+  };
+  const found: Laid[] = [];
+  const walk = (box: Laid): void => {
+    if (box.pseudo === pseudo) found.push(box);
+    for (const child of box.children) walk(child);
+  };
+  walk((node as unknown as { _tree: { root: Laid } })._tree.root);
+  const box = found[index];
+  assert.ok(box, `no ${pseudo} ${index}`);
+  const t = node as unknown as DrawnNode;
+  const dx = box.x + box.width / 2 - t.abs.width / 2;
+  const dy = box.y + box.height / 2 - t.abs.height / 2;
+  await act(async () => {
+    fireEvent.mouseDown(t, { dx, dy });
+    fireEvent.mouseUp(t, { dx, dy });
+  });
+  await settle();
+}
+
+/** How far the carousel is scrolled across, in CSS pixels. */
+function scrolledAcross(node: HtmlViewNode): number {
+  const c = findById(node.document, 'c')!;
+  return node.scrollElementTo(c, {}, true)?.x ?? NaN;
+}
+
+test("a click on a carousel's ::scroll-marker scrolls its slide to the start of the scroller, and the marker becomes :target-current", async () => {
+  // CSS Overflow 5, 3.1.5: the marker's target scrolled into view, `start`
+  // on both axes, in the scroll container of its group
+  const { el: node } = await renderScrolled(CAROUSEL, 300, 400, {
+    animate: false,
+  });
+  await settle();
+  await clickPseudo(node, 'scroll-marker', 2);
+  assert.equal(scrolledAcross(node), 200);
+  assert.deepEqual(
+    markerColours(node).map((c) => (c === '#0000ff' ? 'current' : 'other')),
+    ['other', 'other', 'current'],
+  );
+  await clickPseudo(node, 'scroll-marker', 0);
+  assert.equal(scrolledAcross(node), 0);
+});
+
+test('a click on an enabled ::scroll-button() scrolls its element a page its way, and on a disabled one does nothing', async () => {
+  // CSS Overflow 5, 4: a page, as Page Down's, seven eighths of the
+  // scrollport here, as Chrome has a page
+  const { el: node } = await renderScrolled(
+    CAROUSEL.replace(
+      '</style>',
+      '#c::scroll-button(*){content:"";display:block;width:10px;height:10px}</style>',
+    ),
+    300,
+    400,
+    { animate: false },
+  );
+  await settle();
+  // block-start, inline-start, inline-end, block-end: inline-start is
+  // disabled at the start, then inline-end, then back
+  await clickPseudo(node, 'scroll-button', 1);
+  assert.equal(scrolledAcross(node), 0);
+  await clickPseudo(node, 'scroll-button', 2);
+  assert.equal(scrolledAcross(node), 87.5);
+  await clickPseudo(node, 'scroll-button', 1);
+  assert.equal(scrolledAcross(node), 0);
 });

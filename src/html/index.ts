@@ -1935,6 +1935,13 @@ function HtmlDocument(props: InternalHtmlProps): ReactElement {
         // the click the press and the release made, which the page may
         // cancel: then no link is followed and no button pressed
         if (!events.clicked(ev)) return;
+        // a scroll marker or a scroll button scrolls its carousel
+        if (
+          ev.button === 1 &&
+          viewNode.current?.activateScrollControlAt(ev.x, ev.y)
+        ) {
+          return;
+        }
         links.onMouseUp(ev);
         forms.onMouseUp(ev);
       },
