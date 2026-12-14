@@ -122,3 +122,29 @@ test('screen.orientation follows the host, and a screen-frame sensor turns with 
   await act(() => result.rerender(view()));
   assert.equal(await until('change'), 'landscape-primary 0');
 });
+
+test('a page that only listens hears the screen turn', async () => {
+  const logs: string[] = [];
+  const view = (screenOrientation?: HtmlScreenOrientation) =>
+    h(Html, {
+      source: `<!doctype html><body><script>
+        screen.orientation.addEventListener('change', () =>
+          console.log('change', screen.orientation.type));
+      </script>`,
+      partial: false,
+      baseUrl: 'https://example.test/page.html',
+      ...(screenOrientation && { screenOrientation }),
+      scripts: { log: (_level: string, text: string) => void logs.push(text) },
+    });
+  const result = await renderX11(
+    view(),
+    FONTS ? { width: 300, height: 200, fonts: FONTS } : { backend: 'mock' },
+  );
+  await act(() => new Promise((r) => setTimeout(r, 50)));
+  await act(() => result.rerender(view({ type: 'portrait-primary' })));
+  const end = Date.now() + 5000;
+  while (!logs.includes('change portrait-primary') && Date.now() < end) {
+    await act(() => new Promise((r) => setTimeout(r, 5)));
+  }
+  assert.deepEqual(logs, ['change portrait-primary']);
+});
