@@ -688,6 +688,8 @@ import {
 } from './focus.js';
 import { markerPlace, markerStandIn, standInOf } from './marker-stand-ins.js';
 import type { MarkerPlace } from './marker-stand-ins.js';
+import { noteFocusGroupFocus } from './focusgroup.js';
+import type { FlowOf } from './focusgroup.js';
 import type { FocusPlace, FocusStop } from './focus.js';
 import { inReadingOrder } from './reading.js';
 import type { BareField, ControlRect, CoverAnswer } from './controls.js';
@@ -14050,6 +14052,8 @@ export class HtmlViewNode extends Node {
       return false;
     }
     if (element && element !== was.element) this._start = element;
+    // what a focusgroup with memory comes back to at the next Tab
+    noteFocusGroupFocus(element);
     // a `::scroll-marker`'s focus is the marker's (CSS Overflow 5, 7.2),
     // told of its element as its other states are
     // — and a scroll button's the button's, and while a marker has it its
@@ -21255,6 +21259,35 @@ export class HtmlViewNode extends Node {
     return {
       width: this._documentWidth / s,
       height: this._documentHeight / s,
+    };
+  }
+
+  /**
+   * The physical axes the user can scroll an element along, where it is a
+   * scroll container (its `overflow` there `auto` or `scroll`), or null:
+   * the arrow keys of those axes are its own, which a focusgroup leaves it.
+   */
+  userScrollAxes(element: Element): { x: boolean; y: boolean } | null {
+    this._prepare(this.abs.width || 1);
+    const box = this._scrollerOf(element);
+    if (!box) return null;
+    const user = (axis: 'x' | 'y') => {
+      const v = axis === 'x' ? box.style.overflowX : box.style.overflowY;
+      return (v === 'auto' || v === 'scroll') && scrollsAlong(box.style, axis);
+    };
+    const axes = { x: user('x'), y: user('y') };
+    return axes.x || axes.y ? axes : null;
+  }
+
+  /** An element's writing mode and direction, which say what axis an arrow
+   *  key goes along in a focusgroup it owns. */
+  flowOf(element: Element): FlowOf {
+    const style = this._styleOf(element);
+    const mode = style?.writingMode ?? 'horizontal-tb';
+    return {
+      vertical: mode !== 'horizontal-tb',
+      lr: mode === 'vertical-lr' || mode === 'sideways-lr',
+      rtl: style?.direction === 'rtl',
     };
   }
 

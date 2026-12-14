@@ -30,6 +30,12 @@ import {
   treeGeneration,
 } from './dom.js';
 import { focusableElement } from './focus.js';
+import {
+  ITEM_ROLES,
+  OWNER_ROLES,
+  focusGroupOf,
+  focusGroupOwnerOf,
+} from './focusgroup.js';
 import { inputType, optionLabel, selectedOptions } from './form.js';
 
 /** An ARIA attribute as the element has it, or, where it has none, what its
@@ -942,7 +948,36 @@ export function computedRole(el: Element, seams: AccessibilitySeams): string {
   // what is presentational of itself stays so
   if (own === 'none') return own;
   // a control `role=none` could not take away is what it is
-  return minimumRole(el, own);
+  return minimumRole(el, focusGroupRole(el, own, seams) ?? own);
+}
+
+/**
+ * The role a focusgroup implies where an element has none of its own, or
+ * only a generic one (the scoped focusgroup explainer, "Implied roles"): an
+ * owner its behavior's — a toolbar, a tablist — and an item the one that
+ * goes in it — a tab, a radio — where its owner's role is the behavior's,
+ * and a button too but in a feed, whose item is an article. Null where it
+ * implies none.
+ */
+function focusGroupRole(
+  el: Element,
+  own: string,
+  seams: AccessibilitySeams,
+): string | null {
+  if (el.attribs.focusgroup !== undefined && own === 'generic') {
+    const group = focusGroupOf(el);
+    if (group) return OWNER_ROLES[group.behavior];
+  }
+  if (own !== 'generic' && own !== 'button') return null;
+  if (!focusableElement(el)) return null;
+  const owner = focusGroupOwnerOf(el);
+  const group = owner && focusGroupOf(owner);
+  if (!group) return null;
+  const role = ITEM_ROLES[group.behavior];
+  if (!role || (own === 'button' && group.behavior === 'feed')) return null;
+  return computedRole(owner, seams) === OWNER_ROLES[group.behavior]
+    ? role
+    : null;
 }
 
 // --- names -----------------------------------------------------------------
