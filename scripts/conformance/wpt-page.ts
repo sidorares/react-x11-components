@@ -240,6 +240,27 @@ export const DRIVER = `(function () {
     };
   }
   internal.set_window_rect = function () { return post('restore', {}).then(function () {}); };
+  // WebDriver BiDi's permissions.setPermission, for the document's origin
+  if (internal.bidi && internal.bidi.permissions) {
+    internal.bidi.permissions.set_permission = function (params) {
+      var d = (params && params.descriptor) || {};
+      return post('permission', { name: d.name, state: params.state }).then(function () {});
+    };
+  }
+  // Generic Sensor's virtual sensors (Generic Sensor, 9.2): the runner's
+  // \`devices.sensors\`
+  internal.create_virtual_sensor = function (type, params) {
+    return post('sensor', { op: 'create', type: String(type), params: params || {} }).then(function () {});
+  };
+  internal.update_virtual_sensor = function (type, reading) {
+    return post('sensor', { op: 'update', type: String(type), reading: reading || {} }).then(function () {});
+  };
+  internal.remove_virtual_sensor = function (type) {
+    return post('sensor', { op: 'remove', type: String(type) }).then(function () {});
+  };
+  internal.get_virtual_sensor_information = function (type) {
+    return post('sensor', { op: 'info', type: String(type) });
+  };
 })();`;
 
 /** A WebDriver key value as an X keysym. */

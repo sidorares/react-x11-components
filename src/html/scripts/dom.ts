@@ -42,6 +42,7 @@ import type { installEme } from './eme.js';
 import type { installMediaCapabilities } from './media-capabilities.js';
 import type { installNavigatorApis } from './navigator-apis.js';
 import type { installPeripheralApis } from './peripheral-apis.js';
+import type { installSensors } from './sensors.js';
 import type { installWebRTC } from './webrtc.js';
 import type { installRtcTransports } from './rtc-transports.js';
 import type { installWebGL } from './webgl.js';
@@ -135,6 +136,7 @@ export function installDom(
   mediaCapabilitiesApi: typeof installMediaCapabilities,
   navigatorApisApi: typeof installNavigatorApis,
   peripheralApisApi: typeof installPeripheralApis,
+  sensorsApi: typeof installSensors,
   namedAccess: boolean,
   inWorker: boolean,
   /** Marks what `lockStacks` made that a page can reach as a built-in's,
@@ -40044,6 +40046,16 @@ export function installDom(
   /** Whether a body is a shared memory or a view of one, which no
    *  `BufferSource` without `[AllowShared]` takes (Web IDL 3.2.24): asked by
    *  its tag, since `SharedArrayBuffer` may be no global here. */
+  /** What a value is to a structured clone (HTML 2.7.3): its built-in tag,
+   *  and `Object` for an ordinary object whatever `Symbol.toStringTag` a
+   *  page gave it — WPT's sensor frames post a reading's copy tagged as its
+   *  sensor, which is no platform object to clone. */
+  const cloneTag = (value: Any): string => {
+    const tag = Object.prototype.toString.call(value).slice(8, -1);
+    if (tag === 'Object' || Array.isArray(value)) return tag;
+    const proto = Object.getPrototypeOf(value);
+    return proto === Object.prototype || proto === null ? 'Object' : tag;
+  };
   const sharedBody = (init: Any): boolean =>
     typeof init === 'object' &&
     init !== null &&
@@ -44268,7 +44280,7 @@ export function installDom(
       return value;
     }
     if (seen.has(value)) return seen.get(value);
-    const tag = Object.prototype.toString.call(value).slice(8, -1);
+    const tag = cloneTag(value);
     let out: Any;
     // a blob is serializable: a new one of the same bytes, a file keeping
     // its name and date (File API 4.3, 3.3.4)
@@ -45119,7 +45131,7 @@ export function installDom(
       if (at !== undefined) return { r: at };
       const index = seen.size;
       seen.set(v, index);
-      const tag = Object.prototype.toString.call(v).slice(8, -1);
+      const tag = cloneTag(v);
       if (v instanceof Blob) {
         const kept = blobAside?.(v);
         if (kept) {
@@ -65333,6 +65345,56 @@ export function installDom(
     for (const name of Object.keys(made)) define(name, made[name]);
   };
   placePeripheralApis();
+
+  // --- a device's motion and environment sensors ---------------------------------
+  //
+  // `sensors.ts`: the Generic Sensor API and its concrete sensors, read
+  // from the host's sensors seam (the `sensor` op and `__sensor` entry).
+  const SENSORS = sensorsApi({
+    call: call as Any,
+    entry: (name: string, fn: () => Any) => {
+      navigatorEntries.push([name, fn]);
+    },
+    input: () => input(),
+    EventTarget,
+    Event,
+    DOMException,
+    idlAttributes,
+    handlerProperty,
+    fire: (target: Any, event: Any) => {
+      dispatch(target, asTrusted(event));
+    },
+    task: (fn: () => void) => {
+      setTimer(fn, 0, [], false);
+    },
+    permission: (name: string) => permissionState(name),
+    askPermission: (name: string, answer: (state: string) => void) => {
+      NOTE.ask(name, answer);
+    },
+    allowed: (feature: string) => call('featureAllowed', feature) === true,
+    active: () => !document._unloaded && call('fullyActive') !== false,
+    hidden: () => !workerGlobal && !!document._hidden,
+    timeOrigin: () => Number(G.performance?.timeOrigin) || 0,
+    onVisible: (fn: () => void) => {
+      if (workerGlobal) return;
+      document.addEventListener('visibilitychange', fn);
+      G.addEventListener('focus', fn);
+    },
+    isShared: (view: Any) =>
+      Object.prototype.toString.call(view?.buffer) ===
+      '[object SharedArrayBuffer]',
+    DOMMatrix: () => G.DOMMatrix,
+  });
+  /** `sensors.ts`'s interfaces on the global. */
+  const placeSensors = (): void => {
+    for (const name of SENSORS.names) delete G[name];
+    const made = SENSORS.interfaces(
+      workerGlobal,
+      call('secureContext') === true,
+    );
+    for (const name of Object.keys(made)) define(name, made[name]);
+  };
+  placeSensors();
   // `window.viewport` (CSS Viewport 1), `[SameObject, Replaceable]`: a
   // window's alone, its segments only where it is the top-level one
   if (!inWorker) {
@@ -67992,6 +68054,11 @@ export function installDom(
       placeMediaCapabilities();
       placeNavigatorApis();
       placePeripheralApis(service);
+      // a dedicated worker's alone of the workers' (Generic Sensor,
+      // `[Exposed=(DedicatedWorker, Window)]`)
+      if (service || shared) {
+        for (const name of SENSORS.names) delete G[name];
+      } else placeSensors();
     }
     // a window's and a service worker's alone (Cookie Store API,
     // `[Exposed=(ServiceWorker,Window)]`), and its `onchange` a window's

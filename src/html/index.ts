@@ -261,6 +261,10 @@ export type {
   HtmlDevices,
   HtmlBatteryStatus,
   HtmlShareData,
+  HtmlSensors,
+  HtmlSensorSource,
+  HtmlSensorReading,
+  HtmlSensorType,
 } from './devices.js';
 import type {
   HtmlDisplay,

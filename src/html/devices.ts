@@ -47,4 +47,59 @@ export interface HtmlDevices {
   share?(data: HtmlShareData, origin: string): Promise<void>;
   /** Be told that the posture or the battery moved. Answers how to stop. */
   watch?(listener: (what: 'posture' | 'battery') => void): () => void;
+  /** The device's motion and environment sensors (Generic Sensor API and
+   *  its concrete sensors). Absent, the device has none, and a page's
+   *  sensor fails to start with `NotReadableError`. */
+  sensors?: HtmlSensors;
+}
+
+/** A sensor a host may have, by the name WebDriver's virtual sensors use
+ *  (Generic Sensor, 9). */
+export type HtmlSensorType =
+  | 'accelerometer'
+  | 'linear-acceleration'
+  | 'gravity'
+  | 'gyroscope'
+  | 'magnetometer'
+  | 'uncalibrated-magnetometer'
+  | 'absolute-orientation'
+  | 'relative-orientation'
+  | 'geolocation'
+  | 'ambient-light';
+
+/** What a host says of one of its sensors. */
+export interface HtmlSensorSource {
+  /** Whether it can be read now: one that is not fails a page's `start()`
+   *  with `NotReadableError`. */
+  connected: boolean;
+  /** The sampling frequencies it takes, in hertz: what a page asks for is
+   *  held between them (and at most 60). */
+  minSamplingFrequency?: number;
+  maxSamplingFrequency?: number;
+}
+
+/**
+ * A raw reading, as WebDriver's `update_virtual_sensor` writes one: `x`,
+ * `y`, `z` for a motion sensor or a magnetometer (with `xBias`, `yBias`,
+ * `zBias` uncalibrated), `alpha`, `beta`, `gamma` in degrees for an
+ * orientation sensor, `illuminance` in lux. The page is handed it rounded,
+ * as the specifications have it for privacy.
+ */
+export type HtmlSensorReading = Readonly<Record<string, number | null>>;
+
+export interface HtmlSensors {
+  /** What the sensor of a type is, or null where there is none. */
+  source(type: HtmlSensorType): HtmlSensorSource | null;
+  /**
+   * Read a sensor at a sampling frequency, in hertz: the host hands each
+   * reading to `listener` with the time it was taken, in milliseconds since
+   * the epoch on `performance.timeOrigin`'s clock (`timeOrigin + now()`), and
+   * hands the newest it has at once where it has one. Answers a way to ask
+   * for another frequency and a way to stop.
+   */
+  watch(
+    type: HtmlSensorType,
+    frequency: number,
+    listener: (reading: HtmlSensorReading, time: number) => void,
+  ): { frequency(hz: number): void; stop(): void };
 }
