@@ -139,6 +139,9 @@ export interface ScriptProps {
    *  windows answer — its own viewport's, a frame's box. `<Html>`'s
    *  `onPaint`. */
   painted?: () => void;
+  /** The screen turned (`<Html screenOrientation>`), which the page hears
+   *  as `screen.orientation`'s `change`. */
+  screenTurned?: () => void;
   /** `<Html>`'s `onElementScroll`: a scroll container's `scroll`. */
   onElementScroll?: (element: Element) => void;
   /** The document owes CSS events, which the page takes at its next
@@ -778,6 +781,10 @@ export function useScripts(
   );
   const scrolled = useCallback(() => runner.current?.scrolled(), []);
   const painted = useCallback(() => runner.current?.painted(), []);
+  const screenTurned = useCallback(
+    () => runner.current?.host.screenTurned(),
+    [],
+  );
   const onElementScroll = useCallback(
     (element: Element) => runner.current?.elementScrolled(element),
     [],
@@ -891,6 +898,7 @@ export function useScripts(
     navigateFrame,
     scrolled,
     painted,
+    screenTurned,
     onElementScroll,
     cssEventsOwed,
     cssEventsHeard,

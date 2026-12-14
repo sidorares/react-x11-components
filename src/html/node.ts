@@ -47,6 +47,7 @@ import {
   displayShape,
   type DisplayShape,
   type HtmlDisplay,
+  type HtmlScreenOrientation,
 } from './display.js';
 import { repaintWatch } from './repaint-watch.js';
 import { setNativeApp } from './native-canvas.js';
@@ -945,6 +946,8 @@ export interface HtmlViewProps {
    *  `viewport-segment-*` environment variables and `viewport.segments`
    *  are answered from it. A flat screen of one piece where absent. */
   foldingScreen?: HtmlDisplay;
+  /** How the screen is turned (`<Html screenOrientation>`). */
+  screenOrientation?: HtmlScreenOrientation;
   reducedMotion?: boolean;
   /** Whether an editing host's caret blinks, and how long it stays in each
    *  state: the desktop's (`useDesktopSettings()`), and false — the desktop
@@ -11926,6 +11929,12 @@ export class HtmlViewNode extends Node {
       props.scripting ?? false,
       displayKey(this.displayShape()),
     ].join(' ');
+  }
+
+  /** How the screen is turned, as `<Html screenOrientation>` says, null
+   *  where it says nothing. */
+  screenOrientation(): HtmlScreenOrientation | null {
+    return this._props().screenOrientation ?? null;
   }
 
   /** The display's shape over the viewport as it is now (`HtmlDisplay`):

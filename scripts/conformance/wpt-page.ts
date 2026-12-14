@@ -255,6 +255,14 @@ export const DRIVER = `(function () {
       return post('geolocation', { coordinates: c || null }).then(function () {});
     };
   }
+  // WebDriver BiDi's emulation.setScreenOrientationOverride: the main
+  // window's \`screenOrientation\`, or none where it is null or not given
+  if (internal.bidi && internal.bidi.emulation) {
+    internal.bidi.emulation.set_screen_orientation_override = function (params) {
+      var o = params && params.screenOrientation;
+      return post('orientation', { orientation: o ? { natural: o.natural, type: o.type } : null }).then(function () {});
+    };
+  }
   // Generic Sensor's virtual sensors (Generic Sensor, 9.2): the runner's
   // \`devices.sensors\`
   internal.create_virtual_sensor = function (type, params) {

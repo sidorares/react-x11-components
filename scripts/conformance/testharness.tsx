@@ -98,6 +98,7 @@ import {
   memoryClipboard,
   memoryNotifications,
   memoryStorage,
+  orientationAngle,
   pathMatch,
   shadowRootOf,
   useHtmlHandle,
@@ -111,6 +112,7 @@ import type {
   HtmlPermissionState,
   HtmlDisplay,
   HtmlDisplayFeature,
+  HtmlScreenOrientation,
   HtmlSensorReading,
   HtmlPressureState,
   HtmlGeolocationCoordinates,
@@ -310,6 +312,10 @@ interface Current {
    *  what hears them and the posture move: the main window's `foldingScreen`. */
   features: HtmlDisplayFeature[];
   displayWatchers: Set<() => void>;
+  /** How \`set_screen_orientation_override\` turned the screen, or null for
+   *  a desktop's: the main window's \`screenOrientation\`, heard by
+   *  \`displayWatchers\`. */
+  orientation: HtmlScreenOrientation | null;
   /** The virtual sensors `create_virtual_sensor` made, by type. */
   sensors: Map<string, VirtualSensor>;
   /** The virtual pressure sources `create_virtual_pressure_source` made,
@@ -693,14 +699,19 @@ function Tab(props: {
   // a folding screen, as `set_device_posture` and `set_display_features`
   // emulate one: the main window's alone
   const [display, setDisplay] = useState<HtmlDisplay | undefined>(undefined);
+  const [orientation, setOrientation] = useState<
+    HtmlScreenOrientation | undefined
+  >(undefined);
   useEffect(() => {
     if (!main) return;
-    const watch = (): void =>
+    const watch = (): void => {
       setDisplay(
         page.posture || page.features.length
           ? { posture: page.posture ?? 'continuous', features: page.features }
           : undefined,
       );
+      setOrientation(page.orientation ?? undefined);
+    };
     page.displayWatchers.add(watch);
     return () => void page.displayWatchers.delete(watch);
   }, [main, page]);
@@ -1114,6 +1125,7 @@ function Tab(props: {
       charset: doc.charset,
       partial: false,
       ...(main && display && { foldingScreen: display }),
+      ...(main && orientation && { screenOrientation: orientation }),
       baseUrl: at,
       // a browser's own defaults, as `wpt.tsx` has them: `medium` is 16px
       // and the default face a serif one. Left to the palette, a document
@@ -1513,6 +1525,24 @@ async function driver(what: string, body: string | null): Promise<string> {
       return JSON.stringify({ requestedSamplingFrequency: requested });
     }
     throw new Error('invalid argument');
+  }
+  if (what === 'orientation') {
+    const { orientation } = JSON.parse(body ?? '{}') as {
+      orientation?: { natural?: unknown; type?: unknown } | null;
+    };
+    if (!current) throw new Error('no document');
+    if (orientation) {
+      const read: HtmlScreenOrientation = {
+        type: orientation.type as HtmlScreenOrientation['type'],
+        natural: orientation.natural === 'portrait' ? 'portrait' : 'landscape',
+      };
+      if (orientationAngle(read) === null) throw new Error('invalid argument');
+      current.orientation = read;
+    } else current.orientation = null;
+    for (const listener of current.displayWatchers) listener();
+    // answered once the window is drawn with it, so that the page reads it
+    await wait(50);
+    return '{}';
   }
   if (what === 'display') {
     const { features } = JSON.parse(body ?? '{}') as { features?: unknown };
@@ -1999,6 +2029,7 @@ async function render(
     posture: null,
     deviceWatchers: new Set(),
     features: [],
+    orientation: null,
     displayWatchers: new Set(),
     sensors: new Map(),
     pressure: new Map(),
@@ -2271,6 +2302,7 @@ async function runTestharness(test: string, source: string): Promise<Outcome> {
     posture: null,
     deviceWatchers: new Set(),
     features: [],
+    orientation: null,
     displayWatchers: new Set(),
     sensors: new Map(),
     pressure: new Map(),
