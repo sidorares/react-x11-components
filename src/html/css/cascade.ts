@@ -71,6 +71,7 @@ import {
   BASE_SELECTS,
   isPickerOpen,
   isPopoverOpen,
+  isNavigationSource,
   isMuted,
   hasMediaFlag,
   isPaused,
@@ -949,7 +950,7 @@ interface IndexedRule {
  * controls.
  */
 const UNSHAREABLE =
-  /[+~]|:(?:first|last|only)-(?:child|of-type)|:nth-|:empty|:blank|:has\(|:has-slotted|:focus-within|:target|:scope|:-rx-modal-placed\b|:picture-in-picture\b|:(?:checked|selected|parent|defined|modal|(?:user-)?(?:in)?valid|in-range|out-of-range|placeholder-shown|indeterminate|default|read-only|read-write)\b|:(?:state|dir)\(|:i?contains\(/i;
+  /[+~]|:(?:first|last|only)-(?:child|of-type)|:nth-|:empty|:blank|:has\(|:has-slotted|:focus-within|:target|:scope|:-rx-modal-placed\b|:picture-in-picture\b|:(?:checked|selected|parent|defined|modal|navigation-source|(?:user-)?(?:in)?valid|in-range|out-of-range|placeholder-shown|indeterminate|default|read-only|read-write)\b|:(?:state|dir)\(|:i?contains\(/i;
 
 /**
  * Rules bucketed by the key of their rightmost compound selector. An element
@@ -4477,6 +4478,9 @@ const PSEUDO_READS: Record<string, readonly string[]> = {
   open: ['a:open', 'a:-rx-picker-open'],
   closed: ['a:open', 'a:-rx-picker-open', 'a:multiple', 'a:size'],
   'popover-open': ['a:popover', 'a:-rx-popover-open'],
+  // what started the navigation going on, which the script engine tells
+  // as a change of this attribute nothing has (`navigationSource`)
+  'navigation-source': ['a:-rx-navigation-source'],
   // a scroll marker active, or before or after the one that is, which the
   // element view tells as a change of this attribute nothing has
   // (`noteScrollMarkers`)
@@ -15050,6 +15054,9 @@ const PSEUDOS = {
   '-rx-base-dropdown': (el: Element) => BASE_SELECTS.has(el) && isDropDown(el),
   // a popover a page's scripts showed (`isPopoverOpen`)
   'popover-open': (el: Element) => isPopoverOpen(el),
+  // what started the navigation going on (CSS Navigation 1,
+  // `isNavigationSource`)
+  'navigation-source': (el: Element) => isNavigationSource(el),
   // the root while a view transition is active, and of one of the types
   // named (CSS View Transitions 1, 3.3; 2, 3.3), which are case-sensitive
   'active-view-transition': (el: Element) => inActiveTransition(el),

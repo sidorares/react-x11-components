@@ -135,6 +135,7 @@ import {
   isDropDown,
   isPickerOpen,
   isPopoverOpen,
+  setNavigationSource,
   isMuted,
   hasMediaFlag,
   isPaused,
@@ -6577,6 +6578,9 @@ export class DomHost {
   /** Whether the page's `ResizeObserver`s watch anything, as their last
    *  frame said (`geometry`). */
   private _resizeWatched = false;
+  /** What `:navigation-source` matches, where a navigation is going on
+   *  that an element started. */
+  private _navigationSource: Element | null = null;
 
   /**
    * What the page's intersection observers asked at their last frame, and
@@ -9969,6 +9973,31 @@ export class DomHost {
           });
         }
         return isPopoverOpen(el);
+      },
+    ],
+
+    // what started the navigation going on, or 0 where none is
+    // (`:navigation-source`), told as a change of an attribute nothing has
+    [
+      'navigationSource',
+      function (op, a, b, c, d) {
+        const el = typeof a === 'number' && a ? this._element(a) : null;
+        const was = this._navigationSource;
+        if (was === el) return true;
+        this._navigationSource = el;
+        for (const [at, on] of [
+          [was, false],
+          [el, true],
+        ] as const) {
+          if (!at) continue;
+          setNavigationSource(at, on);
+          this._tell(at, {
+            type: 'attributes',
+            target: at,
+            attributeName: '-rx-navigation-source',
+          });
+        }
+        return true;
       },
     ],
 

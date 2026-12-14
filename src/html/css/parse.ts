@@ -2623,6 +2623,7 @@ const PSEUDO_CLASSES = new Set([
   'placeholder-shown',
   'playing',
   'popover-open',
+  'navigation-source',
   'read-only',
   'read-write',
   'required',

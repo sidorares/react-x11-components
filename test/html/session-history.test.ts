@@ -10,7 +10,8 @@
 import { afterEach, test as nodeTest } from 'node:test';
 import assert from 'node:assert/strict';
 import { useState } from 'react';
-import { act, cleanup, renderX11 } from 'react-x11/test';
+import { act, cleanup, fireEvent, renderX11 } from 'react-x11/test';
+import type { DrawnNode } from 'react-x11';
 
 import {
   Html,
@@ -1040,4 +1041,72 @@ test('a traversal of a frame’s history aborts the navigation it had under way'
   const { now, loads } = await afterRelease(doc, release);
   assert.equal(now, '/c1.html');
   assert.deepEqual(loads, ['/c1.html', '/c3.html']);
+});
+
+test(':navigation-source matches the link or the form that started the navigation going on, from its navigate event until it ends', async () => {
+  // CSS Navigation 1, and WPT's css-navigation/navigation-source-001: the
+  // `sourceElement` of the ongoing navigation, an intercepted one here
+  const page = await scriptedPage(
+    `<style>:navigation-source { --m: matched; }</style>
+     <a id="l" href="/target/">link</a> <a id="o" href="/target/">other</a>
+     <form id="f" action="/target/"></form>
+     <script>
+     var seen = [];
+     var n = 0;
+     var m = function () {
+       return ['l', 'o', 'f'].map(function (id) {
+         return getComputedStyle(document.getElementById(id))
+           .getPropertyValue('--m') === 'matched' ? 1 : 0;
+       }).join('');
+     };
+     navigation.onnavigate = function (e) {
+       seen.push('navigate ' + m());
+       e.intercept({ handler: function () {
+         seen.push('handler ' + m());
+         return new Promise(function (r) { setTimeout(r, 0); });
+       } });
+     };
+     navigation.onnavigatesuccess = function () {
+       setTimeout(function () {
+         seen.push('after ' + m());
+         n += 1;
+         console.log('step' + n + ' ' + JSON.stringify(seen));
+         seen = [];
+         if (n === 1) document.getElementById('f').submit();
+       }, 0);
+     };
+     var r = document.getElementById('l').getBoundingClientRect();
+     console.log('at ' + JSON.stringify([r.x + 2, r.y + 2, m()]));
+     </script>`,
+  );
+  const at = JSON.parse(await page.until('at'));
+  assert.equal(at[2], '000', 'nothing before a navigation');
+  const find = (n: unknown): DrawnNode | null => {
+    const node = n as { kind?: string; children?: unknown[] };
+    if (node?.kind === 'htmlview') return node as unknown as DrawnNode;
+    for (const c of node?.children ?? []) {
+      const f = find(c);
+      if (f) return f;
+    }
+    return null;
+  };
+  const node = find(page.result.windowNode)!;
+  const dx = at[0] - node.abs.width / 2;
+  const dy = at[1] - node.abs.height / 2;
+  await act(async () => {
+    fireEvent.mouseDown(node, { dx, dy });
+    fireEvent.mouseUp(node, { dx, dy });
+  });
+  assert.deepEqual(JSON.parse(await page.until('step1')), [
+    'navigate 100',
+    'handler 100',
+    'after 000',
+  ]);
+  // a form a script submits, with no submitter, is its own source
+  assert.deepEqual(JSON.parse(await page.until('step2')), [
+    'navigate 001',
+    'handler 001',
+    'after 000',
+  ]);
+  page.result.unmount();
 });
