@@ -59,6 +59,7 @@ import {
   leftTopLayer,
   letGoOfModalPlacement,
   isFullscreen,
+  isPictureInPicture,
   isCheckable,
   hasPicker,
   isDropDown,
@@ -936,7 +937,7 @@ interface IndexedRule {
  * controls.
  */
 const UNSHAREABLE =
-  /[+~]|:(?:first|last|only)-(?:child|of-type)|:nth-|:empty|:blank|:has\(|:has-slotted|:focus-within|:target|:scope|:-rx-modal-placed\b|:(?:checked|selected|parent|defined|modal|(?:user-)?(?:in)?valid|in-range|out-of-range|placeholder-shown|indeterminate|default|read-only|read-write)\b|:(?:state|dir)\(|:i?contains\(/i;
+  /[+~]|:(?:first|last|only)-(?:child|of-type)|:nth-|:empty|:blank|:has\(|:has-slotted|:focus-within|:target|:scope|:-rx-modal-placed\b|:picture-in-picture\b|:(?:checked|selected|parent|defined|modal|(?:user-)?(?:in)?valid|in-range|out-of-range|placeholder-shown|indeterminate|default|read-only|read-write)\b|:(?:state|dir)\(|:i?contains\(/i;
 
 /**
  * Rules bucketed by the key of their rightmost compound selector. An element
@@ -4383,6 +4384,9 @@ const PSEUDO_READS: Record<string, readonly string[]> = {
   '-rx-base-select': [],
   '-rx-base-dropdown': ['a:multiple', 'a:size'],
   fullscreen: ['a:-rx-fullscreen'],
+  // a video in a Picture-in-Picture window, which the script engine tells
+  // as a change of this attribute nothing has (`DomHost`'s `pip`)
+  'picture-in-picture': ['a:-rx-picture-in-picture'],
   // nothing here fills a form in
   autofill: [],
   '-webkit-autofill': [],
@@ -14938,6 +14942,8 @@ const PSEUDOS = {
   'volume-locked': (_el: Element) => false,
   // the document's fullscreen element (`isFullscreen`, Fullscreen 2, 4)
   fullscreen: (el: Element) => isFullscreen(el),
+  // the document's Picture-in-Picture element (Picture-in-Picture, 4.4)
+  'picture-in-picture': (el: Element) => isPictureInPicture(el),
   // a media element playing or paused, as its `paused` is (`isPaused`),
   // and seeking, buffering or stalled as the page's script engine loads
   // it (`hasMediaFlag`)

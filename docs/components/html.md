@@ -5370,6 +5370,18 @@ has it (`navigator-apis.ts`), until a host's `scripts.devices` says more.
 The `device-posture` media feature answers `continuous` and the viewport segment features 1, whatever `devices.posture` says: a host's posture reaches the script interface and not the cascade yet, and nor does an emulated fold.
 `battery`, `keyboard-map`, `web-share` and `web-app-installation` are Permissions Policy features, so a frame of another origin has none of them without an `allow`.
 
+### Picture-in-Picture
+
+```tsx
+<Html source={source} scripts={{ pictureInPicture: { open, close, watch } }} />
+```
+
+`video.requestPictureInPicture()` shows the video in a window of its own, which `scripts.pictureInPicture` opens (`HtmlPictureInPicture`): `open` is handed the video's size and resolves with the window's, `close` closes it, and `watch` tells the page the user resized or closed it.
+With none, `document.pictureInPictureEnabled` is false and every request is refused with `NotSupportedError`, as in a browser that has no such window.
+A request is checked as Picture-in-Picture 4.1 has it before the host is asked: the `picture-in-picture` policy feature, the video's metadata and video track, `disablePictureInPicture`, and the user's gesture, which it spends.
+The element is its document's `pictureInPictureElement`, retargeted for a shadow root, and `:picture-in-picture` matches it; one shown before is exited, `leavepictureinpicture` told, in the task the new one enters.
+It exits as the page calls `exitPictureInPicture()`, as `disablePictureInPicture` is set, and as its document unloads, and it plays on when taken out of the document.
+
 ### Downloads
 
 ```jsx

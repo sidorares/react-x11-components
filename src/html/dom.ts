@@ -1691,6 +1691,24 @@ export function setFullscreen(el: Element, on: boolean): boolean {
   return was?.kind === 'fullscreen' && leaveTopLayer(el);
 }
 
+/** The elements shown in a Picture-in-Picture window, which
+ *  `:picture-in-picture` matches (Picture-in-Picture, 4.4). */
+const PICTURE_IN_PICTURE = new WeakSet<Element>();
+
+/** Make an element its document's Picture-in-Picture element, or take it
+ *  out. False where nothing changed. */
+export function setPictureInPicture(el: Element, on: boolean): boolean {
+  if (on === PICTURE_IN_PICTURE.has(el)) return false;
+  if (on) PICTURE_IN_PICTURE.add(el);
+  else PICTURE_IN_PICTURE.delete(el);
+  return true;
+}
+
+/** Whether `:picture-in-picture` matches an element. */
+export function isPictureInPicture(el: Element): boolean {
+  return PICTURE_IN_PICTURE.has(el);
+}
+
 /** Whether `:fullscreen` matches an element (Fullscreen 2, 4). */
 export function isFullscreen(el: Element): boolean {
   return IN_TOP_LAYER.get(el)?.kind === 'fullscreen';

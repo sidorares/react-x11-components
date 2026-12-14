@@ -483,6 +483,9 @@ export function useScripts(
     get devices() {
       return latest.current.devices;
     },
+    get pictureInPicture() {
+      return latest.current.pictureInPicture;
+    },
     get permissions() {
       return latest.current.permissions;
     },

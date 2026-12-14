@@ -73,6 +73,7 @@ import type { HtmlClipboard, HtmlClipboardData } from '../clipboard.js';
 import type { HtmlNotifications } from '../notifications.js';
 import type { HtmlWakeLock } from '../wake-lock.js';
 import type { HtmlDevices } from '../devices.js';
+import type { HtmlPictureInPicture } from '../picture-in-picture.js';
 import type { HtmlNavigationSource, HtmlPopup, HtmlPopups } from '../popups.js';
 import type { HtmlPermissions } from '../permissions.js';
 import type { HtmlDocumentCookies } from '../cookies.js';
@@ -559,6 +560,13 @@ export interface HtmlScripts {
    * a battery that cannot be told, an empty layout, and no share target.
    */
   devices?: HtmlDevices;
+  /**
+   * What shows a page's video in a window of its own when it asks for
+   * Picture-in-Picture (`HtmlPictureInPicture`). Default: none, so
+   * `document.pictureInPictureEnabled` is false and every request is
+   * refused, as in a browser with no such window.
+   */
+  pictureInPicture?: HtmlPictureInPicture;
   /**
    * What a page has been allowed (`HtmlPermissions`): what
    * `navigator.permissions.query()` and `Notification.permission` answer,
@@ -1121,6 +1129,7 @@ export function useScriptedHtml(
     notifications: config.notifications,
     wakeLock: config.wakeLock,
     devices: config.devices,
+    pictureInPicture: config.pictureInPicture,
     permissions: config.permissions,
     visibility: config.visibility,
     webRTC: config.webRTC ?? NO_WEBRTC,

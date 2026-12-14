@@ -140,6 +140,7 @@ import {
   setMuted,
   setFullscreen,
   isFullscreen,
+  setPictureInPicture,
   setMediaFlag,
   setPaused,
   markCustomized,
@@ -542,6 +543,7 @@ import type {
 } from '../notifications.js';
 import type { HtmlWakeLock } from '../wake-lock.js';
 import type { HtmlDevices } from '../devices.js';
+import type { HtmlPictureInPicture } from '../picture-in-picture.js';
 import * as ntk from 'react-x11/ntk';
 import { decodeGif } from '../gif.js';
 import {
@@ -1676,6 +1678,9 @@ export interface HostSeams {
    *  (`HtmlScripts`' `devices`). Absent, a page is told what a machine with
    *  none of them answers. */
   devices?: HtmlDevices;
+  /** What shows a page's video in a window of its own (`HtmlScripts`'
+   *  `pictureInPicture`). Absent, a request is refused. */
+  pictureInPicture?: HtmlPictureInPicture;
   /** What a page has been allowed (`HtmlScripts`' `permissions`). Absent,
    *  nothing has, and asking refuses. */
   permissions?: HtmlPermissions;
@@ -7209,6 +7214,11 @@ export class DomHost {
     this._shown.clear();
     this._unwatchPermissions?.();
     this._unwatchDevices?.();
+    this._unwatchPip?.();
+    if (this._pipOpen) {
+      this._pipOpen = false;
+      this._seams.pictureInPicture?.close();
+    }
     this._unwatchPermissions = null;
     for (const { key, end } of this._channels.values()) {
       closeChannel(key, end);
@@ -15096,6 +15106,13 @@ export class DomHost {
         return this._wakeLock(text(a), b);
       },
     ],
+    // a video's Picture-in-Picture window (`HtmlPictureInPicture`)
+    [
+      'pip',
+      function (op, a, b, c, d) {
+        return this._pip(text(a), b, c, d);
+      },
+    ],
     // what `navigator-apis.ts` asks of the machine (`HtmlDevices`)
     [
       'navigatorApi',
@@ -21971,6 +21988,100 @@ export class DomHost {
 
   private _unwatchPermissions: (() => void) | null = null;
   private _unwatchDevices: (() => void) | null = null;
+  /** Whether this realm has the host's Picture-in-Picture window open, and
+   *  what stops hearing the user close it. */
+  private _pipOpen = false;
+  private _unwatchPip: (() => void) | null = null;
+  /**
+   * A video's Picture-in-Picture window (`HtmlPictureInPicture`): whether
+   * there is one to open, whether a document may (`enabled`), opening it
+   * for a video of a size and telling the realm its size (`__pip`), closing
+   * it, and the element `:picture-in-picture` matches (`state`), told as a
+   * change of an attribute nothing has. The feature's policy is asked again
+   * here, whatever the realm found.
+   */
+  private _pip(
+    what: string,
+    a: Primitive,
+    b: Primitive,
+    c: Primitive,
+  ): Primitive {
+    const seam = this._seams.pictureInPicture;
+    switch (what) {
+      case 'supported':
+        return !!seam;
+      case 'enabled': {
+        const doc =
+          a === null || a === undefined ? this.document : this._node(a);
+        return (
+          !!seam &&
+          doc instanceof Document &&
+          this._featureAllowed('picture-in-picture', doc)
+        );
+      }
+      case 'open': {
+        const el = this._element(a);
+        if (!seam || !this._featureAllowed('picture-in-picture')) {
+          return false;
+        }
+        void el;
+        const [width, height] = text(b).split('x').map(Number);
+        const id = Number(c);
+        this._pipOpen = true;
+        this._unwatchPip ??=
+          seam.watch?.((size) => {
+            if (this._disposed || !this._pipOpen) return;
+            if (size === null) {
+              this._pipOpen = false;
+              this.entries?.call('__pip', { closed: true });
+            } else {
+              this.entries?.call('__pip', {
+                resized: true,
+                width: size.width,
+                height: size.height,
+              });
+            }
+          }) ?? null;
+        seam
+          .open({ width: width || 0, height: height || 0 }, this._origin())
+          .then(
+            (size) => {
+              if (this._disposed) return;
+              this.entries?.call('__pip', {
+                id,
+                ok: true,
+                width: size.width,
+                height: size.height,
+              });
+            },
+            () => {
+              if (this._disposed) return;
+              this._pipOpen = false;
+              this.entries?.call('__pip', { id, ok: false });
+            },
+          );
+        return true;
+      }
+      case 'close':
+        if (this._pipOpen) {
+          this._pipOpen = false;
+          seam?.close();
+        }
+        return null;
+      case 'state': {
+        const el = this._element(a);
+        if (setPictureInPicture(el, b === true) && this._inDocument(el)) {
+          this._tell(el, {
+            type: 'attributes',
+            target: el,
+            attributeName: '-rx-picture-in-picture',
+          });
+        }
+        return null;
+      }
+    }
+    return null;
+  }
   /**
    * What the page's small navigator interfaces ask (`navigator-apis.ts`),
    * answered as JSON from the host's `devices`, or what a machine with none

@@ -27207,7 +27207,9 @@ export function installDom(
       for (const el of watched) {
         if (bridge('connected', el._id)) continue;
         stableState(() => {
-          if (!el.isConnected) mediaPauseSteps(el);
+          // a video in Picture-in-Picture plays on in its window
+          // (Picture-in-Picture, 4.1)
+          if (!el.isConnected && el !== pipElement) mediaPauseSteps(el);
         });
       }
     };
@@ -37351,6 +37353,373 @@ export function installDom(
     },
   });
 
+  // --- Picture-in-Picture -----------------------------------------------------------
+  //
+  // Picture-in-Picture (W3C): a video shown in a window of its own, which the
+  // host's seam opens (`HtmlScripts.pictureInPicture`, the `pip` op and the
+  // `__pip` entry). With none, `pictureInPictureEnabled` is false and every
+  // request is refused, as in a browser with no such window. The element is
+  // its document's Picture-in-Picture element while one is open, which
+  // `:picture-in-picture` matches (`setPictureInPicture`).
+
+  /** The Picture-in-Picture element of this realm's documents, and its
+   *  window. One at a time, as a browser shows one. */
+  let pipElement: Any = null;
+  let pipWindow: Any = null;
+  let makingPipWindow = false;
+  class PictureInPictureWindow extends EventTarget {
+    _width = 0;
+    _height = 0;
+    constructor() {
+      super();
+      if (!makingPipWindow) throw new TypeError('Illegal constructor');
+    }
+    get width(): number {
+      return this._width;
+    }
+    get height(): number {
+      return this._height;
+    }
+  }
+  handlerProperty(PictureInPictureWindow.prototype, 'resize');
+  idlAttributes(PictureInPictureWindow);
+  const PIP_WINDOWS = new WeakSet<object>();
+  class PictureInPictureEvent extends Event {
+    declare _pipWindow: Any;
+    constructor(type: string, init: Any) {
+      if (arguments.length < 2) {
+        throw new TypeError(
+          `Failed to construct 'PictureInPictureEvent': 2 arguments required, but only ${arguments.length} present.`,
+        );
+      }
+      const w = init?.pictureInPictureWindow;
+      if (!PIP_WINDOWS.has(w)) {
+        throw new TypeError(
+          "Failed to construct 'PictureInPictureEvent': Failed to read the 'pictureInPictureWindow' property from 'PictureInPictureEventInit': Failed to convert value to 'PictureInPictureWindow'.",
+        );
+      }
+      super(type, init);
+      keptBy(this, '_pipWindow', w);
+    }
+    get pictureInPictureWindow(): Any {
+      return this._pipWindow;
+    }
+  }
+  idlAttributes(PictureInPictureEvent);
+  /** Whether the host shows a Picture-in-Picture window, and the document
+   *  may use the feature (Picture-in-Picture, 4.2). */
+  const pipEnabled = (doc: Any): boolean =>
+    call('pip', 'enabled', doc && doc !== document ? doc._id : undefined) ===
+    true;
+  const pipEvent = (target: Any, type: string, w: Any): void => {
+    dispatch(
+      target,
+      asTrusted(
+        new PictureInPictureEvent(type, {
+          bubbles: true,
+          pictureInPictureWindow: w,
+        }),
+      ),
+    );
+  };
+  /** "Exit Picture-in-Picture" (4.3), inline: the window closed and sized
+   *  nothing, the element no longer the document's, and `leavepictureinpicture`
+   *  told at it. */
+  const exitPip = (): void => {
+    const el = pipElement;
+    const w = pipWindow;
+    if (!el) return;
+    pipElement = null;
+    pipWindow = null;
+    call('pip', 'close');
+    call('pip', 'state', el._id, false);
+    if (w) {
+      w._width = 0;
+      w._height = 0;
+    }
+    pipEvent(el, 'leavepictureinpicture', w);
+  };
+  /** A document unloaded exits Picture-in-Picture where its element was
+   *  its (4.3, "unloading document cleanup steps"). */
+  const exitPipFor = (doc: Any): void => {
+    if (pipElement && pipElement.ownerDocument === doc) exitPip();
+  };
+  let pipAskSeq = 1;
+  const pipAsks = new Map<number, (size: Any) => void>();
+  const pipEntries: [string, () => Primitive][] = [];
+  pipEntries.push([
+    '__pip',
+    () => {
+      const told = input() ?? {};
+      if (told.closed) {
+        // the user closed the window
+        exitPip();
+        return null;
+      }
+      if (told.resized && pipWindow) {
+        pipWindow._width = Math.max(0, Math.round(Number(told.width) || 0));
+        pipWindow._height = Math.max(0, Math.round(Number(told.height) || 0));
+        dispatch(pipWindow, asTrusted(new Event('resize')));
+        return null;
+      }
+      const settle = pipAsks.get(told.id);
+      if (!settle) return null;
+      pipAsks.delete(told.id);
+      settle(told.ok ? told : null);
+      return null;
+    },
+  ]);
+  Object.defineProperty(HTMLVideoElement.prototype, 'requestPictureInPicture', {
+    /** Picture-in-Picture, 4.1: its checks in order, then the element shown
+     *  in the host's window, any other shown before it exited first. */
+    value: function requestPictureInPicture(this: Any): Promise<Any> {
+      const video = this;
+      if (!(video instanceof HTMLVideoElement)) {
+        return Promise.reject(
+          new TypeError(
+            "Failed to execute 'requestPictureInPicture' on 'HTMLVideoElement': Illegal invocation",
+          ),
+        );
+      }
+      return new Promise((resolve, reject) => {
+        const doc = video.ownerDocument;
+        const fail = (message: string, name: string): never => {
+          throw new DOMException(
+            `Failed to execute 'requestPictureInPicture' on 'HTMLVideoElement': ${message}`,
+            name,
+          );
+        };
+        if (call('pip', 'supported') !== true) {
+          fail('Picture-in-Picture is not supported.', 'NotSupportedError');
+        }
+        if (
+          call(
+            'featureAllowed',
+            'picture-in-picture',
+            doc && doc !== document ? doc._id : undefined,
+          ) !== true
+        ) {
+          fail(
+            'Access to the feature "picture-in-picture" is disallowed by permissions policy.',
+            'SecurityError',
+          );
+        }
+        if (video.readyState === 0) {
+          fail(
+            'Metadata for the video element are not loaded yet.',
+            'InvalidStateError',
+          );
+        }
+        if (!(video.videoWidth > 0 && video.videoHeight > 0)) {
+          fail('The video element has no video track.', 'InvalidStateError');
+        }
+        if (video.hasAttribute('disablepictureinpicture')) {
+          fail(
+            'The "disablePictureInPicture" attribute is present.',
+            'InvalidStateError',
+          );
+        }
+        if (pipElement === video && pipWindow) {
+          resolve(pipWindow);
+          return;
+        }
+        if (!pipElement && !hasTransientActivation()) {
+          fail(
+            "Must be handling a user gesture if there isn't already an element in Picture-in-Picture.",
+            'NotAllowedError',
+          );
+        }
+        if (hasTransientActivation()) consumeActivation();
+        const id = pipAskSeq++;
+        pipAsks.set(id, (size: Any) => {
+          if (!size) {
+            reject(
+              new DOMException(
+                "Failed to execute 'requestPictureInPicture' on 'HTMLVideoElement': The Picture-in-Picture window could not be opened.",
+                'NotAllowedError',
+              ),
+            );
+            return;
+          }
+          // what changed while the window opened is asked again (4.1, step 11)
+          if (video.hasAttribute('disablepictureinpicture')) {
+            call('pip', 'close');
+            reject(
+              new DOMException(
+                "Failed to execute 'requestPictureInPicture' on 'HTMLVideoElement': The \"disablePictureInPicture\" attribute is present.",
+                'InvalidStateError',
+              ),
+            );
+            return;
+          }
+          // the one shown before exits first, in the same task (11.5.1)
+          if (pipElement && pipElement !== video) {
+            const was = pipElement;
+            const wasWindow = pipWindow;
+            pipElement = null;
+            pipWindow = null;
+            call('pip', 'state', was._id, false);
+            if (wasWindow) {
+              wasWindow._width = 0;
+              wasWindow._height = 0;
+            }
+            pipEvent(was, 'leavepictureinpicture', wasWindow);
+          }
+          makingPipWindow = true;
+          let w: Any;
+          try {
+            w = new PictureInPictureWindow();
+          } finally {
+            makingPipWindow = false;
+          }
+          PIP_WINDOWS.add(w);
+          w._width = Math.max(1, Math.round(Number(size.width) || 0));
+          w._height = Math.max(1, Math.round(Number(size.height) || 0));
+          pipElement = video;
+          pipWindow = w;
+          call('pip', 'state', video._id, true);
+          pipEvent(video, 'enterpictureinpicture', w);
+          resolve(w);
+        });
+        if (
+          call(
+            'pip',
+            'open',
+            video._id,
+            `${video.videoWidth}x${video.videoHeight}`,
+            id,
+          ) !== true
+        ) {
+          pipAsks.delete(id);
+          fail(
+            'The Picture-in-Picture window could not be opened.',
+            'NotAllowedError',
+          );
+        }
+      });
+    },
+    writable: true,
+    enumerable: true,
+    configurable: true,
+  });
+  Object.defineProperty(HTMLVideoElement.prototype, 'disablePictureInPicture', {
+    get: function getDisable(this: Any): boolean {
+      if (!(this instanceof HTMLVideoElement)) {
+        throw new TypeError('Illegal invocation');
+      }
+      return this.hasAttribute('disablepictureinpicture');
+    },
+    /** Reflected (4.1), and a video in Picture-in-Picture that comes to
+     *  have it exits (4.1, "disablePictureInPicture"). */
+    set: function setDisable(this: Any, value: Any): void {
+      if (!(this instanceof HTMLVideoElement)) {
+        throw new TypeError('Illegal invocation');
+      }
+      if (value) {
+        this.setAttribute('disablepictureinpicture', '');
+        if (pipElement === this) {
+          setTimer(() => exitPip(), 0, [], false);
+        }
+      } else this.removeAttribute('disablepictureinpicture');
+    },
+    enumerable: true,
+    configurable: true,
+  });
+  {
+    const d = Object.getOwnPropertyDescriptor(
+      HTMLVideoElement.prototype,
+      'disablePictureInPicture',
+    )!;
+    Object.defineProperty(d.get, 'name', {
+      value: 'get disablePictureInPicture',
+    });
+    Object.defineProperty(d.set, 'name', {
+      value: 'set disablePictureInPicture',
+    });
+  }
+  handlerProperty(HTMLVideoElement.prototype, 'enterpictureinpicture');
+  handlerProperty(HTMLVideoElement.prototype, 'leavepictureinpicture');
+  /** `pictureInPictureElement` (4.2), of a document and of a shadow root:
+   *  the element retargeted against it, and on a shadow root only where
+   *  that comes to one in its tree and its host is connected. */
+  const pipElementOf = (self: Any): Any => {
+    const el = pipElement;
+    if (self instanceof ShadowRoot) {
+      if (!self.host?.isConnected) return null;
+      if (!el || el.ownerDocument !== self.ownerDocument) return null;
+      const at = retargetTo(el, self);
+      return at && at.getRootNode() === self ? at : null;
+    }
+    if (!el || el.ownerDocument !== self) return null;
+    return retargetTo(el, self);
+  };
+  for (const Kind of [Document, ShadowRoot]) {
+    Object.defineProperty(Kind.prototype, 'pictureInPictureElement', {
+      get: function getPipElement(this: Any): Any {
+        if (!(this instanceof Kind)) throw new TypeError('Illegal invocation');
+        return pipElementOf(this);
+      },
+      enumerable: true,
+      configurable: true,
+    });
+  }
+  Object.defineProperties(Document.prototype, {
+    pictureInPictureEnabled: {
+      get: function getPipEnabled(this: Any): boolean {
+        if (!(this instanceof Document)) {
+          throw new TypeError('Illegal invocation');
+        }
+        return pipEnabled(this);
+      },
+      enumerable: true,
+      configurable: true,
+    },
+    exitPictureInPicture: {
+      /** 4.2: refused where the document has no Picture-in-Picture
+       *  element, else it exits, told in a task. */
+      value: function exitPictureInPicture(this: Any): Promise<void> {
+        const doc = this;
+        return new Promise<void>((resolve, reject) => {
+          if (!pipElement || pipElement.ownerDocument !== doc) {
+            reject(
+              new DOMException(
+                "Failed to execute 'exitPictureInPicture' on 'Document': There is no Picture-in-Picture element in this document.",
+                'InvalidStateError',
+              ),
+            );
+            return;
+          }
+          setTimer(
+            () => {
+              exitPip();
+              resolve(undefined);
+            },
+            0,
+            [],
+            false,
+          );
+        });
+      },
+      writable: true,
+      enumerable: true,
+      configurable: true,
+    },
+  });
+  for (const [Kind, name] of [
+    [Document, 'pictureInPictureElement'],
+    [ShadowRoot, 'pictureInPictureElement'],
+    [Document, 'pictureInPictureEnabled'],
+  ] as const) {
+    const d = Object.getOwnPropertyDescriptor(Kind.prototype, name)!;
+    Object.defineProperty(d.get, 'name', { value: `get ${name}` });
+  }
+  for (const Kind of [PictureInPictureWindow, PictureInPictureEvent]) {
+    Object.defineProperty(Kind.prototype, Symbol.toStringTag, {
+      value: Kind.name,
+      configurable: true,
+    });
+  }
+
   /** `CSS.escape` (CSSOM 2.1.1), for the selectors built here. */
   const cssEscape = (value: string): string => {
     let out = '';
@@ -45856,6 +46225,9 @@ export function installDom(
   /** What a page's window has that a worker's global does not
    *  (`__becomeWorker`). */
   const WINDOW_ONLY = new Set([
+    // a video's window of its own (Picture-in-Picture, `[Exposed=Window]`)
+    'PictureInPictureWindow',
+    'PictureInPictureEvent',
     // the viewport's segments (CSS Viewport 1, `[Exposed=Window]`)
     'viewport',
     // Paint Timing 1's entries are a window's (`[Exposed=Window]`)
@@ -57400,6 +57772,8 @@ export function installDom(
     dispatchOverridden(target, doc, asTrusted(new Event('unload')));
     // a document unloaded lets its screen go (Screen Wake Lock, 8.3)
     releaseWakeLocks(doc);
+    // and exits Picture-in-Picture (Picture-in-Picture, 4.3)
+    exitPipFor(doc);
     doc._unloaded = true;
     doc._unloadCounter -= 1;
   };
@@ -63586,6 +63960,9 @@ export function installDom(
   // position `[SecureContext]` (Geolocation API)
   placeGeolocation();
   define('Geolocation', Geolocation);
+  // Picture-in-Picture's (`[Exposed=Window]`)
+  define('PictureInPictureWindow', PictureInPictureWindow);
+  define('PictureInPictureEvent', PictureInPictureEvent);
   define('GeolocationPositionError', GeolocationPositionError);
   if (call('secureContext') === true) {
     define('GeolocationPosition', GeolocationPosition);
@@ -65827,6 +66204,7 @@ export function installDom(
   for (const [name, fn] of codecEntries) entry(name, fn);
   for (const [name, fn] of gpuEntries) entry(name, fn);
   for (const [name, fn] of clipboardEntries) entry(name, fn);
+  for (const [name, fn] of pipEntries) entry(name, fn);
   for (const [name, fn] of navigatorEntries) entry(name, fn);
   for (const [name, fn] of notificationEntries) entry(name, fn);
   for (const [name, fn] of serviceEntries) entry(name, fn);
