@@ -71,7 +71,9 @@ import {
   h,
   layerCorners,
   metric,
+  paneOf,
   render,
+  renderScrolled,
   render2x,
   samePoints,
   snapshot,
@@ -5375,6 +5377,74 @@ test('an animation on a scroll() timeline is where its scroller is scrolled, and
   await doc.frames(2);
   assert.strictEqual(doc.opacity('bar'), 1);
   assert.strictEqual(doc.pending(), false, 'and no frame is asked for');
+});
+
+test('a read of an element whose scroll-driven animation no frame sampled out of the viewport styles and lays it out where its timeline is', async (t) => {
+  // the target hangs below the 200px pane, so a frame passes it over; a
+  // page's read is still where the scroll has it, as in a browser, size
+  // and all (WPT's scroll-timeline-axis-writing-mode, -nearest-with-
+  // absolute-positioned-element)
+  const doc = await running(
+    t,
+    '<style>body{margin:0}' +
+      '@keyframes grow { from { width: 100px } to { width: 200px } }' +
+      '#sc{width:100px;height:100px;overflow:hidden;scroll-timeline:--t inline}' +
+      '#sc>div{width:200px;height:200px}' +
+      '#far{position:absolute;top:600px;width:0;height:10px;' +
+      'animation:grow 10s linear;animation-timeline:--t}' +
+      '</style><div id="sc"><div></div></div><div id="far"></div>' +
+      '<div style="height:900px"></div>',
+    400,
+    inPane,
+  );
+  const width = () =>
+    doc.el.computedStyle(findById(doc.el.document, 'far')!)!.width;
+  await doc.at(32);
+  doc.el.scrollElementTo(findById(doc.el.document, 'sc')!, { x: 25 });
+  await doc.at(80);
+  assert.strictEqual(width(), '125px');
+  doc.el.scrollElementTo(findById(doc.el.document, 'sc')!, { x: 75 });
+  await doc.at(128);
+  assert.strictEqual(width(), '175px');
+});
+
+test('a scroll() timeline of a vertical-rl document counts from its scroll origin at the right, where its boxes are in the frame the root turns', async (t) => {
+  // WPT's scroll-timeline-default-writing-mode-rl: the box was taken for
+  // one out of the viewport by its ink, which is in the frame's axes, and
+  // no frame moved it
+  const doc = await running(
+    t,
+    '<!DOCTYPE html><style>html{writing-mode:vertical-rl;min-block-size:100%;' +
+      'padding-block-end:100px} *{margin-block:0}' +
+      '@keyframes slide { to { transform: translateX(-200px) } }' +
+      '#box{width:100px;height:100px;animation:slide 1s linear;' +
+      'animation-timeline:scroll()}</style><div id="box"></div>',
+    400,
+    async (source, width) => {
+      const { result } = await renderScrolled(source, 200, width);
+      return { node: screen.getByTestName('doc') as DrawnNode, result };
+    },
+  );
+  await act();
+  await act();
+  await doc.at(32);
+  const box = findById(doc.el.document, 'box')!;
+  const left = () => doc.el.elementRect(box)!.x;
+  const before = left();
+  const pane = paneOf(doc.node) as unknown as {
+    scrollTo(to: { x: number }): void;
+  };
+  // half way: 50 of the 100 that spill past the left
+  await act(() => pane.scrollTo({ x: doc.el.scrollOriginX() - 50 }));
+  await doc.at(96);
+  console.log(
+    before,
+    left(),
+    doc.el.scrollOriginX(),
+    JSON.stringify(doc.style('box').transform),
+    (pane as any).scrollX,
+  );
+  assert.strictEqual(left() - before, -100, 'half way, slid 100');
 });
 
 test("a scroll() and a view() timeline take block and inline from their scroller's writing mode, and count from its scroll origin at the right of an rtl or a vertical-rl one", async (t) => {

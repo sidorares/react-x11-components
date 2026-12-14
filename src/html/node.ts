@@ -9856,10 +9856,11 @@ export class HtmlViewNode extends Node {
     // and the element itself, where a page sought one of its own: what a
     // read takes from its box — an inset, a size — is where layout put it
     // (`_usedBox`), so a seek of an animation of `left` read the left it
-    // had before (not a script's animation, which a frame lays out; a page
+    // had before — and one a frame passed over out of the viewport
+    // (`_unsampled`), whose box is as the frames before left it (not a script's animation, which a frame lays out; a page
     // reads its style as it runs, and a layout at each read would cost
     // what the frames save)
-    if (this._timeline.sought(element)) {
+    if (this._timeline.sought(element) || this._unsampled.has(element)) {
       const kept = this._styleOf(element);
       const now = kept && this._styledNow(element);
       if (kept && now && laidOutDiffers(kept, now)) {
@@ -9897,9 +9898,16 @@ export class HtmlViewNode extends Node {
       (this._animating() &&
         (this._timeline.transiting(element) ||
           this._timeline.animatesOnClock(element) ||
-          this._timeline.sought(element)))
+          this._timeline.sought(element) ||
+          this._unsampled.has(element)))
     );
   }
+
+  /** The elements a frame passed over for being out of the viewport
+   *  (`_animationReach`) since a frame last styled them: their style in the
+   *  tree is from before, so a page's read styles one at the moment it
+   *  reads, with its timelines where they are now (`_atNow`). */
+  private readonly _unsampled = new WeakSet<Element>();
 
   /** What `style` works out with the cascade on a fork of the timeline at
    *  this moment, where a script animates `element` or a transition runs
@@ -9913,8 +9921,10 @@ export class HtmlViewNode extends Node {
       const fork = this._timeline.fork(element);
       fork.now = animationClock.now();
       // and the scrolls its scroll-driven animations run on, where the
-      // last frame had them
-      fork.scrollProgress = this._timeline.heldProgress;
+      // last frame had them, or where they are for one no frame sampled
+      fork.scrollProgress = this._unsampled.has(element)
+        ? this._timeline.scrollProgress
+        : this._timeline.heldProgress;
       cascade.timeline = fork;
     } else cascade.timeline = null;
     try {
@@ -17314,9 +17324,12 @@ export class HtmlViewNode extends Node {
     // what a frame tells the page comes of its frames, so where a page
     // hears CSS events nothing out of the viewport is skipped, as nothing
     // that draws nothing is (`_drawsNothing`)
-    const shown = this._props().cssEventsHeard?.()
-      ? null
-      : this._viewportInDocument();
+    // — nor in a tree with a vertical writing mode's frame, whose boxes'
+    // ink is in the frame's axes and not the page's (`onPage`)
+    const shown =
+      this._props().cssEventsHeard?.() || tree.vertical
+        ? null
+        : this._viewportInDocument();
     const first = shown ? this._firstBoxesOf(tree) : null;
     for (const {
       el,
@@ -17361,9 +17374,11 @@ export class HtmlViewNode extends Node {
             box.boundsY > shown.y + shown.height ||
             box.boundsY + box.boundsHeight < shown.y)
         ) {
+          this._unsampled.add(element);
           continue;
         }
       }
+      this._unsampled.delete(element);
       generated ||= pseudo;
       own.add(element);
       // and, where what changes is not inherited, the children that take

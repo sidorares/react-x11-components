@@ -8988,6 +8988,12 @@ A view timeline's subject is where layout placed it: a transform on it, an
 animated one included, or on a box between it and its scroller moves nothing
 of its timeline; an inline box is the rectangle around its fragments, and a
 sticky inline box around a block holds the block as a sticky block would.
+An element whose scroll-driven animation runs out of the viewport is
+passed over by a frame, and a page's `getComputedStyle` of it styles and
+lays it out where its timelines are at the read, its size included, as a
+browser brings style and layout up to date for a read.
+A document with a vertical writing mode's frame passes nothing over for
+that, since its boxes' ink is in the frame's axes.
 `animation-timeline`, `scroll-timeline-name` and `-axis`,
 `view-timeline-name`, `-axis` and `-inset`, the `scroll-timeline` and
 `view-timeline` shorthands, and `timeline-scope` answer `getComputedStyle` as
