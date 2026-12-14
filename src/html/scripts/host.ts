@@ -4665,7 +4665,28 @@ export class DomHost {
     this._seams.handle.refresh(
       changes.length > CHANGES_TOLD ? undefined : changes,
     );
+    this._changedSinceLooked();
   }
+
+  /**
+   * The page changed its document: where its resize observers watch
+   * something, whether what they measure moved is asked once the task is
+   * over (`_resizeMoved`). A paint asks too, but a change may paint
+   * nothing — a box hidden, or of no height, a width flipped — and
+   * unkernel.dev copies each frame of its terminal onto its canvas only
+   * from a `ResizeObserver` on such a box: told of nothing, the terminal
+   * stayed black until something else painted.
+   */
+  private _changedSinceLooked(): void {
+    if (!this._resizeWatched || !this._looked || this._resizeAfterChange) {
+      return;
+    }
+    this._resizeAfterChange = setTimeout(() => {
+      this._resizeAfterChange = null;
+      this._resizeMoved(false);
+    }, 0);
+  }
+  private _resizeAfterChange: ReturnType<typeof setTimeout> | null = null;
 
   /** Make the tree whole again from the `children` arrays — the first
    *  write of a mutation op, and the source of truth — for this host's

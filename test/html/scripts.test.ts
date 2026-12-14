@@ -10286,6 +10286,33 @@ test("a resize observer watches the box it is asked for, in the target's own axe
   );
 });
 
+test('a resize observer on a hidden fixed box of no height is told each time a script flips its width, which a page paints its frames by', async () => {
+  // unkernel.dev draws its terminal with WebGL and copies each frame onto
+  // its canvas only from a ResizeObserver on such a box, whose width it
+  // flips between 1px and 2px each time it has a frame to show
+  const doc = await hosted(
+    '<p id="out"></p><script>' +
+      'var probe = document.createElement("div"), told = 0;' +
+      'probe.style.cssText = "position:fixed;left:0;top:0;height:0;width:0;visibility:hidden;pointer-events:none";' +
+      'var ro = new ResizeObserver(function () { told++; });' +
+      'window.flip = function () {' +
+      '  if (!probe.isConnected) { document.body.appendChild(probe); ro.observe(probe); }' +
+      '  probe.style.width = probe.style.width === "1px" ? "2px" : "1px"; };' +
+      'window.report = function () { document.getElementById("out").textContent = "told:" + told; };' +
+      '</script>',
+  );
+  for (let i = 0; i < 6; i++) {
+    await act(async () => {
+      doc.run('flip()');
+    });
+    await settle(150);
+  }
+  await act(async () => {
+    doc.run('report()');
+  });
+  assert.equal(await settled(doc, 'out', (t) => t !== ''), 'told:6');
+});
+
 test('a resize observer measures nothing while the page is at rest, and is told the next change all the same', async (t) => {
   // A webmail page at rest spent most of what it cost measuring every
   // target of its observers ten times a second, each time the same
