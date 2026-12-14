@@ -270,6 +270,8 @@ export type {
   HtmlPressure,
   HtmlPressureSource,
   HtmlPressureState,
+  HtmlGeolocation,
+  HtmlGeolocationCoordinates,
 } from './devices.js';
 import type {
   HtmlDisplay,

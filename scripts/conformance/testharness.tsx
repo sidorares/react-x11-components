@@ -115,6 +115,7 @@ import type {
   HtmlScreenOrientation,
   HtmlSensorReading,
   HtmlPressureState,
+  HtmlGeolocationCoordinates,
   HtmlPopup,
   HtmlNavigationSource,
   HtmlPopups,
@@ -327,6 +328,10 @@ interface Current {
     string,
     Set<(state: HtmlPressureState, time: number) => void>
   >;
+  /** Where \`set_geolocation_override\` put the device, null where it says
+   *  nothing or emulates \`positionUnavailable\`, and what watches it. */
+  geolocation: HtmlGeolocationCoordinates | null;
+  geolocationWatches: Set<() => void>;
 }
 
 /** A virtual sensor (Generic Sensor, 9.2): what it says of itself, its
@@ -993,6 +998,14 @@ function Tab(props: {
             return () => void set.delete(listener);
           },
         },
+        // nowhere, until \`set_geolocation_override\` says where
+        geolocation: {
+          position: () => page.geolocation,
+          watch: (listener) => {
+            page.geolocationWatches.add(listener);
+            return () => void page.geolocationWatches.delete(listener);
+          },
+        },
         // none, until `create_virtual_sensor` makes one
         sensors: {
           source: (type) => {
@@ -1406,6 +1419,27 @@ async function driver(what: string, body: string | null): Promise<string> {
     await wait(0);
     current.posture = posture;
     for (const listener of current.displayWatchers) listener();
+    return '{}';
+  }
+  if (what === 'geolocation') {
+    const { coordinates } = JSON.parse(body ?? '{}') as {
+      coordinates?: Record<string, unknown> | null;
+    };
+    if (!current) throw new Error('no document');
+    const n = (v: unknown): number | null =>
+      typeof v === 'number' && Number.isFinite(v) ? v : null;
+    current.geolocation = coordinates
+      ? {
+          latitude: n(coordinates.latitude) ?? 0,
+          longitude: n(coordinates.longitude) ?? 0,
+          accuracy: n(coordinates.accuracy) ?? 1,
+          altitude: n(coordinates.altitude),
+          altitudeAccuracy: n(coordinates.altitudeAccuracy),
+          heading: n(coordinates.heading),
+          speed: n(coordinates.speed),
+        }
+      : null;
+    for (const listener of [...current.geolocationWatches]) listener();
     return '{}';
   }
   if (what === 'pressure') {
@@ -2000,6 +2034,8 @@ async function render(
     sensors: new Map(),
     pressure: new Map(),
     pressureWatches: new Map(),
+    geolocation: null,
+    geolocationWatches: new Set(),
   };
   current = page;
   let doc;
@@ -2271,6 +2307,8 @@ async function runTestharness(test: string, source: string): Promise<Outcome> {
     sensors: new Map(),
     pressure: new Map(),
     pressureWatches: new Map(),
+    geolocation: null,
+    geolocationWatches: new Set(),
   };
   current = page;
   let doc;

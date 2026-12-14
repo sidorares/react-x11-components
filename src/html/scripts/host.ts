@@ -7337,6 +7337,8 @@ export class DomHost {
     this._sensorWatches.clear();
     for (const stop of this._pressureWatches.values()) stop();
     this._pressureWatches.clear();
+    this._geoWatch?.();
+    this._geoWatch = null;
     this._unwatchPip?.();
     if (this._pipOpen) {
       this._pipOpen = false;
@@ -15356,6 +15358,13 @@ export class DomHost {
         return this._sensor(text(a), b, c, d);
       },
     ],
+    // where the device is (`navigator.geolocation`)
+    [
+      'geolocation',
+      function (op, a, b) {
+        return this._geolocation(text(a), text(b));
+      },
+    ],
     // how hard the device is working (`pressure.ts`)
     [
       'pressure',
@@ -22100,6 +22109,56 @@ export class DomHost {
    */
   /** The watches the realm's pressure connections hold, by its number for
    *  each. */
+  /** The host's position source watched for the realm's watches, while
+   *  it has any. */
+  private _geoWatch: (() => void) | null = null;
+  /** Where the device is, as JSON of its coordinates (`HtmlGeolocation`),
+   *  `''` where that cannot be told; and the realm's watches' watch on it,
+   *  which tells it `__geolocation` as it moves. */
+  private _geolocation(what: string, mode = ''): Primitive {
+    const seam = this._seams.devices?.geolocation;
+    if (what === 'has') return !!seam;
+    if (what === 'watch') {
+      if (!this._geoWatch && seam?.watch) {
+        this._geoWatch = seam.watch(
+          () =>
+            // the host may answer from inside the op that asked
+            void Promise.resolve().then(() => {
+              if (this._disposed || !this._geoWatch) return;
+              this.entries?.call('__geolocation', null);
+            }),
+        );
+      }
+      return null;
+    }
+    if (what === 'stop') {
+      this._geoWatch?.();
+      this._geoWatch = null;
+      return null;
+    }
+    const at =
+      seam?.position(mode === 'approximate' ? 'approximate' : 'precise') ??
+      null;
+    if (!at) return '';
+    const n = (v: unknown): number | null =>
+      typeof v === 'number' && Number.isFinite(v) ? v : null;
+    const latitude = n(at.latitude);
+    const longitude = n(at.longitude);
+    const accuracy = n(at.accuracy);
+    if (latitude === null || longitude === null || accuracy === null) {
+      return '';
+    }
+    return JSON.stringify({
+      latitude,
+      longitude,
+      accuracy,
+      altitude: n(at.altitude),
+      altitudeAccuracy: n(at.altitudeAccuracy),
+      heading: n(at.heading),
+      speed: n(at.speed),
+    });
+  }
+
   private readonly _pressureWatches = new Map<number, () => void>();
   private _pressure(what: string, a: Primitive, b: Primitive): Primitive {
     const seam = this._seams.devices?.pressure;

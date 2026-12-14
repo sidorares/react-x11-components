@@ -53384,13 +53384,14 @@ export function installDom(
   };
   // --- Geolocation ----------------------------------------------------------------
   //
-  // `navigator.geolocation` (Geolocation API) with no position source: no
-  // host hands one, so a request is answered by what refuses it first — a
-  // context that is not secure, a document the `geolocation` feature does not
-  // reach, a permission not granted, each `PERMISSION_DENIED` — and then by a
-  // `timeout` of 0, `TIMEOUT`, and else `POSITION_UNAVAILABLE`. Nothing of the
-  // machine reaches a page, and nobody is asked, since nothing would come of
-  // a yes.
+  // `navigator.geolocation` (Geolocation API), over the host's position
+  // source (`devices.geolocation`). A request is answered by what refuses it
+  // first — a context that is not secure, a document the `geolocation`
+  // feature does not reach, a permission not granted, each
+  // `PERMISSION_DENIED` — then by a cached position young enough, a
+  // `timeout` of 0, `TIMEOUT`, and what the source says, `POSITION_UNAVAILABLE`
+  // where it says nothing. With no source nothing of the machine reaches a
+  // page, and nobody is asked, since nothing would come of a yes.
   let makingGeolocation = false;
   const GEO_ERRORS = new WeakMap<object, { code: number; message: string }>();
   const geoInvocation = (): TypeError => new TypeError('Illegal invocation');
@@ -53499,7 +53500,8 @@ export function installDom(
     return floor % 2 === 0 ? floor : floor + 1;
   };
   /** `PositionOptions`, converted as Web IDL converts a dictionary: its
-   *  members in order, each read once. */
+   *  members in order, each read once; `accuracyMode` a
+   *  `GeolocationAccuracyMode`, `precise` where it is not given. */
   const positionOptions = (v: Any, where: string): Any => {
     if (
       v !== undefined &&
@@ -53512,10 +53514,18 @@ export function installDom(
       );
     }
     const at = (name: string): Any => (v == null ? undefined : v[name]);
+    const mode = at('accuracyMode');
+    const accuracyMode = mode === undefined ? 'precise' : String(mode);
+    if (accuracyMode !== 'precise' && accuracyMode !== 'approximate') {
+      throw new TypeError(
+        `Failed to execute '${where}' on 'Geolocation': Failed to read the 'accuracyMode' property from 'PositionOptions': The provided value '${accuracyMode}' is not a valid enum value of type GeolocationAccuracyMode.`,
+      );
+    }
     const high = at('enableHighAccuracy');
     const age = at('maximumAge');
     const timeout = at('timeout');
     return {
+      accuracyMode,
       enableHighAccuracy: !!high,
       maximumAge: age === undefined ? 0 : clampedUnsigned(age),
       timeout: timeout === undefined ? 4294967295 : clampedUnsigned(timeout),
@@ -53552,14 +53562,82 @@ export function installDom(
     !!doc &&
     !doc._unloaded &&
     (doc === document ? call('fullyActive') !== false : activeToTheTop(doc));
-  /** "Request a position", in a task: what refuses it first, or, with no
-   *  position source, what comes of acquiring none. */
-  const requestPosition = (
-    doc: Any,
-    errorCallback: Any,
-    options: Any,
-    watchId: number,
-  ): void => {
+  /** A position a page is handed (`GeolocationPosition`), of what the
+   *  source said, which coarsens an `approximate` one itself, as "the
+   *  underlying system" does: its altitude, heading and speed left out for
+   *  `approximate` (Geolocation, "acquire a position"); a heading null
+   *  where the device stands still. */
+  const makePosition = (at: Any, approximate: boolean): Any => {
+    const c: Any = { ...at };
+    if (approximate) {
+      c.altitude = null;
+      c.altitudeAccuracy = null;
+      c.heading = null;
+      c.speed = null;
+    } else if (c.speed === 0) c.heading = null;
+    makingGeolocation = true;
+    try {
+      const coords = new GeolocationCoordinates();
+      GEO_POSITIONS.set(coords, c);
+      const position = new GeolocationPosition();
+      GEO_POSITIONS.set(position, { coords, timestamp: Date.now() });
+      return position;
+    } finally {
+      makingGeolocation = false;
+    }
+  };
+  /** Each `Geolocation`'s cached position, and the mode it was acquired
+   *  in, which only a request asking for that mode may use again. */
+  const GEO_CACHED = new WeakMap<object, { position: Any; mode: string }>();
+  /** The realm's watches, as each was made, which a move of the source
+   *  acquires again. */
+  const geoWatching = new Map<number, Any>();
+  /** Whether the host has a position source. */
+  const geoSource = (): boolean => call('geolocation', 'has') === true;
+  /** "Call back with position": the page's callback, its throw reported. */
+  const geoSucceed = (callback: Any, position: Any): void => {
+    try {
+      callback.call(undefined, position);
+    } catch (error) {
+      report(error);
+    }
+  };
+  /** "Acquire a position" (Geolocation, 7.4): the cached one where it is
+   *  young enough and of the mode asked for, a `timeout` of 0's `TIMEOUT`,
+   *  and else what the source says now. */
+  const acquirePosition = (request: Any, fresh: boolean): void => {
+    const { geo, success, error, options } = request;
+    const mode = options.accuracyMode;
+    const cached = GEO_CACHED.get(geo);
+    if (
+      !fresh &&
+      cached &&
+      cached.mode === mode &&
+      options.maximumAge > 0 &&
+      Date.now() - GEO_POSITIONS.get(cached.position).timestamp <=
+        options.maximumAge
+    ) {
+      geoSucceed(success, cached.position);
+      return;
+    }
+    if (options.timeout === 0) {
+      geoCallBack(error, 3, 'Timeout expired');
+      return;
+    }
+    const said = String(call('geolocation', 'position', mode) ?? '');
+    if (!said) {
+      geoCallBack(error, 2, 'Position unavailable');
+      return;
+    }
+    const position = makePosition(JSON.parse(said), mode === 'approximate');
+    GEO_CACHED.set(geo, { position, mode });
+    geoSucceed(success, position);
+  };
+  /** "Request a position", in a task: what refuses it first, then the
+   *  position acquired. A permission not asked yet is asked where there is
+   *  a source to give a position. */
+  const requestPosition = (request: Any, watchId: number): void => {
+    const { doc, error: errorCallback } = request;
     setTimer(
       () => {
         if (watchId && !geoWatches.has(watchId)) return;
@@ -53576,21 +53654,59 @@ export function installDom(
           );
           return;
         }
-        if (permissionState('geolocation') !== 'granted') {
-          geoCallBack(errorCallback, 1, 'User denied Geolocation');
+        const go = (): void => {
+          if (watchId) {
+            if (!geoWatches.has(watchId)) return;
+            geoWatching.set(watchId, request);
+            call('geolocation', 'watch');
+          }
+          acquirePosition(request, false);
+        };
+        const state = permissionState('geolocation');
+        if (state === 'granted') {
+          go();
           return;
         }
-        if (options.timeout === 0) {
-          geoCallBack(errorCallback, 3, 'Timeout expired');
+        if (state === 'prompt' && geoSource()) {
+          NOTE.ask('geolocation', (answer: string) => {
+            if (watchId && !geoWatches.has(watchId)) return;
+            if (answer === 'granted') go();
+            else geoCallBack(errorCallback, 1, 'User denied Geolocation');
+          });
           return;
         }
-        geoCallBack(errorCallback, 2, 'Position unavailable');
+        geoCallBack(errorCallback, 1, 'User denied Geolocation');
       },
       0,
       [],
       false,
     );
   };
+  // the source moved: each watch acquires a position again, in a task;
+  // registered with the other entries, below
+  const geoEntries: [string, () => Primitive][] = [];
+  geoEntries.push([
+    '__geolocation',
+    () => {
+      setTimer(
+        () => {
+          for (const [id, request] of [...geoWatching]) {
+            if (!geoWatches.has(id)) {
+              geoWatching.delete(id);
+              continue;
+            }
+            if (!geoActive(request.doc)) continue;
+            if (permissionState('geolocation') !== 'granted') continue;
+            acquirePosition(request, true);
+          }
+        },
+        0,
+        [],
+        false,
+      );
+      return null;
+    },
+  ]);
   class Geolocation {
     constructor() {
       if (!makingGeolocation) throw new TypeError('Illegal constructor');
@@ -53614,7 +53730,10 @@ export function installDom(
         geoCallBack(onError, 2, 'Document is not fully active');
         return undefined;
       }
-      requestPosition(doc, onError, opts, 0);
+      requestPosition(
+        { doc, geo: this, success, error: onError, options: opts },
+        0,
+      );
       return undefined;
     }
     watchPosition(
@@ -53632,10 +53751,22 @@ export function installDom(
       const onError = positionCallback(error, 'watchPosition', 2, true);
       const opts = positionOptions(options, 'watchPosition');
       const doc = GEO_DOCS.get(this);
-      if (!geoActive(doc)) return 0;
+      if (!geoActive(doc)) {
+        // "watchPosition", step 4: no watch, and the error in a task
+        setTimer(
+          () => geoCallBack(onError, 2, 'Document is not fully active'),
+          0,
+          [],
+          false,
+        );
+        return 0;
+      }
       const id = (geoWatchNext += 1);
       geoWatches.add(id);
-      requestPosition(doc, onError, opts, id);
+      requestPosition(
+        { doc, geo: this, success, error: onError, options: opts },
+        id,
+      );
       return id;
     }
     clearWatch(watchId: Any): undefined {
@@ -53647,7 +53778,10 @@ export function installDom(
       }
       // a `long`, as Web IDL converts one with no `[EnforceRange]`
       const n = Number(watchId);
-      geoWatches.delete(Number.isFinite(n) ? Math.trunc(n) | 0 : 0);
+      const id = Number.isFinite(n) ? Math.trunc(n) | 0 : 0;
+      geoWatches.delete(id);
+      geoWatching.delete(id);
+      if (!geoWatching.size) call('geolocation', 'stop');
       return undefined;
     }
   }
@@ -66960,6 +67094,7 @@ export function installDom(
   for (const [name, fn] of codecEntries) entry(name, fn);
   for (const [name, fn] of gpuEntries) entry(name, fn);
   for (const [name, fn] of clipboardEntries) entry(name, fn);
+  for (const [name, fn] of geoEntries) entry(name, fn);
   for (const [name, fn] of pipEntries) entry(name, fn);
   for (const [name, fn] of navigatorEntries) entry(name, fn);
   for (const [name, fn] of notificationEntries) entry(name, fn);

@@ -5321,14 +5321,13 @@ which is `DomHost._permissionState`:
    `clipboard-write` is `prompt` beside a `clipboard`, since a press is all a
    write needs. Everything else is `denied`, since there is nobody to ask.
 
-**`navigator.geolocation` has no position source**, and no seam hands one, so a
-page hears the reason a browser's request would stop at first: `PERMISSION_DENIED`
-outside a secure context, where the `geolocation` feature does not reach the
-document, or where the permission is not `granted`; then `TIMEOUT` for a `timeout`
-of 0, and `POSITION_UNAVAILABLE` for anything else, each in a task after the call,
-as Chrome answers on a machine with no location service.
-Nobody is asked for the permission, since nothing would come of a yes, and nothing
-of where the machine is reaches a page.
+**`navigator.geolocation` reads `devices.geolocation`** (`HtmlGeolocation`), the host's position source: `position(mode)` says where the device is, or null where it cannot tell, and `watch` that it moved.
+A request first hears the reason a browser's would stop at: `PERMISSION_DENIED` outside a secure context, where the `geolocation` feature does not reach the document, or where the permission is not `granted`.
+A permission not asked yet is asked, where there is a source to give a position for a yes.
+Then a cached position young enough for `maximumAge`, and acquired in the same `accuracyMode`, is handed over again; a `timeout` of 0 is `TIMEOUT`; and what the source says comes last, `POSITION_UNAVAILABLE` for null, each in a task after the call.
+An `approximate` request is the source's to coarsen, and a page is handed no altitude, heading or speed with it; a heading is null where the speed is 0.
+A watch acquires again each time the source says it moved.
+With no source, nobody is asked for the permission, since nothing would come of a yes, a granted request is `POSITION_UNAVAILABLE`, as Chrome answers on a machine with no location service, and nothing of where the machine is reaches a page.
 
 A `PermissionStatus` with a listener hears `change` when a state moves, which a
 host says through `HtmlPermissions.watch`, and a page's own `requestPermission()`
