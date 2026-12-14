@@ -1514,6 +1514,25 @@ withFonts(
       message: 'no cICP: as it is',
     });
     await waitForPixel(result.ctx, 1, 9, '#1b689d', { tolerance: 2 });
+    // a decode is kept for the process (`media-cache.ts`), and a second
+    // document takes the picture the first decoded: converted on a copy,
+    // or each document converts the kept picture again
+    for (let again = 0; again < 2; again += 1) {
+      const next = await mount(
+        '<style>body{margin:0}img{display:block}</style><img src="p3.png">',
+        (r) =>
+          r.kind === 'image' && files[r.url]
+            ? { kind: 'image', bytes: files[r.url] }
+            : null,
+        {},
+        true,
+      );
+      await settle(next.node);
+      await waitForPixel(next.result.ctx, 1, 1, '#1b689d', {
+        tolerance: 2,
+        message: `document ${again + 2}`,
+      });
+    }
   },
 );
 

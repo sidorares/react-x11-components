@@ -58,6 +58,7 @@ import {
 import type { LaidBox, PaintOp, ReplacedBox } from './harness.js';
 import { animationClock } from '../../src/html/node.js';
 import { imageDecoder } from '../../src/html/resources.js';
+import { forgetMediaCaches } from '../../src/html/media-cache.js';
 import { holdClock } from '../held-clock.js';
 import { mulberry32 } from '../mulberry32.js';
 import { svgAttributeLengths } from '../../src/html/css/quirks.js';
@@ -722,10 +723,18 @@ test('an image held by a limit that is its content lays out again where it arriv
 /** Hold every decode `resources.ts` hands core's ladder, for the rest of
  *  `t`: each lands, as `pixels` says, only when the test lets it go. */
 function holdDecodes(
-  t: { mock: { method: typeof import('node:test').mock.method } },
+  t: {
+    mock: { method: typeof import('node:test').mock.method };
+    after(fn: () => void): void;
+  },
   pixels: (bytes: Uint8Array) => Uint8Array | null = (bytes) => bytes,
 ): { held: () => number; release: (count?: number) => Promise<void> } {
   const waiting: Array<() => void> = [];
+  // what a held decoder makes of some bytes is kept for the process like
+  // any decode (`media-cache.ts`): forgotten either side, so no other test
+  // takes it, and this one decodes what it holds
+  forgetMediaCaches();
+  t.after(forgetMediaCaches);
   t.mock.method(
     imageDecoder,
     'decode',
@@ -1045,10 +1054,13 @@ test('an image is laid out at the size its header says before its decode lands, 
   // browser lays it out from the bytes that say its size.
   const decodes = holdDecodes(t);
   for (const later of [false, true]) {
+    // the first round's decodes are kept for the process: forgotten, so
+    // the second decodes too
+    forgetMediaCaches();
     const doc = await choosing(
       '<style>p{margin:0}</style><img id="a" src="large.png">' +
         '<img id="s" srcset="dense.png 2x"><p id="p">after</p>',
-      { 'large.png': LARGE, 'dense.png': LARGE },
+      { 'large.png': LARGE, 'dense.png': DENSE },
       { later },
     );
     if (later) {
@@ -1108,7 +1120,7 @@ test('a chosen source is laid out at the size its header says, and one chosen in
     '<img id="s" srcset="large.png 2x"><picture>' +
       '<source media="(min-width: 300px)" srcset="wide.png">' +
       '<img id="p" src="small.png"></picture>',
-    { 'small.png': SMALL, 'large.png': LARGE, 'wide.png': LARGE },
+    { 'small.png': SMALL, 'large.png': LARGE, 'wide.png': DENSE },
     { width: 200 },
   );
   await waitFor(() => assert.strictEqual(decodes.held(), 2));
@@ -1472,6 +1484,9 @@ async function choosing(
 
 const SMALL = solidPng(20, 10, [255, 0, 0]);
 const LARGE = solidPng(40, 20, [0, 0, 255]);
+/** LARGE's size in other bytes: two files of the same bytes are decoded
+ *  once (`media-cache.ts`). */
+const DENSE = solidPng(40, 20, [0, 255, 0]);
 
 test('an <img srcset> with no src shows its candidate, as large as its density makes it', async () => {
   // An `<img srcset>` with no `src` showed nothing, and one with a `src`

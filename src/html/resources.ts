@@ -1542,11 +1542,23 @@ function asStored(image: unknown, orientation: number): unknown {
 }
 
 /** A decoded image's samples made sRGB's where its file names another
- *  space (`png-colour.ts`), in place: the image was made for this. */
+ *  space (`png-colour.ts`), on a copy: the image as decoded is kept for
+ *  the process (`media-cache.ts`), and converted in place it would be
+ *  converted again by every document that takes it. */
 function inSrgb(image: ImageLike, space: 'display-p3' | null): ImageLike {
   const raster = space ? rasterOf(image) : null;
-  if (raster) p3ToSrgb(raster.data);
-  return image;
+  if (!raster) return image;
+  const data = new Uint8ClampedArray(raster.data);
+  p3ToSrgb(data);
+  try {
+    return new raster.constructor({
+      width: raster.width,
+      height: raster.height,
+      data,
+    }) as ImageLike;
+  } catch {
+    return image;
+  }
 }
 
 /**

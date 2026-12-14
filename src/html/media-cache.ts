@@ -17,6 +17,11 @@ class Lru<T> {
 
   constructor(private readonly limit: number) {}
 
+  clear(): void {
+    this.kept.clear();
+    this.used = 0;
+  }
+
   take(key: string): T | undefined {
     const hit = this.kept.get(key);
     if (!hit) return undefined;
@@ -73,9 +78,13 @@ export function decodedImagePending(key: string): Promise<unknown> | undefined {
 
 export function holdDecodedImage(key: string, pending: Promise<unknown>): void {
   decoding.set(key, pending);
-  void pending.finally(() => {
+  // `then` with both arms, never `finally`: what `finally` returns rejects
+  // with a decode that failed, and nothing would handle it, so a broken
+  // image was an unhandled rejection of the process's
+  const done = (): void => {
     if (decoding.get(key) === pending) decoding.delete(key);
-  });
+  };
+  pending.then(done, done);
 }
 
 export function takeFontFile(
@@ -90,4 +99,12 @@ export function keepFontFile(
 ): void {
   const bytes = value.sfnt?.byteLength ?? 1;
   fonts.keep(key, value, bytes);
+}
+
+/** Forget everything kept, for a test that holds the decoder: what a held
+ *  decoder makes of some bytes is no picture another test should take. */
+export function forgetMediaCaches(): void {
+  images.clear();
+  fonts.clear();
+  decoding.clear();
 }
