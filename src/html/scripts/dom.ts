@@ -19541,6 +19541,7 @@ export function installDom(
     'navigation',
     'visualViewport',
     'viewport',
+    'documentPictureInPicture',
     'close',
     'focus',
     'blur',
@@ -20219,6 +20220,7 @@ export function installDom(
       visualViewport: () => visualOf(view),
       // a frame's document is told nothing of the display's segments
       viewport: () => frameViewportApi(win),
+      documentPictureInPicture: () => frameDocPip(win),
       crypto: () => crypto,
       navigator: () => frameNavigatorOf(win, () => current),
       clientInformation: () => frameNavigatorOf(win, () => current),
@@ -37293,6 +37295,7 @@ export function installDom(
           // the fullscreen element ready check: its document may use the
           // feature (Fullscreen 2, 4)
           call('featureAllowed', 'fullscreen', el.ownerDocument._id) !== true ||
+          !!WINDOWS?.pictureInPicture() ||
           !hasTransientActivation();
         if (refused) {
           fullscreenEvent(el, 'fullscreenerror', () =>
@@ -37323,6 +37326,9 @@ export function installDom(
        *  feature, which its frames' `allow` and its response's
        *  `Permissions-Policy` decide on the host. */
       get(this: Any): boolean {
+        // a document Picture-in-Picture window shows nothing fullscreen
+        // (Document Picture-in-Picture, 2.4)
+        if (WINDOWS?.pictureInPicture()) return false;
         return call('featureAllowed', 'fullscreen', this._id) === true;
       },
       configurable: true,
@@ -37719,6 +37725,166 @@ export function installDom(
       configurable: true,
     });
   }
+
+  // --- Document Picture-in-Picture ------------------------------------------------
+  //
+  // Document Picture-in-Picture (WICG): `documentPictureInPicture.requestWindow()`
+  // opens an always-on-top window at `about:blank` that the page fills, made
+  // through the popup seam (`HtmlScripts.popups`) with `pictureInPicture` in
+  // its features, so the host knows to keep it above the others. With no
+  // popups, nothing opens and the request is refused.
+
+  let makingDocPip = false;
+  /** The document Picture-in-Picture window this realm opened last. */
+  let docPipWindow: Any = null;
+  class DocumentPictureInPicture extends EventTarget {
+    /** Whether it is a frame's window's, which opens none. */
+    _frame = false;
+    constructor() {
+      super();
+      if (!makingDocPip) throw new TypeError('Illegal constructor');
+    }
+    /** The window while it is open (`window` attribute), else null. */
+    get window(): Any {
+      if (!(this instanceof DocumentPictureInPicture)) {
+        throw new TypeError('Illegal invocation');
+      }
+      return docPipWindow && !docPipWindow.closed ? docPipWindow : null;
+    }
+    requestWindow(options: Any = undefined): Promise<Any> {
+      if (!(this instanceof DocumentPictureInPicture)) {
+        return Promise.reject(
+          new TypeError(
+            "Failed to execute 'requestWindow' on 'DocumentPictureInPicture': Illegal invocation",
+          ),
+        );
+      }
+      const self = this;
+      return new Promise((resolve) => {
+        const refused = (message: string): never => {
+          throw new DOMException(
+            `Failed to execute 'requestWindow' on 'DocumentPictureInPicture': ${message}`,
+            'NotAllowedError',
+          );
+        };
+        // `DocumentPictureInPictureOptions`, its sizes `[EnforceRange]`
+        // `unsigned long long` (Web IDL 3.2.4.8)
+        const o = options === undefined || options === null ? {} : options;
+        if (typeof o !== 'object' && typeof o !== 'function') {
+          throw new TypeError(
+            "Failed to execute 'requestWindow' on 'DocumentPictureInPicture': The provided value is not of type 'DocumentPictureInPictureOptions'.",
+          );
+        }
+        const size = (value: Any, name: string): number => {
+          if (value === undefined) return 0;
+          const n = Number(value);
+          if (!Number.isFinite(n) || n < 0 || n > Number.MAX_SAFE_INTEGER) {
+            throw new TypeError(
+              `Failed to execute 'requestWindow' on 'DocumentPictureInPicture': Failed to read the '${name}' property from 'DocumentPictureInPictureOptions': Value is outside the 'unsigned long long' value range.`,
+            );
+          }
+          return Math.trunc(n);
+        };
+        const width = size(o.width, 'width');
+        const height = size(o.height, 'height');
+        void o.disallowReturnToOpener;
+        void o.preferInitialWindowPlacement;
+        // a top-level window's alone, and none of its own Picture-in-Picture
+        // window's (Document Picture-in-Picture, 2.1, steps 1 to 3)
+        if (self._frame || call('navigatorApi', 'topLevel') !== true) {
+          refused(
+            'Opening a PiP window is only allowed from a top-level browsing context.',
+          );
+        }
+        if (WINDOWS?.pictureInPicture()) {
+          refused('Opening a PiP window from a PiP window is not allowed.');
+        }
+        if (!hasTransientActivation()) {
+          refused('Document PiP requires user activation.');
+        }
+        // a width needs a height, and a height a width (step 7)
+        if ((width === 0) !== (height === 0)) {
+          throw new RangeError(
+            "Failed to execute 'requestWindow' on 'DocumentPictureInPicture': A width or height was specified without the other.",
+          );
+        }
+        consumeActivation();
+        // one window at a time: the one open before closes (step 9)
+        if (docPipWindow && !docPipWindow.closed) docPipWindow.close();
+        docPipWindow = null;
+        const win = WINDOWS?.openPictureInPicture(width, height) ?? null;
+        if (!win) refused('The PiP window could not be opened.');
+        docPipWindow = win;
+        resolve(win);
+        // `enter` after what the resolution runs, and what a page queued
+        // behind it (step 16, as Chromium orders them)
+        queueMicrotask(() =>
+          queueMicrotask(() => {
+            if (docPipWindow !== win) return;
+            dispatch(
+              self,
+              asTrusted(
+                new DocumentPictureInPictureEvent('enter', { window: win }),
+              ),
+            );
+          }),
+        );
+      });
+    }
+  }
+  handlerProperty(DocumentPictureInPicture.prototype, 'enter');
+  idlAttributes(DocumentPictureInPicture);
+  Object.defineProperty(DocumentPictureInPicture.prototype, 'requestWindow', {
+    enumerable: true,
+  });
+  class DocumentPictureInPictureEvent extends Event {
+    declare _window: Any;
+    constructor(type: string, init: Any) {
+      if (arguments.length < 2) {
+        throw new TypeError(
+          `Failed to construct 'DocumentPictureInPictureEvent': 2 arguments required, but only ${arguments.length} present.`,
+        );
+      }
+      if (init?.window === undefined || init?.window === null) {
+        throw new TypeError(
+          "Failed to construct 'DocumentPictureInPictureEvent': Failed to read the 'window' property from 'DocumentPictureInPictureEventInit': Required member is undefined.",
+        );
+      }
+      super(type, init);
+      keptBy(this, '_window', init.window);
+    }
+    get window(): Any {
+      return this._window;
+    }
+  }
+  idlAttributes(DocumentPictureInPictureEvent);
+  for (const Kind of [
+    DocumentPictureInPicture,
+    DocumentPictureInPictureEvent,
+  ]) {
+    Object.defineProperty(Kind.prototype, Symbol.toStringTag, {
+      value: Kind.name,
+      configurable: true,
+    });
+  }
+  let docPipObject: Any = null;
+  /** A frame's window's `documentPictureInPicture`, which refuses every
+   *  request, a frame being no top-level window. */
+  const frameDocPips = new WeakMap<object, Any>();
+  const frameDocPip = (win: object): Any => {
+    let made = frameDocPips.get(win);
+    if (!made) {
+      makingDocPip = true;
+      try {
+        made = new DocumentPictureInPicture();
+      } finally {
+        makingDocPip = false;
+      }
+      made._frame = true;
+      frameDocPips.set(win, made);
+    }
+    return made;
+  };
 
   /** `CSS.escape` (CSSOM 2.1.1), for the selectors built here. */
   const cssEscape = (value: string): string => {
@@ -46228,6 +46394,9 @@ export function installDom(
     // a video's window of its own (Picture-in-Picture, `[Exposed=Window]`)
     'PictureInPictureWindow',
     'PictureInPictureEvent',
+    'DocumentPictureInPicture',
+    'DocumentPictureInPictureEvent',
+    'documentPictureInPicture',
     // the viewport's segments (CSS Viewport 1, `[Exposed=Window]`)
     'viewport',
     // Paint Timing 1's entries are a window's (`[Exposed=Window]`)
@@ -57774,6 +57943,14 @@ export function installDom(
     releaseWakeLocks(doc);
     // and exits Picture-in-Picture (Picture-in-Picture, 4.3)
     exitPipFor(doc);
+    // a document Picture-in-Picture window closes as its opener's document
+    // goes, and as its own does, whatever it was sent to (Document
+    // Picture-in-Picture, 2.6)
+    if (doc === document) {
+      if (docPipWindow && !docPipWindow.closed) docPipWindow.close();
+      docPipWindow = null;
+      if (WINDOWS?.pictureInPicture()) WINDOWS.close();
+    }
     doc._unloaded = true;
     doc._unloadCounter -= 1;
   };
@@ -63963,6 +64140,32 @@ export function installDom(
   // Picture-in-Picture's (`[Exposed=Window]`)
   define('PictureInPictureWindow', PictureInPictureWindow);
   define('PictureInPictureEvent', PictureInPictureEvent);
+  // Document Picture-in-Picture's, a secure context's
+  // (`[Exposed=Window, SecureContext]`), and its `[SameObject]` attribute
+  if (call('secureContext') === true) {
+    define('DocumentPictureInPicture', DocumentPictureInPicture);
+    define('DocumentPictureInPictureEvent', DocumentPictureInPictureEvent);
+    Object.defineProperty(G, 'documentPictureInPicture', {
+      get: Object.getOwnPropertyDescriptor(
+        {
+          get documentPictureInPicture(): Any {
+            if (!docPipObject) {
+              makingDocPip = true;
+              try {
+                docPipObject = new DocumentPictureInPicture();
+              } finally {
+                makingDocPip = false;
+              }
+            }
+            return docPipObject;
+          },
+        },
+        'documentPictureInPicture',
+      )!.get,
+      enumerable: true,
+      configurable: true,
+    });
+  }
   define('GeolocationPositionError', GeolocationPositionError);
   if (call('secureContext') === true) {
     define('GeolocationPosition', GeolocationPosition);
@@ -64452,7 +64655,21 @@ export function installDom(
     // tells it, so a page listens after it asks
     if (was[0] !== w || was[1] !== h) wantFrame();
   };
+  /** A document Picture-in-Picture window is resized only with a user's
+   *  activation behind it, which it spends (Document Picture-in-Picture,
+   *  2.3). */
+  const pipResizeAllowed = (): void => {
+    if (!WINDOWS?.pictureInPicture()) return;
+    if (!hasTransientActivation()) {
+      throw new DOMException(
+        'resizeTo() and resizeBy() require user activation in document picture-in-picture',
+        'NotAllowedError',
+      );
+    }
+    consumeActivation();
+  };
   define('resizeTo', (width: Any, height: Any) => {
+    pipResizeAllowed();
     resizeWindow(Number(width) || 0, Number(height) || 0);
   });
   // a window is not moved: what a page's features asked for is where it is
@@ -64466,6 +64683,7 @@ export function installDom(
     void y;
   });
   define('resizeBy', (dx: Any, dy: Any) => {
+    pipResizeAllowed();
     const at = windowSize ?? [viewport().width, viewport().height];
     resizeWindow(at[0] + (Number(dx) || 0), at[1] + (Number(dy) || 0));
   });

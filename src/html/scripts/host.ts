@@ -8057,6 +8057,24 @@ export class DomHost {
         }
       }
     }
+    // a document Picture-in-Picture window and its opener share their
+    // activation, either way (Document Picture-in-Picture, 2.5)
+    const group = this._s.windows;
+    const topHost = this._realmOf(docs[docs.length - 1]);
+    const mine =
+      group && topHost
+        ? [...group.slots].find((slot) => slot.runner?.host === topHost)
+        : undefined;
+    if (group && mine) {
+      const pipOf = (a: typeof mine, b: typeof mine): boolean =>
+        !!a.popup?.features.pictureInPicture && a.opener === b;
+      for (const slot of group.slots) {
+        const shown = slot.runner?.host.document;
+        if (shown && (pipOf(slot, mine) || pipOf(mine, slot))) {
+          docs.push(shown);
+        }
+      }
+    }
     const told = new Map<DomHost, number[]>([[this, []]]);
     for (const at of docs) {
       const host = this._realmOf(at);
@@ -8090,6 +8108,28 @@ export class DomHost {
       if (!shown || !this._isAbove(top, shown)) continue;
       const host = this._realmOf(shown);
       if (host) hosts.add(host);
+    }
+    // and in a document Picture-in-Picture window's and its opener's, each
+    // with the frames it holds (Document Picture-in-Picture, 2.5)
+    const group = this._s.windows;
+    const mine =
+      group && topHost
+        ? [...group.slots].find((slot) => slot.runner?.host === topHost)
+        : undefined;
+    if (group && mine) {
+      const pipOf = (a: typeof mine, b: typeof mine): boolean =>
+        !!a.popup?.features.pictureInPicture && a.opener === b;
+      for (const slot of group.slots) {
+        const other = slot.runner?.host;
+        if (!other || !(pipOf(slot, mine) || pipOf(mine, slot))) continue;
+        hosts.add(other);
+        for (const frame of this._s.frameList) {
+          const shown = this._s.frames.get(frame);
+          if (!shown || !this._isAbove(other.document, shown)) continue;
+          const host = this._realmOf(shown);
+          if (host) hosts.add(host);
+        }
+      }
     }
     hosts.delete(this);
     for (const host of hosts) host.entries?.call(entry, null);
@@ -14168,7 +14208,17 @@ export class DomHost {
       'windowOpen',
       function (op, a, b, c, d) {
         if (this.sandbox & SB_POPUPS) return 0;
-        return this.windows?.open(JSON.parse(text(a)) as PopupAsk) ?? 0;
+        const ask = JSON.parse(text(a)) as PopupAsk;
+        const id = this.windows?.open(ask) ?? 0;
+        // a document Picture-in-Picture window's document is in its
+        // opener's mode (Document Picture-in-Picture, 2.1, step 13)
+        if (id && ask.features.pictureInPicture) {
+          for (const slot of this._s.windows?.slots ?? []) {
+            const doc = slot.id === id ? slot.runner?.host.document : null;
+            if (doc) setQuirksDocument(doc, isQuirksDocument(this.document));
+          }
+        }
+        return id;
       },
     ],
     [

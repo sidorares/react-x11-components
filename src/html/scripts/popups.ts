@@ -257,6 +257,7 @@ export class WindowSlot {
           this.blank && !was,
           this.popup?.features.left ?? 0,
           this.popup?.features.top ?? 0,
+          this.popup?.features.pictureInPicture ?? false,
         ]) ?? this.name,
       ) || this.name;
     if (this.popup && this._shown) {

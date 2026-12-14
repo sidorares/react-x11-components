@@ -5382,6 +5382,16 @@ A request is checked as Picture-in-Picture 4.1 has it before the host is asked: 
 The element is its document's `pictureInPictureElement`, retargeted for a shadow root, and `:picture-in-picture` matches it; one shown before is exited, `leavepictureinpicture` told, in the task the new one enters.
 It exits as the page calls `exitPictureInPicture()`, as `disablePictureInPicture` is set, and as its document unloads, and it plays on when taken out of the document.
 
+### Document Picture-in-Picture
+
+`documentPictureInPicture.requestWindow({ width, height })` opens an `about:blank` window the page fills, through `scripts.popups` (see [Windows](#windows)), with `pictureInPicture` in the features it hands the host, so the host knows to keep it above the others at the size asked for.
+With no popups, nothing opens and the request is refused with `NotAllowedError`.
+Its checks are Document Picture-in-Picture 2.1's: a top-level window, and no Picture-in-Picture window itself, with the user's gesture, which it spends, and a width only with a height.
+One window at a time: the one before closes.
+Its document is in its opener's mode, and `enter` is told after the request resolves.
+The window and its opener share the user's activation either way, its `resizeTo()` and `resizeBy()` need it, it shows nothing fullscreen, and it closes as its opener's document goes and as its own does.
+A node a script appends from the opener's document into it is not yet taken out of the opener's.
+
 ### Downloads
 
 ```jsx
