@@ -5392,6 +5392,19 @@ Its document is in its opener's mode, and `enter` is told after the request reso
 The window and its opener share the user's activation either way, its `resizeTo()` and `resizeBy()` need it, it shows nothing fullscreen, and it closes as its opener's document goes and as its own does.
 A node a script appends from the opener's document into it is not yet taken out of the opener's.
 
+### Hardware there is none of
+
+What a page asks of hardware this engine has none of answers that there is
+none, after the checks its specification makes first (`peripheral-apis.ts`).
+
+- **Presentation API**: a request's availability is `false`, and `start()` and `reconnect()` find no display (`NotFoundError`), after its URLs, mixed content, the user's gesture and the `allow-presentation` sandbox flag.
+- **Web MIDI**: `requestMIDIAccess()` is the `midi` permission's and policy feature's, and resolves with maps of no ports.
+- **Ink API** (tentative): a presenter checks the event and the style it is handed and draws no trail, which is a compositor's to draw ahead of the pointer.
+- **Region Capture**: `CropTarget.fromElement()` makes a token for each element, which only a captured tab's track would crop to.
+- **Capture Handle**: `setCaptureHandleConfig()` checks and keeps a configuration for a capturer nothing here is. It does not yet tell a frame's `mediaDevices` from the page's, so it throws for neither.
+
+Periodic Background Sync is left out: a page that finds `registration.periodicSync` registers tags it waits on, and nothing here would fire one.
+
 ### Downloads
 
 ```jsx
