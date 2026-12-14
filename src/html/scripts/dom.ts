@@ -16365,6 +16365,32 @@ export function installDom(
           this._setAttr(attr, str(v));
         },
       );
+  // what the `focusgroup` attribute takes, `focusgroup.ts`'s list again,
+  // since this closes over nothing
+  const FOCUSGROUP_TOKENS = [
+    'toolbar',
+    'tablist',
+    'radiogroup',
+    'listbox',
+    'menu',
+    'menubar',
+    'wrap',
+    'nowrap',
+    'inline',
+    'block',
+    'nomemory',
+    'none',
+    'feed',
+    'grid',
+    'itemcontrols',
+    'noitemcontrols',
+    'manual',
+    'rowwrap',
+    'colwrap',
+    'flow',
+    'rowflow',
+    'colflow',
+  ];
   // what Chromium's link types are (HTML 4.6.7)
   const LINK_TYPES = [
     'alternate',
@@ -34622,6 +34648,10 @@ export function installDom(
         // what moves a heading's level, and where that stops (`headingLevel`)
         headingOffset: unsigned(0),
         headingReset: FLAG,
+        // a focusgroup's behavior and its modifiers, and the item Tab
+        // enters it at (`focusgroup.ts`)
+        focusGroup: named('focusgroup', tokens(FOCUSGROUP_TOKENS)),
+        focusGroupStart: named('focusgroupstart', FLAG),
         nonce: NONCE,
         tabIndex: integer(tabStop),
         enterKeyHint: keyword([
@@ -35194,7 +35224,15 @@ export function installDom(
 
   // HTMLOrSVGElement is a mixin as well: without it `focus()` on an element
   // of a drawing threw, and `tabIndex` was an expando that said nothing
-  for (const name of ['focus', 'blur', 'tabIndex', 'nonce', 'autofocus']) {
+  for (const name of [
+    'focus',
+    'blur',
+    'tabIndex',
+    'nonce',
+    'autofocus',
+    'focusGroup',
+    'focusGroupStart',
+  ]) {
     const d = Object.getOwnPropertyDescriptor(HTMLElement.prototype, name);
     if (d) Object.defineProperty(SVGElement.prototype, name, d);
     if (d) Object.defineProperty(MathMLElement.prototype, name, d);
@@ -62525,13 +62563,23 @@ export function installDom(
     'landscape-secondary',
   ];
   let orientationMade = false;
+  /** How the screen is turned, as the host says (`<Html
+   *  screenOrientation>`): a desktop's display, landscape at its natural
+   *  angle, where it says nothing. */
+  const screenNow = (): [string, number] => {
+    if (workerGlobal) return ['landscape-primary', 0];
+    const [type, angle] = String(call('screenOrientation') ?? '').split(' ');
+    return [type || 'landscape-primary', Number(angle) || 0];
+  };
   /**
-   * `screen.orientation` (Screen Orientation, 5): a desktop's display, as
-   * Chrome answers on one — landscape at its natural angle, never turned,
-   * so `change` never fires, and a lock refused. `screen` measures the pane
-   * here, and a narrow pane is still a window on a landscape display, not
-   * a phone turned on its side. Apple's product pages listen to it
-   * unguarded, and threw where it was missing.
+   * `screen.orientation` (Screen Orientation, 5): how the host says the
+   * screen is turned, and a desktop's display where it says nothing, as
+   * Chrome answers on one — landscape at its natural angle. `change` fires as
+   * the host turns it (`__screenOrientation`); a lock is refused, since
+   * nothing here turns a screen. `screen` measures the pane, and a narrow
+   * pane is still a window on a landscape display, not a phone turned on its
+   * side. Apple's product pages listen to it unguarded, and threw where it
+   * was missing.
    */
   class ScreenOrientation extends EventTarget {
     constructor() {
@@ -62540,10 +62588,10 @@ export function installDom(
       orientationMade = true;
     }
     get type(): string {
-      return 'landscape-primary';
+      return screenNow()[0];
     }
     get angle(): number {
-      return 0;
+      return screenNow()[1];
     }
     lock(orientation: Any): Promise<void> {
       if (!ORIENTATION_LOCKS.includes(str(orientation))) {
@@ -65552,6 +65600,7 @@ export function installDom(
       Object.prototype.toString.call(view?.buffer) ===
       '[object SharedArrayBuffer]',
     DOMMatrix: () => G.DOMMatrix,
+    screenAngle: () => screenNow()[1],
     fireWindow: (event: Any) => {
       if (!document._unloaded) dispatch(windowTarget, asTrusted(event));
     },
@@ -65567,6 +65616,25 @@ export function installDom(
     },
   });
   deviceListen = (type: string) => SENSORS.listening(type);
+  // the screen turned (`DomHost.screenTurned`): `change` at the
+  // document's `screen.orientation`, in a task (Screen Orientation,
+  // "screen orientation change steps")
+  navigatorEntries.push([
+    '__screenOrientation',
+    () => {
+      setTimer(
+        () => {
+          if (!document._unloaded) {
+            dispatch(screenOrientation, asTrusted(new Event('change')));
+          }
+        },
+        0,
+        [],
+        false,
+      );
+      return null;
+    },
+  ]);
   /** `sensors.ts`'s interfaces on the global. */
   const placeSensors = (): void => {
     for (const name of SENSORS.names) delete G[name];

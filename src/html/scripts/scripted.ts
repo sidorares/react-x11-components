@@ -1174,6 +1174,20 @@ export function useScriptedHtml(
     options,
     opening ? { parent: popup!, frame: null } : null,
   );
+  // a turn of the screen is told to the page as it is rendered, not at a
+  // paint, since nothing it draws moves for it
+  const turned = props.screenOrientation
+    ? `${props.screenOrientation.type} ${props.screenOrientation.natural ?? ''}`
+    : '';
+  const screenTurned = scripts.screenTurned;
+  const firstTurn = useRef(true);
+  useEffect(() => {
+    if (firstTurn.current) {
+      firstTurn.current = false;
+      return;
+    }
+    screenTurned?.();
+  }, [turned, screenTurned]);
 
   // What a frame of the page is drawn with: the page's look, and its
   // resources. Asked as each is mounted (`embeddedMounts`).

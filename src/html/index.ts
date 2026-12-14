@@ -276,9 +276,18 @@ export type {
 import type {
   HtmlDisplay,
   HtmlDisplayFeature,
+  HtmlOrientationType,
+  HtmlScreenOrientation,
   ViewportSegment,
 } from './display.js';
-export type { HtmlDisplay, HtmlDisplayFeature, ViewportSegment };
+export type {
+  HtmlDisplay,
+  HtmlDisplayFeature,
+  HtmlOrientationType,
+  HtmlScreenOrientation,
+  ViewportSegment,
+};
+export { orientationAngle } from './display.js';
 export { parseWindowFeatures } from './popups.js';
 export type {
   HtmlNavigationSource,
@@ -594,6 +603,14 @@ export interface HtmlProps {
    * of it (CSS Viewport Segments 1, 6).
    */
   foldingScreen?: HtmlDisplay;
+  /**
+   * How the screen the document is on is turned (`HtmlScreenOrientation`):
+   * what `screen.orientation` says, its `change` heard as this changes, and
+   * the frame a motion sensor made with `referenceFrame: 'screen'` turns its
+   * readings into. A desktop's display, landscape at 0, where it is not
+   * given. It moves nothing the layout reads.
+   */
+  screenOrientation?: HtmlScreenOrientation;
   /**
    * The colour scheme a document that does not say which it is drawn in —
    * `color-scheme: normal`, the initial value — is drawn in: the user
@@ -1774,6 +1791,7 @@ function HtmlDocument(props: InternalHtmlProps): ReactElement {
     animate,
     reducedMotion,
     foldingScreen: props.foldingScreen,
+    screenOrientation: props.screenOrientation,
     caretBlink,
     caretBlinkMs,
     windowFocused,
@@ -2260,6 +2278,7 @@ export function makeHtmlHandle(
     releasePicture: (element: Element) =>
       nodeRef.current?.pictures?.release(element),
     displayShape: () => nodeRef.current?.displayShape() ?? null,
+    screenOrientation: () => nodeRef.current?.screenOrientation() ?? null,
     scriptsUnblocked: (script?: Element | null) =>
       nodeRef.current?.scriptsUnblocked(script ?? null) ?? Promise.resolve(),
     beforeUnload: () => nodeRef.current?.unloadCheck?.() ?? true,

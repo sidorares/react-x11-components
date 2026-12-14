@@ -16,12 +16,15 @@ import type { DrawnNode, MouseEvent as X11MouseEvent, Rect } from 'react-x11';
 import type { Context2D } from 'react-x11/node';
 import {
   XK_DOWN,
+  XK_END,
   XK_ESCAPE,
+  XK_HOME,
   XK_LEFT,
   XK_RETURN,
   XK_RIGHT,
   XK_SHIFT_L,
   XK_SPACE,
+  XK_UP,
 } from 'react-x11/keysyms';
 import { Html } from '../../src/index.js';
 import type { HtmlViewNode } from '../../src/html/index.js';
@@ -40,6 +43,11 @@ import {
 } from '../../src/html/focus.js';
 import type { FocusStop } from '../../src/html/focus.js';
 import { markerPlace } from '../../src/html/marker-stand-ins.js';
+import {
+  arrowStep,
+  focusGroupOf,
+  noteFocusGroupFocus,
+} from '../../src/html/focusgroup.js';
 import {
   FONTS,
   boxOf,
@@ -1657,5 +1665,244 @@ metric(
     assert.strictEqual(carouselScroll(el), 87.5);
     // and now inline-start can scroll back, and is a stop before it
     assert.deepStrictEqual(await tabs(1, at, true), ['inline-start']);
+  },
+);
+
+test('a focusgroup attribute: its behavior wherever it stands, the axes and wrapping it implies, and none opts out', () => {
+  const [root] = parseFragment(
+    '<div><div id="t" focusgroup="toolbar"></div>' +
+      '<div id="tl" focusgroup="tablist"></div>' +
+      '<div id="tb" focusgroup="tablist block nowrap"></div>' +
+      '<div id="r" focusgroup="radiogroup"></div>' +
+      '<div id="l" focusgroup="listbox wrap"></div>' +
+      '<div id="m" focusgroup="wrap menu nomemory"></div>' +
+      '<div id="f" focusgroup="feed wrap"></div>' +
+      '<div id="x" focusgroup="invalid toolbar"></div>' +
+      '<div id="w" focusgroup="wrap block"></div>' +
+      '<div id="n" focusgroup="toolbar none"></div>' +
+      '<div id="e" focusgroup=""></div></div>',
+  ) as DocElement[];
+  const by = (id: string) =>
+    focusGroupOf([...elementsIn(root)].find((e) => e.attribs.id === id)!);
+  const axes = (id: string) => {
+    const g = by(id);
+    return g && [g.behavior, g.inline, g.block, g.wrap, g.memory];
+  };
+  assert.deepStrictEqual(axes('t'), ['toolbar', true, false, false, true]);
+  assert.deepStrictEqual(axes('tl'), ['tablist', true, false, true, true]);
+  assert.deepStrictEqual(axes('tb'), ['tablist', false, true, false, true]);
+  assert.deepStrictEqual(axes('r'), ['radiogroup', true, true, true, true]);
+  assert.deepStrictEqual(axes('l'), ['listbox', false, true, true, true]);
+  assert.deepStrictEqual(axes('m'), ['menu', false, true, true, false]);
+  // a feed's edges are hard
+  assert.deepStrictEqual(axes('f'), ['feed', false, true, false, true]);
+  assert.deepStrictEqual(axes('x'), ['toolbar', true, false, false, true]);
+  for (const id of ['w', 'n', 'e']) assert.strictEqual(by(id), null, id);
+  // an arrow key's axis turns with the writing mode and the direction
+  const flow = { vertical: false, lr: false, rtl: true };
+  assert.deepStrictEqual(arrowStep('left', flow), {
+    axis: 'inline',
+    forward: true,
+  });
+  assert.deepStrictEqual(
+    arrowStep('left', { vertical: true, lr: false, rtl: false }),
+    { axis: 'block', forward: true },
+  );
+  assert.deepStrictEqual(
+    arrowStep('down', { vertical: true, lr: false, rtl: false }),
+    { axis: 'inline', forward: true },
+  );
+});
+
+test('Tab reaches one item of each focusgroup segment: the focused one, the one it last left, the focusgroupstart, else the first', () => {
+  // the scoped focusgroup explainer, and WPT's sequential-navigation tests:
+  // what opts out, a nested focusgroup's items and a field cut segments
+  const { byId, stops, id } = stopsIn(
+    '<button id="before">b</button>' +
+      '<div focusgroup="toolbar">' +
+      '<button id="a1">1</button><button id="a2" focusgroupstart>2</button>' +
+      '<span focusgroup="none"><button id="out">o</button></span>' +
+      '<button id="a3">3</button><input id="field">' +
+      '<button id="a4">4</button><span id="neg" tabindex="-1">n</span>' +
+      '<div focusgroup="menu nomemory">' +
+      '<button id="i1">i1</button><button id="i2" focusgroupstart>i2</button>' +
+      '</div>' +
+      '<button id="a5">5</button></div>' +
+      '<button id="after">a</button>',
+  );
+  const step = (from: string | null, back = false) =>
+    id(stepFrom(stops, from === null ? null : byId.get(from)!, back));
+  const walk = (from: string, back = false) => {
+    const out: (string | null)[] = [];
+    let at: string | null = from;
+    for (let n = 0; n < 12 && at; n += 1) {
+      at = step(at, back);
+      if (at) out.push(at);
+    }
+    return out;
+  };
+  assert.deepStrictEqual(walk('before'), [
+    'a2',
+    'out',
+    'a3',
+    'field',
+    'a4',
+    'i2',
+    'a5',
+    'after',
+  ]);
+  // and back, entering each segment where it enters it going forward
+  assert.deepStrictEqual(walk('after', true), [
+    'a5',
+    'i2',
+    'a4',
+    'field',
+    'a3',
+    'out',
+    'a2',
+    'before',
+  ]);
+  // from an item that is no entry, Tab leaves its segment
+  assert.strictEqual(step('a1'), 'out');
+  assert.strictEqual(step('a1', true), 'before');
+  // and so it does from one a negative tabindex keeps from Tab
+  assert.strictEqual(step('neg'), 'i2');
+  assert.strictEqual(step('neg', true), 'field');
+  // an owner with memory comes back to the item that last had the focus;
+  // one without, to its focusgroupstart
+  noteFocusGroupFocus(byId.get('a1')!);
+  noteFocusGroupFocus(byId.get('i1')!);
+  assert.strictEqual(step('before'), 'a1');
+  assert.strictEqual(step('a4'), 'i2');
+});
+
+metric(
+  'the arrow keys move the focus through a focusgroup along its axes, wrapping where it wraps, past what is not one of its items',
+  async () => {
+    const { focused } = await renderBetween(
+      '<div focusgroup="toolbar">' +
+        '<button id="t1">1</button><span id="t2" tabindex="-1">2</span>' +
+        '<span focusgroup="none"><button id="out">o</button></span>' +
+        '<button id="t3">3</button>' +
+        '<div id="inner" focusgroup="toolbar" tabindex="0">' +
+        '<button id="i1">i1</button><button id="i2">i2</button></div>' +
+        '<input id="field" placeholder="field"><button id="t4">4</button></div>' +
+        '<div focusgroup="menu" dir="rtl">' +
+        '<button id="m1">m1</button><button id="m2">m2</button></div>' +
+        '<div focusgroup="tablist" dir="rtl">' +
+        '<button id="r1">r1</button><button id="r2">r2</button></div>',
+    );
+    const key = async (keysym: number) => {
+      await act(async () => {
+        await userEvent.key(keysym);
+      });
+      await act();
+      return focused();
+    };
+    await tabs(2, focused);
+    assert.strictEqual(focused(), 't1');
+    // past the item a negative tabindex keeps, and what opts out
+    assert.strictEqual(await key(XK_RIGHT), 't3');
+    // the nested owner is an item, and what it holds is not
+    assert.strictEqual(await key(XK_RIGHT), 'inner');
+    assert.strictEqual(await key(XK_RIGHT), 'field');
+    // a field keeps its arrow keys
+    assert.strictEqual(await key(XK_RIGHT), 'field');
+    assert.strictEqual(await key(XK_LEFT), 'field');
+    assert.strictEqual(await key(XK_HOME), 'field');
+    // a toolbar does not wrap, nor move down
+    assert.strictEqual(await key(XK_UP), 'field');
+    await tabs(1, focused);
+    assert.strictEqual(focused(), 't4');
+    assert.strictEqual(await key(XK_RIGHT), 't4');
+    assert.strictEqual(await key(XK_DOWN), 't4');
+    assert.strictEqual(await key(XK_HOME), 't1');
+    assert.strictEqual(await key(XK_END), 't4');
+    // a menu moves down and up and wraps, whatever its direction
+    await tabs(1, focused);
+    assert.strictEqual(focused(), 'm1');
+    assert.strictEqual(await key(XK_RIGHT), 'm1');
+    assert.strictEqual(await key(XK_DOWN), 'm2');
+    assert.strictEqual(await key(XK_DOWN), 'm1');
+    assert.strictEqual(await key(XK_UP), 'm2');
+    // in a right-to-left tablist, Left is forward
+    await tabs(1, focused);
+    assert.strictEqual(focused(), 'r1');
+    assert.strictEqual(await key(XK_LEFT), 'r2');
+    assert.strictEqual(await key(XK_LEFT), 'r1');
+  },
+);
+
+metric(
+  "a focusgroup's owner and items take its behavior's roles where they have none of their own",
+  async () => {
+    const { el } = await renderBetween(
+      '<div id="tl" focusgroup="tablist"><span id="tab" tabindex="0">t</span>' +
+        '<button id="btn">b</button><a id="link" href="#">l</a></div>' +
+        '<ul id="list" focusgroup="menu"><li id="li" tabindex="0">i</li></ul>' +
+        '<div id="feed" focusgroup="feed"><div id="art" tabindex="0">a</div>' +
+        '<button id="fb">b</button></div>' +
+        '<div id="tb" focusgroup="toolbar"><button id="tbb">b</button></div>',
+    );
+    const role = (id: string) =>
+      el.accessibleNow(findById(el.document, id) as unknown as DocElement)
+        ?.role;
+    assert.strictEqual(role('tl'), 'tablist');
+    assert.strictEqual(role('tab'), 'tab');
+    assert.strictEqual(role('btn'), 'tab');
+    assert.strictEqual(role('link'), 'link');
+    // a list stays a list, and its items take no menu's role
+    assert.strictEqual(role('list'), 'list');
+    assert.strictEqual(role('li'), 'listitem');
+    assert.strictEqual(role('feed'), 'feed');
+    assert.strictEqual(role('art'), 'article');
+    assert.strictEqual(role('fb'), 'button');
+    assert.strictEqual(role('tb'), 'toolbar');
+    assert.strictEqual(role('tbb'), 'button');
+  },
+);
+
+(SCRIPTS_CONTAINED ? test : test.skip)(
+  'a page reads focusGroup as a token list over the attribute, and focusGroupStart as a flag, on HTML, SVG and MathML elements',
+  async () => {
+    // WPT's focusgroup/tentative/idl-reflection
+    const page = await scriptedPage(
+      `<div id="g" focusgroup="toolbar"></div><script>
+       var g = document.getElementById('g');
+       var list = g.focusGroup;
+       var steps = [list instanceof DOMTokenList, list === g.focusGroup,
+         list.value, list.contains('toolbar')];
+       g.focusGroup = 'tablist wrap';
+       steps.push(g.getAttribute('focusgroup'), list === g.focusGroup,
+         list.contains('wrap'), list.supports('nomemory'),
+         list.supports('horizontal'), g.focusGroupStart);
+       g.focusGroupStart = true;
+       steps.push(g.hasAttribute('focusgroupstart'));
+       var svg = document.createElementNS('http://www.w3.org/2000/svg', 'svg');
+       svg.focusGroup.value = 'menu';
+       var math = document.createElementNS(
+         'http://www.w3.org/1998/Math/MathML', 'math');
+       math.focusGroupStart = true;
+       steps.push(svg.getAttribute('focusgroup'),
+         math.hasAttribute('focusgroupstart'));
+       console.log('out ' + JSON.stringify(steps));
+       </script>`,
+    );
+    assert.deepStrictEqual(JSON.parse(await page.until('out')), [
+      true,
+      true,
+      'toolbar',
+      true,
+      'tablist wrap',
+      true,
+      true,
+      true,
+      false,
+      false,
+      true,
+      'menu',
+      true,
+    ]);
+    page.result.unmount();
   },
 );

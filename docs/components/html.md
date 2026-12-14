@@ -2608,11 +2608,14 @@ in one `addAll` — holds the bodies still arriving and not all of them.
 
 **A worker's thread has a heap limit, and it is smaller than a browser's.**
 Each worker, dedicated, shared or service, is a thread whose V8 heap Node holds
-to 256 MB of old space and 64 MB of young, some 90 MB of which the engine uses
+to 256 MB of old space and 16 MB of young, some 90 MB of which the engine uses
 before the worker's script runs; Chrome gives a worker gigabytes. Past it Node
 ends the thread, and a service worker's page logs
 `A service worker threw: Worker terminated due to reaching memory limit`. Bun
 does not enforce the limit.
+A worker its page no longer reaches is not ended, as Chrome ends one, so a page
+that makes many and ends none holds every thread: some 120 MB each with the
+process's own share, and WPT's `transfer-datachannel` makes 45.
 
 **What keeps them decides how long they last.** In memory, a registration goes
 with the process. With `HtmlProfile.serviceWorkers` a registration, its
@@ -5377,6 +5380,11 @@ A folding screen is `foldingScreen` (`HtmlDisplay`): its `posture`, and the `fea
 A feature that does not lie wholly inside the viewport cuts nothing, and a frame's document is told none of it (CSS Viewport Segments 1, 6).
 Where `devices.posture` answers, the posture is its, ahead of `foldingScreen`'s.
 Absent, the screen is flat and of one piece.
+How the screen is turned is `screenOrientation` (`HtmlScreenOrientation`): a `type`, and the `natural` way it stands at an angle of 0, landscape where it is not given — WebDriver BiDi's `emulation.ScreenOrientation`, whose angle `orientationAngle` works out.
+`screen.orientation`'s `type` and `angle` read it, in every document of the tree, and each hears `change` as it changes.
+A motion sensor made with `referenceFrame: 'screen'` turns its readings about the device's z axis by that angle, as Chromium turns them.
+Absent, the screen is a desktop's display, landscape at its natural angle, and `change` never fires; a `lock()` is refused either way, since nothing here turns a screen.
+It moves nothing the layout reads: `screen.width` and the `orientation` media feature stay the pane's.
 `battery`, `keyboard-map`, `web-share` and `web-app-installation` are Permissions Policy features, so a frame of another origin has none of them without an `allow`.
 
 ### Picture-in-Picture
@@ -6330,6 +6338,32 @@ kind's — `grid-rows` on a flex container — is `normal`. It is worked out
 from the layout, after every one, so a window that wraps a row's items
 onto another line changes where Tab goes. Shift+Tab goes back the same
 way.
+
+**`focusgroup`** (HTML's focusgroup attribute, the Open UI scoped
+focusgroup explainer) makes a set of focusable descendants one Tab stop
+that the arrow keys move between.
+An element owns a focusgroup where its attribute names a behavior,
+wherever the token stands, and each behavior implies its axes and whether
+a step past the end wraps:
+
+- `toolbar`: the inline axis, no wrap.
+- `tablist` and `menubar`: the inline axis, wrapping.
+- `radiogroup`: both axes, wrapping.
+- `listbox`: the block axis, no wrap.
+- `menu`: the block axis, wrapping.
+- `feed`: the block axis, never wrapping.
+
+`inline` and `block` set the axes instead, `wrap` and `nowrap` the wrapping, and `nomemory` stops Tab coming back to the item that last had the focus.
+An attribute with no behavior, or with `none` anywhere in it, owns nothing; `none` opts what its element holds out of the focusgroup around it.
+A focusable element is an item of the nearest owner around it in the flat tree, never of one outside the top layer it is in; a nested owner that takes the focus itself is an item of the outer one, and what it holds is its own.
+Tab reaches one item of each segment, a run of an owner's items with nothing focusable between them that is not one of its items: what opts out, a nested group's items, and an item that takes the arrow keys itself cut the runs.
+The item Tab enters a segment at is the one that last had the focus, else the first with `focusgroupstart`, else the first, and from any item of a segment, a `tabindex="-1"` one too, Tab leaves the segment.
+The arrow keys go through all of an owner's items in the markup's order, past those `tabindex="-1"` keeps from Tab, by the owner's writing mode and direction: in a right-to-left owner Left is forward, and in a vertical one Down is.
+Home and End go to the first and the last.
+A field, a text area, a drop-down, a radio button, what can be edited, and a scroller along an axis it scrolls keep their arrow keys, as they do in Chrome.
+An owner with no role of its own takes its behavior's, and an item with a generic one, or a button, the one that goes in it — `tab`, `radio`, `option`, `menuitem`, a feed's `article` — where the owner's role is the behavior's.
+`focusGroup` is a token list over the attribute and `focusGroupStart` a flag, on HTML, SVG and MathML elements.
+`grid`, whose navigation is in two dimensions, owns no focusgroup yet.
 
 **The focus is the document's to draw.** The element Tab reaches is
 `:focus` and `:focus-visible`, and every element around it `:focus-within`,

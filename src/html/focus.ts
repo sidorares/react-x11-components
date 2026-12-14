@@ -29,6 +29,7 @@ import {
 } from './dom.js';
 import type { AnyNode, ChildNode, Element, ParentNode } from './dom.js';
 import { formOwner, isDisabled, isFormAssociated, rootOf } from './form.js';
+import { focusGroupsOf } from './focusgroup.js';
 import { readingFlowContainer } from './reading.js';
 import {
   aheadOfScroller,
@@ -287,6 +288,16 @@ export function stepFrom(
   if (skipped) {
     if (passed) for (const stop of skipped) passed.add(stop);
     else passed = skipped;
+  }
+  // a focusgroup's segments are a stop each (`focusgroup.ts`)
+  const groups = focusGroupsOf(
+    stops,
+    from && !isPlace(from) ? from : null,
+    passed,
+  );
+  if (groups?.passed.size) {
+    passed ??= new Set();
+    for (const stop of groups.passed) passed.add(stop);
   }
   if (!from) {
     return walk(order, backwards ? order.length : -1, backwards, passed);
@@ -562,7 +573,9 @@ function walk(
  * and Gecko have it. The arrow keys move in it. Null where no group has
  * more than one stop.
  */
-function radiosPassed(stops: readonly FocusStop[]): Set<FocusStop> | null {
+export function radiosPassed(
+  stops: readonly FocusStop[],
+): Set<FocusStop> | null {
   let groups: Map<AnyNode, Map<string, FocusStop[]>> | null = null;
   for (const stop of stops) {
     const el = stop.element;
