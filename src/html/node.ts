@@ -11430,6 +11430,196 @@ export class HtmlViewNode extends Node {
   }
 
   /**
+   * Where one of an element's pseudo-elements is, in the coordinates
+   * `elementRect` answers in: the box `edge` names of it (CSSOM View's
+   * `getBoxQuads`, which `CSSPseudoElement` has), or null where it has no
+   * box. `which` is what the page named, lower-cased and its `::` taken
+   * off: `before`, `after`, `backdrop`, `scroll-marker`,
+   * `scroll-marker-group`, `scroll-button(<direction>)`, and `marker`,
+   * the element's or its `::before`'s or `::after`'s (`before::marker`).
+   * A list marker on the item's line holds no box of its own, and has
+   * none here.
+   */
+  pseudoElementRect(
+    element: Element,
+    which: string,
+    edge: 'margin' | 'border' | 'padding' | 'content' = 'border',
+  ): Rect | null {
+    this._settleRead();
+    const tree = this._tree;
+    if (!tree) return null;
+    const [first, second] = which.split('::');
+    if (first === 'marker' || second === 'marker') {
+      const holder =
+        first === 'before' || first === 'after'
+          ? this._pseudoBoxOf(tree, element, first)
+          : this._ownBoxOf(tree, element);
+      const marker = holder?.marker;
+      if (!holder || !marker) return null;
+      const width = marker.image?.width ?? marker.layout?.width ?? 0;
+      const height = marker.image?.height ?? marker.layout?.height ?? 0;
+      return this._moveToViewport(holder, {
+        x: marker.x,
+        y: marker.y,
+        width,
+        height,
+      });
+    }
+    const box = this._pseudoBoxNamed(tree, element, first);
+    if (!box) return null;
+    const rect = this._drawnRect(tree, box, false);
+    if (!rect) return null;
+    const out = { ...rect };
+    if (edge !== 'border') {
+      const grow =
+        edge === 'margin'
+          ? {
+              t: box.marginTop,
+              r: box.marginRight,
+              b: box.marginBottom,
+              l: box.marginLeft,
+            }
+          : edge === 'padding'
+            ? {
+                t: -box.borderTop,
+                r: -box.borderRight,
+                b: -box.borderBottom,
+                l: -box.borderLeft,
+              }
+            : {
+                t: -box.borderTop - box.padTop,
+                r: -box.borderRight - box.padRight,
+                b: -box.borderBottom - box.padBottom,
+                l: -box.borderLeft - box.padLeft,
+              };
+      out.x -= grow.l;
+      out.y -= grow.t;
+      out.width = Math.max(0, out.width + grow.l + grow.r);
+      out.height = Math.max(0, out.height + grow.t + grow.b);
+    }
+    return this._moveToViewport(box, out);
+  }
+
+  /** The box of an element's pseudo-element by its name, with no `::`. */
+  private _pseudoBoxNamed(
+    tree: BoxTree,
+    element: Element,
+    which: string,
+  ): Box | null {
+    if (which === 'before' || which === 'after') {
+      return this._pseudoBoxOf(tree, element, which);
+    }
+    if (which === 'backdrop') return this._backdropOf(tree, element);
+    if (which === 'scroll-marker' || which === 'scroll-marker-group') {
+      for (const group of scrollMarkerGroupBoxes(tree.root)) {
+        if (which === 'scroll-marker-group') {
+          if (group.scroller === element) return group.group;
+          continue;
+        }
+        const marker = group.markers.find(
+          (m) => GENERATED_FROM.get(m) === element,
+        );
+        if (marker) return marker;
+      }
+      return null;
+    }
+    const button = /^scroll-button\((.+)\)$/.exec(which);
+    if (!button || !tree.scrollButtons) return null;
+    const direction = this._logicalScrollButton(element, button[1]);
+    let found: Box | null = null;
+    const walk = (box: Box): void => {
+      for (const child of box.children) {
+        if (found) return;
+        if (
+          child.pseudo === 'scroll-button' &&
+          GENERATED_FROM.get(child) === element &&
+          SCROLL_BUTTON_OF.get(child) === direction
+        ) {
+          found = child;
+          return;
+        }
+        walk(child);
+      }
+    };
+    walk(tree.root);
+    return found;
+  }
+
+  /** The logical direction a `::scroll-button()`'s argument comes to in
+   *  its scroller's writing mode and direction: `left` is `inline-start`
+   *  from left to right, `inline-end` from right to left, and `block-end`
+   *  in `vertical-rl`. */
+  private _logicalScrollButton(element: Element, named: string): string {
+    if (!['up', 'down', 'left', 'right'].includes(named)) return named;
+    const style = this._styleOf(element);
+    const mode = style?.writingMode ?? 'horizontal-tb';
+    const rtl = style?.direction === 'rtl';
+    if (mode === 'horizontal-tb') {
+      if (named === 'up') return 'block-start';
+      if (named === 'down') return 'block-end';
+      return (named === 'left') !== rtl ? 'inline-start' : 'inline-end';
+    }
+    const lr = mode === 'vertical-lr' || mode === 'sideways-lr';
+    if (named === 'up') return rtl ? 'inline-end' : 'inline-start';
+    if (named === 'down') return rtl ? 'inline-start' : 'inline-end';
+    return (named === 'left') === lr ? 'block-start' : 'block-end';
+  }
+
+  /**
+   * The pseudo-element a logical window point is on, as `pseudoElementRect`
+   * names it, with the element it is of: a `::before`, an `::after`, a
+   * `::scroll-marker` or a `::scroll-button()`, the innermost around what
+   * is drawn there. Null where the point is on none.
+   */
+  pseudoAtPoint(
+    x: number,
+    y: number,
+  ): { element: Element; which: string } | null {
+    this._prepare(this.abs.width || 1);
+    const tree = this._tree;
+    if (!tree || this._suppressed()) return null;
+    const origin = this._scrolledOrigin();
+    const local = this._toDocument(x, y, origin);
+    const hit = selectionHit(local);
+    deepestAt(
+      tree,
+      local.x,
+      local.y,
+      undefined,
+      this._fixedShift(origin),
+      hit,
+      this._capturedHoles(tree),
+    );
+    for (
+      let box: Box | null =
+        hit.box ?? (hit.run >= 0 ? textBoxAt(tree.textBoxes, hit.run) : null);
+      box;
+      box = box.parent
+    ) {
+      if (box.el) return null;
+      const pseudo = box.pseudo;
+      if (
+        pseudo !== 'before' &&
+        pseudo !== 'after' &&
+        pseudo !== 'scroll-marker' &&
+        pseudo !== 'scroll-button'
+      ) {
+        continue;
+      }
+      const element = GENERATED_FROM.get(box);
+      if (!element) return null;
+      if (pseudo === 'scroll-button') {
+        const direction = SCROLL_BUTTON_OF.get(box);
+        return direction
+          ? { element, which: `scroll-button(${direction})` }
+          : null;
+      }
+      return { element, which: pseudo };
+    }
+    return null;
+  }
+
+  /**
    * Where each of an element's fragments is drawn, in the coordinates
    * `elementRect` answers in (`getClientRects()`, CSSOM View 6.1): a box's
    * border box, or its pieces where columns break it, and an inline box's

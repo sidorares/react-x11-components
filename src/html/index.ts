@@ -2059,6 +2059,11 @@ export function makeHtmlHandle(
       nodeRef.current?.viewportMoves(element) ?? 'xy',
     elementRects: (element: Element) =>
       nodeRef.current?.elementRects(element) ?? null,
+    pseudoElementRect: (
+      element: Element,
+      which: string,
+      edge: 'margin' | 'border' | 'padding' | 'content',
+    ) => nodeRef.current?.pseudoElementRect(element, which, edge) ?? null,
     snapChanged: (element: Element | null, kind: 'change' | 'changing') =>
       nodeRef.current?.snapChanged(element, kind) ?? null,
     takeSnapsLaidOut: () => nodeRef.current?.takeSnapsLaidOut() ?? [],
@@ -2680,6 +2685,10 @@ function useDocumentEvents(
   /** The element each button held was pressed on: a click needs its own
    *  press, whatever was pressed since. */
   const pressedBy = React.useRef(new Map<number, Element>());
+  /** The pseudo-element each button went down on, and the last release's
+   *  (`pseudoTarget`), which a click carries where both are the same. */
+  const pressedPseudo = React.useRef(new Map<number, string | undefined>());
+  const releasedPseudo = React.useRef<string | undefined>(undefined);
   /** What core's count of a press has to be taken back by: it counts
    *  presses close together whichever button made them, and a click's count
    *  starts again with a button (UI Events 3.5). */
@@ -2722,6 +2731,17 @@ function useDocumentEvents(
         ? node.elementAtPoint(ev.x, ev.y)
         : null)
     );
+  };
+  /** The pseudo-element of `target`'s a press is on, as `pseudo()` names
+   *  it with no `::`, where it is on one of what the document draws. */
+  const pseudoAt = (
+    ev: X11MouseEvent<DrawnNode>,
+    target: Element,
+  ): string | undefined => {
+    const node = view.current;
+    if (!node || ev.target !== (node as unknown)) return undefined;
+    const at = node.pseudoAtPoint(ev.x, ev.y);
+    return at && at.element === target ? at.which : undefined;
   };
   const mouse = (ev: X11MouseEvent<DrawnNode>): DomEventInit => ({
     ...(isTouch(ev) && { pointerType: 'touch' as const }),
@@ -3013,7 +3033,9 @@ function useDocumentEvents(
       // a press on what the document draws holds the pointer until its
       // release, wherever that is: a stroke dragged off the window ends
       if (ev.target === (node as unknown)) ev.capturePointer?.();
-      if (!fire('mousedown', target, mouse(ev))) {
+      const pseudo = pseudoAt(ev, target);
+      pressedPseudo.current.set(ev.button, pseudo);
+      if (!fire('mousedown', target, { ...mouse(ev), pseudo })) {
         ev.preventDefault();
         return;
       }
@@ -3036,7 +3058,13 @@ function useDocumentEvents(
     onContextMenuCapture: (ev: X11MouseEvent<DrawnNode>) => {
       if (!onDomEvent) return;
       const target = pressed.current ?? pointedAt(ev);
-      if (target && !fire('contextmenu', target, mouse(ev))) {
+      if (
+        target &&
+        !fire('contextmenu', target, {
+          ...mouse(ev),
+          pseudo: pseudoAt(ev, target),
+        })
+      ) {
         ev.preventDefault();
       }
     },
@@ -3062,8 +3090,10 @@ function useDocumentEvents(
       const target = pointedAt(ev) ?? (pressed.current && offDocument());
       if (!target) return;
       released.current = target;
+      const pseudo = pseudoAt(ev, target);
+      releasedPseudo.current = pseudo;
       // nothing to keep from happening: a cancelled release still clicks
-      fire('mouseup', target, mouse(ev));
+      fire('mouseup', target, { ...mouse(ev), pseudo });
     },
     onKeyDownCapture: (ev: X11KeyboardEvent<DrawnNode>) => {
       view.current?.noteInput();
@@ -3227,7 +3257,18 @@ function useDocumentEvents(
         forms.pointedClick(target, mouse(ev));
         return true;
       }
-      const init = mouse(ev);
+      // on a pseudo-element where the press and the release were on the
+      // same one
+      const downPseudo = pressedPseudo.current.get(ev.button);
+      const init = {
+        ...mouse(ev),
+        pseudo:
+          down === target &&
+          up === target &&
+          downPseudo === releasedPseudo.current
+            ? downPseudo
+            : undefined,
+      };
       const go = fire('click', target, init);
       if (init.detail === 2) fire('dblclick', target, init);
       return go;

@@ -6,6 +6,7 @@ import {
   act,
   cleanup,
   expectPixel,
+  fireEvent,
   isNear,
   pixelAt,
   renderX11,
@@ -24,6 +25,7 @@ import {
   removeNode,
 } from '../../src/html/index.js';
 import { parseStylesheet } from '../../src/html/css/parse.js';
+import { SCRIPTS_CONTAINED } from '../../src/html/scripts/engine.js';
 import { parseColor } from '../../src/html/css/values.js';
 import {
   counterText,
@@ -52,6 +54,7 @@ import {
   renderAsking,
   renderWithBytes,
   renderWithImages,
+  scriptedPage,
   snapshot,
   solidPng,
   svgBytes,
@@ -3006,3 +3009,176 @@ test('content takes an alternative text after a slash, which draws nothing and r
   assert.ok(drawnText(el).includes('x'), 'and the content is drawn');
   assert.ok(!drawnText(el).includes('alt'), 'the alternative is not');
 });
+
+(SCRIPTS_CONTAINED ? test : test.skip)(
+  'element.pseudo() hands a page one CSSPseudoElement a pseudo-element, whether or not it is generated, and its getBoxQuads() is the box it names',
+  async () => {
+    // CSS Pseudo-Elements 4, 4, and WPT's CSSPseudoElement-identity,
+    // -selectorText, -scroll-button and -getBoxQuads
+    const page = await scriptedPage(
+      `<style>
+       #t { position: absolute; left: 100px; top: 50px; width: 200px; height: 100px; }
+       #t::before { content: ''; display: block; width: 50px; height: 30px;
+         padding: 5px; border: 2px solid blue; margin: 3px; }
+       #s { width: 100px; height: 100px; overflow: auto; }
+       #s::scroll-button(*) { content: ''; display: inline-block; height: 10px;
+         padding: 0; border: none; }
+       #s::scroll-button(block-start) { width: 10px; }
+       #s::scroll-button(inline-start) { width: 20px; }
+       #s::scroll-button(inline-end) { width: 30px; }
+       #s::scroll-button(block-end) { width: 40px; }
+       </style>
+       <div id="t"></div><div id="s"><div style="width:500px;height:500px"></div></div>
+       <script>
+       var t = document.getElementById('t');
+       var s = document.getElementById('s');
+       var before = t.pseudo('::before');
+       var out = [before instanceof CSSPseudoElement, before.type,
+         before.element === t, before.parent === t,
+         before === t.pseudo('::BEFORE'), before.selectorText];
+       var marker = before.pseudo('::marker');
+       out.push(marker.selectorText, marker.parent === before,
+         marker.element === t, before.pseudo('::before'),
+         t.pseudo('before'), t.pseudo('::first-line'),
+         s.pseudo('::scroll-button(*)'));
+       var w = function (p, box) {
+         var q = p.getBoxQuads(box && { box: box });
+         return q.length ? q[0].getBounds().width + 'x' + q[0].getBounds().height : 'none';
+       };
+       out.push(w(before), w(before, 'content'), w(before, 'padding'),
+         w(before, 'margin'), w(t.pseudo('::after')));
+       var up = s.pseudo('::scroll-button(UP)');
+       out.push(up.type, up.selectorText, up === s.pseudo('::scroll-button(up)'),
+         up !== s.pseudo('::scroll-button(block-start)'),
+         w(up), w(s.pseudo('::scroll-button(left)')),
+         w(s.pseudo('::scroll-button(right)')), w(s.pseudo('::scroll-button(down)')));
+       s.style.direction = 'rtl';
+       out.push(w(s.pseudo('::scroll-button(left)')));
+       s.style.direction = '';
+       s.style.writingMode = 'vertical-rl';
+       out.push(w(s.pseudo('::scroll-button(left)')),
+         w(s.pseudo('::scroll-button(block-start)')));
+       out.push(document.createElement('div').pseudo('::after').selectorText);
+       try { new CSSPseudoElement(); out.push('made'); }
+       catch (e) { out.push(e.name); }
+       console.log('out ' + JSON.stringify(out));
+       </script>`,
+    );
+    assert.deepStrictEqual(JSON.parse(await page.until('out')), [
+      true,
+      '::before',
+      true,
+      true,
+      true,
+      '::before',
+      '::marker',
+      true,
+      true,
+      null,
+      null,
+      null,
+      null,
+      '64x44',
+      '50x30',
+      '60x40',
+      '70x50',
+      // not generated, which still has an object
+      'none',
+      '::scroll-button',
+      '::scroll-button(up)',
+      true,
+      true,
+      '10x10',
+      '20x10',
+      '30x10',
+      '40x10',
+      // left is inline-end from right to left, and block-end in vertical-rl
+      '30x10',
+      '40x10',
+      '10x10',
+      '::after',
+      'TypeError',
+    ]);
+    page.result.unmount();
+  },
+);
+
+(SCRIPTS_CONTAINED ? test : test.skip)(
+  "a press and a click on an element's ::after carry it as their pseudoTarget, and a boundary event carries none",
+  async () => {
+    // CSS Pseudo-Elements 4, 4.2, and WPT's events-on-after-before-marker
+    const page = await scriptedPage(
+      `<style>
+       #t { margin: 20px; }
+       #t::after { content: 'A'; display: inline-block; width: 40px;
+         height: 30px; background: red; }
+       </style>
+       <div id="t">text</div><p id="other">other</p>
+       <script>
+       var t = document.getElementById('t');
+       var heard = [];
+       var clicks = 0;
+       ['mousedown', 'mouseup', 'click', 'mouseover', 'pointerdown'].forEach(
+         function (type) {
+           document.addEventListener(type, function (e) {
+             var p = e.pseudoTarget;
+             heard.push(type + ':' + e.target.id + ':' +
+               (p ? p.selectorText + (p === t.pseudo('::after') ? '=' : '!') : 'null'));
+             if (type === 'click') {
+               clicks += 1;
+               console.log('c' + clicks + ' ' + JSON.stringify(heard));
+               heard = [];
+             }
+           });
+         });
+       var q = t.pseudo('::after').getBoxQuads()[0].getBounds();
+       var o = document.getElementById('other').getBoundingClientRect();
+       console.log('at ' + JSON.stringify([q.x + q.width / 2, q.y + q.height / 2,
+         o.x + 5, o.y + o.height / 2,
+         typeof new MouseEvent('click').pseudoTarget,
+         new MouseEvent('click').pseudoTarget, 'pseudoTarget' in new Event('x')]));
+       </script>`,
+    );
+    const at = JSON.parse(await page.until('at'));
+    assert.deepStrictEqual(at.slice(4), ['object', null, false]);
+    const find = (n: unknown): DrawnNode | null => {
+      const node = n as { kind?: string; children?: unknown[] };
+      if (node?.kind === 'htmlview') return node as unknown as DrawnNode;
+      for (const c of node?.children ?? []) {
+        const f = find(c);
+        if (f) return f;
+      }
+      return null;
+    };
+    const node = find(page.result.windowNode)!;
+    const press = async (x: number, y: number) => {
+      const dx = x - node.abs.width / 2;
+      const dy = y - node.abs.height / 2;
+      await act(async () => {
+        fireEvent.mouseMove(node, { dx, dy });
+        fireEvent.mouseDown(node, { dx, dy });
+        fireEvent.mouseUp(node, { dx, dy });
+      });
+    };
+    await press(at[0], at[1]);
+    const first = JSON.parse(await page.until('c1'));
+    assert.deepStrictEqual(
+      first.filter((e: string) => !e.startsWith('mouseover')),
+      [
+        'pointerdown:t:::after=',
+        'mousedown:t:::after=',
+        'mouseup:t:::after=',
+        'click:t:::after=',
+      ],
+    );
+    assert.ok(
+      first.includes('mouseover:t:null'),
+      `a boundary event carries none: ${first}`,
+    );
+    // and nothing on one where the press is on none
+    await press(at[2], at[3]);
+    const second = JSON.parse(await page.until('c2'));
+    assert.ok(second.includes('click:other:null'), String(second));
+    page.result.unmount();
+  },
+);

@@ -2953,10 +2953,33 @@ export function installDom(
       Math.max(0, Math.trunc(event.clientY - rect.top)),
     ]);
   };
+  /** The pseudo-element a user's event at it carries (`pseudoTarget`). */
+  const PSEUDO_TARGETS = new WeakMap<object, Any>();
+  /** The pseudo-element the user's press, release or click being told is
+   *  at, by the element it is of. */
+  let userPseudo: { target: Any; type: string } | null = null;
+  const PSEUDO_TOLD = new Set([
+    'click',
+    'dblclick',
+    'auxclick',
+    'contextmenu',
+    'mousedown',
+    'mouseup',
+    'pointerdown',
+    'pointerup',
+  ]);
   const dispatch = (target: Any, event: Any): boolean => {
     // a click on an image button selects the point it is at, a user's and a
     // script's alike, before anything hears of it (HTML 4.10.5.1.20)
     if (event._type === 'click') selectCoordinate(target, event);
+    if (
+      userPseudo &&
+      event._trusted &&
+      target === userPseudo.target &&
+      PSEUDO_TOLD.has(event._type)
+    ) {
+      PSEUDO_TARGETS.set(event, target.pseudo(userPseudo.type));
+    }
     // a user's event of a kind Event Timing times is timed as it runs
     if (event._trusted && TIMED_EVENTS.has(event._type)) {
       return timedDispatch(target, event);
@@ -62917,8 +62940,202 @@ export function installDom(
     configurable: true,
   });
 
+  // An element's pseudo-elements as objects of the page's (CSS
+  // Pseudo-Elements 4, 4): `element.pseudo('::before')`, one object a
+  // pseudo-element and name, whether or not it is generated, and the
+  // `pseudoTarget` a user's event at one carries. Where its box is, the
+  // host says (`HtmlViewNode.pseudoElementRect`).
+  const PSEUDO_NAMES = new Set([
+    'before',
+    'after',
+    'marker',
+    'backdrop',
+    'scroll-marker',
+    'scroll-marker-group',
+  ]);
+  const SCROLL_BUTTON_DIRECTIONS = new Set([
+    'block-start',
+    'inline-start',
+    'inline-end',
+    'block-end',
+    'up',
+    'right',
+    'down',
+    'left',
+  ]);
+  interface PseudoState {
+    type: string;
+    selectorText: string;
+    element: Any;
+    parent: Any;
+    /** What the host names it by: its name with no `::`, a sub-pseudo-
+     *  element's after its parent's (`before::marker`). */
+    which: string;
+    kids: Map<string, Any>;
+  }
+  const PSEUDO_STATE = new WeakMap<object, PseudoState>();
+  const PSEUDOS_OF = new WeakMap<object, Map<string, Any>>();
+  /** What a type names, lower-cased in ASCII, or null where it is no
+   *  pseudo-element `pseudo()` hands out. */
+  const pseudoNamed = (
+    raw: Any,
+  ): { type: string; selectorText: string; which: string } | null => {
+    const t = str(raw).replace(/[A-Z]/g, (c) => c.toLowerCase());
+    if (!t.startsWith('::')) return null;
+    const name = t.slice(2);
+    if (PSEUDO_NAMES.has(name)) {
+      return { type: t, selectorText: t, which: name };
+    }
+    const button = /^scroll-button\(([a-z-]+)\)$/.exec(name);
+    if (button && SCROLL_BUTTON_DIRECTIONS.has(button[1])) {
+      return {
+        type: '::scroll-button',
+        selectorText: `::scroll-button(${button[1]})`,
+        which: `scroll-button(${button[1]})`,
+      };
+    }
+    return null;
+  };
+  let makingPseudo = false;
+  const pseudoState = (self: Any): PseudoState => {
+    const state = PSEUDO_STATE.get(self);
+    if (!state) throw new TypeError('Illegal invocation');
+    return state;
+  };
+  const makePseudo = (
+    named: { type: string; selectorText: string; which: string },
+    element: Any,
+    parent: Any,
+  ): Any => {
+    makingPseudo = true;
+    let made: Any;
+    try {
+      made = new CSSPseudoElement();
+    } finally {
+      makingPseudo = false;
+    }
+    PSEUDO_STATE.set(made, { ...named, element, parent, kids: new Map() });
+    return made;
+  };
+  class CSSPseudoElement {
+    constructor() {
+      if (!makingPseudo) throw new TypeError('Illegal constructor');
+    }
+    get type(): string {
+      return pseudoState(this).type;
+    }
+    get element(): Any {
+      return pseudoState(this).element;
+    }
+    get parent(): Any {
+      return pseudoState(this).parent;
+    }
+    get selectorText(): string {
+      return pseudoState(this).selectorText;
+    }
+    /** A pseudo-element of this one: a `::before`'s or an `::after`'s
+     *  `::marker` alone. */
+    pseudo(type: Any): Any {
+      if (arguments.length < 1) {
+        throw new TypeError(
+          "Failed to execute 'pseudo' on 'CSSPseudoElement': 1 argument required, but only 0 present.",
+        );
+      }
+      const state = pseudoState(this);
+      const named = pseudoNamed(type);
+      if (
+        !named ||
+        named.which !== 'marker' ||
+        (state.which !== 'before' && state.which !== 'after')
+      ) {
+        return null;
+      }
+      let kid = state.kids.get(named.which);
+      if (!kid) {
+        kid = makePseudo(
+          { ...named, which: `${state.which}::marker` },
+          state.element,
+          this,
+        );
+        state.kids.set(named.which, kid);
+      }
+      return kid;
+    }
+    /** Its boxes, the one `box` names (CSSOM View's GeometryUtils): one
+     *  quad, or none where it is not generated or is `display: none`. */
+    getBoxQuads(options: Any = undefined): Any[] {
+      const state = pseudoState(this);
+      const box = options?.box === undefined ? 'border' : str(options.box);
+      const flat = String(
+        call('pseudoRect', state.element._id, state.which, box) ?? '',
+      );
+      if (!flat) return [];
+      const [x, y, width, height] = flat.split(',').map(Number);
+      const v = viewport();
+      return [
+        geom().DOMQuad.fromRect({
+          x: x - v.scrollX,
+          y: y - v.scrollY,
+          width,
+          height,
+        }),
+      ];
+    }
+  }
+  Object.defineProperty(CSSPseudoElement.prototype, Symbol.toStringTag, {
+    value: 'CSSPseudoElement',
+    configurable: true,
+  });
+  Object.defineProperty(Element.prototype, 'pseudo', {
+    value: function pseudo(this: Any, type: Any): Any {
+      if (arguments.length < 1) {
+        throw new TypeError(
+          "Failed to execute 'pseudo' on 'Element': 1 argument required, but only 0 present.",
+        );
+      }
+      if (!(this instanceof Element)) throw new TypeError('Illegal invocation');
+      const named = pseudoNamed(type);
+      if (!named) return null;
+      let of = PSEUDOS_OF.get(this);
+      if (!of) PSEUDOS_OF.set(this, (of = new Map()));
+      let made = of.get(named.selectorText);
+      if (!made) {
+        made = makePseudo(named, this, this);
+        of.set(named.selectorText, made);
+      }
+      return made;
+    },
+    writable: true,
+    enumerable: true,
+    configurable: true,
+  });
+  // the pseudo-element a user's press, release or click is at, and an
+  // animation's or a transition's (CSS Pseudo-Elements 4, 4.2); null for a
+  // boundary event, a wheel and what a script made
+  Object.defineProperty(UIEvent.prototype, 'pseudoTarget', {
+    get(this: Any) {
+      return PSEUDO_TARGETS.get(this) ?? null;
+    },
+    enumerable: true,
+    configurable: true,
+  });
+  for (const Kind of [AnimationEvent, TransitionEvent]) {
+    Object.defineProperty(Kind.prototype, 'pseudoTarget', {
+      get(this: Any) {
+        const name = this.pseudoElement;
+        const target = this.target;
+        return name && target instanceof Element
+          ? (target as Any).pseudo(name)
+          : null;
+      },
+      enumerable: true,
+      configurable: true,
+    });
+  }
+
   const classes: Record<string, Any> = {
     Origin,
+    CSSPseudoElement,
     DOMException,
     QuotaExceededError,
     ...SVG.interfaces,
@@ -67282,6 +67499,7 @@ export function installDom(
     }
     let target = wrap(e.target);
     if (!target) return true;
+    userPseudo = e.pseudo ? { target, type: `::${e.pseudo}` } : null;
     const mods = {
       shiftKey: !!e.shiftKey,
       ctrlKey: !!e.ctrlKey,

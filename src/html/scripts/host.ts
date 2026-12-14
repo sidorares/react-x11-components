@@ -1341,6 +1341,14 @@ export interface HandleInternals {
    *  (`HtmlViewNode.elementRects`): `getClientRects()`. Null where it has
    *  no box. */
   elementRects?(element: Element): Rect[] | null;
+  /** The box `edge` names of one of an element's pseudo-elements, in
+   *  `elementRect`'s coordinates (`HtmlViewNode.pseudoElementRect`): a
+   *  `CSSPseudoElement`'s `getBoxQuads()`. Null where it has none. */
+  pseudoElementRect?(
+    element: Element,
+    which: string,
+    edge: 'margin' | 'border' | 'padding' | 'content',
+  ): Rect | null;
   /** An element's padding box and its top and left borders, in CSS
    *  pixels, where it is no scroll container, as `clientWidth` and its
    *  kin read it; null where its box is none or inline
@@ -4793,6 +4801,7 @@ export class DomHost {
       metaKey: event.metaKey,
       submitter: event.submitter ? this.idOf(event.submitter) : 0,
       relatedTarget: event.relatedTarget ? this.idOf(event.relatedTarget) : 0,
+      pseudo: event.pseudo,
       oldState: event.oldState,
       newState: event.newState,
       clipboard: event.clipboard && clipboardWire(event.clipboard, base64Of),
@@ -12255,6 +12264,23 @@ export class DomHost {
         return rects
           .map((r) => `${r.x},${r.y},${r.width},${r.height}`)
           .join(',');
+      },
+    ],
+    // a pseudo-element's box, the edge it names, four numbers or '' where
+    // it has none (`CSSPseudoElement.getBoxQuads`)
+    [
+      'pseudoRect',
+      function (op, a, b, c, d) {
+        this.flush();
+        const edge = text(c);
+        const rect = this._handle.pseudoElementRect?.(
+          this._element(a),
+          text(b),
+          edge === 'margin' || edge === 'padding' || edge === 'content'
+            ? edge
+            : 'border',
+        );
+        return rect ? `${rect.x},${rect.y},${rect.width},${rect.height}` : '';
       },
     ],
     // the axes a scroll of the viewport moves an element on: none for one
