@@ -8898,6 +8898,12 @@ corner of the box is behind the viewer.
 Zen Garden 219's sidebar, repainted at every frame by the marquees in it, was
 some 260 tiles a frame there: 12 frames a second against 25 drawn whole, on a
 VM's GPU.
+A box turned in a box turned that draws nothing of its own — no background,
+border, text, fade, filter or clip, and holds nothing else — is drawn through
+the two projections together, once: drawn on the outer one's surface and that
+drawn through its projection, a box three levels down was resampled three times
+and its edges came out soft beside its own view transition's image, which is
+drawn once through what they come to.
 X11 has no such call, since glamor draws RENDER's projective transform folded
 along its diagonal.
 On macOS such a box goes on a layer of its own instead, which the render

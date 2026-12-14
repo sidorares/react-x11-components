@@ -10196,6 +10196,11 @@ never indexes it as a matrix: `paintTransformed` sends a projection to
 `paintProjected`, and that paints the box on a surface and draws the
 surface a tile of whole device pixels at a time, each tile through the
 matrix nearest the projection over it and clipped to it (`drawProjected`).
+A box that draws nothing over its one child, itself drawn through a matrix,
+hands the child on through the two projections composed
+(`soleTransformedChild`), one resample where a surface a level was one each:
+**anything new a box can draw of its own, or do to what it holds, joins
+`soleTransformedChild`'s refusals**, or it is dropped for such a box.
 Whole pixels are the point: clips cut through a pixel leave it half covered
 twice over, which shows as a seam, and tiles that overlap draw a fade
 twice. A tile is cut until its matrix is within a quarter of a logical

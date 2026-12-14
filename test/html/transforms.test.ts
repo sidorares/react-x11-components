@@ -31,6 +31,7 @@ import {
   scale4,
 } from '../../src/html/css/transform3d.js';
 import { Html } from '../../src/index.js';
+import { SpriteStore } from '../../src/html/surfaces.js';
 import {
   boxOf,
   fillsOf,
@@ -1668,6 +1669,47 @@ metric(
     await drawn(50, WHITE, 'scale: 1 1 0');
     await drawn(70, WHITE, 'scaleZ(0)');
     await drawn(90, RED, 'not yet flat');
+  },
+);
+
+metric(
+  'a box turned in boxes turned that draw nothing is drawn through their projections together, in one resample',
+  async (t) => {
+    // each flat level was painted on a surface and that drawn through its
+    // projection into the level around it, so a box three levels down was
+    // resampled three times and its edges came out soft, where the same box
+    // drawn once through the matrix they come to — a view transition's
+    // image of it — was not (WPT's
+    // css-view-transitions/new-content-flat-transform-ancestor)
+    const { result, node } = await render(
+      PAGE +
+        '<style>body{perspective:1000px} .o{width:100px;height:100px;' +
+        'transform:rotateY(60deg);perspective:1000px}' +
+        '.b{width:100px;height:100px;background:#0000ff;' +
+        'transform:rotateY(60deg)}</style>' +
+        '<div class="o"><div class="o"><div class="b"></div></div></div>',
+    );
+    await act();
+    const el = view(node) as unknown as {
+      _sprites: { clear(): void } | null;
+      _invalidate(stale: number): void;
+    };
+    const make = t.mock.method(SpriteStore.prototype, 'make');
+    el._sprites?.clear();
+    el._invalidate(0);
+    await act();
+    assert.strictEqual(make.mock.callCount(), 1, 'the box alone, once');
+    const data = await pixelsIn(result.ctx, {
+      x: 0,
+      y: 50,
+      width: 200,
+      height: 1,
+    });
+    let blue = 0;
+    for (let k = 0; k < data.length; k += 4) {
+      if (data[k] === 0 && data[k + 1] === 0 && data[k + 2] === 255) blue += 1;
+    }
+    assert.ok(blue > 10, `and drawn: ${blue}`);
   },
 );
 
