@@ -75,6 +75,7 @@ import {
   TOUCH_SLOP_PX,
   registerHtmlView,
   snapClock,
+  wheelClock,
 } from './node.js';
 import type {
   DocumentInteraction,
@@ -3128,7 +3129,7 @@ function useDocumentEvents(
       // element the transaction's first went to, whatever has come under
       // the pointer since, as long as that is still in the document
       // and a pointer that moved ends it
-      const now = Date.now();
+      const now = wheelClock.now();
       const was = wheeling.current;
       const target =
         was &&

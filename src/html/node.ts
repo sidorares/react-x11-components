@@ -30434,6 +30434,15 @@ const timers = globalThis as {
  * done. One object, exported from this module though not from the package,
  * so a test can hold it and say when the rest is over (`test/held-clock.ts`).
  */
+/**
+ * The time a page's wheel transaction is read by (`WHEEL_TRANSACTION_MS` in
+ * index.ts). One object, exported from this module though not from the
+ * package, so a test can hold it: a runner slow enough to spend the
+ * transaction between two wheels it sends ended it, and the second went
+ * elsewhere.
+ */
+export const wheelClock = { now: (): number => Date.now() };
+
 export const hoverClock = {
   now(): number {
     return Date.now();
