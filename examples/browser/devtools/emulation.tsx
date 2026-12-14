@@ -15,6 +15,7 @@
 import { useEffect, useState } from 'react';
 import type { ReactElement, ReactNode } from 'react';
 import { Button, Checkbox, Select, Slider, useTheme } from 'react-x11';
+import { interpolate } from 'react-x11/style';
 
 import type {
   HtmlDisplay,
@@ -31,6 +32,7 @@ import {
   overrides,
 } from '../emulation.js';
 import type { Attitude, Emulation } from '../emulation.js';
+import { worldRings } from './world-outline.js';
 
 export interface EmulationPanelProps {
   handle: HtmlHandle;
@@ -582,7 +584,8 @@ function LocationSection({
   );
 }
 
-/** The world on a grid of meridians and parallels, the position a dot. */
+/** The world's land on a grid of meridians and parallels, the position a
+ *  dot. */
 function WorldGlyph({
   at,
   unavailable,
@@ -593,13 +596,36 @@ function WorldGlyph({
   const theme = useTheme();
   return (
     <canvas
-      style={{ width: 144, height: 72 }}
+      style={{ width: 176, height: 88 }}
       onDraw={(ctx, info) => {
         const w = info.width;
         const h = info.height;
         ctx.fillStyle = theme.background;
         ctx.fillRect(0, 0, w, h);
+        // the land, under the grid: each country filled and stroked in one
+        // opaque colour, so the seams between neighbours simplified apart
+        // close and no border shows where two overlap
+        const land = String(
+          interpolate(theme.background, theme.textMuted, 0.45),
+        );
+        ctx.fillStyle = land;
+        ctx.strokeStyle = land;
+        ctx.beginPath();
+        for (const ring of worldRings()) {
+          ring.forEach(([lon, lat], i) => {
+            const x = ((lon + 180) / 360) * w;
+            const y = ((90 - lat) / 180) * h;
+            if (i) ctx.lineTo(x, y);
+            else ctx.moveTo(x, y);
+          });
+          ctx.closePath();
+        }
+        ctx.fill();
+        ctx.lineWidth = info.scale;
+        ctx.lineJoin = 'round';
+        ctx.stroke();
         ctx.strokeStyle = theme.border;
+        ctx.globalAlpha = 0.6;
         ctx.lineWidth = info.scale;
         ctx.beginPath();
         for (let lon = -150; lon <= 150; lon += 30) {
@@ -613,6 +639,7 @@ function WorldGlyph({
           ctx.lineTo(w, y);
         }
         ctx.stroke();
+        ctx.globalAlpha = 1;
         ctx.strokeStyle = theme.textMuted;
         ctx.strokeRect(0.5, 0.5, w - 1, h - 1);
         if (at) {
