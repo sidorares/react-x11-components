@@ -151,7 +151,9 @@ import {
 } from './scroll-buttons.js';
 import {
   activeScrollMarker,
+  scrollMarkerPseudoState,
   scrollMarkersOf,
+  setScrollMarkerFocus,
   scrollTargetGroups,
   setScrollMarkerPseudoState,
   setScrollMarkerState,
@@ -343,6 +345,7 @@ import {
   FIRST_LINE,
   GENERATED_FROM,
   SCROLL_BUTTON_OF,
+  scrollMarkerGroupBoxes,
   scrollMarkerGroupsIn,
   COLUMN_BOXES,
   GENERATED_ON,
@@ -677,8 +680,10 @@ import {
   isInert,
   isPlace,
   isTabbable,
+  precedes,
   tabindexStays,
 } from './focus.js';
+import { markerPlace, markerStandIn, standInOf } from './marker-stand-ins.js';
 import type { FocusPlace, FocusStop } from './focus.js';
 import { inReadingOrder } from './reading.js';
 import type { BareField, ControlRect, CoverAnswer } from './controls.js';
@@ -10236,6 +10241,11 @@ export class HtmlViewNode extends Node {
     // in the order a container's `reading-flow` reads its items in, where
     // one does, which is layout's to say
     if (tree.readingFlow) ({ stops: all, boxes } = inReadingOrder(all, boxes));
+    // and each `::scroll-marker`, by its stand-in, where the focus
+    // navigation order of CSS Overflow 5, 7.3 puts it
+    const markers = this._markerStops(tree);
+    if (markers.length)
+      ({ stops: all, boxes } = withMarkers(all, boxes, markers));
     const widgets = this._widgetElements();
     // Asked after every restyle in place, a pointer's included, and the
     // answer is nearly always the last: compared as it is found, and a new
@@ -10276,6 +10286,45 @@ export class HtmlViewNode extends Node {
       this._watchedRects.set(el, rect);
     }
     if (changed) report([...this._stops]);
+  }
+
+  /** Each `::scroll-marker` stand-in's box, as its stops were last made. */
+  private _markerBoxes = new WeakMap<Element, Box>();
+
+  /**
+   * A stop for each `::scroll-marker` of a tree (CSS Overflow 5, 3.1.4), by
+   * its stand-in (`markerStandIn`): Tab reaches every marker of a group in
+   * `links` mode, and in `tabs` mode only the active one, or the first where
+   * none is, the rest focusable by the arrow keys alone.
+   */
+  private _markerStops(tree: BoxTree): { stop: FocusStop; box: Box }[] {
+    const out: { stop: FocusStop; box: Box }[] = [];
+    for (const { scroller, markers } of scrollMarkerGroupBoxes(tree.root)) {
+      const scrollerBox = this._boxOf(tree, scroller);
+      const [side, mode] = (
+        scrollerBox?.style.passive['scroll-marker-group'] ?? ''
+      ).split(' ');
+      const after = side !== 'before';
+      const tabs = mode === 'tabs';
+      const origins = markers.map((m) => GENERATED_FROM.get(m)!);
+      const current = origins.findIndex(
+        (el) => scrollMarkerPseudoState(el) === 'current',
+      );
+      markers.forEach((box, index) => {
+        const origin = origins[index];
+        const standIn = markerStandIn({ origin, scroller, after, index, tabs });
+        this._markerBoxes.set(standIn, box);
+        out.push({
+          box,
+          stop: {
+            element: standIn,
+            tabbable: !tabs || index === (current < 0 ? 0 : current),
+            widget: false,
+          },
+        });
+      });
+    }
+    return out;
   }
 
   /** The elements whose widgets are mounted, as last reported. */
@@ -11643,6 +11692,10 @@ export class HtmlViewNode extends Node {
   accessibleNow(element: Element): AccessibleElement | null {
     const tree = this._tree;
     if (!tree) return null;
+    // a `::scroll-marker` is a link in `links` mode and a tab in `tabs`
+    // mode (CSS Overflow 5, 3.1.4), named by nothing yet
+    const marker = markerPlace(element);
+    if (marker) return { role: marker.tabs ? 'tab' : 'link', name: '' };
     const at = treeGeneration();
     const kept = this._told.get(element);
     if (kept && kept.tree === tree && kept.at === at) return kept.told;
@@ -13924,6 +13977,20 @@ export class HtmlViewNode extends Node {
       return false;
     }
     if (element && element !== was.element) this._start = element;
+    // a `::scroll-marker`'s focus is the marker's (CSS Overflow 5, 7.2),
+    // told of its element as its other states are
+    const markerChanges: HtmlChange[] = [];
+    const wasMarker = markerPlace(was.element);
+    const nowMarker = markerPlace(element);
+    if (wasMarker && setScrollMarkerFocus(wasMarker.origin, null)) {
+      markerChanges.push(markerChange(wasMarker.origin));
+    }
+    if (nowMarker && setScrollMarkerFocus(nowMarker.origin, visible)) {
+      markerChanges.push(markerChange(nowMarker.origin));
+    }
+    if (markerChanges.length) {
+      void Promise.resolve().then(() => this.touchDocument(markerChanges));
+    }
     // and every element around it in the flat tree (Selectors 4, 9.5), up
     // to one in the top layer
     const within = new Set<Element>();
@@ -16008,6 +16075,8 @@ export class HtmlViewNode extends Node {
   private _boxOf(tree: BoxTree, element: Element): Box | null {
     const found = CANDIDATES.get(tree)?.byElement.get(element);
     if (found) return found;
+    // a `::scroll-marker`'s stand-in is its marker's box
+    if (markerPlace(element)) return this._markerBoxes.get(element) ?? null;
     const first = this._firstBoxesOf(tree).get(element);
     if (!first) return null;
     return heldBack(tree, first) ? boxFor(tree.root, element) : first;
@@ -21389,11 +21458,12 @@ export class HtmlViewNode extends Node {
    * answers whether it was one. A marker scrolls its element into view,
    * `start` on both axes, in the scroll container its group is of; a
    * button scrolls its element a page its way, as Page Up and Page Down
-   * do (`scrollForKey`), where it is enabled. Neither takes the focus yet,
-   * and a button's direction is read as a horizontal flow from left to
-   * right has it.
+   * do (`scrollForKey`), where it is enabled. A marker in `tabs` mode
+   * answers its stand-in, which takes the focus; a button takes none yet,
+   * and its direction is read as a horizontal flow from left to right has
+   * it.
    */
-  activateScrollControlAt(x: number, y: number): boolean {
+  activateScrollControlAt(x: number, y: number): boolean | Element {
     this._prepare(this.abs.width || 1);
     const tree = this._tree;
     if (!tree || this._suppressed()) return false;
@@ -21430,10 +21500,31 @@ export class HtmlViewNode extends Node {
     const group = box.parent;
     const scroller = group ? GENERATED_FROM.get(group) : undefined;
     if (!scroller) return true;
+    this._scrollToMarker(el, scroller);
+    // where the focus goes after (3.1.5): in `tabs` mode the marker keeps
+    // it, which the stops give it, and in `links` mode Tab goes on from the
+    // element it scrolled to
+    const standIn = standInOf(el);
+    if (standIn && markerPlace(standIn)?.tabs) return standIn;
+    this._start = el;
+    return true;
+  }
+
+  /**
+   * A `::scroll-marker` activated, by a key on it where it has the focus,
+   * or a click: its element scrolled into view, `start` on both axes, in
+   * the scroll container its group is of (CSS Overflow 5, 3.1.5).
+   */
+  activateMarker(el: Element, scroller: Element): void {
+    this._prepare(this.abs.width || 1);
+    this._scrollToMarker(el, scroller);
+  }
+
+  private _scrollToMarker(el: Element, scroller: Element): void {
     const port = this._scrollerOf(scroller);
     const target = this._rectOf(el);
     const around = this._rectOf(scroller);
-    if (!port || !target || !around) return true;
+    if (!port || !target || !around) return;
     const s = this._scale;
     const state = scrollStateOf(port);
     const [mt, , , ml, pt, , , pl] = this.scrollInsets(el, scroller);
@@ -21448,7 +21539,6 @@ export class HtmlViewNode extends Node {
       false,
       el,
     );
-    return true;
   }
 
   scrollMoves(scroller: Element, element: Element): boolean {
@@ -26881,6 +26971,34 @@ interface Candidates {
 
 const CANDIDATES = new WeakMap<BoxTree, Candidates>();
 
+/** A change of a scroll marker's state, told of its element. */
+function markerChange(el: Element): HtmlChange {
+  return { type: 'attributes', target: el, attributeName: '-rx-scroll-marker' };
+}
+
+/** A document's stops with its scroll markers' among them, each where the
+ *  flat tree's order has its stand-in (`precedes`). */
+function withMarkers(
+  stops: readonly FocusStop[],
+  boxes: readonly Box[],
+  markers: readonly { stop: FocusStop; box: Box }[],
+): { stops: FocusStop[]; boxes: Box[] } {
+  const outStops = [...stops];
+  const outBoxes = [...boxes];
+  for (const { stop, box } of markers) {
+    let lo = 0;
+    let hi = outStops.length;
+    while (lo < hi) {
+      const mid = (lo + hi) >> 1;
+      if (precedes(outStops[mid].element, stop.element)) lo = mid + 1;
+      else hi = mid;
+    }
+    outStops.splice(lo, 0, stop);
+    outBoxes.splice(lo, 0, box);
+  }
+  return { stops: outStops, boxes: outBoxes };
+}
+
 /**
  * A tree's focusables, found once a tree. A box a subtree build kept takes
  * whether it is inert from what `before`, the last tree's, found of it,
@@ -30316,6 +30434,15 @@ const timers = globalThis as {
  * done. One object, exported from this module though not from the package,
  * so a test can hold it and say when the rest is over (`test/held-clock.ts`).
  */
+/**
+ * The time a page's wheel transaction is read by (`WHEEL_TRANSACTION_MS` in
+ * index.ts). One object, exported from this module though not from the
+ * package, so a test can hold it: a runner slow enough to spend the
+ * transaction between two wheels it sends ended it, and the second went
+ * elsewhere.
+ */
+export const wheelClock = { now: (): number => Date.now() };
+
 export const hoverClock = {
   now(): number {
     return Date.now();

@@ -12418,10 +12418,30 @@ nothing (4); a button's direction is read as a horizontal flow from left
 to right has it.
 The page hears the click on the element the marker or the button is of,
 and cancelling it scrolls nothing.
-The focus each mode gives the markers (all of them tab stops in `links`
-mode, the active one alone in `tabs` mode, the arrow keys between them),
-and a button's focus, are a later phase, as is text `content`, such as a
-`counter()` or an `attr()`.
+A marker takes the focus (3.1.4, 7): in `links` mode Tab reaches every
+marker of a group, and in `tabs` mode only the active one, or the first
+where none is, the left and up arrows moving the focus to the marker
+before it and the right and down ones to the one after it, round the group,
+each scrolling to its slide.
+Enter and Space on a focused marker scroll to its slide, and a click on a
+marker in `tabs` mode leaves the focus on it, where in `links` mode Tab goes
+on from the slide.
+Tab reaches a group placed `before` its scroller ahead of the scroller, and
+one placed `after` after everything the scroller holds (7.3).
+The marker is `:focus`, and `:focus-visible` where the focus shows; the
+scroller and everything around it are `:focus-within`; and the page hears
+the focus at the scroller, its `activeElement` while a marker has the focus
+(7.1), and hears nothing of a move from one marker of a scroller to
+another.
+A marker is a `link` in `links` mode and a `tab` in `tabs` mode to an
+assistive technology.
+Each marker is stood in for by an element of no document's
+(`marker-stand-ins.ts`), whose parent is the scroller, so the stops, Tab's
+order and the focus, which are all of elements, take it as one.
+Not yet: the group's own `:focus-within`, a slide's implicit `tabpanel`
+role in `tabs` mode, Tab going from a marker into its slide and passing over
+the slides that are not active, a button's focus, and text `content`, such
+as a `counter()` or an `attr()`.
 
 **A scroll marker group of links lights the one scrolled to** (CSS Overflow
 5, 3.1.2 and 3.1.7):
