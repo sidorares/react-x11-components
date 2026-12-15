@@ -306,6 +306,9 @@ export function installDom(
    *  host notes of custom elements joins its element queue rather than
    *  running at once (`takeReactions`). */
   let opReactions = 0;
+  /** The fields an `OpaqueRange` was made over, whose edits move what a
+   *  highlight of one draws (`sendHighlights`). */
+  const opaqueFields = new WeakSet<Any>();
   let mediaTreeOp:
     ((op: string, a: Primitive, b: Primitive) => (() => void) | null) | null =
     null;
@@ -3009,6 +3012,11 @@ export function installDom(
     // a click on an image button selects the point it is at, a user's and a
     // script's alike, before anything hears of it (HTML 4.10.5.1.20)
     if (event._type === 'click') selectCoordinate(target, event);
+    // what was typed in a field moved the `OpaqueRange`s over it, which a
+    // highlight draws in its widget (`sendHighlights`)
+    if (event._type === 'input' && opaqueFields.has(target)) {
+      highlightsChanged();
+    }
     if (
       userPseudo &&
       event._trusted &&
@@ -17362,6 +17370,7 @@ export function installDom(
       el._id,
       value.slice(0, start) + replacement + value.slice(end),
     );
+    if (opaqueFields.has(el)) highlightsChanged();
     const after = start + replacement.length;
     let from = now.start;
     let to = now.end;
@@ -35635,6 +35644,7 @@ export function installDom(
   const valuesSetWhole = new WeakMap<Any, number>();
   const setWhole = (el: Any): void => {
     valuesSetWhole.set(el, (valuesSetWhole.get(el) ?? 0) + 1);
+    if (opaqueFields.has(el)) highlightsChanged();
   };
   /**
    * A range over the value of a text field (the OpaqueRange proposal,
@@ -35814,6 +35824,7 @@ export function installDom(
       makingOpaqueRange = false;
     }
     range._el = el;
+    opaqueFields.add(el);
     range._start = start;
     range._end = end;
     range._seen = value;
@@ -37243,6 +37254,12 @@ export function installDom(
             // inside their nodes, and the start not after the end
             if (!staticValid(sc, so, ec, eo)) continue;
             ranges.push([idOf(sc), so, idOf(ec), eo]);
+          } else if (range instanceof OpaqueRange) {
+            // a range of a field's value, drawn by its widget: the field and
+            // the offsets, as they are now
+            const [, so, , eo] = range._points();
+            if (range._el && eo > so)
+              ranges.push({ f: idOf(range._el), s: so, e: eo });
           } else if (range._id) ranges.push(range._id);
         }
         out.push({ name, priority: highlight._priority, ranges });

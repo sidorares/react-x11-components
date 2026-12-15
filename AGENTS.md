@@ -437,8 +437,8 @@ imports — `react-x11` itself plus `/host`, `/node`, `/style`, `/keysyms`,
 `/ntk`, `/yoga`, `/jsx-runtime`, and `/test` and `/debug` from the suite.
 Both specs are ordinary registry ranges:
 
-- `peerDependencies.react-x11` is `^3.14.0` — what a consumer must supply.
-- `devDependencies.react-x11` is `^3.14.0` — what the suite runs against.
+- `peerDependencies.react-x11` is `^3.16.0` — what a consumer must supply.
+- `devDependencies.react-x11` is `^3.16.0` — what the suite runs against.
 
 Keep them the same range. They are one decision written twice, and a
 devDependency that drifts above the peer range means the suite passes
@@ -1015,6 +1015,15 @@ it up. **The floor is a running one and moves often** — every move since
   hands the answer in (`canPlayMedia`, `videoSource`); the example browser
   does. A core without the export has nothing to import, so the floor moves
   with the feature.
+
+- `^3.16.0` — `highlights` on `<textinput>` and `<textarea>`
+  (react-x11#1135): ranges of a field's value drawn under its selection,
+  each with a background and a text colour of its own. `<Html>` hands each
+  field the custom highlights a page's `OpaqueRange`s over it hold, in the
+  colours `::highlight()` gives them (`_fieldHighlights`), where a field's
+  text is the widget's and nothing of the document's could draw them. A core
+  before it ignores the prop, and draws none of them, so the floor moves with
+  the feature.
 
 Do not reach back for a `github:` spec to get at unreleased core — cut a core
 release instead.

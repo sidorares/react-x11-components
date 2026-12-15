@@ -10819,9 +10819,15 @@ and its rectangles none.
 `getClientRects()` and `getBoundingClientRect()` are where the field's widget
 draws that text, a rectangle a line, and none while no widget is mounted.
 A `Highlight` takes one, and `highlightsFromPoint` finds it.
-Not done: drawing it.
-The text is the widget's, which core's `<textinput>` and `<textarea>` draw
-with one band of their own, their selection, and no way to be handed others.
+A highlight of one is drawn by the field's widget, since the field's text is
+the widget's: core's `highlights` on `<textinput>` and `<textarea>`, each
+range in the background and the text colour `::highlight(name)` gives it on
+the field, the lowest priority first and under the field's own selection,
+and none for a highlight no rule styles.
+An edit that moves its offsets, and a change to the registry, are drawn as
+they happen.
+Not done: a highlight's `text-decoration` and `text-shadow` in a field,
+which the widget takes neither of.
 
 **Target text:** `::target-text` is the text `baseUrl`'s text directives
 found, drawn as a custom highlight is, over the custom highlights and under

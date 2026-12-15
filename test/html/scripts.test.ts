@@ -17335,6 +17335,57 @@ test("createValueRange makes an OpaqueRange over a field's value that follows it
   );
 });
 
+test("a custom highlight of an OpaqueRange is drawn by its field's widget, in the colours ::highlight gives it, lowest priority first", async () => {
+  const doc = await hosted(
+    '<style>::highlight(cat){background-color:rgb(255,0,0);color:rgb(0,0,255)}' +
+      '::highlight(top){background-color:rgb(0,128,0)}</style>' +
+      '<p id="out"></p>' +
+      '<input id="i" value="author:me category:css year:2026"><script>' +
+      'var i = document.getElementById("i");' +
+      'var a = i.createValueRange(10, 22), b = i.createValueRange(0, 6);' +
+      'var first = new Highlight(b); first.priority = 2;' +
+      'CSS.highlights.set("top", first);' +
+      'CSS.highlights.set("cat", new Highlight(a));' +
+      // a highlight no rule styles draws nothing
+      'CSS.highlights.set("none", new Highlight(i.createValueRange(1, 2)));' +
+      "document.getElementById('out').textContent = 'set';" +
+      '</script>',
+  );
+  await settled(doc, 'out', (t) => t === 'set');
+  type Field = DrawnNode & {
+    props: { highlights?: readonly Record<string, unknown>[] };
+  };
+  const field = () =>
+    screen.all((n) => n.kind === 'textinput')[0] as Field | undefined;
+  await waitFor(() =>
+    assert.ok(field()?.props.highlights, 'handed highlights'),
+  );
+  assert.deepStrictEqual(field()!.props.highlights, [
+    { start: 10, end: 22, backgroundColor: '#ff0000', color: '#0000ff' },
+    { start: 0, end: 6, backgroundColor: '#008000' },
+  ]);
+  // an edit before a range moves it, and the widget is told
+  await act(() => {
+    doc.run('i.setRangeText("me ", 0, 0);');
+  });
+  await waitFor(() =>
+    assert.deepStrictEqual(
+      field()!.props.highlights?.map((h) => [h.start, h.end]),
+      [
+        [13, 25],
+        [0, 9],
+      ],
+    ),
+  );
+  // and a highlight taken out of the registry takes its ranges with it
+  await act(() => {
+    doc.run('CSS.highlights.clear();');
+  });
+  await waitFor(() =>
+    assert.strictEqual(field()!.props.highlights, undefined, 'none left'),
+  );
+});
+
 test("a script's select() is the field's widget's: shown, typed over, and read back where the user leaves the caret", async (t) => {
   const doc = await hosted(
     '<p id="out"></p><input id="i" value="https://example.test/share" onfocus="this.select()">' +
