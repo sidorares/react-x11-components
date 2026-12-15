@@ -118,9 +118,22 @@ export interface ControlChrome {
  *  engine (`controlRectsOf`) these are device pixels like every box; what
  *  `onControls` reports is the same rect in logical pixels, because it
  *  becomes the style of a widget. */
+/** A range of a text field's value a custom highlight draws in its widget
+ *  (core's `FieldHighlight`): UTF-16 offsets, and the highlight's colours. */
+export interface FieldHighlightLook {
+  start: number;
+  end: number;
+  backgroundColor?: string;
+  color?: string;
+}
+
 export interface ControlRect {
   element: Element;
   kind: ReplacedKind;
+  /** The custom highlights a page's `OpaqueRange`s over the field draw in
+   *  its widget, the lowest priority first (`HtmlViewNode.fieldHighlights`).
+   *  Absent where none does. */
+  highlights?: readonly FieldHighlightLook[];
   x: number;
   y: number;
   width: number;

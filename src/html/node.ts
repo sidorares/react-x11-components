@@ -699,7 +699,12 @@ import { noteFocusGroupFocus } from './focusgroup.js';
 import type { FlowOf } from './focusgroup.js';
 import type { FocusPlace, FocusStop } from './focus.js';
 import { inReadingOrder } from './reading.js';
-import type { BareField, ControlRect, CoverAnswer } from './controls.js';
+import type {
+  BareField,
+  ControlRect,
+  CoverAnswer,
+  FieldHighlightLook,
+} from './controls.js';
 import { decodesImageType } from './image-types.js';
 import { ResourceStore } from './resources.js';
 import { answeredBytes, sriMatches } from './sri.js';
@@ -9079,6 +9084,46 @@ export class HtmlViewNode extends Node {
       ? this._cascade?.placeholderStyle(el, style)
       : this._cascade?.partStyle(el, style, part)) ?? null;
 
+  /**
+   * The ranges of each text field's value the page's custom highlights
+   * hold — their `OpaqueRange`s — with the colours `::highlight(name)`
+   * gives them on the field, the lowest priority first, as the document's
+   * own text is lit (`_litRanges`); a highlight no rule styles draws
+   * nothing. The field's widget draws them, under its selection, since it
+   * draws the field's text. Null where none is.
+   */
+  private _fieldHighlights(
+    tree: BoxTree,
+  ): Map<Element, FieldHighlightLook[]> | null {
+    if (!this._highlights.some((h) => h.fields)) return null;
+    const styler = tree.highlightStyler;
+    if (!styler) return null;
+    const boxes = this._firstBoxesOf(tree);
+    const out = new Map<Element, FieldHighlightLook[]>();
+    const ordered = this._highlights
+      .map((h, i) => ({ h, i }))
+      .sort((a, b) => a.h.priority - b.h.priority || a.i - b.i);
+    for (const { h } of ordered) {
+      if (!h.fields) continue;
+      const lit = styler(h.name);
+      for (const { field, start, end } of h.fields) {
+        if (end <= start) continue;
+        const box = boxes.get(field);
+        const style = box ? lit(box) : null;
+        if (!style || (!style.background && !style.color)) continue;
+        let list = out.get(field);
+        if (!list) out.set(field, (list = []));
+        list.push({
+          start,
+          end,
+          ...(style.background && { backgroundColor: style.background }),
+          ...(style.color && { color: style.color }),
+        });
+      }
+    }
+    return out.size ? out : null;
+  }
+
   /** `near`: only the controls within it are asked what is over them,
    *  for a scroll, which moves boxes over the viewport alone. */
   private _reportControls(near: Rect | null = null): void {
@@ -9141,6 +9186,14 @@ export class HtmlViewNode extends Node {
             }),
           },
     );
+    // and what the page's custom highlights draw in each field's widget
+    const lit = this._fieldHighlights(tree);
+    if (lit) {
+      for (let i = 0; i < rects.length; i += 1) {
+        const highlights = lit.get(rects[i].element);
+        if (highlights) rects[i] = { ...rects[i], highlights };
+      }
+    }
     // A field with the focus that a drag set aside keeps its widget where
     // it was: unmounted, the focus would go with it, and the caret
     // (`WidgetBoxes`). Set aside is out of sight, above what can be seen or
@@ -11277,7 +11330,10 @@ export class HtmlViewNode extends Node {
   setHighlights(highlights: readonly HighlightRanges[]): void {
     if (!this._highlights.length && !highlights.length) return;
     const was = this._replacedLit?.lit;
+    const fieldsWere = this._highlights.some((h) => h.fields);
     this._highlights = highlights;
+    // what the fields' widgets draw of them goes with the controls' report
+    if (fieldsWere || highlights.some((h) => h.fields)) this._reportControls();
     // a surface kept around a replaced element is of the colours it was lit
     // in (`_dropSprites`)
     const now = this._litReplaced();
@@ -28232,6 +28288,21 @@ function unionOfRuns(
   return out;
 }
 
+function sameFieldHighlights(
+  a: readonly FieldHighlightLook[] | undefined,
+  b: readonly FieldHighlightLook[] | undefined,
+): boolean {
+  if (a === b) return true;
+  if (!a || !b || a.length !== b.length) return false;
+  return a.every(
+    (h, i) =>
+      h.start === b[i].start &&
+      h.end === b[i].end &&
+      h.backgroundColor === b[i].backgroundColor &&
+      h.color === b[i].color,
+  );
+}
+
 function sameRects(a: ControlRect[], b: ControlRect[]): boolean {
   if (a.length !== b.length) return false;
   for (let i = 0; i < a.length; i += 1) {
@@ -28263,7 +28334,8 @@ function sameRects(a: ControlRect[], b: ControlRect[]): boolean {
       p.range?.key !== q.range?.key ||
       p.switchFlow !== q.switchFlow ||
       !sameClip(p.clip, q.clip) ||
-      !sameBare(p.bare, q.bare)
+      !sameBare(p.bare, q.bare) ||
+      !sameFieldHighlights(p.highlights, q.highlights)
     ) {
       return false;
     }

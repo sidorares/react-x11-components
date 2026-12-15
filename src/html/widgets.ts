@@ -1960,6 +1960,10 @@ function renderControl(
         maxLength: maxLength(el),
         ...order,
         ...named,
+        // the page's custom highlights over its value, its `OpaqueRange`s
+        // (`HtmlViewNode._fieldHighlights`), drawn by core under its
+        // selection
+        ...(rect.highlights && { highlights: rect.highlights }),
         // its caret is the field's text colour, as a text input's is
         ...(rect.bare && { caretColor: rect.bare.color }),
         // no thumb where the page hides its bars: core's prop, which its
@@ -2019,6 +2023,7 @@ function renderControl(
         maxLength: maxLength(el),
         ...order,
         ...named,
+        ...(rect.highlights && { highlights: rect.highlights }),
         // Core's word for a password field: nothing in it reaches a
         // selection, PRIMARY included.
         sensitive: type === 'password',

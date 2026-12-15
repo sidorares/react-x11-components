@@ -1573,7 +1573,13 @@ export interface HandleInternals {
 interface HighlightSpec {
   name: string;
   priority: number;
-  ranges: (number | [number, number, number, number])[];
+  /** A live range by its id, a static one by its two points, and an
+   *  `OpaqueRange` by its field and its offsets in the field's value. */
+  ranges: (
+    | number
+    | [number, number, number, number]
+    | { f: number; s: number; e: number }
+  )[];
 }
 
 /** A custom highlight as the document draws it (CSS Highlight API 1): its
@@ -1582,6 +1588,10 @@ export interface HighlightRanges {
   name: string;
   priority: number;
   ranges: { sc: AnyNode; so: number; ec: AnyNode; eo: number }[];
+  /** Its `OpaqueRange`s: ranges of a text field's value in UTF-16 code
+   *  units, which the field's widget draws (`HtmlViewNode.fieldHighlights`).
+   *  Absent where it has none. */
+  fields?: { field: Element; start: number; end: number }[];
 }
 
 /** What the page around the document gives the host: where it is shown,
@@ -17388,7 +17398,20 @@ export class DomHost {
       const key: string[] = [];
       for (const h of spec) {
         const ranges: HighlightRanges['ranges'] = [];
+        const fields: NonNullable<HighlightRanges['fields']> = [];
         for (const r of h.ranges) {
+          if (!Array.isArray(r) && typeof r === 'object') {
+            let field: Element;
+            try {
+              field = this._element(r.f);
+            } catch {
+              continue;
+            }
+            if (shadowIncludingRoot(field) !== doc) continue;
+            fields.push({ field, start: r.s, end: r.e });
+            key.push(`f${r.f},${r.s},${r.e}`);
+            continue;
+          }
           let point: { sc: AnyNode; so: number; ec: AnyNode; eo: number };
           try {
             if (typeof r === 'number') {
@@ -17416,7 +17439,12 @@ export class DomHost {
             `${this.idOf(point.sc)},${point.so},${this.idOf(point.ec)},${point.eo}`,
           );
         }
-        resolved.push({ name: h.name, priority: h.priority, ranges });
+        resolved.push({
+          name: h.name,
+          priority: h.priority,
+          ranges,
+          ...(fields.length && { fields }),
+        });
         key.push(`|${h.name}:${h.priority}`);
       }
       const told = key.join(';');
