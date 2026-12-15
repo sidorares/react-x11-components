@@ -17277,6 +17277,64 @@ test("setRangeText edits a field's text and selects as its mode says, and a valu
   );
 });
 
+test("createValueRange makes an OpaqueRange over a field's value that follows its edits, starts again where the value is set whole, and is drawn where its widget draws the text", async () => {
+  const doc = await hosted(
+    '<p id="out"></p><p id="rects"></p>' +
+      '<input id="i" style="font:16px Arial;width:280px" value="author:me category:css year:2026">' +
+      '<textarea id="t">abc</textarea><input id="n" type="number"><script>' +
+      'var i = document.getElementById("i"), t = document.getElementById("t"); var r = [];' +
+      'var q = i.createValueRange(10, 22);' +
+      'function at(x) { r.push(x.startOffset + "-" + x.endOffset); }' +
+      'r.push(q.constructor.name, q instanceof AbstractRange, q.startContainer === null, q.endContainer === null, q.collapsed); at(q);' +
+      'CSS.highlights.set("cat", new Highlight(q));' +
+      // an edit before it moves it, one after it leaves it
+      'i.setRangeText("me ", 0, 0); at(q);' +
+      'i.setRangeText("!", i.value.length, i.value.length); at(q);' +
+      // and one across its start brings the start to where the edit began
+      'i.setRangeText("", 12, 15); at(q);' +
+      'var whole = t.createValueRange(1, 3); t.value = "abcdef"; at(whole);' +
+      'var back = t.createValueRange(3, 1); at(back);' +
+      'try { i.createValueRange(0, 99); } catch (e) { r.push(e.name); }' +
+      'try { document.getElementById("n").createValueRange(0, 0); } catch (e) { r.push(e.name); }' +
+      'try { new OpaqueRange(); } catch (e) { r.push(e.name); }' +
+      'var gone = t.createValueRange(1, 2); gone.disconnect(); at(gone);' +
+      'var out = t.createValueRange(0, 1); t.remove(); at(out);' +
+      "document.getElementById('out').textContent = r.join('|');" +
+      'setTimeout(function () {' +
+      '  var b = i.getBoundingClientRect(), w = q.getBoundingClientRect();' +
+      '  var none = i.createValueRange(0, 0).getClientRects().length;' +
+      "  document.getElementById('rects').textContent = [w.width > 20, w.left > b.left, w.right < b.right," +
+      '    w.top >= b.top, w.bottom <= b.bottom, q.getClientRects().length, none].join(",");' +
+      '}, 50);' +
+      '</script>',
+  );
+  assert.strictEqual(
+    await settled(doc, 'out', (t) => t !== ''),
+    [
+      'OpaqueRange',
+      'true',
+      'true',
+      'true',
+      'false',
+      '10-22',
+      '13-25',
+      '13-25',
+      '12-22',
+      '0-0',
+      '3-3',
+      'IndexSizeError',
+      'NotSupportedError',
+      'TypeError',
+      '0-0',
+      '0-0',
+    ].join('|'),
+  );
+  assert.strictEqual(
+    await settled(doc, 'rects', (t) => t !== ''),
+    'true,true,true,true,true,1,0',
+  );
+});
+
 test("a script's select() is the field's widget's: shown, typed over, and read back where the user leaves the caret", async (t) => {
   const doc = await hosted(
     '<p id="out"></p><input id="i" value="https://example.test/share" onfocus="this.select()">' +

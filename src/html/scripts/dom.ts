@@ -17309,6 +17309,7 @@ export function installDom(
   /** A value set that changed it puts the caret at its end (HTML
    *  4.10.5.4), and selects nothing. */
   const valueSet = (el: Any, was: string): void => {
+    setWhole(el);
     const length = el.value.length;
     if (el.value !== was) call('setSelection', el._id, length, length, 'none');
   };
@@ -17926,6 +17927,8 @@ export function installDom(
       }
       const before = valueModeOf(this.type);
       const was = before === 'value' ? this.value : '';
+      // an `OpaqueRange` over it starts again (`OpaqueRange._sync`)
+      setWhole(this);
       const wasBox = BOX_TYPES.has(this.type);
       const checked = wasBox ? this.checked : this._checkedness;
       super._setAttr(n, value);
@@ -18129,6 +18132,9 @@ export function installDom(
       if (!selects(this)) throw notSelectable(this, 'setRangeText');
       setRangeText(this, args, 'HTMLInputElement');
     }
+    createValueRange(...args: Any[]): Any {
+      return createValueRange(this, args, 'HTMLInputElement');
+    }
     get selectionStart(): number | null {
       return selects(this) ? fieldSelectionOf(this).start : null;
     }
@@ -18241,6 +18247,9 @@ export function installDom(
     }
     setRangeText(...args: Any[]): void {
       setRangeText(this, args, 'HTMLTextAreaElement');
+    }
+    createValueRange(...args: Any[]): Any {
+      return createValueRange(this, args, 'HTMLTextAreaElement');
     }
     get selectionStart(): number {
       return fieldSelectionOf(this).start;
@@ -35613,6 +35622,205 @@ export function installDom(
     }
   }
 
+  /** The input types an `OpaqueRange` is made in (`createValueRange`). */
+  const VALUE_RANGE_TYPES = new Set([
+    'text',
+    'search',
+    'tel',
+    'url',
+    'password',
+  ]);
+  /** Each field's value as a script last set it whole, counted: an
+   *  `OpaqueRange` reads it to tell a wholesale change from an edit. */
+  const valuesSetWhole = new WeakMap<Any, number>();
+  const setWhole = (el: Any): void => {
+    valuesSetWhole.set(el, (valuesSetWhole.get(el) ?? 0) + 1);
+  };
+  /**
+   * A range over the value of a text field (the OpaqueRange proposal,
+   * whatwg/html#11478), made by `createValueRange()`: its offsets are UTF-16
+   * code units of what the field holds, and its containers none, since what
+   * holds the text is no page's to reach. It is live: an edit — typing,
+   * `setRangeText()` — moves its offsets as a range's move with an edit of
+   * the text, worked out from the value before and after it, and a value set
+   * whole, or a change of `type`, takes them back to 0. It goes with
+   * `disconnect()`, its element leaving its document or its type coming to
+   * one it is not made in. Only a `Highlight` takes one of the range APIs.
+   */
+  class OpaqueRange extends AbstractRange {
+    _el: Any = null;
+    _start = 0;
+    _end = 0;
+    _seen = '';
+    _whole = 0;
+    constructor() {
+      if (!makingOpaqueRange) {
+        throw new TypeError(
+          "Failed to construct 'OpaqueRange': Illegal constructor",
+        );
+      }
+      super();
+    }
+    /** Brought up to date with what its field holds now. */
+    _sync(): void {
+      const el = this._el;
+      if (!el) return;
+      if (
+        !el.isConnected ||
+        (el instanceof HTMLInputElement && !VALUE_RANGE_TYPES.has(el.type))
+      ) {
+        this.disconnect();
+        return;
+      }
+      const now = fieldValueOf(el);
+      const whole = valuesSetWhole.get(el) ?? 0;
+      if (whole !== this._whole) {
+        this._whole = whole;
+        this._start = this._end = 0;
+      } else if (now !== this._seen) {
+        const was = this._seen;
+        let p = 0;
+        const most = Math.min(was.length, now.length);
+        while (p < most && was.charCodeAt(p) === now.charCodeAt(p)) p++;
+        let q = 0;
+        while (
+          q < most - p &&
+          was.charCodeAt(was.length - 1 - q) ===
+            now.charCodeAt(now.length - 1 - q)
+        ) {
+          q++;
+        }
+        const cut = was.length - q;
+        const moved = (x: number): number =>
+          x <= p ? x : x >= cut ? x + now.length - was.length : p;
+        this._start = moved(this._start);
+        this._end = moved(this._end);
+      }
+      this._seen = now;
+    }
+    override _points(): [Any, number, Any, number] {
+      this._sync();
+      return [null, this._start, null, this._end];
+    }
+    override get startContainer(): Any {
+      return null;
+    }
+    override get endContainer(): Any {
+      return null;
+    }
+    override get collapsed(): boolean {
+      this._sync();
+      return this._start === this._end;
+    }
+    /** Stops following its field: its offsets 0, its rectangles none. */
+    disconnect(): void {
+      if (!(this instanceof OpaqueRange)) {
+        throw new TypeError(
+          "Failed to execute 'disconnect' on 'OpaqueRange': Illegal invocation",
+        );
+      }
+      this._el = null;
+      this._start = this._end = 0;
+      highlightsChanged();
+    }
+    /** Where the text in it is drawn in its field, a rectangle a line, as
+     *  the field's widget lays it out; none where the field has none. */
+    getClientRects(): Any {
+      this._sync();
+      const el = this._el;
+      const flat = el
+        ? String(call('valueRangeRects', el._id, this._start, this._end))
+        : '';
+      const out: Any[] = [];
+      if (flat) {
+        const n = flat.split(',').map(Number);
+        const v = viewport();
+        for (let i = 0; i + 3 < n.length; i += 4) {
+          out.push(
+            new DOMRect(
+              n[i] - v.scrollX,
+              n[i + 1] - v.scrollY,
+              n[i + 2],
+              n[i + 3],
+            ),
+          );
+        }
+      }
+      return listMade(DOMRectList, out, null, false, null);
+    }
+    getBoundingClientRect(): Any {
+      const rects = Array.from(this.getClientRects() as Iterable<Any>);
+      if (!rects.length) return new DOMRect();
+      let left = Infinity;
+      let top = Infinity;
+      let right = -Infinity;
+      let bottom = -Infinity;
+      for (const r of rects) {
+        left = Math.min(left, r.left);
+        top = Math.min(top, r.top);
+        right = Math.max(right, r.right);
+        bottom = Math.max(bottom, r.bottom);
+      }
+      return new DOMRect(left, top, right - left, bottom - top);
+    }
+  }
+  let makingOpaqueRange = false;
+  const TEXTAREA_VALUE = Object.getOwnPropertyDescriptor(
+    HTMLTextAreaElement.prototype,
+    'value',
+  )!;
+  /** What a text field holds, past a `value` a page put on the element. */
+  const fieldValueOf = (el: Any): string =>
+    el instanceof HTMLInputElement
+      ? INPUT_VALUE.get!.call(el)
+      : TEXTAREA_VALUE.get!.call(el);
+  /** `createValueRange(start, end)`: a range over `[start, end)` of what the
+   *  field holds, the end brought to the start where it is before it. */
+  const createValueRange = (el: Any, args: Any[], kind: string): Any => {
+    const fail = (why: string): string =>
+      `Failed to execute 'createValueRange' on '${kind}': ${why}`;
+    if (args.length < 2) {
+      throw new TypeError(
+        fail(`2 arguments required, but only ${args.length} present.`),
+      );
+    }
+    if (el instanceof HTMLInputElement && !VALUE_RANGE_TYPES.has(el.type)) {
+      throw new DOMException(
+        fail(
+          `The input element's type ('${el.type}') does not support value ranges.`,
+        ),
+        'NotSupportedError',
+      );
+    }
+    const start = Number(args[0]) >>> 0;
+    let end = Number(args[1]) >>> 0;
+    const value = fieldValueOf(el);
+    for (const at of [start, end]) {
+      if (at > value.length) {
+        throw new DOMException(
+          fail(
+            `The offset ${at} is larger than the value's length (${value.length}).`,
+          ),
+          'IndexSizeError',
+        );
+      }
+    }
+    if (start > end) end = start;
+    makingOpaqueRange = true;
+    let range: OpaqueRange;
+    try {
+      range = new OpaqueRange();
+    } finally {
+      makingOpaqueRange = false;
+    }
+    range._el = el;
+    range._start = start;
+    range._end = end;
+    range._seen = value;
+    range._whole = valuesSetWhole.get(el) ?? 0;
+    return range;
+  };
+
   /** A range whose two boundary points never move (DOM 5.4). */
   class StaticRange extends AbstractRange {
     _static: [Any, number, Any, number];
@@ -35885,7 +36093,11 @@ export function installDom(
           if (range.collapsed) continue;
           let rects: Any[];
           try {
-            rects = Array.from(liveRangeOf(range).getClientRects());
+            rects = Array.from(
+              range instanceof OpaqueRange
+                ? range.getClientRects()
+                : liveRangeOf(range).getClientRects(),
+            );
           } catch {
             continue;
           }
@@ -63714,6 +63926,7 @@ export function installDom(
     AbstractRange,
     Range,
     StaticRange,
+    OpaqueRange,
     Highlight,
     HighlightRegistry,
     ViewTransition,

@@ -254,6 +254,15 @@ export interface Forms {
    *  where a press there would put the caret, as its mounted widget says;
    *  null for what is no text field or has no widget. */
   indexAt(el: Element, x: number, y: number): number | null;
+  /** Where `[start, end)` of what a text field shows is drawn, in logical
+   *  window pixels, a rectangle a line, as its mounted widget lays it out:
+   *  an `OpaqueRange`'s rectangles. Null for what is no text field or has
+   *  no widget. */
+  rangeRects(
+    el: Element,
+    start: number,
+    end: number,
+  ): { x: number; y: number; width: number; height: number }[] | null;
   /** Select in a text field as a script's `setSelectionRange` does, its
    *  offsets clamped to its text: no event, and its widget shows it where
    *  one is mounted that takes it — as it does the next one mounted. False
@@ -1209,6 +1218,26 @@ export function useForms(options: FormsOptions): Forms {
         offsets[Math.max(0, Math.min(at, offsets.length - 1))],
         end,
       );
+    },
+    rangeRects: (el, start, end) => {
+      if (!isTextField(el)) return null;
+      const field = widgets.fieldOf(el);
+      if (!field) return null;
+      // the page's offsets are UTF-16 units, and core's accessors code
+      // points and device pixels
+      const scale = field.scale || 1;
+      const offsets = codeUnitOffsets(field.textContent() ?? '');
+      const point = (unit: number): number => {
+        let i = 0;
+        while (i + 1 < offsets.length && offsets[i + 1] <= unit) i++;
+        return i;
+      };
+      return field.textRangeRects(point(start), point(end)).map((r) => ({
+        x: r.x / scale,
+        y: r.y / scale,
+        width: r.width / scale,
+        height: r.height / scale,
+      }));
     },
     setSelection: (el, selection) => {
       if (!isTextField(el)) return false;

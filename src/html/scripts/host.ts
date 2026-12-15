@@ -1495,6 +1495,13 @@ export interface HandleInternals {
   /** Where a press at a logical window point would put a text field's
    *  caret, an offset into what it shows; null where it has no widget. */
   controlIndexAt(element: Element, x: number, y: number): number | null;
+  /** Where `[start, end)` of what a text field shows is drawn, in logical
+   *  window pixels, a rectangle a line; null where it has no widget. */
+  controlRangeRects?(
+    element: Element,
+    start: number,
+    end: number,
+  ): Rect[] | null;
   /** Where the text between two DOM boundary points is drawn, in
    *  `elementRect`'s coordinates (`HtmlViewNode.textRects`). */
   textRects(
@@ -8926,6 +8933,31 @@ export class DomHost {
         return rects
           ? rects.map((q) => `${q.x},${q.y},${q.width},${q.height}`).join(',')
           : '';
+      },
+    ],
+    // where an `OpaqueRange`'s text is drawn in its field: x, y, width and
+    // height in the document's CSS pixels a rectangle, flat, as
+    // `rangeRects` has them, from the window's logical pixels its widget
+    // lays the text out in; '' where it has no widget
+    [
+      'valueRangeRects',
+      function (op, a, b, c, d) {
+        this.flush();
+        const el = this._element(a);
+        const rects = this._handle.controlRangeRects?.(
+          el,
+          Number(b) >>> 0,
+          Number(c) >>> 0,
+        );
+        if (!rects?.length) return '';
+        const v = this._seams.viewport();
+        const zoom = v.zoom || 1;
+        return rects
+          .map(
+            (q) =>
+              `${(q.x - v.left) / zoom + v.scrollX},${(q.y - v.top) / zoom + v.scrollY},${q.width / zoom},${q.height / zoom}`,
+          )
+          .join(',');
       },
     ],
     // the boundary point nearest a point of the viewport's, in CSS
